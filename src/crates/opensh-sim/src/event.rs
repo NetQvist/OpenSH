@@ -119,6 +119,15 @@ pub enum SimEventKind {
         /// What is heard (no bearing).
         signal: crate::sensors::warning::RadarSignalView,
     },
+    /// The enemy noticed a boat's radar (`sensors::intercept`): the first listener that has
+    /// heard it long enough while no other listener held it. *Our choice:* the player is
+    /// told (the radio man's "We have been detected, sir!", string 601).
+    RadarIntercepted {
+        /// The emitting boat.
+        boat: UnitId,
+        /// The listener (warship or aircraft).
+        by: UnitId,
+    },
     /// A decoy left the launcher ("Deploying decoys!").
     DecoyLaunched {
         /// The boat.

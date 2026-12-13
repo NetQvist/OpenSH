@@ -338,11 +338,20 @@ Gun pages: a click on a shell sheet (`AP_shell` ..) sends `PageCommand::GunShell
 (`PageCommand::GunRange`, 0 at the bottom to 5 000 m at the top, 50 m steps;
 `GunCommand::Range`: the round falls where it is laid, whatever the target's range; the
 page's orange bar and number show `StationView::range`). TDC dials also take the mouse
-wheel over them (1 degree, 0.5 kn/m, 3 % of the range per line). The periscope views blur
+wheel over them (1 degree, 0.5 kn/m, 3 % of the range per line). A double-click on a TDC
+dial (bearing, range, angle on bow, target speed, torpedo depth, spread, the pattern
+dials) opens a typed entry over it (`hud::dial_entry`, *our choice*: the original has no
+such entry and its layouts no edit box on the attack pages): a box with the layout's edit
+box backing (`Back_1.tga`) and font, holding the dial's value; typing replaces it,
+Backspace, Enter sets the dial (clamped to its range, a bearing wrapped; `30S`/`30P` or a
+sign for the angle on bow), Escape or a press elsewhere cancels. Units are the dial's:
+degrees, metres, knots. While it is open the window gives the keys to the HUD
+(`hud_pointer`), not the key table. The periscope views blur
 the 3D scene (not the interface) while the scope travels or the boat is above the blur
 speed (`Renderer::set_scene_blur`, a 17-tap blur in the tonemap pass).
 
-Tests: `tests/it/real_ui_hud.rs` (ignored, real data): `real_ui_hud_tdc_pattern_dials`
+Tests: unit `hud::dial_entry` (double-click timing, typed range set and clamped, Escape;
+the units' parsing). `tests/it/real_ui_hud.rs` (ignored, real data): `real_ui_hud_tdc_pattern_dials`
 (FaT/LuT button → pattern dials, straight-run click → `AttackCommand`, all sets);
 `real_ui_hud_tdc_salvo_switch` (switch press → salvo, the salvo knob replaces the single
 knob, knob → preset, press → single; all sets); three

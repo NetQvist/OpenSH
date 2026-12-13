@@ -26,6 +26,7 @@ shows); the 3D view keeps running underneath. Sources: `notes/manual/sensors-and
 | `map/font.rs` | `ChartFont`: the original's bitmap fonts (`FPCond12` labels, `FPPencil12` tools) drawn scaled on the canvas |
 | `map/grid.rs` | Naval grid (`opensh_campaign::grid`): lines in three strengths, labels by zoom; the fine net of the close zooms; prime meridian and equator |
 | `map/contacts.rs` | `ContactBook`: the crew's contacts with the time of their last fix; grouping |
+| `map/sites.rs` | The land sites' marks and their designation as the deck gun's target |
 | `map/draw.rs` | `Canvas`: anti-aliased lines, circles, discs, convex polygons, text over an RGBA image |
 
 **Geometry.** Map positions are mission-frame plane points (east, north) in metres; the
@@ -203,6 +204,16 @@ newest measurement: a line starting at the boat as `TdcCommand::Bearing` + `Rang
 as `AngleOnBow`, a timed speed as `TargetSpeed` plus its course as the AOB at the TDC's
 current bearing (the TDC stores the course). With the optic input on, the optic overrides
 the bearing. While a map is open, Ctrl+key never falls through to the plain-key orders.
+
+**Land targets** (`map/sites.rs`, *ours*: the original's way of designating a shore target
+is not observed). Both maps mark the land sites of the snapshot (`Snapshot.land`: batteries
+and flak a filled square, searchlights a ring, structures a hollow square, in the side's
+colour, faded once destroyed). With no tool in hand a click within 12 px of a site that is
+not destroyed and not the own side's orders the deck gun to engage it
+(`GunCommand::TargetSite` for `GunStation::Deck`, the log line "Deck gun: land target
+designated"); the designated site is circled until it is destroyed or gone. The gun then
+lays on it within its range and the visibility (`simulation/land-defences.md`, "Shooting at
+sites"); structures are engaged only so. Test `a_click_picks_the_nearest_live_enemy_site`.
 
 **Open / differs from the original.** The original's grid beyond AN: other large squares
 are irregular too (stepped outlines along coasts, BG and BH elsewhere), only some carry the

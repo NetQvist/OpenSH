@@ -241,11 +241,41 @@ pub struct AirType {
     pub anti_submarine: bool,
 }
 
+/// Ship types that are carriers: the cfg `UnitType` of escort carriers (8) and carriers
+/// (9) (*data*: the roster's type names; the carriers' cfgs carry `[AirGroup N]` lists).
+pub const CARRIER_TYPES: [i32; 2] = [8, 9];
+/// Session keys of carriers start here (land bases count from 0), so a carrier's launch
+/// key and rolls never meet a land base's.
+pub const CARRIER_KEY: u32 = 1 << 24;
+
+/// A carrier at sea in the tactical bubble, as an air base for the sessions
+/// ([`AirPatrols::update_with_carriers`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CarrierAtSea {
+    /// The simulation's unit number (`UnitId.0`): the aircraft's home to recover on.
+    pub unit: u32,
+    /// Unit name.
+    pub name: String,
+    /// Class (`ClassName`).
+    pub class: String,
+    /// Country folder.
+    pub origin: String,
+    /// Side code (1 Allies, 2 Axis, 0 neutral).
+    pub side: i64,
+    /// Where it is now (map metres).
+    pub position: WorldPos,
+    /// Crew rating 0..4 (the base rating).
+    pub rating: i64,
+}
+
 /// The air cover of a campaign: bases, aircraft types and the strike settings.
 #[derive(Debug, Clone, Default)]
 pub struct AirCover {
     /// Air bases (layer order).
     pub bases: Vec<AirBase>,
+    /// Carriers' dated squadron lists by lower-case class name (`data/Sea/*/*.cfg` of
+    /// [`CARRIER_TYPES`] with `[AirGroup N]` lists, *data*).
+    pub carriers: BTreeMap<String, Vec<AirGroupList>>,
     /// Aircraft types by lower-case class name.
     pub types: BTreeMap<String, AirType>,
     /// `AirStrike.cfg`.
@@ -274,6 +304,29 @@ impl AirCover {
                 lists.insert(class.trim().to_ascii_lowercase(), groups);
             }
         }
+        let mut carriers: BTreeMap<String, Vec<AirGroupList>> = BTreeMap::new();
+        for e in vfs.files_in("data/Sea") {
+            if e.extension() != "cfg" || e.path.split('/').count() != 4 {
+                continue;
+            }
+            let Ok(bytes) = vfs.read(&e.path) else {
+                continue;
+            };
+            let ini = Ini::parse(&bytes, Comments::Inline);
+            let (Some(class), Some(kind)) = (
+                ini.get("Unit", "ClassName"),
+                ini.section("Unit").and_then(|s| s.get_f64("UnitType")),
+            ) else {
+                continue;
+            };
+            if !CARRIER_TYPES.contains(&(kind as i32)) {
+                continue;
+            }
+            let groups = parse_air_groups(&bytes);
+            if !groups.is_empty() {
+                carriers.insert(class.trim().to_ascii_lowercase(), groups);
+            }
+        }
         let mut bases = Vec::new();
         for g in campaign.land_groups().chain(campaign.scripted_groups()) {
             for su in &g.units {
@@ -298,8 +351,12 @@ impl AirCover {
         }
         let catalog = UnitCatalog::build(vfs);
         let mut types = BTreeMap::new();
-        for b in &bases {
-            for g in &b.groups {
+        let all_groups = bases
+            .iter()
+            .flat_map(|b| b.groups.iter())
+            .chain(carriers.values().flatten());
+        {
+            for g in all_groups {
                 for s in &g.squadrons {
                     let key = s.class.to_ascii_lowercase();
                     if types.contains_key(&key) {
@@ -325,13 +382,44 @@ impl AirCover {
                 }
             }
         }
-        tracing::info!(bases = bases.len(), types = types.len(), "air cover loaded");
+        tracing::info!(
+            bases = bases.len(),
+            carriers = carriers.len(),
+            types = types.len(),
+            "air cover loaded"
+        );
         Self {
             bases,
+            carriers,
             types,
             settings: AirStrikeSettings::load(vfs),
             sides: Some(campaign.roster().clone()),
         }
+    }
+
+    /// True if ships of class `class` are carriers with squadrons.
+    pub fn is_carrier(&self, class: &str) -> bool {
+        self.carriers
+            .contains_key(&class.trim().to_ascii_lowercase())
+    }
+
+    /// A carrier at sea as an air base: its class's squadron lists, always in being, at
+    /// its present place (`None` for a class that is no carrier).
+    pub fn carrier_base(&self, c: &CarrierAtSea) -> Option<AirBase> {
+        let groups = self.carriers.get(&c.class.trim().to_ascii_lowercase())?;
+        Some(AirBase {
+            name: c.name.clone(),
+            class: c.class.clone(),
+            origin: c.origin.clone(),
+            file_side: c.side,
+            position: c.position,
+            rating: c.rating,
+            window: Window {
+                entry: CampaignTime(i64::MIN),
+                exit: CampaignTime(i64::MAX),
+            },
+            groups: groups.clone(),
+        })
     }
 
     /// The side of a base on `date` (`DefSide.cfg`, else the file's).
@@ -419,13 +507,18 @@ pub struct AirLaunch {
     pub search_at: WorldPos,
     /// Chance the session rolled against.
     pub chance: f64,
+    /// The carrier it flies from (the simulation's unit number), if a carrier's: it lands
+    /// on her again (`opensh_sim::air::AirState::set_carrier`).
+    pub carrier: Option<u32>,
 }
 
 impl AirLaunch {
     /// The launch as a mission group for `opensh_sim::mission::spawn_group`: the aircraft
     /// at its base, [`PATROL_HEIGHT`], heading for the search point (its one waypoint; it
     /// searches there and flies home when its fuel runs low), and the base itself
-    /// (`Type` 406: not spawned, registered as the aircraft's home, `air.bases`).
+    /// (`Type` 406: not spawned, registered as the aircraft's home, `air.bases`). A
+    /// carrier's aircraft comes without the base: its home is the carrier, set after the
+    /// spawn.
     pub fn to_mis_group(&self) -> MisGroup {
         let [blong, blat, _] = self.base.position.to_mission();
         let [slong, slat, _] = self.search_at.to_mission();
@@ -451,6 +544,7 @@ impl AirLaunch {
             }],
             ..MisUnit::default()
         };
+        let aircraft_name = aircraft.name.clone();
         let base = MisUnit {
             section: format!("Campaign air base {}", self.base.name),
             name: self.base.name.clone(),
@@ -463,10 +557,15 @@ impl AirLaunch {
             crew_rating: self.base.rating,
             ..MisUnit::default()
         };
+        let units = if self.carrier.is_some() {
+            vec![aircraft]
+        } else {
+            vec![aircraft, base]
+        };
         MisGroup {
             name,
-            command_unit_name: aircraft.name.clone(),
-            units: vec![aircraft, base],
+            command_unit_name: aircraft_name,
+            units,
         }
     }
 }
@@ -546,6 +645,24 @@ impl AirPatrols {
         target: WorldPos,
         player_side: i64,
     ) -> Vec<AirLaunch> {
+        self.update_with_carriers(cover, t, target, player_side, &[])
+    }
+
+    /// [`Self::update`] with the carriers at sea in the bubble as more air bases: each
+    /// session rolls for them as for a land base (the same chance, from their present
+    /// place), and their launches carry [`AirLaunch::carrier`].
+    pub fn update_with_carriers(
+        &mut self,
+        cover: &AirCover,
+        t: CampaignTime,
+        target: WorldPos,
+        player_side: i64,
+        carriers: &[CarrierAtSea],
+    ) -> Vec<AirLaunch> {
+        let at_sea: Vec<(u32, AirBase)> = carriers
+            .iter()
+            .filter_map(|c| Some((c.unit, cover.carrier_base(c)?)))
+            .collect();
         let every = (cover.settings.session_seconds / 60.0).max(1.0);
         let now = (t.0 as f64 / every).floor() as i64;
         let Some(last) = self.last else {
@@ -557,7 +674,7 @@ impl AirPatrols {
         let mut out = Vec::new();
         for session in first..=now {
             let ts = CampaignTime((session as f64 * every).round() as i64);
-            out.extend(self.session(cover, session, ts, target, player_side));
+            out.extend(self.session(cover, session, ts, target, player_side, &at_sea));
             for v in &mut self.increase {
                 *v = (*v - cover.settings.attenuation).max(0.0);
             }
@@ -572,11 +689,20 @@ impl AirPatrols {
         t: CampaignTime,
         target: WorldPos,
         player_side: i64,
+        carriers: &[(u32, AirBase)],
     ) -> Vec<AirLaunch> {
         let date = t.date_code();
         let night = is_night(t, target.to_geo());
         let mut out = Vec::new();
-        for (i, base) in cover.bases.iter().enumerate() {
+        let land = cover
+            .bases
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (i as u32, None, b));
+        let sea = carriers
+            .iter()
+            .map(|(unit, b)| (CARRIER_KEY + unit, Some(*unit), b));
+        for (i, carrier, base) in land.chain(sea) {
             if !base.window.contains(t) {
                 continue;
             }
@@ -610,7 +736,7 @@ impl AirPatrols {
             let (de, dn) = pick.in_disc(DETECTION_RADIUS);
             let [e, n, _] = target.to_mission();
             out.push(AirLaunch {
-                key: (session, i as u32),
+                key: (session, i),
                 at: t,
                 base: base.clone(),
                 side,
@@ -618,6 +744,7 @@ impl AirPatrols {
                 unit_type: ty.unit_type,
                 search_at: WorldPos::from_mission(e + de, n + dn, 0.0),
                 chance,
+                carrier,
             });
         }
         out
@@ -692,6 +819,7 @@ mod tests {
         );
         AirCover {
             bases: vec![base],
+            carriers: BTreeMap::new(),
             types,
             settings: AirStrikeSettings::default(),
             sides: None,
@@ -739,5 +867,57 @@ mod tests {
         assert_eq!(g.units[1].type_code, AIR_BASE_TYPE);
         let search = a[0].search_at;
         assert!(search.horizontal_distance(target) <= DETECTION_RADIUS + 1.0);
+    }
+
+    #[test]
+    fn a_carrier_at_sea_launches_and_is_the_aircraft_home() {
+        let mut c = cover();
+        c.bases.clear();
+        c.carriers.insert(
+            "cvebogue".into(),
+            vec![AirGroupList {
+                start: 0,
+                end: u32::MAX,
+                squadrons: vec![Squadron {
+                    class: "Patrol".into(),
+                    count: 18,
+                }],
+            }],
+        );
+        let target = WorldPos::from_geo(GeoPos::new(-30.0, 50.0, 0.0));
+        let carrier = CarrierAtSea {
+            unit: 12,
+            name: "Bogue".into(),
+            class: "CVEBogue".into(),
+            origin: "US".into(),
+            side: 1,
+            position: WorldPos::from_geo(GeoPos::new(-30.2, 50.1, 0.0)),
+            rating: 3,
+        };
+        assert!(c.is_carrier("CVEBogue") && !c.is_carrier("Base"));
+        let mut p = AirPatrols::new(5);
+        let t0 = CampaignTime::from_ymd_hm(1943, 6, 1, 0, 0).unwrap();
+        p.update_with_carriers(&c, t0, target, 2, std::slice::from_ref(&carrier));
+        let mut all = Vec::new();
+        for h in 1..=24 {
+            let t = t0.plus_minutes(60.0 * f64::from(h));
+            all.extend(p.update_with_carriers(&c, t, target, 2, std::slice::from_ref(&carrier)));
+        }
+        assert!(!all.is_empty());
+        assert!(
+            all.iter()
+                .all(|l| l.carrier == Some(12) && l.key.1 == CARRIER_KEY + 12)
+        );
+        let g = all[0].to_mis_group();
+        assert_eq!(g.units.len(), 1, "no land base for a carrier's aircraft");
+        // A friendly carrier never launches at the player; without carriers nothing.
+        let mut q = AirPatrols::new(5);
+        q.update_with_carriers(&c, t0, target, 1, std::slice::from_ref(&carrier));
+        let t = t0.plus_minutes(60.0 * 24.0);
+        assert!(
+            q.update_with_carriers(&c, t, target, 1, std::slice::from_ref(&carrier))
+                .is_empty()
+        );
+        assert!(AirPatrols::new(5).update(&c, t, target, 2).is_empty());
     }
 }

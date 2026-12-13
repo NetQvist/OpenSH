@@ -94,7 +94,7 @@
 | | C, E | Crash_dive, Emergency_surface |
 | | J | Deploy_decoys |
 | | Z, X | Toggle_silent_running, Toggle_snorkel |
-| Free camera | arrows, with Shift (fast) / Ctrl (slow) | To_left/right/up/down (look), Move_forward/backward, Strafe, Rot_ |
+| Free camera | arrows, with Shift (fast) / Ctrl (slow look, strafe) | To_left/right/up/down (look), Move_forward/backward, Strafe, Rot_ |
 | | keypad 8/2, 4/6, 7/1, 9/3 | move forward/back, rotate left/right, strafe up/down, rotate up/down |
 | | Home, End | Strafe_up, Strafe_down |
 
@@ -136,6 +136,20 @@ running rig/secure, hydrophone volume, sonar ping, radar controls.
   periscope, `GoBack` of the interior cameras points to `Command_room_free_camera`, more `MnID`s.
 - GWX: 297 sections (9 new: the officer `_end` commands, `Rise_UZO`/`Lower_whole_UZO`, `Request_New_grid`),
   22 key differences, plus `Commands_fr.cfg` and a German file; Ctrl+C `Get_depth_under_sub_keel`.
+
+## Which file and the mouse flags
+- The file's language: the settings file the original writes for the player (a `main.cfg`
+  in the player's own folder, one captured in the stock set's assets outside `data/`) has
+  `[SETTINGS] KeybLanguage=0` beside `TextsLanguage` and `VoicesLanguage`; the packs'
+  `data/Cfg/Main.cfg` has only the latter two (all 0). Read as an index in the
+  `Localization.cfg` order (0 English, 1 German, 2 French), as the other two (Likely). Files
+  per set: stock en, de; OAE en; GWX en, de, fr.
+- The free-camera arrow keys are split by the mouse flags: plain Left/Right are `Rot_left` /
+  `Rot_right` with `n` (mouse not captured) and `Strafe_left` / `Strafe_right` with `m`
+  (captured); Ctrl+Left/Right strafe too. Up/Down are `Move_forward` / `Move_backward` with
+  and without Ctrl; the `_fast` commands take Shift. Only free-camera commands carry `m`/`n`
+  in all three sets. Key codes `0xB0` / `0xB1` on some movement commands are not keyboard
+  keys of the table above (meaning Unknown).
 
 ## Open questions
 - Which commands are shown in the in-game help pages beyond the navigation page (only that page was

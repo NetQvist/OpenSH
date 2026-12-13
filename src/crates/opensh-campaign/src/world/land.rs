@@ -1,8 +1,8 @@
-//! The land layer's defences as sites for the simulation (`opensh_sim::land`): every land
-//! unit of a streamed group becomes a [`LandSiteSpec`] at its mission-frame position; the
-//! simulation keeps those with guns or a searchlight (coastal bunkers, AA platforms,
-//! searchlights; *data*: their `.eqp` and the class) and drops the rest (bases, houses,
-//! lighthouses).
+//! The land layer's units as sites for the simulation (`opensh_sim::land`): every land
+//! unit of a streamed group but the bases becomes a [`LandSiteSpec`] at its mission-frame
+//! position with its heading; the simulation makes those with guns or a searchlight
+//! defences (coastal bunkers, AA platforms, searchlights; *data*: their `.eqp` and the
+//! class) and the rest structures (houses, a village, lighthouses: drawn and hittable).
 
 use glam::DVec3;
 use opensh_core::coords::WorldPos;
@@ -39,6 +39,7 @@ pub fn site_specs(group: &SpawnGroup, origin: WorldPos) -> Vec<LandSiteSpec> {
                 class: u.class.clone(),
                 side: sim_side(u.side),
                 position: DVec3::new(d.x, 0.0, d.z),
+                heading: u.heading_deg.to_radians().rem_euclid(std::f64::consts::TAU),
                 crew_rating: u.crew_rating,
                 loadout: u.loadout.clone(),
                 group: tag,

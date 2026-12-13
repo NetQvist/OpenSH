@@ -336,10 +336,39 @@ impl Game {
         self.hud.dirty = true;
     }
 
-    /// Mouse input to the original HUD first; true if it took the event (then the camera,
-    /// map and screens do not see it).
+    /// Mouse input to the original HUD first, and the keys while a TDC dial takes a typed
+    /// value (`opensh_ui::hud` `dial_entry`); true if it took the event (then the camera,
+    /// map, screens and key table do not see it).
     pub(super) fn hud_pointer(&mut self, event: &WindowEvent) -> bool {
         use opensh_ui::screens::Input;
+        if let WindowEvent::KeyboardInput { event: key, .. } = event
+            && self
+                .hud
+                .ghud
+                .as_ref()
+                .is_some_and(|g| g.hud.dial_entry_open())
+        {
+            if key.state == ElementState::Pressed {
+                use opensh_ui::state::Key as UiKey;
+                let input = match &key.logical_key {
+                    WKey::Named(NamedKey::Escape) => Some(Input::Key(UiKey::Escape)),
+                    WKey::Named(NamedKey::Enter) => Some(Input::Key(UiKey::Enter)),
+                    WKey::Named(NamedKey::Backspace) => Some(Input::Key(UiKey::Backspace)),
+                    _ => key
+                        .text
+                        .as_ref()
+                        .filter(|t| !t.chars().any(char::is_control))
+                        .map(|t| Input::Text(t.to_string())),
+                };
+                if let Some(input) = input {
+                    self.hud_input(input);
+                }
+                self.hud.dirty = true;
+                return true;
+            }
+            // Releases go on to the held-key tracking.
+            return false;
+        }
         let at =
             |p: Option<PhysicalPosition<f64>>| p.map_or((0.0, 0.0), |p| (p.x as f32, p.y as f32));
         match event {

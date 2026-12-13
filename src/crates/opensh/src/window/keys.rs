@@ -306,13 +306,7 @@ impl Game {
         {
             return Some(GameSignal::None);
         }
-        // The free camera takes its movement keys (moved every frame while held).
-        if self.view.mode == ViewMode::Free
-            && !self.map.is_open()
-            && crate::game_hud::is_free_camera_key(code)
-        {
-            return Some(GameSignal::None);
-        }
+        // (The free camera's movement keys never get here: `Game::key` keeps them.)
         None
     }
 

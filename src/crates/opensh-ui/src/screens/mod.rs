@@ -13,6 +13,7 @@
 pub mod academy;
 pub mod career;
 pub mod career_desk;
+pub mod controls;
 pub mod debrief;
 pub mod frontend;
 pub mod museum;
@@ -66,6 +67,10 @@ pub enum Input {
     Text(String),
     /// An editing key; [`Key::Escape`] outside an edit box goes back.
     Key(Key),
+    /// A key pressed, by its name in the key overrides file (`Shift+F5`, `A`; sent for
+    /// every key with a name, besides [`Input::Text`] and [`Input::Key`]): the controls
+    /// page's key capture ([`Screen::chord`]).
+    Chord(String),
     /// Time passed (animations).
     Tick(f32),
 }
@@ -117,6 +122,9 @@ pub enum Action {
     EndPatrolAtPort,
     /// Something chosen that OpenSH does not have yet (saved careers, multiplayer, ...).
     NotAvailable(&'static str),
+    /// The controls page's new keys: per changed command (name as in the data), its keys
+    /// (names as in the overrides file), `None` for the data set's own keys.
+    KeysChanged(Vec<(String, Option<Vec<String>>)>),
 }
 
 /// The data the front end works on: settings, realism presets, mission list.
@@ -138,6 +146,8 @@ pub struct FrontEndData {
     /// pause menu's Exit Patrol then surrenders the boat instead of abandoning the mission
     /// ([`debrief::Leaving`]).
     pub detected: bool,
+    /// The key bindings the controls page edits ([`controls::KeyRow`]).
+    pub keys: Vec<controls::KeyRow>,
 }
 
 /// A modal message box (the layout's `Page message` group: title, text and up to four
@@ -274,6 +284,11 @@ pub trait Screen: std::fmt::Debug {
     /// Back (back button or Escape).
     fn back(&mut self, _cx: &mut ScreenCtx<'_>) -> Nav {
         Nav::Pop
+    }
+
+    /// A key pressed ([`Input::Chord`]); `Some`: the screen took it.
+    fn chord(&mut self, _cx: &mut ScreenCtx<'_>, _name: &str) -> Option<Nav> {
+        None
     }
 
     /// A pointer event before the items get it, for screens that drag things (the
@@ -517,6 +532,15 @@ impl ScreenStack {
             self.handle_dialog(ui, input, &mut actions);
             return actions;
         }
+        if let Input::Chord(name) = &input {
+            if let Some(nav) = self
+                .with_top(ui, &mut actions, |s, cx| s.chord(cx, name))
+                .flatten()
+            {
+                self.apply(ui, nav, &mut actions);
+            }
+            return actions;
+        }
         let pointer = match input {
             Input::PointerDown { x, y } => Some((PointerPhase::Down, x, y)),
             Input::PointerMoved { x, y } => Some((PointerPhase::Moved, x, y)),
@@ -566,7 +590,7 @@ impl ScreenStack {
                     return actions;
                 }
                 Input::Key(k) => st.key(*k),
-                Input::Tick(_) => None,
+                Input::Tick(_) | Input::Chord(_) => None,
             }
         };
         self.placed = placed;

@@ -14,10 +14,21 @@
 //! `Report_compressed_air_level` (Ctrl+Shift+A), the questions of his report dials
 //! ([`OWN_COMMANDS`]); their default chords are free in all three sets' files.
 //!
+//! The file's language follows the settings' keyboard language (`[Languages] Keyboard`,
+//! whose default is the data's own `Main.cfg [SETTINGS] KeybLanguage`, else its
+//! `TextsLanguage`: [`data_language`]); a set without that language's file uses English.
+//!
+//! Keys with the data's mouse flags (`m`: only while the mouse is captured, `n`: only while
+//! it is not) apply only in that state; OpenSH's mouse is captured while the left button
+//! drags the view (ours). The free camera's movement (the data's `Move_*`, `Strafe_*`,
+//! `Rot_*` commands) comes from the same table ([`KeyMap::free_move`]).
+//!
 //! Overrides: `keys.ini` in the folder of the settings file (`OPENSH_CONFIG`), one line
 //! `Command=Key, Key, ...` (command names as in the data, any case; keys like `F5`,
-//! `Shift+F9`, `Ctrl+PageUp`, `A`, `Numpad4`; an empty list unbinds the command). A listed
-//! command's keys replace the set's. `;` starts a comment.
+//! `Shift+F9`, `Ctrl+PageUp`, `A`, `Numpad4`, `Mouse+Left` (only while the mouse is
+//! captured), `NoMouse+Left` (only while it is not); an empty list unbinds the command). A
+//! listed command's keys replace the set's. `;` starts a comment. The options' controls page
+//! writes it ([`write_overrides`]).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -42,6 +53,76 @@ const fn chord(code: K, shift: bool, ctrl: bool) -> Chord {
     Chord { code, shift, ctrl }
 }
 
+/// A chord with the data's mouse condition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Binding {
+    /// The chord.
+    pub chord: Chord,
+    /// `Some(true)`: only while the mouse is captured (flag `m`); `Some(false)`: only
+    /// while it is not (`n`); `None`: always.
+    pub mouse: Option<bool>,
+}
+
+impl Binding {
+    const fn always(chord: Chord) -> Self {
+        Self { chord, mouse: None }
+    }
+}
+
+/// One command of the table: its name (lower case), the data's string id of its text
+/// (`Str`) and its keys.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Command {
+    /// The name, lower case.
+    pub name: String,
+    /// The data's name as written (for `keys.ini`).
+    pub display: String,
+    /// The menu string of the command's text, if the data gives one.
+    pub text: Option<u32>,
+    /// The keys.
+    pub keys: Vec<Binding>,
+}
+
+/// A free-camera axis of the data's movement commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Axis {
+    Forward,
+    Strafe,
+    Rise,
+    Turn,
+    Tilt,
+}
+
+/// The free-camera movement of a command: axis, direction, fast (Shift's variants).
+fn free_axis(name: &str) -> Option<(Axis, f64, bool)> {
+    let (base, fast) = match name.strip_suffix("_fast") {
+        Some(b) => (b, true),
+        None => (name, false),
+    };
+    let (axis, sign) = match base {
+        "move_forward" => (Axis::Forward, 1.0),
+        "move_backward" => (Axis::Forward, -1.0),
+        "strafe_right" => (Axis::Strafe, 1.0),
+        "strafe_left" => (Axis::Strafe, -1.0),
+        "strafe_up" => (Axis::Rise, 1.0),
+        "strafe_down" => (Axis::Rise, -1.0),
+        "rot_right" => (Axis::Turn, 1.0),
+        "rot_left" => (Axis::Turn, -1.0),
+        "rot_up" => (Axis::Tilt, 1.0),
+        "rot_down" => (Axis::Tilt, -1.0),
+        _ => return None,
+    };
+    Some((axis, sign, fast))
+}
+
+/// Whether OpenSH implements a command (the remapping page lists these).
+pub fn implemented(name: &str) -> bool {
+    canonical(name).is_some()
+        || orders(name).is_some()
+        || free_axis(name).is_some()
+        || op(name).is_some()
+}
+
 /// What a chord does after the table.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Resolved {
@@ -51,8 +132,30 @@ pub enum Resolved {
     Orders(Vec<Action>),
     /// Do nothing (the set moved this key's command elsewhere).
     Drop,
+    /// A game operation.
+    Op(KeyOp),
+    /// Give these orders, then handle this chord.
+    Then(Vec<Action>, Chord),
+    /// A key the screens and dialogs also use (Enter, Space) whose command the set moved
+    /// or replaced: an open screen (the stadimeter, the recognition manual, the crew
+    /// screen, the contact dialog) takes the chord; otherwise this is done.
+    Screen(Chord, Box<Resolved>),
+}
+
+/// Game operations the table's commands ask for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum KeyOp {
     /// Ask the chief engineer for a supply report (OpenSH's own commands).
     Report(SupplyReport),
+    /// The navigator reports the water under the keel (`Report_depth_under_keel`, GWX's
+    /// `Get_depth_under_sub_keel`).
+    DepthUnderKeel,
+    /// The radio man sends a weather report (`Send_weather_report`).
+    WeatherReport,
+    /// The weapons officer's solution to the TDC (GWX's `WP_Solution_to_target`).
+    OfficerSolution,
+    /// Time compression back to ×1 (the packs' `Time_compr_normal`).
+    CompressionNormal,
 }
 
 /// OpenSH's own commands: name, what they do and their default chord (Ctrl+Shift with a
@@ -66,6 +169,20 @@ const OWN_COMMANDS: [(&str, SupplyReport, K); 3] = [
         K::KeyA,
     ),
 ];
+
+/// The game operation of a command.
+fn op(name: &str) -> Option<KeyOp> {
+    if let Some((_, r, _)) = OWN_COMMANDS.iter().find(|(n, _, _)| *n == name) {
+        return Some(KeyOp::Report(*r));
+    }
+    Some(match name {
+        "report_depth_under_keel" | "get_depth_under_sub_keel" => KeyOp::DepthUnderKeel,
+        "send_weather_report" => KeyOp::WeatherReport,
+        "wp_solution_to_target" => KeyOp::OfficerSolution,
+        "time_compr_normal" => KeyOp::CompressionNormal,
+        _ => return None,
+    })
+}
 
 /// The handler's key (the stock default) of every command OpenSH implements.
 fn canonical(name: &str) -> Option<Chord> {
@@ -134,6 +251,11 @@ fn canonical(name: &str) -> Option<Chord> {
         "toggle_silent_running" => (K::KeyZ, false, false),
         "toggle_snorkel" => (K::KeyX, false, false),
         "lock_guns_target" => (K::Space, false, false),
+        // The radar page (stock's `Toggle_radar_view`, the packs' `Radar_view`).
+        "toggle_radar_view" | "radar_view" => (K::KeyR, false, false),
+        // GWX's UZO up / down: the UZO view, and back to the bridge (ours).
+        "rise_uzo" => (K::KeyU, false, false),
+        "lower_whole_uzo" => (K::F4, false, false),
         _ => return None,
     };
     Some(chord(code, shift, ctrl))
@@ -141,12 +263,21 @@ fn canonical(name: &str) -> Option<Chord> {
 
 /// Pack commands with no handler key: the orders they give.
 fn orders(name: &str) -> Option<Vec<Action>> {
+    use crate::guns_ui::GunAction as G;
+    use opensh_sim::guns::{FireMode, GunStation::Deck, GunStation::Flak};
+    let gun = |list: Vec<G>| list.into_iter().map(Action::Gun).collect();
     Some(match name {
         "radar_turn_off" => vec![Action::Radar(Some(false))],
         "radar_one_sweep" => vec![Action::Radar(Some(true))],
         "radar_continuous_sweep" => vec![Action::Radar(Some(true)), Action::RadarFocus(false)],
         "rise_snorkel" => vec![Action::Snorkel(Some(true))],
         "lower_snorkel" => vec![Action::Snorkel(Some(false))],
+        "dguns_fire_at_will" => gun(vec![G::Target(Deck), G::Mode(Deck, FireMode::FireAtWill)]),
+        "dguns_hold_fire" => gun(vec![G::Mode(Deck, FireMode::Hold)]),
+        "dguns_update_target" => gun(vec![G::Target(Deck)]),
+        "aaguns_fire_at_will" => gun(vec![G::Target(Flak), G::Mode(Flak, FireMode::FireAtWill)]),
+        "aaguns_hold_fire" => gun(vec![G::Mode(Flak, FireMode::Hold)]),
+        "aaguns_update_target" => gun(vec![G::Target(Flak)]),
         _ => return None,
     })
 }
@@ -158,7 +289,16 @@ const ALWAYS_PASS: [K; 2] = [K::Enter, K::Space];
 /// The key table.
 #[derive(Debug, Default, Clone)]
 pub struct KeyMap {
+    /// Chords that always apply.
     bound: HashMap<Chord, Resolved>,
+    /// Chords with a mouse condition (`m`: `true`, `n`: `false`); checked first.
+    mouse_bound: HashMap<(Chord, bool), Resolved>,
+    /// The free camera's movement keys: axis, direction, fast, key.
+    free: Vec<(Axis, f64, bool, Binding)>,
+    /// The commands OpenSH implements with the set's keys (before the overrides).
+    defaults: Vec<Command>,
+    /// The same with the user's overrides.
+    commands: Vec<Command>,
 }
 
 /// The windows virtual-key code of the data's files as a key.
@@ -323,36 +463,132 @@ fn name_key(name: &str) -> Option<K> {
     })
 }
 
-/// A chord in the overrides file: `Ctrl+Shift+F5`.
-fn parse_chord(text: &str) -> Option<Chord> {
-    let (mut shift, mut ctrl) = (false, false);
+/// A key in the overrides file: `Ctrl+Shift+F5`, `Mouse+Left`, `NoMouse+Numpad4`.
+pub fn parse_binding(text: &str) -> Option<Binding> {
+    let (mut shift, mut ctrl, mut mouse) = (false, false, None);
     let mut rest = text.trim();
     loop {
         let lower = rest.to_ascii_lowercase();
-        if let Some(r) = lower.strip_prefix("shift+") {
-            shift = true;
-            rest = &rest[rest.len() - r.len()..];
+        let (r, what) = if let Some(r) = lower.strip_prefix("shift+") {
+            (r, 0)
         } else if let Some(r) = lower.strip_prefix("ctrl+") {
-            ctrl = true;
-            rest = &rest[rest.len() - r.len()..];
+            (r, 1)
+        } else if let Some(r) = lower.strip_prefix("mouse+") {
+            (r, 2)
+        } else if let Some(r) = lower.strip_prefix("nomouse+") {
+            (r, 3)
         } else {
             break;
+        };
+        match what {
+            0 => shift = true,
+            1 => ctrl = true,
+            2 => mouse = Some(true),
+            _ => mouse = Some(false),
         }
+        rest = &rest[rest.len() - r.len()..];
     }
-    Some(chord(name_key(rest)?, shift, ctrl))
+    Some(Binding {
+        chord: chord(name_key(rest)?, shift, ctrl),
+        mouse,
+    })
 }
 
-/// One command's bindings from the data's file: `(lower-case name, chords)`; keys the engine
-/// has no name for are left out.
-fn parse_commands(text: &str) -> Vec<(String, Vec<Chord>)> {
-    let mut out: Vec<(String, Vec<Chord>)> = Vec::new();
+/// A key's name as the overrides file writes it (`F5`, `A`, `PageUp`, `Numpad4`, ...).
+fn key_name(code: K) -> String {
+    if let Some(i) = FKEYS.iter().position(|&k| k == code) {
+        return format!("F{}", i + 1);
+    }
+    if let Some(i) = LETTERS.iter().position(|&k| k == code) {
+        return char::from(b'A' + i as u8).to_string();
+    }
+    if let Some(i) = DIGITS.iter().position(|&k| k == code) {
+        return i.to_string();
+    }
+    if let Some(i) = NUMPAD.iter().position(|&k| k == code) {
+        return format!("Numpad{i}");
+    }
+    match code {
+        K::NumpadAdd => "NumpadAdd",
+        K::NumpadSubtract => "NumpadSubtract",
+        K::NumpadMultiply => "NumpadMultiply",
+        K::NumpadEnter => "NumpadEnter",
+        K::Enter => "Enter",
+        K::Space => "Space",
+        K::Tab => "Tab",
+        K::Backspace => "Backspace",
+        K::Insert => "Insert",
+        K::Delete => "Delete",
+        K::Home => "Home",
+        K::End => "End",
+        K::PageUp => "PageUp",
+        K::PageDown => "PageDown",
+        K::ArrowUp => "Up",
+        K::ArrowDown => "Down",
+        K::ArrowLeft => "Left",
+        K::ArrowRight => "Right",
+        K::Comma => "Comma",
+        K::Period => "Period",
+        K::Slash => "Slash",
+        K::Semicolon => "Semicolon",
+        K::Quote => "Quote",
+        K::BracketLeft => "BracketLeft",
+        K::BracketRight => "BracketRight",
+        K::Backquote => "Backquote",
+        K::Minus => "Minus",
+        K::Equal => "Equal",
+        K::Backslash => "Backslash",
+        K::ScrollLock => "ScrollLock",
+        K::PrintScreen => "PrintScreen",
+        _ => return format!("{code:?}"),
+    }
+    .to_string()
+}
+
+/// A binding as the overrides file writes it ([`parse_binding`] reads it back).
+pub fn binding_name(b: Binding) -> String {
+    let mut out = String::new();
+    match b.mouse {
+        Some(true) => out += "Mouse+",
+        Some(false) => out += "NoMouse+",
+        None => {}
+    }
+    if b.chord.ctrl {
+        out += "Ctrl+";
+    }
+    if b.chord.shift {
+        out += "Shift+";
+    }
+    out + &key_name(b.chord.code)
+}
+
+/// A pressed key as a binding (the controls page's capture), `None` for a key the
+/// overrides file has no name for (modifiers alone, Escape, Print Screen).
+pub fn pressed(code: K, shift: bool, ctrl: bool) -> Option<Binding> {
+    if matches!(code, K::Escape | K::PrintScreen) {
+        return None;
+    }
+    let b = Binding::always(chord(code, shift, ctrl));
+    let name = key_name(code);
+    name_key(&name).is_some().then_some(b)
+}
+
+/// The data file's commands: name, text and keys (keys the engine has no name for are
+/// left out; the `m` / `n` mouse flags kept).
+fn parse_commands(text: &str) -> Vec<Command> {
+    let mut out: Vec<Command> = Vec::new();
     let mut in_cmd = false;
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('[') {
             in_cmd = line.to_ascii_lowercase().starts_with("[cmd");
             if in_cmd {
-                out.push((String::new(), Vec::new()));
+                out.push(Command {
+                    name: String::new(),
+                    display: String::new(),
+                    text: None,
+                    keys: Vec::new(),
+                });
             }
             continue;
         }
@@ -361,13 +597,12 @@ fn parse_commands(text: &str) -> Vec<(String, Vec<Chord>)> {
             continue;
         };
         let k = k.trim().to_ascii_lowercase();
+        let value = v.split(';').next().unwrap_or("").trim();
         if k == "name" {
-            cur.0 = v
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_ascii_lowercase();
+            cur.display = value.to_string();
+            cur.name = value.to_ascii_lowercase();
+        } else if k == "str" {
+            cur.text = value.parse().ok();
         } else if k.starts_with("key") && k[3..].bytes().all(|b| b.is_ascii_digit()) {
             let mut parts = v.splitn(3, ',');
             let code = parts.next().unwrap_or("").trim();
@@ -377,113 +612,397 @@ fn parse_commands(text: &str) -> Vec<(String, Vec<Chord>)> {
                 .or_else(|| code.strip_prefix("0X"))
                 .map_or_else(|| code.parse().ok(), |h| u32::from_str_radix(h, 16).ok());
             if let Some(code) = vk.and_then(vk_key) {
-                cur.1
-                    .push(chord(code, flags.contains('s'), flags.contains('c')));
+                let mouse = if flags.contains('m') {
+                    Some(true)
+                } else if flags.contains('n') {
+                    Some(false)
+                } else {
+                    None
+                };
+                cur.keys.push(Binding {
+                    chord: chord(code, flags.contains('s'), flags.contains('c')),
+                    mouse,
+                });
             }
         }
     }
-    out.retain(|(n, _)| !n.is_empty());
+    out.retain(|c| !c.name.is_empty());
     out
+}
+
+/// The override lines of a `keys.ini` text: `(lower-case name, name as written, keys)`.
+fn parse_overrides(text: &str) -> Vec<(String, String, Vec<Binding>)> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.split(';').next().unwrap_or("");
+            let (name, keys) = line.split_once('=')?;
+            let name = name.trim();
+            (!name.is_empty()).then(|| {
+                let keys = keys.split(',').filter_map(parse_binding).collect();
+                (name.to_ascii_lowercase(), name.to_string(), keys)
+            })
+        })
+        .collect()
+}
+
+/// The `keys.ini` text for `changed` commands (name as written, keys) over the `old`
+/// file's text: changed commands replace their lines, `None` keys remove a line (back to
+/// the set's keys); other lines and comments stay.
+pub fn write_overrides(old: &str, changed: &[(String, Option<Vec<Binding>>)]) -> String {
+    let mut out = String::new();
+    let mut done = vec![false; changed.len()];
+    for line in old.lines() {
+        let key = line
+            .split(';')
+            .next()
+            .and_then(|l| l.split_once('='))
+            .map(|(n, _)| n.trim().to_ascii_lowercase());
+        let hit = key.and_then(|k| changed.iter().position(|(n, _)| n.eq_ignore_ascii_case(&k)));
+        match hit {
+            Some(i) => {
+                if !done[i]
+                    && let Some(keys) = &changed[i].1
+                {
+                    out += &override_line(&changed[i].0, keys);
+                }
+                done[i] = true;
+            }
+            None => {
+                out += line;
+                out.push('\n');
+            }
+        }
+    }
+    if old.trim().is_empty() {
+        out = String::from(
+            "; OpenSH key overrides (Command=Key, Key; written by the controls page)\n",
+        );
+    }
+    for (i, (name, keys)) in changed.iter().enumerate() {
+        if !done[i]
+            && let Some(keys) = keys
+        {
+            out += &override_line(name, keys);
+        }
+    }
+    out
+}
+
+fn override_line(name: &str, keys: &[Binding]) -> String {
+    let keys: Vec<String> = keys.iter().map(|&b| binding_name(b)).collect();
+    format!("{name}={}\n", keys.join(", "))
+}
+
+/// The keyboard language the data is set to: `data/Cfg/Main.cfg [SETTINGS]`
+/// `KeybLanguage`, else `TextsLanguage`, an index into the data's language order
+/// (`Localization.cfg`: 0 English, 1 German, 2 French) as a settings code (`en`, `de`,
+/// `fr`); `None` when the data says nothing.
+pub fn data_language(vfs: &opensh_vfs::Vfs) -> Option<&'static str> {
+    let bytes = vfs.read("data/Cfg/Main.cfg").ok()?;
+    let ini = opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::LineOnly);
+    let index = ["KeybLanguage", "TextsLanguage"]
+        .iter()
+        .find_map(|k| ini.get("SETTINGS", k)?.trim().parse::<usize>().ok())?;
+    opensh_ui::settings::LANGUAGE_CODES.get(index).copied()
+}
+
+/// The data profile's key aliases (`[KEYS] Aliases=PackCommand:Command, ...`): a pack's
+/// command that does what a command OpenSH implements does.
+pub fn aliases(profile: &opensh_app::profile::ProfileSettings) -> Vec<(String, String)> {
+    profile
+        .get_list("KEYS", "Aliases")
+        .map(|r| r.value)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|a| {
+            let (from, to) = a.split_once(':')?;
+            Some((from.trim().to_string(), to.trim().to_string()))
+        })
+        .collect()
+}
+
+/// The path of the overrides file beside the settings file.
+pub fn overrides_path(settings_file: Option<&Path>) -> Option<std::path::PathBuf> {
+    settings_file
+        .and_then(Path::parent)
+        .map(|d| d.join("keys.ini"))
 }
 
 impl KeyMap {
     /// The table of a command file's text and the override file's text (`None`: none).
     pub fn build(commands: &str, overrides: Option<&str>) -> Self {
+        Self::build_with(commands, &[], overrides)
+    }
+
+    /// [`Self::build`] with the data profile's aliases (`[KEYS] Aliases`: a pack's
+    /// command that does what another command does, `(pack command, command)`).
+    pub fn build_with(
+        commands: &str,
+        aliases: &[(String, String)],
+        overrides: Option<&str>,
+    ) -> Self {
         let mut table = parse_commands(commands);
         // OpenSH's own commands on their default chords unless a file binds them.
         for (name, _, key) in OWN_COMMANDS {
-            if !table.iter().any(|(n, _)| n == name) {
-                table.push((name.to_string(), vec![chord(key, true, true)]));
+            if !table.iter().any(|c| c.name == name) {
+                table.push(Command {
+                    name: name.to_string(),
+                    display: own_display(name),
+                    text: None,
+                    keys: vec![Binding::always(chord(key, true, true))],
+                });
             }
         }
+        let defaults: Vec<Command> = table
+            .iter()
+            .filter(|c| implemented(&c.name))
+            .cloned()
+            .collect();
         if let Some(text) = overrides {
-            for line in text.lines() {
-                let line = line.split(';').next().unwrap_or("");
-                let Some((name, keys)) = line.split_once('=') else {
-                    continue;
-                };
-                let name = name.trim().to_ascii_lowercase();
-                if name.is_empty() {
-                    continue;
+            for (name, display, keys) in parse_overrides(text) {
+                match table.iter_mut().find(|c| c.name == name) {
+                    Some(c) => c.keys = keys,
+                    None => table.push(Command {
+                        name,
+                        display,
+                        text: None,
+                        keys,
+                    }),
                 }
-                let chords: Vec<Chord> = keys.split(',').filter_map(parse_chord).collect();
-                table.retain(|(n, _)| *n != name);
-                table.push((name, chords));
             }
         }
-        let mut bound = HashMap::new();
+        let alias = |name: &str| {
+            aliases
+                .iter()
+                .find(|(from, _)| from.eq_ignore_ascii_case(name))
+                .map(|(_, to)| to.to_ascii_lowercase())
+        };
+        let mut map = Self {
+            defaults,
+            commands: table
+                .iter()
+                .filter(|c| implemented(&c.name))
+                .cloned()
+                .collect(),
+            ..Self::default()
+        };
         let mut moved: Vec<Chord> = Vec::new();
-        for (name, chords) in &table {
-            let own = OWN_COMMANDS.iter().find(|(n, _, _)| n == name);
-            let resolved = match (canonical(name), orders(name), own) {
-                (Some(c), _, _) => Resolved::Key(c),
+        for c in &table {
+            let name = alias(&c.name).unwrap_or_else(|| c.name.clone());
+            if let Some((axis, sign, fast)) = free_axis(&name) {
+                map.free
+                    .extend(c.keys.iter().map(|&b| (axis, sign, fast, b)));
+                continue;
+            }
+            let resolved = match (canonical(&name), orders(&name), op(&name)) {
+                (Some(k), _, _) => Resolved::Key(k),
                 (None, Some(o), _) => Resolved::Orders(o),
-                (None, None, Some((_, r, _))) => Resolved::Report(*r),
+                (None, None, Some(o)) => Resolved::Op(o),
                 _ => continue,
             };
-            if let Resolved::Key(c) = resolved
-                && !chords.is_empty()
-                && !chords.contains(&c)
+            if let Resolved::Key(k) = resolved
+                && !c.keys.iter().any(|b| b.chord == k && b.mouse.is_none())
             {
-                moved.push(c);
+                moved.push(k);
             }
-            if let Resolved::Key(c) = resolved
-                && chords.is_empty()
-            {
-                moved.push(c);
-            }
-            for &ch in chords {
+            for &b in &c.keys {
                 // The set's own commands win over OpenSH's on the same chord.
-                if matches!(resolved, Resolved::Report(_)) && bound.contains_key(&ch) {
-                    continue;
+                let own = matches!(resolved, Resolved::Op(KeyOp::Report(_)));
+                match b.mouse {
+                    Some(m) => {
+                        let old = map.mouse_bound.get(&(b.chord, m));
+                        if !(own && old.is_some()) {
+                            let r = merge(old, &resolved);
+                            map.mouse_bound.insert((b.chord, m), r);
+                        }
+                    }
+                    None => {
+                        let old = map.bound.get(&b.chord);
+                        if !(own && old.is_some()) {
+                            let r = merge(old, &resolved);
+                            map.bound.insert(b.chord, r);
+                        }
+                    }
                 }
-                bound.insert(ch, resolved.clone());
             }
         }
         for c in moved {
-            if !ALWAYS_PASS.contains(&c.code) {
-                bound.entry(c).or_insert(Resolved::Drop);
+            map.bound.entry(c).or_insert(Resolved::Drop);
+        }
+        // Enter and Space also serve the screens: a set that moved or replaced their
+        // command leaves them to an open screen first.
+        for code in ALWAYS_PASS {
+            let c = chord(code, false, false);
+            if let Some(r) = map.bound.get(&c).cloned()
+                && r != Resolved::Key(c)
+            {
+                map.bound.insert(c, Resolved::Screen(c, Box::new(r)));
             }
         }
-        Self { bound }
+        map
     }
 
-    /// The table of a data set's keyboard file (`lang`'s, else English) and the user's
-    /// override file in the folder of the settings file.
-    pub fn load(vfs: &opensh_vfs::Vfs, lang: &str, settings_file: Option<&Path>) -> Self {
+    /// The table of a data set's keyboard file (`lang`'s, else English), the data
+    /// profile's aliases and the user's override file in the folder of the settings file.
+    pub fn load(
+        vfs: &opensh_vfs::Vfs,
+        lang: &str,
+        aliases: &[(String, String)],
+        settings_file: Option<&Path>,
+    ) -> Self {
         let read = |l: &str| vfs.read(&format!("data/Cfg/Commands_{l}.cfg")).ok();
-        let Some(bytes) = read(&lang.to_ascii_lowercase()).or_else(|| read("en")) else {
-            tracing::warn!("no keyboard command file; the default keys");
-            return Self::default();
+        let lang = lang.to_ascii_lowercase();
+        let bytes = match read(&lang) {
+            Some(b) => b,
+            None => {
+                if lang != "en" {
+                    tracing::info!("no keyboard file for language {lang}; the English one");
+                }
+                match read("en") {
+                    Some(b) => b,
+                    None => {
+                        tracing::warn!("no keyboard command file; the default keys");
+                        return Self::default();
+                    }
+                }
+            }
         };
         let text = opensh_formats::text::decode_cp1252(&bytes);
-        let overrides = settings_file
-            .and_then(Path::parent)
-            .map(|d| d.join("keys.ini"))
+        let overrides = overrides_path(settings_file)
             .and_then(|p| std::fs::read(p).ok())
             .map(|b| String::from_utf8_lossy(&b).into_owned());
-        let map = Self::build(&text, overrides.as_deref());
+        let map = Self::build_with(&text, aliases, overrides.as_deref());
         tracing::info!("key table: {} keys bound", map.bound.len());
         map
     }
 
-    /// What a pressed chord does.
-    pub fn resolve(&self, code: K, shift: bool, ctrl: bool) -> Resolved {
-        match self.bound.get(&chord(code, shift, ctrl)) {
-            Some(r) => r.clone(),
-            None => Resolved::Key(chord(code, shift, ctrl)),
+    /// What a pressed chord does; `captured`: the mouse is captured (the data's `m` / `n`
+    /// key flags).
+    pub fn resolve(&self, code: K, shift: bool, ctrl: bool, captured: bool) -> Resolved {
+        let c = chord(code, shift, ctrl);
+        if let Some(r) = self.mouse_bound.get(&(c, captured)) {
+            return r.clone();
         }
+        match self.bound.get(&c) {
+            Some(r) => r.clone(),
+            None => Resolved::Key(c),
+        }
+    }
+
+    /// Whether a key moves the free camera with these modifiers (the data's movement
+    /// commands; without a table the stock defaults).
+    pub fn free_camera_key(&self, code: K, shift: bool, ctrl: bool, captured: bool) -> bool {
+        if self.free.is_empty() {
+            return crate::game_hud::is_free_camera_key(code);
+        }
+        self.free.iter().any(|(_, _, _, b)| {
+            b.chord == chord(code, shift, ctrl) && b.mouse.is_none_or(|m| m == captured)
+        })
+    }
+
+    /// The free camera's movement from the keys held: each held key with the modifiers
+    /// held matches the data's movement commands (`_fast` ones move five times as fast);
+    /// without a table the stock defaults.
+    pub fn free_move(
+        &self,
+        held: &std::collections::HashSet<K>,
+        shift: bool,
+        ctrl: bool,
+        captured: bool,
+    ) -> crate::view::FreeMove {
+        if self.free.is_empty() {
+            return crate::game_hud::free_camera_move(held, shift, ctrl);
+        }
+        let mut m = crate::view::FreeMove {
+            forward: 0.0,
+            strafe: 0.0,
+            rise: 0.0,
+            turn: 0.0,
+            tilt: 0.0,
+            speed: 1.0,
+        };
+        let mut seen: Vec<(Axis, f64)> = Vec::new();
+        for &(axis, sign, fast, b) in &self.free {
+            let on = held.contains(&b.chord.code)
+                && b.chord.shift == shift
+                && b.chord.ctrl == ctrl
+                && b.mouse.is_none_or(|x| x == captured);
+            if !on || seen.contains(&(axis, sign)) {
+                continue;
+            }
+            seen.push((axis, sign));
+            let v = match axis {
+                Axis::Forward => &mut m.forward,
+                Axis::Strafe => &mut m.strafe,
+                Axis::Rise => &mut m.rise,
+                Axis::Turn => &mut m.turn,
+                Axis::Tilt => &mut m.tilt,
+            };
+            *v += sign;
+            if fast {
+                m.speed = 5.0;
+            }
+        }
+        m
+    }
+
+    /// The commands OpenSH implements with their keys now (overrides included).
+    pub fn commands(&self) -> &[Command] {
+        &self.commands
+    }
+
+    /// The rows of the options' controls page: every command OpenSH implements, its keys
+    /// now and the data set's.
+    pub fn rows(&self) -> Vec<opensh_ui::screens::controls::KeyRow> {
+        let names = |keys: &[Binding]| keys.iter().map(|&b| binding_name(b)).collect();
+        self.commands
+            .iter()
+            .map(|c| opensh_ui::screens::controls::KeyRow {
+                command: c.display.clone(),
+                text: c.text,
+                keys: names(&c.keys),
+                defaults: self
+                    .defaults
+                    .iter()
+                    .find(|d| d.name == c.name)
+                    .map_or_else(Vec::new, |d| names(&d.keys)),
+            })
+            .collect()
+    }
+
+    /// The same commands with the data set's own keys.
+    pub fn defaults(&self) -> &[Command] {
+        &self.defaults
     }
 
     /// Chords the table claims (for tests).
     pub fn len(&self) -> usize {
-        self.bound.len()
+        self.bound.len() + self.mouse_bound.len()
     }
 
     /// Whether nothing is bound.
     pub fn is_empty(&self) -> bool {
-        self.bound.is_empty()
+        self.bound.is_empty() && self.mouse_bound.is_empty()
     }
+}
+
+/// A second command on a chord: a key and orders both happen (the packs' R opens the
+/// radar page and starts a sweep); otherwise the later command wins.
+fn merge(old: Option<&Resolved>, new: &Resolved) -> Resolved {
+    match (old, new) {
+        (Some(Resolved::Key(k)), Resolved::Orders(o))
+        | (Some(Resolved::Orders(o)), Resolved::Key(k)) => Resolved::Then(o.clone(), *k),
+        _ => new.clone(),
+    }
+}
+
+/// The written name of one of OpenSH's own commands (`Report_fuel_level`).
+fn own_display(name: &str) -> String {
+    let mut out = name.to_string();
+    if let Some(f) = out.get_mut(0..1) {
+        f.make_ascii_uppercase();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -498,30 +1017,30 @@ mod tests {
     fn the_sets_keys_apply_and_overrides_win() {
         let m = KeyMap::build(SET, None);
         assert_eq!(
-            m.resolve(K::Enter, false, true),
+            m.resolve(K::Enter, false, true, false),
             Resolved::Key(chord(K::Enter, false, false))
         );
-        // Enter stays usable for screens; Q (unknown command) passes.
+        // Enter stays usable for screens but no longer fires; Q (unknown command) passes.
         assert_eq!(
-            m.resolve(K::Enter, false, false),
-            Resolved::Key(chord(K::Enter, false, false))
+            m.resolve(K::Enter, false, false, false),
+            Resolved::Screen(chord(K::Enter, false, false), Box::new(Resolved::Drop))
         );
         assert_eq!(
-            m.resolve(K::KeyQ, false, false),
+            m.resolve(K::KeyQ, false, false, false),
             Resolved::Key(chord(K::KeyQ, false, false))
         );
         assert_eq!(
-            m.resolve(K::KeyR, false, true),
+            m.resolve(K::KeyR, false, true, false),
             Resolved::Orders(vec![Action::Radar(Some(false))])
         );
         let o = KeyMap::build(SET, Some("dive=Shift+F5, k ; remap\n"));
         assert_eq!(
-            o.resolve(K::F5, true, false),
+            o.resolve(K::F5, true, false, false),
             Resolved::Key(chord(K::KeyD, false, false))
         );
         // The set's own Surface binding on D wins over the moved Dive.
         assert_eq!(
-            o.resolve(K::KeyD, false, false),
+            o.resolve(K::KeyD, false, false, false),
             Resolved::Key(chord(K::KeyS, false, false))
         );
     }
@@ -530,31 +1049,109 @@ mod tests {
     fn supply_report_keys_ask_the_chief() {
         let m = KeyMap::build(SET, None);
         assert_eq!(
-            m.resolve(K::KeyF, true, true),
-            Resolved::Report(SupplyReport::Fuel)
+            m.resolve(K::KeyF, true, true, false),
+            Resolved::Op(KeyOp::Report(SupplyReport::Fuel))
         );
         assert_eq!(
-            m.resolve(K::KeyO, true, true),
-            Resolved::Report(SupplyReport::Oxygen)
+            m.resolve(K::KeyO, true, true, false),
+            Resolved::Op(KeyOp::Report(SupplyReport::Oxygen))
         );
         assert_eq!(
-            m.resolve(K::KeyA, true, true),
-            Resolved::Report(SupplyReport::CompressedAir)
+            m.resolve(K::KeyA, true, true, false),
+            Resolved::Op(KeyOp::Report(SupplyReport::CompressedAir))
         );
         // Plain F stays the set's (or the handler's) key.
         assert_eq!(
-            m.resolve(K::KeyF, false, false),
+            m.resolve(K::KeyF, false, false, false),
             Resolved::Key(chord(K::KeyF, false, false))
         );
         // The user's file moves one.
         let o = KeyMap::build(SET, Some("Report_fuel_level=F7\n"));
         assert_eq!(
-            o.resolve(K::F7, false, false),
-            Resolved::Report(SupplyReport::Fuel)
+            o.resolve(K::F7, false, false, false),
+            Resolved::Op(KeyOp::Report(SupplyReport::Fuel))
         );
         assert_eq!(
-            o.resolve(K::KeyF, true, true),
+            o.resolve(K::KeyF, true, true, false),
             Resolved::Key(chord(K::KeyF, true, true))
+        );
+    }
+
+    const FREE: &str = "[Cmd96]\nName=Strafe_left\nKey0=0x25,Rc,\"\"\nKey1=0x25,Rm,\"\"\n\
+[Cmd104]\nName=Rot_left\nKey0=0x25,Rn,\"\"\n[Cmd93]\nName=Move_forward_fast\nKey0=0x26,Rs,\"\"\n\
+[Cmd5]\nName=Radar_view\nKey0=0x52,C,\"R\"\n[Cmd6]\nName=Radar_one_sweep\nKey0=0x52,C,\"R\"\n\
+[Cmd7]\nName=Time_compr_normal\nKey0=0x0D,,\"Enter\"\n[Cmd8]\nName=Watch_officer\nKey0=0x55,sC,\"x\"\n";
+
+    #[test]
+    fn free_camera_and_mouse_flags_follow_the_table() {
+        let m = KeyMap::build(FREE, None);
+        let held: std::collections::HashSet<K> = [K::ArrowLeft].into();
+        // Not captured: Left turns; captured: it strafes; Ctrl: strafes.
+        assert_eq!(m.free_move(&held, false, false, false).turn, -1.0);
+        let c = m.free_move(&held, false, false, true);
+        assert_eq!((c.turn, c.strafe), (0.0, -1.0));
+        assert_eq!(m.free_move(&held, false, true, false).strafe, -1.0);
+        let up: std::collections::HashSet<K> = [K::ArrowUp].into();
+        let f = m.free_move(&up, true, false, false);
+        assert_eq!((f.forward, f.speed), (1.0, 5.0));
+        assert!(m.free_camera_key(K::ArrowLeft, false, false, false));
+        assert!(!m.free_camera_key(K::ArrowUp, false, false, false));
+    }
+
+    #[test]
+    fn pack_keys_merge_and_alias() {
+        let aliases = [("Watch_officer".to_string(), "Rise_UZO".to_string())];
+        let m = KeyMap::build_with(FREE, &aliases, None);
+        // R: the radar page and a sweep.
+        assert_eq!(
+            m.resolve(K::KeyR, false, false, false),
+            Resolved::Then(
+                vec![Action::Radar(Some(true))],
+                chord(K::KeyR, false, false)
+            )
+        );
+        // Enter: screens first, else time compression back to x1.
+        assert_eq!(
+            m.resolve(K::Enter, false, false, false),
+            Resolved::Screen(
+                chord(K::Enter, false, false),
+                Box::new(Resolved::Op(KeyOp::CompressionNormal))
+            )
+        );
+        assert_eq!(
+            m.resolve(K::KeyU, true, false, false),
+            Resolved::Key(chord(K::KeyU, false, false))
+        );
+    }
+
+    #[test]
+    fn overrides_round_trip() {
+        for text in [
+            "Ctrl+Shift+F5",
+            "Mouse+Left",
+            "NoMouse+Numpad4",
+            "Comma",
+            "A",
+            "7",
+        ] {
+            let b = parse_binding(text).unwrap();
+            assert_eq!(binding_name(b), text);
+        }
+        let old = "; mine\nDive=K\nSurface=F6\n";
+        let k = vec![parse_binding("Shift+F5").unwrap()];
+        let out = write_overrides(
+            old,
+            &[
+                ("Dive".into(), Some(k)),
+                ("Surface".into(), None),
+                ("Crash_dive".into(), Some(vec![])),
+            ],
+        );
+        assert_eq!(out, "; mine\nDive=Shift+F5\nCrash_dive=\n");
+        let m = KeyMap::build(SET, Some(&out));
+        assert_eq!(
+            m.resolve(K::F5, true, false, false),
+            Resolved::Key(chord(K::KeyD, false, false))
         );
     }
 }

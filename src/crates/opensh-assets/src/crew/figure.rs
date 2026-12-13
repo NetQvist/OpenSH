@@ -70,6 +70,8 @@ pub struct CrewFigure {
     pub(super) said: Vec<String>,
     /// Coming to or leaving the seat ([`walk`]).
     pub walk: Walk,
+    /// The walking clip and the turn to the way he walks ([`walk::Stride`]).
+    pub stride: Stride,
 }
 
 impl CrewFigure {
@@ -113,7 +115,28 @@ impl CrewFigure {
                 self.fade = None;
             }
         }
-        let at = if let Some(d) = self.driver {
+        let walking = self.driver.is_none()
+            && self.stride.clip.is_some()
+            && matches!(self.walk, Walk::Moving { .. });
+        if !walking && self.stride.walking {
+            // Arrived or gone: back into the station's clips from the walking pose.
+            self.stride.walking = false;
+            self.fade_from_here();
+            self.playing = None;
+            self.queue.clear();
+            self.clip_time = 0.0;
+        }
+        let at = if let (true, Some(w)) = (walking, self.stride.clip) {
+            // Walking: the walking clip loops (cross-faded in from the station pose).
+            if !self.stride.walking {
+                self.stride.walking = true;
+                self.queue.clear();
+                self.start(w);
+            } else {
+                self.clip_time = Wrap::Loop.apply(self.clip_time + dt, self.clips[w].0.duration());
+            }
+            self.clip_time
+        } else if let Some(d) = self.driver {
             // A gun crew follows its gun; at rest without a value.
             self.playing = (!self.clips.is_empty()).then_some(0);
             let clip = self.clips.first().map(|c| c.0.clone());
@@ -154,6 +177,7 @@ impl CrewFigure {
             t
         };
         self.sweep(dt as f32);
+        self.stride.turn_step(self.yaw, dt as f32);
         self.pose_at(at);
         self.aim_eyes(dt as f32);
         if let Some(face) = &self.figure.face {
@@ -251,17 +275,28 @@ impl CrewFigure {
     /// Starts clip `i` from its beginning, cross-fading from the current pose.
     fn start(&mut self, i: usize) {
         if self.playing.is_some() {
-            let from = (0..self.figure.model.nodes.len())
-                .map(|n| self.pose.local(n).unwrap_or(Mat4::IDENTITY))
-                .collect();
-            self.fade = Some(Fade {
-                from,
-                body: self.current,
-                elapsed: 0.0,
-            });
+            self.fade_from_here();
         }
         self.playing = Some(i);
         self.clip_time = 0.0;
+    }
+
+    /// Starts a cross-fade from the current pose.
+    fn fade_from_here(&mut self) {
+        let from = (0..self.figure.model.nodes.len())
+            .map(|n| self.pose.local(n).unwrap_or(Mat4::IDENTITY))
+            .collect();
+        self.fade = Some(Fade {
+            from,
+            body: self.current,
+            elapsed: 0.0,
+        });
+    }
+
+    /// The whole turn about the socket's up axis: his own (the bridge sweep, a contact)
+    /// and the turn to the way he walks.
+    pub fn turn(&self) -> f32 {
+        self.yaw + self.stride.turn
     }
 
     /// The bridge sweep (`StartRotate`): back and forth over ±[`SWEEP_HALF_DEGREES`]
@@ -346,7 +381,7 @@ impl CrewFigure {
             return;
         };
         // Socket space → figure model space (up is −Z in socket space).
-        let to_model = (Mat4::from_rotation_z(-self.yaw) * self.figure.base).inverse();
+        let to_model = (Mat4::from_rotation_z(-self.turn()) * self.figure.base).inverse();
         let Some(up) = to_model.transform_vector3(Vec3::NEG_Z).try_normalize() else {
             return;
         };
@@ -430,14 +465,14 @@ impl CrewFigure {
     /// socket into (horizontal unit vector; [`Watch::facing`]).
     pub fn facing(&self, socket: Mat4) -> Vec3 {
         let d = socket
-            .transform_vector3(Mat4::from_rotation_z(-self.yaw).transform_vector3(Vec3::NEG_Y));
+            .transform_vector3(Mat4::from_rotation_z(-self.turn()).transform_vector3(Vec3::NEG_Y));
         Vec3::new(d.x, 0.0, d.z).normalize_or_zero()
     }
 
     /// Part transforms of the current pose in socket space (`model.parts` order).
     pub fn part_transforms(&self) -> impl Iterator<Item = Mat4> + '_ {
         // Up is −Z in socket space (the figure's root turns it upright).
-        let base = Mat4::from_rotation_z(-self.yaw) * self.figure.base;
+        let base = Mat4::from_rotation_z(-self.turn()) * self.figure.base;
         self.pose
             .part_transforms(&self.figure.model)
             .map(move |m| base * m)
@@ -535,9 +570,15 @@ impl CrewSet {
 
     /// Sets each bridge figure's watch centre from the way its socket faces (`rest`: the
     /// sockets' rest transforms in host model space, by socket index; [`Watch::facing`]).
+    /// Also keeps each figure's seat transform for turning him to the way he walks
+    /// ([`Stride::rest`]).
     pub fn face_watch(&mut self, rest: &[Mat4]) {
         for f in &mut self.figures {
-            if let (Some(w), Some(m)) = (f.runner.watch.as_mut(), rest.get(f.socket)) {
+            let Some(m) = rest.get(f.socket) else {
+                continue;
+            };
+            f.stride.rest = Some(*m);
+            if let Some(w) = f.runner.watch.as_mut() {
                 w.centre = Watch::facing(*m);
             }
         }
@@ -558,7 +599,8 @@ impl CrewSet {
             .collect()
     }
 
-    /// Walks the figures to and from their seats ([`walk::step`]): `wanted` per figure
+    /// Walks the figures to and from their seats ([`walk::step`]) and turns the walking
+    /// ones to the way they walk ([`Stride`]): `wanted` per figure
     /// (e.g. [`CrewSet::manned`]), `seat` its seat in host space (`None`: no walking, e.g.
     /// gun crews), `entry` where men come from (`None`: the middle of the seats).
     pub fn walk(
@@ -577,6 +619,10 @@ impl CrewSet {
         walk::step(&mut walks, wanted, &seats, entry, dt as f32);
         for (f, w) in self.figures.iter_mut().zip(walks) {
             f.walk = w;
+            f.stride.heading = match (f.stride.rest, w.direction()) {
+                (Some(rest), Some(dir)) => Stride::heading_for(rest, dir),
+                _ => None,
+            };
         }
     }
 

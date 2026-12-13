@@ -139,6 +139,7 @@ impl Report {
             Self::EnemyEngaging => vec![P("Enemy_ship_engaging_us_sir")],
             Self::Ramming => vec![P("Enemy_ship_is_ramming_us_sir")],
             Self::SpottedUs => vec![P("We've_been_spotted_sir")],
+            Self::RadarDetected => vec![P("We_have_been_detected_sir")],
             Self::UnderAttack => vec![P("We're_under_attack_sir")],
             // Lines at the speech folder's root (OAE, GWX; `SHARED_SET`).
             Self::IncomingTorpedo => vec![P("IncomingTorpedo")],

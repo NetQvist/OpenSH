@@ -348,6 +348,9 @@ pub struct Tuning {
     /// The data set's extra sensor factors: the enemy's sensors by year, near the surface,
     /// shallow water, thermal layers, moonlight (`sensors::factors`; stock: none).
     pub sensor_factors: crate::sensors::factors::SensorFactors,
+    /// A campaign patrol starts in a random weather of its region instead of the campaign
+    /// layer's (OAE; `weather::start`; stock false).
+    pub random_start_weather: bool,
     /// A radar switched off by high waves comes back on when they pass (the packs; stock:
     /// it stays off until ordered on again, `sensors::radar`).
     pub radar_resumes_after_waves: bool,
@@ -384,6 +387,7 @@ impl Default for Tuning {
             fixed_front_radar: false,
             sensor_factors: crate::sensors::factors::SensorFactors::default(),
             radar_resumes_after_waves: false,
+            random_start_weather: false,
             crew: CrewTuning::default(),
         }
     }

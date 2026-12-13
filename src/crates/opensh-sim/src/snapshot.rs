@@ -261,6 +261,9 @@ pub struct PlayerView {
     pub seabed_depth: Option<f64>,
     /// The boat touches the sea floor (resting on the bottom or aground).
     pub on_bottom: bool,
+    /// Share (0..1) by which the interior ambience is lowered below a thermal layer
+    /// (`sensors::factors::interior_quiet`; 0 in stock).
+    pub layer_quiet: f64,
     /// On the surface (diesels; false = electric motors).
     pub surfaced: bool,
     /// The class's keel depths (surface, periscope, snorkel, crash, max, torpedo launch);
@@ -351,6 +354,7 @@ impl Default for PlayerView {
             depth_under_keel: None,
             seabed_depth: None,
             on_bottom: false,
+            layer_quiet: 0.0,
             surfaced: true,
             depths: NO_DEPTHS,
             max_speed_surfaced: 0.0,
@@ -492,6 +496,7 @@ impl Snapshot {
                 seabed_depth: state.seabed.floor_under(id),
                 on_bottom: state.seabed.in_contact(id)
                     && crate::seabed::depth_under_keel(state, id).is_some_and(|d| d < 0.1),
+                layer_quiet: crate::sensors::factors::interior_quiet(state),
                 surfaced: SubmarineParams::surfaced(body),
                 depths,
                 max_speed_surfaced: surfaced_max,

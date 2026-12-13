@@ -220,6 +220,62 @@ fn aircraft_returns_and_lands_when_fuel_runs_low() {
 }
 
 #[test]
+fn a_carriers_aircraft_follows_her_and_lands_on_her() {
+    let mut w = World::new(3, 50_000.0, 300.0, 60_000.0);
+    let class = w.state.add_class(UnitClass {
+        name: "carrier".into(),
+        model: String::new(),
+        params: ClassParams::Ship(opensh_sim::physics::ShipParams {
+            hull: opensh_sim::physics::HullDims {
+                length: 150.0,
+                beam: 21.0,
+                draught: 7.0,
+            },
+            mass: 10.0e6,
+            ..Default::default()
+        }),
+    });
+    let carrier = w.state.spawn(
+        "carrier",
+        UnitKind::Ship,
+        Side::Allies,
+        class,
+        false,
+        Body {
+            position: DVec3::new(0.0, 0.0, -80_000.0),
+            ..Body::default()
+        },
+    );
+    w.state.air.set_carrier(w.plane, carrier);
+    assert_eq!(w.state.air.carrier(w.plane), Some(carrier));
+    w.state.air.set_route(
+        w.plane,
+        AirRoute {
+            waypoints: vec![AirWaypoint {
+                position: DVec3::new(30_000.0, 300.0, -50_000.0),
+                speed: None,
+                jump: None,
+            }],
+            remove_at_end: false,
+        },
+    );
+    // She steams on: 20 km west of where the aircraft left her.
+    let _ = w.run_until(60.0, |_| false);
+    w.state.bodies[carrier.index()].position = DVec3::new(-20_000.0, 0.0, -80_000.0);
+    let plane = w.plane;
+    let t = w.run_until(3600.0, |w| {
+        w.count(|k| matches!(k, SimEventKind::AircraftLanded { unit, ditched: false } if *unit == plane)) > 0
+    });
+    assert!(t.is_some(), "lands on the carrier");
+    let at = w.state.bodies[plane.index()].position;
+    let d = DVec3::new(at.x + 20_000.0, 0.0, at.z + 80_000.0).length();
+    assert!(
+        d <= opensh_sim::air::LANDING_RADIUS + 100.0,
+        "{d} m from her"
+    );
+}
+
+#[test]
 fn diving_with_gun_crews_on_deck_waits_for_them() {
     let mut w = World::new(5, 60_000.0, 300.0, 1_000_000.0);
     w.give_flak();

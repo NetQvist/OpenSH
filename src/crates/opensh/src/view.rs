@@ -249,7 +249,7 @@ pub struct FreeMove {
     pub turn: f64,
     /// Look up (+) / down (−).
     pub tilt: f64,
-    /// Speed factor (Shift 5, Ctrl 0.2, else 1).
+    /// Speed factor (the data's `_fast` movement commands 5, else 1; `keymap::KeyMap::free_move`).
     pub speed: f64,
 }
 

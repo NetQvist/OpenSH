@@ -78,6 +78,8 @@ impl MapState {
             grid_scratch: GridScratch::default(),
             own: None,
             own_track: Vec::new(),
+            sites: Vec::new(),
+            target_site: None,
             torpedoes: Vec::new(),
             last_tick: None,
             time: 0.0,
@@ -230,6 +232,7 @@ impl MapState {
             }
         }
         self.record_torpedoes(snap);
+        self.update_sites(snap);
         self.no_map_update = player.is_some_and(|(p, _)| p.realism.no_map_update);
         if let Some(own) = self.own {
             self.contacts.update(snap, own.pos, self.time, plane);

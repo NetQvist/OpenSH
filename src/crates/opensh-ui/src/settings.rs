@@ -104,6 +104,9 @@ pub struct VideoSettings {
     pub high_textures: bool,
     /// Particle density 0..=100.
     pub particle_density: u32,
+    /// The window's size in pixels at start (OpenSH's own setting, `[Video] Resolution`;
+    /// `None`: the command line's size; `--width`/`--height` given on the command line win).
+    pub resolution: Option<(u32, u32)>,
 }
 
 impl Default for VideoSettings {
@@ -116,6 +119,7 @@ impl Default for VideoSettings {
             vsync: false,
             high_textures: true,
             particle_density: 100,
+            resolution: None,
         }
     }
 }

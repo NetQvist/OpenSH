@@ -37,7 +37,12 @@ impl Game {
             }
             GameOp::WeatherReport => {
                 // The radio man sends the weather here to headquarters; the log shows what
-                // went out (the data's weather summary, string 4128).
+                // went out (the data's weather summary, string 4128). On a career patrol
+                // the board sends it and headquarters acknowledges it on the radio
+                // (`PatrolRequest::WeatherReport`; "Report sent!" and the packs' reply).
+                let on_board = self.board.as_ref().inspect(|b| {
+                    b.request(crate::campaign::career::PatrolRequest::WeatherReport);
+                });
                 if let Some(snap) = self.link.latest()
                     && let Some(w) = snap.weather.as_ref()
                 {
@@ -50,14 +55,16 @@ impl Game {
                         wind: l.wind_speed.max(0.0).round() as u32,
                         heading: l.wind_heading_deg.rem_euclid(360.0).round() as u32 % 360,
                     };
-                    let t = self.info.time_at(snap.tick.seconds());
-                    let text = "Weather report sent to headquarters.".to_string();
-                    self.hud.radio.push(opensh_ui::hud::LogLine {
-                        time: (t.hour, t.minute),
-                        role: String::new(),
-                        text: text.clone(),
-                    });
-                    self.log.push(snap.tick, text);
+                    if on_board.is_none() {
+                        let t = self.info.time_at(snap.tick.seconds());
+                        let text = "Weather report sent to headquarters.".to_string();
+                        self.hud.radio.push(opensh_ui::hud::LogLine {
+                            time: (t.hour, t.minute),
+                            role: String::new(),
+                            text: text.clone(),
+                        });
+                        self.log.push(snap.tick, text);
+                    }
                     self.log.report(snap.tick, r);
                     self.hud.dirty = true;
                 }
@@ -138,7 +145,7 @@ impl Game {
                 R::NewGrid => s.grid_change,
                 R::AbandonShip => s.abandon_ship,
                 R::EndAtPort => b.port().is_some(),
-                R::ContactReport | R::StatusReport | R::NearestContact => true,
+                R::ContactReport | R::StatusReport | R::WeatherReport | R::NearestContact => true,
             }
         });
         // No career patrol: no radio contact can have been heard (stock's 4810).

@@ -120,7 +120,7 @@ file's T-pose sockets.
 | `GraphRunner::camera` | `Camera on` / `off`: set by the host each frame, in the rooms and on the bridge (`opensh_render::interior::watched`: the eye within 3.5 m and 15° of the man's centre, *guess*); the graphs then turn the man to the player and back. |
 | `eyes::EyeBall`, `CrewFigure::eye_target` | The heads' `EyeBall` controllers (one per eye node: up and down 7°, sideways 18°, 0.4 s from target to target, read as degrees and seconds, Likely). While the graph says `EyeballSetTarget CrtCamera` the eyes turn to the player's eye (the host sets it in socket space each frame), within the limits and at that speed (across the side range in 0.4 s); `EyeballSetTarget` without a target, or the eye behind the man, turns them straight ahead again. Straight ahead is level, from the eye's parent node through the eye (*our reading*). |
 | `GraphRunner::watch`, `Station::watch`, `Watch::facing`, `CrewSet::face_watch` | The bridge watch and contacts (below, "Bridge watch"). Each lookout and the watch officer has a sector: centred on the way his socket faces at rest (`Watch::facing`: the socket's −Y in the host model, read from the data; without the transforms by the socket's name: `POS_NE` the bow, `SE` the starboard beam, `SW` the stern, `NW` the port beam), ±45° for a lookout (`LOOKOUT_SECTOR_HALF_DEGREES`), all round for the watch officer. `IsContactTarget` holds while there is a watched contact (argument `0`: a ship, `1`: an aircraft, none: any); `RotateToTarget` turns the man toward it as far as his sector allows (`Watch::turn_to`, `Sweep::Target`) and keeps following its bearing. |
-| `walk::Walk`, `CrewSet::manned`, `CrewSet::walk` | Men walking between stations. `manned` gives each figure a seat while its compartment has living men (in figure order, as many as there are men; no figures in the data's crew: every seat). A man leaving a seat while another seat of the set is taken walks over to that seat and becomes its man; others come from and go to the set's entry (the middle of its seats). Straight lines at 1.2 m/s (*guess*): the rooms and conning towers have no walk paths in the data (`notes/content/presentation/interior-and-crew.md`). Gun crews appear and go at once (they turn with their gun). The first update places everyone without walking. |
+| `walk::Walk`, `walk::Stride`, `CrewSet::manned`, `CrewSet::walk` | Men walking between stations. `manned` gives each figure a seat while its compartment has living men (in figure order, as many as there are men; no figures in the data's crew: every seat). A man leaving a seat while another seat of the set is taken walks over to that seat and becomes its man; others come from and go to the set's entry (the middle of its seats). Straight lines at 1.2 m/s (*guess*): the rooms and conning towers have no walk paths in the data (`notes/content/presentation/interior-and-crew.md`). A walking man plays the walking clip `WALK_CLIP` (the deck-gun crew's `POS_88_mers1`, the data's only walks; a 2 s body morph walking in place, looped; no node tracks, so the head keeps its stored place on the standing body), cross-faded in from his station pose and out into the station's clips when he arrives (the graph waits meanwhile), and turns to face the way he walks (`Stride`: the seat's rest transform from `face_watch` turns the host-space direction into a turn about the seat's up axis; 270°/s, *guess*), back to the seat's way at the end. Gun crews appear and go at once (they turn with their gun). The first update places everyone without walking. |
 | `CrewSet::take_phrases` | The voice lines the graphs said (`PlayPhrase`): the game says the crowd lines (the planesman's cheer `Ono_Cheers04`, the packs' `Ono_Cheers01`; `GameAudio::say_crowd`, `documentation/game/sound.md`); the officers' lines there (`ChE_P_Crash_dive`, `WaO_K_Ship_spotted`) are left to the reports, which say them with their numbers. |
 | `face::mood_expression`, `face::tired_lids` | The face from the men's mood: the graph's calm expression turns scared below morale 0.35; the lids hang from fatigue 0.3 up to 0.45 closed at full fatigue (*guesses*). |
 | `face::FaceRig`, `FaceState` | A head's face morphs (`notes/formats/anm.md`, "Face clips"): expression with open/closed eyes (blinks at the head's `FacialExpression` timing), mouth shapes of the speech set; `mesh(state)` the posed face. |
@@ -176,8 +176,10 @@ fixes what the data leaves open.
   contact is still watched `IsContactTarget` takes him back to it. When the contact is lost
   he leaves the target state at once for the resume state (the clips playing interrupted;
   *ours*) and scans again; a man turned beyond his sweep comes back into it at the turn rate.
-- **In port** (`CueTracker::set_harbour` / `Crews::set_harbour`: `UboatState InHarbor` at a
-  home base, `InHarborNeutral` elsewhere): the graphs stop the sweep (`StopRotate`) and loop
+- **In port** (`CueTracker::set_harbour` / `Crews::set_harbour`, set every frame by the
+  window from the career patrol's docked port, `BoardReader::docked` → `Harbour::of_port`:
+  `UboatState InHarbor` at a home base, `InHarborNeutral` at a foreign port; at sea, beside
+  a tanker or supply ship and outside a career: none): the graphs stop the sweep (`StopRotate`) and loop
   the harbour clips (`POS_out_port_005`, rarely `_007`); no contact is watched there, so
   nobody turns (the owner's account; the watch officer's harbour states do carry
   `IsContactTarget` branches). Alarms still count in port.
@@ -216,18 +218,21 @@ order|speak|fire|surface|hit|tired` (`surface`: shaken surfaced; `hit`: the boat
   waits, reproducible random branches), playback with cross-fades into an order, transform
   and body blending, quantised poses and the rest remap, the loader's firing cycle, the
   bridge sweep, the bridge watch turning to a contact on the starboard beam (world-space
-  direction through the socket and boat transforms) and scanning again once it is lost, a man walking from seat to seat and out (`walk`), the eye's gaze within its
+  direction through the socket and boat transforms) and scanning again once it is lost, a man walking from seat to seat and out (`walk`), the walking clip faded in and out with the man facing his path and turning back (`walking_men_play_the_walk_clip_and_face_the_path`), the eye's gaze within its
   limits (`eyes`), masked morph frames, blinks and mouth shapes on a face, lip-sync keys and
   the loudness envelope, `Camera on/off`, torpedo outcomes, the surfaced shake standing in
   for `Prey`, `TrueDebug`, compartment moods, mood faces and hanging lids, rank cells and patch composition, socket → station mapping,
   roster reading, assignment, morph decoding (with offset), baked-frame lookup.
   `opensh` (`world::crew::cues`): order names, shocks and the boat-state decay (surfaced:
   `ReadyForShakeSurface`), the boat's own torpedoes' hits and misses, moods averaged over
-  the living men and the living men per compartment. `opensh-render` (`interior`): the eye on a man.
+  the living men and the living men per compartment, a docked career port giving the
+  watch its harbour state, the reaction clocks' save round trip. `opensh-render`
+  (`interior`): the eye on a man.
 - Real data (`real_crew`, `#[ignore]`): every roster's looks assemble on stock/OAE/GWX
   (623 / 619 / 619 men, 14 / 40 / 70 distinct looks), every boat's rooms and conning towers
   have manned sockets with clips binding the figure, body morphs decode to a man-sized,
-  smooth shape, heads stay on the morphed necks over the idle loops of every command room;
+  smooth shape, heads stay on the morphed necks over the idle loops of every command room
+  and while its men walk (the walking clip is in every set and walks in place within 0.1 m);
   every graph decodes and its reachable clips bind and carry bodies; every command-room
   crew reacts to an alarm, a depth-charge shake, a surfaced shake, a hit, a miss and the eye on
   them (all 4 boat types of each set); every head's face decodes (4 expressions, 4 speech
@@ -242,8 +247,6 @@ order|speak|fire|surface|hit|tired` (`surface`: shaken surfaced; `hit`: the boat
 ## Not yet
 
 - Kind-0 scalar tracks on lights (bound by no `AnimationObject`).
-- A walking clip and facing the way while walking (the men glide in their station pose,
-  facing their seat's way); `MngExtAnim` semantics; crews of other boats; the graphs'
-  `IsWatchActive` and timer conditions. The host does not yet tell the crew when the boat
-  is in port (`Crews::set_harbour` has no caller: the career world's docked port would).
+- `MngExtAnim` semantics; crews of other boats; the graphs' `IsWatchActive` and timer
+  conditions.
 - Decorations on the rank patches (the rosters give none).

@@ -23,7 +23,8 @@
 //! tool strip), `render` (the layers in order, title, scale bar, strip and info panel),
 //! `chart` (the navigation map's tinted paper and cached marks layer), `overlays` (contacts,
 //! tracks, course, TDC, own boat), `drawings` (the tools' drawings), `symbols`, `text`,
-//! `palette` (colours), `places` (ports). The public submodules: [`course`] the navigator,
+//! `palette` (colours), `places` (ports), `sites` (land sites and their designation as the
+//! deck gun's target). The public submodules: [`course`] the navigator,
 //! [`tools`] the plotting tools, [`view`] map geometry, [`terrain`] the chart's land and
 //! relief, [`grid`] the naval grid, [`contacts`] the crew's contacts, [`style`] `Maps.cfg`
 //! and the map art, [`font`] the bitmap fonts, [`draw`] the 2D raster.
@@ -40,6 +41,7 @@ mod overlays;
 mod palette;
 mod places;
 mod render;
+mod sites;
 mod state;
 pub mod style;
 mod symbols;
@@ -238,6 +240,10 @@ pub struct MapState {
     art: MapArt,
     places: Vec<Place>,
     contacts: ContactBook,
+    /// The land sites of the latest snapshot (`sites`).
+    sites: Vec<sites::MapSite>,
+    /// The land site last designated on the map for the deck gun.
+    target_site: Option<u32>,
     no_map_update: bool,
     paper: Option<ScaledPaper>,
     drag_waypoint: Option<usize>,

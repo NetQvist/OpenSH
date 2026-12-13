@@ -412,6 +412,7 @@ impl FrontEnd {
             game_running,
             mission_summary: None,
             detected: false,
+            keys: Vec::new(),
         };
         let stack = ScreenStack::new(&mut ui, data, Box::new(MainMenu));
         Ok(FrontEnd {

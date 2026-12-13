@@ -3,7 +3,8 @@
 use super::*;
 
 /// The land site mount `m` of `id` engages when it has no unit target (`land`): the
-/// station's ordered site, else, firing at will, the nearest hostile site in reach. Only
+/// station's ordered site (a defence or a structure), else, firing at will, the nearest
+/// hostile defence in reach. Only
 /// the player's side and surface guns (the deck gun; the owner's request, 2026-12-13); a
 /// site must be in action, hostile, within the gun's range and the visibility.
 pub(super) fn choose_site(state: &SimState, id: UnitId, m: &Mount) -> Option<u32> {
@@ -34,12 +35,13 @@ pub(super) fn choose_site(state: &SimState, id: UnitId, m: &Mount) -> Option<u32
     if row.mode[st] != FireMode::FireAtWill || row.ordered[st].is_some() {
         return None;
     }
+    // Firing at will the gun takes defences only; a structure only when ordered.
     state
         .land
         .sites
         .iter()
         .enumerate()
-        .filter(|(_, s)| ok(s))
+        .filter(|(_, s)| ok(s) && s.kind.is_defence())
         .min_by(|a, b| horizontal(a.1.position - me).total_cmp(&horizontal(b.1.position - me)))
         .map(|(i, _)| i as u32)
 }

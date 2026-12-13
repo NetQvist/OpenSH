@@ -78,6 +78,10 @@ pub(in crate::window) struct Shell {
     pub(in crate::window) pending_game: Option<opensh_save::SaveDoc>,
     /// The academy exam running and the museum's 3D view (`crate::modes`).
     pub(in crate::window) modes: crate::modes::Modes,
+    /// The data profile's key aliases (`crate::keymap::aliases`).
+    pub(in crate::window) key_aliases: Vec<(String, String)>,
+    /// Shift and Ctrl held (the controls page's key capture).
+    pub(in crate::window) modifiers: (bool, bool),
 }
 
 impl Shell {
@@ -99,16 +103,31 @@ impl Shell {
             .clone()
     }
 
+    /// The key table of the settings' keyboard language, the profile's aliases and the
+    /// user's `keys.ini`.
+    pub(in crate::window) fn key_map(&self) -> crate::keymap::KeyMap {
+        crate::keymap::KeyMap::load(
+            &self.vfs,
+            &self.settings.languages.keyboard,
+            &self.key_aliases,
+            self.config.as_deref(),
+        )
+    }
+
     /// The front end, loaded on first use.
     pub(in crate::window) fn front(&mut self) -> Result<&mut FrontEnd> {
         let front = match self.front.take() {
             Some(f) => f,
-            None => FrontEnd::open(
-                self.vfs.roots(),
-                self.settings.clone(),
-                self.realism.clone(),
-                self.game.is_some(),
-            )?,
+            None => {
+                let mut f = FrontEnd::open(
+                    self.vfs.roots(),
+                    self.settings.clone(),
+                    self.realism.clone(),
+                    self.game.is_some(),
+                )?;
+                f.stack.data.keys = self.key_map().rows();
+                f
+            }
         };
         Ok(self.front.insert(front))
     }
@@ -226,8 +245,8 @@ impl Shell {
 
     /// New settings from the options pages: sound volumes, full screen, the menu texts;
     /// saved to the settings file. Realism applies at the next mission start (the
-    /// launch carries it); vertical sync and particle density apply at once; the texture
-    /// quality has no hook yet.
+    /// launch carries it); vertical sync and particle density apply at once, the keyboard
+    /// language too (the key table is read again).
     pub(in crate::window) fn apply_settings(&mut self, s: Settings) {
         if let Some(sound) = self.sound.as_mut() {
             let mut o = crate::config::audio_options(&s);
@@ -256,12 +275,57 @@ impl Shell {
             run.surface.set_vsync(&self.renderer, s.video.vsync);
         }
         self.apply_effects_quality(&s);
+        let keys_changed = s.languages.keyboard != self.settings.languages.keyboard;
         self.settings = s;
+        if keys_changed {
+            self.reload_keys();
+        }
         if let Some(path) = &self.config
             && let Err(e) = crate::config::save(path, &self.settings)
         {
             tracing::warn!("{e:#}");
         }
+    }
+
+    /// The running game and the controls page take the key table again (keyboard
+    /// language or `keys.ini` changed).
+    pub(in crate::window) fn reload_keys(&mut self) {
+        let map = self.key_map();
+        if let Some(f) = self.front.as_mut() {
+            f.stack.data.keys = map.rows();
+        }
+        if let Some(g) = self.game.as_mut() {
+            g.input.keymap = map;
+        }
+    }
+
+    /// The controls page's new keys: `keys.ini` beside the settings file is rewritten
+    /// (other lines kept) and the key table read again.
+    pub(in crate::window) fn save_keys(&mut self, changed: Vec<(String, Option<Vec<String>>)>) {
+        let Some(path) = crate::keymap::overrides_path(self.config.as_deref()) else {
+            tracing::warn!("no settings folder: the keys are not saved");
+            return;
+        };
+        let old = std::fs::read(&path)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        let changed: Vec<_> = changed
+            .into_iter()
+            .map(|(name, keys)| {
+                let keys = keys.map(|k| {
+                    k.iter()
+                        .filter_map(|n| crate::keymap::parse_binding(n))
+                        .collect()
+                });
+                (name, keys)
+            })
+            .collect();
+        let text = crate::keymap::write_overrides(&old, &changed);
+        match opensh_save::write_atomic(&path, &text) {
+            Ok(()) => tracing::info!("keys saved to {}", path.display()),
+            Err(e) => tracing::warn!("writing {}: {e:#}", path.display()),
+        }
+        self.reload_keys();
     }
 
     /// The video options that scale the effects: particle density (0-100 %, at least 10 %).
@@ -448,6 +512,21 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// A key press as the controls page's capture names it ([`Input::Chord`]).
+    fn menu_chord(&self, event: &KeyEvent) -> Option<Input> {
+        if event.state != ElementState::Pressed || event.repeat {
+            return None;
+        }
+        let winit::keyboard::PhysicalKey::Code(code) = event.physical_key else {
+            return None;
+        };
+        let (shift, ctrl) = self.modifiers;
+        let b = crate::keymap::pressed(code, shift, ctrl)?;
+        Some(Input::Chord(crate::keymap::binding_name(b)))
+    }
+}
+
 /// The menu key of a winit key event.
 fn menu_key(event: &KeyEvent) -> Option<Input> {
     if event.state != ElementState::Pressed {
@@ -484,6 +563,9 @@ impl ApplicationHandler for Shell {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         if self.perf.key(&event) {
             return;
+        }
+        if let WindowEvent::ModifiersChanged(m) = &event {
+            self.modifiers = (m.state().shift_key(), m.state().control_key());
         }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
@@ -530,6 +612,9 @@ impl ApplicationHandler for Shell {
                     self.menu_input(event_loop, Input::Wheel { x, y, lines });
                 }
                 WindowEvent::KeyboardInput { event, .. } => {
+                    if let Some(chord) = self.menu_chord(&event) {
+                        self.menu_input(event_loop, chord);
+                    }
                     if let Some(input) = menu_key(&event) {
                         self.menu_input(event_loop, input);
                     }
@@ -599,7 +684,12 @@ pub fn run(args: &Args) -> Result<()> {
             .and_then(|p| crate::campaign::career::careers_dir(Some(p))),
     );
     opensh_ui::screens::saves::set_saves_dir(crate::saves::saves_dir(config.as_deref()));
-    let settings = crate::config::load_for(config.as_deref(), &realism, &profile.settings);
+    let settings = crate::config::load_for(
+        config.as_deref(),
+        &realism,
+        &profile.settings,
+        crate::keymap::data_language(&vfs),
+    );
     let in_menu = args.starts_in_menu();
     // Direct starts read the scenario before the window opens (errors end the run).
     let ready = if in_menu {
@@ -625,12 +715,13 @@ pub fn run(args: &Args) -> Result<()> {
     drop(render_tag);
     crate::memory::log_report("with the renderer", renderer.gpu_memory());
     let event_loop = EventLoop::new()?;
+    let (width, height) = args.window_size(settings.video.resolution);
     let mut shell = Shell {
         args: args.clone(),
         renderer,
         vfs,
         running: None,
-        size: PhysicalSize::new(args.width, args.height),
+        size: PhysicalSize::new(width, height),
         sound,
         config,
         settings,
@@ -654,6 +745,8 @@ pub fn run(args: &Args) -> Result<()> {
         source: None,
         pending_game: None,
         modes: crate::modes::Modes::default(),
+        key_aliases: crate::keymap::aliases(&profile.settings),
+        modifiers: (false, false),
     };
     if let Some(loaded) = ready {
         shell.start_loading(None, Some(loaded))?;

@@ -272,6 +272,7 @@ impl Report {
                 .text(text::RAMMING, "Enemy ship is ramming us, sir!")
                 .into(),
             Self::SpottedUs => m.text(text::SPOTTED_US, "We've been spotted, sir!").into(),
+            Self::RadarDetected => m.text(text::DETECTED, "We have been detected, sir!").into(),
             Self::UnderAttack => m
                 .text(text::UNDER_ATTACK, "We're under attack, sir!")
                 .into(),

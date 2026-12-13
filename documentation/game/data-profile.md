@@ -23,7 +23,8 @@ file next to the settings file. From the data set:
   caps (`EnemyDetected`, `CriticalDamage`, `RadioReport` for a reached depth); the
   depth-charge disturbance time from a data set's global tuning file in `data/Cfg`
   (`opensh_app::profile::GlobalTuning`, the OAE data), else `[SENSORS] DisturbanceTime`;
-  `[SENSORS] HydrophoneDeafOnSnorkel`; `[REPAIR] EquipmentFactor`, `RealisticFactor`;
+  `[SENSORS] HydrophoneDeafOnSnorkel`, `RandomSonar`, `RandomThermocline`;
+  `[WEATHER] RandomStart`; `[REPAIR] EquipmentFactor`, `RealisticFactor`;
   `[TORPEDOES] FailurePeriods`, `WaveDepthFailure`, `StormReloadWind`/`StormReloadDepth`;
   `[COMPRESSION RULES] FogChange`; `[CREW] IdleEnginesRest`, `FatigueImmune`,
   `FatigueImmuneQualified`. The game's own

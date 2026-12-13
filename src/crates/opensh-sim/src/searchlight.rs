@@ -344,6 +344,7 @@ mod tests {
             class: "CDSearchLight".into(),
             side: Side::Allies,
             position: DVec3::ZERO,
+            heading: 0.0,
             crew_rating: 3,
             loadout: None,
             group: 1,

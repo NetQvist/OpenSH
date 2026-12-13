@@ -205,6 +205,8 @@ persist_struct!(Row {
     radar,
     radar_tracks,
     base,
+    // Saves before carriers' aircraft have none.
+    carrier [if_saved],
     target [option UnitId(0)],
     datum,
     datum_velocity,

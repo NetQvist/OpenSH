@@ -31,7 +31,24 @@ Keys used: `MaxRange`, `PreciseRange`, `Surface` (reference echo, m²), `SweepPe
 The packs add snorkel-head receivers (OAE three per boat type, 7250 / 35 000 / 15 000 m;
 GWX one). The packs' purchase tables name FuMB 37 sets (from October 1944) that are not in
 `Sensors.dat`; they sit in other library files of the packs (OAE a second sensor file,
-GWX an AI equipment file), not as boat sets.
+GWX an AI equipment file), not as boat sets. Read under their table names (`real_electronics`,
+2026-12-13): OAE's `FuMB37_7`, `_9`, `_92` all resolve (receivers, 7250 m); GWX holds only
+`FuMB37_7` (7250 m), its table's `FuMB37_9` and `FuMB37_92` (IX, IXD2) are in no library
+file (*Confirmed*: a byte search of the GWX library finds only the VII's name).
+
+## Where the sets sit on the towers
+
+The sets are meshes in `Sensors.dat` (the root node of each set, with a hidden `SHD_` shadow
+child; OAE's Hohentwiel mesh is named `FuMO61Part2`). The conning-tower models carry radar
+mount points `cfg#R0n_…` (one or two per tower, OAE's second IXC tower three); places read
+with our model loader (2026-12-13, all three sets): one mount at the tower's front on the
+centre line (stock VIIC towers: `R01`, x 0, about 4.1 m up, at the bridge front), one about
+1.1–1.3 m to port further aft, on the mast (stock `R02`; on some pack towers low, on the
+retractable mast). The numbers differ between the sets (GWX's second VIIC tower has the
+front mount as `R02`), so the number does not say which. Reading (*Likely*): the front
+mount is the fixed forward array's (GEMA was on the tower front), the port one the
+rotating set's. Warning receivers have meshes too; the towers' `cfg#D01`/`D02` mounts at
+the bridge rails are a likely place (not used).
 
 No set carries a band or frequency. Menu descriptions do: GEMA ±10° (string 1575; the data
 window is ±20°), Borkum 3–0.75 m (1581), Naxos 9–12 cm (1582), Tunis for 3 cm (1583)
@@ -71,7 +88,9 @@ the table per boat and year).
 ## Strings, keys, voices
 
 `en_menu.txt`: 814 "Radar contact, sir! Bearing %03d! %s range!", 817 "Detecting radar
-signals!", 4413 "Deploying decoys!", 4414 "Decoys not available!", 1852–1854 the radar
+signals!", 601 "We have been detected, sir!" (OAE "We may have been detected, sir!", GWX's
+line commented out; the weapons officer's voice line `We_have_been_detected_sir` in all
+three sets; nothing in the data says what raises it), 4413 "Deploying decoys!", 4414 "Decoys not available!", 1852–1854 the radar
 switches (on/off, sweep/focus, range), 1042/2815 "Deploy decoys", 3822–3824 the page names.
 `Commands_en.cfg`: `Toggle_radar_view` R, `Deploy_decoys` Ctrl+J; `Radar_toggle_on_off`,
 `Radar_toggle_sweep_focus`, `Radar_toggle_range`, `Activate_radar`, `Deactivate_radar`,

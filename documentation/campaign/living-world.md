@@ -13,7 +13,7 @@ the places, units and texts; the numbers marked *guess* are in `open-values.md`.
 | Reports | `world::reports::ContactReports::new(seed)`, `update(&campaign, t, boat, player_side) -> ReportScan { reports, friends }`. |
 | Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &friends, &texts)`, `update(t, boat, group_at, &texts)` → `OrderEvent`s; `objectives()` for the patrol's objective list. |
 | Resupply | `world::resupply::supply_points(&groups, side, origin)`, `ResupplyState` (`beside`, `tanker_check`, `take_tanker`, `take_port`), `ResupplyRules`, `dock_prompt`. |
-| Land | `world::land::site_specs(&group, origin)` → `opensh_sim::land::LandSiteSpec`s (`simulation/land-defences.md`, "Land defences"). |
+| Land | `world::land::site_specs(&group, origin)` → `opensh_sim::land::LandSiteSpec`s with the layer's heading (`simulation/land-defences.md`, "Land defences"). |
 | Other boats | `world::attacks::BoatAttacks::new(seed)`, `scan(&groups, t, &friends, &pack, in_bubble, side, tonnage) -> Vec<BoatAttack>`, `strip(&group)`, `mark_gone`, `record`, `tally()`; `pack_at(&orders, t)`. |
 | Game | `opensh::campaign::world::WorldRun` (one per patrol, saved under `[game campaign] world.*`): `update` every streaming step (air sessions, reports, the other boats' attacks, docking), `update_orders`, `land_entered` / `group_left`, `track_torpedoes` every tick, `ship_sunk`, `spawn_pack`, `player_report`, `port`; its messages go to the message log and the patrol's radio log, its open orders to the objectives. |
 
@@ -24,15 +24,24 @@ is spawned with `mission::spawn_group`; an aircraft is dropped when it is beyond
 1943-06-01 06:00, a stopped surfaced Type VIIC: patrols from 595 km (Wellington),
 916 km (Mosquito) and 1217 km (Liberator) launched in the first hours; the Wellington found
 and attacked the boat after 2.6 h (`tools/local/game/world/air-gwx-biscay.jpg`, local).
-Carriers as air bases are not modelled.
+Carriers in the bubble are air bases too (`campaign/air-patrols.md`, "Carriers"): each
+streaming step `WorldRun` lists the afloat ships whose class has squadrons
+(`AirCover::is_carrier`), the sessions roll for them as for the land bases
+(`AirPatrols::update_with_carriers`), and their aircraft come home to them
+(`AirState::set_carrier`).
 
 **Land defences.** A land group entering the streaming radius adds its batteries, flak and
-searchlights to the simulation (`simulation/land-defences.md`, "Land defences"); leaving removes them.
+searchlights, and its land units without guns as structures, to the simulation
+(`simulation/land-defences.md`, "Land defences"), each turned to its layer `Heading`
+(*data*); leaving removes them.
 Stock run off Dover (51.115 N 1.361 E, 1941-06-01 12:00): the two Dover batteries (4 sites
 each) fire on the surfaced boat; shell splashes round her, flak and periscope damaged
 (`land-dover-stock.jpg`). The sites are drawn with their models and the deck gun can
-destroy them (`simulation/land-defences.md`, "Shooting at sites"); parked vehicles and
-ground units that are not defences are not modelled.
+destroy them (`simulation/land-defences.md`, "Shooting at sites"), the structures too when
+ordered (the packs' farm houses, village, lighthouses, memorial, island and undersea
+scenery, and platforms and bunkers without guns on the date). No set's layers hold
+vehicles or parked aircraft (the land layers' classes, searched: bunkers, AA platforms,
+searchlights, bases and those structures).
 
 **Contact reports** (*data* + ours; `world::RadioContacts` reads `data/Cfg/Contacts.cfg`
 `[ContactSettings]` and `[ContactRange] Long`). A group's `ReportPosMin` / `ReportPosProbability` (the
@@ -106,7 +115,7 @@ Numbers (`tests/it/real_world.rs`, seed 1):
 
 | | stock | OAE | GWX |
 |-|-:|-:|-:|
-| Land defence sites | 267 (121 groups) | 677 | 958 |
+| Land sites: defences + structures | 267 + 12 (121 groups) | 677 + 514 | 958 + 332 |
 | Home bases / foreign ports / supply ships / U-tankers (1940–44) | 22 / 0 / 0 / 0 | 100 / 22 / 8 / 7 | 161 / 27 / 8 / 8 |
 | Reports in 3 places × 4 days (by boats) | 36 (0) | 8 (1) | 3 (0) |
 | Orders / largest pack | 1 / 0 | 7 / 1 | 1 / 0 |
@@ -128,7 +137,12 @@ recorded the same way, so a group that leaves and comes back no longer brings th
 `BoatAttacks::tally` is the patrol's table of the other boats' ships and tonnage. Groups in
 the bubble are left to the simulation.
 
-**In the bubble** (the simulation): every streaming step an AI U-boat of the player's side
+**In the bubble** (the simulation): the AI U-boats on routes dive from escorts and
+aircraft, shadow a convoy by day and close in at night (`simulation/ai.md`, "AI U-boats");
+a shadowing boat's reports (`BoatsState::take_reports`, each streaming step) become radio
+reports of its group in the boat's name (`WorldRun::boat_report`: the log, the reports
+heard, and headquarters' order and pack as for any report). Every streaming step an AI
+U-boat of the player's side
 (not a U-tanker) fires one torpedo every 10 minutes at the nearest enemy merchant within 3 km,
 from a loaded tube whose gyro can bear, aimed with lead for the target's course and speed, at
 3 m (`opensh_sim::weapons::fire`; the sim has no AI torpedo attack of its own, so the game
@@ -138,7 +152,5 @@ counted for the player (`CareerRun::not_ours`). Arrived pack boats of an order w
 in the bubble come into play 6 km from it, heading for it (`WorldRun::spawn_pack`, class from
 the last report scan). The AI torpedoes running and the ships they struck are not saved.
 
-Not modelled yet: land sites' headings, carriers' air groups, parked vehicles; the
-interface's buttons for the requests (the board takes them: `careers.md`, "Requests and
-outcomes at sea"); AI boats diving, evading or shadowing in the bubble; the other boats'
-tonnage on the aces list.
+Not modelled yet: the interface's buttons for the requests (the board takes them:
+`careers.md`, "Requests and outcomes at sea"); the other boats' tonnage on the aces list.

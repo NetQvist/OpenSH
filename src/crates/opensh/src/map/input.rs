@@ -332,6 +332,12 @@ impl MapState {
             }
         }
         let p = cam.to_plane(pos, self.size);
+        // No tool in hand: a click on a land site designates it for the deck gun.
+        if self.tools.tool == Tool::Pan
+            && let Some(out) = self.pick_site(p, cam.mpp)
+        {
+            return out;
+        }
         self.click(screen, p)
     }
 

@@ -19,6 +19,7 @@
 //! ship engaging us" at the mission start, before any shot, got under way at once (6–7 kn,
 //! 1099 m after about 85 s) and fired within seconds.
 
+pub mod boats;
 mod save;
 
 use glam::DVec3;
@@ -269,6 +270,8 @@ pub struct AiState {
     /// Where an alerted unit last knew its threat to be (the boat in sight, the gun that
     /// fired, an explosion); an unarmed merchant runs from it.
     threat: Vec<Option<DVec3>>,
+    /// The AI U-boats' tactics: evading, shadowing, attacking ([`boats`]).
+    pub boats: boats::BoatsState,
 }
 
 impl AiState {
@@ -381,6 +384,8 @@ fn evasion(state: &SimState, id: UnitId) -> Option<f64> {
 
 /// Appends the orders AI-controlled units give this tick.
 pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<SimEvent>) {
+    // The AI U-boats' tactics take their boats from the helmsmen first.
+    boats::update(state, orders);
     // Torpedo wakes seen heading for a hull: that ship combs the track (only while a
     // torpedo runs at all, so the check costs nothing otherwise).
     let torpedoes = state
@@ -453,7 +458,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         if !classes.get(info.class.0 as usize).is_some_and(steerable) {
             continue;
         }
-        if asw.controls(id) || convoy.steers(id) {
+        if asw.controls(id) || convoy.steers(id) || ai.boats.controls(id) {
             h.suspended = true;
             continue;
         }

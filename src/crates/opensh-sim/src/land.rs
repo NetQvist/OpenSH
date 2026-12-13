@@ -12,8 +12,13 @@
 //! - **Guns** come from the data: the site class's unit folder under `data/Land`
 //!   (`ClassName` in its cfg, *data*), its `.eqp` and `.sim` through the gun library
 //!   ([`crate::guns::GunLibrary::unit_guns`], the mission's `Loadout` choosing among the
-//!   platform's loadouts as for ships). A class without guns is not a defence (bases,
-//!   houses), except a searchlight (class name, *data*).
+//!   platform's loadouts as for ships). A class without guns is not a defence, except a
+//!   searchlight (class name, *data*): it is a [`SiteKind::Structure`] (houses, a village,
+//!   lighthouses, memorials; the packs' `UnitType` 408 environment units), drawn and
+//!   hittable but silent. Air and naval bases are left out by the caller (their models
+//!   are empty).
+//! - **Heading**: the layer unit's `Heading` (*data*), turning the model and nothing else
+//!   (the footprint is a circle).
 //! - **Opening fire**: a battery or flak site fires on the nearest surfaced submarine of a
 //!   hostile side within the shorter of the gun's `Range` and the data's AI open-fire
 //!   range (`Sim.cfg` `[AI Cannons]` / `[AI AA guns]` `Max fire range`, *data*), if it can
@@ -84,6 +89,17 @@ pub enum SiteKind {
     Flak,
     /// A searchlight: lights a boat at night for the guns of its side.
     Searchlight,
+    /// Not a defence: a building or other land unit without guns (houses, a village,
+    /// lighthouses). Drawn and hit like a site; it never fires and is never chosen by
+    /// guns firing at will (only an ordered target, `GunCommand::TargetSite`).
+    Structure,
+}
+
+impl SiteKind {
+    /// A defence (battery, flak or searchlight), not a [`SiteKind::Structure`].
+    pub fn is_defence(self) -> bool {
+        self != SiteKind::Structure
+    }
 }
 
 /// One gun of a site, with what the fire model needs (from the gun library at spawn).
@@ -179,6 +195,8 @@ pub struct LandSiteSpec {
     pub side: Side,
     /// Mission-frame position (metres; `y` ignored).
     pub position: DVec3,
+    /// Heading: compass radians (the layer unit's `Heading`, *data*).
+    pub heading: f64,
     /// `CrewRating` 0..4.
     pub crew_rating: i64,
     /// The mission's `Loadout` label, if any (the AA platform's guns).
@@ -200,6 +218,8 @@ pub struct LandSite {
     pub side: Side,
     /// Mission-frame position of the guns (metres).
     pub position: DVec3,
+    /// Heading of the model: compass radians (the layer's `Heading`, *data*).
+    pub heading: f64,
     /// Crew skill (`asw::Skill` of its `CrewRating`).
     pub skill: f64,
     /// Guns.
@@ -253,6 +273,7 @@ impl Default for LandSite {
             kind: SiteKind::Battery,
             side: Side::Neutral,
             position: DVec3::ZERO,
+            heading: 0.0,
             skill: 0.0,
             guns: Vec::new(),
             group: 0,
@@ -311,7 +332,7 @@ impl LandState {
 }
 
 /// A land site for the renderer (in the snapshot): its model where it stands.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LandSiteView {
     /// Index in `LandState::sites`.
     pub site: u32,
@@ -319,10 +340,31 @@ pub struct LandSiteView {
     pub model: String,
     /// Where it stands (mission frame; `y` the ground).
     pub position: DVec3,
+    /// Heading of the model: compass radians.
+    pub heading: f64,
+    /// What it is (a structure is not a defence).
+    pub kind: SiteKind,
+    /// Side.
+    pub side: Side,
     /// Destroyed.
     pub destroyed: bool,
     /// Health 0..1.
     pub health: f64,
+}
+
+impl Default for LandSiteView {
+    fn default() -> Self {
+        Self {
+            site: 0,
+            model: String::new(),
+            position: DVec3::ZERO,
+            heading: 0.0,
+            kind: SiteKind::Battery,
+            side: Side::Neutral,
+            destroyed: false,
+            health: 1.0,
+        }
+    }
 }
 
 impl LandSiteView {
@@ -336,6 +378,9 @@ impl LandSiteView {
                 site: i as u32,
                 model: s.model.clone(),
                 position: s.position,
+                heading: s.heading,
+                kind: s.kind,
+                side: s.side,
                 destroyed: s.destroyed,
                 health: s.health(),
             })
@@ -431,19 +476,31 @@ impl LandCatalog {
     }
 }
 
+/// True for an air or naval base class by its name (*data*: `NavalBase`, `*AirBase*`):
+/// these have empty models and no guns. The campaign also leaves out every unit of
+/// `Type` 406 and 407 (the packs name some air bases otherwise).
+pub fn is_base_class(class: &str) -> bool {
+    let c = class.to_ascii_lowercase();
+    c.contains("navalbase") || c.contains("airbase")
+}
+
 /// True for a searchlight class (by its name, *data*: `CDSearchLight`).
 pub fn is_searchlight(class: &str) -> bool {
     class.to_ascii_lowercase().contains("searchlight")
 }
 
-/// Builds a site from its spec and guns; `None` when it is not a defence (no guns and no
-/// searchlight).
+/// Builds a site from its spec and guns: a [`SiteKind::Structure`] when it has no guns and
+/// is no searchlight. `None` for a class with nothing to draw (the empty models of the
+/// air and naval bases: [`is_base_class`]).
 pub fn site_of(spec: &LandSiteSpec, guns: &[Arc<GunParams>]) -> Option<LandSite> {
     let guns: Vec<SiteGun> = guns.iter().map(|g| SiteGun::of(g)).collect();
     let kind = if is_searchlight(&spec.class) {
         SiteKind::Searchlight
     } else if guns.is_empty() {
-        return None;
+        if is_base_class(&spec.class) {
+            return None;
+        }
+        SiteKind::Structure
     } else if guns.iter().all(|g| g.anti_aircraft) {
         SiteKind::Flak
     } else {
@@ -455,6 +512,7 @@ pub fn site_of(spec: &LandSiteSpec, guns: &[Arc<GunParams>]) -> Option<LandSite>
         kind,
         side: spec.side,
         position: DVec3::new(spec.position.x, SITE_HEIGHT_M, spec.position.z),
+        heading: spec.heading,
         skill: crate::asw::Skill::from_rating(spec.crew_rating).0,
         guns,
         group: spec.group,
@@ -467,8 +525,9 @@ pub fn site_of(spec: &LandSiteSpec, guns: &[Arc<GunParams>]) -> Option<LandSite>
     })
 }
 
-/// Adds the defences among `specs` (guns from the data for `date`, `YYYYMMDD`); returns
-/// the indices of the sites added (specs that are not defences are skipped).
+/// Adds the sites of `specs` (guns from the data for `date`, `YYYYMMDD`): defences and
+/// structures; returns the indices of the sites added (classes not in the data and bases
+/// are skipped).
 pub fn add_sites(
     state: &mut SimState,
     vfs: &Vfs,
@@ -578,7 +637,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     for si in 0..state.land.sites.len() {
         let site = &state.land.sites[si];
-        if !site.in_action() || site.kind == SiteKind::Searchlight || site.guns.is_empty() {
+        if !site.in_action() || !matches!(site.kind, SiteKind::Battery | SiteKind::Flak) {
             continue;
         }
         let target = boats
@@ -803,6 +862,7 @@ mod tests {
             class: class.into(),
             side,
             position: DVec3::new(x, 0.0, 0.0),
+            heading: 0.0,
             crew_rating: 4,
             loadout: None,
             group: 7,
@@ -826,6 +886,12 @@ mod tests {
         let s = site_of(&spec("CDSearchLight", Side::Allies, 0.0), &[]).unwrap();
         assert_eq!(s.kind, SiteKind::Searchlight);
         assert!(site_of(&spec("NavalBase", Side::Allies, 0.0), &[]).is_none());
+        let mut house = spec("Light_House1", Side::Allies, 0.0);
+        house.heading = 1.25;
+        let s = site_of(&house, &[]).unwrap();
+        assert_eq!(s.kind, SiteKind::Structure);
+        assert!(!s.kind.is_defence());
+        assert_eq!(s.heading, 1.25);
         assert!(is_searchlight("CDSearchLight") && !is_searchlight("CDBunkerLarge"));
     }
 

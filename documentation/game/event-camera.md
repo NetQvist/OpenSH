@@ -29,7 +29,8 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   picture is the renderer's secondary view (`documentation/rendering/frame.md`, "Secondary
   view") at that rectangle's pixel size (so its aspect), drawn under the border and over
   the HUD. Indoors, or with the own boat hidden in a first-person view,
-  the view gets the outdoor world's draw list and lighting.
+  the view gets the outdoor world's draw list and lighting: the units, the mines, nets
+  and survivors, the land sites and the land (`window/scene.rs`, `draw_unhidden`).
 - **Icons.** On the optics pages (periscopes, UZO) the layout's own `Launched torp` icons
   show (`documentation/ui/hud.md`; on stock where the original showed the icon, OAE moves
   them to canvas 285,18); the event camera's icons are drawn only on other stations. They

@@ -78,6 +78,7 @@ impl MapState {
             self.draw_rings(&mut c, &p);
         }
         self.draw_tracks(&mut c, &p, screen);
+        self.draw_sites(&mut c, &p);
         if screen == MapScreen::Navigation {
             self.draw_course(&mut c, &p);
             self.draw_sound_bearings(&mut c, &p, snap);

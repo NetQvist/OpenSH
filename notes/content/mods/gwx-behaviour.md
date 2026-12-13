@@ -66,7 +66,7 @@ of the original decides (`documentation/open-values.md`).
 | Officers' range reports rounded (as OAE) | KC | – | **profile** `[REPORTS] RangeSteps`, OAE's steps | S |
 | Visibility report instead of the stealth meter, hidden below about 13 m (a later version of OAE's weather meter, which hid below 20 m: `gwx/kc-dev-team-and-credits`); the realism switch `NoNoiseMeter` renamed "No visibility report" (string 2325), its help (2355) says it shows surfaced or down to about 13 m and does not change renown | KC | layout: `Stealthmeter` children `Fog_None` … `Fog_Heavy` as texts 5014–5017 (D); menu strings 2325, 2355 (D) | done: **profile** `[REPORTS] VisibilityHiddenBelow=13`; the switch hides it (`documentation/ui/hud.md`) | S, D |
 | Radar comes back on after high waves; off after loading | KC | – | **profile** `[SENSORS] RadarResumesAfterWaves=true` | S |
-| Radar warning receivers on the snorkel (from October 1944 about 7.5 km; Type XXI from January 1945 about 9.5 km) | L, KC | equipment data: `[EQUIP5]` FuMB 37 from October 1944; the set in the snorkel's equipment file (D) | data: fitted with the snorkel by the table's date (`EquipmentTable::snorkel_receiver`), listening while snorkelling (not yet checked on the real data); the Type XXI's January 1945 set: no | S, D |
+| Radar warning receivers on the snorkel (from October 1944 about 7.5 km; Type XXI from January 1945 about 9.5 km) | L, KC | equipment data: `[EQUIP5]` FuMB 37 from October 1944; the set in the snorkel's equipment file (D) | data: fitted with the snorkel by the table's date (`EquipmentTable::snorkel_receiver`), listening while snorkelling (checked on the real data 2026-12-13, `real_electronics`: the VII's set resolves, 7250 m; the IX and IXD2 sets the table names are in no GWX library file, so those boats get none: a data gap); the Type XXI's January 1945 set: no | S, D |
 | Leigh lights on patrol aircraft from the start of the war; aircraft drop depth charges | L | aircraft data | data | S |
 
 ## Torpedoes
@@ -98,7 +98,7 @@ of the original decides (`documentation/open-values.md`).
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
 | Systems panel, extra dials, attack disc, night lighting | KC | layout | data (layout) | S |
-| Keys: Shift+R radar, Ctrl+Enter fires (Enter no longer does), Shift+N, ... | L, KC | `Commands_*.cfg` | no (OpenSH keys are fixed; follow-up: read the command files) | S |
+| Keys: Shift+R radar, Ctrl+Enter fires (Enter no longer does), Shift+N, ... | L, KC | `Commands_*.cfg` (en, de, fr) | data, read from the file in the keyboard language (`documentation/game/controls.md`): radar, snorkel, Shift/Ctrl+U UZO, Ctrl+C depth under keel, Ctrl+L the weapons officer's solution, Enter = ×1; Shift+N a fixed key; the officer keys have no function | S, D |
 
 ## Where the documents disagree
 - Periscope magnification: GWX 3 says up to 10×, KC 1.5× and 6×. The data's camera library decides

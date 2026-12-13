@@ -184,6 +184,8 @@ struct Row {
     radar: Option<RadarSet>,
     radar_tracks: Vec<RadarTrack>,
     base: Option<DVec3>,
+    /// The carrier it flies from (unit number): its base follows her and it lands on her.
+    carrier: Option<u32>,
     target: Option<UnitId>,
     datum: DVec3,
     datum_velocity: DVec3,
@@ -336,6 +338,23 @@ impl AirState {
             r.base = Some(base);
             r.started = false;
         }
+    }
+
+    /// Makes carrier `carrier` an aircraft's home: its base is wherever she is (while she
+    /// is afloat), and it lands on her (within [`LANDING_RADIUS`]) as at a land base.
+    pub fn set_carrier(&mut self, id: UnitId, carrier: UnitId) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            r.carrier = Some(carrier.0);
+            r.started = false;
+        }
+    }
+
+    /// The carrier an aircraft flies from, if any.
+    pub fn carrier(&self, id: UnitId) -> Option<UnitId> {
+        self.rows
+            .get(id.index())
+            .and_then(|r| r.carrier)
+            .map(UnitId)
     }
 
     /// Replaces an aircraft's stores (tests, mission loadouts).
@@ -543,6 +562,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         if !state.units[i].alive {
             continue;
         }
+        follow_carrier(state, i);
         if !state.air.rows[i].started {
             start(state, id);
         }
@@ -571,6 +591,18 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     }
     drop_stores(state, events);
     homing::update(state, events);
+}
+
+/// A carrier's aircraft: its base is where the carrier is now (kept where she was last
+/// afloat once she is gone).
+fn follow_carrier(state: &mut SimState, i: usize) {
+    let Some(c) = state.air.rows[i].carrier.map(|c| c as usize) else {
+        return;
+    };
+    if state.units.get(c).is_some_and(|u| u.alive && !u.removed) {
+        let p = state.bodies[c].position;
+        state.air.rows[i].base = Some(DVec3::new(p.x, 0.0, p.z));
+    }
 }
 
 /// Base and fuel at the first tick.

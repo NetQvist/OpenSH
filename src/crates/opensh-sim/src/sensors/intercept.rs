@@ -8,13 +8,15 @@
 //! range off by up to ±[`RANGE_ERROR`]) until [`HOLD_TIME`] after it last heard it. Escorts
 //! hunt that position like a hydrophone bearing (`asw::escort`), patrolling aircraft fly to
 //! it (`air`). Checked once a simulated second; saved with the patrol (a save without the
-//! table loads with no intercepts).
+//! table loads with no intercepts). The first listener to notice a boat that no listener
+//! held raises [`SimEventKind::RadarIntercepted`] (*our choice*: the player is told, the
+//! radio man's report).
 
 use glam::DVec3;
 
 use super::acoustic::{Fix, hostile};
 use super::radar::{AERIAL_HEIGHT, radar_horizon};
-use crate::event::SimEvent;
+use crate::event::{SimEvent, SimEventKind};
 use crate::scratch::refill;
 use crate::state::{ShipCategory, SimState, UnitId, UnitKind};
 use crate::time::{DT, TICKS_PER_SECOND, Tick};
@@ -136,7 +138,7 @@ fn listens(state: &SimState, i: usize) -> bool {
 }
 
 /// Once a simulated second: every listener hears the emitting radars in range.
-pub fn update(state: &mut SimState, _events: &mut Vec<SimEvent>) {
+pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     if !tick.0.is_multiple_of(u64::from(TICKS_PER_SECOND)) {
         return;
@@ -146,7 +148,25 @@ pub fn update(state: &mut SimState, _events: &mut Vec<SimEvent>) {
         state.sensors.intercept.rows.resize(n, Vec::new());
     }
     let mut scratch = std::mem::take(&mut state.scratch.intercept);
-    let InterceptScratch { emitters, heard } = &mut scratch;
+    let InterceptScratch {
+        emitters,
+        heard,
+        held,
+        noticed,
+    } = &mut scratch;
+    // The boats some listener already held before this second (no new report for them).
+    refill(
+        held,
+        state
+            .sensors
+            .intercept
+            .rows
+            .iter()
+            .flatten()
+            .filter(|k| k.noticed)
+            .map(|k| k.target),
+    );
+    noticed.clear();
     let radar = &state.sensors.radar;
     let emitting = radar
         .fitted()
@@ -199,7 +219,10 @@ pub fn update(state: &mut SimState, _events: &mut Vec<SimEvent>) {
                     }
                     k.last = tick;
                     k.position = position;
-                    k.noticed |= (tick.0 - k.since.0) as f64 * DT >= NOTICE_TIME;
+                    if !k.noticed && (tick.0 - k.since.0) as f64 * DT >= NOTICE_TIME {
+                        k.noticed = true;
+                        noticed.push((e, me));
+                    }
                 }
                 None => row.push(Intercept {
                     target: e,
@@ -212,6 +235,15 @@ pub fn update(state: &mut SimState, _events: &mut Vec<SimEvent>) {
         }
         row.retain(|k| row_live && (tick.0.saturating_sub(k.last.0)) as f64 * DT <= HOLD_TIME);
     }
+    for (n, &(boat, by)) in noticed.iter().enumerate() {
+        let first = !held.contains(&boat) && !noticed[..n].iter().any(|(b, _)| *b == boat);
+        if first {
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::RadarIntercepted { boat, by },
+            });
+        }
+    }
     state.scratch.intercept = scratch;
 }
 
@@ -222,6 +254,10 @@ pub(crate) struct InterceptScratch {
     emitters: Vec<(UnitId, DVec3, f64)>,
     /// What one listener hears: emitter and its estimated position.
     heard: Vec<(UnitId, DVec3)>,
+    /// Boats some listener held noticed before this second.
+    held: Vec<UnitId>,
+    /// Intercepts noticed this second: boat and listener.
+    noticed: Vec<(UnitId, UnitId)>,
 }
 
 #[cfg(test)]

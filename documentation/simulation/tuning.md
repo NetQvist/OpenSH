@@ -30,7 +30,8 @@ without tuning are unchanged.
 | `periscope_max_speed` | periscopes (lowered above it, "Periscopes") | none | `[SENSORS] PeriscopeMaxSpeed` (knots; OAE 7.5, GWX 7.0; the pack's `hsie.ini` `Val19`) |
 | `periscope_blur_speed` | periscope view blurred above it ("Periscopes") | none | `[SENSORS] PeriscopeBlurSpeed` (knots; OAE 5.0, GWX 4.5; `hsie.ini` `Val18`) |
 | `air` (`supplies::AirModel`) | the air aboard ("Supplies") | CO2, 40 h | `[AIR] OxygenModel`, `RenewableFactor`, `BottledFactor` (OAE oxygen, 3.5, 1; GWX oxygen, 2, 2.5; mod-pack documentation) |
-| `sensor_factors` (`sensors::factors::SensorFactors`) | enemy sensors by year, near the surface, shallow water, thermal layers, moonlight (`sensor-factors.md`) | none | none: OAE's global tuning file in `data/Cfg/` (data), read in `opensh::profile::sensor_factors` |
+| `sensor_factors` (`sensors::factors::SensorFactors`) | enemy sensors by year, near the surface, shallow water, thermal layers, moonlight (`sensor-factors.md`) | none | none: OAE's global tuning file in `data/Cfg/` (data), read in `opensh::profile::sensor_factors`; the random options `[SENSORS] RandomSonar`, `RandomThermocline` (OAE 0.15, 0.25; *our choice*) |
+| `random_start_weather` | a patrol's starting weather (`sensors.md`, Weather: Random start) | off (the campaign layer's) | `[WEATHER] RandomStart` (OAE true; mod-pack documentation) |
 | `radar_resumes_after_waves` | the boat's radar after high waves (`sensors.md`, Radar: High waves) | off (stays off) | `[SENSORS] RadarResumesAfterWaves` (OAE, GWX true; mod-pack documentation) |
 | `night_visibility` | every visual range × (1 − (1 − value) × (1 − daylight)), for every observer: the player's lookouts and the enemy's (the observed choice) | 1 | `[SENSORS] NightVisibility` (OAE and GWX 0.5; `hsie.ini` `Val2`) |
 

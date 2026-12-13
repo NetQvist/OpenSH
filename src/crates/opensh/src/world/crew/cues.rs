@@ -101,6 +101,20 @@ pub enum Harbour {
     Neutral,
 }
 
+impl Harbour {
+    /// The harbour of a career port the boat is docked at (`foreign`: not a home base;
+    /// `None`: at sea, [`crate::campaign::career::BoardReader::docked`]).
+    pub fn of_port(docked: Option<bool>) -> Option<Harbour> {
+        docked.map(|foreign| {
+            if foreign {
+                Harbour::Neutral
+            } else {
+                Harbour::Base
+            }
+        })
+    }
+}
+
 /// Tracks the player's boat for its crew: collects the events of a frame and keeps the
 /// times that make the boat's state.
 #[derive(Debug, Clone, Default)]
@@ -330,6 +344,57 @@ impl CueTracker {
     }
 }
 
+/// The reaction clocks are saved (`[game crew]`, `crate::saves::save_crew`): the running
+/// time, the last alarm, charge, damage, torpedo and shock, the boat's torpedoes still
+/// running, the mounts' last shots and the watched contact. A frame's events and the
+/// harbour (set again each frame) are not.
+impl opensh_save::Persist for CueTracker {
+    fn save(&self, s: &mut opensh_save::DocSection, key: &str) {
+        use opensh_save::persist::join;
+        let k = |f: &str| join(key, f);
+        self.time.save(s, &k("time"));
+        self.last_alarm.save(s, &k("last_alarm"));
+        self.last_charge.save(s, &k("last_charge"));
+        self.last_damage.save(s, &k("last_damage"));
+        self.last_torpedo.save(s, &k("last_torpedo"));
+        self.last_shock.save(s, &k("last_shock"));
+        let mut running: Vec<u32> = self.running.iter().map(|u| u.0).collect();
+        running.sort_unstable();
+        running.save(s, &k("running"));
+        let shots: std::collections::BTreeMap<u8, f64> =
+            self.shots.iter().map(|(m, t)| (*m, *t)).collect();
+        shots.save(s, &k("shots"));
+        self.watched
+            .map(|(u, air)| (u.0, air))
+            .save(s, &k("watched"));
+    }
+
+    fn load(
+        &mut self,
+        s: &opensh_save::DocSection,
+        key: &str,
+    ) -> Result<(), opensh_save::SaveError> {
+        use opensh_save::persist::join;
+        let k = |f: &str| join(key, f);
+        self.time.load(s, &k("time"))?;
+        self.last_alarm.load(s, &k("last_alarm"))?;
+        self.last_charge.load(s, &k("last_charge"))?;
+        self.last_damage.load(s, &k("last_damage"))?;
+        self.last_torpedo.load(s, &k("last_torpedo"))?;
+        self.last_shock.load(s, &k("last_shock"))?;
+        let mut running: Vec<u32> = Vec::new();
+        running.load(s, &k("running"))?;
+        self.running = running.into_iter().map(UnitId).collect();
+        let mut shots: std::collections::BTreeMap<u8, f64> = Default::default();
+        shots.load(s, &k("shots"))?;
+        self.shots = shots.into_iter().collect();
+        let mut watched: Option<(u32, bool)> = None;
+        watched.load(s, &k("watched"))?;
+        self.watched = watched.map(|(u, air)| (UnitId(u), air));
+        Ok(())
+    }
+}
+
 /// The player's boat in the snapshot.
 fn player_unit(snap: &Snapshot) -> Option<&UnitView> {
     let id = snap.player.as_ref()?.id;
@@ -508,6 +573,50 @@ mod tests {
         t.set_harbour(None);
         t.advance(PREY_SECONDS + 1.0);
         assert_eq!(t.state(true, false), BoatState::Stalker);
+    }
+
+    #[test]
+    fn a_docked_career_port_switches_the_watch_to_its_harbour() {
+        use crate::campaign::career::{BoardReader, PatrolBoard};
+        let board = std::sync::Arc::new(std::sync::Mutex::new(PatrolBoard::default()));
+        let reader = BoardReader::new(board.clone());
+        let mut t = CueTracker::new();
+        t.set_harbour(Harbour::of_port(reader.docked()));
+        assert_eq!(t.state(true, false), BoatState::Stalker);
+        board.lock().unwrap().port = Some("Base".into());
+        t.set_harbour(Harbour::of_port(reader.docked()));
+        assert_eq!(t.state(true, false), BoatState::InHarbor);
+        board.lock().unwrap().port_foreign = true;
+        t.set_harbour(Harbour::of_port(reader.docked()));
+        assert_eq!(t.state(true, false), BoatState::InHarborNeutral);
+    }
+
+    #[test]
+    fn reaction_clocks_round_trip() {
+        use opensh_save::Persist;
+        let mut t = CueTracker::new();
+        t.advance(40.0);
+        t.last_alarm = Some(12.0);
+        t.last_charge = Some(30.5);
+        t.last_shock = Some(31.0);
+        t.running.insert(UnitId(7));
+        t.running.insert(UnitId(3));
+        t.shots.insert(1, 38.0);
+        t.watched = Some((UnitId(9), true));
+        let mut s = opensh_save::DocSection::new("game crew");
+        t.save(&mut s, "cues");
+        let mut back = CueTracker::new();
+        back.load(&s, "cues").unwrap();
+        assert_eq!(back.time, t.time);
+        assert_eq!(back.last_alarm, t.last_alarm);
+        assert_eq!(back.last_charge, t.last_charge);
+        assert_eq!(back.last_damage, None);
+        assert_eq!(back.last_shock, t.last_shock);
+        assert_eq!(back.running, t.running);
+        assert_eq!(back.shots, t.shots);
+        assert_eq!(back.watched, t.watched);
+        // The crew is still alarmed after the load.
+        assert_eq!(back.state(false, false), t.state(false, false));
     }
 
     #[test]

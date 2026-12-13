@@ -105,7 +105,7 @@ fn real_world_land_defences() {
             }
         }
         println!(
-            "{label}: {} land groups, {specs} land units (not bases), {} land classes, {} defence sites: {kinds:?}; guns {guns:?}; {:.2?}",
+            "{label}: {} land groups, {specs} land units (not bases), {} land classes, {} sites: {kinds:?}; guns {guns:?}; {:.2?}",
             groups.len(),
             catalog.len(),
             state.land.sites.len(),
@@ -114,6 +114,19 @@ fn real_world_land_defences() {
         let count = |k: SiteKind| state.land.sites.iter().filter(|s| s.kind == k).count();
         assert!(count(SiteKind::Battery) > 0, "{label}: no battery");
         assert!(count(SiteKind::Searchlight) > 0, "{label}: no searchlight");
+        // Land units without guns on the date are structures: the packs' houses,
+        // lighthouses and memorial, and platforms and bunkers not yet armed (stock's AA
+        // platforms in 1941). Sites face the layer's heading.
+        println!(
+            "  {label}: {} structures, {} sites turned from north",
+            count(SiteKind::Structure),
+            state.land.sites.iter().filter(|s| s.heading != 0.0).count()
+        );
+        assert!(count(SiteKind::Structure) > 0, "{label}: structures");
+        assert!(
+            state.land.sites.iter().any(|s| s.heading != 0.0),
+            "{label}: headings"
+        );
         assert_eq!(
             opensh_sim::searchlight::count(&state),
             count(SiteKind::Searchlight),

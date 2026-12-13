@@ -149,6 +149,7 @@ fn figure(driver: Option<Driver>, fire: bool) -> CrewFigure {
         gaze: Vec2::ZERO,
         said: Vec::new(),
         walk: Walk::Unset,
+        stride: Stride::default(),
     }
 }
 
@@ -594,4 +595,56 @@ fn starboard_contact_turns_the_lookouts() {
         f.update(1.35, &CrewCues::default(), None);
         assert_eq!(f.runner.sweep, Sweep::Sweep(6.0));
     }
+}
+
+/// A man leaving his seat plays the walking clip (faded in from his station pose), turns
+/// to the way he walks, and on coming back fades into the station's clip and turns to the
+/// seat's way again.
+#[test]
+fn walking_men_play_the_walk_clip_and_face_the_path() {
+    let mut f = figure(None, false);
+    let walk = baked("walk", 2.0);
+    let b = ClipBinding::new(&f.figure.model, walk.clip.clone(), 0, None).unwrap();
+    f.clips.push((walk, b));
+    f.stride.clip = Some(f.clips.len() - 1);
+    let mut set = CrewSet { figures: vec![f] };
+    set.face_watch(&[Mat4::IDENTITY]);
+    let calm = CrewCues::default();
+    let entry = Some(Vec3::new(3.0, 0.0, 0.0));
+    let seat = |_: &CrewFigure| Some(Vec3::ZERO);
+    let mut t = 0.0;
+    let mut tick = |set: &mut CrewSet, wanted: bool, dt: f64| {
+        t += dt;
+        set.walk(dt, &[wanted], seat, entry);
+        set.update(t, &calm, |_| None);
+    };
+    tick(&mut set, true, 0.0);
+    assert_eq!(set.figures[0].playing(), Some("idle"));
+    // He leaves toward +X: the walking clip fades in, he turns that way.
+    tick(&mut set, false, 0.1);
+    let f = &set.figures[0];
+    assert_eq!(f.playing(), Some("walk"));
+    assert!(f.fading().is_some());
+    for _ in 0..5 {
+        tick(&mut set, false, 0.1);
+    }
+    let f = &set.figures[0];
+    assert!(matches!(f.walk, Walk::Moving { .. }));
+    let facing = f.facing(Mat4::IDENTITY);
+    assert!(facing.distance(Vec3::X) < 1e-3, "{facing}");
+    // Called back: he walks to the seat facing −X, then the station clip fades back in
+    // and he turns to the seat's way.
+    tick(&mut set, true, 0.5);
+    for _ in 0..3 {
+        tick(&mut set, true, 0.1);
+    }
+    let facing = set.figures[0].facing(Mat4::IDENTITY);
+    assert!(facing.distance(Vec3::NEG_X) < 1e-3, "{facing}");
+    for _ in 0..30 {
+        tick(&mut set, true, 0.1);
+    }
+    let f = &set.figures[0];
+    assert_eq!(f.walk, Walk::Here);
+    assert_eq!(f.playing(), Some("idle"));
+    assert!(f.turn().abs() < 1e-3);
 }

@@ -142,6 +142,9 @@ pub enum PatrolRequest {
     /// A status (patrol) report to headquarters: sent surfaced, answered in the packs by
     /// the patrol's tonnage (`opensh_campaign::career::hq::status_reply`).
     StatusReport,
+    /// A weather report to headquarters (the radio man's "Send weather report"): sent
+    /// surfaced, acknowledged in the packs (`opensh_campaign::career::hq::weather_reply`).
+    WeatherReport,
     /// Stock's "Report contacts": the radio man names the nearest radio contact heard
     /// (`opensh_campaign::world::nearest_radio_contact`; the world's).
     NearestContact,
@@ -164,6 +167,8 @@ pub struct PatrolBoard {
     /// The home base or foreign port the boat is docked at: the dock prompt may end the
     /// patrol there ([`PatrolRequest::EndAtPort`]).
     pub port: Option<String>,
+    /// That port is a foreign one (not a home base).
+    pub port_foreign: bool,
     /// The requests and outcomes this data set offers.
     pub switches: CareerSwitches,
     /// Requests not yet taken by the patrol.
@@ -238,6 +243,8 @@ pub struct CareerRun {
     pub abandon: Abandon,
     /// The port the boat is docked at (from the world).
     port: Option<String>,
+    /// That port is a foreign one.
+    port_foreign: bool,
 }
 
 impl CareerRun {
@@ -288,6 +295,7 @@ impl CareerRun {
             grid_change: GridChange::default(),
             abandon: Abandon::default(),
             port: None,
+            port_foreign: false,
         })
     }
 
@@ -302,11 +310,13 @@ impl CareerRun {
     }
 
     /// The port the boat is docked at now (`super::world::WorldRun::port`).
-    pub fn set_port(&mut self, port: Option<&str>) {
-        if self.port.as_deref() != port {
+    pub fn set_port(&mut self, port: Option<&str>, foreign: bool) {
+        if self.port.as_deref() != port || self.port_foreign != foreign {
             self.port = port.map(str::to_string);
+            self.port_foreign = foreign;
             if let Ok(mut b) = self.board.lock() {
                 b.port = self.port.clone();
+                b.port_foreign = foreign;
                 b.revision += 1;
             }
         }
@@ -400,6 +410,20 @@ impl CareerRun {
                         ) {
                             self.radio(t, l);
                         }
+                    }
+                }
+            }
+            PatrolRequest::WeatherReport => {
+                use opensh_campaign::world::text_ids::{REPORT_FAILED, REPORT_SENT};
+                // Sent on the surface only (*ours*, as the status report).
+                if !surfaced {
+                    let line = self.texts.or(REPORT_FAILED, "Could not send report!");
+                    self.radio(t, line);
+                } else {
+                    let line = self.texts.or(REPORT_SENT, "Report sent!");
+                    self.radio(t, line);
+                    if let Some(l) = opensh_campaign::career::hq::weather_reply(&self.texts) {
+                        self.radio(t, l);
                     }
                 }
             }
@@ -842,6 +866,13 @@ impl BoardReader {
     /// The port the boat is docked at, where the patrol may end.
     pub fn port(&self) -> Option<String> {
         self.board.lock().ok().and_then(|b| b.port.clone())
+    }
+
+    /// Docked at a port: `Some(true)` a foreign one, `Some(false)` a home base; `None` at
+    /// sea (or beside a tanker or supply ship).
+    pub fn docked(&self) -> Option<bool> {
+        let b = self.board.lock().ok()?;
+        b.port.is_some().then_some(b.port_foreign)
     }
 
     /// The port to show the dock prompt for: once each time the boat docks at a port where

@@ -44,8 +44,8 @@ pub fn path(flag: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// OpenSH's defaults: the menus' observed defaults, the data's Normal realism, and a
-/// window rather than full screen (OpenSH starts in a window of `--width`×`--height`;
-/// ours).
+/// window rather than full screen (OpenSH starts in a window of `--width`×`--height`, or
+/// the file's `[Video] Resolution`; ours).
 pub fn defaults(model: &RealismModel) -> Settings {
     let mut s = Settings::with_realism(model);
     s.video.full_screen = false;
@@ -60,13 +60,18 @@ pub fn load(path: Option<&Path>, model: &RealismModel) -> Settings {
 }
 
 /// [`load`] with the data set's defaults: the profile's `[LANGUAGES] DefaultVoice` (OAE:
-/// German, the pack's only speech) when the file names no speech language.
+/// German, the pack's only speech) when the file names no speech language, and the data's
+/// keyboard language (`keyboard`, `crate::keymap::data_language`) when it names none.
 pub fn load_for(
     path: Option<&Path>,
     model: &RealismModel,
     profile: &opensh_app::profile::ProfileSettings,
+    keyboard: Option<&str>,
 ) -> Settings {
     let mut defaults = defaults(model);
+    if let Some(k) = keyboard {
+        defaults.languages.keyboard = k.to_string();
+    }
     if let Some(v) = profile.get("LANGUAGES", "DefaultVoice") {
         let v = v.value.trim();
         if !v.is_empty() {
@@ -126,6 +131,9 @@ pub fn to_text(s: &Settings) -> String {
         flag(v.high_textures),
         v.particle_density
     );
+    if let Some((w, h)) = v.resolution {
+        out += &format!("Resolution={w}x{h}\n");
+    }
     let a = &s.audio;
     out += &format!(
         "\n[Sound]\nMusic={}\nGeneral={:.3}\nMusicVolume={:.3}\nEffects={:.3}\nSpeech={:.3}\n",
@@ -167,6 +175,16 @@ pub fn to_text(s: &Settings) -> String {
         }
     }
     out
+}
+
+/// A window size `1280x720` (also `1280 x 720`); `None` when malformed or zero.
+pub fn parse_resolution(text: &str) -> Option<(u32, u32)> {
+    let (w, h) = text
+        .to_ascii_lowercase()
+        .split_once('x')
+        .map(|(w, h)| (w.trim().parse::<u32>().ok(), h.trim().parse::<u32>().ok()))?;
+    let (w, h) = (w?, h?);
+    (w > 0 && h > 0).then_some((w, h))
 }
 
 /// `[Spotting]` key of a contact kind.
@@ -222,6 +240,9 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
         .and_then(|x| x.get_i64("ParticleDensity"))
     {
         s.video.particle_density = v.clamp(0, 100) as u32;
+    }
+    if let Some(r) = ini.get("Video", "Resolution").and_then(parse_resolution) {
+        s.video.resolution = Some(r);
     }
     boolean("Sound", "Music", &mut s.audio.music);
     volume("Sound", "General", &mut s.audio.general);
@@ -287,6 +308,26 @@ pub fn audio_options(s: &Settings) -> opensh_gamesound::audio::AudioOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolution_reads_and_writes() {
+        let s = from_text(b"[Video]\nResolution=1600 x 900\n", Settings::default());
+        assert_eq!(s.video.resolution, Some((1600, 900)));
+        let again = from_text(to_text(&s).as_bytes(), Settings::default());
+        assert_eq!(again.video.resolution, Some((1600, 900)));
+        assert_eq!(parse_resolution("0x900"), None);
+        assert_eq!(parse_resolution("wide"), None);
+        let args = crate::cli::Args {
+            size_given: false,
+            ..clap::Parser::parse_from(["opensh"])
+        };
+        assert_eq!(args.window_size(Some((1600, 900))), (1600, 900));
+        let given = crate::cli::Args {
+            size_given: true,
+            ..args.clone()
+        };
+        assert_eq!(given.window_size(Some((1600, 900))), (1280, 720));
+    }
 
     #[test]
     fn spotting_defaults_round_trip() {
@@ -365,11 +406,20 @@ mod tests {
         let oae = ProfileSettings::built_in(ProfileId::Oae);
         let stock = ProfileSettings::built_in(ProfileId::Stock);
         // No file: the set's default (OAE has German speech only).
-        assert_eq!(load_for(Some(&file), &model, &oae).languages.voice, "de");
-        assert_eq!(load_for(Some(&file), &model, &stock).languages.voice, "en");
+        assert_eq!(
+            load_for(Some(&file), &model, &oae, None).languages.voice,
+            "de"
+        );
+        assert_eq!(
+            load_for(Some(&file), &model, &stock, None).languages.voice,
+            "en"
+        );
         // The user's choice wins.
         std::fs::write(&file, "[Languages]\nVoice=en\n").unwrap();
-        assert_eq!(load_for(Some(&file), &model, &oae).languages.voice, "en");
+        assert_eq!(
+            load_for(Some(&file), &model, &oae, None).languages.voice,
+            "en"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -51,6 +51,8 @@ mod text {
     pub const TOO_DEEP: u32 = 515;
     /// "We've been spotted, sir!"
     pub const SPOTTED_US: u32 = 596;
+    /// "We have been detected, sir!"
+    pub const DETECTED: u32 = 601;
     /// "Enemy ship engaging us, sir!"
     pub const ENEMY_ENGAGING: u32 = 599;
     /// "We're under attack, sir!"
@@ -400,6 +402,10 @@ pub enum Report {
     Ramming,
     /// "We've been spotted, sir!": an enemy unit gained contact on the boat.
     SpottedUs,
+    /// "We have been detected, sir!" (string 601; OAE "We may have been detected, sir!";
+    /// the weapons officer's voice line): the enemy noticed the boat's radar
+    /// (`SimEventKind::RadarIntercepted`; *our choice* to tell the player).
+    RadarDetected,
     /// "We're under attack, sir!": shells or bombs hit the boat.
     UnderAttack,
     /// A torpedo of the enemy runs towards the boat (the sound man's mod-added line; no

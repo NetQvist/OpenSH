@@ -13,6 +13,13 @@ use opensh_save::{DocSection, Persist, SaveError, persist_struct};
 use super::*;
 
 persist_struct!(TdcConfig { manual_targeting });
+// The window's notepad keeps a running speed clock's first sighting (`[game notepad]`).
+persist_struct!(notepad::Fix {
+    time,
+    bearing,
+    range,
+    own
+});
 
 impl Persist for Tdc {
     fn save(&self, s: &mut DocSection, key: &str) {

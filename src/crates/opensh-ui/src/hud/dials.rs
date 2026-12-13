@@ -176,6 +176,20 @@ pub(super) struct BoundDial {
     group_rect: Option<Rect>,
 }
 
+impl BoundDial {
+    /// A dial without a layout (tests).
+    #[cfg(test)]
+    pub(super) fn bare(def: DialDef) -> BoundDial {
+        BoundDial {
+            kind: DialKind::of(def.kind),
+            def,
+            group: None,
+            needle_rect: None,
+            group_rect: None,
+        }
+    }
+}
+
 /// An ongoing drag on a dial.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Drag {

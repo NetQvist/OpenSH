@@ -46,6 +46,12 @@ impl Game {
         let at = self.link.shown_time();
         let rate = self.link.interp.rate();
         let scene_sound = sound.as_deref_mut();
+        // Docked in a career port: the bridge watch's harbour states (`InHarbor` at a home
+        // base, `InHarborNeutral` at a foreign port), no contacts.
+        let docked = self.board.as_ref().and_then(|b| b.docked());
+        self.scene
+            .crews
+            .set_harbour(crate::world::crew::cues::Harbour::of_port(docked));
         self.scene
             .advance(vfs, &snap, &mut poses, at, rate, dt, scene_sound);
         self.map
@@ -137,12 +143,16 @@ impl Game {
     fn move_cameras(&mut self, dt: Option<f32>) {
         let input = &self.input;
         if self.view.mode == ViewMode::Free && !self.map.is_open() {
-            let m = crate::game_hud::free_camera_move(&input.held, input.shift, input.ctrl);
+            let m = input
+                .keymap
+                .free_move(&input.held, input.shift, input.ctrl, input.dragging);
             // Every frame: an idle frame resets the held-key ramps.
             self.view.fly(m, f64::from(dt.unwrap_or(0.0)).max(1e-6));
         }
         if self.view.mode == ViewMode::Ship && !self.map.is_open() {
-            let m = crate::game_hud::free_camera_move(&input.held, input.shift, input.ctrl);
+            let m = input
+                .keymap
+                .free_move(&input.held, input.shift, input.ctrl, input.dragging);
             self.view.ship_move(m.rise, f64::from(dt.unwrap_or(0.0)));
         }
     }

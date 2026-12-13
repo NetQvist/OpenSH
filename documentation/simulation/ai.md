@@ -18,13 +18,39 @@ the player and dead units.
 | Alarm | `ai::alarm`, after `damage` each tick: a live AI ship is alerted (`AiState::alerted`, `alerted_since`, `alert`) by rounds fired at it, a shell hit on it, any damage to it, or an explosion within 2000 m *(guesses)*; a torpedo launch alone alerts nobody (observed in the original stock game: a C2 steaming at 6-7 kn still made 7 kn 32 s after a torpedo was fired at it from 500 m and was hit amidships; the 5000 m launch alarm, a guess, is gone). An armed merchant (a surface gun) is also alerted when it holds a surfaced hostile boat in sight within its guns' reach (`guns::surface_reach`: the longest surface mount's range, capped at `[AI Cannons] Max fire range`); an unarmed one only by the attacks above. Observed in the original stock game: in four test missions a stopped armed C2 900 m from the surfaced boat reported "Enemy ship engaging us" at the mission start, before any shot, fired within seconds and got under way at once (stern-on, 1099 m about 85 s after the shot; OpenSH runs about 200 m in the 85 s after the alarm). An alerted merchant's helmsman orders flank speed; alerted merchants may open fire ("Guns"). Each attack also records where its threat was (`AiState::threat`: the unit that fired, an explosion unless it is the ship's own hit within 0.75 L), updated by a hostile boat the ship holds in sight. An alerted *unarmed* merchant on a helmsman's route (not a convoy member: the convoy steers those) runs: it steers straight away from the threat to 10 km (`ai::FLEE_RANGE` *(guess)*), then its route's course, always on `ZigZag::evasive` legs (phase 37 s × unit index), the observed rule of thumb (from play: unarmed merchants almost always turn away, run and zig-zag); armed merchants keep their course and fight (observed below). Unarmed merchants are still not alerted by the sight of a surfaced boat (observed, "Ramming" and `notes/observed/combat/sinking.md`: a C2 kept 7 kn and its heading with the boat surfaced 500 m off). Observed in the original stock game: a stopped C2 opened fire as the boat fired a torpedo at 900 m and made 7 kn 60 s later, its heading unchanged; OpenSH's ship physics reaches 6.9 kn on stock, 6.7 kn on the packs (the steam plants' static thrust ratio is fitted to it, "Physics"; 3.5 kn before). Tests `tests/shelling.rs`, `real_shelling`. |
 | Torpedo evasion | While any torpedo runs, a helmsman whose ship sees a wake heading for its hull (`weapons::wake::sighted_torpedoes`, `threat`; the helmsman asks `wake::nearest_threat`, the same nearest threat without building the list) steers the nearest one's `comb_course` instead of the route's course; the route's course is ordered again once no wake threatens. Units steered by `asw` or `convoy` keep their own steering. Test: `tests/weapons.rs` `ships_comb_a_torpedo_wake_they_see`. |
 
-Escorts hunting a submarine are taken over by `asw` ("Escorts and depth charges"), and
-members of a convoy by `convoy` ("Convoys"): the helmsman is suspended while
-`asw.controls(id)` or `convoy.steers(id)` and resumes its route afterwards.
+Escorts hunting a submarine are taken over by `asw` ("Escorts and depth charges"), members
+of a convoy by `convoy` ("Convoys") and AI U-boats in action by `ai::boats` ("AI U-boats"):
+the helmsman is suspended while `asw.controls(id)`, `convoy.steers(id)` or
+`ai.boats.controls(id)` and resumes its route afterwards.
 
 Tests: `tests/ai.rs` (stand-in kinematics for the helmsman alone, plus runs through the real
 tick including the slice merchant crossing the bow) and `tests/mission.rs` (synthetic
 `.mis`, malformed input, frame conversion, slice scenario).
+
+### AI U-boats
+
+Module `ai::boats` (`src/crates/opensh-sim/src/ai/boats.rs`), run at the start of the
+helmsmen's update: an AI submarine on a helmsman's route fights as a boat, through the
+normal orders (course, speed, depth, crash dive), so the submarine physics moves it as the
+player's boat. Once a second per boat (staggered) it picks a mode (`BoatsState::mode`);
+in any mode but `Patrol` the helmsman is suspended. Rules and numbers are *ours*
+(`open-values.md`): the data holds no AI submarine tactics (the units' `.cfg`, `Sim.cfg`,
+`AI_Sensors.dat` of the three sets searched); they follow the historical pack tactics and
+the packs' own radio line "Homing signals every hour".
+
+| Mode | Rule |
+|------|------|
+| Evade | A hostile aircraft it holds within 12 km (`AIR_THREAT_RANGE`) while surfaced: `CrashDive`. A hostile warship it holds within 2.5 km (`ESCORT_CLOSE_RANGE`), or within 6 km (`ESCORT_THREAT_RANGE`) hunting (`asw.controls`) or heading for it (course within 30° of the bearing, under way): dive to the class's `CrashDepth` (*data*). Course straight away from the threat, half the electric flank speed (`EVADE_SPEED_SHARE`). After 15 min (`QUIET_S`) with no threat held: the route's depth (or the surface) and the route again. |
+| Shadow | By day, a boat with a torpedo in a tube that holds a hostile merchant within 25 km (`SHADOW_SEEK_RANGE`): the station lies 60° (`SHADOW_ANGLE`) off the convoy's base course (its guide point, `convoy` view; a lone merchant's own course) on the side the boat is on, at 0.8 of the visibility (`SHADOW_SHARE`, between 4 and 15 km). Surfaced, at surfaced flank speed until within 1.5 km of the station, then the convoy's course and speed. A `ShadowReport` (`BoatsState::take_reports`) on taking up the shadow and every hour (`REPORT_S`). |
+| Attack | In the dark (daylight below the visual model's night light, as the land sites): surfaced, at flank on a lead course to the merchant until within 2 km (`ATTACK_RANGE`), then her course and speed abeam of her. The game's AI torpedo fire (`campaign/living-world.md`, "Other boats attacking") takes its shots within 3 km. |
+| Patrol | No threat, no merchant held for 30 min (`LOST_S`): the route. |
+
+Saved in the AI table (`[sim ai] boats.*`: mode, last threat and where, target, when last
+seen and reported; the untaken reports are not saved). Tests (`ai/boats.rs`): the shadow
+station lies ahead and abeam on the boat's side at the share of the visibility; a destroyer
+4 km off heading for the boat sends it down to crash depth, away; one steaming away does
+not; a merchant held by day is shadowed and reported once, at night attacked; a boat with
+empty tubes does not shadow.
 
 ### Collision avoidance
 
@@ -39,6 +65,14 @@ If the wanted velocity is unsafe it takes the cheapest safe one from course offs
 wanted velocity is safe again, then gives the wanted course and speed back. Obstacles:
 ships and submarines with the keel above 15 m; escorts that are hunting (not on patrol)
 ignore hostile submarines, so they still ram. The player is never steered.
+Hazards: the nets and minefields that would hold or mine the unit (a field of an owner that
+threatens it, `hazards::FieldOwner::threatens_ship` for ships; a net whose top the keel
+reaches, a surfaced boat passes over; a minefield whose shallowest mines the keel reaches)
+are fixed lines (the field's segments widened by its band). A velocity whose path over the
+look-ahead comes within the half length + 150 m (`BARRIER_CLEARANCE` *(guess)*) of one is
+unsafe; a unit already that close may only run along the line or open the range. So a ship
+held at a net turns along it to its end or the gap and then takes its course again (test
+`a_net_ahead_turns_the_ship_along_it`).
 `state.avoid.active(id)` tells whether a unit is avoiding. Test `tests/avoid.rs`: 15
 merchants in 5 columns (900 m × 550 m) at 9 kt with a 40° turn, 4 escorts weaving ±60°
 every 5 min at 16 kt, 2 h: no collision (closest centres 203 m, 100 unit-minutes avoiding);

@@ -225,17 +225,25 @@ impl UiTree {
 
     /// Adds an item OpenSH needs that the layout lacks, under an existing parent
     /// (`item.parent`), behind its siblings; its `Pos` is read like the file's
-    /// (parent-relative, y up). Returns its node; `None` (nothing added) when the id is
-    /// taken or the parent is missing or unplaced. Existing node indices stay valid.
+    /// (parent-relative, y up; under a page, from the page's canvas). Returns its node;
+    /// `None` (nothing added) when the id is taken or the parent is missing or unplaced. Existing node indices stay valid.
     pub fn push_item(&mut self, item: opensh_formats::menu::Item) -> Option<NodeIndex> {
         if self.by_id.contains_key(&item.id) {
             return None;
         }
         let parent = self.node(item.parent?)?;
-        let pr = self.nodes[parent].rect?;
-        let rect = item
-            .pos
-            .map(|p| Rect::new(pr.x + p.x, pr.y - p.y, p.w, p.h));
+        // Under a page (no rectangle of its own): from the page's canvas.
+        let (px, py) = match self.nodes[parent].rect {
+            Some(pr) => (pr.x, pr.y),
+            None if self.layout.items[parent].kind == ItemKind::Page => {
+                let canvas = self.canvases.get(&self.nodes[parent].root)?;
+                let at = self.layout.items[parent].pos;
+                let (x, y) = at.map_or((0.0, 0.0), |p| (p.x, p.y));
+                (x, canvas.height - y)
+            }
+            None => return None,
+        };
+        let rect = item.pos.map(|p| Rect::new(px + p.x, py - p.y, p.w, p.h));
         let i = self.nodes.len();
         self.nodes.push(Node {
             parent: Some(parent),

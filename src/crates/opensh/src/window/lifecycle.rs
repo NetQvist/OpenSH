@@ -106,11 +106,8 @@ impl Game {
             sea_state,
             markers: args.markers,
         });
-        let keymap = crate::keymap::KeyMap::load(
-            vfs,
-            "en",
-            crate::config::path(args.config.as_deref()).as_deref(),
-        );
+        // The shell sets the settings' table right after (`Shell::key_map`).
+        let keymap = crate::keymap::KeyMap::default();
         let mut game = Game {
             info,
             size,
@@ -302,7 +299,8 @@ impl Game {
     }
 
     /// Writes the window's parts of a patrol save (`crate::saves`): the maps' drawings,
-    /// the message log, radio page and captain's log, the notepad, the station and camera.
+    /// the message log, radio page and captain's log, the notepad and the TDC panel's
+    /// selection, the station and camera, the crew's reaction clocks.
     pub(super) fn save_parts(&self, doc: &mut opensh_save::SaveDoc) {
         use crate::saves;
         saves::save_map(&self.map, doc.section_mut(saves::MAP_SECTION));
@@ -313,9 +311,10 @@ impl Game {
             doc.section_mut(saves::LOG_SECTION),
         );
         let notepad = doc.section_mut(saves::NOTEPAD_SECTION);
-        saves::save_notepad(&self.attack.notepad, notepad);
+        saves::save_notepad(&self.attack.notepad, &self.fire, notepad);
         let view = doc.section_mut(saves::VIEW_SECTION);
         saves::save_view(self.station(), &self.view, view);
+        saves::save_crew(&self.scene.crews, doc.section_mut(saves::CREW_SECTION));
     }
 
     /// Restores what [`Self::save_parts`] wrote into the game just made from a save (a
@@ -344,9 +343,15 @@ impl Game {
             }
         }
         if let Some(s) = doc.section(saves::NOTEPAD_SECTION)
-            && let Err(e) = saves::load_notepad(&mut self.attack.notepad, s)
+            && let Err(e) = saves::load_notepad(&mut self.attack.notepad, &mut self.fire, s)
         {
             tracing::warn!("notepad of the save not restored: {e}");
+        }
+        // Saves from before the crew's clocks lack the section: the crew starts calm.
+        if let Some(s) = doc.section(saves::CREW_SECTION)
+            && let Err(e) = saves::load_crew(&mut self.scene.crews, s)
+        {
+            tracing::warn!("crew reaction clocks of the save not restored: {e}");
         }
         if let Some(s) = doc.section(saves::VIEW_SECTION) {
             if let Some(station) = saves::saved_station(s) {

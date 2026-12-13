@@ -393,6 +393,33 @@ impl CrewKit {
                 })
                 .collect(),
         };
+        // Men at stations walk with the walking clip (gun crews turn with their gun).
+        let mut clips = clips;
+        let stride = Stride {
+            clip: if socket.clip.is_none() {
+                self.clip(vfs, cache, WALK_CLIP).map(|c| {
+                    // A body morph only (no node tracks): the head keeps its stored place
+                    // on the standing body.
+                    let b = ClipBinding::new(&figure.model, c.clip.clone(), 0, None)
+                        .map(|mut b| {
+                            b.adjust.fill(Mat4::IDENTITY);
+                            b
+                        })
+                        .unwrap_or_else(|| ClipBinding {
+                            clip: c.clip.clone(),
+                            root: 0,
+                            targets: vec![None; c.clip.tracks.len()],
+                            adjust: vec![Mat4::IDENTITY; c.clip.tracks.len()],
+                            driver: None,
+                        });
+                    clips.push((c, b));
+                    clips.len() - 1
+                })
+            } else {
+                None
+            },
+            ..Stride::default()
+        };
         let fire = socket
             .clip
             .as_ref()
@@ -428,6 +455,7 @@ impl CrewKit {
             gaze: Vec2::ZERO,
             said: Vec::new(),
             walk: Walk::Unset,
+            stride,
         })
     }
 }

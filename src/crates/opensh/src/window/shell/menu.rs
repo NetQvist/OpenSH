@@ -65,6 +65,10 @@ impl Shell {
                     self.resume_game();
                     Ok(())
                 }
+                UiAction::KeysChanged(changed) => {
+                    self.save_keys(changed);
+                    Ok(())
+                }
                 UiAction::NotAvailable(name) => {
                     tracing::info!("menu: {name} is not available in OpenSH yet");
                     Ok(())

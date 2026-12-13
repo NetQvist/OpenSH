@@ -168,7 +168,7 @@ impl PatrolStreamer {
         let mut radio = false;
         if let Some(run) = self.career.as_mut() {
             run.not_ours(&struck);
-            run.set_port(self.world.port());
+            run.set_port(self.world.port(), self.world.port_foreign());
             radio = run
                 .after_tick(state, self.start.time, &self.vfs, &self.catalog)
                 .iter()
@@ -382,6 +382,7 @@ impl PatrolStreamer {
             radius,
             &in_bubble,
         );
+        self.shadow_reports(state, t, centre);
         let groups = &self.groups;
         let mean_of = |key: u64| -> Option<glam::DVec3> {
             let key = opensh_campaign::world::unpack_key(key)?;
@@ -452,8 +453,7 @@ impl PatrolStreamer {
     }
 
     fn contact_report(&mut self, state: &SimState) {
-        use opensh_campaign::world::{ContactKind, ContactReport, Reporter, pack_key};
-        use opensh_sim::state::ShipCategory;
+        use opensh_campaign::world::Reporter;
         let Some(player) = state.player() else {
             return;
         };
@@ -466,57 +466,102 @@ impl PatrolStreamer {
             .groups
             .iter()
             .filter_map(|(key, (_, ids))| {
-                let alive: Vec<UnitId> = ids
-                    .iter()
-                    .copied()
-                    .filter(|id| {
-                        let u = &state.units[id.index()];
-                        u.alive && u.kind == opensh_sim::state::UnitKind::Ship
-                    })
-                    .collect();
-                let first = *alive.first()?;
-                let mean = alive
-                    .iter()
-                    .map(|id| state.bodies[id.index()].position)
-                    .sum::<glam::DVec3>()
-                    / alive.len() as f64;
+                let mean = group_mean(state, ids)?;
                 let d = (mean - me).x.hypot((mean - me).z);
-                (d <= reach).then_some((*key, alive, first, mean, d))
+                (d <= reach).then_some((*key, ids, d))
             })
-            .min_by(|a, b| a.4.total_cmp(&b.4));
-        let report = near.map(|(key, alive, first, mean, _)| {
-            let count = |c: ShipCategory| {
-                alive
-                    .iter()
-                    .filter(|id| state.class_of(**id).category() == c)
-                    .count()
-            };
-            let (merchants, warships) =
-                (count(ShipCategory::Merchant), count(ShipCategory::Warship));
-            let kind = if merchants >= 5 && warships >= 1 {
-                ContactKind::Convoy
-            } else if warships >= 2 && merchants == 0 {
-                ContactKind::TaskForce
-            } else {
-                ContactKind::Ships
-            };
-            let b = state.bodies[first.index()];
-            let position = origin.offset(mean);
-            ContactReport {
-                group: pack_key(key),
-                at: t,
-                position,
-                grid: opensh_campaign::grid::GridSquare::name_at(position.wrapped().to_geo(), 4)
-                    .unwrap_or_else(|| "?".into()),
-                course_deg: b.heading.to_degrees().rem_euclid(360.0),
-                speed_kn: b.speed * 3600.0 / 1852.0,
-                kind,
-                ships: alive.len(),
-                reporter: Reporter::Boat("own boat".into()),
-            }
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        let report = near.and_then(|(key, ids, _)| {
+            group_report(state, key, ids, t, Reporter::Boat("own boat".into()))
         });
         self.world.player_report(t, centre, report.as_ref());
     }
+
+    /// The AI boats' shadowing reports (`opensh_sim::ai::boats`): each names the group of
+    /// the ship it holds, reported by the boat (as the other boats' radio reports).
+    fn shadow_reports(&mut self, state: &mut SimState, t: CampaignTime, centre: GeoPos) {
+        use opensh_campaign::world::Reporter;
+        for r in state.ai.boats.take_reports() {
+            let Some((key, ids)) = self
+                .groups
+                .iter()
+                .find(|(_, (_, ids))| ids.contains(&r.target))
+                .map(|(k, (_, ids))| (*k, ids))
+            else {
+                continue;
+            };
+            let boat = state.units[r.boat.index()].name.clone();
+            if let Some(report) = group_report(state, key, ids, t, Reporter::Boat(boat)) {
+                self.world.boat_report(t, centre, &report);
+            }
+        }
+    }
+}
+
+/// The mean position of the live ships of `ids` (mission frame).
+fn group_mean(state: &SimState, ids: &[UnitId]) -> Option<glam::DVec3> {
+    let alive: Vec<glam::DVec3> = ids
+        .iter()
+        .filter(|id| {
+            let u = &state.units[id.index()];
+            u.alive && u.kind == opensh_sim::state::UnitKind::Ship
+        })
+        .map(|id| state.bodies[id.index()].position)
+        .collect();
+    (!alive.is_empty()).then(|| alive.iter().copied().sum::<glam::DVec3>() / alive.len() as f64)
+}
+
+/// A contact report of the group `key` in play (its live ships `ids`) at `t` by
+/// `reporter`: kind by its merchants and warships, its mean position, the first ship's
+/// course and speed (`None` when none is afloat).
+fn group_report(
+    state: &SimState,
+    key: GroupKey,
+    ids: &[UnitId],
+    t: CampaignTime,
+    reporter: opensh_campaign::world::Reporter,
+) -> Option<opensh_campaign::world::ContactReport> {
+    use opensh_campaign::world::{ContactKind, ContactReport, pack_key};
+    use opensh_sim::state::ShipCategory;
+    let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+    let alive: Vec<UnitId> = ids
+        .iter()
+        .copied()
+        .filter(|id| {
+            let u = &state.units[id.index()];
+            u.alive && u.kind == opensh_sim::state::UnitKind::Ship
+        })
+        .collect();
+    let first = *alive.first()?;
+    let mean = group_mean(state, &alive)?;
+    let count = |c: ShipCategory| {
+        alive
+            .iter()
+            .filter(|id| state.class_of(**id).category() == c)
+            .count()
+    };
+    let (merchants, warships) = (count(ShipCategory::Merchant), count(ShipCategory::Warship));
+    let kind = if merchants >= 5 && warships >= 1 {
+        ContactKind::Convoy
+    } else if warships >= 2 && merchants == 0 {
+        ContactKind::TaskForce
+    } else {
+        ContactKind::Ships
+    };
+    let b = state.bodies[first.index()];
+    let position = origin.offset(mean);
+    Some(ContactReport {
+        group: pack_key(key),
+        at: t,
+        position,
+        grid: opensh_campaign::grid::GridSquare::name_at(position.wrapped().to_geo(), 4)
+            .unwrap_or_else(|| "?".into()),
+        course_deg: b.heading.to_degrees().rem_euclid(360.0),
+        speed_kn: b.speed * 3600.0 / 1852.0,
+        kind,
+        ships: alive.len(),
+        reporter,
+    })
 }
 
 fn coordinate(text: &str, pos: char, neg: char) -> Option<f64> {

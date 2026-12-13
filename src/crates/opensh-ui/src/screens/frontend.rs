@@ -429,7 +429,8 @@ impl Screen for SingleMissions {
     }
 }
 
-/// The OPTIONS page: three language selectors, links to video and sound, apply.
+/// The OPTIONS page: three language selectors, links to video and sound, apply, and
+/// OpenSH's "Controls" button to its key remapping page ([`super::controls`]).
 #[derive(Debug, Default)]
 pub struct Options {
     edit: Option<Settings>,
@@ -457,6 +458,11 @@ impl Screen for Options {
 
     fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
         profile_line(cx);
+        // OpenSH's controls page (ours: the original has no key remapping).
+        super::controls::add_open_button(cx);
+        super::controls::show_items(cx, false);
+        cx.state
+            .set_text(ItemId(super::controls::OPEN_BUTTON), "Controls");
         let settings = cx.data.settings.clone();
         let codes = [
             &settings.languages.text,
@@ -495,6 +501,9 @@ impl Screen for Options {
                     }
                 }
                 Nav::Stay
+            }
+            UiEvent::Clicked(id) if id.0 == super::controls::OPEN_BUTTON => {
+                Nav::Push(Box::new(super::controls::Controls::default()))
             }
             UiEvent::Clicked(id) => match text_of(cx, id) {
                 Some(strings::VIDEO) => Nav::Push(Box::new(Video::default())),

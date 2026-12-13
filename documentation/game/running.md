@@ -44,7 +44,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--station <name>` | start station of the original HUD (overrides `--view`): `command-room`, `command-aft` (the command room's second spot, Shift+F2), `attack-periscope`, `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`, `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`, `free-camera` |
 | `--overlay-hud` | the interim text HUD instead of the original's HUD and station pages (a debugging aid) |
 | `--yaw`, `--pitch`, `--distance`, `--focus <unit id>` | external camera |
-| `--width`, `--height`, `--backend`, `--msaa`, `--exit-after-frames`, `--show-controls` | as in the viewer |
+| `--width`, `--height`, `--backend`, `--msaa`, `--exit-after-frames`, `--show-controls` | as in the viewer; given on the command line, the size wins over the settings file's `[Video] Resolution` (`game/settings.md`) |
 | `--no-land` | no terrain and no harbours (open sea everywhere; a testing aid) |
 | `--time-frames N` | headless, with `--screenshot`: render N more frames and print the mean frame time (with readback) with the land and without it |
 | `--audio device\|off\|offline:<file.wav>` | sound output: the device (window default), none (headless default), or headless: the run's sound rendered at simulation pace into a WAV file (48 kHz stereo, never into a data root) |

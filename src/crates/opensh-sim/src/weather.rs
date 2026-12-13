@@ -865,6 +865,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let seed = state.seed;
     let limit = state.tuning.bad_weather;
+    let random_start = state.tuning.random_start_weather;
     let here = state.player().map_or(DVec2::ZERO, |p| {
         let b = &state.bodies[p.index()];
         DVec2::new(b.position.x, b.position.z)
@@ -876,6 +877,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     w.field.at = here;
     w.field.anchor_at(here);
     let interval = Tick::from_seconds(w.rules.interval_s.max(1.0)).0.max(1);
+    if w.next_change.is_none() && w.rules.drift == Drift::Patrol && random_start && w.changes == 0 {
+        // OAE: a patrol starts in a random weather of its region (`start`).
+        let c = climate(w.sea_type, w.month);
+        w.restart(start::random_start(seed, c));
+    }
     if w.next_change.is_none() && w.rules.changes() {
         // The packs' weather timer starts at a random point of the first interval
         // (documentation, *Likely*); stock waits a whole interval.
@@ -1008,5 +1014,6 @@ pub fn wind_vector(c: &Conditions) -> DVec2 {
 
 pub mod field;
 mod save;
+pub mod start;
 #[cfg(test)]
 mod tests;

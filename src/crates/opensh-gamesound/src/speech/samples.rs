@@ -179,6 +179,7 @@ impl Report {
             Self::EnemyEngaging,
             Self::Ramming,
             Self::SpottedUs,
+            Self::RadarDetected,
             Self::UnderAttack,
             Self::IncomingTorpedo,
             Self::SmokeOnHorizon,

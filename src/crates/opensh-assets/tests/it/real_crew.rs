@@ -230,10 +230,11 @@ fn check_sockets(
         if f.clips.len() < names.len() {
             *counts.entry("missing clips".into()).or_default() += names.len() - f.clips.len();
         }
-        for (c, b) in &f.clips {
+        for (k, (c, b)) in f.clips.iter().enumerate() {
             *counts.entry("figure clips".into()).or_default() += 1;
+            // The walking clip is a body morph only (the head keeps its stored place).
             assert!(
-                b.bound_count() >= 2,
+                f.stride.clip == Some(k) || b.bound_count() >= 2,
                 "{set} {what}: {} clip {} binds {} nodes",
                 s.name,
                 c.clip.name,
@@ -645,5 +646,81 @@ fn real_crew_faces_and_lips() {
             "{set}: {heads} faces decode ({:.1} MB); {tables} lip-sync tables with {phrases} phrases",
             faces.bytes() as f64 / 1e6
         );
+    });
+}
+
+/// The walking clip ([`crew::WALK_CLIP`], the deck-gun crew's `POS_88_mers1`) is there in
+/// every set, carries a body morph and walks in place (its centre stays within 0.1 m: the
+/// host moves the man); every command-room man walking has his head on his neck (the clip
+/// has no node tracks: the head keeps its stored place on the standing body).
+#[test]
+#[ignore]
+fn real_crew_walking_clip() {
+    par_sets(|set, vfs| {
+        let mut cache = AssetCache::new();
+        let mut kit = CrewKit::new();
+        let c = kit
+            .clip(vfs, &mut cache, crew::WALK_CLIP)
+            .unwrap_or_else(|| panic!("{set}: no walking clip"));
+        assert!(!c.bodies.is_empty(), "{set}: walking clip without a body");
+        let centres: Vec<_> = (0..c.bodies.len())
+            .map(|i| {
+                let (lo, hi) = c.body(i).expect("pose").bounds;
+                (lo + hi) * 0.5
+            })
+            .collect();
+        let drift = centres
+            .iter()
+            .map(|p| p.distance(centres[0]))
+            .fold(0.0, f32::max);
+        println!(
+            "{set}: walking clip {:.2} s, {} frames, drift {drift:.2} m",
+            c.duration(),
+            c.bodies.len()
+        );
+        assert!(drift < 0.1, "{set}: the walking clip moves {drift} m");
+        let mut walked = 0;
+        for boat in interior::boat_types(vfs) {
+            let Ok(room) = Interior::load(vfs, &mut cache, &boat, interior::Room::Command) else {
+                continue;
+            };
+            let mut crew =
+                kit.crew_for(vfs, &mut cache, &room.model, &[], |s| s.station.interior());
+            crew.update(0.0, &CrewCues::default(), |_| None);
+            for f in &mut crew.figures {
+                f.walk = crew::Walk::Moving {
+                    from: glam::Vec3::ZERO,
+                    to: glam::Vec3::X * 5.0,
+                    done: 0.0,
+                    arrive: true,
+                    hand_to: None,
+                };
+            }
+            for t in [0.3, 0.6, 1.0, 1.7] {
+                crew.update(t, &CrewCues::default(), |_| None);
+                for f in &crew.figures {
+                    assert_eq!(f.playing(), Some(crew::WALK_CLIP), "{set}: type {boat}");
+                    let (Some(body), Some(mesh)) = (f.figure.body, f.body_mesh()) else {
+                        continue;
+                    };
+                    let parts: Vec<_> = f.part_transforms().collect();
+                    let top = mesh
+                        .positions
+                        .iter()
+                        .map(|p| parts[body].transform_point3(*p))
+                        .min_by(|a, b| a.z.total_cmp(&b.z))
+                        .unwrap();
+                    let head = parts[f.figure.head.unwrap_or(body + 1)].w_axis.truncate();
+                    let gap = head.distance(top);
+                    assert!(
+                        gap < 0.25,
+                        "{set}: type {boat} {:?} walking at {t} s: head {gap:.2} m from the neck",
+                        f.station
+                    );
+                    walked += 1;
+                }
+            }
+        }
+        assert!(walked > 0, "{set}: no man walked");
     });
 }

@@ -65,6 +65,17 @@ pub fn replies(
 /// acknowledgements (*data*: the block's comment).
 pub const ACKNOWLEDGEMENTS: std::ops::RangeInclusive<u32> = 4851..=4858;
 
+/// "Short-signal received. Expect next status- and weather- news in 24h." (both packs;
+/// stock has no such line): the acknowledgement that names the weather news.
+pub const WEATHER_ACK: u32 = 4853;
+
+/// Headquarters' reply to a weather report (*our choice*: the acknowledgement line that
+/// names weather news, [`WEATHER_ACK`]); `None` where the set lacks it (stock). The report
+/// changes nothing else.
+pub fn weather_reply(texts: &WorldTexts) -> Option<String> {
+    texts.get(WEATHER_ACK).map(|l| format!("BdU: {l}"))
+}
+
 /// Headquarters' reply to a status report of a patrol that has sunk `tonnage` so far (the
 /// register's OAE description: graded by the tonnage of the whole patrol): the line of the
 /// patrol's tonnage category (4838–4842), below the first category a rolled
@@ -104,6 +115,18 @@ mod tests {
             Some("BdU: Message received.")
         );
         assert!(status_reply(&WorldTexts::default(), 1, 0, 50_000.0).is_none());
+    }
+
+    #[test]
+    fn weather_reply_only_where_the_set_has_the_line() {
+        let t = WorldTexts::from_table(StringTable::parse(
+            b"[STRINGS]\r\n4853=Short-signal received.\r\n",
+        ));
+        assert_eq!(
+            weather_reply(&t).as_deref(),
+            Some("BdU: Short-signal received.")
+        );
+        assert!(weather_reply(&WorldTexts::default()).is_none());
     }
 
     #[test]

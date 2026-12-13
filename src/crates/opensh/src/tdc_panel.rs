@@ -201,6 +201,17 @@ pub struct Notepad {
     clock: Option<Sighting>,
 }
 
+// The notepad's figures and its running speed clock (the clock's first sighting; saves
+// from before it lack it and load with the clock stopped).
+opensh_save::persist_struct!(Notepad {
+    ship,
+    mast,
+    range,
+    aob,
+    speed,
+    clock[if_saved],
+});
+
 impl Notepad {
     /// The speed clock is running.
     pub fn clock_running(&self) -> bool {

@@ -88,6 +88,7 @@ documentation, ADR 0020). A key a profile lacks keeps OpenSH's default, which is
 | `[CREW] IdleEnginesRest`, `FatigueImmune` | idle engine room as rest space; who the German Cross makes immune to fatigue | false, – | false, officers | true, all |
 | `[REPORTS] RangeSteps`, `SmokeRange`, `SmokeGroup` | officers' ranges rounded; the smoke report's range and group size (`game/event-log.md`) | –, –, 2 | 50 m to 500 m … 2000 m beyond, 25 km, 2 | as OAE |
 | `[LANGUAGES] DefaultVoice` | speech language when the settings file names none | en | de (German speech only) | de |
+| `[KEYS] Aliases` | a pack command that does what a command OpenSH implements does (`PackCommand:Command`; `game/controls.md`) | – | `Watch_officer:Rise_UZO`, `Watch_officer_end:Lower_whole_UZO` (the file's "UZO to / from bridge") | – |
 
 The executable resolves them in `opensh::profile` (`CompressionLimits::load`, `load_tuning`)
 and hands plain values down (`opensh_sim::SimState::set_tuning`).

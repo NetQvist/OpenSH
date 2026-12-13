@@ -43,8 +43,23 @@ runs, EXIT asks "Quit game?"), `SingleMissionMenu` → `SingleMissions` (mission
 class from its configuration year to the mission year (ours), "Realism N%", Start) →
 `Realism` (17 switches, presets after "Are you sure?", percentage, descriptions on
 hover, Accept), `Options` (three language selectors) → `Video` (check boxes, particle
-slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB), `Credits` (blank),
-`Stub` page for multiplayer.
+slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB) / `Controls`, `Credits`
+(blank), `Stub` page for multiplayer.
+
+`screens::controls` (OpenSH's own page, *ours*: the original's options have no key
+remapping, only the keyboard language): the options page gets a "Controls" button (a copy
+of its "Sound settings" button under "Video settings"); the page is the options page
+(`Page settings`) with its selectors and buttons hidden, a copy of the saved careers list
+(`ListCareer`, left-aligned, 12 rows) with one row per command OpenSH implements ("text:
+keys", the data's `Str` text, else the command name), a status line (a copy of the page's
+top-left text) and four copies of its buttons: Change key (then the next key pressed, with
+Shift/Ctrl, becomes the command's only key and leaves any other command; Escape cancels),
+Clear, Defaults (the data set's keys) and Apply changes (`Action::KeysChanged` with the
+changed commands; the game rewrites `keys.ini` and reads the table again). The labels are
+English (the data has no strings for them). The rows come from `FrontEndData::keys`
+(`KeyRow`); the window sends every named key press as `Input::Chord` (`Screen::chord`).
+Items under a page with no rectangle of its own are placed on its canvas
+(`UiTree::push_item`).
 
 `screens::academy`: `AcademyMenu` (`Page NavalAcademy`: the player's name, the five
 course buttons, strings 1350–1354, and the certificate's five result lines, items

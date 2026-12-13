@@ -139,6 +139,10 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   answers at once (*ours*) by the tonnage of the whole patrol so far (S, the register's OAE
   description; `hq::status_reply`): the line of its tonnage category (4838–4842), below
   20 000 t a rolled acknowledgement (4851–4858, *ours*).
+- **Weather report** (`WeatherReport`, all sets; the radio man's "Send weather report"):
+  sent surfaced as the status report; in the packs headquarters acknowledges it with
+  "Short-signal received. Expect next status- and weather- news in 24h." (4853,
+  `hq::weather_reply`, *ours*); nothing else follows (`simulation/sensors.md` Weather).
 - **Report contacts** (`NearestContact`, stock; the world's): the nearest contact report
   heard that still stands (the data's decay times of important and opportunity radio
   contacts, `Contacts.cfg`), from the boat: "Nearest radio contact at bearing BBB, range

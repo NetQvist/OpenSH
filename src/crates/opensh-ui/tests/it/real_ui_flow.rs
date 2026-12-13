@@ -8,6 +8,7 @@ use crate::common::data;
 
 use opensh_formats::menu::ItemId;
 use opensh_ui::placement::Viewport;
+use opensh_ui::screens::controls::{self, KeyRow};
 use opensh_ui::screens::frontend::{MainMenu, strings};
 use opensh_ui::screens::{Action, Input, ScreenStack};
 use opensh_ui::tree::CanvasPolicy;
@@ -234,6 +235,43 @@ fn real_ui_flow_front_end() {
             "[{label}] knob follows the pointer ({dial})"
         );
         r.shot("sound");
+        r.back();
+
+        // Controls (OpenSH's page): a new key for the first command, applied.
+        let row = |c: &str, k: &str| KeyRow {
+            command: c.into(),
+            text: None,
+            keys: vec![k.into()],
+            defaults: vec![k.into()],
+        };
+        r.stack.data.keys = vec![row("Dive", "D"), row("Surface", "S")];
+        r.click(ItemId(controls::OPEN_BUTTON), "Controls");
+        r.expect_screen("controls");
+        let list = r.named("Controls list");
+        let rect = r.stack.item_rect(list, &r.ui).unwrap();
+        r.actions.extend(
+            r.stack
+                .click_at(&mut r.ui, rect.x + 30.0, rect.y + rect.h / 26.0)
+                .unwrap(),
+        );
+        let change = r.named("Change key");
+        r.click(change, "Change key");
+        r.stack.handle(&mut r.ui, Input::Chord("Shift+F5".into()));
+        let apply = r.named("Apply");
+        r.click(apply, "Apply");
+        r.shot("controls");
+        let keys = r.actions.iter().rev().find_map(|a| match a {
+            Action::KeysChanged(k) => Some(k.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            keys,
+            Some(vec![(
+                "Dive".to_string(),
+                Some(vec!["Shift+F5".to_string()])
+            )]),
+            "[{label}] controls page"
+        );
         r.back();
         r.back();
         r.expect_screen("main menu");

@@ -42,10 +42,13 @@ pub struct ThermalRegion {
     pub hydrophone: f64,
     /// Largest effect on sonar.
     pub sonar: f64,
-    /// How far the layer moves below its offset (m).
+    /// How far the layer sinks below its offset over the year (m; deepest at the end of
+    /// winter, *our reading*).
     pub amplitude: f64,
     /// Shallowest layer depth (m).
     pub offset: f64,
+    /// Largest random move of the layer around its seasonal depth (m; the whole span).
+    pub spread: f64,
     /// Sharpness of the sound deflection (negative; the file's k-factor).
     pub k: f64,
 }
@@ -58,6 +61,7 @@ impl ThermalRegion {
             sonar: m(a.sonar, b.sonar),
             amplitude: m(a.amplitude, b.amplitude),
             offset: m(a.offset, b.offset),
+            spread: m(a.spread, b.spread),
             k: m(a.k, b.k),
         }
     }
@@ -76,6 +80,9 @@ pub struct ThermalLayers {
     pub move_days: f64,
     /// Wind mixes the water down to at most this depth (m) at the strongest wind.
     pub wind_depth: f64,
+    /// The boat's interior ambience is lowered by at most this share below the layer (the
+    /// file: "interior ambient sound attenuation when passing a thermal layer"; 0..1).
+    pub interior_attenuation: f64,
     /// Polar region.
     pub polar: ThermalRegion,
     /// Seasonal region.
@@ -99,11 +106,20 @@ impl ThermalLayers {
         ThermalRegion::blend(&warm, &self.polar, to_polar)
     }
 
-    /// The layer depth (m) in `region` at simulated second `seconds` with wind `wind` m/s:
-    /// the offset plus a share of the amplitude drawn anew every [`ThermalLayers::move_days`]
-    /// (a hash of `seed`), at least the wind-mixed depth (`wind_depth` × wind / 15 m/s).
-    /// *Our reading* of the file's keys.
-    pub fn layer_depth(&self, region: &ThermalRegion, seed: u64, seconds: f64, wind: f64) -> f64 {
+    /// The layer depth (m) in `region` at simulated second `seconds` with wind `wind` m/s,
+    /// `season` 0..1 (1 at the end of winter, [`season_of`]): the offset plus the amplitude
+    /// × season plus a random move within ± half the spread, drawn anew every
+    /// [`ThermalLayers::move_days`] (a hash of `seed`), never above the offset and at least
+    /// the wind-mixed depth (`wind_depth` × wind / 15 m/s). *Our reading* of the file's
+    /// keys.
+    pub fn layer_depth(
+        &self,
+        region: &ThermalRegion,
+        seed: u64,
+        seconds: f64,
+        wind: f64,
+        season: f64,
+    ) -> f64 {
         let period = self.move_days.max(0.01) * 86_400.0;
         let n = (seconds.max(0.0) / period) as u64;
         let u = crate::rng::unit_random(
@@ -113,8 +129,30 @@ impl ThermalLayers {
             crate::rng::Stream::ThermalLayer.salt(),
         );
         let mixed = self.wind_depth * (wind / crate::weather::MAX_WIND).clamp(0.0, 1.0);
-        (region.offset + region.amplitude * u).max(mixed)
+        let seasonal = region.offset + region.amplitude * season.clamp(0.0, 1.0);
+        (seasonal + region.spread * (u - 0.5))
+            .max(region.offset)
+            .max(mixed)
     }
+
+    /// The share (0..1) by which the interior ambience is lowered for a boat at `depth` m
+    /// under a layer at `layer` m in `region`: the attenuation × the layer's weight
+    /// (1 − e^(k × (depth − layer))) below it, none above. *Our reading.*
+    pub fn interior_quiet(&self, region: &ThermalRegion, layer: f64, depth: f64) -> f64 {
+        if depth <= layer {
+            return 0.0;
+        }
+        let w = (1.0 - (region.k.min(0.0) * (depth - layer)).exp()).clamp(0.0, 1.0);
+        (self.interior_attenuation * w).clamp(0.0, 1.0)
+    }
+}
+
+/// The season's share 0..1 of the layer's yearly sinking at `north_m` (map metres north of
+/// the equator) on day `day_of_year` (1..366): 1 at the end of winter (1 March in the
+/// north, 1 September in the south), 0 half a year later, a cosine between. *Our reading.*
+pub fn season_of(day_of_year: f64, north_m: f64) -> f64 {
+    let deepest = if north_m >= 0.0 { 60.0 } else { 243.0 };
+    0.5 * (1.0 + (std::f64::consts::TAU * (day_of_year - deepest) / 365.25).cos())
 }
 
 /// Moonlight on the visual detection at night.
@@ -162,6 +200,46 @@ impl Moonlight {
     }
 }
 
+/// The night's visual fog factors by fog level (0..3) and moon (the file's "Night visual
+/// fog factor FM <n>" / "NM <n>"; its comment: used at night instead of `Sensors.cfg`'s
+/// visual fog factor, higher = shorter detection; 0 = the day's value). Full-moon values
+/// exist for the light fog levels only.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NightFog {
+    /// Under a full moon, by fog level.
+    pub full_moon: Vec<f64>,
+    /// Under a new moon, by fog level.
+    pub new_moon: Vec<f64>,
+}
+
+impl NightFog {
+    /// The visual fog factor at fog level `level` under a moon of weight `moon` (0..1,
+    /// [`Moonlight::weight`]) at `daylight`, from the day's `day`: the new-moon value
+    /// moved towards the full-moon one by the moon (a level without a full-moon value keeps
+    /// the new-moon one), eased in by the darkness (1 − daylight). *Our reading.*
+    pub fn factor(&self, level: usize, moon: f64, daylight: f64, day: f64) -> f64 {
+        let pick = |v: &[f64]| v.get(level).copied().filter(|x| *x > 0.0);
+        let new = pick(&self.new_moon).unwrap_or(day);
+        let night =
+            pick(&self.full_moon).map_or(new, |full| new + moon.clamp(0.0, 1.0) * (full - new));
+        let dark = 1.0 - daylight.clamp(0.0, 1.0);
+        day + dark * (night - day)
+    }
+}
+
+/// The fog level (0..3) nearest to a visibility (m), as the weather's levels
+/// (`opensh_core::visibility::FOG_LEVEL_VISIBILITY_M`, nearest on a log scale).
+pub fn fog_level_of(visibility_m: f64) -> usize {
+    opensh_core::visibility::FOG_LEVEL_VISIBILITY_M
+        .iter()
+        .enumerate()
+        .min_by(|a, b| {
+            let d = |v: f64| (v.ln() - visibility_m.max(1.0).ln()).abs();
+            d(*a.1).total_cmp(&d(*b.1))
+        })
+        .map_or(0, |(i, _)| i)
+}
+
 /// The data set's sensor factors (`tuning::Tuning::sensor_factors`). `Default`: none
 /// (stock).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -177,6 +255,16 @@ pub struct SensorFactors {
     pub thermal: Option<ThermalLayers>,
     /// Moonlight on visual detection.
     pub moonlight: Option<Moonlight>,
+    /// The night's visual fog factors (with the moonlight's switch).
+    pub night_fog: Option<NightFog>,
+    /// The enemy's sonar and hydrophones work this much better or worse per patrol: a
+    /// factor in 1 ± this on their ranges, drawn from the patrol's seed (OAE's random sonar
+    /// option; *our choice* of the form; 0: off).
+    pub random_sonar: f64,
+    /// The thermal layer is this much shallower or deeper per patrol: a factor in 1 ± this
+    /// on its depth, drawn from the patrol's seed (OAE's random thermocline option; *our
+    /// choice*; 0: off).
+    pub random_thermocline: f64,
 }
 
 impl SensorFactors {
@@ -186,6 +274,42 @@ impl SensorFactors {
             && self.shallow_water.is_none()
             && self.thermal.is_none()
             && self.moonlight.is_none()
+            && self.night_fog.is_none()
+            && self.random_sonar == 0.0
+    }
+
+    /// A factor in 1 ± `spread` for `salt` under the patrol's `seed`.
+    fn patrol_factor(seed: u64, spread: f64, salt: u64) -> f64 {
+        let u = crate::rng::unit_random(
+            seed,
+            crate::time::Tick(0),
+            crate::state::UnitId(0),
+            crate::rng::Stream::ThermalLayer.salt() ^ salt,
+        );
+        1.0 + spread.clamp(0.0, 0.9) * (2.0 * u - 1.0)
+    }
+
+    /// The patrol's factors on the enemy's (hydrophone, sonar) ranges ([`random_sonar`]).
+    ///
+    /// [`random_sonar`]: SensorFactors::random_sonar
+    pub fn enemy_acoustic_scale(&self, seed: u64) -> (f64, f64) {
+        if self.random_sonar <= 0.0 {
+            return (1.0, 1.0);
+        }
+        (
+            Self::patrol_factor(seed, self.random_sonar, 0x4859_4452),
+            Self::patrol_factor(seed, self.random_sonar, 0x534f_4e41),
+        )
+    }
+
+    /// The patrol's factor on the thermal layer's depth ([`random_thermocline`]).
+    ///
+    /// [`random_thermocline`]: SensorFactors::random_thermocline
+    pub fn thermocline_scale(&self, seed: u64) -> f64 {
+        if self.random_thermocline <= 0.0 {
+            return 1.0;
+        }
+        Self::patrol_factor(seed, self.random_thermocline, 0x5448_4552)
     }
 
     /// The enemy's year factor in `year`: the latest entry not after it (the first entry
@@ -218,6 +342,8 @@ pub struct AcousticFactors {
     pub shallow_water: Option<DepthEffect>,
     /// The thermal layer here: (depth m, region).
     pub layer: Option<(f64, ThermalRegion)>,
+    /// The patrol's factors on the enemy's (hydrophone, sonar) ranges (random sonar).
+    pub enemy_scale: (f64, f64),
 }
 
 impl AcousticFactors {
@@ -227,6 +353,7 @@ impl AcousticFactors {
         near_surface: None,
         shallow_water: None,
         layer: None,
+        enemy_scale: (1.0, 1.0),
     };
 
     /// The (hydrophone, sonar) range multipliers for a listener at keel depth `listener`
@@ -272,6 +399,10 @@ impl AcousticFactors {
                 s *= impairment(r.sonar, w);
             }
         }
+        if enemy {
+            h *= self.enemy_scale.0;
+            s *= self.enemy_scale.1;
+        }
         (h, s)
     }
 }
@@ -287,22 +418,55 @@ pub fn acoustic(state: &crate::state::SimState) -> AcousticFactors {
     let clock = state.sensors.sky;
     let seconds = state.tick.0 as f64 / f64::from(crate::time::TICKS_PER_SECOND);
     let year = clock.map(|c| year_of(c.time_at(seconds as u64)));
-    let layer = f.thermal.map(|t| {
-        let at = state
-            .player()
-            .map_or(glam::DVec3::ZERO, |p| state.bodies[p.index()].position);
-        // Map metres north of the equator (the world position's z points south).
-        let north = clock.map_or(0.0, |c| -c.origin.offset(at).0.z);
-        let region = t.region(north);
-        let wind = crate::weather::wind_speed(state).unwrap_or(0.0);
-        (t.layer_depth(&region, state.seed, seconds, wind), region)
-    });
     AcousticFactors {
         year: f.year_factor(year),
         near_surface: f.near_surface,
         shallow_water: f.shallow_water,
-        layer,
+        layer: layer_here(state),
+        enemy_scale: f.enemy_acoustic_scale(state.seed),
     }
+}
+
+/// The thermal layer at the player's latitude (else the mission origin's) now: its depth
+/// (the season from the mission's clock, the wind here, the patrol's random factor) and
+/// region; `None` without thermal layers.
+pub fn layer_here(state: &crate::state::SimState) -> Option<(f64, ThermalRegion)> {
+    let f = &state.tuning.sensor_factors;
+    let t = f.thermal?;
+    let clock = state.sensors.sky;
+    let seconds = state.tick.0 as f64 / f64::from(crate::time::TICKS_PER_SECOND);
+    let at = state
+        .player()
+        .map_or(glam::DVec3::ZERO, |p| state.bodies[p.index()].position);
+    // Map metres north of the equator (the world position's z points south).
+    let north = clock.map_or(0.0, |c| -c.origin.offset(at).0.z);
+    let region = t.region(north);
+    let wind = crate::weather::wind_speed(state).unwrap_or(0.0);
+    let season = clock.map_or(0.5, |c| {
+        let u = c.time_at(seconds as u64).to_utc();
+        let before: f64 = [
+            31.0, 28.0, 31.0, 30.0, 31.0, 30.0, 31.0, 31.0, 30.0, 31.0, 30.0,
+        ]
+        .iter()
+        .take(usize::from(u.month.clamp(1, 12)) - 1)
+        .sum();
+        season_of(before + f64::from(u.day), north)
+    });
+    let depth =
+        t.layer_depth(&region, state.seed, seconds, wind, season) * f.thermocline_scale(state.seed);
+    Some((depth, region))
+}
+
+/// The share (0..1) by which the player's interior ambience is lowered below the thermal
+/// layer ([`ThermalLayers::interior_quiet`]); 0 without layers or a player.
+pub fn interior_quiet(state: &crate::state::SimState) -> f64 {
+    let (Some(t), Some(p)) = (state.tuning.sensor_factors.thermal, state.player()) else {
+        return 0.0;
+    };
+    let Some((layer, region)) = layer_here(state) else {
+        return 0.0;
+    };
+    t.interior_quiet(&region, layer, state.bodies[p.index()].depth())
 }
 
 /// The year of instant `t`.
@@ -345,5 +509,93 @@ mod tests {
         assert!((s - 0.2).abs() < 1e-12);
         let late = AcousticFactors { year: 0.1, ..a };
         assert!(late.ranges(true, true, 5.0, 40.0, Some(50.0)).1 > 0.6);
+    }
+
+    fn season_region() -> (ThermalLayers, ThermalRegion) {
+        let r = ThermalRegion {
+            hydrophone: 3.0,
+            sonar: 2.5,
+            amplitude: 100.0,
+            offset: 80.0,
+            spread: 250.0,
+            k: -0.085,
+        };
+        let t = ThermalLayers {
+            move_days: 1.0,
+            interior_attenuation: 0.4,
+            season: r,
+            ..ThermalLayers::default()
+        };
+        (t, r)
+    }
+
+    #[test]
+    fn the_layer_moves_by_season_and_spread_and_quiets_the_interior_below_it() {
+        let (t, r) = season_region();
+        // Deepest at the end of winter in the north, shallowest half a year later.
+        assert!((season_of(60.0, 1.0) - 1.0).abs() < 1e-9);
+        assert!(season_of(243.0, 1.0) < 0.01);
+        assert!(season_of(243.0, -1.0) > 0.99);
+        // Over many moves the layer spreads within ± half the spread around the season's
+        // depth, never above the offset.
+        let depths: Vec<f64> = (0..200)
+            .map(|d| t.layer_depth(&r, 9, f64::from(d) * 86_400.0, 0.0, 1.0))
+            .collect();
+        assert!(depths.iter().all(|d| (80.0..=180.0 + 125.0).contains(d)));
+        assert!(depths.iter().any(|d| *d > 250.0) && depths.iter().any(|d| *d < 120.0));
+        // The same day keeps its depth.
+        assert_eq!(
+            t.layer_depth(&r, 9, 10.0, 0.0, 1.0),
+            t.layer_depth(&r, 9, 20_000.0, 0.0, 1.0)
+        );
+        // Interior ambience: nothing above the layer, up to 40 % well below it.
+        assert_eq!(t.interior_quiet(&r, 100.0, 60.0), 0.0);
+        let deep = t.interior_quiet(&r, 100.0, 160.0);
+        assert!(deep > 0.39 && deep <= 0.4, "{deep}");
+        assert!(t.interior_quiet(&r, 100.0, 105.0) < 0.2);
+    }
+
+    #[test]
+    fn night_fog_follows_moon_level_and_darkness() {
+        let n = NightFog {
+            full_moon: vec![1.4, 1.35],
+            new_moon: vec![1.2, 1.0, 1.0, 1.2],
+        };
+        // Day: the day's factor; full night: new moon's, a full moon's where it has one.
+        assert_eq!(n.factor(0, 1.0, 1.0, 1.0), 1.0);
+        assert!((n.factor(0, 0.0, 0.0, 1.0) - 1.2).abs() < 1e-12);
+        assert!((n.factor(0, 1.0, 0.0, 1.0) - 1.4).abs() < 1e-12);
+        assert!((n.factor(3, 1.0, 0.0, 1.0) - 1.2).abs() < 1e-12);
+        // Half dark, half moon at level 1: 1 + 0.5 × (1.175 − 1).
+        assert!((n.factor(1, 0.5, 0.5, 1.0) - 1.0875).abs() < 1e-12);
+        assert_eq!(fog_level_of(20_000.0), 0);
+        assert_eq!(fog_level_of(500.0), 3);
+    }
+
+    #[test]
+    fn random_options_scale_per_patrol_and_only_the_enemy() {
+        let f = SensorFactors {
+            random_sonar: 0.2,
+            random_thermocline: 0.25,
+            ..SensorFactors::default()
+        };
+        assert!(!f.is_empty());
+        let scales: Vec<(f64, f64)> = (0..50).map(|s| f.enemy_acoustic_scale(s)).collect();
+        assert!(
+            scales
+                .iter()
+                .all(|(h, s)| (0.8..=1.2).contains(h) && (0.8..=1.2).contains(s))
+        );
+        assert!(scales.iter().any(|(h, _)| *h < 0.9) && scales.iter().any(|(h, _)| *h > 1.1));
+        assert_eq!(f.enemy_acoustic_scale(3), f.enemy_acoustic_scale(3));
+        assert!((0..50).all(|s| (0.75..=1.25).contains(&f.thermocline_scale(s))));
+        assert_eq!(SensorFactors::default().enemy_acoustic_scale(3), (1.0, 1.0));
+        assert_eq!(SensorFactors::default().thermocline_scale(3), 1.0);
+        let a = AcousticFactors {
+            enemy_scale: (0.8, 1.1),
+            ..AcousticFactors::NONE
+        };
+        assert_eq!(a.ranges(true, true, 5.0, 40.0, None), (0.8, 1.1));
+        assert_eq!(a.ranges(false, false, 5.0, 40.0, None), (1.0, 1.0));
     }
 }

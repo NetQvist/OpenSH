@@ -51,7 +51,8 @@ Language index tables: `[Speech]` (0 = `data\Sound\Speech_En\`, 1 = `data\Sound\
 (language sub folder), `[NavalAcademyManual]` (0-2 = `NavalAcademyManual_en/ge/fr.log`), `[NbLang]
 Nb`. Stock `Nb=2` (English, German) although the manual list has a French entry; OAE and GWX `Nb=3`
 with entries 2 for the missions folders (`French\`). Language 0 is the English text/voice set; the
-OAE/GWX `Main.cfg` keys `TextsLanguage`/`VoicesLanguage` are indexes into this table (Likely).
+OAE/GWX `Main.cfg` keys `TextsLanguage`/`VoicesLanguage` are indexes into this table (Likely); the
+player's own settings file also has `KeybLanguage` (`commands.md`, "Which file and the mouse flags").
 
 ## Environment: the SeaType link (`Env/Env.cfg`)
 `SeaTypeImageDimX/Y=4320x2160` (world map of sea types), `LandIDX=255`, `DefaultSeaType=0`,
@@ -72,7 +73,11 @@ time-compression damping for fast units: factor 0.5, speed 50 kt, 16 km inner ci
 128 / 1024 compression); crash-depth randomisation per mission (5 %); depth-charge disturbance of
 hydrophone and sonar (duration 60 s, effects per charge 3.0 / 0.3), near-surface and shallow-water sensor
 effects, thermal layers by region (polar, season, tropical: depth offset, amplitude, spread, sensor impact
-0.5-3.5, sound-deflection k-factors -0.015, -0.085, -0.040); escorts that have run out of depth charges give up after 60
+0.5-3.5, sound-deflection k-factors -0.015, -0.085, -0.040; its comments: a layer moves at
+random every mean number of days, and the interior's ambient sound is lowered by up to 40 %
+when passing a layer); night visual fog factors by fog range and moon (full moon 0–1, new
+moon 0–3; its comment: used at night instead of `Sensors.cfg`'s visual fog factor, 0 = that
+value); escorts that have run out of depth charges give up after 60
 attacks for 2 hours; minimum depth under keel for crash dive 4 m; and a year-of-war factor on enemy
 sensors (1939 1.0, 1940 1.0, 1941 0.9, 1942 0.8, 1943 0.5, 1944 0.3, 1945 0.1). OpenSH does not need
 any of it for the stock target; it documents what the OAE mod pack expects an extended engine to

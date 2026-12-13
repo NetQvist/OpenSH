@@ -121,6 +121,9 @@ impl EventLog {
                     range: self.messages.range_class(contact.range),
                 })
             }
+            SimEventKind::RadarIntercepted { boat, .. } if player(*boat) => {
+                one(Report::RadarDetected)
+            }
             SimEventKind::RadarSignal { observer, signal } if player(*observer) => {
                 one(Report::RadarSignals {
                     stronger: signal.trend == SignalTrend::Stronger,

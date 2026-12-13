@@ -6,6 +6,7 @@
 use opensh_save::persist::{join, load_option_with, parse_key, save_option};
 use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
 
+use super::boats::{BoatMode, Row as BoatRow};
 use super::{AiState, Helmsman, Jump, PathEnd, Route, Waypoint, ZigLeg, ZigZag};
 
 persist_struct!(Jump { to, probability });
@@ -24,6 +25,20 @@ persist_struct!(Route {
     arrival_radius,
     zigzag,
     depth
+});
+persist_enum!(BoatMode {
+    Patrol,
+    Evade,
+    Shadow,
+    Attack
+});
+persist_struct!(BoatRow {
+    mode,
+    threat_at,
+    threat,
+    target,
+    seen_at,
+    reported
 });
 persist_struct!(Helmsman {
     route,
@@ -48,6 +63,7 @@ impl Persist for AiState {
         }
         self.alerted.save(s, &join(key, "alerted"));
         self.threat.save(s, &join(key, "threat"));
+        self.boats.rows.save(s, &join(key, "boats"));
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
@@ -61,7 +77,13 @@ impl Persist for AiState {
             })?;
         }
         self.alerted.load(s, &join(key, "alerted"))?;
-        self.threat.load(s, &join(key, "threat"))
+        self.threat.load(s, &join(key, "threat"))?;
+        // Saves before the AI boats' tactics have none.
+        let boats = join(key, "boats");
+        if s.get(&join(&boats, "n")).is_some() {
+            self.boats.rows.load(s, &boats)?;
+        }
+        Ok(())
     }
 }
 
@@ -107,6 +129,17 @@ mod tests {
             h.suspended = true;
         }
         a.alert(UnitId(2), Tick(77));
+        a.boats.rows = vec![
+            super::super::boats::Row::default(),
+            super::super::boats::Row {
+                mode: BoatMode::Shadow,
+                threat_at: Some(Tick(5)),
+                threat: Some(DVec3::new(4.0, 0.0, -9.0)),
+                target: Some(2),
+                seen_at: Some(Tick(70)),
+                reported: Some(Tick(60)),
+            },
+        ];
         a.threat[2] = Some(DVec3::new(1.0, 2.0, 3.0));
         let mut b = AiState::default();
         for _ in 0..3 {
@@ -116,5 +149,7 @@ mod tests {
         }
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
         assert_eq!(b.helmsman(UnitId(1)), a.helmsman(UnitId(1)));
+        assert_eq!(b.boats, a.boats);
+        assert_eq!(b.boats.mode(UnitId(1)), BoatMode::Shadow);
     }
 }

@@ -243,6 +243,13 @@ their 1/16 slots and the turned 16 × 64 px boards their 1/8 × 1/2 slot (Likely
 - No room or conning tower model has walk-path nodes (searched 2026-12-13 for walk, path,
   waypoint and route names in `data/Interior` and `data/Submarine` of the three sets): only
   the `DMY_Soclu…` seats. The walking clips `88_mers1..3` belong to the deck-gun crew.
+- The walking clips (decoded 2026-12-13, `real_crew_walking_clip`; the same in the three
+  sets, which carry the same `POS_88.anm`; no other clip name in any set's `.anm` files
+  reads as a walk): each 2.0 s, a body morph only (no node tracks), 50–51 morph keys 0.04 s
+  apart naming frames in order, the body's centre within 0.06 m over the clip (a walk in
+  place). As decoded, the body's width alternates between two poses every other key (a
+  0.16 s rhythm), which looks fast for a stride (Unknown whether that is the clip or our
+  reading of its frames). No graph or socket of the three sets names them.
 
 | Socket code | Where | Station (OpenSH) | Idle clip(s) |
 |-------------|-------|------------------|--------------|

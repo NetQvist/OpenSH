@@ -390,6 +390,7 @@ impl GameAudio {
             ambience: Ambience {
                 beds: Vec::new(),
                 weather: (5.0, 0),
+                layer_quiet: 0.0,
             },
             boat: BoatSounds {
                 dive: None,
@@ -579,6 +580,11 @@ impl GameAudio {
         self.update_units(frame);
         self.update_sinking(frame);
         self.update_lifeboats(frame);
+        self.ambience.layer_quiet = frame
+            .snapshot
+            .player
+            .as_ref()
+            .map_or(0.0, |p| p.layer_quiet);
         self.update_beds(ears.listening);
         self.update_boat_state(frame);
         self.crew

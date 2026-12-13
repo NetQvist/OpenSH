@@ -142,6 +142,10 @@ pub struct Args {
     /// Output / initial window height in pixels.
     #[arg(long, default_value_t = 720)]
     pub height: u32,
+    /// `--width` or `--height` was given on the command line ([`Args::from_command_line`]):
+    /// the size wins over the settings file's `[Video] Resolution`.
+    #[arg(skip)]
+    pub size_given: bool,
     /// Graphics backend: auto (WGPU_BACKEND, else Vulkan), vulkan, dx12, gl, metal.
     #[arg(long, default_value = "auto")]
     pub backend: BackendChoice,
@@ -249,6 +253,29 @@ pub fn audio_options_over(
 }
 
 impl Args {
+    /// The process's arguments, noting whether the window size came from them.
+    pub fn from_command_line() -> Self {
+        use clap::{CommandFactory, FromArgMatches, parser::ValueSource};
+        let matches = Self::command().get_matches();
+        let mut args = match Self::from_arg_matches(&matches) {
+            Ok(a) => a,
+            Err(e) => e.exit(),
+        };
+        args.size_given = ["width", "height"]
+            .iter()
+            .any(|k| matches.value_source(k) == Some(ValueSource::CommandLine));
+        args
+    }
+
+    /// The window's starting size: the command line's, else the settings' `resolution`,
+    /// else the command line's defaults.
+    pub fn window_size(&self, resolution: Option<(u32, u32)>) -> (u32, u32) {
+        match resolution {
+            Some(r) if !self.size_given => r,
+            _ => (self.width, self.height),
+        }
+    }
+
     /// Headless run length in ticks, if headless.
     pub fn headless_ticks(&self) -> Option<u64> {
         self.ticks

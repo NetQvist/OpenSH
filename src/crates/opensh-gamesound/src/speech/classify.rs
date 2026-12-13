@@ -70,6 +70,7 @@ impl Report {
             | Self::NetCaught
             | Self::Ramming
             | Self::SpottedUs
+            | Self::RadarDetected
             | Self::TransferNotPossible
             | Self::UnderAttack => WeaponsOfficer,
             Self::Spotted { .. }
@@ -160,6 +161,7 @@ impl Report {
     pub fn repeat_seconds(&self) -> u64 {
         match self {
             Self::EnemyEngaging | Self::UnderAttack | Self::SpottedUs | Self::Pinging => 60,
+            Self::RadarDetected => 60,
             // The receiver reports each rise; a minute between (`sensors::warning`).
             Self::RadarSignals { .. } => 60,
             Self::StarShell | Self::Hedgehog | Self::FloodingUncontrolled => 30,
@@ -219,6 +221,7 @@ impl Report {
             | Self::EnemyEngaging
             | Self::Ramming
             | Self::SpottedUs
+            | Self::RadarDetected
             | Self::UnderAttack
             | Self::IncomingTorpedo
             | Self::SmokeOnHorizon

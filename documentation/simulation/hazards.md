@@ -90,8 +90,9 @@ pickup). Values: `open-values.md` (Hazards).
   files have a mine or net line (searched).
 - *Not done*: men in the water are not tied to the debris pieces (the packs' `debris.dat`
   has `Over_Water_NN` nodes; the debris is drawn on the render side only); the lifeboat
-  crew files seat men on the rafts, so the rowing boat is drawn empty; an AI ship held at
-  a net does not steer round it.
+  crew files seat men on the rafts, so the rowing boat is drawn empty.
+- *Steering round*: AI ships and boats keep clear of the nets and minefields that would
+  hold or mine them (collision avoidance, `simulation/ai.md`, "Collision avoidance").
 
 Tests: unit (`hazards/tests.rs`, `field.rs`): a dense field sets off mines and damages the
 boat; own fields and mines out of the depth band do nothing; a submerged boat into a net is

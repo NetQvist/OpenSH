@@ -20,7 +20,9 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   `SliderValue`, `SliderNumSteps` (value snaps to steps), `Vertical`. On the video page two
   separate buttons with ball images sit at the track ends; OpenSH steps the value with them
   (ours; Unknown).
-- **Edit boxes** (`1035`): `TextMaxLen` characters.
+- **Edit boxes** (`1035`): `TextMaxLen` characters. None on the attack or TDC pages in
+  any set (searched 2026-12-13, the `1024_768` layouts of the three sets: 18 edit boxes,
+  for names, passwords, chat, the captain's log and two unnamed front-end boxes).
 - **Dials** (`cfg/Dials.cfg`, `[DIALS] DialsNo=44`, `[Dial<k>]`): `Name`, `Type`, `Cmd`
   (command id), `Dial` (group item id), `CrtVal` (needle item: the current value), `NewVal`
   (second needle: the ordered value), `DialVal` (angles in degrees, pairs with) `RealVal`

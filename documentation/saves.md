@@ -240,16 +240,21 @@ patrol already back in base is not saved ("the patrol is over").
 The window adds `[game log]` (the message log's lines with their ticks, the radio
 messages page, the captain's log; the log's other state, the reports last seen, starts as
 at a mission start, and a career board's radio lines are not repeated), `[game notepad]`
-(the attack notepad's class, mast height, range, AOB and speed) and `[game view]` (the
-station shown, set again on load, then the camera: mode, orbit, look angles, zoom, gun
-and flak sight, free and ship cameras, focus; the model's eyes and the optic size are set
-again). A part that does not read is logged and left as at a mission start.
+(the attack notepad's class, mast height, range, AOB and speed, a running speed clock's
+first sighting under `notepad.clock`, and the TDC panel's selection under `fire`: tube,
+running depth, speed setting), `[game view]` (the station shown, set again on load, then
+the camera: mode, orbit, look angles, zoom, gun and flak sight, free and ship cameras,
+focus; the model's eyes and the optic size are set again) and `[game crew]` (the crew
+figures' reaction clocks, `cues.*`: the running time, the last alarm, depth charge,
+damage, torpedo and shock, the boat's torpedoes still running, the mounts' last shots,
+the contact the bridge watch looks at; a frame's events and the harbour, set again each
+frame, are not; the men's fatigue, morale and places are the simulation's and saved). A
+part that does not read is logged and left as at a mission start. Older saves load: one
+without `notepad.clock` has the clock stopped, one without `fire` keeps the panel's
+selection, one without `[game crew]` starts the crew calm.
 
-Not saved yet: the notepad's running speed clock, the TDC panel's selection, the crew
-figures' reaction clocks (alarm, shake, the boat's torpedoes still running: a loaded
-patrol's crew starts calm; the men's fatigue, morale and places are the simulation's and
-saved). Groups that joined a campaign patrol later are fitted again with the patrol's
-start date.
+Groups that joined a campaign patrol later are fitted again with the patrol's start
+date.
 
 **Tests.** `opensh-sim` `save::tests` (a synthetic scenario with changing weather saved
 mid-run, restored, run on: identical) and every subsystem's own round trip;
@@ -257,11 +262,14 @@ mid-run, restored, run on: identical) and every subsystem's own round trip;
 the boat at 55-70 m and the escort hunting it; the first single mission with every group
 joined), and `opensh/tests/it/real_saves.rs` through the game's own files (a campaign
 patrol with its traffic, 20 min then 10 min; a single mission; the danger rule). Each
-compares every table after loading and again after running on. Saves measure 40 KB to
+compares every table after loading and again after running on. The window's parts have
+unit round trips (`saves::tests` for the map; `tdc_panel::tests` for the notepad with its
+clock and the panel's selection, and an older notepad without them;
+`world::crew::cues::tests` for the crew's reaction clocks). Saves measure 40 KB to
 2 MB (a campaign patrol with about 50 ships), written in milliseconds.
 
-**Game-side parts** (map marks, message log, notepad, view, campaign streaming, the career
-run) implement `Persist` the same way and are written in the game's patrol save
+**Game-side parts** (map marks, message log, notepad and TDC selection, view, crew
+reaction clocks, campaign streaming, the career run) implement `Persist` the same way and are written in the game's patrol save
 (`opensh/src/saves.rs`, sections `[game <name>]`; the window's parts through
 `Game::save_parts` / `load_parts` in `window/lifecycle.rs`, the simulation thread's in
 `saves::capture`).

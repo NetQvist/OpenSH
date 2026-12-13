@@ -91,6 +91,18 @@ fn real_electronics_library() {
             assert_eq!(lib.set("FuMB1Metox").unwrap().max_range, 4000.0);
             assert_eq!(lib.set("FuMB7Naxos").unwrap().max_range, 7500.0);
         }
+        // The packs' FuMB 37 snorkel sets come from their other library files: OAE all
+        // three (its second sensor file), GWX only the VII's (its snorkel equipment file);
+        // no GWX library file holds the IX sets its table names.
+        if label != "stock" {
+            let fumb37 = lib.set("FuMB37_7").expect("FuMB37_7");
+            assert_eq!((fumb37.kind, fumb37.max_range), (SetKind::Warning, 7250.0));
+        }
+        match label {
+            "oae" => assert!(unresolved.is_empty(), "{unresolved:?}"),
+            "gwx" => assert_eq!(unresolved, ["FuMB37_9", "FuMB37_92"]),
+            _ => {}
+        }
         // Enemy radars: bands by the data's smallest echo.
         let mut bands = [0usize; 3];
         for name in [

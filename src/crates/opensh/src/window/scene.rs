@@ -412,7 +412,7 @@ impl Scene3d {
     }
 
     /// The frame's world with the own boat a first-person view hides (for the event
-    /// camera): the units and the land.
+    /// camera): the units, the mines, nets and survivors, the land sites and the land.
     fn draw_unhidden(
         &self,
         input: &SceneInput<'_>,
@@ -434,6 +434,11 @@ impl Scene3d {
             options,
             &mut world,
         );
+        // The hazards and land sites are drawn once the main frame loaded their models
+        // (`draw_more` runs first).
+        self.world
+            .draw_hazards(&snap.hazards, &all, self.sea.latest(), &mut world);
+        self.world.draw_land_sites(&snap.land, &all, &mut world);
         if let Some(land) = self.land.as_ref() {
             land.draw(frame.origin, &mut world);
         }

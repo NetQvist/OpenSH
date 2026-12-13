@@ -11,6 +11,7 @@ persist_enum!(SiteKind {
     Battery as "battery",
     Flak as "flak",
     Searchlight as "searchlight",
+    Structure as "structure",
 });
 persist_struct!(SiteGun {
     name,
@@ -30,6 +31,7 @@ persist_struct!(LandSite {
     kind,
     side,
     position,
+    heading[if_saved],
     skill,
     guns,
     group,
@@ -77,9 +79,10 @@ mod tests {
             sites: vec![LandSite {
                 name: "BR Medium Coastal Defense#1".into(),
                 class: "CDBunkerMedium".into(),
-                kind: SiteKind::Flak,
+                kind: SiteKind::Structure,
                 side: Side::Allies,
                 position: DVec3::new(1.5, 15.0, -2.25),
+                heading: 2.5,
                 skill: 0.8,
                 guns: vec![SiteGun {
                     name: "8InchDoubleT".into(),

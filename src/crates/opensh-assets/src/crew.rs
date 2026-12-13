@@ -63,7 +63,7 @@ pub use morph::*;
 pub use parts::*;
 pub use roster::*;
 pub use stations::*;
-pub use walk::Walk;
+pub use walk::{Stride, WALK_CLIP, Walk};
 
 use crate::AssetError;
 use crate::anim::{Clip, ClipBinding, Driver, Pose, Wrap, binding_key};

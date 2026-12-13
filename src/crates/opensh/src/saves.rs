@@ -63,6 +63,8 @@ pub const LOG_SECTION: &str = "game log";
 pub const NOTEPAD_SECTION: &str = "game notepad";
 /// The section of the station and the camera.
 pub const VIEW_SECTION: &str = "game view";
+/// Section of the crew's reaction clocks.
+pub const CREW_SECTION: &str = "game crew";
 
 /// What the scenario of a save is rebuilt from.
 #[derive(Debug, Clone, PartialEq)]
@@ -484,13 +486,7 @@ pub fn load_map(
     Ok(())
 }
 
-opensh_save::persist_struct!(crate::tdc_panel::Notepad {
-    ship,
-    mast,
-    range,
-    aob,
-    speed,
-});
+opensh_save::persist_struct!(crate::controls::FireControl { tube, depth, speed });
 opensh_save::persist_enum!(crate::view::ViewMode {
     External,
     Bridge,
@@ -569,18 +565,42 @@ pub fn load_log(
     Ok(())
 }
 
-/// Writes the attack notepad's figures (`[game notepad]`; a running speed clock is not
-/// kept).
-pub fn save_notepad(notepad: &crate::tdc_panel::Notepad, s: &mut opensh_save::DocSection) {
+/// Writes the attack notepad's figures with its running speed clock and the TDC panel's
+/// selection (tube, running depth, speed setting) (`[game notepad]`).
+pub fn save_notepad(
+    notepad: &crate::tdc_panel::Notepad,
+    fire: &crate::controls::FireControl,
+    s: &mut opensh_save::DocSection,
+) {
     opensh_save::Persist::save(notepad, s, "notepad");
+    opensh_save::Persist::save(fire, s, "fire");
 }
 
-/// Reads what [`save_notepad`] wrote.
+/// Reads what [`save_notepad`] wrote (saves from before the selection keep the panel's).
 pub fn load_notepad(
     notepad: &mut crate::tdc_panel::Notepad,
+    fire: &mut crate::controls::FireControl,
     s: &opensh_save::DocSection,
 ) -> Result<(), SaveError> {
-    opensh_save::Persist::load(notepad, s, "notepad")
+    opensh_save::Persist::load(notepad, s, "notepad")?;
+    if s.get("fire.tube").is_some() {
+        opensh_save::Persist::load(fire, s, "fire")?;
+    }
+    Ok(())
+}
+
+/// Writes the crew's reaction clocks (`[game crew]`: alarm, shake, damage, the boat's
+/// torpedoes still running, the mounts' last shots, the watched contact).
+pub fn save_crew(crews: &crate::world::crew::Crews, s: &mut opensh_save::DocSection) {
+    opensh_save::Persist::save(crews.tracker(), s, "cues");
+}
+
+/// Reads what [`save_crew`] wrote.
+pub fn load_crew(
+    crews: &mut crate::world::crew::Crews,
+    s: &opensh_save::DocSection,
+) -> Result<(), SaveError> {
+    opensh_save::Persist::load(crews.tracker_mut(), s, "cues")
 }
 
 /// Writes the station shown and the camera (`[game view]`; the eyes of the boat's model

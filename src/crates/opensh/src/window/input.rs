@@ -164,31 +164,110 @@ impl Game {
             self.input.screenshot = true;
             return GameSignal::None;
         }
+        // The free camera's movement keys (the data's movement commands) move it every
+        // frame while held (`frame.rs`); they give no other order meanwhile.
+        if self.view.mode == ViewMode::Free
+            && !self.map.is_open()
+            && self.input.keymap.free_camera_key(
+                code,
+                self.input.shift,
+                self.input.ctrl,
+                self.input.dragging,
+            )
+        {
+            return GameSignal::None;
+        }
         // The data set's own keys: the key becomes the chord the handler below knows.
-        let (code, shift, ctrl) =
-            match self
-                .input
+        let resolved =
+            self.input
                 .keymap
-                .resolve(code, self.input.shift, self.input.ctrl)
-            {
-                crate::keymap::Resolved::Key(c) => (c.code, c.shift, c.ctrl),
-                crate::keymap::Resolved::Orders(list) => {
-                    for a in list {
-                        self.order(a);
-                    }
-                    return GameSignal::None;
+                .resolve(code, self.input.shift, self.input.ctrl, self.input.dragging);
+        self.resolved_key(resolved, sound)
+    }
+
+    /// Does what the key table made of a key press.
+    fn resolved_key(
+        &mut self,
+        resolved: crate::keymap::Resolved,
+        sound: Option<&mut GameAudio>,
+    ) -> GameSignal {
+        use crate::keymap::Resolved;
+        match resolved {
+            Resolved::Key(c) => self.chord_pressed(c, sound),
+            Resolved::Orders(list) => {
+                for a in list {
+                    self.order(a);
                 }
-                crate::keymap::Resolved::Drop => return GameSignal::None,
-                crate::keymap::Resolved::Report(ask) => {
-                    self.game_op(crate::game_hud::GameOp::EngineerReport(ask));
-                    return GameSignal::None;
+                GameSignal::None
+            }
+            Resolved::Then(list, c) => {
+                for a in list {
+                    self.order(a);
                 }
-            };
+                self.chord_pressed(c, sound)
+            }
+            Resolved::Drop => GameSignal::None,
+            Resolved::Op(op) => {
+                self.key_op(op);
+                GameSignal::None
+            }
+            Resolved::Screen(c, otherwise) => {
+                if self.screen_takes(c.code) {
+                    GameSignal::None
+                } else {
+                    self.resolved_key(*otherwise, sound)
+                }
+            }
+        }
+    }
+
+    /// An open screen's use of Enter or Space (the contact dialog, the stadimeter, the
+    /// recognition manual, the crew screen); true if taken.
+    fn screen_takes(&mut self, code: KeyCode) -> bool {
+        self.hud.dirty = true;
+        if self
+            .hud
+            .ghud
+            .as_ref()
+            .is_some_and(|h| h.hud.spotting().is_some())
+        {
+            return true;
+        }
+        if self.crew.open && self.crew_key(code) {
+            return true;
+        }
+        (self.attack.stadimeter.is_some() || self.attack.book.open)
+            && !self.map.is_open()
+            && self.attack_key(code)
+    }
+
+    /// The handler's chord, with its modifiers for the handler.
+    fn chord_pressed(
+        &mut self,
+        c: crate::keymap::Chord,
+        sound: Option<&mut GameAudio>,
+    ) -> GameSignal {
         let saved = (self.input.shift, self.input.ctrl);
-        (self.input.shift, self.input.ctrl) = (shift, ctrl);
-        let signal = self.key_pressed(code, sound);
+        (self.input.shift, self.input.ctrl) = (c.shift, c.ctrl);
+        let signal = self.key_pressed(c.code, sound);
         (self.input.shift, self.input.ctrl) = saved;
         signal
+    }
+
+    /// A game operation of the key table.
+    fn key_op(&mut self, op: crate::keymap::KeyOp) {
+        use crate::game_hud::GameOp;
+        use crate::keymap::KeyOp;
+        match op {
+            KeyOp::Report(ask) => self.game_op(GameOp::EngineerReport(ask)),
+            KeyOp::DepthUnderKeel => self.game_op(GameOp::DepthUnderKeel),
+            KeyOp::WeatherReport => self.game_op(GameOp::WeatherReport),
+            KeyOp::OfficerSolution => self.game_op(GameOp::OfficerSolution),
+            KeyOp::CompressionNormal => {
+                self.link.set_compression(1);
+                self.hud.dirty = true;
+            }
+        }
     }
 
     /// The sound keys: mute toggle (`None`) or a master volume step; the result goes to the

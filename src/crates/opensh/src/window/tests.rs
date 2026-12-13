@@ -91,7 +91,7 @@ pub(in crate::window) mod mission_reset_tests {
         let limits = crate::profile::CompressionLimits::load(&vfs, &profile.settings);
         let tuning = crate::profile::load_tuning(&vfs, &profile.settings, &limits);
         let realism = crate::menu::realism_model(&vfs);
-        let settings = crate::config::load_for(None, &realism, &profile.settings);
+        let settings = crate::config::load_for(None, &realism, &profile.settings, None);
         let output = Output::Offline {
             path: None,
             sample_rate: 22_050,
@@ -134,6 +134,8 @@ pub(in crate::window) mod mission_reset_tests {
             source: None,
             pending_game: None,
             modes: crate::modes::Modes::default(),
+            key_aliases: Vec::new(),
+            modifiers: (false, false),
         })
     }
 
@@ -373,7 +375,7 @@ mod telegraph_key_tests {
             (KeyCode::Digit8, EngineOrder::FullAstern),
             (KeyCode::Digit9, EngineOrder::EmergencyAstern),
         ] {
-            let Resolved::Key(chord) = map.resolve(key, false, false) else {
+            let Resolved::Key(chord) = map.resolve(key, false, false, false) else {
                 panic!("{key:?} resolves to a key");
             };
             assert_eq!(

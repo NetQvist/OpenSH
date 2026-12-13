@@ -129,6 +129,7 @@ impl Shell {
                     game.load_parts(&parts);
                 }
                 game.scene.event_cam_option = self.settings.video.event_camera;
+                game.input.keymap = self.key_map();
                 self.game = Some(game);
                 self.load = Some(Load::Models);
                 SCENARIO_SHARE

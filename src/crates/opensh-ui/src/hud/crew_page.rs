@@ -26,7 +26,7 @@ pub(super) struct CrewDrag {
 
 /// Longest time between two presses on a crew page title that makes a double click
 /// (seconds; *guess*: the desktop's usual 0.5 s).
-const DOUBLE_CLICK_SECONDS: f64 = 0.5;
+pub(super) const DOUBLE_CLICK_SECONDS: f64 = 0.5;
 
 impl Hud {
     /// The crew page when it shows the crew model.

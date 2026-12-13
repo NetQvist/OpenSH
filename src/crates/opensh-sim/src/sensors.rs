@@ -785,7 +785,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     if let Some(s) = state.sea.douglas_sea_state() {
         env.sea_state = s;
     }
-    // Moonlight (the data set's factor, `factors::Moonlight`; stock: the sky's own light).
+    let mut cfg = state.sensors.visual;
+    // Moonlight (the data set's factor, `factors::Moonlight`; stock: the sky's own light),
+    // and the night's visual fog factor by fog level and moon (`factors::NightFog`).
     if let (Some(m), Some(clock)) = (state.tuning.sensor_factors.moonlight, state.sensors.sky)
         && let Some(light) = clock.light
     {
@@ -794,6 +796,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             light.moon_elevation_deg,
             clock.cloud_cover,
         );
+        if let Some(night) = state.tuning.sensor_factors.night_fog.as_ref() {
+            let level = state.weather.as_ref().map_or_else(
+                || factors::fog_level_of(env.visibility),
+                |w| factors::fog_level_of(w.here().fog_visibility_m),
+            );
+            cfg.family_fog = night.factor(level, w, env.daylight, cfg.family_fog);
+        }
         env.daylight = m.lit(env.daylight, w);
     }
     // Weather by position: the visibility at each unit (`weather::visibility_at`).
@@ -830,7 +839,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             .map(|b| state.asw.illumination(b.position, tick)),
     );
     let night_visibility = state.tuning.night_visibility;
-    let cfg = state.sensors.visual;
     let hs = state.sea.significant_height();
     // What each target shows, whoever looks.
     refill(

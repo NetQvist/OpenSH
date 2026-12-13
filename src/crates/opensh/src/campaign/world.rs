@@ -108,6 +108,8 @@ pub struct WorldRun {
     pub stats: WorldStats,
     /// The home base or foreign port the boat is docked at (the patrol may end there).
     port: Option<String>,
+    /// That port is a foreign one (a secret supply point), not a home base.
+    port_foreign: bool,
     /// The friendly boats of the last report scan.
     friends: Vec<FriendlyBoat>,
     /// The contact reports heard while they stand (the data's decay times), for stock's
@@ -162,6 +164,7 @@ impl WorldRun {
             log: Vec::new(),
             stats: WorldStats::default(),
             port: None,
+            port_foreign: false,
             friends: Vec::new(),
             heard: Vec::new(),
             pack_spawned: Vec::new(),
@@ -178,6 +181,11 @@ impl WorldRun {
     /// The home base or foreign port the boat is docked at, if any.
     pub fn port(&self) -> Option<&str> {
         self.port.as_deref()
+    }
+
+    /// The port the boat is docked at is a foreign one, not a home base.
+    pub fn port_foreign(&self) -> bool {
+        self.port_foreign
     }
 
     /// The friendly boats of the last report scan.
@@ -275,6 +283,20 @@ impl WorldRun {
         }
         self.ai_fire(state);
         self.dock(state, campaign, t, centre);
+    }
+
+    /// An AI boat's report of the convoy it shadows in the bubble
+    /// (`opensh_sim::ai::boats`): heard as the other boats' radio reports, and headquarters'
+    /// order and pack follow as for any report ([`WorldOrders::on_report`]).
+    pub fn boat_report(&mut self, t: CampaignTime, centre: GeoPos, report: &world::ContactReport) {
+        self.stats.reports += 1;
+        self.heard.push(report.clone());
+        let line = report.text(&self.texts);
+        self.say(t, line);
+        let friends = self.friends.clone();
+        for e in self.orders.on_report(report, centre, &friends, &self.texts) {
+            self.order_event(t, e);
+        }
     }
 
     /// A player's contact report of `report` (sent from the boat; `None`: nothing in
@@ -559,7 +581,11 @@ impl WorldRun {
         boat: WorldPos,
         radius_m: f64,
     ) {
-        for launch in self.patrols.update(&self.cover, t, boat, PLAYER_SIDE) {
+        let carriers = carriers_at_sea(state, &self.cover);
+        let launches =
+            self.patrols
+                .update_with_carriers(&self.cover, t, boat, PLAYER_SIDE, &carriers);
+        for launch in launches {
             let (ids, _) =
                 mission::spawn_group(state, vfs, catalog, &launch.to_mis_group(), t.date_code());
             let planes: Vec<UnitId> = ids
@@ -568,6 +594,11 @@ impl WorldRun {
                 .collect();
             if planes.is_empty() {
                 continue;
+            }
+            if let Some(c) = launch.carrier {
+                for &p in &planes {
+                    state.air.set_carrier(p, UnitId(c));
+                }
             }
             tracing::info!(
                 "campaign air patrol: {} from {} ({:.0} km)",
@@ -659,6 +690,7 @@ impl WorldRun {
         self.resupply.docked_at = Some(point.name.clone());
         if point.kind.ends_patrol() {
             self.port = Some(point.name.clone());
+            self.port_foreign = point.kind == DockKind::ForeignPort;
         }
         let prompt = world::resupply::dock_prompt(&self.texts, &point.name);
         self.say(t, prompt);
@@ -758,6 +790,40 @@ impl WorldRun {
         };
         self.next_report.load(s, &join(key, "next_report"))
     }
+}
+
+/// The carriers afloat in the simulation as air bases (their class's `[AirGroup N]` lists,
+/// [`AirCover::is_carrier`]): they launch patrols at the boat as the land air bases do,
+/// from where they are, and recover them.
+fn carriers_at_sea(state: &SimState, cover: &AirCover) -> Vec<opensh_campaign::air::CarrierAtSea> {
+    if cover.carriers.is_empty() {
+        return Vec::new();
+    }
+    let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+    state
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| u.alive && !u.removed && !u.player && u.kind == UnitKind::Ship)
+        .filter_map(|(i, u)| {
+            let class = &state.class_of(UnitId(i as u32)).name;
+            cover
+                .is_carrier(class)
+                .then(|| opensh_campaign::air::CarrierAtSea {
+                    unit: i as u32,
+                    name: u.name.clone(),
+                    class: class.clone(),
+                    origin: String::new(),
+                    side: match u.side {
+                        Side::Allies => 1,
+                        Side::Axis => 2,
+                        Side::Neutral => 0,
+                    },
+                    position: origin.offset(state.bodies[i].position),
+                    rating: opensh_sim::mission::mis::DEFAULT_CREW_RATING,
+                })
+        })
+        .collect()
 }
 
 /// The nearest enemy merchant within [`AI_FIRE_RANGE_M`] of AI boat `boat` and a shot at

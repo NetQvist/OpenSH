@@ -6,18 +6,45 @@ The original's default keys (`notes/manual/controls.md`, `notes/observed/ui/stat
 kept where the function exists. F1 shows the list in the window.
 
 **The data's own keys** (`keymap.rs`): the game reads the data set's keyboard command file
-(`Cfg/Commands_en.cfg`, `notes/content/rules/commands.md`) into one table, command to keys
-with Shift/Ctrl, so each set and pack binds its own keys (for example the packs' Ctrl+Enter for
-"fire torpedo", their radar sweep keys R / Shift+R / Ctrl+R and snorkel keys Shift+G / Ctrl+G).
+(`Cfg/Commands_<language>.cfg`, `notes/content/rules/commands.md`) into one table, command to
+keys with Shift/Ctrl, so each set and pack binds its own keys (for example the packs' Ctrl+Enter
+for "fire torpedo", their radar sweep keys R / Shift+R / Ctrl+R and snorkel keys Shift+G /
+Ctrl+G). **Language:** the settings' keyboard language (`[Languages] Keyboard`, the options'
+"Keyboard language"; its default is the data's `Main.cfg [SETTINGS] KeybLanguage`, else
+`TextsLanguage`, an index in the data's language order 0 English, 1 German, 2 French:
+`keymap::data_language`); a set without that language's file (stock French, OAE German and
+French) uses the English one. A change on the options page applies at once. **Mouse flags:**
+keys flagged `m` apply only while the mouse is captured, `n` only while it is not; OpenSH's
+mouse counts as captured while the left button drags the view (*ours*). **Free camera:** its
+movement comes from the table's `Move_*`, `Strafe_*` and `Rot_*` commands with their exact
+modifiers (stock: Up/Down and numpad 8/2 forward/back, Left/Right turn, Ctrl+Left/Right or a
+captured Left/Right strafe, Home/End and numpad 7/1 up/down, numpad 9/3 tilt; the `_fast`
+commands, Shift, move five times as fast; the data's Ctrl variants are the same commands at
+normal speed). **Pack keys bound to what OpenSH does:** the radar page on `Radar_view` /
+`Toggle_radar_view` (the packs' R, which also starts a sweep), `Radar_one_sweep`,
+`Radar_continuous_sweep`, `Radar_turn_off`, `Rise_snorkel`, `Lower_snorkel`, `Deploy_decoys`,
+GWX's `Rise_UZO` / `Lower_whole_UZO` (Shift+U the UZO view, Ctrl+U back to the bridge; *ours*),
+OAE's UZO keys on its watch-officer commands (the profile's `[KEYS] Aliases`, ADR 0019), the
+gun orders `DGuns_*` / `AAGuns_*` `Fire_at_will`, `Hold_fire`, `Update_target` (OAE Ctrl+L,
+Ctrl+K, Shift+K), `Report_depth_under_keel` / GWX's `Get_depth_under_sub_keel` (Ctrl+C),
+`Send_weather_report`, GWX's `WP_Solution_to_target` (Ctrl+L), and the packs'
+`Time_compr_normal` (Enter: time compression ×1). Enter and Space also serve the open screens
+(contact dialog, stadimeter, recognition manual, crew screen): where a set moved or replaced
+their command they reach such a screen first and only then do the set's command, so Enter no
+longer fires in the packs. Not bound (OpenSH has no such function): the packs' hydrophone
+operator keys (Shift+S, Shift+C, Shift+W), the radio operator's aerial keys (Shift+V, Ctrl+V),
+hatches, flags and crew on deck, camera zoom steps and the TDC auto-update.
 The table below lists the stock keys; the handler is written against them, and a pressed key is
 first turned into the stock chord of the command the set bound it to (a key the set moved away
 from an implemented command does nothing; Enter and Space always pass, the screens use them).
 Commands OpenSH does not implement are ignored, and keys the table does not claim keep our own
 meaning (quick save and load, Shift+R radar, mute, ...). **Overrides:** `keys.ini` in the folder
 of the settings file, lines `Command=Key, Key` (command names as in the data, any case; keys
-`F5`, `Shift+F9`, `Ctrl+PageUp`, `A`, `Numpad4`, `Comma`...; an empty list unbinds; a listed
-command's keys replace the set's; `;` comments). The keyboard file language follows `en`
-(the `Keyboard` setting is not used yet). **Print Screen** writes a PNG of the frame under
+`F5`, `Shift+F9`, `Ctrl+PageUp`, `A`, `Numpad4`, `Comma`..., `Mouse+Left` only while the mouse
+is captured, `NoMouse+Left` only while it is not; an empty list unbinds; a listed command's keys
+replace the set's; `;` comments). The options' **Controls** page writes it
+(`ui/screens.md`): every command OpenSH implements with its keys; a command's other lines and
+comments in the file stay. **Print Screen** writes a PNG of the frame under
 `$OPENSH_BUILD/screenshots/` (else `tools/local/screenshots/`); the data has no screenshot
 command and binds no Print Screen. **OpenSH's own commands** (no set's file has them):
 the chief engineer's supply reports, the questions of his report dials (`SupplyReport`,

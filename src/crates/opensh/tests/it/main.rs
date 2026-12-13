@@ -18,6 +18,7 @@ mod real_eventcam;
 mod real_gun_audio;
 mod real_hazards;
 mod real_hud;
+mod real_keys;
 mod real_land;
 mod real_loading;
 mod real_map;

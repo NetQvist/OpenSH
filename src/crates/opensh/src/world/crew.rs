@@ -136,6 +136,16 @@ impl Crews {
         self.tracker.set_harbour(harbour);
     }
 
+    /// The crew's reaction clocks (saved with a patrol, `crate::saves::save_crew`).
+    pub fn tracker(&self) -> &cues::CueTracker {
+        &self.tracker
+    }
+
+    /// The crew's reaction clocks, to restore them from a save.
+    pub fn tracker_mut(&mut self) -> &mut cues::CueTracker {
+        &mut self.tracker
+    }
+
     /// Takes the voice lines the figures' graphs said (`PlayPhrase`), with their stations.
     pub fn take_phrases(&mut self) -> Vec<(Station, String)> {
         self.boat

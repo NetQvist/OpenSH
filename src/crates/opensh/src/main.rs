@@ -2,7 +2,6 @@
 //! Thin: argument parsing and dispatch; everything else lives in the `opensh` library.
 
 use anyhow::{Result, bail};
-use clap::Parser;
 use opensh::cli::Args;
 
 /// Live heap bytes by subsystem for the memory reports (`documentation/architecture.md`,
@@ -20,7 +19,7 @@ fn main() -> Result<()> {
                 .unwrap_or_else(|_| "info,wgpu_core=warn,wgpu_hal=warn,naga=warn".into()),
         )
         .init();
-    let args = Args::parse();
+    let args = Args::from_command_line();
     if args.width == 0 || args.height == 0 {
         bail!("--width and --height must be positive");
     }

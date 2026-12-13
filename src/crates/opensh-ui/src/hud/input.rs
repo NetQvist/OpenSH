@@ -21,6 +21,14 @@ impl Hud {
         if self.spotting.open().is_some() {
             return self.handle_modal(ui, input);
         }
+        // A TDC dial's typed value: keys go to it; a press elsewhere cancels it.
+        if self.dial_entry.is_some() {
+            match input {
+                Input::Text(_) | Input::Key(_) => return self.dial_entry_input(input),
+                Input::PointerDown { .. } => self.dial_entry = None,
+                _ => {}
+            }
+        }
         match *input {
             Input::PointerMoved { x, y } => self.pointer_moved(ui, x, y),
             Input::PointerDown { x, y } => self.pointer_down(ui, x, y),
@@ -131,6 +139,10 @@ impl Hud {
             ) {
                 let on = self.dial_current(dial) >= 0.5;
                 self.dial_command(dial, if on { 0.0 } else { 1.0 });
+                return true;
+            }
+            // A double-click on a TDC dial opens its typed entry (`dial_entry`).
+            if self.dial_press(dial) {
                 return true;
             }
             let start_angle = self.pointer_angle(ui, dial, x, y).unwrap_or(0.0);

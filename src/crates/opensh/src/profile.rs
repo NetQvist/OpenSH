@@ -537,6 +537,7 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     if let Some(g) = global.as_ref() {
         t.sensor_factors = sensor_factors(g);
     }
+    load_random_options(&mut t, settings);
     t.air = air_model(settings);
     load_combat_rules(&mut t, global.as_ref(), settings);
     tracing::info!("simulation tuning: {t:?}");
@@ -630,6 +631,25 @@ fn load_combat_rules(t: &mut Tuning, global: Option<&GlobalTuning>, settings: &P
     }
 }
 
+/// The pack launcher's random options (OAE, mod-pack documentation; the forms are *our
+/// choice*): a patrol's random starting weather (`[WEATHER] RandomStart`), the enemy's
+/// sonar and hydrophone ranges × 1 ± `[SENSORS] RandomSonar` and the thermal layer's depth
+/// × 1 ± `RandomThermocline` per patrol. Stock and GWX: none.
+fn load_random_options(t: &mut Tuning, settings: &ProfileSettings) {
+    if let Some(r) = settings.get_bool("WEATHER", "RandomStart") {
+        log_value("RandomStart", &r);
+        t.random_start_weather = r.value;
+    }
+    if let Some(r) = settings.get_f64("SENSORS", "RandomSonar") {
+        log_value("RandomSonar", &r);
+        t.sensor_factors.random_sonar = r.value.clamp(0.0, 0.9);
+    }
+    if let Some(r) = settings.get_f64("SENSORS", "RandomThermocline") {
+        log_value("RandomThermocline", &r);
+        t.sensor_factors.random_thermocline = r.value.clamp(0.0, 0.9);
+    }
+}
+
 /// The data set's sensor factors from its global tuning file (OAE's; `notes/content/rules/misc.md`,
 /// "OAE-only global tuning file"; `opensh_sim::sensors::factors`): each group only when
 /// its switch is on and its keys are there.
@@ -671,6 +691,10 @@ pub fn sensor_factors(g: &GlobalTuning) -> SensorFactors {
                 offset: num(&format!(
                     "Offset depth (m) of thermal layer in the {name} region"
                 ))?,
+                spread: num(&format!(
+                    "Maximum random spread (m) of thermal layer in the {name} region"
+                ))
+                .unwrap_or(0.0),
                 k: num(&format!(
                     "{name} sharpness factor sound deflection thermal (k-factor)"
                 ))?,
@@ -693,6 +717,11 @@ pub fn sensor_factors(g: &GlobalTuning) -> SensorFactors {
                 )
                 .unwrap_or(1.0),
                 wind_depth: num("Max depth impact wind on thermal layers").unwrap_or(0.0),
+                // A whole percentage in the file.
+                interior_attenuation: num(
+                    "Max % interior ambiant sound attenuation when passing a thermal layer",
+                )
+                .map_or(0.0, |p| (p / 100.0).clamp(0.0, 1.0)),
                 polar,
                 season,
                 tropical,
@@ -708,6 +737,18 @@ pub fn sensor_factors(g: &GlobalTuning) -> SensorFactors {
                 .unwrap_or(0.0),
             fade_elevation_deg: num("Start fading Moonlight degree above horizon").unwrap_or(0.0),
         });
+        let by_level = |moon: &str| -> Vec<f64> {
+            (0..4)
+                .map_while(|i| num(&format!("Night visual fog factor {moon} {i}")))
+                .collect()
+        };
+        let (full_moon, new_moon) = (by_level("FM"), by_level("NM"));
+        if !(full_moon.is_empty() && new_moon.is_empty()) {
+            f.night_fog = Some(opensh_sim::sensors::factors::NightFog {
+                full_moon,
+                new_moon,
+            });
+        }
     }
     tracing::info!(?f, "sensor factors from the data's global tuning file");
     f
@@ -871,6 +912,10 @@ mod tests {
         assert_eq!(oae.boat_collision_factor, 16.0);
         assert_eq!(oae.repair_estimate_step, Some(3600.0));
         assert_eq!(oae.air, AirModel::oxygen(3.5, 1.0));
+        // The launcher's random options: OAE only.
+        assert!(oae.random_start_weather && !stock.random_start_weather);
+        assert_eq!(oae.sensor_factors.random_sonar, 0.15);
+        assert_eq!(oae.sensor_factors.random_thermocline, 0.25);
         let gwx = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Gwx), &limits);
         assert!(!gwx.torpedo.wave_depth_failure);
         assert!(gwx.dive_waits_for_transfer);
@@ -882,6 +927,7 @@ mod tests {
         assert_eq!(gwx.repair_estimate_step, Some(3600.0));
         assert_eq!(gwx.air, AirModel::oxygen(2.0, 2.5));
         assert_eq!(gwx.crew.knights_cross_boost, Some(0.25));
+        assert!(!gwx.random_start_weather && gwx.sensor_factors.random_sonar == 0.0);
         assert!(oae.crew.knights_cross_boost.is_none());
         // The visibility report's depths (`[REPORTS]`): GWX hides it, OAE's meter clears.
         let reports = |id| report_rules(&ProfileSettings::built_in(id));

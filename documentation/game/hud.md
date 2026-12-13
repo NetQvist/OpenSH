@@ -113,8 +113,9 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   name (zoom, ruler, compass, protractor, eraser, mark, course, speed). Officer orders:
   raise/lower snorkel (`Command::Snorkel`), knuckles (hard rudder), return to course,
   fire torpedo, the target-nearest orders (lock), the sound man's sweeps (a ping), the
-  radio man's "Send weather report" (`GameOp::WeatherReport`: the radio log's line and the
-  weather here in the data's summary, `simulation/sensors.md` Weather); the chief's report
+  radio man's "Send weather report" (`GameOp::WeatherReport`: the weather here in the data's
+  summary and, on a career patrol, `PatrolRequest::WeatherReport` with headquarters' reply,
+  else the radio log's line; `simulation/sensors.md` Weather); the chief's report
   dials (stock and OAE `CE Report dials`, a click on the dial carrying string 2819, 2821
   or 2822: `GameOp::EngineerReport`, `EventLog::engineer_report`: fuel with the range, the
   breathing air, the HP air; GWX has no report row: a click on its station pages' gauges,
@@ -177,7 +178,8 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   Home/End (numpad 7/1) move the height smoothly at the original's average rate, 1.5 m per
   0.1 s held (15 m/s; the original steps, smooth movement is wanted),
   numpad 9/3 tilt, a held left drag turns left/right and tilts up/down with the mouse, not
-  inverted, the wheel moves 10 m (*ours*); kept
+  inverted, the wheel moves 10 m (*ours*); the keys are the data set's movement commands
+  (`game/controls.md`, "The data's own keys"); kept
   between 300 m below and 50 m above the sea. While it is active those keys move the camera
   (Home/End then do not set the torpedo depth); letter keys stay boat orders. `--view free`
   starts in it (headless: from the external orbit given by `--yaw/--pitch/--distance`).

@@ -30,6 +30,7 @@
 
 mod crew_page;
 pub mod damage;
+mod dial_entry;
 mod dials;
 mod drag;
 pub mod find;
@@ -187,6 +188,10 @@ pub struct Hud {
     popup: Option<ItemId>,
     alternative: [bool; 3],
     drag: Option<Drag>,
+    /// A typed value being entered on a TDC dial ([`dial_entry`]).
+    dial_entry: Option<dial_entry::DialEntry>,
+    /// The last press on a dial: (dial, [`Self::clock`]) (double clicks).
+    dial_click: Option<(usize, f64)>,
     pressed: Option<ItemId>,
     log_first: Option<usize>,
     log_lines: (usize, usize),
@@ -301,6 +306,8 @@ impl Hud {
             popup: None,
             alternative: [false; 3],
             drag: None,
+            dial_entry: None,
+            dial_click: None,
             weapon_drag: None,
             sheet_drag: None,
             nomograph: instruments::Nomograph::default(),
@@ -610,6 +617,7 @@ impl Hud {
             );
         }
         self.instrument_overlay(ui, &list.placed, &mut list.cmds);
+        self.dial_entry_overlay(ui, &mut list.cmds);
         list
     }
 
