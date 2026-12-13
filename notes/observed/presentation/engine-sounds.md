@@ -24,6 +24,11 @@ The stock VIIC's sound file gives every channel gain 1 in every place.
   rpm it cuts out (all stop is quiet). The screws use the same pitch and volume.
 - Since the plants have their own rated revolutions, Ahead Standard on the motors sits at a
   similar relative pitch to Ahead Standard on the diesels.
+- Past the rating the pitch would keep climbing, to about 1.45× at twice the rated
+  revolutions; a boat seldom runs much past her rating, so that range is rarely heard.
+- A new speed rung does not step the note: it slides over several seconds as the shafts
+  spin up or down, settling long before the boat reaches her new speed (the speed through
+  the water lags well behind). Astern sounds like ahead at the same revolutions.
 - Inside the boat everything is muffled, at about 86 % volume. Outside above water the engine
   fades as the boat goes deeper and is silent once the hull is fully under; rain on the sea
   joins if raining. Outside under water: the underwater diesel loop, slightly softer. The wake
@@ -40,7 +45,9 @@ The stock VIIC's sound file gives every channel gain 1 in every place.
 ## OpenSH's reading (our note)
 - Relative revolutions = |throttle| of the plant driving (the simulation's engine state,
   `diesels_running`); Ahead Slow is the telegraph's 0.40. Pitch = 0.45 + 0.55 × share (a line
-  through 0.67 at 0.40 and 1 at 1; *our choice* of shape). Volume 0.90 + 0.08 × share, 0 under
+  through 0.67 at 0.40 and 1 at 1), past 1 rising 0.45 per rating to 1.45 at 2 and held
+  beyond (*our choice* of shape). The share is the throttle's magnitude, so astern equals
+  ahead and the note follows the machinery's spin-up, not the hull's speed. Volume 0.90 + 0.08 × share, 0 under
   3 rpm (*our choice* for "a few").
 - Depths are the keel gauge: the engine's outside fade runs from the surfaced keel to the keel
   depth with the tower under; the wake fades from the surfaced keel to 6 m (at least 1 m below

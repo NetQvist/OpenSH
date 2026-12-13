@@ -295,7 +295,8 @@ pub struct PlayerView {
     /// ship).
     pub on_diesels: bool,
     /// Propeller revolutions now as a share of the driving plant's rated revolutions,
-    /// 0..1 (the engine throttle's magnitude; for the engine sounds).
+    /// 0 and up (the engine throttle's magnitude, ahead and astern alike; for the engine
+    /// sounds; past 1 only if a plant runs over its rating).
     pub shaft_share: f64,
     /// Rated revolutions per minute of the plant driving now (`.sim` `eng_rpm` of the
     /// diesels, or `E_propulsion.eng_rpm` of the motors; 0 where the data has none).
@@ -510,7 +511,7 @@ impl Snapshot {
                 periscopes: sensors::periscope::views(state, id),
                 snorkelling: state.physics.snorkelling(id),
                 on_diesels,
-                shaft_share: state.physics.throttle(id).abs().min(1.0),
+                shaft_share: state.physics.throttle(id).abs(),
                 rated_rpm: rated_rpm.max(0.0),
                 hull_under_depth,
                 pumping: state.physics.pumping(id) || state.damage.pumping(id),

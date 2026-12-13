@@ -438,14 +438,25 @@ pub const LAP_MAX_DEPTH: f64 = 7.0;
 /// this fade in and out only avoids a click (s).
 pub const ENGINE_SWITCH_FADE: f32 = 0.02;
 
-/// Relative engine pitch for revolutions as a share of the engine's rated revolutions:
-/// [`DEAD_SLOW_PITCH`] at Ahead Slow (0.40), exactly 1 at full rated revolutions. The
-/// shape is *our choice*: a straight line through those two points (0.45 + 0.55 × share),
-/// so the pitch climbs smoothly with the revolutions and never passes the recording's.
+/// Relative engine pitch at twice the rated revolutions (the owner, 2026-12-13: about
+/// 1.45; a boat seldom runs much past her rating, so it is rarely heard).
+pub const DOUBLE_RATED_PITCH: f32 = 1.45;
+/// Highest revolutions share the pitch follows (twice rated; beyond it the pitch holds).
+pub const PITCH_MAX_SHARE: f32 = 2.0;
+
+/// Relative engine pitch for revolutions as a share of the engine's rated revolutions
+/// (ahead and astern alike): [`DEAD_SLOW_PITCH`] at Ahead Slow (0.40), exactly 1 at full
+/// rated revolutions, [`DOUBLE_RATED_PITCH`] at twice them. The shape is *our choice*:
+/// straight lines through those points (0.45 + 0.55 × share up to the rating, then
+/// 0.45 more per rating), held past twice rated.
 pub fn engine_pitch(share: f32) -> f32 {
     let slow = opensh_sim::physics::Telegraph::STOCK.fraction(EngineOrder::Slow) as f32;
+    let share = share.abs().min(PITCH_MAX_SHARE);
+    if share > 1.0 {
+        return 1.0 + (DOUBLE_RATED_PITCH - 1.0) * (share - 1.0);
+    }
     let slope = (1.0 - DEAD_SLOW_PITCH) / (1.0 - slow);
-    1.0 - slope * (1.0 - share.clamp(0.0, 1.0))
+    1.0 - slope * (1.0 - share)
 }
 
 /// Engine (and screws) volume factor for revolutions `share` of rated, `rpm` per minute
@@ -519,7 +530,7 @@ pub struct OwnBoat {
     pub submarine: bool,
     /// The diesels drive (the simulation's engine state); false: the electric motors.
     pub on_diesels: bool,
-    /// Shaft revolutions as a share of the driving plant's rated revolutions, 0..1.
+    /// Shaft revolutions as a share of the driving plant's rated revolutions, 0 and up.
     pub shaft_share: f32,
     /// Shaft revolutions per minute now.
     pub shaft_rpm: f32,
@@ -550,7 +561,7 @@ impl OwnBoat {
         Self {
             submarine,
             on_diesels: p.on_diesels,
-            shaft_share: p.shaft_share.clamp(0.0, 1.0) as f32,
+            shaft_share: p.shaft_share.abs() as f32,
             shaft_rpm: (p.shaft_share.abs() * rated) as f32,
             keel_depth: if submarine { p.keel_depth } else { 0.0 },
             surfaced_keel: p.depths.keel,
@@ -1041,7 +1052,10 @@ mod tests {
         assert!((engine_pitch(0.40) - 0.67).abs() < 1e-4);
         assert!((engine_pitch(1.0) - 1.0).abs() < 1e-6);
         assert!(engine_pitch(0.6) > engine_pitch(0.4));
-        assert!(engine_pitch(1.5) <= 1.0);
+        // Past the rating it keeps climbing, to about 1.45 at twice rated, then holds.
+        assert!((engine_pitch(2.0) - 1.45).abs() < 1e-6);
+        assert!(engine_pitch(1.5) > 1.0 && engine_pitch(1.5) < 1.45);
+        assert_eq!(engine_pitch(3.0), engine_pitch(2.0));
         // Volume barely changes: 90 % at a crawl, 98 % at full; cut out under 3 rpm.
         assert!((engine_volume(0.0, 3.0) - 0.90).abs() < 1e-6);
         assert!((engine_volume(1.0, 480.0) - 0.98).abs() < 1e-6);
