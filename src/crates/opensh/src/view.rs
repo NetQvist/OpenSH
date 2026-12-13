@@ -448,7 +448,7 @@ impl View {
     /// Moves the free camera by `m` over `seconds` (wall time). The forward / back key
     /// accelerates with the time held ([`free_ramp_distance`]), along the view direction
     /// (observed: `notes/observed/external-cameras.md`);
-    /// Home / End step the height ([`FREE_STEP_HEIGHT`] per [`FREE_STEP_SECONDS`]). A key
+    /// Home / End move the height smoothly ([`FREE_STEP_HEIGHT`] per [`FREE_STEP_SECONDS`]). A key
     /// released (a call with no movement) resets its ramp.
     pub fn fly(&mut self, m: FreeMove, seconds: f64) {
         if self.mode != ViewMode::Free || !(seconds.is_finite() && seconds > 0.0) {
@@ -477,17 +477,14 @@ impl View {
             self.free_fwd = (dir, held + seconds);
         }
         self.free_eye += right * m.strafe * FREE_MAX_SPEED * 0.1 * speed * seconds;
-        // Home / End: a step per 0.1 s of key.
+        // Home / End: a smooth climb or descent at the account's average rate (about one
+        // "step" of [`FREE_STEP_HEIGHT`] per [`FREE_STEP_SECONDS`]; the owner, 2026-12-13:
+        // smooth, not stepped).
         if m.rise == 0.0 {
             self.free_rise = (0.0, 0.0, 0);
         } else {
             let dir = m.rise.signum();
-            let (d0, h0, n0) = self.free_rise;
-            let (held, done) = if d0 == dir { (h0, n0) } else { (0.0, 0) };
-            let held = held + seconds;
-            let due = (held / FREE_STEP_SECONDS + 1e-6).floor() as u32;
-            self.free_eye.y += dir * FREE_STEP_HEIGHT * f64::from(due - done);
-            self.free_rise = (dir, held, due);
+            self.free_eye.y += dir * FREE_STEP_HEIGHT / FREE_STEP_SECONDS * seconds;
         }
         self.free_eye.y = self.free_eye.y.clamp(FREE_HEIGHT.0, FREE_HEIGHT.1);
     }
@@ -1003,14 +1000,14 @@ mod tests {
     }
 
     #[test]
-    fn end_steps_down_to_under_the_water_in_three_steps() {
+    fn end_lowers_under_the_water_within_0_3_s() {
         let end = FreeMove {
             rise: -1.0,
             ..FreeMove::default()
         };
         let (mut v, _) = free_at_start(0.0);
         let mut heights = vec![v.free_eye.y];
-        // One step per 0.1 s of key.
+        // 1.5 m per 0.1 s of key, smoothly.
         for _ in 0..3 {
             hold(&mut v, end, 0.1);
             heights.push(v.free_eye.y);
