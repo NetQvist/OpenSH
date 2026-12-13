@@ -7,10 +7,11 @@ flank 7.9 / 4.6 / 1.5 kt at 30 / 60 / 150 s; turning circle at flank, hard over 
 heel 2.3°; history 270 m), at slow 229 m (history 230 m); reciprocal heading 66 s from
 flank, 149 s from slow (history 70 s, 143 s); course change 90° at flank settles in 53 s;
 planes settled at 2 / 4 / 6 kt: 0.06 / 0.46 / 0.95 m/s (these turning and planes figures
-predate the refit); crash dive from 12 kt to periscope depth 27 s from the
-order, within 1 m of `CrashDepth` (70 m) after 86 s, hull 12° down; from the surface the speed
+predate the refit); crash dive from 12 kt to periscope depth 23 s from the
+order, within 1 m of `CrashDepth` (70 m) after 83 s, hull 12° down; from the surface the speed
 falls at the order to the surfaced hull's motor speed and to the submerged flank as she
-settles (10, 12 and 17 kt all reach periscope depth after about 27 s).
+settles (from a clean surfaced start 10, 12 and 17 kt all reach periscope depth after
+about 23 s; was 27 s before the near-surface refit, "Ballast" in `depth.md`).
 
 **Observed curves** (observed in the original stock game,
 `notes/observed/handling/orders.md`, `notes/observed/handling/diving.md`; tests `observed_*`, crew delays on, times from the
@@ -20,27 +21,28 @@ precedence, several tolerances were widened): ahead flank from rest surfaced in 
 from 41.5 s; the telegraph answered between 2.2 and 3.2 s); ahead flank from 1 kt in a seaway
 within 1.02 kt to 16.5 s and 1.20 kt to 243 s (tolerance 1.5; the test gives a head sea of
 11.2 m/s wind in which the guessed wave speed loss leaves 15.2 kt, the observed mean 15.1); rudder hard to port and back within 1.1° (the series shifted by the observed 4 s helm delay);
-surfacing from periscope depth stopped within 2.4 m (tolerance 2.5); crash dive from 10 kt within 1.5 m (3.5; speed 7.6 kt from about 15 s, observed 6-7);
-periscope depth from 58 m after it within 4.4 m (5; ours turns at 65 m about 4 s before the
+surfacing from periscope depth stopped within 2.3 m (tolerance 2.5); surfacing and ahead
+full from 12 m within 1.7 m (2.5; ours rides 0.2-0.5 m below the draught for the first
+minute, observed 1-1.5 m); crash dive from 10 kt a minute after it within 1.5 m (3.5; the
+tanks a quarter flooded at the order; speed 7.6 kt from about 15 s, observed 6-7);
+periscope depth from 58 m after it within 4.5 m (5; ours turns at 65 m about 4 s before the
 observed boat, then rises at the same 1.2 m/s); a crash dive left alone settles at `CrashDepth` (stock VIIC 70.00 m,
 deepest 70.02 m; test `crash_dive_levels_off_at_crash_depth`); dive from periscope
 depth within 3.7 m (4.5); dive from 13 m at flank and hold at 139 m within 0.04 m;
 surfacing from 145 m within 2.4 m (turns at 158-160 m, rises at 1.2 m/s). playtest of OpenSH (test `crash_dive_and_periscope_return_angles`): crash dive
-from 17 kt surfaced, periscope depth after 26 s (*open*: the test's 16-24 s window, from the
-observed about 20 s, fails since the crash dive no longer keeps the diesels' 17 kt; the
-observed run from 10 kt had surfaced a minute before, the model's tanks then still part
-flooded; from a clean surfaced start the model is about 6 s slow near the surface), 12° down, caught at 60 m (60.4 m: the
+from 17 kt surfaced, periscope depth after 22.7 s (window 16-24 s from the observed about
+20 s; was 26.3 s, out, before the near-surface refit), 12° down, caught at 60 m (60.1 m: the
 planes' delay), then 60 m to periscope depth in 64 s at 12.5° up, the angle eased to under
 4° 2 m from the depth, 0.4 m above at most, no broach; the hull never changes faster than
 2°/s. Real data (`real_submarine_dive_angles`, stock/OAE/GWX IIA, VIIC, IXC, XXI, from flank):
-periscope depth after VIIC 21–22 s, IIA 37–41 s, IXC 42–45 s, XXI 14–16 s (the per-boat
-flood times), 12° down and 12.5° up at most, caught at 60 m within 0.7 m (XXI 6.8 m:
-fast down at 17 kt and the planes' delay), back to periscope depth in 61–67 s (XXI 50–51 s),
+periscope depth after (stock) VIIC 23 s, IIA 21 s, IXC 28 s, XXI 23 s (the per-boat
+flood times), 12° down and 12.5° up at most, caught at 60 m within 0.1 m (XXI 16 m deep,
+out: fast down and the planes' delay, open), back to periscope depth in 62–72 s,
 never more than 0.4 m (XXI 0.5 m) above it. Crew and damage (tests `tests/wiring.rs`): from
 10 m at rest, standard, 60 s: 48.9 m (constant-power motors and the steep path); control
 room empty or planes wrecked: 10.0 m (a trimmed boat without planes stays). 10 % of the
 reserve flooded at 40 m: holds at standard, sinks to 55 m in 5 min at slow; surfacing from
-40 m stopped: dry 50 s, 40 % flooded 117 s.
+40 m stopped, blowing at once: dry 61 s, 30 % flooded 315 s.
 
 **To measure black-box in the original** (each *tuning* constant in `model.rs` stands for
 one of these):

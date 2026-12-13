@@ -79,7 +79,7 @@ Every depth order starts with a delay; holding a depth overshoots.
 `ACK_DEPTH` 0 with `PLANES_DELAY` 7.2 s, `ACK_CRASH` 2.7 s; the acknowledgement event at
 once), `physics/model.rs` (`SURFACED_DRAG`, `SURFACED_LOW_SPEED_DRAG`,
 `SURFACED_BOLLARD_SPEED`, `SURFACED_THRUST_EXPONENT`, `MOTOR_POWER_RAMP`),
-`physics/handling.rs` (`SUBMARINE_ASTERN`), `physics/vertical.rs` (`FLOOD_TIME` 13 s,
+`physics/handling.rs` (`SUBMARINE_ASTERN`), `physics/vertical.rs` (`FLOOD_TIME` 4.29 s,
 `crash_level`, `CRASH_BRAKE_SHARE`); test group `real_handling_response`
 (`src/crates/opensh-sim/tests/it/real_handling_response.rs`); `documentation/simulation/physics.md`,
 "Physics".

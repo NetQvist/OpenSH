@@ -61,8 +61,10 @@ pub const DIVE_TANK_LEAD: f64 = 12.0;
 /// opened in turn, not all at once). *Tuning* to the owner's account (2026-12-13): the hull
 /// goes under about 20-30 s after a periscope-depth order from the surface, while a crash
 /// dive "floods everything" (a crash-diving VIIC is awash after about 15 s, observed
-/// 2026-12-12).
-pub const ORDINARY_FLOOD_SHARE: f64 = 0.4;
+/// 2026-12-12). 0.3 of the 4.29 s [`super::vertical::FLOOD_TIME`] is the rate 0.4 gave of
+/// the earlier 5.72 s: the near-surface refit of the crash dive leaves ordinary dives as
+/// they were.
+pub const ORDINARY_FLOOD_SHARE: f64 = 0.3;
 /// Share of the main tanks' full flooding rate with the boat just surfaced (the tanks just
 /// under water). The owner, 2026-12-13: about 1/3.
 pub const FLOOD_SHARE_SURFACED: f64 = 1.0 / 3.0;

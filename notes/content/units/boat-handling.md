@@ -46,25 +46,27 @@ game does not use (the owner, 2026-12-13, `notes/observed/handling/dive-sequence
 
 | Type | Rudder gain | Plane gain | Submerged drag × VIIC | Inertia | Flood time s |
 |---|---:|---:|---:|---:|---:|
-| IIA | 1.00 | 1.00 | 2.5 | 0.55 | 4.5 |
-| IID | 0.80 | 1.00 | 2.5 | 0.64 | 2.9 |
-| VIIB | 1.00 | 0.92 | 1.0 | 1.00 | 6.3 |
-| VIIC | 1 | 1 | 1 | 1 | 5.7 |
-| IXB | 1.00 | 0.80 | 1.0 | 1.29 | 8.8 |
-| IXC | 1.00 | 0.80 | 1.0 | 1.29 | 8.8 |
-| IXD2 | 1.00 | 0.80 | 1.0 | 1.13 | 8.8 |
-| XXI | 0.40 | 0.40 | 0.31 | 1.87 | 5.5 |
+| IIA | 1.00 | 1.00 | 2.5 | 0.55 | 3.4 |
+| IID | 0.80 | 1.00 | 2.5 | 0.64 | 2.2 |
+| VIIB | 1.00 | 0.92 | 1.0 | 1.00 | 4.8 |
+| VIIC | 1 | 1 | 1 | 1 | 4.3 |
+| IXB | 1.00 | 0.80 | 1.0 | 1.29 | 6.6 |
+| IXC | 1.00 | 0.80 | 1.0 | 1.29 | 6.6 |
+| IXD2 | 1.00 | 0.80 | 1.0 | 1.13 | 6.6 |
+| XXI | 0.40 | 0.40 | 0.31 | 1.87 | 4.1 |
 
 Every boat: rudder and stern planes 0.05 without wash, stern planes' share 0.5; bollard
 speeds scale with each boat's flank speeds. The flood time (at the full rate; near the
 surface the tanks fill at a third of it, `physics::dive::flood_share`) is the main ballast
-(submerged less surfaced displacement) over `ManBT_flood_speed`, × 0.55 (the owner,
+(submerged less surfaced displacement) over `ManBT_flood_speed`, × 0.41 (the owner,
 2026-12-13: what sets the dive; one constant fit so that the VIIC's 104 t / 10 000 gives
-the 5.72 s fitted with the owner's filling curve to the owner's runs on the stock game at
-1×, default realism, 2026-12-12, `notes/observed/handling/handling-response.md`, and the agent's
-crash dive from 10 kt). OAE: IID 3.3 s, IIA 4.5, VIIC 6.6, IXC 6.9, IXD2 12.9; GWX: IID
-2.9, IIA 4.5, VIIC 5.7, IXC 6.9, IXD2 8.6. Boats without a flood speed (OAE and GWX IIB,
-OAE VIIC/41, the XXIII) keep the VIIC's 5.72 s. Until 2026-12-13 the flood time came from
+the 4.29 s fitted with the owner's filling curve to the owner's runs on the stock game at
+1×, default realism, 2026-12-12, `notes/observed/handling/handling-response.md`, the agent's
+crash dive from 10 kt a minute after surfacing and a clean surfaced crash dive from 17 kt;
+was × 0.55 and 5.72 s until the near-surface refit, when the tanks still held 40 % at the
+agent's crash order). OAE: IID 2.5 s, IIA 3.4, VIIC 4.9, IXC 5.1, IXD2 9.7; GWX: IID
+2.2, IIA 3.4, VIIC 4.3, IXC 5.1, IXD2 6.4. Boats without a flood speed (OAE and GWX IIB,
+OAE VIIC/41, the XXIII) keep the VIIC's 4.29 s. Until 2026-12-13 the flood time came from
 the museum's dive time (`13 s + 2.3 × (museum − 27 s)`, IIA 31.4 s, IXC 36 s), fit to the
 IXC and IIA crash dives from flank; under the ballast law those dives are far too fast
 (below). Before the filling curve (same day) the constant was 1.25 and the VIIC 13 s.
@@ -78,14 +80,14 @@ trim), periscope depth, 50 m; periscope depth in gauge terms under the keel datu
 
 | Type | Circle surfaced / at 30 m | 90 % flank | Deck under / periscope depth / 50 m |
 |---|---:|---:|---:|
-| IIA | 165 / 145 m (4.0 / 3.5 L) | 18.7 s | 30.8 / 40.9 / 78.4 s |
-| IID | 221 / 211 m (5.0 / 4.8 L) | 21.6 s | 10.4 / 18.3 / 51.7 s |
-| VIIB | 270 / 250 m | 24.4 s | 19.3 / 29.4 / 60.9 s |
-| VIIC | 272 / 248 m (4.0 / 3.7 L) | 21.4 s | 13.8 / 23.2 / 56.3 s |
-| IXB | 311 / 278 m | 26.1 s | 28.2 / 39.7 / 74.1 s |
-| IXC | 311 / 278 m (4.0 / 3.6 L) | 26.1 s | 31.9 / 43.9 / 78.2 s |
-| IXD2 | 353 / 310 m | 28.9 s | 41.6 / 53.7 / 89.7 s |
-| XXI | 776 / 1182 m (10.1 / 15.4 L) | 26.7 s | 8.3 / 17.8 / 35.4 s |
+| IIA | 160 / 137 m (3.9 / 3.3 L) | 18.7 s | 12.0 / 20.9 / 57.9 s |
+| IID | 216 / 201 m (4.9 / 4.6 L) | 21.6 s | 8.9 / 17.7 / 50.3 s |
+| VIIB | 261 / 235 m | 24.4 s | 14.2 / 24.0 / 54.7 s |
+| VIIC | 264 / 234 m (3.9 / 3.5 L) | 21.4 s | 13.4 / 22.7 / 55.0 s |
+| IXB | 301 / 262 m | 26.1 s | 17.4 / 28.3 / 62.0 s |
+| IXC | 301 / 262 m (3.9 / 3.4 L) | 26.1 s | 17.4 / 28.3 / 62.0 s |
+| IXD2 | 342 / 293 m | 28.9 s | 18.0 / 28.3 / 63.8 s |
+| XXI | 769 / 1166 m (10.0 / 15.2 L) | 26.7 s | 11.6 / 23.3 / 51.5 s |
 
 OAE and GWX give the same circles; their dive times differ by the periscope depths and OAE's
 lower submerged drag on its IX and XXI.
@@ -101,17 +103,18 @@ Against observations (by an agent playing the original stock game, 2026-12-12; t
   going down; flood time from the museum's dive time fit to these two and the VIIC): IXC
   within 3.7 m, IIA within 5.3 m (2026-12-13, keel datum and slope 2.3; were 4.1 / 5.4 m) (tolerance 6 m since the owner's later runs, which the
   model met within 0.6 m at 20 and 75 s, put the break-away about 5 s later than this
-  series). Under the ballast law of 2026-12-13 (flood times IXC 20 s, IIA 10.2 s) they
-  fail again: this series IXC 18.4 m off, IIA about 20 m; the owner's runs IXC 57.8 m
-  at 75 s (observed 45), IIA 8.8 / 59.5 m at 20 / 75 s (observed 5 / 46). Open: the
-  owner's rule against these observations.
-- The VIIC's observed crash dive from 10 kt stays within 2.0 m (tolerance 2.5) and its
+  series). Under the ballast law (flood times IXC 6.6 s, IIA 3.4 s since the VIIC's
+  near-surface refit) they fail again: this series IXC 20.7 m off, IIA 21.5 m; the
+  owner's runs IXC 63.1 m at 75 s (observed 45), IIA 9.7 / 65.2 m at 20 / 75 s (observed
+  5 / 46); before the refit (IXC 8.8 s, IIA 4.5 s) 14.0 / 19.0 m off and 58.1, 7.6 / 63.8
+  m. Open: the owner's rule against these observations.
+- The VIIC's observed crash dive from 10 kt stays within 1.5 m (tolerance 3.5) and its
   other observed series are unchanged.
 
 Owner figures (the owner, 2026-12-12, approximate, from play; checks only, below the
 observations): VIIC tanks about 10 s, periscope depth 35-45 s, 50 m about
 1.5 min; IID quickest, IX slowest; turning circle at flank about 300-400 m. Ours: VIIC
-periscope depth 23.8 s from 10 kt (observed about 20 s); circle 272 m, slightly below the
+periscope depth 23.1 s from 10 kt (observed about 20 s); circle 272 m, slightly below the
 owner's feel and on the 1940 trials' 270 m. (The owner's later timed runs,
 `notes/observed/handling/handling-response.md`, supersede these figures where they overlap.)
 

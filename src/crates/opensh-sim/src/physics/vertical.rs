@@ -111,18 +111,28 @@ pub const NEGATIVE_BLOW_TIME: f64 = 10.0;
 /// agent's crash dive from 10 kt (`notes/observed/handling/diving.md`). The owner's reading of the
 /// data (2026-12-13, `notes/observed/handling/dive-sequence.md`: the OAE VIIC "about 12 s at full
 /// rate") would be 10.4 s here; that leaves the VIIC's crash dives far too slow (awash
-/// 28 s), open. Was 13 s (the mean rate, before the filling curve), 10 s before that.
-pub const FLOOD_TIME: f64 = 5.72;
-/// Time to blow the main tanks with HP air down to [`EXHAUST_SHARE`] at the surface (s).
-/// Observed (2026-12-12): a VIIC at periscope depth stopped and ordered up rises only
+/// 28 s), open. Refit from 5.72 s together with the HP blow's Boyle factor near the
+/// surface and [`EXHAUST_TIME`]: the agent's crash dive came 65 s after surfacing, and the
+/// tanks are now mostly empty by then (a quarter flooded, was 40 %), so the same fit also
+/// takes a clean surfaced VIIC from 17 kt to periscope depth in 22.7 s (was 26.3 s; about
+/// 20 s observed). Was 13 s (the mean rate, before the filling curve), 10 s before that.
+pub const FLOOD_TIME: f64 = 4.29;
+/// Time to blow the main tanks with HP air down to [`EXHAUST_SHARE`] at the reference
+/// depth [`BLOW_DEPTH`] (s); deeper the same air moves less water, shallower more (Boyle:
+/// × (10 + 6)/(10 + d), 1.6 at the surface; the HP air leaves the bottles at a choked rate,
+/// so the water it moves goes with the tank's pressure). Observed (2026-12-12): a VIIC at periscope depth stopped and ordered up rises only
 /// about 3 m per 10 s (12, 9, 6 m at 10, 20, 30 s; `notes/observed/handling/orders.md`); was a
 /// 20 s *tuning*.
 pub const AIR_BLOW_TIME: f64 = 60.0;
 /// The HP-air blow stops at this flooded share; the diesel exhaust (low-pressure blower)
 /// finishes. *Tuning.*
 pub const EXHAUST_SHARE: f64 = 0.3;
-/// Time for the exhaust blow from [`EXHAUST_SHARE`] to empty (s, 3 min). *Tuning.*
-pub const EXHAUST_TIME: f64 = 180.0;
+/// Time for the exhaust blow from [`EXHAUST_SHARE`] to empty (s, 1 min). *Tuning* to the
+/// agent's crash dive 65 s after surfacing (`notes/observed/handling/diving.md`: barely
+/// deeper for 10 s, as a blown boat), with the near-surface HP blow above: the tanks are a
+/// quarter flooded at that order and empty about 2 min after the order to surface. Was 3 min
+/// (history: the boat rides low for some minutes), which left 40 % flooded at the order.
+pub const EXHAUST_TIME: f64 = 60.0;
 /// HP air in free m³ per m³ of reserve buoyancy. *Historical*: Type VIIC 800 m³ free air
 /// (3.9 m³ at 205 atm) for 101 m³ of reserve.
 pub const AIR_PER_RESERVE: f64 = 800.0 / 101.5;

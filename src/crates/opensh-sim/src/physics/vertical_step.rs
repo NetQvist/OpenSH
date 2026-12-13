@@ -164,15 +164,17 @@ fn ballast(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) {
         || planes_lift < v::BLOW_PLANE_RATE
         || sinking < -v::BLOW_PLANE_RATE;
     if surfacing {
-        // HP air down to the exhaust share (Boyle: more air per tank volume at depth),
+        // HP air down to the exhaust share (Boyle: more air per tank volume at depth, less
+        // near the surface),
         // then the diesel exhaust finishes on the surface. The blow waits
         // `orders::BLOW_DELAY` after the order (the owner, 2026-12-12: every depth order
         // starts with a delay; stopped at periscope depth the gauge does not move for about
         // 10 s).
         if !blow || row.blow_wait > 0.0 {
         } else if row.flood > v::EXHAUST_SHARE && (row.air > 0.0 || !hurt.air_limited) {
-            // Deeper than the usual blow the same air moves less water (Boyle).
-            let pressure = ((10.0 + v::BLOW_DEPTH) / (10.0 + depth.max(0.0))).min(1.0);
+            // Deeper than the usual blow the same air moves less water, shallower more
+            // (Boyle).
+            let pressure = (10.0 + v::BLOW_DEPTH) / (10.0 + depth.max(0.0));
             let step = (diving * DT * pressure * (1.0 - v::EXHAUST_SHARE) / v::AIR_BLOW_TIME)
                 .min(row.flood - v::EXHAUST_SHARE);
             let cost = if hurt.air_limited {
