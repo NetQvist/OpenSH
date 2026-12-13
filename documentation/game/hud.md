@@ -131,7 +131,8 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   outcomes at sea"); elsewhere the button logs "Not available". Stock's "Report contacts" (its set offers no
   abandon request) sends the same contact report as "Send contact report". OAE has the grid strings
   but no button or key for the request in its layout or keyboard file. Surrender has no
-  button in any set's layout (strings 566/568 are end-of-mission lines): not offered.
+  button or key: it is how leaving a mission ends while the enemy has the boat detected
+  (`game/patrols.md`, "Leaving a mission").
 - **Dock prompt**: docked at a port where a career patrol may end (`BoardReader::
   take_dock_prompt`, once per docking), the game pauses under `Page final` with "Dock at:
   <port>" (string 151): Continue mission (575) back to the game, Return to base (576)

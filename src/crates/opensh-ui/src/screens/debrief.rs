@@ -16,7 +16,10 @@
 //! Continue (hidden once the mission has ended: the boat lost) resumes the game; Exit
 //! ends the mission ([`Action::EndMission`]) and returns to the main menu with no mission
 //! running. The game opens the page when the boat is lost, and the main menu's EXIT GAME
-//! opens it over a running mission (`FrontEndData::mission_summary`).
+//! opens it over a running mission (`FrontEndData::mission_summary`). Leaving at sea through
+//! the pause menu's Exit Patrol ends on it too ([`Debrief::left`]), under the headline of
+//! the way out ([`Leaving`]: "U-Boat abandoning mission." 546, or "U-Boat surrenders." 568
+//! while the enemy has the boat detected).
 //!
 //! The same page is the dock prompt of a career patrol ([`Debrief::dock_prompt`]): docked
 //! at a port where the patrol may end, the title line reads "Dock at: <port>" (string 151),
@@ -53,6 +56,55 @@ pub mod strings {
     pub const SUMMARY: u32 = 582;
     /// The summary values (`%d|...`, six numbers).
     pub const VALUES: u32 = 583;
+    /// "Abandon mission?" (the question on leaving a mission at sea).
+    pub const ABANDON_QUESTION: u32 = 102;
+    /// "You will abandon mission." (the warning when no enemy has the boat detected).
+    pub const ABANDON_WARNING: u32 = 545;
+    /// "U-Boat abandoning mission." (the debriefing's headline then).
+    pub const ABANDONING: u32 = 546;
+    /// Stock: "You will surrender your U-Boat." (the warning when the enemy has the boat
+    /// detected; the packs reuse the id for their scuttling line).
+    pub const SURRENDER_WARNING: u32 = 566;
+    /// "U-Boat surrenders." (the debriefing's headline then; all sets).
+    pub const SURRENDERS: u32 = 568;
+}
+
+/// How the player left a mission at sea through the in-game menu (the owner's account of
+/// the original): abandoning it, or, while an enemy has the boat detected, surrendering
+/// the boat. Nothing else follows; the mission ends on the debriefing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaving {
+    /// No enemy is aware of the boat.
+    Abandon,
+    /// The enemy has the boat detected.
+    Surrender,
+}
+
+impl Leaving {
+    /// The way out while the enemy has (`detected`) or has not the boat detected.
+    pub fn of(detected: bool) -> Self {
+        if detected {
+            Leaving::Surrender
+        } else {
+            Leaving::Abandon
+        }
+    }
+
+    /// The warning line in front of "Abandon mission?" (545 or 566).
+    pub fn warning(self) -> u32 {
+        match self {
+            Leaving::Abandon => strings::ABANDON_WARNING,
+            Leaving::Surrender => strings::SURRENDER_WARNING,
+        }
+    }
+
+    /// The debriefing's headline (546 or 568).
+    pub fn headline(self) -> u32 {
+        match self {
+            Leaving::Abandon => strings::ABANDONING,
+            Leaving::Surrender => strings::SURRENDERS,
+        }
+    }
 }
 
 /// Stock item ids of the page (the texts the engine fills have no `Text=`).
@@ -98,6 +150,9 @@ pub struct DebriefModel {
     pub numbers: [i64; 6],
     /// Crew at the start and the end: (healthy, wounded, dead).
     pub crew: [(u32, u32, u32); 2],
+    /// The player left at sea from the in-game menu: the outcome line is the headline
+    /// ("U-Boat abandoning mission." or "U-Boat surrenders.").
+    pub left: Option<Leaving>,
 }
 
 impl DebriefModel {
@@ -144,12 +199,36 @@ pub struct Debrief {
     model: DebriefModel,
     /// The dock prompt's line ("Dock at: <port>"): the page is the dock prompt.
     dock: Option<String>,
+    /// The model carries the mission's figures (a game without a mission script, such as
+    /// a career patrol, has none: the value column stays empty).
+    figures: bool,
 }
 
 impl Debrief {
     /// The screen for `model`.
     pub fn new(model: DebriefModel) -> Self {
-        Debrief { model, dock: None }
+        Debrief {
+            model,
+            dock: None,
+            figures: true,
+        }
+    }
+
+    /// The page after leaving the mission at sea (`leaving`): the mission's `summary` as it
+    /// stands (none without a mission script), ended, under the headline.
+    pub fn left(summary: Option<DebriefModel>, leaving: Leaving) -> Self {
+        let figures = summary.is_some();
+        let model = DebriefModel {
+            ended: true,
+            accomplished: false,
+            left: Some(leaving),
+            ..summary.unwrap_or_default()
+        };
+        Debrief {
+            model,
+            dock: None,
+            figures,
+        }
     }
 
     /// The dock prompt: `model` as the patrol stands, `line` the "Dock at: <port>" line.
@@ -161,6 +240,7 @@ impl Debrief {
         Debrief {
             model,
             dock: Some(line),
+            figures: true,
         }
     }
 }
@@ -181,11 +261,20 @@ impl Screen for Debrief {
         let title = cx.item(ids::TITLE);
         cx.set_text(title, self.dock.clone().unwrap_or(self.model.title.clone()));
         let summary = cx.item(ids::SUMMARY);
-        let labels = cx.string(strings::SUMMARY);
+        let labels = if self.figures {
+            cx.string(strings::SUMMARY)
+        } else {
+            String::new()
+        };
         cx.set_text(summary, labels);
         let values = cx.item(ids::VALUES);
         let template = cx.string(strings::VALUES);
-        cx.set_text(values, self.model.value_lines(&template));
+        let column = if self.figures {
+            self.model.value_lines(&template)
+        } else {
+            String::new()
+        };
+        cx.set_text(values, column);
         let names = [
             cx.string(strings::INCOMPLETE),
             cx.string(strings::INCOMPLETE + 1),
@@ -199,7 +288,9 @@ impl Screen for Debrief {
         let s = cx.item(ids::SECONDARY);
         cx.set_text(s, secondary);
         let outcome = cx.item(ids::OUTCOME);
-        let text = if self.model.accomplished {
+        let text = if let Some(leaving) = self.model.left {
+            cx.string(leaving.headline()).trim().to_string()
+        } else if self.model.accomplished {
             cx.string(strings::COMPLETED).trim().to_string()
         } else {
             String::new()
@@ -302,6 +393,7 @@ mod tests {
             ],
             numbers: [5000, 0, 0, 1, 0, 0],
             crew: [(23, 0, 0), (22, 1, 0)],
+            left: None,
         }
     }
 

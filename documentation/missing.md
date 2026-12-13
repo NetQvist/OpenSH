@@ -35,8 +35,8 @@ never from how the packs patch the original program.
   not in the settings file.
 - **Campaign world** (`campaign/living-world.md`, "The living world"; air patrols, shore batteries and
   flak, contact reports, intercept orders with packs, U-tanker and port resupply, other
-  boats attacking, ending a patrol at a port, the career requests): no button for surrender
-  (none in any set's layout) or for OAE's grid request (strings only); stock's "Report
+  boats attacking, ending a patrol at a port, the career requests): no button for OAE's
+  grid request (strings only); stock's "Report
   contacts" (nearest radio contact) not built (`game/hud.md`, "Requests from the radio
   room"); AI boats in
   the bubble only fire (no diving, evading or shadowing); land sites face north (no heading
@@ -52,7 +52,8 @@ never from how the packs patch the original program.
   the torpedo rooms, engines and quarters are 2D (the crew page's boxes, the weapons page).
 - **Crew:** men moving between stations glide in their station pose (no walking clip,
   not facing the way); some reports text only (the data has no voice line).
-- **Modes:** multiplayer; the mission editor; video playback (intro, tutorials); the
+- **Modes:** multiplayer, the mission editor and video playback (intro, tutorials) are out of
+  scope until asked for, kept possible (`instructions/code-conventions.md`); the
   museum's scene appears only after the mission's unit catalogue loads (5–8 s in the mod
   packs).
 

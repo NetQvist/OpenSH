@@ -117,12 +117,14 @@ impl Shell {
     pub(in crate::window) fn open_menu(&mut self) -> Result<()> {
         let running = self.game.is_some();
         let summary = self.game.as_ref().and_then(Game::mission_summary);
+        let detected = self.game.as_ref().is_some_and(|g| g.detected);
         if let Some(g) = self.game.as_mut() {
             g.pause_for_menu();
         }
         if running && self.source.is_some() {
-            // The original's pause page over a game that can be saved.
-            self.front()?.pause_menu();
+            // The original's pause page over a game that can be saved; its Exit Patrol
+            // abandons the mission, or surrenders the boat the enemy has detected.
+            self.front()?.pause_menu(summary, detected);
         } else {
             self.front()?.main_menu(running, summary);
         }

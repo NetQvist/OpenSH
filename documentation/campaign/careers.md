@@ -75,8 +75,8 @@
   next date is the return day plus `NbDaysInBase`, at a random hour and minute (below). The boat follows the
   flotilla's dated entry when that boat is newer; the torpedo load is the year's default
   load. The next orders are set. The career ends when the boat is lost, when renown falls to
-  `EndCampaign`, after 8 May 1945, or at sea by surrender or capture (below; `CareerEnd`
-  `Surrendered`, `Captured`, saved as `Ended=surrendered` / `captured`).
+  `EndCampaign`, after 8 May 1945, or at sea by capture after abandoning ship in the packs
+  (below; `CareerEnd::Captured`, saved as `Ended=captured`).
 
 ### Requests and outcomes at sea (`career::requests`, `career::hq`)
 
@@ -84,8 +84,8 @@ One mechanism for all three sets; each set offers what its data carries
 (`CareerSwitches::from_texts`, from the menu strings, *data*). The packs' `hsie.ini` holds no
 switch for these (`notes/formats/hsie-ini.md`: only `Val1`..`Val24`), so the strings decide:
 the grid-change answers 2920–2925 and the abandon lines 2905 / 4809 are in OAE and GWX, not
-stock; "U-Boat surrenders." (568) in all three; the tonnage replies 4838.. in the packs. The
-interface posts `PatrolRequest`s on the board (`BoardReader::request`: the radio man's menu and the dock prompt, `game/hud.md`; surrender has no button); the
+stock; the tonnage replies 4838.. in the packs. The
+interface posts `PatrolRequest`s on the board (`BoardReader::request`: the radio man's menu and the dock prompt, `game/hud.md`); the
 game's `CareerRun::request` carries them out. Rules from the register's OAE description
 (ADR 0020, `notes/content/mods/oae-behaviour.md`, S); shares *guesses* (`open-values.md`).
 The board (`PatrolBoard`, posted at least once per simulated second) holds the radio log as
@@ -112,8 +112,11 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   not lost) and the career goes on (the packs start a new career from that date: ours keeps
   the same one); otherwise the enemy does and the career ends (`Captured`). Sunk by the
   enemy before the charges go off: the boat is lost as usual. Saved as `abandon.*`.
-- **Surrender** (all sets): surfaced only (ours); "U-Boat surrenders." (568); the patrol
-  ends as lost and the career as `Surrendered`.
+- **Surrender** is no request: it is how leaving a mission at sea through the pause menu
+  ends while an enemy has the boat detected ("U-Boat surrenders.", 568; `game/patrols.md`,
+  "Leaving a mission"). Leaving a career patrol at sea, abandoned or surrendered, records
+  nothing in the career (the career save stays as last written); whether a surrender has
+  a lasting career effect in the original is open (`open-values.md`).
 - **Ending at a port**: docked at a home base or a foreign port (`living-world.md`,
   "Resupply"), `EndAtPort` ends the patrol there as at home: the record names the port, the
   next orders follow the career's base rules (the flotilla's base for the date).
@@ -151,7 +154,9 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   `Dummy<k>`; a position without a section uses the first of its kind), and the mount
   name is the gun library's node (the `.eqp` links use the same names); deck mounts first,
   stocked from their `[AMMO_TYPE]`s. A fit without guns keeps the class's. The tower's
-  choice reaches the guns through the positions it resets; its model is not swapped.
+  choice reaches the guns through the positions it resets. On the 3D boat the fitted
+  tower's model and the fitted guns replace the class's dated ones
+  (`documentation/rendering/moving-parts.md`, "Fitted conning tower").
 - **Speed and energy** (`opensh_sim::fit::Boost`, `SimState::boost`, player only): the
   supercharger slot's `SpeedBoost` multiplies the diesels' top speed (not on the snorkel),
   the battery slots' `Energy` (fore and aft averaged) divides the battery drain

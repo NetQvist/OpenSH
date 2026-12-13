@@ -96,6 +96,7 @@ pub fn debrief_model(d: &Debriefing) -> DebriefModel {
             .collect(),
         numbers: [a, b, c, e, f, g],
         crew: [crew(d.crew_start), crew(d.crew_end)],
+        left: None,
     }
 }
 
@@ -410,6 +411,7 @@ impl FrontEnd {
             missions,
             game_running,
             mission_summary: None,
+            detected: false,
         };
         let stack = ScreenStack::new(&mut ui, data, Box::new(MainMenu));
         Ok(FrontEnd {
@@ -435,11 +437,14 @@ impl FrontEnd {
     }
 
     /// The pause menu over the running game (`Page SaveInGame`: Options, Save, Continue,
-    /// Exit Patrol, Save and exit; `opensh_ui::screens::saves::PauseMenu`).
-    pub fn pause_menu(&mut self) {
+    /// Exit Patrol, Save and exit; `opensh_ui::screens::saves::PauseMenu`). `summary`: the
+    /// running mission's debriefing as it stands, shown when the player leaves;
+    /// `detected`: an enemy has the boat detected (leaving surrenders it).
+    pub fn pause_menu(&mut self, summary: Option<DebriefModel>, detected: bool) {
         let mut data = std::mem::take(&mut self.stack.data);
         data.game_running = true;
-        data.mission_summary = None;
+        data.mission_summary = summary;
+        data.detected = detected;
         self.stack = ScreenStack::new(
             &mut self.ui,
             data,

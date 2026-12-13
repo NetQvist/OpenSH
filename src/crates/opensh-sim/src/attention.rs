@@ -255,3 +255,64 @@ fn shot_by(state: &SimState, torpedo: UnitId, shooter: UnitId) -> bool {
         .run(torpedo)
         .is_some_and(|r| r.shooter == shooter)
 }
+
+/// Whether an enemy has the player's boat detected now (read-only; what leaving the
+/// mission at sea turns into a surrender, `documentation/game/patrols.md`, "Leaving a
+/// mission"): a live unit of the other side holds the boat on its sensors (sight, radar,
+/// sonar, hydrophone), an escort hunts it, or an aircraft attacks it or holds it on radar.
+/// *Ours*: the original only shows that "the enemy has detected you" decides.
+pub fn player_detected(state: &SimState) -> bool {
+    let Some(player) = state.player() else {
+        return false;
+    };
+    let side = state.units[player.index()].side;
+    state.units.iter().enumerate().any(|(i, u)| {
+        let id = UnitId(i as u32);
+        u.alive
+            && !u.removed
+            && u.side != side
+            && u.side != crate::state::Side::Neutral
+            && (state.sensors.holds(id, player)
+                || state.air.radar_holds(id, player)
+                || state.asw.escort(id).is_some_and(|e| {
+                    e.target == Some(player) && e.mode != crate::asw::EscortMode::Patrol
+                })
+                || state.air.view(id).is_some_and(|a| {
+                    a.target == Some(player) && a.mode == crate::air::AirMode::Attack
+                }))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::{ShipParams, SubmarineParams};
+    use crate::state::{Body, ClassParams, Side, UnitClass, UnitKind};
+
+    #[test]
+    fn the_boat_is_detected_when_an_enemy_holds_it() {
+        let mut state = SimState::new(1);
+        let boat = state.add_class(UnitClass {
+            name: "Boat".into(),
+            model: "boat.dat".into(),
+            params: ClassParams::Submarine(SubmarineParams::default()),
+        });
+        let ship = state.add_class(UnitClass {
+            name: "Ship".into(),
+            model: "ship.dat".into(),
+            params: ClassParams::Ship(ShipParams::default()),
+        });
+        let b = Body::default;
+        state.spawn("boat", UnitKind::Submarine, Side::Axis, boat, true, b());
+        state.spawn("neutral", UnitKind::Ship, Side::Neutral, ship, false, b());
+        state.spawn("escort", UnitKind::Ship, Side::Allies, ship, false, b());
+        assert!(!player_detected(&state));
+        state.sensors.force_hold(UnitId(1), UnitId(0));
+        assert!(
+            !player_detected(&state),
+            "a neutral seeing the boat is no enemy"
+        );
+        state.sensors.force_hold(UnitId(2), UnitId(0));
+        assert!(player_detected(&state));
+    }
+}

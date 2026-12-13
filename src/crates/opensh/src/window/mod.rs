@@ -148,6 +148,8 @@ struct Game {
     patrol_end: Option<crate::campaign::career::PatrolEnd>,
     /// The mission's debriefing as last published (missions with a script).
     mission: Option<Arc<opensh_sim::mission::debrief::Debriefing>>,
+    /// An enemy had the boat detected at the last publish: leaving now is a surrender.
+    detected: bool,
     /// When the boat's loss was first seen (the debriefing opens [`LOST_DEBRIEF_DELAY`]
     /// later); `Some` also once the page has opened.
     lost_seen: Option<(Instant, bool)>,

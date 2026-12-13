@@ -57,3 +57,22 @@ replaces our guess; the rest stays in `documentation/open-values.md`.
 - Stock shore batteries do hurt the hull: several heavy hits on a surfaced stock boat take
   visible bites, and a long exposure off Dover can sink her. A handful of heavy hits leaves
   the hull at about 0.9, as in the packs.
+
+## Leaving a mission at sea: abandon or surrender (the owner, 2026-12-13)
+- There is no surrender button, key or end-of-patrol choice, and no capture scene.
+- A surrender happens only when the player leaves a mission at sea through the in-game menu
+  (Esc, then quit / abandon) while the enemy has the boat detected (escorts on her track,
+  aircraft that have seen her).
+- The game asks "Abandon mission?" (menu string 102) with a warning line in front of it:
+  - no enemy aware of the boat: "You will abandon mission." (545); the debriefing's
+    headline is "U-Boat abandoning mission." (546);
+  - the enemy has detected her: "You will surrender your U-Boat." (566); the headline is
+    "U-Boat surrenders." (568).
+- Nothing more happens: no white flag, no crew on deck, no prisoner screen; the mission just
+  ends on the debriefing.
+- The other headlines: "U-Boat returning to base." (547) for a normal end of patrol,
+  "U-Boat lost." (569) with the cause when she is sunk.
+- Unknown: whether a surrender has a lasting career effect beyond ending that patrol.
+- (our note) The packs reuse 566 for their scuttling line ("Scuttling charges set! ..."), so
+  a pack's surrender warning reads as their data has it; 102, 545, 546, 568 are the same
+  in all three sets.

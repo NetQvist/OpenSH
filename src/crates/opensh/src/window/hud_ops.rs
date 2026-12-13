@@ -129,7 +129,6 @@ impl Game {
             match request {
                 R::NewGrid => s.grid_change,
                 R::AbandonShip => s.abandon_ship,
-                R::Surrender => s.surrender,
                 R::EndAtPort => b.port().is_some(),
                 R::ContactReport => true,
             }

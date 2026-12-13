@@ -134,6 +134,10 @@ pub struct FrontEndData {
     /// over the running mission opens it first, as the page shown on leaving a mission
     /// (`debrief::Debrief`, with "Continue mission").
     pub mission_summary: Option<debrief::DebriefModel>,
+    /// An enemy has the boat detected (set by the game when its in-game menu opens): the
+    /// pause menu's Exit Patrol then surrenders the boat instead of abandoning the mission
+    /// ([`debrief::Leaving`]).
+    pub detected: bool,
 }
 
 /// A modal message box (the layout's `Page message` group: title, text and up to four

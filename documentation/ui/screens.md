@@ -159,7 +159,9 @@ the simulation): the mission title
 (item 0x20000008), the summary labels (string 582, item 0x20000001) and values (string 583
 and the crew counts, item 0x20000002), the primary and secondary objectives as
 `name - state` lines (strings 577..581, scroll texts 0x27D50001/2), "Mission completed"
-(33, item 0x20000020) when accomplished; Continue mission (575; hidden once the mission
+(33, item 0x20000020) when accomplished, or there the headline of a mission left at sea
+(`DebriefModel::left`, `Leaving`: 546 or 568; `Debrief::left`, labels and values blank
+without a mission summary; `game/patrols.md`, "Leaving a mission"); Continue mission (575; hidden once the mission
 ended) → `ResumeGame` and `Pop`; the button written "Return to base" (576) relabelled "Exit
 To Menu" (175) → `Action::EndMission`, `game_running = false`, `Nav::Root(MainMenu)`;
 Escape does Continue while the mission runs, else Exit. The main menu over a running

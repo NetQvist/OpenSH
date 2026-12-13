@@ -129,6 +129,7 @@ impl Game {
             board,
             patrol_end: None,
             mission: None,
+            detected: false,
             lost_seen: None,
             spotting: crate::spotting::Spotting::default(),
             memory: crate::memory::Periodic::new(MEMORY_REPORT_INTERVAL),

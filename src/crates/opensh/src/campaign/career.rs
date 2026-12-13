@@ -7,7 +7,7 @@
 //! [`PatrolBoard`] that the window and tests read.
 //!
 //! Requests from the interface go through the board ([`BoardReader::request`]): a new patrol
-//! grid, abandoning or surrendering the boat, ending the patrol at the port the boat is
+//! grid, abandoning (scuttling) the boat, ending the patrol at the port the boat is
 //! docked at, a contact report (`opensh_campaign::career::requests`; each set offers what
 //! its data carries, [`CareerSwitches`]). The packs' headquarters reply to sinkings by
 //! tonnage (`opensh_campaign::career::hq`).
@@ -135,8 +135,6 @@ pub enum PatrolRequest {
     NewGrid,
     /// Abandon (scuttle) the boat (packs; irreversible).
     AbandonShip,
-    /// Surrender the boat.
-    Surrender,
     /// "Return to base" at the dock prompt: end the patrol at the port docked at.
     EndAtPort,
     /// Report the convoy in sight to headquarters (a pack may gather on it).
@@ -359,13 +357,6 @@ impl CareerRun {
                     && let Some(line) = self.abandon.order(t, &self.texts)
                 {
                     self.radio(t, line);
-                }
-            }
-            PatrolRequest::Surrender => {
-                if self.switches.surrender && surfaced {
-                    let line = opensh_campaign::career::requests::surrender_line(&self.texts);
-                    self.radio(t, line);
-                    self.end_as(t, hull, true, Some(CareerEnd::Surrendered));
                 }
             }
             PatrolRequest::EndAtPort => {
@@ -696,7 +687,7 @@ impl CareerRun {
         self.end_as(t, hull, lost, None);
     }
 
-    /// [`Self::end`], the career ending as `ends` when given (surrender, capture).
+    /// [`Self::end`], the career ending as `ends` when given (capture).
     pub fn end_as(&mut self, t: CampaignTime, hull: f64, lost: bool, ends: Option<CareerEnd>) {
         if self.board.lock().is_ok_and(|b| b.ended.is_some()) {
             return;

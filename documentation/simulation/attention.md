@@ -49,3 +49,9 @@ which is only on the navigation map; the contact dialog's rule (`DialogLaterCap`
 makes a run depend on its compression, by the data set's design.
 To measure in the original: which events drop compression, to which level, and whether the
 level is held while the situation lasts. Tests: `tests/attention.rs`.
+
+`attention::player_detected(state)` (read-only, not an attention event) answers whether an
+enemy has the player's boat detected now: a live unit of the other side holds her on its
+sensors, an escort hunts her, or an aircraft attacks her or holds her on radar. The game
+publishes it with every snapshot; leaving the mission then surrenders the boat
+(`game/patrols.md`, "Leaving a mission").

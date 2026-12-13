@@ -68,6 +68,9 @@ pub struct Published {
     /// The mission's debriefing at the same tick (`None` without a mission script; career
     /// patrols have their own report).
     pub mission: Option<Arc<Debriefing>>,
+    /// An enemy has the player's boat detected (`opensh_sim::attention::player_detected`):
+    /// leaving the mission now is a surrender.
+    pub player_detected: bool,
     /// Requested compression.
     pub compression: u32,
     /// Achieved simulated seconds per wall second (0 while paused).
@@ -252,6 +255,7 @@ impl Runner {
             snapshot: Arc::new(Snapshot::capture_with(&self.state, &mut self.snapshots)),
             combat: Arc::new(crate::combat::CombatView::capture(&self.state, &events)),
             mission: Debriefing::of(&self.state, None).map(Arc::new),
+            player_detected: opensh_sim::attention::player_detected(&self.state),
             events,
             compression: self.compression,
             effective: self.effective,

@@ -63,10 +63,10 @@ the orders page (`BoardReader` → `OrdersModel`), and the signals on the radio 
 the message log. When the patrol ends it goes back to the menus with the report.
 `board.goal` (the grid square) is marked on the navigation map (`BoardReader::goal`).
 Requests from the interface go on the board (`BoardReader::request`, `PatrolRequest`: a new
-grid, abandon ship, surrender, ending the patrol at the port docked at, a contact report);
+grid, abandon ship, ending the patrol at the port docked at, a contact report);
 the streamer hands them to the run or the world at the next tick (`campaign/careers.md`,
 "Requests and outcomes at sea"; the radio man's menu and the dock prompt post them,
-`game/hud.md`; surrender has no button).
+`game/hud.md`). Surrender is no request but a way of leaving (below, "Leaving a mission").
 
 ## Debriefing
 
@@ -100,10 +100,11 @@ crew as healthy/wounded/dead):
 
 - The simulation thread publishes `Debriefing::of(state, None)` with every snapshot
   (`Published::mission`; `None` without a script, so career patrols keep their own report).
-- Leaving: Escape opens the main menu as before; over a running mission with a script its
-  EXIT GAME opens the debriefing (the page observed on leaving a mission, with "Continue
-  mission" and "Exit To Menu"; reaching it through EXIT GAME is *ours*: the data's in-game
-  pages offer no mission exit the game uses). Continue goes back to the paused game; Exit To
+- Leaving: Escape opens the pause menu over a game that can be saved, whose Exit Patrol
+  asks first and ends on the debriefing ("Leaving a mission" below); otherwise the main
+  menu, where over a running mission with a script EXIT GAME opens the debriefing (the page
+  observed on leaving a mission, with "Continue mission" and "Exit To Menu"; reaching it
+  through EXIT GAME is *ours*). Continue goes back to the paused game; Exit To
   Menu ends the mission (`Action::EndMission`: the game is released and its debriefing,
   ended `Quit`, is logged) and shows the main menu. An accomplished or failed mission plays
   on until the player leaves this way.
@@ -129,3 +130,25 @@ crew as healthy/wounded/dead):
   with scripted torpedo hits fills the model and the page on the stock layout; the harbour
   mission, its warship tonnage credited to the player's record (the file holds only the
   boat), sends its message, which drops time compression and reaches the log).
+
+## Leaving a mission
+
+The pause menu's Exit Patrol (`Page SaveInGame`, `opensh_ui::screens::saves::PauseMenu`) asks
+"Abandon mission?" (102) with a warning line as the message box's title: "You will abandon
+mission." (545), or "You will surrender your U-Boat." (566) while an enemy has the boat
+detected. Yes ends the mission on the debriefing (`Debrief::left`, without Continue) under
+the headline in the outcome line: "U-Boat abandoning mission." (546) or "U-Boat surrenders."
+(568) (`debrief::Leaving`); its Exit To Menu ends the game (`Action::EndMission`). Nothing
+else follows: no scene, no capture. A game without a mission script (a campaign or career
+patrol) shows the page with the headline only. The packs reuse 566 for their scuttling line,
+so their warning reads as their data has it.
+
+Detected (`opensh_sim::attention::player_detected`, read-only, published with every snapshot
+as `Published::player_detected` and given to the pause menu as `FrontEndData::detected` when
+it opens): a live unit of the other side (not neutral) holds the boat on its sensors (sight,
+radar, sonar, hydrophone), an escort hunts it (`EscortView::target`, not on patrol) or an
+aircraft attacks it or holds it on radar (*ours*: the original only shows that the enemy
+having detected the boat decides). A career patrol left at sea records nothing in the career
+either way; the career effect of a surrender in the original is open (`open-values.md`).
+Tests: `saves::tests::exit_patrol_abandons_or_surrenders_as_the_enemy_has_the_boat_detected`,
+`attention::tests::the_boat_is_detected_when_an_enemy_holds_it`.

@@ -15,8 +15,6 @@ pub enum CareerEnd {
     Dismissed,
     /// The boat was lost.
     BoatLost,
-    /// The captain surrendered the boat (`requests`).
-    Surrendered,
     /// The crew of the abandoned boat was taken prisoner (`requests`).
     Captured,
 }

@@ -1,13 +1,14 @@
 //! The captain's requests to headquarters and the ends a career can take at sea: asking for
-//! a new patrol grid, abandoning the boat, surrendering (`documentation/campaign/careers.md`,
-//! "Requests and outcomes at sea").
+//! a new patrol grid, abandoning (scuttling) the boat (`documentation/campaign/careers.md`,
+//! "Requests and outcomes at sea"). Surrender is no request: it is how leaving a mission at
+//! sea ends while the enemy has the boat detected (`documentation/game/patrols.md`,
+//! "Leaving a mission").
 //!
 //! One mechanism for all sets, switched per set by [`CareerSwitches`]. The packs' `hsie.ini`
 //! (`Val1`..`Val24`, `notes/formats/hsie-ini.md`) holds no switch for these (searched), so
 //! the switch is the data's own text: a set offers a request or an outcome when its menu
 //! strings carry the lines for it (*data*: the grid-change answers 2920–2925 and the
-//! abandon lines 2905, 4809 are in OAE and GWX, not stock; "U-Boat surrenders." 568 is in
-//! all three).
+//! abandon lines 2905, 4809 are in OAE and GWX, not stock).
 //!
 //! Rules from the register's OAE description (ADR 0020, `notes/content/mods/oae-behaviour.md`,
 //! S): a new grid is asked for surfaced, with more than half the fuel, after the first grid's
@@ -43,10 +44,8 @@ pub mod text_ids {
     /// Packs: "Prepare to abandon U-boat!"; stock: a radio-direction line.
     pub const PREPARE_ABANDON: u32 = 4809;
     /// Packs: "Scuttling charges set! 10 minutes to abandon boat! ..."; stock: "You will
-    /// surrender your U-Boat."
+    /// surrender your U-Boat." (the warning on leaving a mission detected).
     pub const SCUTTLE: u32 = 566;
-    /// "U-Boat surrenders." (all sets).
-    pub const SURRENDERS: u32 = 568;
     /// Packs: "Start return! Home base as directed!"
     pub const RETURN_HOME: u32 = 4837;
 }
@@ -58,8 +57,6 @@ pub struct CareerSwitches {
     pub grid_change: bool,
     /// Abandoning (scuttling) the boat.
     pub abandon_ship: bool,
-    /// Surrendering the boat.
-    pub surrender: bool,
     /// Headquarters' replies to sinkings graded by tonnage (`super::hq`).
     pub hq_replies: bool,
 }
@@ -76,7 +73,6 @@ impl CareerSwitches {
             grid_change: (text_ids::GRID_FIRST..=text_ids::GRID_WAIT).all(|i| texts.has(i)),
             abandon_ship: says(text_ids::ABANDON, "abandon")
                 && says(text_ids::PREPARE_ABANDON, "abandon"),
-            surrender: says(text_ids::SURRENDERS, "surrender"),
             hq_replies: texts.has(super::hq::TONNAGE_LINES.start),
         }
     }
@@ -306,11 +302,6 @@ impl Abandon {
     }
 }
 
-/// The surrender line (`568`, all sets).
-pub fn surrender_line(texts: &WorldTexts) -> String {
-    texts.or(text_ids::SURRENDERS, "U-Boat surrenders.")
-}
-
 /// Which of `ids` (the men aboard) are lost when `share` of the crew dies (rolled from
 /// `seed`; at least none, at most all).
 pub fn men_lost(ids: &[u32], share: f64, seed: u64) -> Vec<u32> {
@@ -343,10 +334,10 @@ mod tests {
     fn a_grid_request_follows_the_rules_and_the_switches_follow_the_strings() {
         let pack = WorldTexts::from_table(StringTable::parse(
             b"[STRINGS]\r\n2920=a\r\n2921=b\r\n2922=Stay.\r\n2923=New patrol grid XXXX assigned.\r\n\
-              2924=d\r\n2925=Wait...\r\n568=U-Boat surrenders.\r\n",
+              2924=d\r\n2925=Wait...\r\n",
         ));
         let s = CareerSwitches::from_texts(&pack);
-        assert!(s.grid_change && s.surrender && !s.abandon_ship);
+        assert!(s.grid_change && !s.abandon_ship);
         assert!(!CareerSwitches::from_texts(&WorldTexts::default()).grid_change);
         let t = CampaignTime::from_codes(19420601, 1200).unwrap();
         let r = GridRules {
