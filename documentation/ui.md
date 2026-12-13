@@ -75,6 +75,13 @@ their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the
   the outermost 6 px band of the page, averaged per row (or column), box-blurred
   (radius = screen size / 12), opaque and darkened from 45 % next to the page to 10 % at
   the screen edge. No black bars.
+- Screen pages are cut to their canvas rectangle (`draw::clip_to_page`; ours): the
+  original's screen was the canvas, so whatever lies off it was never seen, but beside a
+  centred page on a wider (or above it on a taller) screen it would show. The mods' chart
+  sheets on the attack periscope lie almost wholly left of the canvas with only their tabs
+  on it (OAE x −1244 to −67, tabs in the top-left 0–434 × 0–55); uncut they showed as a
+  pale band left of the page at 21:9 and above it at 4:3. Hit tests still use the whole
+  item rectangle (open).
 - **HUD pages** (`HUD_PAGES`, OpenSH data: the in-game HUD `layout` and the camera,
   console and interior/exterior overlays) are split into their top-level pieces (direct
   children of the page). Each piece gets an anchor per axis: at least 60 % of the canvas
@@ -383,6 +390,18 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   strings 2027–2029, the select check; Prev/Next unit); notepad sheets on the optics
   (range: ship, mast, angle, range, measure button; angle on bow needle; speed: ship,
   chronometer time, speed); crew page at sea (see below).
+- Station title (`Title` group of `Page layout`: dark box and text): up for
+  `hud::TITLE_SECONDS` (4 s) after each change of station (or of the shown title, e.g. the
+  flak seat), then hidden (`Hud::tick` ages it; headless stills age it by the run's
+  simulated time). Observed in the owner's screenshots of the original (2026-12-11,
+  `notes/observed/hud.md`): there on the first shot after each switch, gone 3 to 5 s
+  later. It shares the top-left corner with the launched-torpedo icons (stock `Torp1` at
+  canvas 52,7) and the mods' chart tabs (OAE), which then show alone. Real-data test
+  `real_ui_hud_top_strip` (all three sets at 1024×768, 1920×1080, 2576×1022): the title
+  and the station page's top-left items keep the centred canvas's x offset (the title
+  sticks to the top edge, in the bar above a 16:9 page on a 4:3 screen), the title is gone
+  after 4 s, the strip's text cells then do not overlap, and nothing of the station page
+  is drawn beside its canvas.
 - Launched-torpedo icons on the optics pages (`Launched torp`, `Torp1`..`Torp6`): one per
   torpedo running (`HudModel.torpedoes_running`), top first (`Torp1`, at stock canvas
   52,7 where the original showed the icon; the file lists `Torp6` first), each with its

@@ -383,6 +383,30 @@ fn progress_bar(item: &Item, rect: Rect, fraction: f32, out: &mut Vec<DrawCmd>) 
     }
 }
 
+/// Cuts the commands from `first` on to a screen page's canvas rectangle `content`: what
+/// lies off the canvas was off the original's screen (its screen was the canvas), but a
+/// screen wider or taller than the canvas would show it beside the centred page. The mods'
+/// draggable chart sheets on the periscope pages lie mostly left of the canvas with only
+/// their tabs on it (OAE: `Speed Chart VgII`, `Range Height Chart`, ... at x −1244 to
+/// −67); on 21:9 their off-canvas parts showed as a pale band left of the page. Ours.
+fn clip_to_page(cmds: &mut Vec<DrawCmd>, first: usize, content: Rect) {
+    let mut page = cmds.split_off(first.min(cmds.len()));
+    page.retain_mut(|cmd| match cmd {
+        DrawCmd::Image { clip, dst, .. } => {
+            *clip = clip.unwrap_or(content).intersect(&content);
+            clip.is_some_and(|c| dst.intersect(&c).is_some())
+        }
+        // The turned quad may reach beyond `dst`: kept unless the clip is empty.
+        DrawCmd::Rotated { clip, .. } => {
+            *clip = clip.unwrap_or(content).intersect(&content);
+            clip.is_some()
+        }
+        DrawCmd::Fill { dst, .. } => dst.intersect(&content).map(|r| *dst = r).is_some(),
+        DrawCmd::ExtendEdges { .. } => true,
+    });
+    cmds.append(&mut page);
+}
+
 /// `r` moved by `(dx, dy)`.
 fn shifted(r: Rect, (dx, dy): (f32, f32)) -> Rect {
     Rect::new(r.x + dx, r.y + dy, r.w, r.h)
@@ -430,6 +454,7 @@ impl Ui {
             let backdrop = (placement.mode == PageMode::Screen)
                 .then(|| backdrop(&self.tree, page))
                 .flatten();
+            let first_cmd = list.cmds.len();
             let order = self.tree.subtree(page);
             let mut hidden: Vec<bool> = vec![false; self.tree.nodes.len()];
             // Accumulated shifts (`UiState::set_offset`) of each node's subtree.
@@ -498,6 +523,9 @@ impl Ui {
                     content: placement.content,
                 };
                 self.draw_item(&place, state, &mut list.cmds);
+            }
+            if placement.mode == PageMode::Screen {
+                clip_to_page(&mut list.cmds, first_cmd, placement.content);
             }
         }
         list
@@ -950,6 +978,48 @@ impl Ui {
 mod tests {
     use super::*;
     use opensh_formats::off::{Font, Glyph};
+
+    #[test]
+    fn screen_pages_are_cut_to_their_canvas() {
+        let content = Rect::new(100.0, 0.0, 800.0, 600.0);
+        let image = |dst: Rect, clip: Option<Rect>| DrawCmd::Image {
+            texture: TextureId(0),
+            src: Rect::new(0.0, 0.0, 1.0, 1.0),
+            dst,
+            tint: [255; 4],
+            clip,
+        };
+        let below = image(Rect::new(0.0, 0.0, 50.0, 50.0), None);
+        let mut cmds = vec![
+            below.clone(),
+            // A chart sheet running off the left edge, one wholly beside the page, a
+            // clipped text box, a fill and the edge extension.
+            image(Rect::new(-500.0, 0.0, 650.0, 40.0), None),
+            image(Rect::new(0.0, 100.0, 90.0, 40.0), None),
+            image(
+                Rect::new(90.0, 10.0, 40.0, 20.0),
+                Some(Rect::new(80.0, 10.0, 40.0, 20.0)),
+            ),
+            DrawCmd::Fill {
+                dst: Rect::new(850.0, 500.0, 100.0, 200.0),
+                color: [0; 4],
+            },
+            DrawCmd::ExtendEdges { content },
+        ];
+        clip_to_page(&mut cmds, 1, content);
+        assert_eq!(cmds.len(), 5, "the command beside the page is dropped");
+        assert_eq!(cmds[0], below, "earlier pages untouched");
+        assert!(matches!(cmds[1], DrawCmd::Image { clip: Some(c), .. } if c == content));
+        assert!(matches!(
+            cmds[2],
+            DrawCmd::Image { clip: Some(c), .. } if c == Rect::new(100.0, 10.0, 20.0, 20.0)
+        ));
+        assert!(matches!(
+            cmds[3],
+            DrawCmd::Fill { dst, .. } if dst == Rect::new(850.0, 500.0, 50.0, 100.0)
+        ));
+        assert!(matches!(cmds[4], DrawCmd::ExtendEdges { .. }));
+    }
 
     #[test]
     fn sources_wrap_at_the_texture_edge() {

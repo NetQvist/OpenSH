@@ -804,6 +804,9 @@ impl HudShot {
             list: Default::default(),
         };
         shot.draw(args, session, snap, view, false);
+        // The station was taken at the start of the run: its title has been up as long
+        // (`opensh_ui::hud::TITLE_SECONDS`).
+        shot.ghud.tick(snap.tick.seconds() as f32);
         if let Some(spec) = args.spotting.as_deref() {
             let (kind, extra) = spec.split_once(':').unwrap_or((spec, ""));
             let kind = crate::spotting::parse_kind(kind)

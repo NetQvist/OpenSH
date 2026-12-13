@@ -301,6 +301,8 @@ struct Items {
     hidden: Vec<ItemId>,
     selection: Option<ItemId>,
     highlight: Option<ItemId>,
+    /// The station title's group (`Title`: its dark box and text) and its text.
+    title_group: Option<ItemId>,
     title: Option<ItemId>,
     messages: Option<NodeIndex>,
     msg_slider: Option<ItemId>,
@@ -392,7 +394,17 @@ pub struct Hud {
     captains_lines: (usize, usize),
     /// The contact dialog (modal while open).
     spotting: spotting::SpottingDialog,
+    /// The title string shown and the seconds since it changed ([`TITLE_SECONDS`]).
+    title_shown: Option<u32>,
+    title_age: f32,
 }
+
+/// How long the station title stays up after a change of station (seconds). Observed in
+/// the owner's screenshots of the original stock game (2026-12-11, `notes/observed/hud.md`):
+/// the title is there on the first shot after each switch and gone 3 to 5 s later, on every
+/// station; OpenSH takes 4 s and hides it at once (a fade was not seen; open). It shares
+/// the top-left corner with the launched-torpedo icons and the mods' chart tabs.
+pub const TITLE_SECONDS: f32 = 4.0;
 
 impl Hud {
     /// Binds the HUD and station pages of the loaded layout and the dials of
@@ -490,6 +502,8 @@ impl Hud {
             captains_first: None,
             captains_lines: (0, 0),
             spotting,
+            title_shown: None,
+            title_age: 0.0,
         };
         hud.items.tooltip_boxes = hud.tooltip.values().map(|v| v.0).collect();
         hud.items.tooltip_boxes.sort_by_key(|i| i.0);
@@ -580,9 +594,14 @@ impl Hud {
 
     /// Advances the slide-out panels by `dt` seconds (at the layout's `SlidingSpeed`).
     /// Without calls they open and close at once.
+    /// Also ages the station title ([`TITLE_SECONDS`]).
     pub fn tick(&mut self, dt: f32) {
         self.slides.tick(dt);
         self.slides.apply(&mut self.state);
+        self.title_age += dt.max(0.0);
+        if let Some(g) = self.items.title_group {
+            self.state.set_visible(g, self.title_age < TITLE_SECONDS);
+        }
     }
 
     /// The slide-out panels (tests and debugging).
@@ -694,11 +713,18 @@ impl Hud {
             st.set_visible(s, officer_button.is_some());
             st.set_follow(s, officer_button);
         }
-        // Title.
+        // Title: up for a few seconds after each change ([`TITLE_SECONDS`]).
+        let title = model.title.unwrap_or(model.station.title_string());
+        if self.title_shown != Some(title) {
+            self.title_shown = Some(title);
+            self.title_age = 0.0;
+        }
         if let Some(t) = it.title {
-            let title = model.title.unwrap_or(model.station.title_string());
             let s = ui.strings.get(title).unwrap_or("");
             st.set_text(t, s.split(';').next().unwrap_or(s).trim_end().to_string());
+        }
+        if let Some(g) = it.title_group {
+            st.set_visible(g, self.title_age < TITLE_SECONDS);
         }
         // Instrument pairs.
         for (i, &(a, b)) in it.pairs.iter().enumerate() {
@@ -1790,7 +1816,12 @@ fn bind_layout(
                 .push((o, id, menu.map(|m| tree.layout.items[m].id)));
         }
     }
-    it.title = find::path(tree, page, &["Title", "Title"]).map(|n| tree.layout.items[n].id);
+    let title = find::path(tree, page, &["Title", "Title"]);
+    it.title = title.map(|n| tree.layout.items[n].id);
+    it.title_group = title
+        .and_then(|n| tree.nodes[n].parent)
+        .filter(|&g| g != page)
+        .map(|g| tree.layout.items[g].id);
     // Messages.
     if let Some(g) = find::node(tree, page, "Group messages") {
         it.messages = find::node(tree, g, "Messages");

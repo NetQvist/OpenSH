@@ -17,7 +17,7 @@ screen (19:25:28), which has no bottom strip. It has four parts:
 
 | Part | Region (x, y fractions) | Always visible? |
 |------|--------------------------|------------------|
-| Station title label | x 0.045–0.17, y 0.00–0.03 | yes (top left) |
+| Station title label | x 0.045–0.17, y 0.00–0.03 | no: a few seconds after each change of station (below) |
 | Stations panel | x 0.00–0.01 collapsed / 0.00–0.04 expanded, y 0.00–0.63 | collapsed strip always; expands on hover |
 | Bottom strip (officers, log, stealth-style silhouette, quick controls, time) | x 0.00–1.00, y 0.83–1.00 | all screens but orders |
 | Pop-ups on top (order icons, tooltips, status gauges, event camera) | various | on demand |
@@ -27,6 +27,14 @@ screen (19:25:28), which has no bottom strip. It has four parts:
   sans font: COMMAND ROOM, RADIO ROOM, NAVIGATION MAP, ATTACK PERISCOPE, ATTACK MAP,
   CREW/DAMAGE MANAGEMENT, ORDERS (note: the torpedo-computer screen is titled ATTACK MAP).
 - Semi-transparent dark box on 3D scenes; plain text over paper screens.
+- **Shown for a few seconds after each change of station**, then gone (re-checked
+  2026-12-13 on the top-left corner of all 26 shots): command room 19:24:26 and :28 there,
+  :31 gone; navigation map :53 there, :56 gone; attack periscope 19:25:00 there, :05 gone
+  (the launched-torpedo icon later shows at the same place, 19:25:15); attack map :21 and
+  :24 there; crew :26, orders :28, radio room :29 and :30, command room :34 there (the
+  first shots after each switch). So it stays up at least about 3 s and is gone within about
+  5 s of the switch; no fading state was caught. The later interior shots
+  (19:24:37–:51) show none.
 
 ## Stations panel (left edge)
 - **Collapsed** (19:24:26, 19:24:31, nearly every shot): a thin strip about 20 px wide (0.01) and

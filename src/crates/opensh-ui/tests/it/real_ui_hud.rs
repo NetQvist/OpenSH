@@ -961,3 +961,156 @@ fn real_ui_hud_strip_dials_wide() {
         }
     }
 }
+
+/// The top-left strip of the attack periscope (the station title, the launched-torpedo
+/// icons, the mods' chart tabs) at 4:3, 16:9 and ultra-wide (the owner's 2576×1022 window)
+/// on every set: the title and the station page's items keep their canvas arrangement
+/// across (both move with the centred canvas; the title sticks to the top edge), the title goes after [`TITLE_SECONDS`], no two
+/// text cells of the strip overlap then, and nothing of the station page is drawn beside
+/// its canvas (the mods' chart sheets lie mostly left of it).
+#[test]
+#[ignore]
+fn real_ui_hud_top_strip() {
+    use opensh_ui::draw::DrawCmd;
+    use opensh_ui::hud::TITLE_SECONDS;
+    use opensh_ui::placement::{PageMode, PagePlacement};
+    use opensh_ui::tree::Rect;
+    use std::collections::HashMap;
+
+    for run in runs() {
+        let Run { label, mut ui, .. } = run;
+        for (w, h) in [(1024, 768), (1920, 1080), (2576, 1022)] {
+            let vp = Viewport::new(w, h);
+            let mut hud = Hud::new(&ui);
+            let mut m = attack();
+            m.station = Station::AttackPeriscope;
+            hud.update(&ui, &m);
+            let list = hud.draw(&mut ui, vp);
+            let pages = hud.pages();
+            let station: Vec<_> = pages
+                .iter()
+                .copied()
+                .filter(|&p| PageMode::for_page(&ui.tree, p) == PageMode::Screen)
+                .collect();
+            assert!(!station.is_empty(), "[{label}] station page");
+            let place: HashMap<_, _> = pages
+                .iter()
+                .map(|&p| (p, PagePlacement::new(&ui.tree, p, vp, &HashMap::new())))
+                .collect();
+            // In the strip: the top 80 canvas px of the left half.
+            let in_strip = |tree: &opensh_ui::tree::UiTree, n: usize| {
+                let c = tree.canvas(n);
+                tree.nodes[n]
+                    .rect
+                    .is_some_and(|r| r.y < 80.0 && r.right() > 0.0 && r.x < c.width * 0.5)
+            };
+            // Same offset and scale as the centred canvas.
+            let title = hud.item_named(&ui, "Title");
+            let mut title_seen = false;
+            let mut checked = 0;
+            for p in &list.placed {
+                let root = ui.tree.nodes[p.node].root;
+                let pl = &place[&root];
+                let id = ui.tree.layout.items[p.node].id;
+                let is_title = Some(id) == title;
+                title_seen |= is_title;
+                if !(is_title || station.contains(&root) && in_strip(&ui.tree, p.node)) {
+                    continue;
+                }
+                // The canvas rectangle with the slide-out offsets of it and its groups.
+                let st = hud.state();
+                let mut c = st.canvas_rect(id).or(ui.tree.nodes[p.node].rect).unwrap();
+                let mut n = Some(p.node);
+                while let Some(k) = n {
+                    let (dx, dy) = st.offset(ui.tree.layout.items[k].id).unwrap_or((0.0, 0.0));
+                    c.x += dx;
+                    c.y += dy;
+                    n = ui.tree.nodes[k].parent;
+                }
+                let want_x = pl.content.x + c.x * pl.scale;
+                // Vertically the title sticks to the top edge (in the bar above a 16:9
+                // page on a 4:3 screen); the station page is centred both ways.
+                let want_y = if is_title {
+                    c.y * pl.scale
+                } else {
+                    pl.content.y + c.y * pl.scale
+                };
+                assert!(
+                    (p.rect.x - want_x).abs() < 1.0 && (p.rect.y - want_y).abs() < 1.0,
+                    "[{label} {w}x{h}] {id} at {:?}, centred canvas puts it at {want_x},{want_y}",
+                    p.rect
+                );
+                checked += 1;
+            }
+            assert!(title_seen, "[{label} {w}x{h}] title shown on arrival");
+            // The title goes; then the strip's text cells do not overlap.
+            hud.tick(TITLE_SECONDS + 0.5);
+            hud.update(&ui, &m);
+            let list = hud.draw(&mut ui, vp);
+            assert!(
+                !list
+                    .placed
+                    .iter()
+                    .any(|p| Some(ui.tree.layout.items[p.node].id) == title),
+                "[{label} {w}x{h}] title gone after {TITLE_SECONDS} s"
+            );
+            let cells: Vec<(String, Rect)> = list
+                .placed
+                .iter()
+                .filter(|p| in_strip(&ui.tree, p.node))
+                .filter_map(|p| {
+                    let item = &ui.tree.layout.items[p.node];
+                    let text = hud
+                        .state()
+                        .text(item.id)
+                        .map(str::to_string)
+                        .or_else(|| {
+                            item.text
+                                .and_then(|t| ui.strings.get(t))
+                                .map(str::to_string)
+                        })
+                        .filter(|t| !t.trim().is_empty())?;
+                    Some((format!("{} {text:?}", item.id), p.rect))
+                })
+                .collect();
+            for (i, (a, ra)) in cells.iter().enumerate() {
+                for (b, rb) in &cells[i + 1..] {
+                    let overlap = ra.intersect(rb).map_or(0.0, |r| r.w * r.h);
+                    assert!(
+                        overlap < 1.0,
+                        "[{label} {w}x{h}] text cells {a} and {b} overlap"
+                    );
+                }
+            }
+            // Nothing of the station page beside its canvas.
+            let pl = &place[&station[0]];
+            let content = pl.content;
+            let only = ui.draw(&station, vp, hud.state(), &HashMap::new());
+            let mut outside = 0;
+            for cmd in &only.cmds {
+                let (dst, clip) = match cmd {
+                    DrawCmd::Image { dst, clip, .. } | DrawCmd::Rotated { dst, clip, .. } => {
+                        (*dst, *clip)
+                    }
+                    DrawCmd::Fill { dst, .. } => (*dst, None),
+                    DrawCmd::ExtendEdges { .. } => continue,
+                };
+                let Some(drawn) = clip.map_or(Some(dst), |c| dst.intersect(&c)) else {
+                    continue;
+                };
+                let inside = drawn.x >= content.x - 0.5
+                    && drawn.y >= content.y - 0.5
+                    && drawn.right() <= content.right() + 0.5
+                    && drawn.bottom() <= content.bottom() + 0.5;
+                outside += usize::from(!inside);
+            }
+            assert_eq!(outside, 0, "[{label} {w}x{h}] drawn beside the canvas");
+            println!(
+                "[{label} {w}x{h}] strip: {checked} items on the canvas offset, {} text cells, \
+                 {} commands inside the canvas",
+                cells.len(),
+                only.cmds.len()
+            );
+        }
+    }
+}
