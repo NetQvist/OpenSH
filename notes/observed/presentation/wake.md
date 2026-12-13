@@ -148,6 +148,14 @@ the bow).
   patches (the 16–17 kn views; the earlier flank views read it as smooth, probably from
   farther off); it lies flat on the water and on the water heaped along the fore body,
   nothing stands up from it.
+- Seen straight down (no observation of the original from that angle yet), a collar of
+  constant width round the whole outline reads as a rectangle round the boat (the owner on
+  our build, 2026-12-13). Real ships seen from above show a thin wash line at the stem, the
+  bow wave's two arms opening behind the bow at about the Kelvin angle (19.5°, Lamb,
+  *Hydrodynamics* §256), foam thickest at the bow wave's crest and along the quarter, broken
+  streaks and patches thinning with distance from the hull and a turbulent wake behind the
+  stern widening slowly; we follow that where the original's views leave it open
+  (`documentation/rendering/effects.md`, "Hull foam").
 - At flank the foam is a collar round the whole hull from the stem; the straight
   trail is narrow and its white gone within two hull lengths; the bow throws a short burst
   of spray when it meets a crest (`documentation/rendering/effects.md`, "Wakes": the trail, the

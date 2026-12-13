@@ -133,10 +133,11 @@ fn speed_factor(speed: f32) -> f32 {
 
 /// Half width (m) of the trail at age `a` (s), `d` metres behind the stern. A surface
 /// hull's strip starts about as wide as the band of foam along the hull at the stern (half
-/// width 0.5 beam + 0.7 beam, at most 6.3 m of it) and spreads by about another 0.6 beam
-/// (at most 5.4 m) over its white life: observed in the original stock game at 16–17 kn,
+/// width 0.5 beam + 0.3 beam, at most 2.7 m of it) and spreads by about another 0.4 beam
+/// (at most 3.6 m) over its white life: observed in the original stock game at 16–17 kn,
 /// the band runs on past the stern into a trail about as wide as the band there, barely
-/// spreading while white (`notes/observed/presentation/wake.md`); in a turn it is wider where the after body sweeps across
+/// spreading while white, about a beam wide on a straight run (`notes/observed/presentation/wake.md`;
+/// the turbulent wake of real ships widens slowly too); in a turn it is wider where the after body sweeps across
 /// ([`sweep_width`]). Once the white has gone the pale band goes on spreading, 0.6 beam
 /// (each side) per strip time: the old arcs of a turn lie as wide faint bands (observed
 /// 2026-12-13, `notes/observed/presentation/wake.md`).
@@ -147,7 +148,7 @@ pub(crate) fn trail_half_width(w: &OwnedWake, a: f32, d: f32) -> f32 {
             let f = a.max(0.0) / strip_time(w.length);
             0.5 * w.beam
                 + w.beam.min(9.0)
-                    * (0.7 + 0.35 * (1.0 - (-f / 0.5).exp()) + 0.6 * (f - 1.0).max(0.0))
+                    * (0.3 + 0.4 * (1.0 - (-f / 0.5).exp()) + 0.6 * (f - 1.0).max(0.0))
         }
         WakeKind::Submerged { .. } => 0.5 * w.beam * (1.5 + 1.2 * (d / w.length).powf(0.4)),
         WakeKind::Bubbles { .. } => 0.4 + 0.12 * d.sqrt(),
@@ -734,7 +735,8 @@ fn hull_wash(
         if y < -0.2 {
             continue;
         }
-        let size = (0.4 + 0.3 * height) * (0.7 + 0.6 * r(4)) * (1.0 + a);
+        // (Small, dense drops: larger, thinner puffs read from above as grey discs.)
+        let size = (0.25 + 0.18 * height) * (0.7 + 0.6 * r(4)) * (1.0 + a);
         // Its front edge at the stem at the earliest.
         let x = v * a + 0.03 * l * r(2) + 0.5 * size;
         let off = half_breadth(w, x) + 0.3 + (0.5 + 1.5 * r(3)) * a * up;
@@ -742,10 +744,15 @@ fn hull_wash(
         let mut p = Particle::new(
             Vec3::new(xz.x, surface(xz.x, xz.y) + y.max(0.0), xz.y),
             size,
-            SpriteLayer::Spray,
+            SpriteLayer::Droplets,
         );
+        // Stretched along its flight (up and out, falling back).
+        p.streak = Vec3::new(0.0, (vy - G * a) * 0.05, 0.0) + {
+            let o = side * (sign * (1.5 * up));
+            Vec3::new(o.x, 0.0, o.y) * 0.05
+        };
         p.albedo = Vec3::splat(0.95);
-        p.opacity = 0.35 * strength * smoothstep(0.0, 0.08, a) * (1.0 - smoothstep(0.4, 1.0, a));
+        p.opacity = 0.6 * strength * smoothstep(0.0, 0.08, a) * (1.0 - smoothstep(0.4, 1.0, a));
         p.forward = 0.6;
         p.extinction = 0.1;
         p.rotation = TAU * r(5);
@@ -754,24 +761,38 @@ fn hull_wash(
     bow_bursts(w, seed, time, rate, strength, surface, &mut emit);
 }
 
-/// Seconds a bow burst's mist lives (the data's bow spray generators: `Life` 2 s).
+/// Seconds a bow burst's droplets live at most (the data's bow spray generators: `Life`
+/// 1.5–2 s); most fall back to the sea sooner.
 const BURST_LIFE: f32 = 2.0;
 /// Rise of the sea at the stem above the hull's mean waterline (m) at which the bow
 /// starts throwing spray, and where the burst is full. *Guess*, fitted to the owner's
 /// screenshots (2026-12-13): bursts as the bow meets a crest in a light to moderate sea.
-const BURST_RISE: (f32, f32) = (0.25, 0.7);
-/// Share of a bow burst's puffs that are dense clumps of white water (the rest thin mist).
-/// *Our fit* to the owner's screenshots of the original: the burst reads as white water.
-const BURST_CLUMPS: f32 = 0.65;
+const BURST_RISE: (f32, f32) = (0.0, 0.4);
+/// Speed (m/s) at which the water climbs the stem (the hull's speed times the slope of the
+/// sea ahead of it) where the bow starts to slam, and where the slam is full. *Guess*.
+const BURST_SLAM: (f32, f32) = (0.25, 1.2);
+/// Share of a burst's particles that are fans of water (wide sheets), and of thin veil;
+/// the rest are streaks of droplets. *Our choice*: the data's bow spray is many small
+/// particles (`Size` 0.2–0.3 m, rates 500–2000 a second, white, opaque early in life).
+const BURST_FANS: f32 = 0.18;
+const BURST_VEIL: f32 = 0.06;
 
-/// Bursts of spray at the stem as the bow drives into a wave crest (observed: the owner,
-/// 2026-12-13, screenshots at flank in a light to moderate sea): a cloud of soft white mist
-/// wider than the hull, rising 2 to 4 m above the stem and left behind as the hull runs on,
-/// gone within about two seconds. The data gives each boat bow spray generators that emit
-/// only while the stem is within a height window of the sea (`FastGenHeightControl`,
-/// `notes/formats/val.md`). Stateless: each puff is gated by the sea's rise, now, where the
-/// stem was when it was thrown (a crest moves little in its life), so a burst grows and
-/// fades with the crest and never pops.
+/// Bursts of spray at the stem as the bow slams into a wave crest (observed: the owner,
+/// 2026-12-13, screenshots at flank in a light to moderate sea: white spray thrown up
+/// round the stem, wider than the hull, 2 to 4 m above the deck, drifting back, briefly).
+/// The water is thrown up and outward as a fast sheet breaking into streaks of droplets:
+/// each particle flies ballistically (thrown up at 4–8 m/s and out at 1.5–4.5 m/s, a
+/// little forward with the bow) and is drawn stretched along its velocity, with opaque
+/// white cores and fine droplet edges ([`SpriteLayer::Droplets`]); it falls back under
+/// gravity within about 1–2 s and ends where it meets the sea; a thin veil of mist fades
+/// within a second. No round puffs (a cloud of soft round puffs read as cotton balls over
+/// the casing, the owner on our build). The data gives each boat bow spray generators
+/// that emit only while the stem is within a height window of the sea
+/// (`FastGenHeightControl`, `notes/formats/val.md`). Stateless: each particle is gated by
+/// the slam where the stem was when it was thrown, read from the sea now (a crest moves
+/// little in its life): the water climbing the stem (`U ×` the slope of the sea ahead of
+/// it) and the sea's rise there above the hull's mean waterline, so bursts come with the
+/// sea, not on a timer, and never pop.
 fn bow_bursts(
     w: &OwnedWake,
     seed: u32,
@@ -801,51 +822,88 @@ fn bow_bursts(
         / 3.0;
     // The faster the hull, the harder it meets the crest.
     let drive = smoothstep(2.0, 7.0, v) * strength;
-    let (interval, count) = (0.012 / rate, (BURST_LIFE * rate / 0.012).ceil() as u32 + 1);
+    let (interval, count) = (0.002 / rate, (BURST_LIFE * rate / 0.002).ceil() as u32 + 1);
     let width = w.beam.min(9.0);
+    let scale = (width / 6.0).clamp(0.6, 1.5);
     for (k, a) in emitted(time, interval, BURST_LIFE, count) {
         let r = |j| rand3(seed ^ 0x6275_7273, k, j);
-        // Where the stem was when this puff was thrown.
+        // Where the stem was when this particle was thrown.
         let thrown = bow - fwd * (v * a);
-        let rise = surface(thrown.x, thrown.y) - mean;
-        let gate = smoothstep(BURST_RISE.0, BURST_RISE.1, rise) * drive;
+        let here = surface(thrown.x, thrown.y);
+        let rise = here - mean;
+        let ahead = thrown + fwd * 1.5;
+        let behind = thrown - fwd * 1.5;
+        let slope = (surface(ahead.x, ahead.y) - surface(behind.x, behind.y)) / 3.0;
+        let slam = smoothstep(BURST_SLAM.0, BURST_SLAM.1, v * slope);
+        let gate = slam * smoothstep(BURST_RISE.0, BURST_RISE.1, rise) * drive;
         if gate <= 0.01 {
             continue;
         }
-        // Up 2 to 4 m and out to either side, slowing in the air; drifting aft.
+        let kind = r(6);
         let t = a / BURST_LIFE;
-        let up = (2.0 + 2.0 * r(1)) * (1.0 - (-3.0 * t).exp()) - 0.8 * t * t;
-        let out = (r(0) - 0.5) * 2.0 * width * (0.3 + 0.9 * t);
-        let xz = thrown + side * out - fwd * (0.04 * l * r(2));
-        // Most puffs are dense clumps of white water, small and nearly opaque (a thin, large
-        // puff over the dark sea reads as grey smoke under an overcast sky); the rest a
-        // thinner mist round them, growing as it drifts.
-        let clump = r(6) < BURST_CLUMPS;
-        let scale = (width / 6.0).clamp(0.6, 1.5);
-        let size = if clump {
-            (0.25 + 0.5 * r(3)) * (0.8 + 0.6 * t) * scale
+        if kind < BURST_VEIL {
+            // A thin veil of mist, gone within a second.
+            if a > 0.9 {
+                continue;
+            }
+            let out = (r(0) - 0.5) * 2.0 * width * (0.3 + 0.6 * a);
+            let xz = thrown + side * out - fwd * (0.03 * l * r(2));
+            let mut p = Particle::new(
+                Vec3::new(xz.x, here + 0.8 + 1.5 * a * r(1), xz.y),
+                (0.8 + 0.8 * r(3)) * (1.0 + a) * scale,
+                SpriteLayer::Puff,
+            );
+            p.albedo = Vec3::splat(0.95);
+            p.opacity = 0.12 * gate * smoothstep(0.0, 0.1, a) * (1.0 - smoothstep(0.3, 0.9, a));
+            p.forward = 0.6;
+            p.extinction = 0.02;
+            p.rotation = TAU * r(5);
+            emit(6 << 32 | u64::from(k), p);
+            continue;
+        }
+        // Thrown up and out from either side of the stem (harder in a harder slam), a
+        // little forward with the bow; air drag slows the droplets (*guess*, 0.6 /s).
+        let sign = if r(0) < 0.5 { 1.0 } else { -1.0 };
+        let hard = 0.6 + 0.5 * slam;
+        let up = (5.0 + 4.0 * r(1)) * hard;
+        let out = (1.5 + 3.0 * r(3)) * hard;
+        let ahead = 0.25 * v * r(4);
+        let drag = (1.0 - (-0.6 * a).exp()) / 0.6;
+        let y = up * drag - 0.5 * G * a * a;
+        let start = thrown + side * (sign * (0.15 + 0.35 * r(7)) * w.beam.min(9.0) * 0.5);
+        let xz = start + (side * (sign * out) + fwd * ahead) * drag;
+        let pos = Vec3::new(xz.x, here + 0.2 + y, xz.y);
+        // Falls back into the sea: gone where it meets it.
+        let sea = surface(xz.x, xz.y);
+        if pos.y < sea - 0.1 && a > 0.1 {
+            continue;
+        }
+        let damp = (-0.6 * a).exp();
+        let vel2 = (side * (sign * out) + fwd * ahead) * damp;
+        let vel = Vec3::new(vel2.x, up * damp - G * a, vel2.y);
+        let land = smoothstep(-0.1, 0.4, pos.y - sea);
+        let fan = kind < BURST_VEIL + BURST_FANS;
+        let mut p = if fan {
+            // A fan of water: a wide streak, breaking up as it flies.
+            let mut p = Particle::new(pos, (0.9 + 0.7 * r(2)) * scale, SpriteLayer::Spray);
+            p.streak = vel * 0.12;
+            p.opacity = 0.75 * gate * (1.0 - smoothstep(0.25, 0.7, t));
+            p
         } else {
-            (0.9 + 1.2 * r(3)) * (0.6 + 1.4 * t) * scale
+            // A streak of droplets: the data's 0.2–0.3 m particles, stretched along their
+            // flight.
+            let mut p = Particle::new(pos, (0.3 + 0.3 * r(2)) * scale, SpriteLayer::Droplets);
+            p.streak = vel * 0.07;
+            p.opacity = 0.95 * gate * (1.0 - smoothstep(0.55, 1.0, t));
+            p
         };
-        let mut p = Particle::new(
-            Vec3::new(xz.x, surface(xz.x, xz.y) + 0.3 + up.max(0.0), xz.y),
-            size,
-            SpriteLayer::Spray,
-        );
-        p.albedo = Vec3::splat(if clump { 1.0 } else { 0.95 });
-        let peak = if clump { 0.8 } else { 0.35 };
-        // (The clumps fall back sooner than the mist drifts off.)
-        let fade = if clump {
-            1.0 - smoothstep(0.3, 0.75, t)
-        } else {
-            1.0 - smoothstep(0.4, 1.0, t)
-        };
-        p.opacity = peak * gate * smoothstep(0.0, 0.08, t) * fade;
-        p.forward = if clump { 0.3 } else { 0.6 };
+        p.opacity *= smoothstep(0.0, 0.04, a) * land;
+        p.albedo = Vec3::ONE;
+        p.forward = 0.3;
         // White water scatters light on rather than absorbing it: hardly any shadow on
         // the rest of the burst.
         p.extinction = 0.02;
-        p.rotation = TAU * r(5);
+        p.edge_fade = 0.0;
         emit(6 << 32 | u64::from(k), p);
     }
 }
@@ -875,10 +933,10 @@ mod tests {
         let w = hull(8.0);
         let t = strip_time(w.length);
         assert!(trail_half_width(&w, 0.0, 0.0) < trail_half_width(&w, t, 500.0));
-        // About as wide as the band of foam along the hull at the stern (2.4 beams), about
-        // three at the end of the strip.
-        assert!((trail_half_width(&w, 0.0, 0.0) - 1.2 * w.beam).abs() < 1e-4);
-        assert!(trail_half_width(&w, t, 0.0) < 1.9 * w.beam);
+        // About as wide as the band of foam along the hull at the stern (1.6 beams), about
+        // 2.3 at the end of the strip.
+        assert!((trail_half_width(&w, 0.0, 0.0) - 0.8 * w.beam).abs() < 1e-4);
+        assert!(trail_half_width(&w, t, 0.0) < 1.2 * w.beam);
         // White at the stern of a fast hull, fading over the strip time, then a broad pale
         // band spreading and fading out by the lifetime.
         assert!(trail_intensity(&w, 0.0, w.speed, TURN) > 1.0);
@@ -1367,10 +1425,11 @@ mod tests {
         };
         // A flat sea: none.
         assert!(bursts(&|_, _| 0.0).is_empty());
-        // A 1 m crest at the stem, the hull's middle in the flat: a cloud of mist wider
-        // than the hull, up to a few metres over the sea, near the stem.
+        // The bow on the front face of a 1 m crest just ahead of it (the sea climbing the
+        // stem), the hull's middle in the flat: spray wider than the hull, up to a few
+        // metres over the sea, near the stem.
         let crest = |x: f32, z: f32| {
-            let d = Vec2::new(x, z).distance(bow);
+            let d = Vec2::new(x, z).distance(bow + fwd * 6.0);
             (1.0 - d / 15.0).max(0.0)
         };
         let ps = bursts(&crest);
@@ -1383,8 +1442,20 @@ mod tests {
             .map(|p| (Vec2::new(p.pos.x, p.pos.z) - bow).dot(side).abs())
             .fold(0.0f32, f32::max);
         assert!(spread > 0.5 * w.beam, "{spread}");
-        // Dense clumps of white water and thin mist, none of it a solid sheet.
-        assert!(ps.iter().all(|p| p.opacity <= 0.9));
-        assert!(ps.iter().any(|p| p.opacity < 0.4) && ps.iter().any(|p| p.opacity > 0.5));
+        // Streaks of droplets stretched along their flight, a little thin veil, no
+        // round puffs of white.
+        let streaks = ps.iter().filter(|p| p.streak.length() > 0.05).count();
+        assert!(streaks > ps.len() * 8 / 10, "{streaks} of {}", ps.len());
+        assert!(
+            ps.iter()
+                .filter(|p| p.layer == SpriteLayer::Puff)
+                .all(|p| p.opacity < 0.15)
+        );
+        // On the back of the crest (the sea falling away ahead of the stem): no slam.
+        let behind = |x: f32, z: f32| {
+            let d = Vec2::new(x, z).distance(bow - fwd * 6.0);
+            (1.0 - d / 15.0).max(0.0)
+        };
+        assert!(bursts(&behind).len() < ps.len() / 10);
     }
 }

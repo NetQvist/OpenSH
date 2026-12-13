@@ -50,9 +50,11 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   the diverging crests at least 2 m wide, so the 0.6 … 1.6 m texels of the map and the
   ocean's mesh hold them. The foam
   and spray of the bow band and the stern trail stay with the wake (Effects).
-- **White water on the heap.** Foam where the water is heaped along the fore body
-  (`smoothstep(0.12, 0.45, bow / A)`: from the stem to about 0.4 L, fading outboard with
-  the heap) and on the stern wave's top. Its outer face looks towards a camera near the
+- **White water on the heap.** Foam (0.8 at most) where the water is heaped along the
+  fore body, only on the crest close against the side (`smoothstep(0.55, 0.85, bow / A)`;
+  spread out to a tenth of the heap's height it drew a rounded white blob round the bow),
+  and on the stern wave's top; the ocean shader cuts it like the wake's foam (crisp
+  patches, not a translucent lace). Its outer face looks towards a camera near the
   water, so the white along the fore body shows from water level (observed in the original
   stock game at 16–17 kn, `notes/observed/presentation/wake.md`); the band of foam beside the
   hull is the wake's (Effects).

@@ -1,6 +1,6 @@
 //! Procedural effect textures, made once at start-up (OpenSH ships no art, ADR 0009): the
 //! particle sprites (soft smoke puff, clumpy spray, flame tongue, bubble cluster, glow,
-//! heaped white water) and a
+//! droplet streak) and a
 //! tiling foam pattern for wakes. Both can be replaced by textures from the user's data
 //! ([`crate::Renderer::set_wake_foam_texture`], [`crate::Renderer::set_effect_sprite`],
 //! converted by [`sprite_from_texture`]). Deterministic: integer hashes only.
@@ -10,7 +10,7 @@ use super::hash_triple;
 /// Edge of each particle sprite (texels).
 pub(crate) const SPRITE_SIZE: u32 = 128;
 /// Sprite layers, in the order of [`SpriteLayer`].
-pub(crate) const SPRITE_LAYERS: u32 = 5;
+pub(crate) const SPRITE_LAYERS: u32 = 6;
 /// Edge of the procedural foam pattern (texels; tiles seamlessly).
 pub(crate) const FOAM_SIZE: u32 = 256;
 
@@ -28,6 +28,9 @@ pub(crate) enum SpriteLayer {
     /// A smooth hot glow (gaussian falloff, no noise): muzzle flashes, tracers, sparks,
     /// bombs and propeller blur.
     Glow = 4,
+    /// A streak of water droplets (opaque white filaments with fine drops round them,
+    /// tapering at both ends): bow spray, drawn stretched along its flight.
+    Droplets = 5,
 }
 
 impl SpriteLayer {
@@ -147,6 +150,20 @@ pub(crate) fn particle_sprites() -> Vec<u8> {
                         let g = (-r * r * 7.0).exp();
                         (0.9, (0.15 * (1.0 - r * r).max(0.0) + g).min(1.0))
                     }
+                    5 => {
+                        // Droplets: a few thin filaments along v (the streak's axis)
+                        // inside a slim ellipse, opaque white in the middle, with fine
+                        // drops round them; tapering at both ends.
+                        let e = (x / 0.5).powi(2) + y * y;
+                        let fall = (1.0 - e).max(0.0);
+                        let fil = fbm(u, v * 0.12, 16, 2, 71);
+                        let filaments = ((fil - 0.42) * 4.0).clamp(0.0, 1.0);
+                        let core = (1.0 - (x / 0.16).powi(2)).max(0.0);
+                        let (d1, _) = worley(u, v, 14, 73);
+                        let drops = (1.0 - d1 * 3.2).clamp(0.0, 1.0) * (1.0 - e * e).max(0.0);
+                        let a = fall.powf(0.5) * (0.55 * core + 0.75 * filaments) + 0.9 * drops;
+                        (0.9 + 0.1 * filaments, a.min(1.0))
+                    }
                     _ => {
                         // Flame: a tongue narrowing upwards (v = 0 is the top), with
                         // licking noise, brightest at the base.
@@ -161,12 +178,7 @@ pub(crate) fn particle_sprites() -> Vec<u8> {
                 };
                 // Exactly transparent at the rim, so the quad's edge never shows (the foam
                 // heap fills its quad's corners: a box rim).
-                let rim = if layer == 5 {
-                    ((0.98 - x.abs()) / 0.08).clamp(0.0, 1.0)
-                        * ((0.98 - y.abs()) / 0.08).clamp(0.0, 1.0)
-                } else {
-                    ((0.98 - r) / 0.08).clamp(0.0, 1.0)
-                };
+                let rim = ((0.98 - r) / 0.08).clamp(0.0, 1.0);
                 let alpha = alpha * rim;
                 let d = to_u8(detail);
                 out.extend_from_slice(&[d, d, d, to_u8(alpha)]);

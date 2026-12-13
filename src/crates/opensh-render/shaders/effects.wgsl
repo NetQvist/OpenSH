@@ -186,7 +186,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // the sky's light from all round, not only from above its sphere normal: lit like the
     // sphere a camera-facing burst read grey beside the white foam on the sea under an
     // overcast sky.
-    let spray = select(0.0, 1.0, abs(in.through_layer.w - 1.0) < 0.5);
+    // (Layer 5, droplet streaks, likewise.)
+    let spray = select(0.0, 1.0, abs(in.through_layer.w - 1.0) < 0.5 || abs(in.through_layer.w - 5.0) < 0.5);
     let e_sky = PI * frame.sky_color.rgb * in.light.y * mix(0.65 + 0.35 * n.y, 1.0, spray)
         + PI * frame.ground_color.rgb * 0.3 * max(-n.y, 0.0);
     let detail = 0.45 + tex.r;

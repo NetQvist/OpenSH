@@ -443,7 +443,10 @@ pub(crate) fn hull_sample(h: &HullWater, x: f32, y: f32) -> [f32; 3] {
         // White water on the water heaped along the fore body (its face towards a camera
         // near the water carries the foam: the original at 16–17 kn, the owner's
         // screenshots) and on the stern wave's top.
-        let white = smoothstep(0.12, 0.45, bow / (amp + 1e-4)) * ahead
+        // (Only on the crest close against the side: spread out to where the heaped water
+        // is a tenth of its height it drew a rounded white blob round the bow, the shader's
+        // hull foam does the rest: `documentation/rendering/effects.md`, "Hull foam".)
+        let white = 0.8 * smoothstep(0.55, 0.85, bow / (amp + 1e-4)) * ahead
             + 0.4 * (stern / (0.45 * amp + 1e-4) - 0.7).clamp(0.0, 1.0);
         foam = foam.max(steady * white.min(1.0) * smoothstep(1.0, 4.0, u));
     }

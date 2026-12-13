@@ -115,6 +115,10 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     surface (albedo 0.8), at most 75 % opaque. No foam memory over time yet (ADR 0015
     Deferred);
   - sun shadows from the cascades (`sun_shadow`), on the sun glint, the body and the foam;
+    the water body keeps 60 % of the sun's light under a hull's shadow (`BODY_SHADOW_LIGHT`,
+    *our choice*: light entering the water round a shadow scatters under it, so a shadow on
+    deep water only greys it; fully dark, a tower's shadow read as a black blot beside the
+    hull at a low sun);
   - sea haze: the colour fades into the reflected (flattened) sky with distance,
     `1 − e^{−d/15 km}` (`SEA_HAZE_DISTANCE`, fitted), so the sea meets the sky without a
     seam even without weather fog;

@@ -87,24 +87,43 @@ has none:
 - *Foam opacity vs speed* (`wake::foam_opacity`): linear from rest to full at 4.6 m/s (9 kn),
   up to 1.25 at 7.6 m/s (the data's strips fade in linearly with speed, in a unit we cannot
   tell; fitted to the 5/11/15 kn wakes observed in play: faint and short, white, brighter).
-- *Bow wave and side wash*: a low white curl at the stem (`e^(−x/0.05 L)`), a short weak
-  crest spreading at `|y| ≈ half breadth + 0.15 x` (decaying over 0.2 L), and a band of
-  white water hugging both sides, `min(beam, 9 m)·(0.45 + k x/L)·entry·(0.4 + 0.6
-  opacity) + 0.3 m` wide (`k` 0.4, at flank 0.8; the base 0.45, at flank 0.55) outside the waterline half breadth (about half a beam each side
-  amidships at standard speed, as observed in the same play; a fine entry over 0.15 L, narrower at the
-  stern; `entry = 0.25 + 0.75 smoothstep(0, 0.15 L, x)` keeps it narrow at the stem). At
-  flank (`flank = smoothstep(1.1, 1.25, opacity)`) the band is a collar round the whole
-  outline from the stem (entry from 0.7 over 0.06 L), about half a beam at the stem
-  widening to about 0.9 beam each side by the tower and 1.35 at the stern, drawn as cut foam (below;
-  observed in the original stock game at 16–17 kn: narrow at the stem, about a beam wide by
-  the tower, wider aft, `notes/observed/presentation/wake.md`). The
-  band is foam from the centre line out (the hull hides the inside), so no strip of open
-  water opens between hull and foam whatever the model's exact waterline: a solid white rim
-  over the inner 30 %, then broken into patches and lace by the foam pattern and
-  world-anchored streak noise (value noise stretched along the heading, cells ≈ 7 m × 1.6 m
-  plus a finer octave; `wake_streaks`), with a ragged outer edge; brightest at the bow
-  shoulders (≈ 0.15 L), running into the trail. No tall bow sheet: the bow waves observed in play
-  stay low.
+- *Hull foam* (bow wave, side band, stern; `sample_wakes`): a foam density in the hull's
+  frame (`x` behind the stem, `y` across, `hb(x)` the waterline half breadth: a fine entry
+  over 0.15 L, narrower at the stern), scaled by the foam opacity and by the speed share
+  `s = smoothstep(1, 8 m/s, U)` (about 0.1 at 5 kn, 0.6 at 10 kn, 1 at flank: a thin wash
+  and a short trail at slow speed, the full pattern at flank). Nothing ahead of the stem (it
+  fades in over `−0.01 L … max(0.02 L, 0.8 m)`, out over `1.0 … 1.3 L`). Its parts:
+  - a thin wash line at the waterline (`|y| − hb` within `0.3 + 0.4 s` m), broken a little
+    by the streaks, and a short white wash round the stem (`e^(−x/0.04 L)`);
+  - the bow wave's two arms: crests leaving the stem and opening outward at about the
+    Kelvin angle (`|y| = 0.1 beam + tan α·x`, `tan α` 0.42 at slow speed to 0.36 at flank,
+    19.8°; Lamb, *Hydrodynamics* §256), white on the crest (`e^(−o²)`, width `0.35 +
+    0.06 x` m), breaking into a wider tail of patches inside it, decaying over
+    `(0.05 + 0.4 s) L`: a V of broken foam opening behind the bow at flank, as real ships
+    show (photographs of ships under way; the arms' form after Kelvin), short at slow speed;
+  - a band hugging the sides, `(min(beam, 9 m)·(0.05 + 0.3 s)·(0.55 + 0.45 shoulder +
+    0.75 quarter) + 0.25 m)·(0.4 + 1.2 n_L)` wide (`shoulder` a bump at 0.12 L, `quarter`
+    rising from 0.55 to 0.85 L, `n_L` the large patches below): narrow amidships, thickest
+    at the bow shoulders and along the quarter (the quarter wave breaking), its width
+    wandering with the patches and its edge ragged with the streaks and the foam texture;
+    a narrow core against the hull (`r < 0.15` of its width) only modulated by the streaks,
+    farther out (and inside the waterline, where a model narrower than the given beam
+    shows the water) cut into patches;
+  - the stern's churn: the trail (below) from the stern on.
+
+  The breakup is world-anchored noise in the flow's frame at three scales: large patches
+  (value noise, cells about 26 m along × 7 m across), streaks along the flow (7 m × 1.6 m
+  and 2.5 m × 0.6 m, `wake_streaks_at`) and the data's foam texture; outward the density is
+  multiplied by `1.5 smoothstep(0.28, 0.72, b)·(0.6 + 0.8 n_L)` (`b` the mixed breakup), so
+  whole patches drop out and the foam thins into streaks and islands with distance from the
+  hull. Drawn as cut foam (below). The earlier band, a white collar of near-constant width
+  round the whole outline from the stem (a solid rim over its inner 30 %), read from above
+  as a rectangle round the boat and was replaced (the owner's view of our build, top-down
+  at flank). The white on the water the hull map heaps along the fore body is cut the same
+  way (`hulls-in-water.md`; drawn as a soft lace it read as a grey translucent halo).
+  Observed in the original stock game at 16–17 kn: dense white against the hull, breaking
+  outward into crisp-edged patches, narrow at the stem, wider aft
+  (`notes/observed/presentation/wake.md`); the bow wave stays low (no tall sheet).
 - *Cut foam* (a surface hull's band and trail, `WakeSample::streaky`; `fs_main` in
   `ocean.wgsl`): the data's animated foam (`Renderer::set_wake_foam_frames`: the twelve
   frames `foam01..12` the wake strips name, one array texture; else one procedural frame)
@@ -147,20 +166,23 @@ has none:
   turns at flank"). A surface hull's white strip lasts `T = 30 s·(L/67 m)^1.3` (15–180 s;
   through the data's strip times 30 s for the 67 m boat, 60 s for a 115 m destroyer, 120 s
   for a 190 m battleship), so its length is speed × T: about one hull length at 5 kn, three
-  at 15 kn. Half width `0.5 beam + min(beam, 9 m)·(0.7 + 0.35 (1 − e^(−a/0.5T)) + 0.6
-  max(a/T − 1, 0)) + w_sweep` (about 2.4 beams wide at the stern, as wide as the band of
+  at 15 kn. Half width `0.5 beam + min(beam, 9 m)·(0.3 + 0.4 (1 − e^(−a/0.5T)) + 0.6
+  max(a/T − 1, 0)) + w_sweep` (about 1.6 beams wide at the stern, as wide as the band of
   foam along the hull there, barely spreading while white: observed in the original at
-  16–17 kn, the band runs on past the stern into a trail about as wide as the band; the
+  16–17 kn, the band runs on past the stern into a trail about as wide as the band, about a
+  beam wide on a straight run; it was 2.4 beams, which with the band drew a rectangle; the
   pale band spreading by 0.6 beam each side per strip time; `w_sweep` below);
   history samples not astern of the hull's centre now (a frame between two simulation steps
   given the newer position) are skipped, so the strip never starts beside the hull or ahead
-  of the bow (`trail_never_starts_ahead_of_the_stern`); a band with soft edges
-  (`1 − smoothstep(0.45, 1.25, r)` of the relative distance `r`: as it fades the cut foam
-  thins into patches across the whole width rather than narrowing to a line), a thinner middle (× 0.85 on
-  the centre line, the rims of hull foam brighter), edges and density broken by the streak
-  noise and the patches; foam `min(intensity·mix(0.55 + 0.5 s, 0.45 + 0.65 s,
-  smoothstep(0.35, 0.8, intensity)), 1.2)` with `s` the streak noise stretched along the trail
-  (cells ≈ 16 m × 1.6 m), drawn as cut foam (`WakeSample::streaky`, below); intensity
+  of the bow (`trail_never_starts_ahead_of_the_stern`); the turbulent wake, densest along
+  its middle (the screws' churn) with soft edges (`1 − smoothstep(0.2, 1.1, r)` of the
+  relative distance `r`, which is scaled by a ragged edge from the streaks, the foam
+  pattern and large patches along the trail, cells ≈ 32 m × 6 m), its outer part
+  (`smoothstep(0.15, 0.75, r)`) dropping out in patches and between streaks (`1.4
+  smoothstep(0.25, 0.7, 0.6 n_L + 0.4 s)`); foam `min(intensity·mix((0.3 + 0.8 s)(0.35 +
+  1.2 n_L), 1, smoothstep(1.1, 1.25, intensity)), 1.2)` with `s` the streak noise stretched
+  along the trail (cells ≈ 16 m × 1.6 m) and `n_L` the large patches: solid only right
+  behind the stern at flank, thicker and thinner in places beyond; drawn as cut foam (`WakeSample::streaky`, below); intensity
   `opacity·max((1 − a/T)^1.5, 0.5·share(κ)·(1 − smoothstep(2T, 6T, a)))`: white and
   brightest at the stern, half of the white gone by `T/2` and most by `3T/4` (white for
   about two hull lengths at flank, breaking into patches beyond, the observed
@@ -220,21 +242,34 @@ has none:
   the original stock game at 16–17 kn, nothing stands up from the foam along the sides
   (`notes/observed/presentation/wake.md`). (Upright sheets of foam sprites heaped along
   the waterline drew a misty grey bank beside the hull and were removed.) Drops thrown up
-  and out at the stem (up to `0.3` of `1.2 U²/2g`, gone in 1 s) and *bow bursts*
-  (`wake::bow_bursts`): when the bow drives into a crest a cloud of
-  clumpy white spray is thrown up 2–4 m around the stem, wider than the hull, left behind
-  as the hull runs on and gone in 2 s (the data's bow spray generators: `Life` 2 s, emitting
-  only within a height window of the sea, `FastGenHeightControl`; observed screenshots). Each puff is gated by the sea's rise where the stem was when it was
-  thrown, above the hull's mean waterline (the sea at −L/4, 0, L/4): `smoothstep(0.25,
-  0.7 m)` × `smoothstep(2, 7 m/s, U)` (*guess*; in an 8 m/s wind at flank about one moment
-  in four), 83/s. Two kinds (`BURST_CLUMPS`, *our fit*: under overcast large, thin puffs
-  over the dark sea read as grey smoke): 65 % dense clumps of white water (0.25–0.75 m,
-  albedo 1, opacity 0.8 × gate, falling back by 0.75 of the life) and 35 % thin mist
-  (0.9–2.1 m growing as it drifts, opacity 0.35 × gate); extinction 0.02 (white water
-  scatters on, it hardly shadows the rest of the burst). The spray sprite layer takes the
-  sky's light from all round (`effects.wgsl`: not the sphere normal's upper share, which
-  left a camera-facing burst at 65 % of the sky light, grey beside the foam on the sea).
-  Stateless (emission slots): about 60–140 particles for the boat at 16 kn.
+  and out at the stem (up to `0.3` of `1.2 U²/2g`, gone in 1 s; small dense drops,
+  `(0.25 + 0.18 h)` m at opacity 0.6: larger, thinner puffs read from above as grey discs) and *bow bursts*
+  (`wake::bow_bursts`): when the bow slams into a crest, a fast sheet of water is thrown up
+  and outward from the stem, breaking into streaks of droplets, 2–4 m up, wider than the
+  hull, falling back within about 1–2 s and left behind as the hull runs on (observed
+  screenshots; the data's bow spray generators: `Life` 1.5–2 s, `Size` 0.2–0.3 m growing
+  to 1.5 ×, rates 500–2000 a second, white and opaque early in life, emitting only within
+  a height window of the sea, `FastGenHeightControl`). Each particle flies ballistically:
+  thrown up at `(5 + 4 r)·h` m/s and out to its side at `(1.5 + 3 r)·h` m/s (`h = 0.6 +
+  0.5 slam`), a little forward with the bow, slowed by air drag (0.6/s), gone where it
+  meets the sea. It is gated where the stem was when it was thrown, from the sea now:
+  the slam, `smoothstep(0.25, 1.2 m/s, U × slope)` with `slope` the sea's slope along the
+  heading there (the water climbing the stem as the bow drives into a front face; none on
+  a back face), × the sea's rise there above the hull's mean waterline (the sea at −L/4,
+  0, L/4), `smoothstep(0, 0.4 m)`, × `smoothstep(2, 7 m/s, U)` (*guesses*), 500/s: bursts
+  come with the sea, not on a timer. Three kinds (*our choice*): 76 % streaks of droplets
+  (0.3–0.6 m wide, drawn stretched along their velocity over 0.07 s of flight, the
+  droplet-streak sprite, opacity 0.95 × gate), 18 % fans of water (0.9–1.6 m wide spray
+  sprites stretched over 0.12 s of flight, opacity 0.75, breaking up by 0.7 of the life)
+  and 6 % a thin veil (puffs at opacity 0.12, gone within 0.9 s). No round puffs: clumps
+  and mist puffs of 0.25–2 m (the earlier burst) read as cotton balls hanging over the
+  casing and a grey haze drifting aft (the owner on our build). Extinction 0.02 (white
+  water scatters on, it hardly shadows the rest of the burst). The spray and droplet
+  sprite layers take the sky's light from all round (`effects.wgsl`: not the sphere
+  normal's upper share, which left a camera-facing burst at 65 % of the sky light, grey
+  beside the foam on the sea). Stateless (emission slots): a few hundred particles for the
+  boat during a slam at 16 kn, none between. Not yet: the spray landing as foam on the
+  deck and the sea (no state between frames).
 - *Real data* (`opensh-viewer` `tests/it/real_wake.rs`, `real_wake_strips`, `#[ignore]`):
   wake strips in stock 97 (70 `.val`, strip times 5–120 s, median 30 s), OAE 304 (2–400 s,
   median 60 s), GWX 270 (2–120 s, median 60 s); every strip names foam frames; `foam01`
@@ -293,7 +328,7 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   across the quad, `v` along it. An optional edge-on fade (`Particle::edge_fade`, the
   instance's `streak.w`) lowers the opacity as θ falls below about 35° (not used by
   tracers).
-- Sprites: five procedural 128² layers (puff, spray, flame, bubbles, glow) with mips,
+- Sprites: six procedural 128² layers (puff, spray, flame, bubbles, glow, droplet streak: thin opaque filaments and fine drops in a slim ellipse, drawn stretched along a velocity) with mips,
   made at start-up; each can be replaced by data textures
   (`set_effect_sprite`, e.g. the data's shell splash for spray), each drawn by its
   generator's `Blending` (`opensh_app::sinking::data_sprites`: 0 → `SpriteAlpha::Alpha`,
@@ -324,7 +359,11 @@ work running): before 2.63 / 3.83 / 5.43 ms (off / wakes / all), CPU record 1.84
 cut foam's two texture reads are within the noise; the boat alone at 16 kn draws about 60
 particles instead of about 360). The animated foam's four layers add six texture reads in
 wake-foam pixels only (two per sea pixel as before); not yet measured apart: with other
-work on the shared GPU the same frame took 10–45 ms between runs.
+work on the shared GPU the same frame took 10–45 ms between runs. The hull foam's density
+field (a third noise scale, the bow arms) and the trail's large patches: the viewer's VIIC
+at 17 kn from the quarter, 1920×1080, second frame with readback, best of four, before /
+after 3.9 / 4.7 ms (the GPU about 15 % busy with other work; within its noise, at most
+about 0.8 ms).
 
 **Screenshots**: `cargo run --release -p opensh-render --example effects_shot --
 ../tools/local/effects` writes wakes (high, low, sunset, bow, stern views, each also

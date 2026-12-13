@@ -56,6 +56,46 @@ fn render(r: &mut Renderer) -> RgbaImage {
     img
 }
 
+/// A 128² foam frame of smooth value noise (cells of 8 texels, two octaves), mean about
+/// one half, as the data's foam frames.
+fn data_like_foam() -> opensh_render::TextureData {
+    const N: u32 = 128;
+    let hash = |i: u32, j: u32, s: u32| {
+        let mut h = (i % N).wrapping_mul(0x27d4_eb2d) ^ (j % N).wrapping_mul(0x1656_67b1) ^ s;
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2c1b_3c6d);
+        h ^= h >> 12;
+        (h & 0xffff) as f32 / 65535.0
+    };
+    let noise = |x: f32, y: f32, cell: u32, s: u32| {
+        let (fx, fy) = (x / cell as f32, y / cell as f32);
+        let (i, j) = (fx.floor() as u32, fy.floor() as u32);
+        let (tx, ty) = (fx.fract(), fy.fract());
+        let (tx, ty) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
+        let m = N / cell;
+        let h = |a: u32, b: u32| hash(a % m, b % m, s);
+        let top = h(i, j) + (h(i + 1, j) - h(i, j)) * tx;
+        let bottom = h(i, j + 1) + (h(i + 1, j + 1) - h(i, j + 1)) * tx;
+        top + (bottom - top) * ty
+    };
+    let mut pixels = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            let (fx, fy) = (x as f32, y as f32);
+            let v = 0.65 * noise(fx, fy, 8, 1) + 0.35 * noise(fx, fy, 4, 2);
+            let g = (v * 255.0).round() as u8;
+            pixels.extend_from_slice(&[g, g, g, 255]);
+        }
+    }
+    opensh_render::TextureData {
+        label: "data-like foam".into(),
+        width: N,
+        height: N,
+        pixels,
+        color_space: opensh_render::ColorSpace::Linear,
+    }
+}
+
 /// Pixel of the sea-level point (x, z), if on screen.
 fn pixel_of(x: f32, z: f32) -> Option<(u32, u32)> {
     let clip = camera().view_projection(1.0) * Vec4::new(x, 0.0, z, 1.0);
@@ -87,6 +127,10 @@ fn gpu_hull_wash_hugs_the_hull_in_a_choppy_sea() {
     let field =
         opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 3).expect("field");
     let grids = field.evaluate(40.0, 4);
+    // A foam frame like the data's (smooth patches over about half the tile, mean about
+    // one half): the game always draws the data's frames, and the sparser procedural
+    // fallback cuts the hull's moderate foam into a few specks.
+    r.set_wake_foam_texture(Some(&data_like_foam())).unwrap();
     r.set_ocean(Some(&OceanFrame {
         cascades: grids
             .cascades
