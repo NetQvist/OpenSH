@@ -43,8 +43,9 @@
   when only the origin moved; an origin-only update or GPU mips would remove most of it.
   No hull masking, no roll from the waves, no underwater view; the weather does
   not change during a mission.
-- Propeller rpm per knot is a guess (28 boats, 8 ships); shaft rpm from the engine data
-  when the simulation exposes it. Smoke does not follow the engine state, only speed.
+- Propellers turn at the simulation's shaft rpm (throttle × the data's `eng_rpm`); rpm
+  per knot of flank speed (28 boats, 8 ships) only where the data has no `eng_rpm`, and
+  one rate for all of a unit's shafts. Smoke does not follow the engine state, only speed.
 - Sonar ping is sent without knowing whether the boat has active sonar (no field in
   `PlayerView`); the simulation decides.
 - Sound: no sound station, so the `_hyd` hydrophone versions are not used; the escort's

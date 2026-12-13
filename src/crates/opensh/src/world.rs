@@ -67,12 +67,6 @@ const BOAT_MARKER_HALF: Vec3 = Vec3::new(0.75, 5.0, 0.75);
 /// Reference-point depth (metres) below which a boat gets a surface marker (at periscope
 /// depth the hull is under water).
 pub const MARKER_DEPTH: f64 = 4.0;
-/// Shaft turns per minute per knot of a submarine. *Guess* (a medium boat's diesels turn
-/// about 470 rpm at its 17 kn top speed; the data gives no shaft speed).
-pub const SUB_RPM_PER_KNOT: f64 = 28.0;
-/// Shaft turns per minute per knot of a surface ship. *Guess* (a slow merchant's engine
-/// turns about 75 rpm at 9 kn).
-pub const SHIP_RPM_PER_KNOT: f64 = 8.0;
 /// Propeller turns per second of a flying aircraft. *Guess* (the era's propellers turned
 /// about 1,200-1,500 rpm behind the reduction gear; the data gives none).
 pub const AIRCRAFT_PROP_TURNS: f64 = 22.0;
@@ -411,22 +405,21 @@ pub struct PropellerPhases {
 }
 
 impl PropellerPhases {
-    /// Shaft speed in turns per second for a unit (negative = astern): from its speed
-    /// through the water (the simulation publishes no shaft speed).
+    /// Shaft speed in turns per second for a unit (negative = astern). Ships and
+    /// submarines: the simulation's shaft revolutions ([`UnitView::shaft_rpm`]: the engine
+    /// throttle × the driving plant's rated rpm), so the screws spin up and down with the
+    /// engines, reverse astern and stand at all stop whatever the hull's speed. Torpedoes:
+    /// from the speed through the water; aircraft: a fixed rate.
     pub fn turns_per_second(unit: &UnitView) -> f64 {
-        let knots = unit.speed * crate::session::MS_TO_KNOTS;
-        let rpm_per_knot = match unit.kind {
-            UnitKind::Submarine => SUB_RPM_PER_KNOT,
-            UnitKind::Ship => SHIP_RPM_PER_KNOT,
-            UnitKind::Torpedo => TORPEDO_RPM_PER_KNOT,
-            UnitKind::Aircraft => {
-                return if unit.alive { AIRCRAFT_PROP_TURNS } else { 0.0 };
+        if !unit.alive {
+            return 0.0;
+        }
+        match unit.kind {
+            UnitKind::Submarine | UnitKind::Ship => unit.shaft_rpm / 60.0,
+            UnitKind::Torpedo => {
+                unit.speed * crate::session::MS_TO_KNOTS * TORPEDO_RPM_PER_KNOT / 60.0
             }
-        };
-        if unit.alive {
-            knots * rpm_per_knot / 60.0
-        } else {
-            0.0
+            UnitKind::Aircraft => AIRCRAFT_PROP_TURNS,
         }
     }
 
@@ -1827,32 +1820,28 @@ mod tests {
     }
 
     #[test]
-    fn propellers_turn_with_speed_and_direction() {
+    fn propellers_turn_with_the_shaft_not_the_hull() {
         let mut u = UnitView {
             id: UnitId(3),
             kind: UnitKind::Submarine,
-            side: opensh_sim::Side::Axis,
-            name: "".into(),
-            class: "".into(),
-            model: "".into(),
-            position: DVec3::ZERO,
-            heading: 0.0,
-            pitch: 0.0,
-            roll: 0.0,
-            speed: 0.0,
-            alive: true,
-            integrity: 1.0,
             ..UnitView::default()
         };
         let mut p = PropellerPhases::default();
+        // Gliding on at all stop: the screws stand.
+        u.speed = 3.0;
         p.advance(std::slice::from_ref(&u), 1.0);
         assert_eq!(p.angle(u.id), 0.0, "stopped");
-        u.speed = 10.0 / crate::session::MS_TO_KNOTS;
-        let tps = PropellerPhases::turns_per_second(&u);
-        assert!((tps - 10.0 * SUB_RPM_PER_KNOT / 60.0).abs() < 1e-9);
+        // The engines answering ahead from rest: the screws already turn.
+        u.speed = 0.0;
+        u.shaft_rpm = 240.0;
+        assert!((PropellerPhases::turns_per_second(&u) - 4.0).abs() < 1e-9);
         p.advance(std::slice::from_ref(&u), 0.01);
         assert!(p.angle(u.id) > 0.0);
-        u.speed = -u.speed;
+        // Astern while still making way ahead.
+        u.speed = 3.0;
+        u.shaft_rpm = -120.0;
         assert!(PropellerPhases::turns_per_second(&u) < 0.0, "astern");
+        u.alive = false;
+        assert_eq!(PropellerPhases::turns_per_second(&u), 0.0, "lost");
     }
 }

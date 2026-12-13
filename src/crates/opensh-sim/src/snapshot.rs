@@ -105,6 +105,51 @@ pub struct UnitView {
     /// How far each torpedo tube's outer door is open, 0 shut ..= 1 open, in tube order
     /// (`weapons::WeaponsState::doors`; empty without tubes): the model's doors follow it.
     pub tube_doors: Vec<f32>,
+    /// Propeller shaft revolutions per minute now, signed (negative = astern; 0 at all
+    /// stop, for a lost unit, a torpedo or an aircraft): [`shaft_rpm`]. Every screw of the
+    /// unit turns at it (the data gives one plant per unit, no per-shaft figures).
+    pub shaft_rpm: f64,
+}
+
+/// Rated shaft revolutions per minute per knot of the plant's flank speed when the data
+/// gives no `eng_rpm`: submarines. *Our choice* (a medium boat's diesels turn about 470
+/// rpm at its 17 kn top speed).
+pub const SUB_RPM_PER_KNOT: f64 = 28.0;
+/// As [`SUB_RPM_PER_KNOT`] for surface ships. *Our choice* (a slow merchant's engine turns
+/// about 75 rpm at 9 kn).
+pub const SHIP_RPM_PER_KNOT: f64 = 8.0;
+
+/// A unit's shaft revolutions per minute now (signed, negative = astern): the engine
+/// throttle (`PhysicsState::throttle`, the signed share of flank that follows the
+/// telegraph or ordered speed at the machinery's rate, so the screws spin up and down
+/// with the engines, not with the hull's speed) × the rated revolutions of the plant
+/// driving now (`.sim` `Propulsion.eng_rpm` for a ship or a boat on its diesels,
+/// `E_propulsion.eng_rpm` on the motors). Rpm ∝ throttle as the physics' propeller law
+/// (`documentation/simulation/physics.md`). Without an `eng_rpm` in the data: the plant's
+/// flank speed in knots × [`SUB_RPM_PER_KNOT`] / [`SHIP_RPM_PER_KNOT`] (*our choice*).
+/// 0 for a lost unit, a torpedo or an aircraft.
+pub fn shaft_rpm(state: &SimState, id: UnitId) -> f64 {
+    if !state.units[id.index()].alive {
+        return 0.0;
+    }
+    let (rated, flank, per_knot) = match &state.class_of(id).params {
+        ClassParams::Submarine(p) if state.physics.diesels_running(id) => {
+            (p.ship.propulsion.rpm, p.ship.max_speed(), SUB_RPM_PER_KNOT)
+        }
+        ClassParams::Submarine(p) => (p.electric.rpm, p.electric.max_speed, SUB_RPM_PER_KNOT),
+        ClassParams::Ship(p) => (p.propulsion.rpm, p.max_speed(), SHIP_RPM_PER_KNOT),
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => return 0.0,
+    };
+    rated_or_derived(rated, flank, per_knot) * state.physics.throttle(id).clamp(-1.0, 1.0)
+}
+
+/// The data's rated rpm, else flank speed (m/s) in knots × `per_knot` (*our choice*).
+fn rated_or_derived(rated: f64, flank: f64, per_knot: f64) -> f64 {
+    if rated > 0.0 {
+        rated
+    } else {
+        (flank / crate::physics::KNOT).max(0.0) * per_knot
+    }
 }
 
 impl Default for UnitView {
@@ -139,6 +184,7 @@ impl Default for UnitView {
             planes: [0.0; 2],
             bow_planes_out: 0.0,
             tube_doors: Vec::new(),
+            shaft_rpm: 0.0,
         }
     }
 }
@@ -403,6 +449,7 @@ impl Snapshot {
                     planes: state.physics.planes(id),
                     bow_planes_out: state.physics.bow_planes_out(id),
                     tube_doors: state.weapons.doors(id),
+                    shaft_rpm: shaft_rpm(state, id),
                 }
             })
             .collect();
@@ -543,5 +590,73 @@ mod tests {
         assert_eq!(second, Snapshot::capture(&st));
         st.units[0].name = "b".into();
         assert_eq!(&*Snapshot::capture_with(&st, &mut cache).units[0].name, "b");
+    }
+
+    /// A cargo ship of 10 kn with `rpm` rated revolutions, crew delays off.
+    fn steamer(rpm: f64) -> (SimState, UnitId) {
+        let mut st = SimState::new(1);
+        let class = st.add_class(UnitClass {
+            name: "C".into(),
+            model: "m".into(),
+            params: ClassParams::Ship(crate::physics::ShipParams {
+                mass: 5.0e6,
+                propulsion: crate::physics::Propulsion {
+                    max_speed: 10.0 * crate::physics::KNOT,
+                    power: 2_000.0 * 745.7,
+                    rpm,
+                },
+                ..Default::default()
+            }),
+        });
+        let id = st.spawn(
+            "a",
+            UnitKind::Ship,
+            Side::Allies,
+            class,
+            true,
+            Body::default(),
+        );
+        st.physics.set_crew_orders(false);
+        (st, id)
+    }
+
+    /// The unit's shaft rpm after `seconds` with `order` given at the start.
+    fn rpm_after(st: &mut SimState, id: UnitId, order: EngineOrder, seconds: f64) -> f64 {
+        let mut events = Vec::new();
+        let telegraph = crate::command::Order {
+            unit: id,
+            command: crate::command::Command::Telegraph(order),
+        };
+        crate::step::step(st, &[telegraph], &mut events);
+        for _ in 1..(seconds * crate::time::TICKS_PER_SECOND as f64) as usize {
+            crate::step::step(st, &[], &mut events);
+        }
+        Snapshot::capture(st).units[id.index()].shaft_rpm
+    }
+
+    #[test]
+    fn shaft_rpm_follows_the_engine_order() {
+        let (mut st, id) = steamer(100.0);
+        assert_eq!(Snapshot::capture(&st).units[0].shaft_rpm, 0.0, "all stop");
+        // Spinning up with the engines, not at once.
+        let early = rpm_after(&mut st, id, EngineOrder::Slow, 0.5);
+        let slow = rpm_after(&mut st, id, EngineOrder::Slow, 60.0);
+        assert!(early > 0.0 && early < slow, "spins up: {early} then {slow}");
+        let full = rpm_after(&mut st, id, EngineOrder::Full, 60.0);
+        assert!(
+            full > slow && full <= 100.0,
+            "rises with the order: {slow} → {full}"
+        );
+        let stop = rpm_after(&mut st, id, EngineOrder::Stop, 60.0);
+        assert_eq!(stop, 0.0, "stopped at all stop");
+        let astern = rpm_after(&mut st, id, EngineOrder::FullAstern, 60.0);
+        assert!(astern < 0.0, "astern turns the other way: {astern}");
+        // Without an `eng_rpm` the rated revolutions come from the flank speed.
+        let (mut st, id) = steamer(0.0);
+        let derived = rpm_after(&mut st, id, EngineOrder::Flank, 120.0);
+        assert!(
+            (derived - 10.0 * SHIP_RPM_PER_KNOT).abs() < 1.0,
+            "derived flank rpm {derived}"
+        );
     }
 }

@@ -42,8 +42,14 @@
   includes the shaft, so its bounds centre lies metres forward of the hub) along the
   node's Z axis (the stock shafts are toed out about 3°, ships' nodes point the other
   way: the axis is taken pointing aft). Angle += rpm/60 · 2π · seconds of simulation time
-  shown, rpm = speed through the water in knots × 28 for submarines, × 8 for ships
-  (*guesses*; the data gives no shaft rpm), sign from ahead/astern, and a port screw (name
+  shown, rpm = the simulation's shaft revolutions `UnitView::shaft_rpm` (signed: the
+  engine throttle, which follows the telegraph or ordered speed at the machinery's rate, ×
+  the rated `eng_rpm` of the plant driving now: `.sim` `Propulsion` for ships and boats on
+  the diesels, `E_propulsion` on the motors; where the data has no `eng_rpm`, the plant's
+  flank speed in knots × 28 for submarines, × 8 for ships, *our choice*). So the screws
+  spin up and down with the engines rather than the hull's speed, stand at all stop while
+  the hull glides on, and reverse astern; a lost unit's stand. Every screw of a unit turns
+  at the one shaft rate (the data gives one plant per unit), and a port screw (name
   ending `_l`, also `PROPELLER L`) turns the other way. `tests/it/real_propellers.rs` checks
   hubs, axes and radii of the stock models. Torpedo screws: see Weapon models.
 - **Hulls in the water** (`EffectsTracker` → `Renderer::set_hull_water`, `rendering/hulls-in-water.md`
