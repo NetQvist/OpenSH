@@ -5,7 +5,7 @@
 | **Status** | Likely (header layout, image types, footer and RLE all parse for every file; the meaning of the extra trailing blocks is unknown) |
 | **Provenance** | Header bytes of every `.tga` file in `assets/stock/data`, `assets/oae/data`, `assets/gwx/data` (2023 + 1127 + 2259 files checked, all parsed). Layout from the public TGA specification (18-byte header, optional 26-byte v2 footer, 495-byte extension area), verified against the bytes. RLE packets were decoded to the full pixel count in every RLE file. |
 | **Files** | `assets/<set>/data/<folder>/…` in all three sets. Stock 1127, OAE 2023, GWX 2259. Top-level folders (same 13 in every set): Air, Crew, Emblems, Land, Library (1 file), Markings, Menu, Misc, MissionEditor, Sea, Submarine, Terrain, Textures. |
-| **OpenSH parser** | `opensh-formats::tga` — decodes every file of all three sets to RGBA8 (real-data test `real_tga_all_files`) |
+| **OpenSH parser** | `opensh-formats::tga` — decodes every file of all three sets to RGBA8 (real-data test `real_tga_all_files`); 32-bit pixels keep their fourth byte as alpha even with no alpha bits declared, unless it is zero everywhere ("Alpha bits") |
 
 ## Layout
 
@@ -52,7 +52,30 @@ Field use as in the public spec. Observed values:
 | 1 | 47 | 7 | 39 |
 | 8 | 676 | 1236 | 1655 |
 
-Not cross-tabulated against pixel depth yet.
+Against pixel depth (2026-12-13, every `.tga` under each `data/`; Confirmed):
+
+| Depth / alpha bits | Stock | OAE | GWX |
+|--------------------|------:|----:|----:|
+| 8 / 0 | 1 | 421 | 2 |
+| 8 / 8 | 2 | 90 | 494 |
+| 16 / 1 | 47 | 7 | 39 |
+| 24 / 0 | 401 | 329 | 553 |
+| 32 / 0 | 2 | 30 | 10 |
+| 32 / 8 | 674 | 1146 | 1161 |
+
+**32-bit files that declare no alpha bits** (stock 2, OAE 30, GWX 10): the fourth byte of
+each pixel is zero everywhere in 0 / 1 / 1 files, 255 everywhere in 0 / 13 / 2, and varies
+from 0 up to 180–255 in 2 / 16 / 7. The varying ones are images whose fourth byte is plainly
+their alpha: soft particle sprites (bubbles, explosion halos, swirls, water spray; mean
+fourth byte 7 to 61 of 255, most of the quad at 0), two cursor images, a few masked model
+and terrain textures. One mod pack's bubble sprite for the particle library's bubble
+material is such a file (128×128, colour a constant near-white, the bubbles only in the
+fourth byte); the stock data embeds the same image with 8 alpha bits declared (same alpha,
+mean 12.6). Read as opaque, every bubble drew as a full square. **Rule (OpenSH, Likely):**
+a 32-bit pixel's fourth byte is the alpha whatever the descriptor says, unless it is zero in
+every pixel (then it is padding and the image is opaque). Same for 32-bit colour-map
+entries. The original's own rule is not observed; the stock copy of the same image and the
+look of the effect in play support it.
 
 ### Dimensions
 

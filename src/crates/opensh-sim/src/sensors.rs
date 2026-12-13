@@ -699,7 +699,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     // A burning unit lights itself: less of the darkness loss (`fire::FIRE_NIGHT_LIGHT`).
     let glow: Vec<f64> = state.ids().map(|id| state.fire.glow(id)).collect();
     // The periscopes move first; then what each boat sees through them and shows of them.
-    periscope::update(state);
+    periscope::update(state, events);
     let mut env = state.sensors.environment;
     if let Some(s) = state.sea.douglas_sea_state() {
         env.sea_state = s;

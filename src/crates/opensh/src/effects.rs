@@ -40,8 +40,19 @@ use crate::world::{HullShape, TORPEDO_HALF, pose_point};
 const FEATHER_LENGTH: f32 = 2.0;
 const FEATHER_BEAM: f32 = 0.4;
 const FEATHER_SET_BACK: f64 = 0.1;
-/// The bridge rail above the watch's mount point (m; *our choice*).
-const TOWER_RAIL: f32 = 0.5;
+/// The bridge rail's height relative to the watch's mount point (m; *our choice*: the
+/// stock VIIC's watch stands at 5.6 m, its UZO at 5.5 m, about eye and chest height over
+/// a bridge deck near 4.2 m; the bulwark's top a little under the watch).
+const TOWER_RAIL: f32 = -0.2;
+/// Height (m) a boat's exposed part stands above the water for its full wake width.
+const EXPOSURE_FULL: f32 = 1.0;
+/// Time constants (s) of the wake width growing and shrinking with the exposure.
+const EXPOSURE_RISE: f64 = 1.5;
+const EXPOSURE_FALL: f64 = 3.0;
+/// The tower's breadth as a share of the beam.
+const TOWER_BEAM: f32 = 0.4;
+/// Below this width (m) an exposure is over.
+const EXPOSURE_GONE: f32 = 0.05;
 /// Points along a boat's length tested against the sea for [`piercing_span`].
 const PIERCE_SAMPLES: usize = 64;
 
@@ -69,9 +80,11 @@ pub const TORPEDO_TRAIL_LIFETIME: f64 = 90.0;
 /// a steam torpedo's wake but visible (historically "no wake",
 /// `notes/history/torpedoes.md`); the value is a *guess* fitted to that.
 pub const ELECTRIC_TRACK: f32 = 0.2;
-/// Below this keel depth a depth charge makes a low boil instead of a column (metres).
+/// Below this depth a depth charge makes a low boil instead of a column (metres).
 /// *Guess* from period accounts of shallow and deep settings.
 pub const COLUMN_DEPTH: f64 = 40.0;
+/// Below this depth a depth charge raises no dome (metres). *Guess.*
+pub const DOME_DEPTH: f64 = 90.0;
 /// Charges deeper than this show nothing on the surface (metres). *Guess.*
 pub const SILENT_DEPTH: f64 = 200.0;
 /// A depth charge's strength relative to a torpedo warhead: 290 lb (about 130 kg) of
@@ -183,6 +196,44 @@ pub struct EffectsTracker {
     /// Trails of torpedoes that are gone (hit, ran out, sank), fading on the sea until
     /// [`TORPEDO_TRAIL_LIFETIME`] after their end.
     spent: HashMap<UnitId, SpentTrail>,
+    /// How much of each boat stands out of the sea, smoothed in time ([`Exposure`]; behind
+    /// a lock: [`EffectsTracker::build`] takes `&self`).
+    exposure: ExposureMemory,
+}
+
+/// A boat's exposed part, smoothed in time: a trough passing over a boat at periscope
+/// depth bares its tower for a moment; its wash grows and fades with how far and how long
+/// the tower stands out, and is the tower's breadth, never the whole hull's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Exposure {
+    /// Time of the last update (simulation seconds).
+    t: f64,
+    /// Width of the surface wake (m): the exposed part's breadth times how far it stands
+    /// out ([`EXPOSURE_FULL`]), smoothed ([`EXPOSURE_RISE`], [`EXPOSURE_FALL`]).
+    width: f32,
+    /// When this exposure began (`-∞`: already out when first seen); its trail starts
+    /// there (an old trail of the whole hull's breadth does not light up for a trough).
+    since: f64,
+    /// The exposed span's model-space `z` ends (front, back), kept while the wash fades.
+    span: (f32, f32),
+}
+
+/// [`Exposure`] per unit behind a lock (cloned by value).
+#[derive(Debug, Default)]
+struct ExposureMemory(std::sync::Mutex<HashMap<UnitId, Exposure>>);
+
+impl Clone for ExposureMemory {
+    fn clone(&self) -> Self {
+        Self(std::sync::Mutex::new(self.lock().clone()))
+    }
+}
+
+impl ExposureMemory {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<UnitId, Exposure>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 /// A spent torpedo's trail: where and when it ended, how visible its bubbles are, and its
@@ -316,8 +367,18 @@ fn forward(heading: f64) -> DVec3 {
     DVec3::new(heading.sin(), 0.0, -heading.cos())
 }
 
+/// The sea's height above `p` (its `x, z`): the grids' reference point whose displaced
+/// surface point lies there (in a steep sea the drawn surface over a point is several
+/// metres of horizontal displacement away from the grid sample at the point itself).
 fn surface(sea: Option<&SeaGrids>, p: DVec3) -> f64 {
-    sea.map_or(0.0, |s| s.height(DVec2::new(p.x, p.z)))
+    sea.map_or(0.0, |s| {
+        let at = DVec2::new(p.x, p.z);
+        let mut reference = at;
+        for _ in 0..3 {
+            reference = at - s.grids.sample_reference(reference).displacement.as_dvec2();
+        }
+        f64::from(s.grids.sample_reference(reference).height)
+    })
 }
 
 /// The part of a boat's hull that pierces the sea: where its casing (or its tower) stands
@@ -330,6 +391,12 @@ struct Pierce {
     length: f32,
     /// Model-space `z` of that centre.
     local_z: f32,
+    /// Its model-space `z` ends (front, back).
+    ends: (f32, f32),
+    /// The wake width it makes (m): the breadth of the part that stands out (the beam
+    /// with the casing out, the tower's with only the tower) times how far it stands out
+    /// (full at [`EXPOSURE_FULL`]).
+    width: f32,
 }
 
 /// The piercing part of a boat (`None`: wholly under). Its casing is `FREEBOARD_PER_BEAM`
@@ -341,48 +408,129 @@ fn piercing_span(
     shape: &HullShape,
     length: f32,
     beam: f32,
-    sea: Option<&SeaGrids>,
+    surface: &dyn Fn(DVec3) -> f64,
 ) -> Option<Pierce> {
     let deck = (FREEBOARD_PER_BEAM * f64::from(beam)) as f32;
     let stem = shape.centre.z - 0.5 * length;
-    // The tower's top: the bridge rail, just above the watch's mount (not the model's top,
+    // The tower's top: the bridge rail, just under the watch's mount (not the model's top,
     // which counts the masts and periscopes: they leave no wake of the tower's breadth).
     let tower = shape.watch.map(|w| {
         let rail = (w.y + TOWER_RAIL).min(shape.top).max(deck);
         (w.z + 0.03 * length, 0.07 * length, rail)
     });
     let mut span: Option<(f32, f32)> = None;
+    // How far the casing and the tower stand out at most (m).
+    let (mut casing, mut tower_out) = (0.0f32, 0.0f32);
     for i in 0..=PIERCE_SAMPLES {
         let z = stem + length * i as f32 / PIERCE_SAMPLES as f32;
-        let mut top = deck;
-        if let Some((tz, half, height)) = tower
-            && (z - tz).abs() <= half
-        {
-            top = height;
-        }
-        let p = pose_point(pose, Vec3::new(shape.centre.x, top, z));
-        if p.y > surface(sea, p) {
+        let in_tower = tower.is_some_and(|(tz, half, _)| (z - tz).abs() <= half);
+        let deck_out = {
+            let p = pose_point(pose, Vec3::new(shape.centre.x, deck, z));
+            (p.y - surface(p)) as f32
+        };
+        let out = match tower {
+            Some((_, _, height)) if in_tower => {
+                let p = pose_point(pose, Vec3::new(shape.centre.x, height, z));
+                let out = (p.y - surface(p)) as f32;
+                tower_out = tower_out.max(out);
+                out
+            }
+            _ => deck_out,
+        };
+        casing = casing.max(deck_out);
+        if out > 0.0 {
             span = Some(span.map_or((z, z), |(a, b)| (a.min(z), b.max(z))));
         }
     }
     let (front, back) = span?;
+    let width = if casing > 0.0 {
+        beam * (casing / EXPOSURE_FULL).min(1.0)
+    } else {
+        TOWER_BEAM * beam * (tower_out / EXPOSURE_FULL).min(1.0)
+    };
     let step = length / PIERCE_SAMPLES as f32;
     if back - front >= length - 1.5 * step {
         return Some(Pierce {
             centre: pose_point(pose, shape.centre),
             length,
             local_z: shape.centre.z,
+            ends: (stem, stem + length),
+            width,
         });
     }
-    // Half a sample beyond the outermost piercing points, at least the feather's length.
-    let (front, back) = (front - 0.5 * step, back + 0.5 * step);
+    // Half a sample beyond the outermost piercing points.
+    Some(span_of(
+        pose,
+        shape,
+        front - 0.5 * step,
+        back + 0.5 * step,
+        width,
+    ))
+}
+
+/// The [`Pierce`] of model-space `z` from `front` to `back` (at least the feather's
+/// length).
+fn span_of(pose: &UnitPose, shape: &HullShape, front: f32, back: f32, width: f32) -> Pierce {
     let len = (back - front).max(FEATHER_LENGTH);
     let mid = 0.5 * (front + back);
-    Some(Pierce {
+    Pierce {
         centre: pose_point(pose, Vec3::new(shape.centre.x, 0.0, mid)),
         length: len,
         local_z: mid,
-    })
+        ends: (front, back),
+        width,
+    }
+}
+
+/// Smooths a boat's exposure in time: the wake width follows [`Pierce::width`] with
+/// [`EXPOSURE_RISE`] / [`EXPOSURE_FALL`], the span is the newest exposed one (kept while
+/// the wash fades). First seen (or after a jump back in time): as it stands, its trail
+/// from long ago if the casing is out (`casing_out`), else from now. The new memory and the exposed part to draw
+/// (`None` once the width is gone).
+fn smooth_exposure(
+    memory: Option<Exposure>,
+    now: f64,
+    pierce: Option<Pierce>,
+    pose: &UnitPose,
+    shape: &HullShape,
+    casing_out: bool,
+) -> (Exposure, Option<Pierce>) {
+    let target = pierce.map_or(0.0, |p| p.width);
+    let next = match memory.filter(|m| now >= m.t && now - m.t < 10.0) {
+        None => Exposure {
+            t: now,
+            width: target,
+            since: if casing_out { f64::NEG_INFINITY } else { now },
+            span: pierce.map_or((0.0, 0.0), |p| p.ends),
+        },
+        Some(m) => {
+            let dt = now - m.t;
+            let tau = if target > m.width {
+                EXPOSURE_RISE
+            } else {
+                EXPOSURE_FALL
+            };
+            let width = m.width + (target - m.width) * (1.0 - (-dt / tau).exp()) as f32;
+            Exposure {
+                t: now,
+                width,
+                since: if m.width < EXPOSURE_GONE {
+                    now
+                } else {
+                    m.since
+                },
+                span: pierce.map_or(m.span, |p| p.ends),
+            }
+        }
+    };
+    let shown = (next.width >= EXPOSURE_GONE).then(|| {
+        let ends = pierce.map_or(next.span, |p| p.ends);
+        Pierce {
+            width: next.width,
+            ..pierce.unwrap_or_else(|| span_of(pose, shape, ends.0, ends.1, next.width))
+        }
+    });
+    (next, shown)
 }
 
 impl EffectsTracker {
@@ -566,8 +714,9 @@ impl EffectsTracker {
                     }
                 }
                 SimEventKind::DepthChargeDetonated { position, .. } => {
-                    if let Some((kind, strength)) = depth_charge_burst(-position.y) {
-                        self.burst(kind, position, true, t, strength);
+                    // At its depth under water, then the sea's answer above it.
+                    for b in depth_charge_bursts(-position.y) {
+                        self.burst(b.kind, position, b.on_surface, t + b.delay, b.strength);
                     }
                 }
                 SimEventKind::StoreHit { position, .. } => {
@@ -595,6 +744,8 @@ impl EffectsTracker {
             ..EffectsBuffers::default()
         };
         let rel = |p: DVec3| (p - input.origin).as_vec3();
+        let mut memory = self.exposure.lock();
+        memory.retain(|id, _| input.poses.iter().any(|p| p.id == *id));
         for pose in input.poses {
             let Some(u) = input
                 .units
@@ -620,11 +771,11 @@ impl EffectsTracker {
             // centre, the periscope): each sample is moved by that offset turned to the
             // sample's heading, so the track runs through the wake's own point (a model
             // whose origin is far from its centre otherwise drew the track ahead of it).
-            let trail = |pose: &UnitPose, at: DVec3| -> Vec<TrailPoint> {
+            let trail = |pose: &UnitPose, at: DVec3, since: f64| -> Vec<TrailPoint> {
                 let d = at - pose.position;
                 self.trails.get(&pose.id).map_or_else(Vec::new, |t| {
                     t.iter()
-                        .filter(|(when, _, _)| input.time - when > 0.0)
+                        .filter(|(when, _, _)| input.time - when > 0.0 && *when >= since)
                         .map(|(when, p, h)| {
                             let (s, c) = (h - pose.heading).sin_cos();
                             let x = p.x + d.x * c - d.z * s;
@@ -640,9 +791,29 @@ impl EffectsTracker {
                         .collect()
                 })
             };
+            // A wake whose trail starts at `since` (simulation seconds).
+            let wake_since = |kind: WakeKind,
+                              at: DVec3,
+                              beam: f32,
+                              length: f32,
+                              since: f64,
+                              out: &mut EffectsBuffers| {
+                out.trails.push(trail(pose, at, since));
+                out.wakes.push((
+                    WakeSpec {
+                        position: rel(at),
+                        heading: pose.heading as f32,
+                        speed: speed as f32,
+                        beam,
+                        length,
+                        kind,
+                    },
+                    out.trails.len() - 1,
+                ));
+            };
             let wake =
                 |kind: WakeKind, at: DVec3, beam: f32, length: f32, out: &mut EffectsBuffers| {
-                    out.trails.push(trail(pose, at));
+                    out.trails.push(trail(pose, at, f64::NEG_INFINITY));
                     out.wakes.push((
                         WakeSpec {
                             position: rel(at),
@@ -657,9 +828,26 @@ impl EffectsTracker {
                 };
             let centre = pose_point(pose, shape.centre);
             let pierce = if u.kind == UnitKind::Submarine && u.alive {
-                piercing_span(pose, &shape, length, beam, input.sea)
+                piercing_span(pose, &shape, length, beam, &|p| surface(input.sea, p))
             } else {
                 None
+            };
+            // The exposed part as it shows: smoothed in time, as wide as the part that is
+            // out and as far as it is out.
+            let (shown, since) = if u.kind == UnitKind::Submarine && u.alive {
+                let casing_out = pierce.is_some_and(|p| p.width > TOWER_BEAM * beam);
+                let (next, shown) = smooth_exposure(
+                    memory.get(&u.id).copied(),
+                    input.time,
+                    pierce,
+                    pose,
+                    &shape,
+                    casing_out,
+                );
+                memory.insert(u.id, next);
+                (shown, next.since)
+            } else {
+                (None, f64::NEG_INFINITY)
             };
             match u.kind {
                 UnitKind::Torpedo if u.alive => {
@@ -681,10 +869,15 @@ impl EffectsTracker {
                     // Only the part of the hull piercing the sea makes a surface wake: as the
                     // boat dives its front retreats aft with the waterline, the tower's own
                     // when only the tower is out, none once it is under.
-                    match pierce {
-                        Some(span) => {
-                            wake(WakeKind::Hull, span.centre, beam, span.length, &mut out)
-                        }
+                    match shown {
+                        Some(span) => wake_since(
+                            WakeKind::Hull,
+                            span.centre,
+                            span.width.max(FEATHER_BEAM),
+                            span.length,
+                            since,
+                            &mut out,
+                        ),
                         None if depth <= SUBMERGED_WAKE_DEPTH => wake(
                             WakeKind::Submerged {
                                 depth: depth as f32,
@@ -698,7 +891,7 @@ impl EffectsTracker {
                     }
                     if let Some((id, height)) = input.periscope
                         && id == u.id
-                        && pierce.is_none()
+                        && shown.is_none()
                     {
                         // The periscope's feather: a narrow hull whose stem is at the scope's
                         // head (a little behind its front), nothing ahead of it.
@@ -899,19 +1092,65 @@ pub fn oil_fires(
         .collect()
 }
 
-/// What a depth charge exploding at `depth` metres shows on the surface: a column when
-/// shallow (lower the deeper), a low boil when deep, nothing when very deep.
-pub fn depth_charge_burst(depth: f64) -> Option<(PointEffectKind, f32)> {
+/// One part of what a depth charge shows ([`depth_charge_bursts`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChargeBurst {
+    /// What.
+    pub kind: PointEffectKind,
+    /// Its strength (the renderer's scale grows with the cube root).
+    pub strength: f32,
+    /// Seconds after the charge went off.
+    pub delay: f64,
+    /// True: on the sea above the charge; false: at the charge, under water.
+    pub on_surface: bool,
+}
+
+/// What a depth charge exploding at `depth` metres shows: the blast under water at once
+/// (flash, gas bubble, rising bubbles; never a fireball), then on the sea above it a white
+/// dome (shallower than [`DOME_DEPTH`]) and a column (shallower than [`COLUMN_DEPTH`]) or a
+/// low boil (down to [`SILENT_DEPTH`]), lower and later the deeper the charge. Heights
+/// and delays are *guesses* in the spirit of period films: a shallow charge throws a
+/// column some 40 m high a second after the dome, a deep one only a boil seconds later.
+/// Dome 8 m × e^(−depth / 25 m) after 0.1 s + depth / 150 m/s; column
+/// 6 + 34 × (1 − depth / 40 m)² m and boil 6 m → 1.2 m at 200 m, both after
+/// 0.4 s + depth / 12 m/s (the gas rising).
+pub fn depth_charge_bursts(depth: f64) -> Vec<ChargeBurst> {
     let d = depth.max(0.0);
-    if d <= COLUMN_DEPTH {
-        let s = DEPTH_CHARGE_STRENGTH * (1.0 - 0.6 * (d / COLUMN_DEPTH)) as f32;
-        Some((PointEffectKind::WaterColumn, s))
-    } else if d <= SILENT_DEPTH {
-        let fade = ((SILENT_DEPTH - d) / (SILENT_DEPTH - COLUMN_DEPTH)) as f32;
-        Some((PointEffectKind::ShellSplash, (0.6 * fade).max(0.05)))
-    } else {
-        None
+    let mut out = vec![ChargeBurst {
+        kind: PointEffectKind::UnderwaterBlast,
+        strength: DEPTH_CHARGE_STRENGTH,
+        delay: 0.0,
+        on_surface: false,
+    }];
+    // Strength for a height `h` m of an effect `reference` m high at strength 1.
+    let of_height = |h: f64, reference: f64| (h / reference).powi(3) as f32;
+    if d <= DOME_DEPTH {
+        out.push(ChargeBurst {
+            kind: PointEffectKind::Dome,
+            strength: of_height(8.0 * (-d / 25.0).exp(), 10.0),
+            delay: 0.1 + d / 150.0,
+            on_surface: true,
+        });
     }
+    let rising = 0.4 + d / 12.0;
+    if d <= COLUMN_DEPTH {
+        let h = 6.0 + 34.0 * (1.0 - d / COLUMN_DEPTH).powi(2);
+        out.push(ChargeBurst {
+            kind: PointEffectKind::WaterColumn,
+            strength: of_height(h, 45.0),
+            delay: rising,
+            on_surface: true,
+        });
+    } else if d <= SILENT_DEPTH {
+        let fade = (SILENT_DEPTH - d) / (SILENT_DEPTH - COLUMN_DEPTH);
+        out.push(ChargeBurst {
+            kind: PointEffectKind::ShellSplash,
+            strength: of_height(6.0 * (0.2 + 0.8 * fade), 18.0),
+            delay: rising,
+            on_surface: true,
+        });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -958,10 +1197,11 @@ mod tests {
         })
     }
 
-    /// A 67 m boat (beam 6.2 m: casing 1.86 m up) with its tower round z = −3 m, 5 m tall.
+    /// A 67 m boat (beam 6.2 m: casing 1.86 m up) with its tower round z = −3 m, its rail
+    /// 5 m up.
     fn boat_shape() -> HullShape {
         HullShape {
-            watch: Some(Vec3::new(0.0, 4.5, -3.0)),
+            watch: Some(Vec3::new(0.0, 5.2, -3.0)),
             ..HullShape::from_half_extents(Vec3::new(3.1, 5.0, 33.5))
         }
     }
@@ -1019,7 +1259,7 @@ mod tests {
             let hull = b
                 .wakes
                 .iter()
-                .find(|(w, _)| w.kind == WakeKind::Hull && w.beam > 1.0);
+                .find(|(w, _)| w.kind == WakeKind::Hull && w.length > FEATHER_LENGTH);
             report.push(format!(
                 "y {y}: front {front:.1}, wakes {:?}",
                 b.wakes
@@ -1056,6 +1296,94 @@ mod tests {
         let surfaced = dive_frame(0.5, 0.0, None);
         assert_eq!(surfaced.wakes[0].0.length, 67.0);
         let _ = shape;
+    }
+
+    #[test]
+    fn a_trough_baring_the_tower_gives_a_brief_tower_sized_wash() {
+        // At periscope depth in a heavy sea, over a minute: the boat's reference point
+        // 7.5 m under (the tower's rail 2.5 m under the mean sea), the sea relative to it
+        // dropping by 3.5 m for 3 s round 20 s and by 3 m for 1 s round 45 s (a flat sea
+        // and a heaving boat: the same as troughs passing). The surface wake stays the
+        // scope's feather except while the tower is out and a few seconds after, then
+        // grows and shrinks smoothly, never wider than the tower, its trail no older than
+        // the exposure.
+        let shape = |_: &UnitView| boat_shape();
+        let tracker = EffectsTracker::default();
+        let lift = |t: f64| -> f64 {
+            let bump = |c: f64, half: f64, a: f64| {
+                let x = ((t - c) / half).clamp(-1.0, 1.0);
+                a * 0.5 * (1.0 + (std::f64::consts::PI * x).cos())
+            };
+            bump(20.0, 3.0, 3.5) + bump(45.0, 1.0, 3.0)
+        };
+        let rail = 5.0;
+        let (beam, dt) = (6.2f32, 0.05);
+        let mut tracker = tracker;
+        let (mut last_width, mut last_out) = (FEATHER_BEAM, f64::NEG_INFINITY);
+        let (mut peak_long, mut peak_brief) = (0.0f32, 0.0f32);
+        for i in 0..=1200 {
+            let t = i as f64 * dt;
+            let y = -7.5 + lift(t);
+            let mut u = unit(0, UnitKind::Submarine, 3.0, y);
+            u.length = 67.0;
+            u.beam = f64::from(beam);
+            if i % 100 == 0 {
+                tracker.observe(&snap(i, vec![u.clone()]));
+            }
+            if y + rail > 0.0 {
+                last_out = t;
+            }
+            let units = vec![u];
+            let poses: Vec<UnitPose> = units.iter().map(UnitPose::of).collect();
+            let b = tracker.build(&EffectsInput {
+                time: t,
+                units: &units,
+                poses: &poses,
+                origin: DVec3::ZERO,
+                sea: None,
+                wind: DVec2::ZERO,
+                periscope: Some((UnitId(0), 12.0)),
+                periscope_head: None,
+                shape: &shape,
+            });
+            let surface: Vec<&(WakeSpec, usize)> = b
+                .wakes
+                .iter()
+                .filter(|(w, _)| w.kind == WakeKind::Hull)
+                .collect();
+            assert_eq!(surface.len(), 1, "t {t}: {:?}", b.wakes);
+            let (w, trail) = surface[0];
+            let msg = format!("t {t:.2}: beam {:.2} length {:.1}", w.beam, w.length);
+            assert!(w.beam <= TOWER_BEAM * beam + 1e-3, "{msg}");
+            if t - last_out > 12.0 {
+                assert_eq!(w.beam, FEATHER_BEAM, "{msg}");
+                assert_eq!(w.length, FEATHER_LENGTH, "{msg}");
+            }
+            // Smooth: no faster than the rise towards the full tower width.
+            let step = TOWER_BEAM * beam * (dt / EXPOSURE_RISE) as f32 * 1.05 + 1e-3;
+            assert!(
+                (w.beam - last_width).abs() <= step,
+                "{msg} after {last_width:.2}"
+            );
+            last_width = w.beam;
+            // The trail of an exposure starts with it (none of the whole dive's trail).
+            if w.length > FEATHER_LENGTH {
+                let exposed_since = if t < 35.0 { 17.0 } else { 44.0 };
+                for p in &b.trails[*trail] {
+                    assert!(f64::from(p.age) <= t - exposed_since + 1e-3, "{msg}: {p:?}");
+                }
+            }
+            if t < 35.0 {
+                peak_long = peak_long.max(w.beam);
+            } else {
+                peak_brief = peak_brief.max(w.beam);
+            }
+        }
+        // Proportionate: the tower 1 m out for two seconds widens the wash about half way,
+        // 0.5 m out for a moment less.
+        assert!(peak_long > 0.4 * TOWER_BEAM * beam, "{peak_long}");
+        eprintln!("peaks: {peak_long:.2} m, {peak_brief:.2} m");
+        assert!(peak_brief < 0.7 * peak_long, "{peak_brief} vs {peak_long}");
     }
 
     #[test]
@@ -1289,15 +1617,72 @@ mod tests {
             [
                 PointEffectKind::WaterColumn,
                 PointEffectKind::Explosion,
-                PointEffectKind::ShellSplash
+                PointEffectKind::UnderwaterBlast
             ]
         );
         assert_eq!(b.points[0].position.y, 0.0, "on the surface");
-        t.observe(&snap(20 * 100, vec![]));
+        t.observe(&snap(30 * 100, vec![]));
         assert_eq!(t.burst_count(), 0);
-        assert_eq!(depth_charge_burst(500.0), None);
-        let shallow = depth_charge_burst(10.0).unwrap();
-        assert_eq!(shallow.0, PointEffectKind::WaterColumn);
+    }
+
+    #[test]
+    fn a_depth_charge_bursts_at_its_depth_and_the_sea_answers_later() {
+        let at = |depth: f64, time: f64| {
+            let mut t = EffectsTracker::default();
+            t.on_events(&[SimEvent {
+                tick: Tick(0),
+                kind: SimEventKind::DepthChargeDetonated {
+                    position: DVec3::new(5.0, -depth, 7.0),
+                    strength: 1000.0,
+                    range: 40.0,
+                },
+            }]);
+            build(&t, &[], time).points
+        };
+        // At once: only the blast, at the charge's depth (no fireball, nothing on top).
+        for depth in [10.0, 30.0, 100.0] {
+            let now = at(depth, 0.05);
+            assert_eq!(now.len(), 1, "{depth} m");
+            assert_eq!(now[0].kind, PointEffectKind::UnderwaterBlast);
+            assert_eq!(now[0].position, Vec3::new(5.0, -depth as f32, 7.0));
+        }
+        // The surface's answer: above the charge, later and lower the deeper.
+        let surface = |depth: f64, kind: PointEffectKind| {
+            depth_charge_bursts(depth)
+                .into_iter()
+                .find(|b| b.kind == kind)
+                .inspect(|b| assert!(b.on_surface))
+        };
+        let (c10, c30) = (
+            surface(10.0, PointEffectKind::WaterColumn).unwrap(),
+            surface(30.0, PointEffectKind::WaterColumn).unwrap(),
+        );
+        assert!(c10.delay < c30.delay && c10.strength > c30.strength);
+        let (d10, d60) = (
+            surface(10.0, PointEffectKind::Dome).unwrap(),
+            surface(60.0, PointEffectKind::Dome).unwrap(),
+        );
+        assert!(d10.delay < d60.delay && d10.strength > d60.strength);
+        assert!(d10.delay < c10.delay, "the dome comes before the column");
+        // Deep: a boil only, seconds later; very deep: nothing on the sea.
+        let boil = surface(120.0, PointEffectKind::ShellSplash).unwrap();
+        assert!(boil.delay > 5.0);
+        assert!(surface(120.0, PointEffectKind::WaterColumn).is_none());
+        assert!(surface(120.0, PointEffectKind::Dome).is_none());
+        assert_eq!(depth_charge_bursts(500.0).len(), 1);
+        // 10 m: the column is up 1.2 s after the blast, on the sea (flat here: y = 0).
+        let later = at(10.0, c10.delay + 0.1);
+        let column = later
+            .iter()
+            .find(|p| p.kind == PointEffectKind::WaterColumn)
+            .expect("the column");
+        assert_eq!(column.position, Vec3::new(5.0, 0.0, 7.0));
+        assert!(
+            at(10.0, c10.delay - 0.1)
+                .iter()
+                .all(|p| p.kind != PointEffectKind::WaterColumn)
+        );
+        assert!(later.iter().all(|p| p.kind != PointEffectKind::Explosion));
     }
 
     #[test]

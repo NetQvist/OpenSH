@@ -23,6 +23,7 @@
 //! water); a damaged periscope cannot be raised.
 
 use crate::command::{Command, Order};
+use crate::event::{SimEvent, SimEventKind};
 use crate::physics::WaveView;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::DT;
@@ -154,6 +155,22 @@ impl Scope {
             Scope::Observation => OBSERVATION_HEAD_AREA,
         }
     }
+}
+
+/// Why a periscope order was cancelled ([`update`]; `SimEventKind::PeriscopeStopped`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StopReason {
+    /// The boat is faster than the data set's periscope speed limit (m/s,
+    /// `Tuning::periscope_max_speed`).
+    TooFast {
+        /// The limit (m/s).
+        limit: f64,
+    },
+    /// The boat is diving with the fully raised head more than [`AUTO_LOWER_SUBMERGENCE`]
+    /// under.
+    Diving,
+    /// The periscope is out of action.
+    Damaged,
 }
 
 /// One periscope's mast.
@@ -331,14 +348,15 @@ pub fn head_exposed(state: &SimState, id: UnitId) -> bool {
     exposure(state, id, 0.0).is_some()
 }
 
-/// Takes a periscope order: `Command::Periscope { scope, extension }`.
+/// Takes a periscope order: `Command::Periscope { scope, extension }`. The rules that
+/// keep a periscope down (damage, speed, diving) act in [`update`] the same tick, which
+/// reports a cancelled order of the player's boat.
 pub fn apply_order(state: &mut SimState, order: Order) {
     let Command::Periscope { scope, extension } = order.command else {
         return;
     };
-    let ok = working(state, order.unit, scope);
     if let Some(Some(r)) = state.sensors.periscopes.rows.get_mut(order.unit.index()) {
-        r[scope.index()].ordered = if ok && extension.is_finite() {
+        r[scope.index()].ordered = if extension.is_finite() {
             extension.clamp(0.0, 1.0)
         } else {
             0.0
@@ -350,8 +368,10 @@ pub fn apply_order(state: &mut SimState, order: Order) {
 /// lower it deeper; masts move towards their order; a periscope is lowered when its head is
 /// [`AUTO_LOWER_SUBMERGENCE`] under while the boat is going down ([`AUTO_LOWER_SINK_RATE`]),
 /// above the data set's periscope speed limit
-/// (`Tuning::periscope_max_speed`), when it stops working or the boat is dead.
-pub fn update(state: &mut SimState) {
+/// (`Tuning::periscope_max_speed`), when it stops working or the boat is dead. A raise or
+/// raised periscope of the player's boat cancelled by one of these rules (not by death) is
+/// reported once (`SimEventKind::PeriscopeStopped`).
+pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let max_speed = state.tuning.periscope_max_speed;
     let calm = WaveView::default();
     for i in 0..state.sensors.periscopes.rows.len() {
@@ -374,8 +394,31 @@ pub fn update(state: &mut SimState) {
             let full_under = head_clearance(&body, limit, spec, 1.0, &calm)
                 < -AUTO_LOWER_SUBMERGENCE
                 && body.vertical_speed < -AUTO_LOWER_SINK_RATE;
-            let too_fast = max_speed.is_some_and(|v| body.speed.abs() > v);
-            if !info.alive || full_under || too_fast || !working(state, id, s) {
+            let reason = if !working(state, id, s) {
+                Some(StopReason::Damaged)
+            } else if let Some(limit) = max_speed.filter(|&v| body.speed.abs() > v) {
+                Some(StopReason::TooFast { limit })
+            } else if full_under {
+                Some(StopReason::Diving)
+            } else {
+                None
+            };
+            if let Some(reason) = reason
+                && info.alive
+                && info.player
+                && m.ordered > 0.0
+            {
+                events.push(SimEvent {
+                    tick: state.tick,
+                    kind: SimEventKind::PeriscopeStopped {
+                        unit: id,
+                        scope: s,
+                        reason,
+                        refused: m.extension <= 0.0,
+                    },
+                });
+            }
+            if !info.alive || reason.is_some() {
                 m.ordered = 0.0;
             }
             let step = spec.rate() * DT;

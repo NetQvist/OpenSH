@@ -549,6 +549,13 @@ pub fn dump(snap: &Snapshot, info: &MissionInfo, log: &EventLog) -> String {
             p.ordered_depth,
             p.rudder.to_degrees()
         );
+        for (name, v) in ["attack", "observation"].iter().zip(&p.periscopes) {
+            let _ = writeln!(
+                out,
+                "periscope {name} extension={:.2} ordered={:.2} head_above_water={:.2} sees={}",
+                v.extension, v.ordered, v.head_height, v.sees
+            );
+        }
         for t in &p.tubes {
             let _ = writeln!(
                 out,

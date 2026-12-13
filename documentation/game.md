@@ -281,11 +281,19 @@ already is).
     length and beam from the snapshot, else the model's bounds) for ships and for a boat
     as far as its hull pierces the sea (`piercing_span`: the casing, `0.3 beam` above the
     waterline from stem to stern, and the tower, 14 % of the length round the bridge watch
-    up to 0.5 m above the watch's mount, posed with pitch and roll against the local
+    up to 0.2 m under the watch's mount (the bulwark's top), posed with pitch and roll against the local
     wave height at 65 points): a diving boat's surface wake and its hull-water footprint
     cover only the part still out, their front retreating aft with the point where the
     casing goes under, the tower's alone once the deck is under
-    (`a_diving_boats_wake_starts_where_its_hull_pierces_the_sea`); with nothing out a
+    (`a_diving_boats_wake_starts_where_its_hull_pierces_the_sea`); the wave height over a
+    point is that of the displaced surface drawn there (the horizontal displacement
+    inverted, as the renderer draws it), at the frame's shown time like the poses. The
+    wake's width is the exposed part's breadth (the beam with the casing out, 0.4 beam with
+    only the tower) times how far it stands out (full at 1 m), smoothed in time (rising
+    over 1.5 s, falling over 3 s, per boat in the tracker), and its trail starts when the
+    exposure began: a trough baring the tower at periscope depth gives a brief wash of
+    the tower's size, never the whole hull's with its old trail lit up
+    (`a_trough_baring_the_tower_gives_a_brief_tower_sized_wash`); with nothing out a
     submerged wake down to 25 m (fading with depth), none deeper; a periscope feather (a
     narrow hull wake 2 m long, 0.4 m wide) whose stem is 0.1 m behind the drawn scope head
     (`View::periscope_eye`; else the watch point under the head) while the head is above
@@ -313,9 +321,22 @@ already is).
     at 3.2 s; strengths 0.8, 0.6, 0.5; `BREAK_SECONDARIES`) *(our fit to the observation's
     shots 2–10 s after the impact: flash and smoke filled the binocular view, burning
     wreckage thrown out)*;
-    `DepthChargeLaunched` → a small splash; `DepthChargeDetonated` → a water column when the
-    burst is shallower than 40 m, fading to a boil at 200 m, strength 0.5 (a 290 lb amatol
-    charge against the 280 kg torpedo warhead, `notes/history/convoy-escort-practice.md`);
+    `DepthChargeLaunched` → a small splash; `DepthChargeDetonated` (at the charge's
+    depth: the simulation places it there, test `a_charge_goes_off_at_its_set_depth_after_sinking_there`)
+    → `depth_charge_bursts`: at once an `UnderwaterBlast` at the charge itself, strength 0.5
+    (a 290 lb amatol charge against the 280 kg torpedo warhead,
+    `notes/history/convoy-escort-practice.md`): flash, gas bubble, rising bubbles, a lit
+    patch on the sea over a shallow one; never a fireball. Then on the sea above it,
+    lower and later the deeper: a white `Dome` (8 m × e^(−d/25 m) high, after
+    0.1 s + d / 150 m/s, none below 90 m), a column above 40 m (6 + 34 × (1 − d/40 m)² m)
+    or a boil down to 200 m (6 m → 1.2 m), both after 0.4 s + d / 12 m/s (the gas rising);
+    nothing on the sea below 200 m (all *guesses* in the spirit of period films; test
+    `a_depth_charge_bursts_at_its_depth_and_the_sea_answers_later`). Until 2026-12-13
+    the column rose at the surface the moment the charge went off and nothing showed at
+    its depth, so charges looked as if they burst on the surface. The data's own effect
+    links of the charge (`splash`, `bubbles`, `water_explosion`, `under_explosion`,
+    `above_explosion`, `notes/formats/sim.md`) are not read yet: no particle-generator
+    reader;
   - bombs: `StoreHit` → an explosion burst (strength 0.25, *guess*);
   - smoke: funnel smoke for ships under way (density from speed, full at 7.7 m/s; from the
     model's funnel outlets, else 0.7 of the height at the centre). Ship fires are the
@@ -764,9 +785,10 @@ original stock game (2026-12-12; `notes/observed/torpedo-camera.md`, `sinking.md
   for electric ones (*guess*), drawn 1:1 at 768 lines with the row's corner at 54,5, the
   next ones 12 px lower (*guess*: one icon observed). The HUD's black `torpsh.tga` is the
   sprites' shadow, not the icon.
-- **Mods.** OAE and GWX move the group and its button in their layouts (OAE: the button
-  lands above the window in OpenSH's placement); how the mods place this stock-canvas page
-  was not observed (`notes/formats/menu-ini.md`, open question).
+- **Mods.** OAE and GWX rebuild the page: OAE puts the window at the left a fifth of the
+  way down (canvas 2,197), GWX at the bottom left (9,748), each with the close button in
+  the frame's top right (GWX also a `Full screen` button, not bound). Read from the
+  layout's bytes; the mods' window was not observed in the original.
 - The external view's next-unit keys (`,` `.`) skip torpedoes (observed).
 - Not done: the manual's V key (enlarge the window; the gun station uses V), the
   `EventCamera.cfg` impact shake and blur, the trail's look under water.
@@ -937,7 +959,12 @@ watch officer's voice lines), "Star shell, sir!" when an escort's star shell bur
 tube fired and "Torpedo in the water" (706), torpedo impact, dud, missed; for the boat's
 own torpedoes "Torpedo detonated prematurely, sir!", "Detonation under the keel!" and
 "Torpedo running in circles, sir!" (*our texts*: the data has none); SO "Splashes close by,
-sir! Hedgehog!" for a hedgehog salvo within 3 km (*our text and range*); SO ship sinking.
+sir! Hedgehog!" for a hedgehog salvo within 3 km (*our text and range*); SO ship sinking. WO
+for a periscope order the simulation cancels (`SimEventKind::PeriscopeStopped`; *our texts*,
+no data string has one): "Cannot raise the attack periscope, we are too fast, sir! Slow to
+7.5 knots or less." (the data set's periscope speed limit, named in knots; "Lowering the
+... periscope" when a raised one comes down), "..., we are diving, sir!", "..., it is out
+of action, sir!"; text only.
 Mod-pack lines (the two files at the root of OAE's and GWX's speech folder; no data file
 names them, so the situations are *our reading*): SO "Incoming torpedo, sir!" when an
 enemy's torpedo is fired from within 6 km running within 15 degrees of the bearing to the

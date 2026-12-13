@@ -146,6 +146,17 @@ pub enum PointEffectKind {
     ShellSplash,
     /// A fireball with a flash, then a rising cloud of black smoke.
     Explosion,
+    /// A charge going off under water at `position` (which is not moved to the surface): a
+    /// brief, muffled flash, a gas bubble swelling and pulsing (about 4.5 m ×
+    /// strength^(1/3)), then a cloud of bubbles rising to the sea; a shallow one lights a
+    /// patch of the sea above it for an instant (fading with its depth). No fire, nothing
+    /// above the water: the surface's answer is a [`Self::Dome`] and a
+    /// [`Self::WaterColumn`] the caller starts later.
+    UnderwaterBlast,
+    /// The white dome of water thrown up over a blast under water: a mound about 10 m ×
+    /// strength^(1/3) high and 1.5 × as wide that rises in half a second and slumps, then
+    /// a patch of white water spreading and fading on the sea.
+    Dome,
 }
 
 impl PointEffectKind {
@@ -156,6 +167,8 @@ impl PointEffectKind {
             Self::WaterColumn => 26.0,
             Self::ShellSplash => 12.0,
             Self::Explosion => 40.0,
+            Self::UnderwaterBlast => 14.0,
+            Self::Dome => 16.0,
         }
     }
 }

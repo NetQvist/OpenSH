@@ -361,6 +361,16 @@ impl EventLog {
             {
                 one(Report::TransferNotPossible)
             }
+            SimEventKind::PeriscopeStopped {
+                unit,
+                scope,
+                reason,
+                refused,
+            } if player(*unit) => one(Report::PeriscopeStopped {
+                scope: *scope,
+                reason: *reason,
+                refused: *refused,
+            }),
             SimEventKind::AircraftDestroyed { by, .. } if by.is_some_and(player) => {
                 one(Report::AircraftShotDown)
             }

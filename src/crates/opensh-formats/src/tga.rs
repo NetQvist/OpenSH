@@ -167,7 +167,7 @@ pub fn decode_with_header(bytes: &[u8]) -> Result<(Header, Image), FormatError> 
         r.array(pixels, bpp)?
     };
 
-    let alpha = h.alpha_bits() > 0;
+    let alpha = h.alpha_bits() > 0 || (kind == Kind::TrueColor && fourth_byte_used(raw, bpp));
     let mut rgba = vec![0u8; pixels * 4];
     for (i, px) in raw.chunks_exact(bpp).enumerate() {
         let color = match kind {
@@ -217,6 +217,14 @@ enum Kind {
     Grey,
 }
 
+/// Whether 32-bit pixels (`size` 4) carry alpha in their fourth byte although the
+/// descriptor declares no alpha bits: some data files do (particle sprites such as
+/// bubbles and halos, cursors; `notes/formats/tga.md`, "Alpha bits"). A fourth byte that
+/// is zero everywhere is unused padding, and the image is opaque.
+fn fourth_byte_used(stored: &[u8], size: usize) -> bool {
+    size == 4 && stored.chunks_exact(4).any(|p| p[3] != 0)
+}
+
 /// Converts one stored true-colour pixel (BGR / BGRA / 16-bit ARGB1555) to RGBA.
 fn true_color(px: &[u8], alpha: bool) -> [u8; 4] {
     match px.len() {
@@ -247,7 +255,7 @@ fn read_map(r: &mut Reader<'_>, h: &Header) -> Result<Vec<[u8; 4]>, FormatError>
         }
     };
     let data = r.array(h.map_length as usize, entry)?;
-    let alpha = h.alpha_bits() > 0;
+    let alpha = h.alpha_bits() > 0 || fourth_byte_used(data, entry);
     Ok(data
         .chunks_exact(entry)
         .map(|c| true_color(c, alpha))
@@ -306,9 +314,14 @@ mod tests {
         let mut f = header(2, 32, 0x28, 1, 1);
         f.extend_from_slice(&[1, 2, 3, 4]);
         assert_eq!(decode(&f).unwrap().rgba, [3, 2, 1, 4]);
-        let mut f = header(2, 32, 0x20, 1, 1); // no alpha bits: opaque
-        f.extend_from_slice(&[1, 2, 3, 4]);
-        assert_eq!(decode(&f).unwrap().rgba, [3, 2, 1, 255]);
+        // No alpha bits declared, fourth byte zero everywhere: padding, opaque.
+        let mut f = header(2, 32, 0x20, 2, 1);
+        f.extend_from_slice(&[1, 2, 3, 0, 4, 5, 6, 0]);
+        assert_eq!(decode(&f).unwrap().rgba, [3, 2, 1, 255, 6, 5, 4, 255]);
+        // No alpha bits declared, but the fourth byte varies: it is the alpha.
+        let mut f = header(2, 32, 0x20, 2, 1);
+        f.extend_from_slice(&[1, 2, 3, 0, 4, 5, 6, 90]);
+        assert_eq!(decode(&f).unwrap().rgba, [3, 2, 1, 0, 6, 5, 4, 90]);
     }
 
     #[test]

@@ -23,7 +23,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use clap::ValueEnum;
 use glam::{Mat4, Vec3};
-use opensh_app::sinking::{SPRITES, debris_models, load_halves, particle_texture};
+use opensh_app::sinking::{data_sprites, debris_models, load_halves};
 use opensh_assets::{AssetCache, Model, TextureAsset, UnitOptions, load_unit};
 use opensh_render::import::SceneImporter;
 use opensh_render::sinking::{FireSpot, HullBox, HullHalf, ShipLoss, ShipVisual};
@@ -240,12 +240,7 @@ pub fn load(
             roles.extend(std::iter::repeat_n(Role::Debris(k), range.len()));
         }
     }
-    let sprites = SPRITES
-        .iter()
-        .filter_map(|&(sprite, effect, index, mode)| {
-            particle_texture(vfs, cache, effect, index).map(|t| (sprite, t, mode))
-        })
-        .collect::<Vec<_>>();
+    let sprites = data_sprites(vfs, cache);
     eprintln!(
         "sink: hull halves {}, break at z {:.1} m, {} debris kinds, {} data sprites",
         if half_parts.is_empty() {

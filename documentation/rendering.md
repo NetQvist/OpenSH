@@ -719,7 +719,17 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   and rising black smoke lit from below while young; strength ≥ 0.5 also throws 5 × ∛strength
   burning fragments on ballistic arcs (35–75°, 14–26 m/s × ∛strength), each a flame
   trailing black puffs, burning 4–10 s where it falls (`particles::fragments`, *our fit* to
-  the observed C2 break). Funnel: puffs every 0.35 s rising with
+  the observed C2 break). Underwater blast (`particles::underwater_blast`, at the given
+  point, never moved to the surface): a 0.3 s muffled glow (2 × the bubble wide, radiance 12; 120 and 3 × read as a sun under water in the escort stills, under water its
+  own light is not dimmed as daylight is: `effects.wgsl` splits lit and glow), a gas
+  bubble of 4.5 m × ∛strength pulsing with a 0.6 s × ∛strength period and rising
+  1.5 m/s for 2.5 periods, then 48 bubble puffs rising 0.6–1.8 m/s and spreading, bursting
+  at the sea level (`build_with`'s `sea_level`, the ocean's); over a blast shallower than
+  60 m a flat glowing sheet on the sea (half-width (bubble + 1.2 × depth) / 2, radiance
+  25 × e^(−depth / 12 m), 0.4 s): the flash seen from above (*guesses*). Dome
+  (`particles::dome`): a mound of spray 10 m × ∛strength high and 15 m wide rising in
+  0.5 s and slumping by 2.8 s, then white water spreading and fading (e^(−t/5 s)).
+  Funnel: puffs every 0.35 s rising with
   decaying buoyancy, relaxing from the ship's velocity to the wind
   (`x = x_e + w a + (v − w) τ (1 − e^(−a/τ))`, τ = 3 s), √age spread, 45 s life. Fire:
   additive flame tongues living 0.9 + 0.08 × size s and rising at 5 + 0.9 × size m/s (a
@@ -753,7 +763,14 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   tracers).
 - Sprites: six procedural 128² layers (puff, spray, flame, bubbles, glow, foam) with mips,
   made at start-up; the first five can be replaced by data textures
-  (`set_effect_sprite`, e.g. the data's shell splash for spray), the foam heap never is:
+  (`set_effect_sprite`, e.g. the data's shell splash for spray), each drawn by its
+  generator's `Blending` (`opensh_app::sinking::data_sprites`: 0 → `SpriteAlpha::Alpha`,
+  the texture's alpha is the coverage; 1 → `SpriteAlpha::Luminance`, additive, brightness
+  is the coverage; `notes/formats/controllers.md`). The bubble sprite (propeller wash,
+  blasts, torpedo and sinking bubbles) is the particle library's bubble texture; a 32-bit
+  TGA keeps its fourth byte as alpha even when its header declares none
+  (`notes/formats/tga.md`, "Alpha bits"; one mod pack's bubble texture is such a file and
+  drew as squares before). The foam heap is never replaced:
   the hull wash keeps its own shape whatever replaces the spray (a splash column stretched
   along the hull would stand up as a column).
 

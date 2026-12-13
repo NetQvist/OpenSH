@@ -26,6 +26,7 @@ use opensh_sim::EngineOrder;
 use opensh_sim::crew::CrewRefusal;
 use opensh_sim::damage::BoatSystem;
 use opensh_sim::sensors::acoustic::{ContactClass, RangeClass, SoundContactView};
+use opensh_sim::sensors::periscope::{Scope, StopReason};
 use opensh_sim::snapshot::PlayerView;
 
 use crate::messages::{Messages, id};
@@ -283,6 +284,16 @@ pub enum Report {
     DeckClearing(u32),
     /// "Transfer not possible!" (string 721): a refused move on the weapons page.
     TransferNotPossible,
+    /// A periscope order cancelled by a rule (`SimEventKind::PeriscopeStopped`; no data
+    /// string): a raise refused (`refused`) or the scope lowered, and why.
+    PeriscopeStopped {
+        /// Which periscope.
+        scope: opensh_sim::sensors::periscope::Scope,
+        /// Why.
+        reason: opensh_sim::sensors::periscope::StopReason,
+        /// The raise was refused (the mast was down).
+        refused: bool,
+    },
     /// A ship is sinking (the sound man hears it break up).
     ShipSinking,
     /// "Enemy Unit Destroyed" (friendly, neutral): the navigator's log line when a ship is
@@ -522,6 +533,31 @@ pub fn depth_order(ordered: f64, p: &PlayerView) -> Report {
     }
 }
 
+/// Knots per m/s.
+const KNOTS_PER_MS: f64 = 3600.0 / 1852.0;
+
+/// The log text of a cancelled periscope order (our own words: the data has no string for
+/// it). A speed limit is named in knots, so the player knows how slow to go.
+fn periscope_stopped(scope: Scope, reason: StopReason, refused: bool) -> String {
+    let name = match scope {
+        Scope::Attack => "attack periscope",
+        Scope::Observation => "observation periscope",
+    };
+    let action = if refused {
+        format!("Cannot raise the {name}")
+    } else {
+        format!("Lowering the {name}")
+    };
+    match reason {
+        StopReason::TooFast { limit } => {
+            let knots = (limit * KNOTS_PER_MS * 10.0).round() / 10.0;
+            format!("{action}, we are too fast, sir! Slow to {knots} knots or less.")
+        }
+        StopReason::Diving => format!("{action}, we are diving, sir!"),
+        StopReason::Damaged => format!("{action}, it is out of action, sir!"),
+    }
+}
+
 impl Report {
     /// The officer who says it (`None`: a message of the game, not of the crew).
     pub fn role(&self) -> Option<Role> {
@@ -569,6 +605,7 @@ impl Report {
             | Self::AircraftAttacking
             | Self::AircraftShotDown
             | Self::DeckClearing(_)
+            | Self::PeriscopeStopped { .. }
             | Self::StarShell
             | Self::GunMode { .. }
             | Self::SmokeOnHorizon => WatchOfficer,
@@ -805,6 +842,11 @@ impl Report {
             Self::TransferNotPossible => m
                 .text(id::TRANSFER_NOT_POSSIBLE, "Transfer not possible!")
                 .into(),
+            Self::PeriscopeStopped {
+                scope,
+                reason,
+                refused,
+            } => periscope_stopped(scope, reason, refused),
             // fallback: the data has no "ship sinking" string (the voice line exists).
             Self::ShipSinking => "Ship sinking, sir!".into(),
             Self::UnitDestroyed(a) => {
@@ -1002,6 +1044,7 @@ impl Report {
             Self::AircraftShotDown
             | Self::DeckClearing(_)
             | Self::TransferNotPossible
+            | Self::PeriscopeStopped { .. }
             | Self::SonarEcho { .. }
             | Self::FloodingIn(_)
             | Self::CompartmentDestroyed(_)
@@ -1156,6 +1199,21 @@ impl Report {
             Self::AircraftShotDown,
             Self::DeckClearing(25),
             Self::TransferNotPossible,
+            Self::PeriscopeStopped {
+                scope: Scope::Attack,
+                reason: StopReason::TooFast { limit: 3.858 },
+                refused: true,
+            },
+            Self::PeriscopeStopped {
+                scope: Scope::Observation,
+                reason: StopReason::Diving,
+                refused: false,
+            },
+            Self::PeriscopeStopped {
+                scope: Scope::Attack,
+                reason: StopReason::Damaged,
+                refused: true,
+            },
             Self::ShipSinking,
             Self::UnitDestroyed(Allegiance::Enemy),
             Self::UnitDestroyed(Allegiance::Friendly),
@@ -1419,6 +1477,15 @@ mod tests {
             "CE: Rudder 15 degrees to port!"
         );
         assert_eq!(Report::Rudder(-40).text(&m), "CE: Hard to port");
+        assert_eq!(
+            Report::PeriscopeStopped {
+                scope: Scope::Attack,
+                reason: StopReason::TooFast { limit: 3.8583 },
+                refused: true,
+            }
+            .text(&m),
+            "WO: Cannot raise the attack periscope, we are too fast, sir! Slow to 7.5 knots or less."
+        );
         assert_eq!(
             Report::BatteryLow(20).text(&m),
             "CE: Battery down to 20%, sir!"

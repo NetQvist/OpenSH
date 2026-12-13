@@ -4,7 +4,7 @@
 
 use glam::DVec3;
 use opensh_sim::physics::{HullDims, Propulsion, ShipParams, SubmarineParams};
-use opensh_sim::sensors::periscope::{FALLBACK_EXT_TIME, MastSpec, Scope};
+use opensh_sim::sensors::periscope::{FALLBACK_EXT_TIME, MastSpec, Scope, StopReason};
 use opensh_sim::state::ClassParams;
 use opensh_sim::weapons::KNOT;
 use opensh_sim::{
@@ -324,6 +324,12 @@ fn damaged_periscope_stays_down_and_speed_limit_lowers_it() {
     run(&mut state, 10.0, &mut events);
     let p = Snapshot::capture(&state).player.unwrap();
     assert!(!p.periscopes[0].working && p.periscopes[0].extension == 0.0);
+    // The refused raise is reported once, so the player knows why.
+    assert_eq!(
+        stops(&events),
+        vec![(Scope::Attack, StopReason::Damaged, true)]
+    );
+    events.clear();
     // The observation periscope still works.
     step(
         &mut state,
@@ -338,8 +344,9 @@ fn damaged_periscope_stays_down_and_speed_limit_lowers_it() {
     );
     run(&mut state, 10.0, &mut events);
     assert!(Snapshot::capture(&state).player.unwrap().periscopes[1].sees);
-    // A data set's speed limit (OAE: 7 kn) lowers it above that speed.
-    state.tuning.periscope_max_speed = Some(2.0 * KNOT);
+    // A data set's speed limit (OAE: 7.5 kn) lowers it above that speed, and says so.
+    let limit = 2.0 * KNOT;
+    state.tuning.periscope_max_speed = Some(limit);
     run(&mut state, 10.0, &mut events);
     let m = state
         .sensors
@@ -347,6 +354,30 @@ fn damaged_periscope_stays_down_and_speed_limit_lowers_it() {
         .mast(boat, Scope::Observation)
         .unwrap();
     assert_eq!(m.extension, 0.0);
+    let too_fast = StopReason::TooFast { limit };
+    assert_eq!(stops(&events), vec![(Scope::Observation, too_fast, false)]);
+    // A raise while too fast is refused, once per order.
+    events.clear();
+    state.damage.set_equipment_health(boat, 0, 1.0);
+    step(&mut state, &[scope(boat, true)], &mut events);
+    run(&mut state, 5.0, &mut events);
+    assert_eq!(stops(&events), vec![(Scope::Attack, too_fast, true)]);
+}
+
+/// The player's cancelled periscope orders: (scope, reason, refused).
+fn stops(events: &[SimEvent]) -> Vec<(Scope, StopReason, bool)> {
+    events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::PeriscopeStopped {
+                scope,
+                reason,
+                refused,
+                ..
+            } => Some((scope, reason, refused)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// OAE's patch settings (the OAE pack's patch settings file, supplied by the owner

@@ -319,6 +319,55 @@ fn after_one_charge(depth: f64, offset: f64, charge_depth: f64) -> (f64, Vec<Sim
     (w.state.damage.integrity(w.boat), w.events)
 }
 
+#[test]
+fn a_charge_goes_off_at_its_set_depth_after_sinking_there() {
+    // No boat near (it is 3 km off): the charge sinks undisturbed at the data's 3 m/s.
+    let params = DepthChargeParams {
+        depth_precision: 0.0,
+        ..DepthChargeParams::default()
+    };
+    for setting in [10.0, 25.0, 50.0, 100.0, 150.0] {
+        let mut w = World::new(at(0.0, 3000.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
+        let mut events = Vec::new();
+        let start = w.state.tick.seconds();
+        asw::launch(
+            &mut w.state,
+            w.escort,
+            DVec3::new(0.0, 0.0, 0.0),
+            setting,
+            &params,
+            0,
+            &mut events,
+        );
+        w.events.clear();
+        let t = w
+            .run_until(setting / params.fall_speed + 5.0, |w| {
+                w.events
+                    .iter()
+                    .any(|e| matches!(e.kind, SimEventKind::DepthChargeDetonated { .. }))
+            })
+            .expect("it went off");
+        let position = w
+            .events
+            .iter()
+            .find_map(|e| match e.kind {
+                SimEventKind::DepthChargeDetonated { position, .. } => Some(position),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            -position.y, setting,
+            "detonation depth at setting {setting}"
+        );
+        let dt = 1.0 / 20.0;
+        let sink = setting / params.fall_speed;
+        assert!(
+            (t - sink).abs() <= dt + 1e-9,
+            "{setting} m: went off after {t} s, sinking takes {sink} s (from {start})"
+        );
+    }
+}
+
 /// Integrity, the strongest jolt and the largest roll of a boat at 60 m after one charge
 /// of `params` (precision 0) at its keel depth, `offset` m to the side.
 fn jolted(params: &DepthChargeParams, offset: f64) -> (f64, f64, f64) {

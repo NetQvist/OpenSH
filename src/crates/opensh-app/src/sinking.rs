@@ -174,6 +174,40 @@ pub fn debris_models(vfs: &Vfs, cache: &mut AssetCache) -> Vec<Model> {
         .collect()
 }
 
+/// `BitmapParticles[index]` of the particle library's generator `effect`: its material
+/// and its `Blending` value (`notes/formats/controllers.md`).
+fn bitmap_particle(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    effect: &str,
+    index: usize,
+) -> Option<(ObjectId, Option<i32>)> {
+    let scene = cache.scene(vfs, PARTICLE_LIBRARY).ok()?;
+    let node = scene.node_by_name(effect)?;
+    scene.controllers_of(node.id).find_map(|c| {
+        if !c.class.ends_with("ParticleGenerator") {
+            return None;
+        }
+        let body = controllers::decode(c).ok()?;
+        let items = body.tree()?.get("BitmapParticles")?.as_array()?;
+        let item = items.get(index)?;
+        let blending = item.get("Blending").and_then(|v| v.as_i32());
+        Some((item.get("Material")?.as_id()?, blending))
+    })
+}
+
+/// How a bitmap particle's `Blending` value draws its texture: 1 adds it (the additive
+/// fire, flash and spray sprites, their textures named `*_add`), 0 blends it by the
+/// texture's alpha (smoke, bubbles, oil; `notes/formats/controllers.md`, "Blending").
+/// Other values are unknown (`None`).
+pub fn sprite_alpha_of_blending(blending: i32) -> Option<SpriteAlpha> {
+    match blending {
+        0 => Some(SpriteAlpha::Alpha),
+        1 => Some(SpriteAlpha::Luminance),
+        _ => None,
+    }
+}
+
 /// The texture of `BitmapParticles[index]` of the particle library's generator `effect`
 /// (its material in the library's material file), if the data set has it.
 pub fn particle_texture(
@@ -182,16 +216,7 @@ pub fn particle_texture(
     effect: &str,
     index: usize,
 ) -> Option<Arc<TextureAsset>> {
-    let scene = cache.scene(vfs, PARTICLE_LIBRARY).ok()?;
-    let node = scene.node_by_name(effect)?;
-    let material = scene.controllers_of(node.id).find_map(|c| {
-        if !c.class.ends_with("ParticleGenerator") {
-            return None;
-        }
-        let body = controllers::decode(c).ok()?;
-        let items = body.tree()?.get("BitmapParticles")?.as_array()?;
-        items.get(index)?.get("Material")?.as_id()
-    })?;
+    let (material, _) = bitmap_particle(vfs, cache, effect, index)?;
     for path in [MATERIAL_LIBRARY, PARTICLE_LIBRARY] {
         let Ok(lib) = cache.scene(vfs, path) else {
             continue;
@@ -207,8 +232,21 @@ pub fn particle_texture(
     None
 }
 
-/// The sprites from the data: (sprite, generator, bitmap index, alpha mode). Smoke from
-/// the big ship fire's smoke, flames from burning oil, bubbles from the sinking bubbles.
+/// How the data draws `BitmapParticles[index]` of `effect` (its `Blending`), if the data
+/// set has the generator and a known value.
+pub fn particle_alpha(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    effect: &str,
+    index: usize,
+) -> Option<SpriteAlpha> {
+    let (_, blending) = bitmap_particle(vfs, cache, effect, index)?;
+    sprite_alpha_of_blending(blending?)
+}
+
+/// The sprites from the data: (sprite, generator, bitmap index, alpha mode when the data
+/// does not say). Smoke from the big ship fire's smoke, flames from burning oil, bubbles
+/// (the propeller wash and sinking ships) from the sinking bubbles.
 pub const SPRITES: [(EffectSprite, &str, usize, SpriteAlpha); 3] = [
     (EffectSprite::Smoke, "#Smoke_big", 0, SpriteAlpha::Alpha),
     (
@@ -228,12 +266,15 @@ pub const SPRITES: [(EffectSprite, &str, usize, SpriteAlpha); 3] = [
 /// A data texture for one of the renderer's particle sprites.
 pub type DataSprite = (EffectSprite, Arc<TextureAsset>, SpriteAlpha);
 
-/// The [`SPRITES`] the data set has.
+/// The [`SPRITES`] the data set has, each drawn the way its generator's `Blending` asks
+/// (the table's mode when the data gives none).
 pub fn data_sprites(vfs: &Vfs, cache: &mut AssetCache) -> Vec<DataSprite> {
     SPRITES
         .iter()
-        .filter_map(|&(sprite, effect, index, mode)| {
-            particle_texture(vfs, cache, effect, index).map(|t| (sprite, t, mode))
+        .filter_map(|&(sprite, effect, index, fallback)| {
+            let texture = particle_texture(vfs, cache, effect, index)?;
+            let mode = particle_alpha(vfs, cache, effect, index).unwrap_or(fallback);
+            Some((sprite, texture, mode))
         })
         .collect()
 }
@@ -268,6 +309,13 @@ mod tests {
             transform: Mat4::IDENTITY,
             mesh: Arc::new(mesh),
         }
+    }
+
+    #[test]
+    fn blending_picks_the_sprite_alpha() {
+        assert_eq!(sprite_alpha_of_blending(0), Some(SpriteAlpha::Alpha));
+        assert_eq!(sprite_alpha_of_blending(1), Some(SpriteAlpha::Luminance));
+        assert_eq!(sprite_alpha_of_blending(7), None);
     }
 
     #[test]

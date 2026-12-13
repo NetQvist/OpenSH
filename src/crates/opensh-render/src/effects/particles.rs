@@ -323,6 +323,163 @@ pub(crate) fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec
     }
 }
 
+/// Radius of the gas bubble of a blast under water at strength 1 (m). *Guess* in the
+/// spirit of the usual bubble scaling (radius ∝ (charge / (depth + 10 m))^(1/3)): about
+/// 4.5 m for a torpedo warhead at a few tens of metres.
+const BLAST_BUBBLE: f32 = 4.5;
+/// Pulse period of that bubble at strength 1 (s; *guess*, same scaling).
+const BLAST_PULSE: f32 = 0.6;
+/// Below this depth a blast lights no patch of the sea above it (m). *Guess.*
+const BLAST_PATCH_DEPTH: f32 = 60.0;
+/// Depth over which the patch's light falls by e (m; *guess*: light from the flash
+/// scattered on its way up, more than the clear-water extinction).
+const BLAST_PATCH_FADE: f32 = 12.0;
+
+/// A blast under water (`PointEffectKind::UnderwaterBlast`): flash, pulsing gas bubble,
+/// rising bubble cloud, and for a shallow one a lit patch on the sea at `sea` (the sea
+/// level, render frame; `None`: no sea, no patch, bubbles unbounded).
+pub(crate) fn underwater_blast(
+    e: &PointEffect,
+    density: f32,
+    sea: Option<f32>,
+    out: &mut Vec<Particle>,
+) {
+    let c = e.strength.max(1e-3).cbrt();
+    let base = e.position;
+    let (seed, age) = (e.seed, e.age);
+    let radius = BLAST_BUBBLE * c;
+    let period = BLAST_PULSE * c;
+    let depth = sea.map(|s| s - base.y);
+    // The flash: brief and muffled by the water round it (orange-white, no fireball).
+    if age < 0.3 {
+        let mut p = Particle::new(base, 2.0 * radius, SpriteLayer::Glow);
+        p.albedo = Vec3::ZERO;
+        p.emissive = Vec3::new(1.0, 0.82, 0.55) * 12.0 * (-age / 0.06).exp();
+        p.occlusion = 0.0;
+        out.push(p);
+    }
+    // The gas bubble: swells to its radius, collapses, swells again weaker, then breaks
+    // up into the cloud; it migrates upwards as it pulses.
+    let bubble_life = 2.5 * period;
+    if age < bubble_life {
+        let pulse = (std::f32::consts::PI * age / period).sin().abs();
+        let r = radius * (0.15 + 0.85 * pulse * (-age / (1.2 * period)).exp());
+        let centre = base + Vec3::Y * (1.5 * age);
+        for j in 0..scaled(28, density) {
+            let dir = random_dir(seed ^ 0x6275_6262, j, 0);
+            let mut p = Particle::new(centre + dir * r, 0.9 * r.max(0.4), SpriteLayer::Bubble);
+            p.albedo = Vec3::splat(0.8);
+            p.opacity = 0.7 * (1.0 - smoothstep(0.7 * bubble_life, bubble_life, age));
+            p.extinction = 0.15;
+            p.forward = 0.3;
+            p.rotation = TAU * rand3(seed ^ 0x6275_6262, j, 3);
+            out.push(p);
+        }
+    }
+    // The bubble cloud: what the gas breaks into, rising and spreading, gone at the sea.
+    for j in 0..scaled(48, density) {
+        let r = |k| rand3(seed ^ 0x636c_6f75, j, k);
+        let t = age - (1.5 + r(0)) * period;
+        if t <= 0.0 {
+            continue;
+        }
+        let start = random_dir(seed ^ 0x636c_6f75, j, 1) * (0.8 * radius * r(2).cbrt());
+        let rise = (0.6 + 1.2 * r(3)) * t + 1.5 * bubble_life;
+        let spread = horizontal(start).normalize_or_zero() * (0.3 * t);
+        let mut pos = base + start + spread + Vec3::Y * rise;
+        let size = c * (1.2 + 1.3 * r(4)) * (1.0 + 0.15 * t);
+        let mut fade = 1.0 - smoothstep(6.0, 10.0 + 2.0 * r(5), t);
+        if let Some(s) = sea {
+            // Bubbles reaching the sea burst there.
+            let top = s - 0.5 * size;
+            fade *= 1.0 - smoothstep(top - 1.5, top, pos.y);
+            pos.y = pos.y.min(top);
+        }
+        let mut p = Particle::new(pos, size, SpriteLayer::Bubble);
+        p.albedo = Vec3::splat(0.78);
+        p.opacity = 0.5 * smoothstep(0.0, 0.3, t) * fade;
+        p.extinction = 0.15;
+        p.forward = 0.3;
+        p.rotation = TAU * r(6);
+        out.push(p);
+    }
+    // The flash seen from above: the sea over a shallow blast lights up for an instant,
+    // a pale green-white patch about as wide as the blast is deep.
+    if let (Some(s), Some(d)) = (sea, depth)
+        && (0.0..BLAST_PATCH_DEPTH).contains(&d)
+        && age < 0.4
+    {
+        let half = 0.5 * (radius + 1.2 * d);
+        let mut p = Particle::new(Vec3::new(base.x, s + 0.5, base.z), 2.0, SpriteLayer::Glow);
+        p.albedo = Vec3::ZERO;
+        p.emissive =
+            Vec3::new(0.75, 1.0, 0.85) * 25.0 * (-d / BLAST_PATCH_FADE).exp() * (-age / 0.1).exp();
+        p.occlusion = 0.0;
+        p.streak = Vec3::X * half;
+        p.sheet = Vec3::Z * half;
+        out.push(p);
+    }
+}
+
+/// The white dome over a blast under water (`PointEffectKind::Dome`): a mound of white
+/// water that rises in half a second and slumps, then white water spreading on the sea.
+pub(crate) fn dome(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Particle>) {
+    let c = e.strength.max(1e-3).cbrt();
+    let base = e.position;
+    let (seed, age) = (e.seed, e.age);
+    let height = 10.0 * c;
+    let radius = 15.0 * c;
+    // The mound: rises (0.5 s), holds and slumps back over about 2 s.
+    let lift = smoothstep(0.0, 0.5, age) * (1.0 - smoothstep(0.8, 2.8, age));
+    if lift > 0.0 {
+        for j in 0..scaled(60, density) {
+            let r = |k| rand3(seed ^ 0x646f_6d65, j, k);
+            let q = r(0).sqrt();
+            let ang = TAU * r(1);
+            // Spreads a little as it rises and falls.
+            let reach = radius * q * (0.7 + 0.3 * smoothstep(0.0, 2.5, age));
+            let y = height * lift * (1.0 - q * q);
+            let size = c * (3.0 + 2.5 * r(2)) * (1.0 - 0.4 * q);
+            let mut p = Particle::new(
+                base + Vec3::new(ang.cos(), 0.0, ang.sin()) * reach + Vec3::Y * y,
+                size,
+                SpriteLayer::Spray,
+            );
+            p.albedo = Vec3::splat(0.86);
+            p.opacity = 0.85 * lift.sqrt();
+            p.extinction = 0.15;
+            p.forward = 0.5;
+            p.rotation = TAU * r(3);
+            out.push(p);
+        }
+    }
+    // White water left on the sea, spreading and fading.
+    for j in 0..scaled(24, density) {
+        let r = |k| rand3(seed ^ 0x7768_6974, j, k);
+        let t = age - 0.6;
+        if t <= 0.0 {
+            continue;
+        }
+        let ang = TAU * (j as f32 + 0.5 * r(0)) / 24.0;
+        let reach = radius * (0.2 + 0.8 * r(1)) * (1.0 + 0.6 * (1.0 - (-t / 4.0).exp()));
+        let pos = base
+            + Vec3::new(ang.cos(), 0.0, ang.sin()) * reach
+            + Vec3::Y * (0.5 * c)
+            + wind * (0.2 * t);
+        let mut p = Particle::new(
+            pos,
+            c * (5.0 + 4.0 * r(2)) * (1.0 + 0.1 * t),
+            SpriteLayer::Puff,
+        );
+        p.albedo = Vec3::splat(0.85);
+        p.opacity = 0.5 * smoothstep(0.0, 0.5, t) * (-t / 5.0).exp();
+        p.extinction = 0.12;
+        p.forward = 0.4;
+        p.rotation = TAU * r(3);
+        out.push(p);
+    }
+}
+
 /// Explosions at least this strong throw burning wreckage.
 pub(crate) const FRAGMENT_STRENGTH: f32 = 0.5;
 
@@ -701,11 +858,13 @@ pub(crate) fn build(
         density,
         camera,
         lighting,
+        None,
     )
 }
 
 /// [`build`] with extra groups of ready-made particles (gunfire and air combat,
-/// `crate::combat`), each shaded as one group.
+/// `crate::combat`), each shaded as one group, and the sea level (render frame; blasts
+/// under water light the sea above them and their bubbles burst there).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_with(
     state: &EffectsState,
@@ -716,6 +875,7 @@ pub(crate) fn build_with(
     density: f32,
     camera: Vec3,
     lighting: &Lighting,
+    sea_level: Option<f32>,
 ) -> Vec<ParticleRaw> {
     let wind = horizontal(state.wind);
     let sun = lighting.direction_to_sun.try_normalize().unwrap_or(Vec3::Y);
@@ -773,6 +933,10 @@ pub(crate) fn build_with(
                 &mut group,
             ),
             PointEffectKind::Explosion => explosion(e, density, wind, &mut group),
+            PointEffectKind::UnderwaterBlast => {
+                underwater_blast(e, density, sea_level, &mut group);
+            }
+            PointEffectKind::Dome => dome(e, density, wind, &mut group),
         }
         flush(&mut group, &mut particles);
     }
@@ -925,6 +1089,79 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn a_blast_under_water_stays_there_and_lights_the_sea_only_when_shallow() {
+        let blast = |depth: f32, age: f32| {
+            let e = PointEffect {
+                kind: PointEffectKind::UnderwaterBlast,
+                position: Vec3::new(10.0, 2.0 - depth, -50.0),
+                age,
+                strength: 0.5,
+                seed: 4,
+            };
+            let mut out = Vec::new();
+            underwater_blast(&e, 1.0, Some(2.0), &mut out);
+            out
+        };
+        let glowing =
+            |ps: &[Particle]| ps.iter().filter(|p| p.emissive.max_element() > 0.0).count();
+        for depth in [10.0, 40.0, 120.0] {
+            for age in [0.02, 0.5, 2.0, 6.0, 12.0] {
+                let ps = blast(depth, age);
+                // Nothing above the sea but the lit patch (a flat sheet on it), and no fire.
+                for p in &ps {
+                    let sheet = p.sheet != Vec3::ZERO;
+                    assert!(
+                        sheet || p.pos.y + 0.5 * p.size <= 2.0 + 1e-3,
+                        "{depth} m, {age} s"
+                    );
+                    assert!(p.layer != SpriteLayer::Flame);
+                }
+                if age > 0.4 {
+                    assert_eq!(glowing(&ps), 0, "the flash is brief");
+                }
+            }
+            // The flash: at the blast, plus a patch on the sea when shallow.
+            let first = blast(depth, 0.02);
+            let patch = first.iter().find(|p| p.sheet != Vec3::ZERO);
+            assert_eq!(patch.is_some(), depth < BLAST_PATCH_DEPTH, "{depth} m");
+            if let Some(p) = patch {
+                assert!((p.pos.y - 2.5).abs() < 1e-4);
+            }
+        }
+        // The patch dims with depth.
+        let patch = |d| {
+            blast(d, 0.02)
+                .into_iter()
+                .find(|p| p.sheet != Vec3::ZERO)
+                .unwrap()
+                .emissive
+                .y
+        };
+        assert!(patch(10.0) > 3.0 * patch(40.0));
+        // Bubbles have risen after a few seconds.
+        let mean_y = |ps: &[Particle]| ps.iter().map(|p| p.pos.y).sum::<f32>() / ps.len() as f32;
+        assert!(mean_y(&blast(40.0, 6.0)) > mean_y(&blast(40.0, 1.0)) + 3.0);
+    }
+
+    #[test]
+    fn a_dome_rises_and_slumps_on_the_sea() {
+        let top = |age: f32| {
+            let e = PointEffect {
+                kind: PointEffectKind::Dome,
+                position: Vec3::ZERO,
+                age,
+                strength: 0.5,
+                seed: 4,
+            };
+            let mut out = Vec::new();
+            dome(&e, 1.0, Vec3::ZERO, &mut out);
+            out.iter().map(|p| p.pos.y).fold(0.0, f32::max)
+        };
+        assert!(top(0.6) > 6.0, "{}", top(0.6));
+        assert!(top(4.0) < 3.0, "{}", top(4.0));
     }
 
     #[test]

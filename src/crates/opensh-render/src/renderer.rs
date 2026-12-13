@@ -1597,6 +1597,7 @@ impl Renderer {
                 fx.particle_density,
                 camera.position,
                 lighting,
+                ocean.then(|| self.ocean.sea_level()).flatten(),
             )
         } else {
             Vec::new()

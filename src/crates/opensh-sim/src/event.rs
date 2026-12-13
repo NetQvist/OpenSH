@@ -392,6 +392,19 @@ pub enum SimEventKind {
         /// The order.
         command: crate::command::Command,
     },
+    /// A periscope order of the player's boat was cancelled by a rule (`sensors::periscope`):
+    /// a raise refused (the mast was down) or a raised periscope lowered. Once per
+    /// cancelled order; the game tells the player why.
+    PeriscopeStopped {
+        /// The unit.
+        unit: UnitId,
+        /// Which periscope.
+        scope: crate::sensors::periscope::Scope,
+        /// Why.
+        reason: crate::sensors::periscope::StopReason,
+        /// The mast was fully down: the raise was refused rather than the scope lowered.
+        refused: bool,
+    },
     /// Something the player should see: the game lowers time compression to at most
     /// `max_compression` (ADR 0010; `crate::attention`).
     Attention {

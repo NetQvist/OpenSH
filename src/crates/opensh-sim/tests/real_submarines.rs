@@ -348,3 +348,100 @@ fn real_periscope_head_at_periscope_depth() {
         assert!(viic, "stock VIIC not checked");
     }
 }
+
+/// Every submarine class (stock, OAE, GWX), held at its periscope depth
+/// stopped as the player's boat: an order raises both scopes fully in about their
+/// `ext_time` (± 0.2 s; a class without tower data the fallback's), no rule cancels it, and
+/// the raised attack head clears the calm water (owner's report
+/// 2026-12-13: "can't raise the periscope on a XXI": the pack's periscope speed limit; the
+/// game now says so, `simulation.md` "Periscopes").
+#[test]
+#[ignore]
+fn real_periscopes_rise_on_every_boat() {
+    use opensh_sim::sensors::periscope::{MastSpec, Scope};
+    use opensh_sim::{Body, Command, Order, Side, SimEventKind, SimState, TICKS_PER_SECOND, step};
+    let dt = 1.0 / f64::from(TICKS_PER_SECOND);
+    let mut checked = 0;
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        for entry in catalog.entries() {
+            if entry.kind != UnitKind::Submarine {
+                continue;
+            }
+            let name = &entry.class_name;
+            let Ok(class) = catalog.load(&vfs, name) else {
+                continue;
+            };
+            let ClassParams::Submarine(p) = class.params.clone() else {
+                continue;
+            };
+            // Without tower data (OAE's Type XIV, foreign boats) both scopes use the
+            // fallback figures (5 m in 10 s).
+            let masts = p.masts.map(|m| m.unwrap_or(MastSpec::FALLBACK));
+            if p.masts[0].is_none() {
+                println!("{label} {name}: no periscope data, fallback");
+            }
+            let mut s = SimState::new(7);
+            let c = s.add_class(class);
+            let d = &p.depths;
+            let mut body = Body::default();
+            body.position.y = -d.reference_depth(d.periscope);
+            let id = s.spawn("u", UnitKind::Submarine, Side::Axis, c, true, body);
+            let order = |command| Order { unit: id, command };
+            let scopes = Scope::ALL;
+            let mut orders = vec![order(Command::Depth(d.periscope))];
+            orders.extend(scopes.iter().map(|&scope| {
+                order(Command::Periscope {
+                    scope,
+                    extension: 1.0,
+                })
+            }));
+            let mut events = Vec::new();
+            step(&mut s, &orders, &mut events);
+            let mut full = [None::<f64>; 2];
+            let mut t = dt;
+            while t < 40.0 && scopes.iter().any(|sc| full[sc.index()].is_none()) {
+                step(&mut s, &[], &mut events);
+                t += dt;
+                for &sc in &scopes {
+                    let m = s.sensors.periscopes.mast(id, sc).unwrap();
+                    if full[sc.index()].is_none() && m.extension >= 1.0 {
+                        full[sc.index()] = Some(t);
+                    }
+                }
+            }
+            assert!(
+                !events
+                    .iter()
+                    .any(|e| matches!(e.kind, SimEventKind::PeriscopeStopped { .. })),
+                "{label} {name}: periscope order cancelled"
+            );
+            let view = opensh_sim::Snapshot::capture(&s).player.unwrap().periscopes;
+            for &sc in &scopes {
+                let spec = masts[sc.index()];
+                let took = full[sc.index()]
+                    .unwrap_or_else(|| panic!("{label} {name} {sc:?}: not fully raised"));
+                println!(
+                    "{label} {name} {sc:?}: {:.1} m up in {took:.2} s (data {:.1} s), head \
+                     {:.2} m above the water at keel {:.1} m",
+                    spec.travel,
+                    spec.ext_time,
+                    view[sc.index()].head_height,
+                    p.keel_depth(&s.bodies[id.index()]),
+                );
+                assert!(
+                    (took - spec.ext_time).abs() <= 0.2,
+                    "{label} {name} {sc:?}: {took:.2} s, data {}",
+                    spec.ext_time
+                );
+            }
+            assert!(
+                view[0].head_height > 0.0 && view[0].sees,
+                "{label} {name}: attack head {:.2}",
+                view[0].head_height
+            );
+            checked += 1;
+        }
+    }
+    println!("{checked} boats checked");
+}
