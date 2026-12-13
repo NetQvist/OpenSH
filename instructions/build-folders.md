@@ -13,6 +13,9 @@ under "Keep".
   rebuilds dependencies from the cache in seconds. It trims itself to its cap.
 - **Agents** build in `$OPENSH_BUILD/<task>` (`CARGO_TARGET_DIR`) when they must not block
   others; otherwise in the default `src/target`.
+- **Every git worktree gets its own target folder,** deleted with the worktree. Two trees
+  at different revisions sharing one target folder leave stale fingerprints that break the
+  other tree's build (missing modules) until a full clean.
 - **Commit check:** the coordinator's clean copy is always the same folder
   (`tools/local/wtc`) with the same target (`$OPENSH_BUILD/check`), so our own crates rebuild
   only what changed. Incremental compilation is off there (`CARGO_INCREMENTAL=0`).

@@ -72,4 +72,10 @@ Existing oversized files are split by the structure refactor; do not add to them
   a scratch struct and clear them (`opensh-render` `FrameScratch`), refill owned copies of
   inputs in place (`refill`), and share data that changes rarely by `Arc` (a snapshot's unit
   texts, the career board's radio log) instead of cloning it each time.
+- An optimisation keeps each system's input contract. Before narrowing what a system reads
+  (for example only the events the step itself added, `events[first..]`), check what its
+  callers and tests feed it: the damage and fire tests queue this tick's hits before the
+  step, so those systems read every event of the tick. A behaviour-identity check (mission
+  hashes) must also run the unit and integration tests, which set up states a mission
+  never does.
 - Measured costs and timing tests: `test-speed.md`.
