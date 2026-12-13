@@ -288,8 +288,7 @@ impl Screen for SingleMissionMenu {
         match text_of(cx, *id) {
             Some(strings::SINGLE_MISSIONS) => Nav::Push(Box::new(SingleMissions::default())),
             Some(strings::SAVED_MISSIONS) => {
-                cx.emit(Action::NotAvailable("saved missions"));
-                Nav::Stay
+                Nav::Push(Box::new(super::saves::LoadSaves::default()))
             }
             _ => Nav::Stay,
         }

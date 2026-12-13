@@ -8,7 +8,15 @@
 //! - `[orders]`: the next patrol's orders (absent once the career is over); a career save
 //!   is always made in base, so a load resumes at the start of the next patrol;
 //! - `[patrol <n>]`: one per patrol done, with `Kill<k>` lines
-//!   `time|class|name|kind|side|tonnage|renown`.
+//!   `time|class|name|kind|side|tonnage|renown`;
+//! - `[fit]`: the boat's tower, guns and equipment (`Tower`, `M01`.., the data's slot keys
+//!   `Radar`.. with string ids);
+//! - `[barracks]` (tier, next id, promotions and medals to hand out), `[man <id>]` per crewman
+//!   and `[recruit <id>]` per man in base;
+//! - `[awards]` (`Decoration<k>=index|time`) and `[log]` (`Entry<k>=time|kind|fields`).
+//!
+//! The parts after `[patrol <n>]` are optional: a career without them gets the year's
+//! default fit and a starting crew from the data (`CareerData::complete`).
 //!
 //! Format 1 is the base version (ADR 0021, "Development phase"): the layout may still change
 //! without a new format until versioning starts. Career files from older development builds
@@ -25,9 +33,13 @@ use std::path::Path;
 use opensh_save::{DocSection, Kind, SaveDoc, Schema};
 pub use opensh_save::{SaveError, SaveProfile};
 
+use crate::awards::Decoration;
+use crate::barracks::{Barracks, Crewman, Medal, Tokens};
 use crate::career::{
-    Career, CareerEnd, CrewCount, Kill, KillKind, KillSide, PatrolOrders, PatrolRecord,
+    Career, CareerEnd, CrewCount, Kill, KillKind, KillSide, LogEntry, LogEvent, PatrolOrders,
+    PatrolRecord,
 };
+use crate::refit::{BoatFit, GunPos, Slot};
 use crate::time::CampaignTime;
 
 /// The save format this build writes and the newest it reads (the base version).
@@ -101,6 +113,10 @@ pub fn to_doc(c: &Career) -> SaveDoc {
                 .collect::<String>(),
         )
         .set("Seed", c.seed)
+        .set("RefitDays", c.refit_days)
+        .set("Arrived", iso(c.arrived))
+        .set("FlotillaSince", iso(c.flotilla_since))
+        .set("Planned", iso(c.planned))
         .set("Patrols", c.patrols.len())
         .set(
             "Ended",
@@ -143,7 +159,246 @@ pub fn to_doc(c: &Career) -> SaveDoc {
             s.set(&format!("Kill{k}"), kill_line(kill));
         }
     }
+    fit_to_doc(&c.fit, doc.section_mut("fit"));
+    barracks_to_doc(&c.barracks, &mut doc);
+    let a = doc.section_mut("awards");
+    for (k, d) in c.decorations.iter().enumerate() {
+        a.set(
+            &format!("Decoration{k}"),
+            format!("{}|{}", d.index, iso(d.at)),
+        );
+    }
+    let l = doc.section_mut("log");
+    for (k, e) in c.log.iter().enumerate() {
+        l.set(&format!("Entry{k}"), log_line(e));
+    }
     doc
+}
+
+fn fit_to_doc(f: &BoatFit, s: &mut DocSection) {
+    if let Some(t) = f.tower {
+        s.set("Tower", t);
+    }
+    for (p, g) in &f.guns {
+        s.set(p.key(), g);
+    }
+    for (slot, v) in &f.equipment {
+        s.set(slot.key(), v);
+    }
+}
+
+fn fit_from_doc(s: &DocSection) -> BoatFit {
+    let mut f = BoatFit {
+        tower: s.parse_opt("Tower").ok().flatten(),
+        ..BoatFit::default()
+    };
+    for (k, v) in s.entries() {
+        if let Some(p) = GunPos::from_key(k)
+            && let Ok(g) = v.trim().parse()
+        {
+            f.guns.insert(p, g);
+        } else if let Some(slot) = Slot::from_key(k)
+            && let Ok(i) = v.trim().parse()
+        {
+            f.equipment.insert(slot, i);
+        }
+    }
+    f
+}
+
+fn list<T: std::fmt::Display>(v: &[T]) -> String {
+    v.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn parse_list<T: std::str::FromStr>(v: Option<&str>) -> Vec<T> {
+    v.unwrap_or("")
+        .split(',')
+        .filter_map(|x| x.trim().parse().ok())
+        .collect()
+}
+
+fn man_to_doc(m: &Crewman, s: &mut DocSection) {
+    s.set("Name", clean(&m.name))
+        .set("Grade", m.grade)
+        .set("Experience", m.experience)
+        .set("Patrols", m.patrols)
+        .set("Qualifications", list(&m.qualifications))
+        .set(
+            "Medals",
+            list(&m.medals.iter().map(|x| x.code()).collect::<Vec<_>>()),
+        )
+        .set("Compartment", m.compartment)
+        .set("Wounded", u8::from(m.wounded))
+        .set("HpBonus", m.hp_bonus)
+        .set("MoraleBonus", m.morale_bonus)
+        .set("FatigueBonus", m.fatigue_bonus)
+        .set(
+            "QualifiedAt",
+            m.qualified_at.map_or(String::new(), |p| p.to_string()),
+        )
+        .set("Head", m.head);
+}
+
+fn man_from_doc(id: u32, s: &DocSection) -> Crewman {
+    Crewman {
+        id,
+        name: s.get("Name").unwrap_or("").to_string(),
+        grade: or(s, "Grade", 0),
+        experience: or(s, "Experience", 0.0),
+        patrols: or(s, "Patrols", 0),
+        qualifications: parse_list(s.get("Qualifications")),
+        medals: parse_list::<u8>(s.get("Medals"))
+            .into_iter()
+            .filter_map(Medal::from_code)
+            .collect(),
+        compartment: or(s, "Compartment", -1),
+        wounded: or(s, "Wounded", 0u8) != 0,
+        hp_bonus: or(s, "HpBonus", 0.0),
+        morale_bonus: or(s, "MoraleBonus", 0.0),
+        fatigue_bonus: or(s, "FatigueBonus", 0.0),
+        qualified_at: s.parse_opt("QualifiedAt").ok().flatten(),
+        head: or(s, "Head", 0),
+    }
+}
+
+fn barracks_to_doc(b: &Barracks, doc: &mut SaveDoc) {
+    doc.section_mut("barracks")
+        .set("Tier", b.tier)
+        .set("NextId", b.next_id)
+        .set("Promotions", b.tokens.promotions)
+        .set(
+            "Medals",
+            b.tokens
+                .medals
+                .iter()
+                .map(|(m, n)| format!("{}x{n}", m.code()))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+    for m in &b.men {
+        man_to_doc(m, doc.section_mut(&format!("man {}", m.id)));
+    }
+    for m in &b.recruits {
+        man_to_doc(m, doc.section_mut(&format!("recruit {}", m.id)));
+    }
+}
+
+fn barracks_from_doc(doc: &SaveDoc) -> Barracks {
+    let mut b = Barracks::default();
+    if let Some(s) = doc.section("barracks") {
+        b.tier = or(s, "Tier", 1);
+        b.next_id = or(s, "NextId", 0);
+        b.tokens = Tokens {
+            promotions: or(s, "Promotions", 0),
+            medals: s
+                .get("Medals")
+                .unwrap_or("")
+                .split(',')
+                .filter_map(|v| {
+                    let (m, n) = v.split_once('x')?;
+                    Some((
+                        Medal::from_code(m.trim().parse().ok()?)?,
+                        n.trim().parse().ok()?,
+                    ))
+                })
+                .collect(),
+        };
+    }
+    for s in doc.sections() {
+        let name = s.name.as_str();
+        if let Some(id) = name.strip_prefix("man ").and_then(|n| n.parse().ok()) {
+            b.men.push(man_from_doc(id, s));
+        } else if let Some(id) = name.strip_prefix("recruit ").and_then(|n| n.parse().ok()) {
+            b.recruits.push(man_from_doc(id, s));
+        }
+    }
+    let top = b
+        .men
+        .iter()
+        .chain(&b.recruits)
+        .map(|m| m.id + 1)
+        .max()
+        .unwrap_or(0);
+    b.next_id = b.next_id.max(top);
+    b
+}
+
+fn log_line(e: &LogEntry) -> String {
+    let f = match &e.event {
+        LogEvent::Started => "started".to_string(),
+        LogEvent::PatrolEnded { number, renown } => format!("patrol|{number}|{renown}"),
+        LogEvent::Rank { level } => format!("rank|{level}"),
+        LogEvent::Decorated { index } => format!("decorated|{index}"),
+        LogEvent::Bought { item, price } => format!("bought|{}|{price}", clean(item)),
+        LogEvent::Enlisted { name, price } => format!("enlisted|{}|{price}", clean(name)),
+        LogEvent::Dismissed { name } => format!("dismissed|{}", clean(name)),
+        LogEvent::Qualified {
+            name,
+            qualification,
+        } => format!("qualified|{}|{qualification}", clean(name)),
+        LogEvent::Promoted { name, grade } => format!("promoted|{}|{grade}", clean(name)),
+        LogEvent::Medal { name, medal } => format!("medal|{}|{medal}", clean(name)),
+        LogEvent::Lost { name } => format!("lost|{}", clean(name)),
+        LogEvent::CrewEarned { promotions, medals } => {
+            format!("earned|{promotions}|{medals}")
+        }
+        LogEvent::NewBoat { name } => format!("newboat|{}", clean(name)),
+        LogEvent::Transferred { flotilla } => format!("transferred|{flotilla}"),
+    };
+    format!("{}|{f}", iso(e.at))
+}
+
+fn log_entry(v: &str) -> Option<LogEntry> {
+    let c: Vec<&str> = v.split('|').collect();
+    let at = CampaignTime::parse(c.first()?)?;
+    let s = |i: usize| c.get(i).map(|x| x.to_string()).unwrap_or_default();
+    let n = |i: usize| c.get(i).and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0);
+    let event = match *c.get(1)? {
+        "started" => LogEvent::Started,
+        "patrol" => LogEvent::PatrolEnded {
+            number: n(2) as u32,
+            renown: n(3),
+        },
+        "rank" => LogEvent::Rank {
+            level: n(2) as usize,
+        },
+        "decorated" => LogEvent::Decorated { index: n(2) as u8 },
+        "bought" => LogEvent::Bought {
+            item: s(2),
+            price: n(3),
+        },
+        "enlisted" => LogEvent::Enlisted {
+            name: s(2),
+            price: n(3),
+        },
+        "dismissed" => LogEvent::Dismissed { name: s(2) },
+        "qualified" => LogEvent::Qualified {
+            name: s(2),
+            qualification: n(3) as u8,
+        },
+        "promoted" => LogEvent::Promoted {
+            name: s(2),
+            grade: n(3) as u8,
+        },
+        "medal" => LogEvent::Medal {
+            name: s(2),
+            medal: n(3) as u8,
+        },
+        "lost" => LogEvent::Lost { name: s(2) },
+        "earned" => LogEvent::CrewEarned {
+            promotions: n(2) as u32,
+            medals: n(3) as u32,
+        },
+        "newboat" => LogEvent::NewBoat { name: s(2) },
+        "transferred" => LogEvent::Transferred {
+            flotilla: n(2) as u32,
+        },
+        _ => return None,
+    };
+    Some(LogEntry { at, event })
 }
 
 fn kill_line(kill: &Kill) -> String {
@@ -302,12 +557,48 @@ pub fn from_doc(doc: &SaveDoc) -> Result<Career, SaveError> {
                 .and_then(|s| patrol(s, n))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let date = time(c, "Date")?;
+    let opt_time = |k: &str| c.get(k).and_then(CampaignTime::parse).unwrap_or(date);
     Ok(Career {
+        refit_days: or(c, "RefitDays", 0),
+        arrived: opt_time("Arrived"),
+        flotilla_since: c
+            .get("FlotillaSince")
+            .and_then(CampaignTime::parse)
+            .or_else(|| c.get("Started").and_then(CampaignTime::parse))
+            .unwrap_or(date),
+        planned: opt_time("Planned"),
+        fit: doc.section("fit").map(fit_from_doc).unwrap_or_default(),
+        barracks: barracks_from_doc(doc),
+        decorations: doc
+            .section("awards")
+            .map(|s| {
+                (0..10_000)
+                    .map_while(|k| s.get(&format!("Decoration{k}")))
+                    .filter_map(|v| {
+                        let (i, t) = v.split_once('|')?;
+                        Some(Decoration {
+                            index: i.trim().parse().ok()?,
+                            at: CampaignTime::parse(t)?,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        log: doc
+            .section("log")
+            .map(|s| {
+                (0..100_000)
+                    .map_while(|k| s.get(&format!("Entry{k}")))
+                    .filter_map(log_entry)
+                    .collect()
+            })
+            .unwrap_or_default(),
         captain: c.get("Captain").unwrap_or("").to_string(),
         flotilla: c.parse("Flotilla")?,
         flotilla_string: or(c, "FlotillaString", 0),
         started: time(c, "Started")?,
-        date: time(c, "Date")?,
+        date,
         boat: pair_of(c, "Boat")?,
         boat_name: c.require("BoatName")?.to_string(),
         renown: c.parse("Renown")?,
@@ -409,6 +700,71 @@ Crew=4,10,30
         want.patrols[0].kills[0].name = "SS A B".into();
         assert_eq!(back, want);
         assert_eq!(back.orders.as_ref().unwrap().station_hours, STATION_HOURS);
+    }
+
+    /// The between-patrols state round-trips: fit, barracks, men, recruits, tokens,
+    /// decorations and the captain's log.
+    #[test]
+    fn the_stay_in_base_round_trips() {
+        use crate::awards::Decoration;
+        use crate::barracks::{Crewman, Medal};
+        use crate::career::LogEvent;
+        use crate::refit::{GunPos, Slot};
+        let mut c = career();
+        c.fit.tower = Some(4);
+        c.fit.guns.insert(GunPos::M01, 1);
+        c.fit.equipment.insert(Slot::Snorkel, 1262);
+        c.fit.equipment.insert(Slot::Radar, 1277);
+        c.refit_days = 12;
+        let man = |id: u32, name: &str| Crewman {
+            id,
+            name: name.into(),
+            grade: 3,
+            experience: 57.5,
+            patrols: 2,
+            qualifications: vec![1, 4],
+            medals: vec![Medal::Badge, Medal::IronCross2],
+            compartment: 6,
+            wounded: id == 2,
+            hp_bonus: 10.0,
+            morale_bonus: 0.5,
+            fatigue_bonus: 0.0,
+            qualified_at: Some(1),
+            head: 3,
+        };
+        c.barracks.men = vec![man(1, "A B"), man(2, "C D")];
+        c.barracks.recruits = vec![Crewman {
+            qualified_at: None,
+            ..man(3, "E F")
+        }];
+        c.barracks.tier = 2;
+        c.barracks.next_id = 4;
+        c.barracks.tokens.promotions = 2;
+        c.barracks.tokens.medals = vec![(Medal::FrontClasp, 1)];
+        c.decorations.push(Decoration {
+            index: 0,
+            at: c.date,
+        });
+        c.log_at(
+            c.date,
+            LogEvent::Bought {
+                item: "equip 1262".into(),
+                price: 500.0,
+            },
+        );
+        c.log_at(
+            c.date,
+            LogEvent::Enlisted {
+                name: "E F".into(),
+                price: 400.0,
+            },
+        );
+        let back = from_text(&to_text(&c, &stock()), &stock()).unwrap();
+        assert_eq!(back.fit, c.fit);
+        assert_eq!(back.barracks, c.barracks);
+        assert_eq!(back.decorations, c.decorations);
+        assert_eq!(back.log, c.log);
+        assert_eq!(back, c);
     }
 
     /// A small career that has done one patrol.

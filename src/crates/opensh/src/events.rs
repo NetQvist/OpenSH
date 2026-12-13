@@ -7,6 +7,8 @@
 //! [`Report`] ([`crate::speech`]): its text comes from the data's strings, and reports with
 //! a voice form are queued for the sound ([`EventLog::take_spoken`]).
 
+use opensh_sim::sensors::decoy::DecoyRefusal;
+use opensh_sim::sensors::warning::SignalTrend;
 use std::collections::VecDeque;
 
 use opensh_sim::command::Command;
@@ -283,6 +285,27 @@ impl EventLog {
                 one(Report::SoundContact(*contact))
             }
             SimEventKind::Pinged { target, .. } if player(*target) => one(Report::Pinging),
+            SimEventKind::RadarContact { observer, contact } if player(*observer) => {
+                one(Report::RadarContact {
+                    bearing: whole_degrees(contact.bearing),
+                    range: self.messages.range_class(contact.range),
+                })
+            }
+            SimEventKind::RadarSignal { observer, signal } if player(*observer) => {
+                one(Report::RadarSignals {
+                    stronger: signal.trend == SignalTrend::Stronger,
+                })
+            }
+            SimEventKind::DecoyLaunched { unit, .. } if player(*unit) => {
+                one(Report::DeployingDecoys)
+            }
+            SimEventKind::DecoyRefused { unit, reason } if player(*unit) => match reason {
+                DecoyRefusal::NotFitted | DecoyRefusal::NoneLeft | DecoyRefusal::Damaged => {
+                    one(Report::DecoysNotAvailable)
+                }
+                // Surfaced or reloading: the order is not taken, nothing said.
+                DecoyRefusal::Surfaced | DecoyRefusal::Reloading => Vec::new(),
+            },
             SimEventKind::DepthChargesInWater { .. } if snapshot.player.is_some() => {
                 one(Report::DepthCharges)
             }
@@ -304,6 +327,19 @@ impl EventLog {
             } if player(*unit) => one(Report::FloodingIn(*compartment)),
             // The boat touched the sea floor (`crate::seabed`).
             SimEventKind::SeabedContact { unit, .. } if player(*unit) => one(Report::ShallowWaters),
+            SimEventKind::WeatherChanged { worse, levels } if snapshot.player.is_some() => {
+                let lv = |v: i64| v.clamp(0, 3) as u8;
+                vec![
+                    Report::WeatherChange { worse: *worse },
+                    Report::WeatherSummary {
+                        fog: lv(levels.fog),
+                        clouds: lv(levels.clouds),
+                        precip: lv(levels.precip),
+                        wind: levels.wind_speed.max(0.0).round() as u32,
+                        heading: levels.wind_heading_deg.rem_euclid(360.0).round() as u32 % 360,
+                    },
+                ]
+            }
             SimEventKind::FloodingUncontrolled { unit } if player(*unit) => {
                 one(Report::FloodingUncontrolled)
             }
@@ -566,6 +602,10 @@ impl EventLog {
     /// later; echoing both said the first order twice). Call it with every snapshot (or at
     /// least once per second and right after orders).
     pub fn observe(&mut self, snapshot: &Snapshot) {
+        // The visibility of the simulation's weather now (the HUD's visibility report).
+        if let Some(w) = &snapshot.weather {
+            self.visibility = Some(w.visibility_m);
+        }
         let Some(p) = snapshot.player.as_ref() else {
             return;
         };
@@ -756,6 +796,7 @@ mod tests {
             player: Some(p),
             contacts,
             depth_charges: Vec::new(),
+            weather: None,
         }
     }
 

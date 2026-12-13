@@ -8,6 +8,8 @@
 //! machinery is the visual one (`super::Track`): progress at 1/t while detectable, the
 //! contact kept for a decay time afterwards, a tracking bonus after a loss.
 
+mod save;
+
 use std::collections::BTreeMap;
 
 use glam::DVec3;
@@ -1006,6 +1008,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         })
         .collect();
     let acoustic = &mut state.sensors.acoustic;
+    // Decoys in the water may be taken for the boat that launched them (`decoy`).
+    let decoys = &state.sensors.decoys;
+    let any_decoys = !decoys.decoys().is_empty();
+    let seed = state.seed;
+    let mut taken: Vec<(UnitId, u32)> = Vec::new();
     acoustic
         .disturbances
         .retain(|(_, t)| (tick.0.saturating_sub(t.0)) as f64 * DT <= disturbance_time);
@@ -1078,8 +1085,29 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                         return None;
                     }
                     let r = hydrophone_range(&cfg, &env, set, ob.speed, noise, hhealth);
-                    acoustic_detection_time(&cfg.hydrophone, g.range, r)
-                        .map(|time| (time, tb.position, velocities[t]))
+                    let real = acoustic_detection_time(&cfg.hydrophone, g.range, r)
+                        .map(|time| (time, tb.position, velocities[t]));
+                    if !any_decoys {
+                        return real;
+                    }
+                    // The bubbling can, heard as the boat for a few seconds.
+                    let lure = decoys.lure(
+                        seed,
+                        tick,
+                        observer,
+                        ob.position,
+                        UnitId(t as u32),
+                        tb.position,
+                        echo_area(&targets[t]?.1, tb.heading, g.bearing),
+                        false,
+                        |d| {
+                            let dg = geometry(&ob, okeel, &decoy_body(d), -d.position.y);
+                            covers(set, &dg, -d.position.y)
+                                .then(|| acoustic_detection_time(&cfg.hydrophone, dg.range, r))
+                                .flatten()
+                        },
+                    );
+                    lure.map(|l| (l.time, l.position, l.velocity)).or(real)
                 });
             let gained = track_step(
                 &mut acoustic.hydro[o][t],
@@ -1165,8 +1193,37 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                         echo_area(&td, tb.heading, g.bearing),
                         shealth,
                     );
-                    acoustic_detection_time(&cfg.sonar, g.range, r)
-                        .map(|time| (time, tb.position, velocities[t]))
+                    let real = acoustic_detection_time(&cfg.sonar, g.range, r)
+                        .map(|time| (time, tb.position, velocities[t]));
+                    if !any_decoys {
+                        return real;
+                    }
+                    // A decoy's echo taken for the boat (`decoy`).
+                    let lure = decoys.lure(
+                        seed,
+                        tick,
+                        observer,
+                        ob.position,
+                        UnitId(t as u32),
+                        tb.position,
+                        echo_area(&td, tb.heading, g.bearing),
+                        true,
+                        |d| {
+                            let dg = geometry(&ob, okeel, &decoy_body(d), -d.position.y);
+                            if !covers(set, &dg, -d.position.y) {
+                                return None;
+                            }
+                            let dr = sonar_range(&cfg, &env, set, ob.speed, d.surface, shealth);
+                            acoustic_detection_time(&cfg.sonar, dg.range, dr)
+                        },
+                    );
+                    match lure {
+                        Some(l) => {
+                            taken.push((observer, l.decoy));
+                            Some((l.time, l.position, l.velocity))
+                        }
+                        None => real,
+                    }
                 });
             track_step(
                 &mut acoustic.sonar[o][t],
@@ -1194,6 +1251,17 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 },
             });
         }
+    }
+    for (observer, decoy) in taken {
+        state.sensors.decoys.note_taken(observer, decoy, tick);
+    }
+}
+
+/// A decoy as a body for the acoustic geometry (no heading, no speed).
+fn decoy_body(d: &super::decoy::Decoy) -> Body {
+    Body {
+        position: d.position,
+        ..Body::default()
     }
 }
 

@@ -12,14 +12,29 @@ never from how the packs patch the original program.
   oxygen reports; resupply (docking, U-tanker) calling `supplies::replenish`; the negative
   tank's blow using air. (Fuel, compressed air and breathing air themselves landed
   2026-12-12, `notes/content/rules-supplies.md`.)
-- **Player radar, radar warning receivers (Metox, Naxos), decoys (Bold).**
-- **Dynamic weather:** weather is fixed for a mission; the packs' weather limits
-  (`hsie.ini` Val22/23) are read but unused; enemy ships do not slow in storms.
-- **Career between patrols:** equipment purchases for renown (radar, flak, snorkel, deck
-  gun), boat upgrades and new boat types, barracks, crew transfers, training ashore,
-  medals and awards, crew promotions, the captain's log, personnel files, aces list.
-- **Saves:** only between patrols; no mid-patrol save or quick-save. *(framework per ADR
-  0021 in progress, 2026-12-12)*
+- **Radar, warning receivers, decoys, partial** (`simulation.md` "Radar, warning
+  receivers and decoys"): missing a radar station page (the data's `Radar_view`, R) and a
+  range switch (`Radar_toggle_range`); the packs' snorkel-head receivers fitted by the
+  snorkel (they work by name only) and FuMB 37 (not in the sensor libraries); AI reaction
+  to the boat's radar (no AI warning receiver in the data); weather clutter (the hook
+  `RadarState::clutter` is not fed yet); the escorts do not plot a decoy apart (they hunt
+  the fix wherever it lands).
+- **Weather, partial:** the weather changes over missions and patrols (`simulation.md`
+  "Weather"); missing: per-position weather (one weather for the whole sea), the spotted
+  pop-up kept away in storms, the gun crews' storm limit reading the weather's wind (they read
+  the lagging sea), the radio's "Send weather report". Ships slowing in storms is not built
+  (unobserved, the owner 2026-12-13).
+- **Career between patrols, partial** (`campaign.md` "Between patrols"): the dockyard,
+  barracks, awards, aces, transfer and captain's log work from the data with guessed rules
+  (`open-values.md`); missing: the barracks' compartment pictures filled with the career's
+  men and the drag-to-compartment assignment, choosing a qualification on the page (the
+  rule exists: `Career::qualify`), the awards mode of the barracks page, the career's gun
+  and tower choices applied to the simulation's guns (the fit is carried, the guns are the
+  class's), the systems' speed and energy factors (`SpeedBoost`, `Energy`), the captain's
+  log in the data's wording (ours, English), the personnel files' layout and photos.
+- **Saves:** mid-patrol saves and quick save/load exist for missions and free campaign
+  patrols (`saves.md`); not yet for career patrols (the career run), and the message log,
+  notepad and view are not saved.
 - **Keys:** fixed; no remapping and no reading of the data's keyboard command files.
 - **Settings not applied:** VSync, texture quality, particles, resolution; no screenshot key.
 - **Campaign world:** no wolfpacks, no land units, no air traffic; no resupply at milk cows
@@ -40,7 +55,7 @@ never from how the packs patch the original program.
 ## OAE (on top of the shared gaps)
 - Time compression: radio messages and fog starting or ending drop it to ×16; the ×128
   minimum key and the warning-dialog rules.
-- Random weather at campaign start; the pack's random sonar, thermocline and weather options.
+- Random weather at campaign start (the campaign layer's weather is used); the pack's random sonar, thermocline and weather options.
 - The air model (21 % falling to 17 %, then breathing apparatus and bottled air).
 - Silent-running depth creep; no crash dive with too little water under the keel.
 - Repair estimates in 1-hour steps.
@@ -58,9 +73,9 @@ never from how the packs patch the original program.
 ## GWX (on top of the shared gaps)
 - The air model with its CO2 gauge; rounded officer ranges; the visibility report in place of
   the stealth meter fed from the weather (the HUD shows its `Fog_*` line by
-  `HudModel.visibility`, which the game does not fill yet: always "No fog"); radar back on after high waves; bad-weather and speed limits on external
+  `HudModel.visibility`, now fed by the weather); radar back on after high waves; bad-weather and speed limits on external
   reloads; the pack's extra keys.
-- Partial: weather-change limits (read, unused); near depth charges pushing the boat up or
+- Partial: near depth charges pushing the boat up or
   down; hull-integrity ring colours.
 - Fatigue changes only at ×32 or below; fog cut to ×16; the compression minimum key; awards
   affecting fatigue; the idle engine room counting as rest space.

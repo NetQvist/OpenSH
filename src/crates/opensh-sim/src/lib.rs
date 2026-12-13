@@ -34,7 +34,10 @@
 //! | [`tuning`] | per-data-set values the data cannot express (ADR 0019) | core |
 //! | [`damage`] | hull integrity, flooding, sinking | damage |
 //! | [`fire`] | fires, cargo explosions, burning oil on the sea | damage |
+//! | [`fit`] | the player's boat fit: tower, guns, equipment (career purchases) | core |
 //! | [`sensors`] | visual, hydrophone and sonar detection, contacts | damage |
+//! | [`weather`] | dynamic weather: changes, conditions, the sea following the wind | weather |
+//! | [`save`] | the simulation's part of a patrol save; each system's `save.rs` | core |
 
 pub mod ai;
 pub mod air;
@@ -49,11 +52,13 @@ pub mod damage;
 pub mod data;
 pub mod event;
 pub mod fire;
+pub mod fit;
 pub mod guns;
 pub mod mission;
 pub mod physics;
 pub mod ram;
 pub mod realism;
+pub mod save;
 pub mod sea;
 pub mod seabed;
 pub mod sensors;
@@ -65,6 +70,7 @@ pub mod tdc;
 pub mod time;
 pub mod tuning;
 pub mod weapons;
+pub mod weather;
 
 pub use attention::AttentionReason;
 pub use command::{Command, EngineOrder, Order, TdcCommand};

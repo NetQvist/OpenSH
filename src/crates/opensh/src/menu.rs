@@ -165,6 +165,7 @@ pub fn career_of(
     if let Some(path) = &launch.career {
         let mut c = crate::campaign::career::read_save(path, profile)?;
         c.realism = realism;
+        data.complete(&mut c);
         return Ok((c, Some(path.clone())));
     }
     let captain = if launch.captain.trim().is_empty() {
@@ -235,7 +236,9 @@ pub fn load_career(vfs: &Vfs, launch: &CareerLaunch, seed: u64) -> Result<Loaded
         start.heading_deg,
         start.time
     );
-    let (mut scenario, mut patrol) = crate::campaign::patrol_scenario(vfs, &start, seed)?;
+    let outfit = crate::campaign::outfit::Outfit::of(&career);
+    let (mut scenario, mut patrol) =
+        crate::campaign::patrol_scenario_with(vfs, &start, seed, Some((&data, &outfit)))?;
     scenario
         .state
         .set_realism(Realism::from_flags(launch.realism));
@@ -262,7 +265,13 @@ pub enum Launch {
     Mission(MissionLaunch),
     /// A career patrol.
     Career(CareerLaunch),
+    /// A patrol save (`crate::saves`): the file and the scenario it rebuilds.
+    Saved(std::path::PathBuf, crate::saves::Source),
 }
+
+/// The realism of a saved patrol comes from the save, not from the launch.
+const SAVED_REALISM: [bool; opensh_ui::settings::REALISM_OPTIONS] =
+    [false; opensh_ui::settings::REALISM_OPTIONS];
 
 impl Launch {
     /// The launch of a menu action, if it starts something.
@@ -278,7 +287,8 @@ impl Launch {
     pub fn mission_path(&self) -> Option<&str> {
         match self {
             Launch::Mission(l) => Some(&l.mission.path),
-            Launch::Career(_) => None,
+            Launch::Saved(_, crate::saves::Source::Mission(p)) => Some(p),
+            Launch::Career(_) | Launch::Saved(..) => None,
         }
     }
 
@@ -287,6 +297,7 @@ impl Launch {
         match self {
             Launch::Mission(l) => &l.realism,
             Launch::Career(l) => &l.realism,
+            Launch::Saved(..) => &SAVED_REALISM,
         }
     }
 
@@ -302,6 +313,9 @@ impl Launch {
                 l.start.boat,
                 l.start.base_name
             ),
+            Launch::Saved(path, source) => {
+                format!("saved patrol {} ({})", path.display(), source.describe())
+            }
         }
     }
 
@@ -310,7 +324,10 @@ impl Launch {
     pub fn picture(&self, vfs: &Vfs) -> Option<String> {
         match self {
             Launch::Mission(l) => crate::loading::picture_for(vfs, Some(&l.mission.path)),
-            Launch::Career(_) => {
+            Launch::Saved(_, crate::saves::Source::Mission(p)) => {
+                crate::loading::picture_for(vfs, Some(p))
+            }
+            Launch::Career(_) | Launch::Saved(..) => {
                 let p = "data/Menu/Loading/Map.tga";
                 vfs.exists(p).then(|| p.to_string())
             }
@@ -322,6 +339,7 @@ impl Launch {
         match self {
             Launch::Mission(l) => load_launch(vfs, l, seed),
             Launch::Career(l) => load_career(vfs, l, seed),
+            Launch::Saved(path, _) => crate::saves::load(vfs, path),
         }
     }
 }
@@ -374,6 +392,10 @@ impl FrontEnd {
         if careers_dir().is_none() && std::env::var_os("OPENSH_CONFIG").is_some() {
             set_careers_dir(crate::campaign::career::careers_dir(None));
         }
+        match crate::campaign::desk::GameDesk::new(&vfs) {
+            Ok(d) => opensh_ui::screens::career_desk::set_career_desk(Some(std::sync::Arc::new(d))),
+            Err(e) => tracing::warn!("career desk: {e:#}"),
+        }
         let lang = settings.languages.text.clone();
         let missions = list_single_missions(&vfs, &lang);
         tracing::info!(
@@ -409,6 +431,20 @@ impl FrontEnd {
         data.game_running = game_running;
         data.mission_summary = summary.filter(|_| game_running);
         self.stack = ScreenStack::new(&mut self.ui, data, Box::new(MainMenu));
+        self.loading = None;
+    }
+
+    /// The pause menu over the running game (`Page SaveInGame`: Options, Save, Continue,
+    /// Exit Patrol, Save and exit; `opensh_ui::screens::saves::PauseMenu`).
+    pub fn pause_menu(&mut self) {
+        let mut data = std::mem::take(&mut self.stack.data);
+        data.game_running = true;
+        data.mission_summary = None;
+        self.stack = ScreenStack::new(
+            &mut self.ui,
+            data,
+            Box::new(opensh_ui::screens::saves::PauseMenu::default()),
+        );
         self.loading = None;
     }
 

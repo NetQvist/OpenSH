@@ -11,6 +11,8 @@
 //! clear of a surfaced boat. Escorts hunting (not on patrol) do not avoid hostile
 //! submarines, so they can still ram.
 
+mod save;
+
 use glam::DVec2;
 
 use crate::command::{Command, Order};

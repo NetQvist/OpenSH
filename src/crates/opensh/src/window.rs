@@ -84,6 +84,10 @@ enum GameSignal {
     None,
     /// Open the menu (Escape with nothing else to close).
     Menu,
+    /// Quick save (Shift+F5; `crate::saves`).
+    QuickSave,
+    /// Quick load (Shift+F9).
+    QuickLoad,
 }
 
 /// One mission being played: the simulation thread, its view and the 3D world.
@@ -373,10 +377,13 @@ impl Game {
             s.set_weather(weather.wind_speed, weather.precip);
         }
         let sea_state = sea::sea_state(&weather);
-        scenario.state.set_sea_state(sea_state);
-        scenario.state.sea.prepare();
         let info = MissionInfo::of(&scenario)?;
         let sea_type = crate::sky::sea_type(vfs, &info);
+        // The weather (and the sea of its wind) starts here and changes by the scenario's
+        // rules (`opensh_sim::weather`).
+        crate::sky::start_weather(&mut scenario.state, weather, &info, sea_type);
+        crate::sky::force_weather_changes(&mut scenario.state, args.weather_at.as_deref())?;
+        scenario.state.sea.prepare();
         // The sensors see as far as the picture shows (fog, rain, spray; headless the same).
         let visibility = crate::sky::sensor_visibility(&weather, &info, sea_type);
         scenario.state.sensors.environment.visibility = visibility;
@@ -1553,6 +1560,14 @@ impl Game {
             self.markers = !self.markers;
             return GameSignal::None;
         }
+        // Quick save and load (ours; Shift+F5 and Shift+F9 are free in the command tables
+        // of all three data sets).
+        if self.shift && !self.ctrl && code == KeyCode::F5 {
+            return GameSignal::QuickSave;
+        }
+        if self.shift && !self.ctrl && code == KeyCode::F9 {
+            return GameSignal::QuickLoad;
+        }
         // Shift+F2: the command room's second spot at the periscope column.
         if self.ghud.is_some() && !self.ctrl && self.shift && code == KeyCode::F2 {
             self.set_station(Station::CommandRoom);
@@ -1589,6 +1604,10 @@ impl Game {
             return GameSignal::None;
         }
         if self.ctrl {
+            // The data's `Deploy_decoys` (Ctrl+J), on every view.
+            if code == KeyCode::KeyJ {
+                self.order(Action::LaunchDecoy);
+            }
             // Ctrl+key belongs to the maps; never fall through to the plain-key orders.
             return GameSignal::None;
         }
@@ -1639,6 +1658,8 @@ impl Game {
             KeyCode::F1 => self.help = !self.help,
             KeyCode::KeyZ => self.order(Action::SilentRunning(None)),
             KeyCode::KeyH if self.shift => self.order(Action::SonarPing),
+            // Radar on/off: the data binds no key (`Radar_toggle_on_off`); ours.
+            KeyCode::KeyR if self.shift => self.order(Action::Radar(None)),
             KeyCode::Escape => {
                 if self.help {
                     self.help = false;
@@ -1777,6 +1798,17 @@ impl Game {
                 sound.observe_guns(&p.combat);
                 sound.on_events(&p.events, &p.snapshot);
                 sound.speak(&self.log.take_spoken(), &p.snapshot);
+            }
+            // The picture, the sea and the ambience follow the simulation's weather.
+            if let Some(w) = &p.snapshot.weather {
+                if let Some(sea) = w.sea {
+                    self.sea_state = sea;
+                }
+                self.sky.set_weather(crate::sky::view_weather(w));
+                if let Some(sound) = sound.as_deref_mut() {
+                    let (wind, precip) = crate::sky::sound_weather(w);
+                    sound.set_weather(wind, precip);
+                }
             }
             self.compression = p.compression;
             self.effective = p.effective;
@@ -2652,6 +2684,12 @@ struct Shell {
     tuning: opensh_sim::tuning::Tuning,
     /// The performance overlay and log (`crate::perf`).
     perf: crate::perf::Perf,
+    /// What the running game is rebuilt from when saved (`None`: it cannot be saved, e.g.
+    /// a career patrol).
+    source: Option<crate::saves::Source>,
+    /// The game parts of a patrol save being loaded (`[game map]`), put into the game
+    /// once it is made.
+    pending_map: Option<opensh_save::DocSection>,
 }
 
 impl Shell {
@@ -2694,7 +2732,12 @@ impl Shell {
         if let Some(g) = self.game.as_mut() {
             g.pause_for_menu();
         }
-        self.front()?.main_menu(running, summary);
+        if running && self.source.is_some() {
+            // The original's pause page over a game that can be saved.
+            self.front()?.pause_menu();
+        } else {
+            self.front()?.main_menu(running, summary);
+        }
         if let Some(s) = self.sound.as_mut() {
             s.enter_menu();
         }
@@ -2745,6 +2788,128 @@ impl Shell {
         }
     }
 
+    /// The save source of a game started from the flags.
+    fn args_source(&self) -> Option<crate::saves::Source> {
+        let a = &self.args;
+        if a.campaign {
+            crate::campaign::PatrolStart::parse(&a.date, &a.at, &a.boat, a.radius_km)
+                .ok()
+                .map(crate::saves::Source::Campaign)
+        } else if let Some(m) = &a.mission {
+            Some(crate::saves::Source::Mission(m.clone()))
+        } else {
+            Some(crate::saves::Source::Builtin(a.builtin().to_string()))
+        }
+    }
+
+    /// A menu string of the data (`fallback` without the front end or the string).
+    fn menu_string(&self, id: u32, fallback: &str) -> String {
+        self.front
+            .as_ref()
+            .and_then(|f| f.ui.strings.get(id))
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fallback)
+            .to_string()
+    }
+
+    /// Saves the running game as `name` in the saves folder (`crate::saves`); the result
+    /// goes to the game's message log (the data's "Game saved successfully!" / "Save
+    /// failed!") and the log file. Refused in danger unless `--save-anywhere`.
+    fn save_game(&mut self, name: &str) -> Result<std::path::PathBuf, String> {
+        /// "Game saved successfully!", "Save failed!" (menu strings).
+        const SAVED: u32 = 3022;
+        const FAILED: u32 = 3023;
+        let result = self.write_save(name);
+        let text = match &result {
+            Ok(path) => {
+                tracing::info!("game saved: {}", path.display());
+                self.menu_string(SAVED, "Game saved successfully!")
+            }
+            Err(e) => {
+                tracing::warn!("save: {e}");
+                format!("{} {e}", self.menu_string(FAILED, "Save failed!"))
+            }
+        };
+        if let Some(g) = self.game.as_mut()
+            && let Some(tick) = g.latest().map(|s| s.tick)
+        {
+            g.log.push(tick, text);
+            g.hud_dirty = true;
+        }
+        result
+    }
+
+    fn write_save(&mut self, name: &str) -> Result<std::path::PathBuf, String> {
+        let source = self
+            .source
+            .clone()
+            .ok_or_else(|| "this game cannot be saved (career patrols: not yet)".to_string())?;
+        let dir = crate::saves::saves_dir(self.config.as_deref())
+            .ok_or_else(|| "no settings folder to keep saves in".to_string())?;
+        let game = self
+            .game
+            .as_ref()
+            .ok_or_else(|| "no game running".to_string())?;
+        let (tx, rx) = mpsc::channel();
+        game.sim.send(SimControl::Capture {
+            anywhere: self.args.save_anywhere,
+            reply: tx,
+        });
+        let mut body = rx
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|_| "the simulation did not answer".to_string())?
+            .map_err(|e| e.to_string())?;
+        crate::saves::save_map(&game.map, body.section_mut(crate::saves::MAP_SECTION));
+        let profile = crate::campaign::career::save_profile(&self.vfs);
+        let text = crate::saves::compose(&source, "", &body, &profile);
+        let path = crate::saves::save_path(&dir, name);
+        crate::saves::write(&path, &text).map_err(|e| format!("{e:#}"))?;
+        Ok(path)
+    }
+
+    /// Loads the quick save, if there is one (the running game ends).
+    fn quick_load(&mut self) {
+        let Some(dir) = crate::saves::saves_dir(self.config.as_deref()) else {
+            return;
+        };
+        self.load_saved(&crate::saves::save_path(&dir, crate::saves::QUICK_SAVE));
+    }
+
+    /// Loads a patrol save: its header is read here (a broken file is reported in the
+    /// game's log and the game goes on), the scenario on the loader thread.
+    fn load_saved(&mut self, path: &std::path::Path) {
+        /// "Error while loading the saved game!" (menu string).
+        const LOAD_ERROR: u32 = 3026;
+        let profile = crate::campaign::career::save_profile(&self.vfs);
+        let file = match crate::saves::read(path, &profile) {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!("{e:#}");
+                let text = format!(
+                    "{} {e:#}",
+                    self.menu_string(LOAD_ERROR, "Error while loading the saved game!")
+                );
+                if let Some(g) = self.game.as_mut()
+                    && let Some(tick) = g.latest().map(|s| s.tick)
+                {
+                    g.log.push(tick, text);
+                    g.hud_dirty = true;
+                }
+                return;
+            }
+        };
+        let map = file.doc.section(crate::saves::MAP_SECTION).cloned();
+        let launch = crate::menu::Launch::Saved(path.to_path_buf(), file.source);
+        tracing::info!("loading {}", launch.describe());
+        if let Err(e) = self.start_loading(Some(launch), None) {
+            tracing::error!("{e:#}");
+            self.load = None;
+            let _ = self.open_menu();
+            return;
+        }
+        self.pending_map = map;
+    }
+
     /// Back to the game from the menu.
     fn resume_game(&mut self) {
         let Some(g) = self.game.as_mut() else {
@@ -2766,6 +2931,15 @@ impl Shell {
         ready: Option<Loaded>,
     ) -> Result<()> {
         self.leave_game();
+        self.pending_map = None;
+        self.source = match &launch {
+            Some(crate::menu::Launch::Mission(l)) => {
+                Some(crate::saves::Source::Mission(l.mission.path.clone()))
+            }
+            Some(crate::menu::Launch::Career(_)) => None,
+            Some(crate::menu::Launch::Saved(_, source)) => Some(source.clone()),
+            None => self.args_source(),
+        };
         let mission = match (&launch, &self.args.mission) {
             (Some(l), _) => l.mission_path().map(str::to_string),
             (None, m) => m.clone(),
@@ -2866,6 +3040,11 @@ impl Shell {
                 let mut game = game;
                 game.set_limits(self.limits);
                 game.spotting = crate::spotting::Spotting::new(self.settings.spotting);
+                if let Some(s) = self.pending_map.take()
+                    && let Err(e) = crate::saves::load_map(&mut game.map, &s)
+                {
+                    tracing::warn!("map drawings of the save not restored: {e}");
+                }
                 game.event_cam_option = self.settings.video.event_camera;
                 self.game = Some(game);
                 self.load = Some(Load::Models);
@@ -2933,6 +3112,20 @@ impl Shell {
                 }
                 UiAction::Entered(name) => {
                     tracing::debug!("menu: {name}");
+                    Ok(())
+                }
+                UiAction::SaveGame { name, exit } => {
+                    let saved = self.save_game(&name).is_ok();
+                    if exit && saved {
+                        self.end_mission();
+                    } else {
+                        // Back to the game, the result in its message log.
+                        self.resume_game();
+                    }
+                    Ok(())
+                }
+                UiAction::LoadGame(path) => {
+                    self.load_saved(&path);
                     Ok(())
                 }
                 UiAction::NotAvailable(name) => {
@@ -3250,10 +3443,17 @@ impl ApplicationHandler for Shell {
                     s.spotting = d;
                     self.apply_settings(s);
                 }
-                if signal == GameSignal::Menu
-                    && let Err(e) = self.open_menu()
-                {
-                    tracing::error!("opening the menu: {e:#}");
+                match signal {
+                    GameSignal::Menu => {
+                        if let Err(e) = self.open_menu() {
+                            tracing::error!("opening the menu: {e:#}");
+                        }
+                    }
+                    GameSignal::QuickSave => {
+                        let _ = self.save_game(crate::saves::QUICK_SAVE);
+                    }
+                    GameSignal::QuickLoad => self.quick_load(),
+                    GameSignal::None => {}
                 }
             }
             _ => {}
@@ -3280,6 +3480,7 @@ pub fn run(args: &Args) -> Result<()> {
             .as_deref()
             .and_then(|p| crate::campaign::career::careers_dir(Some(p))),
     );
+    opensh_ui::screens::saves::set_saves_dir(crate::saves::saves_dir(config.as_deref()));
     let settings = crate::config::load_for(config.as_deref(), &realism, &profile.settings);
     let in_menu = args.starts_in_menu();
     // Direct starts read the scenario before the window opens (errors end the run).
@@ -3332,6 +3533,8 @@ pub fn run(args: &Args) -> Result<()> {
         limits,
         tuning,
         perf: crate::perf::Perf::new(args.perf_overlay, args.perf_log.as_deref())?,
+        source: None,
+        pending_map: None,
     };
     if let Some(loaded) = ready {
         shell.start_loading(None, Some(loaded))?;
@@ -3486,6 +3689,8 @@ mod mission_reset_tests {
             limits,
             tuning,
             perf: crate::perf::Perf::new(false, None).unwrap(),
+            source: None,
+            pending_map: None,
         })
     }
 

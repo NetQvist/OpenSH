@@ -1529,8 +1529,9 @@ Gaps: fires use no oxygen; a burning ship does not light up other ships near it;
 ## Sensors
 
 Module `sensors` (`src/crates/opensh-sim/src/sensors.rs`). Visual (lookouts, bridge,
-periscope) below; hydrophone and active sonar in `sensors::acoustic` (next table); radar
-later (the same track machinery takes other range and time functions). Constants: `VisualConfig::load(vfs)` reads `data/Cfg/Sim.cfg`
+periscope) below; hydrophone and active sonar in `sensors::acoustic` (next table); the
+boats' radar, radar warning receivers and sonar decoys in `sensors::radar`, `::warning`,
+`::decoy` ("Radar, warning receivers and decoys"). Constants: `VisualConfig::load(vfs)` reads `data/Cfg/Sim.cfg`
 `[Visual]`, `Sensors.cfg` `Visual ...`, `Contacts.cfg` and the sensor libraries'
 `Periscope` (`Sensors.dat`) and `AI_Visual` (`AI_Sensors.dat`) sets (defaults = stock);
 `asw::equip` (the mission loader) applies it with the acoustic constants. Environment:
@@ -1593,7 +1594,7 @@ clock (`sky = None`: hand-built states, tests) the daylight stays as set.
 | Sun | Horizontal illuminance on a clear day by the geometric sun elevation, log-linear between points *(approximate public figures)*: −18° 10⁻⁴ lux (nothing beyond the starlight), −12° 0.01, −6° 3, −0.8° (sunset) 400, 5° 6300, 10° 16 000, 20° 40 000, 30° 71 000, 60° 100 000, 90° 112 000 lux. |
 | Moon | 0.25 lux at the zenith for a full moon *(public figure)* × the phase's brightness (magnitude 0.026 ψ + 4·10⁻⁹ ψ⁴ for the phase angle ψ°, a standard fit: a quarter moon about 0.09 of the full) × sin(elevation); nothing below the horizon. |
 | Sky | Starlight and airglow 0.001 lux *(public figure)*. |
-| Clouds | Cover from `Clouds` 0/1/2 = 0, 0.5, 1 and at least 0.85 with `Precip` (the renderer's reading); the deck passes 0.2 of the light *(guess)*: light × (1 − cover × 0.8). Fixed for the mission (weather changes are not simulated). |
+| Clouds | Cover from `Clouds` 0/1/2 = 0, 0.5, 1 and at least 0.85 with `Precip` (the renderer's reading); the deck passes 0.2 of the light *(guess)*: light × (1 − cover × 0.8). The cover follows the changing weather ("Weather"). |
 | Daylight | (log₁₀ lux + 4) / 7, clamped to 0..1: 0.0001 lux (an overcast moonless night) = 0, 1000 lux (a dull day) = 1 *(guesses)*. Day under any sky 1; sunset 0.94; end of civil twilight 0.64; end of nautical twilight 0.29; clear moonless night 0.14, overcast 0.04; high full moon 0.48. |
 
 Not modelled: per-observer light (one light for the scene; the sun moves a fraction of a
@@ -1605,7 +1606,7 @@ sun is the drawn sun; dusk) and `tests/it/sim_slice.rs` (a night start in the he
 
 ### Visibility
 
-`SensorEnvironment::visibility` (m) is the sea-level visibility of the mission's weather:
+`SensorEnvironment::visibility` (m) is the sea-level visibility of the weather now:
 `opensh_core::visibility` (Koschmieder: the distance at which a dark object keeps 2 % of
 its contrast), the one mapping the renderer draws its fog with
 (`opensh_render::Weather::effective_visibility_m` delegates to it). The fog level's
@@ -1617,12 +1618,45 @@ extinctions. The mission loader sets it (`mission::weather_visibility`, the head
 sensor_visibility`: the sea region at the origin, the wind after `--wind`) in the headless
 and window paths alike, and hands it to the watch officer's log (`EventLog::set_visibility`;
 far convoys as smoke below 10 km), which feeds the mods' HUD visibility report
-(`HudModel::visibility`, `Fog_*` levels, `opensh_ui::hud::fog_level`). Fixed for the mission, so deterministic. The fog term of
+(`HudModel::visibility`, `Fog_*` levels, `opensh_ui::hud::fog_level`). While the weather
+changes, the weather step rewrites it from the conditions (the region's snow rule kept) and
+the log takes the snapshot's `WeatherView::visibility_m` (`EventLog::observe`); deterministic
+either way. The fog term of
 the range ("Sensors", Range) caps every observer by it (the data's fog weights are 1 or
 more in all three sets, so the cap is full): lookouts, AI ships and aircraft, periscopes
 both ways. Heavy fog (500 m) means a ship is sighted inside about 500 m and not at 700 m
-(`tests/mission.rs::heavy_fog_limits_sighting_to_the_fog_range`). Not modelled: fog patches
-and changing weather; the original's watch-officer weather report (no report text yet).
+(`tests/mission.rs::heavy_fog_limits_sighting_to_the_fog_range`). Not modelled: fog patches.
+
+### Weather
+
+Module `weather` (`src/crates/opensh-sim/src/weather.rs`), state `SimState::weather`
+(`Option<DynamicWeather>`, `None` = the old fixed environment), first in the step
+(`weather::update`). Two layers: the **levels** (the mission editor's `Fog` 0..3, `Clouds`
+0..2, `Precip` 0..2, wind m/s and heading) are re-drawn every weather interval, and the
+**conditions** (fog visibility, cloud cover, the deck's weight, precipitation intensity,
+wind, and the sea's wind) follow them at bounded rates, so nothing jumps.
+
+| Step | Rule |
+|------|------|
+| Rules | `WeatherRules::from_header`: the mission's `WeatherRndInterval` (hours, the editor's 2–96; *data*) and `FogRand`/`CloudsRand`/`PrecipRand`/`WindRand` (0 none, 1 small, 2 large; *data*). All zero: the weather never changes (most stock missions). Campaign patrols (`opensh::campaign::patrol_scenario`): the random campaign layer's starting weather and its interval (5 h in all three sets, *data*), changing freely (`Drift::Patrol`). The owner (2026-12-13): the weather changes every few hours in a patrol, and each pack limits how long fog and storms last. |
+| Missions | `Drift::Mission`: each level moves at most one step per change, at most `reach` from its start (small 1, large 2; wind 3 / 6 m/s, steps 2 / 3 m/s); a change happens with chance 0.5 / 0.7 *(guesses; the editor's words: how far an item may drift from its start)*. Wind heading has no variation key and stays. |
+| Patrols | `Drift::Patrol`: wind a random walk pulled 0.3 of the way to the region's mean (Atlantic 10/8/6 m/s winter/spring-autumn/summer, Mediterranean 6/5/4, Arctic 11/9/7 *(guesses on public climate figures)*), heading ±30°; clouds and rain follow the wind; fog forms by the region's chance (0.02–0.15) in light wind and clears from 8 m/s *(guesses)*. Wind at most 15 m/s (the editor's and OAE's maximum, *data*). |
+| Pack limits | `Tuning::bad_weather` (`hsie.ini` `Val22`/`Val23`, *data*: OAE fog 1 / storm 3 intervals, GWX 3 / 5): after that many intervals in a row fog clears and a storm (wind ≥ 12 m/s, `STORM_WIND` *guess*) breaks to ≤ 10 m/s and at most medium rain. These packs also start the weather timer at a random point of the first interval (GWX's notes); stock starts it at the full interval. |
+| Rates | Wind 2 m/s per hour, heading 15°/h, fog visibility by e-folds over 30 min (a full fog in about half an hour), cloud cover 0.5/h, rain 1 level per 20 min *(guesses)*. |
+| Sea | The sea's wind lags the weather's: first-order, rising with τ = 3 h, falling with 6 h *(guesses: a sea builds faster than it lies down)*; the simulation's `Sea` is rebuilt when it moved by 0.25 m/s or 2° (`SEA_STEP`); the wave field keeps its per-cell random numbers, so the surface grows rather than jumps. Everything reading `state.sea` (hull motion, guns' rough-sea limit, snorkel bands, storm reload, the packs' shallow-running torpedo failure `WaveDepthFailure`) follows it. |
+| Sensors | Each simulated second the conditions write `SensorEnvironment::visibility` (fog, rain or snow, spray: "Visibility") and the sky's cloud cover ("Daylight") when they moved. |
+| Report | A change whose severity (fog + clouds/2 + precip + wind/5) moves by 0.5 or more emits `SimEventKind::WeatherChanged { worse, levels }`: the navigator's "The weather is improving!" / "The weather is changing for the worse!" (strings 4714 / 4715 and their voice lines, *data*) and the weather summary (string 4128 with the set's level names 4100–4122, *data*). |
+| Save | `weather/save.rs`: the rules, start, target, conditions, next change, forced changes, runs (the `Persist` trait, "sim weather"). Restore resumes the same sequence. |
+| Testing | `DynamicWeather::force(tick, levels)` sets the target at a tick (`--weather-at "t=0:fog; t=2400:storm"`); the conditions still follow at their rates. |
+
+Not built: ships slowing in storms (the owner, 2026-12-13: no memory of AI convoys changing
+speed with the weather; unobserved). Gun crews kept off the deck gun and flak at the storm
+limit read `state.sea` (the lagged sea wind); `weather::wind_speed(state)` gives the
+weather's own wind for a one-line switch in `guns::manning`. The spotted pop-up is not gated
+by the weather yet. Tests: `weather::tests` (intervals, bounded rates, variation reach,
+fixed weather, sea steps, pack limits, patrol determinism, save, Arctic snow) and
+`opensh` `tests/it/real_weather.rs` (30 winter days of patrol weather in the three sets:
+144 changes, wind ≤ 15 m/s, the packs' fog and storm lengths).
 
 ### Periscopes
 
@@ -1703,6 +1737,63 @@ beam at 200 m nor at 4500 m; player report of a merchant abeam); unit tests in t
 
 To measure in the original: hydrophone ranges by speed and depth, the effect of silent
 running, sonar gain time and blind range, how often "pinging us" repeats.
+
+### Radar, warning receivers and decoys
+
+Modules `sensors::library` (the sets and the fit), `sensors::radar`, `sensors::warning`,
+`sensors::decoy` (`src/crates/opensh-sim/src/sensors/`). Data: `notes/content/boat-electronics.md`.
+Owner's rules (the owner, 2026-12-13): radar and each warning receiver are fits bought for
+renown with date windows; a receiver reports only that enemy radar is out there and
+roughly whether it grows stronger, no bearing (Metox no more precise than that); Bold draws
+escorts on active sonar for a short while, hydrophone listeners not for long, nothing against
+a ship right overhead; own radar reports only contacts within its sweep and range and lets
+enemy receivers pick the boat up.
+
+**Library and fit.** `ElectronicsLibrary::load(vfs)` reads `data/Library/Sensors.dat`
+`SensorData` controllers of `SensorType` 1 (radar) and 4 (warning receiver), named by the
+set's root node *(data: the packs put the controller on a child node)*; `MaxRange`,
+`PreciseRange`, `Surface`, `SweepPeriod`, `SweepArc` (beam), `ProbInsideArc`, `Revolving`,
+the `Bearing` windows (relative, clockwise; merged across north: the fixed forward array
+±20°), sensor heights. Decoys: `Sensors.sim` `BoldType1..5` nodes, each an `amun_Bold`
+(`life_time` in minutes, 5 / 7.5 / 10 / 12.5 / 15 *(data: matches the menu descriptions'
+"3–5 .. 12–15 minutes")*, `surface` 250–350 m², `noise` 0) with a `wpn_BoldsLauncher`
+(`bolds_count` 10, `eject_speed` 5 m/s). Names the tables use but `Sensors.dat` lacks are
+looked for in the other library files (`resolve_missing`; the packs' FuMB 37 sets are not
+found: "missing.md"). Enemy radars: `AI_Sensors.dat` radar sets with their `MinSurface`.
+`EquipmentTable` reads `Basic.cfg` `[EQUIP4]` (radar), `[EQUIP5]` (receivers), `[EQUIP6]`
+(decoys): menu string id, date, per boat type/version the set name. The boat's fit is the
+career's `fit::BoatFit` (`SimState::fit`, slots `Radar`, `RadarWarningReceiver`,
+`DecoyLauncher`) or, without a career, `BoatFit::year_default` (`[SUBMARINE_AMMO<n>]`
+`Radar_<year>0` etc.). `library::equip(vfs, state, date)` (the mission loader, after
+`asw::equip`) loads all and fits the player's boats; `library::refit(state)` re-applies a
+changed `SimState::fit`; `fit_unit` fits one boat (a radar slot holding a receiver set, GWX's
+`FuMO391`, fits the receiver).
+
+| Step | Rule |
+|------|------|
+| Radar on/off | `Command::Radar(RadarCommand::Power(bool))`; off at the start. Works only surfaced (depth ≤ 0.5 m) with set (slot 6) and aerial (slot 3) health > 0; health = min of the two × the radio crew's efficiency when `Sensors.cfg` `Radar uses crew efficiency` is true *(data: packs true, stock false)*. |
+| Sweep | All-round sets turn once per `SweepPeriod` (15 s); sets with windows sweep them forth and back over one period (GEMA 5 s). `RadarCommand::Focus { bearing }` rests the beam on a relative bearing (clamped into the windows; dwell 1 s per check, `FOCUS_DWELL` *(guess)*); `Sweep` resumes. |
+| Range | max range × `Radar` family `range factor` × (echo / `Surface`)^¼ (≤ 1) × (1 − 0.5 × clutter) × health, capped by the radar horizon 4120 m × (√aerial + √target top). Echo: ships length × 0.4 × mast side on (end on by `aspect`), surfaced boats length × 2.5 m, a snorkel 0.5 m², a raised periscope 0.1 m², aircraft 16 m² (`air`). Aerial 6 m *(guess: tower top)*. `clutter` 0..1 is the weather hook (`RadarState::clutter`, set by the weather; 0 now). |
+| Detection | A target is checked when the beam crosses its bearing; it is gained with `ProbInsideArc` (0.95) per crossing → `RadarContact` event (once per new track). Tracks are held for max(family `decay` 150 s, 2 periods) after the last echo. Only contacts inside the windows and range: the fixed forward array sees nothing abeam. |
+| Emission | A radar on and working radiates (`RadarState::emitting`): enemy receivers hear it as a metre-band set. |
+| Receiver | On from the start (`Command::RadarWarning(bool)`). Hears every enemy radar on and in range (ships' `asw` sets, aircraft radars, AI boats' radars) of a band it covers, out to its `MaxRange` × the `Radar Warning` family factor (1) × health (slot 40 × radio crew where the data says so); aerial up only surfaced (snorkel-head sets also snorkelling). Scans every `SweepPeriod`. Reports `RadarSignal` with the number of radars heard, a strength 0..1 (1 − range / reach of the strongest) and its trend since the last report (`New`, `Stronger` past +0.05, `Steady`, `Weaker`; `TREND_STEP` *(guess)*); a new signal at once, a stronger one at most once a minute (`REPORT_INTERVAL` *(guess)*). **No bearing.** Signals drop after the family's decay (30 s). |
+| Bands | Enemy sets by their data `MinSurface`: 1.5 → metre waves, 0.3 → 10 cm, 0.03 → 3 cm *(our reading; history agrees: ASV I/II metre, ASV III and Type 271 10 cm)*; `MinSurface` 0 (stock generic set) metre *(guess)*. Receivers by name: Metox and Borkum metre *(data descriptions: Borkum 3–0.75 m; history: Metox ~1.5 m)*, Naxos 10 cm *(description 9–12 cm)*, Tunis 3 cm *(description)* and 10 cm *(guess)*; others (packs' snorkel sets, GWX's) all bands *(guess)*. |
+| Decoy launch | `Command::LaunchDecoy`: refused (`DecoyRefused`) when not fitted, none left, surfaced, launcher (slot 42) destroyed, or within 10 s of the last (`RELOAD_TIME` *(guess)*). A decoy leaves the stern at `eject_speed` and stops in 4 s (`STOP_TIME` *(guess)*), keeps the boat's depth, works `life_time` minutes (`DecoyLaunched`, `DecoyExpired`). |
+| Decoy lure | In the acoustic update: an escort whose sonar or hydrophone would gain or hold the boat while one of her decoys is in the water and itself within the set's arc and range (sonar: the decoy's `surface` as the echo) may take the decoy for the boat. Chance per escort and decoy d / (d + b), d = decoy echo, b = the boat's echo area (one roll per pair: `fooled`), then the fix lands on the decoy (the nearest such decoy): sonar for up to 120 s from the first time it took that decoy (`SONAR_LURE_TIME`), after which that pair cannot fool again; a hydrophone only in the first 20 s after the launch (`HYDROPHONE_LURE_TIME`: the fresh bubbling). Never when the escort is within 250 m of the boat horizontally (`OVERHEAD_RANGE`). *(Guesses: rule and times.)* |
+| Saves | `RadarState`, `WarningState`, `DecoyState` persist (`sensors/save.rs`): radar on, working, mode, sweep phase, beam, tracks, clutter; receiver on, signals, strength, trend, last report; launcher rounds and last launch, decoys in the water, the lured pairs, the id counter. The sets come back from the fit. |
+
+Escorts need no change: the lure sits in the acoustic sensors' fix, which the escorts'
+hunt reads (`asw` untouched). The AI has no warning receivers in the data, so no AI unit
+reacts to the player's radar (missing.md). Views: `PlayerView::radar`, `radar_warning`,
+`decoys`; `radar::view`, `warning::view`, `decoy::view`.
+
+Numbers (stock): GEMA sees a merchant 7.5 km ahead, a periscope 1.7 km; Metox hears a metric
+escort radar at 4 km and nothing of 10 cm sets; Naxos 10 cm sets at 7.5 km. In the scenario
+test (escort pinging at 1.2 km, boat 60 m down launching one decoy and creeping off) the
+escort's sonar sat on the decoy in 7 of 8 seeds, its first pattern still landed within
+70–110 m of the boat. Tests: `tests/electronics.rs` (scenarios), `tests/real_electronics.rs`
+(group `real_electronics`: sets, fits by boat and date, ranges, the player's fit, all three
+sets).
 
 ## Missions
 
@@ -1977,11 +2068,11 @@ every unit from its `.eqp` links on the date plus its own `.sim` guns.
 | Stations | Boats: deck and flak (crew compartments of the same names). Usable surfaced, manned (crew model: efficiency > 0; without a crew model the `Man` order's flag), no dive pending. A boat not surfaced cannot man, lay or fire them, and her `Man` flags clear however she went under (a forced dive or flooding as well as a dive order), so the guns are manned again after surfacing (`guns::tests`). Ships: always manned; aircraft: always. |
 | Weather limit | The order to man a gun is refused while the wind is above the boat's `StormConditions` wind (`.cfg` `[Properties]`, `<max wind m/s>,<max rain 0..1>`; *data*: stock 7 m/s on every boat, OAE 7–13, GWX 8–13; `guns::manning`, read by `equip`): one cutoff, no gradual penalty, and men already at the guns stay and fire (the owner, 2026-12-12, from play: not washed off). Refusals: the gunner's "Cannot man the deck gun! Sea is too rough, sir!" / "... flak gun! ..." (strings 712 / 713, `CrewRefusal::DeckGunRoughSea` / `FlakRoughSea`); moving men to the guns on the crew page: "Cannot man the guns while in rough waters!" (404). That the key is the deck-work limit is our reading (*Likely*; the data's comment names the two values, the sets' readme calls them the boats' storm parameters). The rain value is read, not used (no rain in the simulation). Without the data or a modelled sea: WMO sea state 4 and above (`GUN_SEA_LIMIT`, *guess*). |
 | Orders | `Command::Guns(GunCommand)`: `Man { station, manned }` (with a crew = the crew order `Man`/`ToQuarters`), `Target { station, target }`, `Mode { station, Hold / FireAtWill }`, `Ammo { station, kind }`. The player's boat starts on Hold; AI units fire at will. A shell type other than the one in the breech (an `Ammo` order, or the ordered kind running out) costs one reload cycle (the clip reload; a one-round clip: its round time) before the first round of the new type (the owner, 2026-12-12, from play); nothing before the first round. |
-| Targets | Ordered target first (any ship, surfaced boat or, for flak, aircraft); fire at will: flak → nearest held hostile aircraft within 2.5 km *(guess)*; player deck gun → nearest held hostile ship within 5 km *(guess)*; AI surface guns → held surfaced hostile boats within `Sim.cfg [AI Cannons] Max fire range` *(data: stock 6000 m, OAE 20 000 m, GWX 31 000 m)*; AI ships' AA guns also at a surfaced boat within `[AI AA guns] Max fire range` *(data: stock 1000 m, OAE 2500 m, GWX 3500 m)*. Merchants hold fire until alerted (`ai::alarm`: attacked, or, if armed, on sighting a surfaced hostile boat within their guns' reach; observed: an armed merchant engaged the surfaced boat before any shot). Inside the mount's training arc. Ammunition: the ordered kind, else HE → AP → AA against ships, AA → HE → AP against aircraft. |
+| Targets | Ordered target first (any ship, surfaced boat or, for flak, aircraft); fire at will: the player's flak → nearest held hostile aircraft within 2.5 km *(guess)*; player deck gun → nearest held hostile ship within 5 km *(guess)*; AI surface guns → held surfaced hostile boats within `Sim.cfg [AI Cannons] Max fire range` *(data: stock 6000 m, OAE 20 000 m, GWX 31 000 m)*; AI ships' AA guns have one open-fire distance, `[AI AA guns] Max fire range` *(data: stock 1000 m, OAE 2500 m, GWX 3500 m)*, for aircraft and a surfaced boat alike, aircraft first (the owner, 2026-12-13, `notes/observed/flak.md`). The AI's open-fire distances are not held back by the gun's rated range: a round aimed beyond it flies at the table's longest range and falls short in the water (the player's guns stay within their range). Merchants hold fire until alerted (`ai::alarm`: attacked, or, if armed, on sighting a surfaced hostile boat within their guns' reach; observed: an armed merchant engaged the surfaced boat before any shot). Inside the mount's training arc. Ammunition: the ordered kind, else HE → AP → AA against ships, AA → HE → AP against aircraft. |
 | Laying | On a new target: training time (arc / traverse speed) + 5 s *(guess)*, a range estimate error σ = 5 % of the range *(guess)* that halves with every round (spotting the fall of shot). Rate × crew efficiency (at least ¼). |
 | Surface fire | Errors: across σ = r (0.002 + 0.001 × sea state) + 0.1 × crossing travel in flight; along σ = r (0.005 + 0.003 × sea state) *(guesses)*; both ÷ crew factor. Height at the target = 0.5 m aim + along error × tan descent. Hit if within the presented half width (aspect-weighted length/beam) and between 1 m below the waterline and the top (ships 0.4 × hull height; boats casing 1.3 m *(historical)*, tower within ±4 m up to its top from the model, `SubmarineParams::tower_height`: stock VIIC 5.72 m *(data)*, else 4.7 m *(historical)*); else a splash where the round meets the water. The fate is drawn when fired and applied at the arrival tick (`Shell.impact`). |
-| Hits | Charge = effect (uniform MinEF..MaxEF) × reference charge / 150 *(the data's torpedo effect mean, so one torpedo = 150)*; hole diameter from the gun's calibre (`GunParams::calibre`, *data*: the bore in the library name, `88mm`, `2cm`, `5in38`, `4_7Inch`): 1 calibre for AP (solid shot punches about its bore), 3 calibres for HE, AA and star (a burst in plating) *(guesses: 20 mm AP 0.0003 m², 8.8 cm AP 0.006 m², HE 0.055 m², 5-inch AP 0.013 m²; was `MinRadius`, which gave 20 mm 0.07 m² and 8.8 cm HE 0.79 m²)*; without a calibre in the name `MinRadius` *(guess)*. Ships: structure damage = 0.1 × charge (`damage::SHELL_STRUCTURE`, *guess, tuned so a small merchant takes 50–70 hits*) plus a breach at the hit point if at or below the waterline band; boats (`damage::boat_shell_hit`): a hit below the 0.5 m waterline band (`SHELL_WATERLINE_BAND`; the boat's saddle tanks and pressure hull stand at the waterline) holes the compartment there: it takes 0.1 × charge, uncapped, and one item inside it 0.1 ×; above it the casing or tower takes the burst (compartment at most half its hit points, `SHELL_CASING_LIMIT`). **Armour:** a round counts against a boat's hull only if its damage effect reaches the hull's armour level × the armour factor (the owner, 2026-12-12; *data*: the class `.zon` `ColisionableObject` `ArmorLevel` — Type VIIC stock 25, OAE and GWX 10 — and `Zones.cfg` `[Global Params] Armor Level Factor` 4 in every set: stock 100, the packs 40; `damage::equipment::HullArmour`, loaded with the player's equipment). A lighter round does no hull, compartment or leak damage and wounds nobody inside; it can still damage the bridge, flak and deck gun items and wound the men there. The same file's `Hit_Points` (VIIC stock 250, packs 500) × 4 (`HULL_POINT_HIT_POINTS`) becomes the hull's hit points. A round that gets through wears the hull by its effect × 4, half for tower hits (`SHELL_TOWER_STRUCTURE`, a light fairing round a small pressure cylinder; *guess*), at most 0.1 of the hull per minute since the first hit plus one (`SHELL_WEAR_STOPGAP`: **a stopgap, not a value**; without it OAE's merchant guns sank the boat in 2–4 min on every seed, against the owner's 3–5 min badly hurt; to be replaced by an observed OAE run); worn to its hit points the hull is holed beyond saving and floods as a broken one. A hit in the band or below opens the pressure hull by 0.15 m² per reference charge above a charge of 100 (`SHELL_PRESSURE_HULL`, `SHELL_CASING_CHARGE`: the casing and saddle tank stop light rounds), at most the hole and at most 0.04 m² (`SHELL_OPENING_MAX`), a leak the crew seals like a depth-charge leak. One exposed item (bridge, flak, deck gun) takes 0.25 ×; shells start no fires on a boat. Every hull hit may wound (chance 0.15 × effect / 5, at most 0.5, `guns::wound_crew`): a tower hit a man on the bridge or at the flak, a casing hit one at the deck gun, a hit below the casing one in the compartment behind it *(all guesses; fitted on stock to the observation and checked on the packs against the owner's ceiling, see the numbers below)*. Aircraft rounds hit only above the water. |
-| AI gunnery | AI ships' rounds (not the player's, not aircraft) take the data's spread instead of the crew errors across the line of fire: a uniform angle within ± `Max error angle` *(data: `[AI Cannons]` stock 3°, OAE 4°, GWX 3°; `[AI AA guns]` 5°)* × (1.7 − skill) (skill from the crew rating, 0.2–1.0, *guess*) plus the sea term; after each clip a pause of up to `Max fire wait` *(data: cannons stock 12 s, OAE / GWX 6 s)*, drawn per clip, on top of the gun's own reload. On a surfaced boat they lay on the tower, 1.5 m above the waterline (`BOAT_AIM_HEIGHT`), with a vertical error σ = 0.0015 rad × (1.7 − skill) × range (`AI_ELEVATION_ERROR`) *(guesses: without it every round fell at the waterline and none reached the bridge)*. A hull hit lands on the first part of the outline along the line of fire (the tower for boat hits above the casing). `AiGunnery::load` reads `Sim.cfg` when `equip` first loads the library. |
+| Hits | Charge = effect (uniform MinEF..MaxEF) × reference charge / 150 *(the data's torpedo effect mean, so one torpedo = 150)*; hole diameter from the gun's calibre (`GunParams::calibre`, *data*: the bore in the library name, `88mm`, `2cm`, `5in38`, `4_7Inch`): 1 calibre for AP (solid shot punches about its bore), 3 calibres for HE, AA and star (a burst in plating) *(guesses: 20 mm AP 0.0003 m², 8.8 cm AP 0.006 m², HE 0.055 m², 5-inch AP 0.013 m²; was `MinRadius`, which gave 20 mm 0.07 m² and 8.8 cm HE 0.79 m²)*; without a calibre in the name `MinRadius` *(guess)*. Ships: structure damage = 0.1 × charge (`damage::SHELL_STRUCTURE`, *guess, tuned so a small merchant takes 50–70 hits*) plus a breach at the hit point if at or below the waterline band; boats (`damage::boat_shell_hit`): a hit below the 0.5 m waterline band (`SHELL_WATERLINE_BAND`; the boat's saddle tanks and pressure hull stand at the waterline) holes the compartment there: it takes 0.1 × charge, uncapped, and one item inside it 0.1 ×; above it the casing or tower takes the burst (compartment at most half its hit points, `SHELL_CASING_LIMIT`). **Armour:** a round counts against a boat's hull only if its damage effect reaches the hull's armour level × the armour factor (the owner, 2026-12-12; *data*: the class `.zon` `ColisionableObject` `ArmorLevel` — Type VIIC stock 25, OAE and GWX 10 — and `Zones.cfg` `[Global Params] Armor Level Factor` 4 in every set: stock 100, the packs 40; `damage::equipment::HullArmour`, loaded with the player's equipment). A lighter round does no hull, compartment or leak damage and wounds nobody inside; it can still damage the bridge, flak and deck gun items and wound the men there (the owner, 2026-12-13: a hit that fails the armour check does no hull-integrity damage; 20 mm alone never sinks a surfaced boat in any set, boats are lost to main guns, ramming or diving too damaged). **Equipment armour:** each item's zone carries its own `Armor Level` (`Zones.cfg`, *data*; stock / OAE: periscopes 25 / 5, motors 25 / 10, bow tubes 20 / 5, hydrophone and UZO 15 / 5, radio, radar and pumps 10 / 5), held against the round's effect × the same factor (`EquipmentDef::armour`, `equipment::Penetration` from `[Global Params]`): a round reaching armour × factor does its full damage to the item; short of it, the share effect / (armour × factor) while that is at least the `Penetration Threshold` (0.2 in every set), none below *(our reading of the threshold; the owner: in stock light rounds mostly glance off, under OAE's thin equipment armour the boat is torn apart outside the pressure hull but stays afloat)*. The stand-in Type VII table carries no armour. The same file's `Hit_Points` (VIIC stock 250, packs 500) × 4 (`HULL_POINT_HIT_POINTS`) becomes the hull's hit points. A round that gets through wears the hull by its effect × 4, half for tower hits (`SHELL_TOWER_STRUCTURE`, a light fairing round a small pressure cylinder; *guess*), at most 0.1 of the hull per minute since the first hit plus one (`SHELL_WEAR_STOPGAP`: **a stopgap, not a value**; without it OAE's merchant guns sank the boat in 2–4 min on every seed, against the owner's 3–5 min badly hurt; to be replaced by an observed OAE run); worn to its hit points the hull is holed beyond saving and floods as a broken one. A hit in the band or below opens the pressure hull by 0.15 m² per reference charge above a charge of 100 (`SHELL_PRESSURE_HULL`, `SHELL_CASING_CHARGE`: the casing and saddle tank stop light rounds), at most the hole and at most 0.04 m² (`SHELL_OPENING_MAX`), a leak the crew seals like a depth-charge leak. One exposed item (bridge, flak, deck gun) takes 0.25 ×; shells start no fires on a boat. Every hull hit may wound (chance 0.15 × effect / 5, at most 0.5, `guns::wound_crew`): a tower hit a man on the bridge or at the flak, a casing hit one at the deck gun, a hit below the casing one in the compartment behind it *(all guesses; fitted on stock to the observation and checked on the packs against the owner's ceiling, see the numbers below)*. Aircraft rounds hit only above the water. |
+| AI gunnery | AI ships' rounds (not the player's, not aircraft) take the data's spread instead of the crew errors across the line of fire: a uniform angle within ± `Max error angle` *(data: `[AI Cannons]` stock 3°, OAE 4°, GWX 3°; `[AI AA guns]` 5°)* × the crew's spread factor plus the sea term. **Rate of fire** (the owner, 2026-12-13, `notes/observed/flak.md`), in three layers: the gun's round time within a volley, ready-use load and reload (data, above); before each volley a random pause, uniform up to `Max fire wait` *(data: cannons stock 12 s, OAE / GWX 6 s; AA stock 7 s, OAE 4 s, GWX 6 s)* × the crew's pause factor, after the reload; a volley is at most 10 rounds (`VOLLEY_MAX`), so a long flak magazine fires in bursts of 10 with a pause between. **Crew rating** (the owner, 2026-12-13): the mission unit's `CrewRating` 0–4 (default 3) → skill (r + 1) / 5 = 0.2 / 0.4 / 0.6 / 0.8 / 1.0, one skill per unit for its guns and its ASW crew (`asw::Skill::from_rating`, `asw::crew_skill`, set by the mission loader through `asw::set_crew_rating`); pause factor 1.2 − skill = 1.0 / 0.8 / 0.6 / 0.4 / 0.2 (`skill_pause_factor`); spread factor 1 − skill = 0.8 / 0.6 / 0.4 / 0.2 / 0, elite dead on (`skill_error_factor`). On a surfaced boat they lay on the tower, 1.5 m above the waterline (`BOAT_AIM_HEIGHT`), with a vertical error σ = 0.0015 rad × range (`AI_ELEVATION_ERROR`) for the default rating, scaled by the spread factor over the default's (green 4 ×, elite none) *(guesses: without it every round fell at the waterline and none reached the bridge)*. **Damaged mounts:** a badly damaged mount (health ≤ 0.3, `MOUNT_DISABLED`) fires its ready-use load and falls silent, reloading only once repaired (the owner, 2026-12-13). A boat's mount takes the lowest health of its station's equipment (deck gun, flak); a ship's mount loses charge / 500 of its health when a hull hit strikes it, 15 % of hull hits striking one mount at random (`MOUNT_HIT_CHANCE`, `MOUNT_HIT_POINTS`, *guesses*; ships have no mount positions). A hull hit lands on the first part of the outline along the line of fire (the tower for boat hits above the casing). `AiGunnery::load` reads `Sim.cfg` when `equip` first loads the library. |
 | Player stock | The player's boat is stocked from `data/Cfg/Basic.cfg`, not from the guns' magazines (`guns::stock`): its `[SUBMARINE_AMMOn]` row for the year names the deck gun's (`M01`) and the flak mounts' (`A01`, `A02`, …) `[AMMO_TYPEn]`, whose `AP`/`HE`/`AA`/`SS` give the rounds *(data: stock 8.8 cm 40 AP / 160 HE / 40 star, 2 cm 1000; OAE 8.8 cm 0 / 220 / 20; GWX 17 / 208 / 0)*; a kind the gun has no shell for stays empty, one the type does not list gets none. Observed by an agent playing the original stock game (2026-12-12): the deck gun's page shows 40 of the chosen kind, the flak's 1000. Test `real_shelling_player_gun_stock`. |
 | Air fire | Hit probability = 1 − exp(−a²/2σ²), a = √(area/π) (+ half the round's `MaxRadius` for AA rounds), σ = d (0.05 + 0.001 × sea state) + 0.25 × crossing travel in flight *(guesses; a few per cent of rounds hit at 1 km, historical order of magnitude for hand-trained light flak)*, ÷ crew factor; hit → `air::hit` with the round's effect. Misses burst in the air near the aircraft. |
 | Diving | A dive order (`Depth` below the surface, `CrashDive`) with men at a station waits 15 s (deck gun), 8 s (flak), 20 s (both) *(guesses; historical crash dives took 25–40 s, longer with gun crews on deck)*: guns stop, the crews go below (`DeckClearing { unit, seconds }`), then the order is given. |
@@ -2010,7 +2101,9 @@ sets (8.8 cm plus two 2 cm). Stock missions: 278 of 344 units carry guns, OAE 10
 GWX 2472 / 2959.
 
 Shelling of the boat (`tests/shelling.rs`, synthetic 4-inch on a C2-sized merchant at
-900 m, 10 min, 4 seeds): afloat, level, no compartment destroyed. Real data
+900 m, 10 min, 4 seeds, default veteran crew): afloat at 6 min; a boat still afloat at 10 min
+is level with no compartment destroyed (one seed of four is lost between 6 and 10 min, which
+the owner, 2026-12-13, finds right against a veteran crew). Real data
 (`real_shelling_ten_minutes_at_900_m`, seeds 1–4, the slice's VIIC and C2, stopped broadside
 at 900 m, the boat surfaced and stopped; the C2 sees the boat, is alerted about 15 s in and
 makes 7 kt 60 s later; a stock C2 has no gun in its `.eqp`, so the stock Liberty's 4.7-inch
@@ -2035,14 +2128,55 @@ first casualty; then integrity, flooding and men down at 3, 5 and 10 min:
   than the owner's ceiling (its 20 mm never and its 5-inch only sometimes reach the armour).
 - `real_shelling_dive_after_hits` (dive to 40 m at Standard 90 s in): stock 0–2 hits before
   she is under, OAE 24–29, GWX 17–29; every boat survives but one GWX seed (sunk at 575 s).
+- With the crew-rated rate of fire and spread (2026-12-13, first reading, since replaced
+  by the owner's table; the default rating 3 laid within 0.44 of `Max error angle`): stock 74–80
+  rounds, 14–17 hits, integrity 1.00; OAE 917–1554 rounds, 202–264 hits, first hit 17–23 s,
+  leak 68–141 s, integrity 0.65–0.79 at 3 min, 0.22–0.60 at 5 min, 0.00–0.22 at 10 min,
+  **sunk at 342 s and 514 s on 2 of 4 seeds** (within the owner's ceiling of not lost
+  before 5 min, past the earlier "afloat on every seed"; the stopgap is not refitted); GWX
+  1465–1498 rounds, 184–219 hits, integrity 0.83–0.96 / 0.59–0.77 / 0.22–0.50, afloat. Dive
+  test: stock 3–4 hits before she is under, OAE 46–77 (one seed sunk at 227 s), GWX 35–53.
+  The figures above are from before.
+- With the owner's crew table (2026-12-13; default rating 3: skill 0.8, spread 0.2 of the
+  angle, pause up to 0.4 of `Max fire wait`): stock 89–90 rounds, 22–29 hits, integrity
+  1.00; OAE 895–1531 rounds, 338–558 hits, first hit 17–18 s, leak 39–109 s, integrity
+  0.65–0.69 at 3 min, **sunk on every seed: 234, 263, 461, 491 s** (two before 5 min, the
+  test's ceiling, so `real_shelling_ten_minutes_at_900_m` fails on OAE; the owner finds a
+  loss after 6–9 min right; the stopgap is not tuned to it); GWX 1100–1717 rounds, 416–506
+  hits, integrity 0.70–0.77 / 0.50–0.59 / 0.05–0.25, afloat. Dive test: stock 5–10 hits
+  before she is under; OAE 152–162, every boat lost after the dive (316–605 s; the test's
+  "usually survives" fails); GWX passes.
+- Unchanged by the equipment armour and the shared skill scale (2026-12-13): the hull
+  figures are the same to the round. The 20 mm never passes the hull armour (OAE effect
+  5–40 against 40); every hull and leak loss comes from the merchant's 5-inch and 3-inch
+  (in OAE seed 1, 49 such hits of 558), which a veteran crew now lays within 0.2 of the
+  error angle.
 
 Escort rates of fire (`real_gunfire_escort_rates`: every escort class, cfg `UnitType` 3–4,
 its 1942-06 fit, stopped broadside 900 m from the stopped, surfaced boat, 120 s; every
-mount stays within its data's ceiling and props fire nothing). The data's own rates are what
-the owner heard as "shooting like crazy": the main guns are moderate, the light flak, which
-`[AI AA guns] Max fire range` (stock 1000 m, OAE 2500 m, GWX 3500 m) lets fire at a surfaced
-boat, fires hundreds of rounds a minute per mount. Per mount, rounds a minute (the AI's
-`Max fire wait` pauses included): stock 4.7-inch singles 8–9 (data 3 s a round), 4-inch
+mount stays within its data's ceiling, fires at least the full loads the slowest (green)
+crew would fire between its first and last round, and props fire nothing).
+`real_gunfire_open_fire_distances` checks each set's `Sim.cfg` triples and that a
+destroyer's light flak fires 300 m inside `[AI AA guns] Max fire range` and not 400 m beyond
+it while the main guns fire at both (stock also at 1.5 km: main guns only).
+
+With the owner's crew table (2026-12-13, default veteran crews, pause up to 0.4 of `Max fire
+wait`): per mount stock 4.7-inch singles 11–12 rounds a minute, 4-inch twins 16–18; OAE
+4-inch twins 21–25, 4.7-inch twins 17.5, 5-inch singles 6; 20 mm stock 75–248, OAE 243–365,
+GWX 143–235; 2-pdr quadruples 107–224; 40 mm twins 61–124. Whole ships: stock 185–1077
+rounds a minute (8.7 rounds/s, up to 48 in one second); OAE 18–1151 (6.7, up to 37); GWX
+5–1802 (7.0, up to 66). `real_gunfire_open_fire_distances` with the boat stopped: stock and
+OAE escorts see her and fire as at 6 kn (fewer rounds); the GWX destroyer does not see a
+stopped boat at 3.2 or 3.9 km and fires nothing (ships fire only at what their lookouts
+hold).
+
+With the first reading of the rate model (2026-12-13; default crews): stock 4.7-inch singles 9–11 rounds a
+minute, 4-inch twins 13–15; OAE 4-inch twins 20–22, 4.7-inch twins 16–18, 5-inch singles
+(Type 34) 5; GWX alike. Light flak fell most: 20 mm stock 68–194, OAE 147–313 (GE
+quadruples), GWX 127–206; 2-pdr quadruples 82–207; 40 mm twins 50–110. Whole ships: stock
+154–937 rounds a minute (7.5 rounds/s on average, up to 48 in one second); OAE 15–1015 (6.0
+rounds/s, up to 36); GWX 4–1545 (6.0 rounds/s, up to 65). Before the rate model (the pause
+drawn up to `Max fire wait` including the reload, no volley cap), per mount, rounds a minute: stock 4.7-inch singles 8–9 (data 3 s a round), 4-inch
 twins 13–15; OAE 4-inch twins (Hunt, `4inMk19`: clip 2, 1 s + 2 s) 21–23, 4.7-inch twins
 19, 5-inch singles (Type 34, 10 s) 6.5; light flak 20 mm 260–330, 2-pdr quadruple 320, 40 mm
 twins 90. Whole ships: stock 257–1188 rounds a minute (16 classes, 10 rounds/s on average,
@@ -2075,9 +2209,9 @@ types the generic sets, 2 racks and 2 K-guns *(guess)*. `AswConfig::load(vfs)`: 
 | Creeping attack | Doctrine from June 1943, with a partner: the escort holding its own sonar fix becomes `Direct` (holds 1000 m off, slow, pinging); the partner attacks with its sonar off at 5 kt *(historical: [SON] about 5 kt)* on the director's fix, a pattern of 2 × the doctrine's charges spaced 25 m *(guesses)*. When the partner is done the director attacks itself. |
 | Hedgehog | Fits with `Hhog` (`guns.sim` `wpn_Hedgehog` *(data)*: 10 salvos, `max_range` 172 m, ring `diameter` 61 m, reload 180 s; bomb `DC_X_H`: 7.3 m/s, contact only, range 30 m, impulse 1000). Used instead of a pattern when loaded and the sonar fix is ≤ 20 s old *(guess)*: approach at ≤ 10 kt *(guess)*, fire when the lead point is at the throw range within 20° of the bow; 24 bombs *(historical [HH])* land on the ring; `HedgehogFired { escort, position, count }`. Bombs sink and explode only on a hull (box length × beam, −8..+3 m about the boat's reference *(guess)*), else vanish below 400 m without a sound (manual: no blind zone from misses). |
 | Coordination | From 1941 *(doctrine)* an escort that starts a hunt calls the nearest free escort of its side within 12 km *(guess)*: `EscortCalled { escort, by }`; in a convoy only while hunters ≤ the doctrine's share of its escorts (⅓, from 1943 ½; at least 1). Partners share their best fix. |
-| Give up | After `Lost contact time` *(data: stock 15 min, OAE and GWX 30)* × doctrine persistence (1 / 1.2 / 1.3) × crew (0.25 + 1.75 × skill²: poor 0.32, veteran 1.11, elite 2) without a fix, counted from the start of the search *(guesses fitted to the owner's rule of thumb, the owner, 2026-12-12, from play: in stock a destroyer with your datum usually hunts 10–30 min, then gives up and rejoins; elite crews in the big mods can keep at it for hours; was 1 / 2 / 4 × (0.5 + 0.5 × skill), a stock veteran searched 51 min in 1943)*. Test `escorts_give_up_a_lost_hunt_by_data_date_and_crew` (time from losing the boat to the give-up, the attack on the last datum included): stock veteran 25.6 / 28.9 / 30.5 min in 1940 / 1941 / 1943, a poor crew 14.7 min (1941), an elite crew with the packs' 30 min in 1943 87 min; a convoy escort also when farther than the doctrine's leash (6 / 12 / 25 km) from its station without a fresh contact. `EscortGaveUp { escort }`; the convoy (or the helmsman) brings it back. |
+| Give up | After `Lost contact time` *(data: stock 15 min, OAE and GWX 30)* × doctrine persistence (1 / 1.2 / 1.3) × crew (0.25 + 1.75 × skill^4.2, `PERSISTENCE_EXPONENT`: green 0.25, 0.4: 0.29, 0.6: 0.46, veteran 0.94, elite 2; refitted 2026-12-13 for the even skill steps so the stock veteran's give-up times hold, was 0.25 + 1.75 × skill² on the old scale) without a fix, counted from the start of the search *(guesses fitted to the owner's rule of thumb, the owner, 2026-12-12, from play: in stock a destroyer with your datum usually hunts 10–30 min, then gives up and rejoins; elite crews in the big mods can keep at it for hours; was 1 / 2 / 4 × (0.5 + 0.5 × skill), a stock veteran searched 51 min in 1943)*. Test `escorts_give_up_a_lost_hunt_by_data_date_and_crew` (time from losing the boat to the give-up, the attack on the last datum included): stock veteran 26.1 / 28.9 / 30.3 min in 1940 / 1941 / 1943 (on the old scale 25.6 / 28.9 / 30.5; the even steps with the old exponent gave 28.6 / 31.9 / 33.6), a green crew 16.6 min (1941; was 17.8), an elite crew with the packs' 30 min in 1943 90 min (was 90); a convoy escort also when farther than the doctrine's leash (6 / 12 / 25 km) from its station without a fresh contact. `EscortGaveUp { escort }`; the convoy (or the helmsman) brings it back. |
 | Star shells | At night (daylight < 0.3 *(guess)*) a hunting escort fires one star shell a minute *(guess)* over its datum within 6000 m (`Sim.cfg [AI Cannons] Max fire range` *(data)*) while its guns carry `SS` rounds *(data)*; under the Raspberry doctrine (Feb 1942 - May 1943, [WATU]) the escorts of a torpedoed ship's convoy on patrol fire one 1500 m outward. `StarShell { escort, position }`; `AswState::illumination` lights targets within 1500 m for 60 s, taking up to 70 % of the darkness away *(guesses)*; the visual sensors use it like a fire's glow. |
-| Crew | `CrewRating` 0..4 → skill 0.2 / 0.35 / 0.5 / 0.7 / 1 (the data's five-step rating table of `CrewAI.cfg`, there for air bases; *guess* of use): reaction delay 60 s × (1 − skill), aim error 20 m + 150 m × (1 − skill), depth error ± 30 m × (1 − skill), search time × (0.25 + 1.75 × skill²) *(guesses)*. `asw::set_crew_rating` (the mission loader calls it). |
+| Crew | `CrewRating` 0..4 → skill (r + 1) / 5 = 0.2 / 0.4 / 0.6 / 0.8 / 1 (the owner, 2026-12-13: one rating, one skill for the guns and the escort crew; was the air bases' 0.2 / 0.35 / 0.5 / 0.7 / 1 of `CrewAI.cfg`): reaction delay 60 s × (1 − skill) (veteran 12 s, was 18 s), aim error 20 m + 150 m × (1 − skill) (veteran 50 m, was 65 m), depth error ± 30 m × (1 − skill) (veteran 6 m, was 9 m), search time × (0.25 + 1.75 × skill^4.2) *(guesses)*. `asw::set_crew_rating` (the mission loader calls it). |
 | Charges | `launch` sets the depth ± the charge's precision *(data: ± 5 m)*, min 2 m; `DepthChargeLaunched`. They sink at the fall speed *(data: 3 m/s)* and detonate at their depth, measured from the still sea level (y = 0), within one tick's sink (0.15 m; test `a_charge_goes_off_at_its_set_depth_after_sinking_there`: 10–150 m settings go off at exactly the setting after depth / 3 m/s) (or on the bottom later): `Explosion` (impulse *(data: 1000)*, `DepthChargeDetonated { position, strength, range }`), acoustic disturbance. Damage: see Damage, shock. |
 | Ramming | A surfaced boat with a fresh fix within 4 km *(guess)*: the escort comes at it at its maximum speed in every mode but patrol, steering the turning-circle tangent onto the intercept point and opening out from a boat inside its circle (`ram::steer`, "Ramming"; it used to aim one closing time ahead and could circle a boat close abeam) (`notes/manual/enemy-threats.md`: surfaced boats face ramming; the owner, 2026-12-12, from play: escorts are the ones that really come at you). `state.ram.target(escort)` shows it. Merchants ram only a boat close off the bow ("Ramming"). |
 | Randomness | Precision and hydrophone range draws from `SimState::seed` (`damage::unit_random`). |

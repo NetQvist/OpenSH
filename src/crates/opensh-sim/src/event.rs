@@ -103,6 +103,45 @@ pub enum SimEventKind {
         /// Who was seen.
         target: UnitId,
     },
+    /// A radar gained a contact (any boat with a radar; the game reports the player's:
+    /// "Radar contact, sir! Bearing NNN! <range> range!").
+    RadarContact {
+        /// The boat whose radar sees it.
+        observer: UnitId,
+        /// The contact.
+        contact: crate::sensors::radar::RadarContactView,
+    },
+    /// A radar warning receiver hears radar: first heard, or growing stronger ("Detecting
+    /// radar signals!").
+    RadarSignal {
+        /// The boat whose receiver hears it.
+        observer: UnitId,
+        /// What is heard (no bearing).
+        signal: crate::sensors::warning::RadarSignalView,
+    },
+    /// A decoy left the launcher ("Deploying decoys!").
+    DecoyLaunched {
+        /// The boat.
+        unit: UnitId,
+        /// The decoy's serial number.
+        decoy: u32,
+        /// Decoys left.
+        left: u32,
+    },
+    /// A decoy launch was refused ("Decoys not available!").
+    DecoyRefused {
+        /// The boat.
+        unit: UnitId,
+        /// Why.
+        reason: crate::sensors::decoy::DecoyRefusal,
+    },
+    /// A decoy stopped working.
+    DecoyExpired {
+        /// The boat that launched it.
+        unit: UnitId,
+        /// The decoy's serial number.
+        decoy: u32,
+    },
     /// The player's hydrophone reports a sound contact (new, or its description changed):
     /// "Sound contact, sir! <class> <speed> <closing>! Bearing NNN! <range> range!".
     SoundContact {
@@ -502,5 +541,13 @@ pub enum SimEventKind {
     MissionUnitsEntered {
         /// The units, in id order.
         units: Vec<UnitId>,
+    },
+    /// The weather turned noticeably at a weather change (`weather`): the navigator's
+    /// "The weather is improving!" / "... changing for the worse!".
+    WeatherChanged {
+        /// It turned worse (else better).
+        worse: bool,
+        /// The levels it is turning to.
+        levels: crate::mission::Weather,
     },
 }

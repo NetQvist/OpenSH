@@ -12,12 +12,16 @@
 
 pub mod air;
 mod area;
+pub mod awards;
+pub mod barracks;
 mod campaign;
 pub mod career;
 pub mod flotilla;
 pub mod grid;
 pub mod layers;
+pub mod office;
 pub mod radio;
+pub mod refit;
 mod rng;
 pub mod roster;
 mod route;

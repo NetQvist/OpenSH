@@ -1,0 +1,729 @@
+//! The boats' own search radar (`documentation/simulation.md`, "Radar, warning receivers
+//! and decoys"): a `Sensors.dat` set (`SensorType` 1) fitted by the career's tables
+//! (`sensors::library`), switched on and off by the player, its beam sweeping the set's bearing
+//! window once per `SweepPeriod`; a target the beam passes is seen with the set's
+//! `ProbInsideArc` when its echo is in range. Contacts are held while echoes keep coming.
+//! A radar that is on and working radiates: enemy warning receivers hear it
+//! (`sensors::warning::emitters`).
+
+use glam::DVec3;
+use opensh_formats::ini::{Comments, Ini};
+use opensh_vfs::Vfs;
+
+use super::SURFACED_MAX_DEPTH;
+use super::library::ElectronicSet;
+use crate::event::{SimEvent, SimEventKind};
+use crate::state::{ClassParams, SimState, UnitClass, UnitId, UnitKind};
+use crate::time::{DT, Tick};
+
+/// Height of the boat's radar aerial above the sea when surfaced (m): the bridge eye
+/// (`sensors::BRIDGE_EYE_HEIGHT`, 5 m) plus the aerial on the bridge. *Guess.*
+pub const AERIAL_HEIGHT: f64 = 6.0;
+/// Radar horizon per square root of height (m per √m; 4/3 earth radius, as `air`).
+pub const RADAR_HORIZON: f64 = 4120.0;
+/// Visible height of a ship's echo as a share of its mast height (as the visual
+/// silhouette, `sensors`). *Guess.*
+pub const SHIP_ECHO_HEIGHT: f64 = 0.4;
+/// Visible height of a surfaced boat (m; as `sensors`, `air`).
+pub const BOAT_ECHO_HEIGHT: f64 = 2.5;
+/// Echo of a snorkel head (m²; as `air`). *Guess.*
+pub const SNORKEL_ECHO: f64 = 0.5;
+/// Share of the range lost at full sea clutter ([`RadarState::clutter`] 1). *Guess.*
+pub const CLUTTER_LOSS: f64 = 0.5;
+/// In focus mode the beam rests on one bearing and looks again this often (s). *Guess.*
+pub const FOCUS_DWELL: f64 = 1.0;
+/// Sweep period used when a set gives none (s; the data's common value).
+pub const DEFAULT_SWEEP: f64 = 15.0;
+/// Equipment slot of the radar set (`Basic.cfg`; radio room).
+pub const RADAR_SLOT: u16 = 6;
+/// Equipment slot of the radar aerial (bridge).
+pub const AERIAL_SLOT: u16 = 3;
+
+/// The radar family of `Sensors.cfg` and the contact keeping of `Contacts.cfg`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RadarFamily {
+    /// `Radar range factor`.
+    pub range_factor: f64,
+    /// `Radar waves factor` (0 in every set).
+    pub waves: f64,
+    /// `Radar aspect` (1: the echo follows the target's aspect fully).
+    pub aspect: f64,
+    /// `Radar uses crew efficiency` (stock false, the packs true).
+    pub uses_crew: bool,
+    /// A contact without an echo is kept this long (s; `Contacts.cfg` `Decay Time For
+    /// Precise Sensor Contacts`, as the visual contacts).
+    pub contact_decay: f64,
+}
+
+impl Default for RadarFamily {
+    fn default() -> Self {
+        Self {
+            range_factor: 1.0,
+            waves: 0.0,
+            aspect: 1.0,
+            uses_crew: false,
+            contact_decay: 60.0,
+        }
+    }
+}
+
+impl RadarFamily {
+    /// Reads `Sensors.cfg` and `Contacts.cfg` (stock defaults for what is missing).
+    pub fn load(vfs: &Vfs) -> Self {
+        let mut f = Self::default();
+        let read = |path: &str| {
+            vfs.read(path)
+                .map(|b| Ini::parse(&b, Comments::Inline))
+                .map_err(|e| tracing::debug!("{path}: {e}"))
+                .ok()
+        };
+        if let Some(s) = read("data/Cfg/Sensors.cfg") {
+            let p = "SensorParameters";
+            let get = |k: &str| s.section(p).and_then(|s| s.get_f64(k));
+            f.range_factor = get("Radar range factor").unwrap_or(f.range_factor);
+            f.waves = get("Radar waves factor").unwrap_or(f.waves);
+            f.aspect = get("Radar aspect").unwrap_or(f.aspect);
+            f.uses_crew = s
+                .section(p)
+                .and_then(|s| s.get_bool("Radar uses crew efficiency"))
+                .unwrap_or(f.uses_crew);
+        }
+        if let Some(c) = read("data/Cfg/Contacts.cfg") {
+            f.contact_decay = c
+                .get("ContactSettings", "Decay Time For Precise Sensor Contacts")
+                .and_then(opensh_formats::ini::parse_f64)
+                .unwrap_or(f.contact_decay);
+        }
+        f
+    }
+}
+
+/// How the beam moves.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum RadarMode {
+    /// Searches the whole window once per sweep period.
+    #[default]
+    Sweep,
+    /// Rests on one relative bearing (radians, clockwise from the bow).
+    Focus {
+        /// The bearing.
+        bearing: f64,
+    },
+}
+
+/// A radar order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RadarCommand {
+    /// Switch on (true) or off.
+    Power(bool),
+    /// Search the whole window.
+    Sweep,
+    /// Rest the beam on a relative bearing (radians, clockwise from the bow).
+    Focus {
+        /// The bearing.
+        bearing: f64,
+    },
+}
+
+/// One radar contact.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RadarTrack {
+    /// The contact.
+    pub target: UnitId,
+    /// Its position at the last echo (exact: a radar measures range and bearing).
+    pub position: DVec3,
+    /// Its velocity then (m/s, horizontal).
+    pub velocity: DVec3,
+    /// First echo.
+    pub first: Tick,
+    /// Last echo.
+    pub last_echo: Tick,
+}
+
+/// A radar contact as the operator reports it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RadarContactView {
+    /// The contact.
+    pub target: UnitId,
+    /// True bearing from the boat (compass radians).
+    pub bearing: f64,
+    /// Range (m).
+    pub range: f64,
+    /// What it is: a radar shows ships, boats and aircraft apart only by height (the
+    /// operator calls aircraft).
+    pub kind: UnitKind,
+    /// Seconds since the last echo.
+    pub age: f64,
+}
+
+/// The radar for the HUD and map.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RadarView {
+    /// The set's name (`Sensors.dat` node).
+    pub name: String,
+    /// Switched on.
+    pub on: bool,
+    /// On and able to work (aerial above the water, set not destroyed).
+    pub working: bool,
+    /// The beam's relative bearing (radians, clockwise from the bow).
+    pub beam: f64,
+    /// Beam width (radians).
+    pub beam_width: f64,
+    /// Sweep or focus.
+    pub mode: RadarMode,
+    /// The set's range against the reference echo (m).
+    pub max_range: f64,
+    /// Bearing windows (start, length; relative radians).
+    pub windows: Vec<(f64, f64)>,
+    /// The aerial turns (the packs' rotating sets).
+    pub revolving: bool,
+    /// Held contacts.
+    pub contacts: Vec<RadarContactView>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Row {
+    set: Option<ElectronicSet>,
+    on: bool,
+    working: bool,
+    mode: RadarMode,
+    phase: f64,
+    beam: f64,
+    tracks: Vec<RadarTrack>,
+}
+
+/// The boats' radars (part of `SensorState`), one row per unit.
+#[derive(Debug, Clone, Default)]
+pub struct RadarState {
+    rows: Vec<Row>,
+    /// Constants (`Sensors.cfg`, `Contacts.cfg`); set by `sensors::library::equip`.
+    pub family: RadarFamily,
+    /// Sea clutter 0..1 (weather hook: 0 none, 1 a full gale's clutter), set by the
+    /// weather; shortens the range by up to [`CLUTTER_LOSS`]. The data's own `Radar waves
+    /// factor` is 0 in every set.
+    pub clutter: f64,
+}
+
+impl RadarState {
+    pub(super) fn on_spawn(&mut self, _class: &UnitClass) {
+        self.rows.push(Row::default());
+    }
+
+    /// Fits (or removes) a unit's radar; it starts switched off.
+    pub fn set_radar(&mut self, id: UnitId, set: Option<ElectronicSet>) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            *r = Row {
+                set,
+                ..Row::default()
+            };
+        }
+    }
+
+    /// A unit's radar set.
+    pub fn radar(&self, id: UnitId) -> Option<&ElectronicSet> {
+        self.rows.get(id.index())?.set.as_ref()
+    }
+
+    /// Switched on.
+    pub fn is_on(&self, id: UnitId) -> bool {
+        self.rows.get(id.index()).is_some_and(|r| r.on)
+    }
+
+    /// Switches a radar on or off (no set: nothing).
+    pub fn set_on(&mut self, id: UnitId, on: bool) {
+        if let Some(r) = self.rows.get_mut(id.index()).filter(|r| r.set.is_some()) {
+            r.on = on;
+            if !on {
+                r.working = false;
+            }
+        }
+    }
+
+    /// The radar radiates (on and working as of the last tick): enemy receivers hear it.
+    pub fn emitting(&self, id: UnitId) -> bool {
+        self.rows.get(id.index()).is_some_and(|r| r.on && r.working)
+    }
+
+    /// Units with a radar fitted.
+    pub fn fitted(&self) -> impl Iterator<Item = UnitId> + '_ {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.set.is_some())
+            .map(|(i, _)| UnitId(i as u32))
+    }
+
+    /// Held contacts of a unit's radar.
+    pub fn tracks(&self, id: UnitId) -> &[RadarTrack] {
+        self.rows.get(id.index()).map_or(&[], |r| &r.tracks)
+    }
+
+    /// Whether `observer`'s radar holds `target`.
+    pub fn holds(&self, observer: UnitId, target: UnitId) -> bool {
+        self.tracks(observer).iter().any(|t| t.target == target)
+    }
+}
+
+/// The radar's range against an echo of `area` m² (m): the set's range at its reference
+/// echo `Surface`, falling with the fourth root of the area below it (radar equation,
+/// as the enemy radars' `air::radar_range`), × the family's range factor, × (1 −
+/// [`CLUTTER_LOSS`] × clutter), × health (set and aerial; crew where the data says so).
+pub fn radar_range(
+    set: &ElectronicSet,
+    family: &RadarFamily,
+    area: f64,
+    clutter: f64,
+    health: f64,
+) -> f64 {
+    if area <= 0.0 || set.max_range <= 0.0 {
+        return 0.0;
+    }
+    let reference = set.surface.max(0.01);
+    set.max_range
+        * family.range_factor
+        * (area / reference).powf(0.25).min(1.0)
+        * (1.0 - CLUTTER_LOSS * clutter.clamp(0.0, 1.0))
+        * health.clamp(0.0, 1.0)
+}
+
+/// The radar horizon between an aerial `aerial` m and a target `height` m above the sea.
+pub fn radar_horizon(aerial: f64, height: f64) -> f64 {
+    RADAR_HORIZON * (aerial.max(0.0).sqrt() + height.max(0.0).sqrt())
+}
+
+/// The echo a unit shows a radar at `from` (area m², height of its top m), if any: a
+/// ship its silhouette (length or beam × [`SHIP_ECHO_HEIGHT`] × mast, blended by the
+/// aspect), a surfaced boat length × [`BOAT_ECHO_HEIGHT`], a snorkelling boat
+/// [`SNORKEL_ECHO`], a raised periscope head above the water `air::PERISCOPE_ECHO`, an
+/// aircraft its presented area at its height.
+pub fn echo(state: &SimState, t: UnitId, from: DVec3, aspect_weight: f64) -> Option<(f64, f64)> {
+    let info = state.units.get(t.index())?;
+    if !info.alive {
+        return None;
+    }
+    let body = &state.bodies[t.index()];
+    match (&state.class_of(t).params, info.kind) {
+        (ClassParams::Aircraft(p), UnitKind::Aircraft) => {
+            Some((p.presented_area(), body.position.y.max(1.0)))
+        }
+        (ClassParams::Ship(_), UnitKind::Ship) => {
+            let dims = state.damage.hull(t)?;
+            let visible = SHIP_ECHO_HEIGHT * dims.height;
+            let side = dims.length * visible;
+            let end = dims.beam * visible;
+            let d = body.position - from;
+            let los = d.x.atan2(-d.z);
+            let s = (los - body.heading).sin().abs();
+            let blended = end + (side - end) * s;
+            let area = side + (blended - side) * aspect_weight.clamp(0.0, 1.0);
+            Some((area, dims.height))
+        }
+        (ClassParams::Submarine(p), UnitKind::Submarine) => {
+            if crate::physics::SubmarineParams::surfaced(body) {
+                Some((p.ship.hull.length * BOAT_ECHO_HEIGHT, BOAT_ECHO_HEIGHT))
+            } else if state.physics.snorkelling(t) {
+                Some((SNORKEL_ECHO, 1.0))
+            } else if p.keel_depth(body) <= p.depths.periscope
+                && super::periscope::head_exposed(state, t)
+            {
+                Some((crate::air::PERISCOPE_ECHO, 1.0))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The health that scales the radar: set and aerial, and the radio room's crew where the
+/// data's family uses crew efficiency.
+fn health(state: &SimState, id: UnitId, family: &RadarFamily) -> f64 {
+    let set = state.damage.equipment_health(id, RADAR_SLOT);
+    let aerial = state.damage.equipment_health(id, AERIAL_SLOT);
+    let crew = if family.uses_crew {
+        crate::crew::efficiency(state, id, crate::crew::System::Radio)
+    } else {
+        1.0
+    };
+    set.min(aerial) * crew
+}
+
+/// Where the aerial is (m above the sea), if above it: surfaced boats only (the sets'
+/// `MinSensorHeight` is 1 m in every set).
+fn aerial_height(state: &SimState, id: UnitId) -> Option<f64> {
+    let body = &state.bodies[id.index()];
+    match state.units[id.index()].kind {
+        UnitKind::Submarine if body.depth() <= SURFACED_MAX_DEPTH => Some(AERIAL_HEIGHT),
+        UnitKind::Ship => Some(AERIAL_HEIGHT),
+        _ => None,
+    }
+}
+
+/// The beam's relative bearing at sweep phase `phase` (0..1): an all-round set turns once
+/// clockwise; a set with windows sweeps them forth and back (a triangle over their joined
+/// length).
+pub fn beam_at(set: &ElectronicSet, phase: f64) -> f64 {
+    use std::f64::consts::TAU;
+    let phase = phase.rem_euclid(1.0);
+    if set.all_round() || set.windows.is_empty() {
+        return (phase * TAU).rem_euclid(TAU);
+    }
+    let total: f64 = set.windows.iter().map(|w| w.1).sum();
+    let tri = 1.0 - (2.0 * phase - 1.0).abs();
+    let mut s = tri * total;
+    for &(start, len) in &set.windows {
+        if s <= len {
+            return (start + s).rem_euclid(TAU);
+        }
+        s -= len;
+    }
+    let (start, len) = set.windows[set.windows.len() - 1];
+    (start + len).rem_euclid(TAU)
+}
+
+/// Whether relative bearing `rel` lies between beam positions `a` and `b` (the shorter
+/// way round, widened by half the beam on each side).
+fn swept(a: f64, b: f64, rel: f64, half_beam: f64) -> bool {
+    let d = angle_diff(b, a);
+    let x = angle_diff(rel, a);
+    if d >= 0.0 {
+        x >= -half_beam && x <= d + half_beam
+    } else {
+        x <= half_beam && x >= d - half_beam
+    }
+}
+
+fn angle_diff(a: f64, b: f64) -> f64 {
+    let d = (a - b).rem_euclid(std::f64::consts::TAU);
+    if d > std::f64::consts::PI {
+        d - std::f64::consts::TAU
+    } else {
+        d
+    }
+}
+
+/// Applies a radar order.
+pub fn apply(state: &mut SimState, unit: UnitId, command: RadarCommand) {
+    let Some(row) = state.sensors.radar.rows.get_mut(unit.index()) else {
+        return;
+    };
+    let Some(set) = row.set.as_ref() else {
+        return;
+    };
+    match command {
+        RadarCommand::Power(on) => {
+            row.on = on;
+            if !on {
+                row.working = false;
+            }
+        }
+        RadarCommand::Sweep => row.mode = RadarMode::Sweep,
+        RadarCommand::Focus { bearing } => {
+            // A bearing outside the windows rests on the nearest edge.
+            let rel = bearing.rem_euclid(std::f64::consts::TAU);
+            let rel = if set.covers(rel) {
+                rel
+            } else {
+                set.windows
+                    .iter()
+                    .flat_map(|&(s, l)| [s, s + l])
+                    .min_by(|a, b| {
+                        angle_diff(rel, *a)
+                            .abs()
+                            .total_cmp(&angle_diff(rel, *b).abs())
+                    })
+                    .unwrap_or(rel)
+                    .rem_euclid(std::f64::consts::TAU)
+            };
+            row.mode = RadarMode::Focus { bearing: rel };
+        }
+    }
+}
+
+/// Runs every radar (in `sensors::update`).
+pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    let tick = state.tick;
+    let family = state.sensors.radar.family;
+    let clutter = state.sensors.radar.clutter;
+    let mut sea = state.sensors.environment.sea_state;
+    if let Some(s) = state.sea.douglas_sea_state() {
+        sea = s;
+    }
+    let waves = (1.0 - 0.5 * family.waves * (sea / 9.0)).clamp(0.0, 1.0);
+    for i in 0..state.sensors.radar.rows.len().min(state.units.len()) {
+        let id = UnitId(i as u32);
+        let Some(set) = state.sensors.radar.rows[i].set.clone() else {
+            continue;
+        };
+        let decay = family.contact_decay.max(2.0 * set.sweep_period);
+        let alive = state.units[i].alive;
+        let aerial = aerial_height(state, id).filter(|h| *h >= set.sensor_heights.0);
+        let hp = health(state, id, &family);
+        let row = &mut state.sensors.radar.rows[i];
+        row.working = row.on && alive && aerial.is_some() && hp > 0.0;
+        if !row.working {
+            row.tracks
+                .retain(|k| alive && (tick.0.saturating_sub(k.last_echo.0)) as f64 * DT <= decay);
+            continue;
+        }
+        let aerial = aerial.unwrap_or(AERIAL_HEIGHT);
+        // Move the beam.
+        let period = if set.sweep_period > 0.0 {
+            set.sweep_period
+        } else {
+            DEFAULT_SWEEP
+        };
+        let previous = row.beam;
+        let (beam, dwell) = match row.mode {
+            RadarMode::Sweep => {
+                row.phase = (row.phase + DT / period).rem_euclid(1.0);
+                (beam_at(&set, row.phase), false)
+            }
+            RadarMode::Focus { bearing } => {
+                let dwell_ticks = (FOCUS_DWELL / DT).round().max(1.0) as u64;
+                (bearing, (tick.0 + i as u64).is_multiple_of(dwell_ticks))
+            }
+        };
+        row.beam = beam;
+        let focus = matches!(row.mode, RadarMode::Focus { .. });
+        let half_beam = 0.5 * set.beam.max(1e-3);
+        let body = state.bodies[i];
+        let mut echoes: Vec<(UnitId, DVec3, DVec3)> = Vec::new();
+        for t in state.ids() {
+            if t == id {
+                continue;
+            }
+            let ti = &state.units[t.index()];
+            if !ti.alive || ti.kind == UnitKind::Torpedo {
+                continue;
+            }
+            let tb = &state.bodies[t.index()];
+            let d = tb.position - body.position;
+            let range = d.x.hypot(d.z);
+            if range > set.max_range * family.range_factor {
+                continue;
+            }
+            let rel = angle_diff(d.x.atan2(-d.z), body.heading).rem_euclid(std::f64::consts::TAU);
+            if !set.covers(rel) {
+                continue;
+            }
+            let in_beam = if focus {
+                dwell && angle_diff(rel, beam).abs() <= half_beam
+            } else {
+                swept(previous, beam, rel, half_beam)
+            };
+            if !in_beam {
+                continue;
+            }
+            let Some((area, height)) = echo(state, t, body.position, family.aspect) else {
+                continue;
+            };
+            let reach = (radar_range(&set, &family, area, clutter, hp) * waves)
+                .min(radar_horizon(aerial, height));
+            if range > reach {
+                continue;
+            }
+            let draw = crate::damage::unit_random(
+                state.seed,
+                tick,
+                t,
+                0x5241_4441_0000_0000 ^ u64::from(id.0),
+            );
+            if draw < set.prob_in_beam.clamp(0.0, 1.0) {
+                echoes.push((t, tb.position, tb.forward() * tb.speed));
+            }
+        }
+        let row = &mut state.sensors.radar.rows[i];
+        for (t, position, velocity) in echoes {
+            match row.tracks.iter_mut().find(|k| k.target == t) {
+                Some(k) => {
+                    k.position = position;
+                    k.velocity = velocity;
+                    k.last_echo = tick;
+                }
+                None => {
+                    row.tracks.push(RadarTrack {
+                        target: t,
+                        position,
+                        velocity,
+                        first: tick,
+                        last_echo: tick,
+                    });
+                    let d = position - body.position;
+                    events.push(SimEvent {
+                        tick,
+                        kind: SimEventKind::RadarContact {
+                            observer: id,
+                            contact: RadarContactView {
+                                target: t,
+                                bearing: d.x.atan2(-d.z).rem_euclid(std::f64::consts::TAU),
+                                range: d.x.hypot(d.z),
+                                kind: state.units[t.index()].kind,
+                                age: 0.0,
+                            },
+                        },
+                    });
+                }
+            }
+        }
+        let alive_targets: Vec<bool> = state.units.iter().map(|u| u.alive).collect();
+        state.sensors.radar.rows[i].tracks.retain(|k| {
+            alive_targets
+                .get(k.target.index())
+                .copied()
+                .unwrap_or(false)
+                && (tick.0.saturating_sub(k.last_echo.0)) as f64 * DT <= decay
+        });
+    }
+}
+
+/// The radar of a unit for the HUD and the map.
+pub fn view(state: &SimState, id: UnitId) -> Option<RadarView> {
+    let row = state.sensors.radar.rows.get(id.index())?;
+    let set = row.set.as_ref()?;
+    let from = state.bodies[id.index()].position;
+    Some(RadarView {
+        name: set.name.clone(),
+        on: row.on,
+        working: row.working,
+        beam: row.beam,
+        beam_width: set.beam,
+        mode: row.mode,
+        max_range: set.max_range * state.sensors.radar.family.range_factor,
+        windows: set.windows.clone(),
+        revolving: set.revolving,
+        contacts: row
+            .tracks
+            .iter()
+            .map(|k| {
+                let d = k.position - from;
+                RadarContactView {
+                    target: k.target,
+                    bearing: d.x.atan2(-d.z).rem_euclid(std::f64::consts::TAU),
+                    range: d.x.hypot(d.z),
+                    kind: state.units[k.target.index()].kind,
+                    age: (state.tick.0.saturating_sub(k.last_echo.0)) as f64 * DT,
+                }
+            })
+            .collect(),
+    })
+}
+
+impl Default for RadarTrack {
+    fn default() -> Self {
+        Self {
+            target: UnitId(0),
+            position: DVec3::ZERO,
+            velocity: DVec3::ZERO,
+            first: Tick(0),
+            last_echo: Tick(0),
+        }
+    }
+}
+
+/// The radars' part of a patrol save (`crate::save`, `documentation/saves.md`): per unit
+/// on/off, mode, sweep phase and beam, the contacts; and the clutter. The sets come back
+/// from the fit (`library::equip`), the constants from the data.
+mod save {
+    use opensh_save::persist::{join, load_slice, raw, save_slice};
+    use opensh_save::{DocSection, Persist, SaveError};
+
+    use super::{RadarMode, RadarState, RadarTrack, Row};
+
+    impl Persist for RadarMode {
+        const LEAF: bool = true;
+        fn save(&self, s: &mut DocSection, key: &str) {
+            match self {
+                RadarMode::Sweep => s.set(key, "sweep"),
+                RadarMode::Focus { bearing } => s.set(key, format!("focus {bearing}")),
+            };
+        }
+        fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
+            let v = raw(s, key)?;
+            *self = match v.split_once(' ') {
+                None if v == "sweep" => RadarMode::Sweep,
+                Some(("focus", b)) => RadarMode::Focus {
+                    bearing: b.trim().parse().map_err(|_| s.bad(key, v))?,
+                },
+                _ => return Err(s.bad(key, v)),
+            };
+            Ok(())
+        }
+    }
+
+    opensh_save::persist_struct!(RadarTrack {
+        target,
+        position,
+        velocity,
+        first,
+        last_echo,
+    });
+    opensh_save::persist_struct!(Row {
+        on,
+        working,
+        mode,
+        phase,
+        beam,
+        tracks,
+    });
+
+    impl Persist for RadarState {
+        fn save(&self, s: &mut DocSection, key: &str) {
+            save_slice(s, &join(key, "rows"), &self.rows);
+            self.clutter.save(s, &join(key, "clutter"));
+        }
+        fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
+            load_slice(s, &join(key, "rows"), &mut self.rows)?;
+            self.clutter.load(s, &join(key, "clutter"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_follows_the_echo_and_clutter() {
+        let set = ElectronicSet::stock_gema();
+        let f = RadarFamily::default();
+        // At or above the reference echo: the full range.
+        assert!((radar_range(&set, &f, 400.0, 0.0, 1.0) - 7500.0).abs() < 1e-6);
+        assert!((radar_range(&set, &f, 40.0, 0.0, 1.0) - 7500.0).abs() < 1e-6);
+        // A sixteenth of it: half the range.
+        assert!((radar_range(&set, &f, 2.5, 0.0, 1.0) - 3750.0).abs() < 1e-6);
+        // Full clutter halves it; a broken set sees nothing.
+        assert!((radar_range(&set, &f, 400.0, 1.0, 1.0) - 3750.0).abs() < 1e-6);
+        assert_eq!(radar_range(&set, &f, 400.0, 0.0, 0.0), 0.0);
+        // The horizon from the bridge to a 2.5 m hull.
+        assert!((radar_horizon(6.0, 2.5) - 4120.0 * (6f64.sqrt() + 2.5f64.sqrt())).abs() < 1e-6);
+    }
+
+    #[test]
+    fn beam_sweeps_the_window() {
+        let gema = ElectronicSet::stock_gema();
+        // Forth and back across −20..20 degrees.
+        let start = beam_at(&gema, 0.0);
+        let mid = beam_at(&gema, 0.5);
+        assert!((angle_diff(start, -20f64.to_radians())).abs() < 1e-9);
+        assert!((angle_diff(mid, 20f64.to_radians())).abs() < 1e-9);
+        for k in 0..100 {
+            assert!(gema.covers(beam_at(&gema, k as f64 / 100.0)));
+        }
+        let round = ElectronicSet {
+            windows: vec![(0.0, std::f64::consts::TAU)],
+            ..ElectronicSet::stock_gema()
+        };
+        assert!((beam_at(&round, 0.25) - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn swept_handles_wrap_and_direction() {
+        let a = 355f64.to_radians();
+        let b = 5f64.to_radians();
+        assert!(swept(a, b, 0.0, 0.0));
+        assert!(swept(b, a, 0.0, 0.0));
+        assert!(!swept(a, b, 10f64.to_radians(), 0.0));
+        assert!(swept(a, b, 7f64.to_radians(), 2.5f64.to_radians()));
+    }
+}

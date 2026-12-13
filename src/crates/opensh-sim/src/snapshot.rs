@@ -22,6 +22,9 @@ pub struct Snapshot {
     pub contacts: Vec<sensors::ContactView>,
     /// Depth charges sinking in the water (for rendering).
     pub depth_charges: Vec<asw::DepthChargeView>,
+    /// The weather (`weather`; `None` when the scenario sets none): what the picture,
+    /// the sound and the reports follow.
+    pub weather: Option<crate::weather::WeatherView>,
 }
 
 /// One unit's pose and status.
@@ -185,6 +188,12 @@ pub struct PlayerView {
     pub noise: f64,
     /// Held hydrophone contacts as the sound operator reports them.
     pub sound_contacts: Vec<sensors::acoustic::SoundContactView>,
+    /// The boat's radar (`None` without one).
+    pub radar: Option<sensors::radar::RadarView>,
+    /// The radar warning receiver (`None` without one): what it hears, no bearing.
+    pub radar_warning: Option<sensors::warning::WarningView>,
+    /// The decoy launcher (`None` without one).
+    pub decoys: Option<sensors::decoy::DecoyLauncherView>,
     /// Boat compartments for the damage screen (empty for a ship).
     pub compartments: Vec<damage::CompartmentView>,
     /// Boat systems with their health 0..1 (empty for a ship).
@@ -237,6 +246,9 @@ impl Default for PlayerView {
             pumping: false,
             noise: 0.0,
             sound_contacts: Vec::new(),
+            radar: None,
+            radar_warning: None,
+            decoys: None,
             compartments: Vec::new(),
             systems: Vec::new(),
             crush_depth: None,
@@ -344,6 +356,9 @@ impl Snapshot {
                 pumping: state.physics.pumping(id) || state.damage.pumping(id),
                 noise: player_noise(state, id),
                 sound_contacts: sensors::acoustic::sound_contacts(state, id),
+                radar: sensors::radar::view(state, id),
+                radar_warning: sensors::warning::view(state, id),
+                decoys: sensors::decoy::view(state, id),
                 compartments: state.damage.compartment_views(id),
                 systems: state.damage.systems(id),
                 crush_depth: state.damage.crush_depth(id),
@@ -363,6 +378,10 @@ impl Snapshot {
             player,
             contacts,
             depth_charges: state.asw.views(),
+            weather: state
+                .weather
+                .as_ref()
+                .map(|w| w.view(state.sea.sea_state())),
         }
     }
 }

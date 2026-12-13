@@ -15,6 +15,8 @@
 //! after the streaming.
 
 pub mod career;
+pub mod desk;
+pub mod outfit;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -167,6 +169,80 @@ impl PatrolStreamer {
         &self.start
     }
 
+    /// Writes the streaming state into a patrol save's section (`crate::saves`): the next
+    /// update's time, the counts and the groups in play (key, name, unit ids).
+    pub fn save_state(&self, s: &mut opensh_save::DocSection) {
+        use opensh_save::Persist;
+        use opensh_save::persist::join;
+        self.next_update.save(s, "next_update");
+        let st = &self.stats;
+        let counts = [
+            st.updates,
+            st.groups_entered,
+            st.groups_left,
+            st.units_spawned,
+            st.units_removed,
+            st.units_skipped,
+        ];
+        counts.save(s, "stats");
+        s.set("groups.n", self.groups.len());
+        for (i, (key, (name, ids))) in self.groups.iter().enumerate() {
+            let k = join("groups", &i.to_string());
+            s.set(&join(&k, "layer"), key.layer.suffix());
+            key.index.save(s, &join(&k, "index"));
+            key.instance.save(s, &join(&k, "instance"));
+            name.save(s, &join(&k, "name"));
+            let raw: Vec<u32> = ids.iter().map(|id| id.0).collect();
+            raw.save(s, &join(&k, "units"));
+        }
+    }
+
+    /// Reads what [`Self::save_state`] wrote (the streamer is the patrol's, rebuilt from
+    /// the same start and seed).
+    pub fn load_state(
+        &mut self,
+        s: &opensh_save::DocSection,
+    ) -> Result<(), opensh_save::SaveError> {
+        use opensh_campaign::Layer;
+        use opensh_save::Persist;
+        use opensh_save::persist::{join, parse_key, raw};
+        self.next_update.load(s, "next_update")?;
+        let mut c = [0usize; 6];
+        c.load(s, "stats")?;
+        self.stats = StreamStats {
+            updates: c[0],
+            groups_entered: c[1],
+            groups_left: c[2],
+            units_spawned: c[3],
+            units_removed: c[4],
+            units_skipped: c[5],
+        };
+        let n: usize = parse_key(s, "groups.n")?;
+        self.groups.clear();
+        for i in 0..n {
+            let k = join("groups", &i.to_string());
+            let lk = join(&k, "layer");
+            let layer = raw(s, &lk)?;
+            let layer = [Layer::Land, Layer::Random, Layer::Scripted]
+                .into_iter()
+                .find(|l| l.suffix() == layer)
+                .ok_or_else(|| s.bad(&lk, layer))?;
+            let key = GroupKey {
+                layer,
+                index: parse_key(s, &join(&k, "index"))?,
+                instance: parse_key(s, &join(&k, "instance"))?,
+            };
+            let mut name = String::new();
+            name.load(s, &join(&k, "name"))?;
+            let mut raw: Vec<u32> = Vec::new();
+            raw.load(s, &join(&k, "units"))?;
+            self.groups
+                .insert(key, (name, raw.into_iter().map(UnitId).collect()));
+        }
+        self.streamer.set_active(self.groups.keys().copied());
+        Ok(())
+    }
+
     /// One streaming update around the player's boat now.
     pub fn update(&mut self, state: &mut SimState) {
         let now = state.tick.seconds();
@@ -238,6 +314,28 @@ pub fn parse_position(text: &str) -> Option<GeoPos> {
 
 /// The mission header of a patrol start: its date and time, the mission editor's default
 /// weather (as the built-in slice).
+/// The random campaign layer's `[Mission]` header (data: the patrol's starting weather and
+/// its `WeatherRndInterval`, 5 hours in all three sets); `None` (logged) without it.
+fn layer_header(vfs: &Vfs) -> Option<MisHeader> {
+    let path = "data/Campaigns/Campaign/Campaign_RND.mis";
+    let bytes = vfs
+        .read(path)
+        .inspect_err(|e| tracing::warn!("{path}: {e}; the patrol's weather is the default"))
+        .ok()?;
+    let find = |from: usize, pat: &[u8]| {
+        bytes[from..]
+            .windows(pat.len())
+            .position(|w| w == pat)
+            .map(|i| i + from)
+    };
+    let start = find(0, b"[Mission]")?;
+    let end = find(start + 1, b"\n[").unwrap_or(bytes.len());
+    mission::mis::parse(&bytes[start..end])
+        .inspect_err(|e| tracing::warn!("{path}: header: {e}"))
+        .ok()
+        .map(|f| f.header)
+}
+
 fn header(t: CampaignTime) -> MisHeader {
     let (year, month, day, hour, minute) = t.ymd_hm();
     MisHeader {
@@ -281,11 +379,38 @@ pub fn patrol_scenario(
     start: &PatrolStart,
     seed: u64,
 ) -> Result<(Scenario, PatrolStreamer)> {
+    patrol_scenario_with(vfs, start, seed, None)
+}
+
+/// [`patrol_scenario`] with a career's outfit: its torpedo load replaces the year's in the
+/// boat's torpedo fit, and the fit, sonar, electronics and crew are put on the boat once it
+/// is built ([`outfit::equip_player`]).
+pub fn patrol_scenario_with(
+    vfs: &Vfs,
+    start: &PatrolStart,
+    seed: u64,
+    career: Option<(&opensh_campaign::career::CareerData, &outfit::Outfit)>,
+) -> Result<(Scenario, PatrolStreamer)> {
     let campaign = crate::memory::with_tag(crate::memory::Tag::CAMPAIGN, || Campaign::load(vfs))
         .context("loading the campaign layers")?;
     let _tag = crate::memory::scope(crate::memory::Tag::SIM);
+    // The patrol's weather: the campaign layer's starting weather, changing every weather
+    // interval of the layer, freely (`opensh_sim::weather::Drift::Patrol`).
+    let layer = layer_header(vfs);
+    let mut patrol_header = header(start.time);
+    if let Some(l) = &layer {
+        patrol_header.fog = l.fog;
+        patrol_header.clouds = l.clouds;
+        patrol_header.precip = l.precip;
+        patrol_header.wind_heading_deg = l.wind_heading_deg;
+        patrol_header.wind_speed = l.wind_speed;
+        patrol_header.weather_interval_h = l.weather_interval_h;
+    }
+    let interval_h = layer.map_or(opensh_sim::weather::PATROL_INTERVAL_H, |l| {
+        l.weather_interval_h
+    });
     let file = MisFile {
-        header: header(start.time),
+        header: patrol_header,
         units: vec![player_unit(start)],
         ..MisFile::default()
     };
@@ -295,7 +420,16 @@ pub fn patrol_scenario(
         &file,
         seed,
         |name| catalog.load(vfs, name),
-        |name| mission::submarine_fit(vfs, name, year),
+        |name| {
+            let mut fit = mission::submarine_fit(vfs, name, year)?;
+            if let Some((_, o)) = career
+                && !o.torpedoes.is_empty()
+                && let Ok(classes) = opensh_sim::weapons::load_torpedo_classes(vfs)
+            {
+                outfit::apply_load(&mut fit, &classes, &o.torpedoes);
+            }
+            Some(fit)
+        },
     );
     scenario
         .state
@@ -303,6 +437,16 @@ pub fn patrol_scenario(
         .set_config(opensh_sim::sea::WaveConfig::load(vfs));
     let date = u32::try_from(file.header.date_code()).unwrap_or(0);
     mission::finish_scenario(vfs, &mut scenario.state, date, DEFAULT_CREW_RATING);
+    if let Some((data, o)) = career {
+        outfit::equip_player(vfs, data, &mut scenario.state, o);
+    }
+    scenario.state.weather = Some(
+        opensh_sim::weather::DynamicWeather::new(
+            scenario.weather,
+            opensh_sim::weather::WeatherRules::patrol(interval_h),
+        )
+        .with_region(None, Some(file.header.month)),
+    );
     if scenario.state.player().is_none() {
         anyhow::bail!("campaign boat class `{}` did not load", start.boat);
     }

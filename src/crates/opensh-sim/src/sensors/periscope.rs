@@ -22,6 +22,8 @@
 //! held at a depth, a periscope can be raised with its head under the water (it shows the
 //! water); a damaged periscope cannot be raised.
 
+mod save;
+
 use crate::command::{Command, Order};
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::WaveView;

@@ -74,12 +74,12 @@ All 20 keys present in 302/302 files, always in this order.
 | `Year` `Month` `Day` | 1939..1945; 1..12; 1..30 | start date |
 | `Hour` `Minute` | 0..23; 0..57 | start time (manual: Mission Start `YYYY:MM:DD HH:MM`) |
 | `Fog` | 0..3 (222/68/8/4) | starting fog level |
-| `FogRand` `CloudsRand` `PrecipRand` `WindRand` | 0..2 | variation level of the matching weather item (manual: "Variation": e.g. Small Changes) |
+| `FogRand` `CloudsRand` `PrecipRand` `WindRand` | 0..2 | variation level of the matching weather item (manual: "Variation": e.g. Small Changes; `MisHeader::weather_rand`) |
 | `Clouds` | 0..2 | starting cloud cover |
 | `Precip` | 0..2 | starting precipitation |
 | `WindHeading` | 0..320 (integer degrees) | wind direction (0 in 206 files) |
 | `WindSpeed` | float 0..15 | m/s; manual says max 15 (observed max = 15) |
-| `WeatherRndInterval` | 0..96 (5 in 195) | hours between weather changes; manual says min 2, max 96 (observed min 0 and 1, so not enforced in data) |
+| `WeatherRndInterval` | 0..96 (5 in 195) | hours between weather changes; manual says min 2, max 96 (observed min 0 and 1, so not enforced in data; OpenSH clamps to 2..96, `MisHeader::weather_interval_h`) |
 | `SeaType` | 0 / 80 / 150 (247/19/36) | not in the manual; meaning Unknown (sea-state or region preset?) |
 | `Briefing` | text, `|` = newline | briefing, including the author's headings (manual: free text) |
 

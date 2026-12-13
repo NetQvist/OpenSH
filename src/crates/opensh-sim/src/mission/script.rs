@@ -22,6 +22,8 @@
 //! Outputs are [`SimEventKind`] mission events and the script's own state, read by
 //! [`super::debrief::Debriefing`].
 
+mod save;
+
 use std::collections::BTreeMap;
 
 use glam::DVec3;

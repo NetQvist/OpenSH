@@ -236,6 +236,14 @@ pub struct SimState {
     pub mission: Option<Box<crate::mission::script::MissionScript>>,
     /// Fuel, compressed air and the air aboard (`supplies`).
     pub supplies: crate::supplies::SuppliesState,
+    /// The player's boat fit (`fit`): set by the game for a career patrol (the career's
+    /// purchases); `None` in other scenarios, whose readers use the data's default for the
+    /// year (`fit::BoatFit::year_default`).
+    pub fit: Option<crate::fit::BoatFit>,
+    /// The weather (`weather`): changes over the scenario and drives the sensors'
+    /// visibility, the sky's cloud cover and the sea. `None`: fixed, set by the caller
+    /// (the default). Set with [`SimState::set_weather`].
+    pub weather: Option<crate::weather::DynamicWeather>,
 }
 
 impl SimState {
@@ -252,6 +260,20 @@ impl SimState {
     /// `(sea_state, seed)` (`documentation/simulation.md`, "Sea").
     pub fn set_sea_state(&mut self, sea_state: opensh_ocean::SeaState) {
         self.sea = sea::Sea::new(sea_state, self.seed, self.sea.config());
+    }
+
+    /// Sets the weather and applies its conditions now: the sea of its sea wind (keeping
+    /// the seed and the wave keys), the sky's cloud cover and the sensors' visibility.
+    /// `None` stops the weather and leaves them as they are.
+    pub fn set_weather(&mut self, weather: Option<crate::weather::DynamicWeather>) {
+        if let Some(w) = &weather {
+            self.set_sea_state(w.sea_state());
+            if let Some(sky) = self.sensors.sky.as_mut() {
+                sky.cloud_cover = w.conditions().cloud_cover.clamp(0.0, 1.0);
+            }
+            self.sensors.environment.visibility = w.visibility_m();
+        }
+        self.weather = weather;
     }
 
     /// Sets the realism switches and applies those the simulation uses: manual targeting
@@ -289,6 +311,17 @@ impl SimState {
     /// The class of a unit.
     pub fn class_of(&self, unit: UnitId) -> &UnitClass {
         &self.classes[self.units[unit.index()].class.0 as usize]
+    }
+
+    /// True when unit `id` may raise a snorkel: always, except the player's boat under a
+    /// fit ([`SimState::fit`]) without one.
+    pub fn snorkel_fitted(&self, id: UnitId) -> bool {
+        match &self.fit {
+            Some(fit) if self.units.get(id.index()).is_some_and(|u| u.player) => {
+                fit.has(crate::fit::Slot::Snorkel)
+            }
+            _ => true,
+        }
     }
 
     /// The player's boat, if any.

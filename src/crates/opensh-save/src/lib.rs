@@ -34,6 +34,9 @@
 //! [`Schema::legacy_format`] and are not sealed; without it, a headerless file that has a
 //! section named after the kind (`[career]`) is refused as from an older development build.
 //!
+//! Running state (a patrol's simulation) is saved field by field through [`Persist`]
+//! ([`persist`]): named `key=value` lines per subsystem section, never a memory image.
+//!
 //! This crate knows nothing of careers or patrols; their types and conversions live with
 //! the code that owns the data (`opensh_campaign::save`).
 
@@ -41,11 +44,13 @@ mod doc;
 pub mod envelope;
 mod file;
 mod header;
+pub mod persist;
 mod time;
 
 pub use doc::{DocSection, SaveDoc, clean_value};
 pub use file::{read_text, write_atomic};
 pub use header::{BUILD, HEADER_SECTION, Header, Kind, SaveProfile};
+pub use persist::Persist;
 pub use time::utc_now;
 
 /// Why a save did not load or write.
@@ -136,6 +141,10 @@ pub enum SaveError {
         /// Why.
         reason: String,
     },
+    /// The save does not fit the scenario it is restored into (another data version, a
+    /// changed mission file).
+    #[error("cannot restore the save: {0}")]
+    Restore(String),
     /// Reading or writing the file failed.
     #[error("{action} {path}: {source}")]
     Io {

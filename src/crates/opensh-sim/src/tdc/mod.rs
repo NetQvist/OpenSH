@@ -22,6 +22,7 @@
 
 pub mod notepad;
 pub mod plot;
+mod save;
 pub mod solve;
 
 use std::f64::consts::{PI, TAU};

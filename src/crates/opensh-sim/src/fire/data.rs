@@ -15,7 +15,7 @@
 //! Classes without such boxes get zones from their hull and cargo kind
 //! ([`fallback_zones`], *guesses*).
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use glam::{DVec3, Mat4, Vec3};
 use opensh_formats::ini::{Comments, Ini};
@@ -79,7 +79,7 @@ impl ZoneDef {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ZoneTable {
     /// Zones by id.
-    pub zones: HashMap<u32, ZoneDef>,
+    pub zones: BTreeMap<u32, ZoneDef>,
     /// `CargoExplosionRange` (m; stock 25, mods 15).
     pub cargo_explosion_range: f64,
     /// `AmmoForceMultiplyer` (stock 4, mods 1.5): an ammunition zone explodes with this
@@ -93,7 +93,7 @@ impl Default for ZoneTable {
     /// The stock global constants and no zones.
     fn default() -> Self {
         Self {
-            zones: HashMap::new(),
+            zones: BTreeMap::new(),
             cargo_explosion_range: 25.0,
             ammo_force: 4.0,
             fuel_force: 0.5,

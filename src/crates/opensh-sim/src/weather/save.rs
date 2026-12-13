@@ -1,0 +1,92 @@
+//! The weather's part of a patrol save (`crate::save`, `documentation/saves.md`): every
+//! field of [`DynamicWeather`] that changes while it runs, the rules included (a patrol's
+//! rules are set by the game, not by the rebuilt scenario).
+
+use super::{Conditions, Drift, DynamicWeather, Variation, WeatherRules};
+
+opensh_save::persist_struct!(crate::mission::Weather {
+    fog,
+    clouds,
+    precip,
+    wind_heading_deg,
+    wind_speed,
+});
+opensh_save::persist_struct!(Conditions {
+    fog_visibility_m,
+    cloud_cover,
+    deck,
+    precip_intensity,
+    wind_speed,
+    wind_heading_deg,
+    sea_wind_speed,
+    sea_wind_heading_deg,
+});
+opensh_save::persist_enum!(Variation {
+    None as "none",
+    Small as "small",
+    Large as "large",
+});
+opensh_save::persist_enum!(Drift {
+    Mission as "mission",
+    Patrol as "patrol",
+});
+opensh_save::persist_struct!(WeatherRules {
+    interval_s,
+    fog,
+    clouds,
+    precip,
+    wind,
+    drift,
+});
+opensh_save::persist_struct!(DynamicWeather {
+    rules,
+    start,
+    target,
+    now,
+    sea_type,
+    month,
+    next_change,
+    changes,
+    fog_run,
+    storm_run,
+    forced,
+    sea_built,
+    applied,
+    last_update,
+});
+
+#[cfg(test)]
+mod tests {
+    use opensh_save::{DocSection, Persist};
+
+    use super::*;
+    use crate::state::SimState;
+    use crate::time::Tick;
+
+    #[test]
+    fn the_weather_round_trips() {
+        let start = crate::mission::Weather {
+            fog: 1,
+            clouds: 2,
+            precip: 1,
+            wind_heading_deg: 135.0,
+            wind_speed: 9.5,
+        };
+        let mut w =
+            DynamicWeather::new(start, WeatherRules::patrol(5.0)).with_region(Some(150), Some(11));
+        w.force(Tick(400), crate::mission::Weather::default());
+        let mut s = SimState::new(4);
+        s.set_weather(Some(w));
+        let mut events = Vec::new();
+        for t in (0..20 * 3600 * 7).step_by(1200) {
+            s.tick = Tick(t);
+            super::super::update(&mut s, &mut events);
+        }
+        let w = s.weather.unwrap();
+        let mut sec = DocSection::new("sim weather");
+        w.save(&mut sec, "");
+        let mut back = DynamicWeather::default();
+        back.load(&sec, "").unwrap();
+        assert_eq!(back, w);
+    }
+}

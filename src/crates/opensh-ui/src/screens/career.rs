@@ -1107,6 +1107,14 @@ impl Screen for CareerOffice {
         if named(cx, "Return") {
             return Nav::Root(Box::new(MainMenu));
         }
+        if let Some(path) = self.career.saved_path().map(Path::to_path_buf) {
+            if named(cx, "UBoat") {
+                return Nav::Push(Box::new(super::career_desk::Dockyard::new(path)));
+            }
+            if named(cx, "Crew") {
+                return Nav::Push(Box::new(super::career_desk::BarracksPage::new(path)));
+            }
+        }
         if named(cx, "UBoat") {
             return stub(cx, "uboat", "Uboat");
         }
@@ -1136,7 +1144,8 @@ fn stub(cx: &mut ScreenCtx<'_>, name: &'static str, page: &'static str) -> Nav {
 
 /// LOGS (`Page logs`, the desk close up; observed): the patrol history (the papers in the
 /// middle), the career history, awards, personal files, U-boat aces and TRANSFER (the
-/// telephone). Only the patrol history is filled; the others are shown as laid out.
+/// telephone), filled through the game's [`super::career_desk::CareerDesk`] (without a
+/// save or a desk they are shown as laid out).
 #[derive(Debug)]
 pub struct LogsDesk {
     /// The career.
@@ -1161,6 +1170,20 @@ impl Screen for LogsDesk {
         let named = |cx: &ScreenCtx<'_>, n: &str| cx.items_named(n).contains(&id);
         if named(cx, "Patrol") {
             return Nav::Push(Box::new(PatrolHistory::new(self.career.clone(), false)));
+        }
+        if let Some(path) = self.career.saved_path().map(Path::to_path_buf) {
+            use super::career_desk::{LogPage, LogPageScreen};
+            for (item, which) in [
+                ("Career", LogPage::History),
+                ("Transfer", LogPage::Transfer),
+                ("PersonalFiles", LogPage::Files),
+                ("UboatAcces", LogPage::Aces),
+                ("Awards", LogPage::Awards),
+            ] {
+                if named(cx, item) {
+                    return Nav::Push(Box::new(LogPageScreen::new(path, which)));
+                }
+            }
         }
         for (item, name, page) in [
             ("Career", "career history", "Page_CareerHist"),

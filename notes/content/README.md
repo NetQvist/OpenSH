@@ -28,6 +28,7 @@ provenance and checks.
 | `game-rules.md` | Overview and index of the rule tables; mission-file resolutions. |
 | `rules-sim.md` | Simulation constants, contacts, crew AI, air strikes, effects. |
 | `rules-sensors.md` | Sensor detection coefficients. |
+| `boat-electronics.md` | The boats' radar, warning receivers and sonar decoys: sets, fits, strings. |
 | `asw-library.md` | Anti-submarine library: acoustic sets, depth charges, launchers, escort fits. |
 | `weapon-models.md` | Torpedo, depth-charge, hedgehog and aircraft-store models in the weapon libraries; how the game draws them. |
 | `rules-realism.md` | Difficulty presets and realism percentage. |

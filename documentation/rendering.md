@@ -1503,6 +1503,15 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
   spray together, computed by `opensh_core::visibility` (shared with the simulation); the
   game hands it to the simulation's visual sensors (`SensorEnvironment.visibility`,
   `opensh::sky::sensor_visibility`) so detection and picture agree.
+- Changing weather: `Weather::cloud_mix` 0..1 blends the deck's optical depth and overcast
+  look toward the next heavier `CloudKind` (`CloudKind::heavier`, `Weather::deck_of(deck)`,
+  `cloud_optical_depth`, `overcast_blend`), so the deck thickens without a step; the cloud
+  map tile stays the lighter kind's until the deck is fully overcast (one change of tile size,
+  7 to 12 km, at that point). The game builds the frame's `Weather` from the simulation's
+  `WeatherView` every snapshot (`opensh::sky::view_weather`: kind and mix, cloud base, fog
+  height 400 to 200 m as the fog thickens from 20 to 5 km, wetness, wind) and blends the
+  water looks of the two neighbouring weather types (`sky::weather_index`); the sea's
+  spectrum is rebuilt in the simulation's small wind steps (`simulation.md` "Weather").
 - `NightSky::new(moon_direction, latitude_deg, local_sidereal_time_deg)`: moon direction
   (engine frame) and the star field's rotation (`weather::celestial_rotation`: celestial
   north pole at the latitude's elevation over north, rotated by the LST). The moon's phase

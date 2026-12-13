@@ -14,7 +14,7 @@ pub const BUILD: &str = concat!("OpenSH ", env!("CARGO_PKG_VERSION"));
 pub enum Kind {
     /// A career between patrols (`opensh_campaign::save`).
     Career,
-    /// A running patrol or mission (`opensh_campaign::save::patrol`; not written yet).
+    /// A running patrol or mission (`opensh::saves`, `opensh_sim::save`).
     Patrol,
 }
 

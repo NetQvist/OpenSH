@@ -183,6 +183,7 @@ mod tests {
             tick: Tick(0),
             contacts: Vec::new(),
             depth_charges: Vec::new(),
+            weather: None,
         }
     }
 

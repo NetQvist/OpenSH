@@ -28,6 +28,7 @@ use opensh_vfs::Vfs;
 use crate::guns::data::tree;
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::Tick;
+mod save;
 
 /// The zones file.
 pub const ZONES_CFG: &str = "data/Zones.cfg";

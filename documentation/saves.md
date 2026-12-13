@@ -81,8 +81,10 @@ versioning starts, each change bumps `Format` and adds a step `N → N+1` with a
 
 ## Career saves (`opensh_campaign::save`)
 
-Format 1 (base version): the header, then `[career]`, `[orders]` and `[patrol <n>]` (keys
-in `campaign.md`, "Career save file"), then the end marker; written atomically. The career
+Format 1 (base version): the header, then `[career]`, `[orders]`, `[patrol <n>]` and the
+between-patrols sections `[fit]`, `[barracks]`, `[man <id>]`, `[recruit <id>]`, `[awards]`
+and `[log]` (keys in `campaign.md`, "Career save file"; all optional, a file without them
+is completed on load), then the end marker; written atomically. The career
 list of the menus reads `[career]`, `[orders]` and `[patrol <n>]` directly and ignores the
 header.
 
@@ -95,33 +97,137 @@ development build and cannot be loaded". They were development files only.
 plus the layer names; `write_save` and `read_save` take it. A career started on one data set
 and continued on another is refused with the message above.
 
-## Patrol saves (`opensh_campaign::save::patrol`) — skeleton
+## Patrol saves (mid-patrol and quick saves)
 
-Not written or loaded by the game yet. The types follow ADR 0021 point 5: `PatrolSave`
-(campaign time, `RngSave` seed and tick, the mission frame's origin, the units) and
-`UnitSave` (data class name, own name, kind, side, player, alive, position in map metres,
-heading in degrees, speed in m/s, `OrdersSave`, `DamageSave`, `CrewMemberSave`s,
-`StoresSave`). Kind `patrol`, format 1; sections `[patrol]` and `[unit <i>]` (keys in the
-module docs). Done:
+Kind `patrol`, format 1. A patrol save holds the whole running game at one moment, so that
+loading it resumes exactly that moment: the restored simulation runs on bit for bit as the
+saved one would have (same random draws, same tick, same order of everything). It is built
+from named fields, one section per subsystem, never from memory (ADR 0021 point 5).
 
-- the types, their document form (both ways) and round-trip tests;
-- `PatrolSave::capture(&SimState, time)`: units (removed ones left out), positions
-  (origin + mission-frame body), heading, speed, the helm's ordered speed, course and depth,
-  hull integrity, compartment flooding, boat-system health (fixed save names per system),
-  the battery; the seed and the tick (the simulation derives its random streams from the
-  seed and the tick, so the tick is the random position).
+### What is in it
 
-Remaining before a patrol can be saved and resumed:
+```
+[save]            header (Kind=patrol)
+[patrol]          what to rebuild: the scenario source, the seed, the title, the time
+[sim]             Tick, Seed, Classes, Units (and the mission frame origin, informational)
+[sim classes]     <i>.name / .kind / .model: the unit classes by their data names, in order
+[sim units]       <i>.name / .kind / .side / .class / .player / .alive / .spawned /
+                  .removed / .loadout / .cargo / .body.*: every unit ever spawned
+[sim realism]     the realism switches
+[sim <name>]      one section per simulation subsystem (physics, weapons, sensors, crew, ...)
+[game <name>]     one section per game-side part (map marks, message log, campaign
+                  streaming, career run, ...)
+[end]             checksum
+```
 
-- restoring a `SimState` from a `PatrolSave` (classes resolved by name through the unit
-  catalogue, spawn order, the systems' rows set from the saved values) and a test that a
-  restored run continues identically to the original;
-- the telegraph, rudder, pending crew orders and AI state (waypoints, convoy stations,
-  escort doctrine, attack state); torpedoes in flight with their settings;
-- the crew roster (names, stations, health, fatigue, qualifications) — `crew` is empty;
-- stores: torpedoes aboard and in the tubes by type name, gun rounds, fuel — only the
-  battery is captured;
-- the rest of the damage state (breaches and leaks, equipment items, fires, keel);
-- sensors and contacts, the map's drawings and marks, the message log, the campaign
-  streamer's state and the career's patrol tracker;
-- the game's save and load commands and where patrol saves live.
+Inside a subsystem section the keys are field paths: `rows.3.helm.ordered_depth=12.5`,
+`rows.3.tubes.n=5`, `pending.0.command=Depth`. Numbers use the shortest text that reads back
+to the same bits (`f64` included, `inf`/`NaN` too). Unit references are the save's unit
+numbers, which the restored state reuses (units are restored in spawn order, removed and
+sunk ones included); classes are referred to by their data names.
+
+### Restoring
+
+The game rebuilds the scenario from its source (`[patrol] Source`: the mission file, the
+built-in scenario or the campaign patrol start; with the save's seed), then
+`opensh_sim::save::restore` reads the save into it: classes that came later are loaded by
+name (ships, boats and aircraft through the unit catalogue; torpedoes from the boats' loads
+or the torpedo library), units that joined later are spawned and fitted again, and every
+subsystem then overwrites its table with the saved values. Fields that only the data sets
+(class parameters, shared tables) need not be saved: the rebuild sets them. A save whose
+classes or start units do not match the rebuilt scenario (a changed mission file or data)
+is refused with `cannot restore the save: ...`.
+
+### Saving a subsystem's state (the hook for every system)
+
+Each subsystem saves itself through `opensh_save::Persist` (`opensh-save/src/persist.rs`):
+
+```rust
+pub trait Persist {
+    const LEAF: bool = false;            // one `key=value` line (numbers, names, enums)
+    fn save(&self, s: &mut DocSection, key: &str);
+    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError>;
+}
+```
+
+It is implemented for numbers, `bool`, `String`, `Option`, `Box`, `Vec`, `VecDeque`, arrays,
+tuples, `BTreeMap`/`HashMap` (written in key order) and the glam vectors. A struct lists its
+saved fields once:
+
+```rust
+opensh_save::persist_struct!(Row { battery, air, pending, helm as "Helm" });
+opensh_save::persist_enum!(Mode { Patrol, Attack });   // unit-only enums, by name
+opensh_save::persist_newtype!(UnitId);
+```
+
+Enums with data implement `Persist` by hand (the variant's name under `key`, its fields
+under `key.<field>`). `load` reads *into* the existing value: unsaved fields keep what the
+rebuild gave them, lists grow with `Default` items or are cut to the saved length; rows
+without a `Default` use `persist::{save_slice, load_slice, load_option_with}`.
+
+**To add a simulation subsystem** (weather, radar, ...):
+1. create `<module>/save.rs` as a child module (`mod save;` in the module file, so it sees
+   private fields) and implement `Persist` for the state type, listing every field that
+   changes after spawning (timers, counters, cooldowns, orders, contacts, stores, partial
+   progress); when unsure, save it;
+2. add one line `"<name>" => <SimState field>,` to the `subsystems!` list in
+   `opensh-sim/src/save/mod.rs` (section `[sim <name>]`);
+3. test: a unit test with `opensh_sim::save::round_trip(&state.x, &mut fresh.x)` (must be
+   `Ok(None)`), and the real-data group `real_save` (`opensh-sim/tests/real_save.rs`), whose
+   `differences()` output names every field that did not come back.
+
+**What the simulation sections hold** (the list in `subsystems!`; each `save.rs` says which
+fields it leaves to the rebuild):
+
+| Section | Holds |
+|---------|-------|
+| `physics` | per unit: helm, rudder, throttle, battery, ballast and trim, compressed air, snorkel, wave motion; the player's pending crew orders |
+| `supplies` | per unit: fuel, CO2, oxygen and bottled oxygen, the diesel flags |
+| `sea`, `seabed` | the sea model's keys and state (rebuilt if it changed); the floor samples and grounding |
+| `avoid`, `ram`, `collisions` | collision avoidance, ramming runs, contacts in progress |
+| `weapons`, `tdc` | torpedoes in the tubes and in the reload racks, reloads part-way, torpedoes running, the TDC's inputs, lock and solution |
+| `sensors`, `crew` | environment and sky clock, every observer's visual, hydrophone and sonar tracks, masts, radar, warning receiver and decoys; every man's fatigue, morale, health, post and the watch |
+| `weather` | the weather now, the change under way, its timer and the forced changes still to come (the weather does not jump on reload) |
+| `ai`, `convoy`, `air`, `fire`, `mission` | helmsmen's routes and alerts, convoys and their stations, aircraft and falling stores, fires and burning oil, the mission script's triggers, objectives and dormant groups |
+| `damage`, `guns`, `asw` | hull and equipment damage, repairs part-way, flooding; guns, reloads and shells; escorts' hunts, depth charges in the water |
+
+An `Option` that is a whole section (the weather, the mission script) writes `present=1`
+or `present=` (none).
+
+The game adds `[game map]` (the maps' marks, rulers, circles, protractor and speed tools and
+the plotted course) and `[game campaign]` (a campaign patrol's streaming: the groups present
+and their units, the next update). Not saved yet: the message log, the attack notepad, the
+view and station (they start as at a mission start), and a career patrol's run (saving one
+is refused for now). Groups that joined a campaign patrol later are fitted again with the
+patrol's start date.
+
+**Tests.** `opensh-sim` `save::tests` (a synthetic scenario with changing weather saved
+mid-run, restored, run on: identical) and every subsystem's own round trip;
+`opensh-sim/tests/real_save.rs` over the three sets (the escort scenario saved at 360 s with
+the boat at 55-70 m and the escort hunting it; the first single mission with every group
+joined), and `opensh/tests/it/real_saves.rs` through the game's own files (a campaign
+patrol with its traffic, 20 min then 10 min; a single mission; the danger rule). Each
+compares every table after loading and again after running on. Saves measure 40 KB to
+2 MB (a campaign patrol with about 50 ships), written in milliseconds.
+
+**Game-side parts** (map marks, message log, campaign streaming, the career run) implement
+`Persist` the same way and are registered in the game's patrol save (`opensh/src/saves.rs`,
+sections `[game <name>]`).
+
+### When saving is allowed
+
+The original lets the player save only on patrol and away from danger, never in the middle
+of an engagement or during a mission's opening (the owner, 2026-12-13). OpenSH's definition
+of danger (`opensh_sim::save::save_block`; the thresholds are *guesses*):
+
+- the first `OPENING_SECONDS` (120 s) of a scenario;
+- no boat, or the boat lost;
+- an enemy escort within `DANGER_RANGE` (15 km) investigating, searching or attacking;
+- an enemy ship within 15 km alerted (it has seen the boat, a torpedo or gunfire);
+- an enemy aircraft within 15 km;
+- any torpedo running.
+
+The in-game Save and the quick-save key follow the same rule (the quick keys are OpenSH's
+addition; the original has none); a refused save says why in the message log. Loading is
+always allowed.
+

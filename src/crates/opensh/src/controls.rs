@@ -9,6 +9,7 @@
 use std::f64::consts::TAU;
 
 use opensh_sim::sensors::periscope::Scope;
+use opensh_sim::sensors::radar::RadarCommand;
 use opensh_sim::snapshot::PlayerView;
 use opensh_sim::{Command, EngineOrder, TdcCommand};
 
@@ -74,6 +75,13 @@ pub enum Action {
     /// One active sonar ping along the view bearing (boats with a sonar; the simulation
     /// ignores it otherwise).
     SonarPing,
+    /// Radar on (`Some(true)`), off, or toggled (`None`); boats without a radar ignore it.
+    Radar(Option<bool>),
+    /// Radar: rotate all round (the sweep) or rest the beam on the view bearing (focus);
+    /// the data's `Radar_toggle_sweep_focus`.
+    RadarFocus(bool),
+    /// Launch a sonar decoy (the data's `Deploy_decoys`, Ctrl+J).
+    LaunchDecoy,
     /// A crew order (F7 screen).
     Crew(opensh_sim::crew::CrewCommand),
     /// An attack-station action (notepad, lock, TDC, recognition manual); applied by
@@ -248,6 +256,15 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
         Action::SonarPing => Command::SonarPing {
             bearing: at.view_bearing,
         },
+        Action::Radar(set) => {
+            let on = at.player.radar.as_ref().is_some_and(|r| r.on);
+            Command::Radar(RadarCommand::Power(set.unwrap_or(!on)))
+        }
+        Action::RadarFocus(true) => Command::Radar(RadarCommand::Focus {
+            bearing: wrap_bearing(at.view_bearing - at.heading),
+        }),
+        Action::RadarFocus(false) => Command::Radar(RadarCommand::Sweep),
+        Action::LaunchDecoy => Command::LaunchDecoy,
         Action::Crew(c) => Command::Crew(c),
         Action::Speed(knots) => Command::Speed(knots / crate::session::MS_TO_KNOTS),
         Action::Snorkel(set) => Command::Snorkel(set.unwrap_or(!at.player.snorkel_ordered)),
@@ -344,6 +361,11 @@ pub const CONTROLS: &[(&str, &str)] = &[
     (
         "Shift+H",
         "sonar ping along the view bearing (boats with a sonar)",
+    ),
+    ("Shift+R", "radar on / off (boats with a radar)"),
+    (
+        "Ctrl+J",
+        "deploy a sonar decoy (submerged, boats with a launcher)",
     ),
     (
         "F7",

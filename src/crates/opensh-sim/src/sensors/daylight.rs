@@ -16,6 +16,8 @@
 //! recomputes the light every [`UPDATE_SECONDS`] of simulated time (deterministic: from the
 //! tick count). Without a clock the environment's daylight stays as set (tests, scripts).
 
+mod save;
+
 use opensh_core::astro::{
     JulianDay, MoonPhase, Observer, Refraction, SkyState, UtcDateTime, sky_state,
 };

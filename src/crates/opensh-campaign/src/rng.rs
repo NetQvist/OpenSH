@@ -36,6 +36,8 @@ pub(crate) enum Purpose {
     PatrolGrid = 10,
     /// Whether a headquarters radio message is sent in a patrol.
     Radio = 11,
+    /// The order of the men in base offered as recruits.
+    Recruits = 12,
 }
 
 /// A stream of draws keyed by a seed and identity words.

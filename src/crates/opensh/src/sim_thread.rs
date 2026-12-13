@@ -29,8 +29,11 @@ const MIN_BATCH_INTERVAL: Duration = Duration::from_millis(4);
 /// Averaging window of the effective compression.
 const RATE_WINDOW: Duration = Duration::from_millis(500);
 
+/// The answer to [`SimControl::Capture`]: the save's body, or why it was refused.
+pub type CaptureResult = Result<opensh_save::SaveDoc, crate::saves::Refused>;
+
 /// Messages to the simulation thread.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum SimControl {
     /// Give an order at the next tick.
     Order(Order),
@@ -41,6 +44,14 @@ pub enum SimControl {
     /// The data set's time-compression limits for attention events (default: the
     /// simulation's own).
     Limits(crate::profile::CompressionLimits),
+    /// Capture a patrol save of the state between two ticks (`crate::saves::capture`);
+    /// refused in danger unless `anywhere`.
+    Capture {
+        /// Save even in danger.
+        anywhere: bool,
+        /// Where the result goes.
+        reply: Sender<CaptureResult>,
+    },
     /// Stop the thread.
     Quit,
 }
@@ -209,6 +220,10 @@ impl Runner {
             SimControl::Compression(c) => self.compression = c.clamp(1, 1 << 20),
             SimControl::Pause(p) => self.paused = p,
             SimControl::Limits(l) => self.limits = l,
+            SimControl::Capture { anywhere, reply } => {
+                let doc = crate::saves::capture(&self.state, self.patrol.as_ref(), anywhere);
+                let _ = reply.send(doc);
+            }
             SimControl::Quit => self.quit = true,
         }
         if before != (self.compression, self.paused) {

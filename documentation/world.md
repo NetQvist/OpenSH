@@ -184,7 +184,8 @@ The id selects the environment colour and sky tables (`env.md`).
 ## Environment colours and sea constants (`environment`)
 - `EnvColors::load(vfs, region)` reads `data/Env/EnvColors_{Atl,Med,Arct}.dat` (land and
   unknown ids: the Atlantic table): per weather type (3) the colour sets keyed by sun
-  altitude (stock 7, OAE/GWX 6). `sample(weather, sun_altitude_deg)` blends the two sets
+  altitude (stock 7, OAE/GWX 6; with changing weather the game blends the water looks of the
+  two weather types around the weather now, `opensh::sky::weather_index`). `sample(weather, sun_altitude_deg)` blends the two sets
   around the altitude (the end sets beyond the keys). Colours are the file's bytes as
   sRGB `0..1`, red first.
 - `SeaConstants::load(vfs)` reads `EnvData` (water colours, `FresnelCoef`, `ReflIntensity`,

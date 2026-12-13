@@ -49,6 +49,12 @@ impl Streamer {
         self.active.iter()
     }
 
+    /// Sets the active groups (restoring a patrol save: the groups in play when it was
+    /// saved).
+    pub fn set_active(&mut self, keys: impl IntoIterator<Item = GroupKey>) {
+        self.active = keys.into_iter().collect();
+    }
+
     /// Marks a group as no longer active without a `left` report (e.g. the game removed it
     /// after it was sunk); it can enter again only under a new key.
     pub fn forget(&mut self, key: &GroupKey) {

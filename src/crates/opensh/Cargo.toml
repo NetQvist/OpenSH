@@ -19,6 +19,7 @@ opensh-formats.workspace = true
 opensh-memtrack.workspace = true
 opensh-ocean.workspace = true
 opensh-render.workspace = true
+opensh-save.workspace = true
 opensh-sim.workspace = true
 opensh-ui.workspace = true
 opensh-vfs.workspace = true

@@ -218,6 +218,9 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
                 .collect();
             lines.push(format!("Sound: {}", sounds.join(" | ")));
         }
+        if let Some(line) = electronics_line(p) {
+            lines.push(line);
+        }
         let crush = p
             .crush_depth
             .map_or(String::new(), |c| format!("  crush {c:.0} m"));
@@ -456,6 +459,49 @@ pub fn draw_help(c: &mut OverlayCanvas, max_scale: u32, bottom: i32) {
         }
         ty += line;
     }
+}
+
+/// The radar, warning receiver and decoys in one line (boats with none: `None`).
+fn electronics_line(p: &opensh_sim::snapshot::PlayerView) -> Option<String> {
+    use opensh_sim::sensors::warning::SignalTrend;
+    let mut parts = Vec::new();
+    if let Some(r) = &p.radar {
+        let state = match (r.on, r.working) {
+            (false, _) => "off".to_string(),
+            (true, false) => "on (aerial under)".to_string(),
+            (true, true) => format!("{} contacts", r.contacts.len()),
+        };
+        parts.push(format!("Radar {}: {state}", r.name));
+    }
+    if let Some(w) = &p.radar_warning {
+        let heard = match (&w.heard, w.on, w.working) {
+            (_, false, _) => "off".to_string(),
+            (_, true, false) => "on (aerial under)".to_string(),
+            (None, true, true) => "quiet".to_string(),
+            (Some(h), true, true) => format!(
+                "RADAR SIGNALS{}",
+                match h.trend {
+                    SignalTrend::Stronger => ", stronger",
+                    SignalTrend::Weaker => ", weaker",
+                    SignalTrend::New | SignalTrend::Steady => "",
+                }
+            ),
+        };
+        parts.push(format!("{}: {heard}", w.name));
+    }
+    if let Some(d) = &p.decoys {
+        parts.push(format!(
+            "Decoys {} left{}{}",
+            d.left,
+            if d.active > 0 {
+                format!(", {} in the water", d.active)
+            } else {
+                String::new()
+            },
+            if d.ready { "" } else { " (not ready)" }
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join("  "))
 }
 
 #[cfg(test)]

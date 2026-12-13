@@ -84,6 +84,7 @@ pub mod perf;
 pub mod periscope;
 pub mod profile;
 pub mod recognition_ui;
+pub mod saves;
 pub mod script;
 pub mod sea;
 pub mod seabed;

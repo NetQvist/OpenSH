@@ -4,7 +4,7 @@ use crate::state::UnitId;
 pub use crate::tdc::TdcCommand;
 
 /// Engine telegraph positions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum EngineOrder {
     /// Full astern.
     FullAstern,
@@ -13,6 +13,7 @@ pub enum EngineOrder {
     /// Slow astern.
     SlowAstern,
     /// All stop.
+    #[default]
     Stop,
     /// Ahead slow.
     Slow,
@@ -85,6 +86,12 @@ pub enum Command {
         /// Share of the travel to go to, 0..=1.
         extension: f64,
     },
+    /// A radar order: on/off, sweep, focus (`sensors::radar`); nothing without a radar.
+    Radar(crate::sensors::radar::RadarCommand),
+    /// Switch the radar warning receiver on (true) or off (`sensors::warning`).
+    RadarWarning(bool),
+    /// Launch one sonar decoy astern (`sensors::decoy`); a refusal is an event.
+    LaunchDecoy,
 }
 
 /// A command addressed to a unit.

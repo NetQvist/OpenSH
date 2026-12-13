@@ -1,0 +1,189 @@
+//! Patrol saves of the simulation over real data (`opensh_sim::save`): a scenario run for a
+//! while, saved to text, restored into the same scenario rebuilt, compared table by table
+//! and run on side by side. Ignored by default; run from `src/` with
+//! `cargo test -p opensh-sim --release --test real_save -- --ignored --nocapture` (all three
+//! of `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set).
+
+use std::time::Instant;
+
+use opensh_save::SaveDoc;
+use opensh_sim::command::{Command, EngineOrder, Order};
+use opensh_sim::data::UnitCatalog;
+use opensh_sim::mission::{self, mis};
+use opensh_sim::save::{self, RestoreData};
+use opensh_sim::sensors::periscope::Scope;
+use opensh_sim::{SimState, Snapshot, UnitId, step};
+use opensh_testkit::par_sets;
+use opensh_vfs::Vfs;
+
+/// The player's orders by second: ahead standard, a turn, periscope depth and the
+/// periscope up, a torpedo, flank speed, a crash dive (so physics, crew orders, weapons,
+/// a torpedo in the water, sensors and the AI's reactions all have state).
+fn orders_at(second: u64, boat: UnitId) -> Vec<Order> {
+    let c = match second {
+        1 => vec![Command::Telegraph(EngineOrder::Standard)],
+        20 => vec![Command::Course(1.0)],
+        40 => vec![Command::Depth(12.0)],
+        90 => vec![Command::Periscope {
+            scope: Scope::Attack,
+            extension: 1.0,
+        }],
+        120 => vec![Command::Fire {
+            tube: 0,
+            course: 0.8,
+            depth: 3.0,
+            speed_setting: 0,
+        }],
+        150 => vec![Command::Telegraph(EngineOrder::Flank)],
+        200 => vec![Command::CrashDive],
+        _ => Vec::new(),
+    };
+    c.into_iter()
+        .map(|command| Order {
+            unit: boat,
+            command,
+        })
+        .collect()
+}
+
+/// Runs `seconds` more with the scripted orders.
+fn run(state: &mut SimState, seconds: u64) {
+    let mut events = Vec::new();
+    let tps = u64::from(opensh_sim::TICKS_PER_SECOND);
+    let end = state.tick.0 + seconds * tps;
+    while state.tick.0 < end {
+        let orders = match state.player() {
+            Some(boat) if state.tick.0.is_multiple_of(tps) => orders_at(state.tick.0 / tps, boat),
+            _ => Vec::new(),
+        };
+        step(state, &orders, &mut events);
+    }
+}
+
+/// Saves `a`, restores into `rebuild()`, checks every table, runs both `after` seconds
+/// and compares the snapshots. Returns the save's size in bytes.
+fn check(
+    label: &str,
+    a: &mut SimState,
+    rebuild: impl FnOnce() -> SimState,
+    data: &RestoreData,
+    after: u64,
+) -> usize {
+    let t = Instant::now();
+    let mut doc = SaveDoc::new();
+    save::save(a, &mut doc);
+    let text = doc.to_text();
+    let saved = t.elapsed();
+    let t = Instant::now();
+    let mut b = rebuild();
+    save::restore(&mut b, &SaveDoc::parse(&text), Some(data))
+        .unwrap_or_else(|e| panic!("{label}: {e}"));
+    let restored = t.elapsed();
+    let diff = save::differences(a, &b);
+    assert!(
+        diff.is_empty(),
+        "{label}: restored state differs:\n{}",
+        diff.join("\n")
+    );
+    run(a, after);
+    run(&mut b, after);
+    let diff = save::differences(a, &b);
+    assert!(
+        diff.is_empty(),
+        "{label}: the runs part after the load:\n{}",
+        diff.join("\n")
+    );
+    assert_eq!(
+        format!("{:?}", Snapshot::capture(a)),
+        format!("{:?}", Snapshot::capture(&b)),
+        "{label}: snapshots differ"
+    );
+    eprintln!(
+        "{label}: {} units, save {} KB in {saved:.1?}, restored in {restored:.1?}",
+        a.units.len(),
+        text.len() / 1024
+    );
+    text.len()
+}
+
+/// The built-in escort scenario (the boat, a merchant, a corvette): the boat fires on the
+/// merchant and crash-dives; saved at 360 s, submerged, with the escort hunting it (where
+/// saves broke in the original, the owner 2026-12-13), then run 180 s more.
+#[test]
+#[ignore]
+fn real_save_escort_scenario_resumes_identically() {
+    par_sets(|set, vfs| {
+        let catalog = UnitCatalog::build(vfs);
+        let build = || {
+            opensh_sim::asw::slice_escort_scenario(vfs, 11)
+                .unwrap()
+                .state
+        };
+        let mut a = build();
+        run(&mut a, 360);
+        let boat = a.player().unwrap();
+        let depth = a.bodies[boat.index()].depth();
+        let hunting = a
+            .ids()
+            .filter_map(|id| a.asw.escort(id))
+            .any(|e| e.mode != opensh_sim::asw::EscortMode::Patrol);
+        eprintln!(
+            "{set} escort at the save: depth {depth:.0} m, escort hunting {hunting}, {:?}",
+            save::save_block(&a)
+        );
+        assert!(depth > 5.0, "{set}: the boat should be submerged");
+        let data = RestoreData {
+            vfs,
+            catalog: &catalog,
+            date: 19410601,
+        };
+        check(&format!("{set} escort"), &mut a, build, &data, 180);
+    });
+}
+
+/// The first single mission with groups: loaded, its groups added after 60 s (as the
+/// campaign streams traffic in), run to 300 s, saved and restored (the added units and
+/// their classes come back through the catalogue), run 120 s more.
+#[test]
+#[ignore]
+fn real_save_single_mission_with_joined_groups_resumes_identically() {
+    par_sets(|set, vfs| {
+        let catalog = UnitCatalog::build(vfs);
+        let Some((path, file)) = single_missions(vfs).into_iter().find_map(|p| {
+            let f = mis::parse(&vfs.read(&p).ok()?).ok()?;
+            (!f.groups.is_empty() && f.all_units().any(|u| u.commander)).then_some((p, f))
+        }) else {
+            eprintln!("{set}: no single mission with groups and a player");
+            return;
+        };
+        let date = u32::try_from(file.header.date_code()).unwrap_or(0);
+        let build = || {
+            mission::load_mission_with(vfs, &catalog, &path, 3)
+                .unwrap()
+                .state
+        };
+        let mut a = build();
+        run(&mut a, 60);
+        for g in &file.groups {
+            mission::spawn_group(&mut a, vfs, &catalog, g, date);
+        }
+        run(&mut a, 240);
+        let data = RestoreData {
+            vfs,
+            catalog: &catalog,
+            date,
+        };
+        check(&format!("{set} {path}"), &mut a, build, &data, 120);
+    });
+}
+
+fn single_missions(vfs: &Vfs) -> Vec<String> {
+    let mut v: Vec<String> = vfs
+        .files_in("data/SingleMissions")
+        .into_iter()
+        .filter(|e| e.extension() == "mis")
+        .map(|e| e.path.clone())
+        .collect();
+    v.sort();
+    v
+}

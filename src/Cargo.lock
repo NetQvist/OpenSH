@@ -1613,6 +1613,7 @@ dependencies = [
  "opensh-memtrack",
  "opensh-ocean",
  "opensh-render",
+ "opensh-save",
  "opensh-sim",
  "opensh-testkit",
  "opensh-ui",
@@ -1754,6 +1755,7 @@ dependencies = [
 name = "opensh-save"
 version = "0.1.0"
 dependencies = [
+ "glam",
  "opensh-formats",
  "thiserror 2.0.21",
  "tracing",
@@ -1768,6 +1770,8 @@ dependencies = [
  "opensh-core",
  "opensh-formats",
  "opensh-ocean",
+ "opensh-save",
+ "opensh-testkit",
  "opensh-vfs",
  "thiserror 2.0.21",
  "tracing",

@@ -145,6 +145,15 @@ fn parse_order(s: &str) -> Result<Action> {
             Some(w) => bail!("silent: expected on or off, got `{w}`"),
         }),
         "ping" => Action::SonarPing,
+        "radar" => match words.next() {
+            None => Action::Radar(None),
+            Some("on") => Action::Radar(Some(true)),
+            Some("off") => Action::Radar(Some(false)),
+            Some("focus") => Action::RadarFocus(true),
+            Some("sweep") => Action::RadarFocus(false),
+            Some(w) => bail!("radar: expected on, off, focus or sweep, got `{w}`"),
+        },
+        "decoy" => Action::LaunchDecoy,
         "crew" => {
             let verb = words
                 .next()

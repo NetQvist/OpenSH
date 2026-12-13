@@ -23,6 +23,7 @@
 pub mod ballistics;
 pub mod data;
 pub mod manning;
+mod save;
 pub mod stock;
 
 use std::sync::Arc;
@@ -136,8 +137,14 @@ pub struct Mount {
     pub station: GunStation,
     /// Rounds left per magazine slot (same order as `gun.ammo`).
     pub ammo: Vec<u32>,
-    /// Rounds left in the clip.
+    /// Rounds left in the clip (0: empty, waiting for a reload a badly damaged mount does
+    /// not make, [`MOUNT_DISABLED`]).
     in_clip: u32,
+    /// Rounds left in the current volley (at most [`VOLLEY_MAX`]).
+    volley_left: u32,
+    /// Health of a ship's or aircraft's mount 0..1 (shell hits, [`mount_health`]; a boat's
+    /// stations take their equipment's health instead).
+    pub health: f64,
     /// Seconds to the next round.
     cooldown: f64,
     /// Current target.
@@ -161,6 +168,8 @@ impl Mount {
             station: GunStation::of(gun.role),
             ammo: gun.ammo.iter().map(|a| a.amount).collect(),
             in_clip: gun.clip.max(1),
+            volley_left: gun.clip.clamp(1, VOLLEY_MAX),
+            health: 1.0,
             cooldown: 0.0,
             target: None,
             laid_at: Tick(0),
@@ -189,6 +198,7 @@ impl Mount {
             Some(k) if k != kind => {
                 self.cooldown = self.cooldown.max(0.0) + self.reload_cycle();
                 self.in_clip = self.gun.clip.max(1);
+                self.volley_left = self.gun.clip.clamp(1, VOLLEY_MAX);
                 self.loaded_kind = Some(kind);
             }
             _ => {}
@@ -356,11 +366,56 @@ impl AiGunnery {
     }
 }
 
-/// Factor on the AI's error angle for a crew skill (`asw::Skill`, 0.2 poor .. 1 elite from
-/// the unit's `CrewRating`): 1.7 − skill, so the default rating (3, skill 0.7) lays with
-/// the data's angle, an elite crew with 0.7 of it, a poor one with 1.5. *Guess.*
+/// Share of the data's `Max error angle` an AI crew of `skill` ([`crate::asw::Skill`]) scatters
+/// its rounds over: 1 − skill (green 0.8, veteran 0.2, elite dead on; the owner,
+/// 2026-12-13).
 pub fn skill_error_factor(skill: f64) -> f64 {
-    1.7 - skill.clamp(0.0, 1.0)
+    1.0 - skill.clamp(0.0, 1.0)
+}
+
+/// Share of the data's `Max fire wait` an AI crew of `skill` ([`crate::asw::Skill`]) pauses at
+/// most before a volley: 1.2 − skill (green 1.0, then 0.8, 0.6, 0.4, elite 0.2; the owner,
+/// 2026-12-13).
+pub fn skill_pause_factor(skill: f64) -> f64 {
+    1.2 - skill.clamp(0.0, 1.0)
+}
+
+/// A volley is never more than this many rounds, however many the ready-use load holds; a
+/// long flak magazine fires in bursts of it with the crew's pause between (the owner,
+/// 2026-12-13: "about 10 shots").
+pub const VOLLEY_MAX: u32 = 10;
+
+/// A mount at or below this health is badly damaged: it fires what is in its ready-use
+/// load and falls silent, reloading no more (the owner, 2026-12-13; the threshold is the
+/// equipment's "not working" level, `damage`'s 30 %).
+pub const MOUNT_DISABLED: f64 = 0.3;
+
+/// Chance that a shell striking a ship's hull hits one of its gun mounts (*guess*: the
+/// mounts are a small share of the hull's side).
+pub const MOUNT_HIT_CHANCE: f64 = 0.15;
+
+/// Charge (damage-model units) that wrecks a ship's gun mount (*guess*: about two 4-inch
+/// HE hits, the hull's `REFERENCE_CHARGE` 2000 being one torpedo).
+pub const MOUNT_HIT_POINTS: f64 = 500.0;
+
+/// The health of a unit's mount 0..1: a boat's deck gun or flak takes the lowest health of
+/// its station's equipment (`damage` items located at the deck gun or the flak), other
+/// units the mount's own ([`Mount::health`]).
+pub fn mount_health(state: &SimState, id: UnitId, mi: usize) -> f64 {
+    let Some(m) = state.guns.mounts(id).get(mi) else {
+        return 1.0;
+    };
+    if state.units[id.index()].kind != UnitKind::Submarine {
+        return m.health;
+    }
+    let c = m.station.compartment();
+    state
+        .damage
+        .equipment(id)
+        .iter()
+        .filter(|e| e.location == c)
+        .map(|e| state.damage.equipment_health(id, e.slot))
+        .fold(1.0, f64::min)
 }
 
 /// Time for the deck-gun crew to secure the gun and get below before a dive (s;
@@ -377,7 +432,9 @@ pub const GUN_SEA_LIMIT: f64 = crate::crew::model::ROUGH_SEA_STATE;
 /// Range at which a boat's deck gun opens fire at will (m). *Guess* (historical gun
 /// actions were fought at 1–5 km).
 pub const DECK_OPEN_FIRE: f64 = 5000.0;
-/// Range at which flak opens fire on aircraft (m). *Guess* (20 mm effective about 2 km).
+/// Range at which the player's flak opens fire on aircraft at will (m). *Guess* (20 mm
+/// effective about 2 km). AI ships' flak opens fire at `[AI AA guns] Max fire range`
+/// instead (the owner, 2026-12-13, `notes/observed/flak.md`).
 pub const FLAK_OPEN_FIRE: f64 = 2500.0;
 /// Laying time on a new target, on top of training the mount (s). *Guess.*
 pub const LAY_TIME: f64 = 5.0;
@@ -394,6 +451,11 @@ pub const BOAT_AIM_HEIGHT: f64 = 1.5;
 /// 1.4 m at 900 m). *Guess* (a layer's error of about a mil); the range error alone gives
 /// almost none on a flat trajectory.
 pub const AI_ELEVATION_ERROR: f64 = 0.0015;
+
+/// The skill of the default `CrewRating` 3 ([`crate::asw::Skill::from_rating`]): the crew the fitted
+/// [`AI_ELEVATION_ERROR`] is for (the rating scales it in proportion to
+/// [`skill_error_factor`]: green 4 ×, elite none).
+pub const DEFAULT_SKILL: f64 = 0.8;
 /// Hits down to this depth below the waterline count (m; a round short by a little
 /// strikes the hull under water). *Guess.*
 pub const UNDERWATER_HIT: f64 = 1.0;
@@ -737,18 +799,17 @@ fn horizontal(d: DVec3) -> f64 {
     (d.x * d.x + d.z * d.z).sqrt()
 }
 
-/// How far an AI unit's surface guns reach a boat (m): the longest of its surface mounts'
-/// ranges, each capped at `Sim.cfg [AI Cannons] Max fire range`; `None` without a surface
-/// gun (`ai::alarm`: an armed merchant that sees a surfaced boat within it is alerted).
+/// How far an AI unit's surface guns reach a boat (m): `Sim.cfg [AI Cannons] Max fire
+/// range`, the AI's open-fire distance, whatever the guns' own rated range (the owner,
+/// 2026-12-13, `notes/observed/flak.md`); `None` without a surface gun that fires
+/// (`ai::alarm`: an armed merchant that sees a surfaced boat within it is alerted).
 pub fn surface_reach(state: &SimState, id: UnitId) -> Option<f64> {
-    let cap = state.guns.ai.cannons.max_fire_range;
     state
         .guns
         .mounts(id)
         .iter()
-        .filter(|m| m.gun.role == GunRole::Surface && m.gun.fires())
-        .map(|m| cap.min(m.gun.table.max_range().max(m.gun.max_range)))
-        .reduce(f64::max)
+        .any(|m| m.gun.role == GunRole::Surface && m.gun.fires())
+        .then_some(state.guns.ai.cannons.max_fire_range)
 }
 
 /// A boat counts as a gun target while surfaced.
@@ -804,12 +865,19 @@ fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<UnitId> {
         .collect();
     let (wanted, range): (Box<dyn Fn(UnitId) -> bool>, f64) = match (m.gun.role, player_side) {
         (GunRole::AntiAircraft, _) => {
-            // Aircraft first; AI ships' light guns also at a close surfaced boat.
+            // Aircraft first; AI ships' light guns also at a surfaced boat when there is no
+            // aircraft. AI ships' flak has one open-fire distance for both, `[AI AA guns]
+            // Max fire range` (the owner, 2026-12-13).
+            let open = if !player_side && kind == UnitKind::Ship {
+                ai.aa.max_fire_range
+            } else {
+                FLAK_OPEN_FIRE
+            };
             let air: Vec<UnitId> = candidates
                 .iter()
                 .copied()
                 .filter(|t| state.units[t.index()].kind == UnitKind::Aircraft)
-                .filter(|t| (state.bodies[t.index()].position - me).length() <= FLAK_OPEN_FIRE)
+                .filter(|t| (state.bodies[t.index()].position - me).length() <= open)
                 .collect();
             if let Some(t) = nearest(state, me, air.into_iter()) {
                 return Some(t);
@@ -828,7 +896,13 @@ fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<UnitId> {
             ai.cannons.max_fire_range,
         ),
     };
-    let range = range.min(m.gun.table.max_range().max(m.gun.max_range));
+    // The AI's open-fire distance is its only limit (the owner, 2026-12-13: the weapon's
+    // rated range does not hold it back); the player's guns open fire within their reach.
+    let range = if player_side {
+        range.min(m.gun.table.max_range().max(m.gun.max_range))
+    } else {
+        range
+    };
     nearest(
         state,
         me,
@@ -983,7 +1057,15 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             let bearing = crate::air::flight::bearing(body.position, tb.position);
             let relative = (bearing - body.heading).rem_euclid(std::f64::consts::TAU);
             let crew = crate::crew::efficiency(state, id, station.system()).max(0.0);
+            let disabled = mount_health(state, id, mi) <= MOUNT_DISABLED;
             let m = &mut state.guns.rows[i].mounts[mi];
+            if m.in_clip == 0 {
+                // Spent while badly damaged: silent until repaired, then a reload.
+                if disabled {
+                    continue;
+                }
+                reload_mount(m, false, 0.0);
+            }
             if !in_arc(&m.gun, relative.to_degrees()) {
                 m.target = None;
                 continue;
@@ -1126,6 +1208,9 @@ fn fire_round(
     let tick = state.tick;
     let i = id.index();
     let m = &state.guns.rows[i].mounts[mi];
+    if m.in_clip == 0 {
+        return false;
+    }
     let Some(slot) = pick_ammo(state, id, m, t) else {
         return false;
     };
@@ -1155,6 +1240,8 @@ fn fire_round(
     let row_player = state.guns.rows[i].player || state.units[i].player;
     let ai_class = (!row_player && state.units[i].kind == UnitKind::Ship)
         .then(|| *state.guns.ai.class(gun.role));
+    let ai_skill = crate::asw::crew_skill(state, id);
+    let badly_damaged = mount_health(state, id, mi) <= MOUNT_DISABLED;
     let ai_draws: [f64; 2] =
         std::array::from_fn(|k| unit_random(state.seed, tick, id, 0x6F_0000 + salt * 4 + k as u64));
     let target_kind = state.units[t.index()].kind;
@@ -1166,7 +1253,7 @@ fn fire_round(
     let (outcome, end, time) = if target_kind == UnitKind::Aircraft {
         let d = tb.position - origin;
         let dist = d.length();
-        if dist > gun.max_range.max(gun.table.max_range()) {
+        if ai_class.is_none() && dist > gun.max_range.max(gun.table.max_range()) {
             return false;
         }
         let time = gun.table.time_to(dist);
@@ -1192,10 +1279,18 @@ fn fire_round(
             (ShellOutcome::Air, future + off, time)
         }
     } else {
-        let range = horizontal(tb.position - origin);
-        let Some(traj) = gun.table.at(range) else {
+        let target_range = horizontal(tb.position - origin);
+        // AI guns fire beyond their reach too (their open-fire distance is the only limit):
+        // laid at the longest range, the round falls short.
+        let Some((traj, beyond)) = gun.table.at(target_range).map(|t| (t, 0.0)).or_else(|| {
+            let max = gun.table.max_range();
+            ai_class
+                .and_then(|_| gun.table.at(max))
+                .map(|t| (t, target_range - max))
+        }) else {
             return false;
         };
+        let range = traj.range;
         let time = traj.time;
         let future = tb.position + tv * time;
         let los = {
@@ -1215,7 +1310,7 @@ fn fire_round(
             // A bearing error up to the data's angle (uniform), scaled by the crew's
             // rating, plus the sea's share of the dispersion.
             Some(c) => {
-                let skill = state.asw.rows.get(i).map_or(0.7, |r| r.skill.0);
+                let skill = crate::asw::crew_skill(state, id);
                 let angle = (c.max_error_deg * skill_error_factor(skill)).to_radians();
                 (2.0 * ai_draws[0] - 1.0) * angle.tan() * range
                     + normal(rnd(2), rnd(3)) * range * ballistics::SEA_ANGULAR_SIGMA * sea.max(0.0)
@@ -1228,12 +1323,11 @@ fn fire_round(
         // AI guns on a surfaced boat lay on its tower with an error in elevation.
         let z = match ai_class {
             Some(_) if target_kind == UnitKind::Submarine => {
-                let skill = state.asw.rows.get(i).map_or(0.7, |r| r.skill.0);
+                let skill = crate::asw::crew_skill(state, id);
                 BOAT_AIM_HEIGHT
                     + along * traj.descent.tan()
-                    + normal(rnd(4), rnd(5))
-                        * AI_ELEVATION_ERROR
-                        * skill_error_factor(skill)
+                    + normal(rnd(4), rnd(5)) * AI_ELEVATION_ERROR * skill_error_factor(skill)
+                        / skill_error_factor(DEFAULT_SKILL)
                         * range
             }
             _ => AIM_HEIGHT + along * traj.descent.tan(),
@@ -1269,7 +1363,7 @@ fn fire_round(
         } else {
             -UNDERWATER_HIT
         };
-        if lateral.abs() <= half_width && z >= lowest && z <= top {
+        if beyond <= 0.0 && lateral.abs() <= half_width && z >= lowest && z <= top {
             let fwd = tb.forward();
             let right = DVec3::new(tb.heading.cos(), 0.0, tb.heading.sin());
             let tower = target_kind == UnitKind::Submarine && z > BOAT_DECK;
@@ -1279,8 +1373,13 @@ fn fire_round(
             let point = future + fwd * along_hull + right * across + DVec3::Y * z;
             (ShellOutcome::Hull { local }, point, time)
         } else {
-            // Short or over: where it meets the water.
-            let water = future + perp * lateral + los * (along - z / traj.descent.tan().max(1e-3));
+            // Short or over: where it meets the water (out of reach: at the gun's longest
+            // range).
+            let water = if beyond > 0.0 {
+                DVec3::new(origin.x, 0.0, origin.z) + los * (range + along) + perp * lateral
+            } else {
+                future + perp * lateral + los * (along - z / traj.descent.tan().max(1e-3))
+            };
             (ShellOutcome::Water, DVec3::new(water.x, 0.0, water.z), time)
         }
     };
@@ -1289,22 +1388,13 @@ fn fire_round(
     m.ammo[slot] -= 1;
     m.fired += 1;
     m.loaded_kind = Some(kind);
-    m.in_clip = m.in_clip.saturating_sub(1);
-    if m.in_clip == 0 {
-        m.in_clip = m.gun.clip.max(1);
-        let own = if m.gun.clip <= 1 {
-            m.gun.reload.max(m.gun.round_interval)
-        } else {
-            m.gun.round_interval + m.gun.reload
-        };
-        // AI crews pause up to the data's longest wait between rounds (bursts).
-        let wait = ai_class.map_or(own, |c| {
-            own + ai_draws[1] * (c.max_fire_wait - own).max(0.0)
-        });
-        m.cooldown += wait;
-    } else {
-        m.cooldown += m.gun.round_interval;
-    }
+    // AI crews wait a random moment before each volley, up to the data's `Max fire wait`
+    // scaled by their rating (the owner, 2026-12-13); the player's crews and aircraft fire
+    // when ready.
+    let pause = ai_class.map_or(0.0, |c| {
+        ai_draws[1] * c.max_fire_wait * skill_pause_factor(ai_skill)
+    });
+    after_round(m, pause, badly_damaged);
     let impact = Tick(tick.0 + (time / DT).round().max(1.0) as u64);
     events.push(SimEvent {
         tick,
@@ -1330,6 +1420,64 @@ fn fire_round(
         effect,
     });
     true
+}
+
+/// A hull hit on a ship may strike one of its gun mounts ([`MOUNT_HIT_CHANCE`], the mount
+/// drawn at random), which loses `charge / MOUNT_HIT_POINTS` of its health.
+fn hit_mount(state: &mut SimState, t: UnitId, charge: f64, salt: u64) {
+    if state.units[t.index()].kind != UnitKind::Ship {
+        return;
+    }
+    let n = state.guns.mounts(t).len();
+    if n == 0 {
+        return;
+    }
+    let tick = state.tick;
+    let seed = state.seed;
+    if unit_random(seed, tick, t, 0x70_0000 + salt) >= MOUNT_HIT_CHANCE {
+        return;
+    }
+    let k = ((unit_random(seed, tick, t, 0x71_0000 + salt) * n as f64) as usize).min(n - 1);
+    if let Some(row) = state.guns.rows.get_mut(t.index()) {
+        let m = &mut row.mounts[k];
+        m.health = (m.health - charge / MOUNT_HIT_POINTS).max(0.0);
+    }
+}
+
+/// The mount's schedule after a round: the next round of the volley after the gun's round
+/// time; after a volley of [`VOLLEY_MAX`] rounds (a long magazine) the round time plus the
+/// crew's `pause`; with the ready-use load spent the reload plus the `pause`
+/// ([`reload_mount`]; a `disabled` mount stays silent).
+fn after_round(m: &mut Mount, pause: f64, disabled: bool) {
+    m.in_clip = m.in_clip.saturating_sub(1);
+    m.volley_left = m.volley_left.saturating_sub(1);
+    if m.in_clip == 0 {
+        reload_mount(m, disabled, pause);
+    } else if m.volley_left == 0 {
+        m.volley_left = m.in_clip.min(VOLLEY_MAX);
+        m.cooldown += m.gun.round_interval + pause;
+    } else {
+        m.cooldown += m.gun.round_interval;
+    }
+}
+
+/// Starts the reload of a mount whose ready-use load is spent: the gun's own reload time
+/// (a one-round clip: its round time) plus the crew's `pause`. A badly damaged mount
+/// (`disabled`) stays empty and silent.
+fn reload_mount(m: &mut Mount, disabled: bool, pause: f64) {
+    if disabled {
+        m.in_clip = 0;
+        m.volley_left = 0;
+        return;
+    }
+    let own = if m.gun.clip <= 1 {
+        m.gun.reload.max(m.gun.round_interval)
+    } else {
+        m.gun.round_interval + m.gun.reload
+    };
+    m.in_clip = m.gun.clip.max(1);
+    m.volley_left = m.in_clip.min(VOLLEY_MAX);
+    m.cooldown = m.cooldown.max(0.0) + own + pause;
 }
 
 /// Applies the rounds that arrive this tick.
@@ -1365,6 +1513,7 @@ fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 let area = std::f64::consts::PI * d * d / 4.0;
                 crate::damage::shell_hit(state, t, point, charge, area, events);
                 wound_crew(state, t, point, s.effect, k as u64);
+                hit_mount(state, t, charge, k as u64);
             }
             (ShellOutcome::Aircraft, Some(t)) if state.units[t.index()].alive => {
                 let position = state.bodies[t.index()].position;
@@ -1578,6 +1727,225 @@ mod tests {
                 "{depth} m"
             );
         }
+    }
+
+    /// The surfaced boat at the origin, an AI escort `north` m north of it with `gun`, and an
+    /// enemy patrol aircraft; the escort has had 20 s to see both. Returns (state, escort,
+    /// boat, plane).
+    fn escort_scene(north: f64, gun: GunParams) -> (SimState, UnitId, UnitId, UnitId) {
+        let (mut state, boat, ship) = world(0.0);
+        state.bodies[ship.index()].position = DVec3::new(0.0, 0.0, -80_000.0);
+        let e = state.add_class(class(ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 100.0,
+                beam: 10.0,
+                draught: 3.5,
+            },
+            mass: 1.8e6,
+            unit_type: 4,
+            ..ShipParams::default()
+        })));
+        let escort = state.spawn(
+            "escort",
+            UnitKind::Ship,
+            Side::Allies,
+            e,
+            false,
+            Body {
+                position: DVec3::new(0.0, 0.0, -north),
+                ..Body::default()
+            },
+        );
+        let p = state.add_class(UnitClass {
+            name: "plane".into(),
+            model: String::new(),
+            params: ClassParams::Aircraft(crate::air::AircraftParams::stand_in_patrol()),
+        });
+        let plane = state.spawn(
+            "plane",
+            UnitKind::Aircraft,
+            Side::Axis,
+            p,
+            false,
+            Body {
+                position: DVec3::new(500.0, 300.0, -north),
+                speed: 60.0,
+                ..Body::default()
+            },
+        );
+        state.guns.set_mounts(escort, vec![Arc::new(gun)]);
+        let mut events = Vec::new();
+        for _ in 0..(20.0 / DT) as u64 {
+            state.bodies[plane.index()].position = DVec3::new(500.0, 300.0, -north);
+            state.bodies[escort.index()].position = DVec3::new(0.0, 0.0, -north);
+            state.bodies[boat.index()].position = DVec3::ZERO;
+            step(&mut state, &[], &mut events);
+        }
+        (state, escort, boat, plane)
+    }
+
+    /// The escort's flak target with the aircraft `plane_range` m from the escort.
+    fn flak_target(
+        state: &mut SimState,
+        escort: UnitId,
+        plane: UnitId,
+        plane_range: f64,
+    ) -> Option<UnitId> {
+        let at = state.bodies[escort.index()].position;
+        state.bodies[plane.index()].position = at + DVec3::new(plane_range, 300.0, 0.0);
+        let m = state.guns.mounts(escort)[0].clone();
+        choose_target(state, escort, &m)
+    }
+
+    #[test]
+    fn ai_flak_has_one_open_fire_distance_and_ranks_aircraft_first() {
+        // The owner, 2026-12-13: `[AI AA guns] Max fire range` for aircraft and a surfaced
+        // boat alike, an aircraft ranks higher, the weapon's rated range does not hold the
+        // gunners back. A short-ranged flak mount (800 m rated).
+        let mut flak = GunParams::stand_in_flak();
+        flak.max_range = 800.0;
+        flak.table = ballistics::RangeTable::new(flak.muzzle_speed, 800.0, 45.0, 75.0);
+        let (mut state, escort, boat, plane) = escort_scene(900.0, flak);
+        assert!(
+            state.sensors.holds(escort, boat),
+            "the escort sees the boat"
+        );
+        assert!(
+            state.sensors.holds(escort, plane),
+            "the escort sees the aircraft"
+        );
+        let open = state.guns.ai.aa.max_fire_range;
+        assert_eq!(open, 1000.0);
+        // Aircraft within the distance first; beyond it the boat (900 m, past the rated 800).
+        assert_eq!(flak_target(&mut state, escort, plane, 950.0), Some(plane));
+        assert_eq!(flak_target(&mut state, escort, plane, 1500.0), Some(boat));
+        // The boat beyond the distance: nothing.
+        state.bodies[escort.index()].position = DVec3::new(0.0, 0.0, -1100.0);
+        assert_eq!(flak_target(&mut state, escort, plane, 1500.0), None);
+        // A pack's longer distance (OAE 2500 m) holds for aircraft too.
+        state.guns.ai.aa.max_fire_range = 2500.0;
+        assert_eq!(flak_target(&mut state, escort, plane, 2400.0), Some(plane));
+        assert_eq!(flak_target(&mut state, escort, plane, 2600.0), Some(boat));
+    }
+
+    #[test]
+    fn ai_main_guns_fire_beyond_their_reach_and_fall_short() {
+        // Open-fire distance `[AI Cannons] Max fire range` (6000 m stock) is the only limit;
+        // a gun rated for 1000 m fires at the boat 1500 m off and its rounds fall short.
+        let mut gun = GunParams::stand_in_ship_gun();
+        gun.max_range = 1000.0;
+        gun.table = ballistics::RangeTable::new(gun.muzzle_speed, 1000.0, 30.0, 30.0);
+        let (mut state, escort, boat, plane) = escort_scene(1500.0, gun);
+        state.units[plane.index()].alive = false;
+        assert_eq!(surface_reach(&state, escort), Some(6000.0));
+        let mut events = Vec::new();
+        let mut shells = Vec::new();
+        for _ in 0..(60.0 / DT) as u64 {
+            step(&mut state, &[], &mut events);
+            for sh in &state.guns.shells {
+                if sh.shooter == escort && !shells.iter().any(|s: &Shell| s.fired == sh.fired) {
+                    shells.push(sh.clone());
+                }
+            }
+        }
+        assert!(!shells.is_empty(), "the escort opens fire");
+        for sh in &shells {
+            assert_eq!(sh.outcome, ShellOutcome::Water);
+            assert!(horizontal(sh.end - sh.origin) < 1300.0, "{:?}", sh.end);
+        }
+        assert!(state.damage.integrity(boat) >= 1.0 - 1e-9);
+    }
+
+    #[test]
+    fn crew_rating_scales_the_pause_and_the_spread() {
+        // The owner's table (2026-12-13): rating → skill, spread share, pause share.
+        for (rating, skill, spread, pause) in [
+            (0, 0.2, 0.8, 1.0),
+            (1, 0.4, 0.6, 0.8),
+            (2, 0.6, 0.4, 0.6),
+            (3, 0.8, 0.2, 0.4),
+            (4, 1.0, 0.0, 0.2),
+        ] {
+            let s = crate::asw::Skill::from_rating(rating).0;
+            assert!((s - skill).abs() < 1e-9, "rating {rating}: skill {s}");
+            assert!(
+                (skill_error_factor(s) - spread).abs() < 1e-9,
+                "rating {rating}: spread"
+            );
+            assert!(
+                (skill_pause_factor(s) - pause).abs() < 1e-9,
+                "rating {rating}: pause"
+            );
+        }
+        assert!((crate::asw::Skill::default().0 - DEFAULT_SKILL).abs() < 1e-9);
+        // A unit takes its rating; without one, the default.
+        let (mut state, escort, _boat, _plane) =
+            escort_scene(900.0, GunParams::stand_in_ship_gun());
+        assert!((crate::asw::crew_skill(&state, escort) - 0.8).abs() < 1e-9);
+        crate::asw::set_crew_rating(&mut state, escort, 0);
+        assert!((crate::asw::crew_skill(&state, escort) - 0.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn volleys_of_at_most_ten_then_reload() {
+        // A 20 mm with a 60-round magazine, 0.1 s a round, 2 s reload: six volleys of ten,
+        // a pause after each, the reload after the last.
+        let mut gun = GunParams::stand_in_flak();
+        gun.clip = 60;
+        gun.round_interval = 0.1;
+        gun.reload = 2.0;
+        let mut m = Mount::new(Arc::new(gun));
+        let mut waits = Vec::new();
+        for _ in 0..60 {
+            let before = m.cooldown;
+            after_round(&mut m, 3.0, false);
+            waits.push(m.cooldown - before);
+        }
+        let pauses: Vec<usize> = (0..60).filter(|&k| waits[k] > 0.15).collect();
+        assert_eq!(pauses, [9, 19, 29, 39, 49, 59]);
+        assert!((waits[9] - 3.1).abs() < 1e-9, "a volley's pause");
+        assert!(
+            (waits[59] - (0.1 + 2.0 + 3.0)).abs() < 1e-9,
+            "reload and pause"
+        );
+        assert_eq!(m.in_clip, 60);
+        // A twin 4-inch (clip 2, 1 s, reload 3 s): both rounds, then the reload.
+        let mut gun = GunParams::stand_in_ship_gun();
+        gun.clip = 2;
+        gun.round_interval = 1.0;
+        gun.reload = 3.0;
+        let mut m = Mount::new(Arc::new(gun));
+        after_round(&mut m, 0.0, false);
+        assert!((m.cooldown - 1.0).abs() < 1e-9);
+        after_round(&mut m, 0.0, false);
+        assert!((m.cooldown - 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_badly_damaged_mount_fires_its_load_and_falls_silent() {
+        let mut gun = GunParams::stand_in_flak();
+        gun.clip = 4;
+        let mut m = Mount::new(Arc::new(gun));
+        for _ in 0..4 {
+            after_round(&mut m, 0.0, true);
+        }
+        assert_eq!(m.in_clip, 0, "no reload");
+        // In a fight: an escort's damaged 4-inch fires the round in its breech, then no more.
+        let (mut state, escort, _boat, plane) = escort_scene(900.0, GunParams::stand_in_ship_gun());
+        state.units[plane.index()].alive = false;
+        state.guns.rows[escort.index()].mounts[0].health = 0.2;
+        let mut events = Vec::new();
+        for _ in 0..(60.0 / DT) as u64 {
+            step(&mut state, &[], &mut events);
+        }
+        assert_eq!(fired(&events), 1);
+        // Repaired, it reloads and fires again.
+        state.guns.rows[escort.index()].mounts[0].health = 1.0;
+        events.clear();
+        for _ in 0..(60.0 / DT) as u64 {
+            step(&mut state, &[], &mut events);
+        }
+        assert!(fired(&events) > 1);
     }
 
     #[test]

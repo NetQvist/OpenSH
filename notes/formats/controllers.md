@@ -1219,6 +1219,8 @@ forward), `DMY_88mm_UDeck_Gun_High_Camera` and `…_ZoomCamera` (forward), and
 
 Full particle emitter (schema below). Revision 1001 headers (112 bodies) are exactly the bodies with `DepthTestBias`, `UseInteriorStencilTest`, `TimeToStart`. `OverLife` = curve of (time, value) f32 keys.
 
+`BitmapParticles[].Blending` (here and in `FastParticleGenerator`): 1 goes with the additive-looking sprites, 0 with the alpha-blended ones. In the particle library's fire, smoke, oil, foam and bubble generators of all three sets (16 generators surveyed by the viewer's `real_sink` test), every bitmap with `Blending` 1 is a fire, flash or spray bitmap whose material's texture is named `*_add` or is a fire texture, and every one with 0 is smoke, oil, foam or bubbles (textures with a real alpha channel). Reading: 1 = additive (colour added, no alpha), 0 = blended by the texture's alpha. *Likely* (pairing with texture names and contents; the original's draw not observed for each). OpenSH draws its data sprites that way (`opensh_app::sinking::sprite_alpha_of_blending`).
+
 2501 bodies.
 
 | Property | Type | Values |

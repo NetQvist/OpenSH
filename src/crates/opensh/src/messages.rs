@@ -15,6 +15,14 @@ pub const DEFAULT_RANGES: [f64; 3] = [1000.0, 3000.0, 20000.0];
 
 /// String ids in the English string table.
 pub mod id {
+    /// The weather summary format (clouds, precipitation, fog, wind, direction).
+    pub const WEATHER_SUMMARY: u32 = 4128;
+    /// Fog level names 0..3 (+0 … +3).
+    pub const FOG_LEVELS: u32 = 4100;
+    /// Cloud level names 0..2 (+0 … +2).
+    pub const CLOUD_LEVELS: u32 = 4110;
+    /// Precipitation level names 0..2 (+0 … +2).
+    pub const PRECIP_LEVELS: u32 = 4120;
     /// "Torpedo Impact!"
     pub const TORPEDO_IMPACT: u32 = 597;
     /// "Torpedo is a dud, sir!"
@@ -71,6 +79,14 @@ pub mod id {
     pub const SPEED_WORDS: u32 = 4240;
     /// "Enemy is pinging us, sir!"
     pub const PINGING: u32 = 598;
+    /// "Radar contact, sir! Bearing %03d! %s range!"
+    pub const RADAR_CONTACT: u32 = 814;
+    /// "Detecting radar signals!"
+    pub const RADAR_SIGNALS: u32 = 817;
+    /// "Deploying decoys!"
+    pub const DEPLOYING_DECOYS: u32 = 4413;
+    /// "Decoys not available!"
+    pub const DECOYS_NOT_AVAILABLE: u32 = 4414;
     /// "Depth charges in the water, sir!"
     pub const DEPTH_CHARGES: u32 = 603;
     /// "We're taking damage, sir!"
@@ -262,6 +278,39 @@ impl Messages {
     /// The string `id` (or `fallback`) with its format specifiers filled from `args`.
     pub fn line(&self, id: u32, fallback: &str, args: &[&str]) -> String {
         fill(self.text(id, fallback), args)
+    }
+
+    /// The weather summary (string 4128: "Clouds %s, Precipitations %s, Fog %s|Wind
+    /// Speed %d meters per second, direction %3d." in stock; each set words it its own way,
+    /// always clouds, precipitation, fog, wind, direction) with the set's level names
+    /// (strings 4100–4103 fog, 4110–4112 clouds, 4120–4122 precipitation). The `|` line
+    /// break becomes a space.
+    pub fn weather_summary(
+        &self,
+        fog: u8,
+        clouds: u8,
+        precip: u8,
+        wind: u32,
+        heading: u32,
+    ) -> String {
+        const FOG: [&str; 4] = ["None", "Light", "Medium", "Heavy"];
+        const CLOUDS: [&str; 3] = ["Clear", "Partial", "Overcast"];
+        const PRECIP: [&str; 3] = ["None", "Medium", "Heavy"];
+        let f = usize::from(fog.min(3));
+        let c = usize::from(clouds.min(2));
+        let p = usize::from(precip.min(2));
+        let line = self.line(
+            id::WEATHER_SUMMARY,
+            "Clouds %s, Precipitations %s, Fog %s|Wind Speed %d meters per second, direction %3d.",
+            &[
+                self.text(id::CLOUD_LEVELS + c as u32, CLOUDS[c]),
+                self.text(id::PRECIP_LEVELS + p as u32, PRECIP[p]),
+                self.text(id::FOG_LEVELS + f as u32, FOG[f]),
+                &wind.to_string(),
+                &format!("{:3}", heading % 360),
+            ],
+        );
+        line.replace('|', " ")
     }
 
     /// The range word ("Short", "Medium", "Long") for a range in metres.

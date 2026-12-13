@@ -53,6 +53,11 @@ pub struct MisHeader {
     pub wind_speed: f64,
     /// `SeaType` (meaning unknown; 0, 80 or 150).
     pub sea_type: i64,
+    /// `FogRand`, `CloudsRand`, `PrecipRand`, `WindRand`: how far each weather item may
+    /// drift from the start, 0..2 (`notes/formats/mis.md`; `crate::weather::Variation`).
+    pub weather_rand: [i64; 4],
+    /// `WeatherRndInterval`: hours between weather changes as written (0..96).
+    pub weather_interval_h: f64,
 }
 
 impl MisHeader {
@@ -507,6 +512,8 @@ fn parse_header(s: &Section) -> MisHeader {
         wind_heading_deg: float(s, "WindHeading", 0.0),
         wind_speed: float(s, "WindSpeed", 0.0),
         sea_type: int(s, "SeaType", 0),
+        weather_rand: ["FogRand", "CloudsRand", "PrecipRand", "WindRand"].map(|k| int(s, k, 0)),
+        weather_interval_h: float(s, "WeatherRndInterval", 0.0),
     }
 }
 

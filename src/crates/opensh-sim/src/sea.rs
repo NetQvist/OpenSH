@@ -11,6 +11,8 @@
 //! Data: `Sim.cfg [Mech]` `Waves amplitude` (stock 0.5) and `Waves attenuation` (stock 0.03)
 //! ([`WaveConfig`], `notes/content/rules-sim.md`).
 
+mod save;
+
 use std::sync::{Arc, OnceLock};
 
 use glam::DVec2;

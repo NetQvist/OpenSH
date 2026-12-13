@@ -66,6 +66,14 @@ impl CloudKind {
         }
     }
 
+    /// The next heavier deck (Storm stays Storm).
+    pub fn heavier(self) -> Self {
+        match self {
+            Self::Broken => Self::Overcast,
+            Self::Overcast | Self::Storm => Self::Storm,
+        }
+    }
+
     /// One tile of the cloud texture in metres. *Guess* (cells of about a kilometre).
     fn tile_m(self) -> f32 {
         match self {
@@ -84,6 +92,10 @@ pub struct Weather {
     pub cloud_cover: f32,
     /// Deck kind.
     pub cloud_kind: CloudKind,
+    /// Blend 0..1 from `cloud_kind` towards the next heavier kind (Broken → Overcast →
+    /// Storm): optical depth and texture blend follow it, so a changing deck does not pop
+    /// (the map's tile stays `cloud_kind`'s). 0 for a settled deck.
+    pub cloud_mix: f32,
     /// Cloud base above sea level (m).
     pub cloud_base_m: f32,
     /// Meteorological visibility at sea level from fog and haze alone (m): where a dark
@@ -205,6 +217,7 @@ impl Weather {
         let base = Self {
             cloud_cover: 0.0,
             cloud_kind: CloudKind::Broken,
+            cloud_mix: 0.0,
             cloud_base_m: CloudKind::Broken.base_m(),
             visibility_m: FOG_LEVEL_VISIBILITY_M[0],
             fog_height_m: HAZE_HEIGHT_M,
@@ -300,6 +313,7 @@ impl Weather {
         Self {
             cloud_cover: cover,
             cloud_kind: kind,
+            cloud_mix: 0.0,
             cloud_base_m: kind.base_m(),
             visibility_m: FOG_LEVEL_VISIBILITY_M[fog],
             fog_height_m: if fog == 0 {
@@ -356,7 +370,39 @@ impl Weather {
     /// Mean transmittance of the deck for direct light (0 under a full thick deck).
     pub fn mean_cloud_transmittance(&self) -> f32 {
         let cover = self.cloud_cover.clamp(0.0, 1.0);
-        1.0 - cover * (1.0 - (-self.cloud_kind.optical_depth()).exp())
+        1.0 - cover * (1.0 - (-self.cloud_optical_depth()).exp())
+    }
+
+    /// The deck's optical depth, blended by [`Weather::cloud_mix`].
+    pub fn cloud_optical_depth(&self) -> f32 {
+        let (a, b) = (self.cloud_kind, self.cloud_kind.heavier());
+        let t = self.cloud_mix.clamp(0.0, 1.0);
+        a.optical_depth() + (b.optical_depth() - a.optical_depth()) * t
+    }
+
+    /// The overcast texture's share of the deck (0 broken texture, 1 overcast), blended
+    /// by [`Weather::cloud_mix`].
+    pub fn overcast_blend(&self) -> f32 {
+        let of = |k: CloudKind| if k == CloudKind::Broken { 0.0 } else { 1.0 };
+        let (a, b) = (of(self.cloud_kind), of(self.cloud_kind.heavier()));
+        a + (b - a) * self.cloud_mix.clamp(0.0, 1.0)
+    }
+
+    /// The deck of a continuous `deck` value (0 broken, 1 overcast, 2 storm): the kind and
+    /// the blend towards the next ([`Weather::cloud_mix`]).
+    pub fn deck_of(deck: f32) -> (CloudKind, f32) {
+        let d = if deck.is_finite() {
+            deck.clamp(0.0, 2.0)
+        } else {
+            0.0
+        };
+        if d >= 2.0 {
+            (CloudKind::Storm, 0.0)
+        } else if d >= 1.0 {
+            (CloudKind::Overcast, d - 1.0)
+        } else {
+            (CloudKind::Broken, d)
+        }
     }
 }
 
@@ -720,7 +766,7 @@ fn prepare(
     let (cover, tau, mean_t) = weather.map_or((0.0, 0.0, 1.0), |w| {
         (
             w.cloud_cover.clamp(0.0, 1.0),
-            w.cloud_kind.optical_depth(),
+            w.cloud_optical_depth(),
             w.mean_cloud_transmittance(),
         )
     });
@@ -748,16 +794,7 @@ fn prepare(
         let ox = w.origin.x + f64::from(drift.x) * -t;
         let oz = w.origin.y + f64::from(drift.z) * -t;
         // The map is sampled at (position − drift·t) / tile.
-        u.clouds = [
-            cover,
-            base,
-            tau,
-            if w.cloud_kind == CloudKind::Broken {
-                0.0
-            } else {
-                1.0
-            },
-        ];
+        u.clouds = [cover, base, tau, w.overcast_blend()];
         u.cloud_map = [
             wrap(ox / tile, 1.0),
             wrap(oz / tile, 1.0),

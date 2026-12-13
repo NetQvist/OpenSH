@@ -203,8 +203,8 @@ impl DieselOverload {
 
 /// Bad weather limited in length (the pack's `hsie.ini` (data), `Val22`/`Val23`: fog at most
 /// OAE 1 / GWX 3 weather intervals, a storm at most OAE 3 / GWX 5; the patch's own defaults
-/// 3 and 5). Recorded only: OpenSH keeps the mission's weather fixed (no weather intervals
-/// yet, `documentation/game.md`), so nothing reads it. Stock has none.
+/// 3 and 5). The weather's changes cut fog and storms after that many intervals in a row
+/// (`crate::weather`). Stock has none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BadWeatherLimit {
     /// Longest fog, in weather intervals.

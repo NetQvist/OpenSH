@@ -15,6 +15,7 @@ pub mod handling;
 pub mod model;
 pub mod orders;
 pub mod params;
+mod save;
 pub mod vertical;
 pub mod waves;
 
@@ -511,6 +512,7 @@ fn execute_order(state: &mut SimState, order: Order) {
         _ => None,
     };
     let body = state.bodies[order.unit.index()];
+    let snorkel_fitted = state.snorkel_fitted(order.unit);
     // A depth order is "pending" (reported when reached) if it moves the boat.
     let moves = |depth: f64| {
         sub.as_ref().is_some_and(|p| {
@@ -558,7 +560,8 @@ fn execute_order(state: &mut SimState, order: Order) {
                 row.telegraph_ordered = true;
             }
         }
-        Command::Snorkel(up) => row.snorkel_ordered = up && sub.is_some(),
+        // A boat whose fit has no snorkel cannot raise one (`SimState::fit`).
+        Command::Snorkel(up) => row.snorkel_ordered = up && sub.is_some() && snorkel_fitted,
         Command::Fire { .. }
         | Command::Tdc(_)
         | Command::SilentRunning(_)
@@ -566,7 +569,10 @@ fn execute_order(state: &mut SimState, order: Order) {
         | Command::Crew(_)
         | Command::Guns(_)
         | Command::Weapons(_)
-        | Command::Periscope { .. } => {}
+        | Command::Periscope { .. }
+        | Command::Radar(_)
+        | Command::RadarWarning(_)
+        | Command::LaunchDecoy => {}
     }
 }
 

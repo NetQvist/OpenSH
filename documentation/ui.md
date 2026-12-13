@@ -217,9 +217,10 @@ profile's name). `CareerOffice` (`career menu`: calendar date and weekday, the c
 panel with the data's labels (strings 200, 14, 49, 51, 15), rank (strings 170+), renown,
 boat, flotilla; Mission → the next orders' `PatrolStartPage`, Logs → `LogsDesk` (`Page
 logs`: Patrol → `PatrolHistory` (`Page_patrolHist`: patrols list and the report from
-strings 140/141/143); Career, Transfer, PersonalFiles, UboatAcces, Awards → their pages
-as stubs), Options → `SettingsMenu` (`Page settings menu`: Video, Sound), Return →
-the main menu (`Nav::Root`), UBoat and Crew → `Page Uboat` / `Page barracks` as stubs).
+strings 140/141/143); Career, Transfer, PersonalFiles, UboatAcces, Awards → the career
+pages below), Options → `SettingsMenu` (`Page settings menu`: Video, Sound), Return →
+the main menu (`Nav::Root`), UBoat → `Dockyard`, Crew → `BarracksPage`; without a save
+path or a desk the pages are shown as laid out).
 `PatrolStartPage` (`Page Campaign`: the orders text from template string 46 — boat type,
 departure point in degrees and minutes, heading, grid, base — realism and Change Realism;
 Start → `StartCareer(CareerLaunch{start, realism, career, captain})`; a new career has no
@@ -227,6 +228,31 @@ save path yet). `career::load_starts(vfs)` lists every flotilla's dated entries 
 `CareerStart` (year, month, boat class `SSType<version>` from `Basic.cfg`, base, departure
 point in mission metres, heading, the pool's first row and its first grid, renown). The
 saves are read by `SavedCareer::parse` from the folder `set_careers_dir` names.
+
+**Career pages** (`screens::career_desk`). The interface does not depend on
+`opensh-campaign` (the same layer): the game registers a `CareerDesk`
+(`set_career_desk`) that reads the save, answers with plain view models
+(`DockyardView`, `BarracksView`, `LogsView`; answers as `Said`: the data's menu string or
+text) and carries out BUY, the barracks orders and TRANSFER, writing the save. Stills:
+`tools/local/game/career/` (`--menu-script`, the save of the `real_refit` test).
+- `Dockyard` (`Page Uboat`): the six tab radios (`Uboats`, `ConningT`, `Weapons`,
+  `Torpedoes`, `Equip`, `Specials`, header strings 72..77 in `RdType`), the categories in
+  `List`, the items in `ListWeapons`, the selected item's sheet in `RdScroll` (name,
+  price, available from, days in the yard, the refusal), renown in `Renown` (string 1911),
+  the boat picture `Uboat` by type; Confirm (`Validate`) buys, a refusal opens a message
+  box with its text (48 Not enough renown!, 1780, 1967, ...).
+- `BarracksPage` (`Page barracks`): the group radios (strings 82..84), the bottom list
+  (three scroll texts: names, ranks, values; recruits marked `+`, men ashore `-`; a click
+  moves to the next man, *ours*), the man's file in the six lines under it, renown, Enlist,
+  Dismiss and Awards (a pending promotion, else a pending medal). The awards-mode items
+  (strings 1750..1752, the medal and qualification choices) are hidden; the compartment
+  pictures are the layout's.
+- `LogPageScreen`: career history (`Page_CareerHist` `History`: the captain's log),
+  awards (`Page_Awards` `M1..M6` shown for the decorations held), aces (`Page_UboatAces`
+  `FirstScroll` names, `Values(Tones)` tonnage, the captain among them), personal files
+  (`Page_PersFiles` `Files`, one man per page, Prev/Next) and transfer (`Page_Transfer`:
+  the current and the active flotillas on `FT1..FT8`, the refusal in `Status<n>`,
+  Transfer asks, the answer in `Scroll`).
 
 `screens::debrief::Debrief` (`Page final`, the end-of-mission page; `game.md`,
 "Debriefing"): filled from a `DebriefModel` (title, accomplished, ended, the shown

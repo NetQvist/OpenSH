@@ -77,25 +77,23 @@ impl Default for Doctrine {
     }
 }
 
-/// How well an escort's crew fights (0.2 poor .. 1 elite).
+/// How well a unit's crew fights (0.2 green .. 1 elite): one skill per unit drives its gun
+/// crews' aim and pause (`guns`) and its escort crew's reaction, pattern placement and
+/// search persistence.
 ///
-/// From the unit's `CrewRating` 0..4 (`notes/formats/mis.md`; default 3). The five steps
-/// reuse the data's five-level rating table (`CrewAI.cfg` `Poor` .. `Elite Airbase
-/// Modifier` 0.2 / 0.35 / 0.5 / 0.7 / 1; that table is for air bases: applying it to
-/// ships is a guess).
+/// From the unit's `CrewRating` 0..4 (`notes/formats/mis.md`; default 3) in even fifths,
+/// (rating + 1) / 5 = 0.2 / 0.4 / 0.6 / 0.8 / 1.0 (the owner, 2026-12-13,
+/// `notes/observed/flak.md`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Skill(pub f64);
 
+/// Exponent of [`Skill::persistence`] (*fit* to the stock veteran's give-up times).
+pub const PERSISTENCE_EXPONENT: f64 = 4.2;
+
 impl Skill {
-    /// The skill of a `CrewRating`.
+    /// The skill of a `CrewRating` (clamped to 0..4).
     pub fn from_rating(rating: i64) -> Self {
-        Self(match rating {
-            ..=0 => 0.2,
-            1 => 0.35,
-            2 => 0.5,
-            3 => 0.7,
-            _ => 1.0,
-        })
+        Self((rating.clamp(0, 4) + 1) as f64 / 5.0)
     }
 
     /// Delay before the crew acts on a new contact (s). *Guess*: 60 s × (1 − skill).
@@ -114,14 +112,18 @@ impl Skill {
         30.0 * (1.0 - self.0)
     }
 
-    /// Factor on the search time: 0.25 + 1.75 × skill² (poor 0.32, competent 0.69,
-    /// veteran 1.11, elite 2). *Guess* fitted to the owner's rule of thumb (2026-12-12,
+    /// Factor on the search time: 0.25 + 1.75 × skill^4.2 (green 0.25, 0.4: 0.29, 0.6: 0.46,
+    /// veteran 0.94, elite 2). *Guess* fitted to the owner's rule of thumb (2026-12-12,
     /// from play): stock escorts (mostly veteran, `CrewRating` 3) give up 10–30 min after
     /// losing the boat, elite crews keep at it far longer (with the packs' 30 min
     /// lost-contact time and the 1943 doctrine an elite crew searches 78 min, about 1.5 h
-    /// with the attack on the last datum).
+    /// with the attack on the last datum). Refitted 2026-12-13 for the even skill steps
+    /// (veteran 0.8, was 0.7 with skill²): the exponent keeps a stock veteran's give-up
+    /// times (test `escorts_give_up_a_lost_hunt_by_data_date_and_crew`: 26.1 / 28.9 /
+    /// 30.3 min for 1940 / 1941 / 1943, were 25.6 / 28.9 / 30.5; the faster reaction and
+    /// tighter patterns of the higher skill take up the rest) and the elite factor.
     pub fn persistence(self) -> f64 {
-        0.25 + 1.75 * self.0 * self.0
+        0.25 + 1.75 * self.0.powf(PERSISTENCE_EXPONENT)
     }
 }
 
@@ -153,5 +155,16 @@ mod tests {
         assert_eq!(Skill::from_rating(9).0, 1.0);
         assert!(Skill::from_rating(4).aim_error() < Skill::from_rating(0).aim_error());
         assert_eq!(Skill::default(), Skill::from_rating(3));
+        // Even fifths (the owner, 2026-12-13).
+        for (r, k) in [(0, 0.2), (1, 0.4), (2, 0.6), (3, 0.8), (4, 1.0)] {
+            assert!((Skill::from_rating(r).0 - k).abs() < 1e-12, "{r}");
+        }
+        // Search persistence rises with every step; the elite factor stays 2.
+        assert!((Skill::from_rating(4).persistence() - 2.0).abs() < 1e-12);
+        assert!(
+            (0..4)
+                .all(|r| Skill::from_rating(r).persistence()
+                    < Skill::from_rating(r + 1).persistence())
+        );
     }
 }

@@ -30,6 +30,7 @@ pub mod equipment;
 pub mod keel;
 pub mod overload;
 pub mod repair;
+mod save;
 pub mod ship;
 
 use glam::DVec3;
@@ -531,6 +532,8 @@ struct Row {
     /// Least damage effect of a shell that counts against the hull (boats with their
     /// data loaded; 0 = every hit, [`equipment::HullArmour::threshold`]).
     armour: f64,
+    /// The data's armour rule for the boat's equipment ([`equipment::Penetration`]).
+    penetration: equipment::Penetration,
     /// First shell hit on the boat and the hull wear shells have done since
     /// ([`SHELL_WEAR_STOPGAP`]).
     shell_start: Option<Tick>,
@@ -732,6 +735,7 @@ impl DamageState {
         {
             row.set_equipment(equipment.items);
             row.set_zones(&equipment.compartments);
+            row.penetration = equipment.penetration;
         }
     }
 
@@ -1696,6 +1700,12 @@ fn boat_shell_hit(
     } else {
         charge * SHELL_STRUCTURE
     };
+    // The item's own armour (the zone's `Armor Level`) holds off light rounds.
+    let effect = charge * crate::guns::data::TORPEDO_EFFECT / REFERENCE_CHARGE;
+    let amount = amount * row.penetration.share(row.equipment[k].armour, effect);
+    if amount <= 0.0 {
+        return;
+    }
     let cap = row.equipment[k].hit_points * ZONE_HP_SCALE;
     row.item_damage[k] = (row.item_damage[k] + amount).min(cap);
     if row.item_damage[k] >= cap && row.equipment[k].destructible {

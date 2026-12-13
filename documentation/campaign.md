@@ -195,13 +195,96 @@ nothing: in OAE the bay's air cover comes from its layers' own air groups.
   included (`departure_minute(seed, patrol number)`, deterministic with the career seed); no
   fixed time and no other rule (the owner, 2026-12-12, from play; 03:00 departures in the
   dark are common). The first patrol's date is the entry month's first day.
-- `CareerData::finish_patrol` runs at the end of a patrol. Renown is the kills (the
-  unit's `RenownAwarded` × the side's factor), +500 for reaching the grid, +200 for
-  patrolling it and +100 for completing the patrol. It sets the rank by `RankLevel`. The
+- **Getting home** (the owner, 2026-12-13: ending a patrol, being sent to another flotilla
+  or base, the orders' grid and whether it was reached feed renown and promotions): the
+  tracker ends the patrol at the orders' base; given the flotilla's bases
+  (`PatrolTracker::with_bases`, the game does), a boat at sea when its flotilla moves is
+  sent to the new base (`PatrolEvent::SentHome`, a headquarters line "The flotilla has
+  moved. Return to <base>."; the old base no longer ends the patrol), and the patrol record
+  names the base it came home to. Transfers to another flotilla: "Between patrols".
+- **Renown accounting** (the owner, 2026-12-13: sunk tonnage, warship bonuses, orders
+  carried out, losses with their deductions, from the data's rules):
+  `RenownAccount::of(rules, kills, objectives, lost)` gives the patrol's renown item by
+  item: merchants, warships and submarines, other kills (count, tonnage, renown: the unit's
+  `RenownAwarded` × the side's `[RENOWN]` factor `NEUTRAL`/`ALLIED`/`AXIS`; the data's
+  warship bonus is the warships' larger `RenownAwarded`, no separate key), own-side ships
+  sunk with their deduction (the `AXIS` multiple and `WrongShipSunk`, *ours*: the flat
+  deduction applied per own-side ship; the data names no trigger), the orders carried out
+  (`RenownReachGridObjCompleted`, `RenownPatrolGridObjCompleted`) and `CompletedPatrol`
+  (not for a lost boat). The data has no deduction for crew lost or damage.
+  `FirstRankRenown`/`SecondRankRenown` and `MedalSettings` stay unused (meaning unknown,
+  `notes/content/rules-career.md`).
+- `CareerData::finish_patrol` runs at the end of a patrol. Renown is the account's total
+  (above); the captain's rank follows the renown earned, the crew's promotions and medals
+  the patrol's renown and tonnage ("Between patrols"). It sets the rank by `RankLevel`. The
   next date is the return day plus `NbDaysInBase`, at a random hour and minute (below). The boat follows the
   flotilla's dated entry when that boat is newer; the torpedo load is the year's default
   load. The next orders are set. The career ends when the boat is lost, when renown falls to
   `EndCampaign`, or after 8 May 1945.
+
+### Between patrols (`refit`, `barracks`, `awards`, `office`)
+
+The owner's order for the career (the owner, 2026-12-13): getting home, renown accounting,
+then the office; crew fatigue resets in port, the wounded return or are replaced,
+qualifications are earned in port; boats are offered by date and flotilla, a new boat
+restarts the fits; fits are bought for renown with the data's date windows. Rules marked
+*ours* are guesses (`open-values.md`, "Career between patrols").
+
+- **Boat fit** (`opensh_sim::fit::BoatFit`, re-exported as `refit::BoatFit`): the one
+  description of the player's boat that the career buys and the simulation reads: the
+  conning tower (`[CONING_TYPE]` index), the gun on each position (`M01`, `A01`, `A02`,
+  `S01..S03`: `[AMMO_TYPE]` index) and the system string id in each `Basic.cfg` slot
+  (`fit::Slot`: `SuperCharger`, `Snorkel`, `Batteries`, `AftBatteries`, `Hydrophone`,
+  `Sonar`, `Radar`, `RadarWarningReceiver`, `Decoy_Launcher`, `SonarCoatings`,
+  `RadarCoatings`). `BoatFit::year_default(basic, boat, year)` is the boat's standard fit of
+  a year (`[SUBMARINE_AMMO<n>]` keys `Z01_<y>0`, `M01_<y>0`, `<Slot>_<y>0`). The sensors'
+  equipment table (`opensh_sim::sensors::library::EquipmentTable`, the radar agent's) reads
+  the same string ids: its `Category::slot()` names the fit slot, and the game turns the
+  fit's radar, warning-receiver and decoy ids into an `ElectronicsFit` with
+  `EquipmentTable::item(category, id).name_for(boat)` and applies it with
+  `library::fit_unit` (`opensh/src/campaign/outfit.rs`). One API: purchases change
+  `Career::fit`, the patrol puts it on `SimState::fit` and the sensors.
+- **Dockyard** (`refit::Catalogue`, from `Basic.cfg`): boats (`[SUBMARINE<n>]` dates,
+  `[SUBMARINE_AMMO<n>] Renown<y>` prices), towers (`[CONING_TYPE<i>]` dates, boats, gun
+  positions and default guns, `Renown`), the mount choices of each gun position (`[M01]`,
+  `[A01]`.., `[S01]`..; `DaysSpent`), guns (`[AMMO_TYPE<i>]`), torpedo types
+  (`[TORPEDO_TYPE<i>]`, prototype dates) and systems (`[EQUIP0..6]`, `[SPECIAL0..1]`:
+  `NameIdx`, `Year`/`Month`, the boats `Sub<k><j>`/`Vers<k><j>`, `Renown`, `Name`,
+  `SpeedBoost`, `Energy`, `DaysSpent`). `CareerData::offers(career)` lists everything with
+  its price now, whether it is fitted and why it is refused (`refit::Refusal`: not yet,
+  does not fit, already fitted 1780, downgrade 1967, not enough renown 48, no room, not a
+  boat of the flotilla). `CareerData::buy(career, item)` changes the fit, the load or the
+  boat, takes the renown, adds the item's days in the yard to the stay (the departure moves,
+  *ours*) and writes the captain's log. A new boat takes its year's standard fit, its
+  default load and a full crew (the owner: a new boat restarts the fits). A conning tower
+  resets the guns to its defaults. A torpedo type replaces one torpedo of the most numerous
+  other type (*ours*). Boats are offered only of the types the flotilla sails by the date
+  (*ours*: its dated entries).
+- **Barracks** (`barracks`): the career's men (`Crewman`: name from the data's rosters
+  `crew_config_<type>_<tier>.cfg`, grade, experience, patrols, qualifications 0..8, medals,
+  compartment, wounded), the recruits (3 per group from the next tier's roster, *ours*) and
+  the pending promotions and medals (`Tokens`). Group sizes are `[SUBMARINE<n>]
+  NrMin/Max Off/PO/Seamen`; ranks and experience `[CREW_0..8]`; promotions
+  `[PROMOTIONS] RenownStep0..3`; crew medals `[MEDALS_CREW]`. `Career::enlist`
+  (price = the man's experience, *ours*), `dismiss`, `assign`, `qualify` (once per patrol,
+  rank limits, refusals with the data's strings 1772..1776), `promote`, `award` (medal
+  chains: badge before clasp; Iron Cross 2nd, 1st, German Cross, Knight's Cross).
+  After a patrol (`crew_after_patrol`): every man aboard gains `5 + renown/100` experience
+  and a patrol (*ours*), the patrol earns promotions and medals (`Tokens`), the wounded
+  come back from hospital (`crew_returned`, from the simulation's crew health), the dead
+  are struck off and replaced from the recruits. In port every man is rested
+  (`opensh/src/campaign/outfit.rs` `career_crew`).
+- **Awards** (`awards`): the captain's decorations by `[PLAYER_RENOWN] MedalScore0..6`
+  (`Career::decorate`, logged), and the aces list (`Aces`, `data/Cfg/UboatAces.cfg`:
+  `standings(date, captain, tonnage)` puts the captain among them by tonnage to the date).
+- **Office** (`office`): transfers (`transfer_targets`: active flotillas; `check_transfer`:
+  `[TIME] NbPatrolsInFlotilla` patrols and `NbMonthsInFlotilla` months in the flotilla,
+  *ours* reading; refused with string 92), `request_transfer` and `move_to` (new orders at
+  the new base), a disbanded flotilla moves the career to the first active one
+  (`disbanded_to`, string 57).
+- **Captain's log** (`Career::log`): dated `LogEvent`s (started, patrol ended, rank,
+  decorated, bought, enlisted, dismissed, qualified, promoted, medal, lost, crew earned,
+  transferred, new boat), shown on the career history page.
 
 ### Career save file (`save`, format 1)
 
@@ -217,7 +300,15 @@ in the careers folder next to the settings file. After the `[save]` header, `[ca
 `Heading`, `Boat`, `BoatName`, `Class`, `StationHours`. `[patrol <n>]` holds each patrol
 done: `Start`, `End`, `Grid`, `Base`, `Boat`, `Objectives` (two 0/1 values), `Renown`,
 `Hull` (0..1), and `Kill<k>=time|class|name|merchant/warship|side|tonnage|renown`. A
-newer format, a damaged or cut-off file and a save of other data are refused. A save
+newer format, a damaged or cut-off file and a save of other data are refused.
+`[career]` also holds `RefitDays`, `Arrived`, `FlotillaSince` and `Planned` (the stay in
+base). `[fit]` holds `Tower`, the gun positions and the slot keys; `[barracks]` `Tier`,
+`NextId`, `Promotions`, `Medals` (`<code>x<n>`); `[man <id>]` and `[recruit <id>]` each
+man (`Name`, `Grade`, `Experience`, `Patrols`, `Qualifications`, `Medals`, `Compartment`,
+`Wounded`, `HpBonus`, `MoraleBonus`, `FatigueBonus`, `QualifiedAt`, `Head`); `[awards]`
+`Decoration<k>=index|time`; `[log]` `Entry<k>=time|kind|fields`. A save without them
+(older development files) gets the year's standard fit, a crew and recruits on load
+(`CareerData::complete`). A save
 resumes at the start of the next patrol; mid-patrol saves exist only as save types so far
 (`saves.md`, "Patrol saves").
 

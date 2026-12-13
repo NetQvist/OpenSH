@@ -226,6 +226,7 @@ pub fn finish_scenario(vfs: &Vfs, state: &mut SimState, date: u32, crew_rating: 
     state.set_realism(settings.preset(crate::realism::Preset::Normal));
     crate::guns::equip(vfs, state, date);
     crate::asw::equip(vfs, state, date);
+    crate::sensors::library::equip(vfs, state, date);
     crate::air::equip(vfs, state, date);
     crate::fire::equip(vfs, state);
     crate::damage::keel::equip(vfs, state);
@@ -284,7 +285,7 @@ pub fn submarine_fit(vfs: &Vfs, class_name: &str, year: i32) -> Option<Submarine
 
 /// Adds a class to the state; for a submarine first registers its torpedo fit from
 /// `load_fit`, so that boats spawned with it get their tubes.
-fn add_class_with_fit(
+pub(crate) fn add_class_with_fit(
     state: &mut SimState,
     class: UnitClass,
     load_fit: &mut impl FnMut(&str) -> Option<SubmarineFit>,
@@ -414,6 +415,11 @@ pub fn build_scenario(
     state.sensors.sky = sky_clock(start_utc, origin, &weather);
     state.sensors.environment.visibility =
         weather_visibility(&weather, Some(h.sea_type), Some(h.month));
+    // The weather changes from here by the header's rules (`weather`).
+    state.weather = Some(
+        crate::weather::DynamicWeather::new(weather, crate::weather::WeatherRules::from_header(h))
+            .with_region(Some(h.sea_type), Some(h.month)),
+    );
     Scenario {
         state,
         start_utc,
@@ -905,6 +911,11 @@ pub(crate) fn slice_units(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionError
     state.sensors.sky = sky_clock(SLICE_START_UTC, origin, &SLICE_WEATHER);
     state.sensors.environment.visibility =
         weather_visibility(&SLICE_WEATHER, None, Some(SLICE_START_UTC.1));
+    // The slice's weather stays as it is (no variation).
+    state.weather = Some(
+        crate::weather::DynamicWeather::new(SLICE_WEATHER, crate::weather::WeatherRules::default())
+            .with_region(None, Some(SLICE_START_UTC.1)),
+    );
 
     Ok(Scenario {
         state,

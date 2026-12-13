@@ -29,6 +29,8 @@
 //! harbour the 1 km relief makes too shallow, a unit placed on a source set late) is exempt
 //! until it has once been clear of the floor.
 
+mod save;
+
 use std::sync::Arc;
 
 use glam::DVec2;

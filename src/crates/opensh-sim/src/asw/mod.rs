@@ -14,6 +14,7 @@ pub mod data;
 pub mod doctrine;
 pub mod escort;
 pub mod radar;
+mod save;
 
 use glam::DVec3;
 use opensh_vfs::Vfs;
@@ -330,6 +331,15 @@ pub fn set_fit(state: &mut SimState, id: UnitId, fit: AswFit) {
         row.launchers = fit.launchers;
         row.radar = fit.radar;
     }
+}
+
+/// A unit's crew skill 0.2..1 ([`Skill`]; the default rating's for a unit without a row).
+pub fn crew_skill(state: &SimState, id: UnitId) -> f64 {
+    state
+        .asw
+        .rows
+        .get(id.index())
+        .map_or(Skill::default().0, |r| r.skill.0)
 }
 
 /// Sets a unit's crew skill from its `CrewRating` 0..4 ([`Skill::from_rating`]).

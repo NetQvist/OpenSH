@@ -1,5 +1,5 @@
 //! One simulation tick in the fixed system order of ADR 0016:
-//! daylight → orders → AI (helmsmen, convoys, then escorts) → physics → sea floor → aircraft → weapons → guns → ASW (depth
+//! weather → daylight → orders → AI (helmsmen, convoys, then escorts) → physics → sea floor → aircraft → weapons → guns → ASW (depth
 //! charges, aircraft stores in the water) → convoys' reactions → damage → AI alarm → fire → sensors → TDC → supplies (fuel,
 //! air) → crew → mission
 //! script (objectives, triggers, events), then attention (reads the tick's events, changes no state).
@@ -29,7 +29,7 @@ impl StepProbe for () {
 }
 
 /// [`step`] with a probe called after each system (in the order of the module docs; names:
-/// `daylight`, `orders`, `physics`, `seabed`, `collision`, `air`, `weapons`, `guns`, `asw`,
+/// `weather`, `daylight`, `orders`, `physics`, `seabed`, `collision`, `air`, `weapons`, `guns`, `asw`,
 /// `convoy`, `damage`, `alarm`, `fire`, `sensors`, `tdc`, `supplies`, `crew`, `mission`,
 /// `attention`). Same results as [`step`].
 pub fn step_probed<P: StepProbe>(
@@ -39,6 +39,9 @@ pub fn step_probed<P: StepProbe>(
     probe: &mut P,
 ) {
     let first = events.len();
+    // The weather first: the light, the sea and the sensors read it.
+    crate::weather::update(state, events);
+    probe.after("weather");
     // The light of the hour first: the escorts' night tactics read it as well as the sensors.
     sensors::daylight::update(state);
     probe.after("daylight");
@@ -59,6 +62,7 @@ pub fn step_probed<P: StepProbe>(
         tdc::apply_order(state, *order, events);
         sensors::acoustic::apply_order(state, *order, events);
         sensors::periscope::apply_order(state, *order);
+        sensors::apply_electronics_order(state, *order, events);
         guns::apply_order(state, *order, events);
         if let Command::Crew(command) = order.command {
             // A refusal is recorded on the crew (`Crew::last_refusal()`), not an error.

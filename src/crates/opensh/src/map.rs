@@ -180,6 +180,9 @@ const SIDE_OWN: Rgba = [30, 60, 190, 255];
 const SIDE_NEUTRAL: Rgba = [40, 120, 50, 255];
 /// Sound bearings (*ours*).
 const SOUND_LINE: Rgba = [120, 40, 140, 170];
+/// The radar beam and blips on the map (*ours*).
+const RADAR_BEAM: Rgba = [30, 120, 40, 150];
+const RADAR_BLIP: Rgba = [20, 140, 40, 230];
 const PAPER: Rgba = [200, 221, 234, 255];
 const RING: Rgba = [90, 120, 150, 110];
 const OWN: Rgba = [15, 25, 55, 255];
@@ -1355,6 +1358,7 @@ impl MapState {
         if screen == MapScreen::Navigation {
             self.draw_course(&mut c, &p);
             self.draw_sound_bearings(&mut c, &p, snap);
+            self.draw_radar(&mut c, &p, snap);
             self.draw_nav_contacts(&mut c, &p, snap);
         } else {
             self.draw_contacts(&mut c, &p, snap, screen);
@@ -1762,6 +1766,41 @@ impl MapState {
                 .cam
                 .to_screen(own.pos + direction(sc.bearing) * reach, p.size);
             c.dashed_line(s, end, 1.5, 6.0, 4.0, SOUND_LINE);
+        }
+    }
+
+    /// Radar: the beam as a line from the boat to the set's range while it is on and
+    /// working, and each radar contact not also held by sight as a small square blip
+    /// (*ours*: the original's radar plot is not observed).
+    fn draw_radar(&self, c: &mut Canvas, p: &Plot, snap: &Snapshot) {
+        let (Some(own), Some(player)) = (self.own, snap.player.as_ref()) else {
+            return;
+        };
+        let Some(radar) = player.radar.as_ref().filter(|r| r.on && r.working) else {
+            return;
+        };
+        if self.no_map_update {
+            return;
+        }
+        let s = p.cam.to_screen(own.pos, p.size);
+        let heading = snap
+            .units
+            .iter()
+            .find(|u| u.id == player.id)
+            .map_or(0.0, |u| u.heading);
+        let end = p.cam.to_screen(
+            own.pos + direction(heading + radar.beam) * radar.max_range,
+            p.size,
+        );
+        c.line(s, end, 1.0, RADAR_BEAM);
+        for rc in &radar.contacts {
+            if snap.contacts.iter().any(|c| c.target == rc.target) {
+                continue;
+            }
+            let at = p
+                .cam
+                .to_screen(own.pos + direction(rc.bearing) * rc.range, p.size);
+            c.fill_rect(at.x as i32 - 3, at.y as i32 - 3, 7, 7, RADAR_BLIP);
         }
     }
 

@@ -14,6 +14,7 @@ use crate::physics::KNOT;
 use crate::sensors::acoustic::{Fix, hostile};
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
+mod save;
 
 /// Course changes below this are not re-ordered (radians, 0.5°).
 const COURSE_EPSILON: f64 = 0.5 * std::f64::consts::PI / 180.0;

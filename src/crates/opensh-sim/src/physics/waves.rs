@@ -21,6 +21,8 @@
 //! systems keep reading the calm pose (depth, surfaced, hit boxes); the snapshot adds the
 //! offset ([`super::PhysicsState::waves`]).
 
+mod save;
+
 use std::cell::OnceCell;
 use std::f64::consts::{PI, TAU};
 

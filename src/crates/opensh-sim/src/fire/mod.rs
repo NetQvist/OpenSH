@@ -14,8 +14,9 @@
 //! hit below the waterline, or going under, spill burning oil on the sea.
 
 pub mod data;
+mod save;
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::{DQuat, DVec3};
@@ -228,7 +229,7 @@ pub struct FireState {
     oil: Vec<BurningOil>,
     /// `Zones.cfg` (set by [`equip`]; the stock constants without data).
     pub table: Option<Arc<ZoneTable>>,
-    classes: HashMap<String, Arc<Vec<BurnZone>>>,
+    classes: BTreeMap<String, Arc<Vec<BurnZone>>>,
 }
 
 impl FireState {

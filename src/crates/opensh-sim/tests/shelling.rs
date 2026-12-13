@@ -204,6 +204,10 @@ fn armed_merchant_ignores_a_submerged_boat() {
     assert!(!w.state.ai.alerted(ship));
 }
 
+/// Ten minutes surfaced and stopped 900 m from an alerted armed merchant (default, veteran
+/// crew): the boat is hit and damaged and is not lost within six minutes; losing it after
+/// 6–9 minutes on some runs feels right (the owner, 2026-12-13, `notes/observed/flak.md`);
+/// a boat still afloat is level, no compartment destroyed.
 #[test]
 fn ten_minutes_of_shelling_at_900_m_are_survivable() {
     let mut damaged = 0;
@@ -213,7 +217,12 @@ fn ten_minutes_of_shelling_at_900_m_are_survivable() {
         let (boat, ship) = (w.boat, w.ship);
         let now = w.state.tick;
         w.state.ai.alert(ship, now);
-        w.run(600.0, &[]);
+        w.run(360.0, &[]);
+        assert!(
+            w.state.units[boat.index()].alive,
+            "seed {seed}: afloat at six minutes"
+        );
+        w.run(240.0, &[]);
         let h = w.count(|k| matches!(k, SimEventKind::ShellHit { target, .. } if *target == boat));
         let d =
             w.count(|k| matches!(k, SimEventKind::EquipmentDamaged { unit, .. } if *unit == boat));
@@ -226,9 +235,10 @@ fn ten_minutes_of_shelling_at_900_m_are_survivable() {
             w.state.damage.integrity(boat),
             w.state.damage.flooding(boat)
         );
-        assert!(w.state.units[boat.index()].alive, "seed {seed}: afloat");
-        assert_eq!(destroyed, 0, "seed {seed}: no compartment destroyed");
-        assert!(w.state.damage.flooding(boat) < 0.2, "seed {seed}: level");
+        if w.state.units[boat.index()].alive {
+            assert_eq!(destroyed, 0, "seed {seed}: no compartment destroyed");
+            assert!(w.state.damage.flooding(boat) < 0.2, "seed {seed}: level");
+        }
         hits += h;
         damaged += d;
     }

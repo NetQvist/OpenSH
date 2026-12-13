@@ -322,6 +322,7 @@ mod tests {
             player: None,
             contacts: Vec::new(),
             depth_charges: Vec::new(),
+            weather: None,
         }
     }
 

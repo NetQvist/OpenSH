@@ -35,6 +35,8 @@ use crate::unit_sounds::Listening;
 /// Menu text ids used here that `crate::messages::id` does not name (from the English
 /// string table, `notes/formats/txt.md`).
 mod text {
+    /// "The weather is improving!" (+1: "The weather is changing for the worse!").
+    pub const WEATHER_IMPROVING: u32 = 4714;
     /// "We are diving too deep, sir!"
     pub const TOO_DEEP: u32 = 515;
     /// "We've been spotted, sir!"
@@ -312,6 +314,24 @@ pub enum Report {
     },
     /// "Enemy is pinging us, sir!"
     Pinging,
+    // Radar room (the radio man works the sets).
+    /// "Radar contact, sir! Bearing NNN! <range> range!" (string 814; no voice line).
+    RadarContact {
+        /// Bearing, whole degrees.
+        bearing: u32,
+        /// Range class.
+        range: RangeClass,
+    },
+    /// "Detecting radar signals!" (string 817; no voice line): the warning receiver hears
+    /// enemy radar, new or growing stronger. No bearing (the owner, 2026-12-13).
+    RadarSignals {
+        /// The signal grew stronger since the last report (else it is new).
+        stronger: bool,
+    },
+    /// "Deploying decoys!" (string 4413; the chief's voice line).
+    DeployingDecoys,
+    /// "Decoys not available!" (string 4414; no voice line).
+    DecoysNotAvailable,
     /// "Depth charges in the water, sir!"
     DepthCharges,
     /// "Enemy ship engaging us, sir!": a warship fires its guns at the boat.
@@ -366,6 +386,26 @@ pub enum Report {
     ShallowWaters,
     /// "Depth under keel is N meters": asked for, or little water under a submerged boat.
     DepthUnderKeel(u32),
+    /// "The weather is improving!" / "The weather is changing for the worse!" (the
+    /// navigator, at a weather change; `worse`).
+    WeatherChange {
+        /// Worse (else better).
+        worse: bool,
+    },
+    /// The weather summary after a change (the data's string 4128 with the set's level
+    /// names; text only): fog, clouds and precipitation levels, wind (m/s) and heading.
+    WeatherSummary {
+        /// `Fog` 0..3.
+        fog: u8,
+        /// `Clouds` 0..2.
+        clouds: u8,
+        /// `Precip` 0..2.
+        precip: u8,
+        /// Wind speed, whole m/s.
+        wind: u32,
+        /// Wind heading, whole degrees.
+        heading: u32,
+    },
     /// The splashes of a hedgehog salvo seen or heard near the boat (no data string).
     Hedgehog,
     /// "<system> damaged/destroyed, sir!"
@@ -609,7 +649,11 @@ impl Report {
             | Self::StarShell
             | Self::GunMode { .. }
             | Self::SmokeOnHorizon => WatchOfficer,
-            Self::ShallowWaters | Self::DepthUnderKeel(_) | Self::UnitDestroyed(_) => Navigator,
+            Self::ShallowWaters
+            | Self::DepthUnderKeel(_)
+            | Self::UnitDestroyed(_)
+            | Self::WeatherChange { .. }
+            | Self::WeatherSummary { .. } => Navigator,
             Self::ShipSinking
             | Self::SoundContact(_)
             | Self::SonarEcho { .. }
@@ -621,6 +665,8 @@ impl Report {
             Self::System { system, destroyed } => {
                 return Some(system_phrase(*system, *destroyed).map_or(ChiefEngineer, |(r, _)| r));
             }
+            Self::RadarContact { .. } | Self::RadarSignals { .. } => RadioMan,
+            Self::DeployingDecoys | Self::DecoysNotAvailable => ChiefEngineer,
             Self::BoatDestroyed | Self::Refusal(_) => return None,
         })
     }
@@ -674,6 +720,8 @@ impl Report {
     pub fn repeat_seconds(&self) -> u64 {
         match self {
             Self::EnemyEngaging | Self::UnderAttack | Self::SpottedUs | Self::Pinging => 60,
+            // The receiver reports each rise; a minute between (`sensors::warning`).
+            Self::RadarSignals { .. } => 60,
             Self::StarShell | Self::Hedgehog | Self::FloodingUncontrolled => 30,
             _ => 10,
         }
@@ -788,6 +836,22 @@ impl Report {
                 &[&d.to_string()],
             ),
             Self::Hedgehog => "Splashes close by, sir! Hedgehog!".into(),
+            Self::WeatherChange { worse: false } => m
+                .text(text::WEATHER_IMPROVING, "The weather is improving!")
+                .into(),
+            Self::WeatherChange { worse: true } => m
+                .text(
+                    text::WEATHER_IMPROVING + 1,
+                    "The weather is changing for the worse!",
+                )
+                .into(),
+            Self::WeatherSummary {
+                fog,
+                clouds,
+                precip,
+                wind,
+                heading,
+            } => m.weather_summary(fog, clouds, precip, wind, heading),
             Self::Equipment { slot, destroyed } => {
                 let (template, fallback) = if destroyed {
                     (id::NAMED_DESTROYED, "%s destroyed, sir!")
@@ -863,6 +927,24 @@ impl Report {
                 format!("Sonar echo! Bearing {}, range {range} meters!", bearing(b))
             }
             Self::Pinging => m.text(id::PINGING, "Enemy is pinging us, sir!").into(),
+            Self::RadarContact { bearing: b, range } => m.line(
+                id::RADAR_CONTACT,
+                "Radar contact, sir! Bearing %03d! %s range!",
+                &[&bearing(b), m.range_class_word(range)],
+            ),
+            Self::RadarSignals { stronger: false } => {
+                m.text(id::RADAR_SIGNALS, "Detecting radar signals!").into()
+            }
+            // fallback: the data has no "growing stronger" string.
+            Self::RadarSignals { stronger: true } => format!(
+                "{} Growing stronger!",
+                m.text(id::RADAR_SIGNALS, "Detecting radar signals!")
+                    .trim_end()
+            ),
+            Self::DeployingDecoys => m.text(id::DEPLOYING_DECOYS, "Deploying decoys!").into(),
+            Self::DecoysNotAvailable => m
+                .text(id::DECOYS_NOT_AVAILABLE, "Decoys not available!")
+                .into(),
             Self::DepthCharges => m
                 .text(id::DEPTH_CHARGES, "Depth charges in the water, sir!")
                 .into(),
@@ -1011,6 +1093,11 @@ impl Report {
                 P(range_phrase(c.range)),
             ],
             Self::Pinging => vec![P("Enemy_is_pinging_us_sir")],
+            Self::DeployingDecoys => vec![P("Deploying_decoys")],
+            // No voice lines in the data.
+            Self::RadarContact { .. } | Self::RadarSignals { .. } | Self::DecoysNotAvailable => {
+                return None;
+            }
             Self::DepthCharges => vec![P("Depth_charges_in_the_water_sir")],
             Self::EnemyEngaging => vec![P("Enemy_ship_engaging_us_sir")],
             Self::Ramming => vec![P("Enemy_ship_is_ramming_us_sir")],
@@ -1041,7 +1128,12 @@ impl Report {
                     unit: None,
                 },
             ],
+            Self::WeatherChange { worse: false } => vec![P("The_weather_is_improving")],
+            Self::WeatherChange { worse: true } => {
+                vec![P("The_weather_is_changing_for_the_worse")]
+            }
             Self::AircraftShotDown
+            | Self::WeatherSummary { .. }
             | Self::DeckClearing(_)
             | Self::TransferNotPossible
             | Self::PeriscopeStopped { .. }
@@ -1171,6 +1263,15 @@ impl Report {
             },
             Self::ShallowWaters,
             Self::DepthUnderKeel(18),
+            Self::WeatherChange { worse: false },
+            Self::WeatherChange { worse: true },
+            Self::WeatherSummary {
+                fog: 1,
+                clouds: 2,
+                precip: 1,
+                wind: 11,
+                heading: 135,
+            },
         ]);
         for kind in [Sighting::Ship, Sighting::Submarine, Sighting::Aircraft] {
             for range in [RangeClass::Short, RangeClass::Medium, RangeClass::Long] {
@@ -1223,6 +1324,14 @@ impl Report {
                 range: 1200,
             },
             Self::Pinging,
+            Self::RadarContact {
+                bearing: 12,
+                range: RangeClass::Medium,
+            },
+            Self::RadarSignals { stronger: false },
+            Self::RadarSignals { stronger: true },
+            Self::DeployingDecoys,
+            Self::DecoysNotAvailable,
             Self::DepthCharges,
             Self::EnemyEngaging,
             Self::Ramming,

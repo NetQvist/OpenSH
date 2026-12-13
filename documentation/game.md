@@ -39,6 +39,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--spotting <kind>[:hover\|:ticked]` | headless: show the contact dialog (warship, merchant, submarine, aircraft) in the screenshot, with the pointer on its first line or its tick box ticked |
 | `--seed N` | simulation seed (default 1; also seeds the waves) |
 | `--wind <m/s>` | override the mission's wind speed (sea state; a testing aid) |
+| `--weather-at "<changes>"` | force weather changes on simulation time, `t=<s>:<weather>` separated by `;`; the weather a preset (`calm`, `clear`, `partly`, `overcast`, `fog`, `rain`, `storm`) or `fog,clouds,precip,wind[,heading]`; the conditions still follow at their rates (`simulation.md` "Weather"; a testing aid) |
 | `--compression N` | starting time compression (window) |
 | `--ticks N` / `--seconds S` | headless: simulate this long without a window, print the state dump |
 | `--script "<orders>"` | scripted orders (headless and window), see below |
@@ -616,8 +617,11 @@ kept where the function exists. F1 shows the list in the window.
 | `,` / `.` | previous / next unit (external camera) | yes |
 | `Z` | silent running on / off | yes |
 | Shift+`H` | active sonar ping along the view bearing (sent even if the boat has no sonar; the snapshot does not say) | new |
+| Shift+`R` | radar on / off (the data binds no key to `Radar_toggle_on_off`; ours); the HUD line shows the set, its contacts, the warning receiver's state (no bearing) and the decoys left | new |
+| Ctrl+`J` | deploy a sonar decoy (the data's `Deploy_decoys`); "Deploying decoys!" (chief, voice), "Decoys not available!" when none is fitted or left | yes (`Commands_en.cfg`) |
 | F7 | crew and damage screen (below; again or Esc: close) | yes (crew management) |
 | Shift+F12 | debug marker poles on / off | new |
+| Shift+F5 / Shift+F9 | quick save / quick load (`saves/quicksave.patrol`; "Saving and loading") | new (the original has no quick keys; Shift+F5 and Shift+F9 are unbound in the command tables of all three sets) |
 | Ctrl+Shift+F12 | performance overlay on / off (also in the menus) | new (F12, Ctrl+F12 and Shift+F12 are bound in the command tables of all three sets, Ctrl+Shift+F12 in none) |
 | Numpad `+`/`−` (also `=`/`-`) | time compression up / down (above ×32 only on the navigation map) | yes |
 | Backspace or Pause | pause | yes (Backspace) |
@@ -707,6 +711,8 @@ and `fire` goes straight to the tube, bypassing the TDC, as headless. Example:
 | `tdc tube <n>`, `tdc salvo <n,n,…>`, `tdc single`, `tdc spread <deg>`, `tdc depth <m>` | tube, salvo tubes (salvo on), single shot, spread, running depth |
 | `silent [on\|off]` | silent running (no argument: on) |
 | `ping` | active sonar ping along the start view's bearing |
+| `radar` [`on`\|`off`\|`focus`\|`sweep`] | radar on, off or toggled; `focus` rests the beam on the start view's bearing, `sweep` resumes the sweep |
+| `decoy` | launch a sonar decoy |
 | `crew man\|rest <compartment>` | man a compartment / send its men to quarters; names `bridge radio command diesel electric bow-torpedo bow-quarters stern-quarters stern-torpedo deck-gun flak damage-control` |
 | `torpedo auto on\|off` | the weapons page's "Auto Loading" switch (`WeaponsCommand::AutoLoading`) |
 | `torpedo move <from> <to>` | drag a torpedo (`WeaponsCommand::Move`); places `tube:<n>` (from 0, bow first), `fore:<n>`, `aft:<n>` (room stores; the bow room's extra places last), `fore-deck:<n>`, `aft-deck:<n>` |
@@ -1228,7 +1234,11 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
 - **Contacts** (`map_contacts.rs`): only the crew's knowledge — held contacts
   (`Snapshot::contacts`, at their last known position) and the sound man's bearings
   (`PlayerView::sound_contacts`, a dashed line from the boat as long as the range word's
-  band: 1/3/8 km, *ours*). Type and side as the lookouts see them; course and speed only
+  band: 1/3/8 km, *ours*) and, while the radar is on and working, its beam (a green line
+  from the boat to the set's range) and its contacts not also in sight (green squares at
+  the echo's bearing and range; `PlayerView::radar`, *ours*: the original's radar plot is
+  not observed; the radio man reports new ones, "Radar contact, sir! Bearing NNN! <range>
+  range!", string 814, and the receiver "Detecting radar signals!", 817). Type and side as the lookouts see them; course and speed only
   while in sight. A fix is current while the reported position is the unit's this tick;
   otherwise the symbol fades and shows its age (`12 min`); contacts the sensors dropped
   stay remembered for an hour (*ours*). Symbols: the data's `Gui/Units` art by
@@ -1351,6 +1361,31 @@ ours; the data gives names, files, loop flags, volumes and radii.
 | Time compression | 1×: everything; 2-8×: effects ×0.6, ambience ×0.5, no creaks; above 8×: effects, ambience and music silent, voice lines kept (the queue's timeouts drop stale ones). Pause stops every voice but the music; loops and beds restart on resume. |
 | Keys | `\` / Numpad `*` mute toggle, Shift+PgUp/PgDn master volume (see "Controls"). |
 
+## Saving and loading
+
+Patrol saves (`saves.rs`; format and rules in `saves.md`, "Patrol saves"). Escape over a
+running mission or free campaign patrol opens the original's pause page (`Page SaveInGame`,
+observed with Options, Save, Continue, Exit Patrol and Save and exit): **Save** opens the
+page's name box (the saves listed, a free name `Patrol <n>` proposed, OK; an existing name
+asks "Overwrite game save?"), **Save and exit** saves and leaves for the main menu,
+**Continue** (or Escape) resumes, **Exit Patrol** ends the game, **Options** opens the
+in-game options. A game that cannot be saved (career patrols, for now) keeps the main menu
+with GO TO GAME. **SAVED MISSIONS** (single mission sub-menu) lists the saves
+(`Page LoadInMission`: Load Save, Delete Save with "Delete game save?"). Shift+F5 saves to
+`quicksave`, Shift+F9 loads it.
+
+- Saves are `<name>.patrol` in the `saves` folder next to the settings file.
+- Saving is refused in danger (`saves.md`, "When saving is allowed"); `--save-anywhere`
+  lifts the rule. The result goes to the message log with the data's strings ("Game saved
+  successfully!", "Save failed!" plus the reason; a load error "Error while loading the
+  saved game!").
+- Loading rebuilds the scenario from the save's source with its seed on the loader thread
+  (the loading screen of the mission), restores the simulation, the campaign traffic and
+  the maps' drawings and plotted course, and the game resumes paused-free at the saved
+  moment.
+- Not saved yet: the message log, the attack notepad and the TDC panel's selection, the
+  career patrol's run; the view and station come back as at a mission start.
+
 ## Campaign patrol
 
 `--campaign` (`campaign.rs`) starts the boat (`--boat`, default the Type VIIC) stopped and
@@ -1387,7 +1422,26 @@ can listen (surfaced or at periscope depth). The patrol ends when the boat, havi
 more than 16 km out, is surfaced within 8 km of the base's departure point (*our choice*),
 or when the boat is lost. The patrol starts at the berth in harbour (8.6 km from the
 departure point at Wilhelmshaven), so the boat must first leave past 16 km; the departure
-point is where the patrol leaves and comes back.
+point is where the patrol leaves and comes back. When the flotilla moves base while the
+boat is at sea, the run's tracker (given the flotilla's bases) sends the boat to the new
+base (`campaign.md`, "Getting home").
+
+**Between patrols** (`campaign/outfit.rs`, `campaign/desk.rs`; `campaign.md` "Between
+patrols"): a career patrol's boat carries the career's outfit. `menu::load_career` builds
+the scenario with `campaign::patrol_scenario_with`: the career's torpedo load replaces the
+year's default in the boat's torpedo fit before the boat is built (`outfit::apply_load`:
+tubes first, then the internal reserves; the deck containers keep theirs), then
+`outfit::equip_player` puts the fit on `SimState::fit` (a boat without a snorkel cannot
+snorkel: `SimState::snorkel_fitted`), sets the active sonar when the `Sonar` slot holds
+one, converts the radar, warning-receiver and decoy ids through the sensors' equipment
+table and applies them (`library::fit_unit`), and makes the career's men the crew
+(`career_crew`: the data's rank rules and the class's layout, every man rested; the
+simulation's `roster_slot` is the man's career id). Once per check the run records the
+men's health; at the end, before `finish_patrol`, `Career::crew_returned` takes it (the
+wounded to hospital, the dead struck off). A save loaded for a patrol is completed
+(`CareerData::complete`). `desk::GameDesk` is the interface's `CareerDesk` (registered by
+`FrontEnd::open`; `CareerData` loaded on first use). Test: `real_refit` (two patrols, a
+system bought on the U-boat page between them, carried by the second patrol's boat).
 
 The end writes the save: the patrol record, renown, the date after the base days, the
 re-equipped boat, the torpedo load and the next orders. The window shows the objectives on
@@ -1691,8 +1745,8 @@ ammunition markers; a port state for the in-port rules.
   Synchronized and Texture Quality High; voice and keyboard language, sound, event
   camera, full screen and particle density stay live; no start-up
   logo screen (`Intro.tga`) and no intro video; museum, multiplayer and saved missions are
-  stubs; career: the office's U-boat and barracks pages, the logs' transfer, awards, personal
-  files, aces and career history pages, medals and captain's log are stubs; the
+  stubs; career: the barracks' compartment pictures and awards mode, the personnel files'
+  layout (`missing.md`); the
   base/flotilla markers on the new-career chart hidden (the chart's projection is not
   known); the departure hour is ours (08:00); the office's hotspot labels (tooltips) are
   not drawn; a new career is saved only when its first patrol starts; saves

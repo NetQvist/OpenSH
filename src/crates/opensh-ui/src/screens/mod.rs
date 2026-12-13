@@ -12,8 +12,10 @@
 
 pub mod academy;
 pub mod career;
+pub mod career_desk;
 pub mod debrief;
 pub mod frontend;
+pub mod saves;
 
 use opensh_formats::menu::{ItemId, ItemKind};
 
@@ -95,6 +97,16 @@ pub enum Action {
     Quit,
     /// A screen was entered (by name; for logs and scripted tests).
     Entered(&'static str),
+    /// Save the running game under this name (the pause menu's Save; `exit`: Save and
+    /// exit, the game ends after saving).
+    SaveGame {
+        /// The save's name (the file stem).
+        name: String,
+        /// Leave the game after saving.
+        exit: bool,
+    },
+    /// Load a patrol save (SAVED MISSIONS' Load Save).
+    LoadGame(std::path::PathBuf),
     /// Something chosen that OpenSH does not have yet (saved careers, multiplayer, ...).
     NotAvailable(&'static str),
 }
@@ -597,17 +609,29 @@ impl ScreenStack {
         })
     }
 
-    /// An item of the shown pages by name (case-insensitive), for scripted input.
+    /// An item of the shown pages by name (case-insensitive), for scripted input. Buttons,
+    /// radios and check boxes come first, groups (containers, not click targets) last
+    /// (`Page Uboat` names its tab radios, their panels' groups and a picture alike).
     pub fn item_named(&self, ui: &Ui, name: &str) -> Option<ItemId> {
-        self.pages(ui).into_iter().find_map(|p| {
-            ui.tree.subtree(p).into_iter().find_map(|n| {
-                let item = &ui.tree.layout.items[n];
-                item.name
-                    .as_deref()
-                    .is_some_and(|s| s.trim().eq_ignore_ascii_case(name))
+        let rank = |k: ItemKind| match k {
+            ItemKind::Button | ItemKind::Radio | ItemKind::CheckBox => 0,
+            ItemKind::Group => 2,
+            _ => 1,
+        };
+        let find = |want: u8| {
+            self.pages(ui).into_iter().find_map(|p| {
+                ui.tree.subtree(p).into_iter().find_map(|n| {
+                    let item = &ui.tree.layout.items[n];
+                    (rank(item.kind) == want
+                        && item
+                            .name
+                            .as_deref()
+                            .is_some_and(|s| s.trim().eq_ignore_ascii_case(name)))
                     .then_some(item.id)
+                })
             })
-        })
+        };
+        (0..3).find_map(find)
     }
 
     /// The message box's button `i` (0-based among the shown answers), for scripted input.

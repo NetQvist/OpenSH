@@ -19,6 +19,8 @@
 //! ship engaging us" at the mission start, before any shot, got under way at once (6–7 kn,
 //! 1099 m after about 85 s) and fired within seconds.
 
+mod save;
+
 use glam::DVec3;
 
 use crate::command::{Command, EngineOrder, Order};
@@ -61,7 +63,7 @@ const AHEAD: [EngineOrder; 5] = [
 ];
 
 /// One waypoint of a route.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Waypoint {
     /// Position in the mission frame (metres; `y` is ignored).
     pub position: DVec3,
@@ -83,7 +85,7 @@ impl Waypoint {
 }
 
 /// A conditional jump back along the route (the mission files' `Loop`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Jump {
     /// Target waypoint index (0-based).
     pub to: usize,
@@ -104,7 +106,7 @@ pub enum PathEnd {
 }
 
 /// One leg of a zig-zag pattern.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ZigLeg {
     /// Offset from the base course, radians (positive = to starboard).
     pub offset: f64,
@@ -113,7 +115,7 @@ pub struct ZigLeg {
 }
 
 /// A zig-zag pattern: legs repeated in order around the course to the next waypoint.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ZigZag {
     /// The legs (an empty list or a zero total duration means no zig-zag).
     pub legs: Vec<ZigLeg>,

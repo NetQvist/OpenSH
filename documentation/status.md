@@ -25,7 +25,9 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
 ### Rendering (`rendering.md`)
 - wgpu/Vulkan HDR forward renderer with a frame graph, cascaded shadows, physical sky,
   bloom, auto-exposure; ocean surface with glint, whitecaps and foam; underwater view.
-- Weather and night sky (fog, clouds, rain, wind spray); budgeted scene upload.
+- Weather and night sky (fog, clouds, rain, wind spray); the weather changes over missions and
+  patrols (bounded rates, the sea following the wind, the packs' fog and storm limits, the
+  navigator's reports); budgeted scene upload.
 - Effects: wakes and propeller wash, torpedo tracks, explosions, smoke, fire and burning oil,
   gunfire and air combat, debris, sinking ships and aircraft.
 
@@ -37,7 +39,8 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
   with contact lock and firing solution, boat guns, ship guns, flak.
 - Damage: compartment flooding, ship flooding by head/cargo/bulkheads, loss modes, crush
   depth, fires and cargo explosions, burning oil, sinking motion.
-- Sensors: visual, hydrophone, sonar; escorts with depth-charge patterns; aircraft
+- Sensors: visual, hydrophone, sonar; the boat's radar, radar warning receivers and sonar
+  decoys (by data, date and fit); escorts with depth-charge patterns; aircraft
   (patrols, radar, bombs, guns); crew (rosters, efficiency, fatigue, orders).
 - Every unit class and single mission of the three data sets loads; scripted attacks sink
   the merchant on real data.
@@ -72,8 +75,18 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
   OAE deaf hydrophone on the snorkel. Larger pack features (air model, officers' range
   rounding, weather limits, keys from the command files, ...) are listed there as follow-ups.
 
+- Patrol saves (`saves.md`): the whole simulation saved field by field per subsystem
+  (`opensh_save::Persist`), restored into the rebuilt scenario and run on identically; the
+  pause page (Save, Save and exit), SAVED MISSIONS, quick save/load (Shift+F5/F9), saving
+  refused in danger. Not yet: career patrols, the message log and notepad.
+
 ## Next up
-- Rest of the career (office, barracks, logs, saves) and campaign progress across patrols.
+- Career between patrols (`campaign.md` "Between patrols"): the U-boat page buys boats,
+  towers, guns, torpedoes and systems for renown by date, boat and flotilla; the fit goes
+  on the next patrol's boat (snorkel, sonar, radar, warning receiver, decoys) and the
+  torpedo load into its tubes; the barracks enlist, dismiss, promote and decorate the
+  career's men, who sail as the boat's crew and come back wounded or rested; awards, aces,
+  transfer and the captain's log pages; all in the career save. Left: see `missing.md`.
 - Open items in the docs: input switch manual mode,
   response-weighted wave sampling, vertex morphs and crew animation.
 - Physics pass from `physics-review-*.md` (remaining ranked items).

@@ -4,6 +4,10 @@
 //! nextest filters and `tools/test.py area` rely on. `tests/real_memory.rs` stays a binary of
 //! its own: it installs a tracking global allocator and measures the whole process.
 
+/// The careers folder is process-wide (`set_careers_dir`): career tests that set it run
+/// one at a time under `cargo test` (nextest runs each test in its own process).
+pub(crate) static CAREERS_FOLDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 mod attack;
 mod real_audio;
 mod real_campaign;
@@ -20,11 +24,14 @@ mod real_masts;
 mod real_menu;
 mod real_profile_tuning;
 mod real_propellers;
+mod real_refit;
 mod real_repair;
+mod real_saves;
 mod real_seabed;
 mod real_speech;
 mod real_supplies;
 mod real_weapon_models;
 mod real_weapons_screen;
+mod real_weather;
 mod sim_slice;
 mod stress_map;

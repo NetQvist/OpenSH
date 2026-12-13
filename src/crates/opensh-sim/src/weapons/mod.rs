@@ -20,6 +20,7 @@ pub mod load;
 pub mod pattern;
 pub mod reliability;
 pub mod run;
+mod save;
 pub mod stores;
 pub mod wake;
 
@@ -345,6 +346,12 @@ impl WeaponsState {
     /// case-insensitive); boats of that class spawned later get its tubes and load.
     pub fn register_fit(&mut self, class_name: &str, fit: SubmarineFit) {
         self.fits.insert(class_name.to_ascii_lowercase(), fit);
+    }
+
+    /// The torpedo classes the boats carry (each boat's, in unit order; a class carried by
+    /// several boats appears once per boat). Restoring a save finds torpedo classes here.
+    pub fn torpedo_kinds(&self) -> impl Iterator<Item = &UnitClass> {
+        self.launchers.iter().flatten().flat_map(|l| l.kinds.iter())
     }
 
     /// Adds the row of a new unit.

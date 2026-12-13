@@ -83,7 +83,7 @@ of the original decides (`documentation/open-values.md`).
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
 | Snorkelling limited by the wind | – | the pack's `hsie.ini` (data) `Val20`/`Val21` (see `notes/formats/hsie-ini.md`) | done from the data: `Tuning::snorkel_wind` (above the first wind at most Ahead Slow while snorkelling, above the second no snorkel) | D |
-| Weather changes more often (L); storms and fog cannot persist beyond 5 and 3 periods, the weather timer starts at a random point (KC) | L, KC | the pack's `hsie.ini` (data) `Val22`/`Val23`: fog 3, storm 5 intervals | no (OpenSH uses the mission weather; the limits are read into `Tuning::bad_weather`, unused until weather intervals exist) | S, D |
+| Weather changes more often (L); storms and fog cannot persist beyond 5 and 3 periods, the weather timer starts at a random point (KC) | L, KC | the pack's `hsie.ini` (data) `Val22`/`Val23`: fog 3, storm 5 intervals | yes (`opensh_sim::weather`: fog and storms cut after `Tuning::bad_weather` intervals; the first change at a random point of the first interval) | S, D |
 
 ## Renown and campaign
 | Behaviour | Ed. | Data | OpenSH | Conf. |

@@ -16,7 +16,12 @@
 
 pub mod acoustic;
 pub mod daylight;
+pub mod decoy;
+pub mod library;
 pub mod periscope;
+pub mod radar;
+mod save;
+pub mod warning;
 
 use glam::DVec3;
 use opensh_formats::ini::{Comments, Ini};
@@ -340,6 +345,17 @@ pub struct SensorState {
     pub acoustic: acoustic::AcousticState,
     /// The boats' periscopes (raised, lowered).
     pub periscopes: periscope::PeriscopeState,
+    /// The boats' own radars (`radar`).
+    pub radar: radar::RadarState,
+    /// Radar warning receivers (`warning`).
+    pub warning: warning::WarningState,
+    /// Decoy launchers and the decoys in the water (`decoy`).
+    pub decoys: decoy::DecoyState,
+    /// The boats' electronic sets and decoy types and the enemy radars, read by
+    /// `library::equip` (`None` before).
+    pub electronics: Option<std::sync::Arc<library::ElectronicsLibrary>>,
+    /// The equipment tables that turn a boat fit into set names (`library::equip`).
+    pub equipment: Option<std::sync::Arc<library::EquipmentTable>>,
 }
 
 impl SensorState {
@@ -356,6 +372,9 @@ impl SensorState {
         };
         self.periscopes.on_spawn(class, limit);
         self.acoustic.on_spawn(class);
+        self.radar.on_spawn(class);
+        self.warning.on_spawn(class);
+        self.decoys.on_spawn(class);
     }
 
     /// The contacts an observer currently holds, in target order, with bearing and range
@@ -686,6 +705,21 @@ pub fn detection_time(cfg: &VisualConfig, range: f64, max_range: f64) -> Option<
         .then(|| cfg.detection_time * (1.0 + range / (cfg.sensitivity * max_range)))
 }
 
+/// Applies the radar, warning receiver and decoy orders.
+pub fn apply_electronics_order(
+    state: &mut SimState,
+    order: crate::command::Order,
+    events: &mut Vec<SimEvent>,
+) {
+    use crate::command::Command;
+    match order.command {
+        Command::Radar(c) => radar::apply(state, order.unit, c),
+        Command::RadarWarning(on) => warning::apply(state, order.unit, on),
+        Command::LaunchDecoy => decoy::launch(state, order.unit, events),
+        _ => {}
+    }
+}
+
 /// Runs detection.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
@@ -908,7 +942,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             }
         }
     }
+    // Decoys move before the acoustic sets listen and ping (they may take them for the
+    // boat); radars sweep before the receivers listen for them.
+    decoy::update(state, events);
     acoustic::update(state, events);
+    radar::update(state, events);
+    warning::update(state, events);
 }
 
 #[cfg(test)]

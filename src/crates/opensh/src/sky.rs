@@ -7,23 +7,24 @@
 //! time), since `daylight` integrates the sky dome; the night sky (moon direction, star
 //! rotation by the local sidereal time) is updated with it.
 //!
-//! Weather: the mission's `Fog`, `Clouds`, `Precip` and wind (`opensh_sim::mission::Weather`)
-//! through `Weather::from_mission`, with the sea region at the mission origin as the sea
-//! type (snow in the Arctic outside summer) and the mission month; fixed for the mission
-//! (the random weather changes belong to the simulation, not done yet). Each frame gets the
-//! shown simulation time (rain fall, cloud drift) and the world position of the render
-//! origin (clouds stay put).
+//! Weather: at the start the mission's `Fog`, `Clouds`, `Precip` and wind
+//! (`opensh_sim::mission::Weather`) through `Weather::from_mission`, with the sea region at
+//! the mission origin as the sea type (snow in the Arctic outside summer) and the mission
+//! month; then every frame the simulation's changing weather ([`view_weather`] of the
+//! snapshot's `WeatherView`: continuous fog, cover, deck, rain and wind, so the picture
+//! follows without pops). Each frame gets the shown simulation time (rain fall, cloud
+//! drift) and the world position of the render origin (clouds stay put).
 //!
 //! Water colours: with the data's environment tables ([`MissionSky::with_water`]) each
 //! frame sets the renderer's water look for the sea region, the weather type and the sun's
 //! elevation (`opensh_app::sea::WaterTables`; `documentation/rendering.md`, "Water look").
 
 use glam::{DVec2, DVec3};
-use opensh_app::sea::{WaterTables, weather_type};
+use opensh_app::sea::WaterTables;
 use opensh_core::astro::{Observer, Refraction, greenwich_mean_sidereal_time_deg, sky_state};
 use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_render::sky::SkyDesc;
-use opensh_render::{Lighting, MissionWeather, NightSky, Renderer, Weather};
+use opensh_render::{Lighting, MissionWeather, NightSky, Renderer, WaterLook, Weather};
 use opensh_vfs::Vfs;
 
 use crate::session::MissionInfo;
@@ -110,6 +111,201 @@ pub fn mission_weather(
     })
 }
 
+/// The renderer's weather for the simulation's weather now (`opensh_sim::weather`): the
+/// continuous conditions, so a change is drawn gradually. Cloud base between the decks'
+/// bases, fog layer from haze (400 m) to sea fog (200 m) as the fog thickens, wet surfaces
+/// fading in with the first rain.
+pub fn view_weather(v: &opensh_sim::weather::WeatherView) -> Weather {
+    use opensh_render::{CloudKind, PrecipitationKind};
+    let c = &v.conditions;
+    let (kind, mix) = Weather::deck_of(c.deck as f32);
+    let base = kind.base_m() + (kind.heavier().base_m() - kind.base_m()) * mix;
+    let vis = c.fog_visibility_m.max(1.0);
+    let (clear, light) = (
+        opensh_core::visibility::FOG_LEVEL_VISIBILITY_M[0],
+        opensh_core::visibility::FOG_LEVEL_VISIBILITY_M[1],
+    );
+    let fogginess = ((clear.ln() - vis.ln()) / (clear.ln() - light.ln())).clamp(0.0, 1.0) as f32;
+    let i = c.precip_intensity.clamp(0.0, 1.0) as f32;
+    let precipitation = match v.precipitation {
+        _ if i <= 0.0 => PrecipitationKind::None,
+        opensh_core::visibility::Precipitation::Snow => PrecipitationKind::Snow,
+        _ => PrecipitationKind::Rain,
+    };
+    let fade = (i / 0.2).clamp(0.0, 1.0);
+    let heading = c.wind_heading_deg.to_radians() as f32;
+    let speed = c.wind_speed.max(0.0) as f32;
+    debug_assert!(kind != CloudKind::Storm || mix == 0.0);
+    Weather {
+        cloud_cover: c.cloud_cover.clamp(0.0, 1.0) as f32,
+        cloud_kind: kind,
+        cloud_mix: mix,
+        cloud_base_m: base,
+        visibility_m: vis as f32,
+        fog_height_m: opensh_render::weather::HAZE_HEIGHT_M
+            + (opensh_render::weather::SEA_FOG_HEIGHT_M - opensh_render::weather::HAZE_HEIGHT_M)
+                * fogginess,
+        precipitation,
+        precipitation_intensity: i,
+        wetness: if precipitation == PrecipitationKind::Rain {
+            (0.5 + 0.5 * i) * fade
+        } else {
+            0.0
+        },
+        wind: glam::Vec3::new(heading.sin(), 0.0, -heading.cos()) * speed,
+        time_s: 0.0,
+        origin: DVec2::ZERO,
+    }
+}
+
+/// The colour tables' weather type as a continuous index 0..2 (see
+/// `opensh_app::sea::weather_type`): towards 2 as the deck turns overcast, towards 1 as
+/// broken cloud covers more than about a third of the sky.
+pub fn weather_index(w: &Weather) -> f32 {
+    let deck = match w.cloud_kind {
+        opensh_render::CloudKind::Broken => w.cloud_mix,
+        _ => 1.0,
+    }
+    .clamp(0.0, 1.0)
+        * if w.cloud_cover > 0.0 { 1.0 } else { 0.0 };
+    let t = ((w.cloud_cover - 0.2) / 0.2).clamp(0.0, 1.0);
+    let broken = t * t * (3.0 - 2.0 * t);
+    deck * 2.0 + (1.0 - deck) * broken
+}
+
+/// Starts the simulation's weather at `weather` (the scenario's own after `--wind`): the
+/// scenario's rules (a mission's header, a patrol's) are kept, the region is the sea type at
+/// the origin and the month the mission's (snow, the patrol's climate). Sets the sea, the
+/// sky's cover and the sensors' visibility (`SimState::set_weather`).
+pub fn start_weather(
+    state: &mut opensh_sim::SimState,
+    weather: opensh_sim::mission::Weather,
+    info: &MissionInfo,
+    sea_type: Option<i64>,
+) {
+    use opensh_sim::weather::DynamicWeather;
+    let rules = state
+        .weather
+        .as_ref()
+        .map(|w| *w.rules())
+        .unwrap_or_default();
+    let forced = state.weather.as_ref().map(|w| w.forced().to_vec());
+    let mut w = DynamicWeather::new(weather, rules)
+        .with_region(sea_type, Some(u32::from(info.start.month)));
+    for (at, levels) in forced.into_iter().flatten() {
+        w.force(at, levels);
+    }
+    state.set_weather(Some(w));
+}
+
+/// Parses `--weather-at`: `t=<seconds>:<weather>` entries separated by `;`, the weather a
+/// preset (`calm`, `clear`, `partly`, `overcast`, `fog`, `rain`, `storm`) or the levels
+/// `fog,clouds,precip,wind[,heading]`. Presets keep `heading` (the start's).
+pub fn parse_weather_changes(
+    text: &str,
+    heading: f64,
+) -> anyhow::Result<Vec<(opensh_sim::Tick, opensh_sim::mission::Weather)>> {
+    use anyhow::{Context, anyhow, bail};
+    let level = |fog, clouds, precip, wind_speed| opensh_sim::mission::Weather {
+        fog,
+        clouds,
+        precip,
+        wind_heading_deg: heading,
+        wind_speed,
+    };
+    let mut out = Vec::new();
+    for entry in text
+        .split([';', '\n'])
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+    {
+        let (t, w) = entry
+            .strip_prefix("t=")
+            .and_then(|r| r.split_once(':'))
+            .ok_or_else(|| anyhow!("weather change `{entry}`: expected `t=<seconds>:<weather>`"))?;
+        let seconds: f64 = t
+            .trim()
+            .parse()
+            .with_context(|| format!("bad time in `{entry}`"))?;
+        if !seconds.is_finite() || seconds < 0.0 {
+            bail!("weather change `{entry}`: time must be a non-negative number");
+        }
+        let w = w.trim();
+        let levels = match w.to_ascii_lowercase().as_str() {
+            "calm" => level(0, 0, 0, 1.0),
+            "clear" => level(0, 0, 0, 5.0),
+            "partly" => level(0, 1, 0, 6.0),
+            "overcast" => level(0, 2, 0, 8.0),
+            "fog" => level(3, 1, 0, 2.0),
+            "rain" => level(1, 2, 1, 10.0),
+            "storm" => level(1, 2, 2, 15.0),
+            _ => {
+                let v: Vec<f64> = w
+                    .split(',')
+                    .map(|x| x.trim().parse::<f64>())
+                    .collect::<Result<_, _>>()
+                    .with_context(|| {
+                        format!("weather `{w}`: a preset or fog,clouds,precip,wind")
+                    })?;
+                if !(4..=5).contains(&v.len()) {
+                    bail!("weather `{w}`: fog,clouds,precip,wind[,heading]");
+                }
+                opensh_sim::mission::Weather {
+                    wind_heading_deg: v.get(4).copied().unwrap_or(heading),
+                    ..level(v[0] as i64, v[1] as i64, v[2] as i64, v[3])
+                }
+            }
+        };
+        out.push((opensh_sim::Tick::from_seconds(seconds), levels));
+    }
+    Ok(out)
+}
+
+/// Forces the `--weather-at` changes on the scenario's weather (after [`start_weather`]).
+pub fn force_weather_changes(
+    state: &mut opensh_sim::SimState,
+    text: Option<&str>,
+) -> anyhow::Result<()> {
+    let Some(text) = text else { return Ok(()) };
+    let Some(w) = state.weather.as_mut() else {
+        anyhow::bail!("--weather-at: the scenario has no weather");
+    };
+    for (at, levels) in parse_weather_changes(text, w.start().wind_heading_deg)? {
+        w.force(at, levels);
+    }
+    Ok(())
+}
+
+/// The ambience's wind (m/s) and precipitation level 0..2 of the simulation's weather.
+pub fn sound_weather(w: &opensh_sim::weather::WeatherView) -> (f64, i64) {
+    let i = w.conditions.precip_intensity;
+    (
+        w.conditions.wind_speed,
+        (i * 2.0).round().clamp(0.0, 2.0) as i64,
+    )
+}
+
+/// Two water looks blended (`t` 0 → `a`, 1 → `b`).
+fn blend_look(a: WaterLook, b: WaterLook, t: f32) -> WaterLook {
+    let l = |x: f32, y: f32| x + (y - x) * t;
+    WaterLook {
+        light: a.light.lerp(b.light, t),
+        dark: a.dark.lerp(b.dark, t),
+        haze: a.haze.lerp(b.haze, t),
+        reflect_min: l(a.reflect_min, b.reflect_min),
+        reflect_max: l(a.reflect_max, b.reflect_max),
+        fresnel_power: l(a.fresnel_power, b.fresnel_power),
+        underwater: opensh_render::UnderwaterLook {
+            extinction: a.underwater.extinction.lerp(b.underwater.extinction, t),
+            albedo: a.underwater.albedo.lerp(b.underwater.albedo, t),
+            light_falloff: a
+                .underwater
+                .light_falloff
+                .lerp(b.underwater.light_falloff, t),
+        },
+    }
+}
+
 /// The visibility at sea level (m) the renderer draws for the mission's weather `w`
 /// (`Weather::effective_visibility_m`: fog, precipitation, spray): the game hands the same
 /// number to the simulation's visual sensors and to the watch officer's reports.
@@ -172,6 +368,11 @@ impl MissionSky {
         &self.weather
     }
 
+    /// Replaces the weather drawn (each frame from the simulation's, [`view_weather`]).
+    pub fn set_weather(&mut self, weather: Weather) {
+        self.weather = weather;
+    }
+
     /// The sun's clock.
     pub fn sun(&mut self) -> &mut SunClock {
         &mut self.sun
@@ -189,11 +390,18 @@ impl MissionSky {
         renderer.set_night_sky(Some(&self.sun.night_sky(seconds)));
         let lighting = self.sun.lighting(seconds);
         if let Some(water) = &self.water {
-            renderer.set_water_look(water.look(
-                weather_type(Some(&self.weather)),
-                self.sun.sun_elevation_deg() as f32,
-                self.weather.wind.length(),
-            ));
+            // Between the colour tables' weather types, blended (no pop as the deck turns).
+            let x = weather_index(&self.weather).clamp(0.0, 2.0);
+            let (lo, t) = (x.floor() as usize, x.fract());
+            let elevation = self.sun.sun_elevation_deg() as f32;
+            let wind = self.weather.wind.length();
+            let look = water.look(lo, elevation, wind);
+            let look = if t > 0.0 {
+                blend_look(look, water.look(lo + 1, elevation, wind), t)
+            } else {
+                look
+            };
+            renderer.set_water_look(look);
         }
         lighting
     }

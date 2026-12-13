@@ -14,6 +14,8 @@
 //! raider (or left without escorts under heavy losses) scatters, and merchants that cannot
 //! keep up fall out as stragglers on their own route.
 
+mod save;
+
 use glam::{DVec2, DVec3};
 
 use crate::ai::{PathEnd, Route, Waypoint, ZigLeg, ZigZag, bearing_of};

@@ -73,6 +73,9 @@ fn real_career_patrol_cycle() {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
+    let _careers = crate::CAREERS_FOLDER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = careers_folder();
     set_careers_dir(Some(dir.clone()));
     println!("careers folder {}", dir.display());

@@ -22,6 +22,8 @@ pub mod fuel;
 
 pub use atmosphere::{AirModel, Atmosphere};
 
+mod save;
+
 use crate::damage::{BoatSystem, unit_random};
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::SubmarineParams;

@@ -39,6 +39,10 @@ pub struct EquipmentDef {
     /// The zone's `Destructible`: at zero health the item is destroyed and cannot be
     /// repaired at sea (*data*; manual: destroyed systems are replaced in base).
     pub destructible: bool,
+    /// The zone's `Armor Level` (*data*; `None` for -1 or a zone the data does not give):
+    /// a shell is held off by it ([`Penetration`]). OAE thins it (stock / OAE:
+    /// periscopes 25 / 5, motors 25 / 10, bow tubes 20 / 5, hydrophone 15 / 5).
+    pub armour: Option<f64>,
     /// `TimeRecovery` 1..3 (*data*; Likely its repair effort class: the time it takes is
     /// [`super::repair`]'s).
     pub recovery: u8,
@@ -63,6 +67,62 @@ pub struct BoatEquipment {
     /// The pressure-hull compartments, stern first, with the set's `Zones.cfg` values
     /// ([`compartment_zones`]).
     pub compartments: [CompartmentZone; 8],
+    /// The armour rule of `Zones.cfg` `[Global Params]`.
+    pub penetration: Penetration,
+}
+
+/// The armour rule of `Zones.cfg` `[Global Params]` (*data*: `Armor Level Factor` 4 and
+/// `Penetration Threshold` 0.2 in all three sets).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Penetration {
+    /// `Armor Level Factor`: a round's damage effect is held against armour level × this.
+    pub factor: f64,
+    /// `Penetration Threshold`.
+    pub threshold: f64,
+}
+
+impl Default for Penetration {
+    fn default() -> Self {
+        Self {
+            factor: 4.0,
+            threshold: 0.2,
+        }
+    }
+}
+
+impl Penetration {
+    /// Reads `[Global Params]` (a missing value keeps the default).
+    pub fn from_ini(zones: &Ini) -> Self {
+        let d = Self::default();
+        let Some(s) = zones.section("Global Params") else {
+            return d;
+        };
+        let positive = |k: &str| s.get_f64(k).filter(|v| v.is_finite() && *v > 0.0);
+        Self {
+            factor: positive("Armor Level Factor").unwrap_or(d.factor),
+            threshold: positive("Penetration Threshold").unwrap_or(d.threshold),
+        }
+    }
+
+    /// Share of a round's damage that gets through `armour` (an `Armor Level`; `None`:
+    /// all of it) for a round of damage `effect`: all of it when the effect reaches
+    /// armour × factor (the owner, 2026-12-12); below that, a glancing share
+    /// effect / (armour × factor) while it is at least the `Penetration Threshold`, and
+    /// nothing under it (*our reading* of the threshold: "mostly glance off", the owner,
+    /// 2026-12-13).
+    pub fn share(&self, armour: Option<f64>, effect: f64) -> f64 {
+        let Some(level) = armour.filter(|a| *a > 0.0) else {
+            return 1.0;
+        };
+        let ratio = effect.max(0.0) / (level * self.factor);
+        if ratio >= 1.0 {
+            1.0
+        } else if ratio >= self.threshold {
+            ratio
+        } else {
+            0.0
+        }
+    }
 }
 
 /// A boat hull's armour and strength (*data*): the `ArmorLevel` and `Hit_Points` of the
@@ -185,8 +245,9 @@ pub fn system_of(name: &str) -> Option<BoatSystem> {
     )
 }
 
-/// Zone values the equipment needs: hit points and `Destructible` by zone id.
-fn zone_values(zones: &Ini, zone: u32) -> Option<(f64, bool)> {
+/// Zone values the equipment needs: hit points, `Destructible` and `Armor Level` (none
+/// for -1) by zone id.
+fn zone_values(zones: &Ini, zone: u32) -> Option<(f64, bool, Option<f64>)> {
     let list = zones.section("Zones List")?;
     let name = list.get(&zone.to_string())?;
     let s = zones.section(name.trim())?;
@@ -194,7 +255,10 @@ fn zone_values(zones: &Ini, zone: u32) -> Option<(f64, bool)> {
         .get_f64("HitPoints")
         .filter(|v| v.is_finite() && *v > 0.0)?;
     let destructible = s.get_bool("Destructible").unwrap_or(false);
-    Some((hp, destructible))
+    let armour = s
+        .get_f64("Armor Level")
+        .filter(|v| v.is_finite() && *v >= 0.0);
+    Some((hp, destructible, armour))
 }
 
 impl BoatEquipment {
@@ -210,6 +274,7 @@ impl BoatEquipment {
                 type_index,
                 items,
                 compartments: compartment_zones(zones),
+                penetration: Penetration::from_ini(zones),
             };
         };
         let mut location: Option<Compartment> = None;
@@ -253,6 +318,7 @@ impl BoatEquipment {
                     zone: None,
                     hit_points: DEFAULT_HIT_POINTS,
                     destructible: false,
+                    armour: None,
                     recovery: 0,
                     system: system_of(name),
                 });
@@ -267,15 +333,18 @@ impl BoatEquipment {
                 .iter()
                 .find(|(s, _)| *s == item.slot)
                 .map(|(_, z)| *z);
-            if let Some((hp, destructible)) = item.zone.and_then(|z| zone_values(zones, z)) {
+            if let Some((hp, destructible, armour)) = item.zone.and_then(|z| zone_values(zones, z))
+            {
                 item.hit_points = hp;
                 item.destructible = destructible;
+                item.armour = armour;
             }
         }
         Self {
             type_index,
             items,
             compartments: compartment_zones(zones),
+            penetration: Penetration::from_ini(zones),
         }
     }
 
@@ -396,6 +465,7 @@ impl BoatEquipment {
         Self {
             type_index: 1,
             compartments: BOAT_COMPARTMENTS,
+            penetration: Penetration::default(),
             items: TABLE
                 .iter()
                 // The active sonar slot is mapped by a zone line but listed in no
@@ -409,6 +479,8 @@ impl BoatEquipment {
                         zone: Some(zone),
                         hit_points: hp,
                         destructible,
+                        // The stand-in table carries no armour.
+                        armour: None,
                         recovery,
                         system: system_of(name),
                     },
@@ -474,6 +546,33 @@ mod tests {
     const ZONES: &str = "[Zones List]\n0=Keel\n26=PeriscopeAttack\n73=URudders2\n\
         [PeriscopeAttack]\nHitPoints=40\nDestructible=No\n[URudders2]\nHitPoints=150\n\
         Destructible=Yes\n";
+
+    #[test]
+    fn equipment_armour_and_the_penetration_rule_come_from_the_zones() {
+        let zones = Ini::parse_str(
+            "[Global Params]\nPenetration Threshold=0.25\nArmor Level Factor=5\n\
+             [Zones List]\n26=PeriscopeAttack\n73=URudders2\n\
+             [PeriscopeAttack]\nHitPoints=40\nArmor Level=5\n\
+             [URudders2]\nHitPoints=150\nArmor Level=-1\n",
+            Comments::Inline,
+        );
+        let basic = Ini::parse_str(BASIC, Comments::Inline);
+        let eq = BoatEquipment::from_ini(&basic, &zones, 1);
+        let p = eq.penetration;
+        assert_eq!((p.factor, p.threshold), (5.0, 0.25));
+        let armour = |slot| eq.items.iter().find(|i| i.slot == slot).unwrap().armour;
+        assert_eq!(armour(0), Some(5.0));
+        assert_eq!(armour(20), None);
+        // Armour 5 × factor 5 = 25: a round of 25 gets through, 10 glances (0.4), 5 is
+        // under the threshold (0.2 < 0.25); no armour lets everything through.
+        assert_eq!(p.share(Some(5.0), 25.0), 1.0);
+        assert!((p.share(Some(5.0), 10.0) - 0.4).abs() < 1e-12);
+        assert_eq!(p.share(Some(5.0), 5.0), 0.0);
+        assert_eq!(p.share(None, 1.0), 1.0);
+        // Without `[Global Params]`: the data's values of all three sets.
+        let bare = Penetration::from_ini(&Ini::parse_str(ZONES, Comments::Inline));
+        assert_eq!((bare.factor, bare.threshold), (4.0, 0.2));
+    }
 
     #[test]
     fn reads_slots_in_order() {

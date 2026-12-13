@@ -16,6 +16,8 @@
 //! diameters from a target inside the circle before it comes back in on a straight run.
 //! The collision itself is `collision`'s.
 
+mod save;
+
 use glam::DVec2;
 
 use crate::command::{Command, Order};

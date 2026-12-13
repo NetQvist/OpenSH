@@ -67,9 +67,20 @@ pub struct Args {
     /// Seed for all simulation randomness.
     #[arg(long, default_value_t = 1)]
     pub seed: u64,
+    /// Allow saving (the in-game Save and the quick save, Shift+F5) in danger too: near
+    /// hunting or alerted enemies, with a torpedo running, in a mission's opening
+    /// (`documentation/saves.md`, "When saving is allowed").
+    #[arg(long)]
+    pub save_anywhere: bool,
     /// Wind speed in m/s (0–15), overriding the mission's (sea state; a testing aid).
     #[arg(long)]
     pub wind: Option<f64>,
+    /// Weather changes forced on simulation time, e.g. "t=0:calm; t=600:fog;
+    /// t=3600:storm" (presets calm, clear, partly, overcast, fog, rain, storm, or
+    /// `fog,clouds,precip,wind[,heading]` levels); the conditions still follow at their
+    /// rates (`documentation/game.md`, a testing aid).
+    #[arg(long)]
+    pub weather_at: Option<String>,
     /// Headless: simulate this many ticks (20 per second) without a window, then print the
     /// final state (and render `--screenshot` if given).
     #[arg(long)]

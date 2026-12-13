@@ -162,6 +162,8 @@ pub struct CareerRun {
     figures: HashMap<String, ClassFigures>,
     /// The player's boat was seen (its loss ends the career).
     had_player: bool,
+    /// The men's health at the last check (career id, health), for the end of the patrol.
+    crew_health: Vec<(u32, opensh_sim::crew::Health)>,
 }
 
 impl CareerRun {
@@ -179,7 +181,12 @@ impl CareerRun {
         let table = load_messages(vfs, lang);
         let radio =
             RadioSchedule::new(&table, orders.start, career.seed ^ u64::from(orders.number));
-        let tracker = PatrolTracker::new(orders, radio);
+        let bases = data
+            .flotillas
+            .get(career.flotilla)
+            .map(|f| f.bases.clone())
+            .unwrap_or_default();
+        let tracker = PatrolTracker::new(orders, radio).with_bases(bases);
         let board = Arc::new(Mutex::new(PatrolBoard {
             objectives: tracker.objectives().to_vec(),
             goal: tracker.square.clone(),
@@ -196,6 +203,7 @@ impl CareerRun {
             counted: BTreeSet::new(),
             figures: HashMap::new(),
             had_player: false,
+            crew_health: Vec::new(),
         })
     }
 
@@ -295,6 +303,9 @@ impl CareerRun {
         if now < self.next_check || self.tracker.phase == PatrolPhase::InBase {
             return Vec::new();
         }
+        if let Some(p) = state.player() {
+            self.crew_health = super::outfit::crew_health(state, Some(p));
+        }
         self.next_check = now + CHECK_INTERVAL;
         let t = start.plus_minutes(now / 60.0);
         self.count_kills(state, vfs, catalog, t);
@@ -326,6 +337,7 @@ impl CareerRun {
                 PatrolEvent::StationComplete(m) => tracing::info!("career: {m}"),
                 PatrolEvent::Radio(m) => tracing::info!("career: radio: {}", m.text),
                 PatrolEvent::EnteredBase => tracing::info!("career: entered the base"),
+                PatrolEvent::SentHome(m) => tracing::info!("career: {m}"),
             }
         }
         if self.tracker.phase == PatrolPhase::InBase {
@@ -352,6 +364,9 @@ impl CareerRun {
             self.tracker.ended = Some(t);
         }
         self.tracker.phase = PatrolPhase::InBase;
+        if !lost && !self.crew_health.is_empty() {
+            self.career.crew_returned(&self.crew_health);
+        }
         let record = self
             .data
             .finish_patrol(&mut self.career, &self.tracker, t, hull, lost);

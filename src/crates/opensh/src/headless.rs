@@ -72,11 +72,14 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
     // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
     let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
-    scenario.state.set_sea_state(sea::sea_state(&weather));
-    // The sensors see as far as the picture shows (fog, rain, spray; the window does the same).
+    // The weather (and the sea of its wind) starts here and changes by the scenario's
+    // rules; the sensors see as far as the picture shows (the window does the same).
     let visibility = {
         let info = crate::session::MissionInfo::of(&scenario)?;
-        sky::sensor_visibility(&weather, &info, sky::sea_type(&vfs, &info))
+        let sea_type = sky::sea_type(&vfs, &info);
+        sky::start_weather(&mut scenario.state, weather, &info, sea_type);
+        sky::force_weather_changes(&mut scenario.state, args.weather_at.as_deref())?;
+        sky::sensor_visibility(&weather, &info, sea_type)
     };
     scenario.state.sensors.environment.visibility = visibility;
     scenario.state.sea.prepare();
@@ -142,8 +145,14 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     );
     match sound.as_mut() {
         Some(sound) => {
-            sound.set_weather(weather.wind_speed, weather.precip);
+            let (wind, precip) =
+                snap_weather_sound(&session.state).unwrap_or((weather.wind_speed, weather.precip));
+            sound.set_weather(wind, precip);
             let mut observe = |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| {
+                if let Some(w) = &snap.weather {
+                    let (wind, precip) = sky::sound_weather(w);
+                    sound.set_weather(wind, precip);
+                }
                 sound.tick(&view, args.crew, snap, events, log);
                 event_cam.on_events(events, snap);
             };
@@ -206,8 +215,13 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
             view.look_towards(t.tdc.bearing, boat.heading);
         }
         session.attack.book.prepare(&vfs);
+        // The sea the simulation has now (it follows the changing weather).
         let sea = sea::evaluate(
-            sea::sea_state(&weather),
+            session
+                .state
+                .sea
+                .sea_state()
+                .unwrap_or_else(|| sea::sea_state(&weather)),
             session.state.seed,
             session.state.tick.seconds(),
         )?;
@@ -337,6 +351,12 @@ pub fn menu_launch(args: &Args, vfs: &opensh_vfs::Vfs, script: &str) -> Result<O
         front.stack.data.realism.percentage(launch.realism())
     );
     Ok(Some(launch.load(vfs, args.seed)?))
+}
+
+/// The ambience's wind and precipitation of the simulation's weather at the start.
+fn snap_weather_sound(state: &opensh_sim::SimState) -> Option<(f64, i64)> {
+    let w = state.weather.as_ref()?;
+    Some(sky::sound_weather(&w.view(state.sea.sea_state())))
 }
 
 /// Renders the session's current state from `view`.
@@ -545,7 +565,11 @@ fn screenshot(
     let upload = SeaUpload::default().apply(&mut renderer, sea, frame.origin)?;
     tracing::info!("set_ocean {upload:.2?}");
     let sea_type = sky::sea_type(vfs, &session.info);
-    let sky_weather = mission_weather(weather, &session.info, sea_type);
+    // The simulation's weather now, else the mission's start.
+    let sky_weather = match &snap.weather {
+        Some(w) => sky::view_weather(w),
+        None => mission_weather(weather, &session.info, sea_type),
+    };
     let mut sky = MissionSky::new(session.info, sky_weather).with_water(vfs, sea_type);
     let mut lighting = sky.apply(&mut renderer, snap.tick.seconds(), frame.origin);
     crate::combat::light_by_flares(&mut lighting, &combat_view, frame.origin);

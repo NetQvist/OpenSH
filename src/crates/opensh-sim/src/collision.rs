@@ -12,6 +12,8 @@
 //! damage from the impact energy `½·μ·v_n²` (μ the reduced mass, v_n the closing speed) at
 //! the contact point through the damage model's breach and hit points.
 
+mod save;
+
 use glam::{DVec2, DVec3};
 
 use crate::damage;
