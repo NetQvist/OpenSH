@@ -285,12 +285,14 @@ mod tests {
 
     #[test]
     fn saves_without_push_keys_load() {
-        let mut a = AswState::default();
-        a.kicks = vec![Kick {
-            push: 2.0,
-            ..Kick::default()
-        }];
-        a.pushes = vec![(UnitId(0), 1.0)];
+        let a = AswState {
+            kicks: vec![Kick {
+                push: 2.0,
+                ..Kick::default()
+            }],
+            pushes: vec![(UnitId(0), 1.0)],
+            ..AswState::default()
+        };
         let mut doc = DocSection::new("t");
         a.save(&mut doc, "asw");
         assert!(doc.remove("asw.kicks.0.push").is_some());
