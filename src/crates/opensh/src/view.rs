@@ -58,12 +58,14 @@ pub const FREE_TURN: f64 = 0.96;
 /// Free camera: metres per wheel line, along the view direction (looking down and
 /// scrolling back moves back and up; the owner, 2026-12-13). *Our choice* of size.
 const FREE_WHEEL_STEP: f64 = 10.0;
-/// Free camera start: metres ahead of the boat's reference point (the fore deck, about
-/// 30 m short of the stem of a Type VIIC, so that 0.25 s of back brings it to about the
-/// tower). Fitted to the owner's account.
-pub const FREE_START_AHEAD: f64 = 5.0;
-/// Free camera start height above the sea (metres): low over the fore deck. Fitted.
-pub const FREE_START_HEIGHT: f64 = 3.0;
+/// Free camera start: metres ahead of the boat's reference point (about amidships),
+/// looking forward along the boat. Fitted to the original's first frame
+/// (`notes/observed/presentation/external-cameras.md`): level view, the fore casing running
+/// down to the bottom of the view and the stem about 10-15° below the horizon.
+pub const FREE_START_AHEAD: f64 = 0.0;
+/// Free camera start height above the sea (metres): above the deck, clear of the hull as
+/// it rides the waves (at 3 m it sat inside the hull in a seaway; the owner, 2026-12-13).
+pub const FREE_START_HEIGHT: f64 = 8.0;
 /// Free camera: height of one End / Home step (metres): from the start, one step is near
 /// the water, two the waterline, three under it. Fitted to the account.
 pub const FREE_STEP_HEIGHT: f64 = 1.5;
@@ -424,8 +426,8 @@ impl View {
         self.zoomed = false;
     }
 
-    /// Switches to the free camera (F12): low over the fore deck of the player's boat,
-    /// looking forward past the bow (the owner's account); without a boat, where the
+    /// Switches to the free camera (F12): above the player's boat, looking forward
+    /// along it past the bow (the original's first frame); without a boat, where the
     /// current camera is ([`View::enter_free_here`]). It then keeps its place in the water.
     pub fn enter_free(&mut self, poses: &[UnitPose], player: Option<UnitId>) {
         if self.mode == ViewMode::Free {
@@ -920,7 +922,7 @@ mod tests {
     }
 
     #[test]
-    fn free_camera_starts_low_over_the_fore_deck_looking_forward() {
+    fn free_camera_starts_above_the_boat_looking_forward() {
         let (view, b) = free_at_start(90f64.to_radians());
         assert_eq!(view.mode, ViewMode::Free);
         assert!((view.free_eye.x - (b.position.x + FREE_START_AHEAD)).abs() < 1e-9);
@@ -1044,22 +1046,23 @@ mod tests {
     }
 
     #[test]
-    fn end_lowers_under_the_water_within_0_3_s() {
+    fn end_lowers_the_free_camera_1_5_m_per_0_1_s() {
         let end = FreeMove {
             rise: -1.0,
             ..FreeMove::default()
         };
         let (mut v, _) = free_at_start(0.0);
+        assert_eq!(v.free_eye.y, FREE_START_HEIGHT);
+        // 1.5 m per 0.1 s of key, smoothly: under the water from the start height.
         let mut heights = vec![v.free_eye.y];
-        // 1.5 m per 0.1 s of key, smoothly.
-        for _ in 0..3 {
+        for _ in 0..6 {
             hold(&mut v, end, 0.1);
             heights.push(v.free_eye.y);
         }
-        assert_eq!(heights[0], 3.0);
-        assert!(heights[1] > 0.0 && heights[1] <= 1.6, "{heights:?}");
-        assert!((heights[2]).abs() < 1e-9, "{heights:?}");
-        assert!(heights[3] < 0.0, "{heights:?}");
+        for w in heights.windows(2) {
+            assert!((w[0] - w[1] - FREE_STEP_HEIGHT).abs() < 1e-9, "{heights:?}");
+        }
+        assert!(heights[6] < 0.0, "{heights:?}");
         // Home raises it again; the height limits hold.
         hold(
             &mut v,

@@ -7,8 +7,11 @@
 
 ## The free camera (F12)
 - F12 alone gives the free camera, labelled EXTERNAL VIEW at the top left (menu string 3701).
-  It starts low over the fore deck looking forward past the bow, and holds its place in the
-  water: the boat drove off at flank and left it behind.
+  It starts above the boat looking forward along it past the bow, level, with the fore
+  casing running down to the bottom of the view and the stem about 10-15° below the horizon
+  (measured on the first frame); it holds its place in the water: the boat drove off at
+  flank and left it behind. Our first start, 3 m above the sea, showed the inside of the
+  hull in a seaway (the owner, 2026-12-13).
 - **Up arrow** moves forward and accelerates with the time held, faster than proportionally:
   0.2 s still over the fore deck; 0.6 s just short of the stem; 0.7 s about a boat's width
   ahead of the bow (the stem about 30-35 m ahead of the start).
