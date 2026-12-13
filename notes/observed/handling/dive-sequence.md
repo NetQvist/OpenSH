@@ -167,6 +167,6 @@ flooding law, diesel changeover), `physics/mod.rs` (`step_vertical`, `step_subma
 `real_handling_response_dive_attitude` (pitch and screws, all sets),
 `real_handling_response_crash_and_blow_angles` (the screenshots; the blow is
 `Command::BlowBallast`, the original's "Emergency Surface" key `E`, "Blow ballast")
-(`src/crates/opensh-sim/tests/real_handling_response.rs`),
+(`src/crates/opensh-sim/tests/it/real_handling_response.rs`),
 `dive_is_refused_during_a_deck_transfer_in_the_packs` (`tests/weapons.rs`);
 `documentation/simulation/README.md`, "The dive sequence".

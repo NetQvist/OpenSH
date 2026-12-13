@@ -81,5 +81,5 @@ once), `physics/model.rs` (`SURFACED_DRAG`, `SURFACED_LOW_SPEED_DRAG`,
 `SURFACED_BOLLARD_SPEED`, `SURFACED_THRUST_EXPONENT`, `MOTOR_POWER_RAMP`),
 `physics/handling.rs` (`SUBMARINE_ASTERN`), `physics/vertical.rs` (`FLOOD_TIME` 13 s,
 `crash_level`, `CRASH_BRAKE_SHARE`); test group `real_handling_response`
-(`src/crates/opensh-sim/tests/real_handling_response.rs`); `documentation/simulation/physics.md`,
+(`src/crates/opensh-sim/tests/it/real_handling_response.rs`); `documentation/simulation/physics.md`,
 "Physics".

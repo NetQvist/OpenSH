@@ -44,5 +44,5 @@
 ## OpenSH use
 `src/crates/opensh-sim/src/physics/params.rs` (`Depths::keel`, `Depths::datum`),
 `src/crates/opensh-sim/src/data.rs` (`model_keel`); test `real_periscope_head_at_periscope_depth`
-(`src/crates/opensh-sim/tests/real_submarines.rs`); `documentation/simulation/depth.md`, "Depth
+(`src/crates/opensh-sim/tests/it/real_submarines.rs`); `documentation/simulation/depth.md`, "Depth
 datum".

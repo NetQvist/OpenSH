@@ -59,9 +59,6 @@ files.
 - **Separate binary only** when a test needs a process of its own: it installs a
   `#[global_allocator]` or measures the whole process (`opensh/tests/real_memory.rs`). Say
   why in its `//!` comment.
-- **opensh-sim** still has one file per area (`tests/<name>.rs`) until its tests move;
-  `tools/local/consolidate_tests.py <src> <crate> --docs` (local helper) moves a crate's
-  files into `tests/it/` and fixes the references in docs and notes.
 
 ## Test output paths
 Cargo runs tests in the package folder. Build output paths from `CARGO_MANIFEST_DIR`

@@ -91,7 +91,7 @@ any other (swaps, loading, refilling from the deck containers); the yearly entri
 none). The original draws the extra torpedoes among the normal reserves on the page.
 Counts (`ForeResIntern` + `ForeResExtra`, aft, deck fore + aft), stock: II 2+0, 0, 0+0; VIIB
 and VIIC 4+2, 1, 1+1; IX 4+2, 2, 5-8 + 2-4; XXI 17+0, 0, 0+0 (table above). OAE and GWX
-(1941 fits, printed by `opensh-sim/tests/real_weapons_page.rs`): as stock except IXB deck 5+3,
+(1941 fits, printed by `opensh-sim/tests/it/real_weapons_page.rs`): as stock except IXB deck 5+3,
 IXD2 4+4 extra and deck 6+4 (both mods); VIIC 4+2 in all three sets.
 
 Per year Y (`Year<y>=<year>`, `NbYears` rows, 1939..1945; later boats start later):

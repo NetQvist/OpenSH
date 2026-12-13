@@ -1,0 +1,59 @@
+//! Integration tests of opensh-sim: one test binary, one module per area
+//! (`instructions/testing.md`, "Layout"). Test paths are `<module>::<test>`; the module
+//! name keeps the file's prefix (`real_<area>`, `gpu_<area>`, `stress_<area>`), which the
+//! nextest filters and `tools/test.py area` rely on.
+
+mod ai;
+mod air;
+mod asw;
+mod attention;
+mod avoid;
+mod battery;
+mod collision;
+mod convoy;
+mod crew;
+mod damage;
+mod damage_control;
+mod electronics;
+mod fire;
+mod guns;
+mod hydrophone;
+mod mission;
+mod mission_script;
+mod periscope;
+mod physics;
+mod pressure;
+mod ram;
+mod real_academy;
+mod real_asw;
+mod real_breakup;
+mod real_combat;
+mod real_crew;
+mod real_damage;
+mod real_damage_control;
+mod real_electronics;
+mod real_fire;
+mod real_gunfire;
+mod real_handling;
+mod real_handling_response;
+mod real_hazards;
+mod real_merchants;
+mod real_missions;
+mod real_save;
+mod real_shelling;
+mod real_submarines;
+mod real_supplies;
+mod real_tdc;
+mod real_torpedoes;
+mod real_units;
+mod real_weapons_page;
+mod sea;
+mod seabed;
+mod sensors;
+mod shelling;
+mod stress_sim;
+mod supplies;
+mod tdc;
+mod tuning;
+mod weapons;
+mod wiring;

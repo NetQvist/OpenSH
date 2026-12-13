@@ -52,7 +52,7 @@ A time is from the shot where the damage line first shows to the shot where the
   realistic repair on, so a class-1 item at 30 % took 18 s and a class-3 item 54 s); on the
   new curve the same items at 30 % take 90 s with realistic repair on, and only small damage
   goes as fast as observed.
-- OpenSH's own run of this set-up (`opensh-sim/tests/real_shelling.rs`, stock, default
+- OpenSH's own run of this set-up (`opensh-sim/tests/it/real_shelling.rs`, stock, default
   realism, four seeds, after the change): the shells damage the bridge items (aerials,
   warning receiver: 60–200 hit points) and the guns, which are repaired 34–270 s after the
   report (one job at a time on the bridge, so a second item waits); none of the items seen

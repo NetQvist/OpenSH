@@ -24,7 +24,7 @@ merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
 
 ## Performance
 
-Measured with `stress_sim_tick_41_units` (`opensh-sim/tests/stress_sim.rs`, release, ignored;
+Measured with `stress_sim_tick_41_units` (`opensh-sim/tests/it/stress_sim.rs`, release, ignored;
 the stock convoy single mission, 41 units, 30 simulated minutes without orders): µs per
 tick for the whole step and per system (`step_probed` with a timing `StepProbe`; the
 simulation itself reads no clock). Budget: 400 µs per tick. Before and after the work below,

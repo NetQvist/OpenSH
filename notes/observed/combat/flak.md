@@ -128,4 +128,4 @@ instead of 4; heavy turrets 30–34 s) and enlarge the flak magazines.
 ## In OpenSH
 
 `documentation/simulation/guns.md`, "Guns" (target choice, AI gunnery); test
-`opensh-sim/tests/real_gunfire.rs`.
+`opensh-sim/tests/it/real_gunfire.rs`.

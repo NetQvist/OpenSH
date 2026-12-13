@@ -100,5 +100,5 @@ from then on at their observed rates.
 `src/crates/opensh-sim/src/physics/orders.rs` (`ACK_HELM` 2.75 s, `ACK_ENGINES` 2.7 s),
 `physics/model.rs` (`THROTTLE_RATE` 2/s, `SURFACED_BOLLARD_SPEED` 3.3 m/s and
 `SURFACED_THRUST_EXPONENT` 1.75 surfaced, `BOLLARD_SPEED` submerged, `MAX_RUDDER` 40°,
-`RUDDER_RATE` 9.7°/s); regression tests `observed_*` in `src/crates/opensh-sim/tests/physics.rs`;
+`RUDDER_RATE` 9.7°/s); regression tests `observed_*` in `src/crates/opensh-sim/tests/it/physics.rs`;
 `documentation/simulation/physics.md`, "Physics".

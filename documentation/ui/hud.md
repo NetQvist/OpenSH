@@ -317,7 +317,7 @@ the sets' own compartment names: 12 boxes, flak half the casing's width below th
 the stern torpedo room opening the lower row with the stern boxes in equal widths, all 44
 men placed (seats included), a man dragged to the flak, casing, bridge, team and an empty
 casing place, and the gunner back below (stills in `tools/local/game/crewlife/`, with
-`stock-crew-page-vs-observed.jpg`). `opensh-sim` `tests/crew.rs`
+`stock-crew-page-vs-observed.jpg`). `opensh-sim` `tests/it/crew.rs`
 `a_man_moved_to_the_casing_crews_the_deck_gun`: one man no crew, two man the deck gun,
 back below unmanned, refused dived.
 Screenshots in `tools/local/ui-hud/`.

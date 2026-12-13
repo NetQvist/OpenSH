@@ -88,7 +88,7 @@ In a rebuild after a one-line change, linking was 72 % of the build's unit time 
 
 `realtest`, after a one-line change in opensh-sim: all test binaries 52–80 s without
 incremental, 6–10 s with; one `area`-sized build (`-p opensh --test it`) 24–46 s → 3–5 s;
-`-p opensh-sim --test real_tdc` 27 s → 2.3 s. Run time of 13 simulation real-data tests:
+`-p opensh-sim --test it real_tdc` 27 s → 2.3 s. Run time of 13 simulation real-data tests:
 63 s either way (sum of per-test best of two). Without incremental, one binary per crate
 rebuilds slower in release (one large crate instead of many small ones in parallel); with
 it, faster. A release build of the game (thin LTO) takes about 2 minutes from cached

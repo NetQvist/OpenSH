@@ -83,4 +83,4 @@ From periscope 50.8 s the camera is above the water. The surfaced boat at 10 kt 
 12.5° up, `PITCH_RATE` 2°/s, `FLOOD_TIME` 10 s, `AIR_BLOW_TIME` 60 s),
 `physics/orders.rs` (`ACK_DEPTH`, `PLANES_DELAY` 6.5 s, `ACK_CRASH`), `physics/model.rs`
 (`SUBMERGED_DRAG`); regression tests `observed_*` in
-`src/crates/opensh-sim/tests/physics.rs`; `documentation/simulation/physics.md`, "Physics".
+`src/crates/opensh-sim/tests/it/physics.rs`; `documentation/simulation/physics.md`, "Physics".

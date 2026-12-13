@@ -175,7 +175,7 @@ without a `Default` use `persist::{save_slice, load_slice, load_option_with}`.
 2. add one line `"<name>" => <SimState field>,` to the `subsystems!` list in
    `opensh-sim/src/save/mod.rs` (section `[sim <name>]`);
 3. test: a unit test with `opensh_sim::save::round_trip(&state.x, &mut fresh.x)` (must be
-   `Ok(None)`), and the real-data group `real_save` (`opensh-sim/tests/real_save.rs`), whose
+   `Ok(None)`), and the real-data group `real_save` (`opensh-sim/tests/it/real_save.rs`), whose
    `differences()` output names every field that did not come back.
 
 **What the simulation sections hold** (the list in `subsystems!`; each `save.rs` says which
@@ -236,7 +236,7 @@ start date.
 
 **Tests.** `opensh-sim` `save::tests` (a synthetic scenario with changing weather saved
 mid-run, restored, run on: identical) and every subsystem's own round trip;
-`opensh-sim/tests/real_save.rs` over the three sets (the escort scenario saved at 360 s with
+`opensh-sim/tests/it/real_save.rs` over the three sets (the escort scenario saved at 360 s with
 the boat at 55-70 m and the escort hunting it; the first single mission with every group
 joined), and `opensh/tests/it/real_saves.rs` through the game's own files (a campaign
 patrol with its traffic, 20 min then 10 min; a single mission; the danger rule). Each

@@ -12,7 +12,7 @@ saved as `searchlights`). The rule is the observed one (`notes/observed/career/c
 | Sweep | Back and forth round the contact's bearing: ± 45° while only vaguely sighted, ± 22° once firmly identified; "firmly identified" is held 20 s (`IDENTIFY_S`, *guess*: the simulation keeps no identification level); one sweep there and back 8 s (*guess*). |
 | Picture | `searchlight::beams(state)`: each burning light's origin (a ship's 10 m above her waterline, a site's 5 m above its ground, *guesses*), direction with the sweep, reach. The game passes them through `CombatView::searchlights` to the renderer (`opensh_render::SearchBeam`): a glare at the lamp, a pale cone (1.5° half-angle, *guess*) fading with distance, ending on the sea or at the reach, and a light where it falls. |
 
-Numbers (`opensh-sim` `tests/real_gunfire.rs`, `real_gunfire_escort_searchlights`): stock 32
+Numbers (`opensh-sim` `tests/it/real_gunfire.rs`, `real_gunfire_escort_searchlights`): stock 32
 of 56 ship classes carry lights (the `BB*` up to 6, destroyers 1–3), OAE 79 of 200, GWX 111
 of 186. A destroyer 1500 m from a surfaced boat at night lights her once her lookouts hold
 her (stock C class 33 s, OAE 27 s, GWX A&B 46 s), never by day. The campaign's land test

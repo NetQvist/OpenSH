@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed for values (parsed by OpenSH); Likely for semantics (property names only) |
-| **Provenance** | OpenSH's own parsers on `assets/{stock,oae,gwx}` (2026-12-12): `opensh_sim::asw::AswLibrary::load` and the real-data group `real_asw` (`src/crates/opensh-sim/tests/real_asw.rs`); controller trees from `opensh-assets`' `.sim`/`.dat` reader, unit fits from `opensh_assets::unit::select_equipment`. Cross-read with `../rules/sensors.md`, `../rules/sim.md`, `../rules/damage-zones.md` and the manual (`notes/manual/enemy-threats.md`). |
+| **Provenance** | OpenSH's own parsers on `assets/{stock,oae,gwx}` (2026-12-12): `opensh_sim::asw::AswLibrary::load` and the real-data group `real_asw` (`src/crates/opensh-sim/tests/it/real_asw.rs`); controller trees from `opensh-assets`' `.sim`/`.dat` reader, unit fits from `opensh_assets::unit::select_equipment`. Cross-read with `../rules/sensors.md`, `../rules/sim.md`, `../rules/damage-zones.md` and the manual (`notes/manual/enemy-threats.md`). |
 | **Files** | `data/Library/AI_Sensors.dat`, `Sensors.dat`, `DepthCharges.sim/.dat`, `DC_R_KG.sim/.dat`, `DC_X_H.sim/.dat`, `Bombs.sim`; unit folders' `.sns` and `.eqp`. |
 
 ## Acoustic sets (stock)
