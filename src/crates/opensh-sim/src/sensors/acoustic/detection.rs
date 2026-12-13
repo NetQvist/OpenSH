@@ -1,0 +1,523 @@
+//! Hydrophone and sonar detection per tick ([`update`]): a per-unit precompute, then for each
+//! listener a hydrophone pass and a sonar pass over every target, and the tracks (part of
+//! [`super`]).
+
+use super::*;
+
+/// Per-tick values every listener's passes read ([`update`]): the sea, the player, and
+/// per unit its contact class, operators, sensor factors and what it presents as a target.
+pub(super) struct Hearing {
+    tick: Tick,
+    n: usize,
+    env: SensorEnvironment,
+    /// `env` without the sea, for the player's sets when `RealisticSensors` is off.
+    calm: SensorEnvironment,
+    player: Option<UnitId>,
+    classes: Vec<ContactClass>,
+    operators: Vec<f64>,
+    factors: crate::sensors::factors::AcousticFactors,
+    floors: Vec<Option<f64>>,
+    boats: Vec<bool>,
+    ai: Vec<bool>,
+    realistic: bool,
+    disturbance_time: f64,
+    deaf: Vec<bool>,
+    seed: u64,
+    /// Body, hull, keel depth and radiated noise of every unit that can be heard.
+    targets: Vec<Option<(Body, HullProfile, f64, f64)>>,
+    /// Target velocities (horizontal, m/s) for the tracks.
+    velocities: Vec<DVec3>,
+}
+
+/// The per-tick precompute of [`update`].
+pub(super) fn hearing(state: &SimState) -> Hearing {
+    let tick = state.tick;
+    let n = state.units.len();
+    let mut env = state.sensors.environment;
+    if let Some(s) = state.sea.douglas_sea_state() {
+        env.sea_state = s;
+    }
+    let player = state.player();
+    let classes: Vec<ContactClass> = state
+        .ids()
+        .map(|id| contact_class(state.class_of(id)))
+        .collect();
+    // The radio room's efficiency (1.0 without a crew) scales both sets' ranges.
+    let operators: Vec<f64> = state
+        .ids()
+        .map(|id| crate::crew::efficiency(state, id, crate::crew::System::Hydrophone))
+        .collect();
+    // Radiated noise of every unit (snorkel diesels, pumps).
+    let noises: Vec<f64> = state
+        .ids()
+        .map(|id| {
+            let dims = state.damage.hull(id);
+            let keel = keel_depth(&state.bodies[id.index()], dims.as_ref());
+            unit_noise(state, id, keel)
+        })
+        .collect();
+    // The data set's sensor factors (`factors`: year, near the surface, shallow water,
+    // thermal layers; stock none) and the sea floor under each boat they need.
+    let factors = crate::sensors::factors::acoustic(state);
+    let floors: Vec<Option<f64>> = state
+        .bodies
+        .iter()
+        .zip(&state.units)
+        .map(|(b, u)| {
+            (factors.shallow_water.is_some() && u.kind == UnitKind::Submarine)
+                .then(|| state.seabed.depth_at(b.position.x, b.position.z))
+                .flatten()
+        })
+        .collect();
+    let boats: Vec<bool> = state
+        .units
+        .iter()
+        .map(|u| u.kind == UnitKind::Submarine)
+        .collect();
+    let ai: Vec<bool> = state.units.iter().map(|u| !u.player).collect();
+    // `RealisticSensors` off: the player's hydrophone and sonar are not limited by the sea
+    // or their own speed (`documentation/simulation/sensors.md`, "Realistic sensors").
+    let realistic = state.realism.realistic_sensors;
+    let calm = SensorEnvironment {
+        sea_state: 0.0,
+        ..env
+    };
+    // The data set's tuning (`tuning`): disturbance time, deaf hydrophone on the snorkel.
+    let disturbance_time = state.tuning.disturbance_time;
+    let deaf: Vec<bool> = (0..n)
+        .map(|o| {
+            state.tuning.hydrophone_deaf_on_snorkel && state.physics.snorkelling(UnitId(o as u32))
+        })
+        .collect();
+    let seed = state.seed;
+    // Per-unit values needed as targets.
+    let targets: Vec<Option<(Body, HullProfile, f64, f64)>> = (0..n)
+        .map(|t| {
+            let info = &state.units[t];
+            if !info.alive || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft) {
+                return None;
+            }
+            let id = UnitId(t as u32);
+            let dims = state.damage.hull(id)?;
+            let body = state.bodies[t];
+            let keel = keel_depth(&body, Some(&dims));
+            Some((body, dims, keel, noises[t]))
+        })
+        .collect();
+    let velocities: Vec<DVec3> = state.bodies.iter().map(|b| b.forward() * b.speed).collect();
+    Hearing {
+        tick,
+        n,
+        env,
+        calm,
+        player,
+        classes,
+        operators,
+        factors,
+        floors,
+        boats,
+        ai,
+        realistic,
+        disturbance_time,
+        deaf,
+        seed,
+        targets,
+        velocities,
+    }
+}
+
+/// One listening unit this tick: its body and keel depth, whether its own position is
+/// disturbed, and the sea and own speed its sets work in (`unlimited`: the player's sets
+/// without `RealisticSensors`).
+pub(super) struct Listener<'a> {
+    o: usize,
+    observer: UnitId,
+    ob: Body,
+    okeel: f64,
+    disturbed: bool,
+    unlimited: bool,
+    env: &'a SensorEnvironment,
+    speed: f64,
+}
+
+/// Runs hydrophone and sonar detection and the pinging reports (after visual detection).
+pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    let h = hearing(state);
+    let (tick, n, player) = (h.tick, h.n, h.player);
+    let acoustic = &mut state.sensors.acoustic;
+    // Decoys in the water may be taken for the boat that launched them (`decoy`).
+    let decoys = &state.sensors.decoys;
+    let mut taken: Vec<(UnitId, u32)> = Vec::new();
+    acoustic
+        .disturbances
+        .retain(|(_, t)| (tick.0.saturating_sub(t.0)) as f64 * DT <= h.disturbance_time);
+    let cfg = acoustic.config.clone();
+    for o in 0..n {
+        let observer = UnitId(o as u32);
+        for table in [&mut acoustic.hydro[o], &mut acoustic.sonar[o]] {
+            if table.len() < n {
+                table.resize(n, Track::default());
+            }
+        }
+        let alive = state.units[o].alive
+            && !matches!(state.units[o].kind, UnitKind::Torpedo | UnitKind::Aircraft);
+        let Some((ob, _, okeel, _)) = h.targets[o] else {
+            drop_all(
+                &mut acoustic.hydro[o],
+                observer,
+                tick,
+                alive,
+                cfg.hydrophone_decay,
+                events,
+            );
+            drop_all(
+                &mut acoustic.sonar[o],
+                observer,
+                tick,
+                alive,
+                cfg.sonar_decay,
+                events,
+            );
+            continue;
+        };
+        let disturbed = acoustic.disturbed(ob.position, tick, h.disturbance_time);
+        let unlimited = !h.ai[o] && !h.realistic;
+        let (env, speed) = if unlimited {
+            (&h.calm, 0.0)
+        } else {
+            (&h.env, ob.speed)
+        };
+        let l = Listener {
+            o,
+            observer,
+            ob,
+            okeel,
+            disturbed,
+            unlimited,
+            env,
+            speed,
+        };
+        let hhealth = state.damage.system_health(observer, BoatSystem::Hydrophone) * h.operators[o];
+        hydrophone_pass(&h, &cfg, acoustic, decoys, &l, hhealth, events);
+        let shealth = state.damage.system_health(observer, BoatSystem::Sonar) * h.operators[o];
+        sonar_pass(&h, &cfg, acoustic, decoys, &l, shealth, &mut taken);
+        // "Enemy is pinging us": the player hears an active sonar in range.
+        let sset = active_sonar(acoustic, o, okeel);
+        if let (Some(set), Some(p)) = (sset, player)
+            && p != observer
+            && hostile(state.units[o].side, state.units[p.index()].side)
+            && let Some((pb, ..)) = h.targets[p.index()]
+            && horizontal_hypot(pb.position - ob.position) <= set.max_range * PING_HEARD_FACTOR
+            && acoustic.last_pinged[p.index()]
+                .is_none_or(|t| (tick.0 - t.0) as f64 * DT >= PING_REPORT_INTERVAL)
+        {
+            acoustic.last_pinged[p.index()] = Some(tick);
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::Pinged {
+                    by: observer,
+                    target: p,
+                },
+            });
+        }
+    }
+    for (observer, decoy) in taken {
+        state.sensors.decoys.note_taken(observer, decoy, tick);
+    }
+}
+
+/// Unit `o`'s sonar when it is pinging and at a depth it works at.
+pub(super) fn active_sonar(acoustic: &AcousticState, o: usize, okeel: f64) -> Option<&AcousticSet> {
+    acoustic.sonars[o]
+        .as_ref()
+        .filter(|s| acoustic.sonar_active[o] && listening(s, okeel))
+}
+
+/// The hydrophone pass of one listener over every target: detection (or a decoy's lure),
+/// the track, and the player's sound-contact reports.
+pub(super) fn hydrophone_pass(
+    h: &Hearing,
+    cfg: &AcousticConfig,
+    acoustic: &mut AcousticState,
+    decoys: &crate::sensors::decoy::DecoyState,
+    l: &Listener,
+    hhealth: f64,
+    events: &mut Vec<SimEvent>,
+) {
+    let (tick, n, player, seed) = (h.tick, h.n, h.player, h.seed);
+    let any_decoys = !decoys.decoys().is_empty();
+    let (o, observer, ob, okeel) = (l.o, l.observer, l.ob, l.okeel);
+    let hset = acoustic.hydrophones[o]
+        .as_ref()
+        .filter(|s| !h.deaf[o] && listening(s, okeel));
+    // No range beats the set's own (`hydrophone_range`: every other factor ≤ 1).
+    let hreach = hset.map_or(0.0, |s| s.max_range * cfg.hydrophone.range_factor);
+    for t in 0..n {
+        let det = hset.filter(|_| t != o && !l.disturbed).and_then(|set| {
+            let (tb, _, tk, noise) = h.targets[t]?;
+            if beyond(&ob, &tb, hreach) {
+                return None;
+            }
+            if acoustic.disturbed(tb.position, tick, h.disturbance_time) {
+                return None;
+            }
+            let g = geometry(&ob, okeel, &tb, tk);
+            if !covers(set, &g, tk) {
+                return None;
+            }
+            let (fh, _) = if l.unlimited {
+                (1.0, 1.0)
+            } else {
+                h.factors
+                    .ranges(h.ai[o], h.boats[t], okeel, tk, h.floors[t])
+            };
+            let r = hydrophone_range(cfg, l.env, set, l.speed, noise, hhealth) * fh;
+            let real = acoustic_detection_time(&cfg.hydrophone, g.range, r)
+                .map(|time| (time, tb.position, h.velocities[t]));
+            if !any_decoys {
+                return real;
+            }
+            // The bubbling can, heard as the boat for a few seconds.
+            let query = crate::sensors::decoy::LureQuery {
+                seed,
+                tick,
+                observer,
+                observer_position: ob.position,
+                target: UnitId(t as u32),
+                target_position: tb.position,
+                boat_echo: echo_area(&h.targets[t]?.1, tb.heading, g.bearing),
+                sonar: false,
+            };
+            let lure = decoys.lure(&query, |d| {
+                let dg = geometry(&ob, okeel, &decoy_body(d), -d.position.y);
+                covers(set, &dg, -d.position.y)
+                    .then(|| acoustic_detection_time(&cfg.hydrophone, dg.range, r))
+                    .flatten()
+            });
+            lure.map(|l| (l.time, l.position, l.velocity)).or(real)
+        });
+        let gained = track_step(
+            &mut acoustic.hydro[o][t],
+            det,
+            tick,
+            &cfg.hydrophone,
+            cfg.hydrophone_decay,
+        );
+        if gained && Some(observer) == player {
+            let view = describe(
+                cfg,
+                h.classes[t],
+                &ob,
+                UnitId(t as u32),
+                &acoustic.hydro[o][t],
+            );
+            acoustic.reports.insert(
+                (observer.0, t as u32),
+                (view.speed, view.closing, view.range, tick),
+            );
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::SoundContact {
+                    observer,
+                    contact: view,
+                },
+            });
+        } else if Some(observer) == player && acoustic.hydro[o][t].held {
+            // Re-report a held contact whose description changed.
+            let view = describe(
+                cfg,
+                h.classes[t],
+                &ob,
+                UnitId(t as u32),
+                &acoustic.hydro[o][t],
+            );
+            let key = (observer.0, t as u32);
+            let changed = acoustic.reports.get(&key).is_none_or(|&(s, c, r, at)| {
+                (s, c, r) != (view.speed, view.closing, view.range)
+                    && (tick.0 - at.0) as f64 * DT >= REPORT_INTERVAL
+            });
+            if changed {
+                acoustic
+                    .reports
+                    .insert(key, (view.speed, view.closing, view.range, tick));
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::SoundContact {
+                        observer,
+                        contact: view,
+                    },
+                });
+            }
+        }
+    }
+}
+
+/// The active-sonar pass of one listener over every target: detection (or a decoy's echo
+/// taken for the boat, noted in `taken`) and the track.
+pub(super) fn sonar_pass(
+    h: &Hearing,
+    cfg: &AcousticConfig,
+    acoustic: &mut AcousticState,
+    decoys: &crate::sensors::decoy::DecoyState,
+    l: &Listener,
+    shealth: f64,
+    taken: &mut Vec<(UnitId, u32)>,
+) {
+    let (tick, seed) = (h.tick, h.seed);
+    let any_decoys = !decoys.decoys().is_empty();
+    let (o, observer, ob, okeel) = (l.o, l.observer, l.ob, l.okeel);
+    let sset = acoustic.sonars[o]
+        .as_ref()
+        .filter(|s| acoustic.sonar_active[o] && listening(s, okeel));
+    // `sonar_range` never exceeds the set's own.
+    let sreach = sset.map_or(0.0, |s| s.max_range * cfg.sonar.range_factor);
+    for (t, target) in h.targets.iter().enumerate() {
+        let det = sset.filter(|_| t != o && !l.disturbed).and_then(|set| {
+            let (tb, td, tk, _) = (*target)?;
+            if beyond(&ob, &tb, sreach) {
+                return None;
+            }
+            if acoustic.disturbed(tb.position, tick, h.disturbance_time) {
+                return None;
+            }
+            let g = geometry(&ob, okeel, &tb, tk);
+            if !covers(set, &g, tk) {
+                return None;
+            }
+            let (_, fs) = if l.unlimited {
+                (1.0, 1.0)
+            } else {
+                h.factors
+                    .ranges(h.ai[o], h.boats[t], okeel, tk, h.floors[t])
+            };
+            let r = sonar_range(
+                cfg,
+                l.env,
+                set,
+                l.speed,
+                echo_area(&td, tb.heading, g.bearing),
+                shealth,
+            ) * fs;
+            let real = acoustic_detection_time(&cfg.sonar, g.range, r)
+                .map(|time| (time, tb.position, h.velocities[t]));
+            if !any_decoys {
+                return real;
+            }
+            // A decoy's echo taken for the boat (`decoy`).
+            let query = crate::sensors::decoy::LureQuery {
+                seed,
+                tick,
+                observer,
+                observer_position: ob.position,
+                target: UnitId(t as u32),
+                target_position: tb.position,
+                boat_echo: echo_area(&td, tb.heading, g.bearing),
+                sonar: true,
+            };
+            let lure = decoys.lure(&query, |d| {
+                let dg = geometry(&ob, okeel, &decoy_body(d), -d.position.y);
+                if !covers(set, &dg, -d.position.y) {
+                    return None;
+                }
+                let dr = sonar_range(cfg, &h.env, set, ob.speed, d.surface, shealth);
+                acoustic_detection_time(&cfg.sonar, dg.range, dr)
+            });
+            match lure {
+                Some(l) => {
+                    taken.push((observer, l.decoy));
+                    Some((l.time, l.position, l.velocity))
+                }
+                None => real,
+            }
+        });
+        track_step(
+            &mut acoustic.sonar[o][t],
+            det,
+            tick,
+            &cfg.sonar,
+            cfg.sonar_decay,
+        );
+    }
+}
+
+/// A decoy as a body for the acoustic geometry (no heading, no speed).
+pub(super) fn decoy_body(d: &crate::sensors::decoy::Decoy) -> Body {
+    Body {
+        position: d.position,
+        ..Body::default()
+    }
+}
+
+/// True when `target` lies horizontally farther from `listener` than `reach` (m), with a
+/// margin for rounding: a cheap test before the exact geometry (`reach` ≤ 0: always).
+pub(super) fn beyond(listener: &Body, target: &Body, reach: f64) -> bool {
+    let d = target.position - listener.position;
+    let b = reach * (1.0 + 1.0e-6) + 1.0e-6;
+    !(reach > 0.0 && d.x * d.x + d.z * d.z <= b * b)
+}
+
+/// Advances one track with a detection (time to detect, position, velocity) or none;
+/// returns true when the contact is gained this tick.
+pub(super) fn track_step(
+    track: &mut Track,
+    det: Option<(f64, DVec3, DVec3)>,
+    tick: Tick,
+    f: &AcousticFamily,
+    decay: f64,
+) -> bool {
+    match det {
+        Some((time, position, velocity)) => {
+            track.last_seen = tick;
+            track.last_position = position;
+            track.last_velocity = velocity;
+            if !track.held {
+                let bonus = track
+                    .lost_at
+                    .is_some_and(|l| (tick.0 - l.0) as f64 * DT <= f.tracking_decay);
+                let rate = if bonus { f.tracking_modifier } else { 1.0 };
+                track.progress += rate * DT / time;
+                if track.progress >= 1.0 {
+                    track.held = true;
+                    track.progress = 0.0;
+                    return true;
+                }
+            }
+            false
+        }
+        None => {
+            // A ping heard (progress 1 set by `manual_ping`) makes a contact on the
+            // sender's last position.
+            if !track.held && track.progress >= 1.0 {
+                track.held = true;
+                track.progress = 0.0;
+                track.last_seen = tick;
+                return true;
+            }
+            // Progress fades over one base detection time (sweeps and turns interrupt an
+            // acoustic contact without losing what was built; *guess*).
+            track.progress = (track.progress - DT / f.detection_time.max(DT)).max(0.0);
+            if track.held && (tick.0 - track.last_seen.0) as f64 * DT >= decay {
+                track.held = false;
+                track.lost_at = Some(tick);
+            }
+            false
+        }
+    }
+}
+
+pub(super) fn drop_all(
+    row: &mut [Track],
+    _observer: UnitId,
+    tick: Tick,
+    alive: bool,
+    decay: f64,
+    _events: &mut [SimEvent],
+) {
+    for t in row.iter_mut() {
+        t.progress = 0.0;
+        if t.held && (!alive || (tick.0 - t.last_seen.0) as f64 * DT >= decay) {
+            t.held = false;
+            t.lost_at = Some(tick);
+        }
+    }
+}

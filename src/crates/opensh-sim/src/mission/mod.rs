@@ -384,9 +384,11 @@ pub fn build_scenario(
                 .any(|u| spawn_targets.contains(u.name.as_str()));
         let ids = spawner.spawn(
             &mut state,
-            units,
-            command,
-            event_spawned,
+            SpawnGroup {
+                units,
+                command,
+                event_spawned,
+            },
             &mut report,
             &mut load_class,
             &mut load_fit,
@@ -468,21 +470,32 @@ struct Spawner {
     named: Vec<(String, UnitId)>,
 }
 
+/// What [`Spawner::spawn`] spawns: a group's units with its command unit's index (or one
+/// single unit, no command), and whether a spawn event of the mission names the group or
+/// one of its units (an [`UNTIL_SPAWNED_MIN`] delay holds only those).
+#[derive(Clone, Copy)]
+struct SpawnGroup<'a> {
+    units: &'a [MisUnit],
+    command: Option<usize>,
+    event_spawned: bool,
+}
+
 impl Spawner {
-    /// Spawns `units` (a group with its command unit index, or one single unit); returns the
-    /// new ids in order. `event_spawned`: a spawn event of the mission names the group or
-    /// one of its units (an [`UNTIL_SPAWNED_MIN`] delay holds only those).
-    #[allow(clippy::too_many_arguments)]
+    /// Spawns a group's `units` (with its command unit index, or one single unit); returns
+    /// the new ids in order.
     fn spawn(
         &mut self,
         state: &mut SimState,
-        units: &[MisUnit],
-        command: Option<usize>,
-        event_spawned: bool,
+        group: SpawnGroup,
         report: &mut LoadReport,
         load_class: &mut impl FnMut(&str) -> Result<UnitClass, DataError>,
         load_fit: &mut impl FnMut(&str) -> Option<SubmarineFit>,
     ) -> Vec<UnitId> {
+        let SpawnGroup {
+            units,
+            command,
+            event_spawned,
+        } = group;
         let origin = self.origin;
         let leader = command.and_then(|i| units.get(i));
         // A group waits with its command unit: in the data only the command unit of a
@@ -682,9 +695,11 @@ pub fn spawn_group(
     let mut report = LoadReport::default();
     let ids = spawner.spawn(
         state,
-        &group.units,
-        Some(group.command_index()),
-        true,
+        SpawnGroup {
+            units: &group.units,
+            command: Some(group.command_index()),
+            event_spawned: true,
+        },
         &mut report,
         &mut |name| catalog.load(vfs, name),
         &mut |name| submarine_fit(vfs, name, year),

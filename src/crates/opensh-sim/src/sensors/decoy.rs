@@ -120,6 +120,21 @@ struct Row {
     last: Option<Tick>,
 }
 
+/// What [`DecoyState::lure`] is asked about: the seed and tick, the listening unit and
+/// where it is, the boat it listens for and where she is, her echo area (the chance a
+/// decoy fools the escort), and whether the sensor is a sonar (else a hydrophone).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LureQuery {
+    pub seed: u64,
+    pub tick: Tick,
+    pub observer: UnitId,
+    pub observer_position: DVec3,
+    pub target: UnitId,
+    pub target_position: DVec3,
+    pub boat_echo: f64,
+    pub sonar: bool,
+}
+
 /// Launchers (one row per unit) and the decoys in the water (part of `SensorState`).
 #[derive(Debug, Clone, Default)]
 pub struct DecoyState {
@@ -193,19 +208,21 @@ impl DecoyState {
     /// The decoy of `target` that `observer`'s sonar (or hydrophone) takes for the boat
     /// now, if any: the nearest live decoy the sensor detects (`detect` gives its
     /// detection time) that the escort is fooled by (see the module docs).
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn lure(
         &self,
-        seed: u64,
-        tick: Tick,
-        observer: UnitId,
-        observer_position: DVec3,
-        target: UnitId,
-        target_position: DVec3,
-        boat_echo: f64,
-        sonar: bool,
+        q: &LureQuery,
         mut detect: impl FnMut(&Decoy) -> Option<f64>,
     ) -> Option<Lure> {
+        let LureQuery {
+            seed,
+            tick,
+            observer,
+            observer_position,
+            target,
+            target_position,
+            boat_echo,
+            sonar,
+        } = *q;
         let d = target_position - observer_position;
         if d.x.hypot(d.z) <= OVERHEAD_RANGE {
             return None;

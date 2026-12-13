@@ -2,7 +2,9 @@
 
 ## Weapons
 
-Module `weapons` (`src/crates/opensh-sim/src/weapons/`: `mod.rs` table, orders and tick;
+Module `weapons` (`src/crates/opensh-sim/src/weapons/`: `mod.rs` table and queries;
+`launcher.rs` tubes and reloads; `transfer.rs` deck transfers and reload rates; `launch.rs`
+orders, doors and the shot; `flight.rs` the tick (launchers, each torpedo's run and outcome);
 `run.rs` torpedo motion and hull test; `pattern.rs` run programmes; `load.rs` data).
 Straight runners, FaT ladder and LuT zig-zag patterns, and acoustic homing (see
 "Programmes" below). Values marked *(guess)* are not in the data, the manual or history;

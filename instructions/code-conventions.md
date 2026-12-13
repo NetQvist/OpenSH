@@ -28,6 +28,12 @@ Existing oversized files are split by the structure refactor; do not add to them
   as in `hazards/tests.rs`, `weather/tests.rs`, `save/tests.rs`.
 - A function over about 120 lines is split.
 - More than 7 parameters: pass a context struct instead.
+- Splitting a module: the parent keeps its state types and the tick; child files take one
+  step each (`use super::*;`, `pub(super)` for what siblings call), and the parent
+  re-exports them (`pub use child::*;`) so public paths stay. A long per-tick function
+  becomes named steps sharing a small context struct (`physics/vertical_step.rs`,
+  `sensors/acoustic/detection.rs`, `asw/escort/think.rs`); keep the evaluation order and
+  the floating-point expressions unchanged.
 
 ## Modern techniques (defaults)
 - Data-oriented: contiguous `Vec`s of plain structs, indices/handles instead of pointer

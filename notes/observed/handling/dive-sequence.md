@@ -161,8 +161,9 @@ after `;` is a comment).
 
 ## OpenSH use
 `src/crates/opensh-sim/src/physics/dive.rs` (plane rates, bow planes' unfolding, dive tank,
-flooding law, diesel changeover), `physics/mod.rs` (`step_vertical`, `step_submarine`),
-`physics/vertical.rs` (`MAX_DEPTH_RATE`), `guns/mod.rs` (`defer_dives`); tests
+flooding law, diesel changeover), `physics/vertical_step.rs` (`step_vertical`),
+`physics/step.rs` (`step_submarine`), `physics/vertical.rs` (`MAX_DEPTH_RATE`),
+`guns/dives.rs` (`defer_dives`); tests
 `real_handling_response_dive_sequence`, `real_handling_response_depth` (P at slow),
 `real_handling_response_dive_attitude` (pitch and screws, all sets),
 `real_handling_response_crash_and_blow_angles` (the screenshots; the blow is

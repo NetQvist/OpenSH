@@ -1,0 +1,325 @@
+//! Hit collection: this tick's explosions and torpedo hits turned into hits with distance
+//! falloff, and the collision and seabed hits (part of [`super`]).
+
+use super::*;
+
+/// Effective charge of an explosion of `strength` at `distance` metres from a hull:
+/// full within [`CONTACT_RADIUS`], falling with the square of the distance, zero below
+/// [`MIN_EFFECT`].
+pub fn explosion_effect(strength: f64, distance: f64) -> f64 {
+    let d = distance.max(CONTACT_RADIUS);
+    let e = strength * (CONTACT_RADIUS / d).powi(2);
+    if e < MIN_EFFECT { 0.0 } else { e }
+}
+
+/// Where a point lies relative to a hull: distance to the hull box, and the nearest box
+/// point's coordinates along (forward +) and across (starboard +) the hull.
+pub(super) fn hull_relation(body: &Body, dims: &HullProfile, point: DVec3) -> (f64, f64, f64) {
+    let fwd = body.forward();
+    let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+    let rel = point - body.position;
+    let local = DVec3::new(rel.dot(fwd), rel.y, rel.dot(right));
+    let clamped = DVec3::new(
+        local.x.clamp(-dims.length / 2.0, dims.length / 2.0),
+        local.y.clamp(-dims.draft, dims.freeboard()),
+        local.z.clamp(-dims.beam / 2.0, dims.beam / 2.0),
+    );
+    ((local - clamped).length(), clamped.x, clamped.z)
+}
+
+/// One hit to apply: target, where, effective charge, contact or not, and whether it is a
+/// depth-charge shock.
+pub(super) struct Hit {
+    pub(super) unit: UnitId,
+    pub(super) position: DVec3,
+    pub(super) charge: f64,
+    pub(super) contact: bool,
+    pub(super) shock: bool,
+}
+
+/// Effective charge of a depth charge of `strength` at `distance` metres from a hull: the
+/// falloff of [`explosion_effect`], zero beyond the charge's `explosion_range` (data).
+pub fn depth_charge_effect(strength: f64, distance: f64, range: f64) -> f64 {
+    if distance > range {
+        0.0
+    } else {
+        explosion_effect(strength, distance)
+    }
+}
+
+/// Turns this tick's `TorpedoHit` and `Explosion` events into hits. A torpedo hit takes the
+/// charge of the explosion at its position (within 2 m) and that explosion then spares the
+/// hit unit; other units get the explosion with distance falloff.
+pub(super) fn collect_hits(state: &SimState, events: &[SimEvent]) -> Vec<Hit> {
+    let now: Vec<&SimEventKind> = events
+        .iter()
+        .filter(|e| e.tick == state.tick)
+        .map(|e| &e.kind)
+        .collect();
+    let explosions: Vec<(DVec3, f64)> = now
+        .iter()
+        .filter_map(|k| match k {
+            SimEventKind::Explosion { position, strength } => Some((*position, *strength)),
+            _ => None,
+        })
+        .collect();
+    let mut spared: Vec<(usize, UnitId)> = Vec::new();
+    let mut hits = Vec::new();
+    for kind in &now {
+        if let SimEventKind::TorpedoHit {
+            torpedo,
+            target,
+            position,
+        } = kind
+        {
+            let matched = explosions
+                .iter()
+                .position(|(p, _)| p.distance(*position) <= 2.0);
+            let warhead = match state
+                .units
+                .get(torpedo.index())
+                .map(|_| state.class_of(*torpedo))
+            {
+                Some(UnitClass {
+                    params: ClassParams::Torpedo(t),
+                    ..
+                }) if t.impulse > 0.0 => t.impulse,
+                _ => DEFAULT_TORPEDO_CHARGE,
+            };
+            let charge = matched.map_or(warhead, |i| explosions[i].1);
+            if let Some(i) = matched {
+                spared.push((i, *target));
+            }
+            hits.push(Hit {
+                unit: *target,
+                position: *position,
+                charge,
+                contact: true,
+                shock: false,
+            });
+        }
+    }
+    // Depth charges: their damage comes from the charge's damage record and the rolled
+    // effect (`asw::Detonation`), never from the impulse of the `Explosion`.
+    let detonations = state.asw.detonations().to_vec();
+    for (i, (position, strength)) in explosions.iter().enumerate() {
+        let dc = shock_record(state, &detonations, *position);
+        for id in state.ids() {
+            if !state.units[id.index()].alive || spared.contains(&(i, id)) {
+                continue;
+            }
+            let Some(hull) = state.damage.rows[id.index()].hull else {
+                continue;
+            };
+            let (distance, ..) = hull_relation(&state.bodies[id.index()], &hull.dims, *position);
+            let charge = match dc {
+                Some((effect, record, _)) if hull.submarine => {
+                    boat_depth_charge_damage(effect, &record, distance)
+                }
+                Some((effect, _, range)) => ship_depth_charge_effect(effect, distance, range),
+                None => explosion_effect(*strength, distance),
+            };
+            if charge > 0.0 {
+                hits.push(Hit {
+                    unit: id,
+                    position: *position,
+                    charge,
+                    contact: distance <= CONTACT_RADIUS,
+                    shock: dc.is_some(),
+                });
+            }
+        }
+    }
+    hits
+}
+
+/// The rolled effect, damage record and range of this tick's depth charge (or mine,
+/// `hazards`, which carries a record like a depth charge's) going off at `position`.
+pub(super) fn shock_record(
+    state: &SimState,
+    detonations: &[crate::asw::Detonation],
+    position: DVec3,
+) -> Option<(f64, crate::guns::data::AmmoDamage, f64)> {
+    detonations
+        .iter()
+        .find(|d| d.position.distance(position) <= 0.5)
+        .map(|d| (d.effect, d.damage, d.range))
+        .or_else(|| {
+            state
+                .hazards
+                .blasts()
+                .iter()
+                .find(|b| b.position.distance(position) <= 0.5)
+                .map(|b| (b.effect, b.damage, b.damage.max_radius))
+        })
+}
+
+/// Distance (m) from `point` to the nearest part of each of a hull's `n` compartments:
+/// equal lengths along the hull, stern first, the hull's beam and height (the compartment
+/// boxes of [`hull_relation`]).
+pub(super) fn compartment_distances(
+    body: &Body,
+    dims: &HullProfile,
+    n: usize,
+    point: DVec3,
+) -> Vec<f64> {
+    let fwd = body.forward();
+    let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+    let rel = point - body.position;
+    let local = DVec3::new(rel.dot(fwd), rel.y, rel.dot(right));
+    let seg = dims.length / n.max(1) as f64;
+    (0..n)
+        .map(|c| {
+            let x0 = -dims.length / 2.0 + seg * c as f64;
+            let clamped = DVec3::new(
+                local.x.clamp(x0, x0 + seg),
+                local.y.clamp(-dims.draft, dims.freeboard()),
+                local.z.clamp(-dims.beam / 2.0, dims.beam / 2.0),
+            );
+            (local - clamped).length()
+        })
+        .collect()
+}
+
+/// Damage from a collision (`collision`): a non-explosive contact hit of `charge` at
+/// `position` (hit points and a breach as for a charge, no critical roll). Emits
+/// `Damaged`.
+pub(crate) fn collision_hit(
+    state: &mut SimState,
+    unit: UnitId,
+    position: DVec3,
+    charge: f64,
+    salt: u64,
+    events: &mut Vec<SimEvent>,
+) {
+    if state.damage.rows[unit.index()].hull.is_none() || charge <= 0.0 {
+        return;
+    }
+    let hit = Hit {
+        unit,
+        position,
+        charge,
+        contact: false,
+        shock: false,
+    };
+    apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);
+    events.push(SimEvent {
+        tick: state.tick,
+        kind: SimEventKind::Damaged {
+            unit,
+            integrity: state.damage.integrity(unit),
+        },
+    });
+}
+
+/// What a boat's contact with the sea floor does to one compartment (`seabed`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct SeabedBlow<'a> {
+    /// Compartment index (stern first).
+    pub compartment: usize,
+    /// Charge units against the hull's hit points and the compartment's structure (not its
+    /// equipment inside: the keel and the pressure hull take it).
+    pub structure: f64,
+    /// Systems whose gear outside the hull (planes, rudder, screws) is hit, if hosted in
+    /// this compartment.
+    pub systems: &'a [BoatSystem],
+    /// Charge units against each item of `systems`.
+    pub external: f64,
+    /// New leak (m³/s at 50 m; the crew can stop it).
+    pub leak: f64,
+    /// New breach (m³/s at 50 m; not sealed at sea).
+    pub breach: f64,
+}
+
+/// A submarine hits the sea floor (`seabed`): structure, outside gear, leaks and breaches
+/// of one compartment (`SeabedBlow`). A hull past its hit points breaks. Emits
+/// `CompartmentDestroyed`, `SystemDamaged`, `EquipmentDamaged` and `Leak` as other hits do;
+/// the caller sends the one `Damaged`. Live submarines only.
+pub(crate) fn seabed_hit(
+    state: &mut SimState,
+    unit: UnitId,
+    blow: &SeabedBlow,
+    events: &mut Vec<SimEvent>,
+) {
+    let i = unit.index();
+    if !state.units.get(i).is_some_and(|u| u.alive) {
+        return;
+    }
+    let Some(hull) = state.damage.rows[i].hull.filter(|h| h.submarine) else {
+        return;
+    };
+    let tick = state.tick;
+    let row = &mut state.damage.rows[i];
+    let c = blow.compartment.min(hull.compartments.saturating_sub(1));
+    if c >= row.zone_damage.len() {
+        return;
+    }
+    row.damage += blow.structure.max(0.0);
+    row.zone_damage[c] += blow.structure.max(0.0);
+    let zone = *row.zone(c);
+    if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
+        row.destroyed[c] = true;
+        row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::CompartmentDestroyed {
+                unit,
+                compartment: c as u8,
+            },
+        });
+    }
+    if blow.external > 0.0 {
+        let mut hit_systems: Vec<BoatSystem> = Vec::new();
+        for k in 0..row.equipment.len() {
+            let Some(system) = row.equipment[k].system else {
+                continue;
+            };
+            if !blow.systems.contains(&system)
+                || equipment::host_index(row.equipment[k].location) != Some(c)
+                || row.item_destroyed[k]
+            {
+                continue;
+            }
+            let cap = row.equipment[k].hit_points * ZONE_HP_SCALE;
+            if row.item_damage[k] >= cap {
+                continue;
+            }
+            row.item_damage[k] = (row.item_damage[k] + blow.external).min(cap);
+            if row.item_damage[k] >= cap && row.equipment[k].destructible {
+                row.item_destroyed[k] = true;
+            }
+            if !hit_systems.contains(&system) {
+                hit_systems.push(system);
+            }
+            report_item(row, unit, k, tick, events);
+        }
+        for system in hit_systems {
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::SystemDamaged {
+                    unit,
+                    system,
+                    health: row.system_health(system),
+                },
+            });
+        }
+    }
+    if blow.leak > 0.0 || blow.breach > 0.0 {
+        row.leak[c] += blow.leak.max(0.0);
+        row.breach[c] += blow.breach.max(0.0);
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::Leak {
+                unit,
+                compartment: c as u8,
+            },
+        });
+    }
+    if row.damage >= hull.hit_points && !row.broken {
+        row.broken = true;
+        row.damage = hull.hit_points;
+        for k in 0..hull.compartments {
+            row.inflow[k] += row.capacity[k] / BROKEN_FILL_TIME;
+        }
+    }
+}

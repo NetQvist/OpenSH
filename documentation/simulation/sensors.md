@@ -181,7 +181,10 @@ twice as visible as stock.
 
 ### Acoustic sensors
 
-Module `sensors::acoustic` (`src/crates/opensh-sim/src/sensors/acoustic.rs`), state in
+Module `sensors::acoustic` (`src/crates/opensh-sim/src/sensors/acoustic.rs` state and orders;
+`acoustic/config.rs` sets and configuration, `acoustic/model.rs` pure model functions,
+`acoustic/detection.rs` the tick: a per-unit precompute, then per listener a hydrophone
+pass and a sonar pass), state in
 `state.sensors.acoustic`. Sets: `AcousticSet` (range, target/sensor heights, bearing and
 elevation windows, `Sensitivity`) from `AI_Sensors.dat` / `Sensors.dat`
 (`notes/content/units/asw-library.md`); defaults: escorts (`UnitType` 0..4) the generic

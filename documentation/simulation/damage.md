@@ -2,8 +2,11 @@
 
 ## Damage
 
-Module `damage` (`src/crates/opensh-sim/src/damage.rs`; surface-ship flooding in
-`damage/ship.rs`). Data used: hull length, beam, draught, mass, cfg `Mast` and `UnitType`
+Module `damage` (`src/crates/opensh-sim/src/damage.rs` state, rows and the tick; in
+`damage/`: `constants.rs` tuning and depth-charge laws, `api.rs` queries and setters,
+`hits.rs` hit collection, collision and seabed hits, `shells.rs` shell hits, `apply.rs`
+explosions and depth-charge shocks, `flooding.rs` upkeep and flooding, `sinking.rs` the
+wreck's motion; surface-ship flooding in `ship.rs`). Data used: hull length, beam, draught, mass, cfg `Mast` and `UnitType`
 and the metacentric height of `physics::HullResponse` (from `gc_height`, clamped to the
 type's band, see "Sea"); the stock torpedo charge (`.sim` `amun_Torpedo.Detonating.impulse`
 = 2000) as the reference for every damage constant; `Zones.cfg` `Critical Chance` (0.05).

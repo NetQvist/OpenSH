@@ -2,7 +2,9 @@
 
 ## Convoys
 
-Module `convoy` (`src/crates/opensh-sim/src/convoy.rs`), state `state.convoy`. Every
+Module `convoy` (`src/crates/opensh-sim/src/convoy.rs` state and forming; `convoy/drive.rs`
+each tick's driving in steps: the route, the guide's wheel and advance, each member's station
+course; `convoy/reactions.rs` emergency turns and scatter), state `state.convoy`. Every
 mission or campaign group whose members follow the command unit (members without their
 own waypoints, ships only, at least two) is formed by the mission loader
 (`convoy::form(state, ids, leader, date)`): each member's station is its start offset

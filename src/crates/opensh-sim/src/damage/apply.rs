@@ -1,0 +1,262 @@
+//! Applying hits: explosions, ship hits with the keel load, and depth-charge shocks on boats
+//! (part of [`super`]).
+
+use super::*;
+
+/// A cargo explosion inside `source` (`fire`): an `Explosion` event and its hits on every
+/// other live hull (falloff of [`explosion_effect`]; contact within [`CONTACT_RADIUS`]),
+/// applied at once with a `Damaged` event per hull. The source takes the full charge
+/// against its girder with the critical roll (magazine) but no new hole: the blast vents
+/// through the decks, and the hit that set it off has already holed the hull.
+pub(crate) fn explode(
+    state: &mut SimState,
+    source: UnitId,
+    position: DVec3,
+    strength: f64,
+    salt: u64,
+    events: &mut Vec<SimEvent>,
+) {
+    if state.units.get(source.index()).is_some_and(|u| u.alive)
+        && let Some(hull) = state.damage.rows[source.index()].hull
+    {
+        let body = state.bodies[source.index()];
+        let (_, along, _) = hull_relation(&body, &hull.dims, position);
+        let roll = unit_random(
+            state.seed,
+            state.tick,
+            source,
+            Stream::KeelBreak.salt() + salt,
+        );
+        // A ship with keel data breaks where the blast loads her keel past its hit points
+        // (`keel`), not by the hull's hit points.
+        let keel = keel_load(state, source, &body, position, strength);
+        let row = &mut state.damage.rows[source.index()];
+        row.damage += strength;
+        let hull_gone = keel.is_none() && row.damage >= hull.hit_points;
+        if (roll < CRITICAL_CHANCE || hull_gone || keel == Some(true)) && !row.broken {
+            row.broken = true;
+            row.damage = row.damage.max(hull.hit_points);
+            if let (Some(m), Some(flood)) = (hull.ship, row.flood.as_mut()) {
+                flood.break_hull(&m, along);
+            } else {
+                for k in 0..hull.compartments {
+                    row.inflow[k] += row.capacity[k] / BROKEN_FILL_TIME;
+                }
+            }
+        }
+        events.push(SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::Damaged {
+                unit: source,
+                integrity: state.damage.integrity(source),
+            },
+        });
+    }
+    let tick = state.tick;
+    events.push(SimEvent {
+        tick,
+        kind: SimEventKind::Explosion { position, strength },
+    });
+    let hits: Vec<Hit> = state
+        .ids()
+        .filter(|id| *id != source && state.units[id.index()].alive)
+        .filter_map(|id| {
+            let hull = state.damage.rows[id.index()].hull?;
+            let (d, ..) = hull_relation(&state.bodies[id.index()], &hull.dims, position);
+            let charge = explosion_effect(strength, d);
+            (charge > 0.0).then_some(Hit {
+                unit: id,
+                position,
+                charge,
+                contact: d <= CONTACT_RADIUS,
+                shock: false,
+            })
+        })
+        .collect();
+    for (k, hit) in hits.iter().enumerate() {
+        crate::fire::hit(state, hit.unit, hit.position, hit.charge);
+        apply_hit(
+            state,
+            hit,
+            Stream::ExplosionHits.salt() + salt * 64 + k as u64,
+        );
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::Damaged {
+                unit: hit.unit,
+                integrity: state.damage.integrity(hit.unit),
+            },
+        });
+    }
+}
+
+pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
+    let i = hit.unit.index();
+    if !state.units.get(i).is_some_and(|u| u.alive) {
+        return;
+    }
+    let Some(hull) = state.damage.rows[i].hull else {
+        return;
+    };
+    let body = state.bodies[i];
+    let roll = unit_random(
+        state.seed,
+        state.tick,
+        hit.unit,
+        Stream::HitKeel.salt() + salt,
+    );
+    // A contact hit that loads a keel box of the data past its hit points breaks the keel
+    // (`keel`): the ship is lost moments later. Such a ship breaks only so (or on the
+    // critical roll), not by the hull's hit points or the short-hull rule.
+    let keel = if hit.contact {
+        keel_load(state, hit.unit, &body, hit.position, hit.charge)
+    } else {
+        state.damage.keel.of(hit.unit).map(|_| false)
+    };
+    let keel_break = keel == Some(true);
+    let row = &mut state.damage.rows[i];
+    row.damage += hit.charge;
+    let (_, along, across) = hull_relation(&body, &hull.dims, hit.position);
+    let half = BREACH_LENGTH_PER_CBRT * hit.charge.cbrt() / 2.0;
+    let critical = hit.contact && roll < CRITICAL_CHANCE;
+    if let (Some(m), Some(flood)) = (hull.ship, row.flood.as_mut()) {
+        if hit.position.y <= BREACH_MAX_HEIGHT {
+            let area = ship::REFERENCE_HOLE * (hit.charge / REFERENCE_CHARGE).powf(2.0 / 3.0);
+            let height = hit.position.y - body.position.y + m.draft;
+            flood.breach(&m, along, half, area, height, across);
+        }
+        // The girder breaks under too much damage, a critical hit (magazine, boiler, keel),
+        // or a contact hit amidships on a short hull past half its hit points.
+        let girder = keel.is_none()
+            && hit.contact
+            && m.length < ship::GIRDER_LENGTH
+            && along.abs() <= ship::GIRDER_ZONE * m.length
+            && row.damage > 0.5 * hull.hit_points;
+        let hull_gone = keel.is_none() && row.damage >= hull.hit_points;
+        if critical || girder || keel_break || hull_gone {
+            row.broken = true;
+            row.damage = row.damage.max(hull.hit_points);
+            flood.break_hull(&m, along);
+        }
+        return;
+    }
+    if hit.position.y <= BREACH_MAX_HEIGHT {
+        // The breach's inflow at this depth, kept as its 50 m rate (it scales with depth).
+        let pf = repair::pressure_factor(keel_of(row, &body));
+        let inflow = REFERENCE_INFLOW * hit.charge / REFERENCE_CHARGE / pf;
+        let seg = hull.dims.length / hull.compartments as f64;
+        for c in 0..hull.compartments {
+            let lo = -hull.dims.length / 2.0 + c as f64 * seg;
+            let overlap = ((along + half).min(lo + seg) - (along - half).max(lo)).max(0.0);
+            row.breach[c] += inflow * overlap / (2.0 * half);
+        }
+    }
+    if (critical || row.damage >= hull.hit_points) && !row.broken {
+        row.broken = true;
+        row.damage = row.damage.max(hull.hit_points);
+        for c in 0..hull.compartments {
+            row.inflow[c] += row.capacity[c] / BROKEN_FILL_TIME;
+        }
+    }
+}
+
+/// Loads the keel of `unit` (a ship with keel data) with an explosion of `charge` at
+/// `position` (mission frame, [`keel::KeelState::load`]). `None` without keel data;
+/// `Some(true)` when the keel breaks now: it is marked broken (the loss follows) and the
+/// burn zones near the break go up (`fire::break_fires`).
+pub(super) fn keel_load(
+    state: &mut SimState,
+    unit: UnitId,
+    body: &Body,
+    position: DVec3,
+    charge: f64,
+) -> Option<bool> {
+    let at = crate::fire::model_position(body, position);
+    let strain = state.damage.keel.load(unit, at, charge)?;
+    if strain < 1.0 {
+        return Some(false);
+    }
+    if state.damage.keel.is_broken(unit) {
+        return Some(true);
+    }
+    state.damage.keel.broke(unit, state.tick);
+    crate::fire::break_fires(state, unit, at);
+    Some(true)
+}
+
+/// Keel depth of a boat's row (the gauge, [`crate::physics::Depths::keel_depth`]).
+pub(super) fn keel_of(row: &Row, body: &Body) -> f64 {
+    row.depths
+        .map_or(body.depth(), |d| d.keel_depth(body.depth()))
+}
+
+/// A depth-charge shock on a submarine (`hit.charge` = [`boat_depth_charge_damage`], hull hit
+/// points): damages the hull and every compartment by the charge's record at the distance
+/// to its nearest part, with their systems; holes them; destroys compartments past their
+/// hit points. Close charges add up: the hull is not restored at sea.
+pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimEvent>) {
+    let i = hit.unit.index();
+    if !state.units.get(i).is_some_and(|u| u.alive) {
+        return;
+    }
+    crate::fire::hit(state, hit.unit, hit.position, hit.charge);
+    let tick = state.tick;
+    let body = state.bodies[i];
+    let record = shock_record(state, state.asw.detonations(), hit.position);
+    let row = &mut state.damage.rows[i];
+    let Some(hull) = row.hull else { return };
+    // The hull's share from the distance alone (the same at any depth; `hit.charge`).
+    let share_of_hull = hit.charge / hull.hit_points;
+    let charge = hit.charge;
+    row.damage += charge;
+    // Every compartment takes the record's effect at the distance to its nearest part (the
+    // owner, 2026-12-13: a close charge abeam hits one or two hard, the neighbours
+    // noticeably, the far ends lightly), against its own `HitPoints`: share effect × fall /
+    // `HitPoints` × [`SHOCK_ZONE_SHARE`] of its strength. Without a record (none known) the
+    // nearest takes the hull's share.
+    let distances = compartment_distances(&body, &hull.dims, hull.compartments, hit.position);
+    let nearest = (0..hull.compartments)
+        .min_by(|&a, &b| distances[a].total_cmp(&distances[b]))
+        .unwrap_or(0);
+    // An under-water blast holes what it damages (any hit counts as at the waterline when
+    // the boat is dived, and a charge or mine goes off below the surfaced boat's
+    // waterline); water comes in once a hole passes the zone's `Critic Flotation`
+    // ([`Row::hole_inflow`]).
+    let holes = hit.position.y <= BREACH_MAX_HEIGHT;
+    for (c, &distance) in distances.iter().enumerate() {
+        let z = match record {
+            Some((effect, damage, _)) => {
+                effect.max(0.0)
+                    * depth_charge_fall(&damage, distance)
+                    * ZONE_HP_SCALE
+                    * SHOCK_ZONE_SHARE
+            }
+            None if c == nearest => share_of_hull * row.zone(c).hit_points * ZONE_HP_SCALE,
+            None => 0.0,
+        };
+        if z <= 0.0 {
+            continue;
+        }
+        let flooding = row.hole_inflow(c) > 0.0;
+        compartment_hit(row, hit.unit, c, z, z, tick, events);
+        if holes {
+            row.open_to_sea(c, z);
+        }
+        if !flooding && !row.destroyed[c] && row.hole_inflow(c) > 0.0 {
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::Leak {
+                    unit: hit.unit,
+                    compartment: c as u8,
+                },
+            });
+        }
+    }
+    if row.damage >= hull.hit_points && !row.broken {
+        row.broken = true;
+        row.damage = row.damage.max(hull.hit_points);
+        for c in 0..hull.compartments {
+            row.inflow[c] += row.capacity[c] / BROKEN_FILL_TIME;
+        }
+    }
+}

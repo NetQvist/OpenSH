@@ -2,7 +2,8 @@
 
 ## Escorts and depth charges
 
-Module `asw` (`src/crates/opensh-sim/src/asw/`; data `notes/content/units/asw-library.md`, history
+Module `asw` (`src/crates/opensh-sim/src/asw/`; the escorts' decisions in `escort/think.rs`
+(per escort: situation, fix, mode changes, steering), approaches in `escort/approach.rs`; data `notes/content/units/asw-library.md`, history
 `notes/history/asw.md`). `AswState` (in `state.asw`) holds each escort's launchers and
 mind, and the charges in the water. `AswLibrary::load(vfs)` reads every library charge and
 launcher; `asw::equip(vfs, state, date)` gives each spawned escort its dated `.sns`/`.eqp`

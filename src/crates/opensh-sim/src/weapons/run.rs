@@ -155,17 +155,14 @@ pub fn advance(
             run.course = wrap_angle(body.heading + side * limit);
             side * limit
         } else {
-            pattern::steer(
-                &run.program,
-                &mut run.steering,
-                &mut run.course,
+            let at = pattern::Step {
                 body,
-                run.shooter,
-                run.travelled,
+                shooter: run.shooter,
+                travelled: run.travelled,
                 armed,
                 targets,
-                limit,
-            )
+            };
+            pattern::steer(&run.program, &mut run.steering, &mut run.course, &at, limit)
         };
         body.heading = wrap_angle(body.heading + turn);
         body.turn_rate = turn / h;

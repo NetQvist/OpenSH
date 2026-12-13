@@ -343,7 +343,6 @@ impl SimState {
 
     /// Spawns a unit: adds a row to every table (each system initialises its own row from
     /// the class) and returns the new id.
-    #[allow(clippy::too_many_arguments)]
     pub fn spawn(
         &mut self,
         name: impl Into<String>,

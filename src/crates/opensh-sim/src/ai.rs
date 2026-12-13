@@ -466,7 +466,8 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
             let elapsed = since as f64 / f64::from(TICKS_PER_SECOND) + ZIG_PHASE * index as f64;
             (flee, ZigZag::evasive().offset_at(elapsed))
         });
-        steer(h, id, *tick, *seed, body, evade, flank, run, orders);
+        let alarm = Alarm { evade, flank, run };
+        steer(h, id, *tick, *seed, body, alarm, orders);
     }
 }
 
@@ -578,18 +579,26 @@ pub fn alarm(state: &mut SimState, first: usize, events: &[SimEvent]) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// What the alarms change in a helmsman's steering ([`steer`]): an evasive course, a
+/// flank speed for an alerted merchant, and for an unarmed runner the course away from
+/// its threat (if near) with the zig-zag's offset.
+#[derive(Debug, Clone, Copy)]
+struct Alarm {
+    evade: Option<f64>,
+    flank: Option<f64>,
+    run: Option<(Option<f64>, f64)>,
+}
+
 fn steer(
     h: &mut Helmsman,
     id: UnitId,
     tick: Tick,
     seed: u64,
     body: &Body,
-    evade: Option<f64>,
-    flank: Option<f64>,
-    run: Option<(Option<f64>, f64)>,
+    alarm: Alarm,
     orders: &mut Vec<Order>,
 ) {
+    let Alarm { evade, flank, run } = alarm;
     let (position, heading) = (body.position, body.heading);
     let started = *h.started.get_or_insert(tick);
     let mut emit = |command| orders.push(Order { unit: id, command });

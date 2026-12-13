@@ -1,0 +1,377 @@
+//! [`DamageState`]'s queries and setters, and loading a boat's equipment (part of [`super`]).
+
+use super::*;
+
+impl DamageState {
+    /// Adds the row of a new unit.
+    pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
+        let hull = HullProfile::for_class(class).map(|dims| {
+            let model = match &class.params {
+                ClassParams::Ship(p) => Some(ShipModel::new(
+                    &dims,
+                    p.unit_type,
+                    Some(crate::physics::HullResponse::for_ship(p, false).gm),
+                )),
+                _ => None,
+            };
+            Hull::new(dims, model)
+        });
+        let depths = match &class.params {
+            ClassParams::Submarine(p) => Some(p.depths),
+            _ => None,
+        };
+        self.rows.push(Row::new(hull, depths));
+        self.keel.on_spawn();
+    }
+
+    /// Repairs a share (0..1) of a unit's hull damage, flooding, leaks and equipment damage
+    /// (a supply boat's quick repair, a port's full one; `opensh_campaign::world`). A share of
+    /// 1 also restores destroyed equipment and compartments.
+    pub fn repair_hull(&mut self, id: UnitId, share: f64) {
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return;
+        };
+        let keep = 1.0 - share.clamp(0.0, 1.0);
+        row.damage *= keep;
+        for v in row
+            .flooded
+            .iter_mut()
+            .chain(row.inflow.iter_mut())
+            .chain(row.leak.iter_mut())
+            .chain(row.breach.iter_mut())
+            .chain(row.zone_damage.iter_mut())
+            .chain(row.item_damage.iter_mut())
+        {
+            *v *= keep;
+        }
+        if keep == 0.0 {
+            row.item_destroyed.iter_mut().for_each(|d| *d = false);
+            row.destroyed.iter_mut().for_each(|d| *d = false);
+        }
+    }
+
+    /// Hull integrity 0..1: the lower of structural strength left and reserve buoyancy left.
+    pub fn integrity(&self, id: UnitId) -> f64 {
+        self.rows[id.index()].integrity()
+    }
+
+    /// The hull dimensions of a unit (`None` for torpedoes).
+    pub fn hull(&self, id: UnitId) -> Option<HullProfile> {
+        self.rows.get(id.index())?.hull.map(|h| h.dims)
+    }
+
+    /// Replaces a unit's hull dimensions (until the class data carries them; call right
+    /// after spawning). Resets its damage.
+    pub fn set_hull(&mut self, id: UnitId, dims: HullProfile) {
+        let row = &mut self.rows[id.index()];
+        let model = match row.hull {
+            Some(Hull { ship: None, .. }) => None,
+            Some(Hull { ship: Some(m), .. }) => Some(ShipModel::new(&dims, m.unit_type, None)),
+            None => Some(ShipModel::new(&dims, -1, None)),
+        };
+        let equipment = std::mem::take(&mut row.equipment);
+        *row = Row::new(Some(Hull::new(dims, model)), row.depths);
+        if !equipment.is_empty() {
+            row.set_equipment(equipment);
+        }
+    }
+
+    /// Gives a boat its equipment and compartment zones (from the data:
+    /// [`BoatEquipment::load`]; at spawn every boat has the stock Type VII table and the
+    /// stock zones). Resets the equipment's damage. Ignored for ships.
+    pub fn set_equipment(&mut self, id: UnitId, equipment: BoatEquipment) {
+        if let Some(row) = self.rows.get_mut(id.index())
+            && row.hull.is_some_and(|h| h.submarine)
+        {
+            row.set_equipment(equipment.items);
+            row.set_zones(&equipment.compartments);
+            row.penetration = equipment.penetration;
+        }
+    }
+
+    /// Sets a boat's hull armour and strength from its data: shells below the threshold
+    /// no longer count against the hull, and the hull's hit points become the data's
+    /// `Hit_Points` × [`HULL_POINT_HIT_POINTS`].
+    pub fn set_hull_armour(&mut self, id: UnitId, armour: equipment::HullArmour) {
+        if let Some(row) = self.rows.get_mut(id.index())
+            && let Some(h) = row.hull.as_mut().filter(|h| h.submarine)
+        {
+            h.hit_points = armour.hit_points * HULL_POINT_HIT_POINTS;
+            row.armour = armour.threshold();
+        }
+    }
+
+    /// A unit's hull hit points (0 without a hull).
+    pub fn hull_hit_points(&self, id: UnitId) -> f64 {
+        self.rows
+            .get(id.index())
+            .and_then(|r| r.hull)
+            .map_or(0.0, |h| h.hit_points)
+    }
+
+    /// A boat hull's armour × the armour factor, held against a shell's penetration (`AP`)
+    /// (0: every hit; [`set_hull_armour`](Self::set_hull_armour)).
+    pub fn hull_armour(&self, id: UnitId) -> f64 {
+        self.rows.get(id.index()).map_or(0.0, |r| r.armour)
+    }
+
+    /// Share of a shell of penetration `penetration` (`AP`) that gets through a boat's
+    /// hull (1 for ships and boats without hull data; [`equipment::Penetration::share`]).
+    pub fn hull_share(&self, id: UnitId, penetration: f64) -> f64 {
+        let Some(row) = self.rows.get(id.index()) else {
+            return 1.0;
+        };
+        if !row.hull.as_ref().is_some_and(|h| h.submarine) {
+            return 1.0;
+        }
+        row.penetration
+            .share(Some(row.armour / row.penetration.factor), penetration)
+    }
+
+    /// A boat's compartment zones, stern first (empty for ships).
+    pub fn compartment_zones(&self, id: UnitId) -> &[CompartmentZone] {
+        self.rows.get(id.index()).map_or(&[], |r| &r.zones)
+    }
+
+    /// A boat's equipment (empty for ships).
+    pub fn equipment(&self, id: UnitId) -> &[EquipmentDef] {
+        self.rows.get(id.index()).map_or(&[], |r| &r.equipment)
+    }
+
+    /// Health 0..1 of one equipment item by slot (1 if the boat has no such slot); 0 when
+    /// destroyed or not working.
+    pub fn equipment_health(&self, id: UnitId, slot: u16) -> f64 {
+        let Some(row) = self.rows.get(id.index()) else {
+            return 1.0;
+        };
+        row.equipment
+            .iter()
+            .position(|e| e.slot == slot)
+            .map_or(1.0, |k| row.item_health(k))
+    }
+
+    /// Sets one item's health 0..1 by slot (scripts and tests; no event); 0 destroys a
+    /// `Destructible` item.
+    pub fn set_equipment_health(&mut self, id: UnitId, slot: u16, health: f64) {
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return;
+        };
+        if let Some(k) = row.equipment.iter().position(|e| e.slot == slot) {
+            let h = health.clamp(0.0, 1.0);
+            row.item_damage[k] = (1.0 - h) * row.equipment[k].hit_points * ZONE_HP_SCALE;
+            row.item_destroyed[k] = h <= 0.0 && row.equipment[k].destructible;
+            row.item_status[k] = SystemStatus::of(h, row.item_destroyed[k]);
+        }
+    }
+
+    /// Opens a breach of `rate` m³/s at the 50 m reference depth in a boat compartment
+    /// (the crew cannot seal it; scripts and tests; no event).
+    pub fn add_breach(&mut self, id: UnitId, compartment: usize, rate: f64) {
+        if let Some(b) = self
+            .rows
+            .get_mut(id.index())
+            .and_then(|r| r.breach.get_mut(compartment))
+        {
+            *b += rate.max(0.0);
+        }
+    }
+
+    /// Damages a boat compartment's structure to `share` 0..1 of its hit points (scripts
+    /// and tests; no event, its equipment untouched).
+    pub fn set_compartment_damage(&mut self, id: UnitId, compartment: usize, share: f64) {
+        if let Some(row) = self.rows.get_mut(id.index())
+            && compartment < row.zone_damage.len()
+        {
+            let hp = row.zone(compartment).hit_points;
+            row.zone_damage[compartment] = share.clamp(0.0, 1.0) * hp * ZONE_HP_SCALE;
+        }
+    }
+
+    /// The damage-control state of a boat.
+    pub fn repair_state(&self, id: UnitId) -> RepairState {
+        self.rows
+            .get(id.index())
+            .map_or_else(RepairState::default, |r| r.repair)
+    }
+
+    /// The boat's bilge pumps are running (heard by the enemy; submarines).
+    pub fn pumping(&self, id: UnitId) -> bool {
+        self.rows.get(id.index()).is_some_and(|r| r.pumping)
+    }
+
+    /// How a lost surface ship went down (`None` while afloat and for submarines).
+    pub fn loss_mode(&self, id: UnitId) -> Option<LossMode> {
+        self.rows.get(id.index())?.loss
+    }
+
+    /// A surface ship's flooding model (`None` for submarines and torpedoes).
+    pub fn ship_model(&self, id: UnitId) -> Option<ShipModel> {
+        self.rows.get(id.index())?.hull?.ship
+    }
+
+    /// A flooding surface ship's posture: sinkage (m), trim and list (rad, as `Body`
+    /// pitch and roll) and effective metacentric height (m). `None` for submarines.
+    pub fn posture(&self, id: UnitId) -> Option<Posture> {
+        let f = self.rows.get(id.index())?.flood.as_ref()?;
+        Some(Posture {
+            sinkage: f.sinkage,
+            trim: f.trim,
+            list: f.list,
+            gm: f.gm,
+            broken: f.broken,
+        })
+    }
+
+    /// Flooded share of the reserve buoyancy, 0..1 (1 = lost).
+    pub fn flooding(&self, id: UnitId) -> f64 {
+        let row = &self.rows[id.index()];
+        row.hull
+            .map_or(0.0, |h| (row.flooded_total() / h.reserve).min(1.0))
+    }
+
+    /// Number of compartments and how full each is (0..1), stern first.
+    pub fn compartments(&self, id: UnitId) -> Vec<f64> {
+        let row = &self.rows[id.index()];
+        row.flooded
+            .iter()
+            .zip(&row.capacity)
+            .map(|(f, c)| f / c)
+            .collect()
+    }
+
+    /// Health 0..1 of a boat system: the mean working health of its equipment items (an
+    /// item not working or destroyed counts 0); 1 for units without it.
+    pub fn system_health(&self, id: UnitId, system: BoatSystem) -> f64 {
+        self.rows
+            .get(id.index())
+            .map_or(1.0, |row| row.system_health(system))
+    }
+
+    /// Sets a boat system's health 0..1: every item of it (scenario scripts and tests; no
+    /// event; items are not destroyed). Ignored for units without the system.
+    pub fn set_system_health(&mut self, id: UnitId, system: BoatSystem, health: f64) {
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return;
+        };
+        let h = health.clamp(0.0, 1.0);
+        for k in 0..row.equipment.len() {
+            if row.equipment[k].system == Some(system) {
+                row.item_damage[k] = (1.0 - h) * row.equipment[k].hit_points * ZONE_HP_SCALE;
+                row.item_destroyed[k] = false;
+                row.item_status[k] = SystemStatus::of(h, false);
+            }
+        }
+    }
+
+    /// Opens a leak of `rate` m³/s at the 50 m reference depth in a compartment (it scales
+    /// with √(keel depth / 50 m); scenario scripts and tests; no event).
+    pub fn add_leak(&mut self, id: UnitId, compartment: usize, rate: f64) {
+        if let Some(l) = self
+            .rows
+            .get_mut(id.index())
+            .and_then(|r| r.leak.get_mut(compartment))
+        {
+            *l += rate.max(0.0);
+        }
+    }
+
+    /// Puts `volume` m³ of water into a compartment, up to its capacity (scenario scripts
+    /// and tests).
+    pub fn add_water(&mut self, id: UnitId, compartment: usize, volume: f64) {
+        if let Some(row) = self.rows.get_mut(id.index())
+            && let (Some(f), Some(c)) = (
+                row.flooded.get_mut(compartment),
+                row.capacity.get(compartment),
+            )
+        {
+            *f = (*f + volume.max(0.0)).min(*c);
+        }
+    }
+
+    /// Reserve buoyancy of a unit in m³ (flooding beyond it loses the unit; 0 without a
+    /// hull).
+    pub fn reserve_buoyancy(&self, id: UnitId) -> f64 {
+        self.rows
+            .get(id.index())
+            .and_then(|r| r.hull)
+            .map_or(0.0, |h| h.reserve)
+    }
+
+    /// Every boat system with its health 0..1 (empty for ships).
+    pub fn systems(&self, id: UnitId) -> Vec<(BoatSystem, f64)> {
+        let Some(row) = self.rows.get(id.index()) else {
+            return Vec::new();
+        };
+        if row.equipment.is_empty() {
+            return Vec::new();
+        }
+        BoatSystem::ALL
+            .iter()
+            .map(|&s| (s, row.system_health(s)))
+            .collect()
+    }
+
+    /// The boat's compartments for the damage screen (empty for ships).
+    pub fn compartment_views(&self, id: UnitId) -> Vec<CompartmentView> {
+        let Some(row) = self.rows.get(id.index()) else {
+            return Vec::new();
+        };
+        if !row.hull.is_some_and(|h| h.submarine) {
+            return Vec::new();
+        }
+        row.zones
+            .iter()
+            .enumerate()
+            .map(|(c, z)| CompartmentView {
+                name: z.name,
+                flooding: (row.flooded[c] / row.capacity[c]).clamp(0.0, 1.0),
+                damage: (row.zone_damage[c] / (z.hit_points * ZONE_HP_SCALE)).clamp(0.0, 1.0),
+                leaking: row.leak[c] > 1e-4
+                    || row.inflow[c] > 0.0
+                    || row.breach[c] > 0.0
+                    || row.hole_inflow(c) > 0.0,
+                destroyed: row.destroyed[c],
+            })
+            .collect()
+    }
+
+    /// The keel depth below which the sea now wears the boat's hull (m): [`CRUSH_ONSET`]
+    /// of the class's `MaxDepth`, less [`CRUSH_LOSS`] of it with a fully damaged structure.
+    /// `None` for ships.
+    pub fn crush_depth(&self, id: UnitId) -> Option<f64> {
+        let row = self.rows.get(id.index())?;
+        let (h, d) = (row.hull?, row.depths?);
+        let structure = (row.damage / h.hit_points).clamp(0.0, 1.0);
+        Some(d.max * (CRUSH_ONSET - CRUSH_LOSS * structure))
+    }
+
+    /// True once the unit is lost and its wreck is moving or resting.
+    pub fn is_sinking(&self, id: UnitId) -> bool {
+        self.rows[id.index()].sinking.is_some()
+    }
+
+    /// Share of the engines' speed a flooding unit can still make, 0..1 (for physics).
+    pub fn speed_factor(&self, id: UnitId) -> f64 {
+        1.0 - 0.7 * self.flooding(id)
+    }
+}
+
+/// Loads a boat's equipment from the data (`Basic.cfg`, `Zones.cfg`) for its class and
+/// gives it to the boat ([`DamageState::set_equipment`]). Ships are left alone.
+pub fn load_equipment(
+    vfs: &opensh_vfs::Vfs,
+    state: &mut SimState,
+    unit: UnitId,
+) -> Result<(), crate::data::DataError> {
+    let class = state.class_of(unit);
+    if !matches!(class.params, ClassParams::Submarine(_)) {
+        return Ok(());
+    }
+    let model = class.model.clone();
+    let eq = BoatEquipment::load(vfs, &class.name.clone())?;
+    state.damage.set_equipment(unit, eq);
+    if let Some(armour) = equipment::HullArmour::load(vfs, &model) {
+        state.damage.set_hull_armour(unit, armour);
+    }
+    Ok(())
+}

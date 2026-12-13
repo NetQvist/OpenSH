@@ -1,0 +1,125 @@
+//! Engines and battery: throttle following the telegraph or the ordered speed, the speed
+//! from the throttle, and the battery's charge (part of [`super`]).
+
+use super::*;
+
+/// A unit's main machinery for [`step_engine`]: the kind and, for merchants, the power
+/// ramp (`handling::power_ramp`).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Plant {
+    pub(super) machinery: Machinery,
+    pub(super) power_ramp: Option<f64>,
+}
+
+/// Throttle follows the telegraph (or the ordered speed as a fraction of the current plant's
+/// undamaged maximum `plant_max`); speed follows the throttle, less the turn drag.
+pub(super) fn step_engine(
+    telegraph: &Telegraph,
+    dynamics: &SpeedDynamics,
+    plant: Plant,
+    plant_max: f64,
+    length: f64,
+    row: &mut Row,
+    body: &mut Body,
+) {
+    // Until the first telegraph order the engines keep the spawn speed.
+    let wanted = match row.helm.ordered_speed {
+        Some(v) if row.telegraph_ordered => {
+            let fraction = speed_fraction(telegraph, v, plant_max);
+            row.helm.telegraph = nearest_step(telegraph, fraction);
+            fraction
+        }
+        _ if row.telegraph_ordered => telegraph.fraction(row.helm.telegraph),
+        _ => row.throttle,
+    };
+    let previous = row.throttle;
+    let Plant {
+        machinery,
+        power_ramp,
+    } = plant;
+    row.throttle = engine_step(row, wanted, machinery);
+    // A plant with a power ramp raises its power (∝ rpm³) ahead at most 1/ramp per second
+    // (`handling::MERCHANT_POWER_RAMP`).
+    if let Some(ramp) = power_ramp.filter(|r| *r > 0.0)
+        && row.throttle > 0.0
+        && row.throttle > previous.max(0.0)
+    {
+        let p = previous.max(0.0);
+        let at_once = handling::power_at_once(body.speed, dynamics.max_speed);
+        let cap = (p * p * p + DT / ramp).max(at_once).cbrt();
+        row.throttle = row.throttle.min(cap);
+    }
+    body.speed = dynamics.step_turning(body.speed, row.throttle, body.turn_rate, length, DT);
+}
+
+/// The throttle after one tick towards `wanted` at the machinery's rate; reversing passes
+/// through stop and waits there the machinery's reversing time.
+pub(super) fn engine_step(row: &mut Row, wanted: f64, machinery: Machinery) -> f64 {
+    let rate = machinery.throttle_rate() * DT;
+    let t = row.throttle;
+    if t != 0.0 && wanted != 0.0 && wanted.signum() != t.signum() {
+        // Come down to stop first.
+        return model::approach(t, 0.0, rate);
+    }
+    if t == 0.0 && wanted != 0.0 && row.engine_dir != 0.0 && wanted.signum() != row.engine_dir {
+        row.reversing += DT;
+        if row.reversing + 1e-9 < machinery.reverse_time() {
+            return 0.0;
+        }
+        row.engine_dir = wanted.signum();
+    }
+    row.reversing = 0.0;
+    let next = model::approach(t, wanted, rate);
+    if next != 0.0 {
+        row.engine_dir = next.signum();
+    }
+    next
+}
+
+/// The engine fraction for an exact speed `v`: `v / plant_max`, clamped to the telegraph's
+/// range (full astern … flank).
+pub(super) fn speed_fraction(telegraph: &Telegraph, v: f64, plant_max: f64) -> f64 {
+    if plant_max <= 0.0 {
+        return 0.0;
+    }
+    let lowest = telegraph.fractions.iter().copied().fold(0.0, f64::min);
+    let highest = telegraph.fractions.iter().copied().fold(0.0, f64::max);
+    (v / plant_max).clamp(lowest, highest)
+}
+
+/// The telegraph step whose fraction is nearest `fraction`.
+pub(super) fn nearest_step(telegraph: &Telegraph, fraction: f64) -> EngineOrder {
+    let mut best = (f64::INFINITY, EngineOrder::Stop);
+    for order in ALL_ORDERS {
+        let d = (telegraph.fraction(order) - fraction).abs();
+        if d < best.0 {
+            best = (d, order);
+        }
+    }
+    best.1
+}
+
+/// Battery: drains while the motors drive, with their output (throttle × the electric
+/// flank speed; nothing at stop, so a coasting boat draws nothing), the data's endurance
+/// (`Ranges.Submerged`) reproduced exactly; charges while the diesels run (surfaced or on
+/// the snorkel) with a tapering finish. One diesel charges while the other drives, so the
+/// charge does not depend on the speed and charging does not slow the boat (the owner,
+/// 2026-12-12; [`model::battery_drain`], [`model::battery_charge`]). A larger battery
+/// (`capacity`, the fitted batteries' `Energy`) drains that much slower; its charge rate
+/// is the same fraction per second (*ours*: the data gives no charge rule for it).
+pub(super) fn step_battery(
+    p: &SubmarineParams,
+    row: &mut Row,
+    diesels: bool,
+    drain: bool,
+    capacity: f64,
+) {
+    if diesels {
+        row.battery = (row.battery + DT * model::battery_charge(row.battery)).min(1.0);
+    } else if drain {
+        let motors = row.throttle.abs() * p.electric.max_speed;
+        let rate = model::battery_drain(&p.range_submerged, p.electric.max_speed, motors)
+            / capacity.max(1e-3);
+        row.battery = (row.battery - rate * DT).max(0.0);
+    }
+}

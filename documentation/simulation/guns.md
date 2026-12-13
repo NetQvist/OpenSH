@@ -2,7 +2,10 @@
 
 ## Guns
 
-Module `guns` (`src/crates/opensh-sim/src/guns/`; data notes `notes/formats/sim/weapons.md`
+Module `guns` (`src/crates/opensh-sim/src/guns/`: `mod.rs` state, orders and views,
+`constants.rs`, `targeting.rs`, `dives.rs` (`defer_dives`), `firing.rs` (the tick and one
+round: aircraft or surface target, laid then struck), `sites.rs` land sites, `shells.rs`
+landing rounds; data notes `notes/formats/sim/weapons.md`
 `wpn_Cannon`, `notes/formats/zon.md` `AmmoDamageInfo`; manual
 `notes/manual/deck-and-flak-guns.md`). `GunState` (in `state.guns`) holds each unit's
 mounts and the shells in flight; `GunLibrary::load(vfs)` reads every library `wpn_Cannon`,

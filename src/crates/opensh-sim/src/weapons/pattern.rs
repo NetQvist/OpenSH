@@ -138,21 +138,37 @@ impl Program {
     }
 }
 
+/// A torpedo's sub-step as [`steer`] sees it.
+#[derive(Debug, Clone, Copy)]
+pub struct Step<'a> {
+    /// The torpedo's body.
+    pub body: &'a Body,
+    /// The unit that fired it.
+    pub shooter: UnitId,
+    /// Run distance at the start of the step (m).
+    pub travelled: f64,
+    /// The pistol is armed (the seeker ignores the shooter until then).
+    pub armed: bool,
+    /// The units the seeker can home on.
+    pub targets: &'a [Target],
+}
+
 /// The heading change of one sub-step of at most `limit` radians, updating the held
-/// `course` and the programme state. `travelled` = run distance at the start of the step;
-/// `armed` = the pistol is armed (the seeker ignores the shooter until then).
-#[allow(clippy::too_many_arguments)]
+/// `course` and the programme state.
 pub fn steer(
     program: &Program,
     steering: &mut Steering,
     course: &mut f64,
-    body: &Body,
-    shooter: UnitId,
-    travelled: f64,
-    armed: bool,
-    targets: &[Target],
+    step: &Step,
     limit: f64,
 ) -> f64 {
+    let Step {
+        body,
+        shooter,
+        travelled,
+        armed,
+        targets,
+    } = *step;
     if steering.forced == 0.0 && travelled >= steering.next_turn_at {
         let (to, turn) = program.turn(steering.turns, *course);
         steering.turns += 1;

@@ -2,8 +2,11 @@
 
 ## Physics
 
-Module `physics` (`src/crates/opensh-sim/src/physics/`: `mod.rs` table, orders and tick,
-`model.rs` constants and pure functions, `params.rs` class parameters). Moves live ships
+Module `physics` (`src/crates/opensh-sim/src/physics/`: `mod.rs` table and tick, `orders.rs`
+crew-executed orders and dive refusals, `step.rs` ships' and submarines' motion (drive
+mode, snorkel, steering, heel), `engine.rs` engines and battery, `vertical_step.rs` the
+submarine's vertical plane per tick in phases (setup, ballast, trim, planes, motion),
+`vertical.rs` and `model.rs` constants and pure functions, `params.rs` class parameters). Moves live ships
 and submarines; torpedoes are `weapons`'. Plain `f64`, units in id order, no maps: two
 runs are equal bit for bit (test `deterministic_bit_for_bit`).
 

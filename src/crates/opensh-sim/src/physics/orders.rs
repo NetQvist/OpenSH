@@ -23,6 +23,7 @@
 //! the planes [`PLANES_DELAY`] later (the depth curves). Where nothing is observed (the
 //! snorkel) the crew acts at once.
 
+use super::*;
 use crate::command::{Command, EngineOrder};
 use crate::crew::System;
 use crate::state::UnitId;
@@ -169,6 +170,396 @@ pub struct PendingOrder {
     /// The crew's reply (`SimEventKind::OrderAcknowledged`) has been given: at once, in the
     /// tick the order arrives; the machinery waits for [`remaining`](Self::remaining).
     pub logged: bool,
+}
+
+/// Takes a helm/engine/depth order (fire orders are the weapons module's). The player's
+/// orders show on the order indicators at once ([`PhysicsState::helm`]) and go to the crew,
+/// who acknowledge them and set the machinery going after their delay ([`orders`]; a newer
+/// order for the same station replaces the waiting one, the crew already on its way); AI
+/// units' orders act at once.
+pub fn apply_order(state: &mut SimState, order: Order) {
+    let Some(station) = orders::Station::of(&order.command) else {
+        return;
+    };
+    let crewed = state.physics.crew_orders
+        && state
+            .units
+            .get(order.unit.index())
+            .is_some_and(|u| u.player && matches!(u.kind, UnitKind::Submarine | UnitKind::Ship));
+    if !crewed {
+        execute_order(state, order);
+        return;
+    }
+    let eff = crew::efficiency(state, order.unit, station.system());
+    let delay = orders::delay(&order.command, eff);
+    let shown = shown_order(state, order);
+    let pending = &mut state.physics.pending;
+    if let Some(p) = pending
+        .iter_mut()
+        .find(|p| p.unit == order.unit && p.station == station)
+    {
+        p.command = order.command;
+        p.shown = shown;
+        p.remaining = p.remaining.min(delay);
+        p.logged = false;
+    } else {
+        pending.push(orders::PendingOrder {
+            unit: order.unit,
+            command: order.command,
+            station,
+            remaining: delay,
+            shown,
+            logged: false,
+        });
+    }
+}
+
+/// The order indicators' reading for `order` (as [`execute_order`] will set the helm,
+/// without changing anything): what [`PhysicsState::helm`] shows while it waits.
+pub(super) fn shown_order(state: &SimState, order: Order) -> orders::Shown {
+    let body = &state.bodies[order.unit.index()];
+    let (telegraph, plant_max, crash) = match &state.class_of(order.unit).params {
+        ClassParams::Submarine(p) => {
+            let max = if SubmarineParams::surfaced(body) {
+                p.ship.max_speed()
+            } else {
+                p.electric.max_speed
+            };
+            (
+                &p.ship.telegraph,
+                max,
+                match crash_target(state, order.unit) {
+                    Some(CrashTarget::Level(d)) => Some(d),
+                    _ => None,
+                },
+            )
+        }
+        ClassParams::Ship(p) => (&p.telegraph, p.max_speed(), None),
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => return orders::Shown::default(),
+    };
+    let mut shown = orders::Shown::default();
+    match order.command {
+        Command::Telegraph(t) => shown.telegraph = Some(t),
+        Command::Speed(v) if v.is_finite() => {
+            shown.telegraph = Some(nearest_step(
+                telegraph,
+                speed_fraction(telegraph, v, plant_max),
+            ));
+        }
+        Command::Course(c) => shown.course = Some(model::wrap_heading(c)),
+        Command::Depth(d) => shown.depth = Some(d.max(0.0)),
+        Command::BlowBallast => shown.depth = Some(0.0),
+        Command::CrashDive => {
+            if let Some(depth) = crash {
+                shown.depth = Some(depth);
+                shown.telegraph = Some(EngineOrder::Flank);
+            }
+        }
+        _ => {}
+    }
+    shown
+}
+
+/// Overlays a waiting order on the helm's indicators.
+pub(super) fn indicate(helm: &mut Helm, shown: &orders::Shown, command: &Command) {
+    if let Some(t) = shown.telegraph {
+        helm.telegraph = t;
+    }
+    if let Some(d) = shown.depth {
+        helm.ordered_depth = d;
+    }
+    match *command {
+        Command::Telegraph(_) | Command::CrashDive => helm.ordered_speed = None,
+        Command::Speed(v) if v.is_finite() => helm.ordered_speed = Some(v),
+        Command::Course(_) => helm.ordered_course = shown.course,
+        Command::Rudder(_) => helm.ordered_course = None,
+        _ => {}
+    }
+}
+
+/// Gives the crew's reply to each new order at once (an
+/// [`SimEventKind::OrderAcknowledged`] in the tick it arrives) and carries out the orders
+/// whose delay ran out this tick (the machinery starts to follow them); orders of dead
+/// units are dropped.
+pub(super) fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    if state.physics.pending.is_empty() {
+        return;
+    }
+    let mut due = Vec::new();
+    let units = &state.units;
+    let tick = state.tick;
+    state.physics.pending.retain_mut(|p| {
+        if !units.get(p.unit.index()).is_some_and(|u| u.alive) {
+            return false;
+        }
+        if !p.logged {
+            p.logged = true;
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::OrderAcknowledged {
+                    unit: p.unit,
+                    command: p.command,
+                },
+            });
+        }
+        p.remaining -= DT;
+        if p.remaining <= 1e-9 {
+            due.push(*p);
+            false
+        } else {
+            true
+        }
+    });
+    for p in due {
+        // A depth order reaches the planes only after the planesmen's own delay: until
+        // then the planes stay as they are and the ballast works for the depth they had.
+        // A newer order while they wait keeps them waiting at least
+        // `orders::PLANES_REORDER_DELAY`.
+        let depth_order = match p.command {
+            Command::Depth(d) => Some(d),
+            Command::BlowBallast => Some(0.0),
+            _ => None,
+        };
+        if let Some(d) = depth_order {
+            // On the surface the vents open and the planes swing at once (the owner,
+            // 2026-12-13, `notes/observed/handling/dive-sequence.md`); with the tower still out the
+            // planesmen, already at work, answer in part of their delay.
+            let body = &state.bodies[p.unit.index()];
+            let delay = match &state.class_of(p.unit).params {
+                ClassParams::Submarine(q) if SubmarineParams::surfaced(body) => 0.0,
+                ClassParams::Submarine(q)
+                    if q.keel_depth(body) < q.depths.datum() + q.tower_height() =>
+                {
+                    orders::PLANES_DELAY * dive::TOWER_OUT_DELAY_SHARE
+                }
+                ClassParams::Submarine(q) if q.depths.surfaces(d) => orders::SURFACE_PLANES_DELAY,
+                _ => orders::PLANES_DELAY,
+            };
+            let surfaces = matches!(&state.class_of(p.unit).params,
+                ClassParams::Submarine(q) if q.depths.surfaces(d));
+            let row = &mut state.physics.rows[p.unit.index()];
+            if surfaces && delay > 0.0 {
+                row.blow_wait = orders::BLOW_DELAY;
+            }
+            row.planes_wait = if delay <= 0.0 {
+                0.0
+            } else if row.planes_wait <= 0.0 {
+                row.planes_target = row.helm.ordered_depth;
+                delay
+            } else {
+                row.planes_wait.max(orders::PLANES_REORDER_DELAY.min(delay))
+            };
+        }
+        execute_order(
+            state,
+            Order {
+                unit: p.unit,
+                command: p.command,
+            },
+        );
+    }
+}
+
+/// Carries out a helm/engine/depth order at once.
+pub(super) fn execute_order(state: &mut SimState, order: Order) {
+    let sub = match &state.class_of(order.unit).params {
+        ClassParams::Submarine(p) => Some(p.clone()),
+        _ => None,
+    };
+    let body = state.bodies[order.unit.index()];
+    let snorkel_fitted = state.snorkel_fitted(order.unit);
+    let crash_level = match crash_target(state, order.unit) {
+        Some(CrashTarget::Level(d)) => Some(d),
+        _ => None,
+    };
+    // A depth order is "pending" (reported when reached) if it moves the boat.
+    let moves = |depth: f64| {
+        sub.as_ref().is_some_and(|p| {
+            let to = depth.clamp(p.depths.surface, p.depths.max);
+            if p.depths.surfaces(to) {
+                !SubmarineParams::surfaced(&body)
+            } else {
+                (to - p.keel_depth(&body)).abs() > model::DEPTH_REACHED
+            }
+        })
+    };
+    let row = &mut state.physics.rows[order.unit.index()];
+    match order.command {
+        Command::Telegraph(t) => {
+            row.helm.telegraph = t;
+            row.helm.ordered_speed = None;
+            row.telegraph_ordered = true;
+        }
+        Command::Speed(v) => {
+            if v.is_finite() {
+                row.helm.ordered_speed = Some(v);
+                row.telegraph_ordered = true;
+            }
+        }
+        Command::Course(c) => row.helm.ordered_course = Some(model::wrap_heading(c)),
+        Command::Rudder(r) => {
+            row.helm.ordered_course = None;
+            row.rudder_order = r;
+        }
+        Command::Depth(d) => {
+            row.surface_dive = SubmarineParams::surfaced(&body);
+            row.helm.ordered_depth = d.max(0.0);
+            row.crash = false;
+            row.blowing = false;
+            row.depth_ordered = true;
+            row.depth_pending = moves(row.helm.ordered_depth);
+        }
+        Command::BlowBallast => {
+            if sub.is_some() {
+                row.surface_dive = false;
+                row.helm.ordered_depth = 0.0;
+                row.crash = false;
+                row.blowing = true;
+                row.depth_ordered = true;
+                row.depth_pending = moves(0.0);
+            }
+        }
+        Command::CrashDive => {
+            row.planes_wait = 0.0;
+            // No crash dive from deeper than `CrashDepth` (the owner, 2026-12-13; the data
+            // has no line for it, the order is ignored).
+            // In shallow water a data set may level it off higher or refuse it
+            // (`crash_target`).
+            if let Some(depth) = crash_level {
+                row.helm.ordered_depth = depth;
+                row.helm.telegraph = EngineOrder::Flank;
+                row.helm.ordered_speed = None;
+                row.depth_pending = moves(depth);
+                row.crash = true;
+                row.blowing = false;
+                row.depth_ordered = true;
+                row.telegraph_ordered = true;
+            }
+        }
+        // A boat whose fit has no snorkel cannot raise one (`SimState::fit`).
+        Command::Snorkel(up) => row.snorkel_ordered = up && sub.is_some() && snorkel_fitted,
+        Command::Fire { .. }
+        | Command::Tdc(_)
+        | Command::SilentRunning(_)
+        | Command::SonarPing { .. }
+        | Command::Crew(_)
+        | Command::Guns(_)
+        | Command::Weapons(_)
+        | Command::Periscope { .. }
+        | Command::Radar(_)
+        | Command::RadarWarning(_)
+        | Command::LaunchDecoy => {}
+    }
+}
+
+/// Drops the dive orders (a depth below the surface, a crash dive) of surfaced boats whose
+/// torpedoes are coming in from a deck container while the data set wants it
+/// (`Tuning::dive_waits_for_transfer`, the packs): the boat reports the time left
+/// ([`SimEventKind::DiveRefused`]) and stays up until the transfer is done (the owner,
+/// 2026-12-13, `notes/observed/handling/dive-sequence.md`: "We must wait … minutes to dive"; the
+/// order does nothing). Runs before the orders are applied.
+///
+/// Under a data set's deck-reload rule (`Tuning::external_reload`) a crash dive is an
+/// alarm: it breaks the transfer off and the boat waits the crew's securing time
+/// (`weapons::interrupt_transfer`); any dive waits while the deck is being secured. A
+/// crash dive with too little water under the keel (`Tuning::crash_dive_keel`) is refused
+/// with the depth under the keel ([`crate::crew::CrewRefusal::ShallowCrashDive`]).
+pub fn refuse_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
+    if !state.tuning.dive_waits_for_transfer && state.tuning.crash_dive_keel.is_none() {
+        return;
+    }
+    let tick = state.tick;
+    let mut kept = Vec::with_capacity(orders.len());
+    for o in orders.drain(..) {
+        let i = o.unit.index();
+        let ClassParams::Submarine(p) = &state.class_of(o.unit).params else {
+            kept.push(o);
+            continue;
+        };
+        let crash = matches!(o.command, Command::CrashDive);
+        let dive = crash || matches!(o.command, Command::Depth(d) if d > p.depths.surface);
+        if crash && let Some(CrashTarget::TooShallow(under_keel)) = crash_target(state, o.unit) {
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::OrderRefused {
+                    unit: o.unit,
+                    reason: crate::crew::CrewRefusal::ShallowCrashDive {
+                        under_keel: under_keel.max(0.0).round() as u32,
+                    },
+                },
+            });
+            continue;
+        }
+        if !state.tuning.dive_waits_for_transfer
+            || !dive
+            || !SubmarineParams::surfaced(&state.bodies[i])
+        {
+            kept.push(o);
+            continue;
+        }
+        let stores = state.weapons.stores(o.unit);
+        let wait = if stores.securing > 0.0 {
+            Some(stores.securing)
+        } else if let Some(transfer) = stores.transfer {
+            let alarm = crash
+                .then(|| crate::weapons::interrupt_transfer(state, o.unit))
+                .flatten();
+            Some(alarm.unwrap_or(transfer.seconds_left))
+        } else {
+            None
+        };
+        let Some(seconds) = wait else {
+            kept.push(o);
+            continue;
+        };
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::DiveRefused {
+                unit: o.unit,
+                seconds: seconds.max(0.0),
+                crash,
+            },
+        });
+    }
+    *orders = kept;
+}
+
+/// Where a crash dive of a boat would level off.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum CrashTarget {
+    /// The keel depth (m).
+    Level(f64),
+    /// Too little water: the depth under the keel now (m).
+    TooShallow(f64),
+}
+
+/// The crash dive of `unit` now: `None` if not a boat or deeper than its `CrashDepth`.
+/// With a data set's least water under the keel (`Tuning::crash_dive_keel`, OAE's tuning
+/// file) and a known floor, the dive levels off at floor − periscope depth − that minimum
+/// when that is shallower than the class's own level (the file's own example: 50 m of
+/// sea, periscope depth 13 m, minimum 7 m: 30 m); not deeper than periscope depth at all:
+/// refused.
+pub(super) fn crash_target(state: &SimState, unit: UnitId) -> Option<CrashTarget> {
+    let ClassParams::Submarine(p) = &state.class_of(unit).params else {
+        return None;
+    };
+    let body = &state.bodies[unit.index()];
+    let keel = p.keel_depth(body);
+    if !vertical::crash_allowed(&p.depths, keel) {
+        return None;
+    }
+    let level = vertical::crash_level(&p.depths);
+    let Some(min) = state.tuning.crash_dive_keel else {
+        return Some(CrashTarget::Level(level));
+    };
+    let Some(floor) = state.seabed.depth_at(body.position.x, body.position.z) else {
+        return Some(CrashTarget::Level(level));
+    };
+    let corrected = floor - p.depths.periscope - min;
+    if corrected <= p.depths.periscope {
+        return Some(CrashTarget::TooShallow(floor - keel));
+    }
+    Some(CrashTarget::Level(level.min(corrected)))
 }
 
 #[cfg(test)]
