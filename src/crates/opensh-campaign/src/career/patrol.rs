@@ -1,0 +1,519 @@
+//! A patrol: its orders, kills, phases, the tracker that follows it, its record and the
+//! renown account; and the mid-patrol save of the tracker.
+
+use opensh_core::coords::{GeoPos, WorldPos};
+
+use super::*;
+use crate::flotilla::{Base, year_month_of};
+use crate::grid::GridSquare;
+use crate::radio::{RadioMessage, RadioSchedule};
+use crate::time::CampaignTime;
+
+/// The orders of a patrol.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PatrolOrders {
+    /// Patrol number (1 = the first).
+    pub number: u32,
+    /// Departure time.
+    pub start: CampaignTime,
+    /// The patrol grid (`AN47`).
+    pub grid: String,
+    /// Menu string of the base.
+    pub base_string: u32,
+    /// The base name of the file.
+    pub base_name: String,
+    /// Departure point in mission metres (longitude, latitude axes).
+    pub departure: (f64, f64),
+    /// Departure heading (degrees).
+    pub heading: f64,
+    /// Boat type and version.
+    pub boat: (usize, usize),
+    /// The boat's version name.
+    pub boat_name: String,
+    /// Hours to patrol the grid.
+    pub station_hours: u32,
+}
+
+impl PatrolOrders {
+    /// The departure point.
+    pub fn departure_geo(&self) -> GeoPos {
+        WorldPos::from_mission(self.departure.0, self.departure.1, 0.0).to_geo()
+    }
+
+    /// The boat's unit class.
+    pub fn class(&self) -> String {
+        class_of(&self.boat_name)
+    }
+
+    /// The grid square (`None` for a grid the table cannot place).
+    pub fn square(&self) -> Option<GridSquare> {
+        GridSquare::parse(&self.grid)
+    }
+}
+
+/// What a ship sunk counts as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KillKind {
+    /// Merchant.
+    #[default]
+    Merchant,
+    /// Warship.
+    Warship,
+    /// Submarine.
+    Submarine,
+    /// Anything else.
+    Other,
+}
+
+/// The side of a kill, as the renown multipliers use it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KillSide {
+    /// Neutral.
+    Neutral,
+    /// The enemy ("allied").
+    #[default]
+    Allied,
+    /// Own side.
+    Axis,
+}
+
+/// A ship sunk on a patrol.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Kill {
+    /// Class name.
+    pub class: String,
+    /// Ship name.
+    pub name: String,
+    /// What it was.
+    pub kind: KillKind,
+    /// Side.
+    pub side: KillSide,
+    /// Tonnage (the unit cfg's `Displacement`).
+    pub tonnage: f64,
+    /// The unit cfg's `RenownAwarded`.
+    pub renown_awarded: f64,
+    /// When.
+    pub time: CampaignTime,
+}
+
+impl Kill {
+    /// Renown for the kill: `RenownAwarded` × the side multiplier, and for a ship of the
+    /// own side (`Axis`) also the `WrongShipSunk` deduction (*ours*).
+    pub fn renown(&self, rules: &CareerRules) -> f64 {
+        let i = match self.side {
+            KillSide::Neutral => 0,
+            KillSide::Allied => 1,
+            KillSide::Axis => 2,
+        };
+        let wrong = if self.wrong() { rules.wrong_ship } else { 0.0 };
+        self.renown_awarded * rules.side_multiplier[i] + wrong
+    }
+
+    /// A ship the captain should not have sunk: one of his own side.
+    pub fn wrong(&self) -> bool {
+        self.side == KillSide::Axis
+    }
+}
+
+/// Phase of a patrol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PatrolPhase {
+    /// On the way to the grid.
+    #[default]
+    Outbound,
+    /// Arrived; time on station runs while in the grid.
+    OnStation,
+    /// Ordered home.
+    Returning,
+    /// Back in base: the patrol is over.
+    InBase,
+}
+
+/// Something that happened on a patrol.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PatrolEvent {
+    /// Arrived in the patrol grid.
+    ReachedGrid(String),
+    /// The time on station is done; headquarters orders the boat home.
+    StationComplete(String),
+    /// A headquarters radio message.
+    Radio(RadioMessage),
+    /// Entered the base: the patrol is over.
+    EnteredBase,
+    /// The flotilla moved while the boat was at sea: headquarters names the new base.
+    SentHome(String),
+}
+
+/// A patrol in progress: the orders, the objectives and their progress, the ships sunk.
+#[derive(Debug, Clone)]
+pub struct PatrolTracker {
+    /// The orders.
+    pub orders: PatrolOrders,
+    /// The grid square, if it can be placed.
+    pub square: Option<GridSquare>,
+    /// Phase.
+    pub phase: PatrolPhase,
+    /// When the grid was reached.
+    pub reached: Option<CampaignTime>,
+    /// Minutes spent in the grid so far.
+    pub station_minutes: i64,
+    /// When the time on station was done.
+    pub station_done: Option<CampaignTime>,
+    /// The boat has been away from the base.
+    pub left_base: bool,
+    /// Ships sunk.
+    pub kills: Vec<Kill>,
+    /// Radio messages received (time, sender, text), including headquarters' orders.
+    pub radio_log: Vec<(CampaignTime, String)>,
+    /// When the patrol ended.
+    pub ended: Option<CampaignTime>,
+    /// The flotilla's bases by date ([`PatrolTracker::with_bases`]): a boat at sea when its
+    /// flotilla moves is sent home to the new base. Empty: the orders' base.
+    pub bases: Vec<Base>,
+    last: Option<CampaignTime>,
+    was_inside: bool,
+    radio: RadioSchedule,
+}
+
+impl PatrolTracker {
+    /// A patrol under `orders`, receiving the messages of `radio`.
+    pub fn new(orders: PatrolOrders, radio: RadioSchedule) -> Self {
+        PatrolTracker {
+            square: orders.square(),
+            orders,
+            phase: PatrolPhase::Outbound,
+            reached: None,
+            station_minutes: 0,
+            station_done: None,
+            left_base: false,
+            kills: Vec::new(),
+            radio_log: Vec::new(),
+            ended: None,
+            bases: Vec::new(),
+            last: None,
+            was_inside: false,
+            radio,
+        }
+    }
+
+    /// The flotilla's bases by date, for the way home.
+    pub fn with_bases(mut self, bases: Vec<Base>) -> Self {
+        self.bases = bases;
+        self
+    }
+
+    /// Sends the boat home to the flotilla's base at `now` when it is another one than the
+    /// orders' base (the flotilla moved while the boat was at sea): the orders' base and
+    /// departure point change, and headquarters says so. The owner (2026-12-13): getting
+    /// home includes being sent to another base.
+    fn follow_base(&mut self, now: CampaignTime, out: &mut Vec<PatrolEvent>) {
+        let ym = year_month_of(now);
+        let Some(b) = self.bases.iter().find(|b| b.from <= ym && ym <= b.to) else {
+            return;
+        };
+        if b.name == self.orders.base_name {
+            return;
+        }
+        let o = &mut self.orders;
+        o.base_name = b.name.clone();
+        o.base_string = b.string;
+        o.departure = b.departure;
+        o.heading = b.heading;
+        let text = format!("The flotilla has moved. Return to {}.", b.name);
+        self.radio_log.push((now, text.clone()));
+        out.push(PatrolEvent::SentHome(text));
+    }
+
+    /// The objective lines and whether each is done: reach the grid, patrol it.
+    pub fn objectives(&self) -> [(String, bool); 2] {
+        [
+            (
+                format!("Reach grid {}", self.orders.grid),
+                self.reached.is_some(),
+            ),
+            (
+                format!(
+                    "Patrol grid {} for {} hours",
+                    self.orders.grid, self.orders.station_hours
+                ),
+                self.station_done.is_some(),
+            ),
+        ]
+    }
+
+    /// Advances the patrol to `now` with the boat at `pos` (`surfaced`; `can_listen` for
+    /// the radio: surfaced or at periscope depth).
+    pub fn update(
+        &mut self,
+        now: CampaignTime,
+        pos: GeoPos,
+        surfaced: bool,
+        can_listen: bool,
+    ) -> Vec<PatrolEvent> {
+        let mut out = Vec::new();
+        if self.phase == PatrolPhase::InBase {
+            return out;
+        }
+        let dt = self.last.map_or(0, |l| now.minutes_since(l).max(0));
+        self.last = Some(now);
+        let inside = self.square.as_ref().is_some_and(|s| s.contains(pos));
+        if inside && self.reached.is_none() {
+            self.reached = Some(now);
+            self.phase = PatrolPhase::OnStation;
+            out.push(PatrolEvent::ReachedGrid(self.orders.grid.clone()));
+        }
+        if inside && self.was_inside && self.station_done.is_none() {
+            self.station_minutes += dt;
+            if self.station_minutes >= i64::from(self.orders.station_hours) * 60 {
+                self.station_done = Some(now);
+                self.phase = PatrolPhase::Returning;
+                let text = format!(
+                    "Patrol of grid {} complete. Return to {}.",
+                    self.orders.grid, self.orders.base_name
+                );
+                self.radio_log.push((now, text.clone()));
+                out.push(PatrolEvent::StationComplete(text));
+            }
+        }
+        self.was_inside = inside;
+        for m in self.radio.receive(now, can_listen) {
+            let line = match &m.sender {
+                Some(s) => format!("{s}: {}", m.text.replace('\n', " / ")),
+                None => m.text.replace('\n', " / "),
+            };
+            self.radio_log.push((now, line));
+            out.push(PatrolEvent::Radio(m));
+        }
+        if self.left_base {
+            self.follow_base(now, &mut out);
+        }
+        let base = WorldPos::from_geo(self.orders.departure_geo());
+        let d = WorldPos::from_geo(pos).horizontal_distance(base);
+        if d > 2.0 * BASE_RADIUS_M {
+            self.left_base = true;
+        }
+        if self.left_base && surfaced && d <= BASE_RADIUS_M {
+            self.phase = PatrolPhase::InBase;
+            self.ended = Some(now);
+            out.push(PatrolEvent::EnteredBase);
+        }
+        out
+    }
+
+    /// Records a ship sunk.
+    pub fn add_kill(&mut self, kill: Kill) {
+        self.kills.push(kill);
+    }
+}
+
+/// One patrol of the history.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PatrolRecord {
+    /// Patrol number.
+    pub number: u32,
+    /// Departure.
+    pub start: CampaignTime,
+    /// Return.
+    pub end: CampaignTime,
+    /// The patrol grid.
+    pub grid: String,
+    /// Base name.
+    pub base: String,
+    /// The boat's version name.
+    pub boat: String,
+    /// Grid reached, grid patrolled.
+    pub objectives: (bool, bool),
+    /// Ships sunk.
+    pub kills: Vec<Kill>,
+    /// Renown earned.
+    pub renown: f64,
+    /// Hull integrity at the end, 0..1.
+    pub hull: f64,
+}
+
+/// The renown of a patrol, item by item (the owner, 2026-12-13: sunk tonnage, warship
+/// bonuses, orders carried out, losses with their deductions, from the data's rules).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RenownAccount {
+    /// Merchants sunk: count, tonnage, renown (`RenownAwarded` × `ALLIED`/`NEUTRAL`).
+    pub merchants: (usize, f64, f64),
+    /// Warships and submarines sunk: count, tonnage, renown (their larger `RenownAwarded`
+    /// is the data's warship bonus).
+    pub warships: (usize, f64, f64),
+    /// Anything else sunk: count, tonnage, renown.
+    pub other: (usize, f64, f64),
+    /// Own-side ships sunk: count and the deduction (`AXIS` multiplier and
+    /// `WrongShipSunk`), already in the two lines above.
+    pub wrong: (usize, f64),
+    /// Orders carried out: `RenownReachGridObjCompleted` + `RenownPatrolGridObjCompleted`.
+    pub orders: f64,
+    /// `CompletedPatrol` (not for a boat lost).
+    pub completed: f64,
+    /// The sum.
+    pub total: f64,
+}
+
+impl RenownAccount {
+    /// The account of a patrol with these kills and objectives (`lost`: the boat did not
+    /// come home).
+    pub fn of(rules: &CareerRules, kills: &[Kill], objectives: (bool, bool), lost: bool) -> Self {
+        let mut a = RenownAccount::default();
+        for k in kills {
+            let r = k.renown(rules);
+            let line = match k.kind {
+                KillKind::Merchant => &mut a.merchants,
+                KillKind::Warship | KillKind::Submarine => &mut a.warships,
+                KillKind::Other => &mut a.other,
+            };
+            line.0 += 1;
+            line.1 += k.tonnage;
+            line.2 += r;
+            if k.wrong() {
+                a.wrong.0 += 1;
+                a.wrong.1 += r;
+            }
+        }
+        if objectives.0 {
+            a.orders += rules.reach_grid;
+        }
+        if objectives.1 {
+            a.orders += rules.patrol_grid;
+        }
+        if !lost {
+            a.completed = rules.completed_patrol;
+        }
+        a.total = a.merchants.2 + a.warships.2 + a.other.2 + a.orders + a.completed;
+        a
+    }
+}
+
+impl PatrolRecord {
+    /// Merchants sunk and their tonnage.
+    pub fn merchants(&self) -> (usize, f64) {
+        self.sum(|k| k.kind == KillKind::Merchant)
+    }
+
+    /// Warships (submarines included) sunk and their tonnage.
+    pub fn warships(&self) -> (usize, f64) {
+        self.sum(|k| matches!(k.kind, KillKind::Warship | KillKind::Submarine))
+    }
+
+    fn sum(&self, pick: impl Fn(&Kill) -> bool) -> (usize, f64) {
+        self.kills
+            .iter()
+            .filter(|k| pick(k))
+            .fold((0, 0.0), |(n, t), k| (n + 1, t + k.tonnage))
+    }
+
+    /// The report text (one item per line).
+    pub fn report(&self) -> String {
+        let (mn, mt) = self.merchants();
+        let (wn, wt) = self.warships();
+        let mark = |b: bool| if b { "Complete" } else { "Incomplete" };
+        let mut s = format!(
+            "Patrol {}\nDeparture: {}\nReturn: {}\nBase: {}\nSubmarine: {}\n\
+             Reach grid {}: {}\nPatrol grid {}: {}\n\
+             Merchants sunk: {mn} ({mt:.0} t)\nWarships sunk: {wn} ({wt:.0} t)\n",
+            self.number,
+            self.start,
+            self.end,
+            self.base,
+            self.boat,
+            self.grid,
+            mark(self.objectives.0),
+            self.grid,
+            mark(self.objectives.1),
+        );
+        for k in &self.kills {
+            s.push_str(&format!("  {} ({}), {:.0} t\n", k.name, k.class, k.tonnage));
+        }
+        s.push_str(&format!(
+            "Hull integrity: {:.0} %\nRenown (per patrol): {:.2}",
+            self.hull * 100.0,
+            self.renown
+        ));
+        s
+    }
+}
+
+opensh_save::persist_enum!(PatrolPhase {
+    Outbound,
+    OnStation,
+    Returning,
+    InBase
+});
+opensh_save::persist_enum!(KillKind {
+    Merchant,
+    Warship,
+    Submarine,
+    Other
+});
+opensh_save::persist_enum!(KillSide {
+    Neutral,
+    Allied,
+    Axis
+});
+opensh_save::persist_struct!(Kill {
+    class,
+    name,
+    kind,
+    side,
+    tonnage,
+    renown_awarded,
+    time
+});
+
+/// A running patrol in a mid-patrol save (`documentation/saves.md`, "Patrol saves"): the
+/// progress, the kills, the radio log and the messages still to come (by table index), and
+/// the orders' base where the flotilla moved. The orders, the grid, the flotilla's bases
+/// and the radio table are rebuilt from the career.
+impl opensh_save::Persist for PatrolTracker {
+    fn save(&self, s: &mut opensh_save::DocSection, key: &str) {
+        use opensh_save::persist::join;
+        let k = |f: &str| join(key, f);
+        self.phase.save(s, &k("phase"));
+        self.reached.save(s, &k("reached"));
+        self.station_minutes.save(s, &k("station_minutes"));
+        self.station_done.save(s, &k("station_done"));
+        self.left_base.save(s, &k("left_base"));
+        self.kills.save(s, &k("kills"));
+        self.radio_log.save(s, &k("radio_log"));
+        self.ended.save(s, &k("ended"));
+        self.last.save(s, &k("last"));
+        self.was_inside.save(s, &k("was_inside"));
+        let o = &self.orders;
+        o.base_name.save(s, &k("base.name"));
+        o.base_string.save(s, &k("base.string"));
+        o.departure.save(s, &k("base.departure"));
+        o.heading.save(s, &k("base.heading"));
+        self.radio.pending_indices().save(s, &k("radio_pending"));
+    }
+
+    fn load(
+        &mut self,
+        s: &opensh_save::DocSection,
+        key: &str,
+    ) -> Result<(), opensh_save::SaveError> {
+        use opensh_save::persist::join;
+        let k = |f: &str| join(key, f);
+        self.phase.load(s, &k("phase"))?;
+        self.reached.load(s, &k("reached"))?;
+        self.station_minutes.load(s, &k("station_minutes"))?;
+        self.station_done.load(s, &k("station_done"))?;
+        self.left_base.load(s, &k("left_base"))?;
+        self.kills.load(s, &k("kills"))?;
+        self.radio_log.load(s, &k("radio_log"))?;
+        self.ended.load(s, &k("ended"))?;
+        self.last.load(s, &k("last"))?;
+        self.was_inside.load(s, &k("was_inside"))?;
+        let o = &mut self.orders;
+        o.base_name.load(s, &k("base.name"))?;
+        o.base_string.load(s, &k("base.string"))?;
+        o.departure.load(s, &k("base.departure"))?;
+        o.heading.load(s, &k("base.heading"))?;
+        let mut pending: Vec<usize> = Vec::new();
+        pending.load(s, &k("radio_pending"))?;
+        self.radio.keep_indices(&pending);
+        Ok(())
+    }
+}

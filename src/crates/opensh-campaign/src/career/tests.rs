@@ -1,0 +1,263 @@
+use super::berths::base_key;
+use super::*;
+use crate::flotilla::tests::table;
+use crate::radio::RadioSchedule;
+use crate::radio::parse_messages;
+use crate::time::{CampaignTime, MINUTES_PER_DAY};
+use opensh_core::coords::GeoPos;
+use opensh_formats::ini::{Comments, Ini};
+
+pub(crate) const BASIC: &str = "[RENOWN]\r\nRenownReachGridObjCompleted=500\r\n\
+    RenownPatrolGridObjCompleted=200\r\nCompletedPatrol=100\r\nNEUTRAL=-1\r\nALLIED=1\r\n\
+    AXIS=-10\r\nEndCampaign=-5000\r\n[PLAYER_RENOWN]\r\nRankLevel0=0\r\nRankLevel1=5000\r\n\
+    [TIME]\r\nNbDaysInBase=28\r\n[SUBMARINE0]\r\nName0=IIA\r\nName1=IID\r\nNrMaxOff=4\r\n\
+    NrMaxPO=9\r\nNrMaxSeamen=14\r\nDaysSpentInBase=28\r\n[SUBMARINE1]\r\nName0=VIIB\r\n\
+    Name1=VIIC\r\nNrMaxOff=5\r\nNrMaxPO=16\r\nNrMaxSeamen=30\r\n[SUBMARINE_AMMO0]; IIA\r\n\
+    Type=0\r\nVersion=0\r\nYear0=1939\r\nForeTube00=0;T1\r\nForeTube01=0\r\nForeTube02=0\r\n\
+    ForeResIntern00=0\r\nForeResIntern01=0\r\nYear1=1940\r\nForeTube10=2\r\nForeTube11=2\r\n\
+    ForeTube12=0\r\nForeResIntern10=2\r\nForeResIntern11=-1\r\n";
+
+pub(crate) fn data() -> CareerData {
+    CareerData {
+        flotillas: table(),
+        rules: CareerRules::parse(&Ini::parse(BASIC.as_bytes(), Comments::Inline)),
+        berths: vec![
+            Berth {
+                name: "Home".into(),
+                origin: "British".into(),
+                position: (1.0, 2.0),
+                heading: 10.0,
+            },
+            Berth {
+                name: "home".into(),
+                origin: "German".into(),
+                position: (979_000.0, 6_420_000.0),
+                heading: 160.0,
+            },
+        ],
+        ..CareerData::default()
+    }
+}
+
+#[test]
+fn rules_parse() {
+    let r = data().rules;
+    assert_eq!(
+        (r.reach_grid, r.patrol_grid, r.completed_patrol),
+        (500.0, 200.0, 100.0)
+    );
+    assert_eq!(r.side_multiplier, [-1.0, 1.0, -10.0]);
+    assert_eq!(r.rank_levels, vec![0.0, 5000.0]);
+    assert_eq!(r.boat_name((1, 1)), "VIIC");
+    assert_eq!(r.base_days((0, 0)), 28);
+    assert_eq!(
+        r.boats[0].crew_max,
+        CrewCount {
+            officers: 4,
+            petty: 9,
+            seamen: 14
+        }
+    );
+    assert_eq!(r.default_load((0, 0), 1939), vec![(0, 5)]);
+    assert_eq!(r.default_load((0, 0), 1942), vec![(0, 1), (2, 3)]);
+    assert_eq!(r.rank_level(4999.0), 0);
+    assert_eq!(r.rank_level(5000.0), 1);
+    assert_eq!(class_of("VIIC/41"), "SSTypeVIIC");
+}
+
+#[test]
+fn a_patrol_cycle() {
+    let d = data();
+    let mut c = d.new_career("Kapitan", 0, 0, vec![true; 3], 5).unwrap();
+    let o = c.orders.clone().unwrap();
+    assert_eq!((o.number, o.base_name.as_str()), (1, "Home"));
+    assert!(["AN47", "AN56"].contains(&o.grid.as_str()), "{}", o.grid);
+    let grid = o.grid.clone();
+    let (y, mo, dd, h, mi) = o.start.ymd_hm();
+    assert_eq!((y, mo, dd), (1939, 9, 1));
+    assert_eq!(i64::from(h * 60 + mi), departure_minute(5, 1));
+    // Deterministic per seed; the seeds spread over the day and night.
+    let minutes: Vec<i64> = (0..64).map(|s| departure_minute(s, 1)).collect();
+    assert_eq!(minutes[5], departure_minute(5, 1));
+    assert!(minutes.iter().all(|m| (0..MINUTES_PER_DAY).contains(m)));
+    assert!(minutes.iter().any(|m| *m < 5 * 60) && minutes.iter().any(|m| *m > 12 * 60));
+    assert_eq!((c.renown, c.boat_name.as_str()), (500.0, "IIA"));
+    let radio = parse_messages(b"19390901\t1200\t19390905\t1200\t1\t100\t20\t@HQ@^...^Hello\r\n");
+    let mut t = PatrolTracker::new(o.clone(), RadioSchedule::new(&radio, o.start, c.seed));
+    let base = o.departure_geo();
+    let sq = o.square().unwrap();
+    let mut now = o.start;
+    // At the base at the start: nothing ends.
+    assert!(t.update(now, base, true, true).is_empty());
+    now = now.plus_minutes(26.0 * 60.0);
+    let ev = t.update(now, sq.centre(), true, true);
+    assert!(ev.contains(&PatrolEvent::ReachedGrid(grid.clone())));
+    assert!(ev.iter().any(|e| matches!(e, PatrolEvent::Radio(_))));
+    for _ in 0..24 {
+        now = now.plus_minutes(60.0);
+        t.update(now, sq.centre(), false, false);
+    }
+    assert_eq!(t.phase, PatrolPhase::Returning);
+    assert!(t.objectives().iter().all(|(_, d)| *d));
+    t.add_kill(Kill {
+        class: "NKLC".into(),
+        name: "SS Test".into(),
+        tonnage: 5000.0,
+        renown_awarded: 300.0,
+        ..Kill::default()
+    });
+    // A mid-patrol save brings the tracker back into one rebuilt from the orders.
+    {
+        use opensh_save::Persist;
+        let mut s = opensh_save::DocSection::new("game career");
+        t.save(&mut s, "tracker");
+        let mut back = PatrolTracker::new(o.clone(), RadioSchedule::new(&radio, o.start, c.seed));
+        back.load(&s, "tracker").unwrap();
+        assert_eq!(format!("{back:?}"), format!("{t:?}"));
+    }
+    // Submerged at the base does not end the patrol; surfaced does.
+    now = now.plus_minutes(30.0 * 60.0);
+    assert!(t.update(now, base, false, true).is_empty());
+    assert_eq!(
+        t.update(now, base, true, true),
+        vec![PatrolEvent::EnteredBase]
+    );
+    let rec = d.finish_patrol(&mut c, &t, now, 0.9, false);
+    assert_eq!(rec.renown, 500.0 + 200.0 + 100.0 + 300.0);
+    assert_eq!(c.renown, 1600.0);
+    assert_eq!(rec.merchants(), (1, 5000.0));
+    assert!(
+        rec.report()
+            .contains(&format!("Reach grid {grid}: Complete"))
+    );
+    // 28 days in base; then the second patrol's orders.
+    let next = c.orders.clone().unwrap();
+    assert_eq!(next.number, 2);
+    assert_eq!(
+        next.start.0.div_euclid(MINUTES_PER_DAY) - now.0.div_euclid(MINUTES_PER_DAY),
+        28
+    );
+    assert_eq!(c.totals(), (1, 1, 5000.0));
+}
+
+#[test]
+fn berths_by_base_name() {
+    let d = data();
+    let b = d.berth("HOME").unwrap();
+    assert_eq!((b.origin.as_str(), b.heading), ("German", 160.0));
+    assert!(d.berth("Away").is_none());
+    assert!(d.berth("").is_none());
+    assert_eq!(base_key("St. Nazaire"), base_key("St Nazaire"));
+}
+
+#[test]
+fn neutral_and_own_kills_cost_renown_and_end_careers() {
+    let d = data();
+    let mut c = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
+    let o = c.orders.clone().unwrap();
+    let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+    t.add_kill(Kill {
+        side: KillSide::Axis,
+        renown_awarded: 600.0,
+        ..Kill::default()
+    });
+    let rec = d.finish_patrol(&mut c, &t, o.start.plus_minutes(600.0), 1.0, false);
+    // AXIS × 600, the WrongShipSunk deduction (stock -5000), CompletedPatrol.
+    assert_eq!(rec.renown, -6000.0 - 5000.0 + 100.0);
+    assert_eq!(c.ended, Some(CareerEnd::Dismissed));
+    assert!(c.orders.is_none());
+}
+
+fn kill(kind: KillKind, side: KillSide, tonnage: f64, renown: f64) -> Kill {
+    Kill {
+        kind,
+        side,
+        tonnage,
+        renown_awarded: renown,
+        ..Kill::default()
+    }
+}
+
+/// The renown account of a patrol (the owner, 2026-12-13): sunk ships by kind with the
+/// data's side multipliers, the wrong-ship deduction, the orders carried out and the
+/// completed patrol; a lost boat gets no `CompletedPatrol`.
+#[test]
+fn the_renown_account() {
+    let basic = BASIC.replace("EndCampaign", "WrongShipSunk=-100\r\nEndCampaign");
+    let r = CareerRules::parse(&Ini::parse(basic.as_bytes(), Comments::Inline));
+    assert_eq!(r.wrong_ship, -100.0);
+    let kills = [
+        kill(KillKind::Merchant, KillSide::Allied, 5000.0, 300.0),
+        kill(KillKind::Merchant, KillSide::Neutral, 2000.0, 150.0),
+        kill(KillKind::Warship, KillSide::Allied, 1300.0, 600.0),
+        kill(KillKind::Submarine, KillSide::Axis, 700.0, 50.0),
+    ];
+    let a = RenownAccount::of(&r, &kills, (true, false), false);
+    assert_eq!(a.merchants, (2, 7000.0, 300.0 - 150.0));
+    assert_eq!(a.warships, (2, 2000.0, 600.0 - 500.0 - 100.0));
+    assert_eq!(a.wrong, (1, -600.0));
+    assert_eq!((a.orders, a.completed), (500.0, 100.0));
+    assert_eq!(a.total, 150.0 + 0.0 + 500.0 + 100.0);
+    let lost = RenownAccount::of(&r, &kills, (true, true), true);
+    assert_eq!((lost.orders, lost.completed), (700.0, 0.0));
+    assert_eq!(lost.total, 150.0 + 700.0);
+    // A patrol that never reached its grid earns only the completed patrol.
+    assert_eq!(
+        RenownAccount::of(&r, &[], (false, false), false).total,
+        100.0
+    );
+}
+
+/// Getting home (the owner, 2026-12-13): the orders' grid reached or not feeds the
+/// renown, and a flotilla that moves while the boat is at sea sends it to the new base.
+#[test]
+fn a_moved_flotilla_sends_the_boat_to_its_new_base() {
+    let d = data();
+    let start = CampaignTime::parse("1940-07-10T08:00").unwrap();
+    let o = d.orders(0, 2, start, (0, 0), 3).unwrap();
+    assert_eq!(o.base_name, "Home");
+    let bases = d.flotillas.get(0).unwrap().bases.clone();
+    let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default()).with_bases(bases);
+    let home = o.departure_geo();
+    let away_at = |t: &PatrolTracker| t.orders.departure_geo();
+    let sea = GeoPos::new(home.lon - 3.0, home.lat, 0.0);
+    assert!(t.update(start, home, true, true).is_empty());
+    let mut now = start.plus_minutes(60.0 * 24.0);
+    t.update(now, sea, true, true);
+    assert!(t.left_base);
+    assert_eq!(t.orders.base_name, "Home");
+    // August: the flotilla is at Away; Home no longer ends the patrol.
+    now = CampaignTime::parse("1940-08-03T08:00").unwrap();
+    let ev = t.update(now, sea, true, true);
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, PatrolEvent::SentHome(m) if m.contains("Away"))),
+        "{ev:?}"
+    );
+    assert_eq!(t.orders.base_name, "Away");
+    assert_ne!(away_at(&t), home);
+    let ev = t.update(now.plus_minutes(60.0), home, true, true);
+    assert!(!ev.contains(&PatrolEvent::EnteredBase), "{ev:?}");
+    let ev = t.update(now.plus_minutes(120.0), away_at(&t), true, true);
+    assert!(ev.contains(&PatrolEvent::EnteredBase), "{ev:?}");
+    let mut c = d.new_career("K", 0, 0, Vec::new(), 3).unwrap();
+    let rec = d.finish_patrol(&mut c, &t, now.plus_minutes(120.0), 1.0, false);
+    assert_eq!(rec.base, "Away");
+    assert_eq!(rec.objectives, (false, false));
+    assert_eq!(rec.renown, 100.0);
+}
+
+#[test]
+fn the_flotilla_re_equips_by_date() {
+    let d = data();
+    let mut c = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
+    let o = c.orders.clone().unwrap();
+    let t = PatrolTracker::new(o, RadioSchedule::default());
+    // A return in early 1941: the 1941-03 entry (VIIC) applies after 28 days.
+    let end = CampaignTime::parse("1941-02-20T12:00").unwrap();
+    d.finish_patrol(&mut c, &t, end, 1.0, false);
+    assert_eq!((c.boat, c.boat_name.as_str()), ((1, 1), "VIIC"));
+    let o = c.orders.unwrap();
+    assert_eq!((o.base_name.as_str(), o.grid.as_str()), ("Away", "BE55"));
+    assert_eq!(c.crew.seamen, 30);
+}

@@ -1,0 +1,315 @@
+//! The data a career needs, and the patrol cycle that runs on it.
+
+use opensh_formats::ini::{Comments, Ini};
+use opensh_vfs::Vfs;
+
+use super::berths::{Berth, base_key, load_berths};
+use super::*;
+use crate::awards::{Aces, medal_scores};
+use crate::barracks::{Barracks, BarracksRules, Rosters};
+use crate::flotilla::{Flotilla, FlotillaTable, year_month, year_month_of};
+use crate::refit::{BoatFit, Catalogue};
+use crate::time::{CampaignTime, MINUTES_PER_DAY};
+
+/// The data a career needs: flotillas, rules, the bases' berths, the dockyard, the crew
+/// rosters and rules, decorations and aces.
+#[derive(Debug, Clone, Default)]
+pub struct CareerData {
+    /// `Flotilla.cfg`.
+    pub flotillas: FlotillaTable,
+    /// `Basic.cfg`.
+    pub rules: CareerRules,
+    /// The naval bases of the land layer.
+    pub berths: Vec<Berth>,
+    /// The parsed `Basic.cfg` (default fits by year).
+    pub basic: Ini,
+    /// The dockyard (`refit`).
+    pub catalogue: Catalogue,
+    /// Crew rules (`barracks`).
+    pub crew: BarracksRules,
+    /// The crew rosters.
+    pub rosters: Rosters,
+    /// `[PLAYER_RENOWN] MedalScore<n>`.
+    pub medal_scores: Vec<f64>,
+    /// The aces (`UboatAces.cfg`).
+    pub aces: Aces,
+}
+
+impl CareerData {
+    /// Reads the files.
+    pub fn load(vfs: &Vfs) -> CareerData {
+        let basic = match vfs.read(BASIC_CFG) {
+            Ok(b) => Ini::parse(&b, Comments::Inline),
+            Err(e) => {
+                tracing::warn!(path = BASIC_CFG, %e, "career rules not read; stock values");
+                Ini::default()
+            }
+        };
+        let crew = BarracksRules::parse(&basic);
+        CareerData {
+            flotillas: FlotillaTable::load(vfs),
+            rules: CareerRules::parse(&basic),
+            berths: load_berths(vfs),
+            catalogue: Catalogue::parse(&basic),
+            rosters: Rosters::load(vfs, &crew.crew),
+            crew,
+            medal_scores: medal_scores(&basic),
+            aces: Aces::load(vfs),
+            basic,
+        }
+    }
+
+    /// The default fit of a boat in a year (`[SUBMARINE_AMMO<n>]`), empty when unknown.
+    pub fn year_fit(&self, boat: (usize, usize), year: i32) -> BoatFit {
+        BoatFit::year_default(&self.basic, boat, year).unwrap_or_default()
+    }
+
+    /// Fills what a career read from an older save lacks: the year's default fit when it
+    /// has none, the starting crew and the recruits when it has no men.
+    pub fn complete(&self, career: &mut Career) {
+        let (year, ..) = career.date.ymd_hm();
+        if career.fit == BoatFit::default() {
+            career.fit = self.year_fit(career.boat, year);
+        }
+        if career.barracks.men.is_empty() {
+            career.barracks = Barracks::new_crew(&self.rosters, &self.crew, career.boat.0, 1);
+            if !career.barracks.men.is_empty() {
+                career.sync_crew_count();
+            }
+        }
+        if career.barracks.recruits.is_empty() {
+            career.barracks.refresh_recruits(
+                &self.rosters,
+                career.boat.0,
+                career.seed ^ career.patrols.len() as u64,
+            );
+        }
+    }
+
+    /// The berth of a base by its name in `Flotilla.cfg`: the German naval base of that
+    /// name, else any of that name; `None` when the land layer has none (the patrol then
+    /// starts at the departure point).
+    pub fn berth(&self, base_name: &str) -> Option<&Berth> {
+        let key = base_key(base_name);
+        if key.is_empty() {
+            return None;
+        }
+        let named = || self.berths.iter().filter(|b| base_key(&b.name) == key);
+        named()
+            .find(|b| b.origin.eq_ignore_ascii_case("German"))
+            .or_else(|| named().next())
+    }
+
+    fn flotilla(&self, f: usize) -> Option<&Flotilla> {
+        self.flotillas.get(f)
+    }
+
+    /// The orders of patrol `number` for flotilla `f` leaving at `start` in `boat`;
+    /// `None` when the flotilla has no base or no patrol grid that can be placed.
+    pub fn orders(
+        &self,
+        f: usize,
+        number: u32,
+        start: CampaignTime,
+        boat: (usize, usize),
+        seed: u64,
+    ) -> Option<PatrolOrders> {
+        let fl = self.flotilla(f)?;
+        let base = fl.base_at(year_month_of(start))?;
+        let grid = fl.patrol_grid(start, number.saturating_sub(1), seed)?;
+        Some(PatrolOrders {
+            number,
+            start,
+            grid,
+            base_string: base.string,
+            base_name: base.name.clone(),
+            departure: base.departure,
+            heading: base.heading,
+            boat,
+            boat_name: self.rules.boat_name(boat),
+            station_hours: STATION_HOURS,
+        })
+    }
+
+    /// The first departure of a career starting at the flotilla's dated entry `entry`.
+    fn departure(year: i32, month: u32, seed: u64) -> CampaignTime {
+        let day = CampaignTime::from_ymd_hm(year, month, 1, 0, 0).unwrap_or_default();
+        CampaignTime(day.0 + departure_minute(seed, 1))
+    }
+
+    /// A new career at flotilla `f`'s dated entry `entry`.
+    pub fn new_career(
+        &self,
+        captain: &str,
+        f: usize,
+        entry: usize,
+        realism: Vec<bool>,
+        seed: u64,
+    ) -> Option<Career> {
+        let fl = self.flotilla(f)?;
+        let e = fl.entries.get(entry)?;
+        let ym = e.from;
+        let (year, month) = (ym.div_euclid(12), ym.rem_euclid(12) as u32 + 1);
+        let start = Self::departure(year, month, seed);
+        let orders = self.orders(f, 1, start, e.boat, seed)?;
+        let crew = self
+            .rules
+            .boats
+            .get(e.boat.0)
+            .map(|b| b.crew_max)
+            .unwrap_or_default();
+        let mut c = Career {
+            captain: captain.to_string(),
+            flotilla: f,
+            flotilla_string: fl.string,
+            started: start,
+            date: start,
+            boat: e.boat,
+            boat_name: self.rules.boat_name(e.boat),
+            renown: e.renown,
+            renown_earned: 0.0,
+            rank: self.rules.rank_level(0.0),
+            crew,
+            patrols: Vec::new(),
+            torpedoes: self.rules.default_load(e.boat, year),
+            supply: e.torpedoes.clone(),
+            orders: Some(orders),
+            realism,
+            seed,
+            ended: None,
+            fit: self.year_fit(e.boat, year),
+            refit_days: 0,
+            arrived: start,
+            flotilla_since: start,
+            planned: start,
+            barracks: Barracks::default(),
+            decorations: Vec::new(),
+            log: Vec::new(),
+        };
+        c.log(LogEvent::Started);
+        self.complete(&mut c);
+        Some(c)
+    }
+
+    /// Ends a patrol: the report and its renown, then the time in base (crew rest, refit
+    /// and re-arm), the flotilla's boat and base for the new date, and the next orders.
+    /// `hull` is the hull integrity at the end (0..1); `lost` ends the career.
+    pub fn finish_patrol(
+        &self,
+        career: &mut Career,
+        tracker: &PatrolTracker,
+        end: CampaignTime,
+        hull: f64,
+        lost: bool,
+    ) -> PatrolRecord {
+        let r = &self.rules;
+        let done = (tracker.reached.is_some(), tracker.station_done.is_some());
+        let renown = RenownAccount::of(r, &tracker.kills, done, lost).total;
+        let record = PatrolRecord {
+            number: tracker.orders.number,
+            start: tracker.orders.start,
+            end,
+            grid: tracker.orders.grid.clone(),
+            base: tracker.orders.base_name.clone(),
+            boat: tracker.orders.boat_name.clone(),
+            objectives: done,
+            kills: tracker.kills.clone(),
+            renown,
+            hull: hull.clamp(0.0, 1.0),
+        };
+        career.renown += renown;
+        career.renown_earned += renown.max(0.0);
+        let rank = r.rank_level(career.renown_earned);
+        career.patrols.push(record.clone());
+        career.log_at(
+            end,
+            LogEvent::PatrolEnded {
+                number: record.number,
+                renown,
+            },
+        );
+        if rank > career.rank {
+            career.log_at(end, LogEvent::Rank { level: rank });
+        }
+        career.rank = rank;
+        career.decorate(&self.medal_scores, end);
+        if !lost {
+            let tonnage: f64 = record.kills.iter().map(|k| k.tonnage).sum();
+            career.crew_after_patrol(&self.crew, renown, tonnage);
+        }
+        if lost {
+            career.ended = Some(CareerEnd::BoatLost);
+            career.orders = None;
+            return record;
+        }
+        if career.renown <= r.end_campaign {
+            career.ended = Some(CareerEnd::Dismissed);
+            career.orders = None;
+            return record;
+        }
+        // Time in base: the boat's days (the refit), from the day after the return.
+        let days = i64::from(r.base_days(career.boat).max(1));
+        let day0 = end.0.div_euclid(MINUTES_PER_DAY) + days;
+        let number = career.patrols.len() as u32 + 1;
+        let next = CampaignTime(day0 * MINUTES_PER_DAY + departure_minute(career.seed, number));
+        career.date = next;
+        let (y, m, d, ..) = next.ymd_hm();
+        if (y, m, d) > WAR_END {
+            career.ended = Some(CareerEnd::WarOver);
+            career.orders = None;
+            return record;
+        }
+        // The flotilla's boat for the new date (a newer type or version replaces the
+        // boat; minimal re-equipment, no purchase).
+        if let Some(e) = self
+            .flotilla(career.flotilla)
+            .and_then(|f| f.entry_at(year_month(y, m)))
+        {
+            if e.boat > career.boat {
+                tracing::info!(
+                    "career: the flotilla re-equips with {}",
+                    r.boat_name(e.boat)
+                );
+                career.boat = e.boat;
+                career.boat_name = r.boat_name(e.boat);
+                career.fit = self.year_fit(e.boat, y);
+                if career.barracks.men.is_empty()
+                    && let Some(b) = r.boats.get(e.boat.0)
+                {
+                    career.crew = b.crew_max;
+                }
+                career.log_at(
+                    end,
+                    LogEvent::NewBoat {
+                        name: career.boat_name.clone(),
+                    },
+                );
+            }
+            career.supply = e.torpedoes.clone();
+        }
+        // The yard fits the year's standard kit where the boat has nothing (*ours*).
+        let standard = self.year_fit(career.boat, y);
+        for (slot, item) in standard.equipment {
+            career.fit.equipment.entry(slot).or_insert(item);
+        }
+        if career.fit.tower.is_none() {
+            career.fit.tower = standard.tower;
+            career.fit.guns = standard.guns;
+        }
+        career.torpedoes = r.default_load(career.boat, y);
+        career.refit_days = 0;
+        career.arrived = end;
+        career.planned = next;
+        career.barracks.refresh_recruits(
+            &self.rosters,
+            career.boat.0,
+            career.seed ^ u64::from(number),
+        );
+        career.orders = self.orders(career.flotilla, number, next, career.boat, career.seed);
+        // A disbanded flotilla sends the captain to another one (string 57).
+        if let Some(to) = self.disbanded_to(career) {
+            self.move_to(career, to);
+        }
+        record
+    }
+}

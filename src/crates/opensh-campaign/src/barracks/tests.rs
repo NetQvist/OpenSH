@@ -1,0 +1,206 @@
+use super::*;
+use crate::career::tests::data;
+use crate::career::{Career, LogEvent};
+use opensh_formats::ini::Comments;
+
+const RULES: &str = "[CREW_0]\nExperience=0\nHp=10\n[CREW_1]\nExperience=20\nHp=11\n\
+    [CREW_2]\nExperience=50\nHp=12\n[CREW_3]\nExperience=100\nHp=12\n[CREW_4]\nExperience=150\n\
+    [CREW_5]\nExperience=200\n[CREW_6]\nExperience=300\n[CREW_7]\nExperience=400\n\
+    [CREW_8]\nExperience=500\n[PROMOTIONS]\nRenownStep0=500\nRenownStep1=1000\n\
+    RenownStep2=1500\nRenownStep3=2000\n[MEDALS_CREW]\nRenownStep=500\nSunkInPatrol=5000\n\
+    RenownStep2ndClass=20000\nSunkInPatrol1stClass=30000\nHpStep=5\nHpStep1stClass=10\n\
+    [SUBMARINE0]\nNrMinOff=2\nNrMaxOff=3\nNrMinPO=1\nNrMaxPO=2\nNrMinSeamen=1\nNrMaxSeamen=3\n";
+
+fn man(id: u32, grade: u8, experience: f64, compartment: i64) -> Crewman {
+    Crewman {
+        id,
+        name: format!("Man {id}"),
+        grade,
+        experience,
+        patrols: 1,
+        qualifications: Vec::new(),
+        medals: Vec::new(),
+        compartment,
+        wounded: false,
+        hp_bonus: 0.0,
+        morale_bonus: 0.0,
+        fatigue_bonus: 0.0,
+        qualified_at: None,
+        head: 0,
+    }
+}
+
+fn setup() -> (Career, BarracksRules) {
+    let rules = BarracksRules::parse(&Ini::parse_str(RULES, Comments::Inline));
+    let mut c = data().new_career("K", 0, 0, Vec::new(), 1).unwrap();
+    c.barracks.men = vec![
+        man(1, 6, 300.0, 2),
+        man(2, 7, 400.0, 2),
+        man(3, 3, 120.0, 5),
+        man(4, 0, 25.0, 6),
+        man(5, 2, 120.0, 6),
+    ];
+    c.barracks.recruits = vec![man(10, 7, 400.0, -1), man(11, 1, 20.0, -1)];
+    c.barracks.next_id = 20;
+    c.renown = 500.0;
+    c.sync_crew_count();
+    (c, rules)
+}
+
+#[test]
+fn rules_read_the_sections() {
+    let r = BarracksRules::parse(&Ini::parse_str(RULES, Comments::Inline));
+    assert_eq!(r.experience_of(7), 400.0);
+    assert_eq!(r.size(0, Group::Officer), (2, 3));
+    assert_eq!(r.size(5, Group::Officer), (0, u32::MAX));
+    assert_eq!((r.promotions_for(499.0), r.promotions_for(1200.0)), (0, 2));
+    let m = r.medals_for(1600.0, 21000.0, 2);
+    assert_eq!(
+        m,
+        vec![
+            (Medal::Badge, 2),
+            (Medal::FrontClasp, 1),
+            (Medal::IronCross2, 1)
+        ]
+    );
+    assert_eq!(Medal::IronCross1.string(), 1992);
+}
+
+#[test]
+fn enlist_and_dismiss_keep_the_crew_size() {
+    let (mut c, r) = setup();
+    assert_eq!(c.enlist(&r, 10), Ok(400.0));
+    assert_eq!(c.renown, 100.0);
+    assert_eq!(c.crew.officers, 3);
+    assert!(c.barracks.man(10).unwrap().compartment >= 0);
+    assert_eq!(c.dismiss(&r, 99), Err(CrewRefusal::NoMan));
+    c.renown = 10.0;
+    let e = c.enlist(&r, 11).unwrap_err();
+    assert_eq!(e, CrewRefusal::NotEnoughRenown);
+    assert_eq!(e.string(), Some(105));
+    c.renown = 1000.0;
+    assert_eq!(c.enlist(&r, 11), Ok(20.0));
+    // Sailors at their maximum of 3 now.
+    assert_eq!(c.crew.seamen, 3);
+    assert_eq!(
+        c.dismiss(&r, 3),
+        Err(CrewRefusal::GroupMinimum(Group::Petty))
+    );
+    assert_eq!(c.dismiss(&r, 1), Ok(()));
+    assert_eq!(
+        c.dismiss(&r, 2),
+        Err(CrewRefusal::GroupMinimum(Group::Officer))
+    );
+    assert!(c.barracks.recruits.iter().any(|m| m.id == 1));
+    assert!(
+        c.log
+            .iter()
+            .any(|e| matches!(&e.event, LogEvent::Enlisted { .. }))
+    );
+}
+
+#[test]
+fn qualifications_follow_the_menu_rules() {
+    let (mut c, _) = setup();
+    assert_eq!(
+        c.qualify(4, Qualification::Watch),
+        Err(CrewRefusal::QualificationRank)
+    );
+    assert_eq!(
+        c.qualify(1, Qualification::Radio),
+        Err(CrewRefusal::RadioOfficer)
+    );
+    assert_eq!(c.qualify(3, Qualification::Torpedoman), Ok(()));
+    assert_eq!(
+        c.qualify(3, Qualification::Gunner),
+        Err(CrewRefusal::PettyOneQualification)
+    );
+    assert_eq!(c.qualify(2, Qualification::Helmsman), Ok(()));
+    assert_eq!(
+        c.qualify(2, Qualification::Watch),
+        Err(CrewRefusal::OnePerPatrol)
+    );
+    assert_eq!(
+        c.qualify(2, Qualification::Helmsman),
+        Err(CrewRefusal::AlreadyHas)
+    );
+    assert_eq!(c.qualify(1, Qualification::Watch), Ok(()));
+    // A sub-lieutenant holds one.
+    c.barracks.men[0].qualified_at = None;
+    assert_eq!(
+        c.qualify(1, Qualification::Medic),
+        Err(CrewRefusal::MaxQualifications)
+    );
+    c.barracks.men[2].patrols = 0;
+    c.barracks.men[2].qualifications.clear();
+    assert_eq!(
+        c.qualify(3, Qualification::Gunner),
+        Err(CrewRefusal::NeedPatrol)
+    );
+}
+
+#[test]
+fn promotions_need_tokens_experience_and_room() {
+    let (mut c, r) = setup();
+    assert_eq!(c.promote(&r, 4), Err(CrewRefusal::NoneToAward));
+    c.crew_after_patrol(&r, 1100.0, 6000.0);
+    assert_eq!(c.barracks.tokens.promotions, 2);
+    assert_eq!(c.barracks.tokens.medals_of(Medal::Badge), 2);
+    assert_eq!(c.barracks.tokens.medals_of(Medal::FrontClasp), 1);
+    // 5 + 11 experience each.
+    assert_eq!(c.barracks.man(4).unwrap().experience, 41.0);
+    assert_eq!(c.promote(&r, 4), Ok(()));
+    assert_eq!(c.barracks.man(4).unwrap().grade, 1);
+    assert_eq!(c.promote(&r, 4), Err(CrewRefusal::NeedExperience(50.0)));
+    // A leading seaman to petty officer: the petty officers have room (1 of 2), the
+    // sailors would fall to 1 (the minimum is 1): allowed.
+    assert_eq!(c.promote(&r, 5), Ok(()));
+    assert_eq!((c.crew.petty, c.crew.seamen), (2, 1));
+    assert_eq!(c.barracks.tokens.promotions, 0);
+    c.barracks.tokens.promotions = 1;
+    c.barracks.men.iter_mut().find(|m| m.id == 2).unwrap().grade = 8;
+    assert_eq!(c.promote(&r, 2), Err(CrewRefusal::HighestRank));
+}
+
+#[test]
+fn medals_in_order_with_their_effects() {
+    let (mut c, r) = setup();
+    c.crew_after_patrol(&r, 1100.0, 6000.0);
+    assert_eq!(
+        c.award(&r, 3, Medal::FrontClasp),
+        Err(CrewRefusal::NeedMedal(Medal::Badge))
+    );
+    assert_eq!(c.award(&r, 3, Medal::Badge), Ok(()));
+    assert_eq!(c.award(&r, 3, Medal::Badge), Err(CrewRefusal::AlreadyHas));
+    assert_eq!(c.award(&r, 3, Medal::FrontClasp), Ok(()));
+    assert_eq!(
+        c.award(&r, 4, Medal::FrontClasp),
+        Err(CrewRefusal::NeedMedal(Medal::Badge))
+    );
+    let m = c.barracks.man(3).unwrap();
+    assert_eq!(m.hp_bonus, 10.0);
+    assert_eq!(
+        c.award(&r, 4, Medal::IronCross2),
+        Err(CrewRefusal::NoneToAward)
+    );
+    // Decorated men gain more experience.
+    let before = c.barracks.man(3).unwrap().experience;
+    c.crew_after_patrol(&r, 0.0, 0.0);
+    assert_eq!(c.barracks.man(3).unwrap().experience - before, 5.0 * 1.25);
+}
+
+#[test]
+fn the_dead_leave_the_wounded_heal() {
+    let (mut c, _) = setup();
+    c.crew_returned(&[(4, Health::Dead), (5, Health::Wounded)]);
+    assert!(c.barracks.man(4).is_none());
+    assert!(c.barracks.man(5).unwrap().wounded);
+    assert_eq!(c.crew.seamen, 1);
+    let e = c
+        .barracks
+        .man(5)
+        .unwrap()
+        .roster_entry(&CrewRules::from_ini(&Ini::default()));
+    assert_eq!(e.member.health, Health::Wounded);
+    assert_eq!(e.member.roster_slot, 5);
+}

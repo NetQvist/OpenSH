@@ -1,0 +1,213 @@
+//! The career state, its end, and its log.
+
+use super::*;
+use crate::awards::Decoration;
+use crate::barracks::Barracks;
+use crate::refit::{BoatFit, departure_after_refits};
+use crate::time::CampaignTime;
+
+/// Why a career is over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CareerEnd {
+    /// The war is over (May 1945).
+    WarOver,
+    /// Renown fell to `[RENOWN] EndCampaign`.
+    Dismissed,
+    /// The boat was lost.
+    BoatLost,
+    /// The captain surrendered the boat (`requests`).
+    Surrendered,
+    /// The crew of the abandoned boat was taken prisoner (`requests`).
+    Captured,
+}
+
+/// The career state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Career {
+    /// Captain's name.
+    pub captain: String,
+    /// Flotilla index.
+    pub flotilla: usize,
+    /// Menu string of the flotilla name.
+    pub flotilla_string: u32,
+    /// When the career started.
+    pub started: CampaignTime,
+    /// The current date (in base: the next departure).
+    pub date: CampaignTime,
+    /// Boat type and version.
+    pub boat: (usize, usize),
+    /// The boat's version name.
+    pub boat_name: String,
+    /// Current renown.
+    pub renown: f64,
+    /// Renown earned over the career (the rank "score").
+    pub renown_earned: f64,
+    /// Player rank level (0 = the first; `[PLAYER_RENOWN] RankLevel<n>`).
+    pub rank: usize,
+    /// Crew.
+    pub crew: CrewCount,
+    /// Patrols done.
+    pub patrols: Vec<PatrolRecord>,
+    /// The next patrol's orders (`None` once the career is over).
+    pub orders: Option<PatrolOrders>,
+    /// Torpedo load for the next patrol: (type index, count).
+    pub torpedoes: Vec<(usize, u32)>,
+    /// Torpedo supply in base: (type index, min, max).
+    pub supply: Vec<(usize, u32, u32)>,
+    /// Realism switches.
+    pub realism: Vec<bool>,
+    /// Seed of the career's random draws.
+    pub seed: u64,
+    /// Set when the career is over.
+    pub ended: Option<CareerEnd>,
+    /// The boat's fit (tower, guns, equipment; `refit`), what the next patrol sails with.
+    pub fit: BoatFit,
+    /// Days in the yard of this stay's refits (`refit`).
+    pub refit_days: u32,
+    /// When the boat came into base (a new career: its start).
+    pub arrived: CampaignTime,
+    /// Since when the captain serves in his flotilla.
+    pub flotilla_since: CampaignTime,
+    /// The departure planned before this stay's refits.
+    pub planned: CampaignTime,
+    /// The crew by name, the men in base, promotions and medals to hand out (`barracks`).
+    pub barracks: Barracks,
+    /// The captain's decorations (`awards`).
+    pub decorations: Vec<Decoration>,
+    /// The captain's log: what happened, when.
+    pub log: Vec<LogEntry>,
+}
+
+/// An entry of the captain's log.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogEntry {
+    /// When.
+    pub at: CampaignTime,
+    /// What.
+    pub event: LogEvent,
+}
+
+/// What the captain's log records.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LogEvent {
+    /// The career started.
+    Started,
+    /// A patrol ended with this renown.
+    PatrolEnded {
+        /// Patrol number.
+        number: u32,
+        /// Renown of the patrol.
+        renown: f64,
+    },
+    /// The captain reached a rank level.
+    Rank {
+        /// The level.
+        level: usize,
+    },
+    /// The captain was decorated (`awards::DECORATION_STRINGS` index).
+    Decorated {
+        /// Index.
+        index: u8,
+    },
+    /// Something bought at the yard (`refit::describe`).
+    Bought {
+        /// The item.
+        item: String,
+        /// Its price.
+        price: f64,
+    },
+    /// A man enlisted.
+    Enlisted {
+        /// Name.
+        name: String,
+        /// Price.
+        price: f64,
+    },
+    /// A man dismissed.
+    Dismissed {
+        /// Name.
+        name: String,
+    },
+    /// A man qualified.
+    Qualified {
+        /// Name.
+        name: String,
+        /// Qualification id.
+        qualification: u8,
+    },
+    /// A man promoted.
+    Promoted {
+        /// Name.
+        name: String,
+        /// New grade.
+        grade: u8,
+    },
+    /// A man decorated (`barracks::Medal` code).
+    Medal {
+        /// Name.
+        name: String,
+        /// Medal code.
+        medal: u8,
+    },
+    /// A man lost on patrol.
+    Lost {
+        /// Name.
+        name: String,
+    },
+    /// The crew earned promotions and medals.
+    CrewEarned {
+        /// Promotions.
+        promotions: u32,
+        /// Medals.
+        medals: u32,
+    },
+    /// The captain moved to another flotilla (its menu string).
+    Transferred {
+        /// Flotilla name string.
+        flotilla: u32,
+    },
+    /// The flotilla gave the captain a new boat.
+    NewBoat {
+        /// Its version name.
+        name: String,
+    },
+}
+
+impl Career {
+    /// Adds a log entry at the career's date.
+    pub fn log(&mut self, event: LogEvent) {
+        let at = self.date;
+        self.log_at(at, event);
+    }
+
+    /// Adds a log entry.
+    pub fn log_at(&mut self, at: CampaignTime, event: LogEvent) {
+        self.log.push(LogEntry { at, event });
+    }
+
+    /// Moves the next departure after this stay's refits ([`departure_after_refits`]):
+    /// the orders' start and the career date.
+    pub fn reschedule_departure(&mut self) {
+        let next = departure_after_refits(self.planned, self.arrived, self.refit_days);
+        if let Some(o) = self.orders.as_mut() {
+            o.start = next;
+        }
+        self.date = next;
+    }
+
+    /// The rank level of the captain.
+    pub fn rank_level(&self, rules: &CareerRules) -> usize {
+        rules.rank_level(self.renown_earned)
+    }
+
+    /// Totals over the career: patrols, ships sunk, tonnage.
+    pub fn totals(&self) -> (usize, usize, f64) {
+        let ships = self.patrols.iter().map(|p| p.kills.len()).sum();
+        let tons = self
+            .patrols
+            .iter()
+            .flat_map(|p| p.kills.iter().map(|k| k.tonnage))
+            .sum();
+        (self.patrols.len(), ships, tons)
+    }
+}
