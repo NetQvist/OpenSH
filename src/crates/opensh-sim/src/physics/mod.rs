@@ -1076,9 +1076,18 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
     let on_motors = surfaced
         && ((going_down && !row.diesel_dive) || hurt.no_fuel || restarting)
         && p.electric.max_speed > 0.0;
-    let max_speed = if on_motors {
+    // A crash dive: the diesels run on until after she is under (heard), yet she makes no
+    // more than the motors would: the speed falls at the order to what the surfaced hull
+    // makes on the motors (observed in the original stock game: a VIIC at 10 kt holds 10 kt
+    // until awash, then 6-7; from 15 kt 12 at 5 s and 8 under; a IXC 18 to 10-11 kt, a IIA
+    // 13 to 8; `notes/observed/handling/diving.md`, `dive-sequence.md`), never more on the
+    // flank the crash dive rings.
+    let crash_drive = row.crash && row.diesel_dive && row.battery > 0.0;
+    let diesel_drive = on_diesels && !crash_drive;
+    let surfaced_motors = on_motors || (crash_drive && surfaced);
+    let max_speed = if surfaced_motors {
         surfaced_motor_speed(p)
-    } else if on_diesels {
+    } else if diesel_drive {
         ship.max_speed()
     } else if row.snorkelling {
         p.electric.max_speed.min(vertical::SNORKEL_MAX_SPEED)
@@ -1090,7 +1099,7 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
     // Engines: diesels on the surface, electric motors below (no thrust on a flat battery);
     // on the snorkel the diesels drive (the submerged hull's drag, at most 6 kt).
     let h = &p.handling;
-    let mut dynamics = if on_motors {
+    let mut dynamics = if surfaced_motors {
         SpeedDynamics::new(
             &Propulsion {
                 max_speed,
@@ -1098,7 +1107,7 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
             },
             ship.mass,
         )
-    } else if on_diesels {
+    } else if diesel_drive {
         // The surfaced hull drags more than the power implies (the observed coast).
         let mut d = SpeedDynamics::new(&ship.propulsion, ship.mass);
         d.kappa *= model::SURFACED_DRAG;
@@ -1115,16 +1124,16 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
     };
     if row.snorkelling {
         dynamics.max_speed = max_speed;
-    } else if (on_motors || !on_diesels) && row.battery <= 0.0 {
+    } else if (surfaced_motors || !diesel_drive) && row.battery <= 0.0 {
         dynamics.max_speed = 0.0;
     }
     dynamics.max_speed *= hurt.speed_factor * hurt.plant;
     // A diesel upgrade (`SpeedBoost`) raises the diesels' top speed, not the snorkel's.
-    if on_diesels && !on_motors && !row.snorkelling {
+    if diesel_drive && !on_motors && !row.snorkelling {
         dynamics.max_speed *= hurt.boost.diesel_speed;
     }
     dynamics.astern = Machinery::Submarine.astern_factor();
-    if on_diesels && !on_motors {
+    if diesel_drive && !on_motors {
         dynamics.bollard = h.surfaced_bollard;
         dynamics.thrust_exponent = model::SURFACED_THRUST_EXPONENT;
     } else {
@@ -1150,7 +1159,7 @@ fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hur
         Plant {
             machinery: Machinery::Submarine,
             // The electric motors raise their power gradually; the diesels at once.
-            power_ramp: (on_motors || !(on_diesels || row.snorkelling))
+            power_ramp: (surfaced_motors || !(diesel_drive || row.snorkelling))
                 .then_some(model::MOTOR_POWER_RAMP),
         },
         max_speed,
@@ -1557,7 +1566,11 @@ fn step_vertical(p: &SubmarineParams, row: &mut Row, body: &mut Body, hurt: Hurt
     ];
     let set = dive::deflection(row.planes, flows, row.bow_out);
     let mut path_target = if set >= 0.0 { set * up } else { set * down };
-    if row.crash_hold {
+    // A new order ends the crash dive; until it reaches the planes (`holding`) they stay
+    // where the crash dive left them and so does her path: the observed boat ordered to
+    // periscope depth at 58 m went on down 7 m and turned only after about 15 s
+    // (`notes/observed/handling/diving.md`).
+    if row.crash_hold && (row.crash || !holding) {
         // Hard over, she still goes down no faster than the observed crash dives (about
         // 1.2 m/s; `vertical::MAX_DEPTH_RATE`): the flooded tanks already carry her; and
         // as the planes come back she answers the helmsman, easing in to the crash depth,

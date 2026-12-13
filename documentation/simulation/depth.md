@@ -148,7 +148,10 @@ well as the crest.
     P; from flank and slow): steepest 12°, the screws' hub never above the water.
   - *Diesels to motors*: an ordinary dive from the surface keeps the diesels until 5 s
     after she is fully submerged (keel ≥ datum + tower; `DIESEL_CHANGEOVER`, *observed*),
-    then the motors take over; a crash dive too (observed, engine sound).
+    then the motors take over; a crash dive too (observed, engine sound), but from the
+    order she makes no more than the motors would (`physics::surfaced_motor_speed` while
+    surfaced, the submerged flank once settled; observed speeds: a VIIC holds 10 kt, from
+    15 kt 12 at 5 s, 8 kt under; flank rung, she never gathers way on the diesels).
     Surfacing, the motors drive the surfaced hull until 8 s after she is up, then the
     diesels (`DIESEL_RESTART`, *observed*; test `diesels_through_a_crash_dive_and_surfacing`).
   - *Gun crews* leave the deck at the order (`guns::defer_dives`): an ordinary dive does

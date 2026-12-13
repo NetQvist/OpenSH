@@ -35,8 +35,9 @@ pub const BOW_UNFOLD_TIME: f64 = 8.0;
 pub const BOW_FOLD_ANGLE: f64 = 1.0 * DEG;
 /// The diesels stop and the motors take over this long after the boat is fully submerged
 /// (the tower top under) in an ordinary dive (s). The owner, 2026-12-13: "about 5 s after
-/// that: diesels stop, electric motors take over". A crash dive goes on the motors at once
-/// (`physics::surfaced_motor_speed`, observed 2026-12-12).
+/// that: diesels stop, electric motors take over". A crash dive too, but from its order she
+/// makes no more than the motors would (`physics::surfaced_motor_speed`, observed
+/// 2026-12-12).
 pub const DIESEL_CHANGEOVER: f64 = 5.0;
 /// Surfacing, the diesels take over again this long after the hull is up (s); the motors
 /// drive until then. The owner, 2026-12-13 (engine sound): "only once she's fully up,
