@@ -355,48 +355,14 @@ pub fn build_scenario(
         named: Vec::new(),
     };
 
-    let mut names = script::NameTable::default();
-    // Names a spawn event brings into the mission (unit `Name`s and `GroupName`s).
-    let spawn_targets: HashSet<&str> = file
-        .events
-        .iter()
-        .filter_map(|e| match &e.action {
-            mis::EventAction::Instance { instance, command }
-                if command & script::CMD_SPAWN != 0 =>
-            {
-                Some(instance.as_str())
-            }
-            _ => None,
-        })
-        .collect();
-    let groups = file
-        .groups
-        .iter()
-        .map(|g| (g.units.as_slice(), Some(g.command_index()), Some(&g.name)));
-    let singles = file
-        .units
-        .iter()
-        .map(|u| (std::slice::from_ref(u), None, None));
-    for (units, command, group) in groups.chain(singles) {
-        let event_spawned = group.is_some_and(|g| spawn_targets.contains(g.as_str()))
-            || units
-                .iter()
-                .any(|u| spawn_targets.contains(u.name.as_str()));
-        let ids = spawner.spawn(
-            &mut state,
-            SpawnGroup {
-                units,
-                command,
-                event_spawned,
-            },
-            &mut report,
-            &mut load_class,
-            &mut load_fit,
-        );
-        if let Some(g) = group.filter(|g| !g.is_empty()) {
-            names.groups.entry(g.clone()).or_default().extend(ids);
-        }
-    }
+    let mut names = spawn_units(
+        file,
+        &mut state,
+        &mut spawner,
+        &mut report,
+        &mut load_class,
+        &mut load_fit,
+    );
     for (name, id) in std::mem::take(&mut spawner.named) {
         names.units.entry(name).or_default().push(id);
     }
@@ -429,14 +395,7 @@ pub fn build_scenario(
     }
     state.mission = Some(Box::new(script));
     let start_utc = (h.year, h.month, h.day, h.hour, h.minute, 0);
-    state.sensors.sky = sky_clock(start_utc, origin, &weather);
-    state.sensors.environment.visibility =
-        weather_visibility(&weather, Some(h.sea_type), Some(h.month));
-    // The weather changes from here by the header's rules (`weather`).
-    state.weather = Some(
-        crate::weather::DynamicWeather::new(weather, crate::weather::WeatherRules::from_header(h))
-            .with_region(Some(h.sea_type), Some(h.month)),
-    );
+    start_weather(&mut state, h, weather, start_utc, origin);
     Scenario {
         state,
         start_utc,
@@ -445,6 +404,79 @@ pub fn build_scenario(
         weather,
         report,
     }
+}
+
+/// Spawns every group and single unit of `file` through `spawner`; returns the names the
+/// groups spawned as (unit names are in [`Spawner::named`]).
+fn spawn_units(
+    file: &MisFile,
+    state: &mut SimState,
+    spawner: &mut Spawner,
+    report: &mut LoadReport,
+    load_class: &mut impl FnMut(&str) -> Result<UnitClass, DataError>,
+    load_fit: &mut impl FnMut(&str) -> Option<SubmarineFit>,
+) -> script::NameTable {
+    let mut names = script::NameTable::default();
+    // Names a spawn event brings into the mission (unit `Name`s and `GroupName`s).
+    let spawn_targets: HashSet<&str> = file
+        .events
+        .iter()
+        .filter_map(|e| match &e.action {
+            mis::EventAction::Instance { instance, command }
+                if command & script::CMD_SPAWN != 0 =>
+            {
+                Some(instance.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    let groups = file
+        .groups
+        .iter()
+        .map(|g| (g.units.as_slice(), Some(g.command_index()), Some(&g.name)));
+    let singles = file
+        .units
+        .iter()
+        .map(|u| (std::slice::from_ref(u), None, None));
+    for (units, command, group) in groups.chain(singles) {
+        let event_spawned = group.is_some_and(|g| spawn_targets.contains(g.as_str()))
+            || units
+                .iter()
+                .any(|u| spawn_targets.contains(u.name.as_str()));
+        let ids = spawner.spawn(
+            state,
+            SpawnGroup {
+                units,
+                command,
+                event_spawned,
+            },
+            report,
+            load_class,
+            load_fit,
+        );
+        if let Some(g) = group.filter(|g| !g.is_empty()) {
+            names.groups.entry(g.clone()).or_default().extend(ids);
+        }
+    }
+    names
+}
+
+/// Sets the sky, visibility and the weather rules of the mission header at the start.
+fn start_weather(
+    state: &mut SimState,
+    h: &mis::MisHeader,
+    weather: Weather,
+    start_utc: (i32, u32, u32, u32, u32, u32),
+    origin: WorldPos,
+) {
+    state.sensors.sky = sky_clock(start_utc, origin, &weather);
+    state.sensors.environment.visibility =
+        weather_visibility(&weather, Some(h.sea_type), Some(h.month));
+    // The weather changes from here by the header's rules (`weather`).
+    state.weather = Some(
+        crate::weather::DynamicWeather::new(weather, crate::weather::WeatherRules::from_header(h))
+            .with_region(Some(h.sea_type), Some(h.month)),
+    );
 }
 
 /// `DelayMin` of 99 days (142 560 min), the data's only start delay outside random groups:
@@ -506,81 +538,25 @@ impl Spawner {
         // The command unit and the members that keep station on it (`convoy::form`).
         let mut formation: (Option<UnitId>, Vec<UnitId>) = (None, Vec::new());
         for unit in units {
-            let Some(type_kind) = kind_of_type(unit.type_code) else {
-                report.unsupported += 1;
+            let Some(admitted) = self.admit(
+                state,
+                unit,
+                group_delay,
+                event_spawned,
+                report,
+                load_class,
+                load_fit,
+            ) else {
                 continue;
             };
-            if (unit.entry_date > 0 && unit.entry_date > self.date)
-                || (unit.exit_date > 0 && unit.exit_date < self.date)
-            {
-                report.out_of_service += 1;
-                continue;
-            }
-            // The player's boat never waits.
-            let mut delay = if unit.commander {
-                0
-            } else {
-                group_delay.unwrap_or(unit.delay_min).max(0)
-            };
-            // The "until spawned" marker with no event to spawn it: in at the start.
-            if delay >= UNTIL_SPAWNED_MIN && !event_spawned {
-                delay = 0;
-            }
-            if delay > 0 && !self.hold_delayed {
-                report.delayed += 1;
-                continue;
-            }
-            let class_id = *self.classes.entry(unit.class.clone()).or_insert_with(|| {
-                match load_class(&unit.class) {
-                    Ok(class) => Some(add_class_with_fit(state, class, load_fit)),
-                    Err(e) => {
-                        tracing::warn!(class = %unit.class, error = %e, "unit class not loaded; its units are skipped");
-                        None
-                    }
-                }
-            });
-            let Some(class_id) = class_id else {
-                *report
-                    .missing_classes
-                    .entry(unit.class.clone())
-                    .or_default() += 1;
-                continue;
-            };
-            // The class decides; the mission's type code only filters.
-            let kind = match &state.classes[class_id.0 as usize].params {
-                ClassParams::Ship(_) => UnitKind::Ship,
-                ClassParams::Submarine(_) => UnitKind::Submarine,
-                ClassParams::Aircraft(_) => UnitKind::Aircraft,
-                ClassParams::Torpedo(_) => {
-                    report.unsupported += 1;
-                    continue;
-                }
-            };
-            if kind != type_kind {
-                tracing::debug!(class = %unit.class, ?kind, ?type_kind, "class kind differs from the mission type code");
-            }
-            let player = unit.commander && kind == UnitKind::Submarine && !self.player_taken;
-            self.player_taken |= player;
-
+            let Admitted {
+                class_id,
+                kind,
+                delay,
+                player,
+            } = admitted;
             let position = mission_frame_position(origin, unit.long, unit.lat, unit.height);
-            let body = Body {
-                position,
-                heading: unit
-                    .heading_deg
-                    .to_radians()
-                    .rem_euclid(std::f64::consts::TAU),
-                speed: unit.speed_kn * KNOT,
-                ..Body::default()
-            };
-            let name = if unit.name.is_empty() {
-                unit.class.clone()
-            } else {
-                unit.name.clone()
-            };
-            let id = state.spawn(name, kind, side_of(unit.side), class_id, player, body);
-            state.units[id.index()].loadout = unit.loadout.clone();
-            state.units[id.index()].cargo = unit.cargo_int;
-            crate::asw::set_crew_rating(state, id, unit.crew_rating);
+            let id = place_unit(state, unit, class_id, kind, player, position);
             if delay > 0 {
                 report.delayed += 1;
                 held.push((id, delay));
@@ -594,36 +570,98 @@ impl Spawner {
             if player {
                 continue;
             }
-            if kind == UnitKind::Aircraft {
-                state
-                    .air
-                    .set_route(id, air_route_from(unit, origin, unit.height));
-                continue;
-            }
-
-            // Group members without their own path follow the command unit's path, keeping
-            // their station (start offset from the command unit).
-            let (path, offset) = match leader {
-                Some(l) if unit.waypoints.is_empty() && !std::ptr::eq(l, unit) => (
-                    &l.waypoints,
-                    position - mission_frame_position(origin, l.long, l.lat, l.height),
-                ),
-                _ => (&unit.waypoints, DVec3::ZERO),
-            };
-            if leader.is_some_and(|l| std::ptr::eq(l, unit)) {
-                formation.0 = Some(id);
-                formation.1.push(id);
-            } else if leader.is_some() && unit.waypoints.is_empty() {
-                formation.1.push(id);
-            }
-            let mut route = route_from(path, origin, offset, unit.speed_kn * KNOT);
-            if kind == UnitKind::Submarine && unit.height < 0.0 {
-                route.depth = Some(-unit.height);
-            }
-            state.ai.set_route(id, route);
+            route_unit(state, unit, id, kind, leader, origin, &mut formation);
         }
-        // A held-back group forms its convoy when it enters (a formation of units out of
-        // play would count them lost at once).
+        self.hold_back(state, leader, held, formation);
+        spawned
+    }
+
+    /// Decides whether `unit` enters: the type, date, delay and class filters (counting
+    /// what is dropped in `report`), the class cache, and who the player is.
+    #[allow(clippy::too_many_arguments)]
+    fn admit(
+        &mut self,
+        state: &mut SimState,
+        unit: &MisUnit,
+        group_delay: Option<i64>,
+        event_spawned: bool,
+        report: &mut LoadReport,
+        load_class: &mut impl FnMut(&str) -> Result<UnitClass, DataError>,
+        load_fit: &mut impl FnMut(&str) -> Option<SubmarineFit>,
+    ) -> Option<Admitted> {
+        let Some(type_kind) = kind_of_type(unit.type_code) else {
+            report.unsupported += 1;
+            return None;
+        };
+        if (unit.entry_date > 0 && unit.entry_date > self.date)
+            || (unit.exit_date > 0 && unit.exit_date < self.date)
+        {
+            report.out_of_service += 1;
+            return None;
+        }
+        // The player's boat never waits.
+        let mut delay = if unit.commander {
+            0
+        } else {
+            group_delay.unwrap_or(unit.delay_min).max(0)
+        };
+        // The "until spawned" marker with no event to spawn it: in at the start.
+        if delay >= UNTIL_SPAWNED_MIN && !event_spawned {
+            delay = 0;
+        }
+        if delay > 0 && !self.hold_delayed {
+            report.delayed += 1;
+            return None;
+        }
+        let class_id = *self.classes.entry(unit.class.clone()).or_insert_with(|| {
+            match load_class(&unit.class) {
+                Ok(class) => Some(add_class_with_fit(state, class, load_fit)),
+                Err(e) => {
+                    tracing::warn!(class = %unit.class, error = %e, "unit class not loaded; its units are skipped");
+                    None
+                }
+            }
+        });
+        let Some(class_id) = class_id else {
+            *report
+                .missing_classes
+                .entry(unit.class.clone())
+                .or_default() += 1;
+            return None;
+        };
+        // The class decides; the mission's type code only filters.
+        let kind = match &state.classes[class_id.0 as usize].params {
+            ClassParams::Ship(_) => UnitKind::Ship,
+            ClassParams::Submarine(_) => UnitKind::Submarine,
+            ClassParams::Aircraft(_) => UnitKind::Aircraft,
+            ClassParams::Torpedo(_) => {
+                report.unsupported += 1;
+                return None;
+            }
+        };
+        if kind != type_kind {
+            tracing::debug!(class = %unit.class, ?kind, ?type_kind, "class kind differs from the mission type code");
+        }
+        let player = unit.commander && kind == UnitKind::Submarine && !self.player_taken;
+        self.player_taken |= player;
+        Some(Admitted {
+            class_id,
+            kind,
+            delay,
+            player,
+        })
+    }
+
+    /// Holds back the units that wait for their start delay. A held-back group forms its
+    /// convoy when it enters (a formation of units out of play would count them lost at
+    /// once).
+    fn hold_back(
+        &mut self,
+        state: &mut SimState,
+        leader: Option<&MisUnit>,
+        held: Vec<(UnitId, i64)>,
+        formation: (Option<UnitId>, Vec<UnitId>),
+    ) {
         let date = u32::try_from(self.date).unwrap_or(0);
         let convoy = match formation {
             (Some(l), ids) if held.is_empty() => {
@@ -659,8 +697,86 @@ impl Spawner {
                 });
             }
         }
-        spawned
     }
+}
+
+/// What [`Spawner::admit`] decided for one unit.
+struct Admitted {
+    class_id: ClassId,
+    kind: UnitKind,
+    /// Start delay in minutes (0: in at once).
+    delay: i64,
+    player: bool,
+}
+
+/// Spawns one admitted unit in the state with its loadout, cargo and crew rating.
+fn place_unit(
+    state: &mut SimState,
+    unit: &MisUnit,
+    class_id: ClassId,
+    kind: UnitKind,
+    player: bool,
+    position: DVec3,
+) -> UnitId {
+    let body = Body {
+        position,
+        heading: unit
+            .heading_deg
+            .to_radians()
+            .rem_euclid(std::f64::consts::TAU),
+        speed: unit.speed_kn * KNOT,
+        ..Body::default()
+    };
+    let name = if unit.name.is_empty() {
+        unit.class.clone()
+    } else {
+        unit.name.clone()
+    };
+    let id = state.spawn(name, kind, side_of(unit.side), class_id, player, body);
+    state.units[id.index()].loadout = unit.loadout.clone();
+    state.units[id.index()].cargo = unit.cargo_int;
+    crate::asw::set_crew_rating(state, id, unit.crew_rating);
+    id
+}
+
+/// Gives a spawned non-player unit its route (aircraft: an air route) and notes it in the
+/// group's `formation` when it keeps station on the command unit.
+fn route_unit(
+    state: &mut SimState,
+    unit: &MisUnit,
+    id: UnitId,
+    kind: UnitKind,
+    leader: Option<&MisUnit>,
+    origin: WorldPos,
+    formation: &mut (Option<UnitId>, Vec<UnitId>),
+) {
+    if kind == UnitKind::Aircraft {
+        state
+            .air
+            .set_route(id, air_route_from(unit, origin, unit.height));
+        return;
+    }
+    let position = mission_frame_position(origin, unit.long, unit.lat, unit.height);
+    // Group members without their own path follow the command unit's path, keeping
+    // their station (start offset from the command unit).
+    let (path, offset) = match leader {
+        Some(l) if unit.waypoints.is_empty() && !std::ptr::eq(l, unit) => (
+            &l.waypoints,
+            position - mission_frame_position(origin, l.long, l.lat, l.height),
+        ),
+        _ => (&unit.waypoints, DVec3::ZERO),
+    };
+    if leader.is_some_and(|l| std::ptr::eq(l, unit)) {
+        formation.0 = Some(id);
+        formation.1.push(id);
+    } else if leader.is_some() && unit.waypoints.is_empty() {
+        formation.1.push(id);
+    }
+    let mut route = route_from(path, origin, offset, unit.speed_kn * KNOT);
+    if kind == UnitKind::Submarine && unit.height < 0.0 {
+        route.depth = Some(-unit.height);
+    }
+    state.ai.set_route(id, route);
 }
 
 /// Adds a mission group to a running scenario (campaign traffic streaming in;

@@ -140,6 +140,18 @@ fn margin(me: &Hull, v: DVec2, others: &[Hull]) -> f64 {
     worst
 }
 
+/// Distance added to the look-ahead travel when picking the hulls worth checking (m).
+/// *Guess.*
+const NEIGHBOUR_MARGIN: f64 = 2000.0;
+/// Course offset (degrees) that costs one unit when ranking avoiding candidates.
+const COST_PER_OFFSET_DEG: f64 = 60.0;
+/// Cost of a full stop relative to full speed; the cost grows with the speed given up.
+const SLOWDOWN_COST: f64 = 1.5;
+/// Extra cost of turning to port (the rule of the road prefers starboard).
+const PORT_TURN_COST: f64 = 0.1;
+/// A held course closer than this (rad) to the helm's ordered course is not re-ordered.
+const COURSE_EPSILON: f64 = 1e-6;
+
 /// Applies avoidance to this tick's orders (after AI and escorts, before the orders are
 /// applied).
 pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
@@ -147,17 +159,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
     if state.avoid.rows.len() < n {
         state.avoid.rows.resize(n, Row::default());
     }
-    // What the helmsmen want this tick.
-    for o in orders.iter() {
-        let Some(row) = state.avoid.rows.get_mut(o.unit.index()) else {
-            continue;
-        };
-        match o.command {
-            Command::Course(c) => row.want_course = Some(c),
-            Command::Speed(s) => row.want_speed = Some(s),
-            _ => {}
-        }
-    }
+    note_wishes(state, orders);
     let hulls: Vec<Hull> = state.ids().filter_map(|id| hull(state, id)).collect();
     let tick = state.tick.0;
     let mut extra = Vec::new();
@@ -178,53 +180,9 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             .unwrap_or(state.bodies[i].heading);
         let want_speed = row.want_speed.or(helm.ordered_speed);
         if (tick + i as u64).is_multiple_of(INTERVAL) {
-            let hunting = state.asw.controls(me.id);
-            let range = me.velocity.length() * LOOK_AHEAD + 2000.0;
-            let others: Vec<Hull> = hulls
-                .iter()
-                .filter(|o| o.id != me.id)
-                .filter(|o| {
-                    !(hunting
-                        && o.submarine
-                        && crate::sensors::acoustic::hostile(info.side, o.hostile_side))
-                })
-                .filter(|o| {
-                    let r = range + o.velocity.length() * LOOK_AHEAD;
-                    o.position.distance_squared(me.position) < r * r
-                })
-                .copied()
-                .collect();
+            let others = neighbours(state, &hulls, me);
             let speed = want_speed.unwrap_or(state.bodies[i].speed.max(0.0));
-            let wanted = margin(me, velocity(want_course, speed), &others);
-            let next = if wanted >= 0.0 {
-                None
-            } else {
-                // The cheapest safe candidate, else the one with the best margin.
-                let speeds: &[f64] = if want_speed.is_some() {
-                    &SPEEDS
-                } else {
-                    &SPEEDS[..1]
-                };
-                let mut best: Option<(f64, f64, f64)> = None; // (cost, course, speed)
-                let mut fallback = (f64::NEG_INFINITY, want_course, speed);
-                for &share in speeds {
-                    for &deg in &OFFSETS {
-                        let c = (want_course + deg.to_radians()).rem_euclid(std::f64::consts::TAU);
-                        let m = margin(me, velocity(c, speed * share), &others);
-                        if m >= 0.0 {
-                            let cost = deg.abs() / 60.0
-                                + (1.0 - share) * 1.5
-                                + if deg < 0.0 { 0.1 } else { 0.0 };
-                            if best.is_none_or(|b| cost < b.0) {
-                                best = Some((cost, c, speed * share));
-                            }
-                        } else if m > fallback.0 {
-                            fallback = (m, c, speed * share);
-                        }
-                    }
-                }
-                Some(best.map_or((fallback.1, fallback.2), |b| (b.1, b.2)))
-            };
+            let next = choose(me, &others, want_course, want_speed, speed);
             let row = &mut state.avoid.rows[i];
             match next {
                 Some((c, s)) => {
@@ -252,31 +210,111 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
         }
         let row = state.avoid.rows[i];
         if row.active {
-            // The avoiding course and speed replace the helmsman's.
-            orders.retain(|o| {
-                o.unit != me.id || !matches!(o.command, Command::Course(_) | Command::Speed(_))
-            });
-            if let Some(c) = row.course
-                && helm
-                    .ordered_course
-                    .is_none_or(|h| crate::physics::model::angle_diff(h, c).abs() > 1e-6)
-            {
-                extra.push(Order {
-                    unit: me.id,
-                    command: Command::Course(c),
-                });
-            }
-            if let Some(s) = row.speed
-                && helm.ordered_speed != Some(s)
-            {
-                extra.push(Order {
-                    unit: me.id,
-                    command: Command::Speed(s),
-                });
-            }
+            replace_orders(orders, &mut extra, me.id, &row, &helm);
         }
     }
     orders.extend(extra);
+}
+
+/// Remembers what the helmsmen want this tick.
+fn note_wishes(state: &mut SimState, orders: &[Order]) {
+    for o in orders {
+        let Some(row) = state.avoid.rows.get_mut(o.unit.index()) else {
+            continue;
+        };
+        match o.command {
+            Command::Course(c) => row.want_course = Some(c),
+            Command::Speed(s) => row.want_speed = Some(s),
+            _ => {}
+        }
+    }
+}
+
+/// The hulls near enough to matter to `me` (escorts hunting ignore hostile submarines).
+fn neighbours(state: &SimState, hulls: &[Hull], me: &Hull) -> Vec<Hull> {
+    let side = state.units[me.id.index()].side;
+    let hunting = state.asw.controls(me.id);
+    let range = me.velocity.length() * LOOK_AHEAD + NEIGHBOUR_MARGIN;
+    hulls
+        .iter()
+        .filter(|o| o.id != me.id)
+        .filter(|o| {
+            !(hunting && o.submarine && crate::sensors::acoustic::hostile(side, o.hostile_side))
+        })
+        .filter(|o| {
+            let r = range + o.velocity.length() * LOOK_AHEAD;
+            o.position.distance_squared(me.position) < r * r
+        })
+        .copied()
+        .collect()
+}
+
+/// The avoiding (course, speed) for `me`, or `None` when the wanted velocity is safe.
+/// The cheapest safe candidate, else the one with the best margin.
+fn choose(
+    me: &Hull,
+    others: &[Hull],
+    want_course: f64,
+    want_speed: Option<f64>,
+    speed: f64,
+) -> Option<(f64, f64)> {
+    let wanted = margin(me, velocity(want_course, speed), others);
+    if wanted >= 0.0 {
+        return None;
+    }
+    let speeds: &[f64] = if want_speed.is_some() {
+        &SPEEDS
+    } else {
+        &SPEEDS[..1]
+    };
+    let mut best: Option<(f64, f64, f64)> = None; // (cost, course, speed)
+    let mut fallback = (f64::NEG_INFINITY, want_course, speed);
+    for &share in speeds {
+        for &deg in &OFFSETS {
+            let c = (want_course + deg.to_radians()).rem_euclid(std::f64::consts::TAU);
+            let m = margin(me, velocity(c, speed * share), others);
+            if m >= 0.0 {
+                let cost = deg.abs() / COST_PER_OFFSET_DEG
+                    + (1.0 - share) * SLOWDOWN_COST
+                    + if deg < 0.0 { PORT_TURN_COST } else { 0.0 };
+                if best.is_none_or(|b| cost < b.0) {
+                    best = Some((cost, c, speed * share));
+                }
+            } else if m > fallback.0 {
+                fallback = (m, c, speed * share);
+            }
+        }
+    }
+    Some(best.map_or((fallback.1, fallback.2), |b| (b.1, b.2)))
+}
+
+/// While avoiding, the avoiding course and speed replace the helmsman's orders.
+fn replace_orders(
+    orders: &mut Vec<Order>,
+    extra: &mut Vec<Order>,
+    id: UnitId,
+    row: &Row,
+    helm: &crate::physics::Helm,
+) {
+    orders.retain(|o| o.unit != id || !matches!(o.command, Command::Course(_) | Command::Speed(_)));
+    if let Some(c) = row.course
+        && helm
+            .ordered_course
+            .is_none_or(|h| crate::physics::model::angle_diff(h, c).abs() > COURSE_EPSILON)
+    {
+        extra.push(Order {
+            unit: id,
+            command: Command::Course(c),
+        });
+    }
+    if let Some(s) = row.speed
+        && helm.ordered_speed != Some(s)
+    {
+        extra.push(Order {
+            unit: id,
+            command: Command::Speed(s),
+        });
+    }
 }
 
 #[cfg(test)]

@@ -35,6 +35,10 @@ Area names are the test-name prefix after `real_` (`tdc`, `map`, `breakup`, `she
   real-data group of their area, never `--workspace` suites, `full` or full real-data sweeps.
   If an agent suspects its change breaks something elsewhere, it says so in its report
   instead of running everything.
+- **Agents skip the documentation examples (doctests):** test with `--lib`, `--tests` or
+  `--test <name>`, never a bare `cargo test -p <crate>`. Each doctest builds a throwaway
+  `rust_out.exe` in the temp folder, which the virus scanner may quarantine. The
+  coordinator runs them on purpose (`cargo test --workspace --doc`) in the full suites.
 - **Full suites** (`python tools/test.py full`: `cargo test --workspace` plus all `real_*`
   groups over stock/OAE/GWX incl. slow and stress, `gpu_*`, the audit) are run only by the
   coordinator: once a day, at a **milestone** (`documentation-workflow.md`, milestone review)
