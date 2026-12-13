@@ -1,0 +1,471 @@
+use super::graph::GraphBranch;
+use super::*;
+use opensh_formats::controllers::{MorphFrame, MorphKey, MorphTrack};
+use opensh_formats::ini::Comments;
+
+#[test]
+fn roster_labels_from_model_paths() {
+    assert_eq!(
+        roster_label_of_model("data/Submarine/NSS_Uboat7c/NSS_Uboat7c.dat"),
+        Some("VII")
+    );
+    assert_eq!(
+        roster_label_of_model("data/Submarine/NSS_Uboat21/NSS_Uboat21.DAT"),
+        Some("XXI")
+    );
+    assert_eq!(
+        roster_label_of_model("data/Sea/NDD_Flower/NDD_Flower.dat"),
+        None
+    );
+}
+
+/// A clip moving node `Arm` from 0 to `X` over `duration` seconds.
+fn baked(name: &str, duration: f32) -> Arc<BakedClip> {
+    let mut t = crate::anim::NodeTrack::new("Arm");
+    t.positions = vec![
+        crate::anim::Key {
+            time: 0.0,
+            value: Vec3::ZERO,
+        },
+        crate::anim::Key {
+            time: duration,
+            value: Vec3::X,
+        },
+    ];
+    let clip = Arc::new(Clip {
+        name: name.into(),
+        source: "s".into(),
+        tracks: vec![t],
+        morphs: vec![],
+        unresolved: vec![],
+    });
+    let n = 5;
+    Arc::new(BakedClip {
+        clip,
+        times: (0..n)
+            .map(|i| f64::from(duration) * i as f64 / (n - 1) as f64)
+            .collect(),
+        bodies: vec![],
+        quant: (Vec3::ZERO, Vec3::ZERO),
+        rest: None,
+    })
+}
+
+fn branch(kind: i32, condition: &[&str], actions: &[(&str, &str)]) -> GraphBranch {
+    GraphBranch {
+        to: 0,
+        kind,
+        condition: condition.iter().map(|s| s.to_string()).collect(),
+        actions: actions
+            .iter()
+            .map(|(c, a)| graph::GraphAction {
+                command: c.to_string(),
+                args: vec![a.to_string()],
+            })
+            .collect(),
+    }
+}
+
+/// A figure with an `idle` loop and a `dive` clip that the order `CrashDive`
+/// interrupts with.
+fn figure(driver: Option<Driver>, fire: bool) -> CrewFigure {
+    let mut model = Model {
+        nodes: vec![
+            crate::ModelNode {
+                name: "root".into(),
+                parent: None,
+                local: Mat4::IDENTITY,
+            },
+            crate::ModelNode {
+                name: "<Arm>".into(),
+                parent: Some(0),
+                local: Mat4::IDENTITY,
+            },
+        ],
+        ..Model::default()
+    };
+    model.parts.push(crate::Part {
+        name: "arm".into(),
+        node: 1,
+        transform: Mat4::IDENTITY,
+        mesh: Arc::default(),
+    });
+    let figure = Arc::new(FigureModel {
+        model,
+        body: None,
+        head: None,
+        face: None,
+        eyes: Vec::new(),
+        base: Mat4::IDENTITY,
+    });
+    let clips: Vec<(Arc<BakedClip>, ClipBinding)> = [baked("idle", 1.0), baked("dive", 0.5)]
+        .into_iter()
+        .map(|c| {
+            let b = ClipBinding::new(&figure.model, c.clip.clone(), 0, None).unwrap();
+            (c, b)
+        })
+        .collect();
+    let graph = StateGraph {
+        name: "g".into(),
+        states: vec![graph::GraphState {
+            id: 0,
+            name: "Stalker_Idle".into(),
+            branches: vec![
+                branch(
+                    graph::KIND_EVENT,
+                    &["Order", "CrashDive"],
+                    &[("PlayAnimIntr", "dive")],
+                ),
+                branch(graph::KIND_POLL, &["true"], &[("PlayAnim", "idle")]),
+            ],
+        }],
+    };
+    let pose = Pose::new(&figure.model);
+    CrewFigure {
+        socket: 0,
+        node: 0,
+        station: Station::Chief,
+        look: CrewLook::default_for(true, 0),
+        figure,
+        clips,
+        driver,
+        fire,
+        phase: 0.0,
+        graph: driver.is_none().then(|| Arc::new(graph)),
+        runner: GraphRunner::new(1),
+        idle: vec![],
+        playing: None,
+        clip_time: 0.0,
+        queue: VecDeque::new(),
+        clock: None,
+        fade: None,
+        yaw: 0.0,
+        sweep_dir: 0.0,
+        face_state: None,
+        pose,
+        current: None,
+        between: None,
+        eye_target: None,
+        gaze: Vec2::ZERO,
+        said: Vec::new(),
+        walk: Walk::Unset,
+    }
+}
+
+fn arm_x(f: &CrewFigure) -> f32 {
+    f.part_transforms().next().unwrap().w_axis.x
+}
+
+#[test]
+fn graph_figures_loop_idle_and_cross_fade_into_orders() {
+    let mut f = figure(None, false);
+    let calm = CrewCues::default();
+    f.update(0.0, &calm, None);
+    assert_eq!(f.playing(), Some("idle"));
+    // The idle clip loops without a fade.
+    for i in 1..=30 {
+        f.update(f64::from(i) * 0.05, &calm, None);
+    }
+    assert_eq!(f.playing(), Some("idle"));
+    assert!(f.fading().is_none());
+    let before = arm_x(&f);
+    // An order interrupts: the dive clip starts and the pose fades over.
+    let order = CrewCues {
+        orders: vec![CrewOrder {
+            name: "CrashDive".into(),
+            group: "AnyManeuver",
+            value: None,
+        }],
+        ..CrewCues::default()
+    };
+    f.update(1.55, &order, None);
+    assert_eq!(f.playing(), Some("dive"));
+    let w = f.fading().expect("fades");
+    assert!(w < 0.2, "{w}");
+    // Shortly after the change the arm is still near where it was.
+    assert!((arm_x(&f) - before).abs() < 0.2);
+    // After the fade and the clip, back to idle.
+    for i in 1..=20 {
+        f.update(1.55 + f64::from(i) * 0.05, &calm, None);
+    }
+    assert!(f.fading().is_none() || f.playing() == Some("idle"));
+    assert_eq!(f.playing(), Some("idle"));
+}
+
+#[test]
+fn blends_interpolate_transforms_and_meshes() {
+    let a = Mat4::from_translation(Vec3::ZERO);
+    let b = Mat4::from_rotation_translation(Quat::from_rotation_z(1.0), Vec3::X * 2.0);
+    let m = blend(a, b, 0.5);
+    assert!((m.w_axis.x - 1.0).abs() < 1e-5);
+    let (_, r, _) = m.to_scale_rotation_translation();
+    assert!((r.angle_between(Quat::from_rotation_z(0.5))).abs() < 1e-4);
+    assert_eq!(blend(a, b, 0.0), a);
+    assert_eq!(blend(a, b, 1.0), b);
+    assert_eq!(fade_weight(0.0), 0.0);
+    assert_eq!(fade_weight(FADE_SECONDS), 1.0);
+    // Poses quantise to 16 bits over their bounds.
+    let poses = vec![
+        vec![Vec3::ZERO, Vec3::new(1.0, 2.0, -1.0)],
+        vec![Vec3::new(0.5, 0.5, 0.5), Vec3::ONE],
+    ];
+    let (frames, quant) = BakedClip::quantise(&poses);
+    let clip = BakedClip {
+        clip: Arc::new(Clip {
+            name: "c".into(),
+            source: "s".into(),
+            tracks: vec![],
+            morphs: vec![],
+            unresolved: vec![],
+        }),
+        times: vec![0.0, 1.0],
+        bodies: frames,
+        quant,
+        rest: None,
+    };
+    for (i, pose) in poses.iter().enumerate() {
+        for (p, q) in clip.positions(i).unwrap().iter().zip(pose) {
+            assert!(p.distance(*q) < 1e-4, "{p} {q}");
+        }
+    }
+    assert_eq!(clip.bytes(), 24);
+    // A rest body: built vertices map back to the stored positions; a posed mesh
+    // takes the positions and the normals of the shape.
+    use opensh_formats::scene::Face;
+    let raw = Mesh {
+        id: opensh_formats::container::ObjectId(0),
+        unknown8: 0,
+        positions: vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ],
+        faces: vec![
+            Face {
+                positions: [0, 1, 2],
+                uvs: [0, 1, 2],
+                material: 0,
+            },
+            Face {
+                positions: [1, 3, 2],
+                uvs: [3, 1, 2],
+                material: 0,
+            },
+        ],
+        uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.5, 0.5]],
+        uv_channels: vec![],
+        normals: None,
+    };
+    let rest = BodyRest::new(raw, 1).expect("rest");
+    assert!(
+        rest.mesh.positions.len() > rest.count(),
+        "split at the UV seam"
+    );
+    let stored: Vec<Vec3> = rest
+        .raw
+        .positions
+        .iter()
+        .map(|&p| crate::frame::point(p))
+        .collect();
+    let m = rest.mesh_for(&stored).unwrap();
+    assert_eq!(m.positions, rest.mesh.positions);
+    let lifted: Vec<Vec3> = stored.iter().map(|p| *p + Vec3::Y).collect();
+    let m = rest.mesh_for(&lifted).unwrap();
+    assert!(
+        m.positions
+            .iter()
+            .zip(&rest.mesh.positions)
+            .all(|(a, b)| *a == *b + Vec3::Y)
+    );
+    assert!(m.normals.iter().all(|n| (n.length() - 1.0).abs() < 1e-4));
+    assert!(rest.mesh_for(&lifted[..2]).is_none());
+}
+
+#[test]
+fn loaders_play_the_firing_cycle_from_the_shot() {
+    let d = Driver {
+        min: 0.0,
+        max: 20.0,
+    };
+    let mut f = figure(Some(d), true);
+    f.update(0.0, &CrewCues::default(), Some(0.25));
+    assert_eq!(f.playing(), Some("idle"));
+    assert!((arm_x(&f) - 0.25).abs() < 1e-4);
+    // No shot yet: the end of the cycle (ready).
+    f.update(0.1, &CrewCues::default(), None);
+    assert!((arm_x(&f) - 1.0).abs() < 1e-4);
+}
+
+#[test]
+fn sweeps_turn_back_and_forth_and_return_to_rest() {
+    let mut f = figure(None, false);
+    f.runner.sweep = Sweep::Sweep(30.0);
+    let calm = CrewCues::default();
+    let mut max = 0.0f32;
+    for i in 0..200 {
+        f.update(f64::from(i) * 0.1, &calm, None);
+        max = max.max(f.yaw.abs());
+    }
+    assert!((max - SWEEP_HALF_DEGREES.to_radians()).abs() < 1e-3);
+    f.runner.sweep = Sweep::Rest;
+    for i in 200..300 {
+        f.update(f64::from(i) * 0.1, &calm, None);
+    }
+    assert_eq!(f.yaw, 0.0);
+}
+
+#[test]
+fn sockets_map_to_stations() {
+    let s = |n: &str| CrewSocket::new(0, n, None, None).map(|s| (s.station, s.alternate));
+    assert_eq!(s("DMY_Soclu_HA"), Some((Station::HelmAft, false)));
+    assert_eq!(s("DMY_Soclu_N"), Some((Station::Navigator, false)));
+    assert_eq!(s("DMY_Soclu_POS_NE"), Some((Station::Lookout, false)));
+    assert_eq!(s("DMY_Soclu_POSR_SW"), Some((Station::Lookout, true)));
+    assert_eq!(s("DMY_Soclu_UZOR"), Some((Station::WatchOfficer, true)));
+    assert_eq!(s("DMY_Soclu_XYZ"), None);
+    assert_eq!(s("DMY_Other"), None);
+    let d = Driver {
+        min: 0.0,
+        max: 20.0,
+    };
+    let gun =
+        |c: &str| CrewSocket::new(0, "DMY_Soclu01_x", None, Some((c.into(), d))).map(|s| s.station);
+    assert_eq!(gun("POS_88_vert"), Some(Station::DeckGun));
+    assert_eq!(gun("POS_AA_oriz"), Some(Station::Flak));
+    assert!(Station::Chief.officer() && !Station::Pump.officer());
+    assert_eq!(Station::Sonar.compartment(), 1);
+    assert!(Station::Radio.headset() && Station::Radio.interior());
+    assert!(!Station::Lookout.interior());
+}
+
+fn roster_text() -> &'static str {
+    "[CREW_MEMBER_0]\nName=a\nType=2\nIndex=5\nNrComp=0\nHeadIdx=1\nHasHelmet=Yes\n\
+     [CREW_MEMBER_1]\nName=\nType=0\nNrComp=2\n\
+     [CREW_MEMBER_2]\nName=b\nType=2\nIndex=3\nNrComp=2\nHeadIdx=0\nBodyTgaIdx=1\n\
+     [CREW_MEMBER_3]\nName=c\nType=0\nNrComp=2\nHeadIdx=4\n\
+     [CREW_MEMBER_4]\nName=d\nType=1\nNrComp=0\nHeadIdx=2\n"
+}
+
+#[test]
+fn roster_reads_named_members_and_looks() {
+    let r = roster(&Ini::parse_str(roster_text(), Comments::Inline));
+    assert_eq!(r.len(), 4);
+    assert_eq!(r[0].look.set, FigureSet::Officer);
+    assert!(r[0].look.helmet && r[0].post == 5 && r[0].compartment == 0);
+    assert_eq!(r[1].look.skin, 1);
+    assert_eq!(r[3].look.set, FigureSet::Sailor);
+    assert_eq!(r[3].crew_type, 1);
+    assert_eq!(roster_label("7"), Some("VII"));
+    assert_eq!(roster_path("VII", 1), "data/Cfg/crew_config_VII_1.cfg");
+}
+
+#[test]
+fn assign_puts_officers_and_men_on_their_stations() {
+    let r = roster(&Ini::parse_str(roster_text(), Comments::Inline));
+    let sock = |n: &str, i| CrewSocket::new(i, n, None, None).unwrap();
+    let sockets = vec![
+        sock("DMY_Soclu_HA", 0),
+        sock("DMY_Soclu_CH", 1),
+        sock("DMY_Soclu_N", 2),
+        sock("DMY_Soclu_UZO", 3),
+        sock("DMY_Soclu_UZOR", 4),
+        sock("DMY_Soclu_POS_NE", 5),
+        sock("DMY_Soclu_POS_NW", 6),
+    ];
+    // Fill the interior only.
+    let a = assign(&sockets, &r, |s| s.station.interior());
+    let looks: HashMap<usize, CrewLook> = a.into_iter().collect();
+    // The command room officer (roster b) is the chief; the navigator is a default.
+    assert_eq!(looks[&1].head, 0);
+    assert_eq!(looks[&1].skin, 1);
+    assert_eq!(looks[&2], CrewLook::default_for(true, 2));
+    // Sailor c at the aft planes; officer a on the watch; petty officer d a lookout.
+    assert_eq!(looks[&0].head, 4);
+    assert_eq!(looks[&3].head, 1);
+    assert_eq!(looks[&5].head, 2);
+    // The alternate socket and the unmanned lookout post stay empty.
+    assert!(!looks.contains_key(&4) && !looks.contains_key(&6));
+}
+
+#[test]
+fn morph_frames_decode_as_scaled_signed_positions() {
+    let frame = |scale: f32, vals: [i16; 6]| MorphFrame {
+        header: {
+            let mut h = [0u8; 8];
+            h[..4].copy_from_slice(&scale.to_le_bytes());
+            h[4..].copy_from_slice(&0.5f32.to_le_bytes());
+            h
+        },
+        data: vals.iter().map(|&v| v as u16).collect(),
+    };
+    let track = MorphTrack {
+        keys: vec![
+            MorphKey {
+                time: 0.0,
+                frame: 0,
+            },
+            MorphKey {
+                time: 1.0,
+                frame: 1,
+            },
+        ],
+        frames: MorphFrames::Frames {
+            vertex_count: 6,
+            frames: vec![
+                frame(0.5, [2, -2, 0, 4, 4, 4]),
+                frame(1.0, [2, -2, 0, -4, 0, 2]),
+            ],
+        },
+    };
+    let m = BodyMorph::decode(&track, 2).expect("decodes");
+    // i16 × scale + offset (offset 0.5).
+    assert_eq!(m.frames[0], [[1.5, -0.5, 0.5], [2.5, 2.5, 2.5]]);
+    assert_eq!(m.sample(-1.0), m.frames[0]);
+    assert_eq!(m.sample(0.5)[0], [2.0, -1.0, 0.5]);
+    assert_eq!(m.sample(0.5)[1], [-0.5, 1.5, 2.5]);
+    assert_eq!(m.sample(9.0), m.frames[1]);
+    // A vertex count that does not fit the mesh is refused.
+    assert!(BodyMorph::decode(&track, 3).is_none());
+}
+
+#[test]
+fn baked_frames_are_picked_by_time() {
+    let clip = Arc::new(Clip {
+        name: "c".into(),
+        source: "s".into(),
+        tracks: vec![{
+            let mut t = crate::anim::NodeTrack::new("n");
+            t.positions = vec![
+                crate::anim::Key {
+                    time: 0.0,
+                    value: Vec3::ZERO,
+                },
+                crate::anim::Key {
+                    time: 2.0,
+                    value: Vec3::X,
+                },
+            ];
+            t
+        }],
+        morphs: vec![],
+        unresolved: vec![],
+    });
+    let b = BakedClip {
+        clip,
+        times: vec![0.0, 0.5, 1.0, 1.5, 2.0],
+        bodies: vec![],
+        quant: (Vec3::ZERO, Vec3::ZERO),
+        rest: None,
+    };
+    assert_eq!(b.frame_at(0.0), 0);
+    assert_eq!(b.frame_at(0.7), 1);
+    assert_eq!(b.frame_at(1.9), 4);
+    assert_eq!(b.frame_at(5.0), 4);
+    assert_eq!(b.frame_at(f64::NAN), 0);
+    assert_eq!(b.frames_around(0.0), (0, 0, 0.0));
+    assert_eq!(b.frames_around(0.75), (1, 2, 0.5));
+    assert_eq!(b.frames_around(0.5625), (1, 2, 0.125));
+    assert_eq!(b.frames_around(2.0), (4, 4, 0.0));
+    assert_eq!(b.frames_around(9.0), (4, 4, 0.0));
+}

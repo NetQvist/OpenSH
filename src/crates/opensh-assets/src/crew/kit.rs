@@ -1,0 +1,614 @@
+//! Shared crew assets of a data set: part files, graphs, figures and baked clips.
+
+use super::*;
+
+/// Shared crew assets of a data set: part files, state graphs, assembled figures and baked
+/// clips (each built once and shared by every figure that uses it).
+#[derive(Debug, Default)]
+pub struct CrewKit {
+    parts: Option<CrewParts>,
+    /// Graph name (lower case) → the decoded graph.
+    graphs: Option<HashMap<String, Arc<StateGraph>>>,
+    figures: HashMap<(CrewLook, Gear), Arc<FigureModel>>,
+    clips: HashMap<String, Option<Arc<BakedClip>>>,
+    /// The rest body mesh of the first body file (raw), for baking.
+    body: Option<Option<Arc<BodyRest>>>,
+    /// (file, node name) → mesh shared between figure models, with its submeshes'
+    /// material indices and names (sharing needs the same materials at the same indices).
+    meshes: HashMap<(String, String), (Arc<MeshAsset>, Vec<String>)>,
+    /// Face rigs per head file.
+    faces: face::FaceKit,
+    /// Rank patch textures per (grade, qualification, atlas).
+    ranks: HashMap<(u8, Option<u8>, usize), Arc<crate::TextureAsset>>,
+    /// The rank tables per body folder.
+    rank_tables: HashMap<String, Option<Arc<ranks::RankTable>>>,
+}
+
+impl CrewKit {
+    /// An empty kit.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The part files.
+    pub fn parts(&mut self, vfs: &Vfs) -> &CrewParts {
+        self.parts.get_or_insert_with(|| CrewParts::find(vfs))
+    }
+
+    /// Bytes of the baked clips, figure meshes, face rigs and rank textures held
+    /// (estimate; the other textures are counted by the texture cache).
+    pub fn bytes(&self) -> usize {
+        let clips: usize = self
+            .clips
+            .values()
+            .flatten()
+            .map(|c| c.bytes())
+            .sum::<usize>()
+            + self.body.iter().flatten().map(|b| b.bytes()).sum::<usize>();
+        let meshes: usize = self.meshes.values().map(|(m, _)| mesh_bytes(m)).sum();
+        let ranks: usize = self.ranks.values().map(|t| t.rgba.len()).sum();
+        clips + meshes + self.faces.bytes() + ranks
+    }
+
+    /// Number of baked clips held.
+    pub fn clip_count(&self) -> usize {
+        self.clips.values().flatten().count()
+    }
+
+    /// The state graph `name` (case-insensitive), if a library file holds it.
+    pub fn graph(
+        &mut self,
+        vfs: &Vfs,
+        cache: &mut AssetCache,
+        name: &str,
+    ) -> Option<Arc<StateGraph>> {
+        if self.graphs.is_none() {
+            let mut index = HashMap::new();
+            let paths: Vec<String> = vfs
+                .files_in("data/Library")
+                .into_iter()
+                .filter(|e| {
+                    e.size <= GRAPH_FILE_MAX_BYTES
+                        && matches!(e.extension().as_str(), "dat" | "sim")
+                })
+                .map(|e| e.path.clone())
+                .collect();
+            for path in paths {
+                let Ok(bytes) = vfs.read(&path) else { continue };
+                if !contains(&bytes, controllers::STATE_MACHINE_CLASS.as_bytes()) {
+                    continue;
+                }
+                let Ok(scene) = cache.scene(vfs, &path) else {
+                    continue;
+                };
+                for c in &scene.controllers {
+                    if c.class != controllers::STATE_MACHINE_CLASS {
+                        continue;
+                    }
+                    if let Ok(ControllerBody::StateMachine(body)) = controllers::decode(c)
+                        && let Some(g) = StateGraph::decode(&body)
+                    {
+                        index
+                            .entry(g.name.to_ascii_lowercase())
+                            .or_insert_with(|| Arc::new(g));
+                    }
+                }
+            }
+            self.graphs = Some(index);
+        }
+        self.graphs
+            .as_ref()?
+            .get(&name.to_ascii_lowercase())
+            .cloned()
+    }
+
+    /// The baked clip `name` (any `.anm`), once per data set; `None` if there is no such
+    /// clip.
+    pub fn clip(
+        &mut self,
+        vfs: &Vfs,
+        cache: &mut AssetCache,
+        name: &str,
+    ) -> Option<Arc<BakedClip>> {
+        let key = name.to_ascii_lowercase();
+        if let Some(c) = self.clips.get(&key) {
+            return c.clone();
+        }
+        let baked = cache
+            .anm_clip(vfs, name)
+            .map(|clip| self.bake(vfs, cache, clip));
+        self.clips.insert(key, baked.clone());
+        baked
+    }
+
+    /// Bakes a clip's body morph (the first body file's mesh) at [`BAKE_RATE`].
+    fn bake(&mut self, vfs: &Vfs, cache: &mut AssetCache, clip: Arc<Clip>) -> Arc<BakedClip> {
+        let duration = clip.duration();
+        let n = ((duration * BAKE_RATE).ceil() as usize + 1).clamp(2, MAX_BAKED_FRAMES);
+        let times: Vec<f64> = (0..n)
+            .map(|i| duration * i as f64 / (n - 1) as f64)
+            .collect();
+        let body = self.body_mesh(vfs, cache);
+        let morph = body.as_ref().and_then(|b| {
+            let node = clip.morphs.first()?.node.clone();
+            face::clip_morph(vfs, cache, &clip, &node, &b.raw.positions)
+        });
+        let (bodies, quant, rest) = match (body, morph) {
+            (Some(b), Some(m)) => {
+                let poses: Vec<Vec<Vec3>> = times
+                    .iter()
+                    .map(|&t| m.sample(t).into_iter().map(crate::frame::point).collect())
+                    .collect();
+                let (frames, quant) = BakedClip::quantise(&poses);
+                (frames, quant, Some(b))
+            }
+            _ => (Vec::new(), (Vec3::ZERO, Vec3::ZERO), None),
+        };
+        Arc::new(BakedClip {
+            clip,
+            times,
+            bodies,
+            quant,
+            rest,
+        })
+    }
+
+    /// The rest body of the first body file.
+    fn body_mesh(&mut self, vfs: &Vfs, cache: &mut AssetCache) -> Option<Arc<BodyRest>> {
+        if let Some(b) = &self.body {
+            return b.clone();
+        }
+        let path = self.parts(vfs).bodies.first().cloned();
+        let found = path.and_then(|p| {
+            let scene = cache.scene(vfs, &p).ok()?;
+            let node = scene.nodes.iter().find(|n| scene.mesh(n.mesh).is_some())?;
+            let mesh = scene.mesh(node.mesh)?.clone();
+            BodyRest::new(mesh, node.materials.len()).map(Arc::new)
+        });
+        self.body = Some(found.clone());
+        found
+    }
+
+    /// The assembled figure of a look with its gear, once per data set.
+    pub fn figure(
+        &mut self,
+        vfs: &Vfs,
+        cache: &mut AssetCache,
+        look: CrewLook,
+        gear: Gear,
+    ) -> Result<Arc<FigureModel>, AssetError> {
+        if let Some(f) = self.figures.get(&(look, gear)) {
+            return Ok(f.clone());
+        }
+        let parts = self.parts(vfs).clone();
+        let mut figure = build_figure(vfs, cache, &parts, look, gear)?;
+        self.share_meshes(&mut figure.0, &figure.1);
+        if let Some(head) = parts.head(&look) {
+            figure.0.face = self.faces.rig(vfs, cache, head);
+        }
+        if let Some(face) = &figure.0.face {
+            let nodes = &figure.0.model.nodes;
+            figure.0.eyes = face
+                .eyes
+                .iter()
+                .filter_map(|e| {
+                    let n = nodes
+                        .iter()
+                        .position(|n| binding_key(&n.name).eq_ignore_ascii_case(&e.node))?;
+                    Some((n, e.clone()))
+                })
+                .collect();
+        }
+        self.rank_patches(vfs, &parts, &mut figure.0, &look);
+        let f = Arc::new(figure.0);
+        self.figures.insert((look, gear), f.clone());
+        Ok(f)
+    }
+
+    /// Gives the body's rank-patch material the look's patches cut from the rank atlas
+    /// ([`ranks`]).
+    fn rank_patches(
+        &mut self,
+        vfs: &Vfs,
+        parts: &CrewParts,
+        figure: &mut FigureModel,
+        look: &CrewLook,
+    ) {
+        let Some(body) = figure.body else { return };
+        let Some(dir) = parts
+            .body(look)
+            .and_then(|p| p.rsplit_once('/'))
+            .map(|(d, _)| d.to_string())
+        else {
+            return;
+        };
+        let table = self
+            .rank_tables
+            .entry(dir.to_ascii_lowercase())
+            .or_insert_with(|| {
+                ranks::RankTable::load(vfs, &format!("{dir}/Ranks.ini")).map(Arc::new)
+            })
+            .clone();
+        let Some(table) = table else { return };
+        let mats: Vec<usize> = figure.model.parts[body]
+            .mesh
+            .submeshes
+            .iter()
+            .map(|s| s.material)
+            .collect();
+        for m in mats {
+            let Some(mat) = figure.model.materials.get(m) else {
+                continue;
+            };
+            if !mat.name.to_ascii_lowercase().contains("rank") {
+                continue;
+            }
+            let Some(atlas) = mat.base_texture.clone() else {
+                continue;
+            };
+            let key = (look.grade, look.qualification, Arc::as_ptr(&atlas) as usize);
+            let tex = self
+                .ranks
+                .entry(key)
+                .or_insert_with(|| Arc::new(table.compose(&atlas, look)))
+                .clone();
+            if let Some(mat) = figure.model.materials.get_mut(m) {
+                mat.base_texture = Some(tex);
+                mat.alpha = crate::AlphaMode::Mask(0.5);
+            }
+        }
+    }
+
+    /// Replaces the figure's meshes by the kit's copies of the same file node when the
+    /// materials match, so figures share their head, headgear and prop meshes.
+    fn share_meshes(&mut self, figure: &mut FigureModel, sources: &[String]) {
+        for (i, part) in figure.model.parts.iter_mut().enumerate() {
+            let Some(file) = sources.get(i) else { continue };
+            let names: Vec<String> = part
+                .mesh
+                .submeshes
+                .iter()
+                .map(|s| {
+                    figure
+                        .model
+                        .materials
+                        .get(s.material)
+                        .map_or(String::new(), |m| {
+                            // The index too: a shared mesh's submeshes index the material
+                            // list of the figure that built it.
+                            format!("{}:{}#{:p}", s.material, m.name, texture_ptr(m))
+                        })
+                })
+                .collect();
+            let key = (file.clone(), part.name.clone());
+            match self.meshes.get(&key) {
+                Some((mesh, n)) if *n == names => part.mesh = mesh.clone(),
+                Some(_) => {}
+                None => {
+                    self.meshes.insert(key, (part.mesh.clone(), names));
+                }
+            }
+        }
+    }
+
+    /// Places figures on the crew sockets of `host` (a room or a unit model): the men of
+    /// `roster` on their stations ([`assign`]), defaults where `fill` says so. Sockets whose
+    /// figure fails to build are left empty (logged).
+    pub fn crew_for(
+        &mut self,
+        vfs: &Vfs,
+        cache: &mut AssetCache,
+        host: &Model,
+        roster: &[RosterMan],
+        fill: impl Fn(&CrewSocket) -> bool,
+    ) -> CrewSet {
+        self.crew_on(vfs, cache, &host.crew_sockets, roster, fill)
+    }
+
+    /// [`CrewKit::crew_for`] on a model's sockets ([`Model::crew_sockets`]).
+    pub fn crew_on(
+        &mut self,
+        vfs: &Vfs,
+        cache: &mut AssetCache,
+        sockets: &[CrewSocket],
+        roster: &[RosterMan],
+        fill: impl Fn(&CrewSocket) -> bool,
+    ) -> CrewSet {
+        let mut set = CrewSet::default();
+        for (i, look) in assign(sockets, roster, fill) {
+            let socket = &sockets[i];
+            match self.place(vfs, cache, socket, i, look) {
+                Ok(f) => set.figures.push(f),
+                Err(e) => tracing::warn!("crew socket {}: {e}", socket.name),
+            }
+        }
+        set
+    }
+
+    /// One figure on a socket: its graph and every clip the graph can reach
+    /// ([`StateGraph::reachable_clips`]), or the socket's driven clip.
+    pub fn place(
+        &mut self,
+        vfs: &Vfs,
+        cache: &mut AssetCache,
+        socket: &CrewSocket,
+        index: usize,
+        look: CrewLook,
+    ) -> Result<CrewFigure, AssetError> {
+        let graph = match (&socket.clip, &socket.graph) {
+            (None, Some(g)) => self.graph(vfs, cache, g),
+            _ => None,
+        };
+        let names: Vec<String> = match (&socket.clip, &graph) {
+            (Some((clip, _)), _) => vec![clip.clone()],
+            (None, Some(g)) => g.reachable_clips(),
+            (None, None) => Vec::new(),
+        };
+        let clips: Vec<Arc<BakedClip>> = names
+            .iter()
+            .filter_map(|n| {
+                let c = self.clip(vfs, cache, n);
+                if c.is_none() {
+                    tracing::debug!("crew socket {}: clip {n} not found", socket.name);
+                }
+                c
+            })
+            .collect();
+        let drives = |key: &str| {
+            clips.iter().any(|c| {
+                c.clip
+                    .tracks
+                    .iter()
+                    .any(|t| binding_key(&t.node).eq_ignore_ascii_case(key))
+            })
+        };
+        let gear = Gear {
+            headset: socket.station.headset(),
+            binoculars: drives(BINOCULAR_SOCKET),
+            hanging_binoculars: drives(HANGING_BINOCULAR_SOCKET),
+        };
+        let figure = self.figure(vfs, cache, look, gear)?;
+        let clips: Vec<(Arc<BakedClip>, ClipBinding)> = clips
+            .into_iter()
+            .filter_map(|c| {
+                let mut b = ClipBinding::new(&figure.model, c.clip.clone(), 0, None)?;
+                // A crew clip's transform tracks store the clip's first pose as their rest
+                // values, not the body's stored (T-pose) sockets: no rest correction, or the
+                // head would stay where the T-pose has it (`notes/formats/anm.md`).
+                b.adjust.fill(Mat4::IDENTITY);
+                Some((c, b))
+            })
+            .collect();
+        let idle = match &graph {
+            None => (0..clips.len()).collect(),
+            Some(g) => g
+                .idle_clips()
+                .iter()
+                .filter_map(|n| {
+                    clips
+                        .iter()
+                        .position(|(c, _)| c.clip.name.eq_ignore_ascii_case(n))
+                })
+                .collect(),
+        };
+        let fire = socket
+            .clip
+            .as_ref()
+            .is_some_and(|(c, _)| c.to_ascii_lowercase().ends_with("_fire"));
+        let pose = Pose::new(&figure.model);
+        let mut runner = GraphRunner::new(index as u64 + 1);
+        runner.watch = socket.station.watch(&socket.name);
+        Ok(CrewFigure {
+            socket: index,
+            node: socket.node,
+            station: socket.station,
+            look,
+            figure,
+            clips,
+            driver: socket.clip.as_ref().map(|(_, d)| *d),
+            fire,
+            phase: index as f64 * 1.7,
+            graph,
+            runner,
+            idle,
+            playing: None,
+            clip_time: 0.0,
+            queue: VecDeque::new(),
+            clock: None,
+            fade: None,
+            yaw: 0.0,
+            sweep_dir: 0.0,
+            face_state: None,
+            pose,
+            current: None,
+            between: None,
+            eye_target: None,
+            gaze: Vec2::ZERO,
+            said: Vec::new(),
+            walk: Walk::Unset,
+        })
+    }
+}
+
+fn texture_ptr(m: &crate::MaterialAsset) -> *const crate::TextureAsset {
+    m.base_texture
+        .as_ref()
+        .map_or(std::ptr::null(), Arc::as_ptr)
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Builds a figure model; also returns per part the file it came from (mesh sharing).
+fn build_figure(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    parts: &CrewParts,
+    look: CrewLook,
+    gear: Gear,
+) -> Result<(FigureModel, Vec<String>), AssetError> {
+    let body_path = parts
+        .body(&look)
+        .ok_or_else(|| missing("crew body"))?
+        .to_string();
+    let skin = parts.skin(vfs, &look);
+    let mut b = ModelBuilder::new(vfs, cache);
+    b.add_file(&body_path, Mat4::IDENTITY)?;
+    let mut sources = vec![body_path.clone(); b.model().parts.len()];
+    let body_parts = b.model().parts.len();
+    let mount = |b: &mut ModelBuilder<'_>, socket: &str, file: &str, sources: &mut Vec<String>| {
+        let at = b
+            .mount_points()
+            .iter()
+            .position(|m| binding_key(&m.name).eq_ignore_ascii_case(socket));
+        match at {
+            Some(at) => {
+                if let Err(e) = b.mount_file(file, at) {
+                    tracing::warn!("{file}: {e}");
+                }
+            }
+            None => tracing::debug!("{body_path}: no socket {socket} for {file}"),
+        }
+        let n = b.model().parts.len();
+        sources.resize(n, file.to_string());
+    };
+    let mut head_part = None;
+    if let Some(head) = parts.head(&look) {
+        let first = b.model().parts.len();
+        mount(&mut b, HEAD_SOCKET, head, &mut sources);
+        head_part = (b.model().parts.len() > first).then_some(first);
+    }
+    let headgear = if gear.headset {
+        parts.headset.as_deref()
+    } else if look.helmet {
+        parts.helmets[look.set as usize].as_deref()
+    } else {
+        None
+    };
+    if let Some(h) = headgear {
+        mount(&mut b, HELMET_SOCKET, h, &mut sources);
+    }
+    if gear.binoculars {
+        mount(&mut b, BINOCULAR_SOCKET, BINOCULAR_FILES[0], &mut sources);
+    }
+    if gear.hanging_binoculars {
+        mount(
+            &mut b,
+            HANGING_BINOCULAR_SOCKET,
+            BINOCULAR_FILES[1],
+            &mut sources,
+        );
+    }
+    let mut model = b.finish();
+    // Crew materials name their bump maps as `selfillu` maps (`_B` files): no light maps.
+    // Untextured materials take the look's skin (the body) or the `_D` texture next to
+    // their file (the side cap).
+    let mut fixed = vec![false; model.materials.len()];
+    for (i, part) in model.parts.iter().enumerate() {
+        for s in &part.mesh.submeshes {
+            let Some(m) = model.materials.get_mut(s.material) else {
+                continue;
+            };
+            if std::mem::replace(&mut fixed[s.material], true) {
+                continue;
+            }
+            m.light_map = None;
+            if m.base_texture.is_some() {
+                // A mesh without the map's UVs got a variant tinted by the map's mean level
+                // (`ModelBuilder`); for a bump map that tint is meaningless.
+                m.base_color = glam::Vec4::ONE;
+                continue;
+            }
+            let file = if i < body_parts {
+                body_texture(vfs, &m.name, &body_path, &skin, parts.head(&look))
+            } else {
+                // Only the crew folders keep one part per folder (`data/Library` does not).
+                sources
+                    .get(i)
+                    .filter(|src| {
+                        src.to_ascii_lowercase()
+                            .starts_with(&CREW_DIR.to_ascii_lowercase())
+                    })
+                    .and_then(|src| folder_diffuse(vfs, src))
+            };
+            if let Some(file) = file {
+                let name = file_name(&file).to_string();
+                m.base_texture = cache.textures.resolve(vfs, &name, &file, None);
+                if m.base_texture.is_some() {
+                    m.base_color = glam::Vec4::ONE;
+                }
+            }
+        }
+    }
+    let body = (body_parts > 0).then_some(0);
+    let base = model
+        .nodes
+        .first()
+        .filter(|n| n.parent.is_none())
+        .map_or(Mat4::IDENTITY, |n| n.local.inverse());
+    Ok((
+        FigureModel {
+            model,
+            body,
+            head: head_part,
+            face: None,
+            eyes: Vec::new(),
+            base,
+        },
+        sources,
+    ))
+}
+
+/// The texture of a body material: the rank patches take the rank atlas next to the body
+/// (`Rank_Deco_ND.tga`), the neck (`Gat`) the head's skin, the rest the look's uniform skin.
+/// *Our reading*: the material names, and the uniform skin putting hands where the neck's
+/// UVs fall (`notes/content/presentation/interior-and-crew.md`, "Crew figures").
+fn body_texture(
+    vfs: &Vfs,
+    material: &str,
+    body: &str,
+    skin: &Option<String>,
+    head: Option<&str>,
+) -> Option<String> {
+    let name = material.to_ascii_lowercase();
+    if name.contains("rank") {
+        let dir = body.rsplit_once('/')?.0;
+        return vfs
+            .files_in(dir)
+            .into_iter()
+            .find(|e| file_name(&e.path).eq_ignore_ascii_case("Rank_Deco_ND.tga"))
+            .map(|e| e.path.clone())
+            .or_else(|| skin.clone());
+    }
+    if name == "gat" {
+        return head
+            .and_then(|h| folder_diffuse(vfs, h))
+            .or_else(|| skin.clone());
+    }
+    skin.clone()
+}
+
+/// The first `_D.tga` in the folder of `file`.
+fn folder_diffuse(vfs: &Vfs, file: &str) -> Option<String> {
+    let dir = file.rsplit_once('/')?.0;
+    vfs.files_in(dir)
+        .into_iter()
+        .filter(|e| e.path.matches('/').count() == file.matches('/').count())
+        .find(|e| e.path.to_ascii_lowercase().ends_with("_d.tga"))
+        .map(|e| e.path.clone())
+}
+
+fn missing(what: &str) -> AssetError {
+    AssetError::Vfs(opensh_vfs::VfsError::NotFound(what.to_string()))
+}
+
+/// Rest transform of the crew sockets of `model` (model space).
+pub fn socket_transforms(model: &Model) -> Vec<Mat4> {
+    let pose = Pose::new(model);
+    model
+        .crew_sockets
+        .iter()
+        .map(|s| pose.world().get(s.node).copied().unwrap_or(Mat4::IDENTITY))
+        .collect()
+}
