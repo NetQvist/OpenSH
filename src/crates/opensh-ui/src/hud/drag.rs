@@ -22,7 +22,7 @@ pub(super) struct WeaponDrag {
 
 /// Pages whose `Drag=true` pictures are not sheets: the weapons page's torpedoes and the
 /// crew page's men have drags of their own.
-const NOT_SHEET_PAGES: [u8; 2] = [0x40, 0x67];
+const NOT_SHEET_PAGES: [u8; 3] = [0x27, 0x40, 0x67];
 
 /// A chart sheet or map tool (the layout's `Drag=true` pictures: the packs' chart sheets,
 /// protractor and nomograph on the map pages) being pulled over the page.
