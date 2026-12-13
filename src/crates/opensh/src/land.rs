@@ -34,6 +34,10 @@ use opensh_world::{LandCover, Locations, TerrainDatabase};
 use crate::session::MissionInfo;
 use crate::view::ViewFrame;
 
+mod sites;
+
+pub use sites::SiteModels;
+
 /// Side of a harbour area (map metres): half a degree.
 pub const AREA_SIZE: f64 = 60_000.0;
 /// Areas nearer the eye than this are built (metres).

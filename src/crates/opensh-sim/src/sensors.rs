@@ -17,6 +17,8 @@
 pub mod acoustic;
 pub mod daylight;
 pub mod decoy;
+pub mod factors;
+pub mod intercept;
 pub mod library;
 pub mod periscope;
 pub mod radar;
@@ -357,6 +359,8 @@ pub struct SensorState {
     pub warning: warning::WarningState,
     /// Decoy launchers and the decoys in the water (`decoy`).
     pub decoys: decoy::DecoyState,
+    /// The enemy's intercepts of the boats' radars (`intercept`; not saved).
+    pub intercept: intercept::InterceptState,
     /// The boats' electronic sets and decoy types and the enemy radars, read by
     /// `library::equip` (`None` before).
     pub electronics: Option<std::sync::Arc<library::ElectronicsLibrary>>,
@@ -754,6 +758,33 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     if let Some(s) = state.sea.douglas_sea_state() {
         env.sea_state = s;
     }
+    // Moonlight (the data set's factor, `factors::Moonlight`; stock: the sky's own light).
+    if let (Some(m), Some(clock)) = (state.tuning.sensor_factors.moonlight, state.sensors.sky)
+        && let Some(light) = clock.light
+    {
+        let w = m.weight(
+            light.moon_illuminated,
+            light.moon_elevation_deg,
+            clock.cloud_cover,
+        );
+        env.daylight = m.lit(env.daylight, w);
+    }
+    // Weather by position: the visibility at each unit (`weather::visibility_at`).
+    let local_visibility: Option<Vec<f64>> = state
+        .weather
+        .as_ref()
+        .filter(|w| w.field_amplitude() > 0.0)
+        .map(|_| {
+            state
+                .bodies
+                .iter()
+                .map(|b| crate::weather::visibility_at(state, b.position))
+                .collect()
+        });
+    // `RealisticSensors` off: the player's own lookouts and periscope are not limited by
+    // the weather (fog, rain, spray, waves; `documentation/simulation/sensors.md`,
+    // "Realistic sensors").
+    let realistic = state.realism.realistic_sensors;
     let scope_eyes: Vec<Option<f64>> = state.ids().map(|id| periscope::eye(state, id)).collect();
     let scopes: Vec<Option<(f64, f64)>> = state
         .ids()
@@ -795,6 +826,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             };
             let lit = glow.get(t).copied().unwrap_or(0.0);
             let flared = flare.get(t).copied().unwrap_or(0.0);
+            let mut env = env;
+            if let Some(v) = local_visibility.as_ref().and_then(|v| v.get(t)) {
+                env.visibility = *v;
+            }
             let env = if lit > 0.0 || flared > 0.0 {
                 let mut e = env;
                 e.daylight += (1.0 - e.daylight.clamp(0.0, 1.0))
@@ -851,6 +886,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         };
         let eye_terms = eye.map(|e| EyeTerms::new(&cfg, e));
         let lookout = lookouts.get(o).copied().unwrap_or(1.0);
+        let unlimited = info.player && !realistic;
+        let observer_visibility = local_visibility.as_ref().and_then(|v| v.get(o).copied());
         // The observer's own caps on the range.
         let mut cap = f64::INFINITY;
         if aircraft_observer {
@@ -882,7 +919,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 let d2 = d.x * d.x + d.z * d.z;
                 // Cheap early-out: beyond any range this observer could reach (exact: the
                 // bound is never below the effective range).
-                let bound = s.bound(eye, lookout).min(cap * (1.0 + CULL_MARGIN));
+                let bound = if unlimited {
+                    cap * (1.0 + CULL_MARGIN)
+                } else {
+                    s.bound(eye, lookout).min(cap * (1.0 + CULL_MARGIN))
+                };
                 if !(bound > 0.0 && d2 <= bound * bound) {
                     return None;
                 }
@@ -893,19 +934,36 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     visual_range_from(&cfg, env, eye, area, s.top_root, tb.speed)
                         * (1.0 - (1.0 - night_visibility) * (1.0 - env.daylight.clamp(0.0, 1.0)))
                 };
-                let mut max = lit_range(&s.env);
+                // The weather at the observer too (the thicker of the two places), or none
+                // for the player's sensors without realistic sensors.
+                let target_env = if unlimited {
+                    SensorEnvironment {
+                        visibility: f64::INFINITY,
+                        sea_state: 0.0,
+                        ..s.env
+                    }
+                } else {
+                    match observer_visibility {
+                        Some(v) if v < s.env.visibility => SensorEnvironment {
+                            visibility: v,
+                            ..s.env
+                        },
+                        _ => s.env,
+                    }
+                };
+                let mut max = lit_range(&target_env);
                 // A hull above the water stands out against the night sky's horizon: close
                 // in it is seen as by `SILHOUETTE_NIGHT_LIGHT`, out to
                 // `SILHOUETTE_NIGHT_RANGE`.
                 if s.outline && s.env.daylight < SILHOUETTE_NIGHT_LIGHT {
                     let outline = lit_range(&SensorEnvironment {
                         daylight: SILHOUETTE_NIGHT_LIGHT,
-                        ..s.env
+                        ..target_env
                     })
                     .min(SILHOUETTE_NIGHT_RANGE);
                     max = max.max(outline);
                 }
-                max *= s.masking * lookout;
+                max *= if unlimited { 1.0 } else { s.masking } * lookout;
                 if aircraft_observer {
                     max = max.min(AIRCRAFT_VISUAL_RANGE);
                 }
@@ -964,6 +1022,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     acoustic::update(state, events);
     radar::update(state, events);
     warning::update(state, events);
+    intercept::update(state, events);
 }
 
 #[cfg(test)]

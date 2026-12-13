@@ -49,8 +49,10 @@ original shows 10–20 m, `world.md` Heights).
 ## Hazards
 
 `hazards` (`src/crates/opensh/src/hazards.rs`; the rules in `simulation/hazards.md`, "Hazards and
-aftermath"). A campaign patrol adds the campaign layers' minefields and nets active at its
-start (`add_campaign_fields`, `campaign.rs`); a mission's own come with the mission loader.
+aftermath"). A campaign patrol adds the campaign layers' minefields and nets in place at its
+start or later, each with its layer window in simulation time, so fields laid or cleared
+during the patrol come and go on their dates (`add_campaign_fields`, `campaign.rs`); a
+mission's own come with the mission loader.
 
 - *Models* (`HazardModels`, loaded the first time the snapshot's `HazardView` lists
   anything): the mine `NavalMine` and the net panel `Col_AntiSubNet` from the library (all
@@ -64,7 +66,8 @@ start (`add_campaign_fields`, `campaign.rs`); a mission's own come with the miss
   `VisibleUnderWater` flag is false is left out below the surface (the mine and the net
   are true: a mine is seen through the periscope or from the bridge in clear water, its
   only sign, the owner, 2026-12-13). Not yet in the event camera's second view.
-- *Reports* (`events.rs`, `speech.rs`; our wording, the data has none, text only): the
+- *Reports* (`events.rs`, `speech.rs`; our wording, the data has none, text only: no set's
+  speech files hold a mine or net line, searched 2026-12-13): the
   weapons officer's "We've hit a mine, sir!" (`Report::MineHit`) and "We're caught in an
   anti-submarine net, sir!" (`NetCaught`), both alarms; the watch officer's "Survivors in
   the water, sir!" (`Survivors`) for a sinking the boat saw.

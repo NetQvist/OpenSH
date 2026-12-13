@@ -18,6 +18,11 @@
 //!   the wave field keeps its random numbers, so the surface changes gradually) and,
 //!   through the snapshot ([`WeatherView`]), the picture and the sound.
 //!
+//! - **Position** ([`field`]): drifting fronts over the region's weather, so the
+//!   conditions differ from place to place; "here" is the player's position, and every
+//!   consumer above reads the weather there ([`DynamicWeather::here`]); the sensors also
+//!   read it at each observer and target ([`visibility_at`]).
+//!
 //! All randomness is a hash of the scenario seed and the interval's number, so the weather
 //! does not depend on call order, and the whole state is the one struct [`DynamicWeather`]
 //! (see [`DynamicWeather::saved`] / [`DynamicWeather::restore`] for saves).
@@ -395,12 +400,33 @@ pub fn is_storm(l: &Levels) -> bool {
     l.wind_speed >= STORM_WIND
 }
 
+/// The nearest mission levels of conditions `c` (the radio's weather report): fog by the
+/// level whose visibility is nearest on a log scale, clouds and precipitation by the
+/// nearest level, the wind as it is.
+pub fn levels_of(c: &Conditions) -> Levels {
+    let fog = visibility::FOG_LEVEL_VISIBILITY_M
+        .iter()
+        .enumerate()
+        .min_by(|a, b| {
+            let d = |v: f64| (v.ln() - c.fog_visibility_m.max(1.0).ln()).abs();
+            d(*a.1).total_cmp(&d(*b.1))
+        })
+        .map_or(0, |(i, _)| i as i64);
+    Levels {
+        fog,
+        clouds: (c.cloud_cover * 2.0).round().clamp(0.0, 2.0) as i64,
+        precip: (c.precip_intensity * 2.0).round().clamp(0.0, 2.0) as i64,
+        wind_speed: c.wind_speed,
+        wind_heading_deg: c.wind_heading_deg,
+    }
+}
+
 /// The weather for the outside world (snapshot): what the game draws and reports.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WeatherView {
     /// The levels the weather is turning to (the navigator's report).
     pub levels: Levels,
-    /// The continuous conditions now.
+    /// The continuous conditions here (at the player) now.
     pub conditions: Conditions,
     /// What falls (rain, or snow in the Arctic outside summer).
     pub precipitation: Precipitation,
@@ -435,6 +461,8 @@ pub struct SavedWeather {
     pub region: (Option<i64>, Option<u32>),
     /// Tick of the last update of the conditions.
     pub last_update: Option<u64>,
+    /// The fronts' drift, anchor and "here".
+    pub field: field::FieldState,
 }
 
 /// The scenario's weather (`SimState::weather`).
@@ -457,6 +485,8 @@ pub struct DynamicWeather {
     /// What was last written into the sensors and the sky (visibility, cover).
     applied: (f64, f64),
     last_update: Option<Tick>,
+    /// Weather by position ([`field`]).
+    field: field::FieldState,
 }
 
 impl Default for DynamicWeather {
@@ -490,6 +520,7 @@ impl DynamicWeather {
             sea_built: (now.sea_wind_speed, now.sea_wind_heading_deg),
             applied: (f64::NAN, f64::NAN),
             last_update: None,
+            field: field::FieldState::default(),
         };
         w.applied = (w.visibility_m(), now.cloud_cover);
         w
@@ -526,9 +557,44 @@ impl DynamicWeather {
         &self.target
     }
 
-    /// The conditions now.
+    /// The region's conditions now (without the fronts of [`field`]).
     pub fn conditions(&self) -> &Conditions {
         &self.now
+    }
+
+    /// How strongly the fronts vary the weather: [`field::PATROL_AMPLITUDE`] in a patrol,
+    /// [`field::MISSION_AMPLITUDE`] in a mission whose weather may change, 0 (one weather
+    /// everywhere) when it is fixed.
+    pub fn field_amplitude(&self) -> f64 {
+        match self.rules.drift {
+            Drift::Patrol => field::PATROL_AMPLITUDE,
+            Drift::Mission if self.rules.changes() => field::MISSION_AMPLITUDE,
+            Drift::Mission => 0.0,
+        }
+    }
+
+    /// The conditions at world position `x`/`z` (m).
+    pub fn conditions_at(&self, x: f64, z: f64) -> Conditions {
+        let k = self.field_amplitude();
+        if k == 0.0 {
+            return self.now;
+        }
+        field::apply(&self.now, k * self.field.anomaly(DVec2::new(x, z)))
+    }
+
+    /// The conditions "here": at the player's position at the last update.
+    pub fn here(&self) -> Conditions {
+        self.conditions_at(self.field.at.x, self.field.at.y)
+    }
+
+    /// Sea-level visibility (m) at world position `x`/`z`.
+    pub fn visibility_at(&self, x: f64, z: f64) -> f64 {
+        self.visibility_of(&self.conditions_at(x, z))
+    }
+
+    /// The field's running state.
+    pub fn field(&self) -> &field::FieldState {
+        &self.field
     }
 
     /// Weather changes so far.
@@ -541,28 +607,37 @@ impl DynamicWeather {
         self.next_change
     }
 
-    /// What falls now.
+    /// What falls here now.
     pub fn precipitation(&self) -> Precipitation {
-        let level = i64::from(self.now.precip_intensity > 0.0);
+        self.precipitation_of(&self.here())
+    }
+
+    fn precipitation_of(&self, c: &Conditions) -> Precipitation {
+        let level = i64::from(c.precip_intensity > 0.0);
         Precipitation::of_mission(level, self.sea_type, self.month)
     }
 
-    /// Sea-level visibility now (m), the mapping the renderer draws with
+    /// Sea-level visibility here now (m), the mapping the renderer draws with
     /// (`opensh_core::visibility`).
     pub fn visibility_m(&self) -> f64 {
+        self.visibility_of(&self.here())
+    }
+
+    fn visibility_of(&self, c: &Conditions) -> f64 {
         visibility::effective_visibility_m(
-            self.now.fog_visibility_m,
-            self.precipitation(),
-            self.now.precip_intensity,
-            self.now.wind_speed,
+            c.fog_visibility_m,
+            self.precipitation_of(c),
+            c.precip_intensity,
+            c.wind_speed,
         )
     }
 
-    /// The sea state of the sea's wind now.
+    /// The sea state of the sea's wind here now.
     pub fn sea_state(&self) -> SeaState {
+        let here = self.here();
         sea::sea_state(&Levels {
-            wind_speed: self.now.sea_wind_speed,
-            wind_heading_deg: self.now.sea_wind_heading_deg,
+            wind_speed: here.sea_wind_speed,
+            wind_heading_deg: here.sea_wind_heading_deg,
             ..Levels::default()
         })
     }
@@ -590,6 +665,7 @@ impl DynamicWeather {
             runs: (self.fog_run, self.storm_run),
             region: (self.sea_type, self.month),
             last_update: self.last_update.map(|t| t.0),
+            field: self.field,
         }
     }
 
@@ -602,6 +678,7 @@ impl DynamicWeather {
         w.changes = s.changes;
         (w.fog_run, w.storm_run) = s.runs;
         w.last_update = s.last_update.map(Tick);
+        w.field = s.field;
         w.sea_built = (f64::NAN, f64::NAN);
         w.applied = (f64::NAN, f64::NAN);
         w
@@ -611,7 +688,7 @@ impl DynamicWeather {
     pub fn view(&self, sea: Option<SeaState>) -> WeatherView {
         WeatherView {
             levels: self.target,
-            conditions: self.now,
+            conditions: self.here(),
             precipitation: self.precipitation(),
             visibility_m: self.visibility_m(),
             sea,
@@ -785,9 +862,16 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let seed = state.seed;
     let limit = state.tuning.bad_weather;
+    let here = state.player().map_or(DVec2::ZERO, |p| {
+        let b = &state.bodies[p.index()];
+        DVec2::new(b.position.x, b.position.z)
+    });
     let Some(w) = state.weather.as_mut() else {
         return;
     };
+    w.field.seed = seed;
+    w.field.at = here;
+    w.field.anchor_at(here);
     let interval = Tick::from_seconds(w.rules.interval_s.max(1.0)).0.max(1);
     if w.next_change.is_none() && w.rules.changes() {
         // The packs' weather timer starts at a random point of the first interval
@@ -826,11 +910,15 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     w.last_update = Some(tick);
     let target = w.target_conditions();
     w.now.advance(&target, dt);
-    let visibility = w.visibility_m();
-    let cover = w.now.cloud_cover;
+    let now = w.now;
+    w.field.drift(&now, dt);
+    let here = w.here();
+    let visibility = w.visibility_of(&here);
+    let cover = here.cloud_cover;
+    let clutter = radar_clutter(&here);
     let applied = w.applied;
     w.applied = (visibility, cover);
-    let (sea_wind, sea_heading) = (w.now.sea_wind_speed, w.now.sea_wind_heading_deg);
+    let (sea_wind, sea_heading) = (here.sea_wind_speed, here.sea_wind_heading_deg);
     let rebuild = !((sea_wind - w.sea_built.0).abs() < SEA_STEP
         && signed_angle(w.sea_built.1, sea_heading).abs() < SEA_HEADING_STEP);
     let sea_state = rebuild.then(|| {
@@ -851,16 +939,62 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     {
         state.sea = sea::Sea::new(sea_state, seed, state.sea.config());
     }
+    state.sensors.radar.clutter = clutter;
+}
+
+/// Wind (m/s) from which radar sees sea clutter, and the wind of full clutter. *Guesses*
+/// (white caps form from about Beaufort 3-4; a full gale fills the near screen).
+pub const CLUTTER_WIND: (f64, f64) = (5.0, 15.0);
+/// Clutter added by heavy precipitation (rain echoes). *Guess.*
+pub const CLUTTER_PRECIP: f64 = 0.3;
+
+/// The radar's sea and rain clutter 0..1 (`sensors::radar::RadarState::clutter`) in
+/// conditions `c`: rising linearly with the wind over [`CLUTTER_WIND`], plus
+/// [`CLUTTER_PRECIP`] × precipitation intensity.
+pub fn radar_clutter(c: &Conditions) -> f64 {
+    let (lo, hi) = CLUTTER_WIND;
+    let sea = ((c.wind_speed - lo) / (hi - lo)).clamp(0.0, 1.0);
+    (sea + CLUTTER_PRECIP * c.precip_intensity.clamp(0.0, 1.0)).clamp(0.0, 1.0)
+}
+
+/// The weather's conditions at world position `p` (`None` without a dynamic weather).
+pub fn conditions_at(state: &SimState, p: glam::DVec3) -> Option<Conditions> {
+    state.weather.as_ref().map(|w| w.conditions_at(p.x, p.z))
+}
+
+/// Sea-level visibility (m) at `p`: the weather's there, scaled from the environment's
+/// own value so a hand-set visibility still holds where the weather is "here". Without a
+/// dynamic weather, the environment's visibility.
+pub fn visibility_at(state: &SimState, p: glam::DVec3) -> f64 {
+    let env = state.sensors.environment.visibility;
+    match state.weather.as_ref().filter(|w| w.field_amplitude() > 0.0) {
+        Some(w) => {
+            let here = w.visibility_m();
+            if here > 0.0 {
+                env * w.visibility_at(p.x, p.z) / here
+            } else {
+                env
+            }
+        }
+        None => env,
+    }
+}
+
+/// The wind (m/s) at `p`: the weather's there, else the modelled sea's, else `None`.
+pub fn wind_at(state: &SimState, p: glam::DVec3) -> Option<f64> {
+    conditions_at(state, p)
+        .map(|c| c.wind_speed)
+        .or_else(|| state.sea.sea_state().map(|s| s.wind.speed))
 }
 
 /// The wind over the sea now (m/s): the weather's own wind, else the modelled sea's, else
-/// `None`. What deck work is gated on (`StormConditions`, the owner, 2026-12-13): the guns'
-/// manning check should read this rather than the sea's wind, which lags the weather.
+/// `None`, here (at the player). Deck work is gated on the wind at the boat
+/// (`guns::manning`, [`wind_at`]; `StormConditions`, the owner, 2026-12-13).
 pub fn wind_speed(state: &SimState) -> Option<f64> {
     state
         .weather
         .as_ref()
-        .map(|w| w.conditions().wind_speed)
+        .map(|w| w.here().wind_speed)
         .or_else(|| state.sea.sea_state().map(|s| s.wind.speed))
 }
 
@@ -869,6 +1003,7 @@ pub fn wind_vector(c: &Conditions) -> DVec2 {
     sea::wind_direction(c.wind_heading_deg) * c.wind_speed
 }
 
+pub mod field;
 mod save;
 #[cfg(test)]
 mod tests;

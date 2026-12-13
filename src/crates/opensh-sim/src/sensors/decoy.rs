@@ -40,6 +40,12 @@ pub const HYDROPHONE_LURE_TIME: f64 = 20.0;
 /// An escort this close to the boat (horizontal m) is not fooled. *Guess* (the owner:
 /// nothing against a ship already right overhead).
 pub const OVERHEAD_RANGE: f64 = 250.0;
+/// A fooled escort's sonar plots the decoy apart from the boat once it has followed the
+/// decoy this long (s) ... *Our choice* (a stopped echo against a moving one).
+pub const PLOT_APART_TIME: f64 = 45.0;
+/// ... and the boat lies at least this far (horizontal m) from the decoy, inside the
+/// escort's sonar coverage. *Our choice.*
+pub const PLOT_APART_DISTANCE: f64 = 200.0;
 /// Salt of the fooled draw.
 const FOOL_SALT: u64 = 0x4445_434f_5900_0000;
 
@@ -212,11 +218,19 @@ impl DecoyState {
             if !sonar && age > HYDROPHONE_LURE_TIME {
                 continue;
             }
+            // The lure is over, or the escort has plotted the decoy apart from the boat:
+            // the boat (which the sensor covers, or `lure` would not be asked) has moved
+            // off the still decoy.
+            let apart = {
+                let d = target_position - decoy.position;
+                d.x.hypot(d.z) >= PLOT_APART_DISTANCE
+            };
             if sonar
                 && self.taken.iter().any(|t| {
+                    let held = (tick.0.saturating_sub(t.at.0)) as f64 * DT;
                     t.observer == observer.0
                         && t.decoy == decoy.id
-                        && (tick.0.saturating_sub(t.at.0)) as f64 * DT > SONAR_LURE_TIME
+                        && (held > SONAR_LURE_TIME || (held >= PLOT_APART_TIME && apart))
                 })
             {
                 continue;

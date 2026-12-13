@@ -1,10 +1,10 @@
 //! Patrol-save of the gun table (ADR 0021; `crate::save`).
 //!
 //! Saved, per unit: every mount's rounds left per magazine slot, rounds in the clip and
-//! volley, health, cooldown, target, laying time, training, range-estimate bias, rounds
-//! fired and the kind loaded; the stations' fire modes, ordered targets, chosen ammunition
-//! and manned flags; a dive waiting for the gun crews to get below; the player flag; and
-//! the shells in flight.
+//! volley, health, cooldown, target, land-site target, laying time, training,
+//! range-estimate bias, rounds fired and the kind loaded; the stations' fire modes, ordered
+//! targets and sites, chosen ammunition and manned flags; a dive waiting for the gun crews
+//! to get below; the player flag; and the shells in flight.
 //!
 //! Left out: the gun parameters (`Mount::gun`, `Arc` data from the library), the library,
 //! the AI gunnery constants and the storm limit (read from the data by `equip`).
@@ -89,6 +89,7 @@ impl Persist for Mount {
         self.health.save(s, &k("health"));
         self.cooldown.save(s, &k("cooldown"));
         save_option(s, &k("target"), &self.target);
+        save_option(s, &k("site"), &self.site);
         self.laid_at.save(s, &k("laid_at"));
         self.train.save(s, &k("train"));
         self.bias.save(s, &k("bias"));
@@ -105,6 +106,7 @@ impl Persist for Mount {
         self.health.load(s, &k("health"))?;
         self.cooldown.load(s, &k("cooldown"))?;
         load_option_with(s, &k("target"), &mut self.target, || UnitId(0))?;
+        self.site.load(s, &k("site"))?;
         self.laid_at.load(s, &k("laid_at"))?;
         self.train.load(s, &k("train"))?;
         self.bias.load(s, &k("bias"))?;
@@ -128,6 +130,11 @@ impl Persist for ShellOutcome {
             ShellOutcome::Water => {
                 s.set(key, "water");
             }
+            ShellOutcome::Site { site, hit } => {
+                s.set(key, "site");
+                site.save(s, &join(key, "site"));
+                hit.save(s, &join(key, "hit"));
+            }
             ShellOutcome::Air => {
                 s.set(key, "air");
             }
@@ -143,6 +150,12 @@ impl Persist for ShellOutcome {
             }
             "aircraft" => ShellOutcome::Aircraft,
             "water" => ShellOutcome::Water,
+            "site" => {
+                let (mut site, mut hit) = (0u32, false);
+                site.load(s, &join(key, "site"))?;
+                hit.load(s, &join(key, "hit"))?;
+                ShellOutcome::Site { site, hit }
+            }
             "air" => ShellOutcome::Air,
             other => return Err(s.bad(key, other)),
         };
@@ -264,6 +277,7 @@ impl Persist for Row {
             let i_s = i.to_string();
             self.mode[i].save(s, &join(&k("mode"), &i_s));
             save_option(s, &join(&k("ordered"), &i_s), &self.ordered[i]);
+            save_option(s, &join(&k("site"), &i_s), &self.site[i]);
             save_kind_opt(s, &join(&k("ammo"), &i_s), self.ammo[i]);
             self.manned[i].save(s, &join(&k("manned"), &i_s));
         }
@@ -280,6 +294,7 @@ impl Persist for Row {
             load_option_with(s, &join(&k("ordered"), &i_s), &mut self.ordered[i], || {
                 UnitId(0)
             })?;
+            self.site[i].load(s, &join(&k("site"), &i_s))?;
             self.ammo[i] = load_kind_opt(s, &join(&k("ammo"), &i_s))?;
             self.manned[i].load(s, &join(&k("manned"), &i_s))?;
         }
@@ -313,6 +328,7 @@ mod tests {
         };
         a.rows[1].mode = [FireMode::FireAtWill, FireMode::Hold];
         a.rows[1].ordered = [Some(UnitId(3)), None];
+        a.rows[1].site = [None, Some(4)];
         a.rows[1].ammo = [None, Some(AmmoKind::Star)];
         a.rows[1].manned = [true, false];
         a.rows[1].clearing = Some((Tick(40), vec![Command::Depth(30.5), Command::CrashDive]));
@@ -326,6 +342,10 @@ mod tests {
                     local: DVec3::new(1.5, 2.5, -3.5),
                 },
                 effect: 1.25,
+                ..Shell::default()
+            },
+            Shell {
+                outcome: ShellOutcome::Site { site: 4, hit: true },
                 ..Shell::default()
             },
             Shell::default(),

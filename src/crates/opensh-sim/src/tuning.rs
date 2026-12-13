@@ -260,6 +260,12 @@ pub struct Tuning {
     /// A surfaced boat refuses to dive while a torpedo comes in from a deck container
     /// (`physics::refuse_dives`; the packs, the owner 2026-12-13; stock: false).
     pub dive_waits_for_transfer: bool,
+    /// The data set's extra sensor factors: the enemy's sensors by year, near the surface,
+    /// shallow water, thermal layers, moonlight (`sensors::factors`; stock: none).
+    pub sensor_factors: crate::sensors::factors::SensorFactors,
+    /// A radar switched off by high waves comes back on when they pass (the packs; stock:
+    /// it stays off until ordered on again, `sensors::radar`).
+    pub radar_resumes_after_waves: bool,
 }
 
 impl Default for Tuning {
@@ -283,6 +289,8 @@ impl Default for Tuning {
             boat_collision_factor: 1.0,
             air: crate::supplies::AirModel::default(),
             dive_waits_for_transfer: false,
+            sensor_factors: crate::sensors::factors::SensorFactors::default(),
+            radar_resumes_after_waves: false,
         }
     }
 }
@@ -313,6 +321,7 @@ mod tests {
         assert_eq!(t.night_visibility, 1.0);
         assert_eq!(t.boat_collision_factor, 1.0);
         assert!(!t.dive_waits_for_transfer);
+        assert!(t.sensor_factors.is_empty() && !t.radar_resumes_after_waves);
     }
 
     #[test]

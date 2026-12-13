@@ -201,6 +201,7 @@ fn real_hazards_boat_into_a_minefield() {
             depth_top: 18.0,
             depth_bottom: 24.0,
             height: 0.0,
+            ..Field::default()
         });
         let hit = run_until(&mut state, &mut events, 900.0, |_, ev| {
             ev.iter()

@@ -14,7 +14,7 @@ use std::f64::consts::FRAC_PI_2;
 use anyhow::{Context, Result};
 use glam::{DVec2, DVec3, Mat4, Quat, Vec3};
 use opensh_assets::{AssetCache, Model, ModelBuilder};
-use opensh_campaign::{Area, Campaign, CampaignTime};
+use opensh_campaign::{Campaign, CampaignTime};
 use opensh_render::import::SceneImporter;
 use opensh_render::{DrawInstance, Renderer, UploadedScene};
 use opensh_sim::hazards::{self, HazardView, Ordnance, SurvivorKind};
@@ -40,15 +40,30 @@ pub const SWIMMER_NODES: [&str; 2] = ["Dummy_Survivor", "Dummy_Survivor2"];
 /// (m). *Guess* (half under water).
 pub const SWIMMER_FLOAT: f32 = 0.0;
 
-/// The campaign's minefields and nets in service at `time` (the whole map: the mines
-/// are drawn only where a boat is) into the patrol's state; a field's side is its `Side`,
-/// else its country's side on the date (`DefSide.cfg`). Returns how many were added.
+/// The campaign's minefields and nets in place at `time` or at any later time (the whole
+/// map: the mines are drawn only where a boat is) into the patrol's state, each with its
+/// layer window turned into simulation time from the state's clock now (`time`): a field
+/// laid during the patrol appears on its `GameEntryDate`, one cleared goes on its
+/// `GameExitDate`. A field's side is its `Side`, else its country's side on the date
+/// (`DefSide.cfg`). Returns how many were added.
 pub fn add_campaign_fields(state: &mut SimState, campaign: &Campaign, time: CampaignTime) -> usize {
     let date = time.date_code();
-    let ordnance: Vec<Ordnance> = campaign
-        .ordnance_in(time, &Area::World)
-        .into_iter()
-        .map(|f| Ordnance {
+    let now = state.tick.seconds();
+    // A window bound in simulation seconds; `None` when it is already past (or open).
+    let at = |t: CampaignTime| {
+        (t > time && t.0 < i64::MAX / 2).then(|| now + t.minutes_since(time) as f64 * 60.0)
+    };
+    let roster = campaign.roster();
+    let side_of = |country: &str| match roster.side_of(country, date) {
+        Some(1) => Some(Side::Allies),
+        Some(2) => Some(Side::Axis),
+        Some(_) => Some(Side::Neutral),
+        None => None,
+    };
+    let (mut n, mut later) = (0, 0);
+    let fields = campaign.ordnance().iter().filter(|f| f.window.exit > time);
+    for f in fields {
+        let o = Ordnance {
             name: f.name.clone(),
             class: f.class.clone(),
             type_code: f.type_code,
@@ -67,20 +82,16 @@ pub fn add_campaign_fields(state: &mut SimState, campaign: &Campaign, time: Camp
                 .iter()
                 .map(|w| (w.long, w.lat, w.radius))
                 .collect(),
-        })
-        .collect();
-    let roster = campaign.roster();
-    let n = hazards::add_fields(state, &ordnance, i64::from(date), |country| {
-        match roster.side_of(country, date) {
-            Some(1) => Some(Side::Allies),
-            Some(2) => Some(Side::Axis),
-            Some(_) => Some(Side::Neutral),
-            None => None,
+        };
+        let window = (at(f.window.entry), at(f.window.exit));
+        if hazards::add_field_window(state, &o, window, side_of) {
+            n += 1;
+            later += usize::from(window.0.is_some());
         }
-    });
+    }
     tracing::info!(
-        "campaign minefields and nets: {n} of {} in service",
-        ordnance.len()
+        "campaign minefields and nets: {n} ({later} laid later in the patrol) of {}",
+        campaign.ordnance().len()
     );
     n
 }
@@ -112,7 +123,7 @@ fn pick(v: &[Piece], variant: u8) -> Option<&Piece> {
 }
 
 /// Uploads `model` as a scene.
-fn upload(renderer: &mut Renderer, model: &Model) -> Result<UploadedScene> {
+pub(crate) fn upload(renderer: &mut Renderer, model: &Model) -> Result<UploadedScene> {
     let mut importer = SceneImporter::new();
     importer.add_model(model, Mat4::IDENTITY);
     Ok(renderer.upload_scene(&importer.finish())?)

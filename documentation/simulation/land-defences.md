@@ -4,8 +4,8 @@
 
 Module `land` (`src/crates/opensh-sim/src/land.rs`; the campaign side in `campaign/living-world.md`, "The
 living world"). Coast batteries, flak sites and searchlights of the campaign's land layer
-near the boat, kept in their own table (`state.land`, not units: they neither move nor take
-damage yet). The game adds a land group's sites when it streams in
+near the boat, kept in their own table (`state.land`, not units: they do not move; they
+take damage from the guns of the player's side, "Shooting at sites" below). The game adds a land group's sites when it streams in
 (`land::add_sites(state, vfs, &LandCatalog, date, &specs)`, specs from
 `opensh_campaign::world::land::site_specs`) and drops them when it leaves
 (`land::remove_group`). Saved as `land`.
@@ -14,6 +14,7 @@ damage yet). The game adds a land group's sites when it streams in
 |------|------|
 | Sites | Every land-layer unit but air bases (`Type` 406) and naval bases (407). Its guns: the class's `data/Land/<F>/<F>.eqp` links and `.sim` guns on the date (`GunLibrary::unit_guns`, as ships; *data*: stock `CDBunker*` carry 15-inch, 8-inch and 4.7-inch twin or single mounts, `CDAAPlatform` flak by its loadout). Kind: a class named `*SearchLight*` is a searchlight (no guns in any set); a site with only anti-aircraft mounts is flak; else a battery. Side, crew rating, position from the layer (*data*). |
 | Fire | Batteries and flak fire at the nearest surfaced hostile submarine within the lower of the gun's range and `[AI Cannons]` (flak: `[AI AA guns]`) `Max fire range` (*data*, as ships), each gun at its round time plus the AI's pause before each volley as for ships (uniform up to `Max fire wait` × the crew's pause factor, a volley being the clip, at most 10 rounds; *data*), spread over the volley's rounds. They fire only at a boat seen. Every land unit's `.sns` links the AI's visual set (*data*), so a site sees out to `AI_Sensors.dat` `AI_Visual` `MaxRange` (*data*: stock 8000 m, OAE 9000, GWX 17 000) within the visibility; in the dark (daylight below the visual model's 0.7, `sensors::SILHOUETTE_NIGHT_LIGHT`) only a hull's silhouette out to 3 km (`sensors::SILHOUETTE_NIGHT_RANGE`, the visual model's night rule, fitted to an observation). A searchlight does not help them see (the owner, 2026-12-13): it comes on once the boat is spotted ("Searchlights" below). The owner (2026-12-13, `notes/observed/career/campaign-world.md`): shore batteries and flak open up on a surfaced boat in range. |
+| Model and footprint | The class's model `data/Land/<F>/<F>.dat` (`LandSite::model`, *data*) and its cfg `[Unit] Length` × `Width` (`size`, *data*: stock large bunker 11.5 × 13.8 m); the footprint is a circle of half the longer side, at least 5 m (`land::hits::MIN_FOOTPRINT_M`, *guess*). Drawn by the game (`rendering/land-sites.md`) from `Snapshot.land` (`LandSiteView`: model, position, destroyed, health). No heading: the land layer's site specs carry none, so every model faces north. |
 | Shells | Fired from the ground height at the site (the world relief through the simulation's sea-floor source, *data*); without a relief 15 m (`SITE_HEIGHT_M`, *guess*). Time of flight from the gun's ballistics. Each volley lays on a random point of the boat's silhouette above the water, as ships' guns (`guns::silhouette_aim`; the owner, 2026-12-13). The fall round it: uniform across the line ± range × tan(`Max error angle` × the crew's spread factor), along it ± twice that (*guess*); within the boat's outline across (the tower's span for an aim point above the casing, else the hull's) and her half-length along plus 10 m (`FALL_BAND_M`), a hit at that place on her (`LandShellHit`, then `damage::shell_hit` with the gun's damage record, armour rules as for ships' guns); else a splash (`ShellBurst`). Every round: `LandGunFired`. |
 
 Numbers (`opensh-campaign` `tests/it/real_world.rs`, `real_world_land_defences`): stock 121
@@ -24,3 +25,32 @@ by day drew 127 rounds and 7 hits; off a pack battery in Shetland 41 rounds, 1 t
 (hull figures with the penetration rule of 2026-12-13 under Guns "Hits": stock 0.767 after the
 7 hits, was 1.0; OAE 0.900, GWX 0.855). At night 1.5 km off a searchlight of each set the
 site sees the boat (the night silhouette) and its light burns on her within 10 s.
+
+### Shooting at sites
+
+The deck gun of the player's side engages a land site (`guns`, `choose_site`): the site
+ordered for the station (`GunCommand::TargetSite`; a unit target clears it and the other
+way round), else, firing at will with no unit to engage, the nearest hostile site in action
+within the gun's range and the visibility. Flak mounts and AI units do not shoot at sites.
+The gun lays as on a ship (slew plus `LAY_TIME`, the crew's range-estimate bias halving each
+round, a range set by hand overriding it) and each round falls round the site's position
+with the player's gunnery dispersion (`guns::ballistics::dispersion`, no crossing speed);
+it strikes the site when it falls within the footprint plus the round's full-damage radius
+`MinRadius` (`land::site_at`), else it bursts on the ground (`ShellBurst`). Rounds in flight
+carry `ShellOutcome::Site { site, hit }` (saved).
+
+| Item | Rule |
+|------|------|
+| Strength | `land::site_strength`: the `ColisionableObject` of the class's `.zon` (`Hit_Points`, `ArmorLevel`; *data*, some pack sites) where there is one; else the `ZonesCtrl` boxes' zones in `Zones.cfg` (*data*): their `HitPoints` summed (boxes of one zone merged as for fires), the highest `Armor Level`, the `Multiplier` weighted by the hit points; else 100 hit points (`SITE_HIT_POINTS`, *guess*: the commonest `HitPoints` of `Zones.cfg`). |
+| A hit | `land::shell_on_site`: the round's effect (its `MinEF`..`MaxEF` draw; the same effect units as the hit points) × the multiplier × the share through the armour (`Zones.cfg` `[Global Params]`, the boat hull's rule `Penetration::share` of the round's `AP`). Event `LandSiteHit { site, shooter, position }`. |
+| Destroyed | Past its hit points: `destroyed`, `LandSiteDestroyed { site, position }`; its guns stop and its searchlight goes dark (`LandSite::in_action`); it stays drawn (no wreck model for land units in the data). Saved with the site (`damage`, `destroyed`, `strength`). |
+
+Not done: a heading for the sites, near misses (a round beside the footprint does nothing),
+a land target page or map pick for `TargetSite` (the station takes sites only firing at will
+until the game sends the order), land units that are not defences (bases, other land units)
+are not sites, so they are neither drawn by this path nor hittable.
+
+Tests: unit (`land/hits.rs`): a site's footprint holds a point 5 m from it and not one 30 m
+off; a light round turns on armour 5 (AP 2 against 20: under the 0.2 threshold), two rounds
+of 30 through it destroy a 50-point site, which is then no target; save round trips of the
+site (`land/save.rs`) and of a shell falling on a site (`guns/save.rs`).

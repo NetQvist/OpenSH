@@ -12,15 +12,14 @@ never from how the packs patch the original program.
 - **Radar, warning receivers, decoys, partial** (`simulation/sensors.md` "Radar, warning
   receivers and decoys"): the radar page is OpenSH's own scope (the data has no layout for it,
   only the radio room's view); the packs' snorkel-head receivers fitted by the
-  snorkel (they work by name only) and FuMB 37 (not in the sensor libraries); AI reaction
-  to the boat's radar (no AI warning receiver in the data); weather clutter (the hook
-  `RadarState::clutter` is not fed yet); the escorts do not plot a decoy apart (they hunt
-  the fix wherever it lands).
-- **Weather, partial:** the weather changes over missions and patrols (`simulation/sensors.md`
-  "Weather"); missing: per-position weather (one weather for the whole sea), the spotted
-  pop-up kept away in storms, the gun crews' storm limit reading the weather's wind (they read
-  the lagging sea), the radio's "Send weather report". Ships slowing in storms is not built
-  (unobserved, the owner 2026-12-13).
+  snorkel (they work by name only) and FuMB 37 (not in the sensor libraries). The enemy's
+  reaction to the boat's radar, weather clutter and decoys plotted apart work by rules of
+  our own (`simulation/sensors.md`); no radar report or event tells the player he was
+  intercepted.
+- **Weather, partial:** the weather changes over missions and patrols and differs by position
+  (drifting fronts, `simulation/sensors.md` "Weather"); missing: one sea (wave field) for the
+  whole scene, headquarters doing anything with a weather report. Ships slowing in storms is
+  not built (unobserved, the owner 2026-12-13).
 - **Career between patrols, partial** (`campaign/careers.md` "Between patrols"): the dockyard,
   barracks, awards, aces, transfer and captain's log work from the data with guessed rules
   (`open-values.md`); missing: the barracks' compartment pictures filled with the career's
@@ -39,16 +38,16 @@ never from how the packs patch the original program.
 - **Campaign world** (`campaign/living-world.md`, "The living world"; air patrols, shore batteries and
   flak, contact reports, intercept orders with packs, U-tanker and port resupply landed
   2026-12-13): the dock prompt's choice (always continues; no ending the patrol at a foreign
-  port); AI boats do not attack; land sites cannot be hit and are not drawn; no carriers as
+  port); AI boats do not attack; land sites face north (no heading from the layer), the
+  deck gun takes them only firing at will (no page or map pick sends `TargetSite`), land
+  units that are not defences are neither drawn nor hit; no carriers as
   air bases, no parked vehicles; radio orders other than intercepts; the patrol grid's
   one-day rule; the end-of-patrol rule is our own.
-- **Hazards and aftermath:** ships are not affected by mines or nets; a campaign patrol
-  has the minefields and nets of its start date only; men in the water are not tied to
-  the packs' debris pieces (a count by ship length); the lifeboat groups' rowing boat is
-  drawn as a raft (stock has no survivors, as in the original: `notes/observed/combat/hazards.md`);
-  hazards are not drawn in the event camera's second view; the mine and net reports are
-  text only.
-- **Realism options doing nothing:** realistic sinking time, realistic sensors, the
+- **Hazards and aftermath:** an AI ship held at a net does not steer round it; men in the
+  water are not tied to the packs' debris pieces (a count by ship length); the lifeboat
+  groups' rowing boat is drawn as a raft (stock has no survivors, as in the original: `notes/observed/combat/hazards.md`);
+  hazards are not drawn in the event camera's second view.
+- **Realism options doing nothing:** realistic sinking time, the
   noise-meter and weapons-officer toggles (plus the limited O2/air/fuel above).
 - **Stations:** TDC values cannot be typed (the dials drag and take the wheel). Interiors: the control room, conning
   tower and radio room are the original's only walk-around rooms (the owner, 2026-12-13);
@@ -68,9 +67,10 @@ never from how the packs patch the original program.
 - The air model (21 % falling to 17 %, then breathing apparatus and bottled air).
 - Silent-running depth creep; no crash dive with too little water under the keel.
 - Repair estimates in 1-hour steps.
-- Enemy sensor factor by war year (1.0 down to 0.1); thermal layers by region; shallow-water
-  sonar; moonlight affecting visibility *(daylight to the sim in progress)*.
-- Officers' range reports rounded; radar back on after high waves; aircraft acoustic
+- Sensor factors (`simulation/sensor-factors.md`): the thermal layer's random spread and the
+  interior sound attenuation keys (meaning open); the moon's light multipliers and night fog
+  keys.
+- Officers' range reports rounded; aircraft acoustic
   torpedoes from July 1943; fixed front radar plus rotating side radar and their keys;
   external reloads limited by speed and interrupted; the "smoke on the horizon" report.
 - Career: abandon ship and surrender, asking HQ for a grid change (may be
@@ -82,7 +82,7 @@ never from how the packs patch the original program.
 ## GWX (on top of the shared gaps)
 - The air model with its CO2 gauge; rounded officer ranges; the visibility report in place of
   the stealth meter fed from the weather (the HUD shows its `Fog_*` line by
-  `HudModel.visibility`, now fed by the weather); radar back on after high waves; bad-weather and speed limits on external
+  `HudModel.visibility`, now fed by the weather); bad-weather and speed limits on external
   reloads; the pack's extra keys.
 - Partial: near depth charges pushing the boat up or
   down; hull-integrity ring colours.

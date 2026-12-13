@@ -236,6 +236,11 @@ impl Campaign {
         self.land.iter().map(|e| &e.group)
     }
 
+    /// Every minefield and net of the layers, whatever its dates.
+    pub fn ordnance(&self) -> &[OrdnanceField] {
+        &self.ordnance
+    }
+
     /// Minefields and nets active at `t` with any waypoint (or the entity) in `area`.
     pub fn ordnance_in(&self, t: CampaignTime, area: &Area) -> Vec<&OrdnanceField> {
         self.ordnance

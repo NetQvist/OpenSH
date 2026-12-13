@@ -665,6 +665,8 @@ pub enum GameOp {
     ReturnToCourse,
     /// The navigator reports the water under the keel.
     DepthUnderKeel,
+    /// The radio man sends a weather report (string 2907, "Send weather report").
+    WeatherReport,
     /// A map tool button (layout name).
     MapTool(String),
     /// The torpedo speed setting (index).
@@ -723,6 +725,7 @@ fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
         }
         "no return to course" => vec![HudOp::Game(GameOp::ReturnToCourse)],
         _ if n.contains("keel") => vec![HudOp::Game(GameOp::DepthUnderKeel)],
+        "send weather report" => vec![HudOp::Game(GameOp::WeatherReport)],
         "wp fire torpedo" => order_op(Action::Fire(FireSpec::default())),
         // The weapons officer locks and gives his estimate (the card's tick).
         _ if n.contains("target nearest") || n.contains("target recommended") => vec![

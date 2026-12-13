@@ -66,6 +66,8 @@ pub struct ZoneDef {
     pub cargo: ZoneCargo,
     /// The first fire effect and the damage share (0..1) at which it starts.
     pub fire: Option<(FireSize, f64)>,
+    /// `Armor Level` (`None`: -1 or absent, no armour).
+    pub armour: Option<f64>,
 }
 
 impl ZoneDef {
@@ -147,6 +149,9 @@ impl ZoneTable {
                     multiplier: s.get_f64("Multiplier").filter(|v| *v > 0.0).unwrap_or(1.0),
                     cargo,
                     fire,
+                    armour: s
+                        .get_f64("Armor Level")
+                        .filter(|a| a.is_finite() && *a > 0.0),
                 },
             );
         }
@@ -226,6 +231,22 @@ pub const MERGE_GAP: f64 = 2.0;
 
 /// The burn zones of a class from its `.zon` boxes; empty if it has none.
 pub fn zones_of(vfs: &Vfs, table: &ZoneTable, model: &str) -> Vec<BurnZone> {
+    boxes_of(vfs, table, model, ZoneDef::burnable)
+}
+
+/// Every damage zone of a class's `.zon` boxes whose type is in the table, burnable or not
+/// (merged as [`zones_of`]); empty if it has none.
+pub fn all_zones_of(vfs: &Vfs, table: &ZoneTable, model: &str) -> Vec<BurnZone> {
+    boxes_of(vfs, table, model, |_| true)
+}
+
+/// The `.zon` boxes of `model` whose zone `keep` accepts.
+fn boxes_of(
+    vfs: &Vfs,
+    table: &ZoneTable,
+    model: &str,
+    keep: impl Fn(&ZoneDef) -> bool,
+) -> Vec<BurnZone> {
     let Some(stem) = model.strip_suffix(".dat") else {
         return Vec::new();
     };
@@ -260,7 +281,7 @@ pub fn zones_of(vfs: &Vfs, table: &ZoneTable, model: &str) -> Vec<BurnZone> {
                 continue;
             };
             let Ok(id) = u32::try_from(ty) else { continue };
-            let Some(def) = table.zones.get(&id).filter(|d| d.burnable()) else {
+            let Some(def) = table.zones.get(&id).filter(|d| keep(d)) else {
                 continue;
             };
             let (lo, hi) = placed_box(place, min, max);

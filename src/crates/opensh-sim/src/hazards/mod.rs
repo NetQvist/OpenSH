@@ -2,17 +2,23 @@
 //! and aftermath"): the data's minefields and anti-submarine nets acting on boats, and the
 //! lifeboats and men in the water a sinking ship leaves.
 //!
-//! - **Mines** ([`field`]): a boat whose hull touches a mine of a field that threatens its
-//!   side sets it off: a `MineDetonated` event and an `Explosion` at the mine whose damage
-//!   comes from the mine's own record ([`HazardConfig::mine_damage`], `Explossive` in
-//!   `NavalMine.zon`), applied by the damage model in the same tick as a depth charge's
-//!   (its full-damage and outer radii). Moored contact mines only, in every set (the
-//!   owner, 2026-12-13). The mines' size comes from the data's mine model. Ships are not
-//!   hurt by mines *(guess: they keep to swept channels)*.
+//! - **Mines** ([`field`]): a boat or ship whose hull touches a mine of a field that
+//!   threatens its side sets it off: a `MineDetonated` event and an `Explosion` at the
+//!   mine whose damage comes from the mine's own record ([`HazardConfig::mine_damage`],
+//!   `Explossive` in `NavalMine.zon`), applied by the damage model in the same tick as a
+//!   depth charge's (its full-damage and outer radii; a ship takes the ship rule). Moored
+//!   contact mines only, in every set (the owner, 2026-12-13). The mines' size comes from
+//!   the data's mine model. A ship is threatened only by a field of a known, other side
+//!   ([`FieldOwner::threatens_ship`], *guess*).
 //! - **Nets**: a net hangs from its `Height` as deep as the data's net model; a submerged
-//!   boat whose hull meets it is held there (pushed back to the side it came from, its
-//!   way stopped) and, past a touch, damaged by the impact (`NetContact` once per
-//!   contact). A surfaced boat passes over (the owner, 2026-12-13).
+//!   boat, or a ship whose keel reaches the net's top (its `Draft`, the net's `Height`,
+//!   *data*), that meets it is held there (pushed back to the side it came from, its way
+//!   stopped) and, past a touch, damaged by the impact (`NetContact` once per contact). A
+//!   surfaced boat passes over (the owner, 2026-12-13).
+//! - **Dates**: a field carries the window it is in place ([`Field::from`],
+//!   [`Field::until`], simulation seconds): a campaign patrol adds every field of its
+//!   layers that is in place at some time after its start, and a field acts, and is drawn,
+//!   only inside its window.
 //! - **Survivors** ([`survivors`]): a ship that sinks puts out lifeboats and men in the
 //!   water, if the data has their models; they drift and are gone after a while.
 //!
@@ -384,7 +390,11 @@ pub fn mines_near(state: &SimState, c: DVec2, radius: f64) -> Vec<(u32, Mine)> {
     let floor = |x: f64, z: f64| state.seabed.depth_at(x, z);
     let mut out = Vec::new();
     let mut buf = Vec::new();
+    let now = state.tick.seconds();
     for (i, f) in h.fields.iter().enumerate() {
+        if !f.active_at(now) {
+            continue;
+        }
         buf.clear();
         field::mines_near(
             f,
@@ -432,6 +442,28 @@ pub fn add_fields(
     n
 }
 
+/// Adds the field of `o` in the state's mission frame, in place over the simulation-time
+/// window `from` .. `until` (s; `None`: open) whatever its own dates (the caller has turned
+/// them into the window, a campaign patrol's layers). Returns false if it has no usable
+/// shape (or the state no mission frame).
+pub fn add_field_window(
+    state: &mut SimState,
+    o: &Ordnance,
+    (from, until): (Option<f64>, Option<f64>),
+    side_of_origin: impl Fn(&str) -> Option<Side>,
+) -> bool {
+    let Some(origin) = state.mission_origin else {
+        return false;
+    };
+    let Some(mut f) = Field::from_ordnance(o, origin, side_of_origin) else {
+        return false;
+    };
+    f.from = from;
+    f.until = until;
+    state.hazards.add_field(f);
+    true
+}
+
 /// Adds the minefields and nets of a mission file's bytes (`[OrdnanceUnit N]`) in service
 /// on the mission's `date`.
 pub fn add_mission_fields(state: &mut SimState, bytes: &[u8], date: i64) -> usize {
@@ -443,8 +475,8 @@ pub fn add_mission_fields(state: &mut SimState, bytes: &[u8], date: i64) -> usiz
     n
 }
 
-/// A boat's hull box: centre (horizontal), forward and right unit vectors, half length
-/// and beam, keel and top heights (mission frame).
+/// A boat's or ship's hull box: centre (horizontal), forward and right unit vectors, half
+/// length and beam, keel and top heights (mission frame).
 #[derive(Debug, Clone, Copy)]
 struct Hull {
     centre: DVec2,
@@ -454,20 +486,39 @@ struct Hull {
     bottom: f64,
     top: f64,
     mass: f64,
+    /// A surfaced boat: passes over the nets.
     surfaced: bool,
+    /// A surface ship: the ship rule for the fields' owners
+    /// ([`FieldOwner::threatens_ship`]).
+    ship: bool,
 }
 
-fn boat_hull(state: &SimState, id: UnitId) -> Option<Hull> {
+/// The hull box of a live submarine or surface ship (`None` for other units and hulls
+/// without dimensions).
+fn unit_hull(state: &SimState, id: UnitId) -> Option<Hull> {
     let info = &state.units[id.index()];
-    if !info.alive || info.removed || info.kind != UnitKind::Submarine {
+    if !info.alive || info.removed {
         return None;
     }
-    let ClassParams::Submarine(p) = &state.class_of(id).params else {
-        return None;
-    };
     let body = &state.bodies[id.index()];
-    let (length, beam) = (p.ship.hull.length, p.ship.hull.beam);
-    if length <= 0.0 || beam <= 0.0 {
+    // Keel below and top above the body's reference point, mass.
+    let (hull, bottom, top, mass, surfaced, ship) = match &state.class_of(id).params {
+        ClassParams::Submarine(p) if info.kind == UnitKind::Submarine => (
+            p.ship.hull,
+            p.depths.datum(),
+            p.tower_height(),
+            p.submerged_mass.max(p.ship.mass),
+            crate::physics::SubmarineParams::surfaced(body),
+            false,
+        ),
+        ClassParams::Ship(p) if info.kind == UnitKind::Ship => {
+            let top = crate::damage::HullProfile::for_class(state.class_of(id))
+                .map_or(p.hull.draught, |d| d.height);
+            (p.hull, p.hull.draught, top, p.mass, false, true)
+        }
+        _ => return None,
+    };
+    if hull.length <= 0.0 || hull.beam <= 0.0 {
         return None;
     }
     let f = body.forward();
@@ -476,15 +527,25 @@ fn boat_hull(state: &SimState, id: UnitId) -> Option<Hull> {
         centre: DVec2::new(body.position.x, body.position.z),
         forward,
         right: forward.perp(),
-        half: DVec2::new(length / 2.0, beam / 2.0),
-        bottom: body.position.y - p.depths.datum(),
-        top: body.position.y + p.tower_height(),
-        mass: p.submerged_mass.max(p.ship.mass),
-        surfaced: crate::physics::SubmarineParams::surfaced(body),
+        half: DVec2::new(hull.length / 2.0, hull.beam / 2.0),
+        bottom: body.position.y - bottom,
+        top: body.position.y + top,
+        mass,
+        surfaced,
+        ship,
     })
 }
 
 impl Hull {
+    /// True if a field of `owner` acts on this hull of `side`.
+    fn threatened(&self, owner: FieldOwner, side: Side) -> bool {
+        if self.ship {
+            owner.threatens_ship(side)
+        } else {
+            owner.threatens(side)
+        }
+    }
+
     /// Distance from `p` to the box (0 inside).
     fn distance(&self, p: DVec3) -> f64 {
         let rel = DVec2::new(p.x, p.z) - self.centre;
@@ -499,13 +560,14 @@ impl Hull {
 /// Mines and nets of this tick (after collisions, before damage), then the survivors.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     state.hazards.blasts.clear();
-    if !state.hazards.fields.is_empty() {
-        let boats: Vec<(UnitId, Hull)> = state
+    let now = state.tick.seconds();
+    if state.hazards.fields.iter().any(|f| f.active_at(now)) {
+        let hulls: Vec<(UnitId, Hull)> = state
             .ids()
-            .filter_map(|id| boat_hull(state, id).map(|h| (id, h)))
+            .filter_map(|id| unit_hull(state, id).map(|h| (id, h)))
             .collect();
         let mut contacts = Vec::new();
-        for (id, hull) in boats {
+        for (id, hull) in hulls {
             mines(state, id, &hull, events);
             nets(state, id, hull, &mut contacts, events);
         }
@@ -516,14 +578,24 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     survivors::update(state, events);
 }
 
-/// Sets off the mines the boat's hull touches.
+/// Sets off the mines the hull touches.
 fn mines(state: &mut SimState, id: UnitId, hull: &Hull, events: &mut Vec<SimEvent>) {
     let side = state.units[id.index()].side;
     let r = state.hazards.config.mine_radius;
     let reach = hull.half.length() + r;
+    // Quick out: no threatening minefield near the hull.
+    let now = state.tick.seconds();
+    if !state.hazards.fields.iter().any(|f| {
+        f.kind == FieldKind::Mines
+            && f.active_at(now)
+            && hull.threatened(f.owner, side)
+            && f.near(hull.centre, reach)
+    }) {
+        return;
+    }
     let mut hits = Vec::new();
     for (f, mine) in mines_near(state, hull.centre, reach) {
-        if !state.hazards.fields[f as usize].owner.threatens(side) {
+        if !hull.threatened(state.hazards.fields[f as usize].owner, side) {
             continue;
         }
         if hull.distance(mine.position) <= r {
@@ -565,7 +637,8 @@ fn mines(state: &mut SimState, id: UnitId, hull: &Hull, events: &mut Vec<SimEven
     }
 }
 
-/// Holds a submerged boat that meets a net; damage and `NetContact` on a new contact.
+/// Holds a submerged boat (or a ship whose keel reaches the net) that meets a net; damage
+/// and `NetContact` on a new contact.
 fn nets(
     state: &mut SimState,
     id: UnitId,
@@ -580,10 +653,12 @@ fn nets(
     let side = state.units[id.index()].side;
     let (net_top, net_drop) = (state.hazards.config.net_top, state.hazards.config.net_drop);
     let reach = hull.half.length();
+    let now = state.tick.seconds();
     for fi in 0..state.hazards.fields.len() {
         let field = &state.hazards.fields[fi];
         if field.kind != FieldKind::Net
-            || !field.owner.threatens(side)
+            || !field.active_at(now)
+            || !hull.threatened(field.owner, side)
             || !field.near(hull.centre, reach)
         {
             continue;
@@ -694,7 +769,8 @@ impl HazardView {
             })
             .collect();
         let cfg = &h.config;
-        for f in &h.fields {
+        let now = state.tick.seconds();
+        for f in h.fields.iter().filter(|f| f.active_at(now)) {
             for (start, heading) in field::net_panels(f, cfg.net_stride, c, NET_VIEW_RANGE) {
                 // The panel's model origin: the net begins `net_start` after it.
                 let dir = DVec3::new(heading.sin(), 0.0, -heading.cos());

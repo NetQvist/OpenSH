@@ -32,16 +32,17 @@ that names a data key are data.
 | `tdc.md` | TDC: torpedo data computer model. | changing firing solutions. |
 | `damage.md` | Damage: surface-ship flooding and sinking, submarine damage; damage control. | touching hits, compartments, flooding, repairs. |
 | `fires.md` | Fires on board and on the sea. | changing fire spread or burning oil. |
-| `sensors.md` | Sensors: daylight, visibility, weather, periscopes, hydrophone/sonar, radar, warning receivers, decoys. | touching detection by any sensor. |
+| `sensors.md` | Sensors: daylight, visibility, weather (by position), periscopes, hydrophone/sonar, radar, warning receivers, decoys, the enemy's radar intercepts. | touching detection by any sensor. |
+| `sensor-factors.md` | The data sets' extra sensor factors (enemy sensors by year, near the surface, shallow water, thermal layers, moonlight) and the `RealisticSensors` switch. | touching those factors or what realistic sensors changes. |
 | `missions.md` | Missions: loading, mission script, slice scenario. | changing mission loading or scripted goals. |
 | `ai.md` | AI: behaviour, collision avoidance, ramming. | changing ship AI. |
 | `aircraft.md` | Aircraft in the sim. | touching air patrols or attacks in the sim. |
 | `guns.md` | Guns: deck and AA guns, AI gunnery, shell damage. | changing gunfire. |
-| `land-defences.md` | Land defences: coast batteries, flak sites and searchlights of the land layer. | touching coastal guns. |
+| `land-defences.md` | Land defences: coast batteries, flak sites and searchlights of the land layer; shooting at them. | touching coastal guns or the deck gun against land. |
 | `searchlights.md` | Searchlights. | touching searchlights. |
 | `escorts.md` | Escorts and depth charges. | changing escort hunts or depth-charge attacks. |
 | `convoys.md` | Convoys. | changing convoy formation or behaviour. |
 | `sea-floor.md` | Sea floor: the seabed source, depth under the boat, contact with the bottom. | touching the seabed in the sim. |
 | `collisions.md` | Collisions between units. | changing collision handling. |
-| `hazards.md` | Hazards and aftermath: minefields, nets, survivors. | touching hazards or what follows a sinking. |
+| `hazards.md` | Hazards and aftermath: minefields and nets (boats and ships, dated fields), survivors. | touching hazards or what follows a sinking. |
 | `crew.md` | Crew: where efficiency applies, crew state per tick. | changing crew simulation. |

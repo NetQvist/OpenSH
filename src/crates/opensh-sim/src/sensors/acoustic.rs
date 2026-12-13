@@ -1000,6 +1000,32 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             unit_noise(state, id, keel)
         })
         .collect();
+    // The data set's sensor factors (`factors`: year, near the surface, shallow water,
+    // thermal layers; stock none) and the sea floor under each boat they need.
+    let factors = super::factors::acoustic(state);
+    let floors: Vec<Option<f64>> = state
+        .bodies
+        .iter()
+        .zip(&state.units)
+        .map(|(b, u)| {
+            (factors.shallow_water.is_some() && u.kind == UnitKind::Submarine)
+                .then(|| state.seabed.depth_at(b.position.x, b.position.z))
+                .flatten()
+        })
+        .collect();
+    let boats: Vec<bool> = state
+        .units
+        .iter()
+        .map(|u| u.kind == UnitKind::Submarine)
+        .collect();
+    let ai: Vec<bool> = state.units.iter().map(|u| !u.player).collect();
+    // `RealisticSensors` off: the player's hydrophone and sonar are not limited by the sea
+    // or their own speed (`documentation/simulation/sensors.md`, "Realistic sensors").
+    let realistic = state.realism.realistic_sensors;
+    let calm = SensorEnvironment {
+        sea_state: 0.0,
+        ..env
+    };
     // The data set's tuning (`tuning`): disturbance time, deaf hydrophone on the snorkel.
     let disturbance_time = state.tuning.disturbance_time;
     let deaf: Vec<bool> = (0..n)
@@ -1062,6 +1088,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             continue;
         };
         let listener_disturbed = acoustic.disturbed(ob.position, tick, disturbance_time);
+        let unlimited = !ai[o] && !realistic;
+        let (lenv, lspeed) = if unlimited {
+            (&calm, 0.0)
+        } else {
+            (&env, ob.speed)
+        };
         // Hydrophone.
         let hset = acoustic.hydrophones[o]
             .as_ref()
@@ -1084,7 +1116,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     if !covers(set, &g, tk) {
                         return None;
                     }
-                    let r = hydrophone_range(&cfg, &env, set, ob.speed, noise, hhealth);
+                    let (fh, _) = if unlimited {
+                        (1.0, 1.0)
+                    } else {
+                        factors.ranges(ai[o], boats[t], okeel, tk, floors[t])
+                    };
+                    let r = hydrophone_range(&cfg, lenv, set, lspeed, noise, hhealth) * fh;
                     let real = acoustic_detection_time(&cfg.hydrophone, g.range, r)
                         .map(|time| (time, tb.position, velocities[t]));
                     if !any_decoys {
@@ -1185,14 +1222,19 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     if !covers(set, &g, tk) {
                         return None;
                     }
+                    let (_, fs) = if unlimited {
+                        (1.0, 1.0)
+                    } else {
+                        factors.ranges(ai[o], boats[t], okeel, tk, floors[t])
+                    };
                     let r = sonar_range(
                         &cfg,
-                        &env,
+                        lenv,
                         set,
-                        ob.speed,
+                        lspeed,
                         echo_area(&td, tb.heading, g.bearing),
                         shealth,
-                    );
+                    ) * fs;
                     let real = acoustic_detection_time(&cfg.sonar, g.range, r)
                         .map(|time| (time, tb.position, velocities[t]));
                     if !any_decoys {

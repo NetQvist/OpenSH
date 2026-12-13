@@ -520,6 +520,9 @@ fn screenshot(
     // Mines, nets and survivors (`hazards`).
     world.prepare_hazards(&mut renderer, vfs, &snap.hazards);
     world.draw_hazards(&snap.hazards, &frame, Some(sea), &mut instances);
+    // The land defences (`land::SiteModels`).
+    world.prepare_land_sites(&mut renderer, vfs, &snap.land);
+    world.draw_land_sites(&snap.land, &frame, &mut instances);
     // The player's bridge watch and gun crews (`world::crew`).
     let mut crews = crate::world::crew::Crews::default();
     crews.draw_player(

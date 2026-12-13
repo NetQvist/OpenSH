@@ -1,11 +1,11 @@
 //! Save of the land sites (`[sim land]`): every site added so far (removed ones too, so
-//! indices stay stable) with its guns' next-round times, counts and target, and the rounds
-//! in flight. Nothing is left out: the sites come from the campaign's streaming, not from
-//! the rebuild.
+//! indices stay stable) with its guns' next-round times, counts and target, its model,
+//! footprint, strength and damage, and the rounds in flight. Nothing is left out: the
+//! sites come from the campaign's streaming, not from the rebuild.
 
 use opensh_save::{persist_enum, persist_struct};
 
-use super::{LandShell, LandSite, LandState, SiteGun, SiteKind};
+use super::{LandShell, LandSite, LandState, SiteGun, SiteKind, SiteStrength};
 
 persist_enum!(SiteKind {
     Battery as "battery",
@@ -38,6 +38,18 @@ persist_struct!(LandSite {
     hits,
     target,
     sight,
+    model,
+    size,
+    strength,
+    damage,
+    destroyed,
+});
+persist_struct!(SiteStrength {
+    hit_points,
+    armour,
+    multiplier,
+    armour_factor,
+    threshold,
 });
 persist_struct!(LandShell {
     site,
@@ -87,6 +99,16 @@ mod tests {
                 hits: 1,
                 target: Some(3),
                 sight: 8000.0,
+                model: "data/Land/X/X.dat".into(),
+                size: [11.5, 13.8],
+                strength: SiteStrength {
+                    hit_points: 120.0,
+                    armour: Some(25.0),
+                    multiplier: 1.5,
+                    ..SiteStrength::default()
+                },
+                damage: 40.25,
+                destroyed: true,
             }],
             shells: vec![LandShell {
                 site: 0,

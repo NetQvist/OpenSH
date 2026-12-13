@@ -28,6 +28,8 @@ pub struct Snapshot {
     /// Mines and net panels near the player's boat, lifeboats and men in the water
     /// (`hazards`).
     pub hazards: crate::hazards::HazardView,
+    /// The land sites in play, for drawing their models (`land`).
+    pub land: Vec<crate::land::LandSiteView>,
 }
 
 /// One unit's pose and status.
@@ -440,6 +442,7 @@ impl Snapshot {
                 .as_ref()
                 .map(|w| w.view(state.sea.sea_state())),
             hazards: crate::hazards::HazardView::capture(state),
+            land: crate::land::LandSiteView::capture(state),
         }
     }
 }

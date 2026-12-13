@@ -422,6 +422,7 @@ mod tests {
             depth_charges: Vec::new(),
             weather: None,
             hazards: Default::default(),
+            land: Vec::new(),
         };
         t.observe(&snap);
         let b = build(&t, &snap.units, 80.0);
@@ -443,6 +444,7 @@ mod tests {
             depth_charges: Vec::new(),
             weather: None,
             hazards: Default::default(),
+            land: Vec::new(),
         });
         assert!(build(&t, &[wreck], 10.0).ships.is_empty());
     }
@@ -471,6 +473,7 @@ mod tests {
             depth_charges: Vec::new(),
             weather: None,
             hazards: Default::default(),
+            land: Vec::new(),
         });
         let world = |time: f64, origin: DVec3| -> Vec<DVec3> {
             build_from(&t, std::slice::from_ref(&hit), time, origin)

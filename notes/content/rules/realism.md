@@ -26,7 +26,7 @@ targets"; five 0/1 flags in that order). Booleans are lower-case `true`/`false`.
 | 7 | `RealisticShipSinkingTime` | 2 | - | - | - | x | ships take realistic time to sink |
 | 8 | `ManualTargetingSystem` | 15 | - | - | x | x | the player enters every target-data value (manual: "each step manual" on the highest difficulty) |
 | 9 | `NoMapUpdate` (No map contact update) | 12 | - | - | - | x | map shows no automatic contact updates |
-| 10 | `RealisticSensors` | 6 | - | x | x | x | detection with weather/noise effects (`sensors.md`) |
+| 10 | `RealisticSensors` | 6 | - | x | x | x | detection with weather/noise effects (`sensors.md`); OpenSH: off, the player's own sensors ignore weather, sea and own speed (`documentation/simulation/sensor-factors.md`, our reading) |
 | 11 | `DudTorpedoes` | 4 | - | x | x | x | torpedoes can fail |
 | 12 | `RealisticReload` | 6 | - | - | x | x | historical tube reload times (manual `notes/manual/torpedo-attacks.md`); off at 29 %, where an observed reload took about 2 min per tube, one tube at a time (`notes/observed/combat/sinking.md`); on: 6 times as long (fresh crew about 8 min per tube, a tired room about 12, badly undermanned about 24; owner, 2026-12-12, from play); each room loads one tube at a time, bow and stern rooms in parallel (owner, same date) |
 | 13 | `NoEventCamera` | 3 | - | - | x | x | event camera disabled |

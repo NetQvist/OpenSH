@@ -407,6 +407,22 @@ pub enum SimEventKind {
         /// Where.
         position: DVec3,
     },
+    /// A round from a unit's guns struck a land site (`land`, "Shooting at sites").
+    LandSiteHit {
+        /// Index of the site in `LandState::sites`.
+        site: u32,
+        /// The firing unit.
+        shooter: UnitId,
+        /// Where it struck (mission frame, on the ground).
+        position: DVec3,
+    },
+    /// A land site lost its last hit point (`land`): its guns and light are out.
+    LandSiteDestroyed {
+        /// Index of the site.
+        site: u32,
+        /// Where it stood (mission frame).
+        position: DVec3,
+    },
     /// A round missed: a splash on the water (`air` false) or a burst in the air.
     ShellBurst {
         /// Where.

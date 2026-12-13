@@ -203,13 +203,16 @@ The game adds `[game map]` (the maps' marks, rulers, circles, protractor and spe
 the plotted course) and `[game campaign]` (a campaign patrol's streaming: the groups present
 and their units, the next update; under `world.*` the living world: the air sessions'
 probability and last session, the aircraft in play, the contact reports' slots, the orders
-and their packs, the resupply state with the last U-tanker supply, its message log and
-counts, `campaign/living-world.md` "The living world").
+and their packs, the resupply state with the last U-tanker supply, the other boats'
+attacks (`attacks`: their kills, the ships gone by group, each boat's last attack and count),
+the port docked at, the pack boats brought into play, its message log and counts,
+`campaign/living-world.md` "The living world"). The AI torpedoes in the water and the ships
+they struck are not saved.
 
 A **career patrol** adds `[game career]` (the career run: the career file's name, never a
 path, found again in the careers folder; the language of the headquarters messages; the
 next check, the ships already counted, the men's health at the last check, the world's
-objectives; under `tracker.*` the patrol tracker: phase, grid reached, time on station,
+objectives, the grid request (`grid_change`) and the abandon order (`abandon`); under `tracker.*` the patrol tracker: phase, grid reached, time on station,
 kills, the radio log, the radio messages still to come by table index, and the base the
 flotilla moved to) and the career itself as at the patrol's start, its career save
 sections renamed `[career career]`, `[career orders]`, `[career patrol <n>]`, ... Loading

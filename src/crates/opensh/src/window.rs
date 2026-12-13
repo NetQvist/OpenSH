@@ -1380,6 +1380,33 @@ impl Game {
                     self.hud_dirty = true;
                 }
             }
+            GameOp::WeatherReport => {
+                // The radio man sends the weather here to headquarters; the log shows what
+                // went out (the data's weather summary, string 4128).
+                if let Some(snap) = self.latest()
+                    && let Some(w) = snap.weather.as_ref()
+                {
+                    let l = opensh_sim::weather::levels_of(&w.conditions);
+                    let lv = |v: i64| v.clamp(0, 3) as u8;
+                    let r = crate::speech::Report::WeatherSummary {
+                        fog: lv(l.fog),
+                        clouds: lv(l.clouds),
+                        precip: lv(l.precip),
+                        wind: l.wind_speed.max(0.0).round() as u32,
+                        heading: l.wind_heading_deg.rem_euclid(360.0).round() as u32 % 360,
+                    };
+                    let t = self.info.time_at(snap.tick.seconds());
+                    let text = "Weather report sent to headquarters.".to_string();
+                    self.radio.push(opensh_ui::hud::LogLine {
+                        time: (t.hour, t.minute),
+                        role: String::new(),
+                        text: text.clone(),
+                    });
+                    self.log.push(snap.tick, text);
+                    self.log.report(snap.tick, r);
+                    self.hud_dirty = true;
+                }
+            }
             GameOp::MapTool(name) => match self.map.tool_named(&name) {
                 Some(out) => self.apply_map(out),
                 None => self.unavailable(&name),
@@ -2374,6 +2401,12 @@ impl Game {
             self.sea.latest(),
             &mut self.instances,
         );
+        // The land defences (`land::SiteModels`).
+        crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+            self.world.prepare_land_sites(renderer, vfs, &snap.land)
+        });
+        self.world
+            .draw_land_sites(&snap.land, &frame, &mut self.instances);
         // The player's bridge watch and gun crews (`world::crew`).
         self.crews.draw_player(
             renderer,

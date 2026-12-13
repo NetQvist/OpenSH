@@ -53,7 +53,39 @@ opensh_save::persist_struct!(DynamicWeather {
     sea_built,
     applied,
     last_update,
+    field,
 });
+
+/// The field's state. Saves from before weather by position lack it: loading keeps the
+/// default, and the field anchors afresh at the next update.
+impl opensh_save::Persist for super::field::FieldState {
+    fn save(&self, s: &mut opensh_save::DocSection, key: &str) {
+        use opensh_save::persist::join;
+        self.offset.x.save(s, &join(key, "offset_x"));
+        self.offset.y.save(s, &join(key, "offset_z"));
+        self.anchor.save(s, &join(key, "anchor"));
+        self.at.x.save(s, &join(key, "at_x"));
+        self.at.y.save(s, &join(key, "at_z"));
+        self.seed.save(s, &join(key, "seed"));
+    }
+    fn load(
+        &mut self,
+        s: &opensh_save::DocSection,
+        key: &str,
+    ) -> Result<(), opensh_save::SaveError> {
+        use opensh_save::persist::join;
+        if s.get(&join(key, "offset_x")).is_none() {
+            return Ok(());
+        }
+        self.offset.x.load(s, &join(key, "offset_x"))?;
+        self.offset.y.load(s, &join(key, "offset_z"))?;
+        self.anchor.load(s, &join(key, "anchor"))?;
+        self.at.x.load(s, &join(key, "at_x"))?;
+        self.at.y.load(s, &join(key, "at_z"))?;
+        self.seed.load(s, &join(key, "seed"))?;
+        Ok(())
+    }
+}
 
 #[cfg(test)]
 mod tests {

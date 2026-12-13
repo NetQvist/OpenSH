@@ -42,8 +42,9 @@ impl Preset {
 
 /// The 17 realism switches (keys of the preset sections, in file order). `true` = the
 /// realistic, harder behaviour. Effects are *Likely* (from the key names and the manual);
-/// the simulation applies `manual_targeting` (TDC), `limited_batteries` (battery drain) and
-/// the three supplies (`supplies`: compressed air, O2, fuel), the game the view options.
+/// the simulation applies `manual_targeting` (TDC), `limited_batteries` (battery drain),
+/// the three supplies (`supplies`: compressed air, O2, fuel) and `realistic_sensors`
+/// (`sensors`), the game the view options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Realism {
     /// `LimitedBatteries`: the battery drains submerged (off: it never runs flat).
@@ -67,7 +68,12 @@ pub struct Realism {
     pub manual_targeting: bool,
     /// `NoMapUpdate`: the maps show no automatic contact updates.
     pub no_map_update: bool,
-    /// `RealisticSensors`.
+    /// `RealisticSensors`: the player's own sensors are limited by the weather and the sea
+    /// (fog, rain, spray, waves, sea noise, the boat's own speed, the data set's sensor
+    /// factors); off, the lookouts, periscope, hydrophone and sonar ignore them (*our
+    /// reading* of the key and the menus' "detection with weather/noise effects";
+    /// `documentation/simulation/sensors.md`, "Realistic sensors"). The enemy's sensors are
+    /// the same either way.
     pub realistic_sensors: bool,
     /// `DudTorpedoes`: torpedoes can fail (rate unknown: `weapons::WeaponsConfig`).
     pub dud_torpedoes: bool,

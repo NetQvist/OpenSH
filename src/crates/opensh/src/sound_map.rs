@@ -220,6 +220,17 @@ pub fn event_cues(event: &SimEvent, snap: &Snapshot, ctx: &CueContext) -> Vec<Cu
                 ..Cue::at(sound, *position)
             }]
         }
+        // A round striking a land site, and the site blowing up (no land sound in the
+        // data: the shell's and the splinter explosion's).
+        SimEventKind::LandSiteHit { position, .. } => {
+            vec![Cue::at("Particles.P10_#Shell_fire_explosion", *position)]
+        }
+        SimEventKind::LandSiteDestroyed { position, .. } => {
+            vec![Cue::at(
+                "Particles.P13_#Plane_splinter_explosion",
+                *position,
+            )]
+        }
         SimEventKind::StoreHit { position, .. } => {
             vec![Cue::at("Particles.P17_@ref_bomb_explosion", *position)]
         }
@@ -739,6 +750,7 @@ mod tests {
             depth_charges: Vec::new(),
             weather: None,
             hazards: Default::default(),
+            land: Vec::new(),
         }
     }
 

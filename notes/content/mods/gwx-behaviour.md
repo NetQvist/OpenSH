@@ -65,7 +65,7 @@ of the original decides (`documentation/open-values.md`).
 |---|---|---|---|---|
 | Officers' range reports rounded (as OAE) | KC | – | no (follow-up) | S |
 | Visibility report instead of the stealth meter, hidden below about 13 m | KC | layout | no | S |
-| Radar comes back on after high waves; off after loading | KC | – | no | S |
+| Radar comes back on after high waves; off after loading | KC | – | **profile** `[SENSORS] RadarResumesAfterWaves=true` | S |
 | Radar warning receivers on the snorkel (from October 1944 about 7.5 km; Type XXI from January 1945 about 9.5 km) | L, KC | equipment data | data (equipment dates) | S |
 | Leigh lights on patrol aircraft from the start of the war; aircraft drop depth charges | L | aircraft data | data | S |
 

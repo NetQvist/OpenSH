@@ -39,9 +39,15 @@
 //! - **A hit** strikes the hull like a ship's shell (`damage::shell_hit`, the round's
 //!   `MinEF`..`MaxEF` effect and hole). A miss is a splash (`ShellBurst`).
 //!
-//! Sites cannot be shot yet (the player's guns aim at units; open).
+//! - **Being shot** ([`hits`]): a site has hit points from its own damage zones (the
+//!   class's `.zon`, *data*) and stands on a footprint of its cfg `Length` × `Width`. A
+//!   round from a unit's guns that falls on it is a hit (`LandSiteHit`); past its hit points
+//!   it is destroyed (`LandSiteDestroyed`): its guns and light go out, its model stays.
 
+mod hits;
 mod save;
+
+pub use hits::{SITE_HIT_POINTS, SiteStrength, shell_on_site, site_at, site_strength};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -208,6 +214,33 @@ pub struct LandSite {
     pub target: Option<u32>,
     /// How far it sees by day (m): the `AI_Visual` set's `MaxRange`.
     pub sight: f64,
+    /// The class's model (`data/Land/<F>/<F>.dat`), for drawing.
+    pub model: String,
+    /// Footprint: the class cfg's `Length` and `Width` (m).
+    pub size: [f64; 2],
+    /// What it takes: hit points, armour, damage multiplier ([`site_strength`]).
+    pub strength: SiteStrength,
+    /// Damage taken (effect units, against `strength.hit_points`).
+    pub damage: f64,
+    /// Out of hit points: silent and dark, drawn as it stands.
+    pub destroyed: bool,
+}
+
+impl LandSite {
+    /// In play and not destroyed: its guns fire and its light burns.
+    pub fn in_action(&self) -> bool {
+        self.active && !self.destroyed
+    }
+
+    /// Radius of its footprint (m): half the longer side of `size`.
+    pub fn radius(&self) -> f64 {
+        0.5 * self.size[0].max(self.size[1])
+    }
+
+    /// Health 0..1 (1 untouched).
+    pub fn health(&self) -> f64 {
+        (1.0 - self.damage / self.strength.hit_points.max(1e-9)).clamp(0.0, 1.0)
+    }
 }
 
 impl Default for LandSite {
@@ -226,6 +259,11 @@ impl Default for LandSite {
             hits: 0,
             target: None,
             sight: crate::sensors::AIRCRAFT_VISUAL_RANGE,
+            model: String::new(),
+            size: [0.0; 2],
+            strength: SiteStrength::default(),
+            damage: 0.0,
+            destroyed: false,
         }
     }
 }
@@ -270,11 +308,46 @@ impl LandState {
     }
 }
 
+/// A land site for the renderer (in the snapshot): its model where it stands.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LandSiteView {
+    /// Index in `LandState::sites`.
+    pub site: u32,
+    /// The class's model (`.dat` path).
+    pub model: String,
+    /// Where it stands (mission frame; `y` the ground).
+    pub position: DVec3,
+    /// Destroyed.
+    pub destroyed: bool,
+    /// Health 0..1.
+    pub health: f64,
+}
+
+impl LandSiteView {
+    /// The sites in play that have a model.
+    pub fn capture(state: &SimState) -> Vec<Self> {
+        state
+            .land
+            .active()
+            .filter(|(_, s)| !s.model.is_empty())
+            .map(|(i, s)| LandSiteView {
+                site: i as u32,
+                model: s.model.clone(),
+                position: s.position,
+                destroyed: s.destroyed,
+                health: s.health(),
+            })
+            .collect()
+    }
+}
+
 /// Folder of every class under `data/Land` (`[Unit] ClassName` of the cfg, case-insensitive)
 /// and the class's `.dat` path.
 #[derive(Debug, Clone, Default)]
 pub struct LandCatalog {
     models: HashMap<String, String>,
+    /// The class cfg's `Length` and `Width` (m) by class (lower case).
+    sizes: HashMap<String, [f64; 2]>,
     /// The AI's visual range (m): `AI_Sensors.dat` `AI_Visual` `MaxRange`.
     sight: f64,
 }
@@ -283,6 +356,7 @@ impl LandCatalog {
     /// Scans `data/Land/<folder>/<folder>.cfg`.
     pub fn build(vfs: &Vfs) -> Self {
         let mut models = HashMap::new();
+        let mut sizes = HashMap::new();
         for e in vfs.files_in("data/Land") {
             let parts: Vec<&str> = e.path.split('/').collect();
             if parts.len() != 4 || e.extension() != "cfg" {
@@ -296,9 +370,17 @@ impl LandCatalog {
                 continue;
             };
             let stem = e.path.rsplit_once('.').map_or(e.path.as_str(), |(s, _)| s);
-            models
-                .entry(class.trim().to_ascii_lowercase())
-                .or_insert_with(|| format!("{stem}.dat"));
+            let key = class.trim().to_ascii_lowercase();
+            let dim = |k: &str| {
+                ini.section("Unit")
+                    .and_then(|s| s.get_f64(k))
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .unwrap_or(0.0)
+            };
+            sizes
+                .entry(key.clone())
+                .or_insert([dim("Length"), dim("Width")]);
+            models.entry(key).or_insert_with(|| format!("{stem}.dat"));
         }
         let sight = crate::sensors::sensor_set_value(
             vfs,
@@ -309,7 +391,19 @@ impl LandCatalog {
         )
         .filter(|r| *r > 0.0)
         .unwrap_or(crate::sensors::AIRCRAFT_VISUAL_RANGE);
-        LandCatalog { models, sight }
+        LandCatalog {
+            models,
+            sizes,
+            sight,
+        }
+    }
+
+    /// The class cfg's `Length` and `Width` (m; 0 where the cfg has none).
+    pub fn size(&self, class: &str) -> [f64; 2] {
+        self.sizes
+            .get(&class.trim().to_ascii_lowercase())
+            .copied()
+            .unwrap_or_default()
     }
 
     /// The AI's visual range (m).
@@ -367,6 +461,7 @@ pub fn site_of(spec: &LandSiteSpec, guns: &[Arc<GunParams>]) -> Option<LandSite>
         hits: 0,
         target: None,
         sight: crate::sensors::AIRCRAFT_VISUAL_RANGE,
+        ..LandSite::default()
     })
 }
 
@@ -388,6 +483,11 @@ pub fn add_sites(
         .get_or_insert_with(|| Arc::new(GunLibrary::load(vfs)))
         .clone();
     let mut out = Vec::new();
+    let zones = crate::fire::data::ZoneTable::load(vfs);
+    let penetration = vfs
+        .read(crate::damage::equipment::ZONES_CFG)
+        .map(|b| crate::damage::equipment::Penetration::from_ini(&Ini::parse(&b, Comments::Inline)))
+        .unwrap_or_default();
     for spec in specs {
         let Some(model) = catalog.model(&spec.class) else {
             tracing::debug!(class = %spec.class, "land class not in data/Land; skipped");
@@ -396,6 +496,9 @@ pub fn add_sites(
         let guns = lib.unit_guns(vfs, model, date, spec.loadout.as_deref());
         if let Some(mut site) = site_of(spec, &guns) {
             site.sight = catalog.sight();
+            site.model = model.to_string();
+            site.size = catalog.size(&spec.class);
+            site.strength = site_strength(vfs, &zones, penetration, model);
             // On the ground under it (depth negative on land).
             if let Some(d) = state.seabed.depth_at(site.position.x, site.position.z) {
                 site.position.y = (-d).max(0.0);
@@ -470,14 +573,14 @@ fn hostile(site: Side, boat: Side) -> bool {
 /// land.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     land_shells(state, events);
-    if !state.land.sites.iter().any(|s| s.active) {
+    if !state.land.sites.iter().any(LandSite::in_action) {
         return;
     }
     let boats = boats(state);
     let tick = state.tick;
     for si in 0..state.land.sites.len() {
         let site = &state.land.sites[si];
-        if !site.active || site.kind == SiteKind::Searchlight || site.guns.is_empty() {
+        if !site.in_action() || site.kind == SiteKind::Searchlight || site.guns.is_empty() {
             continue;
         }
         let target = boats

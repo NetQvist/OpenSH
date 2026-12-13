@@ -856,6 +856,16 @@ fn patrol_goal(state: &mut SimState, id: UnitId) -> Goal {
     let body = state.bodies[i];
     let seed = state.seed;
     let tick = state.tick;
+    // A boat's radar heard (`sensors::intercept`): fly to it.
+    if let Some(p) = state.sensors.intercept.heading_point(id) {
+        let r = &state.air.rows[i];
+        return Goal {
+            heading: flight::bearing(body.position, p),
+            height: r.height,
+            speed: r.speed,
+            bank: PATROL_BANK,
+        };
+    }
     let r = &mut state.air.rows[i];
     let speed_default = r.speed;
     if r.next < r.route.waypoints.len() {

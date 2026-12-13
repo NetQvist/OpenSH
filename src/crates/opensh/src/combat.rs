@@ -823,6 +823,7 @@ mod tests {
             depth_charges: Vec::new(),
             weather: None,
             hazards: Default::default(),
+            land: Vec::new(),
         };
         let mut t = CombatTracker::default();
         let ev = |tick: u64, kind| SimEvent {

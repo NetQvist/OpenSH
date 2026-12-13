@@ -7,8 +7,9 @@
 //! above that wind the crew will not man the guns ("Cannot man the deck gun! Sea is too
 //! rough, sir!", string 712; the owner, 2026-12-12, from play: one cutoff, no gradual
 //! penalty) and no deck work is done *(Likely for the guns, guess for deck transfers)*.
-//! The rain value is read but not used (the simulation has no rain yet). Without the data
-//! or a modelled sea the old rule applies: WMO sea state 4 and above
+//! Both read the weather at the boat (`crate::weather`, by position): its wind, not the
+//! sea's lagging one, and its precipitation intensity against the rain value. Without the
+//! data or any wind the old rule applies: WMO sea state 4 and above
 //! ([`super::GUN_SEA_LIMIT`]).
 
 use opensh_formats::ini::{Comments, Ini};
@@ -21,7 +22,7 @@ use crate::state::{SimState, UnitId};
 pub struct StormLimit {
     /// Highest wind (m/s) at which men work on deck.
     pub max_wind: f64,
-    /// Highest rain intensity, 0..1 (read, not used yet).
+    /// Highest precipitation intensity, 0..1 (the weather's, at the boat).
     pub max_rain: f64,
 }
 
@@ -65,12 +66,15 @@ impl super::GunState {
     }
 }
 
-/// Whether the wind is above the boat's storm limit: `None` without the limit or a
-/// modelled sea.
+/// Whether the weather at the boat is above its storm limit: the wind there (the
+/// weather's own, `weather::wind_at`, else the modelled sea's) above the limit's wind, or
+/// the rain there above its rain. `None` without the limit or any wind.
 pub fn deck_too_rough(state: &SimState, id: UnitId) -> Option<bool> {
     let limit = storm_limit(state, id)?;
-    let sea = state.sea.sea_state()?;
-    Some(sea.wind.speed > limit.max_wind)
+    let at = state.bodies.get(id.index())?.position;
+    let wind = crate::weather::wind_at(state, at)?;
+    let rain = crate::weather::conditions_at(state, at).map_or(0.0, |c| c.precip_intensity);
+    Some(wind > limit.max_wind || rain > limit.max_rain)
 }
 
 /// Whether the crew refuses to man the guns: the wind above the boat's storm limit, else

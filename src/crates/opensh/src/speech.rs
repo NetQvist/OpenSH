@@ -1537,6 +1537,7 @@ impl Report {
             | Self::TorpedoPremature
             | Self::TorpedoUnderKeel
             | Self::TorpedoCircling
+            // No mine or net line in any set's speech files (checked 2026-12-13).
             | Self::MineHit
             | Self::NetCaught
             | Self::Survivors

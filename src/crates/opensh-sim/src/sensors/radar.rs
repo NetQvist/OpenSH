@@ -28,6 +28,9 @@ pub const SHIP_ECHO_HEIGHT: f64 = 0.4;
 pub const BOAT_ECHO_HEIGHT: f64 = 2.5;
 /// Echo of a snorkel head (m²; as `air`). *Guess.*
 pub const SNORKEL_ECHO: f64 = 0.5;
+/// A surfaced boat's radar is swamped from this sea state (WMO; waves over the aerial).
+/// *Guess* (the packs' documents: the radar goes off in high waves).
+pub const SWAMP_SEA_STATE: f64 = 6.0;
 /// Share of the range lost at full sea clutter ([`RadarState::clutter`] 1). *Guess.*
 pub const CLUTTER_LOSS: f64 = 0.5;
 /// In focus mode the beam rests on one bearing and looks again this often (s). *Guess.*
@@ -450,6 +453,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         sea = s;
     }
     let waves = (1.0 - 0.5 * family.waves * (sea / 9.0)).clamp(0.0, 1.0);
+    let resume = state.tuning.radar_resumes_after_waves;
     for i in 0..state.sensors.radar.rows.len().min(state.units.len()) {
         let id = UnitId(i as u32);
         let Some(set) = state.sensors.radar.rows[i].set.clone() else {
@@ -459,8 +463,16 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let alive = state.units[i].alive;
         let aerial = aerial_height(state, id).filter(|h| *h >= set.sensor_heights.0);
         let hp = health(state, id, &family);
+        // High waves over a surfaced boat's aerial: the set goes off; it stays off until
+        // ordered on again, unless the data set brings it back when the waves pass.
+        let swamped = state.units[i].kind == UnitKind::Submarine
+            && aerial.is_some()
+            && sea >= SWAMP_SEA_STATE;
         let row = &mut state.sensors.radar.rows[i];
-        row.working = row.on && alive && aerial.is_some() && hp > 0.0;
+        if swamped && !resume {
+            row.on = false;
+        }
+        row.working = row.on && alive && aerial.is_some() && hp > 0.0 && !swamped;
         if !row.working {
             row.tracks
                 .retain(|k| alive && (tick.0.saturating_sub(k.last_echo.0)) as f64 * DT <= decay);

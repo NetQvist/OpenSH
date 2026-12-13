@@ -80,6 +80,19 @@ impl FieldOwner {
             Self::Allies => side != Side::Allies,
         }
     }
+
+    /// True if the field acts on a surface ship of `side`: only a field whose owner is
+    /// known and not the ship's own (*guess*: a side's shipping keeps to the swept
+    /// channels and opened gates of its own and its friends' fields; a field of unknown
+    /// owner is left alone, so the data's harbour traffic is not held at its own nets).
+    pub fn threatens_ship(self, side: Side) -> bool {
+        match self {
+            Self::Unknown => false,
+            Self::Neutral => side != Side::Neutral,
+            Self::Axis => side != Side::Axis,
+            Self::Allies => side != Side::Allies,
+        }
+    }
 }
 
 /// One point of a field's line: mission frame at sea level, and the band's half width.
@@ -110,6 +123,12 @@ pub struct Field {
     pub depth_bottom: f64,
     /// The entity's `Height` (m, ≤ 0): where a net's top hangs.
     pub height: f64,
+    /// In place from this simulation time on (s; `None`: from the start). A campaign
+    /// layer's `GameEntryDate` after the patrol's start.
+    pub from: Option<f64>,
+    /// Gone from this simulation time on (s; `None`: never). A campaign layer's
+    /// `GameExitDate` during the patrol.
+    pub until: Option<f64>,
 }
 
 /// An `[OrdnanceUnit N]` as written (map metres, km, the file's heights): what a loader
@@ -298,7 +317,14 @@ impl Field {
             depth_top: a.min(b).max(0.0),
             depth_bottom: a.max(b).max(0.0),
             height: o.height.min(0.0),
+            from: None,
+            until: None,
         })
+    }
+
+    /// In place at simulation time `seconds` (its window, [`Field::from`] .. [`Field::until`]).
+    pub fn active_at(&self, seconds: f64) -> bool {
+        self.from.is_none_or(|f| f <= seconds) && self.until.is_none_or(|u| seconds < u)
     }
 
     /// Horizontal bounds of the line widened by the band (x, z).

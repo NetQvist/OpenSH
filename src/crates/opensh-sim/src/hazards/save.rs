@@ -31,7 +31,9 @@ persist_struct!(Field {
     density,
     depth_top,
     depth_bottom,
-    height
+    height,
+    from,
+    until
 });
 persist_struct!(Survivor {
     kind,

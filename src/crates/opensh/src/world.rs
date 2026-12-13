@@ -520,6 +520,8 @@ pub struct World {
     released: HashMap<String, (HullShape, SinkModel)>,
     /// Mines, net panels and survivors (`crate::hazards`).
     hazards: crate::hazards::HazardModels,
+    /// The land defences' models (`crate::land::SiteModels`).
+    land_sites: crate::land::SiteModels,
 }
 
 fn placeholder(label: &str, half: Vec3, color: Vec4) -> SceneDesc {
@@ -795,7 +797,29 @@ impl World {
             focus: None,
             released: HashMap::new(),
             hazards: crate::hazards::HazardModels::default(),
+            land_sites: crate::land::SiteModels::default(),
         })
+    }
+
+    /// Loads the models of the land sites in `sites` not loaded yet.
+    pub fn prepare_land_sites(
+        &mut self,
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        sites: &[opensh_sim::land::LandSiteView],
+    ) {
+        self.land_sites
+            .prepare(renderer, vfs, &mut self.cache, sites);
+    }
+
+    /// Appends the land sites of `sites` to `out`.
+    pub fn draw_land_sites(
+        &self,
+        sites: &[opensh_sim::land::LandSiteView],
+        frame: &ViewFrame,
+        out: &mut Vec<DrawInstance>,
+    ) {
+        self.land_sites.draw(sites, frame.origin, out);
     }
 
     /// Loads the hazard models once anything of `view` is to be drawn.
@@ -1006,6 +1030,7 @@ impl World {
             renderer.release_scene(d);
         }
         self.hazards.release(renderer);
+        self.land_sites.release(renderer);
         for s in [
             self.torpedo,
             self.fallback,

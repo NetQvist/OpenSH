@@ -138,6 +138,7 @@ fn minefield(x: f64, half: f64, density: f64, depth: f64, owner: FieldOwner) -> 
         depth_top: depth,
         depth_bottom: depth,
         height: 0.0,
+        ..Field::default()
     }
 }
 
@@ -432,4 +433,38 @@ fn the_hazards_come_back_from_a_save() {
     };
     let diff = crate::save::round_trip(&w.state.hazards, &mut fresh).unwrap();
     assert_eq!(diff, None);
+}
+
+#[test]
+fn ships_set_off_hostile_mines_inside_the_fields_window() {
+    let mut w = World::new();
+    let class = w.state.add_class(UnitClass {
+        name: "cargo".into(),
+        model: String::new(),
+        params: ClassParams::Ship(cargo()),
+    });
+    let body = Body {
+        position: DVec3::new(300.0, 0.0, 0.0),
+        heading: FRAC_PI_2,
+        ..Body::default()
+    };
+    let ship = w
+        .state
+        .spawn("cargo", UnitKind::Ship, Side::Allies, class, false, body);
+    // Mines at 6 m under an 8 m keel: an unknown owner's field leaves the ship alone, an
+    // Axis one laid at 60 s does not act before it is laid.
+    w.state
+        .hazards
+        .add_field(minefield(300.0, 200.0, 80.0, 6.0, FieldOwner::Unknown));
+    let mut laid = minefield(300.0, 200.0, 80.0, 6.0, FieldOwner::Axis);
+    laid.from = Some(60.0);
+    w.state.hazards.add_field(laid);
+    update(&mut w.state, &mut w.events);
+    assert_eq!(w.state.hazards.detonations(), 0);
+    w.state.tick = crate::time::Tick::from_seconds(61.0);
+    update(&mut w.state, &mut w.events);
+    assert!(
+        w.count(|k| matches!(k, SimEventKind::MineDetonated { unit, .. } if *unit == ship)) >= 1
+    );
+    assert!(w.state.hazards.blasts().iter().all(|b| b.position.x > 0.0));
 }

@@ -63,16 +63,16 @@ data; patch behaviour has no data and lives in the profile.
 | Behaviour | Data | OpenSH | Conf. |
 |---|---|---|---|
 | Depth-charge disturbance of hydrophone and sonar | tuning file: duration 60 s, effects per charge 3.0 / 0.3 (D) | **data**: duration read from the tuning file (`DisturbanceTime` stand-in in the profile) | S, D |
-| Year-of-war factor on enemy sensors | tuning file: 1939–40 1.0, 1941 0.9, 1942 0.8, 1943 0.5, 1944 0.3, 1945 0.1 (D) | no (follow-up: enemy sensor model scale) | S, D |
-| Thermal layers by region (polar, season, tropical), shallow-water and near-surface sensor effects | tuning file | no (follow-up) | S, D |
-| Moon phase and moonlight by weather on night visibility; night light factors; aurora | tuning file, `Sensors.cfg` | partial (the renderer has the moon; visual detection does not use its light) | S, D |
+| Year-of-war factor on enemy sensors | tuning file: 1939–40 1.0, 1941 0.9, 1942 0.8, 1943 0.5, 1944 0.3, 1945 0.1 (D) | **data**: `Tuning::sensor_factors` year table, scaling the effects below on the enemy's sensors (`documentation/simulation/sensor-factors.md`; the form is our reading) | S, D |
+| Thermal layers by region (polar, season, tropical), shallow-water and near-surface sensor effects | tuning file | **data**: `Tuning::sensor_factors` (forms our reading; the random spread and interior attenuation keys not read) | S, D |
+| Moon phase and moonlight by weather on night visibility; night light factors; aurora | tuning file, `Sensors.cfg` | partial: the sky's daylight holds the moon's light; the tuning file's full-moon impact, cloudy share and fade elevation act on visual detection (`Tuning::sensor_factors.moonlight`); multipliers, night fog keys and aurora not read | S, D |
 | Convoy lane spacing configurable (about 1000 m historical; stock 500 m) | tuning file | no (follow-up) | S, D |
 | Minimum water under the keel for a crash dive (periscope depth + 8 m) | tuning file | no | S, D |
 | The player's hydrophone is useless while the diesels run (snorkel) | – | **profile** `[SENSORS] HydrophoneDeafOnSnorkel=true` | S |
 | Officers' range reports rounded (50/100 m to 1 km, 100 m to 2 km, 200 m to 4 km, 500 m to 9 km, 1000 m to 12 km, 2000 m beyond) | – | no (follow-up) | S |
 | Periscope view blurred above 5.0 kn and periscopes lowered above 7.5 kn (GWX: 4.5 and 7.0 kn) | the pack's `hsie.ini` at the data root (data): `Val18` blur speed, `Val19` auto-lower speed | tuning `periscope_blur_speed` (a view flag, `PeriscopeView::blurred`; the game says so in the optic, a real image blur is a follow-up) and `periscope_max_speed` (auto-lower in the periscope state); **data** (`opensh_app::hsie`, read in `load_tuning`); profile stand-ins `[SENSORS] PeriscopeBlurSpeed=5`, `PeriscopeMaxSpeed=7.5` only when the file is missing (`documentation/simulation/sensors.md` Periscopes) | S, D |
 | Visibility at night × 0.5 (GWX the same) | the pack's `hsie.ini` (data): `Val2` | tuning `night_visibility`: every visual range × (1 − 0.5 × (1 − daylight)), applied to all observers (whether the setting is the player's or the AI's is not stated); **data** (`hsie.ini`), profile stand-in `[SENSORS] NightVisibility=0.5` when the file is missing | S, D |
-| Radar switched off in high waves comes back on; radar off after loading | – | no | S |
+| Radar switched off in high waves comes back on; radar off after loading | – | **profile** `[SENSORS] RadarResumesAfterWaves=true` (swamped from sea state 6, a guess); off after loading: the radar starts off in every scenario | S |
 | Bow-on and stern-on aspect lower detection; storms lower sonar and hydrophone | `Sensors.cfg` | done (aspect and wave terms in the sensor model) | S |
 
 ## Torpedoes

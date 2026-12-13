@@ -143,7 +143,7 @@ fn origin(state: &SimState, l: &Searchlight) -> Option<(DVec3, crate::state::Sid
         return Some((p + DVec3::Y * SHIP_LIGHT_HEIGHT_M, unit.side));
     }
     let site = state.land.sites.get(l.site? as usize)?;
-    site.active
+    site.in_action()
         .then(|| (site.position + DVec3::Y * SITE_LIGHT_HEIGHT_M, site.side))
 }
 

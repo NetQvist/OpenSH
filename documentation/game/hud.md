@@ -104,8 +104,10 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   recognition manual, stations, time compression, pause, periscope up/down, map tools by
   name (zoom, ruler, compass, protractor, eraser, mark, course, speed). Officer orders:
   raise/lower snorkel (`Command::Snorkel`), knuckles (hard rudder), return to course,
-  fire torpedo, the target-nearest orders (lock), the sound man's sweeps (a ping); the
-  others log "Not available in OpenSH yet".
+  fire torpedo, the target-nearest orders (lock), the sound man's sweeps (a ping), the
+  radio man's "Send weather report" (`GameOp::WeatherReport`: the radio log's line and the
+  weather here in the data's summary, `simulation/sensors.md` Weather); the others log
+  "Not available in OpenSH yet".
 - **Stations and keys** (original defaults): F2 command room, F3 attack periscope, F4
   bridge, F5 navigation map, F6 attack map, F7 crew, F8 mission orders, F9 radio room, F10
   deck gun, F11 flak gun, F12 free camera, U UZO, O observation periscope, B binoculars, M

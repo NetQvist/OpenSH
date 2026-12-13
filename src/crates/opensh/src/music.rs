@@ -185,6 +185,7 @@ mod tests {
             depth_charges: Vec::new(),
             weather: None,
             hazards: Default::default(),
+            land: Vec::new(),
         }
     }
 

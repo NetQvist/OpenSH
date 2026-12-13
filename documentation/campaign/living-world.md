@@ -29,7 +29,9 @@ Carriers as air bases are not modelled.
 searchlights to the simulation (`simulation/land-defences.md`, "Land defences"); leaving removes them.
 Stock run off Dover (51.115 N 1.361 E, 1941-06-01 12:00): the two Dover batteries (4 sites
 each) fire on the surfaced boat; shell splashes round her, flak and periscope damaged
-(`land-dover-stock.jpg`). Parked vehicles and ground units to shoot at are not modelled.
+(`land-dover-stock.jpg`). The sites are drawn with their models and the deck gun can
+destroy them (`simulation/land-defences.md`, "Shooting at sites"); parked vehicles and
+ground units that are not defences are not modelled.
 
 **Contact reports** (*data* + ours; `world::RadioContacts` reads `data/Cfg/Contacts.cfg`
 `[ContactSettings]` and `[ContactRange] Long`). A group's `ReportPosMin` / `ReportPosProbability` (the
@@ -98,6 +100,6 @@ Numbers (`tests/it/real_world.rs`, seed 1):
 | Orders / largest pack | 1 / 0 | 7 / 1 | 1 / 0 |
 
 Not modelled yet: the dock prompt's choice (Return to base at a foreign port), AI boats
-attacking, land sites as targets and as rendered objects, carriers' air groups, parked
+attacking, land sites' headings, carriers' air groups, parked
 vehicles, radio orders other than intercepts, the patrol grid's one-day rule (the patrol
 orders keep theirs, "Careers").

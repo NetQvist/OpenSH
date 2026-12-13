@@ -11,13 +11,15 @@ ship puts out lifeboats and men in the water that drift for a while, atmosphere 
 pickup). Values: `open-values.md` (Hazards).
 
 - *Fields* (`HazardState::add_field`, `fields()`): the missions' `[OrdnanceUnit N]`
-  (`add_mission_fields`, the mission loader) and the campaign layers' ordnance active at the
-  patrol's start (`opensh::hazards::add_campaign_fields`) become `Field`s: kind (minefield
+  (`add_mission_fields`, the mission loader) and the campaign layers' ordnance in place at
+  the patrol's start or at any later time (`opensh::hazards::add_campaign_fields`,
+  `add_field_window`) become `Field`s: kind (minefield
   `Type` 500 / net 501), owner (`Side`, else the roster's side of its `Origin`), the line of
   points (a net from the entity's `Long`/`Lat` through its waypoints; a minefield through its
   waypoints, the waypoint `Radius` in km its width there), `Density` (percent of squares
-  holding a mine, *Likely*),
-  the depth band `HeightIntervalMin/Max` and a net's `Height` (its top). A field with no
+  holding a mine, *Likely*), the depth band `HeightIntervalMin/Max`, a net's `Height` (its
+  top) and the window it is in place (`from` .. `until`, simulation seconds;
+  `Field::active_at`). A field with no
   line (or no density) is dropped: 2 stock, 2 OAE, 8 GWX of 124 / 503 / 580
   (`notes/formats/mis/README.md`).
 - *Mines* are not stored: `mines_near(state, c, radius)` draws them for the field's squares
@@ -28,22 +30,33 @@ pickup). Values: `open-values.md` (Hazards).
   all from a hash of the scenario seed, field and square. The same mine therefore comes back
   at the same place every time. A stock harbour field (75, 0.3 km wide) has about 560 mines a
   km of length.
-- *Contact*: moored contact mines only, in every set (the owner). A submarine whose hull box
-  (keel to tower top, length × beam) comes within the mine's body radius (from
-  `NavalMine.dat`, 1.91 m) of a live mine of a field whose owner is hostile to it sets it
-  off: `MineDetonated { unit, position }` and an `Explosion` at the mine. Its damage is the
+- *Dates*: a campaign field's layer window (`GameEntryDate`/`GameExitDate`, *data*) is
+  turned into simulation time from the patrol's clock at its start: a field laid during the
+  patrol acts and is drawn from its entry date on, one cleared stops at its exit date
+  (`Field::active_at`, read by the mines, the nets and the view). Mission fields have no
+  window (the mission's own date filters them). Saved with the field.
+- *Contact*: moored contact mines only, in every set (the owner). A submarine or surface
+  ship whose hull box (keel to tower top or the ship's top, length × beam; a ship's keel at
+  its `Draft`, *data*) comes within the mine's body radius (from `NavalMine.dat`, 1.91 m)
+  of a live mine of a field whose owner is hostile to it sets it off: `MineDetonated { unit, position }` and an `Explosion` at the mine. Its damage is the
   mine's own record (*data*: `NavalMine.zon` `Explossive` `AmmoDamageInfo`, stock and GWX
   effect 200–320, full-damage radius 2 m, outer 40 m; OAE 150–200, 10 m, 40 m; the owner
   gives the same), the effect rolled in its range and applied by `damage` exactly as a depth
   charge's record (`boat_depth_charge_damage`: full within `MinRadius`, falling to the
   hull-damage edge; ships `ship_depth_charge_effect` out to `MaxRadius`). The mine is
-  remembered as gone (`detonated()`); this tick's blasts are `blasts()`. Own and neutral
-  fields do nothing; ships are not affected. No detection: no report, no sound contact, not
-  on the map (the owner); the crew learns of a mine when it goes off.
+  remembered as gone (`detonated()`); this tick's blasts are `blasts()`. Own fields do
+  nothing. A boat is threatened by any field not of its side (an unknown owner's too); a
+  ship only by a field of a known other side (`FieldOwner::threatens_ship`, *guess*: a
+  side's shipping keeps to the swept channels and opened gates of its and its friends'
+  fields, and the data's harbour traffic is not held at nets of unknown owner). No
+  detection: no report, no sound contact, not on the map (the owner); the crew learns of a
+  mine when it goes off.
 - *Nets*: the panels (87.4 m each, from `AntiSubNet.dat`) hang from the net's `Height`
   (+0.69 m) 37.15 m down or to the floor. A surfaced boat passes over (owner). A submerged
-  boat whose hull box overlaps the net's line and depth is pushed back to the side its centre
-  is on and stopped while closing; once per contact `NetContact { unit, position, speed }`
+  boat, or a surface ship whose keel reaches the net's top (the data's `Height`s are mostly 0 to
+  −7 m, so small craft drawing less pass over, deeper hulls foul it), whose hull box
+  overlaps the net's line and depth is pushed back to the side its centre is on and stopped
+  while closing; once per contact `NetContact { unit, position, speed }`
   and, from 50 kJ, a contact hit of `NET_DAMAGE_SHARE` (10 %) of the collision rule's charge
   for that energy (`damage::collision_hit`; *guess*: no damage record for a net in any
   set). Under the net's bottom it passes; the gap between two nets is open water.
@@ -72,8 +85,10 @@ pickup). Values: `open-values.md` (Hazards).
   true).
 - *Saves*: section `hazards` (fields, set-off mines, net contacts, survivors, launched ships;
   the config is rebuilt).
-- *Not done*: campaign fields are those of the patrol's start date; ships are not affected
-  by mines or nets; the rowing boat of a lifeboat group is drawn as a raft.
+- *Reports*: the mine and net reports (`opensh::speech`) are text only: no set's speech
+  files have a mine or net line (searched 2026-12-13).
+- *Not done*: the rowing boat of a lifeboat group is drawn as a raft; an AI ship held at a
+  net does not steer round it.
 
 Tests: unit (`hazards/tests.rs`, `field.rs`): a dense field sets off mines and damages the
 boat; own fields and mines out of the depth band do nothing; a submerged boat into a net is
@@ -82,7 +97,8 @@ held between 60 and 70 m with one `NetContact` and damage, a surfaced one passes
 without the models; the view lists mines and 12 net panels; save round trip; the cell
 generator is deterministic, fills half the squares at density 50 and lifts mines onto a
 shallow floor; a ship without a lifeboat group puts out only men; lifeboats drift 13-23 m in
-5 min, men stay. Real data (`tests/real_hazards.rs`, three sets): the models measure as
+5 min, men stay; a ship in an unknown owner's field sets nothing off, in an Axis field laid
+at 60 s nothing before then and a mine after. Real data (`tests/real_hazards.rs`, three sets): the models measure as
 above in all sets; mine records stock / GWX 200-320, 2 / 40 m, OAE 150-200, 10 / 40 m,
 square 20 m, mine and net visible under water; 46 OAE and 91 GWX ship models with 2-10
 lifeboats, rafts 326 m / 7200 s (GWX second 540 m); every ordnance unit reads (counts in

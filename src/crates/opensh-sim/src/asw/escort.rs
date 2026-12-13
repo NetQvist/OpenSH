@@ -292,7 +292,7 @@ fn better(a: (UnitId, Fix, u8), b: Option<(UnitId, Fix, u8)>) -> bool {
 }
 
 /// The best current knowledge of a hostile submarine: (target, fix, quality 2 sonar,
-/// 1 visual or radar, 0 hydrophone with an estimated range).
+/// 1 visual or radar, 0 hydrophone with an estimated range or the boat's radar heard).
 fn best_fix(state: &SimState, id: UnitId) -> Option<(UnitId, Fix, u8)> {
     let me = &state.units[id.index()];
     let from = state.bodies[id.index()].position;
@@ -311,6 +311,8 @@ fn best_fix(state: &SimState, id: UnitId) -> Option<(UnitId, Fix, u8)> {
             a.sonar_fix(id, t).map(|f| (f, 2u8)),
             state.sensors.visual_fix(id, t).map(|f| (f, 1u8)),
             super::radar::fix(state, id, t).map(|f| (f, 1u8)),
+            // The boat's own radar heard (`sensors::intercept`: bearing, rough range).
+            state.sensors.intercept.fix(id, t).map(|f| (f, 0u8)),
             a.hydrophone_fix(id, t).map(|f| {
                 let d = f.position - from;
                 let r = roll(

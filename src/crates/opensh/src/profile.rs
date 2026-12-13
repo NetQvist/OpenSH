@@ -12,6 +12,9 @@ use opensh_app::hsie::{HSIE_INI, Hsie};
 use opensh_app::profile::{self, GlobalTuning, Profile, ProfileSettings, Resolved, Source};
 use opensh_formats::controllers::{self, ControllerBody, Value};
 use opensh_formats::scene::Scene;
+use opensh_sim::sensors::factors::{
+    DepthEffect, Moonlight, SensorFactors, ThermalLayers, ThermalRegion,
+};
 use opensh_sim::supplies::AirModel;
 use opensh_sim::tuning::{
     BadWeatherLimit, DieselOverload, FailurePeriod, SilentSeepage, SnorkelWind, StormReload, Tuning,
@@ -363,9 +366,107 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
             });
         }
     }
+    if let Some(r) = settings.get_bool("SENSORS", "RadarResumesAfterWaves") {
+        log_value("RadarResumesAfterWaves", &r);
+        t.radar_resumes_after_waves = r.value;
+    }
+    if let Some(g) = global.as_ref() {
+        t.sensor_factors = sensor_factors(g);
+    }
     t.air = air_model(settings);
     tracing::info!("simulation tuning: {t:?}");
     t
+}
+
+/// The data set's sensor factors from its global tuning file (OAE's; `notes/content/rules/misc.md`,
+/// "OAE-only global tuning file"; `opensh_sim::sensors::factors`): each group only when
+/// its switch is on and its keys are there.
+pub fn sensor_factors(g: &GlobalTuning) -> SensorFactors {
+    let num = |k: &str| g.get_f64(k).map(|r| r.value);
+    let on = |k: &str| g.get_switch(k).is_some_and(|r| r.value);
+    let mut f = SensorFactors::default();
+    if on("Switch year of the war impacts sensors on or off") {
+        f.year_effect = (1939..=1945)
+            .filter_map(|y| num(&format!("Effect year on sensors {y}")).map(|v| (y, v)))
+            .collect();
+    }
+    if on("Switch impact U-boot near surface on sensors on or off") {
+        f.near_surface = depth_effect(
+            num("Effect of disturbance of Hydrophone when the u-boat is near the surface"),
+            num("Effect of disturbance of Sonar when the u-boat is near the surface"),
+            num("Maximum depth impact sensors when uboat is near the surface"),
+        );
+    }
+    if on("Switch impact Shallow water on sensors on or off") {
+        f.shallow_water = depth_effect(
+            num("Effect of disturbance of Hydrophone in shallow water"),
+            num("Effect of disturbance of Sonar in shallow water"),
+            num("Maximum depth impact of sensors in shallow water"),
+        );
+    }
+    if on("Switch Thermal layers or off") {
+        let region = |name: &str| -> Option<ThermalRegion> {
+            Some(ThermalRegion {
+                hydrophone: num(&format!(
+                    "Max impact on Hydrophone from thermal layers in {name} region"
+                ))?,
+                sonar: num(&format!(
+                    "Max impact on Sonar from thermal layers in {name} region"
+                ))?,
+                amplitude: num(&format!(
+                    "Amplitude (m) of thermal layer in the {name} region"
+                ))?,
+                offset: num(&format!(
+                    "Offset depth (m) of thermal layer in the {name} region"
+                ))?,
+                k: num(&format!(
+                    "{name} sharpness factor sound deflection thermal (k-factor)"
+                ))?,
+            })
+        };
+        if let (Some(polar), Some(season), Some(tropical), Some(p), Some(s)) = (
+            region("Polar"),
+            region("Season"),
+            region("Tropical"),
+            num("Start lattitude of the Polar region in meter"),
+            num("Start lattitude of the Season region in meter"),
+        ) {
+            f.thermal = Some(ThermalLayers {
+                polar_start_m: p,
+                season_start_m: s,
+                transition: num("Gradient * start lattitude is size of the transition zone")
+                    .unwrap_or(0.0),
+                move_days: num(
+                    "Avarage number of days between a random movement of the thermal layer (spread)",
+                )
+                .unwrap_or(1.0),
+                wind_depth: num("Max depth impact wind on thermal layers").unwrap_or(0.0),
+                polar,
+                season,
+                tropical,
+            });
+        }
+    }
+    if on("Switch crew visuals correction on or off")
+        && let Some(impact) = num("Impact full moon on light factor")
+    {
+        f.moonlight = Some(Moonlight {
+            full_moon_impact: impact,
+            cloudy_share: num("Moon light intensity cloudy as % from clear wheather")
+                .unwrap_or(0.0),
+            fade_elevation_deg: num("Start fading Moonlight degree above horizon").unwrap_or(0.0),
+        });
+    }
+    tracing::info!(?f, "sensor factors from the data's global tuning file");
+    f
+}
+
+fn depth_effect(h: Option<f64>, s: Option<f64>, max: Option<f64>) -> Option<DepthEffect> {
+    Some(DepthEffect {
+        hydrophone: h?,
+        sonar: s?,
+        max_depth: max?,
+    })
 }
 
 /// `from:impact:magnetic` entries (`from` = `YYYYMMDD`, rates 0..1), sorted by date;
