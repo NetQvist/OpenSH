@@ -679,8 +679,10 @@ impl View {
                 self.ship_pitch = o.pitch;
             }
             ViewMode::Free => {
-                // The drag tilts the view up and down (the owner's account).
-                self.free_pitch = (self.free_pitch + f64::from(dy) * LOOK_SPEED).clamp(-1.5, 1.5);
+                // Held left button: the view follows the mouse, not inverted (the owner,
+                // 2026-12-13): left turns left, up looks up (screen `dy` grows downward).
+                self.free_yaw = (self.free_yaw + f64::from(dx) * LOOK_SPEED).rem_euclid(TAU);
+                self.free_pitch = (self.free_pitch - f64::from(dy) * LOOK_SPEED).clamp(-1.5, 1.5);
             }
             _ => {
                 let k = LOOK_SPEED / f64::from(self.magnification());
@@ -1032,12 +1034,15 @@ mod tests {
     }
 
     #[test]
-    fn drag_tilts_the_free_view_and_swings_the_ship_camera() {
+    fn drag_turns_the_free_view_and_swings_the_ship_camera() {
         let (mut v, _) = free_at_start(0.5);
         let yaw = v.free_yaw;
+        // Right and up: turns right (the bearing grows) and looks up.
         v.drag(30.0, -40.0);
-        assert_eq!(v.free_yaw, yaw);
-        assert!(v.free_pitch < 0.0);
+        assert!(
+            (v.free_yaw - yaw).rem_euclid(TAU) > 0.0 && (v.free_yaw - yaw).rem_euclid(TAU) < 1.0
+        );
+        assert!(v.free_pitch > 0.0);
         v.wheel(3.0);
         let mut ship = View::default();
         ship.enter_ship();
