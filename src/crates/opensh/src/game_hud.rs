@@ -1,4 +1,4 @@
-//! The original's HUD and station pages in the game (`documentation/game.md`, "HUD"): the
+//! The original's HUD and station pages in the game (`documentation/game/hud.md`, "HUD"): the
 //! `opensh_ui::hud` binding filled from the simulation snapshot each frame ([`model`]),
 //! drawn on the GPU over the 3D view ([`GameHud`]), and the player's clicks turned into
 //! game actions ([`ops`]). The 3D optics view shows through the page's opening
@@ -736,7 +736,7 @@ fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
     }
 }
 
-/// What a HUD command does in the game (`documentation/ui.md`, the HudCommand table).
+/// What a HUD command does in the game (`documentation/ui/README.md`, the HudCommand table).
 pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
     let order = |a| vec![HudOp::Order(a)];
     let attack = |a| vec![HudOp::Order(Action::Attack(a))];
@@ -748,7 +748,7 @@ pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
         HudCommand::Course(deg) => order(Action::Course(f64::from(*deg))),
         HudCommand::Rudder(deg) => order(Action::Rudder(f64::from(*deg))),
         HudCommand::Depth(m) => order(Action::Depth(f64::from(*m))),
-        // The simulation has no ballast blowing yet: surface (`documentation/ui.md`).
+        // The simulation has no ballast blowing yet: surface (`documentation/ui/README.md`).
         HudCommand::Surface => order(Action::Surface),
         HudCommand::EmergencySurface => order(Action::BlowBallast),
         HudCommand::PeriscopeDepth => order(Action::PeriscopeDepth),
@@ -794,7 +794,7 @@ pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
     }
 }
 
-/// The simulation order of a TDC pattern dial (`documentation/ui.md`, `AttackCommand`):
+/// The simulation order of a TDC pattern dial (`documentation/ui/README.md`, `AttackCommand`):
 /// straight run and leg in metres, the second gyro angle signed, the pattern angle's size
 /// (the dial's sign has no known meaning).
 pub fn attack_command(c: AttackCommand) -> TdcCommand {
@@ -915,7 +915,7 @@ pub fn station_scope(station: Station) -> Scope {
 
 /// Whether the station's optic shows the world: at a periscope station while that
 /// periscope is working and out of its well (any share raised; lowered it is black, as
-/// observed by an agent playing the original stock game, `notes/observed/stations.md`). A
+/// observed by an agent playing the original stock game, `notes/observed/ui/stations.md`). A
 /// raised head under the water still shows the world, seen from the head's real height
 /// under the surface (`periscope::awash_note`; *open value*); the other optics always (the
 /// UZO's own blind reason is drawn by `periscope::blind_reason`).
@@ -967,7 +967,7 @@ pub fn on_deck(station: Station) -> bool {
 /// tolerance under the sea, the same rule that sends the bridge watch and the gun crews
 /// below (`crew` `on_dive`). A dived boat's bridge is under: an agent playing the original
 /// stock game found the bridge, deck gun and flak keys doing nothing at 12 m
-/// (`notes/observed/stations.md`, 2026-12-12). The sea's waves are not counted (the
+/// (`notes/observed/ui/stations.md`, 2026-12-12). The sea's waves are not counted (the
 /// simulation has none).
 pub fn bridge_above_water(p: &PlayerView) -> bool {
     p.depths.reference_depth(p.keel_depth) <= opensh_sim::sensors::SURFACED_MAX_DEPTH
@@ -1010,7 +1010,7 @@ pub fn station_of_view(view: &View, chosen: Station) -> Station {
 }
 
 /// A key the free camera uses while it is active (arrows, Home/End, the numpad's
-/// 1–4 and 6–9; `notes/content/rules-commands.md`, "Free camera"): it moves the camera
+/// 1–4 and 6–9; `notes/content/rules/commands.md`, "Free camera"): it moves the camera
 /// instead of giving its usual order.
 pub fn is_free_camera_key(code: winit::keyboard::KeyCode) -> bool {
     use winit::keyboard::KeyCode as K;
@@ -1096,7 +1096,7 @@ pub fn aim_camera(camera: &mut Camera, area: Rect, width: u32, height: u32) {
 }
 
 /// OpenSH's crew screen as an image for under the HUD: right of the stations column,
-/// between the title and the bottom strip (`notes/observed/hud.md`: column 0.04 of the
+/// between the title and the bottom strip (`notes/observed/ui/hud.md`: column 0.04 of the
 /// 4:3 width, strip from 0.83 of the height); its buttons in screen pixels.
 pub fn crew_image(
     player: &opensh_sim::snapshot::PlayerView,
@@ -1226,7 +1226,7 @@ impl GameHud {
     /// and font atlases, the damage sprites of boat type `boat_type` ([`boat_type`]), the
     /// event camera's window and torpedo icons. Decode them anywhere
     /// ([`opensh_ui::assets::decode_textures`], a worker thread behind the loading screen)
-    /// and hand them to [`Self::finish_preload`] (`documentation/ui.md`, "Preloading"). A
+    /// and hand them to [`Self::finish_preload`] (`documentation/ui/gpu-backend.md`, "Preloading"). A
     /// HUD kept from an earlier mission has most of them already.
     pub fn preload_paths(&self, stations: &[Station], boat_type: usize) -> Vec<String> {
         let mut keys = self.hud.preload_paths(&self.ui, stations, boat_type);

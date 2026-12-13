@@ -1,4 +1,4 @@
-//! Naval grid squares (`notes/content/naval-grid.md`; `documentation/campaign.md`, "Career
+//! Naval grid squares (`notes/content/world/naval-grid.md`; `documentation/campaign/README.md`, "Career
 //! patrols"): two letters name a large square, each following digit picks one of its 3 × 3
 //! parts in reading order (1 top left, 9 bottom right), so `BE47` is part 7 of part 4 of `BE`.
 //!
@@ -12,7 +12,7 @@
 //! map leaves out (`CL`, `CM`, `GR`) continue the measured rows (*ours*).
 //!
 //! The in-game navigation map (observed by an agent playing the original stock game,
-//! 2026-12-12; `notes/observed/navigation-map.md`) shows that the large squares of the North
+//! 2026-12-12; `notes/observed/ui/navigation-map.md`) shows that the large squares of the North
 //! Sea row are not split regularly: `AN` is eleven rows of two-digit squares tall (60.9° to
 //! 51.0° N), its upper rows have wider squares than its lower ones, its edges step, and its
 //! blocks of nine are laid out and numbered as drawn there (`41 42 43 31 32 33` along one
@@ -66,7 +66,7 @@ const fn band(
 }
 
 /// The rows of large squares, measured from the printed campaign map (see the module docs
-/// and `notes/content/naval-grid.md` for the measurement and the confidence of each row).
+/// and `notes/content/world/naval-grid.md` for the measurement and the confidence of each row).
 /// [`GridSquare::at`] takes the first row that contains a position, so the Mediterranean
 /// rows come before the `B` row they overlap over the Alps.
 pub const BANDS: &[Band] = &[
@@ -77,7 +77,7 @@ pub const BANDS: &[Band] = &[
     // Labrador Sea and south of Greenland.
     band('A', 'H', 'J', 59.17, 51.07, -66.89, 13.49),
     // AK..AO reach up to the arctic row: the printed map draws these squares' outlines up
-    // to 61.06°, the in-game map AN's and AO's top at 60.9° (naval-grid.md, "The A row").
+    // to 61.06°, the in-game map AN's and AO's top at 60.9° (notes/content/world/naval-grid.md, "The A row").
     // Mid-Atlantic south of Iceland.
     band('A', 'K', 'K', 60.97, 52.87, -39.92, 13.49),
     // West of Ireland (a narrower square on the map).
@@ -203,7 +203,7 @@ const AN_UPPER: f64 = 14.5 / 8.0;
 /// The irregular large squares.
 ///
 /// `AN` (North Sea), observed on the in-game navigation map (an agent playing the original
-/// stock game, 2026-12-12; `notes/observed/navigation-map.md`, `naval-grid.md` "The A
+/// stock game, 2026-12-12; `notes/observed/ui/navigation-map.md`, `notes/content/world/naval-grid.md` "The A
 /// row"): eleven rows of 0.9° from 60.9° down to 51.0° N; the upper five rows have squares
 /// of 1.8125° from 5.0° W (seven to 7.69° E in the top two rows, eight to 9.5° E below),
 /// the lower six 1.5° squares from 2.5° W (the sixth row from 4.0° W, the last row only six

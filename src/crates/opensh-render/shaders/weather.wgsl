@@ -1,4 +1,4 @@
-// Weather and the night sky (documentation/rendering.md, "Weather and night"): fog and
+// Weather and the night sky (documentation/rendering/weather.md, "Weather and night"): fog and
 // haze, the cloud deck and its shadows, moonlight, wet surfaces, the stars and the moon's
 // disc. Prepended after frame.wgsl to every pass shader (src/pass/mod.rs); the inputs are
 // `frame.weather` (src/weather.rs `WeatherUniforms`) and the cloud map below. Every term

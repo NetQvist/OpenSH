@@ -1,4 +1,4 @@
-// Precipitation pass (documentation/rendering.md, "Weather and night"): rain streaks and
+// Precipitation pass (documentation/rendering/weather.md, "Weather and night"): rain streaks and
 // snow flakes around the camera, over the resolved HDR image after the effects. Group 0
 // (`frame`, weather) comes from frame.wgsl and weather.wgsl, which the renderer prepends;
 // DEPTH_TEXTURE_TYPE is replaced by the depth binding's type.

@@ -2,17 +2,15 @@
 
 Four knowledge stores — do not mix them:
 
-| Folder | Contains | Example |
-|--------|----------|---------|
-| `notes/` | Facts about the **original** engine and data (clean-room findings). | `notes/formats/dat.md` |
-| `documentation/` | How **OpenSH** works: architecture, crates, usage. | `documentation/architecture.md` |
-| `documentation/decisions/` | Why we chose things (ADRs). | `0003-data-roots-and-mods.md` |
-| `instructions/` | Rules for **how we work**. | `instructions/git.md` |
+| Folder | Contains | Entry index |
+|--------|----------|-------------|
+| `notes/` | Facts about the **original** engine and data (clean-room findings). | `notes/README.md` |
+| `documentation/` | How **OpenSH** works: architecture, crates, usage. | `documentation/README.md` |
+| `documentation/decisions/` | Why we chose things (ADRs). | `documentation/decisions/README.md` |
+| `instructions/` | Rules for **how we work**. | `instructions/README.md` |
 
-- One topic per file; `instructions/`, `documentation/` (and `decisions/`), `notes/` (and
-  `formats/`) and `tools/` each have a `README.md` index listing every file.
-- Format knowledge lives only in `notes/formats/<ext>.md` (`format-analysis.md`).
-  `documentation/` links to the note instead of repeating layouts.
+- Format knowledge lives only in `notes/formats/` (`format-analysis.md`); `documentation/`
+  links to the note instead of repeating layouts.
 - Every note states provenance and confidence (`provenance.md`).
 - **Document everything important as you go**, not at the end: each finding (a format
   detail, a data quirk, a count that confirms or contradicts a note), decision, workaround
@@ -23,6 +21,44 @@ Four knowledge stores — do not mix them:
   the same commit as the code they relate to.
 - Non-trivial design choices get a new ADR in `documentation/decisions/` (next free number);
   superseded ADRs are marked, not rewritten.
+
+## Layout of `documentation/` and `notes/`
+- **Topic folders with indexes.** Both trees are split into topic subfolders
+  (`documentation/simulation/`, `rendering/`, `game/`, `ui/`, `campaign/`; `notes/formats/`,
+  `content/`, `observed/`, `manual/`, `history/`, each with subfolders where they grew).
+  Every folder has a `README.md` that lists each file with what it covers and a "read
+  when…" hint. Start at `documentation/README.md` or `notes/README.md` and follow the
+  indexes down; don't grep the whole tree first.
+- **Where in `notes/`:** the top-level folder is the **source** of the knowledge (bytes,
+  data contents, observation, manual, history; `notes/README.md`), which decides how far a
+  value can be trusted (`provenance.md`). Put a finding under the folder of its source, not
+  of its subject.
+- **One topic per file, about 400 lines at most.** A file that grows past that, or starts a
+  second topic, is split: into a subfolder named after the old file, with a `README.md`
+  index (the old file's introduction) and one file per topic.
+- **Paths.** Inside `documentation/`, backticked paths are relative to `documentation/`
+  (`simulation/sensors.md`); in `notes/`, relative to the note's folder or written from the
+  repository root (`notes/formats/dat/README.md`). Markdown links are always relative to
+  the file. From code, cite repository-root paths (`documentation/rendering/ocean.md`) and
+  the section heading in quotes (`"Wakes"`).
+
+### Adding a file
+1. Pick the folder by topic (`documentation/`) or by source (`notes/`); read its
+   `README.md` first: extend an existing file when the topic is already there.
+2. Name it after the topic in lower-case words with hyphens (`periscope-raise.md`); format
+   notes are named after the extension (`notes/formats/<ext>.md`, template
+   `notes/formats/_template.md`).
+3. Register it in the folder's `README.md` in the same change: one row with the file, what
+   it covers and when to read it. A new subfolder also gets a row in its parent's index.
+4. Link to it from the places that rely on it, and run `python tools/name_check.py` on it.
+
+### Moving or splitting files
+- Move with `git mv` so history follows. Then fix every reference to the old path, repo-wide
+  (code comments, tools, instructions, both trees): point a reference that names a section at
+  the section's new file, otherwise at the folder `README.md`. Check that no backticked or
+  linked `.md` path is left dangling.
+- Keep the move maps and helper scripts of a reorganisation in `tools/local/` (gitignored),
+  never in the repository.
 
 ## Images
 - Images we produce and keep (screenshots, page renders, crops, observations) are stored as
@@ -42,8 +78,8 @@ Four knowledge stores — do not mix them:
 ## Milestone review
 At the end of every milestone (an item in `documentation/status.md` finished):
 1. Update `documentation/status.md`.
-2. Check every `README.md` index matches its folder.
+2. Check every `README.md` index matches its folder, and that no file is over the size cap.
 3. Re-read `mistakes.md`; migrate patterns into instructions and prune.
 4. Check notes' confidence levels against what the code now proves.
 5. Run `python tools/name_check.py --all`.
-6. Run the full test suites and record notable timings (`testing.md`).
+6. Run the full test suites and record notable timings (`test-runs.md`, `test-speed.md`).

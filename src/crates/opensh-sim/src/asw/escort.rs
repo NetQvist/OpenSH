@@ -1,7 +1,7 @@
 //! The escort AI (owner: asw): patrol (the helmsman's route or the convoy's station),
 //! investigate a datum, attack runs with depth-charge patterns or hedgehog salvos, a
 //! creeping attack guided by a partner, search after losing contact, and give up. Model,
-//! numbers and sources: `documentation/simulation.md`, "Escorts and depth charges".
+//! numbers and sources: `documentation/simulation/escorts.md`, "Escorts and depth charges".
 
 use glam::DVec3;
 
@@ -62,7 +62,7 @@ const STAR_INTERVAL: f64 = 60.0;
 const STAR_RANGE: f64 = 6000.0;
 /// An escort investigating a datum holds off at [`DIRECT_RANGE`] and sweeps this long
 /// before closing it (s). *Guess* (the data's sonar needs minutes on a target:
-/// `documentation/simulation.md`, "Acoustic sensors").
+/// `documentation/simulation/sensors.md`, "Acoustic sensors").
 const DWELL: f64 = 300.0;
 /// Raspberry star shells burst this far outward of the escort (m). *Guess.*
 const RASPBERRY_OUT: f64 = 1500.0;

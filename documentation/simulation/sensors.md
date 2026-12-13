@@ -1,0 +1,274 @@
+# Sensors
+
+## Sensors
+
+Module `sensors` (`src/crates/opensh-sim/src/sensors.rs`). Visual (lookouts, bridge,
+periscope) below; hydrophone and active sonar in `sensors::acoustic` (next table); the
+boats' radar, radar warning receivers and sonar decoys in `sensors::radar`, `::warning`,
+`::decoy` ("Radar, warning receivers and decoys"). Constants: `VisualConfig::load(vfs)` reads `data/Cfg/Sim.cfg`
+`[Visual]`, `Sensors.cfg` `Visual ...`, `Contacts.cfg` and the sensor libraries'
+`Periscope` (`Sensors.dat`) and `AI_Visual` (`AI_Sensors.dat`) sets (defaults = stock);
+`asw::equip` (the mission loader) applies it with the acoustic constants. Environment:
+`SensorEnvironment { daylight 0..1, visibility m, sea_state 0..9 }` in
+`state.sensors.environment` (default: day, 20 km, sea state 2); the daylight comes from the
+mission's sky clock ("Daylight" below), the rest is set by the game.
+
+| Step | Rule |
+|------|------|
+| Observers | Live ships (eye at 0.6 × mast *(guess)*, ≥ 5 m; mast from the cfg *(data)*) and submarines: surfaced (depth ≤ 0.5 m) bridge eye 5 m *(guess; historical VIIC tower top 4.7 m above the waterline agrees: notes/history/uboat-performance.md)*; submerged only through a raised periscope whose head clears the water, eye = the head's height (1 m fully raised at periscope depth, "Periscopes"), range capped at the `Periscope` set's `MaxRange` *(data: `Sensors.dat`, stock and OAE 6000 m, GWX 5000 m)*; otherwise blind. |
+| Targets | Ships; submarines surfaced, or submerged by a tower breaking the waves or by their raised periscopes ("Periscopes"), whichever shows the larger area; torpedoes and wrecks below the surface are invisible. Silhouette: length × visible height (ships 0.4 × mast, boats 2.5 m *(guesses)*) side on, beam × height end on, blended by the `aspect` weight (0.9). AI observers (ships, aircraft, AI boats) do not see a target lower than the `AI_Visual` set's `MinHeight` *(data: `AI_Sensors.dat`, stock 0, OAE and GWX 0.1 m)*: a periscope head just breaking the surface. |
+| Range | nominal 20 000 m (`Contacts.cfg` long range; no visual range in the data *(guess)*) × `range factor` 0.5 × √(area / `Enemy surface factor` 400 m²) (0.02..3) × (1 + `enemy speed` 0.2 × speed / 15 kt, ≤ 2) × (eye / 5 m)^(0.5 × `sensor height factor`) × fog (k = fog × family fog: blend to min(range, visibility)) × light (1 − k × (1 − daylight), k = 0.8; a ship or a surfaced boat is seen as by daylight 0.7, `SILHOUETTE_NIGHT_LIGHT`, but only out to 3 km, `SILHOUETTE_NIGHT_RANGE` (its outline against the night horizon), both fitted to the night escort observation, "Escorts at night"; beyond, the night's own light, raised by fires and star shells) × waves (1 − k × 0.5 × sea state / 9, k = 0.8); capped by the geometric horizon 3570 m × (√eye + √top). |
+| Time | t = `Detection time` 0.5 s × (1 + range / (`Sensitivity` 0.01 × effective range)) (`Sim.cfg`: at sensitivity × range the time doubles; linear reading *(guess)*). Progress builds at 1/t per second while in range and fades out of range (a full progress in 60 s, `PROGRESS_FADE` *(guess)*: a periscope raised again soon is seen sooner); at 1 → `ContactGained`. |
+| Keeping | A held contact stays while in range (re-evaluated every 5 ticks, "Performance"); out of range (or the observer blind) it is kept `Decay Time For Precise Sensor Contacts` (60 s) with its last position, then `ContactLost`; a dead observer loses its contacts at once. Within `Visual decay time` (200 s) after a loss, detection runs `already tracking modifier` (600) times faster. |
+| Output | `contacts_of(observer)`: held contacts, true bearing and horizontal range (exact) to the last known position; `holds(observer, target)`. Deterministic, no randomness. |
+
+History (`notes/history/visibility.md`): convoys were usually first sighted at 10–15 nm
+(18–28 km); no allowed source gives single-ship, night or periscope sighting ranges, so the
+nominal range stays the data's long contact range.
+
+Numbers (stock values, small merchant 78 m stopped, broadside): effective range from a
+surfaced boat's bridge 11.3 km by clear day (12.7 km at 9 kt), from the periscope 7.6 km
+(capped at the data's 6 km);
+detection at 4 km after 18 s. Clear moonless night (daylight 0.14 from the sky clock):
+0.31 × the day range, 3.5 km; at full darkness (daylight 0) 2.3 km by the light, raised to
+the 3 km hull outline (`SILHOUETTE_NIGHT_RANGE`); fog bounds it as by day. A surfaced boat
+seen from that merchant: 7.3 km by day, 3 km (the outline) by a clear night.
+
+To measure in the original: first-sighting range and delay of a merchant by day, dusk, night,
+fog; periscope vs bridge; how long a contact stays on the map after it is out of sight;
+detection of a surfaced boat by escorts. Open: whether the data's detection is
+probabilistic per check (`already tracking modifier` reads as a probability multiplier);
+the real visual range per sensor (`.sns` links `AI_Visual`/`Periscope`); moonlight and
+the eye-height factor's form; the mods' crew-efficiency sensor weights (our crew factor
+scales the visual range: `Lookouts`, see "Crew"). Combined weights are clamped to
+0..1, so the mods' light factors (5.0) make full darkness (daylight 0) blind; the sky clock
+gives a clear moonless night 0.14 and an overcast one 0.04 (below), so periscopes stay
+faintly visible at night. Real-data check:
+`real_sensors_visual_config` (stock equals the defaults; OAE/GWX values as in the notes).
+
+### Daylight
+
+Module `sensors::daylight` (`src/crates/opensh-sim/src/sensors/daylight.rs`). The simulation
+computes the light itself: `SensorState::sky` holds a `SkyClock { start (Julian Day UT),
+origin (mission frame), cloud_cover }`, set by the mission loader (`mission::sky_clock` in
+`build_scenario`, so missions and campaign patrols, and in the slice scenarios) from the
+mission's start time (taken as UTC, as for the sky), the frame's origin and the `Clouds` /
+`Precip` levels. `daylight::update` runs first in every tick (before the AI, whose escorts
+read the night) and, every 10 simulated seconds (counted from the tick, so deterministic),
+sets `environment.daylight` from the sun and moon at the player's position (else the
+origin): `opensh_core::astro::sky_state`, the call the renderer's sky makes (`opensh::sky`),
+so picture and sensors share one sun. Every consumer reads that daylight: the visual range's
+light term, `night_visibility` (`hsie.ini`), the hull silhouette floor, periscope heads,
+torpedo wakes, burning ships' and star shells' light, the escorts' night tactics. Headless
+and window runs agree by construction (both step the same state with `step`). Without a
+clock (`sky = None`: hand-built states, tests) the daylight stays as set.
+
+| Step | Rule |
+|------|------|
+| Sun | Horizontal illuminance on a clear day by the geometric sun elevation, log-linear between points *(approximate public figures)*: −18° 10⁻⁴ lux (nothing beyond the starlight), −12° 0.01, −6° 3, −0.8° (sunset) 400, 5° 6300, 10° 16 000, 20° 40 000, 30° 71 000, 60° 100 000, 90° 112 000 lux. |
+| Moon | 0.25 lux at the zenith for a full moon *(public figure)* × the phase's brightness (magnitude 0.026 ψ + 4·10⁻⁹ ψ⁴ for the phase angle ψ°, a standard fit: a quarter moon about 0.09 of the full) × sin(elevation); nothing below the horizon. |
+| Sky | Starlight and airglow 0.001 lux *(public figure)*. |
+| Clouds | Cover from `Clouds` 0/1/2 = 0, 0.5, 1 and at least 0.85 with `Precip` (the renderer's reading); the deck passes 0.2 of the light *(guess)*: light × (1 − cover × 0.8). The cover follows the changing weather ("Weather"). |
+| Daylight | (log₁₀ lux + 4) / 7, clamped to 0..1: 0.0001 lux (an overcast moonless night) = 0, 1000 lux (a dull day) = 1 *(guesses)*. Day under any sky 1; sunset 0.94; end of civil twilight 0.64; end of nautical twilight 0.29; clear moonless night 0.14, overcast 0.04; high full moon 0.48. |
+
+Not modelled: per-observer light (one light for the scene; the sun moves a fraction of a
+degree across it), the moon's glitter
+path and the bright western sky silhouetting ships after sunset. Tests:
+`sensors::daylight` unit tests (dawn through the twilights, moon, clouds, the clock),
+`tests/mission.rs` (a night mission is dark without setting), `opensh` `sky.rs` (the sim's
+sun is the drawn sun; dusk) and `tests/it/sim_slice.rs` (a night start in the headless loop).
+
+### Visibility
+
+`SensorEnvironment::visibility` (m) is the sea-level visibility of the weather now:
+`opensh_core::visibility` (Koschmieder: the distance at which a dark object keeps 2 % of
+its contrast), the one mapping the renderer draws its fog with
+(`opensh_render::Weather::effective_visibility_m` delegates to it). The fog level's
+visibility (`Fog` 0..3 = 20, 5, 1.5, 0.5 km *(guesses)*), rain or snow by `Precip` (heavy
+rain 1.5 km, heavy snow 0.5 km *(guesses)*; snow in the Arctic sea type outside June to
+September) and wind spray (from 11 m/s, full at 25 m/s: 2.5 km *(guesses)*) add as
+extinctions. The mission loader sets it (`mission::weather_visibility`, the header's
+`SeaType` and month); the game sets the renderer's own number (`opensh::sky::
+sensor_visibility`: the sea region at the origin, the wind after `--wind`) in the headless
+and window paths alike, and hands it to the watch officer's log (`EventLog::set_visibility`;
+far convoys as smoke below 10 km), which feeds the mods' HUD visibility report
+(`HudModel::visibility`, `Fog_*` levels, `opensh_ui::hud::fog_level`). While the weather
+changes, the weather step rewrites it from the conditions (the region's snow rule kept) and
+the log takes the snapshot's `WeatherView::visibility_m` (`EventLog::observe`); deterministic
+either way. The fog term of
+the range ("Sensors", Range) caps every observer by it (the data's fog weights are 1 or
+more in all three sets, so the cap is full): lookouts, AI ships and aircraft, periscopes
+both ways. Heavy fog (500 m) means a ship is sighted inside about 500 m and not at 700 m
+(`tests/mission.rs::heavy_fog_limits_sighting_to_the_fog_range`). Not modelled: fog patches.
+
+### Weather
+
+Module `weather` (`src/crates/opensh-sim/src/weather.rs`), state `SimState::weather`
+(`Option<DynamicWeather>`, `None` = the old fixed environment), first in the step
+(`weather::update`). Two layers: the **levels** (the mission editor's `Fog` 0..3, `Clouds`
+0..2, `Precip` 0..2, wind m/s and heading) are re-drawn every weather interval, and the
+**conditions** (fog visibility, cloud cover, the deck's weight, precipitation intensity,
+wind, and the sea's wind) follow them at bounded rates, so nothing jumps.
+
+| Step | Rule |
+|------|------|
+| Rules | `WeatherRules::from_header`: the mission's `WeatherRndInterval` (hours, the editor's 2–96; *data*) and `FogRand`/`CloudsRand`/`PrecipRand`/`WindRand` (0 none, 1 small, 2 large; *data*). All zero: the weather never changes (most stock missions). Campaign patrols (`opensh::campaign::patrol_scenario`): the random campaign layer's starting weather and its interval (5 h in all three sets, *data*), changing freely (`Drift::Patrol`). The owner (2026-12-13): the weather changes every few hours in a patrol, and each pack limits how long fog and storms last. |
+| Missions | `Drift::Mission`: each level moves at most one step per change, at most `reach` from its start (small 1, large 2; wind 3 / 6 m/s, steps 2 / 3 m/s); a change happens with chance 0.5 / 0.7 *(guesses; the editor's words: how far an item may drift from its start)*. Wind heading has no variation key and stays. |
+| Patrols | `Drift::Patrol`: wind a random walk pulled 0.3 of the way to the region's mean (Atlantic 10/8/6 m/s winter/spring-autumn/summer, Mediterranean 6/5/4, Arctic 11/9/7 *(guesses on public climate figures)*), heading ±30°; clouds and rain follow the wind; fog forms by the region's chance (0.02–0.15) in light wind and clears from 8 m/s *(guesses)*. Wind at most 15 m/s (the editor's and OAE's maximum, *data*). |
+| Pack limits | `Tuning::bad_weather` (`hsie.ini` `Val22`/`Val23`, *data*: OAE fog 1 / storm 3 intervals, GWX 3 / 5): after that many intervals in a row fog clears and a storm (wind ≥ 12 m/s, `STORM_WIND` *guess*) breaks to ≤ 10 m/s and at most medium rain. These packs also start the weather timer at a random point of the first interval (GWX's notes); stock starts it at the full interval. |
+| Rates | Wind 2 m/s per hour, heading 15°/h, fog visibility by e-folds over 30 min (a full fog in about half an hour), cloud cover 0.5/h, rain 1 level per 20 min *(guesses)*. |
+| Sea | The sea's wind lags the weather's: first-order, rising with τ = 3 h, falling with 6 h *(guesses: a sea builds faster than it lies down)*; the simulation's `Sea` is rebuilt when it moved by 0.25 m/s or 2° (`SEA_STEP`); the wave field keeps its per-cell random numbers, so the surface grows rather than jumps. Everything reading `state.sea` (hull motion, guns' rough-sea limit, snorkel bands, storm reload, the packs' shallow-running torpedo failure `WaveDepthFailure`) follows it. |
+| Sensors | Each simulated second the conditions write `SensorEnvironment::visibility` (fog, rain or snow, spray: "Visibility") and the sky's cloud cover ("Daylight") when they moved. |
+| Report | A change whose severity (fog + clouds/2 + precip + wind/5) moves by 0.5 or more emits `SimEventKind::WeatherChanged { worse, levels }`: the navigator's "The weather is improving!" / "The weather is changing for the worse!" (strings 4714 / 4715 and their voice lines, *data*) and the weather summary (string 4128 with the set's level names 4100–4122, *data*). |
+| Save | `weather/save.rs`: the rules, start, target, conditions, next change, forced changes, runs (the `Persist` trait, "sim weather"). Restore resumes the same sequence. |
+| Testing | `DynamicWeather::force(tick, levels)` sets the target at a tick (`--weather-at "t=0:fog; t=2400:storm"`); the conditions still follow at their rates. |
+
+Not built: ships slowing in storms (the owner, 2026-12-13: no memory of AI convoys changing
+speed with the weather; unobserved). Gun crews kept off the deck gun and flak at the storm
+limit read `state.sea` (the lagged sea wind); `weather::wind_speed(state)` gives the
+weather's own wind for a one-line switch in `guns::manning`. The spotted pop-up is not gated
+by the weather yet. Tests: `weather::tests` (intervals, bounded rates, variation reach,
+fixed weather, sea steps, pack limits, patrol determinism, save, Arctic snow) and
+`opensh` `tests/it/real_weather.rs` (30 winter days of patrol weather in the three sets:
+144 changes, wind ≤ 15 m/s, the packs' fog and storm lengths).
+
+### Periscopes
+
+Module `sensors::periscope` (`src/crates/opensh-sim/src/sensors/periscope.rs`), state in
+`state.sensors.periscopes`. Data (`notes/content/rules/sensors.md`, "Periscope detection"):
+every boat has an attack and an observation periscope (`Basic.cfg` equipment slots 0/1,
+`.sns` `O02`/`O03` → `Periscope`); the original raises them a step or all the way
+(`Rise_periscope`, `Rise_whole_periscope`, ...: PgUp/PgDn and Insert/Delete, Ctrl = whole);
+the manual: the attack head is small and hard to see, the observation head large, and a
+raised periscope is the easier to see the higher it stands, so it is kept low and up no
+longer than needed. The conning tower's `.sim` gives each periscope's travel and raise time
+(`obj_Extensible` `max_height`, `ext_time`; `notes/formats/sim/objects.md`): stock every boat 5 m in
+10 s; OAE 5 m in 10 s (IX observation 5.5 m); GWX VIIC attack 5 m in 16.7 s and observation
+2.5 m in 8.3 s, IIA 5 / 16.7 and 3 / 8.3, IX 5 / 16.7 both. The masts move 1.3 times
+faster than `ext_time` says (`RAISE_SPEED_FACTOR`; stock 5 m in 7.7 s, 0.65 m/s): observed by
+an agent playing the original stock game (2026-12-13, `notes/observed/handling/periscope-raise.md`),
+the stock attack head rose about 0.65 m/s, and no reading of the data gives that (the
+conflict in `open-values.md`). No data file gives a periscope's
+seen size or a detection probability: those numbers below are guesses (`open-values.md`).
+
+| Step | Rule |
+|------|------|
+| State | Per boat and scope a `Mast { extension 0..1, ordered }`; boats spawn with both lowered. `Command::Periscope { scope, extension }` orders a share of the travel (a damaged scope, equipment health 0, stays down). Masts move over their `ext_time` / `RAISE_SPEED_FACTOR` (`MastSpec::full_time`, loaded per class by `periscope::load_masts` from the boat's assembled model, the last tower of its `.eqp`, into `SubmarineParams::masts`; a class without tower data, e.g. the synthetic test boats, uses the stock 5 m / 10 s). An order may stop a mast part way (`Command::Periscope` with the present share: the game's `periscope stop`, `Action::PeriscopeStop`). AI boats raise the attack periscope at periscope depth and lower it deeper. |
+| Head | Height above the reference point = the model's housed head (the tube's top at rest, `MastSpec::housed_head`) + extension × `max_height`, the same head the renderer draws (`World::mast_head`); above the local water = that − depth + heave − wave surface. A class without a model: 1 m above the water fully raised at the ordered periscope depth (`PERISCOPE_EYE_HEIGHT`, *guess*) less (1 − extension) × travel. With the data a stock VIIC at 12 m on the gauge (reference 7.47 m deep under the keel datum) holds its raised head 5.26 + 5 − 7.47 ≈ 2.8 m above the water: the owner's 2½-3 m (2026-12-13; "Depth datum"). |
+| Lowering | A raised periscope is lowered when its fully raised head would be more than 2 m under while the boat sinks faster than 0.15 m/s (`AUTO_LOWER_SINK_RATE`, *guess*: the boat dives; held at a depth the player can raise it with the head under water, which shows the water, owner's report 2026-12-12), when it stops working, the boat dies, or above `Tuning::periscope_max_speed` (OAE 7.5 kn, GWX 7.0 kn; stock none). Above `Tuning::periscope_blur_speed` (OAE 5.0 kn, GWX 4.5 kn; stock none) `PeriscopeView::blurred` is set: the game says the view is blurred and blurs the scene (`opensh::periscope::scene_blur`, `Renderer::set_scene_blur`). Values: the pack's `hsie.ini` (data; `Val19`, `Val18`), read in `opensh::profile::load_tuning`; profile stand-ins `[SENSORS] PeriscopeMaxSpeed` / `PeriscopeBlurSpeed` only when the file is missing. A raise these rules refuse (the mast down) or a raised scope they lower is reported once per order for the player's boat (`SimEventKind::PeriscopeStopped { scope, reason: StopReason::{TooFast { limit }, Diving, Damaged}, refused }`); the game logs it (`game/event-log.md`, "Event log"). The owner's "can't raise the periscope on a XXI" (2026-12-13, OAE) was this speed limit: the XXI goes 17 kn submerged and coasts down slowly (from flank, still 9-10 kn a minute after Ahead Slow), and the raise was refused without a word. Real data (`real_periscopes_rise_on_every_boat`, stock/OAE/GWX, all 53 submarine classes held stopped at their periscope depth): both scopes rise in their `ext_time`; classes without tower data (OAE/GWX Type XIV and XXIII, GWX's AI VIIC/41, foreign boats) use the fallback; raised attack head out of the water: XXI stock 1.23 m, OAE 2.61 m, GWX 0.61 m. |
+| Own view | Through the higher raised working periscope with its head above the water (eye = head height, ≥ 0.1 m); blind while a wave covers it. `PlayerView::periscopes` (`PeriscopeView { extension, ordered, head_height, head_above_reference, sees, working, blurred }`). The station's picture agrees: its camera sits at `head_above_reference` (under the sea level when the head is under: the under-water look); black only while lowered or out of action (`game/periscope-and-tdc.md` Periscope and TDC). |
+| Exposure | What the enemy's eyes see: each raised head above the water, an equivalent area of 6 m² (attack) or 12 m² (observation) per metre of head out of the water (head, standard and swirl, not their geometric size), plus the feather of a moving boat, 2.5 m² × speed² (m/s), × (1 − sea state / 6) (lost among the white caps) *(guesses, set by the owner's rule of thumb below)*; top and visible height = the head. Merchants' lookouts see a periscope at half a warship's range (`MERCHANT_PERISCOPE_LOOKOUT` *(guess, same rule)*). It runs through the visual model above (area against `Enemy surface factor`, the speed weight, light, fog, waves and crest masking, horizon), so the data sets' factors apply: OAE's `Enemy surface factor` 100 m² (stock 400, GWX 350) doubles a periscope's range against stock. Detection accumulates over the exposure time (the detection time grows with range; progress fades while the scope is down). Radar: a periscope echo only while a head is above the water. |
+
+Calibration: the owner's rule of thumb (2026-12-12, from play; a rule of thumb, not data):
+by day in a calm sea an alert escort usually spots a periscope left up longer than a quick
+look inside about 1000–1500 m, sooner when the boat makes more than 3–4 kn; looks of
+10–20 s with the head barely clear at creeping speed usually pass unseen; night, heavy seas
+and poor visibility shrink the distances a great deal; merchant lookouts are much less sharp
+than escorts'. Numbers (`tests/periscope.rs`; stock factors, a stopped escort with a 20 m
+mast, day, sea state 2, attack periscope fully raised): at 1200 m sighted after 43 s at
+2 kn and 29 s at 5 kn; at 2000 m after 45 s at 5 kn, never at 2 kn; 15 s looks every 90 s at
+2 kn: never; at night (daylight 0.1) or in sea state 6 not at 1200 m (at night seen at
+400 m); a cargo ship not at 1200 m, at 500 m yes; head raised to 0.25 m: not at 1200 m; a
+stopped periscope not at 2000 m. These use the synthetic boat (head 1 m out fully raised, 10 s
+raise; 1200 m: 46.5 s at 2 kn, 32.8 s at 5 kn; 2000 m at 5 kn: 48.8 s; 20 s looks every 90 s
+at 2 kn: never); a data boat's head stands higher (row "Head"). OAE's `Enemy surface factor` makes a periscope about
+twice as visible as stock.
+
+### Acoustic sensors
+
+Module `sensors::acoustic` (`src/crates/opensh-sim/src/sensors/acoustic.rs`), state in
+`state.sensors.acoustic`. Sets: `AcousticSet` (range, target/sensor heights, bearing and
+elevation windows, `Sensitivity`) from `AI_Sensors.dat` / `Sensors.dat`
+(`notes/content/units/asw-library.md`); defaults: escorts (`UnitType` 0..4) the generic
+`AI_Hydrophone` + `AI_Sonar`, submarines the boat hydrophone; `asw::equip` puts the dated
+unit fits in. Constants: `AcousticConfig::load(vfs)` (`Sim.cfg` `[Hydrophone]`, `[Sonar]`,
+`Sensors.cfg` families, `Contacts.cfg` classes; defaults = stock).
+
+| Step | Rule |
+|------|------|
+| Noise | `radiated_noise` = max((speed / 15 kt)², 0.001); warships × min(1, speed / 15 kt)^1.45 (`WARSHIP_QUIET_EXPONENT`: turbines quiet when slow) *(guess, fitted to the owner's account below)*; × 0.5 submerged (electric) *(guess)*; × 2 above the cavitation speed 4 kt × √(1 + keel / 10 m) *(guess)*; × 0.25 rigged for silent running *(guess)*. `unit_noise` (what the enemy hears): a snorkelling boat counts as on diesels (not × 0.5), and running pumps add 0.1 *(guess; review item 2: slow and noisy)*. `PlayerView.noise` uses it. |
+| Hydrophone | Range = set range × `range factor` × min(1, noise / sea noise)^(`noise factor` × family) × (1 − `speed` × min(own speed / 15 kt, 2)^1.5) × hydrophone health; sea noise = 1 + waves × family waves × max(0, sea state − 2)² *(form and exponents guesses, fitted to the owner's account below)*. Bearing and elevation windows of the set; AI sets hear only targets 10 m or more below the sea. Time as visual (`Detection time` 1 s, `Sensitivity` 0.03). |
+| Sonar | Only while pinging (`set_sonar_active`; escorts ping when they hunt). Range = set range × (echo area / `surface` 200 m²)^(0.25 × `aspect`) (side area L × B, end area B²) × (1 − (own speed / 20 kt)⁴) × waves × sonar health, capped at the set range. Elevation window 90..100° → blind closer than ≈ 5.7 × depth difference *(data)*; time 20 s × (1 + r / (0.03 × range)). |
+| Keeping | A held track stays `Decay` 150 s (`Sensors.cfg`) after the last detection; an interrupted track's progress fades over one detection time *(guess)*. Fixes: `hydrophone_fix`, `sonar_fix` (`Fix { position, velocity, at }`); hydrophone fixes are bearing-only for the AI (range drawn 0.6..1.4 ×, `asw`). |
+| Disturbance | Each detonation deafens both sets within 400 m for `Tuning::disturbance_time` (stock 60 s *(guess; manual: explosions spoil the acoustics for a while)*; OAE: its tuning file's duration *(data)*). With `Tuning::hydrophone_deaf_on_snorkel` (OAE) a boat's hydrophone hears nothing while its diesels run on the snorkel. |
+| Player reports | `SoundContact { observer, contact }` when the boat's hydrophone gains a hostile contact and when its description changes (≥ 120 s apart): `SoundContactView { target, bearing (relative), class (Merchant/Warship by unit type), speed (Stationary/Slow/Medium/Fast/VeryFast by `Contacts.cfg` thresholds), closing, range (Short ≤ 1 km / Medium ≤ 3 km / Long) }` — the manual's "Warship, moving fast, moving away, bearing 014, long range". |
+| Pinged | An escort's ping reaching the player (within 1.5 × the sonar range): `Pinged { by, target }`, at most every 180 s *(from third-party gameplay video 1, ADR 0017, `notes/observed/reference/video1-message-log.md`: an old stock-game recording, about 15 years old, patch level unknown, so it ranks below our own and the agent's observations; the report repeats about every 3 game minutes)*. |
+| Player sonar | `Command::SonarPing { bearing }` (one ping): `SonarEcho { bearing, range ± 10 % }` per target in the beam; every hostile hydrophone within 1.5 × range hears it at once. |
+| Silent running | `Command::SilentRunning(bool)`: noise × 0.25; if faster than slow, the boat is put to `Slow` (`asw::expand_orders`). |
+
+Hydrophone calibration: the owner's account (2026-12-12; ranks above guesses, below the data
+and observations): a merchant at 7–9 kn in calm water is heard out to about 8–12 km; a convoy
+no further than its loudest ship; a destroyer at 17 kn or more at the set's full 20 km, at
+5 kn on a search about 3 km; rough seas cut ranges further; own speed: no sudden deafness,
+about 1/5 of the reach lost at 8 kn and 1/2 at 15 kn. With the stock constants (noise factor
+× family 0.5, so range ∝ speed) the boat's 20 km set gives: merchant 7 / 8 / 9 kn 9.3 / 10.7 /
+12.0 km; destroyer 17 kn 20 km, 5 kn 3.0 km; merchant 8 kn 10.7 km calm, 6.6 km at sea state
+6, 5.0 km at 8; own speed 8 kn × 0.81, 15 kn × 0.50 (`tests/hydrophone.rs`). Each ship is
+heard on its own noise (no summing), so a convoy is heard as far as its loudest ship. Before
+this change the own-speed term was linear (8 kn × 0.73) and the waves term at most × 0.9.
+The data's own values (`Sim.cfg` `[Hydrophone]`, `Sensors.cfg`) still set the factors; the
+added exponents only shape them.
+
+Tests: `tests/asw.rs` (2 kt boat heard at 400 m but not 900 m, 7 kt at 1500 m not 2500 m,
+silent 2 kt only at 200 m; sonar gains a stopped boat at 1000 m in ≈ 190 s, not under the
+beam at 200 m nor at 4500 m; player report of a merchant abeam); unit tests in the module.
+
+To measure in the original: hydrophone ranges by speed and depth, the effect of silent
+running, sonar gain time and blind range, how often "pinging us" repeats.
+
+### Radar, warning receivers and decoys
+
+Modules `sensors::library` (the sets and the fit), `sensors::radar`, `sensors::warning`,
+`sensors::decoy` (`src/crates/opensh-sim/src/sensors/`). Data: `notes/content/units/boat-electronics.md`.
+Owner's rules (the owner, 2026-12-13): radar and each warning receiver are fits bought for
+renown with date windows; a receiver reports only that enemy radar is out there and
+roughly whether it grows stronger, no bearing (Metox no more precise than that); Bold draws
+escorts on active sonar for a short while, hydrophone listeners not for long, nothing against
+a ship right overhead; own radar reports only contacts within its sweep and range and lets
+enemy receivers pick the boat up.
+
+**Library and fit.** `ElectronicsLibrary::load(vfs)` reads `data/Library/Sensors.dat`
+`SensorData` controllers of `SensorType` 1 (radar) and 4 (warning receiver), named by the
+set's root node *(data: the packs put the controller on a child node)*; `MaxRange`,
+`PreciseRange`, `Surface`, `SweepPeriod`, `SweepArc` (beam), `ProbInsideArc`, `Revolving`,
+the `Bearing` windows (relative, clockwise; merged across north: the fixed forward array
+±20°), sensor heights. Decoys: `Sensors.sim` `BoldType1..5` nodes, each an `amun_Bold`
+(`life_time` in minutes, 5 / 7.5 / 10 / 12.5 / 15 *(data: matches the menu descriptions'
+"3–5 .. 12–15 minutes")*, `surface` 250–350 m², `noise` 0) with a `wpn_BoldsLauncher`
+(`bolds_count` 10, `eject_speed` 5 m/s). Names the tables use but `Sensors.dat` lacks are
+looked for in the other library files (`resolve_missing`; the packs' FuMB 37 sets are not
+found: "missing.md"). Enemy radars: `AI_Sensors.dat` radar sets with their `MinSurface`.
+`EquipmentTable` reads `Basic.cfg` `[EQUIP4]` (radar), `[EQUIP5]` (receivers), `[EQUIP6]`
+(decoys): menu string id, date, per boat type/version the set name. The boat's fit is the
+career's `fit::BoatFit` (`SimState::fit`, slots `Radar`, `RadarWarningReceiver`,
+`DecoyLauncher`) or, without a career, `BoatFit::year_default` (`[SUBMARINE_AMMO<n>]`
+`Radar_<year>0` etc.). `library::equip(vfs, state, date)` (the mission loader, after
+`asw::equip`) loads all and fits the player's boats; `library::refit(state)` re-applies a
+changed `SimState::fit`; `fit_unit` fits one boat (a radar slot holding a receiver set, GWX's
+`FuMO391`, fits the receiver).
+
+| Step | Rule |
+|------|------|
+| Radar on/off | `Command::Radar(RadarCommand::Power(bool))`; off at the start. Works only surfaced (depth ≤ 0.5 m) with set (slot 6) and aerial (slot 3) health > 0; health = min of the two × the radio crew's efficiency when `Sensors.cfg` `Radar uses crew efficiency` is true *(data: packs true, stock false)*. |
+| Sweep | All-round sets turn once per `SweepPeriod` (15 s); sets with windows sweep them forth and back over one period (GEMA 5 s). `RadarCommand::Focus { bearing }` rests the beam on a relative bearing (clamped into the windows; dwell 1 s per check, `FOCUS_DWELL` *(guess)*); `Sweep` resumes. |
+| Range | max range × `Radar` family `range factor` × (echo / `Surface`)^¼ (≤ 1) × (1 − 0.5 × clutter) × health, capped by the radar horizon 4120 m × (√aerial + √target top). Echo: ships length × 0.4 × mast side on (end on by `aspect`), surfaced boats length × 2.5 m, a snorkel 0.5 m², a raised periscope 0.1 m², aircraft 16 m² (`air`). Aerial 6 m *(guess: tower top)*. `clutter` 0..1 is the weather hook (`RadarState::clutter`, set by the weather; 0 now). |
+| Detection | A target is checked when the beam crosses its bearing; it is gained with `ProbInsideArc` (0.95) per crossing → `RadarContact` event (once per new track). Tracks are held for max(family `decay` 150 s, 2 periods) after the last echo. Only contacts inside the windows and range: the fixed forward array sees nothing abeam. |
+| Emission | A radar on and working radiates (`RadarState::emitting`): enemy receivers hear it as a metre-band set. |
+| Receiver | On from the start (`Command::RadarWarning(bool)`). Hears every enemy radar on and in range (ships' `asw` sets, aircraft radars, AI boats' radars) of a band it covers, out to its `MaxRange` × the `Radar Warning` family factor (1) × health (slot 40 × radio crew where the data says so); aerial up only surfaced (snorkel-head sets also snorkelling). Scans every `SweepPeriod`. Reports `RadarSignal` with the number of radars heard, a strength 0..1 (1 − range / reach of the strongest) and its trend since the last report (`New`, `Stronger` past +0.05, `Steady`, `Weaker`; `TREND_STEP` *(guess)*); a new signal at once, a stronger one at most once a minute (`REPORT_INTERVAL` *(guess)*). **No bearing.** Signals drop after the family's decay (30 s). |
+| Bands | Enemy sets by their data `MinSurface`: 1.5 → metre waves, 0.3 → 10 cm, 0.03 → 3 cm *(our reading; history agrees: ASV I/II metre, ASV III and Type 271 10 cm)*; `MinSurface` 0 (stock generic set) metre *(guess)*. Receivers by name: Metox and Borkum metre *(data descriptions: Borkum 3–0.75 m; history: Metox ~1.5 m)*, Naxos 10 cm *(description 9–12 cm)*, Tunis 3 cm *(description)* and 10 cm *(guess)*; others (packs' snorkel sets, GWX's) all bands *(guess)*. |
+| Decoy launch | `Command::LaunchDecoy`: refused (`DecoyRefused`) when not fitted, none left, surfaced, launcher (slot 42) destroyed, or within 10 s of the last (`RELOAD_TIME` *(guess)*). A decoy leaves the stern at `eject_speed` and stops in 4 s (`STOP_TIME` *(guess)*), keeps the boat's depth, works `life_time` minutes (`DecoyLaunched`, `DecoyExpired`). |
+| Decoy lure | In the acoustic update: an escort whose sonar or hydrophone would gain or hold the boat while one of her decoys is in the water and itself within the set's arc and range (sonar: the decoy's `surface` as the echo) may take the decoy for the boat. Chance per escort and decoy d / (d + b), d = decoy echo, b = the boat's echo area (one roll per pair: `fooled`), then the fix lands on the decoy (the nearest such decoy): sonar for up to 120 s from the first time it took that decoy (`SONAR_LURE_TIME`), after which that pair cannot fool again; a hydrophone only in the first 20 s after the launch (`HYDROPHONE_LURE_TIME`: the fresh bubbling). Never when the escort is within 250 m of the boat horizontally (`OVERHEAD_RANGE`). *(Guesses: rule and times.)* |
+| Saves | `RadarState`, `WarningState`, `DecoyState` persist (`sensors/save.rs`): radar on, working, mode, sweep phase, beam, tracks, clutter; receiver on, signals, strength, trend, last report; launcher rounds and last launch, decoys in the water, the lured pairs, the id counter. The sets come back from the fit. |
+
+Escorts need no change: the lure sits in the acoustic sensors' fix, which the escorts'
+hunt reads (`asw` untouched). The AI has no warning receivers in the data, so no AI unit
+reacts to the player's radar (../missing.md). Views: `PlayerView::radar`, `radar_warning`,
+`decoys`; `radar::view`, `warning::view`, `decoy::view`.
+
+Numbers (stock): GEMA sees a merchant 7.5 km ahead, a periscope 1.7 km; Metox hears a metric
+escort radar at 4 km and nothing of 10 cm sets; Naxos 10 cm sets at 7.5 km. In the scenario
+test (escort pinging at 1.2 km, boat 60 m down launching one decoy and creeping off) the
+escort's sonar sat on the decoy in 7 of 8 seeds, its first pattern still landed within
+70–110 m of the boat. Tests: `tests/electronics.rs` (scenarios), `tests/real_electronics.rs`
+(group `real_electronics`: sets, fits by boat and date, ranges, the player's fit, all three
+sets).

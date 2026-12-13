@@ -1,12 +1,12 @@
-//! The Naval Academy (`notes/observed/front-end-menus.md`, "Naval Academy"): the course
+//! The Naval Academy (`notes/observed/ui/front-end-menus.md`, "Naval Academy"): the course
 //! menu (`Page NavalAcademy`: five courses and the certificate) and the course page
 //! (`Page Academy`: Training / Exam, View Tutorial, the paged technical manual, Start).
 //!
 //! The courses are the data's `data/NavalAcademy/<Course>/<Language>/<Title>/<Title>.mis`
-//! (`notes/content/missions-and-misc.md`, "Naval Academy"), in the order of `Basic.cfg`
+//! (`notes/content/world/missions-and-misc.md`, "Naval Academy"), in the order of `Basic.cfg`
 //! `[NAVAL_ACADEMY]` and the menu (strings 1350..1354). Start launches the course mission
 //! like a single mission. Training and exam start the same mission; an exam is scored when
-//! it ends ([`AcademyRules::result`], `documentation/campaign.md`, "Naval Academy"): the
+//! it ends ([`AcademyRules::result`], `documentation/campaign/README.md`, "Naval Academy"): the
 //! renown of the objectives completed plus the `RenownAwarded` of the units the player
 //! destroyed, graded against the course's four `Basic.cfg` `[NAVAL_ACADEMY]` levels
 //! (strings 1411..1414). The best result per course and profile is kept
@@ -162,7 +162,7 @@ pub struct ExamOutcome {
     pub boat_lost: bool,
 }
 
-/// The academy's rules from `data/Cfg/Basic.cfg` (`notes/content/rules-career.md`,
+/// The academy's rules from `data/Cfg/Basic.cfg` (`notes/content/rules/career.md`,
 /// "[NAVAL_ACADEMY]").
 #[derive(Debug, Clone, PartialEq)]
 pub struct AcademyRules {

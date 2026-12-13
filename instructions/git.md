@@ -42,4 +42,4 @@
 - `origin` on GitHub, default branch `main`. Push only when the user asks.
 - There is no hosted CI (GitHub Actions removed 2026-12-11 because of billing); don't add
   workflows unless the user asks. The checks run locally: fmt, clippy and tests
-  (`testing.md`).
+  (`test-runs.md`).

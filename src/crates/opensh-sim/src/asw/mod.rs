@@ -1,5 +1,5 @@
 //! Anti-submarine warfare (owner: asw): escort AI, depth-charge patterns and the charges
-//! in the water. Model, numbers and sources: `documentation/simulation.md`, "Escorts and
+//! in the water. Model, numbers and sources: `documentation/simulation/README.md`, "Escorts and
 //! depth charges".
 //!
 //! Per tick: [`orders`] (after the helmsmen) lets every escort decide from its contacts of
@@ -642,7 +642,7 @@ pub fn launch(
 pub const SLICE_ESCORT_CLASS: &str = "COFlower";
 
 /// A stand-in Flower-class corvette when the data cannot be loaded (unit catalogue
-/// values, `notes/content/units.md`: 60.6 × 9.7 m, 950 t, 16 kt, `UnitType` 1).
+/// values, `notes/content/units/unit-folders.md`: 60.6 × 9.7 m, 950 t, 16 kt, `UnitType` 1).
 pub fn stand_in_escort_class() -> UnitClass {
     let mut ship = ShipParams::default();
     ship.hull.length = 60.6;
@@ -659,7 +659,7 @@ pub fn stand_in_escort_class() -> UnitClass {
     }
 }
 
-/// `UnitType` code of a corvette (`notes/content/units.md`, "Unit type codes").
+/// `UnitType` code of a corvette (`notes/content/units/unit-folders.md`, "Unit type codes").
 const CORVETTE: i32 = 1;
 
 /// The slice escort's class from the data: [`SLICE_ESCORT_CLASS`]; in a data set without

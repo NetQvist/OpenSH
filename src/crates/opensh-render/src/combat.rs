@@ -1,4 +1,4 @@
-//! Gunfire and air combat on screen (`documentation/rendering.md`, "Gunfire and air combat"):
+//! Gunfire and air combat on screen (`documentation/rendering/gunfire.md`, "Gunfire and air combat"):
 //! muzzle flashes with their smoke, shell tracers and trails, shell splashes on the sea,
 //! flak air bursts, hits, falling bombs and depth charges, aircraft propeller discs, smoking
 //! and burning aircraft, and aircraft crashing into the sea.

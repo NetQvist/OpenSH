@@ -1,5 +1,5 @@
 //! Runtime text of the menu strings: printf-style placeholders and line breaks
-//! (`notes/formats/menu-ini.md`, "Text at run time").
+//! (`notes/formats/menu-ini/items.md`, "Text at run time").
 //!
 //! The string tables hold templates such as `Realism %d%%` or `%s||%s`; the original fills
 //! them at run time. The specifiers used by the data (stock, OAE, GWX) are a small printf

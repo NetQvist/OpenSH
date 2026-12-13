@@ -1,4 +1,4 @@
-//! Hazards and aftermath (owner: damage; design in `documentation/simulation.md`, "Hazards
+//! Hazards and aftermath (owner: damage; design in `documentation/simulation/hazards.md`, "Hazards
 //! and aftermath"): the data's minefields and anti-submarine nets acting on boats, and the
 //! lifeboats and men in the water a sinking ship leaves.
 //!

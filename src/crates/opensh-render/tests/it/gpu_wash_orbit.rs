@@ -1,5 +1,5 @@
 //! Regression for the hull wash staying put when only the camera moves
-//! (`documentation/rendering.md`, "Effects", "Wakes", "Hull wash"): a fixed hull, the camera
+//! (`documentation/rendering/effects.md`, "Effects", "Wakes", "Hull wash"): a fixed hull, the camera
 //! orbiting it at several yaws and pitches. In every view the white water sits on the
 //! hull's waterline (points just outboard of it, a little above the sea, turn white), not
 //! lying out on the sea beside it, never over the hull (its deck stays dark seen from

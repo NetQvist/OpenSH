@@ -90,7 +90,7 @@ if let Some(c) = creaks.update(dt, &HullState { depth, depth_rate, damage }) { s
 
 `opensh_audio::limit::OneShotLimiter` gates every one-shot the game starts for an event
 (`GameAudio::play_cue`), before it reaches the mixer; the mixer's voice cap stays behind it.
-A ship's light flak fires several rounds a second per mount (`documentation/simulation.md`,
+A ship's light flak fires several rounds a second per mount (`documentation/simulation/guns.md`,
 "Guns": up to 90 rounds in one second from one ship), and each round was a voice: an OAE
 Tribal engaging the surfaced boat at 900 m started 21 voices a second, 205 sounding at once
 with the old mapping (every ship gun the big gun's long report), far over the mixer's 96, so
@@ -121,7 +121,7 @@ Every main-gun round keeps its report (stock 46, OAE 91, GWX 68 in the 90 s).
 ### Gun reports
 
 Each gun sounds the table's report of its own muzzle effect (`wpn_Cannon` `Fire.effect`,
-*data*; `notes/formats/sim.md`): the table names effect sounds `Particles.P<nn>_<effect>`,
+*data*; `notes/formats/sim/README.md`): the table names effect sounds `Particles.P<nn>_<effect>`,
 so `sound_map::particle_sounds` maps the effect name to the record (light flak
 `$MGun_muzzle_flash` → `P02`, 3- to 8-inch guns `$Gun_muzzle_flash` → `P09`, battleship
 turrets `$Big_muzzle_flash` → `P03`, GWX's `P27_$MGunBr_muzzle_flash`, the mods' air-raid
@@ -168,7 +168,7 @@ looping, one per ship class; Likely the distant/combined noise of the ship).
 
 | Game event | Table names (and how to drive them) |
 |------------|-------------------------------------|
-| Own boat engines by shaft revolutions | One loop at a time by the simulation's engine state (`PlayerView::on_diesels`): `…Engine.DieselEx` (diesels, outside or on the bridge or inside), `…Engine.DieselUw` (diesels, camera under water, × 0.9), `…Engine.ElectricEx` (motors). Pitch 0.45 + 0.55 × revolutions share of the plant's `eng_rpm` (0.67 at Ahead Slow, 1 at full), volume 0.90 → 0.98, cut out under 3 rpm; outside above water fading to 0 as the tower goes under; inside × 0.86, muffled (occlusion 0.5). Diesels ↔ motors switch at once (0.02 s). `sound_map::OwnBoat`; the owner's account `notes/observed/engine-sounds.md`. |
+| Own boat engines by shaft revolutions | One loop at a time by the simulation's engine state (`PlayerView::on_diesels`): `…Engine.DieselEx` (diesels, outside or on the bridge or inside), `…Engine.DieselUw` (diesels, camera under water, × 0.9), `…Engine.ElectricEx` (motors). Pitch 0.45 + 0.55 × revolutions share of the plant's `eng_rpm` (0.67 at Ahead Slow, 1 at full), volume 0.90 → 0.98, cut out under 3 rpm; outside above water fading to 0 as the tower goes under; inside × 0.86, muffled (occlusion 0.5). Diesels ↔ motors switch at once (0.02 s). `sound_map::OwnBoat`; the owner's account `notes/observed/presentation/engine-sounds.md`. |
 | Own propeller, wake and wave lap | `Submarine.UB9.Propeller` with the engine loop's pitch and volume; `Submarine.Shipwake` by speed, fading by keel depth to 0 at 6 m; `Submarine.WaveLap` under 5 rpm and above 7 m keel depth, louder the shallower. |
 | Other ships | `Ship.<class>.Engine`, `.Propeller`, `.Shipwake` (3D loops with the table's radii, `Play` = 1: start with the unit); `Ship.<class>._hyd` (or `Ship._hyd_propeller_4/_5` as generic) at the hydrophone; `Ship.<class>._mix`. Unknown classes: fall back to a class of similar size. |
 | Diving / surfacing | `Submarine.DiveSiren` (alarm), `Submarine.DiveSequence`, `Submarine.DiveIn`, `Submarine.ToSurface`, `Submarine.TanksFlood`, `Submarine.TanksBlow`. |
@@ -183,14 +183,14 @@ looping, one per ship class; Likely the distant/combined noise of the ship).
 | Gunfire and shells | `Particles.P02_$MGun_muzzle_flash`, `P03_$Big_muzzle_flash`, `P09_$Gun_muzzle_flash` (guns firing), `Weapons.ShellNoise` / `BigShellNoise` (incoming shell, 3D loop), `P01`/`P08` shell water explosions, `P06` splinter, `P10` shell fire explosion, `P04_@Bulet_spark` (+ unreferenced numbered variants). |
 | Aircraft | `Air.<type>.Engine` (3D loop), `.EngineDmg` when damaged, `Air.JU87Stuka.Siren`; bombs: `Particles.P17_@ref_bomb_explosion`, crash: `P12`/`P13`; hedgehog `P20`. |
 | Collisions | `Collisions.ShipImpact`, `Collisions.AntiSubmarineNet_ext` / `_int`. |
-| Officers' voice lines | Not in the table: `SpeechIndex` over `data/Sound/Speech/<set>/` (9 sets; `Speech_En/` likewise). Roles: `SoM` sonar man (`SO` in the message log, e.g. "Sound contact" + bearing read as digits, last digit `_end`: `SpeechIndex::number_lines`), `WeO` weapons officer (`WE`), `ChE` chief engineer (`CE`), `NaO` navigator, `RaM` radio man, `WaO` watch officer. Mood letter `K`/`P`/`S` (Likely calm / pressed / silent running). Played through `SpeechPlayer` ("Crew speech"); which report says what: `documentation/game.md` "Sound" and the game's `speech.rs`. Crowd sounds (`Cheers01` …) via `SpeechIndex::crowd`. Files at the folder root (OAE/GWX, 2 lines) form the pseudo set `SHARED_SET` (0), tried after the numbered sets. The voice language picks one folder (`audio::speech_index`): a language whose folder the data lacks has **no** voice lines (OAE has German only: English chosen = silence, no fallback); the option stays as the data's menu has it, the default is `en` (`Main.cfg` `VoicesLanguage=0` is index 0 of `Localization.cfg` `[Speech]` = English). |
+| Officers' voice lines | Not in the table: `SpeechIndex` over `data/Sound/Speech/<set>/` (9 sets; `Speech_En/` likewise). Roles: `SoM` sonar man (`SO` in the message log, e.g. "Sound contact" + bearing read as digits, last digit `_end`: `SpeechIndex::number_lines`), `WeO` weapons officer (`WE`), `ChE` chief engineer (`CE`), `NaO` navigator, `RaM` radio man, `WaO` watch officer. Mood letter `K`/`P`/`S` (Likely calm / pressed / silent running). Played through `SpeechPlayer` ("Crew speech"); which report says what: `documentation/game/sound.md` "Sound" and the game's `speech.rs`. Crowd sounds (`Cheers01` …) via `SpeechIndex::crowd`. Files at the folder root (OAE/GWX, 2 lines) form the pseudo set `SHARED_SET` (0), tried after the numbered sets. The voice language picks one folder (`audio::speech_index`): a language whose folder the data lacks has **no** voice lines (OAE has German only: English chosen = silence, no fallback); the option stays as the data's menu has it, the default is `en` (`Main.cfg` `VoicesLanguage=0` is index 0 of `Localization.cfg` `[Speech]` = English). |
 | Ambience by weather and view | Surface/bridge: `Ambient.OceanSkyline` (or `…Light` in calm sea), `Ambient.Wind` (volume by wind speed), `Ambient.Rain` / `Ambient.RainLocal` when raining, thunder `Particles.P21..P24_@Lightning0n` with lightning; an unreferenced `Wave Bad Weather` file exists for storms. Under water camera: `Ambient.Underwater`. Inside: `Ambient.Interior`, radio room `Ambient.RadioRoom`, sound station `Ambient.Hydrophone`, `Interior.Clock`. Harbour: `Ambient.Harbour`, `Ambient.SantierSub` (yard), `Animations.*` (crowd, band, tools), `Animations.Seagulls.Seagull` (`random_variant` over `Seagull_0..6`), `Ambient.ShipSirens.ShipSiren`. Cross-fade beds over 1-2 s when the view changes; inside the hull set `Environment::exterior_cutoff_hz` ≈ 900 Hz. |
 | Interface | `Menu.Click`, `Confirm`, `Back`, `Scroll`, `Check_ON/OFF`, `TypeWriter`, `Arrows_*`, `Snd_Mute/UnMute`; TDC dials `Menu.TDC.*`; periscope `Menu.Periscope.Move/RotClick*/Chrono`. |
 | Music | `Menu.Music.Track1` (menu, a looping Vorbis file: `MusicPlayer::play_file`); in a mission `MusicPlayer` over `Music/music.cfg` (`notes/formats/music-cfg.md`): 8 situations (`Situation`: Begin, Normal, Battle, Tension, HighTension, Victory, Defeat, Joy), set by the game from the simulation. Timing from the config (1 s certainty, 20 s minimum play, 2 s fade; meanings Likely); shuffle (seeded bag, no immediate repeat) is our default; files with `LOOP` in the name repeat until the situation changes (ours); Victory and Defeat skip the minimum play time (ours); placeholder `Empty` tracks and missing files are skipped and a situation with nothing playable keeps the current music. The gramophone is the one MP3 (`data/Sound/Gramophone/`, 109.5 s, `audio.play_stream` or `play_file`); `Music.GramophoneNoise` is its crackle loop (play both while the gramophone runs). |
 
 ## Crew speech
 
-The crew's reports (`notes/content/sound-and-voice.md`, `rules-misc.md`) play through
+The crew's reports (`notes/content/presentation/sound-and-voice.md`, `notes/content/rules/misc.md`) play through
 `speaker::SpeechPlayer`:
 
 ```rust

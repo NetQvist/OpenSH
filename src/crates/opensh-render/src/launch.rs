@@ -1,4 +1,4 @@
-//! Torpedo launches seen under water (`documentation/rendering.md`, "Torpedo launches"):
+//! Torpedo launches seen under water (`documentation/rendering/moving-parts.md`, "Torpedo launches"):
 //! the puff of air at the tube mouth growing into a burst of bubbles, and the stream of
 //! bubbles the torpedo leaves from its tail back to the mouth as it leaves the tube slanted
 //! a little upward.
@@ -8,14 +8,14 @@
 //! bubble is a closed-form function of the launch's age and seeded random numbers.
 //!
 //! Timeline (observed by an agent playing the original stock game, 2026-12-13,
-//! `notes/observed/torpedo-camera.md`, from a camera ahead of and below the bow looking
+//! `notes/observed/combat/torpedo-camera.md`, from a camera ahead of and below the bow looking
 //! back): at 0 s a small bright white patch at the mouth, at 0.25 s a puff, at 0.5 s a burst
 //! of bubbles spreading from it; at 0.75 s the torpedo's nose pushes out, slanted upward; at
 //! 1.0–1.25 s the whole torpedo is out with a white stream from its tail back to the mouth;
 //! by 1.5–2 s a long white trail stands from the mouth up and away, slowly thinning. The
 //! sizes, speeds and times below are *our fit* to those pictures. The data names a particle
 //! effect for the launch (`wpn_SubTorpedoSys.eject_effect`, the library's `torpedo_eject`
-//! generator, `notes/formats/sim.md`); its parameters are not read yet.
+//! generator, `notes/formats/sim/README.md`); its parameters are not read yet.
 
 use std::f32::consts::TAU;
 

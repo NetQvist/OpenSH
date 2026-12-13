@@ -1,4 +1,4 @@
-//! Terrain pass (`documentation/rendering.md`, "Terrain"): the caller's height tiles, drawn
+//! Terrain pass (`documentation/rendering/terrain.md`, "Terrain"): the caller's height tiles, drawn
 //! inside the forward pass after opaque and masked geometry and before the ocean (same MSAA
 //! targets and depth buffer), one draw per visible tile.
 //!

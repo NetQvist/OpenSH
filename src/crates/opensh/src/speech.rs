@@ -1,6 +1,6 @@
 //! The crew's reports: what an officer says for a game event, as message text and as voice
-//! lines from one description (`documentation/game.md` "Event log" and "Sound",
-//! `notes/content/sound-and-voice.md`).
+//! lines from one description (`documentation/game/event-log.md` "Event log" and "Sound",
+//! `notes/content/presentation/sound-and-voice.md`).
 //!
 //! A [`Report`] is one thing the crew tells the captain. From it come:
 //! - the log line ([`Report::text`]): the data's string (menu text id, `crate::messages`)
@@ -123,7 +123,7 @@ impl Role {
         }
     }
 
-    /// The officer's code in the event log (`notes/observed/video1-message-log.md`).
+    /// The officer's code in the event log (`notes/observed/reference/video1-message-log.md`).
     pub fn log_code(self) -> &'static str {
         match self {
             Self::ChiefEngineer => "CE",
@@ -829,7 +829,7 @@ pub fn whole_degrees(radians: f64) -> u32 {
 ///
 /// "Periscope depth" only for the periscope-depth order itself, which orders exactly the
 /// boat's `PeriscopeDepth`; a depth clicked on the dial near it (11.6, 12.4 m) is repeated
-/// as a depth in metres (the owner, 2026-12-13, `notes/observed/dive-sequence.md`).
+/// as a depth in metres (the owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`).
 pub fn depth_order(ordered: f64, p: &PlayerView) -> Report {
     const EPSILON: f64 = 0.5;
     /// The periscope-depth key orders the data's value exactly (`controls`).

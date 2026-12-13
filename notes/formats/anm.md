@@ -5,9 +5,9 @@
 | **Status** | Container Confirmed; track layouts Confirmed (sizes) / Likely (meaning) |
 | **Provenance** | Byte inspection of every `.anm` in `assets/{stock,oae,gwx}/data` and of the animation records inside `.dat` files (2026-12-11); quaternion, pivot and node-name rules from comparing the decoded tracks with the nodes they drive (OpenSH reader, 2026-12-11). |
 | **Files** | `.anm` stock 18 / OAE 28 / GWX 30. The same track records occur in `.dat` files (stock: 1407 position, 1498 rotation, 1508 transform, 486 morph tracks over `.anm` + `.dat`). |
-| **OpenSH parser** | `opensh-formats::container` (framing), `opensh-formats::scene` (records), `opensh-formats::controllers` (typed `AnimationObject` and track bodies); consumer `opensh-assets::anim` (clips in the engine frame, sampling, binding to model nodes, poses; `documentation/animation.md`); real-data test `opensh-assets/tests/it/real_anim.rs` (see "OpenSH reader check") |
+| **OpenSH parser** | `opensh-formats::container` (framing), `opensh-formats::scene` (records), `opensh-formats::controllers` (typed `AnimationObject` and track bodies); consumer `opensh-assets::anim` (clips in the engine frame, sampling, binding to model nodes, poses; `documentation/rendering/animation.md`); real-data test `opensh-assets/tests/it/real_anim.rs` (see "OpenSH reader check") |
 
-Container and the type-10/type-6 controller pair: see [dat.md](dat.md). `.anm` files use
+Container and the type-10/type-6 controller pair: see [dat/README.md](dat/README.md). `.anm` files use
 signature variant `0x01000002` (stock 18/18), usually without type-0 markers.
 
 ## Layout
@@ -50,7 +50,7 @@ morph track of all three sets starts at time 0 (OpenSH reader check).
 Kind-2 keys are `(x, y, z, w)` with the identity `(0, 0, 0, 1)` (the rest key of untouched nodes),
 and they are the **conjugate** of the node rotation matrix: with `M(q)` the usual right-handed
 rotation of a unit quaternion, `original_rotation(r) = M(conj q)` for a node's Euler angles `r`
-(`dat.md`). Evidence: a single-axis rest angle of −10° about x (rotation `(−0.1745, 0, 0)`) comes
+(`dat/README.md`). Evidence: a single-axis rest angle of −10° about x (rotation `(−0.1745, 0, 0)`) comes
 with the key `(−0.0872, 0, 0, 0.9962)`; over all stock tracks the first rotation key equals the
 transform track's rest angles under this rule in 855 of 1036 tracks (the others are crew
 animations that start away from the rest pose). Engine conversion: `(x, y, −z, w)`
@@ -59,7 +59,7 @@ animations that start away from the rest pose). Engine conversion: `(x, y, −z,
 ### Pivots: the first twelve floats of a transform track (Likely, 2026-12-11)
 With `T(v)` a translation, `R(a)` the node rotation of Euler angles `a`, `t`/`r` the track's rest
 translation/rotation and `p, pr, q, qr` the four leading float triples, the node's stored local
-transform (as in `dat.md`) equals
+transform (as in `dat/README.md`) equals
 
 ```
 T(q) · R(qr) · T(t) · R(r) · T(p) · R(pr)
@@ -137,13 +137,13 @@ The head file's `FacialExpression` controller names the expression clips and the
 ### Tracks on nodes (Confirmed for the tube doors, 2026-12-13)
 Some transform tracks (kind 4) target a scene node directly and no `AnimationObject` binds
 them: their position and rotation key tracks (kinds 1 and 2) target the transform track as
-usual. The boats' torpedo-tube doors move this way ([dat.md](dat.md), "Torpedo-tube
+usual. The boats' torpedo-tube doors move this way ([dat/README.md](dat/README.md), "Torpedo-tube
 doors"); the clip is the tracks' own time span (5.0 s on every boat). These are among the
 "not referenced by any binding" tracks of the reader check below.
 
 ## Controller classes in `.anm`
 
-The only named class in `.anm` is `AnimationObject` (stock 403 bodies, OAE 537, GWX 455; type-10 target 0); the track controllers have an empty class name and subtypes 1, 2, 4, 5 (stock 999/999/999/403). None of these bodies is a property tree (0 of 3803 stock `.anm` bodies), so the grammar and schemas in [controllers.md](controllers.md) do not apply; `AnimationObject` also occurs in `.dat` (stock 24). The other non-tree bodies, `LipsSyncMng` (lip-sync keys, layout in controllers.md) and `StateMachineClass`, occur only in `.dat`/`.sim`.
+The only named class in `.anm` is `AnimationObject` (stock 403 bodies, OAE 537, GWX 455; type-10 target 0); the track controllers have an empty class name and subtypes 1, 2, 4, 5 (stock 999/999/999/403). None of these bodies is a property tree (0 of 3803 stock `.anm` bodies), so the grammar and schemas in [controllers/README.md](controllers/README.md) do not apply; `AnimationObject` also occurs in `.dat` (stock 24). The other non-tree bodies, `LipsSyncMng` (lip-sync keys, layout in controllers/README.md) and `StateMachineClass`, occur only in `.dat`/`.sim`.
 
 ## What drives which clip (2026-12-11)
 

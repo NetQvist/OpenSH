@@ -1,8 +1,8 @@
-//! What a sinking ship needs from the data (`documentation/rendering.md`, "Sinking ships"),
+//! What a sinking ship needs from the data (`documentation/rendering/sinking.md`, "Sinking ships"),
 //! shared by the game and the viewer's `--sink`:
 //!
 //! - **Hull halves**: ship models carry hidden fore and aft hull meshes (`<hull>_F`,
-//!   `<hull>_B`, `notes/formats/dat.md`, "Hidden hull halves") that the model builder
+//!   `<hull>_B`, `notes/formats/dat/unit-assembly.md`, "Hidden hull halves") that the model builder
 //!   skips; [`load_halves`] builds them from the unit's file with the model's materials, and
 //!   [`break_z`] says where they meet.
 //! - **Debris**: the debris library's roots (`data/Library/debris.dat`), one kind each
@@ -175,7 +175,7 @@ pub fn debris_models(vfs: &Vfs, cache: &mut AssetCache) -> Vec<Model> {
 }
 
 /// `BitmapParticles[index]` of the particle library's generator `effect`: its material
-/// and its `Blending` value (`notes/formats/controllers.md`).
+/// and its `Blending` value (`notes/formats/controllers/README.md`).
 fn bitmap_particle(
     vfs: &Vfs,
     cache: &mut AssetCache,
@@ -198,7 +198,7 @@ fn bitmap_particle(
 
 /// How a bitmap particle's `Blending` value draws its texture: 1 adds it (the additive
 /// fire, flash and spray sprites, their textures named `*_add`), 0 blends it by the
-/// texture's alpha (smoke, bubbles, oil; `notes/formats/controllers.md`, "Blending").
+/// texture's alpha (smoke, bubbles, oil; `notes/formats/controllers/README.md`, "Blending").
 /// Other values are unknown (`None`).
 pub fn sprite_alpha_of_blending(blending: i32) -> Option<SpriteAlpha> {
     match blending {

@@ -1,0 +1,164 @@
+# 2D interface: runtime state, screens and the front end
+
+## Runtime state (`state`)
+`UiState` holds everything the data does not: `set_visible`, `set_enabled`,
+`set_selected` (check boxes, radio groups via `IdGroup`), `set_value` (bitmap-array frame),
+`set_text` (replaces an item's string; use `format::format` for templates), `set_rows` /
+`select_row` (lists and selectors), `set_slider` (0..1), `set_angle` (degrees clockwise,
+`Display=5` items), `set_scroll`, `tick(dt)` (ticker). Input:
+`pointer_moved/pressed/released`, `wheel`, `text_input`, `key` with `DrawList::placed`;
+they return `UiEvent`s (`Clicked`, `Toggled`, `Selected{item,row}`, `Scrolled`,
+`DialTurned{item,degrees}`, `SliderChanged{item,fraction}`, `TextEdited`,
+`TextSubmitted`). `state::modal_groups` lists a page's pop-up groups (hidden by
+`hide_modal_groups`). Needles: `dials::load(vfs)` gives each dial's needle item and
+`DialDef::angle(value)`. A turned item becomes one `DrawCmd::Rotated` (the crop mapped
+onto the item's rectangle, cut like the unturned image, turned clockwise about
+`draw::rotation_pivot`, the rectangle's centre: the layout has no other pivot, the art is
+centred on its hub); both backends turn it while drawing, from the item's own texture: the
+GPU per pixel (`opensh_render::UiCommand::Rotated`, `rendering/ui-backend.md`, "2D interface"), the
+CPU raster with the same math, so they agree at every angle (`gpu_ui_matches_cpu_raster`).
+No rotated copies exist and the angle is continuous (no steps). A GPU-only interface (the
+game's HUD) uploads only the textures a frame draws (`GpuUi::upload_ids` with
+`gpu::textures_of`), each once with its mips, and then frees the CPU pixels of the uploaded
+file images (`release_pixels(|id| gpu.is_uploaded(id))`); `GpuUi::bytes` is what its GPU
+copies hold.
+
+## Screens and the front end (`screens`)
+A small retained state machine. A `Screen` names its pages (back to front), fills its
+state on `enter`, reacts to `UiEvent`s and returns a `Nav` (`Stay`, `Push`, `Pop`,
+`Replace`, `Ask(Dialog)`); actions for the game go out through `ScreenCtx::emit`.
+`ScreenStack` keeps the screens and one message box (`Page message`, centred on the
+viewport, Escape = last answer), routes `Input` (`PointerMoved/Down/Up`, `Wheel`, `Text`,
+`Key`, `Tick`), handles back buttons (`BackB`) and Escape, and draws:
+`stack.handle(&mut ui, input) -> Vec<Action>`, `stack.draw(&mut ui, viewport) -> DrawList`.
+Scripted input: `item_by_text`, `item_named`, `item_rect`, `click_item`, `click_at`,
+`dialog_button`.
+
+`screens::frontend` builds the flow on the original pages, finding items by string id
+(the mods renumber items but keep strings): `MainMenu` (GO TO GAME only while a mission
+runs, EXIT asks "Quit game?"), `SingleMissionMenu` → `SingleMissions` (mission list from
+`data/SingleMissions/<language>/*/*.mis` with title and briefing, boat list = the player
+class from its configuration year to the mission year (ours), "Realism N%", Start) →
+`Realism` (17 switches, presets after "Are you sure?", percentage, descriptions on
+hover, Accept), `Options` (three language selectors) → `Video` (check boxes, particle
+slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB), `Credits` (blank),
+`Stub` page for multiplayer.
+
+`screens::academy`: `AcademyMenu` (`Page NavalAcademy`: the player's name, the five
+course buttons, strings 1350–1354, and the certificate's five result lines, items
+`0x0B000016`..`0x0B00001A` in course order, each the profile's best grade, strings
+1411–1414, or "No exam yet", 1410) → `AcademyCourse` (`Page Academy`: course title,
+Training/Exam radio pair, the course manual `NavalAcademyManual_<en|ge|fr>.log` in pages
+of a heading and up to two paragraphs with Prev/Next, "Results: %s" with the course's
+grade, Start → `StartMission` with the course's `.mis` from
+`data/NavalAcademy/<course>/<language>/<title>/` and `exam: Some(course)` when Exam is
+checked; View Tutorial → `NotAvailable`). The rules (`AcademyRules`: levels, bonus, side
+multipliers from `Basic.cfg`), grades, results and the per-profile certificates
+(`AcademyRecords` in `Settings::academy`) live there too; the game scores the exam
+(`game/front-end.md`, "Naval academy"); `academy::career_bonus` adds `AcademyBonus` to a new
+career's renown when every course is passed.
+
+`screens::museum` (`Page Museum`, `notes/observed/ui/museum.md`): `MuseumCatalog::load` joins
+the roster's class files of `Sea`, `Submarine` and `Air` per country with the unit folders
+that have a model and the `<root>/<Language>Names.cfg` display names; five columns:
+Nationality (`ListNat`, the roster's folder names in their listing order, case-insensitive:
+"RedCross", "Romania", "RSI"; the owner, 2026-12-13), Category (`ListCategory`: Warships,
+Merchants, U-Boats, Aircraft, strings 1437/1436/1435/1438, in that order), Class
+(`ListClass`: warships from battleships down, the auxiliary cruiser after the light
+cruisers, as observed; then by name; `museum::type_rank`), Versions (Year) (`ListVersions`, 1939–1945 inside
+the class's dates) and Info (`InfoScroll`, the unit's museum log in the text language,
+else English). Choosing a row resets the columns to its right. The screen publishes the
+chosen model, equipment date and category (`museum::view()`); the game draws it under the
+page in the `Capture mouse` area (`museum::view_item()`; `museum::cut_hole` opens the
+page's opaque backdrop there and drops that item's translucent quad). Opens on the first
+row of each column (observed: American, Warships, Bogue Escort Carrier; the mods: Albania).
+Classes are grouped by roster folder and listed when their unit folder has a museum log
+(the props without one are not: stock's icebergs; the mods' logged `Environmental` dock,
+tug, barrier and buoys are); `Sea` types below 100 are warships, 100 and up merchants.
+`screens::career` (flow observed by an agent playing the original stock game (2026-12-12), `notes/observed/career/career.md`): CAREER → `Profiles` (`Page
+SetPlayerName`: the profiles list from `Settings.profile.names`, a row puts its name in the
+box, Delete profile asks then removes it, Accept or Enter makes the typed name the current
+profile, emits `SettingsChanged` and opens) `CareerMenu` (`Page career new`: NEW CAREER;
+CONTINUE CAREER, shown only when a save has next orders → `CareerOffice` of the newest such
+save; SAVED CAREER → `LoadCareerPage` (`LoadCareer`: the saves newest first in
+`ListCareer`, their summary in `InfoCareers`, Load Save → office, Delete Save asks, then
+removes the file)). NEW CAREER → `NewCareer` (`Page career main`: year and flotilla
+selectors from `data/Cfg/Flotilla.cfg`, their history texts (strings 260+ and 270+); the
+name box, difficulty and map markers hidden); Start draws the first grid
+(`CareerStart::draw_grid`, from the first row of the month's pool) and replaces the page
+with the office of the unsaved new career (`SavedCareer::new_career`, captain = the
+profile's name). `CareerOffice` (`career menu`: calendar date and weekday, the captain's
+panel with the data's labels (strings 200, 14, 49, 51, 15), rank (strings 170+), renown,
+boat, flotilla; Mission → the next orders' `PatrolStartPage`, Logs → `LogsDesk` (`Page
+logs`: Patrol → `PatrolHistory` (`Page_patrolHist`: patrols list and the report from
+strings 140/141/143); Career, Transfer, PersonalFiles, UboatAcces, Awards → the career
+pages below), Options → `SettingsMenu` (`Page settings menu`: Video, Sound), Return →
+the main menu (`Nav::Root`), UBoat → `Dockyard`, Crew → `BarracksPage`; without a save
+path or a desk the pages are shown as laid out).
+`PatrolStartPage` (`Page Campaign`: the orders text from template string 46 — boat type,
+departure point in degrees and minutes, heading, grid, base — realism and Change Realism;
+Start → `StartCareer(CareerLaunch{start, realism, career, captain})`; a new career has no
+save path yet). `career::load_starts(vfs)` lists every flotilla's dated entries as
+`CareerStart` (year, month, boat class `SSType<version>` from `Basic.cfg`, base, departure
+point in mission metres, heading, the pool's first row and its first grid, renown). The
+saves are read by `SavedCareer::parse` from the folder `set_careers_dir` names.
+
+**Career pages** (`screens::career_desk`). The interface does not depend on
+`opensh-campaign` (the same layer): the game registers a `CareerDesk`
+(`set_career_desk`) that reads the save, answers with plain view models
+(`DockyardView`, `BarracksView`, `LogsView`; answers as `Said`: the data's menu string or
+text) and carries out BUY, the barracks orders and TRANSFER, writing the save. Stills:
+`tools/local/game/career/` (`--menu-script`, the save of the `real_refit` test).
+- `Dockyard` (`Page Uboat`): the six tab radios (`Uboats`, `ConningT`, `Weapons`,
+  `Torpedoes`, `Equip`, `Specials`, header strings 72..77 in `RdType`), the categories in
+  `List`, the items in `ListWeapons`, the selected item's sheet in `RdScroll` (name,
+  price, available from, days in the yard, the refusal), renown in `Renown` (string 1911),
+  the boat picture `Uboat` by type; Confirm (`Validate`) buys, a refusal opens a message
+  box with its text (48 Not enough renown!, 1780, 1967, ...).
+- `BarracksPage` (`Page barracks`): the group radios (strings 82..84), the bottom list
+  (three scroll texts: names, ranks, values; recruits marked `+`, men ashore `-`; a click
+  moves to the next man, *ours*), the man's file in the six lines under it, renown, Enlist,
+  Dismiss and Awards (a pending promotion, else a pending medal). The awards-mode items
+  (strings 1750..1752, the medal and qualification choices) are hidden; the compartment
+  pictures are the layout's.
+- `LogPageScreen`: career history (`Page_CareerHist` `History`: the captain's log),
+  awards (`Page_Awards` `M1..M6` shown for the decorations held), aces (`Page_UboatAces`
+  `FirstScroll` names, `Values(Tones)` tonnage, the captain among them), personal files
+  (`Page_PersFiles` `Files`, one man per page, Prev/Next) and transfer (`Page_Transfer`:
+  the current and the active flotillas on `FT1..FT8`, the refusal in `Status<n>`,
+  Transfer asks, the answer in `Scroll`).
+
+`screens::debrief::Debrief` (`Page final`, the end-of-mission page; `game/patrols.md`,
+"Debriefing"): filled from a `DebriefModel` (title, accomplished, ended, the shown
+objectives with primary flag and state, the six summary numbers, crew at start and end; the
+game builds it from `opensh_sim::mission::debrief::Debriefing`, this crate does not depend on
+the simulation): the mission title
+(item 0x20000008), the summary labels (string 582, item 0x20000001) and values (string 583
+and the crew counts, item 0x20000002), the primary and secondary objectives as
+`name - state` lines (strings 577..581, scroll texts 0x27D50001/2), "Mission completed"
+(33, item 0x20000020) when accomplished; Continue mission (575; hidden once the mission
+ended) → `ResumeGame` and `Pop`; the button written "Return to base" (576) relabelled "Exit
+To Menu" (175) → `Action::EndMission`, `game_running = false`, `Nav::Root(MainMenu)`;
+Escape does Continue while the mission runs, else Exit. The main menu over a running
+mission with a script (`FrontEndData::mission_summary`, the game's current
+`DebriefModel`) opens the page from EXIT GAME instead of the quit question (*ours*: the
+page observed on leaving a mission); without a summary EXIT GAME asks to quit as before.
+
+`Action`s: `StartMission(MissionLaunch{mission, boat, realism})`,
+`StartCareer(CareerLaunch)`, `ResumeGame`, `SettingsChanged(Settings)`, `Quit`,
+`Entered(name)`, `NotAvailable(name)`.
+
+The game creates `FrontEndData { settings, realism, missions, game_running }`
+(`settings::RealismModel` from `opensh_sim::realism::RealismSettings` presets and
+weights, `missions::list_single_missions(vfs, lang)`), then
+`ScreenStack::new(&mut ui, data, Box::new(MainMenu))`, feeds window input and draws with
+`GpuUi::set` each frame. Station and HUD pages use the same pieces without the stack:
+`ui.draw(&pages, viewport, &state, &overrides)` with a `UiState` updated from game state
+(`set_text`, `set_angle` from `dials`, `set_value`, `set_visible`) and the returned
+`UiEvent`s mapped to orders.
+
+Window demo: `cargo run --release -p opensh-ui --example frontend -- --data ../assets/stock`
+(prints the actions). Real-data flow test, 15 screenshots per data set in
+`tools/local/ui-flow/<set>-NN-<step>.png`:
+`cargo test -p opensh-ui --release --test real_ui_flow -- --ignored --nocapture`
+(stock 10, OAE 7, GWX 57 missions; Normal realism 29/32/36 %).

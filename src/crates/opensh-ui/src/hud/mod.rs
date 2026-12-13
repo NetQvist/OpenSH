@@ -1,4 +1,4 @@
-//! The in-game HUD and the station pages, bound to game state (`documentation/ui.md`,
+//! The in-game HUD and the station pages, bound to game state (`documentation/ui/hud.md`,
 //! "HUD and stations").
 //!
 //! The game fills a [`HudModel`] once per frame and hands it to [`Hud::update`], draws
@@ -103,7 +103,7 @@ pub const HUD_PAGE: &str = "Page layout";
 pub const MANUAL_PAGE: &str = "Page recognition manual";
 
 /// Orange of the newest log line and of changing readouts (the layout's highlight
-/// orange `0xE26522`, `menu-ini.md`).
+/// orange `0xE26522`, `notes/formats/menu-ini/README.md`).
 const ORANGE: [u8; 4] = [0xE2, 0x65, 0x22, 0xFF];
 
 /// Metres per second in a knot. The speed dial's `RealVal=0,10.3` is in m/s: its face
@@ -447,7 +447,7 @@ pub struct Hud {
 }
 
 /// How long the station title stays up after a change of station (seconds). Observed in
-/// the owner's screenshots of the original stock game (2026-12-11, `notes/observed/hud.md`):
+/// the owner's screenshots of the original stock game (2026-12-11, `notes/observed/ui/hud.md`):
 /// the title is there on the first shot after each switch and gone 3 to 5 s later, on every
 /// station; OpenSH takes 4 s and hides it at once (a fade was not seen; open). It shares
 /// the top-left corner with the launched-torpedo icons and the mods' chart tabs.
@@ -2132,12 +2132,12 @@ fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
             m.ordered_speed.map(|s| s.abs() * MS_PER_KNOT),
         ),
         // The answering needle (`CrtVal`) at the engine room's answer, the order handle
-        // (`NewVal`) at the order (`notes/observed/orders.md`).
+        // (`NewVal`) at the order (`notes/observed/handling/orders.md`).
         DialKind::Throttle => (
             Some(telegraph_value(m.answered_telegraph)),
             Some(telegraph_value(m.telegraph)),
         ),
-        // The dial's values are port-positive (`notes/formats/menu-ini.md`, Rudder).
+        // The dial's values are port-positive (`notes/formats/menu-ini/README.md`, Rudder).
         DialKind::Rudder => (Some(-m.rudder), m.ordered_rudder.map(|r| -r)),
         DialKind::Compass => (Some(m.heading), m.ordered_course),
         DialKind::ChronoSec => (Some(m.chronometer.rem_euclid(60.0)), None),

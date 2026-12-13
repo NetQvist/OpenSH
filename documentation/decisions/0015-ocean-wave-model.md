@@ -12,21 +12,21 @@ If simulation and renderer used two different wave models, the boat would ride w
 player cannot see. The original gives only weather inputs; its sea-surface parameters
 belong to its own renderer:
 - Missions set `WindSpeed` (m/s, 0..15) and `WindHeading` (degrees; whether "from" or "to"
-  is not established) (`notes/formats/mis.md`, `notes/manual/mission-editor-mission-parameters.md`).
+  is not established) (`notes/formats/mis/README.md`, `notes/manual/mission-editor/mission-parameters.md`).
 - `EnvSim.Wind.WavesProperties[4]` holds four wind bands keyed by `WindSpeed` 0..15. Each
   band carries render constants of the original's water shader: vertical `Scale.Y` 0..0.33,
   `BumpScale`, `FresnelCoef`, `SeaSpeed`, `LargeWaves*`, `ReflIntensity`, `WindCoef`
-  (`notes/formats/controllers.md`; per-band values not yet tabulated).
+  (`notes/formats/controllers/README.md`; per-band values not yet tabulated).
 - `Sim.cfg [Mech] Waves amplitude` (stock 0.5, OAE 0.7, GWX 0.5) scales the wave motion
   applied to ships (Likely). The `Waves factor` keys scale how sea state affects each
-  sensor (`notes/content/rules-sim.md`).
+  sensor (`notes/content/rules/sim.md`).
 
 Observation agrees with a physical spectrum at the default wind. At the editor's default
 5 m/s, a fully developed sea has peak wavelength 22 m and `H_s` 0.56 m. The original's
 calm sea shows a 10–30 m swell well under a metre high (owner's screenshots of the
-original, 2026-12-11, `notes/observed/environment.md`).
+original, 2026-12-11, `notes/observed/presentation/environment.md`).
 Its storm shows waves above an escort's bridge (owner's screenshots of the original,
-2026-12-11, install not recorded, `notes/observed/storm.md`); at 15 m/s
+2026-12-11, install not recorded, `notes/observed/presentation/storm.md`); at 15 m/s
 `H_s` is 5 m, so the highest waves reach about 10 m. This is a consistency check only; no
 parameter was fitted to it.
 

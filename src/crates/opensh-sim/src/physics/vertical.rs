@@ -1,5 +1,5 @@
 //! The submarine's vertical plane: buoyancy, ballast, planes-set pitch and HP air
-//! (`documentation/physics-review-submarine.md` items 1 and 2; `documentation/simulation.md`,
+//! (`documentation/simulation/physics-review-submarine.md` items 1 and 2; `documentation/simulation/physics.md`,
 //! "Physics").
 //!
 //! Forces are written as masses (kg-equivalent weight, + = up). The boat floats on its
@@ -21,7 +21,7 @@ const DEG: f64 = PI / 180.0;
 pub const WATER_DENSITY: f64 = 1025.0;
 /// Reference depth (m below the surfaced trim) at which the deck goes under and the reserve
 /// above water is gone. *Historical*: Type VIIC about 1.3 m from the surfaced waterline to
-/// the deck (`physics-review-submarine.md` item 1).
+/// the deck (`documentation/simulation/physics-review-submarine.md` item 1).
 pub const AWASH_DEPTH: f64 = 1.3;
 /// Reserve buoyancy as a share of the surfaced mass when the class has no submerged mass.
 /// *Historical*: Type VIIC 104 t on 769 t.
@@ -30,16 +30,16 @@ pub const RESERVE_SHARE: f64 = 0.135;
 /// (18°). Observed (2026-12-12): a stock Type VIIC at flank (7.6 kt) changes depth at
 /// about 1.2 m/s in a normal dive, a crash dive and coming up, `u·sin γ` with γ about 18°,
 /// while the hull in the external side view is pitched only 11-13°
-/// (`notes/observed/diving.md`): the boat's path is steeper than her hull ([`hull_pitch`]).
+/// (`notes/observed/handling/diving.md`): the boat's path is steeper than her hull ([`hull_pitch`]).
 pub const PATH_CAP: f64 = 18.0 * DEG;
 /// Fastest vertical speed the depth helmsman orders (m/s), whatever the speed: a fast boat
-/// glides at a flatter path. Observed (2026-12-12, `notes/observed/diving.md`): 1.2-1.24 m/s
+/// glides at a flatter path. Observed (2026-12-12, `notes/observed/handling/diving.md`): 1.2-1.24 m/s
 /// in every dive, crash dive and rise of a stock Type VIIC; *tuning* above 7.6 kt, where
 /// nothing is observed, so that a dive from the surface still on the diesels (the owner,
-/// 2026-12-13, `notes/observed/dive-sequence.md`) does not gather a faster rate than the
+/// 2026-12-13, `notes/observed/handling/dive-sequence.md`) does not gather a faster rate than the
 /// observed curves allow (maintain depth pressed at 10 and 23 m in a dive from the surface
-/// at flank, `handling-response.md`); 1.28 brings the agent's rise from 145 m within its
-/// observed series (`diving.md`; 1.25 left it 3.3 m behind at 122 s, 2026-12-13).
+/// at flank, `notes/observed/handling/handling-response.md`); 1.28 brings the agent's rise from 145 m within its
+/// observed series (`notes/observed/handling/diving.md`; 1.25 left it 3.3 m behind at 122 s, 2026-12-13).
 pub const MAX_DEPTH_RATE: f64 = 1.28;
 
 /// Largest bow-down hull angle in a normal dive (12°). *Historical*: "12-15° down
@@ -68,15 +68,15 @@ pub const AFLOAT_PITCH_MAX: f64 = 10.0 * DEG;
 /// planes' authority (plane health × diving crew); the hull's pitch changes no faster.
 /// Observed (2026-12-12): once the planes answer, a VIIC going down at 1.2 m/s turns
 /// round to 1.2 m/s up in about 20 s, and the hull went from 11-12° down to 6° down
-/// within 5 s (`notes/observed/diving.md`; was a 1.5°/s *guess*).
+/// within 5 s (`notes/observed/handling/diving.md`; was a 1.5°/s *guess*).
 pub const PITCH_RATE: f64 = 2.0 * DEG;
 /// Share of the planes' full pitch-rate deceleration the depth helmsman counts on when he
 /// checks the boat before the ordered depth. *Tuning* (no overshoot past the depth).
 pub const BRAKE_SHARE: f64 = 0.35;
 /// The same share when he levels off a crash dive at [`crash_level`]: later and harder.
 /// *Tuning* to the owner's runs on the stock game at 1×, default realism, Type VIIC,
-/// 2026-12-12 (`notes/observed/handling-response.md`): the crash dive stops at 58-61 m, yet
-/// a periscope-depth order given at 58 m in the agent's run (`diving.md`) found her still
+/// 2026-12-12 (`notes/observed/handling/handling-response.md`): the crash dive stops at 58-61 m, yet
+/// a periscope-depth order given at 58 m in the agent's run (`notes/observed/handling/diving.md`) found her still
 /// going down at about 1 m/s (7 m further down).
 pub const CRASH_BRAKE_SHARE: f64 = 1.0;
 /// The pitch rate never drops below this share of [`PITCH_RATE`] (a damaged plane or a
@@ -106,16 +106,16 @@ pub const NEGATIVE_BLOW_TIME: f64 = 10.0;
 /// other boats scale it with their main ballast over `ManBT_flood_speed`
 /// ([`SubmarineHandling::flood_time`](super::handling::SubmarineHandling::flood_time)).
 /// *Tuning* (2026-12-13, with the owner's filling curve) to the owner's runs on the stock
-/// game at 1×, default realism, Type VIIC, 2026-12-12 (`notes/observed/handling-response.md`:
+/// game at 1×, default realism, Type VIIC, 2026-12-12 (`notes/observed/handling/handling-response.md`:
 /// crash-diving from 10 kn awash after about 15 s, fully under after about 25 s) and the
-/// agent's crash dive from 10 kt (`notes/observed/diving.md`). The owner's reading of the
-/// data (2026-12-13, `notes/observed/dive-sequence.md`: the OAE VIIC "about 12 s at full
+/// agent's crash dive from 10 kt (`notes/observed/handling/diving.md`). The owner's reading of the
+/// data (2026-12-13, `notes/observed/handling/dive-sequence.md`: the OAE VIIC "about 12 s at full
 /// rate") would be 10.4 s here; that leaves the VIIC's crash dives far too slow (awash
 /// 28 s), open. Was 13 s (the mean rate, before the filling curve), 10 s before that.
 pub const FLOOD_TIME: f64 = 5.72;
 /// Time to blow the main tanks with HP air down to [`EXHAUST_SHARE`] at the surface (s).
 /// Observed (2026-12-12): a VIIC at periscope depth stopped and ordered up rises only
-/// about 3 m per 10 s (12, 9, 6 m at 10, 20, 30 s; `notes/observed/orders.md`); was a
+/// about 3 m per 10 s (12, 9, 6 m at 10, 20, 30 s; `notes/observed/handling/orders.md`); was a
 /// 20 s *tuning*.
 pub const AIR_BLOW_TIME: f64 = 60.0;
 /// The HP-air blow stops at this flooded share; the diesel exhaust (low-pressure blower)
@@ -136,7 +136,7 @@ pub const BLOW_DEPTH: f64 = 6.0;
 /// ... or at once when the planes give less than this rise (m/s) or the boat sinks faster.
 pub const BLOW_PLANE_RATE: f64 = 0.2;
 /// Trim and bilge pumping rate at the surface (kg/s). *Historical*: Type VIIC ballast pump
-/// 30-80 m³/h, trim pump 18-21.5 m³/h (`physics-review-submarine.md` item 2); about
+/// 30-80 m³/h, trim pump 18-21.5 m³/h (`documentation/simulation/physics-review-submarine.md` item 2); about
 /// 55 m³/h.
 pub const PUMP_RATE: f64 = 15.0;
 /// Depth (m) at which the pumps no longer work against the sea pressure. *Tuning.*
@@ -147,12 +147,12 @@ pub const TRIM_CAPACITY: f64 = 0.015;
 /// Rate of flooding the trim/compensating tanks through their valves (kg/s). *Guess*
 /// (gravity flooding is much quicker than pumping out).
 pub const TRIM_FLOOD_RATE: f64 = 100.0;
-/// Suction coefficient C_s. *Tuning* (`physics-review-submarine.md` item 8).
+/// Suction coefficient C_s. *Tuning* (`documentation/simulation/physics-review-submarine.md` item 8).
 pub const SUCTION_COEFF: f64 = 1.0;
 /// Below this speed (m/s) the planes do nothing.
 pub const PLANE_MIN_SPEED: f64 = 0.1;
 
-/// Fastest speed with the snorkel raised (m/s). *Historical* (`physics-review-submarine.md`
+/// Fastest speed with the snorkel raised (m/s). *Historical* (`documentation/simulation/physics-review-submarine.md`
 /// item 4: faster tore the mast).
 pub const SNORKEL_MAX_SPEED: f64 = 6.0 * KNOT;
 /// Deepest keel depth for the snorkel: the class's `SnorkelDepth` plus this (m). *Data +
@@ -166,13 +166,13 @@ pub const SNORKEL_SHUT_TIME: f64 = 10.0;
 
 /// A crash dive levels off this far above the data's `CrashDepth` (m). *Tuning* to the
 /// owner's runs on the stock game at 1×, default realism, Type VIIC, 2026-12-12
-/// (`notes/observed/handling-response.md`): a VIIC crash-diving from 10 kn stops at about
+/// (`notes/observed/handling/handling-response.md`): a VIIC crash-diving from 10 kn stops at about
 /// 58-61 m on the gauge, the data's crash depth being 70 m (the agent's run,
-/// `notes/observed/diving.md`, had slowed to 1.0 m/s by 58 m). Whether the original reads
+/// `notes/observed/handling/diving.md`, had slowed to 1.0 m/s by 58 m). Whether the original reads
 /// the crash depth at another point of the hull or ends the dive early is not known.
 /// 8.5 since the planes turn at their own rates (2026-12-13; model 61.5 m): the agent's
-/// periscope-depth order at 58 m found her still going down (`diving.md`), the owner's
-/// run 7 m further (`handling-response.md`); was 9.
+/// periscope-depth order at 58 m found her still going down (`notes/observed/handling/diving.md`), the owner's
+/// run 7 m further (`notes/observed/handling/handling-response.md`); was 9.
 pub const CRASH_LEVEL_MARGIN: f64 = 8.5;
 
 /// Whether a crash dive may be ordered at keel depth `keel`: not from deeper than the
@@ -249,7 +249,7 @@ impl Vertical {
 
     /// Mean upward suction of a seaway on a hull whose axis is `axis_depth` metres down
     /// (kg-equivalent): `C_s·ρ·L·B·k_p·(H_s/4)²·exp(−2·k_p·d)` (second-order wave force,
-    /// `physics-review-submarine.md` item 8). The boat rises at periscope depth in a
+    /// `documentation/simulation/physics-review-submarine.md` item 8). The boat rises at periscope depth in a
     /// seaway unless trimmed heavy or held down by the planes.
     pub fn suction(&self, hs: f64, kp: f64, axis_depth: f64) -> f64 {
         let a = hs / 4.0;
@@ -338,7 +338,7 @@ pub const SCREW_COVER: f64 = 0.5;
 /// [aft of midships `a`, height `h` above the surfaced waterline]
 /// ([`SubmarineParams::screws`](super::SubmarineParams::screws)); no limit without them or
 /// once the hub is deep enough. Near the surface the boat pitches about her stern (the
-/// owner, 2026-12-13, `notes/observed/dive-sequence.md`: the screws never clear the water
+/// owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`: the screws never clear the water
 /// for seconds, nor does the stern rear while the bow is still on the surface).
 pub fn stern_pitch_cap(depth: f64, screws: Option<[f64; 2]>) -> f64 {
     match screws {

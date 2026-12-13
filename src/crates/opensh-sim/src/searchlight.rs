@@ -1,8 +1,8 @@
-//! Searchlights (`documentation/simulation.md`, "Searchlights"): the lights of ships (the
+//! Searchlights (`documentation/simulation/searchlights.md`, "Searchlights"): the lights of ships (the
 //! `L` mounts of their `.eqp`, *data*: 33 stock classes, escorts and warships) and of the
 //! coastal searchlight sites (`land`).
 //!
-//! The rule is the owner's (2026-12-13, `notes/observed/campaign-world.md`), the same in all
+//! The rule is the owner's (2026-12-13, `notes/observed/career/campaign-world.md`), the same in all
 //! three sets and for ships and shore alike:
 //! - off by day; at night a light comes on when a contact its owner has **spotted** is
 //!   within [`REACH_M`], aims at the nearest such contact and sweeps back and forth around

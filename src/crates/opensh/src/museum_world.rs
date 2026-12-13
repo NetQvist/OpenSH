@@ -3,7 +3,7 @@
 //! model is shown in (`crate::modes::MuseumView`).
 //!
 //! The original shows the museum's models in a live scene of that mission (the owner,
-//! 2026-12-13, `notes/observed/academy-and-museum.md`). The simulation is stepped here on
+//! 2026-12-13, `notes/observed/ui/academy-and-museum.md`). The simulation is stepped here on
 //! the render thread (three units); the sea comes from its own worker, the sky from the
 //! mission's sun and weather as in a mission (`crate::sky`).
 

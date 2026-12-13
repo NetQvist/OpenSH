@@ -1,15 +1,15 @@
-//! The captain's decorations and the U-boat aces (`documentation/campaign.md`, "Barracks
+//! The captain's decorations and the U-boat aces (`documentation/campaign/README.md`, "Barracks
 //! and awards").
 //!
 //! Decorations: `Basic.cfg [PLAYER_RENOWN] MedalScore0..6`, the career renown at which the
 //! captain receives each of seven decorations (file comments: second class, first class,
 //! knight grade, oak leaves, swords, diamonds, the top grade; `notes/content/
-//! rules-career.md`); their names are menu strings 1991, 1992 and 1740..1744.
+//! notes/content/rules/career.md`); their names are menu strings 1991, 1992 and 1740..1744.
 //!
 //! Aces: `data/Cfg/UboatAces.cfg` lists, per ace, dated tonnage entries (`[ITEMn] Name,
 //! NbVal, Date<k>/Month<k>/Day<k>/Tonnage<k>`); the standings at a date are the sums of
 //! the entries up to it, the captain's own tonnage among them (`notes/content/
-//! rules-misc.md`).
+//! notes/content/rules/misc.md`).
 
 use opensh_formats::ini::{Comments, Ini, Section};
 use opensh_vfs::Vfs;

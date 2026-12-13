@@ -1,4 +1,4 @@
-//! Per-boat handling from the real data (`documentation/simulation.md`, "Per-boat
+//! Per-boat handling from the real data (`documentation/simulation/README.md`, "Per-boat
 //! handling"): the derived terms of every submarine class on each set, and a table of
 //! turning circles, time to flank and crash-dive times with plausibility checks.
 //! `#[ignore]`; roots from `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`.
@@ -449,7 +449,7 @@ fn real_handling_observed_classes() {
     }
     for (class, (flank, depth, speed)) in worst {
         assert!(flank < 1.5, "{class} flank {flank}");
-        // 6 m: the owner's later runs (notes/observed/handling-response.md: IIA and IXC
+        // 6 m: the owner's later runs (notes/observed/handling/handling-response.md: IIA and IXC
         // barely change for 20-30 s, 45-46 m at 75 s) take precedence; the model meets
         // those, and this earlier series breaks away about 5 s sooner (35-45 s).
         assert!(depth < 6.0, "{class} depth {depth}");

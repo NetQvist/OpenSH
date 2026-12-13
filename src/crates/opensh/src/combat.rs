@@ -1,8 +1,8 @@
-//! Gunfire and air combat in the game (`documentation/game.md`, "Gunfire and aircraft"):
+//! Gunfire and air combat in the game (`documentation/game/README.md`, "Gunfire and aircraft"):
 //! what the simulation's guns and aircraft tables hold that the snapshot does not
 //! ([`CombatView`], captured next to every snapshot), and the renderer's combat input built
 //! from it and the events ([`CombatTracker`] → `Renderer::set_combat`,
-//! `documentation/rendering.md`, "Gunfire and air combat").
+//! `documentation/rendering/gunfire.md`, "Gunfire and air combat").
 //!
 //! Like the effects (`crate::effects`), everything is a function of simulation time: each
 //! flash, burst and crash keeps the time it began and is dropped when the renderer's life for

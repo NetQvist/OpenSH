@@ -383,7 +383,7 @@ fn scripted_missions(vfs: &Vfs) -> Vec<String> {
 /// Every mission of every set loads with its script; every trigger, objective and event
 /// kind is understood (the only unknown is listed: one multiplayer trigger with
 /// `ObjState=-1`); names that resolve to nothing are listed, not fatal. Prints the kinds
-/// with counts (`notes/formats/mis.md`, "Mission script").
+/// with counts (`notes/formats/mis/overview.md`, "Mission script").
 #[test]
 #[ignore]
 fn real_missions_script_kinds() {
@@ -742,7 +742,7 @@ fn real_missions_academy_navigation_win_and_loss() {
 /// The objectives complete, every kill is the player's and carries its class renown;
 /// in stock the objectives' renown and the kills' add up to the course's top
 /// `Basic.cfg` level, 1645 (the evidence for the exam score,
-/// `notes/content/rules-career.md`).
+/// `notes/content/rules/career.md`).
 #[test]
 #[ignore]
 fn real_missions_academy_convoy_sunk() {

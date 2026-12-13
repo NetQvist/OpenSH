@@ -4,9 +4,9 @@
 //! with `<Folder>.cfg` (identity, speeds, hull size, boat depths and telegraph table),
 //! `<Folder>.sim` (`unit_Ship` / `unit_Submarine` property trees: masses, power, drag) and
 //! `<Folder>.dat` (model). `.mis` files name units by class id (`Class=`), which is the
-//! cfg's `[Unit] ClassName`, not the folder name (`notes/content/units.md`); a few mod
+//! cfg's `[Unit] ClassName`, not the folder name (`notes/content/units/README.md`); a few mod
 //! roster files use an alias stem whose `[UnitClass] ClassName` gives the id
-//! (`notes/content/roster.md`). [`UnitCatalog`] maps all three spellings to folders.
+//! (`notes/content/units/roster.md`). [`UnitCatalog`] maps all three spellings to folders.
 
 use opensh_formats::controllers::{self, PropertyTree, Value};
 use opensh_formats::ini::{Comments, Ini, Section};
@@ -364,9 +364,9 @@ pub(crate) fn boat_model(vfs: &Vfs, model: &str) -> Option<opensh_assets::Model>
 const MODEL_KEEL_SHARE: (f64, f64) = (0.02, 0.15);
 
 /// The surfaced draught from a boat's model (m): the lowest point of its hull, the longest
-/// part (the model's origin is the surfaced waterline, `notes/formats/dat.md`). Stock VIIC
+/// part (the model's origin is the surfaced waterline, `notes/formats/dat/README.md`). Stock VIIC
 /// 4.53 (cfg `Draft` 4.8): the owner's "draws about 4½ m surfaced" (2026-12-13) and the
-/// gauge's datum (`documentation/simulation.md`, "Depth datum"). `None` when the hull is
+/// gauge's datum (`documentation/simulation/depth.md`, "Depth datum"). `None` when the hull is
 /// implausible against `length` ([`MODEL_KEEL_SHARE`]; OAE/GWX: a model without geometry).
 fn model_keel(m: &opensh_assets::Model, length: f64) -> Option<f64> {
     let span = |p: &opensh_assets::model::Part| {
@@ -576,7 +576,7 @@ fn submarine_params(
     // Speeds: the `.sim`'s, unless the cfg differs by more than
     // [`SPEED_MISMATCH`] in either: then the cfg's (both), keeping the `.sim`'s power and
     // drag. Only the stock IXD2 differs: its `.sim` holds the IXC's 18.3 / 7.3 kt, its cfg
-    // 19.3 / 6.9 kt, which matches the manual (`documentation/simulation.md`, "Unit data").
+    // 19.3 / 6.9 kt, which matches the manual (`documentation/simulation/unit-data.md`, "Unit data").
     let cfg_speeds = match (cfg_f(unit, "MaxSpeed"), cfg_f(unit, "MaxSpeedSubmerged")) {
         (Some(s), Some(e)) => Some((s * KNOT, e * KNOT)),
         _ => None,

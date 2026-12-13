@@ -48,4 +48,4 @@ add it here in the same change; remove rules that no longer hold.
   conversion, streaming, the simulation step, rendering a frame. Pick algorithms and data
   layouts with that in mind from the start.
 - Don't micro-optimise unmeasured code; measure first (timings, a profiler), then optimise.
-- Measured costs and timing tests: `testing.md`.
+- Measured costs and timing tests: `test-speed.md`.

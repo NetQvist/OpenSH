@@ -1,4 +1,4 @@
-//! Hulls in the water on the GPU (`documentation/rendering.md`, "Hulls in the water"): no
+//! Hulls in the water on the GPU (`documentation/rendering/hulls-in-water.md`, "Hulls in the water"): no
 //! hulls draw frames byte-identical to frames without the call; a hull under way changes
 //! the sea round it and leaves the sea far ahead of its stem untouched; a long-settled,
 //! stopped hull changes nothing. Skips cleanly without a GPU adapter.

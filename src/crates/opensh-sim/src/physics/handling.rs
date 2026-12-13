@@ -1,5 +1,5 @@
-//! Per-type handling: machinery response and turning (`documentation/physics-review-ships.md`,
-//! "Surge" and "Yaw"; `documentation/simulation.md`, "Physics").
+//! Per-type handling: machinery response and turning (`documentation/simulation/physics-review-ships.md`,
+//! "Surge" and "Yaw"; `documentation/simulation/physics.md`, "Physics").
 //!
 //! The data has no manoeuvring values (`Rudders.drag` and `drag.LR` are the same for every
 //! stock ship), so the machinery and the turning come from history by type (cfg
@@ -28,7 +28,7 @@ pub enum Machinery {
 
 impl Machinery {
     /// Rate at which the throttle follows the telegraph (fraction of flank per second).
-    /// *Guess / naval architecture* (`physics-review-ships.md`, machinery table); the
+    /// *Guess / naval architecture* (`documentation/simulation/physics-review-ships.md`, machinery table); the
     /// submarine's is observed ([`model::THROTTLE_RATE`], 2026-12-12).
     pub fn throttle_rate(self) -> f64 {
         match self {
@@ -45,7 +45,7 @@ impl Machinery {
     /// [`SpeedDynamics::thrust_at`](super::model::SpeedDynamics::thrust_at) with the
     /// bollard speed `max_speed / ratio`; 1 = thrust ∝ rpm² only. Steam plants: *tuning*
     /// to the observation (by an agent playing the original stock game, 2026-12-12,
-    /// `notes/observed/sinking.md`) of an alerted stock C2 that made 7 kn 60 s after
+    /// `notes/observed/combat/sinking.md`) of an alerted stock C2 that made 7 kn 60 s after
     /// starting from a stop (2.0 gives 6.9 kn; the rpm² law alone 3.5 kn); turbines and
     /// turbo-electric drives keep the same (*guess*: both give high torque at low rpm).
     /// Diesels 1 (*guess*: torque-limited, no gain at low speed). Submarines have their
@@ -76,7 +76,7 @@ impl Machinery {
 /// *Tuning* to the owner's rule of thumb (the owner, 2026-12-12, from play: a convoy
 /// visibly picks up within 1–2 min but reaches full speed only after 3–5 min, longer for
 /// big tankers; 7 to 10 kn in 30 s looks wrong) and the observation (by an agent playing
-/// the original stock game, 2026-12-12, `notes/observed/sinking.md`) of an alerted stock
+/// the original stock game, 2026-12-12, `notes/observed/combat/sinking.md`) of an alerted stock
 /// C2 that made 7 kn 60 s after a stop. Low powers come quickly (from a stop the rpm
 /// follows the machinery's own rate at first), the last knots slowly. Warships are not
 /// limited (their plants were built to manoeuvre).
@@ -114,7 +114,7 @@ impl Machinery {
 
 /// A submarine's astern thrust as a share of the ahead thrust at the same telegraph
 /// fraction. *Tuning* to the owner's runs on the stock game at 1×, default realism, Type
-/// VIIC, 2026-12-12 (`notes/observed/handling-response.md`): Back full (data −0.53 of
+/// VIIC, 2026-12-12 (`notes/observed/handling/handling-response.md`): Back full (data −0.53 of
 /// 17 kn) makes 7 kn and Back emergency (−0.66) 9 kn, both about 0.8 of the data's
 /// fraction; with the surfaced drag and thrust laws that is 0.54 of the thrust (model 7.1
 /// and 8.9 kn). Was 1.0 (*guess*).
@@ -122,7 +122,7 @@ pub const SUBMARINE_ASTERN: f64 = 0.54;
 
 /// The stock Type VIIC's data values that anchor [`SubmarineHandling`]: with them every
 /// derived term equals the constant it replaces, so the VIIC keeps its observed and
-/// historical fits (`documentation/simulation.md`, "Per-boat handling").
+/// historical fits (`documentation/simulation/README.md`, "Per-boat handling").
 pub mod anchor {
     use super::KNOT;
 
@@ -148,7 +148,7 @@ pub mod anchor {
     /// Every boat's flood time is its ballast over its flood rate on this one constant (the
     /// owner, 2026-12-13: the main ballast, submerged less surfaced displacement, against
     /// `ManBT_flood_speed` sets the dive; the museum's "Dive time" is description text the
-    /// game does not use; `notes/observed/dive-sequence.md`).
+    /// game does not use; `notes/observed/handling/dive-sequence.md`).
     pub const FLOOD_RATIO: f64 = super::super::vertical::FLOOD_TIME / 10.4;
 }
 
@@ -403,7 +403,7 @@ pub struct Handling {
 
 /// Submerged Nomoto gain at rest (*historical calibration*: Type VIIC submerged circles at
 /// 32°, port, 280 m at 8 kt and 180 m at 1.5 kt, `notes/history/uboat-performance.md`;
-/// `physics-review-submarine.md` item 5), rescaled from the trials' 32° to the observed
+/// `documentation/simulation/physics-review-submarine.md` item 5), rescaled from the trials' 32° to the observed
 /// 40° hard over ([`model::MAX_RUDDER`], observed 2026-12-12) so hard over keeps the circles.
 pub const SUBMERGED_NOMOTO_K: f64 = 1.54 * model::TRIAL_RUDDER / model::MAX_RUDDER;
 /// Fall of the submerged gain per knot (same calibration).
@@ -411,7 +411,7 @@ pub const SUBMERGED_GAIN_SLOPE: f64 = 0.098;
 
 const DEG: f64 = PI / 180.0;
 
-/// One row of the per-type turning table (`physics-review-ships.md`, "Yaw").
+/// One row of the per-type turning table (`documentation/simulation/physics-review-ships.md`, "Yaw").
 struct TypeRow {
     machinery: Machinery,
     /// Hard-over steady diameter at low speed in lengths.
@@ -426,7 +426,7 @@ struct TypeRow {
     nomoto_t: f64,
 }
 
-/// The type table: *history* where `physics-review-ships.md` cites it (merchants 3–4 L,
+/// The type table: *history* where `documentation/simulation/physics-review-ships.md` cites it (merchants 3–4 L,
 /// destroyers 3.3 L at 15 kt and about 7.6 L at 30 kt, battleships 2.6–2.8 L), else
 /// *guess*; turn drag c = 5 for every ship (*guess*).
 fn type_row(p: &ShipParams) -> TypeRow {

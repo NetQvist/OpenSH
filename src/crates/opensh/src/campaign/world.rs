@@ -1,5 +1,5 @@
-//! The living world of a campaign patrol (`documentation/campaign.md`, "The living world";
-//! the owner's description: `notes/observed/campaign-world.md`). [`WorldRun`] rides on the
+//! The living world of a campaign patrol (`documentation/campaign/living-world.md`, "The living world";
+//! the owner's description: `notes/observed/career/campaign-world.md`). [`WorldRun`] rides on the
 //! [`super::PatrolStreamer`] and runs at each streaming update:
 //!
 //! - **air patrols**: the air bases' sessions ([`AirCover`], [`AirPatrols`]) launch patrol

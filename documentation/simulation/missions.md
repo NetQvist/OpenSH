@@ -1,0 +1,117 @@
+# Missions
+
+## Missions
+
+Module `mission` (`src/crates/opensh-sim/src/mission/`; format: `notes/formats/mis/README.md`).
+
+| Step | Rule |
+|------|------|
+| Parse | `mission::mis::parse(bytes)` on the shared INI dialect (line comments only). Keeps `[Mission]` (date, time, weather, title), `[Group N]` + `[Group N.Unit M]`, `[Unit N]`, their waypoints, `[MapZone N]`, `[Objective N]`, `[Trigger N]` and `[Event N]` (unknown kinds kept as `Other(code)`). Random groups, ordnance and map notes are only counted (`LoadReport::ignored_sections`). Never panics; a unit without class or position is dropped and counted (`malformed`). |
+| Origin | The player's start (`Commander=1`), else the first unit, else 0 E / 0 N, at sea level. `Scenario::origin_lat_lon` is its latitude/longitude. |
+| Frame | `mission_frame_position(origin, Long, Lat, Height)` = `origin.delta_to(WorldPos::from_mission(..))` (`opensh-core::coords`, ADR 0014): map metres, wrapped across the date line, `y` = height. |
+| Units | Type 0..199 ship, 200..299 submarine, 300..305 aircraft (routes in `air`, see Aircraft); other types (land, ordnance) are skipped (`unsupported`), type 406 units become air bases. Skipped as well: mission date outside `GameEntryDate`..`GameExitDate` (`out_of_service`). Units with `DelayMin > 0` are spawned **dormant** (`delayed`, not skipped): not alive and `removed` until their delay runs out or a spawn event wakes them (see "Mission script"); a group waits whole with its command unit (the data puts `DelayMin` only on command units, 27/27). The data's only start delay is 99 days (`mission::UNTIL_SPAWNED_MIN`, the editor's "until spawned"); it holds a unit or group only when a spawn event names it or its group, else they are in play from the start (*Likely*: the academy's convoy, gun and torpedo courses hold their convoy or large merchant so without any event, yet their briefings, primary objectives and messages need them; `notes/formats/mis/README.md`). Before this the convoy course's whole convoy, escorts included, stayed out of play, and before the mission script only its command unit was skipped. The player's boat never waits. Classes come from `data::UnitCatalog` (built once per load; `load_mission_with` shares one), cached per class name; a class that fails to load skips its units with one warning (`missing_classes`). The class decides ship or submarine. Submarine classes get their torpedo fit for the mission year (`weapons::load_submarine_fit`, registered before the first spawn; missing fit: warning, no tubes). |
+| Spawn | Position as above, heading from `Heading` (degrees), speed from `Speed` (knots), side 0 neutral / 1 Allies / 2 Axis. The first commander submarine is the player and gets no helmsman. |
+| AI | Every other unit gets a `Route`: its waypoints (map metres → frame), speeds per waypoint (knots → m/s; `Speed=0` keeps the current speed *(guess; 10 of 500 stock ship waypoints)*), `Loop` = 0-based waypoint index jumped to with `LoopProbability` % (stock: every `Loop` is 0, 42/42; GWX 81/98), hold course at the end. A group member without waypoints follows the command unit's path shifted by its start offset (keeps station). Submarines below the surface get a depth order (`-Height`). |
+| Time | `Year`..`Minute` taken as UTC (local vs UTC not known). |
+
+**Finish** (`mission::finish_scenario(vfs, state, date, crew_rating)`, every scenario: missions,
+the slice, the escort slice): the realism switches of the data's `[Normal]` preset
+(`realism::RealismSettings`), `asw::equip` for the mission date (sensor sets, depth charges,
+acoustic and ASW constants), and the player's crew from the commander unit's `CrewRating`
+(`crew::load_player_crew`; absent key: 3, the value of 80 % of the units; the slice uses 3).
+A roster that fails to load leaves the boat without a crew (warning). Real data: every single
+mission of all three sets gives its player a crew (stock 20/20, OAE 7/7, GWX 153/153).
+
+**Groups added and removed while running** (campaign traffic, `documentation/campaign/layers.md`):
+`mission::spawn_group(state, vfs, catalog, &MisGroup, date) -> (Vec<UnitId>, LoadReport)`
+spawns a group into a running state with the same loop as the mission loader (filters,
+class cache seeded from the classes already in the state, routes and station keeping),
+positions in the scenario's frame (`SimState::mission_origin`, set by the loader), escort
+fits for the date (`asw::equip_units`); never a player unit; new ids follow the existing
+ones. `mission::remove_units(state, &ids)` takes units out: not alive, `UnitInfo::removed` /
+`UnitView::removed` set, no `Sunk` event; the snapshot keeps their entries so
+`units[id.index()]` stays valid (the game skips removed units). Ids are never reused. Test
+`real_missions_spawn_and_remove_groups` (all three sets: a mission's groups added again,
+run, removed, run; bit-identical twice).
+
+`Loadout`, `CargoInt` and `CargoExt` are parsed (`MisUnit::loadout`, `cargo_int`,
+`cargo_ext`); the loader copies `Loadout` and `CargoInt` to `UnitInfo::loadout` / `cargo`.
+`Loadout` selects aircraft stores ("Aircraft") and the `.eqp` loadout label of every unit's
+gun fit (`GunLibrary::unit_guns`; e.g. the mods' `Armed`, `Flak`, `40mm Quadruple`);
+`CargoInt` decides what a `Custom` cargo zone holds ("Fires"). Values in the data
+(`real_missions_loadouts`, single missions and campaign layers): stock 30 units, all
+aircraft, 5 values (`5x250Kg Bombs` 16, `6x250Kg Bombs` 6, ...), all 30 found in their class;
+OAE 1109 units (327 aircraft, 248 ships, 77 submarines, 457 land: `Big Searchlight` 352,
+`4x500Kg Bombs` 70, `Crew on Deck` 45, `Armed` 33, `Minen` 33, `8xDepth Charge` 18 ...),
+59 values, 318 of 327 aircraft loadouts in their class; GWX 1480 units (687 aircraft, 189
+ships, 106 submarines, 498 land), 57 values, 670 of 687 in their class. The misses name a
+loadout the class lacks (GWX `DBJU87Stuka` / `3x500Kg Bombs` 12, `TBAvenger` /
+`2x100Kg Bombs` 4; OAE `LBJU88` / `5x250Kg Bombs` 5 ...): they carry the fallback.
+
+Not applied yet: `RandStartRadius` and waypoint `Radius` (units unknown), `DeleteOnLastWaypoint`
+(units are never removed; they hold course), `CfgDate` versions, deck cargo (`CargoExt`), report
+intervals, formations of random groups.
+
+Real data (`tests/real_missions.rs`, release): every single mission loads. Stock 20 missions,
+328 units spawned (aircraft included), 24 held back (dormant groups and units), 6 skipped
+(out of service); OAE 7 / 137 / 0 / 3; GWX 153 / 2919 / 60 / 49 (one mission's 4-unit group, in two copies, has the 99-day delay without an event and is now in play) (40 units of 14 classes not
+found, 9 out of service). The gun and air libraries load once per `UnitCatalog`
+(`UnitCatalog::combat_libraries`) and gun fits once per class per mission.
+
+### Mission script
+
+Module `mission::script` (`MissionScript` in `SimState::mission`, built by `build_scenario`;
+`None` for built-in scenarios and campaign patrols). Layouts, counts and evidence:
+`notes/formats/mis/sections.md` ("[Objective N]", "[Trigger N]", "[Event N]", "Mission script
+survey"). Runs every tick after the crew and before attention (`script::update`), in file
+and id order, without randomness.
+
+| Step | Rule |
+|------|------|
+| Names | Resolved once at load: zones (centre in the mission frame, `Radius` in km *(Likely)*, optional `MinHeight`/`MaxHeight` band), objectives and triggers by name, unit `Name`s and `GroupName`s to the ids they spawned as. A name that resolves to nothing makes its trigger never fire and its event never run; listed in `ScriptReport::unresolved` (GWX: 20, translations naming the English objective). Unknown kinds go to `ScriptReport::unknown_kinds` (data: none). |
+| Deaths | Every ship, boat or aircraft that is not alive and not `removed` is recorded once (`KillRecord`: name, class, kind, category, side, tons, tick). Tons: the class cfg `Displacement` (as the career counts it; `class_displacement`), else the hull mass. Removed units (dormant, landed, streamed out, deleted) are not deaths. |
+| Credit | A death is the player's (`by_player`) when the player's torpedo (`TorpedoFired` by the player, or its run's shooter), shell (`ShellHit` shooter) or hull (`Collision`) ever hit it, or the player shot the aircraft down (`AircraftDestroyed by`) *(ours: the sim has no other attribution)*. |
+| Dormant | Held-back units (a 99-day delay only with a spawn event, "Missions") wake when `DelayMin` minutes have passed or an instance event with `Cmd` bit 1 names them or their group: alive, not removed, `spawned` = now, where they were placed, with their route; `MissionUnitsEntered`. `Cmd` bit 2 removes them (`remove_units`; never in the data). |
+| Objectives | Complete by their own goal: destroy `No` units of a class (any cause, class name case-insensitive), the player's boat inside the zone, or the player's tonnage of the `TonnageType` (0 any ship, 1 merchants, 2 warships and submarines; *Likely*) reaching `Tonnage`. Events can show (`Cmd` bit 1), fail (bit 2, *Likely*) or complete (bit 4) them. `ObjType` 0 primary, 1 secondary, 2 hidden until shown, 3 bonus: hidden until completed *(Likely)*. Each change: `ObjectiveChanged`. |
+| Triggers | Latch when their condition first holds *(ours)*: zone (the player's boat in the circle and band), time (`Time` minutes since the start, *Likely*; negative fires at once), objective (`ObjState` 0 = completed *(Likely)*, 1 = failed *(guess)*, -1 = unset, never fires *(Likely)*: the data's one -1 names the mission's title, not an objective), unit destroyed (any unit of that name), class destroyed (`No` of the class), tonnage (the player's, by `TonnageType`). |
+| Events | Run once *(ours)* when **all** their triggers have fired *(Likely, strong: `notes/formats/mis/README.md`)*, in file order. Objectives, triggers and events repeat in the tick until nothing changes, so chains settle at once. |
+| Messages | `MissionMessage` and `MissionScript::messages`. `RepeatedUntilReceived`: held until the boat can listen (surfaced or within 1 m of periscope depth, the career radio's rule, *ours*); otherwise delivered at once. `Critical` is passed on. |
+| Status | `BoatLost` (the player's boat dead: the mission ends, `ended = BoatLost`, nothing more is evaluated), else `Failed` (a primary failed), else `Accomplished` (at least one primary, all complete; play may go on), else `InProgress`; changes give `MissionStatusChanged`. The player leaving: `MissionScript::end(EndReason::Quit, tick)`. |
+| Renown | The sum of `RenownAwarded` of the completed objectives (`renown()`); each class's cfg `RenownAwarded` (`class_renown`, `renown_awarded(unit)`) for the debriefing's `kill_awards` (the academy's exam score, `game/front-end.md`). |
+
+`mission::debrief::Debriefing::of(state, end)` gathers what the end page shows: status and
+end reason, time played, the shown objectives (primary first) with their state, the player's
+kills, tons sunk and units lost per side (every loss, whoever caused it, as the summary page
+lists them), the player's crew at the start and now (healthy / wounded / dead), renown
+(`documentation/game/patrols.md`, "Debriefing").
+
+Tests: `tests/mission_script.rs` (one per trigger and action kind on synthetic missions,
+end states, debriefing, determinism); real data `real_missions_script_kinds` (every single,
+academy and multiplayer mission of the three sets loads with its script; kinds listed),
+`real_missions_scripted_win_and_loss` (the stock battleship mission won by scripted torpedo
+hits on the objective's ship and lost by the boat being sunk; stock, OAE, GWX),
+`real_missions_spawn_event_enters_air_groups` (the stock air-cover mission's three air
+groups enter at 5 minutes).
+
+Career patrols keep their own objectives (`opensh_campaign::career::PatrolTracker`: reach
+grid, patrol the grid for hours, return): they work on grid squares and campaign time in the
+campaign crate, not on a mission file, and the campaign has no mission script, so they are
+not run through this evaluator (`documentation/campaign/careers.md`).
+
+### Slice scenario
+`slice_scenario(vfs, seed)`: origin 50 N 20 W, 1941-06-01 12:00 UTC; finished like a mission
+(Normal realism, 1941 fits, a tier-3 crew). Player `SSTypeVIIC`
+(Type VIIC, Axis) at the origin, stopped, surfaced, heading 000; with its 1941 fit (4 bow +
+1 stern tube, all loaded; `real_missions_slice_player_tubes`). Merchant `KLS` (C2 cargo,
+140 m, Allies) 3 km off on bearing 045, heading 270 at 8 kt towards a waypoint 60 km west,
+holding course after it: it crosses about 2.1 km ahead of the boat after about 8.6 minutes.
+Without a loadable class (no data) both use stand-ins with the cfg speeds and the unit
+folders' models.
+
+Stock single missions with a Type VII and merchants (no stock mission has a lone merchant):
+- A 1940 convoy attack, Type VIIB, 41 units (32 merchants, tankers and transports, 8 escorts):
+  `data/SingleMissions/English/Happy Times/happy times.mis` (stock, OAE and GWX).
+- GWX: a 1942 Arctic convoy, Type VIIC, 21 units (16 merchants and transports, 4 escorts):
+  `data/SingleMissions/English/Russian Convoy (GWX)/Russian Convoy (GWX).mis`.
+- GWX: a 1943 convoy with a heavy escort, Type VIIC, 30 units:
+  `data/SingleMissions/English/Tiger's Jaws (GWX)/Tiger's Jaws (GWX).mis`.

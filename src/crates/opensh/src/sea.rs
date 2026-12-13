@@ -1,5 +1,5 @@
 //! The sea: the scenario's weather as a wave field (`opensh-ocean`, ADR 0015), evaluated
-//! into grids for the renderer's ocean pass (`documentation/rendering.md`, "Ocean").
+//! into grids for the renderer's ocean pass (`documentation/rendering/ocean.md`, "Ocean").
 //!
 //! The grids, the [`SeaWorker`] thread (window) and synchronous [`evaluate`] (headless,
 //! deterministic) are shared with the viewer in `opensh_app::sea` and re-exported here;
@@ -15,7 +15,7 @@ use opensh_ocean::SeaState;
 use opensh_sim::mission::Weather;
 
 /// Wind speed (m/s) for the built-in slice scenario, which sets no weather: the mission
-/// editor's default (`notes/manual/mission-editor-mission-parameters.md`).
+/// editor's default (`notes/manual/mission-editor/mission-parameters.md`).
 pub const SLICE_WIND_SPEED: f64 = 5.0;
 
 /// The direction the wind blows towards for a mission `WindHeading` (compass degrees), as a

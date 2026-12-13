@@ -1,5 +1,5 @@
 //! Hydrophone (passive) and active sonar for every side (owner: sensors). Model, numbers
-//! and what is a guess: `documentation/simulation.md`, "Sensors", "Hydrophone and sonar".
+//! and what is a guess: `documentation/simulation/sensors.md`, "Sensors", "Hydrophone and sonar".
 //!
 //! Data: `Sim.cfg` `[Hydrophone]`/`[Sonar]`, `Sensors.cfg` `Hydrophone ...`/`Sonar ...`,
 //! `Contacts.cfg` (decay, range and speed classes) and the per-set limits of the sensor
@@ -39,7 +39,7 @@ pub const CAVITATION_SPEED: f64 = 4.0 * KNOT;
 pub const SILENT_RUNNING_NOISE: f64 = 0.25;
 /// Noise of a boat's pumps discharging overboard, added to its radiated noise (as loud as
 /// the boat on diesels at about a third of the reference speed). *Guess*
-/// (`physics-review-submarine.md` item 2: the pumps are slow and noisy).
+/// (`documentation/simulation/physics-review-submarine.md` item 2: the pumps are slow and noisy).
 pub const PUMP_NOISE: f64 = 0.1;
 
 /// Radiated noise of unit `id` as the enemy hears it: [`radiated_noise`] with the diesels'
@@ -94,7 +94,7 @@ const ASPECT_TERM: (f64, f64) = (0.3, 1.3);
 pub const PING_HEARD_FACTOR: f64 = 1.5;
 /// Shortest interval between two "Enemy is pinging us" reports (s). *Weak observation*:
 /// repeated after about 3 game minutes in an old third-party video
-/// (`notes/observed/video1-message-log.md`); to be re-observed.
+/// (`notes/observed/reference/video1-message-log.md`); to be re-observed.
 pub const PING_REPORT_INTERVAL: f64 = 180.0;
 /// After a depth-charge explosion the water is too disturbed for hydrophone and sonar
 /// within this radius (m). *Guess*; the stock manual says only "for some time"
@@ -102,7 +102,7 @@ pub const PING_REPORT_INTERVAL: f64 = 180.0;
 pub const DISTURBANCE_RADIUS: f64 = 400.0;
 /// How long the disturbance lasts (s), stock default of `tuning::Tuning::disturbance_time`.
 /// *Guess* for stock, taken from the OAE tuning file's value (60 s,
-/// `notes/content/rules-misc.md`); the OAE profile reads that file (`opensh-app`).
+/// `notes/content/rules/misc.md`); the OAE profile reads that file (`opensh-app`).
 pub const DISTURBANCE_TIME: f64 = 60.0;
 /// Shortest interval between two reports of the same sound contact whose description
 /// (speed, closing, range class) changed (s). *Guess.*
@@ -205,7 +205,7 @@ impl AcousticSet {
     }
 
     /// The boat's active sonar upgrade (the `SGerat` set, stock `Sensors.dat`; fitted
-    /// from 1942 by the upgrade tables, `notes/content/rules-boats.md`).
+    /// from 1942 by the upgrade tables, `notes/content/rules/boats.md`).
     pub fn boat_sonar() -> Self {
         Self {
             name: "SGerat".into(),

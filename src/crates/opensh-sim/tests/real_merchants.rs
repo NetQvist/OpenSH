@@ -1,4 +1,4 @@
-//! Merchant ships on the real data (`documentation/simulation.md`, "Physics" and "AI"):
+//! Merchant ships on the real data (`documentation/simulation/physics.md`, "Physics" and "AI"):
 //! how fast every merchant class picks up speed from cruise to full and from a stop, with
 //! the owner's rule of thumb as the check (the owner, 2026-12-12, from play: a convoy
 //! visibly picks up within 1–2 min but reaches full speed only after 3–5 min, longer for
@@ -105,7 +105,7 @@ fn first_at(curve: &[f64], v: f64) -> Option<usize> {
 
 /// Cruise to full: the time to make up 1 kn (the visible pick-up) and to come within
 /// 0.5 kn of the top speed (the speed card shows full); from a stop, the speed after 60 s
-/// (the observed C2 made 7 kn, `notes/observed/sinking.md`).
+/// (the observed C2 made 7 kn, `notes/observed/combat/sinking.md`).
 #[test]
 #[ignore]
 fn real_merchants_acceleration_table() {

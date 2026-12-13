@@ -3,7 +3,7 @@
 //! game the simulation runs on its own thread ([`crate::sim_thread`]), frames are rendered
 //! interpolated, and keyboard/mouse input turns into orders
 //! ([`crate::controls::CONTROLS`] lists every key); Escape opens the menu over the paused
-//! game (`documentation/game.md`, "Front end").
+//! game (`documentation/game/front-end.md`, "Front end").
 
 use std::f64::consts::TAU;
 use std::path::PathBuf;
@@ -3940,11 +3940,11 @@ mod voice_tests {
     }
 }
 
-/// First and later opens of every station (`documentation/ui.md`, "Preloading").
+/// First and later opens of every station (`documentation/ui/gpu-backend.md`, "Preloading").
 #[cfg(test)]
 mod station_tests;
 
-/// Leaving a mission for the menu and starting another (`documentation/game.md`, "Leaving
+/// Leaving a mission for the menu and starting another (`documentation/game/README.md`, "Leaving
 /// a mission"): the second mission must start as from a fresh program start.
 #[cfg(test)]
 mod mission_reset_tests {

@@ -1,4 +1,4 @@
-//! Weather and the night sky (`documentation/rendering.md`, "Weather and night"): the
+//! Weather and the night sky (`documentation/rendering/weather.md`, "Weather and night"): the
 //! renderer's inputs ([`Weather`], [`NightSky`], [`WeatherSettings`]), the mapping from the
 //! mission's weather levels ([`Weather::from_mission`]), and the CPU side of the shading:
 //! the lighting under clouds and by the moon, and the uniform block that `weather.wgsl`
@@ -170,7 +170,7 @@ impl FromStr for WeatherPreset {
 }
 
 /// The mission file's starting weather (`[Mission]` keys `Fog`, `Clouds`, `Precip`,
-/// `WindHeading`, `WindSpeed`, `SeaType`; `notes/formats/mis.md`) as plain numbers, so the
+/// `WindHeading`, `WindSpeed`, `SeaType`; `notes/formats/mis/sections.md`) as plain numbers, so the
 /// renderer does not depend on the simulation crate.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct MissionWeather {
@@ -269,8 +269,8 @@ impl Weather {
         }
     }
 
-    /// The weather a mission starts with (`notes/formats/mis.md`; mapping and confidence in
-    /// `documentation/rendering.md`, "Weather and night"). Out-of-range levels are clamped.
+    /// The weather a mission starts with (`notes/formats/mis/README.md`; mapping and confidence in
+    /// `documentation/rendering/weather.md`, "Weather and night"). Out-of-range levels are clamped.
     /// Precipitation always comes from a deck: with `Precip` > 0 the cover is at least 0.85,
     /// overcast for medium and a storm deck for heavy. Snow instead of rain in the Arctic
     /// sea type from October to May (*guess*: the data has no temperature).
@@ -485,14 +485,14 @@ const MOON_SUN_RATIO: f32 = 2.1e-6;
 /// The full moon's illuminance for lighting, relative to the top-of-atmosphere sun:
 /// *art direction* (about 450× the real ratio), standing in for the dark-adapted eye so a
 /// moonlit night reads within the exposure limits (`ExposureSettings::max_ev`) instead of
-/// black. Tuned on the screenshots in `documentation/rendering.md`.
+/// black. Tuned on the screenshots in `documentation/rendering/weather.md`.
 const MOON_LIGHT_RATIO: f32 = 1.0e-3;
 /// Colour of moonlight (slightly warmer than the sun's spectrum; physics: the lunar
 /// albedo rises towards red).
 const MOON_TINT: Vec3 = Vec3::new(1.0, 0.96, 0.90);
 /// Radiance of the moonless night sky (airglow and starlight), per unit of the sun's
 /// top-of-atmosphere illuminance. *Art direction*: with the exposure limit, the
-/// observed night sky of the original (about sRGB 4,5,7, `notes/observed/environment.md`).
+/// observed night sky of the original (about sRGB 4,5,7, `notes/observed/presentation/environment.md`).
 const NIGHT_SKY_RATIO: Vec3 = Vec3::new(1.4e-5, 1.75e-5, 2.5e-5);
 /// Star brightness: radiance × solid angle of a magnitude-0 star per unit of the sun's
 /// top-of-atmosphere illuminance. *Art direction* (about 4000× the real ratio), so the
@@ -783,7 +783,7 @@ fn prepare(
         let diffuse = 1.0 / (1.0 + 0.75 * tau * (1.0 - 0.85));
         let under = top * diffuse / PI;
         // Cloud light is grey with a little blue left: the storm observation samples the
-        // overcast at about RGB 80, 85, 97 (notes/observed/storm.md; tint = observation).
+        // overcast at about RGB 80, 85, 97 (notes/observed/presentation/storm.md; tint = observation).
         let grey = Vec3::splat(luma(under)) * OVERCAST_TINT;
         let under = under.lerp(grey, 0.75);
         sky_color = clear_sky.lerp(under, cover);

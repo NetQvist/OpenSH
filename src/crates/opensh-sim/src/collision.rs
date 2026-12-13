@@ -1,4 +1,4 @@
-//! Unit–unit collisions (`documentation/simulation.md`, "Collisions").
+//! Unit–unit collisions (`documentation/simulation/collisions.md`, "Collisions").
 //!
 //! Each ship and submarine is an oriented box: length × beam in the horizontal plane at its
 //! heading, and a vertical span from the keel to the top of the hull (submarines: keel to

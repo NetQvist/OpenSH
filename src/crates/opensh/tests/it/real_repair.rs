@@ -2,7 +2,7 @@
 //! the stock, OAE and GWX data sets. The equipment factor is read from the data (the
 //! packs' `hsie.ini` `Val1`, through `opensh::profile::load_tuning`); a damaged main pump
 //! (equipment) takes the owner's time × that factor, the command room's structure (hull)
-//! the stock time in every set (the owner, 2026-12-12; `documentation/simulation.md`,
+//! the stock time in every set (the owner, 2026-12-12; `documentation/simulation/damage.md`,
 //! "Damage control"). `#[ignore]`; roots from `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX` (relative roots resolved against `src/`). Run from `src/` with
 //! `cargo test -p opensh --release --test real_repair -- --ignored --nocapture`.

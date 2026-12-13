@@ -1,4 +1,4 @@
-//! Ocean pass (`documentation/rendering.md`, "Ocean"): the sea surface from the caller's
+//! Ocean pass (`documentation/rendering/ocean.md`, "Ocean"): the sea surface from the caller's
 //! wave grids, drawn inside the forward pass after opaque and masked geometry and before
 //! the sky and blended geometry (same MSAA targets and depth buffer).
 //!

@@ -1,4 +1,4 @@
-//! Effect particles on the CPU (`documentation/rendering.md`, "Effects", "Particles"):
+//! Effect particles on the CPU (`documentation/rendering/effects.md`, "Effects", "Particles"):
 //! explosions, water columns, splashes, funnel smoke and fires as camera-facing
 //! billboards.
 //!
@@ -486,7 +486,7 @@ pub(crate) const FRAGMENT_STRENGTH: f32 = 0.5;
 /// Burning wreckage thrown out by a big explosion: pieces on ballistic arcs (launched at
 /// 35–75° and 14–26 m/s × the strength's cube root), each a flame trailing black smoke,
 /// burning on for a few seconds where it falls (*our fit* to the observation of a C2
-/// breaking in two, `notes/observed/sinking.md`: a third burning piece beside the two
+/// breaking in two, `notes/observed/combat/sinking.md`: a third burning piece beside the two
 /// halves 5–10 s after the break).
 fn fragments(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Particle>) {
     let c = e.strength.cbrt();
@@ -600,7 +600,7 @@ fn smoke(s: &SmokeEmitter, time: f64, density: f32, wind: Vec3, out: &mut Vec<Pa
         SmokeKind::Fire => {
             // Flames: licking tongues, mostly additive; a big fire's reach higher and live
             // longer (about 3 × its size tall: 20 m for an 8 m hold fire; *our fit* to the
-            // observed burning C2, `notes/observed/sinking.md`, where the flames on the
+            // observed burning C2, `notes/observed/combat/sinking.md`, where the flames on the
             // break stood above the deck houses).
             let (interval, life) = (0.06, 0.9 + 0.08 * s.size.min(20.0));
             let rise = 5.0 + 0.9 * s.size.min(20.0);
@@ -674,7 +674,7 @@ fn ship_particles(
             seed,
         } => {
             // Clusters of bubbles rise at about 0.8 m/s (*guess*; the data's bubble
-            // generators live 10 s, `controllers.md`) and wobble; they end at the surface.
+            // generators live 10 s, `notes/formats/controllers/README.md`) and wobble; they end at the surface.
             let depth = (surface - origin.y).max(0.0);
             let life = (depth / 0.8).clamp(1.0, 40.0);
             let interval = 0.25 / rate.max(0.05);

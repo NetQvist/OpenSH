@@ -1,4 +1,4 @@
-//! The data's foam texture for the renderer's wake foam pattern (`documentation/rendering.md`,
+//! The data's foam texture for the renderer's wake foam pattern (`documentation/rendering/effects.md`,
 //! "Effects"): `data/Misc/foam01.tga`. Without it the renderer keeps its procedural foam.
 
 use anyhow::Result;

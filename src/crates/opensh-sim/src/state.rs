@@ -263,7 +263,7 @@ impl SimState {
 
     /// Sets the sea state; the wave field keeps [`SimState::seed`] and the data's wave keys
     /// (`sea::WaveConfig`). The renderer must build its field from the same
-    /// `(sea_state, seed)` (`documentation/simulation.md`, "Sea").
+    /// `(sea_state, seed)` (`documentation/simulation/sea.md`, "Sea").
     pub fn set_sea_state(&mut self, sea_state: opensh_ocean::SeaState) {
         self.sea = sea::Sea::new(sea_state, self.seed, self.sea.config());
     }

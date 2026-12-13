@@ -1,5 +1,5 @@
 //! Headless checks of the secondary view (`instructions/testing.md`, tier "gpu";
-//! `documentation/rendering.md`, "Secondary view"): it renders a picture of its own
+//! `documentation/rendering/frame.md`, "Secondary view"): it renders a picture of its own
 //! camera, leaves the main frame byte for byte as without it, shows through the 2D
 //! interface as a texture and goes away when cleared. Every test skips cleanly when no GPU
 //! adapter is available.

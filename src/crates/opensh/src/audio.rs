@@ -1,4 +1,4 @@
-//! The game's sound (`documentation/game.md` "Sound", `documentation/audio.md`): opens the
+//! The game's sound (`documentation/game/sound.md` "Sound", `documentation/audio.md`): opens the
 //! sound bank and an output (device, none, or offline into a WAV file), places the listener
 //! at the camera, keeps looping voices on the units (engines, propellers, wakes, running
 //! torpedoes, sinking ships), plays one-shots for simulation events ([`crate::sound_map`]),

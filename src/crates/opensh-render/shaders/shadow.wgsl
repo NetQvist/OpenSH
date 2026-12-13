@@ -1,5 +1,5 @@
 // Shadow casters: depth only into one cascade of the sun's shadow map
-// (documentation/rendering.md, "Shadows"). Opaque casters have no fragment stage; masked
+// (documentation/rendering/lighting.md, "Shadows"). Opaque casters have no fragment stage; masked
 // casters run fs_mask for the alpha test. Blended materials cast no shadow.
 
 struct Cascade {

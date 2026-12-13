@@ -1,4 +1,4 @@
-//! `--screws`: the propeller wash of the shown ship or submarine (`documentation/rendering.md`,
+//! `--screws`: the propeller wash of the shown ship or submarine (`documentation/rendering/propeller-wash.md`,
 //! "Propeller wash"). The viewer has no simulation: the screws sit at the stern at fixed
 //! fractions of the hull (two, `±0.16` beam off the centre line, a third of a beam under the
 //! waterline, blade length `0.13` beam: *guesses* near a submarine's proportions; the game

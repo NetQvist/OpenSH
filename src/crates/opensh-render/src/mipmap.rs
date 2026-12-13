@@ -4,7 +4,7 @@
 //! and alpha combine depends on what the alpha means ([`AlphaUse`]): coverage alpha weights
 //! the colour (cut-out edges do not darken); any other alpha (a gloss mask, data) is
 //! averaged on its own and leaves the colour a plain average. Deterministic and independent
-//! of the GPU. A GPU compute path can replace it when upload cost matters (`rendering.md`).
+//! of the GPU. A GPU compute path can replace it when upload cost matters (`documentation/rendering/README.md`).
 //!
 //! sRGB decoding is a 256-entry table and encoding a table search ([`SrgbTables`]) that
 //! gives exactly what the `powf` formulas give, without a `powf` per texel.

@@ -11,7 +11,7 @@
 //! part following the half it hangs under. The debris library's pieces float where the
 //! renderer's debris poses put them.
 //!
-//! Poses are in the mission frame, which has the engine axes (`documentation/simulation.md`),
+//! Poses are in the mission frame, which has the engine axes (`documentation/simulation/README.md`),
 //! so a unit's transform is its heading/pitch/roll rotation and its position relative to the
 //! frame's `f64` origin (ADR 0013). Models face −Z (bow) in the engine frame (ADR 0011).
 //!
@@ -313,7 +313,7 @@ pub fn propeller_axes(model: &Model) -> Vec<PropellerAxis> {
 /// Propeller parts of a model ([`propeller_axes`]) with their scene instances. With
 /// `contra` (a torpedo's two screws on one shaft) both turn about the body's axis: model Z
 /// through the centre of the model's bounds across (the torpedo screws' node origins lie
-/// off the shaft, `notes/content/weapon-models.md`), at the screw's own bounds' centre
+/// off the shaft, `notes/content/units/weapon-models.md`), at the screw's own bounds' centre
 /// along; a screw whose node name ends in `2` (`…_propeller02`) turns the other way.
 fn propellers(model: &Model, parts: &[Range<usize>], contra: bool) -> Vec<Propeller> {
     let mut out = Vec::new();

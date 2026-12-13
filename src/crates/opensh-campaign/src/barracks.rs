@@ -1,4 +1,4 @@
-//! The barracks between patrols (`documentation/campaign.md`, "Barracks and awards"): the
+//! The barracks between patrols (`documentation/campaign/careers.md`, "Barracks and awards"): the
 //! crew of the career by name, the men in base who can be enlisted, and what the captain
 //! does with them: enlist and dismiss, move men between compartments, qualify them
 //! (training ashore), promote them and award them medals, with the promotions and medals
@@ -7,8 +7,8 @@
 //! Data: the crew rosters `crew_config_<type>_<tier>.cfg` (the men, their rank, experience,
 //! qualifications and compartment), the rank table `[CREW_0..8]` (experience of each rank,
 //! hit points), `[SUBMARINEn] NrMin*/NrMax*` (crew size), `[PROMOTIONS] RenownStep0..3`,
-//! `[MEDALS_CREW]` and the menu strings of every refusal (`notes/content/rules-crew.md`,
-//! `rules-career.md`). Rules marked *ours* are not in the data
+//! `[MEDALS_CREW]` and the menu strings of every refusal (`notes/content/rules/crew.md`,
+//! `notes/content/rules/career.md`). Rules marked *ours* are not in the data
 //! (`documentation/open-values.md`, "Career").
 
 use opensh_formats::ini::{Ini, Section};
@@ -185,7 +185,7 @@ impl Crewman {
 
     /// The price to enlist him (renown): his experience (*ours*, matching the observed
     /// value 400 of first-lieutenant recruits, whose rank's `Experience` is 400;
-    /// `notes/observed/career-menus.md`).
+    /// `notes/observed/career/career-menus.md`).
     pub fn value(&self) -> f64 {
         self.experience.round()
     }
@@ -563,7 +563,7 @@ pub fn patrol_experience(renown: f64) -> f64 {
 }
 
 /// Recruits on offer per group (*ours*: three officers were observed in base,
-/// `notes/observed/career-menus.md`).
+/// `notes/observed/career/career-menus.md`).
 pub const RECRUITS_PER_GROUP: usize = 3;
 
 /// A man from a roster entry.

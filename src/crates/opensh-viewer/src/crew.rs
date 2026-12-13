@@ -1,5 +1,5 @@
 //! `--crew` on a unit: the bridge watch and gun crews at the model's outdoor sockets
-//! (`documentation/animation.md`, "Crew figures"), as their own scene drawn with the unit.
+//! (`documentation/rendering/animation.md`, "Crew figures"), as their own scene drawn with the unit.
 //! `--crew-cue` makes the crew react (rooms and units): the cues the game derives from the
 //! simulation, held or sent from the start of `--crew-time`.
 

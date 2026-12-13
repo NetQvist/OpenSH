@@ -1,5 +1,5 @@
 //! `--interior <type>`: a room of a boat's interior rendered headless from one of its fixed
-//! eye points (`documentation/rendering.md`, "Interiors"). The gauges show a demo state
+//! eye points (`documentation/rendering/interiors.md`, "Interiors"). The gauges show a demo state
 //! (periscope depth, slow ahead) unless overridden.
 
 use std::path::Path;

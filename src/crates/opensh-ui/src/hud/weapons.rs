@@ -4,7 +4,7 @@
 //! (`tmstor00.tga`, one cell per `[TORPEDO_TYPEn]` index), the "Auto Loading" tick, and a
 //! torpedo's card (menu string 622 + the type: name, propulsion, speeds, ranges, guidance,
 //! note) after a click on it. Observed by an agent playing the original stock game
-//! (2026-12-12, `notes/observed/stations.md`, "Weapons screen").
+//! (2026-12-12, `notes/observed/ui/stations.md`, "Weapons screen").
 //!
 //! Slot names (stock, OAE and GWX keep them): bow tubes `Torpedo4_1..6`, bow reserve
 //! `Torpedo6_1..17` (three columns of six from the right), stern tubes `Torpedo3`,

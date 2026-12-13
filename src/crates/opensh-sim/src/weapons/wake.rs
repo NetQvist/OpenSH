@@ -1,5 +1,5 @@
 //! Torpedo wakes as the target's lookouts see them (for the AI's evasion; pure apart from
-//! reading the state). Model: `documentation/simulation.md`, "Weapons" (Wakes).
+//! reading the state). Model: `documentation/simulation/weapons.md`, "Weapons" (Wakes).
 //!
 //! A steam (or turbine) torpedo leaves a highly visible wake, an electric one essentially
 //! none (manual p. 50, 52; `reliability::Propulsion`). The distance at which a wake is seen

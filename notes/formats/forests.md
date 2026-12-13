@@ -3,15 +3,15 @@
 | | |
 |-|-|
 | **Status** | Confirmed (structure, references); Likely (use as a repeating patch per terrain type) |
-| **Provenance** | All 6 files walked with the `dat.md` container in stock, OAE and GWX; instance targets resolved against all stock `.dat` nodes; names referenced from `Terrain.cfg` (`bfd.md`). |
+| **Provenance** | All 6 files walked with the `dat/README.md` container in stock, OAE and GWX; instance targets resolved against all stock `.dat` nodes; names referenced from `Terrain.cfg` (`bfd.md`). |
 | **Files** | `Terrain/Forests/{Alpine, Alpine_winter, Forest, Forest_autumn, Forest_winter, Jungle}.dat`: 6 files in each set, **byte-identical in all three sets** (md5). |
 | **OpenSH parser** | not yet |
 
 ## Structure
-Container variant `0x01000002` (`dat.md`): signature, header, begin marker, **one root node** (type 4,
+Container variant `0x01000002` (`dat/README.md`): signature, header, begin marker, **one root node** (type 4,
 sub 100, no parent, no mesh) whose name equals the file name, then N pairs of **type 11
 instance + type 8 name**, end marker. No materials, meshes or textures. Each instance (48 bytes,
-`dat.md`): own id, parent = the root, node id of a model in `Library/Vegetation_kit.dat`
+`dat/README.md`): own id, parent = the root, node id of a model in `Library/Vegetation_kit.dat`
 (resolves 100 % of 5,849 instances: `Tree_Forest_Low03..10`, `Tree_Conifer_Low01..06`, `Palm02..`),
 translation f32[3], rotation f32[3] (random yaw in the Euler form described in `locations.md`).
 

@@ -1,6 +1,6 @@
 //! Aircraft classes and their stores and radars from the original data (owner: air).
 //!
-//! - Class: the unit cfg `[Unit]` of `data/Air/<Folder>/` (`notes/content/units.md`, "Air"):
+//! - Class: the unit cfg `[Unit]` of `data/Air/<Folder>/` (`notes/content/units/README.md`, "Air"):
 //!   `UnitType` 300..306, `MaxSpeed`/`MinSpeed` (read as knots like the ships' key of the
 //!   same name; Likely: the stock values lie within about 15 % of the historical maximum
 //!   and cruising speeds in knots, e.g. the torpedo biplane 120 against 124 kt, and the
@@ -8,7 +8,7 @@
 //!   (radius of action, km; Likely), `Length`/`Width` (fuselage length, wing span),
 //!   `[Loadout N] Name`.
 //! - `.sim`: `cmdr_AIAirplane` `min_height` (m; lowest flying height, used as the attack
-//!   height) and `level_bomber` (`notes/formats/sim.md`).
+//!   height) and `level_bomber` (`notes/formats/sim/README.md`).
 //! - `.zon`: the largest `ColisionableObject` `Hit_Points` (the fuselage; stock patrol
 //!   aircraft 50) on the scale of the shells' `AmmoDamageInfo` effects
 //!   (`notes/formats/zon.md`).

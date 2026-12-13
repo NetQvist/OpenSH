@@ -1,9 +1,9 @@
 //! The navigation map's grids: the naval grid squares (`opensh_campaign::grid`,
-//! `notes/content/naval-grid.md`), the fine net of the close zooms and the prime meridian
+//! `notes/content/world/naval-grid.md`), the fine net of the close zooms and the prime meridian
 //! and equator.
 //!
 //! As observed on the original's navigation map (an agent playing the original stock game,
-//! 2026-12-12; `notes/observed/navigation-map.md`):
+//! 2026-12-12; `notes/observed/ui/navigation-map.md`):
 //! - Thin dark green lines, one pixel wide, in three strengths: the two-digit squares
 //!   faint (about a quarter of the green), the blocks of nine (first digit) about half, the
 //!   large squares' outlines solid.

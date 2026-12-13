@@ -10,35 +10,35 @@ Page numbers in the game-manual notes are the manual's **printed** page numbers,
 sheet numbers.
 
 ## Game manual
-| File | Topic |
-|------|-------|
-| `controls.md` | Default key bindings and labelled screen layout (quick-reference card). |
-| `game-modes-and-menus.md` | Main menu modes: naval academy, single missions, multiplayer, museum, difficulty. |
-| `career.md` | Career flow, renown, start years, flotilla/boat assignment, base menus, saves. |
-| `player-interface.md` | HUD: quick controls, time compression, message log, stations, officers, external camera. |
-| `attack-stations.md` | Periscopes, UZO, notepad, recognition manual, chronometer, TDC dials. |
-| `torpedo-attacks.md` | Attack procedure, range/AOB/speed estimation, gyro limits, spreads. |
-| `torpedoes.md` | Torpedo types, speeds/ranges, pistol faults, pattern-running and homing rules. |
-| `crew-and-damage.md` | Ranks, qualifications, compartments, efficiency, assignment, damage and repair. |
-| `deck-and-flak-guns.md` | Deck and flak gun stations and data. |
-| `sensors-and-radio.md` | Navigation map tools, radar, hydrophone/sonar, radio, captain's log. |
-| `officer-orders.md` | Order menus for every officer, with numeric limits. |
-| `uboat-types.md` | Stats for the 11 boat types. |
-| `enemy-threats.md` | Escorts, aircraft, enemy sensors, depth charges and evasion. |
+| File | Covers | Read when… |
+|------|--------|------------|
+| `controls.md` | Default key bindings and labelled screen layout (quick-reference card). | you need a default key or the labelled screen layout. |
+| `game-modes-and-menus.md` | Main menu modes: naval academy, single missions, multiplayer, museum, difficulty. | you build a main-menu mode or the difficulty settings. |
+| `career.md` | Career flow, renown, start years, flotilla/boat assignment, base menus, saves. | you work on the career flow, renown, flotillas or base menus. |
+| `player-interface.md` | HUD: quick controls, time compression, message log, stations, officers, external camera. | you build the HUD, time compression, message log or officer panels. |
+| `attack-stations.md` | Periscopes, UZO, notepad, recognition manual, chronometer, TDC dials. | you build the periscope, UZO, notepad, recognition manual or TDC. |
+| `torpedo-attacks.md` | Attack procedure, range/AOB/speed estimation, gyro limits, spreads. | you implement the attack procedure or estimation aids. |
+| `torpedoes.md` | Torpedo types, speeds/ranges, pistol faults, pattern-running and homing rules. | you need torpedo types, settings, faults or pattern/homing rules. |
+| `crew-and-damage.md` | Ranks, qualifications, compartments, efficiency, assignment, damage and repair. | you work on crew qualifications, compartments, damage or repair. |
+| `deck-and-flak-guns.md` | Deck and flak gun stations and data. | you work on the deck or flak gun stations. |
+| `sensors-and-radio.md` | Navigation map tools, radar, hydrophone/sonar, radio, captain's log. | you work on the map tools, radar, hydrophone, radio or log. |
+| `officer-orders.md` | Order menus for every officer, with numeric limits. | you implement an officer's order menu or its limits. |
+| `uboat-types.md` | Stats for the 11 boat types. | you need the manual's stats for a boat version. |
+| `enemy-threats.md` | Escorts, aircraft, enemy sensors, depth charges and evasion. | you work on escorts, aircraft, enemy sensors or evasion. |
 
 ## Campaign map
-| File | Topic |
-|------|-------|
-| `campaign-map.md` | Grid-square system, convoy codes and years, Axis bases and years, routes, air cover. |
+| File | Covers | Read when… |
+|------|--------|------------|
+| `campaign-map.md` | Grid-square system, convoy codes and years, Axis bases and years, routes, air cover. | you work on the grid, convoy routes, bases or air cover. |
 
-## Mission-editor manual
-| File | Topic |
-|------|-------|
-| `mission-editor-overview.md` | Missions vs campaign layers, working modes, file menu, folder/file layout. |
-| `mission-editor-mission-parameters.md` | Mission parameters (date, weather), objectives. |
-| `mission-editor-triggers-events.md` | Trigger types and event fields. |
-| `mission-editor-interface.md` | Editor menus, toolbar, preview, explorer tree, map and coordinate system. |
-| `mission-editor-units-ordnance.md` | Unit properties, waypoints, minefields, anti-submarine nets. |
+## Mission-editor manual (`mission-editor/README.md`)
+| File | Covers | Read when… |
+|------|--------|------------|
+| `mission-editor/overview.md` | Missions vs campaign layers, working modes, file menu, folder/file layout. | you need the editor's data model or file layout. |
+| `mission-editor/mission-parameters.md` | Mission parameters (date, weather), objectives. | you implement mission date, weather or objectives. |
+| `mission-editor/triggers-events.md` | Trigger types and event fields. | you implement triggers or events. |
+| `mission-editor/interface.md` | Editor menus, toolbar, preview, explorer tree, map and coordinate system. | you need the editor's map and coordinate system. |
+| `mission-editor/units-ordnance.md` | Unit properties, waypoints, minefields, anti-submarine nets. | you implement unit properties, waypoints, minefields or nets. |
 
 ## Known inconsistencies in the manuals
 Recorded in the individual files: one unlabelled boat stats block (assigned to VIIC/42 by

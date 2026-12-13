@@ -2,10 +2,10 @@
 //!
 //! - Torpedo classes: the `amun_Torpedo` controllers (and the wrappers `amun_FaTorpedo`,
 //!   `amun_LuTorpedo`, `amun_AcousticTorpedo`) of the torpedo library `.sim`
-//!   (`notes/formats/sim.md`); names from the target nodes of the paired `.dat`.
+//!   (`notes/formats/sim/README.md`); names from the target nodes of the paired `.dat`.
 //! - Submarine fits: the unit `.cfg` (`ClassName`), the unit `.sim` (`wpn_SubTorpedoSys`: tubes, `load_time`, `xfer_time`) and `Basic.cfg`
 //!   (`[SUBMARINEn]` version names, `[SUBMARINE_AMMOn]` tubes and default load per year;
-//!   `notes/content/rules-boats.md`).
+//!   `notes/content/rules/boats.md`).
 
 use std::collections::BTreeMap;
 
@@ -128,7 +128,7 @@ pub fn load_torpedo_classes(vfs: &Vfs) -> Result<Vec<UnitClass>, DataError> {
 }
 
 /// The surface wake strips of the torpedo library (`ShipWake` controllers), by the
-/// lower-case designation of the node they sit on (`notes/content/weapon-models.md`: the
+/// lower-case designation of the node they sit on (`notes/content/units/weapon-models.md`: the
 /// steam models carry one, the electric ones none).
 fn surface_wakes(dat: &Scene) -> BTreeMap<String, SurfaceWake> {
     let mut out = BTreeMap::new();

@@ -1,0 +1,84 @@
+# Handling response: speed, rudder and depth orders (as observed)
+
+| | |
+|-|-|
+| **Status** | Confirmed (observed) for what is stated; interpretation marked "(our note)" |
+| **Provenance** | The owner's runs on the stock game at 1×, default realism, Type VIIC unless stated, 2026-12-12. Reported as figures, no screenshots in the repository. |
+
+Readings are the gauges (whole knots, metres and degrees) and the message log. Times are
+seconds after the key.
+
+## Orders in general
+- Every order shows in the message log at once; the boat itself answers only after a
+  delay (speed, rudder and depth alike).
+- (our note) The agent's run of the same day (`orders.md`) saw the message line about 2.7 s
+  after the key; the owner's runs are taken as the reference.
+
+## Speed
+- Ahead flank from a standstill, surfaced: 1 kn at 3 s, 7 kn at 6 s, 10 at 10 s, 13 at 13 s,
+  15 at 18 s, 16 at 31 s, 17 kn later on.
+- A change from one telegraph step to the next settles in 15–30 s.
+- Submerged the change shows later: standard to flank at 24 m stayed at 6 kn for 7 s before
+  the gauge showed 7.
+- Slowing down takes much longer than speeding up: all stop from 17 kn (flank) gives 8 kn at
+  30 s, 4 kn at 60 s and still 2 kn at 150 s.
+- Astern builds up over 30–45 s: Back full 7 kn, Back emergency 9 kn.
+- Steady speeds surfaced: Slow 7, One third 10, Standard 13, Full 16, Flank 17 kn. At
+  periscope depth: 3, 4, 6, 7 and 8 kn.
+- Type IXC: 18 kn at flank after about 45 s. Type IIA: 13 kn after about 35 s.
+- (our note) The steady speeds are the data's telegraph fractions of the flank speed, the
+  gauge rounding them (Standard surfaced 0.80 × 17 = 13.6 kn shown as 13). Astern the boat
+  makes about 0.8 of the data's fraction (Back full −0.53, Back emergency −0.66 of 17 kn
+  would be 9 and 11 kn).
+
+## Rudder
+- After a rudder order the readout shows nothing for 4–5 s, then the rudder swings at about
+  10°/s to the full 40°, which it reaches about 8 s after the key. The same surfaced and
+  submerged.
+- The wake visibly bends into an arc within about 10 s. Heel was not measured.
+
+## Depth orders
+Every depth order starts with a delay; holding a depth overshoots.
+- **Dive (D):** the depth barely changes for 10–15 s, then the boat sinks at 0.9–1.2 m/s and
+  does not stop by itself (it went on to 139 m).
+- **Maintain depth (A):** the boat goes on sinking for about 20 s, then comes back up. The
+  overshoot was 9 m when A was pressed at 10 m, 15 m from 23 m and 17 m from 42 m. About a
+  minute later it settles within 1–2 m of the depth where A was pressed.
+- **Periscope depth (P):** from the surface the boat is under after about 20 s, then sinks
+  about 1 m per 10 s and holds 12 m after about 2 min. From 58 m it first sinks another
+  7 m, then rises at about 1.2 m/s and holds 13–14 m from about 70 s.
+- **Surface (S):** from 43 m the depth holds for about 10 s, then the boat rises at about
+  1 m/s and is surfaced after about 65 s. From about 145 m it went on sinking another 15 m
+  before it turned up.
+- **Crash dive (C):** a Type VIIC at 10 kn is awash after about 15 s, fully under after
+  about 25 s, and stops at about 58–61 m. Straight from flank it is much slower: a IXC and a
+  IIA barely changed depth for 20–30 s while their speed fell, and were only at 45–46 m
+  after 75 s.
+
+## What this shows (our note)
+- The order's delay is on the machinery, not on the log: speed about 2.7 s, rudder 4–5 s,
+  the planes about 7 s.
+- The all-stop coast is far quicker than the data's engine power and mass imply at a
+  usual propulsive efficiency (`documentation/simulation/physics.md`, "Speed").
+- The periscope-depth run from 58 m (the agent's run, `diving.md`) found the boat still
+  going down at about 1 m/s at 58 m, while a crash dive left alone stops at 58–61 m: the
+  two runs differ in how far the crash dive had got.
+- Speeds were not given for the depth runs (D, A, P, S).
+- The depths are gauge readings, the keel (the owner, 2026-12-13, `periscope-exposure.md`:
+  zero about 4½ m below the surfaced waterline on the VIIC); refit to that datum on
+  2026-12-13 (`documentation/simulation/depth.md`, "Depth datum").
+
+## Not yet observed
+- The speed in the depth runs; maintain depth from a dive at a known speed.
+- Heel in a hard turn; the rudder and the telegraph with a thinned crew.
+- Down steps of the telegraph (Full to Standard and lower) timed; astern submerged.
+
+## OpenSH use
+`src/crates/opensh-sim/src/physics/orders.rs` (`ACK_HELM` 4 s, `ACK_ENGINES` 2.7 s,
+`ACK_DEPTH` 0 with `PLANES_DELAY` 7.2 s, `ACK_CRASH` 2.7 s; the acknowledgement event at
+once), `physics/model.rs` (`SURFACED_DRAG`, `SURFACED_LOW_SPEED_DRAG`,
+`SURFACED_BOLLARD_SPEED`, `SURFACED_THRUST_EXPONENT`, `MOTOR_POWER_RAMP`),
+`physics/handling.rs` (`SUBMARINE_ASTERN`), `physics/vertical.rs` (`FLOOD_TIME` 13 s,
+`CRASH_LEVEL_MARGIN`, `CRASH_BRAKE_SHARE`); test group `real_handling_response`
+(`src/crates/opensh-sim/tests/real_handling_response.rs`); `documentation/simulation/physics.md`,
+"Physics".

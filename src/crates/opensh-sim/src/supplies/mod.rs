@@ -1,5 +1,5 @@
 //! A boat's consumables: diesel fuel, compressed (HP) air and the air the crew breathes
-//! (`documentation/simulation.md`, "Supplies"; owner: physics).
+//! (`documentation/simulation/supplies.md`, "Supplies"; owner: physics).
 //!
 //! - **Fuel** ([`fuel`]): burnt while the diesels run (surfaced, or on the snorkel), by the
 //!   boat's range table (`Ranges.Surfaced`, data) and while they charge the battery. An

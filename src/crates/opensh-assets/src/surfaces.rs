@@ -1,7 +1,7 @@
 //! Control surfaces of a ship or boat model: rudders, bow planes and stern planes, each with
-//! the hinge it turns about (`notes/formats/dat.md`, "Control surfaces").
+//! the hinge it turns about (`notes/formats/dat/unit-assembly.md`, "Control surfaces").
 //!
-//! The unit's same-stem `.sim` names the nodes (`notes/formats/sim.md`): `Rudders.Objects`
+//! The unit's same-stem `.sim` names the nodes (`notes/formats/sim/README.md`): `Rudders.Objects`
 //! of its `unit_Ship` (embedded in `unit_Submarine`), `Front_diveplane.Objects` and
 //! `Rear_diveplane.Objects` of `unit_Submarine`. A kind the `.sim` names no node of (the mods'
 //! AI-only boats list only their rudders) falls back to the node names ([`kind_of_name`]).

@@ -21,7 +21,7 @@
 ## Compared with the model
 
 No data value exists for these (the damage zones are not used yet). The damage model's
-guesses are calibrated to the statistics above (`documentation/simulation.md`, Damage): a
+guesses are calibrated to the statistics above (`documentation/simulation/damage.md`, Damage): a
 small merchant (2325 t) sinks from one hit and is under water about 2.7 min later; a
 7900 t cargo ship survives one hit and sinks from two; the slice's C2 freighter (140 m, about
 14 000 t) survives one hit, and two hits even at the same spot sink it in under 1 min of

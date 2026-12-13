@@ -1,0 +1,120 @@
+# Game: controls
+
+## Controls
+
+The original's default keys (`notes/manual/controls.md`, `notes/observed/ui/stations.md`) are
+kept where the function exists. F1 shows the list in the window.
+
+**The data's own keys** (`keymap.rs`): the game reads the data set's keyboard command file
+(`Cfg/Commands_en.cfg`, `notes/content/rules/commands.md`) into one table, command to keys
+with Shift/Ctrl, so each set and pack binds its own keys (for example the packs' Ctrl+Enter for
+"fire torpedo", their radar sweep keys R / Shift+R / Ctrl+R and snorkel keys Shift+G / Ctrl+G).
+The table below lists the stock keys; the handler is written against them, and a pressed key is
+first turned into the stock chord of the command the set bound it to (a key the set moved away
+from an implemented command does nothing; Enter and Space always pass, the screens use them).
+Commands OpenSH does not implement are ignored, and keys the table does not claim keep our own
+meaning (quick save and load, Shift+R radar, mute, ...). **Overrides:** `keys.ini` in the folder
+of the settings file, lines `Command=Key, Key` (command names as in the data, any case; keys
+`F5`, `Shift+F9`, `Ctrl+PageUp`, `A`, `Numpad4`, `Comma`...; an empty list unbinds; a listed
+command's keys replace the set's; `;` comments). The keyboard file language follows `en`
+(the `Keyboard` setting is not used yet). **Print Screen** writes a PNG of the frame under
+`$OPENSH_BUILD/screenshots/` (else `tools/local/screenshots/`); the data has no screenshot
+command and binds no Print Screen.
+
+| Key | Action | Original key? |
+|-----|--------|---------------|
+| `` ` `` | all stop | yes |
+| `1`–`5` | ahead slow, 1/3, standard, full, flank | yes |
+| `6`, `7`, `8`/`9` | slow, half, full astern | yes (the original has four astern steps) |
+| Up / Down | telegraph one step ahead / astern | new |
+| `[` / `]` / `'` | hard to port / starboard, amidships | yes |
+| Left / Right (Shift) | ordered course −/+10° (1°); in an optic: turn it 1° (10°); in the open manual: page | new (the original turns the periscope with the arrows) |
+| `S` | surface | yes |
+| `E` | blow ballast (emergency surface, the original's key help): `Command::BlowBallast`, the HP blow at once and up at about 15° until the bow breaks ("Blow ballast", text 1034) | yes |
+| `P` | periscope depth (the class's `PeriscopeDepth`; 11 m if the class has none) | yes |
+| `D` / Shift+`D` | 10 m deeper / shallower | `D` = dive in the original |
+| `A` | maintain current depth | yes |
+| `C` | crash dive | yes |
+| Enter | fire the selected tube (or the salvo) along the TDC's solution; while measuring: accept the stadimeter | yes |
+| `Y` / Shift+`Y` / Ctrl+`Y` | next tube / next bow tube / next stern tube (wraps; the lamps also select by click) | yes ("cycle tubes"; the data's `Cycle_fore_torp_tube`, `Cycle_aft_torp_tube`) |
+| `Q` / `W` | open / close the selected tube's door (the weapons officer reports it; tubes open by themselves when firing, every torpedo `.sim` has `auto_open`) | yes (the data's `Open_sel_torpedo_tube`, `Close_sel_torpedo_tube`) |
+| `I` | weapons screen (again or Esc: close; the weapons officer's "Weapons" order opens it too) | yes (`Weapons_mng`) |
+| Home / End | torpedo running depth ±1 m (1–25 m) | new |
+| Insert | next torpedo speed setting | new |
+| `L` | lock the TDC on the contact nearest the crosshair inside the optic's field (external view: the nearest contact, camera turned to it); again: unlock | yes ("lock view to target") |
+| `N` | recognition manual (Left/Right page, Space identify, `N`/Esc close) | yes (manual p. 17; p. 39 says `M`) |
+| F2 / F3 / F4 | command room (the boat's interior, camera 3) / attack periscope / bridge view (surfaced only, see "Deck stations" below) | yes |
+| Shift+F2 | the command room's second spot at the periscope column (camera 4; else the conning tower) | yes (observed by an agent playing the original stock game, 2026-12-12) |
+| F9 | radio room (camera 8) | yes |
+| Mouse drag / wheel in a room | look round inside the eye point's limits / zoom | yes |
+| F12 | free camera (below) | yes |
+| `O` / `U` / `B` | observation periscope / UZO / bridge binoculars (UZO and binoculars surfaced only) | yes |
+| Mouse on the TDC panel | notepad, stadimeter, clock, send, reset, TDC dials, tubes, LOCK, FIRE (Shift: coarse steps) | the original's station panels are mouse-driven |
+| F5 / F6 | navigation map / attack map (again: close); map keys and Ctrl+key tools in "Maps" | yes (F6 is the TDC station there, whose chart is the attack map) |
+| Tab, wheel | zoom | Tab yes |
+| `,` / `.` | previous / next unit (external camera) | yes |
+| `Z` | silent running on / off | yes |
+| Shift+`H` | active sonar ping along the view bearing (sent even if the boat has no sonar; the snapshot does not say) | new |
+| `R` | the radar page: a heading-up scope over the 3D view (the data's `Radar_view`; the data has no layout for it, only the radio room's view; `opensh::radar_page`): rings at quarters of the range, the beam, the echoes; `Esc` closes | new |
+| Ctrl+`R` | on the radar page, the next range scale (the data's `Radar_toggle_range`, no key in any set; the set's range, a half, a quarter: *guess*) | new |
+| Shift+`R` | radar on / off (the data binds no key to `Radar_toggle_on_off`; ours); the HUD line shows the set, its contacts, the warning receiver's state (no bearing) and the decoys left | new |
+| Ctrl+`J` | deploy a sonar decoy (the data's `Deploy_decoys`); "Deploying decoys!" (chief, voice), "Decoys not available!" when none is fitted or left | yes (`Commands_en.cfg`) |
+| F7 | crew and damage screen (below; again or Esc: close) | yes (crew management) |
+| Shift+F12 | debug marker poles on / off | new |
+| Shift+F5 / Shift+F9 | quick save / quick load (`saves/quicksave.patrol`; "Saving and loading") | new (the original has no quick keys; Shift+F5 and Shift+F9 are unbound in the command tables of all three sets) |
+| Ctrl+Shift+F12 | performance overlay on / off (also in the menus) | new (F12, Ctrl+F12 and Shift+F12 are bound in the command tables of all three sets, Ctrl+Shift+F12 in none) |
+| Numpad `+`/`−` (also `=`/`-`) | time compression up / down (above ×32 only on the navigation map) | yes |
+| Backspace or Pause | pause | yes (Backspace) |
+| `\` or Numpad `*` | sound off / on (message in the log) | new (both keys are unbound in the stock command table, `notes/content/rules/commands.md`) |
+| PgUp / PgDn (Ctrl: all the way) | raise / lower the periscope one step (a quarter of its travel, *guess*); the observation periscope at its station (`O`), else the attack periscope (`Command::Periscope`, `simulation/sensors.md` Periscopes) | yes (the original's Insert/Delete for the observation periscope: Insert is the torpedo speed here, Delete stops the periscope) |
+| Delete | stop the station's periscope where it is (`Action::PeriscopeStop`; on the crew screen: to quarters) | new (the data's `Stop_periscope` and `Stop_obs_periscope` have no key in the stock, OAE or GWX command files; the original's Delete lowers the observation periscope) |
+| Shift+PgUp / Shift+PgDn | master volume ±10 % (unmutes) | new (PgUp/PgDn raise/lower the periscope there; Shift is unbound) |
+| F1 | controls list | yes |
+| Esc | cancel the stadimeter, close the manual or the list, quit | Esc opens the options there |
+
+**Guns** (`guns_ui.rs`; at the deck gun F10 or the flak gun F11 station): Space targets the
+locked contact (else the one nearest the view bearing) and fires at will, again holds fire
+(the original's Space locks the target and fires by hand; OpenSH's crews aim and fire
+themselves), `Shift+G` man the gun / crew below, `V` next ammunition (AP, HE, AA, SS), `Tab`
+or the wheel zoom; F11 again the next flak gun, `F`/`T`/`G` the main, `A01`, `A02` flak gun
+(the original's defaults).
+
+**Deck stations** (`game_hud::{on_deck, bridge_above_water, station_available,
+available_station}`): the bridge (F4), binoculars (`B`), UZO (`U`), deck gun (F10) and flak
+(F11, `F`/`T`/`G`) can be manned only while the bridge is above water: the boat's reference
+point (the surfaced waterline, `Depths::reference_depth` of the gauge) at most the
+simulation's surfaced tolerance (0.5 m, `sensors::SURFACED_MAX_DEPTH`) under the sea, the
+rule that also sends the bridge watch and the gun crews below (stock VIIC: keel depth up to
+about 5 m). Dived, their keys and stations-column buttons do nothing and the view stays
+(observed by an agent playing the original stock game, 2026-12-12, at 12 m:
+`notes/observed/ui/stations.md`; the UZO and binoculars were not tried, *ours by the same
+rule*). The data has no message for it (the menu strings' "submerged" refusals are for the
+crew screen, burials, repairs, the radio and returning to base), so none is shown; the
+program log notes it. The column's buttons for these stations are disabled while dived
+(`HudModel::unavailable`, the layout's disabled look). A player on one of them when the
+boat goes under is moved to the command room (*ours*: not observed; the crew leave the
+bridge and the guns at the same moment, `crew` `on_dive`, and a dive order with gun crews on
+deck waits for them, below). A headless `--station` the dived boat cannot man shows the
+command room (the log says so). The contact dialog does not offer the guns while dived
+(`spotting::GunGate`). In the simulation a dived boat's guns cannot be manned, laid or fired,
+scripted orders included, and any men at the guns are gone, however she went under
+(`guns::update`; they must be manned again after surfacing). The gun page (`opensh-ui` `GunPage`): the four shell pictures with
+the chosen kind lit, the loading bar and the counts (ready in the clip white, the kind's
+rounds aboard grey, in the page's shell-number font), the deck gun's red aim mark at 1×
+(observed by an agent playing the original stock game, 2026-12-12,
+`notes/observed/ui/stations.md`). The officer orders "man
+deck gun", "man flak", "clear deck", "fire at will" and "hold fire" do the same. Orders go
+out as `Command::Guns`; the gunner answers in the log ("WO: Firing at will", strings
+1054/1055 deck, 1063/1064 flak). Before a dive with the crews on deck the simulation's
+`DeckClearing` gives "Clear the deck! Gun crews below, diving in N seconds!" (fallback
+text).
+
+Enter fires through the TDC (`simulation/tdc.md`, "TDC"): the fire control's tube, running
+depth and speed setting go to the TDC (also whenever `Y`, Home/End or Insert change them),
+then, unless the TDC is locked, the view's compass bearing as the optic bearing (in the
+external view: the direction the camera looks), then the fire order. Unlocked with no
+target data the torpedo runs along the view bearing; after `L` the TDC gets the
+contact's data (without manual targeting) and leads the target. The HUD's `TDC:` line
+shows the lock, bearing, range, AOB (S/P = starboard/port), speed, the gyro angle and run
+time, with warnings beyond the gyro limit or the torpedo's range. Scripted `fire` orders
+bypass the TDC (`Command::Fire` with the given bearing).

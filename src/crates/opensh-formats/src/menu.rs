@@ -1,4 +1,4 @@
-//! The 2D interface layout file and its string tables (`notes/formats/menu-ini.md`).
+//! The 2D interface layout file and its string tables (`notes/formats/menu-ini/README.md`).
 //!
 //! The layout is an INI file (the shared dialect, [`crate::ini`]) with header sections
 //! (`[Fonts]`, `[Settings]`, `[Main groups and pages]`) and one section per item. This module
@@ -24,7 +24,7 @@ impl Rgba {
     pub const WHITE: Rgba = Rgba(0xFFFF_FFFF);
 
     /// Parses `0xRRGGBBAA` as a plain number: short values are not padded, so `0xFF` is
-    /// opaque black and `0x64` black at alpha 100 (dimming panels; `menu-ini.md`).
+    /// opaque black and `0x64` black at alpha 100 (dimming panels; `notes/formats/menu-ini/README.md`).
     pub fn parse(s: &str) -> Option<Rgba> {
         u32::try_from(parse_i64(s.trim())?).ok().map(Rgba)
     }
@@ -133,7 +133,7 @@ impl ItemKind {
 /// is `0,0,0,0`); the item extends `h` downwards from there. `x` is measured from the parent's
 /// left edge. Confirmed from the bytes: full-canvas items are `0,768,1024,768` (stock) and
 /// `0,1080,1920,1080` (mods), and the main-menu buttons stack with falling `y` in the
-/// on-screen top-to-bottom order (`notes/formats/menu-ini.md`).
+/// on-screen top-to-bottom order (`notes/formats/menu-ini/README.md`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pos {
     /// Left edge, relative to the parent's left edge.
@@ -186,7 +186,7 @@ pub struct Item {
     pub font: Option<u32>,
     /// `Text=` string id.
     pub text: Option<u32>,
-    /// `TextFlags=` (alignment bits, see `menu-ini.md`).
+    /// `TextFlags=` (alignment bits, see `notes/formats/menu-ini/README.md`).
     pub text_flags: Option<u32>,
     /// `TextPosFlags=`.
     pub text_pos_flags: Option<u32>,

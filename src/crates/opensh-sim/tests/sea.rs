@@ -1,6 +1,6 @@
 //! Sea tests: wave motion of hulls, speed loss in waves, periscope dipping, determinism and
-//! cost (`documentation/simulation.md`, "Sea"). Synthetic classes from the stock Type VIIC
-//! and the stock C2 cargo ship's numbers (`notes/formats/sim.md`); the real-data check
+//! cost (`documentation/simulation/sea.md`, "Sea"). Synthetic classes from the stock Type VIIC
+//! and the stock C2 cargo ship's numbers (`notes/formats/sim/README.md`); the real-data check
 //! `real_sea_slice_classes` loads them from `OPENSH_DATA`.
 
 use std::f64::consts::PI;
@@ -534,7 +534,7 @@ fn real_sea_slice_classes() {
 /// Wave motion of a VIIC held at the surface, periscope depth, 25 m and 50 m (keel, the
 /// gauge) in a calm (5 m/s), moderate (10 m/s) and heavy (15 m/s) sea: heave and pitch head
 /// to sea, roll beam on. Per-component decay with depth below the surface, no waterplane
-/// once dived (`documentation/simulation.md`, "Sea").
+/// once dived (`documentation/simulation/sea.md`, "Sea").
 #[test]
 fn submerged_motion_decays_with_depth() {
     let depths = [0.0, 12.0, 25.0, 50.0];

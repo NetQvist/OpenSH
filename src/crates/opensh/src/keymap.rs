@@ -1,5 +1,5 @@
 //! Key bindings from the data: one table (command -> keys) read from the data set's keyboard
-//! command file (`Cfg/Commands_<lang>.cfg`, `notes/content/rules-commands.md`), so each set's
+//! command file (`Cfg/Commands_<lang>.cfg`, `notes/content/rules/commands.md`), so each set's
 //! and each pack's own keys apply.
 //!
 //! The game's key handler is written against the stock default keys. [`KeyMap::resolve`]

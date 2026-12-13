@@ -141,7 +141,7 @@ impl CompressionLimits {
 }
 
 /// Key of the depth-charge disturbance time in a data set's global tuning file
-/// (`opensh_app::profile::GlobalTuning`; the OAE data, `notes/content/rules-misc.md`).
+/// (`opensh_app::profile::GlobalTuning`; the OAE data, `notes/content/rules/misc.md`).
 const DATA_DISTURBANCE_TIME: &str =
     "Duration water disturbance of hydrophone and sonar after DC (sec)";
 /// Its on/off switch in the same file.
@@ -151,7 +151,7 @@ const DATA_DISTURBANCE_SWITCH: &str = "Switch impact DC Explosions on sensors on
 /// (ADR 0019 step 3). `[AIR] OxygenModel=true` selects the packs' oxygen model with its
 /// duration factors `RenewableFactor` and `BottledFactor` (mod-pack documentation,
 /// clean-room rewrite, `oae/hsie-patch-v16b1`, `oae/oae-1.5-readme`, `gwx/kc-manual`;
-/// `notes/content/oae-behaviour.md`, `gwx-behaviour.md`); otherwise stock's CO2 model.
+/// `notes/content/mods/oae-behaviour.md`, `notes/content/mods/gwx-behaviour.md`); otherwise stock's CO2 model.
 pub fn air_model(settings: &ProfileSettings) -> AirModel {
     let oxygen = settings
         .get_bool("AIR", "OxygenModel")
@@ -412,7 +412,7 @@ const OPTIC_NODES: [&str; 4] = [
 
 /// The optics of a data set: zoom levels (`Optical.ZoomLevels`) and field angle
 /// (`CameraParams.AngularAngle`) of the optic camera nodes of `data/Library/Cameras.dat`
-/// (`notes/formats/controllers.md`, `Optical`), each over the stock values it replaces;
+/// (`notes/formats/controllers/dat-cameras.md`, `Optical`), each over the stock values it replaces;
 /// the stock values where the data has none.
 pub fn read_optics(vfs: &Vfs) -> OpticSet {
     let mut set = OpticSet::default();

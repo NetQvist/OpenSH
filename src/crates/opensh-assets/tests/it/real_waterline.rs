@@ -1,4 +1,4 @@
-//! Real-data test of the units' waterline (`notes/formats/dat.md`, "The waterline";
+//! Real-data test of the units' waterline (`notes/formats/dat/unit-assembly.md`, "The waterline";
 //! `opensh_assets::unit::waterline_lift`): every boat's and ship's model of the stock, OAE
 //! and GWX data sits with its hull's wake node at or just below its reference point (the
 //! model origin, at the waterline when surfaced), and a ship whose `.cfg` gives a `Draft`

@@ -183,7 +183,7 @@ impl GpuContext {
                 // which the process is charged for (`documentation/architecture.md`,
                 // "Memory"); and short stalls, since a new block costs about 0.1 ms per MB
                 // when first allocated (a 32–64 MB block stalled a scene upload step 3–6 ms;
-                // `rendering.md`, "Scene upload in steps").
+                // `documentation/rendering/frame.md`, "Scene upload in steps").
                 memory_hints: wgpu::MemoryHints::Manual {
                     suballocated_device_memory_block_size: (8 << 20)..(16 << 20),
                 },

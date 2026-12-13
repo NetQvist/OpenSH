@@ -1,4 +1,4 @@
-//! Controller bodies that are not property trees: lip-sync keys (`controllers.md`,
+//! Controller bodies that are not property trees: lip-sync keys (`notes/formats/controllers/overview.md`,
 //! "Non-tree bodies"), `AnimationObject` and the keyframe tracks (`anm.md`).
 
 use crate::FormatError;

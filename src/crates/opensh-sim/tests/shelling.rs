@@ -206,7 +206,7 @@ fn armed_merchant_ignores_a_submerged_boat() {
 
 /// Ten minutes surfaced and stopped 900 m from an alerted armed merchant (default, veteran
 /// crew): the boat is hit and damaged and is not lost within six minutes; losing it after
-/// 6–9 minutes on some runs feels right (the owner, 2026-12-13, `notes/observed/flak.md`);
+/// 6–9 minutes on some runs feels right (the owner, 2026-12-13, `notes/observed/combat/flak.md`);
 /// a boat still afloat is level, no compartment destroyed.
 #[test]
 fn ten_minutes_of_shelling_at_900_m_are_survivable() {

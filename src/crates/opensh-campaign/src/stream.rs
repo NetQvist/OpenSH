@@ -1,5 +1,5 @@
 //! Streaming: which campaign groups come into and go out of a radius around the player
-//! as time passes (`documentation/campaign.md`, "Streaming").
+//! as time passes (`documentation/campaign/layers.md`, "Streaming").
 
 use std::collections::BTreeSet;
 

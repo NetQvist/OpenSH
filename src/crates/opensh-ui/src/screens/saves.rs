@@ -1,5 +1,5 @@
 //! Saving and loading a patrol on the original pages (`documentation/saves.md`;
-//! `notes/observed/exterior-rendering.md`, pause screen): the in-game pause menu
+//! `notes/observed/presentation/exterior-rendering.md`, pause screen): the in-game pause menu
 //! (`Page SaveInGame`: Options, Save, Continue, Exit Patrol, Save and exit; Save opens the
 //! page's name box with the list of saves and OK) and the list of saved patrols
 //! (`Page LoadInMission`, from SAVED MISSIONS: Load Save, Delete Save).

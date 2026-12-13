@@ -1,4 +1,4 @@
-//! GPU time per pass of the main frame from timestamp queries (`documentation/rendering.md`,
+//! GPU time per pass of the main frame from timestamp queries (`documentation/rendering/gpu.md`,
 //! "GPU timing"; the game's performance overlay).
 //!
 //! Needs the device features `TIMESTAMP_QUERY` and `TIMESTAMP_QUERY_INSIDE_ENCODERS`

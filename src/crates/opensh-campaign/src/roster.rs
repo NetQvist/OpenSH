@@ -1,4 +1,4 @@
-//! The roster as the campaign needs it (`notes/content/roster.md`): unit classes per
+//! The roster as the campaign needs it (`notes/content/units/roster.md`): unit classes per
 //! country with their type code, availability window and hull list, and the side of each
 //! country by date (`Roster/DefSide.cfg`). Used to pick classes and hull names for random
 //! units and the side of spawned units.

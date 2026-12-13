@@ -1,6 +1,6 @@
 //! OpenSH 2D interface (ADR 0006 layer 4): menus, HUD panels and station screens drawn
 //! from the original's layout file (`data/Menu/menu_1024_768.ini`), bitmaps and bitmap
-//! fonts, placed on modern screens per ADR 0008. Design: `documentation/ui.md`.
+//! fonts, placed on modern screens per ADR 0008. Design: `documentation/ui/README.md`.
 //!
 //! | Module | Content |
 //! |--------|---------|
@@ -99,7 +99,7 @@ impl Ui {
     /// `extra` images (run-time pictures such as the damage page's sprites) and the atlases
     /// of every font of the layout: normalised paths for [`assets::decode_textures`], which
     /// can run on a worker; [`Self::add_preloaded`] takes the result. Drawing those pages
-    /// then loads nothing (`documentation/ui.md`, "Preloading").
+    /// then loads nothing (`documentation/ui/gpu-backend.md`, "Preloading").
     pub fn preload_paths<'a>(
         &self,
         pages: &[tree::NodeIndex],

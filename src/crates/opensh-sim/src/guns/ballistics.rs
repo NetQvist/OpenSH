@@ -3,7 +3,7 @@
 //! A shell flies with quadratic air drag, `a = −k·|v|·v − g`. The drag constant `k` of a
 //! gun is fitted so that the data's maximum range (`wpn_Cannon` `Range.range`) comes out
 //! at the data's elevation for it (`Range.angle`) with the data's muzzle speed
-//! (`shell_speed`, m/s): `notes/formats/sim.md`. The fit is ours (the data gives the three
+//! (`shell_speed`, m/s): `notes/formats/sim/README.md`. The fit is ours (the data gives the three
 //! numbers, not a drag law); quadratic drag is the textbook form for supersonic shells.
 //! A table of (elevation → range, time of flight, descent angle) is computed once per gun.
 

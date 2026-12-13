@@ -1,5 +1,5 @@
 //! Performance overlay and log (`documentation/architecture.md`, "Diagnostics";
-//! `documentation/game.md`, "Performance overlay").
+//! `documentation/game/performance-overlay.md`, "Performance overlay").
 //!
 //! The window's frame is split into named [`Stage`]s by scope guards ([`scope`]) at the
 //! stage boundaries: a guard charges the time since the last boundary to the stage that

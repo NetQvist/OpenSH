@@ -1,4 +1,4 @@
-//! Visual effects input (`documentation/rendering.md`, "Effects"; ADR 0009 "Ocean" and
+//! Visual effects input (`documentation/rendering/effects.md`, "Effects"; ADR 0009 "Ocean" and
 //! "Weather"): ship wakes and torpedo tracks on the sea, explosions and water columns, fire
 //! and smoke.
 //!
@@ -114,7 +114,7 @@ pub enum WakeKind {
     /// the source (the bubbles rise first) and widens with age. `visibility` 1 = a
     /// strong track; the data gives every torpedo the same faint bubble emitter. A steam
     /// torpedo also leaves a thin white `strip` on the surface from its tail (its model's
-    /// wake strip in the data; `notes/content/weapon-models.md`).
+    /// wake strip in the data; `notes/content/units/weapon-models.md`).
     Bubbles {
         /// Strength of the track (0 … 1).
         visibility: f32,

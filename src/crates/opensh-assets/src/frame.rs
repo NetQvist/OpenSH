@@ -1,6 +1,6 @@
 //! Conversion from the original's coordinate conventions to the engine frame (ADR 0011).
 //!
-//! Original (`notes/formats/dat.md`, "Rendering a model"): left-handed, +X starboard, +Y up,
+//! Original (`notes/formats/dat/rendering.md`, "Rendering a model"): left-handed, +X starboard, +Y up,
 //! +Z bow, 1 unit = 10 m; node transform `p_parent = R·p + t` with
 //! `R = Rz(−rz)·Ry(−ry)·Rx(−rx)`; outward face normal `(v2 − v0) × (v1 − v0)`.
 //!
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn heading_rotation_matches_note() {
-        // dat.md: ry = +π/2 turns the bow (+Z) to port (−X). In the engine the bow is −Z.
+        // notes/formats/dat/README.md: ry = +π/2 turns the bow (+Z) to port (−X). In the engine the bow is −Z.
         let m = local_transform([0.0; 3], [0.0, FRAC_PI_2, 0.0]);
         let bow = m.transform_vector3(point([0.0, 0.0, 1.0]));
         assert!(close(bow, point([-1.0, 0.0, 0.0])), "{bow}");

@@ -1,6 +1,6 @@
 //! Handling response of the stock boats against the owner's runs on the stock game at 1×,
-//! default realism, Type VIIC unless stated, 2026-12-12 (`notes/observed/handling-response.md`;
-//! `documentation/simulation.md`, "Physics"): speed after telegraph orders, the coast after
+//! default realism, Type VIIC unless stated, 2026-12-12 (`notes/observed/handling/handling-response.md`;
+//! `documentation/simulation/physics.md`, "Physics"): speed after telegraph orders, the coast after
 //! all stop, astern, the rudder's delay and rate, and the depth orders (dive, maintain depth,
 //! periscope depth, surface, crash dive). Times are from the key, with the crew's delays on;
 //! the gauges show whole knots, metres and degrees, hence the tolerances. Every point prints
@@ -518,7 +518,7 @@ fn real_handling_response_depth() {
 
     // P from the surface at ahead slow (6.8 kn surfaced). The owner's run of 2026-12-12
     // ("under after about 20 s, about 1 m per 10 s, 12 m after about 2 min") was not a timed
-    // run (the owner, 2026-12-13, `notes/observed/dive-sequence.md`), so it is judged by its
+    // run (the owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`), so it is judged by its
     // effect: at slow the planes do almost nothing and she goes down mostly on her tanks;
     // she gets under slowly (about 25-40 s), sinks faster as the tanks fill faster with
     // depth, eases off near periscope depth as the crew trims her back, and never sinks a
@@ -577,7 +577,7 @@ fn real_handling_response_depth() {
         1.0,
     );
 
-    // P at 58 m in a crash dive from 10 kn (the agent's run, `diving.md`): sinks another
+    // P at 58 m in a crash dive from 10 kn (the agent's run, `notes/observed/handling/diving.md`): sinks another
     // 7 m, rises at about 1.2 m/s, at 13-14 m on the gauge from about 70 s.
     let mut r = Run::new(&class, &p, p.depths.surface, 10.0);
     r.order(Command::CrashDive);
@@ -728,7 +728,7 @@ fn real_handling_response_sets() {
 }
 
 /// One periscope-depth (or other depth) order followed tick by tick: what the owner's
-/// account of the dive sequence names (`notes/observed/dive-sequence.md`).
+/// account of the dive sequence names (`notes/observed/handling/dive-sequence.md`).
 #[derive(Debug, Default)]
 struct Timeline {
     /// The deck under (the reference point past [`vertical::AWASH_DEPTH`]) (s).
@@ -857,7 +857,7 @@ fn periscope_from_surface(class: &UnitClass, p: &SubmarineParams, order: EngineO
 }
 
 /// The make-depth sequence of a periscope-depth order (the owner's account, 2026-12-13,
-/// `notes/observed/dive-sequence.md`), on every set: the VIIC from the surface at standard
+/// `notes/observed/handling/dive-sequence.md`), on every set: the VIIC from the surface at standard
 /// reaches periscope depth in 40-60 s, faster at flank, much slower stopped; IID, IIA,
 /// VIIC and IXC in that order; overshoot at most 1.5 m; the stern planes at
 /// their 30° stop by about 10 s and the bow planes rigged out in about 8 s; the dive tank
@@ -981,7 +981,7 @@ fn real_handling_response_dive_sequence() {
     }
 }
 
-/// The hull's attitude going down (the owner, 2026-12-13, `notes/observed/dive-sequence.md`):
+/// The hull's attitude going down (the owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`):
 /// a crash dive puts her at most about 14° bow down while she sinks bodily, the angle
 /// building as the bow planes unfold (about 8 s) and the stern planes reach full (about
 /// 10 s). From flank a quick nose-down may lift the screw tips out for a moment; from slow
@@ -1045,7 +1045,7 @@ fn real_handling_response_dive_attitude() {
 }
 
 /// The largest pitch angles and the blow (the owner, 2026-12-13, screenshots of the stock
-/// game, `notes/observed/dive-sequence.md`): a VIIC crash-diving from flank about 13°
+/// game, `notes/observed/handling/dive-sequence.md`): a VIIC crash-diving from flank about 13°
 /// bow-down at 51 m; ballast blown at 60 m, about 15° bow-up rising through 47 m and 18 m;
 /// the bow breaks the surface first, steeply, and she is about level some 7 s later; up
 /// within about a minute.

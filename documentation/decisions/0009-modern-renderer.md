@@ -27,7 +27,7 @@ wgpu/Vulkan allow far more, from the same assets.
   tonemapping (filmic), bloom, colour grading; temporal anti-aliasing + optional MSAA;
   temporal upscaling; GPU-driven rendering (compute culling, indirect draws), LOD.
 - **Materials:** physically based shading. Legacy materials (diffuse, specular colour/level,
-  glossiness, alpha flags; `notes/formats/dat.md`) are mapped to roughness/metalness/
+  glossiness, alpha flags; `notes/formats/dat/README.md`) are mapped to roughness/metalness/
   specular; optional normal/roughness maps derived locally from the textures. Anisotropic
   filtering, block-compressed textures with full mip chains.
 - **Sky and atmosphere:** physically based atmospheric scattering driven by real sun and moon
@@ -55,7 +55,7 @@ path. Vulkan first (0001); features needing extensions must have a fallback.
 Headless deterministic renders (0006) per feature; compared with observation screenshots
 for orientation, scale and colour direction, not for pixel identity.
 
-**Consequences:** The renderer is a large, ongoing project; `documentation/rendering.md`
+**Consequences:** The renderer is a large, ongoing project; `documentation/rendering/README.md`
 documents each pass as it lands. The simulation must expose the state the renderer needs
 (sun position, weather, sea state, wind) as data, and visibility for gameplay stays in the
 simulation.

@@ -1,5 +1,5 @@
 //! Torpedo-tube doors of every boat with a torpedo system in the stock, OAE and GWX data
-//! (`#[ignore]`; group `real_doors`; `notes/formats/dat.md`, "Torpedo-tube doors").
+//! (`#[ignore]`; group `real_doors`; `notes/formats/dat/unit-assembly.md`, "Torpedo-tube doors").
 //!
 //! - Every tube the `.sim` lists (`wpn_SubTorpedoSys.Tubes`) has its shutter and its cap
 //!   found in the model with a keyframe track, both name rules agreeing with the `.sim`'s

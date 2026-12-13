@@ -1,4 +1,4 @@
-//! Precipitation pass (`documentation/rendering.md`, "Weather and night"): rain streaks
+//! Precipitation pass (`documentation/rendering/weather.md`, "Weather and night"): rain streaks
 //! and snow flakes around the camera (`shaders/precip.wgsl`), generated on the GPU from the
 //! instance index (no per-frame buffers), drawn into the resolved HDR image after the
 //! effects, before exposure and bloom. Reads the scene depth like the effects pass (the

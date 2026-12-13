@@ -1,0 +1,97 @@
+# Rendering: sinking ships
+
+## Sinking ships
+
+Module `sinking` (`opensh-render/src/sinking.rs`): a damaged or sinking ship as the renderer
+sees it, and what follows from it each frame. Stateless like "Effects": the same
+`ShipsFrame` gives the same frame. The hull meshes stay the caller's (it poses them with the
+helpers below); the renderer adds the rest.
+
+```rust
+let ships = [ShipVisual {
+    pose,                       // model → render, the simulation's posture (pitch/roll incl.)
+    hull: HullBox { centre, length, beam, draught, freeboard },   // model space, waterplane centre
+    velocity,                   // m/s, render frame
+    loss: Some(ShipLoss::PlungeBow),   // None while afloat; Founder/PlungeBow/PlungeStern/Capsize/BreakInTwo
+    since_loss: 42.0,           // s since the loss began
+    damaged_for: 300.0,         // s since the first damage (oil and fires grow with it)
+    break_z: -1.9,              // model z where the halves meet
+    fires: &[FireSpot { position, size, intensity }],   // model space, ≤ 6 used
+    oil: 0.3,                   // 0 none … 1 a tanker
+    seed,
+}];
+renderer.set_ships(Some(&ShipsFrame { time: sim_seconds, wind, ships: &ships }));
+```
+
+What it draws:
+
+| Part | How |
+|------|-----|
+| Waterline foam | The hull box cut by the sea plane at its pose gives a waterplane footprint (a superellipse: full amidships, pointed ends); the ocean shader draws a foam band along its edge and pale aerated water around it (sea patches in the wake uniform, 24 at most). Strength `0.6 + 0.4·e^(−t/120)` while sinking. The tails end at 4 widths (foam) and 9 (aerated water): any foam, however faint, lets the pattern's brightest bits through, which once covered the whole sea in white cracks. |
+| Boil | Once the hull is under: a disc of aerated water above it, strength `e^(−depth/15)`. |
+| Bubbles | Streams rising (0.6–1.1 m/s) from five points along the submerged side or deck edge, life = depth / 0.8 m/s (1–40 s); bubble sprite. |
+| Burst | Spray puffs on the footprint rim and low foam mist: 8 m puffs, opacity 0.29, life 20 s, growing to 1.8× (the particle library's sinking foam). |
+| Fire | Per fire above the water (on a sinking hull also one just under it, down to 3 m, which burns on at the waterline beside the hull: `FIRE_AT_WATERLINE`, *guess* after the observed C2's fire on the water by her overturned half; was 6 m, which kept a settling hull's fires burning for minutes after they went under): a `SmokeKind::Fire` column (flames and long smoke drifting with the wind) and a point light (colour (1, 0.42, 0.12), intensity `3.5·size²·intensity·flicker`) that lights hulls (diffuse + GGX) and puts a glint on the sea; soot darkens the hull within 1.2 × size. Up to 8 lights, nearest the camera first. |
+| Oil | A slick radius `(0.5·beam + 2.5·√t)·oil^(1/3)` m (≤ 500 m), drifting at 1.5 % of the wind, 1.4× long; darkens the sea, removes its glint, reflection and foam. Oil ≥ 0.5 on a burning ship burns: flames over the slick, smoke and a light, only while one of her fires is still drawn above the water (a hull gone under feeds no flames there; the simulation's burning oil on the sea is drawn on its own, "Effects"). |
+| Wet hull | Up to 8 world-space hull boxes in the frame uniform; inside one, surfaces below the deck line or below sea level + 1.2 m are wet (darker, glossier; the weather's wetness model). |
+| Debris | `ShipVisual::debris(&DebrisSetup { kinds, count, wind, time, sea_level, hit_pose, loss_pose })` → `DebrisPiece { kind, transform }`; `sea_level` is mean sea level in the render frame (−origin height: the origin can be a free camera's eye, and pieces once placed at render y = 0 hung in a row on the horizon at the camera's height). A quarter of the pieces are thrown at the first damage from the deck of the middle third, a quarter by a break from the break (within 0.5 s): ballistic arcs at 50–80°, 9–21 m/s, tumbling, landing on the sea and settling flat within 2 s. The rest surface beside the hull over 120 s of the loss. Afloat: spreading at 0.2–0.6 m/s (decaying over 60 s), leeway 3 % of the wind, bobbing; waterlogged after 10–20 min they sink at 5 cm/s and are dropped 3 m down. Pieces leave the ship where it was at their release: `hit_pose`/`loss_pose` (the game's `SinkTracker` notes the ship's pose in the first snapshot after the damage and after the loss began), else the pose now less the velocity times their age (a damaged ship steaming on or circling does not drag them along). All *guesses* (the data's debris controller has no properties). The caller draws its debris models there, lifted onto the waves (the game's world samples the shared wave field at each piece). |
+
+Hull halves: `is_broken()`, `half_poses()` → `HalfPoses { fore, aft }`,
+`half_motion(half)` → `HalfMotion { pitch, roll, offset }`, `capsizing_half()` (seeded),
+`part_pose(model_z)` for a part by where it is. The break-up follows the C2 observed by an
+agent playing the original stock game (2026-12-12, `notes/observed/combat/sinking.md`); closed
+form in `since_loss` and `seed` (constants in `sinking::breakup`, *fitted to the
+observation*): the halves part along the hull (3 % of the length, over 10 s from 6 s), each
+turning about its own centre; by 30 s they lie over 30° to opposite sides (over 12 s); one
+half (the seeded `capsizing_half`) then rolls over to 175° between 15 and 27 s and shows its
+red underside, sinking over 40–60 s; the other trims 45° broken end down between 13 and 26 s
+and goes under between 18 and 34 s; by 58–60 s both are gone (the sim body, level for 60 s,
+then goes down, `simulation/damage.md` "Damage", keel). The observation's "three burning pieces"
+are not a third section: a broken ship splits into bow and stern halves only (owner input,
+the owner, 2026-12-12, from play). Re-read against the shots, the third is wreckage thrown
+out by the blast trailing fire and smoke and, later, fire on the water beside the sections
+(at 60–77 s a fire at the waterline with its reflection, still burning after the halves
+went, a black column over it at 80 s) *(our reading; a guess)*: OpenSH draws burning
+wreckage from big explosions ("Effects", explosion fragments) and the burning oil a keel
+break spills (`simulation/fires.md` "Fires", `game/rendering.md` "Effects"). Ship models carry hidden
+fore and aft hull meshes under the whole hull (`notes/formats/dat/README.md`); broken, the caller
+hides the whole hull, shows the halves and moves each part with the half it hangs under.
+
+Data values used (particle library `data/Library/particles.dat`, materials in
+`data/Library/Materials.dat`, decoded with `controllers::decode`): the sinking foam's size,
+opacity, life and growth; bubble size and life; the smoke and flame textures (the big ship
+fire's smoke, burning oil's flame, the sinking bubbles), resolved from
+`BitmapParticles[].Material` to the material's texture. Not every data set has these
+textures (the stock copy here lacks them); without one the procedural sprite stays. The
+motion constants above are *stand-ins* (marked in the code).
+
+**Game hook** (per frame, for every unit that is damaged or sinking): pose from the body
+transform; `loss` from `UnitView::loss` (`Founder`, `PlungeBow`, `PlungeStern`, `Capsize`,
+`Break`); `since_loss` from the tick the loss began; `damaged_for` from the first damage;
+`break_z` where the model's halves meet; fires while integrity is below 0.5 (at the fire
+anchor and aft); `oil` by cargo (tanker 1, others 0.3); then `renderer.set_ships`. Draw the
+hull parts with `half_poses`/`part_pose` when broken, and the debris pieces. Call
+`set_effect_sprite` once at load with the data textures. A ship that sank deeper than about
+100 m and has no oil left can be dropped.
+
+**Cost** (`stress_render_sinking_cost`, RTX 4090, 1920×1080, release): three burning,
+sinking ships with oil, one broken: frame + readback 2.53 → 4.13 ms, CPU record 30 µs →
+1.29 ms (2361 particles; almost all CPU time is particle generation and sorting).
+
+**Viewer**: `--sink founder|bow|stern|capsize|break` with `--time` as the scrub (seconds
+since the loss; negative: afloat and burning), `--fire`, `--oil 0..1`, `--sink-at`; the
+posture is a stand-in for the simulation's sinking motion (`sink.rs`). Screenshots in
+`tools/local/sink/` (break in two at 30 s, each mode at 40 s, a founder at dusk lit by its
+fire, a tanker's slick from above, a plunge from below).
+
+**Not yet**: wetness that stays after a part rises again (no per-instance history), steam
+where fire meets water, the oil slick from the data texture (`splash_donut`), the slick's
+own fire texture, smoke shadows, hull damage decals and holes, the camera following a
+sinking ship under water (visibility under water is short; a sunk hull fades within about
+40 m), and the debris library's pieces sorted by ship type.
+
+**Hazards and survivors.** Mines, net panels, lifeboats and men in the water are ordinary
+scene instances (no renderer code of their own): the game uploads the data's models once
+and adds an instance per object each frame (`game/sea-floor-and-hazards.md`, "Hazards"); survivors take the
+ocean's height at their point (the game's `SeaGrids`), mines and nets are posed as the simulation
+places them (a net panel turned so its model +X runs along the net's line).

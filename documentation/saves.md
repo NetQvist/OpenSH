@@ -83,7 +83,7 @@ versioning starts, each change bumps `Format` and adds a step `N → N+1` with a
 
 Format 1 (base version): the header, then `[career]`, `[orders]`, `[patrol <n>]` and the
 between-patrols sections `[fit]`, `[barracks]`, `[man <id>]`, `[recruit <id>]`, `[awards]`
-and `[log]` (keys in `campaign.md`, "Career save file"; all optional, a file without them
+and `[log]` (keys in `campaign/careers.md`, "Career save file"; all optional, a file without them
 is completed on load), then the end marker; written atomically. The career
 list of the menus reads `[career]`, `[orders]` and `[patrol <n>]` directly and ignores the
 header.
@@ -204,7 +204,7 @@ the plotted course) and `[game campaign]` (a campaign patrol's streaming: the gr
 and their units, the next update; under `world.*` the living world: the air sessions'
 probability and last session, the aircraft in play, the contact reports' slots, the orders
 and their packs, the resupply state with the last U-tanker supply, its message log and
-counts, `campaign.md` "The living world").
+counts, `campaign/living-world.md` "The living world").
 
 A **career patrol** adds `[game career]` (the career run: the career file's name, never a
 path, found again in the careers folder; the language of the headquarters messages; the

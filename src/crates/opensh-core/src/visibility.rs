@@ -1,6 +1,6 @@
 //! Visibility at sea level from the mission's weather: fog level, precipitation and wind
-//! spray (`documentation/simulation.md`, "Sensors", "Visibility"; renderer:
-//! `documentation/rendering.md`, "Weather and night"). One mapping for the picture
+//! spray (`documentation/simulation/sensors.md`, "Sensors", "Visibility"; renderer:
+//! `documentation/rendering/weather.md`, "Weather and night"). One mapping for the picture
 //! (`opensh_render::Weather`) and for detection (`opensh_sim` visual sensors), so what is
 //! seen is what is detected.
 //!

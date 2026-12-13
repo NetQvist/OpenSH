@@ -138,7 +138,7 @@ fn real_audio_slice_render() {
 
 /// The escort scenario: every depth charge is a loud peak at its detonation time. The
 /// boat crash dives at once and runs at standard: an escort that sights a boat left on the
-/// surface rams it (`documentation/simulation.md`, "Ramming") instead of laying charges.
+/// surface rams it (`documentation/simulation/ai.md`, "Ramming") instead of laying charges.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_audio_escort_depth_charges() {

@@ -1,5 +1,5 @@
 //! What the stations show, loaded behind the mission's loading screen
-//! (`documentation/ui.md`, "Preloading"): the station pages' bitmaps and fonts on the GPU,
+//! (`documentation/ui/gpu-backend.md`, "Preloading"): the station pages' bitmaps and fonts on the GPU,
 //! the boat's interior rooms, the crew on its bridge and guns, and the event camera's
 //! pipeline variant. Without it the first
 //! switch to a station decoded its pages and loaded its room on the spot (measured

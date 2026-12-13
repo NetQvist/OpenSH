@@ -1,4 +1,4 @@
-// Auto-exposure (documentation/rendering.md, "Exposure"): a luminance histogram of the
+// Auto-exposure (documentation/rendering/lighting.md, "Exposure"): a luminance histogram of the
 // resolved HDR image, then one workgroup that meters it (trimmed average of log2
 // luminance), picks the target exposure and adapts towards it. The tonemap pass reads the
 // state buffer. CPU copies of the math: src/exposure.rs (keep both in step).

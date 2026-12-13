@@ -1,5 +1,5 @@
 //! Torpedo run programmes (pure functions): the course a torpedo steers after its gyro turn,
-//! by guidance family. Model: `documentation/simulation.md`, "Weapons" (Patterns, Homing).
+//! by guidance family. Model: `documentation/simulation/weapons.md`, "Weapons" (Patterns, Homing).
 //!
 //! - [`Program::Straight`]: hold the gyro course.
 //! - [`Program::Ladder`] (FaT, `amun_FaTorpedo`): after the straight run a 180° turn to the

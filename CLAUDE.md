@@ -31,8 +31,8 @@ in Rust (x86-64) with wgpu, targeting Vulkan first. Stock data is the initial ta
 | `assets/` | Read-only research data: `stock/`, `oae/`, `gwx/` (data only). Gitignored. |
 | `$OPENSH_GAME` | The original install for black-box observation (outside the repo). |
 | `instructions/` | Scoped rules for how to work. Index: `instructions/README.md`. |
-| `documentation/` | Docs for the **new** engine, incl. `decisions/` (ADRs). |
-| `notes/` | Knowledge about the **old** engine/data, learned clean-room. |
+| `documentation/` | Docs for the **new** engine in topic folders, incl. `decisions/` (ADRs). Start at `documentation/README.md`. |
+| `notes/` | Knowledge about the **old** engine/data, learned clean-room, by source. Start at `notes/README.md`. |
 | `mistakes.md` | Mistakes, causes and fixes; distil into instructions, then prune. |
 
 ## Instruction files (load the relevant ones before working; index with "load when…" hints: `instructions/README.md`)
@@ -47,11 +47,13 @@ By task:
 - `instructions/provenance.md` — citing sources in notes; confidence; value precedence.
 - `instructions/format-analysis.md` — analysing data formats from the bytes only.
 - `instructions/original-install.md` — black-box use of the original install; screenshots.
-- `instructions/documentation-workflow.md` — notes, docs, ADRs, images, mistakes.md, milestone review.
+- `instructions/documentation-workflow.md` — layout of docs/notes (folders, README indexes, size cap), ADRs, images, mistakes.md, milestone review.
 - `instructions/rust-style.md` — Rust workspace, crates, dependencies, errors.
 - `instructions/code-conventions.md` — layering, modern techniques, readable code, performance (keep current).
 - `instructions/shared-code.md` — reuse first; table of shared building blocks (keep current).
-- `instructions/testing.md` — test tiers/groups; agents test only their changes; coordinator runs full suites.
+- `instructions/testing.md` — test tiers, groups and layout.
+- `instructions/test-runs.md` — test commands; agents test only their changes; coordinator runs full suites.
+- `instructions/test-speed.md` — fast real-data tests; measured costs.
 - `instructions/rendering.md` — wgpu/Vulkan rules.
 - `instructions/tools.md` — the tools folder, scripts, encodings.
 - `instructions/git.md` — commits, staging in a shared index.

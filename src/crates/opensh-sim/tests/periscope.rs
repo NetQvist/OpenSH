@@ -1,5 +1,5 @@
 //! Periscopes: raising and lowering, the boat's own view, and enemy detection of a raised
-//! periscope by its exposure (synthetic scenarios; `documentation/simulation.md`,
+//! periscope by its exposure (synthetic scenarios; `documentation/simulation/sensors.md`,
 //! "Periscopes").
 
 use glam::DVec3;

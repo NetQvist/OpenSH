@@ -1,4 +1,4 @@
-// Ocean pass (documentation/rendering.md, "Ocean"): the sea surface from the wave grids of
+// Ocean pass (documentation/rendering/ocean.md, "Ocean"): the sea surface from the wave grids of
 // the caller's spectral wave model (documentation/ocean.md), drawn inside the forward pass
 // after opaque and masked geometry, before the sky.
 //
@@ -34,7 +34,7 @@ struct Ocean {
     // x: sub-grid slope variance, y: foam Jacobian threshold, z: whitecap coverage,
     // w: width of the foam ramp around the threshold (narrower on a calm sea).
     micro: vec4<f32>,
-    // The water look (ocean::WaterLook, documentation/rendering.md "Water look"):
+    // The water look (ocean::WaterLook, documentation/rendering/ocean.md "Water look"):
     // [0] lit body reflectance (linear, scaled to the frame's light), w = weight of the
     // smallest cascade's slopes in the shading normal; [1] dark body reflectance, w = crest
     // light strength; [2] reflectance straight down, at grazing angles, Fresnel exponent;
@@ -49,7 +49,7 @@ struct Ocean {
 @group(1) @binding(2) var derivatives_tex: texture_2d_array<f32>;
 @group(1) @binding(3) var ocean_samp: sampler;
 
-// Wakes (src/effects/wake.rs, documentation/rendering.md "Effects"): 4 vec4 per wake and a
+// Wakes (src/effects/wake.rs, documentation/rendering/effects.md "Effects"): 4 vec4 per wake and a
 // polyline of trail points per wake, all relative to the camera.
 struct Wakes {
     // x: wake count (0 = none: every wake term is skipped), y: 1 = Kelvin waves, z: patch
@@ -71,7 +71,7 @@ struct Wakes {
 @group(1) @binding(4) var<uniform> wakes: Wakes;
 // Foam pattern for wakes (procedural, or a foam texture from the data); tiles in the world.
 @group(1) @binding(5) var foam_tex: texture_2d<f32>;
-// Hulls in the water (src/hullwater.rs, documentation/rendering.md "Hulls in the water"):
+// Hulls in the water (src/hullwater.rs, documentation/rendering/hulls-in-water.md "Hulls in the water"):
 // height (m), foam, aerated water round the hulls near the camera.
 @group(1) @binding(6) var hull_map_tex: texture_2d<f32>;
 // xy: corner of the map relative to the camera (x, z), z: texel size (m), w: 1 = in use.
@@ -411,7 +411,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             let s = kelvin_slope(x, y, k0, c.x, hull_len, c.y, footprint);
             out.slope += s.x * (-fwd) + s.y * side;
         }
-        // Bow wave and the wash along the hull (documentation/rendering.md "Wakes"): a low
+        // Bow wave and the wash along the hull (documentation/rendering/effects.md "Wakes"): a low
         // white curl at the stem, a short weak crest spreading from it, and a band of foam
         // hugging both sides that widens towards the stern and runs into the trail.
         // World-anchored streak noise breaks up the band and the trail.
@@ -425,7 +425,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
                 * (1.0 - 0.35 * smoothstep(0.85 * hull_len, hull_len, xp));
             // Width of the foam band beside the hull (m): about half a beam each side
             // amidships at standard speed, more aft and at speed; on big hulls a smaller
-            // share of the beam (notes/observed/wake.md). Narrow at the stem.
+            // share of the beam (notes/observed/presentation/wake.md). Narrow at the stem.
             // At flank the band hugs the whole outline from the stem (the owner's
             // screenshots, 2026-12-13): the narrow start shortens with speed.
             let flank = smoothstep(1.1, 1.25, c.z);

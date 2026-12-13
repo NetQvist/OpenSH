@@ -3,7 +3,7 @@
 //! mid-patrol, e.g. intercept a reported convoy"; "AI boats sometimes join an attack").
 //!
 //! The data has no generated-objective records (the layers carry no objectives,
-//! `notes/formats/mis.md`); the texts are the data's headquarters lines (the packs'
+//! `notes/formats/mis/README.md`); the texts are the data's headquarters lines (the packs'
 //! 4863..4889, `super::text_ids`), the rules are ours (`open-values.md`):
 //! - an order is given for a reported convoy or task force within [`INTERCEPT_RANGE_M`] of
 //!   the boat when no other order is open; it stands as long as the reported contact does:

@@ -1,4 +1,4 @@
-//! Submarine interiors on screen (`documentation/rendering.md`, "Interiors").
+//! Submarine interiors on screen (`documentation/rendering/interiors.md`, "Interiors").
 //!
 //! Two layers:
 //! - Renderer input ([`InteriorFrame`], set with [`crate::Renderer::set_interior`]): while set,

@@ -1,4 +1,4 @@
-//! The recognition manual (manual p. 17, 39; observed: `notes/observed/stations.md`,
+//! The recognition manual (manual p. 17, 39; observed: `notes/observed/ui/stations.md`,
 //! "Recognition manual panel"): one page per ship class with its side silhouette and data
 //! (length / beam, tonnage / speed, draught / mast). Identifying a ship ("tick" on its page)
 //! writes its mast height onto the notepad for the stadimeter.

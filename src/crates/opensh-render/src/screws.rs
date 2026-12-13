@@ -1,4 +1,4 @@
-//! Propeller wash (`documentation/rendering.md`, "Propeller wash"): the cavitation bubbles
+//! Propeller wash (`documentation/rendering/propeller-wash.md`, "Propeller wash"): the cavitation bubbles
 //! at the blade tips, the spiral bubble trail streaming aft that slowly rises and fades, a
 //! milky haze of finer bubbles, and where a shallow screw churns the sea, a boil of foam and
 //! a little spray at the surface. Seen from above and from under water.
@@ -10,7 +10,7 @@
 //! was (`hub − velocity·a`, the water does not move with the ship), pushed aft by the wash,
 //! swirled around the axis, risen by its buoyancy and clipped at the sea surface.
 //!
-//! The original's particle library has bubble generators (`notes/formats/controllers.md`,
+//! The original's particle library has bubble generators (`notes/formats/controllers/README.md`,
 //! lives of about 10 s); no data names a propeller effect, so the strengths below are our
 //! choices tuned by eye (*guess*) with the physical trend of cavitation: it needs a fast
 //! blade tip and a low ambient pressure, so it is strongest at the surface and when the

@@ -6,11 +6,11 @@
 //! `_` for spaces, or a digit with an optional `_end` variant for read-out numbers). A few
 //! files without the pattern are crowd sounds (cheers, coughing, ...). Each numbered folder
 //! holds one complete set (Likely one voice cast per set). Meaning of the mood letters:
-//! Likely calm / pressed / silent running (`notes/content/sound-and-voice.md`). The index is
+//! Likely calm / pressed / silent running (`notes/content/presentation/sound-and-voice.md`). The index is
 //! from the file names only.
 //!
 //! [`MessageTable`] reads the crew messages of `data/Cfg/Message_*.cfg`
-//! (`notes/content/rules-misc.md`): per message a priority, a timeout and the slots of the
+//! (`notes/content/rules/misc.md`): per message a priority, a timeout and the slots of the
 //! spoken sentence with their alternative phrases.
 
 use std::collections::HashMap;
@@ -30,7 +30,7 @@ pub struct LineKey {
 
 /// The pseudo voice set of the lines at a speech folder's root, outside the numbered
 /// folders (the mod packs add two such lines; no data file names them, see
-/// `notes/content/sound-and-voice.md`). Real sets are numbered from 1.
+/// `notes/content/presentation/sound-and-voice.md`). Real sets are numbered from 1.
 pub const SHARED_SET: u32 = 0;
 
 /// Index of the voice lines in one speech folder (e.g. `data/Sound/Speech`).
@@ -197,7 +197,7 @@ impl SpeechIndex {
 }
 
 /// The crew message files (`data/Cfg/Message_<code>.cfg`) and the role code of their voice
-/// lines (`notes/content/rules-misc.md`).
+/// lines (`notes/content/rules/misc.md`).
 pub const MESSAGE_FILES: [(&str, &str); 6] = [
     ("CH", "ChE"),
     ("NA", "NaO"),

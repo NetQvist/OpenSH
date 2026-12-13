@@ -1,4 +1,4 @@
-// Terrain pass (documentation/rendering.md, "Terrain"): height tiles from the caller,
+// Terrain pass (documentation/rendering/terrain.md, "Terrain"): height tiles from the caller,
 // drawn inside the forward pass after opaque and masked geometry and before the ocean.
 //
 // Vertex: tile-local grid position plus the tile's offset from the camera-relative origin

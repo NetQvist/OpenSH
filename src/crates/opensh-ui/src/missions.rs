@@ -1,10 +1,10 @@
 //! The single-mission list of the front end: one entry per mission folder under
-//! `data/SingleMissions/<Language>/` (`notes/formats/mis.md`), with the title, start date,
+//! `data/SingleMissions/<Language>/` (`notes/formats/mis/sections.md`), with the title, start date,
 //! briefing and the player's boat read from the `[Mission]` header and the unit with
 //! `Commander=1`. Only what the menus show is read here; loading a mission for play is the
 //! simulation's job (`opensh_sim::mission`).
 //!
-//! The observed list shows the folder names (`notes/observed/front-end-menus.md`, "Single
+//! The observed list shows the folder names (`notes/observed/ui/front-end-menus.md`, "Single
 //! Missions screen"), sorted; the briefing sheet shows the `Briefing` text (`|` = line
 //! break, `||` = blank line).
 

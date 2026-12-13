@@ -1,0 +1,54 @@
+# Sea floor
+
+## Sea floor
+
+Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics.
+- *Source*: `SimState::set_seabed(Some(Arc<dyn SeabedSource>))`; `SeabedSource::depth_at(x,
+  z)` gives the floor depth (m, positive down; negative = land) at a mission-frame point,
+  `None` where unknown. No source (the default) = no floor anywhere. Tests use
+  `FlatSeabed(depth)` and `SlopedSeabed { depth, gradient }`; the game fills it from the world
+  relief (`game/sea-floor-and-hazards.md`, "Sea floor"). A source must be deterministic; the simulation stays
+  renderer- and world-free.
+- *Sampling*: every live ship and submarine (not a sinking wreck) samples the floor under
+  three keel stations (stern, midship, bow at −0.4, 0, +0.4 L) and reuses the samples until
+  it has moved (or its bow swung) more than ¼ of the water under its keel, clamped to
+  2..200 m. Keel depth: a submarine's reference depth + `depths.surface` *(data)*, a ship's
+  reference depth + cfg `Draft` *(data)*, each station ∓ 0.4 L · sin(pitch).
+- *Contact* (a station's keel within 5 cm of the floor): a submerged boat pivots on the
+  deepest station onto the floor's slope at up to 5°/s (faster than the planes pitch her),
+  is lifted onto the floor, stops sinking and loses way with a 5 s time constant (her
+  engines still push): she rests on the bottom ("bottoming"). A floor that would lift her
+  above the surface, one rising more than 0.25 m/m along her course (a wall), and any
+  contact of a surfaced boat or a surface ship (they cannot rise) runs her **aground**: no
+  way towards the shallower end (she can back off), turning damped. A contact ends 0.5 m
+  clear of the floor. Queries `in_contact`, `aground`, `floor_under`,
+  `seabed::depth_under_keel(state, id)`.
+- *Impact speed*: boats submerged `hypot(sink rate + way × rise of the floor ahead, 0.3 ×
+  way)`; aground or against a wall `hypot(sink rate, 0.4 × way)`; ships their way.
+- *Damage* (once per contact, above 0.5 m/s): boats `150 × (v − 0.5)² × (t/1000)^(2/3)`
+  charge units on the hull and, shared, the touching compartments' structure (not the gear
+  inside), `damage::seabed_hit`; above 1.0 m/s also `150 × (v − 1.0)² × (t/1000)^(2/3)` on the
+  planes, rudder and screws at the touching end (stern: stern planes, rudder, screws; bow:
+  bow planes) and a leak of 0.02 m³/s per m/s over; above 2.0 m/s a breach of 0.05 m³/s per
+  m/s over (at 50 m). Ships `12 × (v − 0.5)² × (t/1000)^(2/3)` as contact hits at the keel
+  stations (`damage::collision_hit`: hit points and a hole). All *guesses*
+  (`open-values.md`).
+- *Exempt*: a unit already below the floor at its first sample (a ship in a harbour the 1 km
+  relief makes too shallow, units present when the source is set) ignores the floor until
+  it has once been clear of it.
+- *Wrecks*: a lost unit comes to rest with its keel on the floor under it (`damage`,
+  "Sinking motion"; without a floor at 150 m, `WRECK_REST_DEPTH`) and stays there; its oil
+  slick and debris stay on the surface ("Hazards and aftermath", "Aftermath").
+- *Outputs*: `SimEventKind::SeabedContact { unit, speed, damaged }` once per contact (a
+  `Damaged` follows a damaging one); `PlayerView::depth_under_keel` (least along the hull,
+  `None` without a floor), `seabed_depth` (under midship), `on_bottom`.
+
+Tests (`tests/seabed.rs`, VIIC and a 140 m cargo ship): no source, no floor; ordered to
+150 m at standard with the floor at 80 m she lies level on it (deepest station 80.00 m),
+one contact at 1.35 m/s (integrity 0.90), and stopped stays there, never below 80.00 m; at
+2 kt ordered 10 m past the floor she settles at 0.30 m/s without damage; at the submerged
+flank into a floor at 60 m: 1.68 m/s, integrity 0.81, bow planes 0.75; surfaced at 8 kt up
+a 5 % slope she grounds at 1.65 m/s (integrity 0.84), stopped, and backs off astern; the
+cargo ship at 10 kt grounds (5.1 m/s, integrity 0.41, flooding 0.59) and stops; a ship
+below a 5 m floor at its start is exempt; a sunk cargo ship rests with its keel on a 60 m
+floor; two runs are identical. Real data (`opensh` `tests/it/real_seabed.rs`): see `game/sea-floor-and-hazards.md`.

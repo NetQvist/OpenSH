@@ -1,0 +1,13 @@
+# Observations: Rendering and sound
+
+Environment, exterior view, weather, wakes, cameras, interiors, engine sounds. Provenance, install state and the date of each observation are stated in each note; see also `../README.md`.
+
+| File | Covers | Read when… |
+|------|--------|------------|
+| `engine-sounds.md` | The owner's account (2026-12-13) of the own boat's engine, screw, wake and wave-lap sounds: one engine loop at a time (diesels outside / under water, motors), pitch by revolutions over the rated `eng_rpm` (2/3 at dead slow, 1 at full), volume 90–98 %, cut-out at all stop, inside 86 % muffled, the wake gone by 6 m, the lap lying still above 7 m, the instant diesel ↔ motor switch 5 s after fully under and on surfacing. | you play the own boat's engine, screw, wake or wave sounds. |
+| `wake.md` | Wakes (2026-12-12): the boat's bow wave, side foam, deck wash and trail at 5, 11 and 15 kn; warships' wakes; hard turns at flank seen from above (2026-12-13: the trail's arc, the hook after reversing the rudder, old arcs as pale bands, 17 → 12 kn in a hard turn); at flank in a light to moderate sea (the owner's screenshots, 2026-12-13: bow spray bursts, the foam collar round the hull, the short narrow straight trail). | you render bow waves, foam and wake trails. |
+| `external-cameras.md` | The owner's account (2026-12-13) of the external cameras: F12 the free camera (EXTERNAL VIEW) over the fore deck, staying in the water, arrows, End/Home steps; F12 then `,` the ship camera (SHIP CAMERA) fixed on the boat; letter keys stay boat orders; OpenSH's fitted values. | you implement the free and ship cameras. |
+| `interior.md` | 3D interior rooms, crew models, lighting, camera. | you render the 3D interior rooms, crew or their lighting. |
+| `exterior-rendering.md` | External view as a rendering reference: water, sky, wakes, underwater, models. | you compare the external view (water, sky, wakes, models) with ours. |
+| `environment.md` | Day/dusk/night/dawn and underwater looks, sampled colours vs the environment colour tables. | you tune time-of-day or underwater colours. |
+| `storm.md` | Heavy storm (user screenshots, install not recorded): sea state, rain, foam, haze. | you render heavy weather. |

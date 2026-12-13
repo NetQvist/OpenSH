@@ -1,4 +1,4 @@
-//! The office between patrols (`documentation/campaign.md`, "The office"): what the
+//! The office between patrols (`documentation/campaign/careers.md`, "The office"): what the
 //! captain does in base on the career's data. The dockyard ([`CareerData::offers`],
 //! [`CareerData::buy`]: `refit` plus the flotilla's boats), transfers between flotillas
 //! ([`CareerData::request_transfer`], and the move when a flotilla is disbanded), and the

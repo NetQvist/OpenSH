@@ -1,4 +1,4 @@
-//! The debriefing of a mission (`documentation/game.md`, "Debriefing"): what the data's
+//! The debriefing of a mission (`documentation/game/patrols.md`, "Debriefing"): what the data's
 //! end-of-mission page shows (the menu layout's `Page final`, strings 575..584: the
 //! summary lines "Mission ended", tonnage sunk and units lost per side, starting and ending
 //! crew; primary and secondary objectives with Incomplete / Complete / Failed) plus the

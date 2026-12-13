@@ -78,7 +78,7 @@ impl SoundFiles for MemoryFiles {
 }
 
 /// Mixer bus a sound plays on; each has its own volume (the options screen has General,
-/// Music, FX and Speech dials, `notes/observed/front-end-menus.md`; ambience is ours).
+/// Music, FX and Speech dials, `notes/observed/ui/front-end-menus.md`; ambience is ours).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Bus {
     /// Sound effects (default).

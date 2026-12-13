@@ -2,7 +2,7 @@
 //!
 //! - Depth charges: `amun_DepthCharge` of `data/Library/DepthCharges.sim` (`fall_speed`,
 //!   `detonate_depth`, `depth_precision`, `explosion_range`, `explosion_impulse`;
-//!   `notes/formats/sim.md`).
+//!   `notes/formats/sim/README.md`).
 //! - Launchers: `wpn_DCRack` and `wpn_KGun` of `data/Library/DC_R_KG.sim` (ammunition
 //!   per launcher, throw `ranges`, `reload_time`); names from the paired `.dat` nodes,
 //!   which the units' `.eqp` `W` mounts link by name (`notes/formats/eqp.md`).

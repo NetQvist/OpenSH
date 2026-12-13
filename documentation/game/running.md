@@ -1,0 +1,56 @@
+# Game: running
+
+## Running
+
+```
+cd src
+cargo run --release -p opensh -- --data ../assets/stock                  # window, main menu
+cargo run --release -p opensh -- --data ../assets/stock --scenario slice # window, slice scenario
+cargo run --release -p opensh -- --data ../assets/stock --mission <vpath.mis> --seed 3
+cargo run --release -p opensh -- --data ../assets/stock --seconds 5 \
+    --menu-script "click:4; click:1941; click:0x66000002"               # menus, then 5 s headless
+cargo run --release -p opensh -- --data ../assets/stock --campaign --date 1941-06-01T12:00 --at 47.5N,5W
+cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
+    --script "t=0:telegraph full; t=5:periscope; t=30:fire 0" \
+    --view periscope --look 45 --zoom --screenshot ../tools/local/game/shot.png
+```
+
+| Flag | Meaning |
+|------|---------|
+| `--data <dir>` (repeatable) | data roots, later overlay earlier; default `OPENSH_DATA` (with the `OPENSH_MODS` layers) |
+| `--mod <dir>` (repeatable) | a mod layer over the data (a folder laid out like a root), later layers win (ADR 0019, `opensh_app::data::open_layers`) |
+| `--profile stock\|oae\|gwx` | the data set's profile (default `OPENSH_PROFILE`, else detected from the data); see "Data profile" |
+| `--mission <vpath>` | a `.mis` file (window default: the main menu; headless default: the built-in slice scenario) |
+| `--scenario slice\|escort\|air` | built-in scenario when no mission is given (headless default `slice`; `escort`: the slice with a hunting escort, `asw::slice_escort_scenario` (the data set's Flower-class corvette, `simulation/escorts.md`); `air`: the slice with the data's longest-ranged depth-charge patrol aircraft 8 km north at 300 m flying south at 60 m/s, `session::air_scenario`) |
+| `--menu` | window: start in the main menu (also the default without `--mission`, `--scenario`, `--campaign`) |
+| `--menu-script "<steps>"` | headless: drive the menus first (see "Front end"); a launched mission then runs for `--seconds`/`--ticks` (alone: 0 ticks) |
+| `--config <file>` | the user settings file (see "Settings file"); headless runs read one only when given |
+| `--campaign`, `--date <YYYY-MM-DD[THH:MM]>`, `--at <lat>N\|S,<lon>E\|W`, `--boat <class>`, `--radius-km <km>` | campaign patrol (see "Campaign patrol"): start time (default 1941-06-01T12:00), position (default 47.5N,5W), boat class (default `SSTypeVIIC`), traffic radius (default 200 km) |
+| `--markers` | show the debug marker poles over torpedoes and dived boats (window: Shift+F12) |
+| `--perf-overlay` | show the performance overlay (window: Ctrl+Shift+F12 toggles it; headless: drawn over the `--screenshot` after 30 timed frames of it); see "Performance overlay" |
+| `--perf-log <file.csv>` | window: write one CSV row of timings per frame (a path outside the repository); see "Performance overlay" |
+| `--crew` | headless: open the crew and damage screen (F7) for the screenshot |
+| `--spotting <kind>[:hover\|:ticked]` | headless: show the contact dialog (warship, merchant, submarine, aircraft) in the screenshot, with the pointer on its first line or its tick box ticked |
+| `--seed N` | simulation seed (default 1; also seeds the waves) |
+| `--wind <m/s>` | override the mission's wind speed (sea state; a testing aid) |
+| `--weather-at "<changes>"` | force weather changes on simulation time, `t=<s>:<weather>` separated by `;`; the weather a preset (`calm`, `clear`, `partly`, `overcast`, `fog`, `rain`, `storm`) or `fog,clouds,precip,wind[,heading]`; the conditions still follow at their rates (`simulation/sensors.md` "Weather"; a testing aid) |
+| `--compression N` | starting time compression (window) |
+| `--ticks N` / `--seconds S` | headless: simulate this long without a window, print the state dump |
+| `--script "<orders>"` | scripted orders (headless and window), see below |
+| `--screenshot <png\|jpg>` | headless: render the final state with the HUD (alone: at tick 0) |
+| `--dump <file>` | write the state dump to a file instead of stdout |
+| `--debrief <image>` | end the mission after the run, print its debriefing and render the debriefing page (missions with a script; "Debriefing") |
+| `--view external\|bridge\|periscope`, `--look <deg>`, `--zoom` | start camera; `--look` is relative to the bow |
+| `--station <name>` | start station of the original HUD (overrides `--view`): `command-room`, `command-aft` (the command room's second spot, Shift+F2), `attack-periscope`, `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`, `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`, `free-camera` |
+| `--overlay-hud` | the interim text HUD instead of the original's HUD and station pages (a debugging aid) |
+| `--yaw`, `--pitch`, `--distance`, `--focus <unit id>` | external camera |
+| `--width`, `--height`, `--backend`, `--msaa`, `--exit-after-frames`, `--show-controls` | as in the viewer |
+| `--no-land` | no terrain and no harbours (open sea everywhere; a testing aid) |
+| `--time-frames N` | headless, with `--screenshot`: render N more frames and print the mean frame time (with readback) with the land and without it |
+| `--audio device\|off\|offline:<file.wav>` | sound output: the device (window default), none (headless default), or headless: the run's sound rendered at simulation pace into a WAV file (48 kHz stereo, never into a data root) |
+| `--mute`, `--volume`, `--sfx-volume`, `--ambience-volume`, `--speech-volume`, `--music-volume` | master off; master, effects, ambience, voice and music volumes 0..1 (default 1; in a window the settings file's, the flags given on top) |
+
+The state dump (stdout; logs go to stderr) lists the tick and UTC time, every unit
+(position, heading, speed in knots, reference-point depth, integrity), the player's helm
+(with keel depth) and tubes, contacts and the event log, one item per line with fixed
+formatting, so runs can be compared as text.

@@ -1,4 +1,4 @@
-//! Fuel on the real data (`opensh_sim::supplies`; `documentation/simulation.md`,
+//! Fuel on the real data (`opensh_sim::supplies`; `documentation/simulation/supplies.md`,
 //! "Supplies"): a Type VIIC's diesel range at its range table's speed (`Ranges.Surfaced` of
 //! its `.sim`) on each data set. `#[ignore]`; roots from `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX`.

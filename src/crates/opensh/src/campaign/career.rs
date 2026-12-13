@@ -1,4 +1,4 @@
-//! A career patrol in the game (`documentation/game.md`, "Career patrols"): the career of
+//! A career patrol in the game (`documentation/game/patrols.md`, "Career patrols"): the career of
 //! `opensh_campaign::career` around a running campaign patrol. [`CareerRun`] rides on the
 //! [`super::PatrolStreamer`]: once per game second it feeds the boat's place, depth and the
 //! time to the patrol tracker (objectives, headquarters radio, entering the base), counts

@@ -7,15 +7,15 @@
 | **Files** | stock 32 / OAE 47 (2 empty) / GWX 32 (2 empty) |
 | **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw) |
 
-Container, controller records and property-tree encoding: see [dat.md](dat.md).
+Container, controller records and property-tree encoding: see [dat/README.md](dat/README.md).
 
 ## Layout
 
-Signature, header, begin marker, controller pairs (10 + 6), end marker (+ type 31 in mods). Same-name `.dat` pairing and node targets: stock 32/32. All 1048 stock bodies (1035 GWX, 1082 OAE) parse with the schemas below. Camera indices: the `CamerasList` entries of `Focusable3DObj`/`HideObj` are a subset of the `CamUserData.Camera` indices of the same file in 62 of 71 files that have both. `CameraParams`, `Dial` and `AxisRotation` bodies also occur here (schemas in controllers.md / sim.md).
+Signature, header, begin marker, controller pairs (10 + 6), end marker (+ type 31 in mods). Same-name `.dat` pairing and node targets: stock 32/32. All 1048 stock bodies (1035 GWX, 1082 OAE) parse with the schemas below. Camera indices: the `CamerasList` entries of `Focusable3DObj`/`HideObj` are a subset of the `CamUserData.Camera` indices of the same file in 62 of 71 files that have both. `CameraParams`, `Dial` and `AxisRotation` bodies also occur here (schemas in controllers/README.md / sim/generic.md).
 
 Classes (stock bodies): `Focusable3DObj` 659, `CamUserData` 143, `EditObjPos` 83, `Dial` 35, `HideObj` 31, `ShellUserDataCfg` 29, `CamUserDataCfg` 23, `HideObjCfg` 18, `ShellUserData` 11, `UnitMark` 8, `AxisRotationCfg` 4, `RadarView` 3, `CameraParamsCfg` 1. The `...Cfg` classes wrap the matching struct plus `InstaceOccurence` (0/1).
 
-Property-tree grammar, leaf encodings and the cross-extension class catalogue: [controllers.md](controllers.md).
+Property-tree grammar, leaf encodings and the cross-extension class catalogue: [controllers/overview.md](controllers/overview.md).
 
 ## Controller classes and schemas
 
@@ -23,7 +23,7 @@ Counts are type-6 bodies. Type column: `f32`, `i32`, `bool` (1 byte), `id (8)` (
 
 #### `AxisRotationCfg`
 
-Wrapper: embedded `AxisRotation` (see controllers.md) plus `InstaceOccurence`.
+Wrapper: embedded `AxisRotation` (see controllers/dat-motion.md) plus `InstaceOccurence`.
 
 12 bodies.
 
@@ -65,7 +65,7 @@ Wrapper: embedded `CamUserData` (`Camera` 9..11) plus `InstaceOccurence`.
 
 #### `CameraParamsCfg`
 
-Wrapper: embedded `CameraParams` (see controllers.md) plus `InstaceOccurence`.
+Wrapper: embedded `CameraParams` (see controllers/dat-cameras.md) plus `InstaceOccurence`.
 
 3 bodies.
 

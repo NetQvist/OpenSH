@@ -1,5 +1,5 @@
-//! The campaign world (`documentation/campaign.md`): the land, random and scripted
-//! layers of `data/Campaigns/Campaign` (`notes/formats/mis.md`, "Campaign layers") and
+//! The campaign world (`documentation/campaign/README.md`): the land, random and scripted
+//! layers of `data/Campaigns/Campaign` (`notes/formats/mis/campaign-layers.md`, "Campaign layers") and
 //! which groups exist where at a given time.
 //!
 //! [`Campaign::load`] reads the layers and the roster; [`Campaign::spawns_in`] places

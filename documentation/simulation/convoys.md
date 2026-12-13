@@ -1,0 +1,51 @@
+# Convoys
+
+## Convoys
+
+Module `convoy` (`src/crates/opensh-sim/src/convoy.rs`), state `state.convoy`. Every
+mission or campaign group whose members follow the command unit (members without their
+own waypoints, ships only, at least two) is formed by the mission loader
+(`convoy::form(state, ids, leader, date)`): each member's station is its start offset
+from the command unit in that unit's heading frame (metres to starboard and ahead). The
+campaign lays the stations out from the data (`ColumnsNo`, `Spacing`; `documentation/
+campaign/layers.md`, "Formation"). Constants `ConvoyConfig` (all *guesses* unless marked).
+
+| Step | Rule |
+|------|------|
+| Guide | A point that runs the command unit's route (waypoints, speeds, jumps rolled as the helmsman's, end) at the speed of advance: the leg speed, at most the slowest ship's flank speed at forming − 1 kt *(historical: convoys made good less than nominal)*, slowed while the merchants lag (× (1 − mean lag / 3 km), ≥ 0.3). |
+| Course changes | The formation axis wheels to the next leg at the rate that leaves the outermost merchant ≤ 1.5 kt extra speed. |
+| Zig-zag | Convoys of 12 kt or more *(historical: useless below about 12 kt, [ASW])* zig-zag together: ±25° legs of 10 min with 5 min on the base course between *(guess)*; the formation keeps its axis and the guide moves along the leg (speed of advance × cos of the leg). |
+| Station keeping | Every member steers the guide's velocity + its station error / 180 s (≤ 2 kt; escorts 4 kt); farther than 2.5 km (`rejoin_distance`) it runs straight for the station's lead point at full speed (escorts 95 %). Speeds are planned with what the ship can make now (flank × the flooding's `DamageState::speed_factor`) and ordered as a share of the undamaged flank speed, as the engines take them (a ship at 0.6 makes 0.6 × the speed ordered). Inside the rejoin distance a ship faster than the convoy always closes, so an escort regains its station in a time bounded by its speed over the convoy's (test `escort_regains_its_station_from_the_rejoin_boundary`: from 2.5 km ± 50 m astern or ahead, whole or flooded to 0.6 and 0.5 of flank, back within 300 m in 16-71 min at 7 kt). |
+| Screen | Escorts (members with launchers or a sonar) within 1 km of their station (`weave_distance`, *guess*; farther off they steer straight for it) weave about their station course: legs of 210 s *(historical: 15-17 changes in a ~57 min plan, [ASW])* at ±θ with cos θ = wanted speed / weave speed; weave speed = wanted + 2 kt, at least 12 kt *(historical [ASW])*, at most 90 % of flank, legs never wider than 60°. Their sonar sweeps on station *(historical [CWA])*. A hunting escort is the escort AI's (`asw`); back on patrol it rejoins. |
+| Stragglers | A merchant more than 1.5 km behind its station that has not won back a tenth of it in 10 min leaves: `ConvoyStraggler { convoy, unit }`, its helmsman takes the rest of the route shifted by its station. |
+| Emergency turn | A torpedo hit on a member turns the convoy together 45° away from the side hit (starboard half → port) for 30 min: `ConvoyEmergencyTurn { convoy, offset }`; further hits extend it. |
+| Scatter | A hostile surface warship held by a member within 15 km *(historical: HX 84 1940, PQ 17 1942 scattered from surface raiders)*, or no escort left and 3 hits within an hour: `ConvoyScattered { convoy }`; merchants fan out −80..+80° about the base course by column at flank speed, escorts follow the route. |
+
+API: `convoy.steers(id)`, `convoy_of(id)`, `member_state(id)` (`OnStation`, `Straggling`,
+`Scattered`, `Lost`), `station_position(id)`, `members(convoy)`, `views()`/`view(convoy)` →
+`ConvoyView { position, course, heading, speed, reaction (Steady / EmergencyTurn /
+Scattered), zigzag, on_station (merchants, escorts), stragglers, hits }`.
+
+Tests `tests/convoy.rs`: a 9-ship convoy in 3 columns (900 m, rows 450 m) at 8 kt with 4
+escorts wheels 90° to the east over 2.5 h without a collision, worst merchant station
+error 184 m (escorts within their weave, < 500 m); a 13 kt convoy zig-zags ±25°; a hit on
+the starboard column turns the convoy to about 315° and back after 30 min; a merchant whose
+speed falls to 4 kt straggles; a surface raider at 9 km scatters the convoy (headings fan
+over more than 100°); a 1940 screen escort finds a boat ahead, hunts it, gives up when the
+boat goes deep and silent and is back on station; a 1943 escort calls a partner; a
+hedgehog salvo on a boat 30 m deep explodes only on its hull (2 of 24); star shells at night.
+`stress_convoy_40_ships` (`--ignored`, release): 32 merchants + 8 escorts, 1 h: 235 µs per
+tick (≈ 210 × real time) for the whole simulation, all on station, no collision.
+
+Real data (`opensh-campaign/tests/it/real_convoy.rs`, group `real_convoy`, `--ignored`,
+release, `OPENSH_CONVOY_SEEDS`, default 6): the largest North Atlantic campaign convoy of
+September 1940 (21 merchants, 4 escorts, 7 kt) and of May 1943 (21 + 7, 8.5 kt) with
+their dated fits, crew rating 3, against a Type VIIC waiting at periscope depth 5-9 km
+ahead and 0.6-2.4 km off the track; it fires a four-torpedo fan inside 1200 m, then goes
+to 120 m, silent, abeam; 3 h. Four seeds each: 1940 detected 25 %, attacked 0 %, sunk 0 %,
+escaped 100 %, 2.5 hits per run; 1943 detected 50 %, attacked 25 %, sunk 25 %, escaped
+75 %, 2.0 hits. No escort is left more than 40 km off its station. History: in 1940 boats
+attacking convoys were rarely caught (few escorts, no radar, short hunts); by spring 1943
+escorts held contacts for hours and losses per attack rose sharply ([BOA]). The model
+shows the direction; the escape rate against a deep, silent boat is high in both years
+because the stock sonar rarely regains a 120 m boat after it goes quiet.

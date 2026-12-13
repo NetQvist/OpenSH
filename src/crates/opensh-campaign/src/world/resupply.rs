@@ -1,4 +1,4 @@
-//! Resupply at sea and in port (the owner, 2026-12-13, `notes/observed/campaign-world.md`):
+//! Resupply at sea and in port (the owner, 2026-12-13, `notes/observed/career/campaign-world.md`):
 //!
 //! - **U-tankers** (none in stock; OAE and GWX): a boat alongside a U-tanker that chooses
 //!   "Continue mission" at the dock prompt gets 1–4 torpedoes, some hull repair and fuel
@@ -36,7 +36,7 @@ pub const NAVAL_BASE_TYPE: i64 = 407;
 /// The class of the scripted layer's supply points (*data*).
 pub const SUPPLY_SHIP_CLASS: &str = "NavalBase";
 /// The U-tanker classes (*data*: the packs' Type XIV and their supply IX, the only
-/// submarine classes named for supply; `notes/content/submarines.md`).
+/// submarine classes named for supply; `notes/content/units/submarines.md`).
 pub const TANKER_CLASSES: [&str; 2] = ["SSTypeXIV", "Resupply Uboat"];
 
 /// True for a U-tanker class.

@@ -1,14 +1,14 @@
-//! Campaign air cover (`documentation/campaign.md`, "Air patrols"): the air bases of the
+//! Campaign air cover (`documentation/campaign/air-patrols.md`, "Air patrols"): the air bases of the
 //! campaign layers, their dated squadrons, and the air sessions of `AirStrike.cfg` that
 //! launch patrol aircraft at the player's area.
 //!
 //! Data:
-//! - Air bases: layer units of `Type` 406 (land layer; `notes/formats/mis.md`) with their
-//!   `CrewRating` (the base rating, Poor..Elite: `notes/content/game-rules.md`) and entry
+//! - Air bases: layer units of `Type` 406 (land layer; `notes/formats/mis/README.md`) with their
+//!   `CrewRating` (the base rating, Poor..Elite: `notes/content/rules/overview.md`) and entry
 //!   and exit dates.
 //! - Their classes' unit cfg (`data/Land/<folder>/<folder>.cfg`, `[AirGroup N]`
-//!   `StartDate`, `EndDate`, `Squadron<k>Class`, `Squadron<k>No`; `notes/content/units.md`).
-//! - `data/Cfg/AirStrike.cfg` `[AirStrikeSettings]` (`notes/content/rules-sim.md`): the
+//!   `StartDate`, `EndDate`, `Squadron<k>Class`, `Squadron<k>No`; `notes/content/units/README.md`).
+//! - `data/Cfg/AirStrike.cfg` `[AirStrikeSettings]` (`notes/content/rules/sim.md`): the
 //!   session interval (`Logic Steps Between Air Sessions` × 90 s), the default strike
 //!   probability, the night and base-rating modifiers, the maximum range, the increases on
 //!   radio messages and detection and their attenuation. The file's own comment gives the
@@ -43,7 +43,7 @@ pub const AIR_BASE_TYPE: i64 = opensh_sim::mission::AIR_BASE_TYPE;
 /// *data*: the `AirStrike.cfg` comment's 10 km).
 pub const DETECTION_RADIUS: f64 = 10_000.0;
 /// Height at which launched patrols fly (m). *Guess* within the data's random air groups'
-/// 100..1500 m (`notes/formats/mis.md`); the sim's default patrol height.
+/// 100..1500 m (`notes/formats/mis/README.md`); the sim's default patrol height.
 pub const PATROL_HEIGHT: f64 = 300.0;
 /// Seconds of one logic step (*data*: the `AirStrike.cfg` comment, "Logic Interval(90sec)").
 pub const LOGIC_STEP_SECONDS: f64 = 90.0;

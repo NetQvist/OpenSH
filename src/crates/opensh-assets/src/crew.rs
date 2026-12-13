@@ -1,6 +1,6 @@
 //! Crew figures: assembled from the crew parts of the data, placed at the models' crew
-//! sockets and animated with the station clips (`notes/content/interior-and-crew.md`;
-//! morph layout `notes/formats/anm.md`, "Body morphs"; design `documentation/animation.md`,
+//! sockets and animated with the station clips (`notes/content/presentation/interior-and-crew.md`;
+//! morph layout `notes/formats/anm.md`, "Body morphs"; design `documentation/rendering/animation.md`,
 //! "Crew figures").
 //!
 //! - **Parts** ([`CrewParts`]): one body (`data/Crew/Body/<BodyNN>/`), a head per set
@@ -214,7 +214,7 @@ pub struct RosterMan {
     pub crew_type: u8,
     /// `Index`: the officer's post (5 bridge; 3, 13, 8 command room).
     pub post: i64,
-    /// `NrComp`: compartment id (`rules-crew.md`), -1 = not aboard.
+    /// `NrComp`: compartment id (`notes/content/rules/crew.md`), -1 = not aboard.
     pub compartment: i64,
     /// His look.
     pub look: CrewLook,
@@ -283,7 +283,7 @@ pub fn read_roster(vfs: &Vfs, path: &str) -> Vec<RosterMan> {
 }
 
 /// What a crew socket is for (socket name suffix after `DMY_Soclu`; mapping of the codes in
-/// `interior-and-crew.md`, "Crew stations").
+/// `notes/content/presentation/interior-and-crew.md`, "Crew stations").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Station {
     /// `CH`: chief engineer at the diving station (graph `chief_helsman`).
@@ -313,7 +313,7 @@ pub enum Station {
 }
 
 impl Station {
-    /// Compartment id of the roster and simulation (`rules-crew.md`): bridge 0, radio 1,
+    /// Compartment id of the roster and simulation (`notes/content/rules/crew.md`): bridge 0, radio 1,
     /// command room 2, deck gun 9, flak 10.
     pub fn compartment(self) -> i64 {
         match self {
@@ -339,7 +339,7 @@ impl Station {
     }
 
     /// Wears the headset (the radio and sound men; observed in the radio room,
-    /// `notes/observed/interior.md`).
+    /// `notes/observed/presentation/interior.md`).
     pub fn headset(self) -> bool {
         matches!(self, Station::Radio | Station::Sonar)
     }
@@ -916,7 +916,7 @@ pub struct FigureModel {
     pub face: Option<Arc<FaceRig>>,
     /// Figure model space → socket space: the inverse of the root dummy's own transform,
     /// which the socket replaces when the figure is placed (as mounted equipment's root,
-    /// `dat.md`, "Assembling a unit").
+    /// `notes/formats/dat/unit-assembly.md`, "Assembling a unit").
     pub base: Mat4,
 }
 
@@ -1911,7 +1911,7 @@ fn build_figure(
 /// The texture of a body material: the rank patches take the rank atlas next to the body
 /// (`Rank_Deco_ND.tga`), the neck (`Gat`) the head's skin, the rest the look's uniform skin.
 /// *Our reading*: the material names, and the uniform skin putting hands where the neck's
-/// UVs fall (`notes/content/interior-and-crew.md`, "Crew figures").
+/// UVs fall (`notes/content/presentation/interior-and-crew.md`, "Crew figures").
 fn body_texture(
     vfs: &Vfs,
     material: &str,

@@ -1,4 +1,4 @@
-//! The living campaign world around a patrol (`documentation/campaign.md`, "The living
+//! The living campaign world around a patrol (`documentation/campaign/README.md`, "The living
 //! world"): what the game adds to the streamed traffic as campaign time passes.
 //!
 //! - [`reports`]: contact reports of enemy groups by headquarters or by the friendly
@@ -11,7 +11,7 @@
 //! - [`land`]: the land layer's defences as sites for the simulation's `land` module.
 //!
 //! Air patrols are [`crate::air`]. The owner's description of the original (2026-12-13):
-//! `notes/observed/campaign-world.md`. Every state here has a `Persist` impl (`save`), so a
+//! `notes/observed/career/campaign-world.md`. Every state here has a `Persist` impl (`save`), so a
 //! patrol save carries it (`saves.md`, "[game campaign]").
 
 pub mod land;

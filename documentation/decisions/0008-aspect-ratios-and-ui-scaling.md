@@ -25,7 +25,7 @@ displays.
 ## 2D interface
 - Layout works in the data set's **reference canvas** (the original's coordinates): 4:3
   1024x768 for stock, 16:9 1920x1080 for OAE and GWX, which keep the stock file name
-  (`notes/formats/menu-ini.md`, amended 2026-12-12). The canvas is a property of the
+  (`notes/formats/menu-ini/README.md`, amended 2026-12-12). The canvas is a property of the
   loaded data (per page where a mod mixes both), never assumed from the file name. Each element is
   scaled **uniformly** by `screen height / reference height` (plus a user UI-scale setting)
   and **anchored** to a screen edge, corner or the centre, so HUD panels sit at the screen

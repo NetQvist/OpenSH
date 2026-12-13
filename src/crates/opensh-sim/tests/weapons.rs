@@ -1049,7 +1049,7 @@ fn deck_transfer_needs_surface_and_calm_water() {
 
 /// In the packs (`Tuning::dive_waits_for_transfer`) the boat will not dive while a deck
 /// transfer runs: the order is dropped with `DiveRefused` and the time left (the owner,
-/// 2026-12-13, `notes/observed/dive-sequence.md`). Stock dives and pauses the work.
+/// 2026-12-13, `notes/observed/handling/dive-sequence.md`). Stock dives and pauses the work.
 #[test]
 fn dive_is_refused_during_a_deck_transfer_in_the_packs() {
     let dive = |boat: UnitId, command: Command| Order {

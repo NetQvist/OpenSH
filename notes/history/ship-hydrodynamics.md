@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Historical and physics reference; not knowledge about the original game |
-| **Provenance** | Accessed 2026-12-12 (ADR 0012, and the "general physics literature" clause of `instructions/clean-room.md`). Read by fetch tools; text in our own words. Sources are listed per section with a short tag. Where a value is the standard textbook relation and no page was opened for it, the line says **[NA]** (naval-architecture common knowledge, confidence Likely at best). Model comparison: `documentation/physics-review-ships.md`. |
+| **Provenance** | Accessed 2026-12-12 (ADR 0012, and the "general physics literature" clause of `instructions/clean-room.md`). Read by fetch tools; text in our own words. Sources are listed per section with a short tag. Where a value is the standard textbook relation and no page was opened for it, the line says **[NA]** (naval-architecture common knowledge, confidence Likely at best). Model comparison: `documentation/simulation/physics-review-ships.md`. |
 | **Related** | Ship dimensions and machinery: `merchant-ships.md`, `escort-ships.md`, `capital-ships.md`. Sinking statistics: `sinking.md`. Sea states: `weather-and-sea.md`. U-boat handling: `uboat-performance.md`. Escort attack practice: `asw.md`, `convoy-escort-practice.md`. This note does not repeat their tables. |
 
 Confidence per line: **C** = stated plainly by the opened source, **L** = derived or secondary,

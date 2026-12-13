@@ -1,5 +1,5 @@
 //! Campaign time: whole minutes since 1938-01-01 00:00, the earliest default entry date of
-//! the layer files (`notes/formats/mis.md`). The layers write dates as `YYYYMMDD` and times
+//! the layer files (`notes/formats/mis/README.md`). The layers write dates as `YYYYMMDD` and times
 //! as `HHMM`; both are taken as UTC like the mission loader does.
 
 use std::fmt;

@@ -1,4 +1,4 @@
-//! A career (`documentation/campaign.md`, "Career patrols"): the state between patrols
+//! A career (`documentation/campaign/careers.md`, "Career patrols"): the state between patrols
 //! (date, flotilla, boat, crew, renown, patrol history, the next orders), the patrol cycle
 //! (orders to a grid, arrival, time on station, the order to return, entering the base)
 //! and what happens in base (report, renown, refit and re-arm, the next orders).
@@ -7,10 +7,10 @@
 //! patrol pools, torpedo supply; [`crate::flotilla`]) and `Basic.cfg` (`[RENOWN]` rewards
 //! and side multipliers, `[PLAYER_RENOWN]` rank levels, `[TIME]` days in base,
 //! `[SUBMARINE<n>]` boat names, crew complement and days in base, `[SUBMARINE_AMMO<n>]` the
-//! default torpedo load by year; `notes/content/rules-career.md`, `rules-boats.md`).
+//! default torpedo load by year; `notes/content/rules/career.md`, `notes/content/rules/boats.md`).
 //! Observed: the objectives "Reach grid" and "Patrol grid for 24 hours"
-//! (`notes/observed/stations.md`); the patrol starts in harbour, at a quay of the base
-//! (`notes/observed/career.md`: [`Berth`], the land layer's naval base unit). *Ours*: how close to the base ends a patrol, that time
+//! (`notes/observed/ui/stations.md`); the patrol starts in harbour, at a quay of the base
+//! (`notes/observed/career/career.md`: [`Berth`], the land layer's naval base unit). *Ours*: how close to the base ends a patrol, that time
 //! on station adds up while inside the grid, the hour of departure.
 
 use opensh_core::coords::{GeoPos, WorldPos};
@@ -129,7 +129,7 @@ pub struct CareerRules {
 }
 
 impl Default for CareerRules {
-    /// The stock values (`rules-career.md`) for data without `Basic.cfg`.
+    /// The stock values (`notes/content/rules/career.md`) for data without `Basic.cfg`.
     fn default() -> Self {
         CareerRules {
             reach_grid: 500.0,
@@ -903,12 +903,12 @@ pub enum LogEvent {
 
 /// Virtual path of the campaign's land layer (its naval bases give the berths).
 pub const LAND_LAYER: &str = "data/Campaigns/Campaign/Campaign_LND.mis";
-/// Unit type of a naval base (`notes/content/game-rules.md`).
+/// Unit type of a naval base (`notes/content/rules/overview.md`).
 pub const NAVAL_BASE_TYPE: i64 = 407;
 
 /// Where the player's boat lies in a base when a patrol starts: the land layer's naval
 /// base unit of that name (a 1 × 1 m `NavalBase` marker, `Type` 407; observed: the first
-/// patrol starts at a quay in the base, `notes/observed/career.md`).
+/// patrol starts at a quay in the base, `notes/observed/career/career.md`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Berth {
     /// The unit's name (the base's).

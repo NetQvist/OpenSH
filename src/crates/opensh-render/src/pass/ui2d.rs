@@ -1,4 +1,4 @@
-//! 2D interface pass (`documentation/rendering.md`, "2D interface"): draws the
+//! 2D interface pass (`documentation/rendering/ui-backend.md`, "2D interface"): draws the
 //! [`crate::ui2d`] commands into a screen-sized linear premultiplied layer, which the
 //! tonemap pass composites over the tonemapped frame.
 //!

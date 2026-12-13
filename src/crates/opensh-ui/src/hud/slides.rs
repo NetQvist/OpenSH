@@ -1,4 +1,4 @@
-//! Slide-out panels: groups with `HorizSlide` / `VertSlide` (`notes/formats/menu-ini.md`,
+//! Slide-out panels: groups with `HorizSlide` / `VertSlide` (`notes/formats/menu-ini/README.md`,
 //! "Slide-out panels"). The layout places such a group where it shows when open; closed,
 //! it is pushed by the key's value (canvas px; `HorizSlide` + = right, `VertSlide` + = up)
 //! so that only a sliver (stock stations column, map tool strips) or nothing (the mods'

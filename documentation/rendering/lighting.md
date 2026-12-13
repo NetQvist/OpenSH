@@ -1,0 +1,119 @@
+# Rendering: shadows, bloom, exposure
+
+## Shadows
+
+Cascaded shadow maps for the sun (`opensh_render::shadow`, ADR 0009 "Lighting and shadows").
+
+- **Settings** (`ShadowSettings`): `cascades` (0 = off, at most 4), `resolution` (texels per
+  cascade edge, default 2048), `distance` (view depth where shadows end, default 400 m),
+  `split_lambda` (0 uniform … 1 logarithmic splits, default 0.75). The covered range is
+  `near … min(distance, camera far, farthest caster)`, so a small model gets the full
+  resolution.
+- **Fit** (`fit_cascades`, CPU): each cascade covers the bounding sphere of its slice of the
+  view frustum (closed form, independent of camera rotation, so the texel size never changes
+  while turning); the sphere centre is snapped to whole texels in light space (no shimmer
+  when moving); the orthographic depth range reaches towards the sun past every caster.
+  Standard depth (0 nearest the sun, `Less`), `Depth32Float` array, one layer per cascade.
+- **Casters** (`shadow.wgsl`): opaque and masked batches only (blended materials cast no
+  shadow); opaque pipelines have no fragment stage, masked ones alpha-test the base
+  texture. Cull mode follows the material. Slope-scaled depth bias 1.0. No per-cascade
+  culling yet (every caster is drawn into every cascade).
+- **Receivers** (`forward.wgsl` `sun_shadow`): cascade chosen by view depth; the position is
+  offset along the normal by 0.75–2.25 shadow texels (more at grazing angles) against acne;
+  3×3 PCF with a linear-filtering comparison sampler; fade to unshadowed over the last 15 %
+  of the range. No blending between cascades yet.
+- Cost on the reference machine: 4 cascades × 58 draws for the Type VIIC; frame + readback
+  ≈ 1.2 ms at 1280×720.
+
+## Bloom
+
+Camera/eye glare around very bright pixels (the sun disc now; later sun glints on the
+water, flashes, lamps at night), after J. Jimenez, "Next Generation Post Processing in Call
+of Duty: Advanced Warfare" (SIGGRAPH 2014). Settings: `BloomSettings { strength, levels }`,
+default 0.04 and 7 levels; `strength` 0 (`BloomSettings::OFF`) skips every pass.
+
+- **Chain**: one `Rgba16Float` texture with up to `levels` mips, level 0 at half the output
+  size; the count is limited so the smallest level stays at least 2 pixels on its short side
+  (`bloom::chain_levels`). Rebuilt with the size-dependent targets when the output size or
+  the level count changes.
+- **Down**: each level from the next larger one with the 13-tap filter (five overlapping 2×2
+  boxes, weights 0.5 / 4 × 0.125); the first pass, from the resolved HDR image, weights the
+  boxes by 1 / (1 + luma) (Karis average) so single extreme pixels do not flicker.
+- **Up**: from the smallest level, a 3×3 tent added onto the next larger level (additive
+  blend), so level 0 ends up holding the sum of all levels.
+- **Mix** (tonemap): `scene × (1 − s) + (level 0 / levels) × s`, energy-conserving, before
+  exposure. The bloom texture is sampled bilinearly at the output pixel.
+- Cost: 7 + 6 small full-screen passes; the Type VIIC frame + readback stayed ≈ 1.2 ms at
+  1280×720 on the reference GPU.
+
+## Exposure
+
+Physically based auto-exposure (ADR 0009), as a camera or the eye does it: meter the
+frame's luminance, expose it towards mid-grey, adapt over time (`opensh_render::exposure`,
+`src/pass/exposure.rs`, `shaders/exposure.wgsl`). No CPU readback in the frame path: the
+result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
+
+- **Histogram** (compute, 16×16 threads, one pixel each): luminance (Rec. 709) of the
+  resolved HDR image, before bloom, into 256 bins: bin 0 for everything below 2^−20 (black,
+  NaN), bins 1–255 evenly over log2 luminance −20 … +16 (`HISTOGRAM_MIN_LOG2`,
+  `HISTOGRAM_RANGE_LOG2`: a moonless night to above the capped sun disc on the renderer's
+  scale, 0.14 EV per bin). Each workgroup counts into shared-memory atomics, then adds its
+  non-zero bins to the global histogram. **Centre-weighted** metering: a pixel counts
+  2 + round(2 × `center_weight` × (1 − r²)) (r = distance from the centre over the inscribed
+  ellipse), so the centre counts up to 1 + `center_weight` times the edges; integer weights
+  keep the sums exact and independent of thread order (`center_weight` ≤ 3 keeps a 16384²
+  image below 2^32).
+- **Reduce** (one workgroup): the bins go to shared memory, then one thread walks them in
+  order: the weighted average of log2 luminance between the `low_percentile` and
+  `high_percentile` pixel shares (`trimmed_mean_log2`; drops black sea and the sun disc).
+  Target exposure in EV: `clamp(adaptation_strength × (log2 0.18 − metered) +
+  compensation_ev, min_ev, max_ev)`. With `adaptation_strength` < 1 only part of a
+  brightness change is made up, so dusk and night stay darker than day (as the eye sees
+  them) instead of all scenes ending at the same grey.
+- **Adaptation**: with `FrameDesc::delta_time` = Some(dt), `ev += (target − ev) × (1 −
+  e^(−dt × speed))` in EV, `brighten_speed` (1/s) when the exposure rises (into the dark:
+  slow, like the eye), `darken_speed` when it falls (into the light: fast). With `None`, at
+  the first auto frame and after `reset_exposure` or a mode change, the exposure snaps to
+  the target.
+- **Determinism**: integer atomics and a fixed-order serial walk; the same frame gives the
+  same exposure and byte-identical images run to run (`gpu_render_demo_deterministic`).
+- **CPU copies** of the math in `exposure.rs` (`histogram_bin`, `bin_log2`, `pixel_weight`,
+  `trimmed_mean_log2`, `target_ev`, `adapt`) are what the unit tests check and what the GPU
+  tests compare the readback with; change them together with the shader.
+- **Manual mode** (`ExposureSettings::MANUAL`) records no exposure passes; the tonemap uses
+  `Lighting::exposure` alone, exactly as before auto-exposure
+  (`gpu_render_exposure_manual_is_plain_multiplier`). In auto mode `Lighting::exposure` is an extra multiplier on top
+  (the viewer's `--exposure`).
+- **Fallback**: an adapter without compute shaders (`DownlevelFlags::COMPUTE_SHADERS`) runs
+  manual with a logged warning when auto is requested.
+- **Defaults** (`ExposureSettings::AUTO`): compensation +0.25 EV, EV range −4 … +8,
+  percentiles 0.15 / 0.98, centre weight 2, adaptation strength 0.75, brighten 1/s,
+  darken 3/s. Tuned on game screenshots over the real ocean (`documentation/game/README.md`, 50° N
+  in June, 1280×720, headless, so snapped). The earlier defaults (−1 EV, strength 0.6,
+  tuned over the dark stand-in sea) left noon views dim, because open water reflects little
+  at a high sun and a sea-filled frame meters about 1–2 EV below mid-grey. Exposure in EV
+  before → after; the meter reads the HDR image before exposure, so "before" follows from
+  the same reading (metered log2 luminance in brackets):
+
+  | View | Sun | Before | After |
+  |------|-----|-------:|------:|
+  | external, 160 m, 5 m/s | 58° | −0.30 (−3.64) | +1.13 |
+  | bridge, abeam, 5 m/s | 58° | −0.71 (−2.95) | +0.61 |
+  | periscope, 5 m/s | 58° | −0.89 (−2.65) | +0.38 |
+  | external, 15 m/s | 58° | −0.62 (−3.11) | +0.73 |
+  | bridge, into the sun | 6° | +0.25 (−4.56) | +1.82 |
+  | bridge, into the afterglow | −6° | +5.05 (−12.56) | +7.82 |
+  | external | −14° | +8.00 (−19.86) | +8.00 (limit) |
+
+  Noon over the sea now reads as bright daylight with an unclipped hull; the shown
+  brightness (metered + exposure) is −2.5 at noon, −2.7 at a 6° sun, −4.7 in the afterglow
+  and −11.9 at night, so dusk and night stay darker than day. With the strength at 0.75 a
+  scene 4 EV darker gets 3 EV more exposure (the GPU tests check the formula, not the
+  numbers).
+- **Not reported** in `FrameStats` (that would need a readback); `FrameStats::auto_exposure`
+  only says the passes ran. `read_exposure()` reads the state (applied EV, metered log2
+  luminance, target EV) for tests and tools.
+- Cost: two dispatches (8 100 + 1 workgroups at 1920×1080) and a buffer clear; within
+  measurement noise (≤ 0.25 ms) on the reference GPU (`stress_render_exposure_cost`).
+- **Not yet**: physical units (EV100 from lux), a local (per-region) exposure or exposure
+  fusion, metering that ignores the 2D overlay areas, a debug histogram view.

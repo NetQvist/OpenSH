@@ -1,8 +1,8 @@
 # Rust conventions
 
 Rust mechanics: workspace, crates, dependencies, errors. Design-level conventions:
-`code-conventions.md`; shared helpers: `shared-code.md`; tests and the checks before
-reporting or committing: `testing.md`.
+`code-conventions.md`; shared helpers: `shared-code.md`; tests: `testing.md`; the checks before
+reporting or committing: `test-runs.md`.
 
 ## Workspace and crates
 - Cargo workspace root: `src/Cargo.toml`. Crates live in `src/crates/<name>`, named `opensh-*`

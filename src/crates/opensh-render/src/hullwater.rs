@@ -1,4 +1,4 @@
-//! Hulls in the water (`documentation/rendering.md`, "Hulls in the water"): the sea
+//! Hulls in the water (`documentation/rendering/hulls-in-water.md`, "Hulls in the water"): the sea
 //! deforms around each hull instead of being cut flat by it. Every frame the hulls near the
 //! camera are written into a small height and foam map (one texture, about 256² texels over
 //! a few hundred metres round the nearest hull) that the ocean shader adds to its waves:
@@ -23,7 +23,7 @@
 //! Slutsky, "Simple analytical expressions for the height of the highest bow wave",
 //! J. Ship Research 50, 2006; the wave pattern: Lighthill, *Waves in Fluids*, 1978, ch. 3)
 //! and the
-//! observations of the original (`notes/observed/wake.md`, `diving.md`: low bow waves,
+//! observations of the original (`notes/observed/presentation/wake.md`, `notes/observed/handling/diving.md`: low bow waves,
 //! foam hugging the hull, a pale patch of white water over a hull going under); the
 //! amplitudes and times are our choices (*guess*) within those.
 
@@ -54,7 +54,7 @@ pub const SETTLE_TIME: f32 = 40.0;
 pub const MAP_LEVELS: usize = MAP_SIZE.trailing_zeros() as usize + 1;
 /// Share of the highest bow wave (the run-up on the stem face) the map holds beside the
 /// stem: the hull hides the run-up itself, the bow foam and spray are the wake's
-/// (`notes/observed/wake.md`: a low curl at the stem). *Guess*, fitted to those
+/// (`notes/observed/presentation/wake.md`: a low curl at the stem). *Guess*, fitted to those
 /// observations and the owner's side-by-sides.
 const BOW_SHARE: f32 = 0.33;
 /// Length Froude number above which the hull starts to rise over its waves (semi-planing)
@@ -462,7 +462,7 @@ pub(crate) fn hull_sample(h: &HullWater, x: f32, y: f32) -> [f32; 3] {
             foam = foam.max(0.6 * (-t / 3.0).exp() * gauss((outside - r) / w) * fade);
         } else {
             // Diving: white water washing over the deck as it goes under, the sea closing
-            // over the hull (a pale patch of churned water, `notes/observed/diving.md`).
+            // over the hull (a pale patch of churned water, `notes/observed/handling/diving.md`).
             let shallow = 1.0 - smoothstep(0.0, 4.0, -h.deck);
             let over = gauss(ay / (0.5 * b + 1.0))
                 * smoothstep(-0.05 * l, 0.05 * l, x)
@@ -897,7 +897,7 @@ mod tests {
         // Peak of the water heaped round the hull (m) by length Froude number F_L: low
         // below 0.3 (merchants, boats cruising), up to about a metre near hull speed
         // (destroyers at 30 kn) and a little past it, and lower again once planing (a fast light craft rides over its
-        // waves): the bounds of `documentation/rendering.md`, "Hulls in the water".
+        // waves): the bounds of `documentation/rendering/hulls-in-water.md`, "Hulls in the water".
         let bound = |f: f32| {
             if f < 0.3 {
                 0.7

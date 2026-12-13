@@ -1,5 +1,5 @@
 //! Convoys and other ship formations (owner: asw). Model, numbers and sources:
-//! `documentation/simulation.md`, "Convoys".
+//! `documentation/simulation/convoys.md`, "Convoys".
 //!
 //! A mission or campaign group of ships whose members follow the command unit
 //! (`mission::spawn_group`, `build_scenario`) becomes a [`Convoy`] ([`form`]): every

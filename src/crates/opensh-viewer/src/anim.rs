@@ -1,4 +1,4 @@
-//! Animation playback for the shown model (`documentation/animation.md`): the model's clips
+//! Animation playback for the shown model (`documentation/rendering/animation.md`): the model's clips
 //! grouped by name (a clip bound on two mounted guns plays on both), the current clip and
 //! time, and writing the posed part transforms into the scene's instances through the
 //! importer's part → instance map. Meshes are never re-uploaded.

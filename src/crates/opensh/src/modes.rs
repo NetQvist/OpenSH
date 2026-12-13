@@ -1,7 +1,7 @@
 //! The game modes around the patrol that need the game: the Naval Academy's exam scoring
 //! when an exam mission ends ([`record_exam`]) and the museum's 3D view ([`MuseumView`],
 //! drawn under the museum page). The screens themselves are in `opensh_ui::screens`
-//! (`academy`, `museum`); `documentation/game.md`, "Game modes".
+//! (`academy`, `museum`); `documentation/game/README.md`, "Game modes".
 
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};

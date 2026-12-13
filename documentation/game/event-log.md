@@ -1,0 +1,75 @@
+# Game: event log
+
+### Event log
+
+Lines read `HH:MM ROLE: text` (game clock; the last four are shown, the newest orange, older
+white; `src/crates/opensh/src/{events,speech,messages}.rs`). Every line is a `speech::Report`:
+its text (data string or fallback) and its voice line come from the same report. Roles: CE
+chief engineer, WO watch officer, WE weapons officer, SO sonar man. Sensor and damage reports (string ids of
+`Menu/en_menu.txt`): SO sound contact with type, speed word, closing/moving away, bearing and
+range class (815, 821/822, 4240+, 841/842), "Enemy is pinging us" (598), "Depth charges in
+the water" (603), sonar echo (fallback text); CE flooding in a compartment (635 with the
+compartment names 636+ of the hull compartment's location, for a leak and for a
+compartment's flooding rising, `FloodingChanged`; the same line is said once), compartment
+destroyed (634), system damaged/destroyed (633/634 with the system names), each piece of
+equipment damaged/destroyed (633/634 with its name 451+slot, `EquipmentDamaged`) and
+repaired (707, `EquipmentRepaired`; said by the officer whose voice line it is: periscopes,
+tubes and guns the weapons officer, radio and radar the radio man, hydrophone the sound man,
+the rest the chief), "We cannot stop the flooding!!!" (4518, `FloodingUncontrolled`; the
+weapons officer, whose line it is in the data), "We're taking damage" at crush depth (604), the worst flooding level
+rising (592–594), a warning at 90 % of crush depth (514), "We are diving too deep" below
+crush depth (515), the battery passing 30/20/10 % (4420, *our steps*) and empty (4421),
+rig/secure for silent running (1003/1004), crew refusals (the refusal strings); WE tube
+ready (659), "We've been spotted" when an enemy gains contact on the boat (596), "We're under
+attack" when shells hit it (602), "Enemy ship is ramming us" on a collision with an enemy ship
+(606); SO "Enemy ship engaging us" when a warship fires at the boat (599). Reports: WO sightings of ships, submarines and aircraft
+("Ship spotted, sir! Bearing 045! Medium range!", 810–812; the range class comes from the contact
+range limits in `Contacts.cfg` `[ContactRange]`, defaults 1000/3000/20000 m), "Enemy aircraft
+engaging us" (600), "Firing at will" / "Holding fire" for gun orders (1054+, with the
+watch officer's voice lines), "Star shell, sir!" when an escort's star shell burns within
+12 km and the boat can look (surfaced or at periscope depth; *our text and range*); WE
+tube fired and "Torpedo in the water" (706), torpedo impact, dud, missed; for the boat's
+own torpedoes "Torpedo detonated prematurely, sir!", "Detonation under the keel!" and
+"Torpedo running in circles, sir!" (*our texts*: the data has none); SO "Splashes close by,
+sir! Hedgehog!" for a hedgehog salvo within 3 km (*our text and range*); SO ship sinking. WO
+for a periscope order the simulation cancels (`SimEventKind::PeriscopeStopped`; *our texts*,
+no data string has one): "Cannot raise the attack periscope, we are too fast, sir! Slow to
+7.5 knots or less." (the data set's periscope speed limit, named in knots; "Lowering the
+... periscope" when a raised one comes down), "..., we are diving, sir!", "..., it is out
+of action, sir!"; text only.
+Mod-pack lines (the two files at the root of OAE's and GWX's speech folder; no data file
+names them, so the situations are *our reading*): SO "Incoming torpedo, sir!" when an
+enemy's torpedo is fired from within 6 km running within 15 degrees of the bearing to the
+boat (`IncomingTorpedo`), WO "Smoke on the horizon, sir!" when a ship at long range range
+class is sighted with at least two others of its side within 4 km and the visibility is at
+least 10 km (`SmokeOnHorizon`, said before the sighting); neither has a data string, and
+stock has no voice file for them (silent text-only lines there). The docking and "follow
+the escort" lines (WO; texts 4612-4615 of the menu strings; no trigger is defined in data) await the harbour flow
+(follow-up). The escorts' and convoys' own decisions (an escort called in or giving up, a convoy's
+emergency turn, scatter, stragglers) are nobody aboard's knowledge: debug log only; CE "Hull damaged, sir!" for the player's boat. Order echoes come from
+the crew's acknowledgements (`SimEventKind::OrderAcknowledged`, after the crew's delay): CE
+"Ahead full", "Set speed 8 knots!" (4426), "New course 045 degrees!" (4428), "Hard to port" /
+"Rudder 15 degrees to starboard!" / "Rudder amidships" (1026–1028, 4400/4401), "Surface the
+boat", "Periscope depth", "Snorkel depth" (1033), "New depth 25 meters!" (4427), "Crash
+dive", "Rising/Lowering snorkel!" (4415/4416); only from the acknowledgements (the snapshot
+shows an order at once, the crew answers seconds later: echoing both said the first order
+twice). "Current depth 11 meters" when an ordered depth is reached. Identical lines are not repeated within 10 s (60 s for pinging,
+engaging, under attack and spotted; 30 s for star shells, hedgehogs and uncontrolled
+flooding).
+
+A ship of another unit lost: "Enemy Unit Destroyed" / "Friendly Unit Destroyed" / "Neutral
+Unit Destroyed" (strings 4140–4142, Navigator "NA", no voice; `Report::UnitDestroyed`,
+`events::allegiance`: a neutral side, a side other than the player's, else friendly), as
+observed by an agent playing the original stock game (2026-12-12): "NA: Enemy Unit
+Destroyed" about 2 s after "WE: Torpedo Impact!" on a C2 broken in two, and no "Ship
+sinking" or tonnage line. `Report::ShipSinking` (SO) stays in the speech table but is no
+longer sent. The TDC card blanks when its target is lost (the lock is released), as
+observed: the card still showed the target at the impact and was blank with the message.
+
+Wording comes from the original's English string table (`Menu/en_menu.txt`) read through the
+VFS at load (`Messages::load`): sighting templates, range words, telegraph names, depth and
+surface phrases, torpedo messages, hull damaged. Hard-coded English fallbacks (the data has
+no string): the sonar echo, aircraft shot
+down and deck-clearing reports; the
+whole set is also the fallback when the table is missing. Window mode builds its log the same
+way and calls `EventLog::observe` for every published snapshot.

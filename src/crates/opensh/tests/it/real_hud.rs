@@ -1,4 +1,4 @@
-//! The original HUD driving the game (`documentation/game.md`, "HUD"): the built-in slice
+//! The original HUD driving the game (`documentation/game/hud.md`, "HUD"): the built-in slice
 //! on the stock data, the HUD filled from the session's snapshot, clicks on the telegraph
 //! and a drag on the depth dial fed through the HUD's input path, the resulting orders
 //! given to the simulation, which must respond. `#[ignore]`, needs `OPENSH_DATA` (relative

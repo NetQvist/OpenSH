@@ -1,0 +1,229 @@
+# `.dat` unit assembly: hull halves, waterline, paint, mounts, periscopes, planes, tube doors, funnels
+
+Split by topic from the .dat note; status, provenance, file counts and open questions: [overview.md](overview.md).
+
+### Assembling a unit (Likely)
+- Skip the **mesh** of nodes with byte 25 = 0 (shadow volumes `SHD_…`, reflection proxies
+  `reflect_…`, and hidden runtime alternatives) but **not their subtree** (see "Hidden hull
+  halves" below). `cfg#…`, `DMY…`, `@…`, `aud_…` nodes have no mesh (mount
+  points, effect and sound anchors), with one exception: some GWX hulls give the deck-gun
+  slot `cfg#M01_…` a mesh that is not drawn (the type VIIC's, among others). A `cfg#` node
+  is a mount point whether or not it carries a mesh (OpenSH reader, 2026-12-12: without
+  this, 11 of the 45 deck guns the GWX `.eqp` files put on the playable boats from 1939 to
+  1945 attached, and the type VIIC of June 1941 had no deck gun). Interior `Pick_…` quads are click areas, not visible
+  geometry. Nodes driven by `SearchLightEffect`/`ParticleGenerator` controllers are effects,
+  not solid geometry.
+- Equipment from `.eqp` ([../eqp.md](../eqp.md)) is mounted on the node named `cfg#<NodeName>_…`:
+  a `data/objects/<name>` link mounts all roots of that `.dat`; any other link names a root
+  node in a `Library/*.dat`, whose subtree is mounted. The mounted root's own transform is
+  **replaced** by the mount node's world transform (library roots carry layout positions:
+  e.g. the gun library places each gun side by side; a conning-tower root's offset equals its
+  mount point's). Mounted objects may contain further `cfg#` mount points (tower AA guns).
+
+#### Hidden hull halves carry the superstructure (Likely, 2026-12-12)
+Ship models have a root mesh named like the unit (the whole hull) with two children
+`<unit>_F` and `<unit>_B` (fore and aft hull halves) whose byte 25 is 0, and **every**
+funnel, mast, derrick, boat, pipe and most `cfg#` mount points hang below those halves with
+byte 25 = 1. Counted over all `.dat` (mesh nodes with byte 25 = 0 that have visible,
+non-`SHD_`/`reflect_` mesh descendants): stock 67 (32 `_B`, 32 `_F`, harbour pens, net),
+OAE 244 (112 + 112, plus 14 periscope `…_High` nodes of conning towers), GWX 171 (82 + 82,
+plus aircraft engine parts and a gun's `rot` node). The halves are most likely the pieces
+shown when a ship breaks in two; the intact ship shows the root hull and everything under
+the halves. So byte 25 hides only the node's own mesh. Hiding the subtree (our earlier
+reading) drew stock merchants and warships as bare hulls (e.g. a stock cargo ship 14 parts
+→ 48 parts with funnel, derricks, boats and masts).
+
+Section spans (Likely, 2026-12-12): the two halves' meshes meet near midships (the stock
+C2 cargo ship: fore half z −70..3 m, aft half 1..70 m, so the break lies at about z 2 m).
+OpenSH takes each half's z span from its mesh bounds and the break at their meeting
+(`damage::keel::KeelData::sections`). The `.zon` keel boxes (`Zones.cfg` `Category=Keel`)
+hang on the root hull node and, in many models, on the halves as well (the C2: three keel
+boxes, z −41..48 m); a box's position comes from the node tree like a mesh's. Per merchant
+class (`real_breakup_merchant_sections`): stock 12 of 23 have both halves and 13 keel
+boxes; OAE 71 of 124 and 103; GWX 37 of 86 and 65. The models' `.zon` also name a
+`SinkingEffects` controller (no properties here). What breaks a ship and how its sections
+move is not in the data; `documentation/simulation/damage.md` ("Damage", keel) and `documentation/rendering/sinking.md` ("Sinking
+ships") give OpenSH's rule, fitted to the break-up observed by an agent playing the original
+stock game (2026-12-12, `notes/observed/combat/sinking.md`).
+
+#### The waterline (Likely, 2026-12-13)
+A unit's model origin is its reference point, at the waterline when the unit floats; the
+hull carries a wake node (a child of the file's root named `…ShipWake…`, the wake emitter)
+on that waterline. Measured on the assembled models of every `data/Sea` and
+`data/Submarine` unit with a `.cfg` (stock, OAE, GWX; 495 models): the wake node sits within
+0.1 m above the origin or below it (to −2 m) on all but six hulls, whose whole model stands
+raised with it: the type II A/B (wake 8.15 m, root node 7.32 m up) and D (8.12 m, root
+8.12 m) in all sets, the XXI (1.74 m stock, 2.40 m OAE/GWX; root the same or 0.5 m lower)
+and an OAE/GWX ocean-liner hull (7.16 m) used by three units. As stored the II's keel is
+4.3 m *above* the water; lowered by its wake node's height it reaches 3.8 m (the A, B and
+D alike), the XXI 5.7 m (stock) / 6.2 m (OAE, GWX) against its `.cfg` `Draft=6.3`, the
+liner 7.5 m against its `Draft` 7.5 (GWX) / 8.5 m (OAE). So OpenSH lowers a model by its
+hull's wake-node height when that is above the origin (`opensh-assets::unit::waterline_lift`;
+small ones: 0.08 m on the XIV, 0.1–0.26 m on three ships). Models whose wake sits below the
+origin are left as stored (the IX's at −0.5 m: lifting it would raise a hull that already
+sits right). Ships with a `Draft` whose model reaches more than 3 m or a factor 2 off it, as
+stored and not lowered: the Illustrious (11.7–12.7 m vs 8.3 m), the GWX NHSL (12.6 vs 7.5),
+the GWX boom-barrier parts (23–27 m vs 12) and the OAE/GWX HBW (no geometry). Test:
+`opensh-assets/tests/it/real_waterline.rs`.
+
+#### Paint-scheme textures (Likely, 2026-12-12)
+Materials named `cfg#TXR_<name>` without a texture of their own are slots filled from the
+unit folder: `<dat file stem>_T01.tga`, `_T02`, … (stock: 28 such materials in 14 files,
+24 resolve; 22 materials have 3 files, 2 have 2). The stem is that of the `.dat`, not the
+`<name>` in the material (the slice merchant `NKLS_.dat` has `cfg#TXR_NKLs_` and files
+`NKLs__T01..T03.tga`; a fishing boat `NF_boat.dat` has `cfg#TXR_NF` and `NF_boat_T01..04`).
+The numbered files are most likely alternative paint schemes; which one a ship gets is
+Unknown (OpenSH: `UnitOptions::texture_variant`, default 1). The unresolved ones are mostly
+mod files whose material names another unit's slot or already carries a texture (OAE 102 of
+186, GWX 30 of 73 resolve by this rule). Without this the slice merchant rendered white.
+Some mod slots carry a texture record whose file name is **empty** (texture flags set, name
+blank: the OAE Flower, River and Black Swan escorts' hull slots `cfg#TXR_<stock folder
+name>`): they name no file and are filled by the same rule from the `.dat`'s own stem
+(`NCO_FlowerV2_T01.tga` and so on; Likely, 2026-12-13). Read as "names a texture" they
+resolved nothing and the hulls drew mid-grey.
+
+#### Face material indices out of range (2026-12-13)
+A face's material byte indexes its node's material list, but in mod models it is often past
+the end: OAE 745 nodes with one material (483 413 of their 838 295 faces), 52 with two,
+3 with three, 1 with 14, 10 with none; GWX 287 / 66 / 10 with one / two / three, 10 with
+none; stock 1 node with one material (320 of 2374 faces) — every `.dat` of each set
+scanned. Whole hulls are among them (OAE: a trawler, a merchant, a cargo ship and others,
+material byte 1 on a node with one material). **One material** (Likely): the out-of-range
+faces take it, whatever the wrap rule would be (wrapping and clamping agree). **Several**
+(Unknown): indices run up to 14 on a node with two materials (an OAE coaster), up to 158 on
+a land model; whether they wrap or clamp is not observed, so OpenSH draws them in the neutral
+grey. Crew figures (255 on all faces of a two-material node) are assembled separately
+(`opensh_assets::crew`, `documentation/rendering/animation.md`). OpenSH: `opensh_assets::model`, `ModelBuilder::mesh_for`.
+
+#### Material slots of mounted equipment (Likely, 2026-12-12)
+Library equipment (`platforme.dat` platforms, `guns.dat` guns) uses materials named
+`normal`, `complete`, `2 sided`, `shadow` with **no texture**; the unit's own `.dat` has
+materials of the same names (or, in paint-scheme units, `cfg#TXR_…`) with its textures.
+Their stored diffuse grey follows one convention in both: 255 = normal, 245 = complete,
+235 = two-sided, 225 = shadow (seen in the stock merchants and destroyer checked and in the
+platform library). Reading: equipment takes the host unit's material of the same slot, so
+it wears the ship's texture atlas. Rendered that way, the platforms and 4.7-inch guns of the
+stock ships check show plausible painted detail instead of blank white (OpenSH: match by
+name, else by diffuse grey). Stock units after this: 9 of 356 used materials untextured.
+A slot material that finds no host (stock: one, a `Shadow` slot on the battleship's radar)
+and a named texture that is absent from the data (OAE 1, GWX 7 unit materials; stock none)
+have no colour of their own: OpenSH draws them mid-grey, not in the grey code
+(`real_units_materials_resolve`, 2026-12-12).
+
+#### Gun mounts (2026-12-12)
+A mounted library gun carries a `wpn_Cannon` controller on its root node, in the library
+file's same-stem `.sim` or, for a library `.dat` without one, in the `.dat` itself (a GWX
+deck-gun library). Its embedded `obj_Turret` ([../sim/objects.md](../sim/objects.md)) names two nodes of the gun's
+subtree: `Train`, the node that trains (`<DMY_88mm_UDeck_Gun_High_Rotation>` on the stock
+8.8 cm, `DMY_20mmSingle_UFlak_High_Rotation` on the 2 cm; empty on the ships' library guns,
+read as the whole mount training: Likely), and `Barrel`, the node that elevates
+(`<88mm_UDeck_Gun_High_Body>`, `<20mmTwin_UFlak_High_Body>Single `; on ships' guns a
+`…_barrel` or `…_cradle` node). Names match exactly in the data, trailing spaces included.
+The station camera dummies (`DMY_…_Camera`, `…_ZoomCamera`; GWX's deck gun plain
+`DMY_Camera`/`DMY_ZoomCamera`) hang under the `Barrel` node, so they train and elevate
+with the gun. Axes (Likely, checked on the models): the barrel points along the elevating
+node's −z, the training turns about the training node's up axis and the elevation about
+the elevating node's x axis. Every turret of the eight playable boats at 13 dates 1939–1945
+(stock 222, OAE 243, GWX 237 turret placements) has its barrel's geometry centred on −z of
+that node (`real_units_playable_guns_by_date`). The 2 cm guns on the type VIIC's tower
+platform rest facing aft (their slot is turned half round), matching the flak view
+observed by an agent playing the original stock game (2026-12-12, `notes/observed/ui/stations.md`).
+
+#### Periscope masts (Confirmed travel and time, Likely geometry, 2026-12-12)
+Each boat tower (`Objects/Turm…` models, the XXI's own hull model) has two periscope tube
+nodes, `…_periscop F_High` / `…_periscop B_High` (XXI `…_PERISCOP_F` / `_B`), children of
+the tower's inner node, with the mount point `cfg#O03_…` under `F` and `cfg#O02_…` under `B`
+(the `.sns` periscope sensors), a camera dummy `Dummy_…periscop_F/B…` at the head, a
+`…_ShipWake` (stock) or `…_Spray` (OAE/GWX) anchor and shadow/reflection helpers. Read as
+`B` (aft) = attack, `F` (forward) = observation (the equipment order: slot 0 attack, `O02`
+first; Likely). The node axes are upright (up = model +y on every boat). The tower's
+own `.sim` (same stem as the tower `.dat`; the conning tower file) puts an `obj_Extensible`
+controller on each tube: `type` 0 on `B` (attack), 1 on `F` (observation), `max_height` the
+travel (m) and `ext_time` the time for it (s) (per set and boat: [../sim/README.md](../sim/README.md),
+`obj_Extensible`); radar and aerial masts carry `type` 3 with height 0. No animation track
+targets the tubes. At rest the tube is housed: its top lies at the top of the tower's
+standard (stock VIIC 5.26 m with the inner tower mesh's top 5.26 m; IXC 4.77 / 4.81; II
+12.93 / 12.84, the whole II model spanning y 4.3..13.0 m; XXI 7.30 / 7.63), the tube reaching 7.5–8.8 m down into the tower and hull.
+OAE and GWX towers hide the tube node's own mesh (byte 25 = 0) and draw the tube as
+`rotation dial` → `model` below it, and hang a pennant line (`…_tros` / `<pen_tros>` with
+`cfg#F03…F14` flag points) under the attack tube. Counted over the playable German boats at
+two dates (`real_masts`, 120 masts): every boat has both, except the OAE/GWX VIIF (`B`
+only, modelled raised: its head 4.6 m above the rest of the tower) and the GWX VIIC/41 tower
+(`F` only); the XIV and XXIII models have none.
+
+#### Control surfaces (Likely, 2026-12-13)
+The unit's `.sim` names the nodes of its rudders and diving planes ([../sim/README.md](../sim/README.md),
+`unit_Ship.Rudders.Objects`, `Front_diveplane.Objects`, `Rear_diveplane.Objects`; the
+`<marker>` entry is a placeholder). Inspected every `data/Submarine` and `data/Sea` unit
+model of the three sets (`opensh-assets` real-data group `real_surfaces`; stock 8 boats /
+56 ships, OAE 22 / 200, GWX 23 / 186):
+- **Names.** Rudders `…_rudder_L` / `_R` (twin: VII, IX, mod XIV, VIIC/41, VIIF), `…_RUDER`
+  (II, XXI, XXIII), `…_ruder` (mod midget boats), `…_Rudderr`; bow planes `…_plane_F`,
+  `…_PLANE F`, `…_PLANE_F`, `…_FW_L PLANE` / `…_FW_R PLANE` (XXI: one node per side),
+  `…_FPlane_axis` holding `…_Fplane_L`, `…_bowplanes`; stern planes `…_plane_B`,
+  `…_PLANE B`, `…_BK PLANES`. Shadow volumes `SHD_…` with the same words are separate
+  hidden nodes. Every stock boat's `.sim` lists all three kinds; the mods' AI-only boats
+  (XIV, IXB/4, VIIC/41, IIB, VIIF in part, Gato, S, T, Shchuka, 600 class) list only their
+  rudders although their models have plane nodes, and one mod boat lists none.
+- **One node for both sides.** The stock and mod VII, IX and II bow and stern planes are a
+  single node spanning both sides; only the XXI's bow planes are split (L/R).
+- **Hinges.** The node's axes are the model's (the II's rudder node is turned 180° about Z,
+  the XXI's bow-plane nodes about 80° about Y) and its origin lies on the surface: 15–40 %
+  of the chord aft of the leading edge on the stock boats (VIIC rudders 29 %, bow planes
+  30 %, stern planes 37 %), 50 % on the II's rudder (a balanced rudder), 0–4 % on some mod
+  boats. Read as the hinge (Likely: a pivot at the leading part, as the propellers' hubs).
+  Some mod ships put the origin far aft of the geometry or nowhere near the hull; the XXI's
+  whole model lies 1.7 m to port of x = 0 and its rudder node origin on x = 0.
+- **Counts.** Rudders found on every submarine but two mod midget boats (their rudder
+  nodes have no geometry); planes on every stock boat type in every set; none on five mod
+  boats (two midgets, two small coastal boats, one with a rudder node only). Ships: 49/56
+  stock, 185/200 OAE, 170/186 GWX with a rudder.
+
+OpenSH (`opensh_assets::surfaces`): the `.sim` lists first, the node names for a kind the
+`.sim` lists none of; the hinge is vertical (rudder) or transverse (planes) through the node
+origin when it lies within the surface's forward half, else a quarter chord aft of the
+leading edge (*our choice*).
+
+#### Torpedo-tube doors (Confirmed nodes and tracks, 2026-12-13)
+Each boat's unit `.sim` lists its tubes in `wpn_SubTorpedoSys.Tubes[]` ([../sim/weapons.md](../sim/weapons.md)):
+`ext_door` the node of the outer **shutter** (the flush plate in the hull's skin) and `door`
+the node of the tube's round **cap** behind it. Names: `…_Door01_<tube>_anim` (shutter) /
+`…_Door02_<tube>_anim` (cap) on the VII and IX, `…_EDoor…` / `…_IDoor…` and `…_DoorD…` /
+`…_DoorD_B…` on others; `<tube>` reads `F`/`B` (bow/stern), `L`/`R`, `U`/`D`. `SHD_…`
+nodes with the same words are their hidden shadow copies. The VIIC's bow shutters lie just
+aft of the stem's forward edge, below the waterline, two a side (the `…F…` nodes near the
+stem, "Frame and units" in [rendering.md](rendering.md)).
+- **Motion.** No AnimationObject drives them: free-standing keyframe tracks do ([../anm.md](../anm.md),
+  "Tracks on nodes"), a transform track (kind 4) whose target is the door node with its
+  rotation and position key tracks. Every tube's clip lasts 5.0 s. The shutter turns over
+  0–3.0 s: about the node's vertical axis by 16–20° on the bow tubes (the plate swinging
+  in at its after edge about a hinge at its forward edge, opening a dark recess in the hull
+  side), about its transverse axis on the stern tubes (VIIC 109°, IX 100°); the IX's
+  shutters also slide 0.55 m. The cap holds still until 2.667 s and turns by 5.0 s: bow
+  caps 90–96° about the vertical axis (IX lower caps 75°), stern caps 89–105° about the
+  transverse axis. Some tracks start from a rotated rest pose (the II's by 180°, the IXD2's
+  caps), so the motion is the track's pose relative to its first key. The stock VIIC bow
+  shutter's middle moves 0.41 m inward and 0.02 m forward; its cap's middle 0.30 m inward
+  and 0.32 m forward.
+- **Counts** (`opensh-assets` real-data test `real_doors`): every boat with a
+  `wpn_SubTorpedoSys` has both nodes and both tracks for every listed tube, stock 8 boats,
+  OAE 11, GWX 11 (XXI 6 bow tubes; II A/B/D 3; VIIB, VIIC, VIIF 4 + 1; IXB, IXB/4, IXC,
+  IXD2 4 + 2). The GWX VIIF's `.sim` names its doors with another type's prefix: its
+  model's nodes match from the word `door` on.
+
+OpenSH (`opensh_assets::doors`): `tube_doors` pairs the `.sim`'s names with the model's
+nodes (exact, else from `door` on; with no `.sim` list each cap is paired with the nearest
+shutter within 6 m by name), the tube's mouth is the cap's geometry centre and stern
+tubes lie aft of the model's middle.
+
+#### Funnels
+`obj_Funnel` controllers in the unit's `.sim` target the funnel node of the `.dat`; their
+`smoke` link names a particle effect root (`#funnel_smoke` in stock) in a `Library/` file;
+see [../sim/objects.md](../sim/objects.md), `obj_Funnel`.
+
+Engine assembly (`opensh-assets`, 2026-12-11): the stock Type VIIC with its 1941 `.eqp`
+(tower, 88 mm deck gun, 20 mm flak from `Library/`) assembles to 45 parts, 67.4 m long; all
+64 stock ship/submarine units assemble with every texture resolved. Some `SHD_` shadow meshes
+carry the visible flag (about 20 in stock), so the name prefix (`SHD_`, `reflect_`, `Pick_`)
+must also exclude them. Equipment on the `SNK` mount point is a sinking/damage mask, not
+part of the intact boat.

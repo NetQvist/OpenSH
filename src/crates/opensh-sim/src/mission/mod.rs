@@ -1,5 +1,5 @@
 //! Scenarios: single missions from `.mis` files and the built-in slice scenario (owner:
-//! mission; design in `documentation/simulation.md`, "Missions").
+//! mission; design in `documentation/simulation/missions.md`, "Missions").
 //!
 //! [`load_mission`] reads a mission through the VFS ([`mis::parse`]), picks the mission
 //! frame's origin (the player's start), converts every position with
@@ -249,7 +249,7 @@ pub fn finish_scenario(vfs: &Vfs, state: &mut SimState, date: u32, crew_rating: 
     }
 }
 
-/// Mission `Type` code of an air base (land unit; `notes/formats/mis.md`: land groups hold
+/// Mission `Type` code of an air base (land unit; `notes/formats/mis/README.md`: land groups hold
 /// 403..408; 406 is the one whose units are airfields, reading *Likely* from the class
 /// names). Aircraft without an air base of their side fly home along their spawn heading
 /// (`air`).
@@ -268,7 +268,7 @@ fn air_bases<'a>(origin: WorldPos, units: impl Iterator<Item = &'a MisUnit>) -> 
         .collect()
 }
 
-/// Kind of a unit from its mission `Type` code (`notes/formats/mis.md`): ships 0..199,
+/// Kind of a unit from its mission `Type` code (`notes/formats/mis/README.md`): ships 0..199,
 /// submarines 200..299; `None` for aircraft, land units and ordnance.
 fn kind_of_type(type_code: i64) -> Option<UnitKind> {
     match type_code {
@@ -445,10 +445,10 @@ pub fn build_scenario(
 }
 
 /// `DelayMin` of 99 days (142 560 min), the data's only start delay outside random groups:
-/// the mission editor's "held until an event spawns it" (`notes/formats/mis.md`). A unit or
+/// the mission editor's "held until an event spawns it" (`notes/formats/mis/README.md`). A unit or
 /// group with it that no spawn event names enters at the start: the academy courses hold
 /// their convoy or large merchant so, yet their briefings, objectives and messages need
-/// them from the start (*Likely*, `documentation/simulation.md`, "Missions").
+/// them from the start (*Likely*, `documentation/simulation/missions.md`, "Missions").
 pub const UNTIL_SPAWNED_MIN: i64 = 142_560;
 
 /// The spawning loop shared by [`build_scenario`] and [`spawn_group`]: date and type
@@ -485,7 +485,7 @@ impl Spawner {
         let origin = self.origin;
         let leader = command.and_then(|i| units.get(i));
         // A group waits with its command unit: in the data only the command unit of a
-        // group carries `DelayMin` (27/27 delayed groups, `notes/formats/mis.md`).
+        // group carries `DelayMin` (27/27 delayed groups, `notes/formats/mis/README.md`).
         let group_delay = leader.map(|l| l.delay_min);
         let mut spawned = Vec::new();
         let mut held: Vec<(UnitId, i64)> = Vec::new();
@@ -650,7 +650,7 @@ impl Spawner {
 }
 
 /// Adds a mission group to a running scenario (campaign traffic streaming in;
-/// `documentation/campaign.md`): the same filters, routes and station keeping as
+/// `documentation/campaign/README.md`): the same filters, routes and station keeping as
 /// [`build_scenario`], positions in the scenario's mission frame
 /// ([`SimState::mission_origin`]; the map origin if unset), classes through `catalog`
 /// (reusing classes already in the state), escort fits for `date` (`YYYYMMDD`,
@@ -728,7 +728,7 @@ pub fn remove_units(state: &mut SimState, ids: &[UnitId]) {
 }
 
 /// An AI route from mission waypoints. A waypoint `Speed` of 0 keeps the current speed
-/// (`documentation/simulation.md`, "Missions"); `Loop` (a 0-based waypoint index) becomes a
+/// (`documentation/simulation/missions.md`, "Missions"); `Loop` (a 0-based waypoint index) becomes a
 /// jump; the route holds course after the last waypoint.
 fn route_from(
     waypoints: &[mis::MisWaypoint],
@@ -811,7 +811,7 @@ pub const SLICE_CREW_RATING: i64 = mis::DEFAULT_CREW_RATING;
 /// Merchant speed in the slice, knots.
 pub const SLICE_MERCHANT_SPEED_KN: f64 = 8.0;
 /// Weather of the built-in slice scenario: the mission editor's default wind, 5 m/s
-/// (`notes/manual/mission-editor-mission-parameters.md`), blowing south (heading 180); the
+/// (`notes/manual/mission-editor/mission-parameters.md`), blowing south (heading 180); the
 /// game's stand-in weather for the slice is the same.
 pub const SLICE_WEATHER: Weather = Weather {
     fog: 0,
@@ -823,7 +823,7 @@ pub const SLICE_WEATHER: Weather = Weather {
 
 /// Stand-in classes for the slice while `data::load_unit_class` cannot load them: the
 /// unit folder's model, the `.cfg` `MaxSpeed`/`MaxSpeedSubmerged` (knots) and the hull
-/// length from the unit catalogue (`notes/content/units.md`); everything else default.
+/// length from the unit catalogue (`notes/content/units/README.md`); everything else default.
 fn slice_fallback_class(vfs: &Vfs, name: &str) -> UnitClass {
     let submarine = name == SLICE_PLAYER_CLASS;
     let (model, max_kn, length) = if submarine {

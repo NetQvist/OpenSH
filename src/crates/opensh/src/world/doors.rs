@@ -1,5 +1,5 @@
-//! Torpedo-tube doors that open and close with the simulation (`documentation/rendering.md`,
-//! "Torpedo-tube doors"; data: `notes/formats/dat.md`, "Torpedo-tube doors").
+//! Torpedo-tube doors that open and close with the simulation (`documentation/rendering/moving-parts.md`,
+//! "Torpedo-tube doors"; data: `notes/formats/dat/unit-assembly.md`, "Torpedo-tube doors").
 //!
 //! The doors and their tracks come from the model ([`opensh_assets::doors`]: the unit's
 //! `.sim` names each tube's shutter and cap, the `.dat` keys their motion). Each frame a

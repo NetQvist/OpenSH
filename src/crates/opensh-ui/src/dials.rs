@@ -1,4 +1,4 @@
-//! Dial definitions (`data/Menu/cfg/Dials.cfg`, `notes/formats/menu-ini.md`, "Dials"):
+//! Dial definitions (`data/Menu/cfg/Dials.cfg`, `notes/formats/menu-ini/README.md`, "Dials"):
 //! which layout item is a dial's needle and how a value maps to its angle.
 //!
 //! Each `[Dial<k>]` names the needle item (`CrtVal`, a `Display=5` bitmap that turns

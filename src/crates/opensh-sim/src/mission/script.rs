@@ -1,6 +1,6 @@
 //! The mission script: objectives, triggers and events of a `.mis` file evaluated while the
-//! mission runs (design: `documentation/simulation.md`, "Mission script"; layouts and
-//! evidence: `notes/formats/mis.md`).
+//! mission runs (design: `documentation/simulation/missions.md`, "Mission script"; layouts and
+//! evidence: `notes/formats/mis/README.md`).
 //!
 //! [`MissionScript::new`] resolves the file's names (zones, objectives, triggers, units,
 //! groups) once at load; [`update`] runs once per tick after the crew and before attention

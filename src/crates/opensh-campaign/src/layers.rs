@@ -1,5 +1,5 @@
 //! The three campaign layer files (`data/Campaigns/Campaign/Campaign_{LND,RND,SCR}.mis`,
-//! `notes/formats/mis.md`, "Campaign layers") as typed templates.
+//! `notes/formats/mis/campaign-layers.md`, "Campaign layers") as typed templates.
 //!
 //! Scripted and land groups and stand-alone units come from the sim's mission parser
 //! ([`opensh_sim::mission::mis::parse`]); the keys it does not keep (entry/exit times,
@@ -74,7 +74,7 @@ impl GroupCategory {
     }
 }
 
-/// Broad kind of a unit from its `Type` code (`notes/formats/mis.md`, unit-type codes,
+/// Broad kind of a unit from its `Type` code (`notes/formats/mis/README.md`, unit-type codes,
 /// grouped by the roster category folder of the class files).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum UnitKind {

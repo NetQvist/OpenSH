@@ -1,5 +1,5 @@
 //! The run of a torpedo (pure functions): gyro turn, depth keeping, range, and the hit
-//! test against hull boxes. Model: `documentation/simulation.md`, "Weapons".
+//! test against hull boxes. Model: `documentation/simulation/weapons.md`, "Weapons".
 
 use std::f64::consts::{PI, TAU};
 

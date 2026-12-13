@@ -1,4 +1,4 @@
-// Forward pass: lit, textured meshes into the HDR target (documentation/rendering.md).
+// Forward pass: lit, textured meshes into the HDR target (documentation/rendering/README.md).
 //
 // Shading v1: Lambert diffuse + GGX specular (Smith height-correlated visibility, Schlick
 // Fresnel) from one directional sun, shadowed by cascaded shadow maps (3x3 PCF), plus a
@@ -92,7 +92,7 @@ fn hemisphere(dir_y: f32) -> vec3<f32> {
 const SNELL_COS: f32 = 0.666;
 
 // How far a point is inside the water volume: 0 at and above the mean sea level, 1 from
-// 0.6 m below it (documentation/rendering.md, "Under water", "Surfaces under water").
+// 0.6 m below it (documentation/rendering/under-water.md, "Under water", "Surfaces under water").
 fn underwater_weight(y: f32) -> f32 {
     if frame.water.y < 0.5 {
         return 0.0;
@@ -146,7 +146,7 @@ fn water_hemisphere(n_y: f32) -> vec3<f32> {
     return glow * (1.0 - share) + frame.sky_color.rgb * (share / (1.0 - SNELL_COS * SNELL_COS));
 }
 
-// Damaged ships (src/sinking.rs, documentation/rendering.md "Sinking ships"): inside a
+// Damaged ships (src/sinking.rs, documentation/rendering/sinking.md "Sinking ships"): inside a
 // ship's hull box, wet below its intact waterline and within the wash band just above the
 // sea (darker, glossier); soot around fires; fires light surfaces (point lights, no
 // shadows).

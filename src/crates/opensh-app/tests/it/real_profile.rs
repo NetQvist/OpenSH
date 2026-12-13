@@ -51,7 +51,7 @@ fn check(var: &str, expected: ProfileId, version: Option<&str>) {
     }
 
     // The global tuning file (found by structure): only OAE ships one; its depth-charge
-    // disturbance is 60 s and switched on (notes/content/rules-misc.md).
+    // disturbance is 60 s and switched on (notes/content/rules/misc.md).
     let global = GlobalTuning::find(&vfs);
     println!(
         "{var}: global tuning file {}",

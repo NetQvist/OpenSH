@@ -1,4 +1,4 @@
-//! Real-data tests of the game modes' screens (`documentation/ui.md`, "Naval Academy" and
+//! Real-data tests of the game modes' screens (`documentation/ui/README.md`, "Naval Academy" and
 //! "Museum"): the museum catalogue and page, the academy rules and certificate, on every
 //! configured data set. Run from `src/` with
 //! `cargo test -p opensh-ui --release --test it -- --ignored --nocapture real_ui_modes`.
@@ -14,7 +14,7 @@ use opensh_ui::tree::CanvasPolicy;
 use crate::common::data::{self, data_sets};
 
 /// Every set's museum: countries, categories and classes with a model; the observed
-/// lists of the stock game (`notes/observed/museum.md`) hold: the German U-boats (eight
+/// lists of the stock game (`notes/observed/ui/museum.md`) hold: the German U-boats (eight
 /// types, the VIIC from 1940), the American warships with the Bogue escort carrier from
 /// 1942, the Norwegian list with the Flower corvette; Info texts in English.
 #[test]
@@ -118,7 +118,7 @@ fn real_ui_modes_museum_catalogue() {
     }
 }
 
-/// The academy rules of every set (`notes/content/rules-career.md`, "[NAVAL_ACADEMY]"):
+/// The academy rules of every set (`notes/content/rules/career.md`, "[NAVAL_ACADEMY]"):
 /// five courses of four rising levels, the bonus 1000; the navigation course passes with
 /// its first leg (100) and is Excellent with all four (500).
 #[test]

@@ -1,7 +1,7 @@
 //! Guns (owner: guns): the boat's deck gun and flak, ships' guns, aircraft guns; orders,
 //! target choice, rate of fire, ballistics with time of flight and dispersion, hits into
 //! the damage model (shells: small holes) and into aircraft. Model, numbers and sources:
-//! `documentation/simulation.md`, "Guns".
+//! `documentation/simulation/guns.md`, "Guns".
 //!
 //! Every unit carries the mounts its data fits ([`equip`]): boats and ships from their
 //! `.eqp` links into the gun library, aircraft from their own `.sim`. AI units fire at
@@ -301,7 +301,7 @@ pub struct GunState {
 }
 
 /// One class of AI guns (`Sim.cfg` `[AI Cannons]` or `[AI AA guns]`; *data*,
-/// `notes/content/rules-sim.md`).
+/// `notes/content/rules/sim.md`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AiGunClass {
     /// `Max error angle` (degrees): the largest bearing error of a round at the default
@@ -447,7 +447,7 @@ pub const GUN_SEA_LIMIT: f64 = crate::crew::model::ROUGH_SEA_STATE;
 pub const DECK_OPEN_FIRE: f64 = 5000.0;
 /// Range at which the player's flak opens fire on aircraft at will (m). *Guess* (20 mm
 /// effective about 2 km). AI ships' flak opens fire at `[AI AA guns] Max fire range`
-/// instead (the owner, 2026-12-13, `notes/observed/flak.md`).
+/// instead (the owner, 2026-12-13, `notes/observed/combat/flak.md`).
 pub const FLAK_OPEN_FIRE: f64 = 2500.0;
 /// Laying time on a new target, on top of training the mount (s). *Guess.*
 pub const LAY_TIME: f64 = 5.0;
@@ -849,7 +849,7 @@ fn horizontal(d: DVec3) -> f64 {
 
 /// How far an AI unit's surface guns reach a boat (m): `Sim.cfg [AI Cannons] Max fire
 /// range`, the AI's open-fire distance, whatever the guns' own rated range (the owner,
-/// 2026-12-13, `notes/observed/flak.md`); `None` without a surface gun that fires
+/// 2026-12-13, `notes/observed/combat/flak.md`); `None` without a surface gun that fires
 /// (`ai::alarm`: an armed merchant that sees a surfaced boat within it is alerted).
 pub fn surface_reach(state: &SimState, id: UnitId) -> Option<f64> {
     state
@@ -1026,7 +1026,7 @@ pub fn defer_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut V
             }
         };
         // An ordinary dive does not wait: the crews leave their posts as the vents open (the
-        // owner, 2026-12-13, `notes/observed/dive-sequence.md`); a crash dive waits for them.
+        // owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`); a crash dive waits for them.
         let ordinary = !matches!(o.command, Command::CrashDive);
         let until = Tick(tick.0 + (wait / DT).round() as u64);
         let row = &mut state.guns.rows[i];

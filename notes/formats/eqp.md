@@ -5,7 +5,7 @@
 | **Status** | Confirmed for the syntax and the key set; Likely for node-letter semantics and the date/loadout logic |
 | **Provenance** | All 731 `.eqp` files of stock/OAE/GWX parsed (see `cfg.md` for the shared dialect); links verified against the same-base `.cfg` and `.dat` and against `Library/*` binaries (string occurrence only). Header comments written by the data authors inside many files explain loadouts. |
 | **Files** | stock 100 / OAE 298 / GWX 333. Folders: `Sea` 56/198/183, `Air` 13/31/68, `Land` 21/45/57, `Submarine` 8/22/23, `Ordnance` 2/2/2. One per unit folder (`<Base>/<Base>.eqp`). |
-| **OpenSH parser** | `opensh-formats::ini`; selection and mounting in `opensh-assets::unit` (base set always, chosen `Loadout` overrides per node — our reading, Likely; `SNK` damage masks skipped for intact units; a gun's `wpn_Cannon` gives its training and elevating nodes, `dat.md` "Gun mounts"); real-data test `real_units_playable_guns_by_date` checks the dated deck gun of every playable class on all three sets |
+| **OpenSH parser** | `opensh-formats::ini`; selection and mounting in `opensh-assets::unit` (base set always, chosen `Loadout` overrides per node — our reading, Likely; `SNK` damage masks skipped for intact units; a gun's `wpn_Cannon` gives its training and elevating nodes, `dat/unit-assembly.md` "Gun mounts"); real-data test `real_units_playable_guns_by_date` checks the dated deck gun of every playable class on all three sets |
 
 Dialect: see `cfg.md` (CRLF, `;` comments, `[Section]`, `Key=value`). 731/731 files parse strictly
 (no duplicates, no malformed lines); 4 files are single-line comment-only files without a newline.

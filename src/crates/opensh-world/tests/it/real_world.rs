@@ -370,7 +370,7 @@ fn real_world_relief_survey() {
 }
 
 /// The environment colour tables of every region and the sky scene's sea constants
-/// (`notes/formats/env.md`; `documentation/rendering.md`, "Ocean", "Water colours").
+/// (`notes/formats/env.md`; `documentation/rendering/ocean.md`, "Ocean", "Water colours").
 #[test]
 #[ignore]
 fn real_world_environment_colours() {

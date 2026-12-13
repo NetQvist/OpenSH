@@ -1,4 +1,4 @@
-//! The front end in the game (`documentation/game.md`, "Front end"): the original's menus
+//! The front end in the game (`documentation/game/front-end.md`, "Front end"): the original's menus
 //! from `opensh_ui::screens` (main menu, single missions, Naval Academy, career set-up,
 //! difficulty, options) plus the
 //! loading screen ([`crate::loading`]), the data they work on, the scenario a menu launch
@@ -72,7 +72,7 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
 }
 
 /// The debriefing page's model from the simulation's [`Debriefing`]
-/// (`documentation/game.md`, "Debriefing"): accomplished when the status is; ended (no
+/// (`documentation/game/patrols.md`, "Debriefing"): accomplished when the status is; ended (no
 /// "Continue mission") once the mission has an end reason (the boat lost, or left); the
 /// tons and units rounded to whole numbers; the crew as (healthy, wounded, dead).
 pub fn debrief_model(d: &Debriefing) -> DebriefModel {

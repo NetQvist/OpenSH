@@ -1,8 +1,8 @@
-//! Land defences (`documentation/simulation.md`, "Land defences"): coastal batteries, flak
+//! Land defences (`documentation/simulation/land-defences.md`, "Land defences"): coastal batteries, flak
 //! sites and searchlights of the campaign's land layer, standing at fixed places and
 //! opening fire on a surfaced enemy boat in range (the owner, 2026-12-13: "harbours and
 //! coasts have shore batteries and flak that open up on a surfaced boat in range";
-//! `notes/observed/campaign-world.md`).
+//! `notes/observed/career/campaign-world.md`).
 //!
 //! A site is not a unit: it has no hull, no motion and no sensors of its own, so it is kept
 //! in its own table ([`LandState`]) rather than in the unit registry. The game adds the

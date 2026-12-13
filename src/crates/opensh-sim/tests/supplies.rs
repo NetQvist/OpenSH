@@ -1,5 +1,5 @@
 //! Fuel, compressed air and the air aboard (`opensh_sim::supplies`;
-//! `documentation/simulation.md`, "Supplies"): consumption and refill, the realism switches,
+//! `documentation/simulation/supplies.md`, "Supplies"): consumption and refill, the realism switches,
 //! dry tanks and an empty air bank, the stock CO2 and the packs' oxygen models.
 
 use glam::DVec3;

@@ -1,5 +1,5 @@
 // Sky pass: the physically based atmosphere (single scattering raymarched, multiple
-// scattering and transmittance from look-up tables) as the background (documentation/rendering.md,
+// scattering and transmittance from look-up tables) as the background (documentation/rendering/sky.md,
 // "Sky"). Drawn inside the forward pass after opaque and masked geometry, as a full-screen
 // triangle at the far plane (reverse-Z depth 0) with depth test GreaterEqual, so only
 // pixels no geometry covered are shaded.

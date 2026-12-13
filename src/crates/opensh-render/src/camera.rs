@@ -1,6 +1,6 @@
 //! Cameras: perspective projection with reverse-Z, orbit helper and bounding-box framing.
 //!
-//! Conventions (`documentation/rendering.md`, "Camera"): engine frame (ADR 0011); a camera
+//! Conventions (`documentation/rendering/frame.md`, "Camera"): engine frame (ADR 0011); a camera
 //! looks along its local −Z with +Y up. Projections are **reverse-Z** (near plane → depth 1,
 //! far plane → depth 0) with a 32-bit float depth buffer and a `Greater` depth test, which
 //! gives nearly uniform precision over large view distances (open sea). The vertical field

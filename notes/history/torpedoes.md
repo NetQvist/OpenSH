@@ -53,12 +53,12 @@
 
 ## Compared with the data
 
-Stock `Torpedo.sim` (read from the data, `../../documentation/simulation.md`, Weapons): G7a
+Stock `Torpedo.sim` (read from the data, `../../documentation/simulation/weapons.md`, Weapons): G7a
 30 kn 12 500 m, 40 kn 7500 m, 44 kn 5000 m (between the two histories; data wins); G7e T II
 28 kn 3000 m (the cold setting), T III 30 kn 5000 m; gyro limit 135° (history 90°; GWX 90°);
 default depth 4 m; the manual's depth dial 0–25 m (history 0–12 / 15 m). **Used by OpenSH**
 (no data value): arming distance 150 m; the dated failure periods and the 1.8 m depth error
-of `weapons::reliability` (`../../documentation/simulation.md`, "Pistols and failures"):
+of `weapons::reliability` (`../../documentation/simulation/weapons.md`, "Pistols and failures"):
 rates per torpedo of 30 % to mid-1940 read from the Norwegian figure, later rates guessed
 between that and the British 2 %; the 16° impact angle; prematures worse at high
 latitudes.

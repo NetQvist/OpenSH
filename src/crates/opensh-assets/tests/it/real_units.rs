@@ -1,5 +1,5 @@
 //! Real-data tests for unit assembly (`instructions/testing.md`, group `real_units`;
-//! `notes/formats/dat.md`, "Assembling a unit"): superstructure under hidden hull halves,
+//! `notes/formats/dat/unit-assembly.md`, "Assembling a unit"): superstructure under hidden hull halves,
 //! paint-scheme textures, equipment materials taken from the host, funnels from the `.sim`.
 //! Run: `cargo test -p opensh-assets --release --test real_units -- --ignored --nocapture`
 //! with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set (relative to `src/`).
@@ -150,7 +150,7 @@ fn real_units_merchant_superstructure_and_paint() {
 }
 
 /// The playable boats' unit models: submarine folders whose `.cfg` says
-/// `HumanPlayable=YES` (`notes/content/submarines.md`).
+/// `HumanPlayable=YES` (`notes/content/units/submarines.md`).
 fn playable_boats(vfs: &Vfs) -> Vec<String> {
     unit_paths(vfs)
         .into_iter()
@@ -167,7 +167,7 @@ fn playable_boats(vfs: &Vfs) -> Vec<String> {
         .collect()
 }
 
-/// Every playable boat's dated equipment attaches (`notes/formats/eqp.md`; `dat.md`,
+/// Every playable boat's dated equipment attaches (`notes/formats/eqp.md`; `notes/formats/dat/unit-assembly.md`,
 /// "Gun mounts"): for each class and date the deck gun the `.eqp` puts on slot `M01` is
 /// in the model with its turret and camera dummies; the gun and flak models attached are
 /// listed. Every gun turret's barrel points along the elevating node's −z.
@@ -269,7 +269,7 @@ fn node_world(m: &opensh_assets::Model, node: usize) -> glam::Mat4 {
     out
 }
 
-/// Every unit's used materials (`documentation/rendering.md`, "Surfaces under water" and
+/// Every unit's used materials (`documentation/rendering/under-water.md`, "Surfaces under water" and
 /// "Missing textures"): textures that do not resolve (by unit), untextured materials with a
 /// bright base colour (the "blank white hull" symptom; none) and emissive ones (none); and
 /// each unit's hull material (the one covering most of its triangles) has a decoded texture
@@ -308,7 +308,7 @@ fn real_units_materials_resolve() {
             if let Some((&i, _)) = triangles.iter().max_by_key(|&(&i, &n)| (n, usize::MAX - i)) {
                 let m = &model.materials[i];
                 match &m.base_texture {
-                    // Faces past a multi-material node's list: their slot is unknown (`dat.md`).
+                    // Faces past a multi-material node's list: their slot is unknown (`notes/formats/dat/README.md`).
                     None if m.name == "fallback" => {
                         unknown_slot.push(format!("{path}: hull faces with no material slot"));
                     }
@@ -362,7 +362,7 @@ fn real_units_materials_resolve() {
             println!("  {set} {l}");
         }
         // The data flags no unit material as self-lit (the light-map kind `selfillu` is a
-        // baked light map, `dat.md`), and a texture miss draws mid-grey, never white.
+        // baked light map, `notes/formats/dat/README.md`), and a texture miss draws mid-grey, never white.
         assert!(
             emissive.is_empty(),
             "{set}: unit materials are never emissive"

@@ -1,6 +1,6 @@
 //! The weapons page's orders (`Command::Weapons`): the "Auto Loading" switch and moving
 //! torpedoes between tubes, the rooms' stores and the deck containers. Rules and sources:
-//! `documentation/simulation.md`, "Weapons", "Stores and moves".
+//! `documentation/simulation/weapons.md`, "Weapons", "Stores and moves".
 //!
 //! Each store is a row of places (`Basic.cfg` counts; the bow room's `ForeResExtra`
 //! places last). A tube reloaded by itself takes the torpedo in the last filled place of

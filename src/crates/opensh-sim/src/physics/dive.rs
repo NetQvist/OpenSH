@@ -1,18 +1,18 @@
-//! The make-depth sequence of a submarine (`documentation/simulation.md`, "Physics", the
+//! The make-depth sequence of a submarine (`documentation/simulation/physics.md`, "Physics", the
 //! dive sequence): the diving planes and their rates, the bow planes rigged out and folded,
 //! the dive (negative) tank flooded to go down and pumped back to its trim level at the
 //! depth, the main ballast flooding faster as the tanks go deeper, and the diesels' change
 //! to the motors once the boat is under.
 //!
 //! The order of events follows the owner's account of the original (the owner,
-//! 2026-12-13, `notes/observed/dive-sequence.md`): a periscope-depth order from the surface
+//! 2026-12-13, `notes/observed/handling/dive-sequence.md`): a periscope-depth order from the surface
 //! opens the vents and floods the dive tank at once, the stern planes swing to full dive at
 //! about 3°/s, the bow planes (folded flat against the hull surfaced) unfold at about 10°/s
 //! and come into play after about 8 s; flooding is slow at first and quickens as she
 //! settles; the diesels stop about 5 s after she is fully submerged; at the depth the planes
 //! ease off and the dive tank is pumped back to half. From deeper, the order brings her up
 //! on the planes and by emptying the dive tank, the main ballast not blown. The data has no
-//! plane rate, plane stop, unfolding time or dive-tank value (`notes/formats/sim.md`: the
+//! plane rate, plane stop, unfolding time or dive-tank value (`notes/formats/sim/README.md`: the
 //! planes' `drag` and `prop_fact` only): those are the owner's figures.
 
 use std::f64::consts::PI;
@@ -24,8 +24,8 @@ const DEG: f64 = PI / 180.0;
 pub const STERN_PLANE_RATE: f64 = 3.0 * DEG;
 /// Rate of the bow planes once rigged out (rad/s). *Tuning* (the owner gives only their
 /// unfolding rate, about 10°/s): 6°/s lets the planes reverse a 1.2 m/s dive as the owner's
-/// "maintain depth" runs show (`handling-response.md`: 17 m past 42 m) with the observed
-/// dead time of a dive from periscope depth (`diving.md`); with 3°/s the two need dead
+/// "maintain depth" runs show (`notes/observed/handling/handling-response.md`: 17 m past 42 m) with the observed
+/// dead time of a dive from periscope depth (`notes/observed/handling/diving.md`); with 3°/s the two need dead
 /// times 2 s apart (2026-12-13).
 pub const BOW_PLANE_RATE: f64 = 6.0 * DEG;
 /// Time to rig the bow planes out from flat against the hull, or to fold them (s). The
@@ -89,14 +89,14 @@ pub fn dive_tank_weight(fill: f64, weight: f64) -> f64 {
 /// A depth order given while the tower top is still out of the water (a dive from the
 /// surface under way) reaches the planes after this share of
 /// [`super::orders::PLANES_DELAY`]; on the surface at once. *Tuning* to the owner's runs of
-/// 2026-12-12 (`notes/observed/handling-response.md`): maintain depth pressed at 10 m in a
+/// 2026-12-12 (`notes/observed/handling/handling-response.md`): maintain depth pressed at 10 m in a
 /// dive from the surface at flank, deepest about 9 m further after about 20 s.
 pub const TOWER_OUT_DELAY_SHARE: f64 = 0.5;
 
 /// Lag of the boat's path behind the angle the planes set (s). *Tuning* (was the 3 s pitch
 /// lag behind the planes' order, `model::PITCH_TAU`, before the planes had their own
 /// rate): keeps the observed start of a dive from periscope depth (12.5 s) and the
-/// overshoots after "maintain depth" (`notes/observed/handling-response.md`).
+/// overshoots after "maintain depth" (`notes/observed/handling/handling-response.md`).
 pub const PATH_TAU: f64 = 1.5;
 
 /// Where the chief wants the dive tank (0..1) for an ordered keel depth `error` metres

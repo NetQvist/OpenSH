@@ -1,0 +1,137 @@
+# Escorts and depth charges
+
+## Escorts and depth charges
+
+Module `asw` (`src/crates/opensh-sim/src/asw/`; data `notes/content/units/asw-library.md`, history
+`notes/history/asw.md`). `AswState` (in `state.asw`) holds each escort's launchers and
+mind, and the charges in the water. `AswLibrary::load(vfs)` reads every library charge and
+launcher; `asw::equip(vfs, state, date)` gives each spawned escort its dated `.sns`/`.eqp`
+fit (the mission loader should call it); without data `AswFit::default_for` gives escort
+types the generic sets, 2 racks and 2 K-guns *(guess)*. `AswConfig::load(vfs)`: `Sim.cfg`
+`[AI detection]` lost contact time (15 min) *(data)*; the rest below.
+
+| Step | Rule |
+|------|------|
+| Modes | `Patrol` (route or convoy station; sonar off, or sweeping on a convoy screen) → `Investigate` (run to a datum at 10 kt; within 800 m hold off 1000 ± 300 m bow on at 5 kt for 300 s, then close it; sonar on) → `Search` (alone: star legs through the datum to a circle of 800 m + 1 m/s, 135° apart; with a partner: a box round the datum, the partner on the opposite corner; 5 kt) → `Attack`; `Direct` (holding the contact at 1000 m for a partner's creeping attack). Every step a *guess* unless marked. |
+| Triggers | A fresh fix (≤ 5 s), acted on after the crew's reaction delay: visual, radar or sonar → Attack (if armed and the fix is then ≤ 120 s old), hydrophone (or an older fix) → Investigate; a contact once noticed is acted on even if it fades during the delay (a boat heard for a few seconds as she slips past is investigated at her last datum; it used to be forgotten, test `a_brief_hydrophone_contact_is_investigated`); a torpedo hit on own side within 5 km → Investigate at the hit; a partner's call → Investigate at its datum. |
+| Fixes | Best of sonar (exact), visual and radar (exact), hydrophone (bearing exact, range × 0.6..1.4, redrawn every 30 s); a partner's fix when better (voice radio). |
+| Radar | Ships with a dated `.sns` `R` link (`Type271`, `Type286`, `TypeSG` ...: `AI_Sensors.dat` `Type` 1 `MaxRange`, `MinSurface` *(data)*) sweep once a second: a surfaced boat (echo length × 2.5 m) or a raised periscope head above the water (0.1 m²) within `air::radar_range` and the radar horizon 4120 m × (√aerial + √target), aerial 0.8 × mast *(guess)*; detection time 5 s × (1 + r / range), track dropped 30 s after the last echo *(guesses, as the aircraft's)*. |
+| Depth | Set from the range at which the sonar lost the boat under its beam (< 800 m): r × tan 10° + own keel; else the charges' default depth *(data: 25 m)*; ± the crew's depth error. |
+| Attack | Approach at 15 kt *(historical)* (≤ 0.8 × max) to the lead point (boat's velocity × time to go) plus the crew's aim error; release when the aim is half a pattern length astern; pattern = the doctrine's 6 or 10 charges, racks alternate one every 3 s off the stern, each thrower fires once mid-pattern at its middle throw range (stock 75 m) to its side; every second charge 15 m deeper. `DepthChargesInWater { escort, count }` at release. Then open out to 800 m and re-attack if the fix is ≤ 120 s old, else search from the dead-reckoned datum. An approach without a release for 600 s runs out and comes in again (no escort circles a datum). Out of charges → search. |
+| Creeping attack | Doctrine from June 1943, with a partner: the escort holding its own sonar fix becomes `Direct` (holds 1000 m off, slow, pinging); the partner attacks with its sonar off at 5 kt *(historical: [SON] about 5 kt)* on the director's fix, a pattern of 2 × the doctrine's charges spaced 25 m *(guesses)*. When the partner is done the director attacks itself. |
+| Hedgehog | Fits with `Hhog` (`guns.sim` `wpn_Hedgehog` *(data)*: 10 salvos, `max_range` 172 m, ring `diameter` 61 m, reload 180 s; bomb `DC_X_H`: 7.3 m/s, contact only, range 30 m, impulse 1000). Used instead of a pattern when loaded and the sonar fix is ≤ 20 s old *(guess)*: approach at ≤ 10 kt *(guess)*, fire when the lead point is at the throw range within 20° of the bow; 24 bombs *(historical [HH])* land on the ring; `HedgehogFired { escort, position, count }`. Bombs sink and explode only on a hull (box length × beam, −8..+3 m about the boat's reference *(guess)*), else vanish below 400 m without a sound (manual: no blind zone from misses). |
+| Coordination | From 1941 *(doctrine)* an escort that starts a hunt calls the nearest free escort of its side within 12 km *(guess)*: `EscortCalled { escort, by }`; in a convoy only while hunters ≤ the doctrine's share of its escorts (⅓, from 1943 ½; at least 1). Partners share their best fix. |
+| Give up | After `Lost contact time` *(data: stock 15 min, OAE and GWX 30)* × doctrine persistence (1 / 1.2 / 1.3) × crew (0.25 + 1.75 × skill^4.2, `PERSISTENCE_EXPONENT`: green 0.25, 0.4: 0.29, 0.6: 0.46, veteran 0.94, elite 2; refitted 2026-12-13 for the even skill steps so the stock veteran's give-up times hold, was 0.25 + 1.75 × skill² on the old scale) without a fix, counted from the start of the search *(guesses fitted to the owner's rule of thumb, the owner, 2026-12-12, from play: in stock a destroyer with your datum usually hunts 10–30 min, then gives up and rejoins; elite crews in the big mods can keep at it for hours; was 1 / 2 / 4 × (0.5 + 0.5 × skill), a stock veteran searched 51 min in 1943)*. Test `escorts_give_up_a_lost_hunt_by_data_date_and_crew` (time from losing the boat to the give-up, the attack on the last datum included): stock veteran 26.1 / 28.9 / 30.3 min in 1940 / 1941 / 1943 (on the old scale 25.6 / 28.9 / 30.5; the even steps with the old exponent gave 28.6 / 31.9 / 33.6), a green crew 16.6 min (1941; was 17.8), an elite crew with the packs' 30 min in 1943 90 min (was 90); a convoy escort also when farther than the doctrine's leash (6 / 12 / 25 km) from its station without a fresh contact. `EscortGaveUp { escort }`; the convoy (or the helmsman) brings it back. |
+| Star shells | At night (daylight < 0.3 *(guess)*) a hunting escort fires one star shell a minute *(guess)* over its datum within 6000 m (`Sim.cfg [AI Cannons] Max fire range` *(data)*) while its guns carry `SS` rounds *(data)*; under the Raspberry doctrine (Feb 1942 - May 1943, [WATU]) the escorts of a torpedoed ship's convoy on patrol fire one 1500 m outward. `StarShell { escort, position }`; `AswState::illumination` lights targets within 1500 m for 60 s, taking up to 70 % of the darkness away *(guesses)*; the visual sensors use it like a fire's glow. |
+| Crew | `CrewRating` 0..4 → skill (r + 1) / 5 = 0.2 / 0.4 / 0.6 / 0.8 / 1 (the owner, 2026-12-13: one rating, one skill for the guns and the escort crew; was the air bases' 0.2 / 0.35 / 0.5 / 0.7 / 1 of `CrewAI.cfg`): reaction delay 60 s × (1 − skill) (veteran 12 s, was 18 s), aim error 20 m + 150 m × (1 − skill) (veteran 50 m, was 65 m), depth error ± 30 m × (1 − skill) (veteran 6 m, was 9 m), search time × (0.25 + 1.75 × skill^4.2) *(guesses)*. `asw::set_crew_rating` (the mission loader calls it). |
+| Charges | `launch` sets the depth ± the charge's precision *(data: ± 5 m)*, min 2 m; `DepthChargeLaunched`. They sink at the fall speed *(data: 3 m/s)* and detonate at their depth, measured from the still sea level (y = 0), within one tick's sink (0.15 m; test `a_charge_goes_off_at_its_set_depth_after_sinking_there`: 10–150 m settings go off at exactly the setting after depth / 3 m/s) (or on the bottom later): `Explosion` (impulse *(data: 1000)*, `DepthChargeDetonated { position, strength, range }`), acoustic disturbance. Damage: see Damage, shock. |
+| Ramming | A surfaced boat with a fresh fix within 4 km *(guess)*: the escort comes at it at its maximum speed in every mode but patrol, steering the turning-circle tangent onto the intercept point and opening out from a boat inside its circle (`ram::steer`, "Ramming"; it used to aim one closing time ahead and could circle a boat close abeam) (`notes/manual/enemy-threats.md`: surfaced boats face ramming; the owner, 2026-12-12, from play: escorts are the ones that really come at you). `state.ram.target(escort)` shows it. Merchants ram only a boat close off the bow ("Ramming"). |
+| Randomness | Precision and hydrophone range draws from `SimState::seed` (`damage::unit_random`). |
+
+Doctrine (`asw::Doctrine::for_date`, from `AswState::date` = the `equip` date; history in
+`notes/history/convoy-escort-practice.md`, `asw.md`):
+
+| | to 1940 | 1941 | 1942 | from Jan 1943 | from Jun 1943 |
+|-|-|-|-|-|-|
+| Pattern | 6 | 6 | 10 | 10 | 10 | 
+| Call a partner | no | yes | yes | yes | yes |
+| Creeping attack | no | no | no | no | yes |
+| Search persistence | 1 | 1.2 | 1.2 | 1.3 | 1.3 |
+| Leash from station | 6 km | 12 km | 12 km | 25 km | 25 km |
+| Raspberry | no | no | from 23 Feb | to 31 May | no |
+
+Pattern sizes *historical* ([DC] six to ten, K-guns standard from 1942; [D] 9 or 10); the
+other dates follow the history notes (escort groups 1940-41 [EG], support groups and long
+hunts from 1943 [BOA], Walker's group [FJW]), their values are *guesses*. The equipment
+(sets, radar, hedgehog) is dated by the data's fits.
+
+Outputs: `asw.escort(id)` → `EscortView { mode, target, datum, depth, attacks,
+hedgehog_salvos, laying, partner, creeping, radar, skill }`, `asw.ammo(id)`, `asw.views()`
+(charges for rendering with `contact` for hedgehog bombs, also `Snapshot::depth_charges`),
+`asw.flares()` and `asw.illumination(position, tick)` (star shells for rendering and the
+sensors), `asw.doctrine()`.
+
+`slice_escort_scenario(vfs, seed)` = the slice scenario plus a corvette (`COFlower`, stock
+fit on 1941-06-01: `Type123P`, `Type128A`, 2 K-guns, 2 racks) 1500 m ahead of the merchant
+on its course and speed. `mission::slice_scenario` is unchanged. The class comes from
+`asw::slice_escort_class`: `COFlower`; else a corvette (`UnitType` 1) whose class id starts
+with it (OAE: `COFlowerV2`, 1 rack and 1 K-gun); else the data's first corvette by class id;
+the stand-in (no model in a data set without the stock corvette's folder, drawn as the
+missing-model box) only when the data has no corvette.
+
+Numbers (`tests/asw.rs`): a stopped escort with a boat creeping at 5 kt, 60 m deep, 1000 m
+away: first charge after 353 s, 10 charges, pattern centre 91 m from the boat. Real data
+(`tests/real_asw.rs`, group `real_asw`): stock 2 charges / 4 launchers, OAE 8 / 27, GWX
+3 / 21; all three load the slice escort scenario with an escort whose model is in the set
+(stock and GWX `COFlower`, OAE `COFlowerV2`).
+
+Ramming (`tests/asw.rs`): a stopped escort sights a stopped surfaced boat 2 km off and
+rams it after 299 s at 16 kt closing: the boat breaks (integrity 0), the escort keeps 0.75.
+
+**Escorts at night** (test `real_asw_night_surfaced_boat`, stock). Observed by an agent
+playing the original stock game (2026-12-12): a clear, calm, moonless night, two destroyers
+2.5 and 5.5 km north of a surfaced Type VIIC steaming east at 6 kn with a convoy, the boat
+coming north at one third (9–10 kn); the first star shell rose about 64 s after the start,
+"We're under attack" came at 70–76 s, hits from about 80 s, a searchlight on the escort at
+about 150 s, the boat was lost after 190–240 s (three tries); a boat that dived at the first
+sighting was not attacked. OpenSH with the stock destroyer (`DDCClass`, its 1941 guns with
+star shells; no radar on the date) and the same geometry, daylight 0: sighted after 44 s at
+2289 m, star shell at 62 s, first round 59 s, first hit 87–160 s, the boat lost after 207 s
+(three seeds; test bounds: seen ≤ 90 s, star shell and gunfire ≤ 120 s, a hit within 2 min of
+the first round, lost ≤ 300 s). Before the fit the stock light term (`1 − 0.8 × (1 −
+daylight)`, 0.2 at full dark) gave a sighting only after 348 s at 1342 m; the fit is
+`sensors::SILHOUETTE_NIGHT_LIGHT` = 0.7 within `SILHOUETTE_NIGHT_RANGE` = 3 km (the floor
+was first unlimited and let a dark tanker be seen from 13 km, as far as a burning one; the
+range cap keeps a fire's light meaningful): a hull above the water (a ship, a surfaced boat) is
+seen by at least that light, its silhouette against the night sky's horizon ("Sensors",
+Range), while periscope heads keep the full darkness (the owner's rule of thumb that night
+shrinks periscope sightings a great deal stands; `tests/periscope.rs` unchanged). The sim now
+computes its daylight from the mission's clock ("Daylight"); the observed night is about
+0.14 there (starlight), below the silhouette floor, so the fit stands; overcast and moonlit
+nights are open to observation. Not modelled yet (effects and game, later pass): the star shell's light
+in the sky (a soft white disc with a halo, sinking slowly, about half a minute, then the
+next) and the lit sea and hulls under it; the escort's searchlight (a bright disc and beam,
+the hull lit round it; since 2026-12-13 the sim drives ships' lights, "Searchlights"); muzzle flashes and splashes at
+night; the boat's "under attack" and damage message lines; the contact dialog that comes back
+after it is answered.
+
+**The academy's convoy course** (test group `real_academy`, stock). The owner's report
+(2026-12-12): surfaced at speed by day in plain view of two escorts 1–3 km off, the boat was
+never attacked. The course's own pages expect the opposite ("The enemy will attack you";
+escorts hunt a detected boat with hydrophones and depth charges). Causes: the convoy group's
+command unit carries the 99-day "until spawned" delay with no event to spawn it, so the
+mission script kept the whole convoy, escorts included, out of play ("Missions"); and a
+contact heard only briefly was forgotten before the crew's reaction delay ran. Now
+(seed 1, June 1939 at 19:35, daylight 0.93): both escorts (a Hunt-class destroyer with 40
+charges, crew rating 1; an armed trawler without charges in the 1939 fit) are in play; a
+boat surfaced at full speed is sighted at 50 s (990 m), hit by the destroyer's guns from 69 s,
+hunted from 90 s, and the destroyer comes within 300 m at 643 s (it opens out from a boat
+inside its turning circle first: about 2.5 km, "Ramming") and rams; a boat that dives to 60 m
+silent at slow after the sighting is still hunted, with the sonar, 5 minutes later; a boat
+that stays at 30 m at slow gets a 6-charge pattern 111 s after diving. The trawler shells a
+surfaced boat but, without charges, keeps its station. A sweep over the academy courses and
+the English single missions (each boat surfaced and stopped 1500 m abeam of the nearest
+hostile escort, day, calm) finds every mission with hostile escorts engaging within 30 s;
+the other academy courses and the harbour raid have no hostile escorts at the start.
+
+Checks against the owner's rule of thumb (the owner, 2026-12-12, from play: a stock
+destroyer with your datum hunts 10–30 min, then gives up; elite crews in the big mods for
+hours; active sonar reliably holds the boat inside about 1500–2000 m; at periscope depth the
+boat is exposed to lookouts and noisier moving fast; going deep to 100 m does not hide it in
+stock, slow and silent does far more), `tests/asw.rs`: give-up times above
+(`escorts_give_up_a_lost_hunt_by_data_date_and_crew`); the generic sonar gains a boat 80 m
+deep broadside at 1500 m in 270 s and holds it while it opens to 2100 m
+(`active_sonar_holds_the_boat_inside_two_kilometres`); a raised attack scope at 5 kt 1200 m
+off is sighted and hunted after 47 s, the same boat 100 m down is not seen, and at 7 kt the
+screw cavitates at periscope depth (noise × 2 against 100 m)
+(`periscope_depth_exposes_the_boat_and_fast_is_loud`); the hydrophone hears a 5 kt boat
+as far at 100 m as at 20 m (1383 m), rigged silent at 2 kt only 277 m, and the sonar gains a
+boat 100 m down at 1500 m (`depth_alone_does_not_hide_the_boat_slow_and_silent_does`). No
+data value was changed: all four already held except the give-up times.
+
+To measure in the original: escort reaction to a hydrophone contact, attack speed, pattern
+count and spacing, how depth settings follow the boat's depth, how long escorts search,
+whether and from which range escorts and merchants ram; whether escorts work in pairs,
+fire star shells or hedgehogs, and how crew ratings show. Not modelled: thermal layers (the
+stock data has none; OAE's extra tuning file describes them), HF/DF, escort carriers'
+aircraft working with the escorts.

@@ -3,9 +3,9 @@
 | | |
 |-|-|
 | **Status** | Confirmed (`SeaInf.raw`, `SeaInf.bmp`, `Env.cfg`, `EnvColors_*.dat` structure, `SkyColors_*.dat` structure); Likely (colour byte order, which sky tile / weather index is used when); Unknown (selection logic) |
-| **Provenance** | Bytes of every file in `data/Env/` of all three sets (9 files each); `Env.cfg` and `Cfg/Sim.cfg` text; container walk per `dat.md`; property trees parsed (171/171 colour sets); embedded textures decoded and viewed; `SeaInf.raw` rendered; compared with `Maps/Map1`, mission `SeaType` keys (`mis.md`) and `notes/observed/exterior-rendering.md`. |
+| **Provenance** | Bytes of every file in `data/Env/` of all three sets (9 files each); `Env.cfg` and `Cfg/Sim.cfg` text; container walk per `dat/README.md`; property trees parsed (171/171 colour sets); embedded textures decoded and viewed; `SeaInf.raw` rendered; compared with `Maps/Map1`, mission `SeaType` keys (`mis/README.md`) and `notes/observed/presentation/exterior-rendering.md`. |
 | **Files** | `data/Env/`: `Env.cfg`, `SeaInf.raw`, `SeaInf.bmp`, `EnvColors_{Atl,Med,Arct}.dat`, `SkyColors_{Atl,Med,Arct}.dat`: 9 files in each of stock, OAE, GWX. |
-| **OpenSH parser** | `opensh_world::environment` (`EnvColors` for `EnvColors_*.dat`, `SeaConstants` for `EnvData`/`EnvSim` of `scene.dat`); `regions` for `SeaInf.raw`. All 9 colour tables of the three sets load (3 weather types; 7 or 6 sets each). Used for the sea's colours (`documentation/rendering.md`, "Water look"). |
+| **OpenSH parser** | `opensh_world::environment` (`EnvColors` for `EnvColors_*.dat`, `SeaConstants` for `EnvData`/`EnvSim` of `scene.dat`); `regions` for `SeaInf.raw`. All 9 colour tables of the three sets load (3 weather types; 7 or 6 sets each). Used for the sea's colours (`documentation/rendering/README.md`, "Water look"). |
 
 ## Env.cfg (text)
 INI. `[Environment]`: `SeaTypeImageDimX=4320`, `SeaTypeImageDimY=2160`, `LandIDX=255`,
@@ -15,7 +15,7 @@ season-dependent set of sea maps is evidently possible, only one exists), `SeaIn
 `SeaType150=..._Arct.dat`: one table per **sea type id** (the pixel value in `SeaInf.raw`).
 Byte-identical in the three sets.
 
-Mission files carry a `SeaType` key with the same ids (0/80/150, `mis.md`). Checked: the sea-map
+Mission files carry a `SeaType` key with the same ids (0/80/150, `mis/README.md`). Checked: the sea-map
 value under the player unit's start position (world coordinates = degrees x 120 000, see
 `bfd.md`) equals the mission's `SeaType` in stock 38/40 missions with a sea pixel (the 2 misses
 are the same Mediterranean mission with `SeaType=0`), GWX `SeaType=80` 17/17, GWX `SeaType=150`
@@ -45,9 +45,9 @@ Victoria...) are 255 (land).
 = `SeaInf.raw` flipped vertically (100 % equal). A viewing copy; `Env.cfg` references only the raw.
 
 ## EnvColors_{Atl,Med,Arct}.dat — lighting/fog/water colours by sun altitude
-Container per `dat.md`: signature (variant 2), header 1000, begin marker, **one type-10
+Container per `dat/README.md`: signature (variant 2), header 1000, begin marker, **one type-10
 controller header** (sub 0xFFFFFFFF, class `EnvColors`, target 0), **one type-6 body** (8,643
-bytes stock), end marker. The type-6 body is a property tree (`dat.md` kind 1): class name
+bytes stock), end marker. The type-6 body is a property tree (`dat/README.md` kind 1): class name
 `EnvColors`, then properties `u32 len, name\0, value` (len counts name and value):
 
 ```
@@ -91,7 +91,7 @@ altitude list. Weather 0 and 1 are **identical** in all three stock files, weath
 (stock Atl: grey/dim fog `6b6154`, `SunLightColor` dull, `SunHaloColor` dim at all altitudes);
 in OAE/GWX all three differ and weather 2 has `SunLightColor` = 0 (no direct sun, overcast).
 Which mission value selects the weather index (`Clouds` 0..2, `Precip` 0..2 and `Fog` 0..3 in
-`mis.md`) is Unknown; three levels fit `Clouds`.
+`mis/README.md`) is Unknown; three levels fit `Clouds`.
 
 Region differences (stock): Atl vs Med differ in 74/336 property values (clouds, fog, sun, water
 colours, `UnderwaterUpColor`, multiplier); Atl vs Arct in 114/336, Med vs Arct in 126/336 (Arct
@@ -99,7 +99,7 @@ also changes ambient, wake and underwater colours: a colder/greyer palette).
 
 ## SkyColors_{Atl,Med,Arct}.dat — the sky dome model (not a float table)
 (Correction of the earlier note: the large payload is two embedded textures, not a float table.)
-A normal **model** in the `.dat` container (`dat.md`): one mesh (type 1), one node `SkyColor`
+A normal **model** in the `.dat` container (`dat/README.md`): one mesh (type 1), one node `SkyColor`
 (type 4), two materials, two embedded TGAs (type 3), four controllers, and the usual 102/1001/1002
 tail. Stock Atl 1,074,453 bytes:
 
@@ -140,7 +140,7 @@ altitude keys vs 3 weather types do not map 1:1). OAE's textures are fully popul
   attenuation 0.06; GWX fog 1.25, light 2.0, waves 1.0, amplitude 0.5 (details `cfg.md`). These scale
   how fog/light/waves affect detection, not the colours.
 
-## Relation to the observed rendering (`notes/observed/exterior-rendering.md`)
+## Relation to the observed rendering (`notes/observed/presentation/exterior-rendering.md`)
 Observations here are the owner's screenshots of the original (2026-12-11).
 - Water "dark blue-green/teal, desaturated" matches `WaterLightColor` 26,39,44 / `WaterDarkColor`
   10,23,23 (stock Atl, high sun) and lighter fog toward the horizon (`FogColor` 208,226,239 at 90
@@ -163,8 +163,8 @@ at wind 0, 4, 8, 15 m/s; stock `FresnelCoef` 5, 5, 5, 6 and `ReflIntensity` 0.9,
 15 m/s).
 
 Our reading (Likely, fitted to the owner's screenshots of the original, 2026-12-11,
-`notes/observed/environment.md`, and to the wake and station views observed by an agent
-playing the original stock game, 2026-12-12, `wake.md`, `stations.md`; not confirmed): the sea's reflectance rises from `ReflBias` straight down to
+`notes/observed/presentation/environment.md`, and to the wake and station views observed by an agent
+playing the original stock game, 2026-12-12, `notes/observed/presentation/wake.md`, `notes/observed/ui/stations.md`; not confirmed): the sea's reflectance rises from `ReflBias` straight down to
 the band's `ReflIntensity` at grazing angles with `EnvData.FresnelCoef` as the exponent of
 `(1 − cos θ)`. With the band's `FresnelCoef` (5) as the exponent the sea at a few hundred
 metres came out much brighter than observed; its meaning is Unknown. Steep views of the
@@ -186,7 +186,7 @@ at ±2°, 21,33,43 at −9°, 12,21,24 at −15°; weather 2 greyer (60,70,80 at
 dusk). OAE: 59,93,116 at 20°; GWX nearly black at noon (1,2,3).
 
 Our reading (Low): the three `Underwater.Fog` floats are a fog start, end and density. Read
-as model units of about 10 m (`notes/content/world.md`) the start/end give fog from behind
+as model units of about 10 m (`notes/content/world/world.md`) the start/end give fog from behind
 the camera to about 180 m, and `UnderwaterObjectsRelativeZMax` 0.018 of a 10 km far
 distance is also 180 m; read as 1/m the density 0.0121 gives the same order (half the
 contrast gone at 57 m, 1 % left at 380 m). OpenSH uses the density as a grey extinction in

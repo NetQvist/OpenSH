@@ -1,0 +1,103 @@
+# TDC
+
+## TDC
+
+Module `tdc` (`src/crates/opensh-sim/src/tdc/`: `mod.rs` table, orders and tick;
+`solve.rs` the firing solution, pure functions). One TDC per submarine; it runs after the
+sensors each tick. Behaviour from the manual (`notes/manual/torpedo-attacks.md`,
+`attack-stations.md`); geometry is our own. Orders: `Command::Tdc(TdcCommand)`; the
+player view carries `PlayerView::tdc` (`TdcView`: dials, AOB, solution for the selected
+tube, torpedo speed) and each tube's own solution (`TubeView::solution`,
+`tdc::tube_solutions`). `TdcCommand::TargetCourse` sets the target's true course directly
+(the AOB follows).
+
+**Target data.** Bearing (true), range, AOB and speed. The TDC stores the target's true
+course, `course = bearing + 180° − AOB` (AOB signed, positive = the boat is on the
+target's starboard side), so a new bearing changes the AOB and keeps the course (manual
+p. 40: AOB corrected automatically as the optic moves; p. 43: other ships of a convoy on
+the same course get a correct AOB). `Reset` clears range, speed and AOB and the lock;
+torpedo settings stay.
+
+**Auto-update** (default on; the data's command `Toggle_TDC_autoupdate`): each tick the
+believed relative position (bearing, range) moves by (target velocity − own velocity) × DT
+and the range follows. With the **optic input** on (default; manual: the TDC normally takes
+its data from the optic) the bearing is the optic's; off, it is dead-reckoned too. *(Our
+model; the manual only says the AOB is corrected.)*
+
+**Lock.** `Lock(target)` is accepted for a held sensor contact only and drops when the
+contact is lost or dies. While locked, the bearing follows the target; range, course and
+speed stay as they were. **Estimate.** `Estimate(target)` (the stations' card tick) takes
+the held contact's true range, bearing, course and speed once, then auto-update
+dead-reckons them; refused under the realism option `ManualTargetingSystem`
+(`TdcConfig::manual_targeting`), where the player enters range, AOB and speed. Without the
+tick the TDC keeps its previous (or zero) inputs (observed by an agent playing the
+original stock game, 2026-12-12).
+
+**Solution.** Target speed 0 (after a reset): fire along the bearing ("point and shoot",
+manual p. 40). Otherwise the torpedo leaves the tube mouth (half the hull length ahead,
+astern for a stern tube) on the launch heading, turns on the gyro circle (`TURN_RADIUS`,
+35 m, observed) onto its course and runs straight; the course meeting a target on constant course
+and speed is found by fixed-point iteration (straight-line intercept from the end of the
+turn, then the turn for the new course; converges in a few iterations). The solution has
+the gyro angle, run distance and time, the predicted hit point, and flags for the gyro
+limit (`max_turn_angle`) and the speed setting's range. No solution if the torpedo cannot
+catch the target; firing then goes along the bearing.
+
+**Settings and fire.** Depth dial 0–25 m (default 4 m: the data's default running depth;
+the torpedo runs at ≥ 3 m), speed setting, pistol I/M (see Weapons, "Pistols and
+failures"),
+single tube or salvo (tube bit mask), spread 0–20° *(dial observed in the owner's screenshots of the original, 2026-12-11,
+`notes/observed/ui/stations.md`)*, pattern dials (`PatternSettings`: straight run, leg,
+first-turn side, second gyro angle, pattern angle; commands `StraightRun`, `PatternLeg`,
+`PatternStarboard`, `SecondGyro`, `PatternAngle`; see Weapons, "Programmes"). `Fire`
+launches through `weapons::fire`. A salvo fires its first tube at once and each further
+tube `SALVO_INTERVAL` = 2.5 s later *(historical: local firing on the captured VIIC,
+`notes/history/torpedoes.md`; the data and manual give none)*; each torpedo gets its
+tube's solution at its own launch tick plus its fan offset (n torpedoes evenly over the
+spread, tube order = port to starboard). A fire order while a salvo is running is refused;
+`TdcState::salvo_pending` counts the torpedoes still to go; a dead boat's pending shots
+are dropped.
+
+**Tests:** `tdc::` unit tests (AOB, tubes, intercept, turn) and `tests/tdc.rs` (hits from
+entered data, a stern tube, a moving boat with dead reckoning, a lock; manual targeting;
+point and shoot; salvo timing and fan); `weapons::pattern` unit tests and `tests/weapons.rs`
+(FaT ladder geometry per side and leg, LuT zig-zag headings, defaults, acoustic hit on a
+fast ship with a straight-runner control, no homing on a slow ship).
+
+**To measure black-box in the original:** whether auto-update also propagates range and
+bearing, what the lock gives at each realism setting, the default depth, pistol and speed
+dials, the salvo interval, whether the solution accounts for the tube offset and the
+gyro turn, and how a refused or impossible solution is shown.
+
+**Notepad** (`tdc::notepad`, pure; manual pp. 39–40): `masthead_angle(mast, range)`,
+`stadimeter_range(mast, α)` = mast / tan α, the reticle graduations (`reticle::
+PERISCOPE_LOW` 1°/5°, `PERISCOPE_HIGH` 0.25°/1.25°, `UZO` 0.2°) and `read_reticle` (an
+angle to a fraction of a mark), `Fix` (time, true bearing, range, own position) and
+`track_from_fixes` (speed and course from two timed fixes, own motion removed), `aob` /
+`course_from_aob` (the TDC's convention), `aob_matching_course` (manual: AOB = 180° −
+bearing on a parallel course). The game's notepad and stadimeter tool should call these
+(they replace its own copies in `periscope.rs` / `tdc_panel.rs`).
+
+**Attack plot** (`tdc::plot::attack_plot(state, boat)`, pure): the boat (position,
+heading, speed), the TDC's bearing line to the believed range, the believed target
+(position, course, speed, position at the hit), per firing tube (single, or the salvo's
+tubes with their fan offsets, `tdc::fan_offset`) the solution, validity and the torpedo's
+whole path as the simulation would run it with nothing in the way (gyro turn, straight
+run, FaT ladder or LuT zig-zag with the TDC's pattern dials: `torpedo_path`, points
+`PATH_SPACING` = 50 m apart), and the boat's running torpedoes with their path ahead (as
+sound torpedoes). The game draws it on the attack map (red solution line, pattern
+preview, target track).
+
+**Tests** (real data, `tests/real_tdc.rs`): the manual attack on the slice merchant
+(periscope depth; lock with bearing only; stadimeter fixes at 60 s and 120 s from the
+data's mast height read to 0.025°; speed/course from the fixes; AOB rounded to 5°, speed
+to 0.5 kn; fire tube 0 at 4 m, impact) hits on all three sets (stock: 2658 m / AOB 55° P /
+7.5 kn measured vs 2674 m / 53° P / 8.0 kn true); with errors uniform within range ±10 %,
+AOB ±10°, speed ±1 kn *(our band)* single shots hit 33/40 (stock), 23/40 (OAE, GWX: the
+mods' armed merchant zig-zags between the fixes, so the estimate is off already); dated
+failure rates per year with the data's G7a and G7e (impact, 4 m, 200 shots each): 26 %
+(1939), 34 % (1940-04), 16 % (1940-10), 12 % (1941), 6 % (1942), inside the history
+bands; the magnetic pistol at 8.5 m under a 7 m draught fails 100 % while torpedoes run
+1.8 m deep, 10–14 % after.
+
+**Open:** the input switch's manual mode UI; the attack map's target symbol.

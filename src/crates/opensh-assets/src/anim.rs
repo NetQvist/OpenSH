@@ -1,5 +1,5 @@
-//! Keyframe animation clips and model poses (`notes/formats/anm.md`, `controllers.md`;
-//! design: `documentation/animation.md`).
+//! Keyframe animation clips and model poses (`notes/formats/anm.md`, `notes/formats/controllers/README.md`;
+//! design: `documentation/rendering/animation.md`).
 //!
 //! A [`Clip`] is one `AnimationObject` of a `.anm` or `.dat` file: per driven node a
 //! [`NodeTrack`] (position and rotation keys around a pivot) and, kept for later, vertex-morph
@@ -36,7 +36,7 @@ use opensh_formats::scene::Scene;
 use crate::frame;
 use crate::model::Model;
 
-/// Controller class that names the clip played on its target node (`controllers.md`).
+/// Controller class that names the clip played on its target node (`notes/formats/controllers/README.md`).
 pub const DRIVER_CLASS: &str = "ExtAnimCtl";
 
 /// One key of a track.

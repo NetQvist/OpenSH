@@ -603,7 +603,7 @@ impl EventLog {
         }
     }
 
-    /// The log lines of a mission script's event (`documentation/game.md`, "Debriefing"):
+    /// The log lines of a mission script's event (`documentation/game/patrols.md`, "Debriefing"):
     /// a mission message is the radio man's "Radio Message Received" (string 4191, the
     /// observed line) followed by its text, also from the radio man (*ours*); an objective
     /// shown is "Mission objectives: <name>" (2719), one completed or failed

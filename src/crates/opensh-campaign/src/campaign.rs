@@ -1,5 +1,5 @@
 //! [`Campaign`]: the three layers loaded, and which groups exist where at a given time
-//! (`documentation/campaign.md`).
+//! (`documentation/campaign/README.md`).
 
 use std::collections::HashMap;
 

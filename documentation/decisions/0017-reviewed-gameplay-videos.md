@@ -20,7 +20,7 @@ user has reviewed the video and approved it, and states which installation it sh
   Frames and crops are kept only in the gitignored `tools/local/observations/`.
 - Confidence at most **Likely** unless confirmed by our own observation or the data. The
   precedence for values is unchanged: the original's data first, then our own black-box
-  observation, then these videos, then history, then guesses (`documentation/simulation.md`).
+  observation, then these videos, then history, then guesses (`documentation/simulation/README.md`).
 - Never use a video to work out a data format or what a data field means (formats come
   from the bytes, `instructions/format-analysis.md`).
 

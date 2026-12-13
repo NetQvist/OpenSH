@@ -1,4 +1,4 @@
-//! Collision avoidance for AI ships (`documentation/simulation.md`, "Collision avoidance").
+//! Collision avoidance for AI ships (`documentation/simulation/ai.md`, "Collision avoidance").
 //!
 //! Runs on the tick's orders after the helmsmen and the escorts: it remembers what each AI
 //! unit wants (its last course and speed orders) and, about once a second per unit, checks

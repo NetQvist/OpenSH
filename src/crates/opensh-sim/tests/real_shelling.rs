@@ -1,7 +1,7 @@
 //! Real-data group `real_shelling`: an armed merchant stopped broadside 900 m ahead of a
 //! surfaced, stopped Type VIIC; the merchant sees the boat, gets under way and shells it
 //! for ten minutes (the boat fires a torpedo that misses). Observed by an agent playing the
-//! original stock game (2026-12-12; `notes/observed/sinking.md`): an armed merchant engaged
+//! original stock game (2026-12-12; `notes/observed/combat/sinking.md`): an armed merchant engaged
 //! the surfaced boat before any shot; it made 7 kn 60 s after starting; the boat stayed afloat and level, items were damaged and repaired within one
 //! to two minutes. `#[ignore]`; roots from `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX` (relative roots resolved against `src/`). Run from `src/` with

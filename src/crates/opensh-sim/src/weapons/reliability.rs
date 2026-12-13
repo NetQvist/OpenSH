@@ -1,6 +1,6 @@
 //! Torpedo reliability (pure functions): pistols, duds, premature detonations, depth-keeping
 //! errors and circular runners by date, and the drive (steam or electric) that decides
-//! whether a torpedo leaves a visible wake. Model and sources: `documentation/simulation.md`,
+//! whether a torpedo leaves a visible wake. Model and sources: `documentation/simulation/weapons.md`,
 //! "Weapons" (Pistols and failures); history: `notes/history/torpedoes.md`.
 //!
 //! The data has the realism switch `DudTorpedoes` but no rates (the stock `.sim`/`.cfg`

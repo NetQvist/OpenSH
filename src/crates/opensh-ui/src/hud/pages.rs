@@ -1,4 +1,4 @@
-//! The 2D pages besides the optics and the TDC (`documentation/ui.md`, "HUD and
+//! The 2D pages besides the optics and the TDC (`documentation/ui/README.md`, "HUD and
 //! stations"): captain's log, radio messages, recognition manual and the crew and damage
 //! screen. Bound by item names where the layout has them and by the menu string an item
 //! shows where it has none (the mods keep both, and the item ids, of these pages).
@@ -299,7 +299,7 @@ impl Manual {
 }
 
 /// Title string id minus description string id (245 `bridge` → 180 "When surfaced, the
-/// watch crew ..."; `rules-crew.md`).
+/// watch crew ..."; `notes/content/rules/crew.md`).
 const DESCRIPTION_OFFSET: u32 = 65;
 
 /// The description text's left margin in its panel (canvas px; observed 10).

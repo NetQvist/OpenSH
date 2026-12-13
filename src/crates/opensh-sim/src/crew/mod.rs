@@ -1,5 +1,5 @@
-//! The boat's crew (design: `documentation/simulation.md`, "Crew"; data:
-//! `notes/content/rules-crew.md`; manual: `notes/manual/crew-and-damage.md`).
+//! The boat's crew (design: `documentation/simulation/crew.md`, "Crew"; data:
+//! `notes/content/rules/crew.md`; manual: `notes/manual/crew-and-damage.md`).
 //!
 //! The player's boat carries a [`Crew`]: men with rank, qualifications, morale, fatigue and
 //! health, each in one compartment. A compartment's efficiency comes from the sum of its
@@ -34,7 +34,7 @@ pub use data::{
 pub const COMPARTMENTS: usize = 12;
 
 /// A crew location. The ids are those of the rosters (`NrComp`), the `[SUBMARINEn]`
-/// equipment tables and `[FATIGUE_COEF]` (one numbering; `rules-crew.md`).
+/// equipment tables and `[FATIGUE_COEF]` (one numbering; `notes/content/rules/crew.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Compartment {
     /// 0: the bridge (tower watch, lookouts).
@@ -111,7 +111,7 @@ impl Compartment {
     }
 
     /// The qualification that counts here (data: roster petty officers and officers carry
-    /// the matching one; `rules-crew.md`).
+    /// the matching one; `notes/content/rules/crew.md`).
     pub fn qualification(self) -> Qualification {
         match self {
             Compartment::Bridge => Qualification::Watch,
@@ -738,7 +738,7 @@ pub fn load_player_crew(
 }
 
 /// Efficiency of the unit's crew for a system: 1.0 = normal; 0 = not manned; 1.0 for a
-/// unit without a crew. Multiply the system's rate by it (see `simulation.md`, "Crew").
+/// unit without a crew. Multiply the system's rate by it (see `documentation/simulation/crew.md`, "Crew").
 pub fn efficiency(state: &SimState, unit: UnitId, system: System) -> f64 {
     let Some(crew) = state.crew.get(unit) else {
         return 1.0;
@@ -773,7 +773,7 @@ pub fn reload_speed(state: &SimState, unit: UnitId, system: System) -> f64 {
 
 /// Applies a crew order to a unit's crew, between ticks (the refusal is also kept for the
 /// view). Crew orders are not yet a [`crate::Command`] variant: that needs a no-op arm in
-/// the physics order match (`simulation.md`, "Crew", integration).
+/// the physics order match (`documentation/simulation/crew.md`, "Crew", integration).
 pub fn apply_command(
     state: &mut SimState,
     unit: UnitId,

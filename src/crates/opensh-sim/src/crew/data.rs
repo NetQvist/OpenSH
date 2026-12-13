@@ -1,4 +1,4 @@
-//! Crew data (`notes/content/rules-crew.md`): the rank table `[CREW_n]`, the efficiency
+//! Crew data (`notes/content/rules/crew.md`): the rank table `[CREW_n]`, the efficiency
 //! table `[COMPARTMENT]` and the fatigue rates `[FATIGUE_COEF]` of `data/Cfg/Basic.cfg`, the
 //! boat's compartments from `[SUBMARINEn]`, and the rosters
 //! `data/Cfg/crew_config_<type>_<tier>.cfg`.
@@ -206,7 +206,7 @@ impl CrewRules {
 
 /// Crew slots per compartment and boat type (`[SUBMARINE0..3]`: II, VII, IX, XXI), indexed
 /// by compartment id: **observed** on the original's crew screen (stock, one screenshot each
-/// of a Type IIA 1939, VIIB 1939, IXC 1943 and XXI; `notes/observed/crew-screen.md`). Each
+/// of a Type IIA 1939, VIIB 1939, IXC 1943 and XXI; `notes/observed/crew/crew-screen.md`). Each
 /// working compartment has one large seat for its leader (officer or petty officer) plus
 /// small places; the command room has the three officers' posts (CE, NO, WP) plus three
 /// places; radio/sonar has two operators; 0 = the screen shows no box. The damage-control
@@ -215,7 +215,7 @@ impl CrewRules {
 /// other types *(guess)* the same. *(guess:
 /// flak follows the boat's fit (VIIB 1939: 1, IXC 1943: 2), the per-date rule is not known;
 /// variants (VIIC vs VIIB, IXB vs IXC) may differ.)* The menu layout's crew page holds the
-/// largest arrangement as a template (`notes/content/rules-crew.md`).
+/// largest arrangement as a template (`notes/content/rules/crew.md`).
 const CAPACITY: [[u32; COMPARTMENTS]; 4] = [
     // bridge, radio, command, diesel, electric, bow torp, bow qtrs, stern qtrs, stern torp,
     // deck gun, flak, damage control

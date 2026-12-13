@@ -1,4 +1,4 @@
-//! The simulation's sea (owner: physics; model in `documentation/simulation.md`, "Sea";
+//! The simulation's sea (owner: physics; model in `documentation/simulation/sea.md`, "Sea";
 //! wave model ADR 0015, `documentation/ocean.md`).
 //!
 //! [`Sea`] holds the sea state of the scenario (wind from the mission weather) and the seed
@@ -9,7 +9,7 @@
 //! read-only between clones of the state (`Arc`).
 //!
 //! Data: `Sim.cfg [Mech]` `Waves amplitude` (stock 0.5) and `Waves attenuation` (stock 0.03)
-//! ([`WaveConfig`], `notes/content/rules-sim.md`).
+//! ([`WaveConfig`], `notes/content/rules/sim.md`).
 
 mod save;
 
@@ -44,7 +44,7 @@ pub struct WaveConfig {
     /// decay of the wave motion with depth, per metre of the hull's reference-point depth
     /// (`exp(−a·d)`). Assumption: the file gives no unit; 0.03 /m is the wavenumber of a
     /// 210 m wave, the longest waves of the strongest mission wind (15 m/s), whose orbital
-    /// motion decays exactly so (`documentation/simulation.md`, "Sea").
+    /// motion decays exactly so (`documentation/simulation/sea.md`, "Sea").
     pub attenuation: f64,
 }
 
@@ -92,7 +92,7 @@ impl WaveConfig {
     /// [`depth_factor`](Self::depth_factor) in a sea with peak period `peak_period`: each
     /// sea decays at least with its own peak wavenumber `k_p = (2π/T_p)²/g`, so moderate
     /// seas (short waves) lose their motion faster at depth; storms keep the data's value
-    /// (`physics-review-submarine.md` item 7).
+    /// (`documentation/simulation/physics-review-submarine.md` item 7).
     pub fn depth_factor_in(&self, depth: f64, peak_period: Option<f64>) -> f64 {
         let a = self.attenuation.max(peak_wavenumber(peak_period));
         (-a * depth.max(0.0)).exp()

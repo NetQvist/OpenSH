@@ -1,5 +1,5 @@
-//! The boat's interior rooms in the game (`documentation/game.md`, "Interiors";
-//! renderer side `documentation/rendering.md`, "Interiors"; data
+//! The boat's interior rooms in the game (`documentation/game/interiors.md`, "Interiors";
+//! renderer side `documentation/rendering/interiors.md`, "Interiors"; data
 //! `notes/formats/interior.md`): which room and eye point a station shows, the boat's rooms
 //! loaded and uploaded behind the loading screen and kept, mouse look inside the eye's limits, and the gauges from the
 //! player's boat.
@@ -132,7 +132,7 @@ fn build_room(
 }
 
 /// The crew figures of a room: every station manned, the men from the type's first
-/// roster (`documentation/animation.md`, "Crew figures"; the simulation's crew has no
+/// roster (`documentation/rendering/animation.md`, "Crew figures"; the simulation's crew has no
 /// looks, so the roster's are used).
 fn crew_of(
     vfs: &Vfs,
@@ -308,7 +308,7 @@ impl Interiors {
     }
 
     /// The CPU half of loading every room the stations of the boat of class `class` show,
-    /// as a job for a worker thread (behind the loading screen; `documentation/ui.md`,
+    /// as a job for a worker thread (behind the loading screen; `documentation/ui/gpu-backend.md`,
     /// "Preloading"): it reads the data under `roots` and builds the rooms with their
     /// crews. The asset caches go with the job: hand its result to
     /// [`Self::add_prepared`] before loading anything else here.

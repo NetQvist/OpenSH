@@ -1,5 +1,5 @@
 //! Per-data-set tuning: values and switches the data cannot express but a data set expects
-//! of its engine (ADR 0019, step 3; `documentation/simulation.md`, "Tuning").
+//! of its engine (ADR 0019, step 3; `documentation/simulation/tuning.md`, "Tuning").
 //!
 //! The simulation never asks which data set runs. The executable resolves each value (the
 //! data first, then the profile's settings, `opensh-app/profiles/<id>.ini`) and hands the

@@ -23,7 +23,7 @@ noted.
 
 ## Compared with the data
 
-Set beside the stock `Flotilla.cfg` tables in `../content/rules-flotillas.md`:
+Set beside the stock `Flotilla.cfg` tables in `../content/rules/flotillas.md`:
 
 - **Same set of flotillas, except the 9th:** the stock data has the 1st, 2nd, 7th, 10th, 11th,
   29th, 12th and 33rd; the 9th is not among them.
@@ -36,7 +36,7 @@ Set beside the stock `Flotilla.cfg` tables in `../content/rules-flotillas.md`:
   12.41) and Toulon in 1943-09 (history 08.43).
 - **The 33rd**: data gives Flensburg 1944-09 to 1945-06 (history 05.45) with theatre string
   "Mediterranean Sea"; historically it was a long-range flotilla with boats in East Asia.
-  OAE/GWX move it to the Black Sea (`rules-flotillas.md`). The mods also add Penang and
+  OAE/GWX move it to the Black Sea (`notes/content/rules/flotillas.md`). The mods also add Penang and
   Jakarta as bases, which matches the source's East-Asia note.
 - **Boat types**: the data's start boats (VIIB/VIIC/VIIC/41 for the 1st, 7th, 11th, 29th;
   IXB/IXC for the 2nd, 10th, 12th) fall within the types the source lists, except the 1st's

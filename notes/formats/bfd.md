@@ -107,7 +107,7 @@ resampled product.
 43,200 km x 21,600 km).
 
 **Mission positions use exactly this scale** (this corrects an earlier Mercator reading in
-`mis.md`): mission `Long`/`Lat` values = degrees x 120,000 (plate carree, origin 0 E / 0 N).
+`mis/README.md`): mission `Long`/`Lat` values = degrees x 120,000 (plate carree, origin 0 E / 0 N).
 Evidence: (1) 209 `Locations.cfg` positions (degrees, `locations.md`) were compared with all
 mission unit positions of the three sets: scanning the scale s in `Long x s`, the number of
 locations with a mission position within 300 m peaks sharply at s = 120,000 (50 of 209; 0-5 at
@@ -118,7 +118,7 @@ fall on a sea pixel of `SeaInf.raw` for 96.6 % of stock mission positions (799 d
 degrees x 120,000 versus 71.5 % for Mercator and 64.5 % for 111.3 km/deg. (3) The coordinate range seen in
 missions (-18.95 M .. 21.05 M / -8.8 M .. 10.2 M) corresponds to -158..+175 deg and -73..+85 deg
 (inside the map). Confidence: Confirmed for missions and the terrain grid. Whether model
-units are 10 m remains separate (`dat.md`; here: harbour kit houses are 1.2-2.5 units wide, 1.0-1.4 high, which
+units are 10 m remains separate (`dat/README.md`; here: harbour kit houses are 1.2-2.5 units wide, 1.0-1.4 high, which
 only makes sense at ~10 m/unit).
 
 ### Relief byte: what the data says (46 / 49 spikes, scale)

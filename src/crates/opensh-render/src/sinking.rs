@@ -1,4 +1,4 @@
-//! Sinking and burning ships on screen (`documentation/rendering.md`, "Sinking ships"):
+//! Sinking and burning ships on screen (`documentation/rendering/sinking.md`, "Sinking ships"):
 //! hull halves of a ship broken in two, the waterline foam and air bubbles of a sinking
 //! hull, fires with their light and soot, oil slicks spreading on the sea, floating debris.
 //!
@@ -26,7 +26,7 @@
 //! [`ShipVisual::debris`] gives.
 //!
 //! Motion models are our choices (marked *guess*), tuned by eye; data values (from the
-//! particle library's fire, smoke, oil and bubble generators, `notes/formats/controllers.md`)
+//! particle library's fire, smoke, oil and bubble generators, `notes/formats/controllers/README.md`)
 //! are marked *data*.
 
 use std::f32::consts::TAU;
@@ -48,7 +48,7 @@ pub const FIRE_AT_WATERLINE: f32 = 3.0;
 /// Most fire spots used per ship.
 pub const MAX_FIRES_PER_SHIP: usize = 6;
 
-/// How a ship is lost (the simulation's loss mode, `documentation/simulation.md`, "Damage").
+/// How a ship is lost (the simulation's loss mode, `documentation/simulation/damage.md`, "Damage").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShipLoss {
     /// Settles on an even keel until the deck is awash, then goes down.
@@ -235,7 +235,7 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 }
 
 /// Section motion of a hull broken in two, fitted to an observation (by an agent playing
-/// the original stock game, 2026-12-12, `notes/observed/sinking.md`; a C2 broken amidships
+/// the original stock game, 2026-12-12, `notes/observed/combat/sinking.md`; a C2 broken amidships
 /// by one torpedo, times after the loss, which came about 2 s after the impact): the
 /// halves part at once; by 16 s both lie over, rolling away from each other; by 23 s one
 /// stands steep (its broken end down) while the other has turned its red underside up;
@@ -891,7 +891,7 @@ pub(crate) fn derive(state: &ShipsState, sea_level: f32, camera: Vec3) -> Derive
             if height < 0.3 {
                 // A sinking hull's fire just gone under burns on at the waterline beside
                 // it (*guess*, the observed C2's fire on the water by her overturned half,
-                // `notes/observed/sinking.md`); deeper it is out.
+                // `notes/observed/combat/sinking.md`); deeper it is out.
                 if !sinking || height < -FIRE_AT_WATERLINE {
                     continue;
                 }

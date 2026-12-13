@@ -1,5 +1,5 @@
 //! OpenSH game executable library: everything `main.rs` wires together to play the
-//! vertical slice (`documentation/game.md`).
+//! vertical slice (`documentation/game/README.md`).
 //!
 //! The simulation (`opensh-sim`) runs on its own thread at 20 Hz × time compression and
 //! publishes snapshots ([`sim_thread`], ADR 0010); the main thread renders the newest two

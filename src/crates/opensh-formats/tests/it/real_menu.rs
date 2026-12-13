@@ -1,6 +1,6 @@
 //! Real-data tests for the 2D layout file and its string tables (ADR 0004). Ignored by
 //! default; run with `cargo test -p opensh-formats --release -- --ignored --nocapture
-//! real_menu`. Expected counts come from `notes/formats/menu-ini.md`.
+//! real_menu`. Expected counts come from `notes/formats/menu-ini/README.md`.
 
 use std::collections::{BTreeMap, HashMap};
 

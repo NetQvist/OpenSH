@@ -6,7 +6,7 @@
 **Context:** The vertical slice (one boat, one merchant, one torpedo, from a stock mission)
 needs the simulation core that every later gameplay system plugs into. Several systems are
 built in parallel by different people, so the shared contract (state layout, tick order,
-inputs and outputs) must be fixed first. Design detail: `documentation/simulation.md`.
+inputs and outputs) must be fixed first. Design detail: `documentation/simulation/README.md`.
 
 **Decision:**
 
@@ -41,7 +41,7 @@ inputs and outputs) must be fixed first. Design detail: `documentation/simulatio
 
 **Consequences:**
 - A system is added by a module with `on_spawn`, `apply_order` and `update` functions and a
-  line in `step`; the tick order is documented in `simulation.md`.
+  line in `step`; the tick order is documented in `simulation/core.md`.
 - Determinism tests compare whole snapshots of two runs and of a recorded replay.
 - The app runs the simulation on its own thread and keeps only the newest snapshot for
   rendering; interpolation between snapshots happens on the render side.

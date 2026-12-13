@@ -1,5 +1,5 @@
 //! The attack station's notepad and TDC panel (manual: `notes/manual/attack-stations.md`,
-//! `notes/manual/torpedo-attacks.md`; simulation side: `documentation/simulation.md`, "TDC").
+//! `notes/manual/torpedo-attacks.md`; simulation side: `documentation/simulation/tdc.md`, "TDC").
 //!
 //! - [`AttackUi`]: the client-side state of the attack stations: the notepad (identified
 //!   ship and mast height, measured range, AOB and speed), the stadimeter, the speed clock and

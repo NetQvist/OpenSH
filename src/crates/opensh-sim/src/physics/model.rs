@@ -1,10 +1,10 @@
 //! The motion model: constants and pure per-tick functions (documented in
-//! `documentation/simulation.md`, "Physics").
+//! `documentation/simulation/physics.md`, "Physics").
 //!
 //! Value sources (precedence: the original's data, then history, then a guess): constants
 //! marked *historical* come from `notes/history/` (the data has no value for them); those
 //! marked *tuning* are documented guesses. Each has a black-box measurement to be made in
-//! the original (list in `simulation.md`).
+//! the original (list in `documentation/simulation/tuning.md`).
 
 use std::f64::consts::{PI, TAU};
 
@@ -23,40 +23,40 @@ pub const PROPULSIVE_EFFICIENCY: f64 = 0.6;
 pub const ADDED_MASS: f64 = 0.1;
 /// Mass a submerged boat moves, as a share of its submerged displacement: the water in the
 /// free-flooding casing and tanks moves with it. *Historical*: Type VIIC total about 1070 t
-/// against 865 t submerged (`physics-review-submarine.md` item 6).
+/// against 865 t submerged (`documentation/simulation/physics-review-submarine.md` item 6).
 pub const FREE_FLOODING_MASS: f64 = 1.24;
 /// Submerged drag of a submarine as a multiple of the power-derived one (the steady speeds
 /// are unchanged: the electric thrust scales with it). Observed (2026-12-12): a Type VIIC
 /// crash-diving from 10 kt surfaced is down to 6-7 kt within about 10 s of going under
-/// (`notes/observed/diving.md`); the power-derived drag alone took over a minute. *Tuning*
+/// (`notes/observed/handling/diving.md`); the power-derived drag alone took over a minute. *Tuning*
 /// of the factor to that drop.
 pub const SUBMERGED_DRAG: f64 = 6.0;
 /// Time to 90 % speed from rest for units without power data (s). *Tuning.*
 pub const DEFAULT_T90: f64 = 90.0;
 /// Low-speed drag term `κ·u_f·u` (u_f in m/s): proportional to the quadratic coefficient,
 /// so it never outweighs the power-derived drag at service speed (5 % on a Liberty ship)
-/// but still ends a coast in finite time. *Guess* (`physics-review-ships.md`, "Surge").
+/// but still ends a coast in finite time. *Guess* (`documentation/simulation/physics-review-ships.md`, "Surge").
 pub const LOW_SPEED_DRAG: f64 = 0.3;
 /// Rate at which a submarine's engines follow a telegraph change (fraction of flank per
 /// second): stop to flank in 0.5 s. Observed (2026-12-12): after the crew's answer the
 /// telegraph needle swings from stop to flank within a second, and a boat at rest already
-/// shows 1 kt 0.5 s after the answer (`notes/observed/orders.md`; was 1.0/s, before that a
+/// shows 1 kt 0.5 s after the answer (`notes/observed/handling/orders.md`; was 1.0/s, before that a
 /// 0.2/s *tuning*).
 pub const THROTTLE_RATE: f64 = 2.0;
 /// Constant-power thrust of a submarine's electric motors (submerged): the thrust is the
 /// motors' power over the speed, `P_t/max(|u|, u_b)`, no more than at this speed (m/s, the
 /// bollard pull); the steady speeds are unchanged (thrust = drag at the ordered speed).
 /// *Tuning* (the surfaced value of the first flank observation, kept for the motors: the
-/// submerged fits of `notes/observed/diving.md` were made with it).
+/// submerged fits of `notes/observed/handling/diving.md` were made with it).
 pub const BOLLARD_SPEED: f64 = 1.7;
 /// Thrust of a submarine's diesels (surfaced) below the ordered speed:
 /// `T(u_t)·(u_t/max(|u|, u_b))^n` with this `u_b` (m/s) and
 /// [`SURFACED_THRUST_EXPONENT`] `n`. *Tuning*, refit (2026-12-12) with [`SURFACED_DRAG`]
 /// and [`SURFACED_LOW_SPEED_DRAG`] to the owner's runs on the stock game at 1×, default
-/// realism, Type VIIC, 2026-12-12 (`notes/observed/handling-response.md`: ahead flank from a
+/// realism, Type VIIC, 2026-12-12 (`notes/observed/handling/handling-response.md`: ahead flank from a
 /// standstill 1 kn at 3 s, 7 at 6 s, 10 at 10 s, 13 at 13 s, 15 at 18 s, 16 at 31 s, then 17;
 /// all stop from flank 8 kn at 30 s, 4 at 60 s, 2 at 150 s) and the agent's earlier series
-/// (`notes/observed/orders.md`). Was 3.3 m/s with `n` = 1.75 on the power-derived drag
+/// (`notes/observed/handling/orders.md`). Was 3.3 m/s with `n` = 1.75 on the power-derived drag
 /// alone, which coasted far too long (10 kn at 30 s after all stop).
 pub const SURFACED_BOLLARD_SPEED: f64 = 2.3;
 /// Exponent `n` of the surfaced thrust law, see [`SURFACED_BOLLARD_SPEED`] (1 = constant
@@ -68,7 +68,7 @@ pub const SURFACED_THRUST_EXPONENT: f64 = 1.0;
 /// 1×, default realism, Type VIIC, 2026-12-12: 8 kn at 30 s, 4 kn at 60 s, still 2 kn at
 /// 150 s). The data's power (3 200 hp) and mass (761 t) at [`PROPULSIVE_EFFICIENCY`] give
 /// only 0.20 m/s² of drag at flank, and 10 kn 30 s after all stop; the observed coast needs
-/// about 0.33 m/s², an efficiency near 1 (`notes/observed/handling-response.md`).
+/// about 0.33 m/s², an efficiency near 1 (`notes/observed/handling/handling-response.md`).
 pub const SURFACED_DRAG: f64 = 1.4;
 /// The low-speed drag term `u_f` (m/s, see [`LOW_SPEED_DRAG`]) of a surfaced submarine.
 /// *Tuning* with [`SURFACED_DRAG`] to the same coast (the slow tail: 4 kn at 60 s, 2 kn at
@@ -86,7 +86,7 @@ pub const MOTOR_POWER_RAMP: f64 = 15.0;
 pub const REST_SPEED: f64 = 0.005;
 
 /// Hard-over rudder angle of a submarine (40°). Observed (2026-12-12): the rudder readout
-/// of a Type VIIC stops at 40 port when put hard over (`notes/observed/orders.md`; was the
+/// of a Type VIIC stops at 40 port when put hard over (`notes/observed/handling/orders.md`; was the
 /// 1940 trials' 32°, *historical*). The trials' turning circles are kept: [`NOMOTO_K`] is
 /// scaled so that 40° turns as the trials' 32° did.
 pub const MAX_RUDDER: f64 = 40.0 * PI / 180.0;
@@ -94,7 +94,7 @@ pub const MAX_RUDDER: f64 = 40.0 * PI / 180.0;
 /// `notes/history/uboat-performance.md`) that [`NOMOTO_K`] was calibrated with.
 pub const TRIAL_RUDDER: f64 = 32.0 * PI / 180.0;
 /// Rudder slew rate (rad/s, 10°/s). Observed (2026-12-12): hard over and back to
-/// amidships both at about 10°/s, 0 to 40° in about 4 s (`notes/observed/orders.md`; was
+/// amidships both at about 10°/s, 0 to 40° in about 4 s (`notes/observed/handling/orders.md`; was
 /// 4.4°/s, *historical*).
 pub const RUDDER_RATE: f64 = 9.7 * PI / 180.0;
 /// Nomoto gain K′ (non-dimensional) at rest (Froude number 0): steady turn rate
@@ -141,7 +141,7 @@ pub const COURSE_DEADBAND: f64 = 1.0e-4;
 pub const DEPTH_TAU: f64 = 16.0;
 /// Lag of the vertical speed behind the planes' rate (s); `DEPTH_TAU ≥ 4·VERTICAL_TAU`
 /// keeps the approach critically damped. *Tuning* (kept with the observed curves of
-/// 2026-12-12, `notes/observed/diving.md`).
+/// 2026-12-12, `notes/observed/handling/diving.md`).
 pub const VERTICAL_TAU: f64 = 4.0;
 /// Reference-point depth (m) below which a submarine counts as submerged (electric
 /// propulsion, submerged mass).
@@ -159,7 +159,7 @@ pub const HEEL_GAIN: f64 = 1.0;
 pub const MAX_ROLL: f64 = 10.0 * PI / 180.0;
 /// Roll lag (s).
 pub const ROLL_TAU: f64 = 4.0;
-/// Largest heel of a surface ship in a turn (*guess*, `physics-review-ships.md`).
+/// Largest heel of a surface ship in a turn (*guess*, `documentation/simulation/physics-review-ships.md`).
 pub const MAX_SHIP_HEEL: f64 = 20.0 * PI / 180.0;
 /// Inward heel while the rudder leads the turn, share of the outward heel of the rate
 /// still to come (*naval architecture, guess*: about −0.2 φ for a few seconds).

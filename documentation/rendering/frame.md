@@ -1,0 +1,215 @@
+# Rendering: conventions, scene API, frame and passes, secondary view
+
+## Conventions
+
+| Topic | Convention |
+|-------|------------|
+| Frame | Engine frame (ADR 0011): right-handed, +Y up, metres. The renderer never sees original conventions; `opensh-assets` converts. |
+| Winding | Counter-clockwise front faces; back faces culled unless the material is double-sided (back faces then get a flipped normal). |
+| Texture coordinates | (0, 0) is the top-left texel; image rows are stored top to bottom (as `opensh-formats::tga::decode` outputs). |
+| Camera | Looks along local −Z, up +Y. `Camera { position, rotation: Quat, fov_y, near, far }`. Vertical FOV fixed, horizontal follows the aspect (Hor+, ADR 0008). |
+| Depth | **Reverse-Z**: near → 1, far → 0, `Depth32Float`, compare `Greater`, clear 0. Near precision problems disappear for large view distances (open sea). |
+| Colour | All lighting in linear RGB. Colour textures are `Rgba8UnormSrgb` (decoded by the sampler); `ColorSpace::Linear` textures use `Rgba8Unorm`. The HDR target is `Rgba16Float`; the tonemapper writes to an sRGB target (or encodes itself if the target is not sRGB). |
+| Units | Lighting is in relative linear units (sun ≈ 3, sky ≈ 0.3–0.5). Exposure values are EV = log2 of the multiplier before tonemapping, on top of `Lighting::exposure` ("Exposure"); physical units (lux, EV100) are not used yet. |
+| Determinism | No time-dependent input unless the frame carries a delta time (auto-exposure adaptation); batching uses stable sorts; the exposure histogram uses integer atomics. Two renders of the same frame are byte-identical (checked by the viewer and by `gpu_render_demo_deterministic`). |
+
+## Scene API
+
+Plain CPU types (`opensh_render::scene`), no GPU needed to build them:
+
+- `MeshData { positions, normals, uv0, uv1: Option, indices: Vec<u32> }` — triangle list;
+  `validate()` checks lengths, index range, finiteness. Missing `uv1` falls back to `uv0`.
+- `TextureData { width, height, pixels (RGBA8), color_space }` — full mip chain generated on
+  upload (`mipmap::generate_with`: 2×2 box, colour averaged in linear light for sRGB,
+  decoded and encoded through tables that give exactly the `powf` formulas' codes). The
+  filter follows what the alpha means (`mipmap::AlphaUse`):
+  - `Coverage` (default; `mipmap::generate`): colour weighted by alpha, so transparent
+    texels lend no colour and cut-out edges keep their colour; alpha a plain average, so
+    alpha-tested railings, masts and nets keep their mean coverage.
+  - `Independent` (`generate_unweighted` for linear data such as the cloud map): every
+    channel a plain average of its own; the mean colour is the same at every level.
+  - Scene uploads (`upload_scene`, `SceneUpload::prepare`) take it from the materials,
+    `SceneDesc::texture_alpha_uses`: coverage when a masked or blended material uses the
+    texture as base colour (or no material uses it), otherwise independent (base colour of
+    opaque materials only, light maps). Model materials are opaque when their texture's
+    alpha is a gloss mask (`notes/formats/dat/README.md`, texture flag bit 15), so ship paint is no longer
+    weighted by its gloss: before (2026-12-12) glossy light patches outweighed dull dark
+    ones and distant camouflage came out 10–20 % lighter. `Renderer::add_texture` keeps
+    coverage; `add_texture_as` takes the choice.
+- `MaterialDesc<T> { base_color_factor, base_color_texture, light_map, alpha_mode, roughness,
+  metallic, double_sided }`; texture references are `TextureRef<T> { texture, address:
+  Repeat | ClampToEdge }`, where `T` is a scene-local index (`usize`) or a `TextureHandle`.
+- `AlphaMode::Opaque | Mask { cutoff } | Blend`.
+- `Lighting { direction_to_sun, sun_color, sky_color, ground_color, background, exposure }`;
+  `background` is `Background::Color(Vec3)` (cheap path) or `Background::Sky(SkyDesc {
+  sun_illuminance, ground_albedo })`. `Lighting::daylight(direction_to_sun, SkyDesc)` derives
+  sun colour, ambient and sky from the atmosphere model ("Sky"); `sky::sun_direction(azimuth,
+  elevation)` gives the direction from compass degrees (0 = −Z, 90 = +X).
+- `SceneDesc { meshes, textures, materials, instances: Vec<InstanceDesc>, lighting }` with
+  `add_*` helpers, `validate()` and `bounds()`.
+
+GPU side (`Renderer`):
+
+| Call | Purpose |
+|------|---------|
+| `Renderer::new(RendererOptions)` | Context (backend choice + fallback), pipelines, samplers, sky tables, shadow map (`RendererOptions::shadows`). No window. |
+| `set_shadow_settings(ShadowSettings)` / `shadow_settings()` | Sun shadow quality at run time (reallocates the shadow map when cascades or resolution change). |
+| `set_bloom_settings(BloomSettings)` / `bloom_settings()` | Bloom strength and chain length at run time (`RendererOptions::bloom` at start). |
+| `set_exposure_settings(ExposureSettings)` / `exposure_settings()` | Manual or auto exposure and its tuning ("Exposure"); default `ExposureSettings::AUTO`. |
+| `reset_exposure()` / `read_exposure()` | Forget the adapted exposure (next frame snaps, e.g. after a cut); blocking readback of the exposure state (tests, tools; not per frame). |
+| `add_mesh / add_texture / add_material` → handle | Retained uploads; generational handles (`MeshHandle`, `TextureHandle`, `MaterialHandle`) detect stale use. |
+| `write_mesh(handle, &MeshData)` → bool | Rewrites an uploaded mesh's vertices (same vertex count; animated crew bodies and faces). |
+| `remove_*`, `release_scene` | Free resources (slots are reused; textures stay alive while a material uses them). |
+| `upload_scene(&SceneDesc)` → `UploadedScene` | Validates and uploads a whole scene; keeps handles, instances, lighting, bounds. |
+| `SceneUpload::prepare(SceneDesc)` (worker, no GPU) → `step_scene_upload(&mut up, budget)` → `(Option<UploadedScene>, UploadStep)`; `cancel_scene_upload` | Budgeted upload: `prepare` does the CPU work (validation, mip chains, vertex interleave); each render-thread step creates whole resources (texture, mesh, material) until the time budget is spent (at least one), and returns the scene (instances) only when complete. `upload_scene` stays as the one-shot path. Measured on a harbour-sized synthetic scene (4000 instances, 300 meshes, 120 textures at 256/512, 200 materials; optimized dev profile): one-shot `upload_scene` 437 ms, of which about 93 % is CPU mip generation (452 ms in `prepare` on a worker); the GPU copies are 31 ms in total, done in 14 steps of at most 2.8 ms at a 2 ms budget. A step's worst case is a new GPU memory block: the first allocation costs about 0.1 ms per MB, so with 32–64 MB blocks (`MemoryHints::MemoryUsage`) steps stalled 3–6 ms (stress test worst step median 5.4 ms over 12 runs, none under 4 ms); with 8–16 MB blocks (`context.rs`) 2.0–3.4 ms, mean step 1.7–2.0 ms at a 1.5 ms budget (2026-12-13, release). Submitting each step's copies at once made it worse (the submit took the stall). |
+| `render_image(&FrameDesc, w, h)` → `RgbaImage` | Headless frame + blocking readback (sRGB RGBA8, top-left origin). |
+| `create_surface(target, w, h)` → `WindowSurface`; `render_to_surface` | Window output (any `wgpu::SurfaceTarget`, e.g. `Arc<winit::Window>`); same frame code. |
+| `set_ocean(Option<&OceanFrame>)` | Uploads the sea surface's wave grids for the following frames (call every frame with that frame's grids), or removes the sea ("Ocean"). |
+| `set_ocean_settings(OceanSettings)` / `ocean_settings()` / `ocean_texture_format()` | Ocean quality (grid segments, radius, curvature, foam); GPU format of the grids. |
+| `set_water_look(WaterLook)` / `water_look()` | The sea's colours and reflectance (from the data's environment tables; "Water look"). |
+| `set_effects(Option<&EffectsFrame>)` | Wakes, explosions, water columns, smoke and fire for the following frames (call every frame; "Effects"). |
+| `set_effects_settings(EffectsSettings)` / `effects_settings()` / `set_wake_foam_texture(Option<&TextureData>)` | Effects quality (wakes, Kelvin waves, particles, particle density); the wake foam pattern (procedural by default). |
+| `set_ships(Option<&ShipsFrame>)` | Damaged and sinking ships for the following frames (call every frame): waterline foam, bubbles, fires lighting the scene, smoke, oil slicks, wet hulls ("Sinking ships"). |
+| `set_screws(Option<&ScrewsFrame>)` | Propeller wash for the following frames (call every frame): cavitation bubbles, spiral trail, haze, foam boil and spray ("Propeller wash"). |
+| `set_interior(Option<&InteriorFrame>)` | Interior mode for the following frames: only the instances, lit by the room's lamps, with glow tint and room fog; no sky, sea, terrain, weather, shadows or outdoor effects ("Interiors"). |
+| `set_effect_sprite(EffectSprite, Option<(&TextureData, SpriteAlpha)>)` | Replaces a particle sprite (smoke, spray, flame, bubbles) with a data texture, `None` restores the procedural one. |
+| `set_secondary_view(Option<SecondaryView>)` → `Option<UiTextureHandle>`; `secondary_view_texture()`, `last_secondary_stats()`, `read_secondary_view()` | A second small camera drawn before every main frame into its own persistent targets, shown by the 2D interface as a texture ("Secondary view"); stats of its last frame; blocking readback for tests and tools. |
+| `last_frame_stats()` | Draw calls, instances, triangles (ocean triangles separately too), shadow cascades and shadow draw calls, bloom levels, whether auto-exposure ran, CPU record time. |
+
+`FrameDesc { camera, lighting, instances: &[DrawInstance], delta_time: Option<f32> }` is all
+that varies per frame; `UploadedScene::frame` sets `delta_time: None` (the exposure snaps to
+the frame's target, so headless frames are deterministic). A window loop passes the seconds
+since its previous frame for eye-like adaptation.
+Camera helpers: `Camera::look_at`, `Orbit { target, yaw, pitch, distance, fov_y }` with
+`Orbit::frame(bounds, yaw, pitch, fov_y, aspect)` (smallest distance at which all box corners
+fit, 5 % margin), `rotate`, `zoom`, `camera(scene_radius)` (near/far from distance and scene
+radius). Yaw 0 puts the camera on the +Z side looking towards −Z; positive yaw moves it
+towards +X; positive pitch is above the target.
+
+## Frame and passes
+
+Code layout: each pass is a module under `src/pass/` (`shadow`, `forward` with the sky,
+`ocean` and `terrain` (recorded inside the forward pass), `effects`, `exposure`, `bloom`, `ui2d`, `tonemap`) that owns its bind-group layouts and pipelines and records itself from a
+`PassContext` (the frame targets, draw batches, mesh and material slots, instance buffer and
+frame bind group). The size-dependent transient targets live in `FrameTargets`
+(`targets.rs`). `Renderer::encode_frame` first prepares the frame on the CPU (resolve items,
+batches, cascades, uniform writes), then calls the passes as an explicit ordered list (the
+"frame graph"). wgpu inserts the resource barriers between passes, so there is no dynamic
+graph and no target aliasing yet; a new pass is added to that list and to this section.
+
+```
+build_batches (CPU) ─► shadow cascades ─► forward pass ──(MSAA resolve)──► effects ─► precipitation ─► exposure ─► bloom chain ─► tonemap pass ─► output
+fit_cascades (CPU)     Depth32F array      opaque, mask, terrain, ocean, sky, blend particles  rain/snow       histogram,  down ×N,      bloom mix,     sRGB RGBA8 (offscreen
+effects (CPU)          (1 layer each)      Rgba16Float ×4 + Depth32F ×4      (reads     (reads depth)   reduce      up ×N−1       exposure, ACES + readback) or swapchain
+weather (CPU)                                                                depth)                     (compute)   Rgba16Float
+set_ui (CPU) ─► ui2d layer (redrawn only after set_ui; Rgba16Float, premultiplied) ──────────► composited by the tonemap pass
+```
+
+With a secondary view ("Secondary view") the same sequence first runs for its camera into
+its own targets (no shadows, exposure, bloom or ui2d) in a command buffer submitted before
+this one; the ui2d layer then samples its picture.
+
+Group 0 of the forward, sky and ocean shaders is the frame (`shaders/frame.wgsl`, prepended
+to each because WGSL has no includes; it also holds the `sun_shadow` lookup; the sky and
+ocean shaders also get `shaders/atmosphere.wgsl`, the GPU copy of the atmosphere model;
+every pass shader also gets `shaders/weather.wgsl`, see "Weather and night"): the `Frame`
+uniform (`gpu::FrameUniforms`, 1792 bytes: camera, sun, ambient, cascade matrices and splits,
+sky ray matrix, sky inputs, water, weather block of 17 vec4, up to 8 fire lights and 8 wet
+hull boxes, "Sinking ships"), the shadow map
+(`texture_depth_2d_array` + comparison sampler), the two sky tables (+ linear sampler) and
+the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
+
+1. **Batching** (`batch.rs`): instances are resolved to pipeline key (pass part, double-sided),
+   material and mesh. Opaque, then masked draws sorted by (pipeline, material, mesh), runs of
+   equal keys become one instanced draw; blended draws are sorted back to front by origin
+   distance and drawn one by one. Per-instance model and normal matrices go to one instance
+   vertex buffer (grown to the next power of two). The world bounds of all opaque and masked
+   instances (mesh bounds kept at upload) are the shadow casters' extent.
+2. **Shadow cascades** (`shadow.rs`, `shaders/shadow.wgsl`): see "Shadows". One depth-only
+   pass per cascade reuses the batches and the instance buffer; skipped entirely when
+   shadows are off, the sun is below the horizon (`sun_color` zero) or nothing casts.
+3. **Forward pass** (`shaders/forward.wgsl`): 6 pipeline variants (opaque/mask/blend ×
+   culled/double-sided) selected by WGSL override constants. Bind group 0 = frame,
+   1 = material (uniform, base texture + sampler, light map + sampler; a material without a
+   texture binds a 1×1 white texture, so its base colour factor alone counts).
+   - **Missing textures** (`opensh_assets::model`, `MISSING_TEXTURE_GREY`): a model material
+     whose named texture, paint-scheme slot or equipment slot (`notes/formats/dat/README.md`) does not resolve
+     gets a neutral mid-grey base colour (sRGB 128) and a warning naming the file, never the
+     stored diffuse (a slot's grey code near white). Survey `real_units_materials_resolve`:
+     stock 0 misses in 356 used unit materials, OAE 1 in 1900, GWX 7 in 2448 (files absent
+     from the mod data: the test fails on a miss whose file is in the set); no unit material
+     is emissive or blank white in any set. Each unit's hull (the material over most of its
+     triangles) is textured, and no alpha-tested hull is cut out over half its texels, except
+     OAE 1 and GWX 3 hulls whose faces index past a multi-material node's list (unknown
+     slot, `notes/formats/dat/unit-assembly.md`, "Face material indices out of range"; drawn in the neutral grey). Shading: Lambert diffuse + GGX specular (height-correlated Smith,
+   Schlick Fresnel, F0 = 0.04 mixed to base colour by metalness) from the sun, multiplied by
+   the shadow term; hemispheric ambient for diffuse (normal-indexed sky/ground blend) and a
+   rough environment estimate for specular (reflection-indexed). Light maps (uv1) multiply
+   the diffuse colour.
+   - Mask: with MSAA, **alpha-to-coverage** with a screen-space sharpened alpha
+     (`(a − cutoff) / fwidth(a) + 0.5`), giving anti-aliased cut-outs; without MSAA, plain
+     discard. Asset converters should keep colour in transparent texels (alpha bleed) to avoid
+     dark fringes from filtering.
+   - **Terrain** (`shaders/terrain.wgsl`, after `Renderer::set_terrain`): after opaque and
+     masked draws and before the ocean, one draw per visible tile; see "Terrain".
+   - **Ocean** (`shaders/ocean.wgsl`, after `Renderer::set_ocean`): after opaque and masked
+     draws, one indexed draw of the camera-centred grid, depth-tested and depth-writing
+     like opaque geometry, same MSAA; see "Ocean".
+   - **Sky** (`shaders/sky.wgsl`, with `Background::Sky`): after opaque, masked and ocean draws, a
+     full-screen triangle at the far plane (reverse-Z depth 0, test `GreaterEqual`, no depth
+     write), so only uncovered pixels are shaded; with `Background::Color` the clear colour
+     is used instead.
+   - Blend (stub): premultiplied "over", no depth write, per-instance back-to-front order;
+     no order-independent transparency. Drawn after the sky, so it blends over it.
+4. **Effects** (`shaders/effects.wgsl`): billboard particles over the resolved HDR image,
+   soft against the forward pass's depth (kept only when particles or precipitation are
+   drawn); see "Effects". Skipped when there are no particles.
+4b. **Precipitation** (`shaders/precip.wgsl`, `pass/precip.rs`): rain streaks or snow flakes
+   around the camera, generated on the GPU from the instance index; see "Weather and
+   night". Skipped without precipitation.
+5. **Exposure** (`shaders/exposure.wgsl`, compute): see "Exposure". Skipped in manual mode.
+6. **Bloom** (`shaders/bloom.wgsl`): see "Bloom".
+7. **2D interface** (`shaders/ui2d.wgsl`): redraws the interface layer when `set_ui` changed
+   it; see "2D interface". Skipped otherwise.
+8. **Tonemap pass** (`shaders/tonemap.wgsl`): bloom mixed in, exposure (`Lighting::exposure`
+   × the auto-exposure state in auto mode), ACES filmic fit
+   (S. Hill: input/output matrices + RRT/ODT rational fit), written to an sRGB target. One pipeline per output format,
+   created on first use. After the tone curve it composites the 2D interface layer
+   (premultiplied "over", see "2D interface"), then the debug overlay.
+
+## Secondary view
+
+A second camera on the same world, drawn small before every main frame: the game's event
+camera following a torpedo (`documentation/game/event-camera.md`, "Event camera"). Code:
+`src/renderer/secondary.rs`.
+
+- **API.** `Renderer::set_secondary_view(Some(SecondaryView { camera, width, height,
+  world }))` each frame; `None` removes it. The targets (HDR, MSAA HDR, depth, an
+  `Rgba8UnormSrgb` picture) are created when the size changes and kept otherwise. The
+  picture is registered as a 2D interface texture (`UiTextureHandle`, returned and
+  `secondary_view_texture()`, stable while the size stays): the caller draws it with a
+  `UiCommand::Image` in its `UiFrame` wherever it likes (under a border, over the HUD). The
+  interface layer is redrawn every frame while a view is set, so it shows the new picture
+  without a new `set_ui`. No CPU readback (`read_secondary_view()` is for tests).
+- **What it draws.** The main frame's instances and lighting (or, with `world:
+  Some(SecondaryWorld { lighting, instances })`, an outdoor world given by the caller — for
+  an interior main frame or a hidden own boat), with sky, sea and its wakes, terrain,
+  weather, precipitation, ship effects, combat and particles, all derived for its own
+  camera (the nearest wakes and particles around it). Always outdoors (interior mode is
+  ignored). Cheaper than the main frame: no sun shadows (0 cascades), no bloom, no
+  exposure metering — it is tonemapped with the main view's auto-exposure state (manual
+  exposure when the world is given, as the main view's is then the room's), no overlay or
+  interface. MSAA is the renderer's (the pipelines are shared). Its picture format
+  needs a tonemap pipeline variant of its own; `prepare_secondary_view()` makes it ahead
+  (the game calls it behind the loading screen), so the first view builds no pipeline.
+- **Frame.** The passes share their per-frame buffers (frame uniforms, ocean and wake
+  uniforms, particles, tonemap uniforms) with the main frame, so the secondary frame is
+  recorded by `encode_frame` with its own targets into its own command buffer and
+  submitted just before the main frame's, in the same `render_to_surface` /
+  `render_image` call: the queue applies each buffer write before the next submission, so
+  each frame reads its own values and the main frame is byte for byte as without the view.
+  The main frame's stats stay `last_frame_stats()`.
+- **Cost** (RTX 4090, Vulkan, 1920×1080 main frame with the sea and the demo scene, frame
+  plus readback, 2026-12-12, GPU shared with other work so runs vary): a 321×211 view (the
+  event camera at 1080 lines) +0.2 ms in the quietest run, without the sea ±0; CPU record
+  30–90 µs for the view (`stress_secondary_cost`).

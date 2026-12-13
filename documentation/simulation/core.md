@@ -1,0 +1,69 @@
+# Simulation core: slice, contract, performance, who moves what
+
+## Vertical slice (current goal)
+
+One player Type VIIC and one merchant from a stock single mission (or a built-in test
+scenario): steer, change speed, dive and surface, see the merchant, fire a torpedo, and the
+merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
+
+## Core contract
+
+| Item | Rule |
+|------|------|
+| Time | `Tick` (u64), 20 ticks per second (`DT` = 0.05 s). Time compression = more ticks per wall second. |
+| Frame | `f64` metres, mission-local tangent frame, engine axes: +X east, +Y up (0 = sea level), −Z north. Origin as lat/long in `Scenario`; world conversion via `opensh-core::coords`. |
+| Headings | Compass radians: 0 = north, π/2 = east; positive turn rate and rudder = to starboard. |
+| State | `SimState`: unit registry, `bodies` (kinematics), one table per system, dense by `UnitId`. Units are never removed (`alive = false`). |
+| Inputs | `Order { unit, command }`, applied at the start of the tick; AI emits the same orders. |
+| Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → collision avoidance → ramming → dive deferral for gun crews on deck (`guns::defer_dives`) → orders applied → physics → sea floor (`seabed`) → collisions → hazards (mines, nets, survivors: `hazards`) → aircraft (`air`) → weapons → guns → land defences (`land`) → ASW (depth charges, aircraft stores in the water) → damage → sensors → TDC → crew → mission script (`mission::script`), then attention (`step.rs`; attention only reads the tick's events). |
+| Outputs | `SimEvent`s per tick; `Snapshot::capture` for render, UI and audio. |
+| Realism | `SimState::realism` (`realism::Realism`, the 17 switches of `GameplaySettings.cfg`; default and mission default = the data's `[Normal]` preset: limited batteries, limited O2, realistic repair time, realistic sensors, dud torpedoes; stock 29 %, OAE 32 %, GWX 36 %). Set with `SimState::set_realism`: the TDC takes manual targeting, physics limited batteries (off: no drain); the rest (map contact updates, cameras, noise meter, officer assist) is for the game, shown as `PlayerView::realism`. `RealismSettings::load` gives the four presets and the percentage weights. |
+| Snapshot for the screens | `UnitView`: `launcher` (a torpedo's boat), `category` (`ShipCategory` merchant / warship / submarine / other from the class and cfg `UnitType`), hull `length` and `beam`. `PlayerView`: `salvo_pending`, `reserves` (bow, stern), `realism`, `answered_telegraph` (`PhysicsState::answered`: the answering needle) and `ordered_rudder` (`PhysicsState::ordered_rudder`); per tube (`TubeView`) `guidance` (`GuidanceKind` straight / FaT / LuT / acoustic), `pattern_legs` (FaT data legs), `torpedo_speed` at the TDC speed setting, `solution` (the tube's own gyro angle, run time, distance, `solution_valid()` = gyro and range within limits; from its own mouth and facing, without the salvo fan), `reload_stopped`. |
+| Randomness | Only from `SimState::seed`, mixed with tick and unit id (no global RNG, no call-order dependence). |
+| Units | SI inside the simulation (m, s, kg, rad, m/s). Knots, feet, degrees only at the data and UI edges. |
+
+## Performance
+
+Measured with `stress_sim_tick_41_units` (`opensh-sim/tests/stress_sim.rs`, release, ignored;
+the stock convoy single mission, 41 units, 30 simulated minutes without orders): µs per
+tick for the whole step and per system (`step_probed` with a timing `StepProbe`; the
+simulation itself reads no clock). Budget: 400 µs per tick. Before and after the work below,
+same machine, same snapshot, run alternately (the machine was shared, so absolute values
+vary by ±20 %):
+
+| Set | Tick before → after | Physics | Sensors |
+|-----|---------------------|---------|---------|
+| stock | 550–560 → 200–230 | 285 → 77–83 | 210–220 → 80–92 |
+| OAE | 465–670 → 220–233 | 240–340 → 78–83 | 180–270 → 98–101 |
+| GWX | 490–610 → 165–195 | 235–305 → 63–73 | 205–245 → 62–75 |
+
+Contacts gained and lost over the run are unchanged in every set (stock 1837/288, OAE
+1265/79, GWX 1238/10).
+
+- **Hull waves** (Physics → "Sea"): the three stations of a hull are evaluated in one pass
+  over the components, one SIMD lane per point (`SurfaceAt::height_slope4`, only height and
+  slope), bit-identical to three full samples; the per-tick rotation of the components runs
+  four at a time (`sincos_turns4`) without the library remainder call. Same sampling rate,
+  same components.
+- **Visual sensors:** what a target shows (silhouette, top, crest masking, its light) and
+  the observer's eye terms are computed once per tick instead of once per pair; a pair
+  beyond a conservative bound of the effective range (squared distance first) skips the
+  exact rule. Both are exact. A held contact in sight is re-evaluated every 5 ticks
+  (`HELD_RECHECK_TICKS`, staggered by observer and target) and kept in sight in between:
+  its loss is noticed at most 0.2 s late against the 60 s it is kept anyway. Contacts being
+  gained are evaluated every tick (detection times unchanged). In a convoy by day nearly
+  every pair is in sight, so the re-check carries most of the gain.
+- **Acoustic sensors:** pairs beyond the set's own maximum range skip the exact geometry;
+  no set is cloned per tick; target velocities once per tick. Exact.
+
+## Who moves what
+- `physics`: ships and submarines (engines, rudder, speed, turning, depth, diving, pitch/roll).
+- `air`: aircraft (flight, patrols, attack runs) and the stores they drop until they reach
+  the water.
+- `guns`: gun mounts and the shells in flight.
+- `weapons`: torpedoes (run, depth keeping, range, hit tests against hulls).
+- `damage`: reacts to hit events; hull integrity, flooding, sinking (it may drive the
+  sinking motion of a wreck through `bodies`).
+- `sensors`: contacts (visual first).
+- `ai`: orders for AI units (waypoints).
+- `attention`: when the game should slow time compression (reads events only).

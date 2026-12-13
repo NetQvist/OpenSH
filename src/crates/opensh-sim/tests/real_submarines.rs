@@ -1,5 +1,5 @@
 //! Submarine classes from the real data: the `.sim` and cfg speeds side by side and the
-//! rule for a mismatch (`documentation/simulation.md`, "Unit data"). `#[ignore]`; roots
+//! rule for a mismatch (`documentation/simulation/unit-data.md`, "Unit data"). `#[ignore]`; roots
 //! from `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`.
 
 use std::path::{Path, PathBuf};
@@ -264,11 +264,11 @@ fn real_submarine_telegraph_speeds() {
 
 /// The periscopes and the tower against the water at the data's periscope depth on the
 /// gauge, calm sea, under the keel datum (`Depths::reference_depth`: the gauge's zero the
-/// surfaced draught below the waterline; `documentation/simulation.md`, "Depth datum"), for
+/// surfaced draught below the waterline; `documentation/simulation/depth.md`, "Depth datum"), for
 /// every boat with masts, per set: the attack head fully raised and a third raised, the
 /// observation head, the tower top, and the gauge at which the tower top breaks the
 /// surface. Asserts the owner's figures for the stock Type VIIC (the owner, 2026-12-13;
-/// `notes/observed/periscope-exposure.md`): the housed head about level with the bridge,
+/// `notes/observed/handling/periscope-exposure.md`): the housed head about level with the bridge,
 /// 5 m above the waterline mark; fully raised 2.5-3.2 m above calm water at 12 m; the tower
 /// top 1-2 m under there and at the surface at about 10.5 m; the observation scope about
 /// the same. Every boat's raised attack head clears the water (≥ 0.3 m).
@@ -354,7 +354,7 @@ fn real_periscope_head_at_periscope_depth() {
 /// `ext_time` (± 0.2 s; a class without tower data the fallback's), no rule cancels it, and
 /// the raised attack head clears the calm water (owner's report
 /// 2026-12-13: "can't raise the periscope on a XXI": the pack's periscope speed limit; the
-/// game now says so, `simulation.md` "Periscopes").
+/// game now says so, `documentation/simulation/sensors.md` "Periscopes").
 #[test]
 #[ignore]
 fn real_periscopes_rise_on_every_boat() {

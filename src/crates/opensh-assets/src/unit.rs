@@ -1,7 +1,7 @@
 //! Unit assembly: a unit's model plus the equipment its `.eqp` mounts
-//! (`notes/formats/eqp.md`; `dat.md`, "Assembling a unit"). A model stored standing above
+//! (`notes/formats/eqp.md`; `notes/formats/dat/unit-assembly.md`, "Assembling a unit"). A model stored standing above
 //! its waterline (its hull's wake node above the origin: the type II, the XXI) is lowered
-//! onto it ([`waterline_lift`]; `dat.md`, "The waterline").
+//! onto it ([`waterline_lift`]; `notes/formats/dat/unit-assembly.md`, "The waterline").
 //!
 //! Each `[Equipment N]` entry mounts `LinkName` on the mount point named
 //! `cfg#<NodeName>_…`. A `data/objects/<name>` link mounts all roots of that `.dat`; any other
@@ -11,17 +11,17 @@
 //! mount points (e.g. AA guns on a conning tower), so mounting repeats until nothing changes.
 //!
 //! Funnels come from the `obj_Funnel` controllers of the same-stem `.sim`
-//! (`notes/formats/sim.md`): the controller targets the funnel node of the `.dat`, its
+//! (`notes/formats/sim/README.md`): the controller targets the funnel node of the `.dat`, its
 //! `smoke` link names a particle effect in `data/Library`.
 //!
 //! Gun mounts ([`Turret`]) come from the `wpn_Cannon` controller on a mounted library gun
 //! (in the library file's same-stem `.sim`, or in the `.dat` itself when it has none) and
 //! from the unit's own `.sim`: its `obj_Turret` names the training and elevating nodes and
-//! gives their limits (`dat.md`, "Gun mounts").
+//! gives their limits (`notes/formats/dat/unit-assembly.md`, "Gun mounts").
 //!
 //! Extensible parts ([`Extensible`]: periscopes, aerial and radar masts, the snorkel) come
 //! from the `obj_Extensible` and `obj_Snorkel` controllers in the same-stem `.sim` of the
-//! unit and of every mounted file (a conning tower's `.sim` holds its masts'; `dat.md`,
+//! unit and of every mounted file (a conning tower's `.sim` holds its masts'; `notes/formats/dat/unit-assembly.md`,
 //! "Periscope masts").
 
 use std::collections::HashMap;
@@ -37,7 +37,7 @@ use opensh_vfs::Vfs;
 use crate::AssetError;
 use crate::model::{AssetCache, Extensible, Funnel, Model, ModelBuilder, Turret};
 
-/// The controller class of a gun mount (`notes/formats/sim.md`, `wpn_Cannon`).
+/// The controller class of a gun mount (`notes/formats/sim/weapons.md`, `wpn_Cannon`).
 const CANNON_CLASS: &str = "wpn_Cannon";
 
 /// Which equipment variant to assemble.
@@ -54,7 +54,7 @@ pub struct UnitOptions {
     /// `eqp.md`, Likely). `None` = base set only.
     pub loadout: Option<String>,
     /// Paint scheme: `n` picks `<unit>_T<nn>.tga` for the unit's `cfg#TXR_…` materials
-    /// (`dat.md`, "Paint-scheme textures"); `None` = 1. A scheme the unit lacks falls back
+    /// (`notes/formats/dat/unit-assembly.md`, "Paint-scheme textures"); `None` = 1. A scheme the unit lacks falls back
     /// to 1.
     pub texture_variant: Option<u32>,
     /// Geometry only: no textures are resolved or decoded (the simulation reading mast
@@ -224,7 +224,7 @@ pub fn load_unit(
 
 /// How far (m) a unit file's model stands above its waterline: the height of its hull's
 /// wake node (a `…ShipWake…` child of a root, the wake emitter at the waterline) when that
-/// is above the file's origin, else 0 (`dat.md`, "The waterline"). The type II hulls carry
+/// is above the file's origin, else 0 (`notes/formats/dat/unit-assembly.md`, "The waterline"). The type II hulls carry
 /// theirs 8.1 m up, the XXI's 1.7 m (stock) / 2.4 m (OAE, GWX), an OAE/GWX liner hull's
 /// 7.2 m; every other boat's and ship's lies within 0.3 m above the origin or below it.
 pub fn waterline_lift(scene: &Scene) -> f32 {

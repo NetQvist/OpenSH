@@ -30,12 +30,12 @@ simulation steps per frame), terrain/model streaming, and a modern renderer (000
 - **Deterministic regardless of thread count:** per-entity seeded RNG, ordered reductions,
   no order-dependent floating-point accumulation across threads. Needed for headless tests,
   saves/replays and (later) multiplayer.
-- Spatial partitioning (world grid, 120 km/degree coordinates per `notes/content/world.md`)
+- Spatial partitioning (world grid, 120 km/degree coordinates per `notes/content/world/world.md`)
   so sensor queries scale with nearby units, not all units.
 
 ## Time compression (must stay correct far beyond ×1024)
 The original has problems at time compression above ×1024 (the owner's own play of the original,
-2026-12-11, `notes/observed/time-compression.md`). OpenSH must behave the same at any compression as at
+2026-12-11, `notes/observed/handling/time-compression.md`). OpenSH must behave the same at any compression as at
 ×1:
 - **Bounded physics step:** compression never enlarges the integration step; it only runs
   more fixed steps. Per-unit step size may adapt (sub-stepping where things change fast,

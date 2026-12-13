@@ -612,7 +612,7 @@ impl Renderer {
     }
 
     /// Sets (or with `None` removes) the sea surface drawn in every following frame
-    /// (`documentation/rendering.md`, "Ocean"). Call it each frame with the wave grids for
+    /// (`documentation/rendering/ocean.md`, "Ocean"). Call it each frame with the wave grids for
     /// that frame's time; it uploads them (and their mips) at once. `frame.origin` places
     /// the local frame in the world, so the waves stay fixed in the world wherever the
     /// camera is. On an input error the previous surface is kept.
@@ -637,7 +637,7 @@ impl Renderer {
         self.ocean.look()
     }
 
-    /// Sets the sea's colours and reflectance (clamped; `documentation/rendering.md`,
+    /// Sets the sea's colours and reflectance (clamped; `documentation/rendering/ocean.md`,
     /// "Ocean", "Water look"); kept until changed. The game sets them from the data's
     /// environment tables as the sun moves.
     pub fn set_water_look(&mut self, look: WaterLook) {
@@ -650,7 +650,7 @@ impl Renderer {
         self.ocean.texture_format()
     }
 
-    /// Uploads (or replaces) a terrain tile under `desc.id` (`documentation/rendering.md`,
+    /// Uploads (or replaces) a terrain tile under `desc.id` (`documentation/rendering/terrain.md`,
     /// "Terrain"). Tiles stay until removed; [`Self::set_terrain`] picks which are drawn.
     pub fn add_terrain_tile(&mut self, desc: &TerrainTileDesc<'_>) -> Result<(), RenderError> {
         self.terrain
@@ -698,7 +698,7 @@ impl Renderer {
     }
 
     /// Sets (or with `None` clears) the effects drawn in every following frame: wakes on
-    /// the sea, explosions, water columns, smoke and fire (`documentation/rendering.md`,
+    /// the sea, explosions, water columns, smoke and fire (`documentation/rendering/effects.md`,
     /// "Effects"). Call it each frame with that frame's state; it copies the input (entries
     /// with non-finite values are dropped). Nothing accumulates between calls: the picture
     /// is a function of this input alone, so headless frames are deterministic.
@@ -728,7 +728,7 @@ impl Renderer {
     }
 
     /// Sets (or with `None` clears) the gunfire and air combat of every following frame
-    /// (call every frame; `documentation/rendering.md`, "Gunfire and air combat"): muzzle
+    /// (call every frame; `documentation/rendering/gunfire.md`, "Gunfire and air combat"): muzzle
     /// flashes, tracers, splashes, flak bursts, falling stores, propeller discs, smoking
     /// aircraft and crashes, each a function of its start time and the frame's clock.
     /// [`EffectsSettings::particles`] switches them (and their flashes' light) off.
@@ -737,7 +737,7 @@ impl Renderer {
     }
 
     /// Sets (or with `None` clears) the propellers of every following frame (call every
-    /// frame; `documentation/rendering.md`, "Propeller wash"): cavitation bubbles at the
+    /// frame; `documentation/rendering/propeller-wash.md`, "Propeller wash"): cavitation bubbles at the
     /// blade tips, a spiral bubble trail streaming aft, a milky haze and, where a shallow
     /// screw churns the sea, a boil of foam and spray. Nothing accumulates between frames.
     /// [`EffectsSettings::particles`] gates the bubbles and spray, [`EffectsSettings::wakes`]
@@ -747,7 +747,7 @@ impl Renderer {
     }
 
     /// Sets (or with `None` clears) the torpedo launches of every following frame (call
-    /// every frame; `documentation/rendering.md`, "Torpedo launches"): the puff and burst
+    /// every frame; `documentation/rendering/moving-parts.md`, "Torpedo launches"): the puff and burst
     /// of bubbles at the tube mouth and the stream back to it from the leaving torpedo.
     /// [`EffectsSettings::particles`] switches them.
     pub fn set_launches(&mut self, frame: Option<&LaunchFrame<'_>>) {
@@ -755,7 +755,7 @@ impl Renderer {
     }
 
     /// Sets (or with `None` clears) the hulls in the water of every following frame (call
-    /// every frame; `documentation/rendering.md`, "Hulls in the water"): the sea deforms
+    /// every frame; `documentation/rendering/hulls-in-water.md`, "Hulls in the water"): the sea deforms
     /// round each hull (bow wave, trough, stern wave, diverging crests), wells up over a
     /// surfacing hull, drains off its deck and rings out, and washes over a diving one.
     /// Nothing accumulates between frames (each hull says how long ago its deck crossed
@@ -766,7 +766,7 @@ impl Renderer {
     }
 
     /// Sets (or with `None` clears) interior mode for every following frame
-    /// (`documentation/rendering.md`, "Interiors"; build the frame with
+    /// (`documentation/rendering/interiors.md`, "Interiors"; build the frame with
     /// [`crate::InteriorView::prepare`]). While set, frames draw only the instances: no
     /// sky, sea, terrain, weather, shadows, wakes, ship effects, combat, particles or
     /// precipitation (their state is kept for when the mode is cleared). The lamps light
@@ -804,7 +804,7 @@ impl Renderer {
     }
 
     /// Sets (or with `None` clears) the weather of every following frame
-    /// (`documentation/rendering.md`, "Weather and night"): fog and haze, the cloud deck and
+    /// (`documentation/rendering/weather.md`, "Weather and night"): fog and haze, the cloud deck and
     /// its shadows, rain or snow, wet surfaces. Call it each frame (it is a copy; the
     /// clock in [`Weather::time_s`] animates the rain and drifts the clouds). The frame's
     /// [`crate::Lighting`] stays the clear-sky one: the renderer derives the light under
@@ -1746,7 +1746,7 @@ impl Renderer {
             }
         };
 
-        // The frame graph: passes in order. Add a pass here and in documentation/rendering.md.
+        // The frame graph: passes in order. Add a pass here and in documentation/rendering/README.md.
         mark(encoder, 0);
         self.shadow.record(encoder, &cx, cascades.len(), &mut stats);
         mark(encoder, 1);

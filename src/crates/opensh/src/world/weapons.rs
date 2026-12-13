@@ -1,5 +1,5 @@
 //! Weapon models from the data: running torpedoes, depth-charge drums, hedgehog bombs and
-//! aircraft bombs and depth charges (`notes/content/weapon-models.md`).
+//! aircraft bombs and depth charges (`notes/content/units/weapon-models.md`).
 //!
 //! - A torpedo unit's model is its class's root node in the torpedo library (the unit's
 //!   `model` path; the root whose designation, the text after `_Torpedo_`, is the class).
@@ -227,7 +227,7 @@ fn library_nodes(
 }
 
 /// The model of the first library node named `name` that has geometry: a root node (the
-/// identity of a library object, `notes/content/library.md`), or with `centre` any node,
+/// identity of a library object, `notes/content/units/library.md`), or with `centre` any node,
 /// its origin then at the centre of its bounds.
 fn named_model(vfs: &Vfs, cache: &mut AssetCache, name: &str, centre: bool) -> Result<Model> {
     for (path, id) in library_nodes(vfs, cache, name, !centre) {

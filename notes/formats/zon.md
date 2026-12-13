@@ -7,7 +7,7 @@
 | **Files** | stock 108 / OAE 338 / GWX 355 |
 | **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw); `opensh-sim::fire::data::zones_of` places the `ZonesCtrl` boxes in model space through the paired `.dat` node chain and keeps the burnable ones (stock 49 of 56 ship classes, OAE 185 of 200, GWX 167 of 186; zone span / hull length median 0.89-0.93) |
 
-Container, record framing, ids and the type-10/type-6 controller records: see [dat.md](dat.md).
+Container, record framing, ids and the type-10/type-6 controller records: see [dat/README.md](dat/README.md).
 
 ## Layout
 
@@ -17,7 +17,7 @@ Classes (type-6 bodies, stock): the zones class `<abbrev>ZonesCtrl` (the class n
 
 Zone types: `Boxes[].Type` is a key of the `[Zones List]` section of `data/Zones.cfg` in 4104/4104 stock boxes (see cfg.md); the zone sections of that file carry `HitPoints`, `Armor Level`, `Crash Depth`, which parallel the `ColisionableObject` fields.
 
-Property-tree grammar, leaf encodings and the cross-extension class catalogue: [controllers.md](controllers.md).
+Property-tree grammar, leaf encodings and the cross-extension class catalogue: [controllers/overview.md](controllers/overview.md).
 
 ## Controller classes and schemas
 

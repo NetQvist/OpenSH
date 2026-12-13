@@ -1,6 +1,6 @@
-//! Damage control on a boat (design: `documentation/simulation.md`, "Damage control";
+//! Damage control on a boat (design: `documentation/simulation/damage.md`, "Damage control";
 //! manual: `notes/manual/crew-and-damage.md`; the damage page's data:
-//! `notes/content/damage-page.md`).
+//! `notes/content/rules/damage-page.md`).
 //!
 //! Each tick, per location (the eight pressure-hull compartments, the bridge and the two
 //! gun positions): the compartment's own crew repairs at a pace proportional to its
@@ -79,7 +79,7 @@ pub fn shown_estimate(seconds: f64, step: Option<f64>) -> f64 {
 }
 
 /// Damage share the page's compartment clock counts down to (*data*: "clock damage till
-/// 30 %", `notes/content/damage-page.md`); also the "Light" level's top and the share
+/// 30 %", `notes/content/rules/damage-page.md`); also the "Light" level's top and the share
 /// beyond which the team goes to a place first.
 pub const LOCAL_LIMIT: f64 = 0.3;
 /// Health at or below which an item does not work (status "Not Working"). *Guess.*

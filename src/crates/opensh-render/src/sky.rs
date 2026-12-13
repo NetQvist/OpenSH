@@ -17,7 +17,7 @@
 //!   angle and altitude, for a sun of illuminance 1.
 //!
 //! **Keep the CPU and GPU copies in step:** a change to a constant or formula here must be
-//! made in `atmosphere.wgsl` too (`documentation/rendering.md`, "Sky").
+//! made in `atmosphere.wgsl` too (`documentation/rendering/sky.md`, "Sky").
 //!
 //! Model: a spherical planet (radius 6360 km) under a 100 km atmosphere with exponential
 //! Rayleigh (scale height 8 km) and Mie (1.2 km) layers and a tent-shaped ozone layer around

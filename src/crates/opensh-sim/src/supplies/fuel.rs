@@ -1,4 +1,4 @@
-//! Diesel fuel: the burn law (`documentation/simulation.md`, "Supplies").
+//! Diesel fuel: the burn law (`documentation/simulation/supplies.md`, "Supplies").
 //!
 //! The data gives each boat one point of its surfaced range table, `Ranges.Surfaced`
 //! (`miles` at `knots`, the `.sim`'s `unit_Submarine`; stock Type VIIC 6500 nm at 12 kt).

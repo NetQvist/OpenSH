@@ -1,10 +1,10 @@
 //! The navigation map (F5) and the attack map (F6): 2D plots of the player's boat, its
 //! contacts, the plotted course, torpedo tracks and the TDC's solution, with the plotting
-//! tools (`documentation/game.md`, "Maps").
+//! tools (`documentation/game/maps.md`, "Maps").
 //!
 //! Sources: `notes/manual/sensors-and-radio.md` (navigation map, its tools),
 //! `notes/manual/attack-stations.md` (attack map: contacts, the solution as a red line,
-//! pan by drag, zoom by Tab or wheel), `notes/observed/stations.md` (chart look: pale sea,
+//! pan by drag, zoom by Tab or wheel), `notes/observed/ui/stations.md` (chart look: pale sea,
 //! cream land, blocky coasts, scale bar lower left, compass rose lower right, a tool strip
 //! along the top right; the attack map as pale blue paper without a grid, a red solution
 //! line and a green time-stamped line). Layout and symbols are ours (ADR 0008's styled UI
@@ -54,7 +54,7 @@ pub enum MapScreen {
 }
 
 impl MapScreen {
-    /// Title as the original's screen label (`notes/observed/hud.md`).
+    /// Title as the original's screen label (`notes/observed/ui/hud.md`).
     pub fn title(self) -> &'static str {
         match self {
             MapScreen::Navigation => "NAVIGATION MAP",

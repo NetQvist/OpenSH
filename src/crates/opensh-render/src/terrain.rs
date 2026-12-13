@@ -1,4 +1,4 @@
-//! Terrain input (`documentation/rendering.md`, "Terrain"): height-grid tiles in world
+//! Terrain input (`documentation/rendering/terrain.md`, "Terrain"): height-grid tiles in world
 //! space, drawn camera-relative with their LOD morph, ground textures by height and slope,
 //! the sun, shadows and the sky's aerial perspective. The renderer knows nothing about the
 //! original data: the caller builds tiles (e.g. `opensh_world::tiles`) and the ground

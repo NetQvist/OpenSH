@@ -5,7 +5,7 @@
 //!   mods may keep them elsewhere, so every library `.sim` holding one is read), named after
 //!   their target node in the paired `.dat`, which the units' `.eqp` mounts link by name
 //!   (`notes/formats/eqp.md`); aircraft carry theirs in their own `.sim`.
-//!   `notes/formats/sim.md`, "`wpn_Cannon`": `type` (0 surface, 1 anti-aircraft; reading
+//!   `notes/formats/sim/weapons.md`, "`wpn_Cannon`": `type` (0 surface, 1 anti-aircraft; reading
 //!   Likely: every boat flak mount is 1, the deck guns 0), `shell_speed` (m/s),
 //!   `recoil_time` (s between rounds; 20 mm single 0.215 s = 280 rounds a minute, our
 //!   reading, Likely), `clip_size`, `reload_time` (s per clip; for one-round clips the

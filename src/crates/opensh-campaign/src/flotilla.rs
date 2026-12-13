@@ -1,4 +1,4 @@
-//! The flotilla table `data/Cfg/Flotilla.cfg` (`notes/content/rules-flotillas.md`):
+//! The flotilla table `data/Cfg/Flotilla.cfg` (`notes/content/rules/flotillas.md`):
 //! flotillas, their bases by date with departure points, dated entries with the boat, the
 //! monthly patrol grid pools and the torpedo supply ranges.
 

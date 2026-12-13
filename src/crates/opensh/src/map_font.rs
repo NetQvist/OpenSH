@@ -2,7 +2,7 @@
 //! table (`.off`) and its atlas (`.tga`, white glyphs with alpha) from `data/Menu/Fonts`.
 //! The navigation map's grid labels, scale bar and place names use the condensed face
 //! (`FPCond12`, the face of the observed `AN93` labels and `125 KM` scale,
-//! `notes/observed/stations.md`), the plotting tools' labels the pencil face
+//! `notes/observed/ui/stations.md`), the plotting tools' labels the pencil face
 //! (`FPPencil12`, *our choice*). Glyph metrics come from `opensh_ui::assets::BitmapFont`.
 
 use glam::DVec2;

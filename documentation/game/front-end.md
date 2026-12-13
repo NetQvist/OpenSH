@@ -1,0 +1,123 @@
+# Game: front end
+
+## Front end
+
+Window mode has three screens (`window.rs`, `Shell`): the menus, the loading screen and the
+game, all on one renderer and one sound output.
+
+- **Menus** (`menu.rs`, `FrontEnd`): the original's pages through `opensh_ui::screens`
+  (`documentation/ui/screens.md`, "Screens and the front end"): a `ScreenStack` rooted at
+  `MainMenu`, its draw list set with `GpuUi::set_over` (opaque black under it) over
+  `ui2d::blank_frame()`. Window input goes in as `Input`s (pointer, wheel, Escape, Enter,
+  Backspace, text); the menu ticker runs on `Input::Tick`. The menu data: settings from
+  the settings file, realism presets and weights of the data (`GameplaySettings.cfg` via
+  `opensh_sim::realism`), the single missions of the text language.
+- **Music**: the menu track is the sound table's `Menu.Music.Track1` (a ` LOOP` file of
+  `data/Sound/Music`, `notes/formats/music-cfg.md`), played looping through
+  `MusicPlayer::play_file` when a menu opens and through the loading screen; the
+  situation music takes over in the game by the config's timing. Game sounds stop while a
+  menu shows (`GameAudio::enter_menu`, `update_menu`). Playing a file (the menu track)
+  forgets the situation asked for (`MusicPlayer::play_file`), so a mission's battle music
+  never comes back over the menu, and the menu track plays at full volume even when the
+  game was left above the music's compression limit.
+- **Leaving a mission** (Exit To Menu on the debriefing, the boat-lost debriefing's
+  exit, a new mission started from the menu, the career patrol's end): the whole mission
+  goes (`Shell::leave_game`; `documentation/architecture.md`, "Mission lifetime"): the
+  simulation thread is stopped and joined, the event log, radio, maps, effects, fires,
+  debris, crews, station, camera and time compression go with the game; the HUD is kept
+  loaded with its state reset; the sound stops every mission sound and returns to the
+  menu track (`GameAudio::stop_mission`). The next mission starts as from a fresh
+  program start: compression ×1, the command room, its own music (Begin).
+- **Actions**: `StartMission(MissionLaunch)` ends a running mission and loads the chosen
+  one: the mission file with the launch's realism switches (`SimState::set_realism`;
+  the boat list's configuration year is logged, not applied: the simulation fits the boat
+  for the mission year). `ResumeGame` (GO TO GAME) returns to the paused mission.
+  `SettingsChanged` applies the sound volumes (General → master, Music → music, FX →
+  effects and ambience, Speech → speech, music off → 0), full screen (borderless) and the
+  menu text language (strings and mission list reload), and saves the settings file;
+  realism applies at the next start. `Quit` (EXIT GAME, confirmed) closes the window.
+- **Escape in the game** (when no station, map, manual or help uses it) pauses the
+  simulation and opens the main menu with GO TO GAME; GO TO GAME resumes (time runs
+  again unless it was paused before); SINGLE MISSION starts another mission; EXIT quits.
+- **Loading screen** (`loading.rs`): the layout has no loading page. The picture is the
+  mission folder's `Media.cfg` `[Loading] Map=` (stock: `SingleMissions.tga` for every
+  single mission; `notes/formats/cfg.md`) in `data/Menu/Loading/`, placed like a stock
+  screen page (4:3, centred, sides extended). The pictures carry the empty progress
+  bar frame at a place that differs per data set (stock bottom left, OAE middle left, GWX
+  shorter at the bottom); OpenSH detects the frame in the picture's pixels (cached per
+  picture, the stock position as fallback) and fills its inside dark red from the left (the loading
+  screens observed in the owner's screenshots of the original, 2026-12-11,
+  `notes/observed/ui/loading-screens.md`). Their one-bit alpha is clear everywhere,
+  so the picture is drawn opaque. Progress: 20 % when the mission file is read (on a
+  worker thread), the rest by unit models loaded (one at a time, about 40 ms of loading
+  per frame, so the window stays responsive). The simulation thread starts paused and
+  runs once everything is loaded. A load error returns to the menu (logged).
+- **Direct starts** (`--mission`, `--scenario`, `--campaign`) read the scenario before the
+  window opens, then show the same loading screen for the models; Escape opens the menu.
+
+`--menu-script` steps, separated by `;`: `click:<target>` (target: a decimal menu string
+id, e.g. `4` = SINGLE MISSION; `0x…` an item id; else an item name), `row:<target>:<n>`
+(visible row `n` of a list), `answer:<n>` / `yes` / `no` (the message box), `key:escape|
+enter|backspace`, `text:<characters>` (typed into the edit box clicked before), `tick:<seconds>`, `shot:<file>` (renders what the front end shows on
+the GPU, also the loading screen after a launch) and `progress:<0..1>` (sets the loading
+bar, for screenshots). `menu::START_FIRST_MISSION` = `click:4; click:1941;
+click:0x66000002` starts the first single mission (stock: Barham, 29 % realism);
+`menu::START_ACADEMY` = `click:2; click:1350; click:4010` the first academy course
+(Navigation, training); `menu::START_CAREER` = `click:3; click:212; click:0x3000001;
+click:4010; click:Mission; click:4010` a new career with the first year and flotilla
+(CAREER, Accept on the profiles page, NEW CAREER, Start, the office's wall map, Start on
+the orders; stock: September 1939, Type IIA from Wilhelmshaven). A script's launch is a `menu::Launch`: `Mission` (a mission
+file, as single missions and the academy) or `Career` (a campaign patrol, below).
+
+- **Naval academy** (`opensh-ui` `screens/academy.rs`, `ui/screens.md`): the five courses start
+  the course's mission from `data/NavalAcademy/<course>/<language>/` like a single
+  mission (the player's realism, the mission's boat), as Training or Exam
+  (`MissionLaunch::exam` = the course). When an exam ends (Exit To Menu on the
+  debriefing, after the boat's loss too) `modes::record_exam` scores it from the
+  `Debriefing`: the completed objectives' `RenownAwarded` plus each of the player's kills'
+  class `RenownAwarded` (`Debriefing::kill_awards`) times the `[RENOWN]` side multiplier;
+  the grade comes from the course's four `Basic.cfg` `[NAVAL_ACADEMY]` levels (strings
+  1411..1414): below level 0 Not satisfactory, level 0 the pass mark (Satisfactory, from
+  OAE's torpedo course message "the minimum required to pass"), levels 1–2 Average
+  (*ours*), level 3 Excellent (`notes/content/rules/career.md`); a lost boat fails (*ours*);
+  the profile's best result per course is kept in the settings file (`[Academy]`
+  `<profile>=<grade:score per course>`) and shown on the certificate and the course page.
+  Every course passed (Satisfactory or better): a new career starts with `[PLAYER_RENOWN]
+  AcademyBonus` more renown (1000 in all sets; `campaign/careers.md`). Evidence and open points:
+  `notes/content/rules/career.md`, "[NAVAL_ACADEMY]".
+- **Museum** (`screens/museum.rs`, `modes::MuseumView`, `museum_world.rs`, `ui/screens.md`): the
+  data's units by country, category, class and year with their museum text; the game
+  draws the chosen model under the page's open top (`Capture mouse` area) in the live
+  scene of the data's museum mission (`data/Museum/Museum.mis`, as in the original; the
+  owner, 2026-12-13): its date, time and weather, its sea and sky, its units moving
+  (stepped on the render thread). The model sits at the scene's origin, a ship or boat
+  riding the waves, an aircraft 20 m over its own size above them (*ours*). An orbit
+  camera aimed into the area turns slowly (0.15 rad/s, *ours*) until the player drags it
+  (left button) or zooms (wheel, 0.3–3× the framing distance); the model carries the
+  equipment of the chosen year (1 July, inside the class's dates). The mission (its unit
+  catalogue: 1 s stock, 5–8 s in the mods) and the models load on threads of their own;
+  until the scene arrives the model shows on a plain background, and the scene's unit
+  models then load one per frame; no smoke, wakes or crew yet.
+  Headless stills: `--menu-script "click:6; row:0x0C00000A:6; shot:<file>"` (the
+  `shot:` step draws the museum's model, `modes::Modes::front_image`).
+- **Career** (`screens/career.rs`, `menu.rs` `career_patrol`; flow observed by an agent playing the
+  original stock game (2026-12-12), `notes/observed/career/career.md`): CAREER → PROFILES (the profiles list, Delete profile, a new
+  name, Accept; the profile names are kept in the settings file) → NEW CAREER → year and
+  flotilla (`data/Cfg/Flotilla.cfg`) → Start → the office of the new career (captain =
+  the profile's name) → the wall map → the patrol orders page (the first grid drawn from
+  the pool's first row) → Start loads the campaign (as `--campaign`) with a `PatrolStart`:
+  the 1st of the entry's month at 08:00 (ours; the starts observed in that play were at about 11:34 and 13:46),
+  **in harbour**: at the base's naval base unit of the campaign's land layer
+  (`CareerData::berth`, `menu::start_point`; observed in that play: the boat lies at a quay in
+  Wilhelmshaven), stopped, with its heading (else the base's departure point and heading),
+  its boat class, the campaign radius 200 km (*our choice*). The loading picture is `data/Menu/Loading/Map.tga`
+  when present. A new career is saved at once; the patrol then runs as a career patrol
+  (below). After the patrol the front end shows the patrol report and the office.
+- **Career office** (`screens/career.rs`): CONTINUE (shown only when a save has next
+  orders) opens the newest such save, SAVED CAREER lists the saves (Load Save, Delete
+  Save). In the office the wall map opens the next patrol's orders page, the desk the logs
+  (the patrol history; transfer, awards, personal files, aces and career history as
+  stubs), the radio the sound and video settings, the door the main menu; the U-boat and
+  barracks pages are stubs. Saves live in
+  `careers/` next to the settings file (`OPENSH_CONFIG`, else `%APPDATA%\OpenSH`), never
+  in the data; scripted runs without `OPENSH_CONFIG` use no careers folder.

@@ -1,4 +1,4 @@
-//! The game's career desk (`documentation/game.md`, "Career between patrols"): the
+//! The game's career desk (`documentation/game/README.md`, "Career between patrols"): the
 //! interface's [`CareerDesk`] over `opensh-campaign`. Each call reads the career save, works
 //! on it with the data set's [`CareerData`] (loaded once, on first use) and writes it back.
 

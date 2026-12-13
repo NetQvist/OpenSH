@@ -1,5 +1,5 @@
 //! Hull integrity, flooding and sinking (owner: damage). Model, numbers and what is a guess:
-//! `documentation/simulation.md`, section "Damage".
+//! `documentation/simulation/damage.md`, section "Damage".
 //!
 //! Surface ships ([`ship`]): one hull per unit, split lengthwise into watertight compartments
 //! whose length, permeability and freeboard follow the cargo kind. Explosions (this tick's
@@ -71,7 +71,7 @@ pub const MIN_EFFECT: f64 = 20.0;
 const HIT_POINTS_PER_SURFACE: f64 = 6.0;
 /// Armoured hulls (cruisers, carriers, battleships: `UnitType` 6–11) have this many times
 /// the hit points. *Guess* (history: battleships took three to five torpedoes and capsized
-/// rather than broke, `physics-review-ships.md`).
+/// rather than broke, `documentation/simulation/physics-review-ships.md`).
 const ARMOUR_FACTOR: f64 = 2.0;
 /// The same for submarines (guess, calibrated to history: a Type VIIC has about 1000, so
 /// one depth charge within about 5 m breaks it, as only charges exploding within about
@@ -232,7 +232,7 @@ pub struct CompartmentZone {
 }
 
 /// The pressure-hull compartments of a Type VII/IX boat, stern first (*data*: stock
-/// `Zones.cfg` values (the packs' are higher: OAE and GWX 400–450 hit points), `notes/content/rules-damage-zones.md`; the order along the hull is
+/// `Zones.cfg` values (the packs' are higher: OAE and GWX 400–450 hit points), `notes/content/rules/damage-zones.md`; the order along the hull is
 /// the historical Type VIIC layout, `notes/history/uboat-performance.md`; equal lengths
 /// *(guess)*).
 pub const BOAT_COMPARTMENTS: [CompartmentZone; 8] = [

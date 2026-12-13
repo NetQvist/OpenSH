@@ -3,7 +3,7 @@
 //!
 //! - The raster follows `TerMaps.cfg` by zoom ([`TerrainSource`]): `Map1` (12 samples per
 //!   degree) zoomed far out, `Map2` (60 per degree, 2 km pixels; the observed chart's
-//!   blocky coast, `notes/observed/stations.md`) in the middle, the terrain cells' 200 m
+//!   blocky coast, `notes/observed/ui/stations.md`) in the middle, the terrain cells' 200 m
 //!   land mask close in. A relief byte above 46 is land. `Map2` (233 MB) is read on a
 //!   thread the first time it is needed, in chunks into one land bit per sample (29 MB,
 //!   [`LandBits`]); until then `Map1` stands in.

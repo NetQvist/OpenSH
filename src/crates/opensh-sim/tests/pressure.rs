@@ -1,7 +1,7 @@
 //! Pressure damage below the crush depth, fitted to the owner's figures (2026-12-12; stock
 //! Type VIIC, `MaxDepth` 300 m): no damage on a healthy hull until about 240 m; holding
 //! 300 m she lasts 3½–4 min, at 350 m about 2 min; at about 80 % hull the damage starts at
-//! about 195 m, at half hull about 125 m (`documentation/simulation.md`, "Damage").
+//! about 195 m, at half hull about 125 m (`documentation/simulation/damage.md`, "Damage").
 
 use glam::DVec3;
 use opensh_sim::damage::{CRUSH_LOSS, CRUSH_ONSET};

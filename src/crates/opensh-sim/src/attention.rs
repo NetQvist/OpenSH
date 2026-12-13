@@ -1,5 +1,5 @@
 //! Attention: events that should slow time compression down (ADR 0010, "event-driven
-//! slow-down"; design in `documentation/simulation.md`, "Attention").
+//! slow-down"; design in `documentation/simulation/attention.md`, "Attention").
 //!
 //! The simulation decides, the game applies: at the end of every tick [`update`] looks at
 //! the tick's events (and physics reports completed depth orders) and appends a
@@ -74,7 +74,7 @@ pub enum AttentionReason {
 }
 
 /// Largest compression while an enemy is detected. *Data* (Likely): OAE/GWX `Main.cfg`
-/// `[TIME COMPRESSION] EnemyDetected=8` (`notes/content/rules-career.md`; stock ships no
+/// `[TIME COMPRESSION] EnemyDetected=8` (`notes/content/rules/career.md`; stock ships no
 /// such file).
 pub const ENEMY_DETECTED: u32 = 8;
 /// Largest compression on critical damage. *Data* (Likely): `Main.cfg` `CriticalDamage=1`;
@@ -85,7 +85,7 @@ pub const DAMAGED: u32 = 1;
 pub const UNDER_ATTACK: u32 = 1;
 /// Largest compression when one of the player's torpedoes hits. *Guess*; the data has an
 /// event camera for torpedo impacts (`EventCamera.cfg [TorpedoImpact]`,
-/// `notes/content/rules-sim.md`), so impacts are meant to be watched in real time.
+/// `notes/content/rules/sim.md`), so impacts are meant to be watched in real time.
 pub const TORPEDO_IMPACT: u32 = 1;
 /// Largest compression when the boat or one of its contacts sinks. *Guess.*
 pub const SUNK: u32 = 1;

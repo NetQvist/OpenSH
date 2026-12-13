@@ -1,7 +1,7 @@
-//! The dockyard between patrols (`documentation/campaign.md`, "Refits"): what can be bought
+//! The dockyard between patrols (`documentation/campaign/careers.md`, "Refits"): what can be bought
 //! for renown, when, for which boat, and what a purchase changes.
 //!
-//! Everything comes from `Basic.cfg` (`notes/content/rules-boats.md`): boat versions with
+//! Everything comes from `Basic.cfg` (`notes/content/rules/boats.md`): boat versions with
 //! their dates (`[SUBMARINE<n>]`) and yearly prices (`[SUBMARINE_AMMO<n>] Renown<y>`),
 //! conning towers (`[CONING_TYPE<i>]`: dates, the boats they fit, their gun positions and
 //! default guns, price), the mount choices of each gun position (`[M01]`, `[A01]`..,

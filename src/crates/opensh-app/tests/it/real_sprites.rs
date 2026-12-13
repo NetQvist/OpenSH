@@ -1,5 +1,5 @@
 //! Real-data test for the particle sprites taken from the data (`sinking::data_sprites`,
-//! `documentation/rendering.md`, "Effects"): each sprite's alpha mode follows its
+//! `documentation/rendering/effects.md`, "Effects"): each sprite's alpha mode follows its
 //! generator's `Blending`, and the bubble sprite (propeller wash, blasts, torpedoes,
 //! sinking ships) has real coverage in its alpha. One mod pack ships its bubble texture as
 //! a 32-bit TGA whose descriptor declares no alpha bits although the fourth byte is the

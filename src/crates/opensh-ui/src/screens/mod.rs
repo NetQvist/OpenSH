@@ -1,4 +1,4 @@
-//! Screens: a small retained state machine over the layout's pages (`documentation/ui.md`,
+//! Screens: a small retained state machine over the layout's pages (`documentation/ui/README.md`,
 //! "Screens").
 //!
 //! A [`Screen`] names the pages it shows (bottom to top), fills their [`UiState`] when it

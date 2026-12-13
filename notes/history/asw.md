@@ -37,4 +37,4 @@
 The data's sonar beam (elevation 90..100°) loses a boat 46 m below the set closer than
 about 264 m, in line with the ~300 yd of **[A]**. The stock charge's explosion range (40 m)
 is far beyond the lethal 3–6 m of **[D]**: OpenSH treats it as the outer limit of any
-effect (`documentation/simulation.md`, "Escorts and depth charges").
+effect (`documentation/simulation/escorts.md`, "Escorts and depth charges").

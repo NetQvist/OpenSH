@@ -1,4 +1,4 @@
-//! The player's ammunition stock (`documentation/simulation.md`, "Guns"): the boat's
+//! The player's ammunition stock (`documentation/simulation/guns.md`, "Guns"): the boat's
 //! `[SUBMARINE_AMMOn]` row in `data/Cfg/Basic.cfg` names the deck gun (`M01_<row>0`) and
 //! the flak mounts (`A01_<row>0`, `A02_<row>0`, …) by ammunition type, and
 //! `[AMMO_TYPEn]` gives each type's rounds per kind (`AP`, `HE`, `AA`, `SS`; stock 8.8 cm:

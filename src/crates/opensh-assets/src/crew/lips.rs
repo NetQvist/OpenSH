@@ -1,5 +1,5 @@
 //! Lip-sync: the data's mouth-shape keys per voice line (`LipsSyncMng` phrases of
-//! `data/Library/<Language>/Phrases_Voice_<n>.dat`, `notes/formats/controllers.md`,
+//! `data/Library/<Language>/Phrases_Voice_<n>.dat`, `notes/formats/controllers/overview.md`,
 //! "Non-tree bodies") and, for lines the tables lack, a mouth driven by the sound's
 //! loudness.
 //!

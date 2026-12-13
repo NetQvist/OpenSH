@@ -1,4 +1,4 @@
-// Bloom (documentation/rendering.md, "Bloom"): a mip chain of the resolved HDR image, after
+// Bloom (documentation/rendering/lighting.md, "Bloom"): a mip chain of the resolved HDR image, after
 // J. Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare" (2014).
 // Down: 13-tap filter, each pass halving the size; the first pass weights its four groups by
 // 1 / (1 + luma) (Karis average) so single very bright pixels do not flicker. Up: 3x3 tent

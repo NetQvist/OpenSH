@@ -1,7 +1,7 @@
 //! World positions and coordinate frames (ADR 0013, ADR 0014).
 //!
 //! OpenSH's simulation world is the data's own **map space**: a flat equirectangular plane
-//! of 120,000 metres per degree on both axes (`notes/content/world.md`), extended by a
+//! of 120,000 metres per degree on both axes (`notes/content/world/world.md`), extended by a
 //! height. A [`WorldPos`] holds it as `f64` metres in the engine's axis convention
 //! (ADR 0011: right-handed, +Y up):
 //!
@@ -120,7 +120,7 @@ impl WorldPos {
     }
 
     /// From a mission file's `Long`, `Lat` and `Height` (map metres, metres;
-    /// `notes/formats/mis.md`).
+    /// `notes/formats/mis/README.md`).
     pub fn from_mission(long: f64, lat: f64, height: f64) -> Self {
         WorldPos::new(long, height, -lat)
     }

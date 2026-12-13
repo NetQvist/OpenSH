@@ -1,0 +1,300 @@
+# `.dat` controller schemas: particles, debris and effect launchers
+
+Split by topic from the controller-classes note; status, provenance, file counts and open questions: [overview.md](overview.md).
+
+#### `Debris`
+
+No properties.
+
+78 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+
+
+#### `EffectChoices`
+
+`Water.Under`, `Water.Height`, `Water.Alternative` (effect-node link).
+
+36 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `Water` | struct |  |
+| `Water.Under` | bool | true 23 / 36 |
+| `Water.Height` | f32 | 0,5 |
+| `Water.Alternative` | id (8) | link; zero in 13 of 36 |
+
+#### `EffectLauncher`
+
+`Delay`, `Direction.Position` (zero), `Object` (21/21 resolve to nodes).
+
+21 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `Delay` | f32 | 0..600 |
+| `Direction` | struct |  |
+| `Direction.Position` | zero[3] | 0; 0; 0 |
+| `Object` | id (8) | link; zero in 0 of 21 |
+
+#### `EffectsProximityCtrl`
+
+`DropletsMinimumDistance`, `DropletsSizeScale`, `DropletsMaxDuration`, `DropletsPerSec`; header revision 1000.
+
+13 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `DropletsMinimumDistance` | f32 | 0..20 |
+| `DropletsSizeScale` | f32 | 0,1 |
+| `DropletsMaxDuration` | f32 | 0,1 |
+| `DropletsPerSec` | i32 | 0..15 |
+
+#### `ObjectRemains`
+
+`Object` node name.
+
+128 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `Object` | string | e.g. `<20mmTwin_UFlak_High_Fork> 01`, `<20mmTwin_UFlak_High_Body> 01`, `Damage_37mmSA_UFlak_High_Body` |
+
+#### `ParticleGenerator`
+
+Full particle emitter (schema below). Revision 1001 headers (112 bodies) are exactly the bodies with `DepthTestBias`, `UseInteriorStencilTest`, `TimeToStart`. `OverLife` = curve of (time, value) f32 keys.
+
+`BitmapParticles[].Blending` (here and in `FastParticleGenerator`): 1 goes with the additive-looking sprites, 0 with the alpha-blended ones. In the particle library's fire, smoke, oil, foam and bubble generators of all three sets (16 generators surveyed by the viewer's `real_sink` test), every bitmap with `Blending` 1 is a fire, flash or spray bitmap whose material's texture is named `*_add` or is a fire texture, and every one with 0 is smoke, oil, foam or bubbles (textures with a real alpha channel). Reading: 1 = additive (colour added, no alpha), 0 = blended by the texture's alpha. *Likely* (pairing with texture names and contents; the original's draw not observed for each). OpenSH draws its data sprites that way (`opensh_app::sinking::sprite_alpha_of_blending`).
+
+2501 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `IsDensityModifierActive` | bool | true 1622 / 1915 *(1915/2501)* |
+| `EmissionArea` | f32[2] | 0..50; -90..360 |
+| `LifeTime` | f32 | 0..275 |
+| `NoDeleteChildren` | bool | true 42 / 2501 |
+| `RunMode` | i32 | 0,1,2 |
+| `Transparent` | bool | true 1991 / 2501 |
+| `DepthBias` | f32 | -2000..1024 |
+| `Wind` | struct |  |
+| `Wind.LocalWind` | f32[3] | 0,0.1; 0,0.1,0.25; -0.1,0,0.1 |
+| `Wind.GlobalWind` | f32 0 f32 | -0.35,-0.3,0; 0; 0,0.25,1 |
+| `GlobalScale` | struct |  |
+| `GlobalScale.LifeScale` | f32 | 0..12 |
+| `GlobalScale.DensityScale` | f32 | 0..4 |
+| `GlobalScale.VelocityScale` | f32 | 0..4 |
+| `GlobalScale.WeightScale` | f32 | -0.06..4 |
+| `GlobalScale.SizeScale` | f32 | 0..14 |
+| `GlobalScale.SpinScale` | f32 | 0..2 |
+| `GlobalScale.Distance` | f32 | 0..100 *(469/2501)* |
+| `GlobalScale.OpacityScale` | f32 | 0..3 *(469/2501)* |
+| `BitmapParticles` | array |  |
+| `BitmapParticles[].Name` | char[16] / string | NUL-padded text; e.g. `01`, `02`, `cloud_blob_add` / e.g. `Fog`, `Smoke`, `Flare` |
+| `BitmapParticles[].Report` | bool | true 2 / 3876 |
+| `BitmapParticles[].Blending` | i32 | 0,1 |
+| `BitmapParticles[].DepthWrite` | bool | true 13 / 3876 |
+| `BitmapParticles[].DepthTest` | bool | true 2677 / 3876 |
+| `BitmapParticles[].Alignement` | i32 | 0..6 |
+| `BitmapParticles[].Direction` | f32[3] | 0,0.2,1; 0,0.01,1; 0,1,3.55 |
+| `BitmapParticles[].RefPoint` | f32[2] | 0..0.98; 0..0.9 |
+| `BitmapParticles[].LocalMovement` | bool | true 1502 / 3876 |
+| `BitmapParticles[].SequenceParameters` | struct |  |
+| `BitmapParticles[].SequenceParameters.Run` | i32 | 0,1,2 |
+| `BitmapParticles[].SequenceParameters.StartFrame` | i32 | 0..15 |
+| `BitmapParticles[].SequenceParameters.Forward` | bool | true 3860 / 3876 |
+| `BitmapParticles[].SequenceParameters.Frames` | i32 | 0..128 |
+| `BitmapParticles[].SequenceParameters.XTiles` | i32 | 0..11 |
+| `BitmapParticles[].SequenceParameters.YTiles` | i32 | 0..11 |
+| `BitmapParticles[].SequenceParameters.FPS` | f32 | 0..100 |
+| `BitmapParticles[].Material` | id (8) | link; zero in 1 of 3876 |
+| `BitmapParticles[].MaxParticles` | i32 | 0..5000 |
+| `BitmapParticles[].Life` | f32[2] | 0..600; 0..15 |
+| `BitmapParticles[].Creation` | struct |  |
+| `BitmapParticles[].Creation.Rate` | f32 | 0..20000 |
+| `BitmapParticles[].Creation.Variation` | f32 | 0..100 |
+| `BitmapParticles[].Creation.OverLife` | list<8B: f32 f32> | 0..1; 0..20 |
+| `BitmapParticles[].Size` | struct |  |
+| `BitmapParticles[].Size.AspectRatio` | f32 | 0..40 |
+| `BitmapParticles[].Size.Size` | f32 | 0..360 |
+| `BitmapParticles[].Size.Variation` | f32 | 0..10 |
+| `BitmapParticles[].Size.OverLife` | list<8B: f32 f32> | 0..12; 0..400 |
+| `BitmapParticles[].Velocity` | struct |  |
+| `BitmapParticles[].Velocity.SpeedDirection` | f32[3] | -1..1; -1..1; -1..1 |
+| `BitmapParticles[].Velocity.Velocity` | f32 | 0..25 |
+| `BitmapParticles[].Velocity.Variation` | f32 | 0..10 |
+| `BitmapParticles[].Velocity.OverLife` | list<8B: f32 f32> | 0..1; 0..60 |
+| `BitmapParticles[].Velocity.Drag` | f32 | 0..2 *(262/3876)* |
+| `BitmapParticles[].Weight` | struct |  |
+| `BitmapParticles[].Weight.Weight` | f32 | -1000..22 |
+| `BitmapParticles[].Weight.Variation` | f32 | 0..5 |
+| `BitmapParticles[].Weight.OverLife` | list<8B: f32 f32> | 0..1; -1.7..13 |
+| `BitmapParticles[].Opacity` | struct |  |
+| `BitmapParticles[].Opacity.Opacity` | f32 | -0.2..20 *(3875/3876)* |
+| `BitmapParticles[].Opacity.Variation` | f32 | 0..7 *(3875/3876)* |
+| `BitmapParticles[].Opacity.OverLife` | list<8B: f32 f32> | 0..1; 0..2 *(3875/3876)* |
+| `BitmapParticles[].Opacity.OverGeneratorLife` | list<8B: f32 f32> | 0..2; 0,0.5,1 *(262/3876)* |
+| `BitmapParticles[].Spin` | struct |  |
+| `BitmapParticles[].Spin.InitialRot` | f32[3] | -90,0,90; 0,90; -90..180 |
+| `BitmapParticles[].Spin.SpinAxis` | f32[3] | 0,1; 0,1; 0,1,2 |
+| `BitmapParticles[].Spin.SpinAngle` | f32 | -200..180 |
+| `BitmapParticles[].Spin.Variation` | f32 | 0..1440 |
+| `BitmapParticles[].Spin.OverLife` | list<8B: f32 f32> | 0..1; -2.8..20 |
+| `BitmapParticles[].Color` | list<8B: f32 rgba> | 0..1; 80808000,81818100,82828200 |
+| `BitmapParticles[].RandomMotion` | struct |  |
+| `BitmapParticles[].RandomMotion.RandomInterval` | f32[2] | 0..0.1; 0..3 |
+| `BitmapParticles[].RandomMotion.Dispersion` | f32[2] | 0..10; 0..3 |
+| `BitmapParticles[].RandomMotion.Renormalize` | bool | true 0 / 3876 |
+| `BitmapParticles[].WindCoef` | f32 | 0..2.5 |
+| `BitmapParticles[].InertiaCoef` | f32 | -0.8..1 |
+| `BitmapParticles[].GlobalColorScale` | rgba | be99999a,00000000,3d4ccccd |
+| `BitmapParticles[].GlobalColorFactor` | rgba | bf800000,c0400000,00000000 *(3846/3876)* |
+| `BitmapParticles[].TimeToStart` | f32[2] | 0..1; 0,1 *(262/3876)* |
+| `BitmapParticles[].GlobalWindCoef` | f32 | 0..2.5 *(262/3876)* |
+| `ObjectParticles` | array |  |
+| `ObjectParticles[].Name` | char[16] / string | NUL-padded text; e.g. `$Oil_smoke`, `$Object03`, `$Oil_flame` / e.g. `Ambient_Light` |
+| `ObjectParticles[].Report` | bool | true 0 / 396 |
+| `ObjectParticles[].Object` | id (8) | link; zero in 0 of 396 |
+| `ObjectParticles[].Alignement` | i32 | 0..3 |
+| `ObjectParticles[].Direction` | 0 f32 0 | 0; 0,1; 0 |
+| `ObjectParticles[].MaxParticles` | i32 | 0..200 |
+| `ObjectParticles[].Life` | f32[2] | 0..900; 0,1 |
+| `ObjectParticles[].Creation` | struct |  |
+| `ObjectParticles[].Creation.Rate` | f32 | 0..250 |
+| `ObjectParticles[].Creation.Variation` | f32 | 0..3 |
+| `ObjectParticles[].Creation.OverLife` | list<8B: f32 f32> | -0.3..1; 0..5 |
+| `ObjectParticles[].Velocity` | struct |  |
+| `ObjectParticles[].Velocity.SpeedDirection` | 0 f32 f32 | 0; 0,0.25,1; 0,1 |
+| `ObjectParticles[].Velocity.Velocity` | f32 | 0..50 |
+| `ObjectParticles[].Velocity.Variation` | f32 | 0..10 |
+| `ObjectParticles[].Velocity.OverLife` | list<8B: f32 f32> | 0..1; 0..3 |
+| `ObjectParticles[].Velocity.Drag` | i32 (always 0) | 0 *(1/396)* |
+| `ObjectParticles[].Weight` | struct |  |
+| `ObjectParticles[].Weight.Weight` | f32 | -20..80 |
+| `ObjectParticles[].Weight.Variation` | f32 | 0..0.2 |
+| `ObjectParticles[].Weight.OverLife` | list<8B: f32 f32> | 0..1; 0..3 |
+| `ObjectParticles[].Spin` | struct |  |
+| `ObjectParticles[].Spin.InitialRot` | 0 f32 0 | 0; 0,195; 0 |
+| `ObjectParticles[].Spin.SpinAxis` | f32 0 f32 | 0,1; 0; 0,1 |
+| `ObjectParticles[].Spin.SpinAngle` | f32 | 0,360 |
+| `ObjectParticles[].Spin.Variation` | f32 | 0..7000 |
+| `ObjectParticles[].Spin.OverLife` | list<8B: f32 f32> | 0,0.5,1; 0,1,20 |
+| `ObjectParticles[].WindCoef` | f32 | 0,1 |
+| `ObjectParticles[].InertiaCoef` | f32 | 0..1.2 |
+| `SphereRadius` | f32 | 0,2,10 *(21/2501)* |
+| `NoActionMatureOutOfFrustum` | bool | true 22 / 469 *(469/2501)* |
+| `GlobalScaleFar` | struct |  *(469/2501)* |
+| `GlobalScaleFar.Distance` | f32 | 0..1000 |
+| `GlobalScaleFar.DensityScale` | f32 | 0..1 |
+| `GlobalScaleFar.OpacityScale` | f32 | 0,0.3,1 |
+| `DepthTestBias` | i32 (always 0) | 0 *(112/2501)* |
+| `UseInteriorStencilTest` | bool | true 32 / 112 *(112/2501)* |
+| `TimeToStart` | f32[2] | 0..2.5; 0..1 *(112/2501)* |
+
+#### `ScalableParticleEffect`
+
+`EmissionArea`, `GlobalScale`, `MoveTo`, `Scale`.
+
+26 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `EmissionArea` | f32[2] | 0..1; 0..45 |
+| `GlobalScale` | struct |  |
+| `GlobalScale.LifeScale` | f32 | 0..4 |
+| `GlobalScale.DensityScale` | f32 | 0..2 |
+| `GlobalScale.VelocityScale` | f32 | 0..8 |
+| `GlobalScale.WeightScale` | f32 | 0..1 |
+| `GlobalScale.SizeScale` | f32 | 0..4 |
+| `GlobalScale.SpinScale` | f32 | 0..1.2 |
+| `MoveTo` | id (8) | link; zero in 24 of 26 |
+| `Scale` | f32 | 0,1 |
+
+#### `TrailParticleGenerator`
+
+Variant of `ParticleGenerator` with `LinkToEmitor`, `UTiles`, `VTiles`, `RenderOnlyInReflection` (4 mod bodies).
+
+4 bodies.
+
+| Property | Type | Values |
+|---|---|---|
+| `EmissionArea` | zero[2] | 0; 0 |
+| `LifeTime` | i32 (always 0) | 0 |
+| `NoDeleteChildren` | bool | true 0 / 4 |
+| `RunMode` | i32 | 0,2 |
+| `Transparent` | bool | true 4 / 4 |
+| `DepthBias` | i32 (always 0) | 0 |
+| `Wind` | struct |  |
+| `Wind.LocalWind` | zero[3] | 0; 0; 0 |
+| `Wind.GlobalWind` | zero[3] | 0; 0; 0 |
+| `GlobalScale` | struct |  |
+| `GlobalScale.Distance` | f32 | 0,10 |
+| `GlobalScale.LifeScale` | f32 | 0,1 |
+| `GlobalScale.DensityScale` | f32 | 0,1 |
+| `GlobalScale.VelocityScale` | f32 | 0,1 |
+| `GlobalScale.WeightScale` | f32 | 0,1 |
+| `GlobalScale.SizeScale` | f32 | 0,1 |
+| `GlobalScale.OpacityScale` | f32 | 0,1 |
+| `GlobalScaleFar` | struct |  |
+| `GlobalScaleFar.Distance` | f32 | 0,700 |
+| `GlobalScaleFar.DensityScale` | f32 | 0,0.33 |
+| `GlobalScaleFar.OpacityScale` | f32 | 0,1 |
+| `BitmapParticles` | array |  |
+| `BitmapParticles[].Name` | char[16] | NUL-padded text; e.g.  |
+| `BitmapParticles[].Report` | bool | true 0 / 4 |
+| `BitmapParticles[].Blending` | i32 | 0,1 |
+| `BitmapParticles[].DepthWrite` | bool | true 0 / 4 |
+| `BitmapParticles[].DepthTest` | bool | true 4 / 4 |
+| `BitmapParticles[].Alignement` | i32 (always 0) | 0 |
+| `BitmapParticles[].Direction` | 0 f32 0 | 0; 0,1; 0 |
+| `BitmapParticles[].RefPoint` | f32[2] | 0,0.5; 0,0.5 |
+| `BitmapParticles[].LocalMovement` | bool | true 0 / 4 |
+| `BitmapParticles[].SequenceParameters` | struct |  |
+| `BitmapParticles[].SequenceParameters.Run` | i32 (always 0) | 0 |
+| `BitmapParticles[].SequenceParameters.StartFrame` | i32 (always 0) | 0 |
+| `BitmapParticles[].SequenceParameters.Forward` | bool | true 4 / 4 |
+| `BitmapParticles[].SequenceParameters.Frames` | i32 | 0,1 |
+| `BitmapParticles[].SequenceParameters.XTiles` | i32 | 0,1 |
+| `BitmapParticles[].SequenceParameters.YTiles` | i32 | 0,1 |
+| `BitmapParticles[].SequenceParameters.FPS` | f32 | 0,10 |
+| `BitmapParticles[].Material` | id (8) | link; zero in 0 of 4 |
+| `BitmapParticles[].MaxParticles` | i32 | 0,20 |
+| `BitmapParticles[].TimeToStart` | i32 (always 0) | 0 |
+| `BitmapParticles[].Life` | f32 0 | 0,0.02,0.1; 0 |
+| `BitmapParticles[].Creation` | struct |  |
+| `BitmapParticles[].Creation.Rate` | f32 | 0,10 |
+| `BitmapParticles[].Creation.Variation` | i32 (always 0) | 0 |
+| `BitmapParticles[].Creation.OverLife` | list<8B: f32 f32> | 0,1; 0,1 |
+| `BitmapParticles[].Size` | struct |  |
+| `BitmapParticles[].Size.AspectRatio` | f32 | 0,1 |
+| `BitmapParticles[].Size.Size` | f32 | 0..0.06 |
+| `BitmapParticles[].Size.Variation` | i32 (always 0) | 0 |
+| `BitmapParticles[].Size.OverLife` | list<8B: f32 f32> | 0,0.2,1; 0,1 |
+| `BitmapParticles[].Velocity` | struct |  |
+| `BitmapParticles[].Velocity.SpeedDirection` | 0 f32 0 | 0; 0,1; 0 |
+| `BitmapParticles[].Velocity.Velocity` | i32 (always 0) | 0 |
+| `BitmapParticles[].Velocity.Variation` | i32 (always 0) | 0 |
+| `BitmapParticles[].Velocity.OverLife` | list<8B: f32 f32> | 0,1; 0,1 |
+| `BitmapParticles[].Weight` | struct |  |
+| `BitmapParticles[].Weight.Weight` | i32 (always 0) | 0 |
+| `BitmapParticles[].Weight.Variation` | i32 (always 0) | 0 |
+| `BitmapParticles[].Weight.OverLife` | list<8B: f32 f32> | 0,1; 0,1 |
+| `BitmapParticles[].Opacity` | struct |  |
+| `BitmapParticles[].Opacity.Opacity` | f32 | 0,0.1,0.2 |
+| `BitmapParticles[].Opacity.Variation` | i32 (always 0) | 0 |
+| `BitmapParticles[].Opacity.OverLife` | list<8B: f32 f32> | 0..1; 0,1 |
+| `BitmapParticles[].Color` | list<8B: f32 rgba> | 0..1; c6e2ff00,ff804000,ffff8000 |
+| `BitmapParticles[].RandomMotion` | struct |  |
+| `BitmapParticles[].RandomMotion.RandomInterval` | zero[2] | 0; 0 |
+| `BitmapParticles[].RandomMotion.Dispersion` | zero[2] | 0; 0 |
+| `BitmapParticles[].RandomMotion.Renormalize` | bool | true 0 / 4 |
+| `BitmapParticles[].WindCoef` | f32 | 0,1 |
+| `BitmapParticles[].InertiaCoef` | i32 (always 0) | 0 |
+| `BitmapParticles[].GlobalColorScale` | rgba | 3e4ccccd,3e99999a |
+| `BitmapParticles[].GlobalColorFactor` | i32 (always 0) | 0 |
+| `BitmapParticles[].LinkToEmitor` | bool | true 4 / 4 |
+| `BitmapParticles[].UTiles` | f32 | 0,1 |
+| `BitmapParticles[].VTiles` | f32 | 0,1 |
+| `NoActionMatureOutOfFrustum` | bool | true 0 / 4 |
+| `RenderOnlyInReflection` | bool | true 0 / 4 |

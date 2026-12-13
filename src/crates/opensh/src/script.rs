@@ -1,4 +1,4 @@
-//! The `--script` order list for headless runs and the window (`documentation/game.md`,
+//! The `--script` order list for headless runs and the window (`documentation/game/script.md`,
 //! "Scripted orders").
 //!
 //! Entries are separated by `;` (or newlines): `t=<seconds>:<order>`, where the time prefix
@@ -306,7 +306,7 @@ fn parse_gun<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<GunAction>
     })
 }
 
-/// The `tdc …` attack-station orders (`documentation/game.md`, "Periscope and TDC").
+/// The `tdc …` attack-station orders (`documentation/game/periscope-and-tdc.md`, "Periscope and TDC").
 fn parse_attack<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<AttackAction> {
     let verb = words.next().ok_or_else(|| anyhow!("missing tdc order"))?;
     Ok(match verb.to_ascii_lowercase().as_str() {

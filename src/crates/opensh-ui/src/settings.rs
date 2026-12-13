@@ -1,5 +1,5 @@
-//! The settings the front-end option pages edit (`notes/observed/front-end-menus.md`:
-//! Options, Sound settings, Video settings; `career-menus.md`: Difficulty settings). Plain
+//! The settings the front-end option pages edit (`notes/observed/ui/front-end-menus.md`:
+//! Options, Sound settings, Video settings; `notes/observed/career/career-menus.md`: Difficulty settings). Plain
 //! data: the game applies them (renderer, audio buses, simulation realism) and stores
 //! them; the screens only read and write this struct.
 //!

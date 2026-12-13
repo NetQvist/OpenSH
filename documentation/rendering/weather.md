@@ -1,0 +1,166 @@
+# Rendering: weather and night
+
+## Weather and night
+
+Fog, clouds, rain and snow, and the night sky (`opensh_render::weather`,
+`shaders/weather.wgsl`, `shaders/precip.wgsl`, `pass/precip.rs`). Off by default: a frame
+without `set_weather` and `set_night_sky` is unchanged.
+
+### API and the game's per-frame call
+
+```rust
+// Once per frame, before render_*:
+let sky = opensh_core::astro::sky_state(t, &observer, Refraction::Standard);
+let lighting = Lighting::daylight(sky.sun.direction(), SkyDesc::default());
+renderer.set_weather(Some(&Weather {
+    time_s: sim_time_s,            // rain fall and cloud drift
+    origin: camera_world_xz,       // f64 world position of the render origin (clouds stay put)
+    ..Weather::from_mission(&MissionWeather { fog, clouds, precip, wind_heading_deg,
+                                              wind_speed, sea_type, month })
+}));
+let lst = greenwich_mean_sidereal_time_deg(t) + observer.longitude_deg;
+renderer.set_night_sky(Some(&NightSky::new(sky.moon.direction(), latitude_deg, lst)));
+// Data cloud textures once after start-up (see below):
+renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
+```
+
+- `Weather` (plain data, `Copy`): cloud cover 0..1, `CloudKind` (Broken, Overcast, Storm:
+  optical depth 10 / 24 / 60, base 1500 / 700 / 450 m, map tile 7 / 12 / 12 km), cloud base,
+  fog visibility (m, Koschmieder 3.912 / V) and fog scale height, `PrecipitationKind` (None,
+  Rain, Snow) and intensity 0..1, surface wetness 0..1, wind vector (m/s, towards), time and
+  origin. `Weather::preset(WeatherPreset)`: clear, partly, overcast, fog, rain, storm, snow.
+  `Weather::effective_visibility_m()` is the sea-level visibility from fog, precipitation and
+  spray together, computed by `opensh_core::visibility` (shared with the simulation); the
+  game hands it to the simulation's visual sensors (`SensorEnvironment.visibility`,
+  `opensh::sky::sensor_visibility`) so detection and picture agree.
+- Changing weather: `Weather::cloud_mix` 0..1 blends the deck's optical depth and overcast
+  look toward the next heavier `CloudKind` (`CloudKind::heavier`, `Weather::deck_of(deck)`,
+  `cloud_optical_depth`, `overcast_blend`), so the deck thickens without a step; the cloud
+  map tile stays the lighter kind's until the deck is fully overcast (one change of tile size,
+  7 to 12 km, at that point). The game builds the frame's `Weather` from the simulation's
+  `WeatherView` every snapshot (`opensh::sky::view_weather`: kind and mix, cloud base, fog
+  height 400 to 200 m as the fog thickens from 20 to 5 km, wetness, wind) and blends the
+  water looks of the two neighbouring weather types (`sky::weather_index`); the sea's
+  spectrum is rebuilt in the simulation's small wind steps (`simulation/sensors.md` "Weather").
+- `NightSky::new(moon_direction, latitude_deg, local_sidereal_time_deg)`: moon direction
+  (engine frame) and the star field's rotation (`weather::celestial_rotation`: celestial
+  north pole at the latitude's elevation over north, rotated by the LST). The moon's phase
+  is not passed: the disc is shaded from the true sun and moon directions.
+- `WeatherSettings` (`set_weather_settings`): clouds, precipitation density 0..1, rain
+  ripples, stars; `WeatherSettings::LOW` turns the costly parts off (fog and light stay).
+- `weather_lighting(&Lighting, Option<&Weather>, Option<&NightSky>) -> Lighting`: the
+  lighting the renderer uses under the weather (dimmer, greyer sky and ground light under
+  a deck, moonlight); for callers that need the same values on the CPU.
+- `Renderer::set_cloud_textures(broken, overcast)`: the data's cloud textures
+  (`data/Misc`, the two 1024² cloud layers, see `notes/content/world/missions-and-misc.md`);
+  without them a procedural 256² map is used. The map packs R = broken-cloud density from
+  the first texture's alpha, equalised so that cover c leaves the densest c share of the
+  sky clouded; G = overcast detail (luminance, percentile-normalised); B = macro noise;
+  A = R² (mips average every channel independently, `mipmap::generate_unweighted`, so a
+  mip's `A − R²` is the density's variance inside its texel).
+
+### Mission keys → `Weather` (`Weather::from_mission`)
+
+| Key (`notes/formats/mis/README.md`) | Level names (menu strings) | Mapping | Confidence |
+|---|---|---|---|
+| `Fog` 0..3 | None, Light, Medium, Heavy | visibility 20 / 5 / 1.5 / 0.5 km; level 0 haze scale height 400 m, levels 1..3 sea fog 200 m | names Likely (order of strings); distances **guess** (20 km = the simulation's default visibility; history for thick fog) |
+| `Clouds` 0..2 | Clear, Partial, Overcast | cover 0 / 0.5 / 1; 2 → overcast deck | Likely |
+| `Precip` 0..2 | None, Medium, Heavy | intensity 0 / 0.5 / 1, rain; any rain raises cover to ≥ 0.85 (overcast deck; heavy → storm deck); rain visibility 12 → 1.5 km, wetness 0.5–1 | names Likely; physics of rain visibility; deck rule **guess** |
+| `SeaType` 150 + month not June–Sept. | — | snow instead of rain (visibility 4 → 0.5 km) | **guess** (no snow string or texture in the data) |
+| `WindHeading`, `WindSpeed` | — | wind towards the heading (as the game's sea); rain slant, cloud drift, spray haze above 11 m/s (full at 25 m/s, 2.5 km) | towards/from Unknown; spray **guess** |
+
+`FogRand`, `CloudsRand`, `PrecipRand`, `WindRand` and `WeatherRndInterval` (weather changes
+during the mission) belong to the simulation; the renderer only draws the current state.
+
+### Shading
+
+- **Fog** (all passes): three exponential height layers (fog/haze, precipitation up to the
+  cloud base, wind spray, 25 m) with an analytic optical depth along the ray; in-scattered
+  light = sky, ground and the light under the clouds (isotropic) plus a Henyey–Greenstein
+  forward lobe around the sun, so fog takes the horizon's colour (observed in the owner's screenshots of the original (2026-12-11),
+  `notes/observed/presentation/storm.md`). Applied to geometry, terrain, the ocean (whose reflected sky is
+  already fogged), particles (premultiplied) and the sky (rays out to 200 km).
+- **Clouds**: one 2.5D deck on a sphere shell at the cloud base, ray-intersected per pixel
+  (sky) or per reflection (ocean: averaged over the reflected rays' cone, below). Optical depth from the map ×
+  kind; opacity 1 − e^−τ, light under it two-stream diffuse transmittance 1 / (1 + 0.1125 τ)
+  of the light on top (sun at the deck, sky, moon), greyed towards the overcast
+  tint observed in the owner's storm screenshots of the original (2026-12-11, sRGB ≈ 80, 85, 97), plus a forward-scattered sun rim on thin
+  edges. Far away the deck fades into the sky dimmed by its mean transmittance. Cloud
+  shadows: the sun's (and moon's) ray to the deck base, e^−0.6τ, on objects, terrain, the
+  sea's glint and body light, and particles. The lighting (`sky_color`, `ground_color`)
+  and the mean direct sun are dimmed and greyed by cover × deck on the CPU.
+- **Rain and snow**: GPU particles (no buffers; position from a hash of the instance
+  index, wrapped in a 24 m (rain) or 16 m (snow) box around the camera, falling at
+  5.5–9 m/s or 0.7–1.3 m/s plus the wind). Rain: camera-facing streaks the length of 55 ms of motion (the
+  original's slanted streaks); snow: soft flakes with a little sway. At least 1.2 px wide
+  with coverage alpha, occluded by the depth buffer, not under water. Up to 24 000 drops /
+  16 000 flakes × intensity × `precipitation_density`. Rain on the sea: animated ring
+  ripples in the normal and less glint; wet surfaces: darker diffuse, smoother (roughness
+  towards 0.12).
+- **Night**: the moon's light (art-directed: 10⁻³ of the sun's top-of-atmosphere value ×
+  the phase law 10^(−0.4 (0.026|α| + 4·10⁻⁹ α⁴)), warm tint) lights objects, terrain and
+  the sea (moon glint) and scatters in the same atmosphere model (8 steps); the disc has
+  the real radiance (2.1·10⁻⁶ of the sun), Lommel–Seeliger shading from the true sun
+  direction (so the phase is right), a few maria and earthshine. The moonless sky has an
+  art-directed glow tuned to the night sky observed in the owner's screenshots of the original (2026-12-11) (`notes/observed/presentation/environment.md`; sRGB ≈ 4, 5, 7 at the exposure
+  limit). Stars: a procedural catalogue in a celestial cube map (192 cells per face edge,
+  3.2 % filled, about 7 000 stars, magnitudes from N(<m) ∝ 10^(m/2)), splatted as one-pixel
+  Gaussians, rotated with latitude and sidereal time, dimmed by the air and hidden by
+  clouds. Twilight needs nothing extra: the sky model handles the sun below the horizon.
+- **Lightning**: not drawn. It was not seen in the original (no flash in the owner's storm
+  screenshots, no texture or string in the data), so it is left out until observed.
+
+### Values
+
+| Constant | Value | Source |
+|---|---|---|
+| `FOG_LEVEL_VISIBILITY_M` | 20 / 5 / 1.5 / 0.5 km | guess (see table) |
+| `RAIN_VISIBILITY_M`, `SNOW_VISIBILITY_M` (light → heavy) | 12 → 1.5 km, 4 → 0.5 km | physics (typical ranges) |
+| `SPRAY_WIND`, `SPRAY_VISIBILITY_M` | 11 → 25 m/s, 2.5 km | guess |
+| Cloud optical depths, bases | 10/24/60, 1500/700/450 m | physics (typical cumulus, stratus, nimbostratus) |
+| `OVERCAST_TINT` | 0.88, 1.00, 1.32 (linear) | observed in the owner's storm screenshots of the original (2026-12-11) |
+| `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 10⁻³; (1.4, 1.75, 2.5)·10⁻⁵; 4·10⁻⁷ | art direction tuned on the owner's screenshots of the original below (2026-12-11) at the auto-exposure limit (`max_ev` 8) |
+| `MOON_SUN_RATIO` | 2.1·10⁻⁶ | physics |
+
+### Cost
+
+`cargo test -p opensh-render --release --test stress_weather -- --ignored --nocapture`,
+1920×1080 over the sea with MSAA 4×, frame + readback (the readback is ≈ 2 ms of it):
+no weather 2.32 ms, night sky 2.31, clear 2.37, partly 2.37, overcast 2.33, fog 2.34,
+rain 2.45, storm 2.43, snow 2.46, storm on `WeatherSettings::LOW` 2.31 ms — the weather
+costs ≤ 0.15 ms on the development GPU. CPU: `weather_lighting` ≈ 0.16 ms (the renderer
+caches the moon's sky irradiance per 0.25° of moon elevation, so per frame it is less).
+
+### Viewer
+
+`--weather clear|partly|overcast|fog|rain|storm|snow`, `--visibility M` (override),
+`--clock HH:MM` (UTC; sun, moon and stars from `--date YYYYMMDD`, default 19410601, and
+`--lat`/`--lon`, default 50 N 20 W), `--wind` (default from the preset). The existing
+`--time` stays the sea clock in seconds (it also drives the rain and clouds), so the time
+of day is `--clock`. The data's cloud textures are loaded with `--data`. The view azimuth
+is −`--yaw`. Screenshots (`tools/local/weather/`, 1280×720, the 7C unit, ocean):
+
+```
+--weather clear --clock 12:00 --yaw 35 --pitch 8                       # noon.png
+--weather clear --clock 05:10 --yaw 250 --pitch 8                      # dawn.png (civil twilight)
+--weather partly --clock 20:50 --yaw 120 --pitch 8                     # dusk.png
+--weather clear --date 19440606 --clock 03:30 --lat 45 --lon -10 --yaw 131 --pitch 4   # moon_low.png
+--weather clear --date 19440622 --clock 02:00 --lat 45 --lon -10 --yaw 0 --pitch 3     # stars.png
+--weather overcast|storm --clock 19:30 --yaw 35 --pitch 10 --time 10    # overcast.png, storm.png
+--weather fog --clock 12:00 --yaw 35 --pitch 8                         # fog500.png
+--weather rain --clock 12:00 --yaw 35 --pitch 8 --time 10              # rain.png
+--weather snow --date 19420115 --clock 12:00 --lat 60 --yaw 35 --pitch 8 --time 10     # snow.png
+```
+
+Compared with the original's storm (owner's screenshots, 2026-12-11, `notes/observed/presentation/storm.md`): flat blue-grey overcast
+(ours ≈ 85, 88, 98 at the top), slanted white streaks over the whole view, horizon lost in
+grey haze, no glint, no lightning — matching. Not matching yet: the original's night sea is
+brighter than its sky (sRGB ≈ 9, 17, 24 against 4, 5, 7, `notes/observed/presentation/environment.md`); ours is darker
+than the sky.
+
+### Not yet
+
+Volumetric or layered clouds (one 2.5D deck; no cloud tops from above, no god rays),
+temporal reprojection, snow cover on surfaces, lens droplets (the data has a droplet normal
+map, unused), the cloud transition wipe texture (unused), lightning (not observed), the
+sea's night colour (above), rain hitting decks (splashes).

@@ -1,4 +1,4 @@
-//! Real-data tests of the dockyard and the barracks (`documentation/campaign.md`, "Refits",
+//! Real-data tests of the dockyard and the barracks (`documentation/campaign/README.md`, "Refits",
 //! "Barracks and awards") over the configured data sets.
 
 use opensh_campaign::barracks::Group;

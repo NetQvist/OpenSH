@@ -44,7 +44,7 @@ fn real_campaign_load_counts() {
         let c = load(label, &vfs);
         let r = c.report();
         assert_eq!(r.layers.len(), 3, "{label}");
-        // Template counts from notes/formats/mis.md (RndGroup sections; groups plus
+        // Template counts from notes/formats/mis/README.md (RndGroup sections; groups plus
         // stand-alone units of the scripted and land layers).
         let (rnd, scr, lnd) = match label {
             "stock" => (1716, 10 + 1942, 37 + 129),

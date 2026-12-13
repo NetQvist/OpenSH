@@ -1,14 +1,14 @@
 //! Periscopes (owner: damage/sensors): each submarine's attack and observation periscope,
 //! raised and lowered by order, and how much of them stands above the water. Model, numbers
-//! and guesses: `documentation/simulation.md`, "Sensors", "Periscopes".
+//! and guesses: `documentation/simulation/sensors.md`, "Sensors", "Periscopes".
 //!
 //! Every boat of the data has both periscopes (`Basic.cfg` equipment slots 0
 //! `AttackPeriscope` and 1 `ObservationPeriscope`, `.sns` nodes `O02`/`O03` linking the
-//! `Periscope` set; `notes/content/submarines.md`). A periscope moves between lowered (0)
+//! `Periscope` set; `notes/content/units/submarines.md`). A periscope moves between lowered (0)
 //! and fully raised (1) over its tower's `ext_time` (sped up to the observed rate,
 //! [`RAISE_SPEED_FACTOR`]) and rises its `max_height` (the
 //! `obj_Extensible` controllers of the conning tower's `.sim`, [`MastSpec`], [`load_masts`];
-//! `notes/formats/dat.md`, "Periscope masts"); the original raises one step or the whole way
+//! `notes/formats/dat/unit-assembly.md`, "Periscope masts"); the original raises one step or the whole way
 //! and can stop it (`Commands_en.cfg` `Rise_periscope`, `Rise_whole_periscope`,
 //! `Stop_periscope`), so an order gives the share of the travel to go to. The head stands
 //! at the model's housed head plus the raised travel above the boat's reference point, the
@@ -108,7 +108,7 @@ pub fn load_masts(vfs: &opensh_vfs::Vfs, model: &str) -> [Option<MastSpec>; 2] {
 }
 
 /// How much faster the masts move than the data's `ext_time` says. Observed by an agent
-/// playing the original stock game (2026-12-13, `notes/observed/periscope-raise.md`): the
+/// playing the original stock game (2026-12-13, `notes/observed/handling/periscope-raise.md`): the
 /// stock attack periscope's head rose about 0.65 m/s (the height scale's marker 2.6 m in
 /// 4 s, the view breaking the surface as the marker passed the keel depth), where the
 /// data's mast gives 5 m in 10 s (0.5 m/s). No reading of the data gives the observed rate

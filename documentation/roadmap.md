@@ -5,12 +5,12 @@ Each phase ends with the milestone review (`instructions/documentation-workflow.
 
 ## Phase 1 — Foundations and viewer
 VFS (data roots, overlays, case-insensitive lookup), INI dialect, TGA, the shared container
-and models (`notes/formats/dat.md`), `opensh-viewer` rendering units headless and windowed
+and models (`notes/formats/dat/README.md`), `opensh-viewer` rendering units headless and windowed
 (ADR 0006), first renderer passes (ADR 0009).
 
 ## Phase 2 — World
 Terrain database and coastlines, ocean, sky/atmosphere and weather, ports and locations,
-world coordinates (`notes/content/world.md`), streaming (ADR 0010).
+world coordinates (`notes/content/world/world.md`), streaming (ADR 0010).
 
 ## Phase 3 — Simulation core
 Fixed-step multithreaded simulation (ADR 0010): unit physics and hydrodynamics, sensors,
@@ -27,7 +27,7 @@ These are not built early, but the earlier phases must not block them.
 
 ### Video playback
 Intro/academy/menu videos (WMV in ASF, one Bink file; `notes/formats/media.md`,
-`notes/content/menu-assets.md`).
+`notes/content/presentation/menu-assets.md`).
 - Considered now: the UI can show a "video" element as a texture that is fed frames;
   playback is optional everywhere (skippable; a missing decoder shows a still or skips), so
   nothing depends on it.

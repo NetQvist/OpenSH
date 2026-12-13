@@ -1,5 +1,5 @@
 //! Surface-ship flooding, stability and loss (owner: damage; model and sources:
-//! `documentation/simulation.md`, "Damage", and `documentation/physics-review-ships.md`,
+//! `documentation/simulation/damage.md`, "Damage", and `documentation/simulation/physics-review-ships.md`,
 //! "Flooding and loss").
 //!
 //! Each hull is split lengthwise into watertight compartments (stern first) of a length set
@@ -26,11 +26,11 @@ const DEG: f64 = PI / 180.0;
 const G: f64 = 9.81;
 /// Sea water density (t/m³).
 const SEA_WATER: f64 = 1.025;
-/// Discharge coefficient of a hole (*historical*: sharp-edged orifice, `physics-review-ships.md`).
+/// Discharge coefficient of a hole (*historical*: sharp-edged orifice, `documentation/simulation/physics-review-ships.md`).
 pub const DISCHARGE: f64 = 0.6;
 /// Hole area opened by one reference charge (2000, the stock torpedo warhead) below the
 /// waterline (m²); it grows with charge^(2/3). *Guess within history's range*: 20–40 m² for a
-/// torpedo on a merchant, about 40 × 9 m on a carrier's bottom (`physics-review-ships.md`).
+/// torpedo on a merchant, about 40 × 9 m on a carrier's bottom (`documentation/simulation/physics-review-ships.md`).
 pub const REFERENCE_HOLE: f64 = 25.0;
 /// Leak area of an intact bulkhead as a share of its area (doors, pipes, rivets). *Guess.*
 pub const BULKHEAD_LEAK: f64 = 0.0005;
@@ -38,7 +38,7 @@ pub const BULKHEAD_LEAK: f64 = 0.0005;
 pub const DAMAGED_BULKHEAD_LEAK: f64 = 0.001;
 /// Distance beyond a hole's ends within which the explosion damages bulkheads (m). *Guess.*
 pub const BULKHEAD_REACH: f64 = 10.0;
-/// Head across a bulkhead below which it holds tight (m). *Guess* (`physics-review-ships.md`).
+/// Head across a bulkhead below which it holds tight (m). *Guess* (`documentation/simulation/physics-review-ships.md`).
 pub const BULKHEAD_HEAD: f64 = 2.0;
 /// Openings of a deck under water (hatches, vents, doors) as a share of its area. *Guess.*
 pub const DECK_OPENINGS: f64 = 0.005;
@@ -57,7 +57,7 @@ pub const SPREAD_FILL: f64 = 0.2;
 pub const POSE_TAU: f64 = 10.0;
 /// See [`POSE_TAU`].
 pub const LIST_TAU: f64 = 8.0;
-/// Capsize: list beyond the deck-edge angle by this much. *Guess* (`physics-review-ships.md`).
+/// Capsize: list beyond the deck-edge angle by this much. *Guess* (`documentation/simulation/physics-review-ships.md`).
 pub const CAPSIZE_MARGIN: f64 = 10.0 * DEG;
 /// Capsize with a negative effective GM once the loll passes this list. *Guess* (review).
 pub const LOLL_CAPSIZE: f64 = 20.0 * DEG;
@@ -66,13 +66,13 @@ pub const LOLL_CAPSIZE: f64 = 20.0 * DEG;
 pub const PLUNGE_DECK_SHARE: f64 = 0.4;
 /// Share of a torpedo hole's area that floods past the side protection (bulges, holding
 /// bulkheads) of an armoured hull. *Guess* (history: battleships capsized 4–15 min after
-/// three or four hits, `physics-review-ships.md`).
+/// three or four hits, `documentation/simulation/physics-review-ships.md`).
 pub const PROTECTION: f64 = 0.2;
 /// Largest list the equilibrium solver returns.
 const MAX_LIST: f64 = 75.0 * DEG;
 /// A hull broken amidships by a contact hit: within this share of the length of midships, on
 /// a ship shorter than [`GIRDER_LENGTH`], with damage above half its hit points. *Guess*
-/// (history: small escorts broke in two; `physics-review-ships.md`).
+/// (history: small escorts broke in two; `documentation/simulation/physics-review-ships.md`).
 pub const GIRDER_ZONE: f64 = 0.15;
 /// See [`GIRDER_ZONE`] (m).
 pub const GIRDER_LENGTH: f64 = 120.0;
@@ -130,7 +130,7 @@ pub struct KindRow {
 }
 
 impl CargoKind {
-    /// The kind for a cfg `UnitType` and length (`notes/content/units.md`): 0–12 warships,
+    /// The kind for a cfg `UnitType` and length (`notes/content/units/README.md`): 0–12 warships,
     /// 13 auxiliary cruiser and 103 troop transport as liners, 100 replenishment and 101
     /// tanker as tankers, 102 cargo as ore under 100 m else general cargo.
     pub fn of(unit_type: i32, length: f64) -> Self {

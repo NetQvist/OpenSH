@@ -1,5 +1,5 @@
 //! Sun, moon, stars and weather from the mission's date, time, place and weather keys
-//! (`opensh-core::astro`, `documentation/rendering.md`, "Weather and night").
+//! (`opensh-core::astro`, `documentation/rendering/weather.md`, "Weather and night").
 //!
 //! The mission frame's origin stands in for the observer: across the few tens of
 //! kilometres of a tactical scene the sun moves by a fraction of a degree. The lighting is
@@ -17,7 +17,7 @@
 //!
 //! Water colours: with the data's environment tables ([`MissionSky::with_water`]) each
 //! frame sets the renderer's water look for the sea region, the weather type and the sun's
-//! elevation (`opensh_app::sea::WaterTables`; `documentation/rendering.md`, "Water look").
+//! elevation (`opensh_app::sea::WaterTables`; `documentation/rendering/README.md`, "Water look").
 
 use glam::{DVec2, DVec3};
 use opensh_app::sea::WaterTables;

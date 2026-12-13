@@ -1,5 +1,5 @@
 //! The breathing-air model of each data set on the real data (`opensh::profile::air_model`,
-//! ADR 0019; `opensh_sim::supplies`; `documentation/simulation.md`, "Supplies"): stock's CO2
+//! ADR 0019; `opensh_sim::supplies`; `documentation/simulation/supplies.md`, "Supplies"): stock's CO2
 //! build-up, the OAE and GWX oxygen timelines (renewable air to 17 %, then the bottles) for
 //! the data's Type VIIC with its roster crew. `#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX` (relative roots against `src/`). Run with

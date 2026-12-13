@@ -85,7 +85,7 @@ Reference values, all tested:
 - Normal: `normalize(T_z × T_x)`, with `T_x = (1+Dxx, hx, Dxz)` and
   `T_z = (Dxz, hz, 1+Dzz)`.
 - Sum the cascades in the shader. The renderer adds the hulls' own waves on top (one
-  height map round the hull nearest the camera, `documentation/rendering.md`, "Hulls in
+  height map round the hull nearest the camera, `documentation/rendering/hulls-in-water.md`, "Hulls in
   the water"), read at the mip level of the mesh's spacing like the cascades so the same
   water draws the same from any camera distance; the simulation's queries below do not
   include them.
@@ -112,7 +112,7 @@ Reference values, all tested:
   - `height_slope4_below([x₀; 4], depth, floor)`: the same for the wave motion `depth`
     metres down, each component × `exp(−max(k, floor)·depth)` (linear deep-water orbital
     decay; components decayed below `DEPTH_CUTOFF` = 1e-4 skipped); `depth` ≤ 0 is exactly
-    `height_slope4` (a dived boat's motion, `simulation.md` "Sea").
+    `height_slope4` (a dived boat's motion, `simulation/sea.md` "Sea").
 - `SurfaceSample` holds `reference`, `displacement`, `height`, `slope`, `normal`,
   `velocity` (surface particle `(∂Dx/∂t, ∂h/∂t, ∂Dz/∂t)`) and `jacobian`.
 - Accuracy:
@@ -138,7 +138,7 @@ Reference values, all tested:
 
 The renderer gets grids for the window's shown time every frame without an FFT per frame:
 the sea worker evaluates ahead of it and the window blends the two sets around the shown
-time texel by texel (`opensh_app::sea::blend_grids`; `game.md`, "Sea"). The blend is not the
+time texel by texel (`opensh_app::sea::blend_grids`; `game/rendering.md`, "Sea"). The blend is not the
 field at that time (each wave's phase is linear in `ω·t`, a texel blend is not), but sets
 are one evaluation or a fifth of the request lead apart, whichever is longer (about 5–20 ms
 simulated at ×1): a wave of period `P` loses at most `1 − cos(π·Δt/P)` of its amplitude half
@@ -212,4 +212,4 @@ ship motion is computed at high compression is a simulation decision (ADR 0015, 
   - checked by eye at 5, 10 and 15 m/s: crests run across the wind, their spacing is about
     the peak wavelength, and there are no tile seams.
 
-Rendering of the surface: the "Ocean" section of `documentation/rendering.md`.
+Rendering of the surface: the "Ocean" section of `documentation/rendering/ocean.md`.

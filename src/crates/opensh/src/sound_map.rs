@@ -1,7 +1,7 @@
 //! What the game plays when: simulation events → sound-table names, where the listener is,
 //! the mixer environment, engine curves and the ambience beds (hull creaks:
 //! `opensh_audio::creaks`)
-//! (`documentation/audio.md` "Event → sound", `documentation/game.md` "Sound"). Pure
+//! (`documentation/audio.md` "Event → sound", `documentation/game/sound.md` "Sound"). Pure
 //! functions; [`crate::audio`] plays the results.
 //!
 //! The thresholds and curves here are ours (marked *our choice*): the data gives the sound
@@ -386,7 +386,7 @@ pub fn speed_volume(share: f32) -> f32 {
 }
 
 // The own boat's engine, screws, wake and wave lap (the owner, 2026-12-13;
-// `notes/observed/engine-sounds.md`).
+// `notes/observed/presentation/engine-sounds.md`).
 
 /// Relative engine pitch at the slowest ahead step (Ahead Slow, the telegraph's 0.40 of
 /// full revolutions): about 2/3 of the recorded pitch (the owner, 2026-12-13).

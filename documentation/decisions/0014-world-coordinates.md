@@ -4,7 +4,7 @@
 
 **Context:** ADR 0013 requires `f64` world positions and `f32` origin-relative hot math, with
 the conversions in one shared module. It left open *which* world. The data fixes one
-coordinate system (`notes/content/world.md`, `notes/formats/bfd.md`):
+coordinate system (`notes/content/world/world.md`, `notes/formats/bfd.md`):
 - Every position in the data is in degrees or in "world metres" = **degrees × 120,000 on
   both axes**, with no latitude correction (origin 0 E / 0 N). Mission `Long`/`Lat` are
   stored in these metres. `Locations.cfg` and the terrain cells use degrees. The terrain
@@ -36,7 +36,7 @@ player can do must follow the original's rules.
   it: missions place units, waypoints and zones in these metres.
 - Nothing in the data proves which metric the original uses for movement, sensors or
   weapon ranges. Zone `Radius` and waypoint `Radius` units are not established
-  (`mis.md`).
+  (`notes/formats/mis/README.md`).
 - So the decision is: Likely faithful, to be confirmed by black-box tests (see Open).
 
 **Decision:**

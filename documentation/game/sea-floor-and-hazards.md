@@ -1,0 +1,89 @@
+# Game: depths, sea floor, hazards
+
+## Depths
+
+The simulation's body position is the boat's reference point, at sea level when surfaced;
+depth orders and the depth gauge use keel depth (`simulation/depth.md`, physics). The game takes
+them from the snapshot's `PlayerView`: `keel_depth` for the gauge, the dump and the order
+echoes, `depths.periscope` for the periscope-depth order (11 m when the class gives none,
+`session::periscope_depth`); the optic camera stands at the head of the periscope looked
+through, from the model and the simulation (`session::periscope_camera_height`, "Cameras").
+
+## Sea floor
+
+`seabed` (`src/crates/opensh/src/seabed.rs`): `WorldSeabed` answers the simulation's
+`SeabedSource` from the world relief, exactly as the drawn terrain is shaped
+(`opensh_world::tiles::height_at` through `opensh_app::harbour::TerrainGround`, own 16-cell
+cache behind a mutex): depth = − terrain height at world `origin + p` (the mission frame's
+origin, `SimState::mission_origin`). So the floor the boat touches is the floor the player
+sees; at a coast the tiles' waterline rule gives at least about 20 m of water 100 m out where the 200 m
+mask says sea; the deep ocean (relief byte 0) is 1,000 m. `seabed::install(state, land)`
+is called in `Game::new` before the simulation thread starts and in headless runs before
+the session starts (nothing without land data: `--no-land` keeps the deep ocean). Cells decode on the
+simulation thread on first use (0.1-0.5 ms each); the simulation queries only every few
+metres of travel (`simulation/sea-floor.md`, "Sea floor").
+
+Messages and sound: a `SeabedContact` of the player's boat brings the navigator's
+`NA: We're in shallow waters, sir!` (`Report::ShallowWaters`: the data's string 4409, the
+nearest the data has, our fallback "We've touched the bottom, sir!"; voice
+`NaO_*_We_are_in_shallow_waters_sir`, which only the navigator has); a damaging contact's
+`Damaged` event brings "Hull damaged, sir!" and the damage sounds as for collisions. Inside
+the boat the hull creaks (creak level 2 for a gentle touch, 4 for a damaging one;
+`audio.rs`). The navigator reports "Depth under keel is N meters" (`Report::DepthUnderKeel`,
+string 4705, voice `Depth_under_keel_is`; the navigator has no digit lines, so the number is
+text only) when asked (a navigator officer order with "keel" in its name) and once when
+less than 20 m of water is under a submerged boat's keel (*our threshold*; again after more
+than 30 m).
+
+Real data (`tests/it/real_seabed.rs`, with the sea fill, 2026-12-12): floor depths stock / OAE /
+GWX at Dogger Bank 44 / 33 / 44 m, central North Sea 100 / 74 / 100 m, western Channel
+105 / 69 / 105 m, the open Atlantic and the Biscay abyssal plain 1020 m (byte 0, the fill and
+the shelf ramp), the Paris basin −38 m (land); about 0.1-0.5 ms for a query in a new cell,
+0.1 µs after. Single missions with the floor installed, first minute: stock 20 missions,
+322 ships and boats, 0 start below the floor, 0 contacts; OAE 7 / 134 / 0 / 0; GWX 153 /
+2758 / 2 exempt / 0 contacts. Player boats start with about 1000 m median water under the
+keel (minimum stock 7 m, OAE 85 m, GWX −2 m). The academy navigation course (stock) starts
+over 20 m of water, 14.2 m under the keel (`real_seabed_academy_navigation_start`; the
+original shows 10–20 m, `world.md` Heights).
+
+## Hazards
+
+`hazards` (`src/crates/opensh/src/hazards.rs`; the rules in `simulation/hazards.md`, "Hazards and
+aftermath"). A campaign patrol adds the campaign layers' minefields and nets active at its
+start (`add_campaign_fields`, `campaign.rs`); a mission's own come with the mission loader.
+
+- *Models* (`HazardModels`, loaded the first time the snapshot's `HazardView` lists
+  anything): the mine `NavalMine` and the net panel `Col_AntiSubNet` from the library (all
+  sets), the rafts `Dmy_Raft01/02`, the lifeboat crews (`LifeBoat1_crew.dat`, GWX also
+  `LifeBoat2_crew.dat`, the whole file) and the men in the water `Dummy_Survivor/2`
+  (OAE, GWX). A missing model is logged and left out.
+- *Drawing* (`World::prepare_hazards`, `draw_hazards`, in the window and headless after the
+  units): mines within 400 m of the boat with their chains, net panels within 3 km along
+  each net's line, lifeboats with their crew and men in the water riding the waves (the
+  sea's height at their point; a man's middle at the surface, *guess*). A model whose data
+  `VisibleUnderWater` flag is false is left out below the surface (the mine and the net
+  are true: a mine is seen through the periscope or from the bridge in clear water, its
+  only sign, the owner, 2026-12-13). Not yet in the event camera's second view.
+- *Reports* (`events.rs`, `speech.rs`; our wording, the data has none, text only): the
+  weapons officer's "We've hit a mine, sir!" (`Report::MineHit`) and "We're caught in an
+  anti-submarine net, sir!" (`NetCaught`), both alarms; the watch officer's "Survivors in
+  the water, sir!" (`Survivors`) for a sinking the boat saw.
+- *Sound and effects*: a mine goes off with the depth-charge explosion cue and its bursts
+  under water (`sound_map.rs`, `effects.rs`; the data has no mine sound); a net contact plays
+  the data's `Collisions.AntiSubmarineNet_int` inside the boat, `_ext` outside. Each
+  lifeboat within its sound's radius (30 m) plays the packs' lifeboat loop
+  (`audio::LIFEBOAT_SOUND`, linked by the lifeboat library's sound file; not inside the
+  hull, as its `CameraInterior` volume 0).
+- *Dump*: `--dump` writes `hazards mines_in_view=… net_panels_in_view=… survivors=…` when any.
+
+Headless stills (scratch missions in a local mod layer: a net 250 m ahead, a dense
+minefield, a merchant sunk by four torpedoes): the boat stopped against the drawn net with
+"We're caught in an anti-submarine net, sir!" and flooding; moored mines with their chains
+and the burst at the bow with "We've hit a mine, sir!" (the boat sank); OAE rafts with
+their crews, men in the water, crates and barrels round the wreck, "Survivors in the water,
+sir!" also seen through the binoculars.
+
+Tests: `tests/it/real_hazards.rs` (three sets): the mine (3.81 m across) and the net panel
+(87.39 × 37.84 m) load in all; OAE and GWX have both rafts, both men and 1 / 2 crew files;
+stock has no lifeboats; the packs' lifeboat sound is a looping table entry heard within
+30 m and its file decodes (10.0 s OAE, 14.9 s GWX).

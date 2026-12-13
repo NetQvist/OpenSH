@@ -9,10 +9,10 @@
 //! | [`text`] | cp1252 text decoding | `notes/formats/cfg.md` |
 //! | [`ini`] | INI dialect (`.cfg .eqp .sns .ini .log`, `[STRINGS]` `.txt`) | `cfg.md` |
 //! | [`tga`] | TGA images | `tga.md` |
-//! | [`container`] | shared record container (`.dat .sim .zon .dsd .val .cam .anm`) | `dat.md` |
-//! | [`scene`] | 3D scene records in the container (meshes, materials, nodes, …) | `dat.md` |
-//! | [`controllers`] | typed controller property trees | `controllers.md` |
-//! | [`menu`] | 2D interface layout and menu string tables | `menu-ini.md` |
+//! | [`container`] | shared record container (`.dat .sim .zon .dsd .val .cam .anm`) | `notes/formats/dat/overview.md` |
+//! | [`scene`] | 3D scene records in the container (meshes, materials, nodes, …) | `notes/formats/dat/overview.md` |
+//! | [`controllers`] | typed controller property trees | `notes/formats/controllers/README.md` |
+//! | [`menu`] | 2D interface layout and menu string tables | `notes/formats/menu-ini/README.md` |
 //! | [`sdl`] | Sound definition table (sound records, loop, 3D, radii, volume) | `sdl.md` |
 //! | [`music`] | Music configuration (playlists per situation, fade timing) | `music-cfg.md` |
 //! | [`off`] | bitmap fonts | `off.md` |

@@ -139,7 +139,7 @@ the viewer's `harbour` module assembles them (to move to a shared crate for the 
 ## Using the terrain in a frame
 What a client calls; `opensh_app::coast` has the glue (`TerrainStream` does steps 1–2
 with an upload cap) and the game's `land` module is the reference client
-(`game.md`, "Land and harbours"):
+(`game/rendering.md`, "Land and harbours"):
 1. Once: `TerrainDatabase::open`, `LandCover::open`, `TerrainStreamer::spawn(db, cover,
    LodSettings::default(), workers)`; build the ground textures (`coast::terrain_look`)
    and call `Renderer::set_terrain_look`.
@@ -192,7 +192,7 @@ The id selects the environment colour and sky tables (`env.md`).
   `ReflBias`) and `EnvSim.Wind.WavesProperties` (four wind bands) from `data/scene.dat`;
   `wave_band(wind)` is the band in force.
 - The renderer's water look is made from both by `opensh_app::sea::WaterTables`
-  (`rendering.md`, "Water look").
+  (`rendering/ocean.md`, "Water look").
 
 ## Overview (`overview`)
 `ReliefOverview::open_map1` (12 samples per degree, 9.3 MB) and `open_map2` (60 per

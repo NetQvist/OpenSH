@@ -4,7 +4,7 @@
 
 **Context:** Simulation, physics, sensors and AI need both accuracy and speed: very high time
 compression (ADR 0010), many units, and a large world, about 43,200 km east-west
-(`notes/content/world.md`). At 20,000 km, `f32` resolves only to about 2 m, which is too
+(`notes/content/world/world.md`). At 20,000 km, `f32` resolves only to about 2 m, which is too
 coarse for collisions and torpedo runs. Results should also be reproducible: the same input
 must give the same output regardless of thread count. That is needed for testing, and for
 multiplayer later (`roadmap.md`).
@@ -55,5 +55,5 @@ bit-equality test: per-unit terms computed once per tick instead of per pair, co
 culling bounds checked on squared distances before the exact rule, and SIMD lanes that run
 the scalar operations in the same order per lane (`opensh_ocean`'s `sincos_turns4`,
 `SurfaceAt::height_slope4`; never a reordered reduction). A lower evaluation rate changes
-results and documents its bound (`sensors::HELD_RECHECK_TICKS`; `documentation/simulation.md`,
+results and documents its bound (`sensors::HELD_RECHECK_TICKS`; `documentation/simulation/core.md`,
 "Performance").

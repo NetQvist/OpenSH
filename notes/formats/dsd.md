@@ -7,7 +7,7 @@
 | **Files** | stock 98 / OAE 289 / GWX 304 |
 | **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw); `opensh::unit_sounds::parse_dsd` reads `SoundSource` (name, identifier), `AmbientVolume` gains and `ShipSound.StdByMaxRpm` for the game's unit sounds (stock: all 57 unit `.dsd` under `data/Sea` and `data/Submarine` parse, 382 sources) |
 
-Container, controller records and property-tree encoding: see [dat.md](dat.md).
+Container, controller records and property-tree encoding: see [dat/README.md](dat/README.md).
 
 ## Layout
 
@@ -15,7 +15,7 @@ Signature, header, begin marker, controller pairs (10 + 6), end marker (+ type 3
 
 Classes (stock bodies): `SoundSource` 788, `AmbientVolume` 245, `Label` 70, `ShipSound` 49, `SonarTarget` 28, `SoundPlaylist2` 19, `AirplaneSound` 13, `SplashWave` 8, `SubmarineSound` 8, `SoundPlaylist` 5, `SoundProxyStop` 3, `AmbientSound` 1; `SonarSound` is mostly in `.dat`.
 
-Property-tree grammar, leaf encodings and the cross-extension class catalogue: [controllers.md](controllers.md).
+Property-tree grammar, leaf encodings and the cross-extension class catalogue: [controllers/overview.md](controllers/overview.md).
 
 ## Controller classes and schemas
 

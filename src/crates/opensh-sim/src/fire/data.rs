@@ -1,6 +1,6 @@
 //! What can burn on a unit, from the data (owner: fire).
 //!
-//! - `data/Zones.cfg` (`notes/content/rules-damage-zones.md`): per zone id (`[Zones List]`
+//! - `data/Zones.cfg` (`notes/content/rules/damage-zones.md`): per zone id (`[Zones List]`
 //!   index) its `HitPoints`, `Multiplier`, `CargoType` (`None`, `Ammo`, `Fuel`, `Custom`)
 //!   and the fire effects it starts (`Effect<n>=#Fire_small, 40`: a small fire from 40 %
 //!   damage; `#Fire_big`: a big one); `[Global Params]` `CargoExplosionRange`,

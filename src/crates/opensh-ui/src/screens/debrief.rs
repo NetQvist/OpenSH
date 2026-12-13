@@ -1,4 +1,4 @@
-//! The debriefing (`documentation/game.md`, "Debriefing"): the layout's end-of-mission page
+//! The debriefing (`documentation/game/patrols.md`, "Debriefing"): the layout's end-of-mission page
 //! (`Page final`, group 0x20) filled from a [`DebriefModel`] (the game builds it from the
 //! simulation's `opensh_sim::mission::debrief::Debriefing`; this crate does not depend on
 //! the simulation).
@@ -11,7 +11,7 @@
 //! over two scroll texts listing each objective with Incomplete / Complete / Failed
 //! (579..581), and the buttons "Continue mission" (575) and a second one written
 //! "Return to base" (576) that the observed single-mission page labels "Exit To Menu"
-//! (string 175; `notes/observed/front-end-menus.md`, "Mission Summary").
+//! (string 175; `notes/observed/ui/front-end-menus.md`, "Mission Summary").
 //!
 //! Continue (hidden once the mission has ended: the boat lost) resumes the game; Exit
 //! ends the mission ([`Action::EndMission`]) and returns to the main menu with no mission

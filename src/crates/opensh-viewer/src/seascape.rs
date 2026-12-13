@@ -60,7 +60,7 @@ pub const MAX_SPEED_KN: f64 = 35.0;
 const BLAST_HEIGHT: f32 = 5.0;
 
 /// Rise and sink rates near the surface (m/s): the observed boat rose and sank at about
-/// 1.2 m/s at depth (`notes/observed/diving.md`), slower as the tanks finish blowing.
+/// 1.2 m/s at depth (`notes/observed/handling/diving.md`), slower as the tanks finish blowing.
 const TRANSIT_RATE: f32 = 0.8;
 
 /// A boat surfacing or diving (`--surfacing`, `--diving`): seconds since its deck crossed

@@ -1,6 +1,6 @@
 //! Real-data tests for the hazards (`hazards`): the sizes taken from the data's mine, net
 //! and lifeboat models; every `[OrdnanceUnit N]` of the missions and campaign layers read
-//! into a field (counts as in `notes/formats/mis.md`); and the slice scenario with a boat
+//! into a field (counts as in `notes/formats/mis/sections.md`); and the slice scenario with a boat
 //! driven into a minefield and into a net, and a merchant sunk to put out its lifeboats;
 //! a survey of point-blank depth charges and mines, surfaced and dived (slow: several
 //! minutes in release).
@@ -122,7 +122,7 @@ fn real_hazards_every_ordnance_unit_reads() {
         (label, mines, nets, usable)
     });
     for (label, mines, nets, usable) in counts {
-        // `notes/formats/mis.md`, `[OrdnanceUnit N]`.
+        // `notes/formats/mis/sections.md`, `[OrdnanceUnit N]`.
         let expected = match label {
             "stock" => (78, 46),
             "oae" => (285, 218),

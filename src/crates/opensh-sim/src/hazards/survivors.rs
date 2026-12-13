@@ -1,7 +1,7 @@
-//! Lifeboats and men in the water after a sinking (`documentation/simulation.md`,
+//! Lifeboats and men in the water after a sinking (`documentation/simulation/hazards.md`,
 //! "Hazards and aftermath"). The original shows them as atmosphere only: sinking ships put
 //! out lifeboats and men in the water that drift for a while; nobody can pick them up
-//! (the owner, 2026-12-13, `notes/observed/hazards.md`). Only data sets with the lifeboat
+//! (the owner, 2026-12-13, `notes/observed/combat/hazards.md`). Only data sets with the lifeboat
 //! models have them (`HazardConfig::survivors`: OAE and GWX).
 //!
 //! A ship that sank (not alive, not taken out of the scenario) puts out the lifeboats its

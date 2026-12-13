@@ -364,7 +364,7 @@ impl Messages {
     }
 
     /// The sound man's report: "Sound contact, sir! Warship Moving Fast Closing! Bearing
-    /// 014! Long range!" (`notes/observed/video1-message-log.md`).
+    /// 014! Long range!" (`notes/observed/reference/video1-message-log.md`).
     pub fn sound_contact(&self, c: &SoundContactView) -> String {
         let class = match c.class {
             ContactClass::Warship => self.text(id::WARSHIP, "Warship"),

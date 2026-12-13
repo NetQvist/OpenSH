@@ -1,5 +1,5 @@
 //! The realism (difficulty) switches of `data/Cfg/GameplaySettings.cfg`
-//! (`notes/content/rules-realism.md`): 17 boolean options, four presets and a weight per
+//! (`notes/content/rules/realism.md`): 17 boolean options, four presets and a weight per
 //! option that sums to the realism percentage the menus show.
 //!
 //! [`Realism::default`] is the data's `[Normal]` preset (the menus' default, observed at
@@ -203,7 +203,7 @@ pub struct RealismSettings {
 }
 
 impl Default for RealismSettings {
-    /// The stock presets (`notes/content/rules-realism.md`) and weights.
+    /// The stock presets (`notes/content/rules/realism.md`) and weights.
     fn default() -> Self {
         let hard = {
             let mut r = Realism::realistic();

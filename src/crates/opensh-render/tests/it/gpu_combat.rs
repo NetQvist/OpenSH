@@ -1,5 +1,5 @@
 //! Headless gunfire and air-combat checks (`instructions/testing.md`, tier "gpu";
-//! `documentation/rendering.md`, "Gunfire and air combat"): an empty or cleared frame
+//! `documentation/rendering/gunfire.md`, "Gunfire and air combat"): an empty or cleared frame
 //! leaves the picture byte-identical, events show up, frames are deterministic with no
 //! state between them, a muzzle flash lights its surroundings and expires. Every test
 //! skips cleanly when no GPU adapter is available.

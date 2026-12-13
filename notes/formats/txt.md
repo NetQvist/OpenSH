@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed for structure (every file inspected); Likely for field meaning of the campaign messages |
-| **Provenance** | All 28 `.txt` files (stock 6, OAE 4, GWX 18; one is a 10-byte stub) opened and statistically summarised; no text copied. Comment line in the message files names the columns. Related: `menu-ini.md` covers `*_menu.txt`/`*_help.txt` in depth. |
+| **Provenance** | All 28 `.txt` files (stock 6, OAE 4, GWX 18; one is a 10-byte stub) opened and statistically summarised; no text copied. Comment line in the message files names the columns. Related: `menu-ini/README.md` covers `*_menu.txt`/`*_help.txt` in depth. |
 | **Files** | stock: `Menu/{de,en}_menu.txt`, `Menu/{de,en}_help.txt`, `Campaigns/Campaign/messages_{de,en}.txt`. OAE: `Menu/en_menu.txt`, `Menu/en_help.txt`, `Campaigns/Campaign/messages_en.txt`, `Air/<unit>/<unit>_en.txt` (stub). GWX adds `de/fr` menu and help, `messages_{de,en,fr}.txt`, 7 single-mission brief files (`SingleMissions/<lang>/<Mission>/<Name>.txt`) and two museum stubs `Sea/<unit>/<unit>_fr.txt`. |
 | **OpenSH parser** | `[STRINGS]` files: the shared INI dialect (`cfg.md`); campaign radio messages: `opensh_campaign::radio::parse_messages` (Latin-1, sender stripped, `^`/`\|` line breaks, `...` lines dropped). Other kinds: not yet. |
 
@@ -22,6 +22,6 @@
 - `.txt` mission briefs and French strings exist only in GWX.
 
 ## Open questions
-- Exact escape grammar of menu strings (`\|`, `^`, `%`, backtick codes) - see `menu-ini.md`.
+- Exact escape grammar of menu strings (`\|`, `^`, `%`, backtick codes) - see `menu-ini/README.md`.
 - How campaign message sender/receiver fields (`@FROM@ ^TO^` in the stock header comment) are split at runtime.
 - The `MaxStrings` limit semantic and whether ids above the file maximum are valid.

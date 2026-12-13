@@ -1,7 +1,7 @@
 //! Minefields and anti-submarine nets from the data's `[OrdnanceUnit N]` sections
-//! (`notes/formats/mis.md`): their geometry in the mission frame, and the mines of a field,
+//! (`notes/formats/mis/sections.md`): their geometry in the mission frame, and the mines of a field,
 //! which are never stored but drawn the same way every time from the scenario seed
-//! (`documentation/simulation.md`, "Hazards and aftermath").
+//! (`documentation/simulation/hazards.md`, "Hazards and aftermath").
 //!
 //! A minefield is a band along its waypoints, `Radius` (km, read like the map zones'
 //! radius) wide at each waypoint; a field with one waypoint is a disc of that width. The

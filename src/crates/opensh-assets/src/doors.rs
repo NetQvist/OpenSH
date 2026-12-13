@@ -1,10 +1,10 @@
 //! Torpedo-tube doors of a submarine model: per tube the outer shutter in the hull plating
 //! and the tube's own cap behind it, each with the keyframe track that opens it
-//! (`notes/formats/dat.md`, "Torpedo-tube doors"; `notes/formats/anm.md`, "Tracks on
+//! (`notes/formats/dat/unit-assembly.md`, "Torpedo-tube doors"; `notes/formats/anm.md`, "Tracks on
 //! nodes").
 //!
 //! The boat's same-stem `.sim` lists the tubes in its `wpn_SubTorpedoSys` controller
-//! (`notes/formats/sim.md`): `Tubes[].ext_door` names the shutter node, `Tubes[].door` the
+//! (`notes/formats/sim/README.md`): `Tubes[].ext_door` names the shutter node, `Tubes[].door` the
 //! cap node, in tube order (the bow tubes first). The model's `.dat` drives each of those
 //! nodes with a transform track of its own (no `AnimationObject` binds them,
 //! [`crate::anim::node_tracks_from_scene`]): in every playable boat of the three sets the

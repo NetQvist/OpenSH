@@ -35,7 +35,7 @@ disk clean-up: `build-folders.md`.
   integrates. They use only dependencies already in `[workspace.dependencies]`; if one truly
   needs another, it stops and reports.
 - Agents never write to the data (`assets.md`), test only what they change
-  (`testing.md`), clean up their build folders (`build-folders.md`) and don't commit.
+  (`test-runs.md`), clean up their build folders (`build-folders.md`) and don't commit.
 
 ## Briefs
 - Briefs must be self-contained: goal, exact input paths, the files the agent owns, and the
@@ -52,4 +52,4 @@ disk clean-up: `build-folders.md`.
 ## Verification
 - The main session verifies results (name check, spot checks against the source, overlap
   check for copied text) before reporting or committing; it runs the full suites
-  (`testing.md`) and commits promptly (`git.md`).
+  (`test-runs.md`) and commits promptly (`git.md`).

@@ -1,4 +1,4 @@
-//! Minefields, nets and survivors in the game (`documentation/game.md`, "Hazards"; the
+//! Minefields, nets and survivors in the game (`documentation/game/sea-floor-and-hazards.md`, "Hazards"; the
 //! simulation's side: `opensh_sim::hazards`): the campaign's fields put into a patrol, and
 //! the data's models drawn where the snapshot lists them: mines near the boat, net panels,
 //! lifeboats with their crews and men in the water riding the waves.

@@ -4,7 +4,7 @@
 //! the crew of the career's men); the second patrol ends and the fit stays in the save.
 //!
 //! Saves go to `careers` next to `OPENSH_CONFIG` when that is set (left there for the
-//! headless stills of `documentation/ui.md`), else to a folder under the system temp folder.
+//! headless stills of `documentation/ui/README.md`), else to a folder under the system temp folder.
 
 use std::path::{Path, PathBuf};
 

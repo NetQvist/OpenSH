@@ -221,7 +221,7 @@ pub struct Args {
     #[arg(long, default_value_t = 4_000.0)]
     map_radius: f64,
     /// Weather: clear, partly, overcast, fog, rain, storm or snow (fog, clouds, rain and
-    /// snow; `documentation/rendering.md`, "Weather and night").
+    /// snow; `documentation/rendering/weather.md`, "Weather and night").
     #[arg(long)]
     weather: Option<opensh_render::WeatherPreset>,
     /// Override the weather's fog visibility in metres.
@@ -301,7 +301,7 @@ pub struct Args {
     /// Interior view: depth shown on the gauges, metres.
     #[arg(long, default_value_t = 4.0)]
     depth: f32,
-    /// Crew figures at their stations (`documentation/animation.md`, "Crew figures"): in a
+    /// Crew figures at their stations (`documentation/rendering/animation.md`, "Crew figures"): in a
     /// room (`--interior`) every station; on a boat (`--unit`) the bridge watch and the gun
     /// crews. The men come from the type's first roster.
     #[arg(long)]

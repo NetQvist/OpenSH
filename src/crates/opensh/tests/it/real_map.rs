@@ -355,7 +355,7 @@ fn real_map_chart_coast() {
 }
 
 /// The German Bight as observed (an agent playing the original stock game, 2026-12-12;
-/// `notes/observed/navigation-map.md`): the boat at 7.325 E 54.096 N, the chart at 1024 ×
+/// `notes/observed/ui/navigation-map.md`): the boat at 7.325 E 54.096 N, the chart at 1024 ×
 /// 768 with the boat at (512, 328). Checks the grid's labels at the observed places and the
 /// tools, and writes our shots for the side-by-sides (`tools/local/game/map2/`).
 #[test]

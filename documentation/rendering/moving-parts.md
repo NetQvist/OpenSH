@@ -1,0 +1,112 @@
+# Rendering: gun mounts, control surfaces, torpedo-tube doors, torpedo launches
+
+## Gun mounts
+
+The deck guns and flak of the boats and the ships' guns train and elevate (game side,
+`opensh/src/world/guns.rs`; data: `notes/formats/dat/unit-assembly.md`, "Gun mounts"). The assembled
+model's `Turret`s (`opensh-assets`, from the mounted gun's `wpn_Cannon`/`obj_Turret`) name
+the training node and the elevating node with their limits and speeds; `GunRig::of` turns
+them into the scene instances under each node and the nodes' rest transforms when the
+model loads.
+
+- **Laying** (`GunAims::update`, once per frame before the view): the gun the player looks
+  from at F10/F11 (the one carrying the station's camera dummy) follows the view's bearing
+  and elevation in wall time (also while paused); a mount the simulation has laid on a
+  target (`CombatView::mount_targets`, every unit's mounts in mount order, matched to the
+  model's turrets by gun name and order) trains on the target's bearing and elevates to
+  the range table's elevation for its range, or along the line of sight at an aircraft;
+  every other mount returns to rest. All in simulation time at the data's `Traverse` /
+  `Elevation` speeds (8.8 cm 10°/s, stock 2 cm 180°/s and 90°/s) inside the limits (a
+  limited arc clamps to its nearer edge). Stills (`--screenshot`) lay at once.
+- **Drawing**: `World::draw_list` turns the instances under the training node by
+  `pivot · R_y(−train) · pivot⁻¹` and those under the elevating node additionally by
+  `pivot · R_x(elevation) · pivot⁻¹` (the per-node path of the propellers; nothing is added
+  to `DrawInstance` or the frame). A ship broken in two keeps its guns at rest.
+- **Cameras**: `World::posed_station_eyes` moves the station eyes whose dummies hang under a
+  moving node with it (the gun cameras are children of the gun's body), so the eye rides
+  the gun as it trains and elevates; the view direction stays the station's rest bearing
+  plus the look, level, as observed by an agent playing the original stock game (2026-12-12) (`notes/observed/ui/stations.md`, surfaced bridge, deck gun and flak).
+
+## Control surfaces
+
+Rudders and diving planes turn on the model with the simulation (game side,
+`opensh/src/world/surfaces.rs`; data: `notes/formats/dat/unit-assembly.md`, "Control surfaces").
+`opensh_assets::surfaces` finds each model's surfaces (the unit `.sim`'s `Rudders`,
+`Front_diveplane` and `Rear_diveplane` node lists; a kind the `.sim` lists none of by node
+name) and their hinges (`ControlSurface::{hinge, axis}`: model Y for a rudder, X for a
+plane, through the node origin on the surface's forward half, else a quarter chord aft of
+the leading edge). `SurfaceRig::of` takes each surface's node subtree with its scene
+instances.
+
+- **Source**: `UnitView::rudder` (every ship and boat: the rudder's actual angle,
+  `physics::Helm::rudder`, + = starboard), `UnitView::planes` (`[bow, stern]`, + = rise;
+  `PhysicsState::planes`). The simulation already moves them at its rates, so the
+  renderer does not smooth them. A surface whose system the damage model destroyed stays
+  where the simulation holds it (the rudder stops with no rate; the planes as the dive
+  model keeps them).
+- **Pose**: `World::draw_list` turns the instances about the hinge, `hinge · R(axis, a) ·
+  hinge⁻¹` (the per-node path of the propellers, guns and masts): a rudder at + swings its
+  trailing edge to starboard, bow planes at + put their leading edge up, stern planes at +
+  their trailing edge up. A ship broken in two keeps them at rest.
+- **Checked**: headless stills of the stock VIIC and the OAE XXI at full port, centre and
+  full starboard, seen from below against the surface (the trailing edges swing to
+  starboard at a starboard rudder), and a VIIC hard dive from the side (the dive model's
+  −30° planes).
+- **Not yet**: the bow planes' fold (`UnitView::bow_planes_out`): the VII, IX and II bow
+  planes are one node across both sides with no fold hinge in the data; only the XXI's are
+  split per side. Boats without plane nodes (two midget boats, the XXIII, one coastal boat
+  and one model with a rudder only) show none; two midget boats' rudder nodes have no
+  geometry.
+
+## Torpedo-tube doors
+
+Each tube's outer shutter and cap open and shut on the model with the simulation (game side,
+`opensh/src/world/doors.rs`; data: `notes/formats/dat/unit-assembly.md`, "Torpedo-tube doors").
+`opensh_assets::doors::tube_doors` finds each tube's two door nodes (the unit `.sim`'s
+`wpn_SubTorpedoSys.Tubes[]` names) and their keyframe tracks
+(`anim::node_tracks_from_scene`), the tube's mouth (the cap's middle) and axis (−Z bow, +Z
+stern). `DoorRig::of` takes each door's node subtree with its scene instances.
+
+- **Source**: `UnitView::tube_doors` (tube order, 0 shut .. 1 open; `weapons::Launcher::doors`).
+- **Pose**: the open share is a time on the door's clip (`TubeDoor::time_at`: open × the
+  clip's 5 s), each leaf posed by its track relative to its first key
+  (`DoorLeaf::transform`: `parent · L(t) · L(0)⁻¹ · parent⁻¹`), so the data's shutter swings
+  first and the cap follows. Shut doors are drawn as modelled. A ship broken in two keeps
+  them as modelled.
+- **Checked**: `real_doors` (every tube of every boat of the three sets has both doors; the
+  shut pose is the rest pose, the open pose differs); headless stills of the stock VIIC's
+  bow beside and ahead, shut, open and a four-tube salvo open, and of the stern tube
+  (`tools/local/game/doors/`, local), against the owner's screenshots
+  (`notes/observed/combat/torpedo-camera.md`, "The doors").
+
+## Torpedo launches
+
+A torpedo leaving its tube: a bright patch at the mouth, a puff growing into a burst of
+bubbles, the torpedo coming out slightly upward and a stream of bubbles from its tail back
+to the mouth (`opensh_render::launch`; observed: `notes/observed/combat/torpedo-camera.md`,
+"Opening a tube and firing").
+
+```rust
+renderer.set_launches(Some(&LaunchFrame { launches: &[LaunchVisual {
+    mouth, direction, age, velocity, speed, length, surface, seed,
+}] }));
+```
+
+- **Game side** (`opensh/src/launch.rs`): `record` keeps each `TorpedoFired` event (the
+  effects tracker, for 9 s); `visuals` places each at its tube's mouth on the shooter's model
+  (`World::tube_mouth`) in the render frame, along the tube's axis raised by `LAUNCH_RISE`
+  (6°). The simulation launches the torpedo at once from the bow at its running speed;
+  `adjust_poses` draws it instead coming out of the mouth along the launch path
+  (`launch::travel`: still until 0.65 s, up to speed over 0.3 s) and blends it onto its
+  simulated track between 1.5 and 2.5 s. Only the picture moves.
+- **Particles** (no state; from the age): the patch (to 0.45 s), the burst (56 bubbles
+  born from 0.06 s, thrown 0.4–1.1 m out of the mouth with drag, then rising 0.3 m/s and
+  growing), the stream (45 bubbles a second from the torpedo's tail from 0.65 to 2.2 s,
+  left where the water was). Bubbles fade at the surface. Under the scaled particle
+  density; not indoors.
+- **Values**: every time, size and speed is *our fit* to the observed torpedo-camera
+  pictures (`documentation/open-values.md`). The data's eject particle generator
+  (`eject_effect`) is not read yet.
+- **Checked**: two unit tests (the patch grows into a burst, the stream follows; the
+  torpedo still in the tube until the delay) and a still every 0.25 s for 2 s from ahead of
+  and below the stock VIIC's bow (`tools/local/game/doors/launch_sheet.jpg`, local).

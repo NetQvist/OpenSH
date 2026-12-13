@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| **Status** | Confirmed (stock document); measured against the world and the patrol pools in `notes/content/naval-grid.md` |
+| **Status** | Confirmed (stock document); measured against the world and the patrol pools in `notes/content/world/naval-grid.md` |
 | **Provenance** | Stock install's map image (2834 × 2400 px JPEG, the printed campaign map), viewed 2026-12-11. Facts tabulated; the artwork is not reproduced. |
 
 ## General

@@ -2,7 +2,7 @@
 //! `Type286`, `TypeSG`...; `AI_Sensors.dat` `MaxRange`, `MinSurface`) see a surfaced boat,
 //! or a raised periscope head, out to the range of `air::radar_range` (the aircraft's radar
 //! equation and constants) within the radar horizon. Model in
-//! `documentation/simulation.md`, "Escorts and depth charges".
+//! `documentation/simulation/escorts.md`, "Escorts and depth charges".
 
 use glam::DVec3;
 

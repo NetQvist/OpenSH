@@ -142,7 +142,7 @@ fn real_breakup_merchant_sections() {
 }
 
 /// The observed attack (by an agent playing the original stock game, 2026-12-12,
-/// `notes/observed/sinking.md`): the boat stopped heading north, a stock C2 crossing from
+/// `notes/observed/combat/sinking.md`): the boat stopped heading north, a stock C2 crossing from
 /// west to east at 7 kn about 500 m ahead, one torpedo from tube 1 straight ahead.
 /// The merchant starts at `start_x` metres east of the torpedo's track. Returns the state,
 /// the boat and the merchant.

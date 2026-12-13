@@ -1,4 +1,4 @@
-//! Command-line arguments (`documentation/game.md`, "Running").
+//! Command-line arguments (`documentation/game/running.md`, "Running").
 
 use std::path::PathBuf;
 
@@ -36,7 +36,7 @@ pub struct Args {
     #[arg(long, conflicts_with_all = ["mission", "scenario", "campaign"])]
     pub menu: bool,
     /// Headless: drive the menus first, e.g. "click:4; click:1941; click:0x66000002"
-    /// (`documentation/game.md`, "Front end"); a launched mission then runs for
+    /// (`documentation/game/front-end.md`, "Front end"); a launched mission then runs for
     /// `--seconds`/`--ticks`.
     #[arg(long, conflicts_with_all = ["mission", "scenario", "campaign"])]
     pub menu_script: Option<String>,
@@ -45,7 +45,7 @@ pub struct Args {
     #[arg(long)]
     pub config: Option<PathBuf>,
     /// Campaign patrol: the boat at `--at` on `--date` among the campaign's traffic
-    /// (`documentation/game.md`, "Campaign patrol").
+    /// (`documentation/game/patrols.md`, "Campaign patrol").
     #[arg(long, conflicts_with = "mission")]
     pub campaign: bool,
     /// Campaign start, UTC: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`.
@@ -78,7 +78,7 @@ pub struct Args {
     /// Weather changes forced on simulation time, e.g. "t=0:calm; t=600:fog;
     /// t=3600:storm" (presets calm, clear, partly, overcast, fog, rain, storm, or
     /// `fog,clouds,precip,wind[,heading]` levels); the conditions still follow at their
-    /// rates (`documentation/game.md`, a testing aid).
+    /// rates (`documentation/game/README.md`, a testing aid).
     #[arg(long)]
     pub weather_at: Option<String>,
     /// Headless: simulate this many ticks (20 per second) without a window, then print the
@@ -89,7 +89,7 @@ pub struct Args {
     #[arg(long, conflicts_with = "ticks")]
     pub seconds: Option<f64>,
     /// Scripted orders, e.g. "t=0:telegraph full; t=5:fire 0", headless and in the window
-    /// (on simulation time; see `documentation/game.md`).
+    /// (on simulation time; see `documentation/game/README.md`).
     #[arg(long)]
     pub script: Option<String>,
     /// Headless: render the final state to this image (.png or .jpg) and exit.
@@ -192,7 +192,7 @@ pub struct Args {
     #[arg(long)]
     pub perf_overlay: bool,
     /// Window: write one CSV row of frame timings per frame to this file (a path outside
-    /// the repository; `documentation/game.md`, "Performance overlay").
+    /// the repository; `documentation/game/performance-overlay.md`, "Performance overlay").
     #[arg(long)]
     pub perf_log: Option<PathBuf>,
     /// Headless: show the contact dialog in the screenshot, for a kind (`warship`,

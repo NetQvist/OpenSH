@@ -44,7 +44,7 @@ const ORBIT_DISTANCE: (f32, f32) = (5.0, 20_000.0);
 pub const FREE_HEIGHT: (f64, f64) = (-300.0, 50.0);
 /// Free camera: acceleration of the forward / back movement while the key is held
 /// (m/s², so the distance is `78 t²`; Shift ×5, Ctrl ×0.2). Fitted to the owner's account
-/// (2026-12-13, `notes/observed/external-cameras.md`): 0.2 s still over the fore deck, 0.6 s
+/// (2026-12-13, `notes/observed/presentation/external-cameras.md`): 0.2 s still over the fore deck, 0.6 s
 /// just short of the stem, 0.7 s about a boat's width ahead of it (3 / 28 / 38 m).
 pub const FREE_ACCEL: f64 = 156.0;
 /// Free camera: top speed of the held movement (m/s). *Our choice* (the account has no
@@ -447,7 +447,7 @@ impl View {
 
     /// Moves the free camera by `m` over `seconds` (wall time). The forward / back key
     /// accelerates with the time held ([`free_ramp_distance`]), along the view direction
-    /// (observed: `notes/observed/external-cameras.md`);
+    /// (observed: `notes/observed/presentation/external-cameras.md`);
     /// Home / End move the height smoothly ([`FREE_STEP_HEIGHT`] per [`FREE_STEP_SECONDS`]). A key
     /// released (a call with no movement) resets its ramp.
     pub fn fly(&mut self, m: FreeMove, seconds: f64) {

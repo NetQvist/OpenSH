@@ -1,11 +1,11 @@
 //! Optical attack stations: the attack and observation periscopes, the UZO and the bridge
-//! binoculars (`documentation/game.md`, "Periscope and TDC"; manual:
+//! binoculars (`documentation/game/periscope-and-tdc.md`, "Periscope and TDC"; manual:
 //! `notes/manual/attack-stations.md`, `notes/manual/torpedo-attacks.md`; observed:
-//! `notes/observed/stations.md`).
+//! `notes/observed/ui/stations.md`).
 //!
 //! - **Optics**: zoom levels and field angle come from the data set's camera library
 //!   (`data/Library/Cameras.dat`: `Optical.ZoomLevels` and `CameraParams.AngularAngle` of the
-//!   optic camera nodes; `notes/formats/controllers.md`, `Optical`), read at start
+//!   optic camera nodes; `notes/formats/controllers/dat-cameras.md`, `Optical`), read at start
 //!   ([`crate::profile::read_optics`], set with [`set_optics`]); the stock values below are
 //!   the fallback.
 //! - **Geometry** (ADR 0008): the optic circle is centred and sized by the screen height

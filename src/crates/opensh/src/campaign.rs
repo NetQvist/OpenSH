@@ -1,6 +1,6 @@
-//! Campaign patrol (`--campaign`, `documentation/game.md` "Campaign patrol"): the player's
+//! Campaign patrol (`--campaign`, `documentation/game/patrols.md` "Campaign patrol"): the player's
 //! boat at a place and date among the campaign's traffic (`opensh-campaign`,
-//! `documentation/campaign.md`).
+//! `documentation/campaign/README.md`).
 //!
 //! The scenario starts with the player's boat alone (built by the sim's mission loader,
 //! [`mission::build_scenario`] + [`mission::finish_scenario`], which also fixes the

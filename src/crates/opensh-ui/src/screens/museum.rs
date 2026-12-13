@@ -1,11 +1,11 @@
-//! The MUSEUM (`Page Museum`; `notes/observed/museum.md`, `notes/manual/game-modes-and-menus.md`,
+//! The MUSEUM (`Page Museum`; `notes/observed/ui/museum.md`, `notes/manual/game-modes-and-menus.md`,
 //! "Museum"): the units of the data browsed by Nationality, Category, Class and Versions
 //! (Year), with the unit's museum text in Info and its model in the 3D view above the
 //! lists.
 //!
 //! The catalogue ([`MuseumCatalog::load`]) joins the roster (`data/Roster/<Country>/<Sea|
 //! Submarine|Air>/<Class>.cfg`: `UnitType`, appearance and disappearance dates;
-//! `notes/content/roster.md`) with the unit folders (`data/<Sea|Submarine|Air>/<Folder>/`
+//! `notes/content/units/roster.md`) with the unit folders (`data/<Sea|Submarine|Air>/<Folder>/`
 //! with `<Folder>.cfg` naming the `ClassName` and `<Folder>.dat` the model) and the
 //! class display names (`<root>/<Language>Names.cfg`). A class shows under every roster
 //! folder (country) that lists it and whose unit folder has a model and a museum log
@@ -273,7 +273,7 @@ pub fn info_text(vfs: &Vfs, folder: &str, lang: &str) -> String {
 
 /// The list order of a `UnitType` (lower first). Warships from the largest down, the
 /// auxiliary cruiser (13) and minelayer (12) after the light cruisers (Likely, from the
-/// observed lists, `notes/observed/museum.md`: American escort carriers, destroyers,
+/// observed lists, `notes/observed/ui/museum.md`: American escort carriers, destroyers,
 /// destroyer escorts, then patrol craft; British battleships, fleet carrier, escort carrier,
 /// light cruisers, auxiliary cruiser, destroyers; names in order within a type); other
 /// kinds by their code.

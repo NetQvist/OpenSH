@@ -174,7 +174,7 @@ fn sea_share_fine(relief: &ReliefOverview, sq: &GridSquare) -> f64 {
     f64::from(sea) / f64::from(n * n)
 }
 
-/// The patrol pool squares of every flotilla lie mostly at sea (`notes/content/naval-grid.md`):
+/// The patrol pool squares of every flotilla lie mostly at sea (`notes/content/world/naval-grid.md`):
 /// prints, per data set, the distribution of the sea share of the distinct pool squares that
 /// the grid places (and the use-weighted mean), and the squares less than half at sea.
 #[test]

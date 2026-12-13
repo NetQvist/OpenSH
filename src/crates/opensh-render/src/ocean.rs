@@ -1,5 +1,5 @@
 //! Ocean surface input and its CPU preparation (ADR 0009 "Ocean", ADR 0015 wave model;
-//! `documentation/rendering.md`, "Ocean").
+//! `documentation/rendering/ocean.md`, "Ocean").
 //!
 //! The renderer knows nothing about the wave model: the caller hands it, per frame, the
 //! evaluated grids of each periodic cascade (texel layouts as in `documentation/ocean.md`)
@@ -184,7 +184,7 @@ impl OceanSettings {
 }
 
 /// The sea's colours and reflectance ([`crate::Renderer::set_water_look`];
-/// `documentation/rendering.md`, "Ocean", "Water look"). The game fills it from the data's
+/// `documentation/rendering/ocean.md`, "Ocean", "Water look"). The game fills it from the data's
 /// environment tables by sun altitude and weather (`WaterLightColor`, `WaterDarkColor`,
 /// `FogColor`, and the reflection constants of `EnvData`/`EnvSim`); the default is the
 /// original's open sea at noon as observed.
@@ -211,7 +211,7 @@ pub struct WaterLook {
     pub underwater: UnderwaterLook,
 }
 
-/// Optics of the water volume, per channel R, G, B (`documentation/rendering.md`, "Under
+/// Optics of the water volume, per channel R, G, B (`documentation/rendering/README.md`, "Under
 /// water"): what a view ray through water keeps (`exp(−extinction·d)`), the share of the
 /// extinction that scatters light into the ray (`albedo`), and how daylight fades with
 /// depth (`light_falloff`). The default is clear open-ocean water (history-grade
@@ -329,7 +329,7 @@ impl UnderwaterLook {
 }
 
 impl Default for WaterLook {
-    /// The original's open sea at noon as observed (`notes/observed/environment.md`: steep
+    /// The original's open sea at noon as observed (`notes/observed/presentation/environment.md`: steep
     /// water 36,55,61, the horizon 165,177,187; the dark faces a guess) with water's
     /// reflectance straight down (0.02) and the grazing rise fitted to the same
     /// observations (at most 0.9, exponent 10; Schlick's 5 made the sea at a few hundred
@@ -394,7 +394,7 @@ impl WaterLook {
 /// Weight of the smallest cascade's slopes in the shading normal. The rest of their
 /// variance goes into the glint's roughness, so the short ripples widen the glitter
 /// instead of drawing a fine, high-contrast pattern of dashes over the whole sea (fitted to
-/// the original's soft surface, `notes/observed/environment.md`).
+/// the original's soft surface, `notes/observed/presentation/environment.md`).
 pub(crate) const DETAIL_WEIGHT: f32 = 0.55;
 /// Weight of the middle cascade's slopes in the shading normal (with three or more
 /// cascades); the rest of their variance goes into the glint like [`DETAIL_WEIGHT`]'s.

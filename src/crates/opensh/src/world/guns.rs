@@ -1,5 +1,5 @@
-//! Gun mounts that train and elevate (`documentation/rendering.md`, "Gun mounts";
-//! `notes/formats/dat.md`, "Gun mounts").
+//! Gun mounts that train and elevate (`documentation/rendering/moving-parts.md`, "Gun mounts";
+//! `notes/formats/dat/unit-assembly.md`, "Gun mounts").
 //!
 //! A unit model's [`opensh_assets::Turret`]s name the node that trains (turns about its own
 //! up axis) and the node that elevates (turns about its own across axis). Each frame
@@ -46,7 +46,7 @@ pub struct GunRig {
     train_instances: Vec<usize>,
     barrel_instances: Vec<usize>,
     /// The gun's rest bearing from the bow (rad, clockwise) and elevation (rad): the
-    /// elevating node's forward axis (−z; Likely, see `dat.md`), else the training node's.
+    /// elevating node's forward axis (−z; Likely, see `notes/formats/dat/README.md`), else the training node's.
     rest_yaw: f64,
     rest_elevation: f64,
     /// Training arc (rad from the bow, clockwise; `None` = all round) and speed (rad/s).

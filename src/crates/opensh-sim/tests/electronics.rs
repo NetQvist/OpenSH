@@ -1,5 +1,5 @@
 //! The boat's radar, radar warning receivers and sonar decoys (synthetic scenarios, no
-//! data; `documentation/simulation.md`, "Radar, warning receivers and decoys").
+//! data; `documentation/simulation/sensors.md`, "Radar, warning receivers and decoys").
 
 use glam::DVec3;
 use opensh_sim::air::RadarSet;

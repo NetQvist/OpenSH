@@ -24,9 +24,9 @@ difference is handled.
 2. **Profiles.** `opensh_app::profile::detect(&vfs)` tells the set from characteristic values
    of the merged view (a pack installed as a layer over stock is that pack):
    - deciding signal: the menu layout's `[Settings] SlidingSpeed` — stock 200, OAE 999999,
-     GWX 12000 (`notes/formats/menu-ini.md`);
+     GWX 12000 (`notes/formats/menu-ini/README.md`);
    - confirming signal: `data/Cfg/Main.cfg`, shipped by the packs only
-     (`notes/content/rules-career.md`); agreement gives `Confidence::Confirmed`, otherwise
+     (`notes/content/rules/career.md`); agreement gives `Confidence::Confirmed`, otherwise
      `Likely`;
    - version guess: the first dotted number of menu string 13 (the main menu's motto line),
      where the OAE pack names its version (`1.5`); stock and GWX name none.
@@ -70,7 +70,7 @@ difference is handled.
 4. Document the difference in the note of the format or content area.
 
 **Profile keys** (2026-12-12; the files say why each exists and where its value comes from;
-per pack: `notes/content/oae-behaviour.md`, `gwx-behaviour.md`, from the audited mod-pack
+per pack: `notes/content/mods/oae-behaviour.md`, `notes/content/mods/gwx-behaviour.md`, from the audited mod-pack
 documentation, ADR 0020). A key a profile lacks keeps OpenSH's default, which is stock's.
 
 | Section, key | Meaning | stock | OAE | GWX |
@@ -83,7 +83,7 @@ documentation, ADR 0020). A key a profile lacks keeps OpenSH's default, which is
 | `[TORPEDOES] FailurePeriods` | own impact / magnetic failure rates, `from:impact:magnetic` | (history) | 20/35 %, from 1940-07 10/20 %, from 1942-07 5/10 % | (history; KC values commented) |
 | `[TORPEDOES] WaveDepthFailure` | shallow settings fail in a seaway, failed runs at 25 m | false | true | false |
 | `[TORPEDOES] StormReloadWind`, `StormReloadDepth` | reloads stop from this wind (m/s) unless below this depth (m) | – | 15, 16 | 15, 16 |
-| `[AIR] OxygenModel`, `RenewableFactor`, `BottledFactor` | the air aboard: stock CO2 build-up, or the packs' oxygen with bottles and its duration factors (`simulation.md`, "Supplies") | false (CO2, 40 h) | true, 3.5, 1 | true, 2, 2.5 |
+| `[AIR] OxygenModel`, `RenewableFactor`, `BottledFactor` | the air aboard: stock CO2 build-up, or the packs' oxygen with bottles and its duration factors (`simulation/supplies.md`, "Supplies") | false (CO2, 40 h) | true, 3.5, 1 | true, 2, 2.5 |
 | `[LANGUAGES] DefaultVoice` | speech language when the settings file names none | en | de (German speech only) | de |
 
 The executable resolves them in `opensh::profile` (`CompressionLimits::load`, `load_tuning`)
@@ -96,4 +96,4 @@ and hands plain values down (`opensh_sim::SimState::set_tuning`).
 - Detection costs one small read of two files (milliseconds).
 - The game opens its data with `opensh_app::data::open_layers` (`--mod`, `--profile`;
   `session::open_vfs` is a thin wrapper kept for tests) and takes its time-compression
-  limits and optics from the data set (`documentation/game.md`, "Data profile").
+  limits and optics from the data set (`documentation/game/data-profile.md`, "Data profile").

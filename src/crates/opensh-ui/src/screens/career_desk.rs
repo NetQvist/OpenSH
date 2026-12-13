@@ -1,4 +1,4 @@
-//! The career between patrols (`documentation/ui.md`, "Career office"): the dockyard
+//! The career between patrols (`documentation/ui/README.md`, "Career office"): the dockyard
 //! (`Page Uboat`), the barracks (`Page barracks`) and the log pages (`Page_CareerHist`,
 //! `Page_Awards`, `Page_UboatAces`, `Page_PersFiles`, `Page_Transfer`).
 //!

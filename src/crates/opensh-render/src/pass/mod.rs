@@ -1,4 +1,4 @@
-//! The frame's render passes (`documentation/rendering.md`, "Frame and passes"). Each pass
+//! The frame's render passes (`documentation/rendering/frame.md`, "Frame and passes"). Each pass
 //! owns its bind-group layouts and pipelines and records itself from a [`PassContext`].
 
 /// `frame.wgsl` and `weather.wgsl` followed by shader files in order (WGSL has no

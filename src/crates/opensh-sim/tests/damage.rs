@@ -306,7 +306,7 @@ fn damage_is_deterministic() {
 }
 
 /// Stock-like hulls (dimensions, mass, `gc_height` and `UnitType` as the stock data gives
-/// them; `documentation/physics-review-ships.md`) against the review's sinking-time table.
+/// them; `documentation/simulation/physics-review-ships.md`) against the review's sinking-time table.
 fn stock_like(name: &str) -> UnitClass {
     match name {
         "C2" => typed_class(name, 140.5, 19.5, 7.8, 14_225.0, 102, 6.5),

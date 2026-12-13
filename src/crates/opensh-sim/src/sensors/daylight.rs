@@ -1,6 +1,6 @@
 //! Daylight for the visual sensors (owner: sensors): the light level 0..1 of
 //! [`super::SensorEnvironment::daylight`] from the mission's date and time, the player's
-//! position, the moon and the cloud cover. Model and guesses: `documentation/simulation.md`,
+//! position, the moon and the cloud cover. Model and guesses: `documentation/simulation/sensors.md`,
 //! "Sensors", "Daylight".
 //!
 //! The sun and moon come from `opensh_core::astro::sky_state`, the same call the renderer's

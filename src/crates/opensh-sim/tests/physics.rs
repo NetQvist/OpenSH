@@ -1,5 +1,5 @@
 //! Physics behaviour tests on synthetic classes built from the stock Type VIIC and a stock
-//! cargo-ship's numbers (`notes/content/submarines.md`, `notes/formats/sim.md`).
+//! cargo-ship's numbers (`notes/content/units/submarines.md`, `notes/formats/sim/README.md`).
 
 use std::f64::consts::PI;
 
@@ -199,7 +199,7 @@ fn speed_order_holds_an_exact_speed() {
     assert_eq!(s.physics.helm(id).ordered_speed, None);
 }
 
-/// Planes set pitch (`physics-review-submarine.md` item 1): history's 0.46 m/s at about
+/// Planes set pitch (`documentation/simulation/physics-review-submarine.md` item 1): history's 0.46 m/s at about
 /// 4 kt and 12-15°, almost nothing at 2 kt, nothing at all when stopped and trimmed.
 #[test]
 fn submerged_depth_rate_from_the_planes() {
@@ -256,7 +256,7 @@ fn acceleration_time_is_plausible() {
             assert!(t < 3600.0);
         }
         println!("{name}: 90 % of flank after {t:.0} s");
-        // VIIC: the owner's runs (2026-12-12, `handling-response.md`): 15 kn (88 %) 18 s
+        // VIIC: the owner's runs (2026-12-12, `notes/observed/handling/handling-response.md`): 15 kn (88 %) 18 s
         // after the key in a calm sea, 2.7 s of it the crew's (off here).
         let range = if name == "VIIC" {
             12.0..25.0
@@ -287,7 +287,7 @@ fn stopping_from_flank() {
         assert!(t < 1800.0, "still {} m/s", s.bodies[id.index()].speed);
     }
     println!("VIIC flank to 0.5 kt with engines stopped: {t:.0} s");
-    // The owner's runs (2026-12-12, `handling-response.md`): still 2 kn 150 s after all
+    // The owner's runs (2026-12-12, `notes/observed/handling/handling-response.md`): still 2 kn 150 s after all
     // stop (the surfaced low-speed drag, `model::SURFACED_LOW_SPEED_DRAG`).
     assert!((200.0..600.0).contains(&t), "{t}");
     run(&mut s, &[], 3600.0);
@@ -543,8 +543,8 @@ fn crash_dive() {
         min_pitch.to_degrees()
     );
     // Observed (2026-12-12): periscope depth about 20 s after the order from 10 kt
-    // (`notes/observed/diving.md`; the manual gives 27 s); fully under about 25 s (the
-    // owner's runs, `handling-response.md`).
+    // (`notes/observed/handling/diving.md`; the manual gives 27 s); fully under about 25 s (the
+    // owner's runs, `notes/observed/handling/handling-response.md`).
     assert!((16.0..27.0).contains(&periscope.unwrap()));
     assert!(min_pitch < 0.0 && min_pitch > -vertical::CRASH_PITCH_CAP - 1e-9);
 }
@@ -668,7 +668,7 @@ fn battery_endurance_and_recharge() {
     assert!((5.3..5.7).contains(&full), "{full}");
 }
 
-/// Crash stop (`physics-review-ships.md`, "Surge"): flank, then full astern. Turbines wait
+/// Crash stop (`documentation/simulation/physics-review-ships.md`, "Surge"): flank, then full astern. Turbines wait
 /// 30 s at stop and give half thrust astern; the steam merchant reverses in 10 s with 0.8.
 #[test]
 fn crash_stop_by_machinery() {
@@ -729,7 +729,7 @@ fn crash_stop_by_machinery() {
     );
 }
 
-/// Heel in a hard-over turn from flank (`physics-review-ships.md`: destroyer 6–15° at 30 kt,
+/// Heel in a hard-over turn from flank (`documentation/simulation/physics-review-ships.md`: destroyer 6–15° at 30 kt,
 /// merchant under 3°): the lever `KG − T/2` against the type's GM band.
 #[test]
 fn heel_in_a_hard_over_turn() {
@@ -973,7 +973,7 @@ fn crash_dive_and_periscope_return_angles() {
          {highest:.2} m; fastest pitch change {rate:.2}°/s"
     );
     // Observed (2026-12-12): about 20 s to periscope depth, 11-12° down
-    // (`notes/observed/diving.md`; history 25-35 s, the manual's 27 s).
+    // (`notes/observed/handling/diving.md`; history 25-35 s, the manual's 27 s).
     assert!((16.0..24.0).contains(&periscope), "{periscope}");
     // The planes take the 60 m order 6.5 s after the crew's answer (observed, `orders::PLANES_DELAY`).
     assert!(deepest < 62.0, "caught at {deepest:.2} m");
@@ -1013,7 +1013,7 @@ fn crash_dive_levels_off_at_crash_depth() {
         last.1
     );
     // It levels off at the data's crash depth less the margin (61 m: the owner's runs,
-    // 58-61 m, `notes/observed/handling-response.md`).
+    // 58-61 m, `notes/observed/handling/handling-response.md`).
     let level = vertical::crash_level(&p.depths);
     assert!(deepest < level + 1.5, "{deepest}");
     assert!((last.1 - level).abs() < 0.5);
@@ -1126,7 +1126,7 @@ fn crew_carries_out_orders_after_a_delay() {
 
 // ---------------------------------------------------------------------------------------
 // Observed curves of the stock Type VIIC (observed by an agent playing the original stock
-// game (2026-12-12); `notes/observed/orders.md`, `notes/observed/diving.md`). Times are
+// game (2026-12-12); `notes/observed/handling/orders.md`, `notes/observed/handling/diving.md`). Times are
 // from the key press, so the crew's delays count. The gauges show whole knots, metres and
 // degrees, hence the tolerances.
 
@@ -1169,7 +1169,7 @@ fn check_series(name: &str, times: &[f64], observed: &[f64], model: &[f64], tol:
     }
 }
 
-/// Ahead flank from 1 kt surfaced in a seaway (`orders.md`): nothing for 2.2 s, the
+/// Ahead flank from 1 kt surfaced in a seaway (`notes/observed/handling/orders.md`): nothing for 2.2 s, the
 /// telegraph answered by 3.2 s, 3 kt at 4.3 s, then about a knot a second to 10 kt, 13 kt at
 /// 16.5 s, and 14-16 kt (mean 15.1) from 47 s on, the depth gauge swinging 4-6 m. The same
 /// boat in a calm sea is 1-2 kt faster from 6 s on and makes the data's 17 kt
@@ -1241,7 +1241,7 @@ fn observed_flank_acceleration_surfaced() {
 /// mean 15.1).
 const SEAWAY_WIND: f64 = 11.2;
 
-/// Ahead flank from a complete standstill, surfaced in a calm sea (`orders.md`): 0 kt to
+/// Ahead flank from a complete standstill, surfaced in a calm sea (`notes/observed/handling/orders.md`): 0 kt to
 /// 2.2 s, 1 kt at 3.2 s, about 2 kt/s to 10 kt, 13 kt at 12.8 s, 15 kt at 18.1 s, 16 kt at
 /// 31.5 s and the data's 17 kt from 41.5 s to 203 s.
 #[test]
@@ -1274,7 +1274,7 @@ fn observed_flank_from_rest_calm() {
     assert!(model.iter().all(|&v| v <= 17.0 + 1e-9));
 }
 
-/// Hard to port at flank, then amidships (`orders.md`): the readout still at the old angle
+/// Hard to port at flank, then amidships (`notes/observed/handling/orders.md`): the readout still at the old angle
 /// at 2.6-2.7 s, then about 10°/s, hard over at 40°.
 #[test]
 fn observed_rudder_timing() {
@@ -1284,7 +1284,7 @@ fn observed_rudder_timing() {
     });
     s.physics.set_crew_orders(true);
     let deg = |s: &SimState| -s.physics.helm(id).rudder.to_degrees();
-    // The owner's runs (2026-12-12, `handling-response.md`) put the first movement at
+    // The owner's runs (2026-12-12, `notes/observed/handling/handling-response.md`) put the first movement at
     // 4-5 s (`orders::ACK_HELM` 4 s) where the agent saw 2.7 s: the agent's series is
     // checked for the rate, shifted by the difference.
     let shift = opensh_sim::physics::orders::ACK_HELM - 2.7;
@@ -1308,11 +1308,11 @@ fn observed_rudder_timing() {
     check_series("amidships, °", &times, &observed, &mid, 2.0);
 }
 
-/// Surfacing from periscope depth at 4 kt with all stop (`orders.md`): 12, 12, 9, 6 m at
+/// Surfacing from periscope depth at 4 kt with all stop (`notes/observed/handling/orders.md`): 12, 12, 9, 6 m at
 /// 0-30 s, then riding at 6 m for at least 30 s. The gauge reads the keel (surfaced in calm
 /// water the draught, 4.5 m, shown 5): the freshly surfaced boat of the original rides
 /// about 1-1.5 m lower than that for a minute or more (the owner, 2026-12-13: the datum;
-/// `documentation/simulation.md`, "Depth datum"), ours 0.4 m (the exhaust share).
+/// `documentation/simulation/depth.md`, "Depth datum"), ours 0.4 m (the exhaust share).
 #[test]
 fn observed_surfacing_from_periscope_depth() {
     let p = viic();
@@ -1344,7 +1344,7 @@ fn observed_surfacing_from_periscope_depth() {
     );
 }
 
-/// The agent's run (`diving.md`): surface and ahead full from 12 m at 4 kt (12, 11, 8, 7,
+/// The agent's run (`notes/observed/handling/diving.md`): surface and ahead full from 12 m at 4 kt (12, 11, 8, 7,
 /// 6, 6, 6 m every 10 s), then a crash dive surfaced at 10 kt, then periscope depth from
 /// 58 m. The crash dive starts from the boat the surfacing left, riding low.
 #[test]
@@ -1391,7 +1391,7 @@ fn observed_crash_dive_and_periscope_depth() {
         pitch = pitch.min(s.bodies[id.index()].pitch);
         keel(s)
     });
-    // The flood time is fitted to the owner's runs (2026-12-12, `handling-response.md`:
+    // The flood time is fitted to the owner's runs (2026-12-12, `notes/observed/handling/handling-response.md`:
     // awash about 15 s, fully under about 25 s), which put this agent's run about 3 m
     // ahead of the model from 20 s on.
     check_series("crash dive from 10 kt, m", &times, &observed, &crash, 3.5);
@@ -1399,7 +1399,7 @@ fn observed_crash_dive_and_periscope_depth() {
         10.0, 10.0, 10.0, 9.0, 7.0, 6.0, 6.0, 6.0, 7.0, 7.0, 7.0, 7.0, 7.0,
     ];
     // The observed boat loses way faster as she goes under (6 kt at 25-36 s, open in
-    // `diving.md`); the model only checks that she slows to the submerged flank.
+    // `notes/observed/handling/diving.md`); the model only checks that she slows to the submerged flank.
     for (t, (o, m)) in times.iter().zip(obs_speed.iter().zip(&speeds)) {
         println!("crash dive from 10 kt: t {t:5.1} s observed {o:4.1} kt model {m:5.2} kt");
     }
@@ -1428,7 +1428,7 @@ fn observed_crash_dive_and_periscope_depth() {
     );
     // The observed boat turns about 3 m higher: her crash dive was already levelling off
     // at 58 m (1.0 m/s against 1.2), ours still steers for the data's 70 m until the planes
-    // take the new order (open in `diving.md`). The hold at 13 m against the data's 12 m is
+    // take the new order (open in `notes/observed/handling/diving.md`). The hold at 13 m against the data's 12 m is
     // within the gauge's rounding of an unknown offset (also open).
     check_series(
         "crash dive, then periscope depth, m",
@@ -1441,7 +1441,7 @@ fn observed_crash_dive_and_periscope_depth() {
 }
 
 /// From periscope depth at flank (7.6 kt; the crash dive's flank still rung): dive deep,
-/// hold the depth at 139 m, 5.1 s later surface (`diving.md`). Steady 1.2 m/s down and up;
+/// hold the depth at 139 m, 5.1 s later surface (`notes/observed/handling/diving.md`). Steady 1.2 m/s down and up;
 /// the boat goes on down for about 10 s after the hold order and turns round in about 20 s.
 #[test]
 fn observed_dive_deep_and_surface() {
@@ -1478,7 +1478,7 @@ fn observed_dive_deep_and_surface() {
         &observed,
         &dive,
         // The planes' dead time is fitted to the owner's maintain-depth runs (7.2 s from
-        // the key, `handling-response.md`); this agent's dive started about 2 s later.
+        // the key, `notes/observed/handling/handling-response.md`); this agent's dive started about 2 s later.
         4.5,
     );
     // The hold order ("current depth 139 m") 0.1 s after the last sample.

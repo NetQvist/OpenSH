@@ -1,4 +1,4 @@
-//! Ramming a surfaced boat (`documentation/simulation.md`, "Ramming").
+//! Ramming a surfaced boat (`documentation/simulation/ai.md`, "Ramming").
 //!
 //! Escorts are the ones that come at a surfaced boat (the escort AI, `asw`, calls
 //! [`steer`]); an unarmed merchant rams only opportunistically. The owner's rule of thumb

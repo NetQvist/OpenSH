@@ -1,4 +1,4 @@
-//! The air the crew breathes submerged (`documentation/simulation.md`, "Supplies").
+//! The air the crew breathes submerged (`documentation/simulation/supplies.md`, "Supplies").
 //!
 //! Two models, chosen per data set by the executable (`Tuning::air`, ADR 0019 step 3):
 //! - [`AirModel::Co2`] (stock): CO2 builds up while submerged and is vented on the

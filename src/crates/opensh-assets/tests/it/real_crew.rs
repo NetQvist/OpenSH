@@ -1,5 +1,5 @@
 //! Real-data tests for crew figures (`instructions/testing.md`, group `real_crew`;
-//! `notes/content/interior-and-crew.md`, "Crew stations"; `documentation/animation.md`,
+//! `notes/content/presentation/interior-and-crew.md`, "Crew stations"; `documentation/rendering/animation.md`,
 //! "Crew figures"): every roster's men assemble, every crew socket of the rooms and the
 //! playable boats maps to a station whose clips exist, the body morphs decode into
 //! plausible bodies, the state graphs decode and drive the figures, the face morphs and

@@ -1,4 +1,4 @@
-//! Crew figures on the player's boat (`documentation/animation.md`, "Crew figures"): the
+//! Crew figures on the player's boat (`documentation/rendering/animation.md`, "Crew figures"): the
 //! bridge watch (lookouts and the watch officer at the conning tower's sockets) and the gun
 //! crews (at the gun mounts' sockets, posed by the gun's lay), shown only while the boat is
 //! surfaced, as many as the simulation has men in the bridge, deck-gun and flak

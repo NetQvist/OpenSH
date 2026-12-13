@@ -1,5 +1,5 @@
 //! Real-data tests for interiors (`instructions/testing.md`, group `real_interior`;
-//! `notes/content/interior-and-crew.md`, `documentation/rendering.md` "Interiors").
+//! `notes/content/presentation/interior-and-crew.md`, `documentation/rendering/interiors.md` "Interiors").
 //! Run: `cargo test -p opensh-assets --release --test real_interior -- --ignored --nocapture`
 //! with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set (relative to `src/`).
 

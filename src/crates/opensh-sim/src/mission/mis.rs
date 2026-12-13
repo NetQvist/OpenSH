@@ -1,4 +1,4 @@
-//! The raw content of a `.mis` mission file (`notes/formats/mis.md`): header, scripted
+//! The raw content of a `.mis` mission file (`notes/formats/mis/README.md`): header, scripted
 //! groups, stand-alone units with their waypoints, map zones, objectives, triggers and
 //! events. Values stay in the file's units (knots, degrees, map metres, kilometres);
 //! interpretation happens in the loader ([`super::build_scenario`]) and the mission script
@@ -54,7 +54,7 @@ pub struct MisHeader {
     /// `SeaType` (meaning unknown; 0, 80 or 150).
     pub sea_type: i64,
     /// `FogRand`, `CloudsRand`, `PrecipRand`, `WindRand`: how far each weather item may
-    /// drift from the start, 0..2 (`notes/formats/mis.md`; `crate::weather::Variation`).
+    /// drift from the start, 0..2 (`notes/formats/mis/README.md`; `crate::weather::Variation`).
     pub weather_rand: [i64; 4],
     /// `WeatherRndInterval`: hours between weather changes as written (0..96).
     pub weather_interval_h: f64,
@@ -87,7 +87,7 @@ pub struct MisWaypoint {
 }
 
 /// `CrewRating` of a unit that has none: 3, the value of 80 % of the units
-/// (`notes/formats/mis.md`; *data statistics*).
+/// (`notes/formats/mis/README.md`; *data statistics*).
 pub const DEFAULT_CREW_RATING: i64 = 3;
 
 /// One unit (`[Unit N]` or `[Group N.Unit M]`).
@@ -132,7 +132,7 @@ pub struct MisUnit {
     /// as `Armed`); `None` if absent or empty.
     pub loadout: Option<String>,
     /// `CargoInt`: hold cargo kind (0 freight, 1 ammunition, 2 oil; Likely,
-    /// `notes/content/game-rules.md`); `None` if absent or negative.
+    /// `notes/content/rules/overview.md`); `None` if absent or negative.
     pub cargo_int: Option<i64>,
     /// `CargoExt`: index into `Sea/CargoDef.cfg` (deck cargo); `None` if absent or negative.
     pub cargo_ext: Option<i64>,
@@ -188,7 +188,7 @@ pub enum ObjectiveKind {
 }
 
 /// `TonnageType` of tonnage objectives and triggers: 0 any ship, 1 merchants, 2 warships
-/// (*Likely*, from the tonnages the missions ask for: `notes/content/game-rules.md`).
+/// (*Likely*, from the tonnages the missions ask for: `notes/content/rules/overview.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TonnageType {
     /// 0 (and any other value): every ship and boat.
@@ -220,7 +220,7 @@ pub struct MisObjective {
     /// The goal.
     pub kind: ObjectiveKind,
     /// `ObjType`: 0 primary, 1 secondary, 2 hidden, 3 bonus (shown when completed;
-    /// *Likely*, `notes/formats/mis.md`).
+    /// *Likely*, `notes/formats/mis/README.md`).
     pub importance: i64,
     /// `RenownAwarded` on completion.
     pub renown: f64,

@@ -1,0 +1,248 @@
+# Weapons
+
+## Weapons
+
+Module `weapons` (`src/crates/opensh-sim/src/weapons/`: `mod.rs` table, orders and tick;
+`run.rs` torpedo motion and hull test; `pattern.rs` run programmes; `load.rs` data).
+Straight runners, FaT ladder and LuT zig-zag patterns, and acoustic homing (see
+"Programmes" below). Values marked *(guess)* are not in the data, the manual or history;
+history for this section: `notes/history/torpedoes.md` (data vs history differences there:
+G7a ranges, gyro limit 135° vs 90°, depth dial 25 m vs 12–15 m; the data wins).
+
+**Data.** Torpedo classes are the `amun_Torpedo` controllers (and the wrappers
+`amun_FaTorpedo`, `amun_LuTorpedo`, `amun_AcousticTorpedo`) of `data/Library/Torpedo.sim`,
+named after their target node in `Torpedo.dat` minus the library prefix (`G7a_TI`,
+`G7e_TII`, ...); `type` is the `[TORPEDO_TYPEn]` / loadout index. `Speeds[]` = (knots,
+metres) per speed setting, `max_turn_angle` = largest gyro angle, `max_dive_angle` = depth
+change slope, `depth` = default depth, `Detonating.impulse` = warhead strength. Every set
+has 11 classes, types 0..10 (stock: impulse 2000, gyro 135°; OAE: 3000, 135°; GWX: 2000,
+90°, single speed for the FaT I and LuT I). Submarine fits (`load_submarine_fit(vfs, unit
+or ClassName, year)`): tube count, `Rooms.*.load_time` and `External.*.xfer_time` from
+`wpn_SubTorpedoSys` in the unit `.sim`; bow/stern tubes and the default load of the year
+from `Basic.cfg` `[SUBMARINE_AMMOn]` (version found as the `[SUBMARINEt]` `Name<k>` the
+`ClassName` ends with); `ForeResExtra` counts as bow-room reserve. Launch depth
+(`TorpLaunchMaxDepth`) and hull dimensions come from `physics` params. Stock VIIC 1940:
+4 bow + 1 stern tube loaded (G7a/G7e), reserve 6 + 1, external 1 + 1. Mod-only AI boats
+without `wpn_SubTorpedoSys` get no fit.
+
+**Tubes.** A fit is registered per submarine class name (`WeaponsState::register_fit`)
+before spawning; `on_spawn` copies it. Tube indices: bow tubes first, then stern tubes.
+With the weapons page's "Auto Loading" switch on (the start: the original reloads by
+itself at the default settings, observed) a fired tube reloads from its own room's store,
+taking the torpedo in the **last filled place** whatever its type (so the bow room's extra
+places empty first; observed by an agent playing the original stock game, 2026-12-12; see
+"Stores and moves"); with it off the tube stays empty until the player drags a torpedo in. A
+reload takes
+`load_time` *(data)* × 60 s *(fitted: stock 1.32 → 79 s with a fresh crew, the large late boat's 0.35
+→ 21 s)* at the torpedo room's crew level, and 6 times as long with `RealisticReload` on
+(`weapons::REALISTIC_RELOAD_FACTOR`). The room's speed by efficiency level is
+`EfficiencyLevel::reload_speed`: High 1, Normal 2/3, Minimal 1/3, None 0 (nobody in the
+room: no reload). So the stock medium boat reloads a tube in 120 s at a Normal crew with the
+switch off (*observation*, `notes/observed/combat/sinking.md`: two tubes fired together reported
+ready after about 2 and 4 min; the anchor) and in about 8 min fresh, 12 min Normal, 24 min
+Minimal with it on (the owner, 2026-12-12, from play: fresh about 8 min, a tired room about
+12, a badly undermanned one about 24; the large late boat about 3.5 min). Fatigue and a
+short crew lower the level (the men's effect, `1 − CoefFatigue·fatigue` each, against the
+`[COMPARTMENT]` thresholds, see "Crew"), so they lengthen the reload. Each room reloads one
+tube at a time, oldest first, and the bow and stern rooms work at the same time (observed
+with the switch off; confirmed for the switch on by the owner, 2026-12-12, from play);
+`TubeView::reload_seconds` includes the wait.
+
+**Stores and moves** (`weapons::stores`; `Command::Weapons(WeaponsCommand)`). Each store is
+a row of places from the `Basic.cfg` counts (`StoreSlots`: `ForeResIntern`, `ForeResExtra`,
+`AftResIntern`, `ForeResExtern`, `AftResExtern`, *data*); the bow room's extra places
+(`ForeResExtra`, the page's red "Extra Reserves": torpedoes under the forward room's floor
+plates) are the **last places of the bow room's store**, loaded like the others (same reload
+time and crew); the yearly entries fill them too (stock: 2 on the VII and IX types, 0 on
+the II and XXI). Observed by an agent playing the original stock game (2026-12-12): a tube
+reloaded by itself takes the last filled place; a torpedo pulled out of a tube goes to the
+**first free place** (normal racks before the red ones); red places get no special
+treatment on the page. `WeaponsCommand::AutoLoading(bool)` sets the switch (on: empty tubes
+start reloading at once). `WeaponsCommand::Move { from, to }` (`StorePlace`: tube, bow/stern
+store, bow/stern deck group, and the index) is a drag (`move_torpedo`); a refusal emits
+`TorpedoMoveRefused { unit, reason }` (`TransferRefusal`; the game says "Transfer not
+possible!", string 721, except for a drop on a loaded tube, which just springs back).
+Rules (the owner, 2026-12-12, from play, and the observation above):
+- **In port** (`stores::set_in_port`): anything, at once (not set by the game yet: the sim
+  has no port state).
+- **Same room, at sea**, also submerged: store → empty tube and tube → tube take one reload
+  time in the room's queue (one tube at a time per room); tube → store (unloading, to swap a
+  type) takes one reload time and is refused while the tube is at work (`Busy`) or the store
+  has no place left (`NoRoom`; places promised to torpedoes on their way count as taken);
+  store ↔ store places swap **at once**, red and normal alike, even during an attack; a drop
+  on a loaded or working tube is refused (`Occupied`).
+- **Bow ↔ stern**: never at sea (`OtherRoom`), the deck groups included (each group serves
+  its own room).
+- **Deck containers** ↔ their room's store (a container torpedo comes below whenever the
+  room has a free place, a red one included; a store torpedo goes up to a free container):
+  only surfaced (`NotSurfaced`), with no hostile ship, aircraft or surfaced boat held within
+  `DECK_WORK_ENEMY_RANGE` *(guess 10 km)* (`EnemyNear`) and in a reasonable sea (`RoughSea`:
+  the wind above the boat's `StormConditions` wind, see "Guns"; without that data a
+  significant wave height above `TRANSFER_MAX_WAVE_HEIGHT`, *guess 1 m*). Whether weather
+  blocks the move or only the crew's will is not known; OpenSH refuses and pauses. One torpedo
+  at a time per boat (`Busy`), taking the transfer time of `weapons::load`
+  (`xfer_time` *(data: 6.6 on every boat)* × 60 s = 6.6 min, 40 min with `RealisticReload`: the
+  owner, 2026-12-12, from play: about 6½ and 40 min; at the normal rate whatever the crew,
+  *guess*); the work pauses while deck work is not
+  allowed. Containers never go straight into a tube or among
+  themselves (`NotAllowed`). `weapons::start_transfer(state, unit, stern)` moves the first
+  container torpedo of a group (API kept for tests).
+Snapshot: `StoresView` (places as `Option<type index>`, `fore_extra`, `auto_loading`,
+`transfer`). Tests: `tests/weapons.rs` `deck_transfer_*`, `auto_loading_*`, `moves_*`,
+`a_refused_move_is_reported`, `deck_containers_*`; real data `tests/real_weapons_page.rs`.
+
+**Fire.** `Command::Fire` succeeds if the tube is loaded and the boat's keel depth ≤
+`TorpLaunchMaxDepth` (VIIC 20 m). The torpedo is spawned (kind `Torpedo`, its class added
+to `SimState::classes` at the first shot) at the bow (stern) end of the hull, 3 m below the
+boat's reference point *(guess)*, heading along the boat (stern tubes: reversed), and runs
+at the set speed. The gyro angle (course − launch heading; for a stern tube measured from
+the reversed heading, so a stern shot at a target ahead needs nearly 180° and ends on the
+reversed heading ± the limit) is clamped to ±`max_turn_angle` *(data)*;
+the depth setting to 3..25 m (manual: 3 m minimum running depth, 0-25 m dial). Events:
+`TorpedoFired`.
+
+**Run.** Per tick in 4 fixed sub-steps: turn toward the gyro course at `speed / 35 m`
+*(observed turn radius: a 75° gyro angle turned within about 3 s at 30 kn on a small arc
+close to the boat, by an agent playing the original stock game (2026-12-13),
+`notes/observed/combat/torpedo-camera.md`; the data has no torpedo turn rate; was a 100 m guess)*,
+change depth at most along `max_dive_angle`, move along the
+heading; the last step is shortened so the run ends exactly at the setting's range
+(`TorpedoRanOut`, `alive = false`; run time = range / speed, e.g. 12 500 m at 30 kn =
+810 s).
+
+**Hits.** Each sub-step's swept segment is tested against every live ship and submarine
+as an oriented box around its reference point (waterline centre): ±length/2, ±beam/2,
+from `draught` below to `draught` above *(guess)*; target pitch and roll are ignored. A
+torpedo set deeper than the draught passes under the impact pistol (see "Pistols and
+failures" for the magnetic pistol).
+The earliest contact counts. Before 150 m of run *(historical: notes/history/torpedoes.md;
+arming impeller issued to U-boats; the data and manual give none)* the shooter cannot be hit and any other contact is a `TorpedoDud`. An armed
+contact is a `TorpedoDud` with the dated chance of "Pistols and failures" below (the data
+has the `DudTorpedoes` switch but no rate) or the flat `WeaponsConfig::dud_chance`
+(default 0), otherwise `TorpedoHit` plus `Explosion { strength: impulse }` at the contact
+point.
+
+**Programmes** (`weapons::pattern`, chosen at launch by `weapons::program` from the class's
+guidance and the shooter's TDC pattern dials, `PatternSettings`; also for plain
+`Command::Fire` orders). After the gyro turn the torpedo steers by its programme; turns use
+the gyro circle (`TURN_RADIUS`, 35 m, observed) in the programmed direction.
+- *Straight* (`amun_Torpedo`): hold the gyro course.
+- *Ladder* (FaT, `amun_FaTorpedo`; manual p. 52): straight run, then a 180° turn to the
+  chosen side, a leg, a 180° turn to the other side, and so on until the range is spent. The
+  rungs lie along the gyro course and the ladder advances one turn diameter (200 m) per turn
+  to the side of the first turn. Leg = the data's `Ladder[].leg_length` nearest the
+  setting (stock/OAE 800 or 1600 m, GWX 870 or 1570 m; default the first). The data gives
+  the FaT II the same ladder; the manual describes a circle for it *(data wins; to observe)*.
+- *Zig-zag* (LuT, `amun_LuTorpedo`; our model of the manual's dials Straight Run, Second
+  Gyro Angle, Pattern Leg, Pattern Angle, p. 20, which it does not define): after the
+  straight run, legs alternate between `base + angle` and `base − angle` (first to the
+  chosen side), so the pattern advances along `base` = launch heading + second gyro angle;
+  turns between legs go through `base`. Angle 90° gives a ladder across `base`. Defaults:
+  leg 800 m *(guess: the FaT data's short leg; the LuT data has no leg)*, angle 90° *(guess)*,
+  second gyro 0.
+- *Homing* (`amun_AcousticTorpedo`; manual p. 52): after the class's `straight_run`
+  (data: 300 m in every set) the seeker steers straight at the target it hears best. A ship
+  is heard within a 30° half-angle cone *(guess)* around the heading, out to 500 m *(guess)*
+  × min(1, speed / 12 kt) (manual: practical only against targets doing 12–15 kt; noise
+  modelled by speed alone, so a stopped ship is silent); best = largest ratio of that range
+  to the distance. The shooter counts once the torpedo is armed (manual: the seeker may
+  acquire the firing boat). No decoys yet. The acoustic classes are 1943+ in `Basic.cfg`
+  (`notes/content/rules/boats.md`), outside the 1940 slice; implemented behind the class
+  type.
+- Straight run (FaT, LuT): the TDC dial; automatic (dial unset) = the TDC solution's run
+  distance, so the pattern starts where the torpedo would have met the target (manual: the
+  run is set to carry the torpedo into the convoy); without a solution or for plain fire
+  orders the class's `straight_run` (LuT data: 2500 m) or 1000 m *(guess)*. Clamped to the
+  speed setting's range.
+
+**Tube doors.** Each tube has an outer door (`weapons::Door { open, travel, hold }`,
+saved with the tube): `travel` 0 shut .. 1 open moves at 1 / `DOOR_SECONDS` (5 s, *data*:
+the model's door clip, `notes/formats/dat/README.md`) towards open while the door is ordered open
+or held. `WeaponsCommand::TubeDoor { tube, open }` (the attack panel's `Q` / `W`, every tube
+of the salvo selection at once: the owner, 2026-12-13, screenshots) orders it; an open order
+for a tube being reloaded is ignored. A shot does not wait for the door (`auto_open` is true
+in every set's data; the launch is not delayed): it orders the door open and holds it for
+`EJECT_SECONDS` (1.2 s, *data* `eject_time`). A reload shuts it (`open` cleared); the
+shutting takes the same 5 s *(guess: the clip played back)*. `UnitView::tube_doors` carries
+the shares (`Launcher::doors`) for the model's doors.
+
+**Launch depth.** With the keel below the class's `TorpLaunchMaxDepth`
+(`depths.torpedo_launch`, *data*: II 16 m, VII and IX 20 m, XXI 50 m) a shot and an order to
+open a door are refused: `SimEventKind::OrderRefused { reason: CrewRefusal::TooDeepToLaunch }`,
+the weapons officer's "Too deep to launch torpedoes, sir!" (`en_menu.txt` 4527) with his
+voiced clip (the owner, 2026-12-13, screenshot). Shutting is always allowed; a torpedo's
+running depth is its own setting.
+
+**To measure black-box in the original:** dud and premature rates with `DudTorpedoes`
+per year and pistol, the magnetic sensing depth below the keel and the under-keel damage,
+whether torpedoes run deep, circular runners, how far away AI ships see a wake and how
+they evade; torpedo speed and run time per setting (check
+that range/speed holds), gyro turn radius, arming distance (shortest range that still
+detonates), tube reload time per boat (and with `RealisticReload` off), transfer time from
+external containers, dud rate with `DudTorpedoes` on, the minimum running depth, the depth
+a torpedo leaves the tube at, the launch-depth limit, and whether a torpedo set just below
+the keel hits with the impact pistol; pattern geometry (FaT turn size and leg lengths on the
+attack map, FaT II circle or ladder, what the LuT dials do); seeker range, cone, the speed
+a target must make to be heard, and whether the seeker can acquire the firing boat.
+
+**Pistols and failures** (`weapons::reliability`; manual pp. 20, 41, 51; history
+`notes/history/torpedoes.md`). The TDC's pistol setting (`Pistol::Impact` / `Magnetic`,
+now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
+(`Shot::pistol`, `TorpedoRun::pistol`; plain `Command::Fire` takes the TDC's).
+- *Magnetic + impact*: once armed, a working magnetic pistol fires when the torpedo ends a
+  sub-step under a hull box, at most `MAGNETIC_RANGE` = 2.5 m below the keel *(guess;
+  manual: set draught + 1–2 m, too deep and the field is not sensed)*: `TorpedoHit` +
+  `TorpedoUnderKeel` + `Explosion { impulse × UNDER_KEEL_FACTOR }` (3 *(guess; manual: an
+  under-keel hit vents the whole blast and can sink a battleship)*; the damage model takes
+  the explosion's charge, so it breaks ships up to about 32 000 t, and a ship with keel data
+  by her keel: 450 effect units at the keel box, `damage::keel`). A contact still fires
+  the impact part.
+- *Failures* with a mission date (`WeaponsConfig::date`, `YYYYMMDD`; `None` = no dated
+  failures). The stock data has the `DudTorpedoes` switch but no rates, angle limits or
+  sea-state sensitivity, so the model is the owner's (2026-12-12): no special 1939-41
+  penalty; early torpedoes stay unreliable until 1943-07-01, then improve in one step. With
+  the switch **off** the failure rates are a quarter (`OPTION_OFF_SCALE`,
+  `Reliability::scaled`); depth error and circular runs are unchanged. Rolled at launch from
+  the seed, the tick and the torpedo (`launch_faults`, `Faults`), per period
+  (`reliability::reliability(date, propulsion)`):
+
+  | Rate | Before 1943-07-01 | From 1943-07-01 | Source |
+  |---|---|---|---|
+  | Impact, hit within 40 degrees of square | 1/100 | 1/100 | owner |
+  | Impact, 40-70 degrees off square | 1/3 | 1/20 | owner |
+  | Impact, more than 70 degrees off square | always (bounces) | always | owner |
+  | Magnetic premature, calm sea | 2 % | 1 % | owner: "rarely" *(figure guess)* |
+  | Magnetic premature, heavy sea (H_s of 5 m and more) | 50 % | 10 % | owner: "a good share", "far steadier" *(figures guess)*; linear between |
+  | Magnetic fails to sense | 10 % | 5 % | *guess* |
+  | Depth error | +1.8 m: electric to 1942-02-09, steam to 1940-08-01 | none | history [C], [W] |
+
+  `impact_dud_chance(square, middle, angle)` bands by the angle off square (90 degrees minus
+  the track-to-hull angle); `premature_chance(r, H_s)` interpolates calm to heavy sea. A
+  premature fires uniformly between the arming distance and the solution's run
+  (`TorpedoPremature` + `Explosion` at the torpedo, which still damages a ship close by). The depth error adds to
+  the set depth (so a G7e set at draught + 1.5 m passes under the magnetic range until
+  1942: the historical "running deep"). A circular runner (0.5 % per shot *(guess)*) turns
+  at its full rate from 75 m of run (`TorpedoCircling`) and can hit the boat that fired it
+  once armed. `WeaponsConfig::dud_chance` adds a flat dud chance on top (tests, mods).
+  A data set's own rates (`Tuning::torpedo.failure_periods`, profile key
+  `[TORPEDOES] FailurePeriods`; OAE: 20/35 %, from July 1940 10/20 %, from July 1942 5/10 % (the pack's patch settings file, owner, 2026-12-12; the patch's own defaults 25/15, 10/10, 3/2 are GWX's optional values),
+  mod-pack documentation (clean-room rewrite, `oae/hsie-patch-v16b1`)) replace the impact-dud and magnetic-failure columns
+  (`dated_reliability`; they replace the middle impact band and the sense failure, the
+  quarter applies after). With `WaveDepthFailure` (OAE) a torpedo set shallower than
+  0.4 × wind (m, wind in m/s) fails with a chance of 98 % at or above wind / 4, falling
+  linearly to 0 at 0.4 × wind (the period rates act through the pistols), and then runs at
+  25 m (`wave_depth_fault`; `tuning::TorpedoTuning::wave_failure_chance`).
+- *Wakes* (`weapons::wake`): `TorpedoParams::propulsion` from the designation (`G7a` steam,
+  `G7e`/`G7es` electric, `G7ut` turbine; data names; manual: steam highly visible, electric
+  essentially wakeless). `wake::sighted_torpedoes(state, ship)` lists the running steam or
+  turbine torpedoes a live ship (or surfaced boat) sees within `wake_range` = 1500 m
+  *(guess)* × (0.2 + 0.8 daylight) × (1 − H_s / 4 m), capped by the visibility, with the
+  closest approach, its time and a `threat` flag (passes within half the hull length +
+  30 m); `wake::comb_course` is the turn that combs the track. The AI helmsmen comb the
+  nearest threatening wake they see ("AI").
+
+**Open:** decoys and seeker search patterns;
+external reserve transfer
+(surfaced only); torpedo model path is the
+whole library `.dat` (`UnitClass::model`), the torpedo's root node name is the class name
+suffix; no event for a refused fire order.

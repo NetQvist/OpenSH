@@ -1,6 +1,6 @@
 //! Visual detection and contacts (owner: damage/sensors). Model, numbers and what is a
-//! guess: `documentation/simulation.md`, section "Sensors"; data: `notes/content/rules-sim.md`
-//! (`Sim.cfg` `[Visual]`, `Contacts.cfg`), `notes/content/rules-sensors.md` (`Sensors.cfg`).
+//! guess: `documentation/simulation/sensors.md`, section "Sensors"; data: `notes/content/rules/sim.md`
+//! (`Sim.cfg` `[Visual]`, `Contacts.cfg`), `notes/content/rules/sensors.md` (`Sensors.cfg`).
 //!
 //! Every live ship and submarine observes every other unit each tick. A target inside the
 //! observer's effective visual range builds up detection progress at the rate 1/t, with
@@ -74,14 +74,14 @@ pub const MERCHANT_PERISCOPE_LOOKOUT: f64 = 0.5;
 /// target), and taken as still in sight in between: a contact leaving sight is noticed up to
 /// 0.2 s late, against the 60 s it is kept out of sight (`Contacts.cfg`). Contacts being
 /// gained are evaluated every tick, so detection times are unchanged. Performance only
-/// (`documentation/simulation.md`, "Performance").
+/// (`documentation/simulation/core.md`, "Performance").
 pub const HELD_RECHECK_TICKS: u64 = 5;
 
 /// Time (s) over which an interrupted detection's full progress fades away. *Guess.*
 pub const PROGRESS_FADE: f64 = 60.0;
 /// The light a hull above the water (a ship, a surfaced boat) is seen by at night, at
 /// least: its silhouette against the night sky's horizon. *Fit* to the observation (by an
-/// agent playing the original stock game, 2026-12-12; `documentation/simulation.md`,
+/// agent playing the original stock game, 2026-12-12; `documentation/simulation/README.md`,
 /// "Escorts at night"): on a clear, calm, moonless night destroyers sighted a surfaced
 /// Type VIIC coming at 9–10 kn at about 2.3 km within a minute (and the boat's watch
 /// reported the ships at long range), which the stock light factors give only at this

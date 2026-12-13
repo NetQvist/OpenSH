@@ -2,7 +2,7 @@
 //! decode every controller of every container file of the data sets named by `OPENSH_DATA`,
 //! `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`. Ignored by default; run with
 //! `cargo test -p opensh-formats --release --test real_controllers -- --ignored --nocapture`.
-//! Expected counts come from `notes/formats/controllers.md` ("Verification").
+//! Expected counts come from `notes/formats/controllers/overview.md` ("Verification").
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};

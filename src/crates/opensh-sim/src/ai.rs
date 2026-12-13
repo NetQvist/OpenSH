@@ -1,4 +1,4 @@
-//! AI helmsmen (owner: mission; design in `documentation/simulation.md`, "AI").
+//! AI helmsmen (owner: mission; design in `documentation/simulation/README.md`, "AI").
 //!
 //! A helmsman steers one AI unit along a [`Route`]: it gives course and speed orders
 //! through the normal [`Order`] path (exactly like the player), so physics treats AI and

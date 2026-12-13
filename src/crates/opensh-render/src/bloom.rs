@@ -1,4 +1,4 @@
-//! Bloom settings and chain sizing (`documentation/rendering.md`, "Bloom"). The passes are
+//! Bloom settings and chain sizing (`documentation/rendering/lighting.md`, "Bloom"). The passes are
 //! `shaders/bloom.wgsl`; the renderer records them between the forward and tonemap passes.
 
 /// Bloom quality. `strength == 0` (or `levels == 0`) turns bloom off (no passes at all).

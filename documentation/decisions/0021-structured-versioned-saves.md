@@ -5,7 +5,7 @@
 **Context:** The original game's saves are not documented here and are not a model:
 OpenSH saves must not be memory dumps (raw structs, pointers, padding, layouts that change
 with the build). OpenSH already writes a career save as a text file in the shared INI
-dialect with a `Format` key (`documentation/campaign.md`, "Career save file"); a newer
+dialect with a `Format` key (`documentation/campaign/careers.md`, "Career save file"); a newer
 `Format` is refused. Mid-patrol saves (the running simulation, the map drawings, the
 messages) do not exist yet. Saves outlive builds: a player's career must keep loading
 after the engine changes.

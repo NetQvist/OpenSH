@@ -1,5 +1,5 @@
 //! First and later opens of every station after a mission has loaded
-//! (`documentation/ui.md`, "Preloading"): the loading screen preloads what the stations
+//! (`documentation/ui/gpu-backend.md`, "Preloading"): the loading screen preloads what the stations
 //! show, so the first switch to a station costs about what a later one does.
 //!
 //! `real_stations_preloaded` checks that a switch loads nothing after the mission has

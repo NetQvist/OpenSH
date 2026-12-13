@@ -1,16 +1,16 @@
 //! The keel and the break sections of a ship, from the data (owner: damage).
 //!
-//! - `data/Zones.cfg` (`notes/content/rules-damage-zones.md`): the zones whose `Category` is
+//! - `data/Zones.cfg` (`notes/content/rules/damage-zones.md`): the zones whose `Category` is
 //!   `Keel` (the merchants', escorts', small merchants' keel zones), with their `HitPoints`,
 //!   `Multiplier` and `Critical Chance`.
 //! - The unit's `.zon` (`notes/formats/zon.md`): the `…ZonesCtrl` boxes of those zones,
 //!   placed in model space (engine frame, metres: +X starboard, +Y up, −Z bow) through the
 //!   paired `.dat`'s node chain.
-//! - The `.dat`'s hidden hull halves `<hull>_F` and `<hull>_B` (`notes/formats/dat.md`,
+//! - The `.dat`'s hidden hull halves `<hull>_F` and `<hull>_B` (`notes/formats/dat/unit-assembly.md`,
 //!   "Hidden hull halves"): the sections a broken hull falls into; the keel boxes hang
 //!   under them.
 //!
-//! The break rule ([`KeelState::load`], `documentation/simulation.md`, "Damage"): a
+//! The break rule ([`KeelState::load`], `documentation/simulation/damage.md`, "Damage"): a
 //! hit's effect on a keel box (the damage model's falloff from the box: full within the
 //! contact radius; converted to the data's effect units, one torpedo = 150), times the
 //! zone's `Multiplier`, against the zone's `HitPoints`; the hits on a box add up (the hit
@@ -217,7 +217,7 @@ impl KeelData {
 }
 
 /// Seconds from the hit that breaks a keel to the loss of the ship. Observed by an agent
-/// playing the original stock game (2026-12-12, `notes/observed/sinking.md`): a C2 hit
+/// playing the original stock game (2026-12-12, `notes/observed/combat/sinking.md`): a C2 hit
 /// amidships by one torpedo was broken in two, "Enemy Unit Destroyed", within about 2 s
 /// of the impact.
 pub const BREAK_LOSS_DELAY: f64 = 2.0;

@@ -1,4 +1,4 @@
-//! `--gunfire`: a gun action on screen (`documentation/rendering.md`, "Gunfire and air
+//! `--gunfire`: a gun action on screen (`documentation/rendering/README.md`, "Gunfire and air
 //! combat"): the unit fires its deck gun at a ship off the bow and light flak at a patrol
 //! aircraft, which flies over, is hit, trails smoke, falls and crashes into the sea, while
 //! a bomber's stick falls near the ship. The clock (`--time`, running in the window)

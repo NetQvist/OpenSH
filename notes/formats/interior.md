@@ -3,12 +3,12 @@
 | | |
 |-|-|
 | **Status** | Container and records Confirmed (parsed); meanings Likely or Unknown as marked; the main views and the needle motion Confirmed against observation |
-| **Provenance** | Byte inspection of `data/Interior/*/` and `data/Library/Cameras.dat` in `assets/{stock,oae,gwx}` through the OpenSH parsers (survey tests `real_interior_survey`, `real_interior_light_map_uvs`, 2026-12-12); renders of every room compared with screenshots of the command room (forward view, second spot) and the radio room observed by an agent playing the original stock game (2026-12-12), and with `notes/observed/interior.md`. No community documentation. |
-| **Files** | `data/Interior/<folder><type>/<folder><type>_{CR,CT,RR}.{dat,sim,cam}` (+ `.dsd` for CR) for types 2, 7, 9, 21; `data/Library/Cameras.dat`. Catalogue: [interior-and-crew.md](../content/interior-and-crew.md). |
+| **Provenance** | Byte inspection of `data/Interior/*/` and `data/Library/Cameras.dat` in `assets/{stock,oae,gwx}` through the OpenSH parsers (survey tests `real_interior_survey`, `real_interior_light_map_uvs`, 2026-12-12); renders of every room compared with screenshots of the command room (forward view, second spot) and the radio room observed by an agent playing the original stock game (2026-12-12), and with `notes/observed/presentation/interior.md`. No community documentation. |
+| **Files** | `data/Interior/<folder><type>/<folder><type>_{CR,CT,RR}.{dat,sim,cam}` (+ `.dsd` for CR) for types 2, 7, 9, 21; `data/Library/Cameras.dat`. Catalogue: [notes/content/presentation/interior-and-crew.md](../content/presentation/interior-and-crew.md). |
 | **OpenSH parser** | `opensh-assets::interior` (loading), `opensh-render::interior` (drawing) |
 
-Containers, nodes and controller trees: [dat.md](dat.md), [controllers.md](controllers.md),
-[sim.md](sim.md), [cam.md](cam.md).
+Containers, nodes and controller trees: [dat/README.md](dat/README.md), [controllers/README.md](controllers/README.md),
+[sim/README.md](sim/README.md), [cam.md](cam.md).
 
 ## Rooms
 | Room | Suffix | Stock | OAE | GWX |
@@ -44,7 +44,7 @@ effect, not drawn as a mesh) mark where lamps are; `Halo_m_01..` are small quads
 white lamp glass. `Bec_*` indicator bulbs have `SelfColor`.
 
 ## Materials
-Texture flags (dat.md): bit 0 = the texture has alpha; bits 8–11 a blend field. Interior glass
+Texture flags (dat/README.md): bit 0 = the texture has alpha; bits 8–11 a blend field. Interior glass
 (`Geamuri_M`, `BRk_GLASS`) has `0x8539` (alpha, field 5), halos `0x891D` (field 9); light-mapped
 opaque walls `0x821C` (field 2). OpenSH blends fields 5 and 9 when the texture has alpha
 (Likely).

@@ -1,0 +1,36 @@
+# Rendering
+
+Design of `opensh-render` (library) and `opensh-viewer` (thin executable). Rules:
+`instructions/rendering.md`; direction: ADR 0001 (wgpu, Vulkan first), 0006 (headless),
+0008 (aspect ratios), 0009 (modern renderer), 0011 (engine frame, dependencies).
+
+Status: **v2** — forward HDR renderer with one sun, cascaded sun shadow maps, a physically
+based sky (atmosphere) as background with matching daylight, a spectral ocean surface with
+wakes, effect particles (explosions, water columns, smoke, fire), hemispheric ambient, MSAA,
+bloom, histogram auto-exposure, ACES tonemap, offscreen readback and window output sharing one drawing path.
+
+## Files
+
+| File | Covers | Read when |
+|------|--------|-----------|
+| `frame.md` | Conventions, scene API, frame and passes, secondary view. | Read first when touching the renderer, the scene API or pass order. |
+| `ocean.md` | Rendering the ocean surface (the wave model itself is `documentation/ocean.md`). | changing how the sea is drawn. |
+| `terrain.md` | Terrain rendering. | changing land drawing. |
+| `under-water.md` | Under water: the water volume and its optics. | touching the submerged view. |
+| `effects.md` | Effects: input, wakes, Kelvin waves, particles, quality, cost. | changing wakes or explosions, smoke, water columns, fire. |
+| `hulls-in-water.md` | Hulls in the water: the sea deforms round the hulls. | changing how hulls meet the sea. |
+| `propeller-wash.md` | Propeller wash. | changing screw wash. |
+| `interiors.md` | Interiors: rooms, dials, interior camera and frame. | changing interior rendering. |
+| `animation.md` | Keyframe clips from controller tracks, poses, binding to model nodes, viewer playback. | touching model animation. |
+| `sinking.md` | Sinking ships. | changing how ships go down visually. |
+| `moving-parts.md` | Gun mounts, control surfaces, torpedo-tube doors, torpedo launches. | animating a model part or a torpedo launch. |
+| `periscope.md` | Periscope masts and the eyepiece. | changing periscope raise/lower or the optic overlay. |
+| `gunfire.md` | Gunfire and air combat visuals. | changing muzzle flashes, tracers, shells, aircraft fire. |
+| `lighting.md` | Shadows, bloom, exposure. | changing lighting or tonemapping. |
+| `sky.md` | Sky: physically based clear-sky atmosphere. | changing the sky. |
+| `weather.md` | Weather and night: API, mission keys, shading, values, cost, viewer. | changing rain, fog, clouds or night. |
+| `gpu.md` | Backends and adapters, GPU memory, GPU timing. | choosing backends or measuring GPU cost. |
+| `screenshots.md` | Headless screenshots and their command lines. | making a render image from the command line. |
+| `ui-backend.md` | The 2D interface drawn by the renderer. | changing how UI draw lists reach the GPU. |
+| `tests.md` | Rendering tests. | adding or running renderer tests. |
+| `adr-0009-path.md` | Path to ADR 0009 (modern renderer). | planning renderer milestones. |

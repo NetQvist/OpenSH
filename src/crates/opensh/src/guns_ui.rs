@@ -1,4 +1,4 @@
-//! The player's guns (`documentation/game.md`, "Guns"): gun orders from keys, the HUD's
+//! The player's guns (`documentation/game/README.md`, "Guns"): gun orders from keys, the HUD's
 //! watch-officer orders and scripts become `Command::Guns` (`opensh_sim::guns`), and the
 //! gun page's ammunition shows the station's state.
 //!

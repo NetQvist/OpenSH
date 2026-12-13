@@ -1,4 +1,4 @@
-//! Cost of the secondary view (`documentation/rendering.md`, "Secondary view"): frame
+//! Cost of the secondary view (`documentation/rendering/frame.md`, "Secondary view"): frame
 //! time at 1920×1080 with the sea and the demo scene, without and with an event-camera
 //! sized secondary view (the layout's 228×150 at 1080 lines: 321×211). `#[ignore]`; run
 //! with `cargo test -p opensh-render --release --test stress_secondary -- --ignored

@@ -1,4 +1,4 @@
-//! The loading screen between the menus and a mission (`documentation/game.md`, "Front
+//! The loading screen between the menus and a mission (`documentation/game/README.md`, "Front
 //! end"): the mission's loading picture with the progress bar filling, drawn with the 2D
 //! interface.
 //!
@@ -10,7 +10,7 @@
 //! wide and short) and the result is cached per picture; the stock position is the fallback.
 //! Frames on the 1024×768 canvas, inside rectangle x, y, w, h (`notes/formats/cfg.md`):
 //! stock (59, 690, 555, 14), OAE (59, 378, 532, 36), GWX (57, 686, 535, 21); the observed
-//! loading screens (`notes/observed/loading-screens.md`) show a thin outlined bar with a
+//! loading screens (`notes/observed/ui/loading-screens.md`) show a thin outlined bar with a
 //! dark red fill growing from the left, no text. OpenSH fills the inside of the frame; the
 //! picture is placed like a stock screen page
 //! (ADR 0008: uniform scale, centred, sides extended).

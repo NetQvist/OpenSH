@@ -1,4 +1,4 @@
-//! The sea floor for the simulation (`documentation/game.md`, "Sea floor"): the world
+//! The sea floor for the simulation (`documentation/game/sea-floor-and-hazards.md`, "Sea floor"): the world
 //! relief under the units, as the drawn terrain shapes it (`opensh_world::tiles::height_at`
 //! through `opensh_app::harbour::TerrainGround`, so the floor the boat touches is the floor
 //! the player sees), handed to the simulation as its `SeabedSource`; and the officers' line

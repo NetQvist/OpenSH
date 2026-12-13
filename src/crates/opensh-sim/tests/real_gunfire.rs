@@ -2,7 +2,7 @@
 //! destroyer escorts, cfg `UnitType` 3–4) stopped broadside 900 m from a surfaced, stopped
 //! Type VIIC, firing for up to two minutes. Each mount's rounds are counted and checked
 //! against the most its data allows (`wpn_Cannon` `recoil_time`, `clip_size`,
-//! `reload_time`; `documentation/simulation.md`, "Guns"); fittings that fire nothing (the
+//! `reload_time`; `documentation/simulation/guns.md`, "Guns"); fittings that fire nothing (the
 //! mods' directors, range finders and torpedo-tube props, mounts without a shell) must stay
 //! silent. Prints rounds per minute per weapon per ship. `#[ignore]`; roots from
 //! `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` (relative roots resolved against
@@ -50,7 +50,7 @@ const SECONDS: f64 = 120.0;
 /// rounds `round_interval` apart, a clip's reload between clips, plus one clip (the first
 /// is loaded at the start).
 /// The longest time one ready-use load takes under the rate model (the owner,
-/// 2026-12-13, `notes/observed/flak.md`): its rounds `round_interval` apart, the reload, and
+/// 2026-12-13, `notes/observed/combat/flak.md`): its rounds `round_interval` apart, the reload, and
 /// the crew's longest pause before each volley of at most `VOLLEY_MAX` rounds (`wait`, the
 /// set's `Max fire wait`, times the green crew's factor).
 fn longest_cycle(g: &GunParams, wait: f64) -> f64 {
@@ -338,7 +338,7 @@ fn engage(
     (state.guns.ai, mounts, rounds, held)
 }
 
-/// The owner, 2026-12-13 (`notes/observed/flak.md`): light flak opens fire at
+/// The owner, 2026-12-13 (`notes/observed/combat/flak.md`): light flak opens fire at
 /// `[AI AA guns] Max fire range` (stock 1 km, OAE 2.5 km, GWX 3.5 km) at a surfaced boat as
 /// at aircraft, main guns at `[AI Cannons] Max fire range` (6 / 20 / 31 km); spread 5° and
 /// the longest pause between flak bursts 7 / 4 / 6 s. Per set: the block as read, and the

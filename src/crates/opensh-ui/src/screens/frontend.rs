@@ -1,5 +1,5 @@
-//! The front-end flow on the original pages (`notes/observed/front-end-menus.md`,
-//! `career-menus.md`): main menu → single mission sub-menu → single missions (list,
+//! The front-end flow on the original pages (`notes/observed/ui/front-end-menus.md`,
+//! `notes/observed/career/career-menus.md`): main menu → single mission sub-menu → single missions (list,
 //! briefing, boat, realism) → start; options with language, video and sound pages; the
 //! difficulty (realism) page; credits; quit confirmation. The Naval Academy is in
 //! [`super::academy`], the career set-up in [`super::career`], the museum in
@@ -341,7 +341,7 @@ impl SingleMissions {
             cx.state.set_scroll(b, 0);
         }
         // Boat choices: the mission's class from its configuration year to the mission
-        // year (ours; the original's rule is open, `front-end-menus.md`).
+        // year (ours; the original's rule is open, `notes/observed/ui/front-end-menus.md`).
         self.boats.clear();
         if let Some(class) = &m.player_class {
             let to = m.date.0.max(1939);

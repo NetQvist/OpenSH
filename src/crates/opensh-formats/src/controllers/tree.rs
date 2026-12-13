@@ -1,4 +1,4 @@
-//! Property-tree decoder (`notes/formats/controllers.md`, "Property-tree grammar"): strict
+//! Property-tree decoder (`notes/formats/controllers/overview.md`, "Property-tree grammar"): strict
 //! against the schema where one exists, heuristic (the note's decision aids) elsewhere.
 
 use super::schema::{Leaf, Shape, Word, schemas};

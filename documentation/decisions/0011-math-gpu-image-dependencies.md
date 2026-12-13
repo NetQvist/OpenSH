@@ -19,7 +19,7 @@ GPL-3-compatible (ADR 0002).
 
 - Versions live in `[workspace.dependencies]` (`src/Cargo.toml`).
 - Engine-internal frame: **right-handed, +Y up, metres**. The original's left-handed
-  10 m-unit frame (`notes/formats/dat.md`) is converted once, in `opensh-assets`, by
+  10 m-unit frame (`notes/formats/dat/README.md`) is converted once, in `opensh-assets`, by
   `p_engine = (10x, 10y, −10z)` and `M_engine = C·M_orig·C⁻¹` with `C = diag(10, 10, −10)`.
   The mirror flips the sign of cross products, so the original outward normal
   `(v2 − v0) × (v1 − v0)` becomes `(v1 − v0) × (v2 − v0)` in the engine frame: with the

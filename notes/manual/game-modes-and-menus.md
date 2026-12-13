@@ -45,7 +45,7 @@ The manual does not show the Main Menu screen itself; the modes it names:
 |------|---------|----------|
 | Naval Academy | Five tutorials, each playable as *training* or *exam*. | below |
 | Single Missions | Individual missions and historical scenarios, including user-made ones. | below |
-| Mission Editor | Separate executable, not part of the game front end. | below, `mission-editor-*.md` |
+| Mission Editor | Separate executable, not part of the game front end. | below, `mission-editor/*.md` |
 | Career | Dynamic campaign. | `career.md` |
 | Multiplayer | LAN and online sessions. | below |
 | Museum | Viewer for the aircraft, ships and submarines in the game. | below |
@@ -121,7 +121,7 @@ Screenshot (p. 6), Single Missions screen:
   mission from scratch or edit the **campaign data** of the dynamic campaign.
 - Warning: back up anything edited, since bad edits can leave the install unusable.
 - Its full documentation is a separate document on the game disc (covered in
-  `mission-editor-overview.md` and the other `mission-editor-*.md` files).
+  `mission-editor/overview.md` and the other `mission-editor/*.md` files).
 - Where the mission generator is reached in single-player is **not stated**; the only
   described use is the multiplayer host setup (below). Open question.
 
@@ -134,7 +134,7 @@ Screenshot (p. 6), Mission Editor (a Windows desktop application, not a game scr
   (one expanded, showing many unit classes).
 - A modal properties dialog over the map's left side (group name, leader unit, speed and
   heading, waypoint button, entry and exit date/time fields, spawn-probability style fields,
-  OK/Cancel). Field labels are mostly illegible; see `mission-editor-interface.md` for the
+  OK/Cancel). Field labels are mostly illegible; see `mission-editor/interface.md` for the
   authoritative description.
 
 ### Multiplayer (p. 11)

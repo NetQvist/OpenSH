@@ -1,4 +1,4 @@
-//! Sonar decoys (`documentation/simulation.md`, "Radar, warning receivers and decoys"):
+//! Sonar decoys (`documentation/simulation/sensors.md`, "Radar, warning receivers and decoys"):
 //! a boat fitted with a decoy type (`Sensors.sim` `amun_Bold` + `wpn_BoldsLauncher`,
 //! `sensors::library`) ejects one astern on the player's order; the decoy hangs at the depth it
 //! was launched at and gives active sonar an echo of its `surface` for its `life_time`.

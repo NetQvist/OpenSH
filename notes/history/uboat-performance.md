@@ -55,7 +55,7 @@
 
 ## Compared with the data
 
-Data values (`../content/submarines.md`) win; history only fills values the data lacks.
+Data values (`../content/units/submarines.md`) win; history only fills values the data lacks.
 
 - **Used by OpenSH** (no data value): hard-over rudder 32°, rudder rate 32° in 7.3 s,
   turning circles 270 m at full and 230 m at slow and the times to the reciprocal heading
@@ -68,4 +68,4 @@ Data values (`../content/submarines.md`) win; history only fills values the data
 - Model differences: submerged turning circles use the surfaced calibration (about 230 m at
   7.6 kt vs history 280 m at AK to 180 m at KF). Submerged depth change: the model gives the
   historical 0.46 m/s at 3 kt (0.54 m/s at 4 kt, 0.69 m/s at standard 6.1 kt); the source
-  states no speed, so the model is kept (`documentation/simulation.md`, physics).
+  states no speed, so the model is kept (`documentation/simulation/physics.md`, physics).

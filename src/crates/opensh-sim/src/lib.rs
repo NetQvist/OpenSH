@@ -1,4 +1,4 @@
-//! OpenSH simulation core (ADR 0016, design: `documentation/simulation.md`).
+//! OpenSH simulation core (ADR 0016, design: `documentation/simulation/README.md`).
 //!
 //! Deterministic and headless: a fixed step of 1/20 s counted in integer ticks
 //! ([`time`]), all state in [`SimState`] (dense tables indexed by [`UnitId`]), player and

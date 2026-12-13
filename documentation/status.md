@@ -16,13 +16,13 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
   `opensh-vfs`, `opensh-formats` (INI dialect, TGA, container, scene records, controllers
   12328/12328 strict, fonts, BFD, sound table) and `opensh-inspect`.
 - `opensh-assets`: all 64 stock ship/submarine units build (meshes, materials, `.eqp`
-  mounting, paint schemes), node animation clips (`animation.md`), interiors.
+  mounting, paint schemes), node animation clips (`rendering/animation.md`), interiors.
 
 ### World and terrain
 - ADR 0014 coordinates; terrain database, coastlines, sea regions (`world.md`); astronomy
   (`astronomy.md`); wave model (`ocean.md`). Land, coasts and harbours are in the game.
 
-### Rendering (`rendering.md`)
+### Rendering (`rendering/README.md`)
 - wgpu/Vulkan HDR forward renderer with a frame graph, cascaded shadows, physical sky,
   bloom, auto-exposure; ocean surface with glint, whitecaps and foam; underwater view.
 - Weather and night sky (fog, clouds, rain, wind spray); the weather changes over missions and
@@ -31,7 +31,7 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
 - Effects: wakes and propeller wash, torpedo tracks, explosions, smoke, fire and burning oil,
   gunfire and air combat, debris, sinking ships and aircraft.
 
-### Simulation (`simulation.md`, ADR 0016)
+### Simulation (`simulation/README.md`, ADR 0016)
 - 20 Hz deterministic core: physics (telegraph, steering, diving, battery, snorkel, wave
   motion, per-type stability and heel), collisions and ramming, AI helmsmen with collision
   avoidance, add/remove unit groups at run time.
@@ -48,14 +48,14 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
   missions and campaign patrols, drawn from the data's models; sunk ships put out drifting
   lifeboats and men in the water in OAE and GWX (no models in stock); crew reports.
 
-### Campaign (`campaign.md`)
+### Campaign (`campaign/README.md`)
 - `opensh-campaign` places traffic in time and space; convoy patrols and air patrols;
   mission loadouts; the living world in a patrol: air sessions flown, shore batteries, flak
   firing (`opensh-sim` `land`), ships' and shore searchlights sweeping on a boat spotted at
   night (`searchlight`), contact reports by HQ and shadowing boats,
   intercept orders with wolfpacks, docking at U-tankers, supply ships and ports.
 
-### UI, front end and game (`ui.md`, `game.md`)
+### UI, front end and game (`ui/README.md`, `game/README.md`)
 - `opensh-ui` draws the original 2D screens from the layout file; the original HUD and
   every station page bound to game state; slide-out panels; recognition book.
 - `opensh` starts in the original main menu: loading screen, in-game menu, settings file,
@@ -76,7 +76,7 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
 - Game wiring: interiors on F2/Shift+F2/F9, the attack plot, pattern dials and damage page in
   the HUD, the new crew reports and voice lines, star shells and hedgehogs, AI torpedo
   evasion, `--mod`/`--profile` with the data's compression limits and optics.
-- The crew aboard (`animation.md` "Crew figures", `ui.md` "Crew page"): the figures react
+- The crew aboard (`rendering/animation.md` "Crew figures", `ui/hud.md` "Crew page"): the figures react
   to alarms, charges (submerged and surfaced), hits and misses of the boat's torpedoes and
   the player's eye on them; faces show fatigue and low morale; officers' mouths follow
   their lines, and the equipment, flooding and rough-sea reports now speak; men are dragged
@@ -85,8 +85,8 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
   officer's bonus counts at the guns (officer + one man work the deck gun); officers moved
   off their posts grey out their portraits and their orders are refused ("No officer at
   helms station!"), as are fire orders to uncrewed guns.
-- Mod-pack behaviour (ADR 0020 documents): surveys `notes/content/oae-behaviour.md` and
-  `gwx-behaviour.md`; simulation tuning per data set (`opensh_sim::tuning`, profile keys in
+- Mod-pack behaviour (ADR 0020 documents): surveys `notes/content/mods/oae-behaviour.md` and
+  `notes/content/mods/gwx-behaviour.md`; simulation tuning per data set (`opensh_sim::tuning`, profile keys in
   ADR 0019): attention caps, depth-charge disturbance (OAE from its data), equipment repair
   ×60 (OAE, GWX), OAE torpedo failure periods and wave-depth failures, storm reload stop,
   OAE deaf hydrophone on the snorkel. Larger pack features (air model, officers' range
@@ -98,7 +98,7 @@ Last reviewed 2026-12-12. Details live in the linked docs; this page is the over
   refused in danger. Not yet: career patrols, the message log and notepad.
 
 ## Next up
-- Career between patrols (`campaign.md` "Between patrols"): the U-boat page buys boats,
+- Career between patrols (`campaign/careers.md` "Between patrols"): the U-boat page buys boats,
   towers, guns, torpedoes and systems for renown by date, boat and flotilla; the fit goes
   on the next patrol's boat (snorkel, sonar, radar, warning receiver, decoys) and the
   torpedo load into its tubes; the barracks enlist, dismiss, promote and decorate the

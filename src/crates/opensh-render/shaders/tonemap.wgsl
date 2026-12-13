@@ -1,4 +1,4 @@
-// Tonemap pass: HDR (resolved, linear) → display (documentation/rendering.md).
+// Tonemap pass: HDR (resolved, linear) → display (documentation/rendering/README.md).
 //
 // Bloom mixed in (energy-conserving), exposure (manual, times the auto-exposure), then the ACES filmic fit by Stephen Hill (RRT+ODT approximation with the
 // sRGB ↔ ACEScg input/output matrices), output linear for an *_srgb target, or encoded to

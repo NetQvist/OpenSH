@@ -1,4 +1,4 @@
-//! The item tree of the layout file in canvas coordinates (`notes/formats/menu-ini.md`).
+//! The item tree of the layout file in canvas coordinates (`notes/formats/menu-ini/items.md`).
 //!
 //! Turns the file-level [`MenuLayout`] into a tree (ItemID/ParentID are authoritative, the
 //! section headers are ignored), finds each page's reference canvas and converts the stored
@@ -121,7 +121,7 @@ pub struct UiTree {
 }
 
 /// Right edges beyond this (canvas pixels) only occur on 1920-wide pages: stock's widest
-/// item ends at 1115 (`menu-ini.md`).
+/// item ends at 1115 (`notes/formats/menu-ini/README.md`).
 const WIDE_RIGHT_EDGE: f32 = 1180.0;
 /// Items wider than this only occur on 1920-wide pages (stock's widest is 1024).
 const WIDE_WIDTH: f32 = 1100.0;

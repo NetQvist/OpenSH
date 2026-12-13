@@ -1,4 +1,4 @@
-//! Texture resolution and caching (`notes/formats/dat.md`, "External texture lookup").
+//! Texture resolution and caching (`notes/formats/dat/README.md`, "External texture lookup").
 //!
 //! A material names a bare `.tga` file. Lookup order: the texture embedded right after the
 //! material; the model's own folder; `data/Textures/TNormal/tex/`; `data/Textures/TLowRes/tex/`;
@@ -102,7 +102,7 @@ impl TextureLibrary {
             return self.decode_cached(source, name, || Some(bytes.to_vec()));
         }
         // The name as stored, then without blanks round its stem (a mod iceberg names
-        // `iceberg .tga`, the file is `iceberg.tga`; `dat.md`, "External texture lookup").
+        // `iceberg .tga`, the file is `iceberg.tga`; `notes/formats/dat/README.md`, "External texture lookup").
         let tidy = tidy_name(name);
         let names = std::iter::once(name).chain(tidy.as_deref().filter(|t| *t != name));
         for candidate in names {

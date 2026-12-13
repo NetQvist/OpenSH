@@ -49,7 +49,7 @@ fn real_assets_type_viic_unit() {
         cache.textures.missing(),
         t.elapsed()
     );
-    // dat.md: hull 6.74 units long (67 m), bow at original +Z = engine −Z.
+    // notes/formats/dat/README.md: hull 6.74 units long (67 m), bow at original +Z = engine −Z.
     let length = hi.z - lo.z;
     assert!((60.0..80.0).contains(&length), "length {length} m");
     assert!(lo.z < -30.0 && hi.z > 25.0, "bow/stern extents {lo} {hi}");

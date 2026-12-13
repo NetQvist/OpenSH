@@ -1,5 +1,5 @@
-//! Rudders and diving planes that turn with the simulation (`documentation/rendering.md`,
-//! "Control surfaces"; data: `notes/formats/dat.md`, "Control surfaces").
+//! Rudders and diving planes that turn with the simulation (`documentation/rendering/moving-parts.md`,
+//! "Control surfaces"; data: `notes/formats/dat/unit-assembly.md`, "Control surfaces").
 //!
 //! The surfaces and their hinges come from the model ([`opensh_assets::surfaces`]: the
 //! unit's `.sim` lists, else the node names). Each frame a surface turns about its hinge by

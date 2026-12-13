@@ -8,7 +8,7 @@
 | **OpenSH parser** | `opensh-formats::ini` — lenient, records strict-grammar deviations as warnings; finds exactly the 47 non-strict files of the table below (stock 15, OAE 15, GWX 17; test `real_ini_all_files`) |
 
 Companion notes: `eqp.md`, `sns.md`, `log.md`, `ini.md`, `txt.md`. UI layout/strings are documented in
-`menu-ini.md` (another agent's note).
+`menu-ini/README.md` (another agent's note).
 
 ## The shared INI dialect (applies to .cfg, .eqp, .sns, .ini, .log, and the `[STRINGS]` .txt files)
 
@@ -226,7 +226,7 @@ Likely (from names and `notes/manual/career.md`).
 | `Terrain/Locations.cfg` | `[Config]` (`MinBuildingTerrainHeight`, `MaxBuildingSlope`), `[Location N]`: `Long`, `Lat` (degrees), `Heading` (0-360), `OnLand` (true/false), `FileName` (model/city object name), `ShowOnMap`, `LocationName`. Counts: stock 209, OAE 740, GWX 747 locations; one `Lat` in each OAE/GWX file is out of range/garbage (3.7e7) |
 | `Env/Env.cfg` | `[Environment]` sea-type image size 4320x2160, `LandIDX=255`, `SeaTypesNo`; `[SeaInfo01]` (`StartDate`/`EndDate` `MMDD`, `SeaInfName=SeaInf.raw`, `Compressed=NO`), `[EnvColors]`, `[SkyColors]` (`SeaType<NN>=<file>.dat`, NN = 00/80/150 = Atlantic/Mediterranean/Arctic by file name) |
 | `Sound/Music/music.cfg` | `[GENERAL]` (`CertainityTime`, `MinDuration`, `FadeTime`), `[STATES]` (`States=8`, `State1..8` names BEGIN NORMAL BATTLE TENSION HIGH TENSION VICTORY DEFEAT JOY), one section per state with `Tracks=n`, `Track1..n=<file>.ogg` (OAE/GWX trim to few tracks) |
-| `Museum/Media.cfg`, `NavalAcademy/**/Media.cfg`, `SingleMissions/<lang>/<Mission>/Media.cfg` | `[Loading]`: `Map=<tga>` (loading screen map image: `museum.tga`, `map.tga`, `SingleMissions.tga`), optional `Path=x,y x,y ...` (route markers, usually commented out) and `EndZone=` | loading screen description (see `notes/observed/loading-screens.md`) |
+| `Museum/Media.cfg`, `NavalAcademy/**/Media.cfg`, `SingleMissions/<lang>/<Mission>/Media.cfg` | `[Loading]`: `Map=<tga>` (loading screen map image: `museum.tga`, `map.tga`, `SingleMissions.tga`), optional `Path=x,y x,y ...` (route markers, usually commented out) and `EndZone=` | loading screen description (see `notes/observed/ui/loading-screens.md`) |
 
 Loading pictures (`data/Menu/Loading/`, stock, from the bytes): `SingleMissions.tga` and
 `museum.tga` are 1024x1024 16-bit (1 alpha bit, clear in every pixel sampled), `Intro.tga`
@@ -246,7 +246,7 @@ scaled by 1440/1024):
 | GWX | `museum` | 210, 688, 581, 20 (translucent over the picture, inside luma 28-32) |
 | GWX | `intro` | 302, 676, 412, 20 |
 
-The frame matches the bar observed in the owner's screenshots of the original (2026-12-11, `loading-screens.md`). Likely: the engine draws the
+The frame matches the bar observed in the owner's screenshots of the original (2026-12-11, `notes/observed/ui/loading-screens.md`). Likely: the engine draws the
 picture opaque and fills the inside of that frame (the fill length may be capped by the
 frame; GWX's is shorter than stock's). OpenSH finds the frame per picture
 (`detect_frame`) and fills its inside; `crates/opensh/src/loading.rs`, real-data test
@@ -261,7 +261,7 @@ ids), `Nb`/`GunIdx`. Sections: `[A<n>] [M<n>] [S<n>] [Z<n>]` gun icons per boat,
 gadgets, `[Dial<n>]` (`Name`, `Type`, `Dial`/`CrtVal`/`NewVal` hex ids, `DialVal`/`RealVal` min,max pairs, `Circular`, `Cmd`, `SndList`),
 `[Map<n>]` (`MapId`, `Position`, `Resolution`, `MajorSqrs`, `ZoomLevels`, ... ), `[Pattern<n>]` (`Name`, `Command`, `File`), `[Cursor N]`
 (`Name`, `XO`, `YO` hot spot). Duplicated keys occur in 8 stock menu files (copy slips). Layout semantics belong to
-`menu-ini.md`.
+`menu-ini/README.md`.
 
 ## Stock vs OAE vs GWX
 - **Sizes**: cfg 575 / 2487 / 2287. The large growth is `Roster` (365 / 2095 / 1810 files: per-country,
@@ -292,5 +292,5 @@ gadgets, `[Dial<n>]` (`Name`, `Type`, `Dial`/`CrtVal`/`NewVal` hex ids, `DialVal
 - Meaning of the `Basic.cfg` id ranges 1260-1305 (look like string-table ids in `*_menu.txt`: to verify against `txt.md`).
 - `Flotilla.cfg` monthly tables (`Jan0000`, `TN_NNN`): row/column meaning.
 - ~~Whether `Message_*.cfg` sound names resolve to files under `Sound/`~~: they do, as
-  `Sound/Speech*/<set>/<Role>_<Mood>_<name>.ogg` (`notes/content/sound-and-voice.md`; parser
+  `Sound/Speech*/<set>/<Role>_<Mood>_<name>.ogg` (`notes/content/presentation/sound-and-voice.md`; parser
   `opensh_audio::speech::MessageTable`).

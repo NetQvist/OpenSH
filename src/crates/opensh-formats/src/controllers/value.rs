@@ -1,4 +1,4 @@
-//! Decoded property-tree values and typed access (`notes/formats/controllers.md`).
+//! Decoded property-tree values and typed access (`notes/formats/controllers/README.md`).
 
 use crate::container::ObjectId;
 
@@ -226,7 +226,7 @@ impl Value {
     }
 
     /// The strings of a list of strings, including empty elements (the unit classes put a
-    /// one-byte empty element in some lists, `controllers.md`).
+    /// one-byte empty element in some lists, `notes/formats/controllers/README.md`).
     pub fn as_strings(&self) -> Option<impl Iterator<Item = &str>> {
         let elems = self.as_array()?;
         elems

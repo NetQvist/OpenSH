@@ -1,4 +1,4 @@
-//! The event camera's window from the data's layout (`documentation/game.md`, "Event
+//! The event camera's window from the data's layout (`documentation/game/event-camera.md`, "Event
 //! camera"). The picture fills the window's frame exactly, on each data set's canvas: on
 //! stock the `Event cam` group (= its `Border`) where the original shows the window at
 //! 1024×768 (observed x 4–228, y 486–630) with the close button inside its top right; on

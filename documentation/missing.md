@@ -7,21 +7,21 @@ never from how the packs patch the original program.
 
 ## Shared by all three sets (most value first)
 - **Supplies, rest:** the engineer's supply reports bound to keys and the chief's station
-  page (`EventLog::engineer_report`, `simulation.md` "Supplies"); docking and U-tanker
+  page (`EventLog::engineer_report`, `simulation/supplies.md` "Supplies"); docking and U-tanker
   resupply.
-- **Radar, warning receivers, decoys, partial** (`simulation.md` "Radar, warning
+- **Radar, warning receivers, decoys, partial** (`simulation/sensors.md` "Radar, warning
   receivers and decoys"): the radar page is OpenSH's own scope (the data has no layout for it,
   only the radio room's view); the packs' snorkel-head receivers fitted by the
   snorkel (they work by name only) and FuMB 37 (not in the sensor libraries); AI reaction
   to the boat's radar (no AI warning receiver in the data); weather clutter (the hook
   `RadarState::clutter` is not fed yet); the escorts do not plot a decoy apart (they hunt
   the fix wherever it lands).
-- **Weather, partial:** the weather changes over missions and patrols (`simulation.md`
+- **Weather, partial:** the weather changes over missions and patrols (`simulation/sensors.md`
   "Weather"); missing: per-position weather (one weather for the whole sea), the spotted
   pop-up kept away in storms, the gun crews' storm limit reading the weather's wind (they read
   the lagging sea), the radio's "Send weather report". Ships slowing in storms is not built
   (unobserved, the owner 2026-12-13).
-- **Career between patrols, partial** (`campaign.md` "Between patrols"): the dockyard,
+- **Career between patrols, partial** (`campaign/careers.md` "Between patrols"): the dockyard,
   barracks, awards, aces, transfer and captain's log work from the data with guessed rules
   (`open-values.md`); missing: the barracks' compartment pictures filled with the career's
   men and the drag-to-compartment assignment, choosing a qualification on the page (the
@@ -36,7 +36,7 @@ never from how the packs patch the original program.
   not table-driven; no in-game key remapping screen (`keys.ini` only).
 - **Settings not applied:** texture quality (no hook); resolution is `--width`/`--height`,
   not in the settings file.
-- **Campaign world** (`campaign.md`, "The living world"; air patrols, shore batteries and
+- **Campaign world** (`campaign/living-world.md`, "The living world"; air patrols, shore batteries and
   flak, contact reports, intercept orders with packs, U-tanker and port resupply landed
   2026-12-13): the dock prompt's choice (always continues; no ending the patrol at a foreign
   port); AI boats do not attack; land sites cannot be hit and are not drawn; no carriers as
@@ -45,7 +45,7 @@ never from how the packs patch the original program.
 - **Hazards and aftermath:** ships are not affected by mines or nets; a campaign patrol
   has the minefields and nets of its start date only; men in the water are not tied to
   the packs' debris pieces (a count by ship length); the lifeboat groups' rowing boat is
-  drawn as a raft (stock has no survivors, as in the original: `notes/observed/hazards.md`);
+  drawn as a raft (stock has no survivors, as in the original: `notes/observed/combat/hazards.md`);
   hazards are not drawn in the event camera's second view; the mine and net reports are
   text only.
 - **Realism options doing nothing:** realistic sinking time, realistic sensors, the
@@ -89,7 +89,7 @@ never from how the packs patch the original program.
 - Fatigue changes only at ×32 or below; fog cut to ×16; the compression minimum key; awards
   affecting fatigue; the idle engine room counting as rest space.
 - Grid changes, "smoke on the horizon", abandon ship, surrender; wolfpack boats that attack
-  (the reports and packs landed, `campaign.md` "The living world").
+  (the reports and packs landed, `campaign/living-world.md` "The living world").
 - Interface and content: notepad, nomograph, zoomed-map tools; the pack's launcher and
   options selector (optional mods need layers added by hand); some naval-grid squares guessed.
 

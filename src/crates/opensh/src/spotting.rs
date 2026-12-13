@@ -1,4 +1,4 @@
-//! When the contact dialog opens and what its answers do (`documentation/game.md`,
+//! When the contact dialog opens and what its answers do (`documentation/game/hud.md`,
 //! "Contact dialog"; the dialog itself is `opensh_ui::hud::spotting`).
 //!
 //! The rules are the owner's (2026-12-12): the box asks whether to fight a new contact on

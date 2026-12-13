@@ -1,5 +1,5 @@
 //! Environment colours and sea constants from the data (`notes/formats/env.md`,
-//! `notes/formats/controllers.md` classes `EnvColors`, `EnvData`, `EnvSim`).
+//! `notes/formats/controllers/dat-environment.md` classes `EnvColors`, `EnvData`, `EnvSim`).
 //!
 //! - [`EnvColors`]: per sea region (`data/Env/EnvColors_{Atl,Med,Arct}.dat`) three weather
 //!   types, each a list of colour sets keyed by the sun's altitude (fog, water, ambient, sun,
@@ -9,7 +9,7 @@
 //!   bands and sea foam.
 //!
 //! Colours are the files' bytes as sRGB `0..1` (`Rgba::components`, red first). What each
-//! value controls in OpenSH is documented in `documentation/rendering.md`, "Ocean".
+//! value controls in OpenSH is documented in `documentation/rendering/ocean.md`, "Ocean".
 
 use glam::Vec3;
 use opensh_formats::controllers::{self, PropertyTree, Value};

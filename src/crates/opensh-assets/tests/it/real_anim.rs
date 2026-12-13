@@ -1,5 +1,5 @@
 //! Real-data tests for animation clips (`instructions/testing.md`, group `real_anim`;
-//! `notes/formats/anm.md`, `documentation/animation.md`).
+//! `notes/formats/anm.md`, `documentation/rendering/animation.md`).
 //! Run: `cargo test -p opensh-assets --release --test real_anim -- --ignored --nocapture`
 //! with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set (relative to `src/`).
 
@@ -144,7 +144,7 @@ fn real_anim_all_clips() {
         }
         assert!(c.clips > 0);
         if set == "stock" {
-            // controllers.md: 427 `AnimationObject`s in stock.
+            // notes/formats/controllers/README.md: 427 `AnimationObject`s in stock.
             assert_eq!(c.clips, 427);
             assert_eq!(c.late_start, 0, "stock tracks start at time 0");
             assert_eq!(c.rest_matches_node.0, c.rest_matches_node.1);

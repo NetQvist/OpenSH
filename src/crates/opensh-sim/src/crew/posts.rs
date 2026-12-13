@@ -1,7 +1,7 @@
-//! Officers' posts and the orders that need a man at his post (`documentation/simulation.md`,
-//! "Crew"; `notes/observed/crew-screen.md`).
+//! Officers' posts and the orders that need a man at his post (`documentation/simulation/crew.md`,
+//! "Crew"; `notes/observed/crew/crew-screen.md`).
 //!
-//! An officer's post is the roster's `Index` (`rules-crew.md`): 5 the watch officer on
+//! An officer's post is the roster's `Index` (`notes/content/rules/crew.md`): 5 the watch officer on
 //! the bridge, 3 / 13 / 8 the command room's three posts, read as CE / NO / WP in that
 //! order *(guess: the rosters list them so and the crew page's seats are CE, NO, WP)*.
 //! Moved off his post on the crew page, the officer's orders are refused (the owner,

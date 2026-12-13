@@ -1,6 +1,6 @@
 //! The radar station page (the data's `Radar_view`, key R; `Radar_toggle_range`): a plan
 //! position indicator over the 3D view, fed by the boat's radar (`PlayerView::radar`,
-//! `documentation/simulation.md`, "Radar, warning receivers and decoys").
+//! `documentation/simulation/sensors.md`, "Radar, warning receivers and decoys").
 //!
 //! The data has no layout for the page (the command names the radio room's view and its
 //! title string), so the scope is OpenSH's own, in the map's style: heading up, rings

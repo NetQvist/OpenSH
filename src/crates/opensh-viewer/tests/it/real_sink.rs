@@ -1,4 +1,4 @@
-//! Real-data survey for the sinking and burning effects (`documentation/rendering.md`,
+//! Real-data survey for the sinking and burning effects (`documentation/rendering/sinking.md`,
 //! "Sinking ships"): the particle library's fire, smoke, oil, foam and bubble generators,
 //! the textures their materials name, and the debris library's roots. Prints what the
 //! viewer's `--sink` look takes from the data. `#[ignore]`; reads `OPENSH_DATA`.

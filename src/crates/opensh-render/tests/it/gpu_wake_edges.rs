@@ -1,4 +1,4 @@
-//! Regression for wake patch edges (`documentation/rendering.md`, "Effects"): the bow wave
+//! Regression for wake patch edges (`documentation/rendering/effects.md`, "Effects"): the bow wave
 //! and the trail fade to nothing at their boundaries, so the sea ahead of the stem is
 //! untouched by a hull's wake (a straight-edged foam patch there was once reported).
 //! Skips cleanly without a GPU adapter.

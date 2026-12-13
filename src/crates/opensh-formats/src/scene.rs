@@ -1,4 +1,4 @@
-//! Scene records of the shared container (`notes/formats/dat.md`): meshes, materials,
+//! Scene records of the shared container (`notes/formats/dat/README.md`): meshes, materials,
 //! embedded textures, texture maps, nodes, names, controllers and instances.
 //!
 //! This is the raw, file-level model: values are kept as stored (ids, Euler angles in the
@@ -119,7 +119,7 @@ pub struct UvChannel {
 /// A texture file referenced by a material or texture map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextureRef {
-    /// File name (`.tga`), a bare name to resolve case-insensitively (`dat.md`, "External
+    /// File name (`.tga`), a bare name to resolve case-insensitively (`notes/formats/dat/README.md`, "External
     /// texture lookup").
     pub name: String,
     /// Stored file size (equals the embedded size in stock; stale in mod files).
@@ -130,7 +130,7 @@ pub struct TextureRef {
     pub embedded: Option<Vec<u8>>,
 }
 
-/// A material (type 2). Colour semantics are Likely (`dat.md`).
+/// A material (type 2). Colour semantics are Likely (`notes/formats/dat/README.md`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Material {
     /// Material id.
@@ -200,7 +200,7 @@ pub struct TextureMap {
 }
 
 /// A scene-graph node (type 4). Transform: `p_parent = R · p_local + translation` with
-/// `R = Rz(−rz) · Ry(−ry) · Rx(−rx)` (`dat.md`, "Node transform").
+/// `R = Rz(−rz) · Ry(−ry) · Rx(−rx)` (`notes/formats/dat/rendering.md`, "Node transform").
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
     /// Node id.
@@ -295,7 +295,7 @@ pub struct Controller {
     pub data: Vec<ControllerData>,
 }
 
-/// One controller data record (type 6). The body is class-specific (`controllers.md`).
+/// One controller data record (type 6). The body is class-specific (`notes/formats/controllers/README.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControllerData {
     /// Record subtype (0 or `0xFFFFFFFF`).
@@ -541,7 +541,7 @@ impl Scene {
 
 /// Names and bytes of the textures embedded in a container file (type-3 records following a
 /// textured material or texture map), without building a [`Scene`]. Used to index the
-/// global "embedded under the same name" texture lookup (`dat.md`) cheaply.
+/// global "embedded under the same name" texture lookup (`notes/formats/dat/README.md`) cheaply.
 pub fn embedded_textures(data: &[u8]) -> Result<Vec<(String, &[u8])>, FormatError> {
     let container = Container::parse(data)?;
     let mut out = Vec::new();

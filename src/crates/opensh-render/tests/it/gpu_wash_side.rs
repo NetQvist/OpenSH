@@ -1,4 +1,4 @@
-//! Regression for the hull wash seen broadside from the waterline (`documentation/rendering.md`,
+//! Regression for the hull wash seen broadside from the waterline (`documentation/rendering/effects.md`,
 //! "Effects", "Wakes", "Hull wash"): the white water heaped against a fast hull reads as a
 //! ragged low bank, not a picket fence of thin upright streaks. Once every stretched quad
 //! came out shorter than it was wide (its on-screen axis pointed backwards), so side-on the

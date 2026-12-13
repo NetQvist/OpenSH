@@ -1,0 +1,86 @@
+# Rendering: hulls in the water
+
+## Hulls in the water
+
+The sea deforms round the hulls instead of being cut flat by them. Code: `src/hullwater.rs`
+(input types, the footprint, the map, the draining particles, unit tests), the map's
+texture and uniforms in `src/pass/ocean.rs` (bindings 6 and 7), the sampling in
+`shaders/ocean.wgsl` (`hull_map_at`), the call `Renderer::set_hull_water` (a separate
+per-frame call; the effects, draw and frame inputs are unchanged). Observations used:
+the low bow wave and foam hugging the hull (`notes/observed/presentation/wake.md`) and the pale patch of
+white water over a boat going under and the boat awash for 10–15 s in a crash dive
+(`notes/observed/handling/diving.md`), observed by an agent playing the original stock game
+(2026-12-12); the rise and sink rates (about 1.2 m/s) from the same note.
+
+- **Input.** Per hull: centre at the waterline, heading, speed, length, beam, the deck's
+  height above the sea level (negative: under water), the vertical speed, seconds since
+  the deck last crossed the sea level (infinite: long ago), the tower's offset and height
+  and a seed. Stateless: the caller times the crossing, so a frame renders the same after
+  any history. Up to 16 hulls within 900 m, nearest first.
+- **The map.** 256² texels of height, foam and aerated water (`Rgba16Float`), centred on
+  the hull nearest the camera, `clamp(3.2 L, 160, 420)` m across, snapped to whole texels
+  so it does not swim, faded to zero over its outer eighth. Built on the CPU each frame
+  (only the hulls' bounding boxes are rasterised) and uploaded once; no hulls, or no sea,
+  or `EffectsSettings::wakes` off: the shader skips it (frames are byte-identical to frames
+  without the call, `tests/it/gpu_hull_water.rs`).
+- **Under way** (damped as the deck goes under): a crest beside the stem of height `A`, a
+  trough along the sides (−0.6 `A`), the stern wave (0.5 `A`, its crest one crest length
+  behind the stern so it rises from the transom) and diverging crests from
+  the shoulders (0.44 and 0.32 `A`) at the Kelvin slope; the map holds nothing more than
+  2 % of the length ahead of the stem beyond the bow wave's own rise (unit test). The
+  height `A` (`hullwater::bow_wave_height`) is a share (0.33, *guess*) of the highest bow
+  wave on the stem, `2.2 tan α · U²/g / (1 + F_D)` (Noblesse, Hendrix, Faul and Slutsky,
+  J. Ship Research 50, 2006; `α` the waterline's half entrance angle, `beam / (0.6 L)`,
+  `F_D = U / √(g D)` the draught Froude number with the draught estimated as 0.45 beam,
+  0.8 … 9 m), divided past hull speed by `1 + ((F_L − 0.5) / 0.4)²` (`F_L = U / √(g L)`:
+  a light fast craft rides over its waves). It was `0.5 · U²/2g` times a size factor,
+  which heaped a 33 m motor boat at 35 kn into a 9 m mound. Results: 33 m craft at 35 kn
+  about 0.5 m, destroyer at 30 kn about 1 m, merchant at 10 kn and a 67 m boat at 17 kn
+  about 0.3 m. Bounds (unit test `bow_wave_height_stays_within_its_froude_bounds`): the
+  highest and lowest water round a hull stay within 0.6 m below `F_L` 0.3, 1.2 m up to
+  0.55 and 0.7 m beyond. Crests along the hull are at least 4 m long (`MIN_FEATURE`) and
+  the diverging crests at least 2 m wide, so the 0.6 … 1.6 m texels of the map and the
+  ocean's mesh hold them. The foam
+  and spray of the bow band and the stern trail stay with the wake (Effects).
+- **Surfacing.** While the boat rises within 6 m of the surface the water wells up over the
+  hull (up to 0.6 m at 1 m/s rise) and turns pale, the first foam showing as the casing
+  nears the top. After the deck breaks the surface: a sheet of water over the casing
+  draining within about 3 s (drawn as the sea surface over the deck, white), foam round the
+  hull fading over about 4 s, aerated water over 8 s, rings spreading at 2.2 m/s and gone
+  by 40 s (`SETTLE_TIME`), and particles pouring off the deck edges for 10 s.
+- **Diving.** White water washing over the deck as it goes under, a shallow depression over
+  the hull, the sea closing behind the tower with a swirl of foam and an inward ring; gone
+  once the deck is about 6 m down.
+- **Ocean shader.** The map carries a full mip chain (2×2 box means, built on the CPU).
+  The vertex stage adds the map's height at the displaced point from the mip level of the
+  grid's spacing there (`log2(radial spacing / texel) − 1`, the radial spacing being three
+  angular ones; `hullwater::mesh_lod`): far from the camera the coarse mesh draws the hull's waves
+  low-passed instead of catching a crest on one vertex and missing it on the next (sharp
+  spikes whose size changed with the camera distance). The map itself does not depend
+  on the camera (for one hull; its texel follows the hull nearest the camera). Unit test
+  `hull_water_height_is_the_same_from_any_camera_distance` draws fixed points through the
+  real grid's triangles from 20, 80 and 300 m: never beyond the water's own extremes, and
+  within 1.5 mm per metre of camera distance (about a pixel and a half on a 1080-line
+  screen at 60°) plus 2 % of the peak of the water's height. The fragment stage adds
+  the slopes of the same level (central differences over one of its texels) to the
+  normal, and its foam (full detail, broken by the foam pattern) and aerated water to the
+  wake's. The wake's particles sit on the full-detail height.
+- **Particles over the deformed sea.** The hull wash, the propeller wash and the draining
+  water sit on the sea plus the map's height.
+- **Game.** `opensh/src/effects.rs` (`EffectsTracker`): every live ship (deck 4 m, never
+  crossing) and every boat with its reference point less than 15 m down; the deck is
+  0.3 × beam above the reference point (*our choice*, the models carry no deck node); the
+  vertical speed is smoothed over about 2 s and the crossing is timed from the snapshots.
+  The viewer: `--surfacing <s>` and `--diving <s>` (seconds since the deck crossed;
+  negative: before) with `--ocean`; `--no-hull-water` leaves the sea flat for comparisons.
+- **Cost.** The footprint is evaluated on every second texel and interpolated, and each
+  term only where it is not negligible (the steady waves inside the Kelvin wedge, a
+  crossing within its rings). One boat under way: about 0.7 ms of CPU (release); ten
+  large ships within the map, one surfacing: about 1.8 ms. Uploaded as 683 KiB of
+  `Rgba16Float` (with the mips); the shader adds five texture reads per sea fragment inside the map and
+  one per vertex. Stress frame (`tests/it/stress_render.rs`, 1920×1080, ten hulls): all
+  effects 7.3 ms (1.7 ms CPU record) without, 12.9 ms (4.6 ms) with the hulls in the
+  water on the test machine (whose timings varied by about 2 ms between runs).
+- **Not yet.** Hull shapes from the model's waterline (the footprint is a fixed boat-like
+  plan), more than one map (only the nearest hull's surroundings), the sea level on the
+  hull's own deck seen from the bridge, and wave reflection off a stopped hull.

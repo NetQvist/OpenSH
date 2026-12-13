@@ -1,5 +1,5 @@
 //! Crew state graphs (`StateMachineClass` bodies, `notes/formats/anm.md`, "State graphs";
-//! `notes/content/interior-and-crew.md`) decoded into states, branches and actions, and a
+//! `notes/content/presentation/interior-and-crew.md`) decoded into states, branches and actions, and a
 //! small interpreter ([`GraphRunner`]) that plays a station's clips from what happens on the
 //! boat ([`CrewCues`]).
 //!
@@ -280,7 +280,7 @@ fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
 }
 
 /// What the boat is going through, as the graphs' `UboatState` names it (*our mapping* from
-/// the simulation, `documentation/animation.md`, "Crew reactions").
+/// the simulation, `documentation/rendering/animation.md`, "Crew reactions").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum BoatState {
     /// Normal duty (`Stalker`).

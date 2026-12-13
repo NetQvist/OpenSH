@@ -1,5 +1,5 @@
-//! Damaged and sinking ships on screen (`documentation/game.md`, "Rendering"; renderer:
-//! `documentation/rendering.md`, "Sinking ships"): every frame each ship that is damaged,
+//! Damaged and sinking ships on screen (`documentation/game/rendering.md`, "Rendering"; renderer:
+//! `documentation/rendering/sinking.md`, "Sinking ships"): every frame each ship that is damaged,
 //! burning or sinking becomes a `ShipVisual` for `Renderer::set_ships` (waterline foam, boil,
 //! bubbles, fires and their light, oil, wet hull, debris), and a broken ship's hull halves
 //! are posed by the world (`crate::world`).

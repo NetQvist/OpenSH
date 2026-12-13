@@ -2,7 +2,7 @@
 //! handling ([`crate::state`]): bitmap stretch modes (`Display`), check boxes, list boxes
 //! with their arrows, horizontal list boxes (value selectors), sliders, and dial needles.
 //!
-//! Readings and their confidence are in `notes/formats/menu-ini.md` ("Widgets at run time");
+//! Readings and their confidence are in `notes/formats/menu-ini/README.md` ("Widgets at run time");
 //! the short version:
 //!
 //! | `Display` | Label in the file | Drawn as |

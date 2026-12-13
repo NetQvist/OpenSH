@@ -1,4 +1,4 @@
-// 2D interface layer (documentation/rendering.md, "2D interface"; src/ui2d.rs).
+// 2D interface layer (documentation/rendering/ui-backend.md, "2D interface"; src/ui2d.rs).
 //
 // The layer is linear-light, premultiplied RGBA16F at screen resolution; the tonemap pass
 // composites it over the tonemapped frame. Sampling mirrors the CPU reference

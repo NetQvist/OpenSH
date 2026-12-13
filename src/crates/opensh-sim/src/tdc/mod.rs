@@ -1,5 +1,5 @@
 //! The torpedo data computer (TDC) of each submarine (owner: weapons). Model and open
-//! values: `documentation/simulation.md`, section "TDC"; behaviour from the manual
+//! values: `documentation/simulation/tdc.md`, section "TDC"; behaviour from the manual
 //! (`notes/manual/torpedo-attacks.md`, `notes/manual/attack-stations.md`).
 //!
 //! - Target data: bearing, range, angle on bow (AOB) and speed. Internally the TDC keeps the
@@ -42,7 +42,7 @@ pub const MAX_DEPTH: f64 = weapons::MAX_RUNNING_DEPTH;
 /// every torpedo class of every set; observed dial at about 4 m).
 pub const DEFAULT_DEPTH: f64 = 4.0;
 /// Widest spread angle (OBSERVED: the TDC's spread dial reads 0–20 degrees,
-/// `notes/observed/stations.md`).
+/// `notes/observed/ui/stations.md`).
 pub const MAX_SPREAD: f64 = 20.0 * PI / 180.0;
 /// HISTORICAL: seconds between the torpedoes of a salvo: 2.5 s, local firing on the captured
 /// VIIC (`notes/history/torpedoes.md` [R]; the data and the manual give none). To be measured.

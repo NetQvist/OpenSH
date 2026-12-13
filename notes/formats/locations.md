@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed (cfg keys, georeferencing, file references, file structure); Likely (heading, `OnLand`, mask meaning); Unknown (mask scale) |
-| **Provenance** | `Terrain/Locations.cfg` parsed in all three sets; every file of `Terrain/Locations/` walked with the container of `dat.md` (stock 97 files, OAE 112, GWX 109); ids resolved against all stock `.dat` nodes; positions plotted on `Map1`/`SeaInf.raw` (scratch `locs_world.jpg`); compared with mission positions (`bfd.md`). |
+| **Provenance** | `Terrain/Locations.cfg` parsed in all three sets; every file of `Terrain/Locations/` walked with the container of `dat/README.md` (stock 97 files, OAE 112, GWX 109); ids resolved against all stock `.dat` nodes; positions plotted on `Map1`/`SeaInf.raw` (scratch `locs_world.jpg`); compared with mission positions (`bfd.md`). |
 | **Files** | `Locations.cfg`; `Locations/<name>.dat` (placement + models), `.dsd` (ambient sound sources), `.tga` (1024 x 1024 map). |
 | **OpenSH parser** | `opensh-world::Locations` (cfg, tolerant of glued and commented blocks); placement assembly in `opensh-viewer` (`harbour.rs`: instance targets resolved against every `data/Library/*.dat`, one model per library file). |
 
@@ -37,7 +37,7 @@ Georeferencing check (data against data; real-world geography is not used): plot
 coastal so expected). `Kiel` lies on TerrainTypes pixel (1140, 213) (`raw.md`).
 
 ## Locations/*.dat — placement files
-Container variant `0x01000002` (`dat.md`). Typical file: header, one root node (named like
+Container variant `0x01000002` (`dat/README.md`). Typical file: header, one root node (named like
 `<Port>_harbor_Dummy`, type 4, sub 100), a controller `StaticObject`, optional sub-nodes (type 4)
 with animation-track controllers (types 10 sub 1/2/4 triplets: moving parts), many materials
 (type 2), and **hundreds to thousands of type-11 instances** (stock: Brest 1,186, Alexandria 2,473,
@@ -52,10 +52,10 @@ the location file contains only placements; buildings and props live in `Library
 Extents (local model units, stock): Brest x -147..52, z -106..197; Alexandria x -720..450, z -279..529;
 `Industry` about 200 x 200. Local frame: +Y up (instance y 0..2.7), x/z horizontal. One unit ~ 10 m
 (Likely: kit house 1.3 x 1.2 x 0.8 units, depot 6.3 x 2.1, tree 2.7 high). Instance rotations
-use the Euler convention discussed in `dat.md`: in 49,584 of 50,402 placements x and z are both 0 or
+use the Euler convention discussed in `dat/README.md`: in 49,584 of 50,402 placements x and z are both 0 or
 both pi and y lies in [-pi/2, pi/2] (a yaw of any size stored as middle angle y plus a flip), which
 indicates **Y is the middle angle of the rotation sequence** (new evidence for the Euler-order
-question in `dat.md`); 818 others have x = +-pi/2 (gimbal cases).
+question in `dat/README.md`); 818 others have x = +-pi/2 (gimbal cases).
 Brest also carries 24 `Dummy_mers*`/`DMY_fete*` named nodes and `aud_*` nodes (sound anchors).
 
 ## Locations/*.dsd — ambient sound

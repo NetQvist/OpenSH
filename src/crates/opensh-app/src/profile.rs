@@ -15,9 +15,9 @@
 //!
 //! Detection ([`Fingerprint`]), from our notes and the data bytes:
 //! - `data/Menu/menu_1024_768.ini` `[Settings] SlidingSpeed`: stock 200, OAE 999999, GWX
-//!   12000 (`notes/formats/menu-ini.md`) — the deciding signal;
+//!   12000 (`notes/formats/menu-ini/README.md`) — the deciding signal;
 //! - `data/Cfg/Main.cfg`: shipped by both mod packs, not by stock
-//!   (`notes/content/rules-career.md`) — confirms the decision;
+//!   (`notes/content/rules/career.md`) — confirms the decision;
 //! - menu string 13 of `data/Menu/en_menu.txt` (the main menu's motto line): the OAE pack
 //!   writes its name and version there (`1.5` in our copy); the version guess is the first
 //!   dotted number in it (stock and GWX have none).
@@ -420,7 +420,7 @@ impl ProfileSettings {
 }
 
 /// The folder of the user's profile override files: `profiles/` next to the user settings
-/// file (`OPENSH_CONFIG` or the default settings path; `documentation/game.md`, "Settings
+/// file (`OPENSH_CONFIG` or the default settings path; `documentation/game/README.md`, "Settings
 /// file"). Never inside a data root.
 pub fn user_dir(settings_file: &Path) -> PathBuf {
     settings_file
@@ -461,7 +461,7 @@ pub fn time_compression_limit(
 }
 
 /// A data set's global tuning file: the one `.cfg` in `data/Cfg` with keys before any
-/// section header (`notes/content/rules-misc.md`, "OAE-only global tuning file"; found by
+/// section header (`notes/content/rules/misc.md`, "OAE-only global tuning file"; found by
 /// that structure, not by name, so a mod that ships such a file under another name is read
 /// the same way). Stock and GWX have none.
 #[derive(Debug, Clone)]

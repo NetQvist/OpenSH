@@ -1,5 +1,5 @@
 //! Real-data tests of the living campaign world (`opensh_campaign::world`,
-//! `opensh_sim::land`; `documentation/campaign.md`, "The living world"): the land layer's
+//! `opensh_sim::land`; `documentation/campaign/living-world.md`, "The living world"): the land layer's
 //! defences as simulation sites and their fire, contact reports, orders and the pack, the
 //! supply points. Ignored by default; run with
 //! `cargo test --release -p opensh-campaign -- --ignored --nocapture real_world`.

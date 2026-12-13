@@ -1,5 +1,5 @@
 //! Fires on ships and boats, cargo explosions and burning oil on the sea (owner: fire).
-//! Model, numbers and what is a guess: `documentation/simulation.md`, "Fires".
+//! Model, numbers and what is a guess: `documentation/simulation/fires.md`, "Fires".
 //!
 //! Each unit has burn zones ([`data::BurnZone`]): the `.zon` boxes whose `Zones.cfg` zone
 //! has a fire effect or holds fuel, ammunition or custom cargo, else zones from the hull
@@ -111,7 +111,7 @@ pub const OIL_SPREAD: f64 = 0.3;
 /// Seconds burning oil burns at full intensity, and then dies down over
 /// [`OIL_FADE`]. *Open value*: observed only that oil still burned on the sea by the
 /// broken C2 about 80 s after her loss, after the hull parts had gone
-/// (`notes/observed/sinking.md`); how long it went on was not seen. Chosen so a patch
+/// (`notes/observed/combat/sinking.md`); how long it went on was not seen. Chosen so a patch
 /// still burns then and is out about four minutes after the spill (was 1 h + 10 min,
 /// far too long in play).
 pub const OIL_BURN: f64 = 90.0;

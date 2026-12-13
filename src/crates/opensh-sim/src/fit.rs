@@ -1,10 +1,10 @@
 //! The player's boat fit: the conning tower, the gun on each mount position and the fitted
-//! equipment (`documentation/campaign.md`, "Boat fit"). One shared description for every
+//! equipment (`documentation/campaign/README.md`, "Boat fit"). One shared description for every
 //! reader: the career's purchases write it (`opensh_campaign::refit`), the game puts it on
 //! [`crate::SimState::fit`] at the start of a patrol, and the systems that depend on fitted
 //! equipment (snorkel, sonar, radar, radar warning, decoys) read it from there.
 //!
-//! The vocabulary is the data's own (`notes/content/rules-boats.md`): the default fit of a
+//! The vocabulary is the data's own (`notes/content/rules/boats.md`): the default fit of a
 //! boat in a year is the year row of its `Basic.cfg` `[SUBMARINE_AMMO<n>]` section, whose
 //! keys `Z01_<y>0` (tower index of `[CONING_TYPE<i>]`), `M01_<y>0`, `A01_<y>0`, `A02_<y>0`,
 //! `S01_<y>0`.. (gun: an `[AMMO_TYPE<i>]` index, -1 = none) and `<Slot>_<y>0` (equipment: the

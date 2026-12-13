@@ -1,4 +1,4 @@
-//! The user settings file (`documentation/game.md`, "Settings file"): what the front end's
+//! The user settings file (`documentation/game/settings.md`, "Settings file"): what the front end's
 //! option pages edit (languages, video, sound, realism, profile), kept between runs in a
 //! small INI file in the user's configuration folder, never in a data root.
 //!

@@ -1,4 +1,4 @@
-//! OpenSH: plays a mission in a window, or runs it headless (`documentation/game.md`).
+//! OpenSH: plays a mission in a window, or runs it headless (`documentation/game/README.md`).
 //! Thin: argument parsing and dispatch; everything else lives in the `opensh` library.
 
 use anyhow::{Result, bail};

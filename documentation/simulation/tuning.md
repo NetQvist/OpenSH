@@ -1,0 +1,27 @@
+# Tuning
+
+## Tuning (per data set)
+
+Module `tuning` (`src/crates/opensh-sim/src/tuning.rs`; ADR 0019 step 3). Values and switches
+the data cannot express but a data set expects of its engine (the mod packs' executable
+patches). The simulation never asks which set runs: the executable resolves each value (data
+first, then `opensh-app/profiles/<id>.ini`) and calls `SimState::set_tuning` before the first
+tick. `Tuning::default()` is stock: every default equals the constant it replaces, so runs
+without tuning are unchanged.
+
+| Field | Used by | Stock | Profile key |
+|---|---|---|---|
+| `attention` (`AttentionCaps`) | "Attention" | the constants | `[TIME COMPRESSION]` (data `Main.cfg` in the packs) |
+| `disturbance_time` | acoustic sensors | 60 s | `[SENSORS] DisturbanceTime` (OAE: data) |
+| `hydrophone_deaf_on_snorkel` | acoustic sensors | off | `[SENSORS] HydrophoneDeafOnSnorkel` |
+| `equipment_repair_factor`, `realistic_repair_factor`, `repair_estimate_step` | damage control (equipment repairs only; every repair with realistic repair on; the page's compartment clocks) | 1, 2, none | `hsie.ini` `Val1` (packs: 60, data) else `[REPAIR] EquipmentFactor`; `[REPAIR] RealisticFactor`; `[REPAIR] EstimateStep` (OAE, GWX: 3600 s) |
+| `silent_seepage` (`SilentSeepage { depth, rate }`) | damage (`boat_upkeep`: while rigged for silent running below `depth` keel, `rate` × √(keel / depth) m³/s seeps in, shared by the intact compartments; the boat grows heavy until the crew pumps anyway, "Physics") | none | `[REPAIR] SilentSeepageDepth`, `SilentSeepageRate` (OAE 100 m, 0.0002 m³/s = `damage::SILENT_SEEPAGE_RATE`, a guess) |
+| `torpedo.failure_periods`, `torpedo.wave_depth_failure` | torpedo failures | history, off | `[TORPEDOES] FailurePeriods`, `WaveDepthFailure` |
+| `storm_reload` | tube reloads (`weapons::reload_rates`: stop while wind ≥ `wind` and the boat's depth < `depth`) | none | `[TORPEDOES] StormReloadWind`, `StormReloadDepth` |
+| `periscope_max_speed` | periscopes (lowered above it, "Periscopes") | none | `[SENSORS] PeriscopeMaxSpeed` (knots; OAE 7.5, GWX 7.0; the pack's `hsie.ini` `Val19`) |
+| `periscope_blur_speed` | periscope view blurred above it ("Periscopes") | none | `[SENSORS] PeriscopeBlurSpeed` (knots; OAE 5.0, GWX 4.5; `hsie.ini` `Val18`) |
+| `air` (`supplies::AirModel`) | the air aboard ("Supplies") | CO2, 40 h | `[AIR] OxygenModel`, `RenewableFactor`, `BottledFactor` (OAE oxygen, 3.5, 1; GWX oxygen, 2, 2.5; mod-pack documentation) |
+| `night_visibility` | every visual range × (1 − (1 − value) × (1 − daylight)), for every observer: the player's lookouts and the enemy's (the owner's choice, 2026-12-12) | 1 | `[SENSORS] NightVisibility` (OAE and GWX 0.5; `hsie.ini` `Val2`) |
+
+Per pack: `notes/content/mods/oae-behaviour.md`, `notes/content/mods/gwx-behaviour.md`. Tests: `tuning.rs` unit
+tests, `tests/tuning.rs`.

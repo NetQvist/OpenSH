@@ -1,4 +1,4 @@
-//! Which music situation the game is in (`documentation/game.md`, "Music"): the
+//! Which music situation the game is in (`documentation/game/README.md`, "Music"): the
 //! simulation's events and the newest snapshot pick one of the config's situations for
 //! [`opensh_audio::music::MusicPlayer`], which then applies the config's own timing
 //! (certainty time, minimum play time, fades).

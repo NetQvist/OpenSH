@@ -1,4 +1,4 @@
-//! The data's cloud textures for the renderer's cloud deck (`documentation/rendering.md`,
+//! The data's cloud textures for the renderer's cloud deck (`documentation/rendering/weather.md`,
 //! "Weather and night"): partial cloud (density in alpha) and overcast, from `data/Misc`.
 //! Without them the renderer keeps its procedural map.
 

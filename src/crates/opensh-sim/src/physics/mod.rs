@@ -1,4 +1,4 @@
-//! Ship and submarine motion (owner: physics; model in `documentation/simulation.md`,
+//! Ship and submarine motion (owner: physics; model in `documentation/simulation/physics.md`,
 //! "Physics").
 //!
 //! Per tick, for every live ship and submarine (torpedoes are moved by `weapons`):
@@ -559,7 +559,7 @@ fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>) {
         };
         if let Some(d) = depth_order {
             // On the surface the vents open and the planes swing at once (the owner,
-            // 2026-12-13, `notes/observed/dive-sequence.md`); with the tower still out the
+            // 2026-12-13, `notes/observed/handling/dive-sequence.md`); with the tower still out the
             // planesmen, already at work, answer in part of their delay.
             let body = &state.bodies[p.unit.index()];
             let delay = match &state.class_of(p.unit).params {
@@ -1010,7 +1010,7 @@ fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hurt) {
 
 /// Heel of a surface ship in a turn: outward `atan(u·r·(KG − T/2)/(g·GM))` (the centrifugal
 /// force at G against the water's pull at half draught; standard ship theory,
-/// `physics-review-ships.md` item 6), with a brief inward heel while the rudder force leads
+/// `documentation/simulation/physics-review-ships.md` item 6), with a brief inward heel while the rudder force leads
 /// the turn: −0.2 × the heel of the rate still to come *(guess)*. Lag [`model::ROLL_TAU`],
 /// at most [`model::MAX_SHIP_HEEL`].
 fn step_ship_heel(body: &mut Body, hull: &HullResponse, draught: f64, steady_rate: f64) {
@@ -1725,7 +1725,7 @@ fn step_heel(body: &mut Body, submerged: bool) {
 /// torpedoes are coming in from a deck container while the data set wants it
 /// (`Tuning::dive_waits_for_transfer`, the packs): the boat reports the time left
 /// ([`SimEventKind::DiveRefused`]) and stays up until the transfer is done (the owner,
-/// 2026-12-13, `notes/observed/dive-sequence.md`: "We must wait … minutes to dive"; the
+/// 2026-12-13, `notes/observed/handling/dive-sequence.md`: "We must wait … minutes to dive"; the
 /// order does nothing). Runs before the orders are applied.
 pub fn refuse_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
     if !state.tuning.dive_waits_for_transfer {

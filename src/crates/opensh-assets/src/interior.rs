@@ -1,5 +1,5 @@
 //! Submarine interiors: the rooms the player looks around in (`notes/formats/interior.md`,
-//! `notes/content/interior-and-crew.md`, `documentation/rendering.md` "Interiors").
+//! `notes/content/presentation/interior-and-crew.md`, `documentation/rendering/interiors.md` "Interiors").
 //!
 //! A room is three files of one stem in `data/Interior/<boat folder>/`: the `.dat` model
 //! (geometry with baked light maps, the ambient light node, camera and crew dummies), the
@@ -38,7 +38,7 @@ pub const INTERIOR_DIR: &str = "data/Interior";
 pub const CAMERA_LIBRARY: &str = "data/Library/Cameras.dat";
 /// Folder (and file stem) prefix of a boat's interior: `<prefix><type>/<prefix><type>_CR.dat`.
 const FOLDER_PREFIX: &str = "NSS_Uboat";
-/// A room `.dat` smaller than this is a mod's empty stand-in (`interior-and-crew.md`).
+/// A room `.dat` smaller than this is a mod's empty stand-in (`notes/content/presentation/interior-and-crew.md`).
 const MIN_ROOM_BYTES: u64 = 1024;
 
 /// A room of a boat's interior.

@@ -1,6 +1,6 @@
-//! A boat's repairable equipment (design: `documentation/simulation.md`, "Damage control";
-//! data: `notes/content/rules-boats.md`, `[SUBMARINEn]` equipment tables, and
-//! `notes/content/rules-damage-zones.md`).
+//! A boat's repairable equipment (design: `documentation/simulation/damage.md`, "Damage control";
+//! data: `notes/content/rules/boats.md`, `[SUBMARINEn]` equipment tables, and
+//! `notes/content/rules/damage-zones.md`).
 //!
 //! Each `[SUBMARINEn]` section of `Basic.cfg` lists its compartments (`Comp<k>=<id>`, the
 //! crew compartment ids) with their equipment slots (`Subs<kj>=<name>`, `<name>=<slot>`,

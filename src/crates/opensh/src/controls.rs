@@ -4,7 +4,7 @@
 //! [`Action`]s; [`to_command`] turns one into a command using what the player's instruments
 //! show (the newest snapshot), the [`FireControl`] settings and the view bearing. The key
 //! list follows the original's default keys where they exist (`notes/manual/controls.md`);
-//! deviations are listed in `documentation/game.md`.
+//! deviations are listed in `documentation/game/README.md`.
 
 use std::f64::consts::TAU;
 

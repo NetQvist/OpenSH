@@ -1,5 +1,5 @@
 //! Cascaded shadow maps for the sun: settings and the CPU-side cascade fit
-//! (`documentation/rendering.md`, "Shadows").
+//! (`documentation/rendering/lighting.md`, "Shadows").
 //!
 //! The view range up to the shadow distance is split into cascades (a blend of logarithmic
 //! and uniform splits). Each cascade is fitted to the **bounding sphere** of its slice of

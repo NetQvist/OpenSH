@@ -1,6 +1,6 @@
 //! Aircraft (owner: air): patrols, search, detection of surfaced boats by eye and radar,
 //! attack runs with depth charges or bombs, return to base, damage from flak. Model,
-//! numbers and sources: `documentation/simulation.md`, "Aircraft".
+//! numbers and sources: `documentation/simulation/aircraft.md`, "Aircraft".
 //!
 //! Aircraft are units (`UnitKind::Aircraft`) moved by this module, not by physics
 //! ([`flight`]); `Body::position.y` is the height above the sea. Every second (staggered by

@@ -1,7 +1,7 @@
 //! Battery endurance per telegraph step, the recharge curve, charging on the snorkel, the
 //! snorkel's wind limits and diesel overload damage (the owner, 2026-12-12, for the stock
 //! Type VIIC; the packs' `hsie.ini` (data) for the wind limits and the overload;
-//! `documentation/simulation.md`, "Battery").
+//! `documentation/simulation/orders-and-power.md`, "Battery").
 
 use glam::DVec3;
 

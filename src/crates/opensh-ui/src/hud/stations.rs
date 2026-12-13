@@ -1,4 +1,4 @@
-//! The station pages under the HUD (`notes/observed/stations.md`): which layout pages a
+//! The station pages under the HUD (`notes/observed/ui/stations.md`): which layout pages a
 //! station shows and how their items follow the [`HudModel`]. Bound by item names, which
 //! the mods keep.
 //!
@@ -31,7 +31,7 @@ use crate::tree::{NodeIndex, Rect, UiTree};
 pub fn page_names(station: Station) -> &'static [&'static str] {
     match station {
         Station::AttackPeriscope => &["Page attack periscope"],
-        // GWX renames the page (same id 0x2B, `notes/formats/menu-ini.md`).
+        // GWX renames the page (same id 0x2B, `notes/formats/menu-ini/README.md`).
         Station::ObsPeriscope => &["Page obs periscope", "Page night periscope"],
         Station::Uzo => &["Page UZO"],
         Station::Binoculars => &["Page binocular"],
@@ -721,7 +721,7 @@ pub(crate) struct Orders {
 }
 
 /// A gun page (`Page deckgun`, `Page 37mm gun`, `Page 20mm gun`): the shells, the sight's
-/// frame and the loading bar's place (`notes/observed/stations.md`, "Surfaced stations").
+/// frame and the loading bar's place (`notes/observed/ui/stations.md`, "Surfaced stations").
 #[derive(Debug, Default)]
 pub(crate) struct GunPage {
     page: Option<ItemId>,

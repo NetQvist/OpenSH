@@ -6,7 +6,7 @@
 //! path as the helm keys), re-ordering when the bearing drifts by more than
 //! [`course_tolerance`] (so the chief engineer's order echoes stay rare). A waypoint counts as reached within [`ARRIVAL_RADIUS`], or once
 //! it is abaft the beam within four times that (so a wide turning circle does not orbit it;
-//! the AI's rule, `documentation/simulation.md`, "AI"). After the last waypoint the boat
+//! the AI's rule, `documentation/simulation/README.md`, "AI"). After the last waypoint the boat
 //! holds its course. A helm order by the player stops the following; "return to course"
 //! resumes it. *(Our model: the manual describes plotting and following, not the rules.)*
 
@@ -54,7 +54,7 @@ impl PlottedCourse {
     }
 
     /// Lays a waypoint at the end (a new course replaces a finished one). As observed on the
-    /// original (`notes/observed/navigation-map.md`), the following starts when the plotting
+    /// original (`notes/observed/ui/navigation-map.md`), the following starts when the plotting
     /// ends ([`PlottedCourse::finish`]), not with the first waypoint.
     pub fn add(&mut self, p: DVec2) {
         if self.remaining().is_empty() {

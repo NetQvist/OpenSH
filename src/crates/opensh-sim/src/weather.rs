@@ -1,4 +1,4 @@
-//! Dynamic weather (owner: weather; design in `documentation/simulation.md`, "Weather").
+//! Dynamic weather (owner: weather; design in `documentation/simulation/sensors.md`, "Weather").
 //!
 //! The weather is two layers:
 //!

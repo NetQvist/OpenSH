@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed (layout); Likely (advance/spacing/line-height semantics) |
-| **Provenance** | Bytes of the data files only. Hypothesis built on a few files, checked on every .off in all three sets; glyph rectangles cut out of the paired image and inspected as contact sheets (scratchpad, not tracked). The menu layout file names the font images (see `menu-ini.md`). |
+| **Provenance** | Bytes of the data files only. Hypothesis built on a few files, checked on every .off in all three sets; glyph rectangles cut out of the paired image and inspected as contact sheets (scratchpad, not tracked). The menu layout file names the font images (see `menu-ini/README.md`). |
 | **Files** | `data/Menu/Fonts/*.off`: stock 14, OAE 21, GWX 22 (each .off has a .tga of the same stem, except two OAE files, see below). |
 | **OpenSH parser** | `opensh-formats::off` (`Font::parse`); test `real_off_all_files` (tests/it/real_terrain_fonts.rs). |
 
@@ -82,7 +82,7 @@ Pixels: RGB is constant white (0xFFFFFF) in every stock font pixel (14/14 files:
 distinct RGB value); the glyph shape is in the alpha channel only, with antialiasing
 (from 3 distinct alpha values in the 16x16 font to 256 in the large ones; alpha 0 elsewhere).
 Intended use: sample alpha as coverage and multiply by a tint colour (the menu items give a
-colour, see `menu-ini.md`). A premultiplied/straight choice is not relevant with white RGB.
+colour, see `menu-ini/README.md`). A premultiplied/straight choice is not relevant with white RGB.
 
 Do not hard-code that TGA subset: mod sets also ship RLE-compressed fonts (image type 10), files
 without footer, and fonts with coloured RGB.

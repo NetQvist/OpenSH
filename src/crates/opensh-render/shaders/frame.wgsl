@@ -1,6 +1,6 @@
 // Frame bindings (group 0) and the sun shadow lookup, shared by forward.wgsl, sky.wgsl and
 // ocean.wgsl: the renderer prepends this file to each.
-// Layout: `gpu::FrameUniforms` (documentation/rendering.md).
+// Layout: `gpu::FrameUniforms` (documentation/rendering/README.md).
 
 struct Frame {
     view_proj: mat4x4<f32>,
@@ -133,7 +133,7 @@ fn sun_shadow(world_pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> f32 {
 }
 
 // ---- Water ------------------------------------------------------------------------------
-// The water volume under the sea surface (documentation/rendering.md, "Under water"):
+// The water volume under the sea surface (documentation/rendering/under-water.md, "Under water"):
 // light falls off with depth (Beer–Lambert with the diffuse attenuation K_d) and a view ray
 // through water keeps exp(−c·d) of what it sees (beam attenuation c = a + b) and gains the
 // light scattered into it (b) from the downwelling light at each depth. Per channel R, G, B;

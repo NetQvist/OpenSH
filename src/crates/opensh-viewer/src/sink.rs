@@ -1,15 +1,15 @@
 //! `--sink <mode>`: a ship sinking, burning and leaking oil, with debris
-//! (`documentation/rendering.md`, "Sinking ships"). The clock (`--time`, running in the
+//! (`documentation/rendering/sinking.md`, "Sinking ships"). The clock (`--time`, running in the
 //! window) is the time since the loss began; `--sink-at` shifts it.
 //!
 //! The viewer has no simulation, so [`demo_pose`] stands in for it: the sinking motion of
-//! `documentation/simulation.md` ("Damage", "Sinking motion") with fixed mid-range values.
+//! `documentation/simulation/damage.md` ("Damage", "Sinking motion") with fixed mid-range values.
 //! The renderer's [`ShipVisual`] does the rest; the game passes the simulation's pose
 //! instead.
 //!
 //! Model side (all from the data):
 //! - **Hull halves**: ship models carry hidden fore and aft hull meshes (`<hull>_F`,
-//!   `<hull>_B`, `notes/formats/dat.md`, "Hidden hull halves") that the model builder
+//!   `<hull>_B`, `notes/formats/dat/unit-assembly.md`, "Hidden hull halves") that the model builder
 //!   skips; [`load_halves`] builds them from the unit's file with the model's materials.
 //!   Broken, the whole hull is hidden and the halves shown, each part following the half
 //!   it hangs under (else the half its origin lies in). The break is where the halves meet.
@@ -70,7 +70,7 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Depth gained after the settling phase: 0.15 m/s² up to 3 m/s (`simulation.md`).
+/// Depth gained after the settling phase: 0.15 m/s² up to 3 m/s (`documentation/simulation/damage.md`).
 fn descent(t: f32) -> f32 {
     let t = t.max(0.0);
     let (a, v) = (0.15, 3.0);

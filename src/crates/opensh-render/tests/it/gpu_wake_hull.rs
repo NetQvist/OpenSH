@@ -1,4 +1,4 @@
-//! Regression for the hull's wash on the sea (`documentation/rendering.md`, "Effects",
+//! Regression for the hull's wash on the sea (`documentation/rendering/effects.md`, "Effects",
 //! "Wakes"): seen from straight above in a sea with long, choppy waves, the foam band lies
 //! against the hull's waterline along the whole length (no strip of open water between
 //! the hull and the foam) and nothing is drawn ahead of the stem. Once the band was laid

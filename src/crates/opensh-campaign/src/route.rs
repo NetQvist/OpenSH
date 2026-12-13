@@ -1,4 +1,4 @@
-//! Dead reckoning along a layer route (`documentation/campaign.md`, "Movement").
+//! Dead reckoning along a layer route (`documentation/campaign/layers.md`, "Movement").
 //!
 //! A route starts at the group's or unit's own position with its own speed and runs
 //! through the waypoints in order. A waypoint's `Speed` applies from that waypoint on

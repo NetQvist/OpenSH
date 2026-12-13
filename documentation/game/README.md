@@ -1,0 +1,34 @@
+# The game executable (`opensh`)
+
+`crates/opensh` plays the vertical slice (`simulation/core.md`): the player's boat and a merchant
+from the built-in slice scenario or a single mission, in a window or headless. Started
+without a mission it opens the original's menus (see "Front end"). Threads:
+ADR 0010; simulation contract: ADR 0016; maths: ADR 0013. The crate is a thin `main.rs`
+over a library (`src/lib.rs`), so the logic can be unit-tested and used by integration tests.
+
+## Files
+
+| File | Covers | Read when |
+|------|--------|-----------|
+| `running.md` | Running: command line, scenarios, options. | starting the game or adding a flag. |
+| `front-end.md` | Front end: menus, loading screen, game screen; naval academy, museum. | touching the menus before a mission. |
+| `settings.md` | Settings file. | adding a persisted setting. |
+| `threads.md` | Threads (ADR 0010). | touching the sim/render threads or their hand-off. |
+| `rendering.md` | How the game feeds the renderer: models, effects, sea, sky, weather, land, cameras. | connecting a sim value to something drawn. |
+| `sea-floor-and-hazards.md` | Depths, sea floor from the world relief, hazards. | touching depth readings, the seabed source or hazards in the game. |
+| `controls.md` | Controls: keys and mouse. | adding or changing a key binding. |
+| `script.md` | Scripted orders (`--script`). | writing headless scripts. |
+| `hud.md` | HUD: contact dialog, original HUD, interim text HUD, crew and damage screen. | touching in-game HUD wiring. |
+| `event-camera.md` | Event camera. | changing the event camera. |
+| `event-log.md` | Event log. | adding log messages. |
+| `periscope-and-tdc.md` | Periscope and TDC stations. | changing aiming and firing in the game. |
+| `maps.md` | Navigation map (F5), navigator, attack map (F6), map tools. | changing the maps. |
+| `sound.md` | Sound in the game. | wiring game events to sounds. |
+| `saving.md` | Saving and loading. | changing save/load in the game. |
+| `patrols.md` | Campaign patrol, career patrols, debriefing. | changing a patrol's start, end or debriefing. |
+| `performance-overlay.md` | Performance overlay. | measuring frame cost in the game. |
+| `tests.md` | Game tests. | adding or running game tests. |
+| `interiors.md` | Interiors in the game. | changing interior stations. |
+| `data-profile.md` | Data profile (stock/OAE/GWX detection). | behaviour differs per data set. |
+| `weapons-screen.md` | Weapons screen. | changing the weapons/loadout page. |
+| `open-points.md` | Open points. | looking for unfinished game work. |

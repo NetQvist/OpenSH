@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Confirmed (syntax; all files parsed with the shared dialect, `cfg.md`); Likely for key meaning (see `menu-ini.md`) |
-| **Provenance** | All 7 `.ini` files of stock/OAE/GWX read as bytes and parsed; key catalogue for the large menu file by statistics (stock: 2816 sections). Meaning of the menu keys is documented by another note, `menu-ini.md`; only syntax and the small file are covered here. |
+| **Status** | Confirmed (syntax; all files parsed with the shared dialect, `cfg.md`); Likely for key meaning (see `menu-ini/README.md`) |
+| **Provenance** | All 7 `.ini` files of stock/OAE/GWX read as bytes and parsed; key catalogue for the large menu file by statistics (stock: 2816 sections). Meaning of the menu keys is documented by another note, `menu-ini/README.md`; only syntax and the small file are covered here. |
 | **Files** | stock 2 / OAE 3 / GWX 2. `Menu/menu_1024_768.ini` (all three sets; stock 1.1 MB) and `Crew/Body/Body01/Ranks.ini` (all three sets; OAE also `Crew/Body/Ranks.ini`). |
 | **OpenSH parser** | not yet (shared `opensh-formats::ini`) |
 
@@ -23,7 +23,7 @@ each with `Type` (1026-1041), `ItemId`/`ParentId` hex ids (parent in the high by
 list/scroll keys (`MaxNumItems`, `VisibleItems`, `NumItems`, `AllocationType`, `AllocationParameter`), `Drag`, `NeedFocus`, `SelOne`,
 `IdGroup`, `LoadingMode`, `File=<other menu ini path>` (a reference to a file `menu_UBoats.ini` that is not shipped), etc.
 Statistics (stock): about 1926 items in the plain-`G n I m` family with `pos` (1926/1926), `ItemId` (1926), 5990 `Mat` and 4971 `Crop` entries.
-String ids point into `Menu/<lang>_menu.txt` (`txt.md`). Full semantics: `menu-ini.md`.
+String ids point into `Menu/<lang>_menu.txt` (`txt.md`). Full semantics: `menu-ini/overview.md`.
 
 ### Crew/Body/Body01/Ranks.ini
 `[RANKS]` (`RanksNo=11`, `TgaFile=<tga>`) then `[RANK N] ;<comment>` blocks with `DDim=w,h`, `DCrop=u,v`
@@ -36,5 +36,5 @@ for the tower/deck gun/flak gun, per the inline comments).
 - OAE adds a second `Ranks.ini` (`Crew/Body/Ranks.ini`). Syntax unchanged; the mods introduce the only duplicate-key and typo lines.
 
 ## Open questions
-- Exact semantics of widget `Type` codes, flags and ids - see `menu-ini.md`.
+- Exact semantics of widget `Type` codes, flags and ids - see `menu-ini/README.md`.
 - Whether the two OAE `Ranks.ini` files are alternatives per body model.

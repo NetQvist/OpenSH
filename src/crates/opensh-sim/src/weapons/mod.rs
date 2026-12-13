@@ -1,5 +1,5 @@
 //! Torpedo tubes, torpedo runs and hits (owner: weapons). Model and open values:
-//! `documentation/simulation.md`, section "Weapons".
+//! `documentation/simulation/weapons.md`, section "Weapons".
 //!
 //! - [`load`]: torpedo classes (`amun_Torpedo` family in the torpedo library `.sim`) and
 //!   submarine torpedo fits (tubes, default load, reload times, launch depth) from the data.
@@ -56,7 +56,7 @@ pub const MAX_RUNNING_DEPTH: f64 = 25.0;
 pub const ARMING_DISTANCE: f64 = 150.0;
 /// OBSERVED: radius of the gyro turn in metres (not in the data, which has no torpedo turn
 /// rate). Observed by an agent playing the original stock game (2026-12-13,
-/// `notes/observed/torpedo-camera.md`): a 74–75° gyro angle turned within about 3 s of the
+/// `notes/observed/combat/torpedo-camera.md`): a 74–75° gyro angle turned within about 3 s of the
 /// shot on a small arc close to the boat, then a straight run; at the 30-knot setting
 /// (15.4 m/s) that is a radius of at most 15.4 m/s · 3 s / 1.3 rad ≈ 35 m (was a 100 m
 /// guess: 8.5 s for the same turn).
@@ -67,13 +67,13 @@ pub const TUBE_DEPTH: f64 = 3.0;
 
 /// DATA: seconds a tube's outer door takes to open or close: the door clips of every
 /// playable boat's model in the three sets run 5 s (the shutter in the hull turns from 0
-/// to 3 s, the tube's cap from 2.67 to 5 s; `notes/formats/dat.md`, "Torpedo-tube doors").
+/// to 3 s, the tube's cap from 2.67 to 5 s; `notes/formats/dat/unit-assembly.md`, "Torpedo-tube doors").
 /// Closing plays the clip backwards in the same time (*our choice*; the data has no
 /// closing clip).
 pub const DOOR_SECONDS: f64 = 5.0;
 /// DATA: seconds a tube's door stays open after a shot whatever the orders: the
 /// `eject_time` of the boats' `wpn_SubTorpedoSys` (1.2 s in stock, 1.2 or 1.271 in the
-/// mods, `notes/formats/sim.md`), read as the time the torpedo takes to leave the tube.
+/// mods, `notes/formats/sim/README.md`), read as the time the torpedo takes to leave the tube.
 pub const EJECT_SECONDS: f64 = 1.2;
 
 /// Motion sub-steps per tick for running torpedoes (ADR 0016: a fixed count).
@@ -162,7 +162,7 @@ pub struct TorpedoParams {
     /// Drive (from the designation: `G7a` steam, `G7e` electric); decides the wake.
     pub propulsion: Propulsion,
     /// The white strip the torpedo leaves on the surface, from its model's `ShipWake`
-    /// controller (`notes/content/weapon-models.md`): only the steam models have one.
+    /// controller (`notes/content/units/weapon-models.md`): only the steam models have one.
     /// `None` = none (the electric types: only their bubble stream shows).
     pub surface_wake: Option<SurfaceWake>,
 }
@@ -334,7 +334,7 @@ struct Tube {
 ///
 /// Rules (*our choice*, the data gives only the times): `Q` / `W` order it open or shut;
 /// a shot opens a shut tube (the data's `auto_open`; the launch is not delayed: observed,
-/// the torpedo leaves at once on Enter, `notes/observed/torpedo-camera.md`) and holds the
+/// the torpedo leaves at once on Enter, `notes/observed/combat/torpedo-camera.md`) and holds the
 /// door open for [`EJECT_SECONDS`]; a tube being reloaded or unloaded is shut (its open
 /// order is dropped). The door moves at a steady 1 / [`DOOR_SECONDS`] per second.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -751,7 +751,7 @@ impl Launcher {
 /// the fresh-crew times with it off (`load_time` x 60 s: the stock medium boat's 1.32 is 79 s;
 /// a Normal crew, 2/3 as fast, takes the observed 120 s); with it on they take 6 times as
 /// long (8 min fresh, 12 Normal, 24 Minimal; the transfer 6.6 -> 40 min). Fitted to the
-/// owner's figures from play, 2026-12-12, and the observation (`notes/observed/sinking.md`).
+/// owner's figures from play, 2026-12-12, and the observation (`notes/observed/combat/sinking.md`).
 pub const REALISTIC_RELOAD_FACTOR: f64 = 6.0;
 
 /// GUESS: the highest significant wave height (m) at which torpedoes are moved from the deck

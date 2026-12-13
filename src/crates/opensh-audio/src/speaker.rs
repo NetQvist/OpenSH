@@ -3,7 +3,7 @@
 //!
 //! An utterance is a list of voice-line files said back to back by one speaker (an officer).
 //! The queue follows the data's crew message table (`Message_*.cfg`,
-//! `notes/content/rules-misc.md`): every message has a priority (1 = most urgent) and a
+//! `notes/content/rules/misc.md`): every message has a priority (1 = most urgent) and a
 //! timeout after which it is no longer said. On top of that (our rules, the data gives
 //! none):
 //! - one utterance per speaker at a time, and at most [`QueueSettings::max_speakers`]

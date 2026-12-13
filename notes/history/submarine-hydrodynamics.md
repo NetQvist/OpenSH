@@ -6,7 +6,7 @@
 | **Provenance** | Accessed 2026-12-12 (ADR 0012), text in our own words, figures as the sources give them. **[P]** "Preliminary U-boat Information for U-boat Type VIIC" (German navy, 1940; English translation), U-boat Archive, `https://uboatarchive.net/Manual/Manual.htm` (sections/pages below). **[R]** Admiralty "Report on U-570 (H.M.S. Graph)", C.B. 4318, 1943, `https://uboatarchive.net/U-570/U-570BritishReport.htm`. **[I]** "Interrogation of U-Boat Survivors, Cumulative Edition", diving chapter, `https://uboatarchive.net/KTB/KTBNotesDivingCumulativeEdition.htm`. **[BE]** V. Bertram, "Submarine Hull Design" (lecture notes, NTNU, 2012), `https://ntnu.edu/documents/20587845/1266707380/2012Chennai_SubmarineDesign.pdf` (it reproduces a resistance breakdown from Burcher and Rydill). **[PY]** H. E. Payne III, "Submarine Maneuvering Instability", The Submarine Review, Naval Submarine League, January 1988, `https://archive.navalsubleague.org/?p=2573`. **[S]** Web-search summaries only (pages not read in full; confidence at most Likely): DTIC report ADA288546 on wave forces on submerged bodies; Conway et al. 2018 (University of Melbourne, near-surface heave force). **[T]** Standard naval-architecture and physics results recalled from textbooks, not re-read this session (Likely): Renilson, *Submarine Hydrodynamics* (Springer, 2nd ed. 2018); Burcher and Rydill, *Concepts in Submarine Design* (CUP 1994); Lewis (ed.), *Principles of Naval Architecture* (SNAME 1988-89); Faltinsen, *Sea Loads on Ships and Offshore Structures* (CUP 1990); Fossen, *Handbook of Marine Craft Hydrodynamics and Motion Control* (Wiley 2011); Nomoto et al., "On the steering qualities of ships" (1957); Ross, *Mechanics of Underwater Noise* (1976); linear (Airy) wave theory; the UNESCO 1980 equation of state of sea water. **[D]** Our own arithmetic on the figures above (shown, so it can be checked). Earlier history notes are linked, not repeated. |
 
 What a real WWII boat does in the water, for the OpenSH physics. The model comparison and
-the proposal are in `documentation/physics-review-submarine.md`. Type VIIC handling trials
+the proposal are in `documentation/simulation/physics-review-submarine.md`. Type VIIC handling trials
 (turning circles, rudder times, dive angles, depths) are in `uboat-performance.md`; other
 types in `uboat-handling-other-types.md`; dimensions and powers in `uboat-types.md`; engines,
 batteries and snorkel in `uboat-equipment.md`; tanks and compartments in
@@ -158,7 +158,7 @@ physics, or several consistent sources), **U** unknown/guess.
 
 - With thrust balancing quadratic drag `κ·v²` at the ordered speed, the time to 90 % of
   speed from rest is `atanh(0.9)/(κ·v)` and the time to coast from `v₀` to half is
-  `1/(κ·v₀)` **[T]**. VIIC with η = 0.6 (`documentation/simulation.md`) **[D]**: surfaced
+  `1/(κ·v₀)` **[T]**. VIIC with η = 0.6 (`documentation/simulation/README.md`) **[D]**: surfaced
   about 65 s to 90 % and 45 s from flank to half speed; submerged about 64 s / 43 s
   (longer with the entrained water). No historical acceleration or stopping figure found
   (U).

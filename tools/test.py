@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run OpenSH test groups (instructions/testing.md).
+"""Run OpenSH test groups (instructions/test-runs.md).
 
 Agents test only what they change; the coordinator runs the full suites on a clean snapshot
 before a commit.

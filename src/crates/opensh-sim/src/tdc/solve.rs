@@ -1,6 +1,6 @@
 //! The TDC's firing solution (pure functions): the torpedo course that meets a target
 //! moving on a straight course at constant speed, including the turn from the tube onto the
-//! gyro course. Model: `documentation/simulation.md`, "TDC".
+//! gyro course. Model: `documentation/simulation/tdc.md`, "TDC".
 //!
 //! Plane geometry in the horizontal mission frame as (east, north) metres, angles as compass
 //! radians (0 = north, π/2 = east).

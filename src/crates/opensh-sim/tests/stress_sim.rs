@@ -68,7 +68,7 @@ impl StepProbe for Timer {
 }
 
 /// Whole-tick budget (µs, release) on the convoy mission; well above the measured cost
-/// (`documentation/simulation.md`, "Performance") so that only a regression fails.
+/// (`documentation/simulation/core.md`, "Performance") so that only a regression fails.
 const TICK_BUDGET_US: f64 = 400.0;
 
 /// The convoy mission, 30 simulated minutes without orders: µs per tick by system, and the

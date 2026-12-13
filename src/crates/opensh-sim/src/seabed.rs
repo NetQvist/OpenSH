@@ -1,4 +1,4 @@
-//! The sea floor (`documentation/simulation.md`, "Sea floor"): where it is, and what a hull
+//! The sea floor (`documentation/simulation/sea-floor.md`, "Sea floor"): where it is, and what a hull
 //! touching it does.
 //!
 //! The simulation knows no terrain of its own. A [`SeabedSource`] answers the floor's depth

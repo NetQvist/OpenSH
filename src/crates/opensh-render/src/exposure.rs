@@ -1,4 +1,4 @@
-//! Exposure settings and the auto-exposure math (`documentation/rendering.md`, "Exposure").
+//! Exposure settings and the auto-exposure math (`documentation/rendering/lighting.md`, "Exposure").
 //!
 //! The GPU passes (`shaders/exposure.wgsl`) build a luminance histogram of the resolved HDR
 //! image, meter it with a trimmed average of log2 luminance and adapt the exposure over
@@ -75,7 +75,7 @@ impl Default for ExposureSettings {
 impl ExposureSettings {
     /// The default: auto-exposure tuned so noon over the sea reads as bright daylight
     /// (about +1 EV over a sea-filled view) while dusk and night stay darker than day
-    /// (`documentation/rendering.md`, "Exposure").
+    /// (`documentation/rendering/lighting.md`, "Exposure").
     pub const AUTO: Self = Self {
         mode: ExposureMode::Auto,
         compensation_ev: 0.25,

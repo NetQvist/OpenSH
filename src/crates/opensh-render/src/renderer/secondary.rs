@@ -1,4 +1,4 @@
-//! A secondary view (`documentation/rendering.md`, "Secondary view"): a small second
+//! A secondary view (`documentation/rendering/frame.md`, "Secondary view"): a small second
 //! camera on the same world (the game's event camera following a torpedo), drawn by
 //! [`Renderer`] before every main frame into its own persistent targets and shown by the
 //! 2D interface as a texture ([`Renderer::secondary_view_texture`]); no CPU readback.

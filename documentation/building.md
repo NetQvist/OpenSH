@@ -29,7 +29,7 @@ and a user can override them with `profiles/<id>.ini` next to the settings file
 | `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` | Optional extra data roots for real-data tests. |
 | `OPENSH_GAME` | The original game install currently being observed: stock, OAE or GWX. Switch it per run. Black-box observation only, read-only. |
 | `OPENSH_FORBIDDEN_NAMES` | Forbidden terms for `tools/name_check.py`, run by hand before commits (private; `instructions/naming.md`). |
-| `OPENSH_CONFIG` | Optional: the game's settings file (default `%APPDATA%\OpenSH\settings.ini`, else `$XDG_CONFIG_HOME/opensh/settings.ini` or `~/.config/opensh/settings.ini`; `game.md`, "Settings file"). Never inside the data or the original install. |
+| `OPENSH_CONFIG` | Optional: the game's settings file (default `%APPDATA%\OpenSH\settings.ini`, else `$XDG_CONFIG_HOME/opensh/settings.ini` or `~/.config/opensh/settings.ini`; `game/settings.md`, "Settings file"). Never inside the data or the original install. |
 
 On Windows set them persistently with `setx NAME "value"`. No path in the repo may be
 absolute (`instructions/paths.md`).
@@ -96,7 +96,7 @@ dependencies.
 
 ### Test run time
 Tracked settings (`src/.config/nextest.toml`; how to write fast tests:
-`instructions/testing.md`, "Keep real-data tests fast"):
+`instructions/test-speed.md`, "Keep real-data tests fast"):
 - **10 real-data tests at once** (the `real-data` group; was 6): the tests are CPU-bound and
   small in memory (at least 7 GB of 32 GB stayed free in a full run).
 - **Longest first** (`priority`): the long simulations start at once instead of last.

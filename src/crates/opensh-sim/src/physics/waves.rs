@@ -1,5 +1,5 @@
 //! Wave motion of hulls: heave, pitch and roll from the sea surface (model, values and
-//! sources in `documentation/simulation.md`, "Sea").
+//! sources in `documentation/simulation/sea.md`, "Sea").
 //!
 //! Per unit: the surface height and slope at three hull stations (bow, midship and stern
 //! at ±0.4 L and 0) give three excitations: the mean height (heave), the bow-minus-stern
@@ -76,7 +76,7 @@ pub const SUBMERGED_DAMPING: [f64; 3] = [0.7, 0.7, 0.5];
 pub const SUBMERGED_ROLL_SHARE: f64 = 0.2;
 /// Height of a boat's deck above the surfaced waterline (m): below this reference depth
 /// most of the waterplane is under. *Historical*: Type VIIC about 1.3 m
-/// (`physics-review-submarine.md` item 1).
+/// (`documentation/simulation/physics-review-submarine.md` item 1).
 pub const DECK_HEIGHT: f64 = 1.3;
 /// Share of the surfaced waterplane the tower keeps once the deck is under. *Guess*
 /// (a VIIC's tower is about 3 × 8 m against a waterplane of some 250 m²).
@@ -117,7 +117,7 @@ pub struct HullResponse {
 }
 
 /// The band of a ship type's metacentric height as shares of the beam (*history /
-/// naval architecture*, `physics-review-ships.md` "Heel, roll and loading": laden
+/// naval architecture*, `documentation/simulation/physics-review-ships.md` "Heel, roll and loading": laden
 /// merchants 0.03–0.07 B, escorts and destroyers 0.06–0.10 B, cruisers, carriers and
 /// battleships 0.05–0.09 B), and the share of the cfg beam that is the waterline beam
 /// (battleships' bulges: 0.9, *guess*). `None` for submarines and props (no clamp).

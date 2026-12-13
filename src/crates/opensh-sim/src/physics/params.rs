@@ -1,6 +1,6 @@
 //! Class parameters of ships and submarines (filled by `data::load_unit_class` from the unit
-//! `.cfg` and the `unit_Ship`/`unit_Submarine` trees of the `.sim`; `notes/formats/sim.md`,
-//! `notes/formats/cfg.md`, `notes/content/submarines.md`). SI units throughout.
+//! `.cfg` and the `unit_Ship`/`unit_Submarine` trees of the `.sim`; `notes/formats/sim/units.md`,
+//! `notes/formats/cfg.md`, `notes/content/units/submarines.md`). SI units throughout.
 
 use crate::command::EngineOrder;
 
@@ -135,7 +135,7 @@ pub struct ShipParams {
     pub drag_submerged: HydroDrag,
     /// Height of the centre of gravity (`obj_Hydro.gc_height`, metres; Likely).
     pub gc_height: f64,
-    /// Unit type code (cfg `UnitType`; `notes/content/units.md`): 0–16 warships and
+    /// Unit type code (cfg `UnitType`; `notes/content/units/README.md`): 0–16 warships and
     /// props, 100–105 merchants/civilian, 200/203 submarines; −1 if missing.
     pub unit_type: i32,
 }
@@ -194,7 +194,7 @@ impl ShipParams {
 /// 4½ m surfaced; at 12 m on the gauge the surfaced waterline mark is about 7½ m under).
 /// [`Depths::keel_depth`] and [`Depths::reference_depth`] are the only conversions between
 /// gauge and reference depth; physics, the gauge, the orders and the sensors go through
-/// them (`documentation/simulation.md`, "Depth datum").
+/// them (`documentation/simulation/depth.md`, "Depth datum").
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Depths {
     /// `SurfaceDepth` (stock VIIC 5.8): the shallowest ordered depth (an order at or above
@@ -286,7 +286,7 @@ pub struct SubmarineParams {
     pub dive_plane_prop_fact: [f64; 2],
     /// The museum's `Dive time` (s; the unit's English museum log, `notes/formats/log.md`):
     /// description text only (stock VIIC 27 s); the game does not use it and neither does
-    /// the handling (the owner, 2026-12-13, `notes/observed/dive-sequence.md`).
+    /// the handling (the owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`).
     pub museum_dive_time: Option<f64>,
     /// Handling terms derived from the values above at load
     /// ([`SubmarineHandling::derive`](super::handling::SubmarineHandling::derive); the
@@ -294,7 +294,7 @@ pub struct SubmarineParams {
     /// `ClassParams` small).
     pub handling: Box<super::handling::SubmarineHandling>,
     /// The cfg's `MaxSpeed` / `MaxSpeedSubmerged` (m/s). The physics uses the `.sim`'s
-    /// unless these differ by more than half a knot (`documentation/simulation.md`, "Unit
+    /// unless these differ by more than half a knot (`documentation/simulation/README.md`, "Unit
     /// data": the stock IXD2).
     pub cfg_speeds: Option<(f64, f64)>,
     /// The attack and observation periscopes' travel, time and housed head, from the boat's
@@ -313,7 +313,7 @@ pub struct SubmarineParams {
 
 /// Height of a submarine's tower top above its surfaced waterline (m) for a class whose
 /// model gives none ([`SubmarineParams::tower_top`]). *Historical*: Type VIIC about 4.7 m
-/// (`physics-review-submarine.md` item 1; tower top 9.40 m above the keel at a 4.74 m
+/// (`documentation/simulation/physics-review-submarine.md` item 1; tower top 9.40 m above the keel at a 4.74 m
 /// draught, `notes/history/uboat-performance.md`).
 pub const TOWER_HEIGHT: f64 = 4.7;
 

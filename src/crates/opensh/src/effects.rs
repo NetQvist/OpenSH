@@ -1,4 +1,4 @@
-//! The game's visual effects (`documentation/game.md`, "Effects"): what the simulation
+//! The game's visual effects (`documentation/game/README.md`, "Effects"): what the simulation
 //! reports becomes `opensh_render::effects` input every frame.
 //!
 //! - Wakes: ships, a surfaced boat (Kelvin waves, bow wave, foam trail), a boat at shallow
@@ -81,9 +81,9 @@ pub const SUBMERGED_WAKE_DEPTH: f64 = 25.0;
 /// is freed. *Open value* (no observed time; `documentation/open-values.md`).
 pub const TORPEDO_TRAIL_LIFETIME: f64 = 90.0;
 /// Bubble track strength of every torpedo: the data gives all types the same bubble
-/// emitter (`notes/content/weapon-models.md`); a steam torpedo's thin white line is its
+/// emitter (`notes/content/units/weapon-models.md`); a steam torpedo's thin white line is its
 /// surface strip on top ([`EffectsTracker::set_torpedo_classes`]). Observed in the original
-/// (`notes/observed/torpedo-camera.md`): the electric torpedo, which has only the bubbles,
+/// (`notes/observed/combat/torpedo-camera.md`): the electric torpedo, which has only the bubbles,
 /// leaves a short, faint white streak, fainter than a steam torpedo's wake but visible
 /// (historically "no wake", `notes/history/torpedoes.md`); the value is a *guess* fitted to
 /// that.
@@ -104,7 +104,7 @@ pub const DEPTH_CHARGE_STRENGTH: f32 = 0.5;
 const FULL_SMOKE_SPEED: f64 = 7.7;
 /// Strength of a torpedo hit's water column (45 m × strength^(1/3) tall) and fire column,
 /// relative to the renderer's reference. Observed by an agent playing the original stock
-/// game (2026-12-12, `notes/observed/sinking.md`): a huge white water column and a column
+/// game (2026-12-12, `notes/observed/combat/sinking.md`): a huge white water column and a column
 /// of fire across the middle of a C2's hull, both reaching above the masts in the binocular
 /// view at 560 m. The values are *our fit* to those pictures.
 pub const IMPACT_COLUMN: f32 = 2.5;
@@ -127,7 +127,7 @@ pub const BREAK_FIRE: f32 = 2.5;
 /// Secondary blasts along the hull after the break burst: (metres from the hit along the
 /// hull, seconds after the break, strength). *Our fit* to the same shots: the smoke spread
 /// along the middle third of the hull within a few seconds, with burning wreckage thrown
-/// out (the "third burning piece" of the observation, `notes/observed/sinking.md`).
+/// out (the "third burning piece" of the observation, `notes/observed/combat/sinking.md`).
 pub const BREAK_SECONDARIES: [(f64, f64, f32); 3] =
     [(-14.0, 0.8, 0.8), (11.0, 1.7, 0.6), (-4.0, 3.2, 0.5)];
 /// Burning oil on the sea (`UnitView::burning_oil`) shows as fires at the sea surface,
@@ -361,7 +361,7 @@ impl EffectsBuffers {
 }
 
 /// A torpedo class whose track shows: the steam types (class names with `G7a`, the T I
-/// family; `notes/content/rules-boats.md`, `[TORPEDO_TYPE…]`).
+/// family; `notes/content/rules/boats.md`, `[TORPEDO_TYPE…]`).
 pub fn steam_torpedo(class: &str) -> bool {
     class.to_ascii_lowercase().contains("g7a")
 }

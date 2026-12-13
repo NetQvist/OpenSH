@@ -1,5 +1,5 @@
 //! Headless propeller-wash checks (`instructions/testing.md`, tier "gpu";
-//! `documentation/rendering.md`, "Propeller wash"): no screws or a stopped screw leave the
+//! `documentation/rendering/propeller-wash.md`, "Propeller wash"): no screws or a stopped screw leave the
 //! picture byte-identical, a turning screw shows bubbles, frames are deterministic with no
 //! state between them, a deep screw shows less than a shallow one. Every test skips cleanly
 //! when no GPU adapter is available. Without a sea the surface is at y = 0.

@@ -1,5 +1,5 @@
 //! Control surfaces of every submarine and ship model of the stock, OAE and GWX data
-//! (`#[ignore]`; group `real_surfaces`; `notes/formats/dat.md`, "Control surfaces").
+//! (`#[ignore]`; group `real_surfaces`; `notes/formats/dat/unit-assembly.md`, "Control surfaces").
 //!
 //! - Every submarine has its rudders but the two midget boats (`NO_RUDDER`, rudder nodes
 //!   without geometry); the eight stock boat types (in every set) have bow and

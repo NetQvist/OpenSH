@@ -1,5 +1,5 @@
 //! The damage page: the crew screen's (`Page barracks`) cutaway overlays as
-//! `data/Menu/cfg/game/damage_<n>.cfg` places them per boat type (`notes/content/damage-page.md`):
+//! `data/Menu/cfg/game/damage_<n>.cfg` places them per boat type (`notes/content/rules/damage-page.md`):
 //! compartment states (`[IDk]`), the small repair silhouette (`[ICONk]`, a click sends the
 //! damage-control team there), flooding (`[FLk]`, filled from the bottom), damaged
 //! equipment (`[SUBS<slot>]`) and the countdown positions (`[CLK_DAMk]`, `[CLK_FLk]`).

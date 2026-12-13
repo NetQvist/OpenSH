@@ -1,4 +1,4 @@
-//! Rank patches: `Ranks.ini` next to the body (`notes/content/interior-and-crew.md`,
+//! Rank patches: `Ranks.ini` next to the body (`notes/content/presentation/interior-and-crew.md`,
 //! "Ranks.ini") cuts sprites out of the rank atlas (`TgaFile`, `Rank_Deco_ND.tga`) into a
 //! destination texture that the body's `Rank_Deco` material shows.
 //!

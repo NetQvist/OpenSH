@@ -1,5 +1,5 @@
 //! The shared record container of `.dat .sim .zon .dsd .val .cam .anm`
-//! (`notes/formats/dat.md`, "Record framing").
+//! (`notes/formats/dat/overview.md`, "Record framing").
 //!
 //! A file is a flat sequence of records `u32 type, u32 subtype, u32 size, size bytes`, from
 //! offset 0 to the end of the file. The first record is the signature (type
@@ -16,7 +16,7 @@ pub const SIGNATURE: u32 = 0x716D_0DA4;
 /// Size of a record header in bytes.
 pub const RECORD_HEADER: usize = 12;
 
-/// Known record types (`dat.md`, "Record catalogue").
+/// Known record types (`notes/formats/dat/overview.md`, "Record catalogue").
 pub mod kind {
     /// Begin (sub 0) / end (sub 1) of objects marker.
     pub const MARKER: u32 = 0;

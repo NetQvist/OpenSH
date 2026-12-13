@@ -165,7 +165,7 @@ fn wrap_pieces(src: Rect, dst: Rect, tw: f32, th: f32) -> Vec<(Rect, Rect)> {
 }
 
 /// `TextFlags` bit: wrap words to the box (multi-line boxes: briefings, scroll texts,
-/// dialog messages; Likely, `menu-ini.md`).
+/// dialog messages; Likely, `notes/formats/menu-ini/README.md`).
 pub const TEXT_WRAP: u32 = 0x10;
 /// `TextFlags` bit: bottom alignment (labels under tab icons; Likely).
 pub const TEXT_BOTTOM: u32 = 0x8;
@@ -177,7 +177,7 @@ pub const TEXT_TICKER: u32 = 0x20;
 pub const TICKER_SPEED: f32 = 60.0;
 
 /// Text alignment from `TextFlags` (our reading, Likely: bit 0 centre, bit 1 right, bit 2
-/// vertical centre, bit 3 bottom; see `documentation/ui.md`).
+/// vertical centre, bit 3 bottom; see `documentation/ui/README.md`).
 fn text_align(flags: u32) -> (f32, f32) {
     let h = if flags & 2 != 0 {
         1.0
@@ -661,7 +661,7 @@ impl Ui {
             }
             Display::NoStretch => {
                 // Texels 1:1 with canvas pixels from the crop origin; the crop's size
-                // fields are then mostly 1.0 (`documentation/ui.md`).
+                // fields are then mostly 1.0 (`documentation/ui/README.md`).
                 // A source running off the right or bottom edge from inside the texture
                 // continues at the opposite edge (Likely: the HUD's gauge panel starts at
                 // u 0.79 of a 512-wide sheet and is 512 wide; wrapped, it shows the fuel

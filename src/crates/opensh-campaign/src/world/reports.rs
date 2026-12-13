@@ -2,7 +2,7 @@
 //! the player (the owner, 2026-12-13: "HQ radios convoy sightings and contact reports").
 //!
 //! **Which groups and how often** (*data*): a group's `ReportPosMin` (minutes) and
-//! `ReportPosProbability` (percent) (`notes/formats/mis.md`, "Campaign layers"). OpenSH
+//! `ReportPosProbability` (percent) (`notes/formats/mis/campaign-layers.md`, "Campaign layers"). OpenSH
 //! reading: the group's life since its start is cut into report slots of `ReportPosMin`
 //! minutes; at the start of each slot its position is reported with
 //! `ReportPosProbability` percent. A group seen for the first time waits for its next slot
@@ -25,7 +25,7 @@
 //! nearest friendly U-boat of the layers holding it at long range (the data's long contact
 //! range, [`RadioContacts::long_range_m`]), else
 //! headquarters. U-tankers do not report. Stock's layers hold no German submarine, so its
-//! reports all come from headquarters (`campaign.md`).
+//! reports all come from headquarters (`documentation/campaign/README.md`).
 
 use std::collections::BTreeMap;
 

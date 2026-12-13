@@ -1,4 +1,4 @@
-//! Wakes on the sea: the CPU side (`documentation/rendering.md`, "Effects", "Wakes").
+//! Wakes on the sea: the CPU side (`documentation/rendering/effects.md`, "Effects", "Wakes").
 //!
 //! Each wake becomes a small record for the ocean shader (`shaders/ocean.wgsl`,
 //! `sample_wakes`): the bow position and heading for the analytic parts (Kelvin waves, bow
@@ -6,8 +6,8 @@
 //! per point for the foam trail. Positions are relative to the camera (the shader's
 //! surface coordinates), so they stay exact far from the render origin.
 //!
-//! Trail model (our choice, tuned by eye against `notes/observed/environment.md` and
-//! `exterior-rendering.md`: a white wash at the stern 2–3 beams wide fading into a long
+//! Trail model (our choice, tuned by eye against `notes/observed/presentation/environment.md` and
+//! `notes/observed/presentation/exterior-rendering.md`: a white wash at the stern 2–3 beams wide fading into a long
 //! narrow pale band): the turbulent wake widens slowly with distance behind the stern
 //! (`∝ d^0.4`, between the `d^(1/5)` … `d^(1/2)` growth of far and near turbulent ship
 //! wakes reported in the literature, e.g. Milgram, Peltzer and Griffin, "Turbulent ship
@@ -43,7 +43,7 @@ const STRAIGHT_POINTS: usize = 12;
 /// Standard gravity (m/s²).
 const G: f32 = 9.81;
 /// Kelvin wave height next to the hull per `U²/g` (low: the observed wakes show no wave
-/// pattern in a moderate sea, `notes/observed/wake.md`).
+/// pattern in a moderate sea, `notes/observed/presentation/wake.md`).
 const KELVIN_SCALE: f32 = 0.04;
 
 /// `Wakes` uniform in `ocean.wgsl` (binding 4 of the ocean group).
@@ -72,14 +72,14 @@ impl Default for WakeUniforms {
 /// Seconds the white foam strip of a surface hull lasts. The data gives one time per class
 /// in its wake strips (`notes/formats/val.md`, `ShipWake.TotalWakeTime`: 30 s for a 67 m
 /// boat, 60 s for a 115 m destroyer, 120 s for a 190 m battleship); this power law runs
-/// through those three (`documentation/rendering.md`, "Wakes").
+/// through those three (`documentation/rendering/effects.md`, "Wakes").
 pub(crate) fn strip_time(length: f32) -> f32 {
     (30.0 * (length.max(1.0) / 67.0).powf(1.3)).clamp(15.0, 180.0)
 }
 
 /// Seconds a torpedo's bubble trail lasts: its oldest end has faded to nothing by then
 /// ([`trail_intensity`]). *Open value*: observed only that the steam torpedo's trail is a
-/// thin white line on the sea (`notes/observed/torpedo-camera.md`), not how long it stays;
+/// thin white line on the sea (`notes/observed/combat/torpedo-camera.md`), not how long it stays;
 /// chosen so the line is plain for about half a minute and gone within a minute and a
 /// half (was 180 s with a 45 s decay: the old track stood for minutes in play).
 pub const BUBBLE_LIFETIME: f32 = 90.0;
@@ -91,7 +91,7 @@ pub const BUBBLE_DECAY: f32 = 25.0;
 /// [`strip_time`], then a broad pale band fades until this many strip times (observed by an
 /// agent playing the original stock game (2026-12-13): after a hard turn and back the old
 /// arcs lie beside the new trail as wide faint bands, slowly fading, still there two to
-/// three minutes later; `notes/observed/wake.md`).
+/// three minutes later; `notes/observed/presentation/wake.md`).
 const HULL_LIFETIME_STRIPS: f32 = 6.0;
 /// Intensity of that pale band (per foam opacity; the white strip starts at 1).
 const PALE_BAND: f32 = 0.5;
@@ -119,7 +119,7 @@ fn lifetime(w: &OwnedWake) -> f32 {
 /// a little brighter still towards flank speed. The data's strips fade in linearly with
 /// speed (`GlobalTransparency`, in a speed unit we do not know); the 4.6 m/s of full
 /// opacity is fitted to the observed wakes at 5, 11 and 15 kn
-/// (`notes/observed/wake.md`).
+/// (`notes/observed/presentation/wake.md`).
 pub(crate) fn foam_opacity(speed: f32) -> f32 {
     let full = ((speed - 0.1) / 4.5).clamp(0.0, 1.0);
     full * (1.0 + 0.25 * ((speed - 4.6) / 3.0).clamp(0.0, 1.0))
@@ -137,7 +137,7 @@ fn speed_factor(speed: f32) -> f32 {
 /// 2026-12-13); in a turn it is wider where the after body sweeps across
 /// ([`sweep_width`]). Once the white has gone the pale band goes on spreading, 0.6 beam
 /// (each side) per strip time: the old arcs of a turn lie as wide faint bands (observed
-/// 2026-12-13, `notes/observed/wake.md`).
+/// 2026-12-13, `notes/observed/presentation/wake.md`).
 pub(crate) fn trail_half_width(w: &OwnedWake, a: f32, d: f32) -> f32 {
     let d = d.max(0.0);
     match w.kind {
@@ -330,7 +330,7 @@ fn hermite(p1: Vec2, m1: Vec2, p2: Vec2, m2: Vec2, t: f32) -> Vec2 {
 }
 
 /// The stern's track (`stern_trail`: newest first) as a smooth curve, resampled for the
-/// shader (`documentation/rendering.md`, "Wakes", "Trail curve"):
+/// shader (`documentation/rendering/effects.md`, "Wakes", "Trail curve"):
 /// 1. a cubic Hermite spline through the track samples with Bessel tangents
 ///    ([`bessel_tangents`]), densified to about a metre;
 /// 2. where the path's curvature changes, the hull's after body swings across its own
@@ -464,7 +464,7 @@ pub(crate) fn curve_trail(
 /// (`sweep` = sine of the angle to its path): the after body, [`AFTER_BODY`] of the length,
 /// sweeps a band that much wider (rudder hard over, and most where the stern swings across
 /// as the rudder is reversed: observed, a broad smeared patch wider than the hull behind
-/// the stern; `notes/observed/wake.md`). None for torpedoes.
+/// the stern; `notes/observed/presentation/wake.md`). None for torpedoes.
 fn sweep_width(w: &OwnedWake, sweep: f32) -> f32 {
     match w.kind {
         WakeKind::Bubbles { .. } => 0.0,
@@ -661,7 +661,7 @@ pub(crate) fn wash_detail(distance: f32) -> f32 {
 }
 
 /// White water thrown up along a surface hull as particle groups, one per hull
-/// (`documentation/rendering.md`, "Wakes", "Hull wash"): foam heaped against the sides
+/// (`documentation/rendering/effects.md`, "Wakes", "Hull wash"): foam heaped against the sides
 /// from the stem aft, rising with speed to about `1.2 U²/2g` (the stagnation height of
 /// the flow, a little more for the spray; 0.4 m at 5 kn, 2.0 m at 11 kn, 3.6 m at
 /// 15 kn, at most half the beam), so a low casing goes awash at
@@ -715,7 +715,7 @@ pub(crate) fn wash(
 
 /// Width (m) of the foam band outboard of the waterline `x` metres behind the stem at foam
 /// strength `strength` (as the ocean shader's side wash, without its ragged edge): about
-/// half a beam amidships at standard speed (`notes/observed/wake.md`), more aft.
+/// half a beam amidships at standard speed (`notes/observed/presentation/wake.md`), more aft.
 fn band_margin(w: &OwnedWake, x: f32, strength: f32) -> f32 {
     let l = w.length;
     let along = (x / l).clamp(0.0, 1.0);

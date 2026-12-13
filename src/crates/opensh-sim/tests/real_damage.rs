@@ -1,5 +1,5 @@
 //! Real-data group `real_damage`: flooding and loss of the data's ship classes (the
-//! review's sinking-time table, `documentation/physics-review-ships.md`, and the one-hit
+//! review's sinking-time table, `documentation/simulation/physics-review-ships.md`, and the one-hit
 //! aggregate of `notes/history/sinking.md`). `#[ignore]`; roots from `OPENSH_DATA`,
 //! `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` (relative roots resolved against `src/`).
 

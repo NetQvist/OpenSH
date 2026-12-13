@@ -107,7 +107,7 @@ impl SeaState {
 
 impl Default for SeaState {
     /// 5 m/s towards +x: the mission editor's default wind speed
-    /// (`notes/manual/mission-editor-mission-parameters.md`).
+    /// (`notes/manual/mission-editor/mission-parameters.md`).
     fn default() -> Self {
         Self::wind(5.0, DVec2::X)
     }

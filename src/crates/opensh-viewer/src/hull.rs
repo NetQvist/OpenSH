@@ -1,8 +1,8 @@
 //! Where a model's effects attach: hull size, funnel tops and a point on deck, in model
-//! space (engine frame: bow towards −Z, waterline at y = 0 for ships, `notes/formats/dat.md`).
+//! space (engine frame: bow towards −Z, waterline at y = 0 for ships, `notes/formats/dat/README.md`).
 //!
 //! Funnels come from the unit's `obj_Funnel` controllers (`Model::funnels`, the outlet at the
-//! top of each funnel; `notes/formats/sim.md`). Models without them (loose `.dat` files
+//! top of each funnel; `notes/formats/sim/README.md`). Models without them (loose `.dat` files
 //! opened without their `.sim`) fall back to node names: mount points named `…dummy_funnel…`
 //! and nodes whose last `_`-separated word is `Cos`, `Cosh` or `cos` + digits. Without a
 //! funnel, smoke rises above the hull centre.

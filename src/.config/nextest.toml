@@ -16,7 +16,7 @@
 # move). nextest rejects a `binary(...)` that matches no binary at all.
 #
 # Slow tests: a real-data test is slow when it takes more than about 30 s over the three
-# data sets in release (measured times: `instructions/testing.md`). Name new ones `real_<area>_slow_<what>`; older ones are listed by
+# data sets in release (measured times: `instructions/test-speed.md`). Name new ones `real_<area>_slow_<what>`; older ones are listed by
 # name in the `real-fast` filter below until they are renamed.
 
 [store]
@@ -58,7 +58,7 @@ test-group = "gpu"
 
 # Longest tests first, so that none starts last and runs alone at the end (the wall time of
 # a run is at least its longest test plus the time before it started). Measured times:
-# `instructions/testing.md`, "What costs time". Higher priority starts earlier (-100..100).
+# `instructions/test-speed.md`, "What costs time". Higher priority starts earlier (-100..100).
 [[profile.default.overrides]]
 filter = 'test(/\breal_fire_tanker_torpedoed_in_a_convoy$/)'
 priority = 100

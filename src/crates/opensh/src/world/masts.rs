@@ -1,5 +1,5 @@
 //! Periscope masts that rise and lower with the simulation's periscopes
-//! (`documentation/rendering.md`, "Periscope masts"; data: `notes/formats/dat.md`,
+//! (`documentation/rendering/periscope.md`, "Periscope masts"; data: `notes/formats/dat/unit-assembly.md`,
 //! "Periscope masts").
 //!
 //! The masts and their figures come from the model ([`opensh_assets::masts`]: the conning

@@ -3,7 +3,7 @@
 //! show) and react to the [`UiEvent`]s returned by the input methods.
 //!
 //! The four tint states follow `CmdStatesColors`/`StatesColors` in the layout file: not
-//! selectable, selectable, selected, highlighted (`menu-ini.md`, order Likely).
+//! selectable, selectable, selected, highlighted (`notes/formats/menu-ini/README.md`, order Likely).
 //! Widget readings (check box slots, list arrows, slider thumbs) are in [`crate::widgets`].
 
 use std::collections::{HashMap, HashSet};

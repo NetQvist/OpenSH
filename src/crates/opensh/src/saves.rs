@@ -1,6 +1,6 @@
 //! Patrol saves of the running game: save and load at any moment of a mission or a
 //! campaign patrol, the quick save (`documentation/saves.md`, "Patrol saves";
-//! `documentation/game.md`, "Saving and loading").
+//! `documentation/game/saving.md`, "Saving and loading").
 //!
 //! A save is the `[save]` header (kind `patrol`), `[patrol]` (what the game rebuilds the
 //! scenario from: the [`Source`] and the seed), the simulation's sections

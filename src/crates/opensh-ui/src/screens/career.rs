@@ -1,4 +1,4 @@
-//! The career flow as observed (`notes/observed/career.md`, `career-menus.md`): CAREER
+//! The career flow as observed (`notes/observed/career/career.md`, `notes/observed/career/career-menus.md`): CAREER
 //! opens the profiles page (`Page SetPlayerName`: the profiles list, Delete profile, a new
 //! name and Accept), then the career page (`Page career new`: NEW CAREER / SAVED CAREER,
 //! CONTINUE CAREER only when a career can go on), the new-career page (`Page career main`:
@@ -7,7 +7,7 @@
 //! sheet, realism, Start), which launches a campaign patrol from the flotilla's base
 //! ([`Action::StartCareer`]).
 //!
-//! The choices come from `data/Cfg/Flotilla.cfg` (`notes/content/rules-flotillas.md`): the
+//! The choices come from `data/Cfg/Flotilla.cfg` (`notes/content/rules/flotillas.md`): the
 //! first `NbStartingFlotilla` flotillas, their start entries with `Starting=Yes`, the boat
 //! of the entry (type and version names from `Basic.cfg` `[SUBMARINE<n>]`), the base in use
 //! in the start month with its departure point and heading, and the first patrol's grid
@@ -125,7 +125,7 @@ impl CareerStart {
     }
 
     /// Departure longitude and latitude in degrees (the mission grid has 120 km per
-    /// degree on both axes, `notes/content/rules-flotillas.md`).
+    /// degree on both axes, `notes/content/rules/flotillas.md`).
     pub fn departure_degrees(&self) -> (f64, f64) {
         (self.departure.0 / 120_000.0, self.departure.1 / 120_000.0)
     }

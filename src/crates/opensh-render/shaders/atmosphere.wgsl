@@ -1,4 +1,4 @@
-// The clear-sky atmosphere model (documentation/rendering.md, "Sky"): the GPU copy of
+// The clear-sky atmosphere model (documentation/rendering/sky.md, "Sky"): the GPU copy of
 // src/sky.rs, shared by the sky background (sky.wgsl) and the ocean's sky reflection and
 // aerial perspective (ocean.wgsl). Keep constants and formulas in step with src/sky.rs.
 // Needs the frame bindings (frame.wgsl) for the look-up tables.

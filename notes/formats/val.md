@@ -7,13 +7,13 @@
 | **Files** | stock 70 / OAE 238 / GWX 221 |
 | **OpenSH parser** | `opensh-formats::container` (framing) and `opensh-formats::scene` (records; controller bodies kept raw) |
 
-Container, controller records and property-tree encoding: see [dat.md](dat.md).
+Container, controller records and property-tree encoding: see [dat/README.md](dat/README.md).
 
 ## Layout
 
-Signature, header, begin marker, controller pairs (10 + 6), end marker (+ type 31 in mods). Same-name `.dat` pairing and node targets: stock 70/70. All 1149 stock bodies (3802 GWX, 4159 OAE) parse with the schemas below. In stock each wake/spray node carries the same five-class bundle: `VisibleUnderWater`, `FastGenHeightControl`, `FastGenSpeedControl`, `Float`, `FastParticleGenerator` (196-197 each), plus `ShipWake` (97) and `VisualDamage` (70) on hulls; `MeshAnimation` once. `VisibleUnderWater` and `WaterInteraction` are `.dat`-home classes, described in controllers.md.
+Signature, header, begin marker, controller pairs (10 + 6), end marker (+ type 31 in mods). Same-name `.dat` pairing and node targets: stock 70/70. All 1149 stock bodies (3802 GWX, 4159 OAE) parse with the schemas below. In stock each wake/spray node carries the same five-class bundle: `VisibleUnderWater`, `FastGenHeightControl`, `FastGenSpeedControl`, `Float`, `FastParticleGenerator` (196-197 each), plus `ShipWake` (97) and `VisualDamage` (70) on hulls; `MeshAnimation` once. `VisibleUnderWater` and `WaterInteraction` are `.dat`-home classes, described in controllers/README.md.
 
-Property-tree grammar, leaf encodings and the cross-extension class catalogue: [controllers.md](controllers.md).
+Property-tree grammar, leaf encodings and the cross-extension class catalogue: [controllers/overview.md](controllers/overview.md).
 
 ## Controller classes and schemas
 
@@ -52,7 +52,7 @@ Counts are type-6 bodies. Type column: `f32`, `i32`, `bool` (1 byte), `id (8)` (
 
 #### `FastParticleGenerator`
 
-Compact particle emitter; same global fields as `ParticleGenerator` (see controllers.md). `BitmapParticles[].Material` resolves to a material record in 2135/2135; `Color` is a curve of 12-byte keys (time, rgba, opacity).
+Compact particle emitter; same global fields as `ParticleGenerator` (see controllers/dat-effects.md). `BitmapParticles[].Material` resolves to a material record in 2135/2135; `Color` is a curve of 12-byte keys (time, rgba, opacity).
 
 1860 bodies.
 
@@ -141,7 +141,7 @@ start half width 0.9 m), a destroyer's 60 s (30 quads, 2.1 m), a battleship's 12
 3.5 m); all three name `foam01..12.tga` as `LayerAnimation` and `GlobalTransparency` 0.01 → 0.5
 or 0.6. Reading (Likely, our note): the strip's life grows with the ship, so its length is
 speed × time; the transparency pair is a speed ramp in an unknown unit. OpenSH use: the
-renderer's strip time is fitted through these times (`documentation/rendering.md`, "Wakes");
+renderer's strip time is fitted through these times (`documentation/rendering/effects.md`, "Wakes");
 the viewer reads the controller (`opensh-viewer` `wake_data.rs`) and uses the first foam frame.
 
 | Property | Type | Values |

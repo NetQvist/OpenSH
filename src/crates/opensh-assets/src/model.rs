@@ -1,4 +1,4 @@
-//! Engine-ready models built from scene files (`notes/formats/dat.md`, "Rendering a model").
+//! Engine-ready models built from scene files (`notes/formats/dat/rendering.md`, "Rendering a model").
 //!
 //! A [`Model`] is a flat list of [`Part`]s (a mesh with a model-space transform) in the engine
 //! frame (ADR 0011), plus the materials they use, the node hierarchy the parts hang in
@@ -34,7 +34,7 @@ pub enum AlphaMode {
     Mask(f32),
     /// Alpha blended (glass, light glows). Model loaders that know a material is
     /// transparent set it (interiors, `interior` module); plain models never do, because
-    /// the blend modes of the texture flags are not worked out (`dat.md`).
+    /// the blend modes of the texture flags are not worked out (`notes/formats/dat/README.md`).
     Blend,
 }
 
@@ -58,7 +58,7 @@ pub struct MaterialAsset {
     /// Self-lit colour (linear, multiplied by the base colour): lamp glass and light glows
     /// of interiors; black for everything else.
     pub emissive: Vec3,
-    /// The texture flags as stored (`dat.md`, material offset 20; 0 without a texture).
+    /// The texture flags as stored (`notes/formats/dat/README.md`, material offset 20; 0 without a texture).
     pub texture_flags: u32,
 }
 
@@ -145,7 +145,7 @@ pub struct MountPoint {
 }
 
 /// A funnel of a ship: the node an `obj_Funnel` controller of the unit's `.sim` targets and
-/// where its smoke comes out (`notes/formats/sim.md`, `obj_Funnel`).
+/// where its smoke comes out (`notes/formats/sim/objects.md`, `obj_Funnel`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Funnel {
     /// The funnel node (index into [`Model::nodes`]); follow it when a pose moves it.
@@ -161,7 +161,7 @@ pub struct Funnel {
 }
 
 /// A gun mount's movable nodes and limits: the `obj_Turret` part of the `wpn_Cannon`
-/// controller on a mounted gun (`notes/formats/sim.md`, `obj_Turret`; `dat.md`, "Gun
+/// controller on a mounted gun (`notes/formats/sim/objects.md`, `obj_Turret`; `notes/formats/dat/README.md`, "Gun
 /// mounts").
 #[derive(Debug, Clone, PartialEq)]
 pub struct Turret {
@@ -187,13 +187,13 @@ pub struct Turret {
 
 /// A part that extends and retracts along its up axis: the `obj_Extensible` controller on
 /// a tower's periscope, aerial or radar mast node, or the one an `obj_Snorkel` embeds
-/// (`notes/formats/sim.md`, `obj_Extensible`; `dat.md`, "Periscope masts").
+/// (`notes/formats/sim/objects.md`, `obj_Extensible`; `notes/formats/dat/unit-assembly.md`, "Periscope masts").
 #[derive(Debug, Clone, PartialEq)]
 pub struct Extensible {
     /// The node that moves, its subtree with it (index into [`Model::nodes`]).
     pub node: usize,
     /// The controller's `type` (0 attack periscope, 1 observation periscope, 3 aerial or
-    /// radar mast, 5 snorkel: our reading, `sim.md`).
+    /// radar mast, 5 snorkel: our reading, `notes/formats/sim/README.md`).
     pub kind: i32,
     /// Full travel (m, `max_height`); 0: does not extend.
     pub max_height: f32,
@@ -395,7 +395,7 @@ impl AssetCache {
     }
 }
 
-/// Node-name prefixes of meshes that are never drawn as solid geometry (`dat.md`,
+/// Node-name prefixes of meshes that are never drawn as solid geometry (`notes/formats/dat/unit-assembly.md`,
 /// "Assembling a unit"): shadow volumes and reflection proxies. Some carry the visible flag.
 /// Default cap of the parsed scene files an [`AssetCache`] keeps, counted by file size.
 /// *Our choice*: enough for the equipment and library files that many models share; a
@@ -404,7 +404,7 @@ pub const SCENE_CACHE_BYTES: usize = 24 << 20;
 
 const HIDDEN_PREFIXES: [&str; 3] = ["shd_", "reflect_", "pick_"];
 
-/// Controller classes whose target node is an effect, not solid geometry (`dat.md`).
+/// Controller classes whose target node is an effect, not solid geometry (`notes/formats/dat/README.md`).
 const EFFECT_CLASSES: [&str; 2] = ["ParticleGenerator", "SearchLightEffect"];
 
 /// A clip to bind when the model is finished.
@@ -439,7 +439,7 @@ pub struct ModelBuilder<'a> {
     geometry_only: bool,
     /// The first file added (the unit's own model) and its textured materials by stored
     /// diffuse grey and name: texture-less library materials take the host's texture
-    /// (`dat.md`, "Material slots of mounted equipment").
+    /// (`notes/formats/dat/unit-assembly.md`, "Material slots of mounted equipment").
     host: Option<String>,
     host_slots: Vec<HostSlot>,
     /// Light-mapped material → its variant for meshes without light-map UVs.
@@ -509,7 +509,7 @@ impl<'a> ModelBuilder<'a> {
 
     /// Adds every root of a scene file hanging on mount point `mount` (index into
     /// [`ModelBuilder::mount_points`]), its own transform **replaced** by the mount point's
-    /// (mounting a `data/objects/...` link, `dat.md` "Assembling a unit").
+    /// (mounting a `data/objects/...` link, `notes/formats/dat/unit-assembly.md` "Assembling a unit").
     pub fn mount_file(&mut self, path: &str, mount: usize) -> Result<(), AssetError> {
         let parent = self.mount_node_index(mount);
         self.add_roots(path, |_, _| (parent, Mat4::IDENTITY))
@@ -708,10 +708,10 @@ impl<'a> ModelBuilder<'a> {
             self.model.crew_sockets.push(socket);
         }
         // The visible flag hides the node's own mesh only, not its subtree: ships keep their
-        // superstructure under hidden fore/aft hull halves (`dat.md`, "Assembling a unit").
+        // superstructure under hidden fore/aft hull halves (`notes/formats/dat/unit-assembly.md`, "Assembling a unit").
         let visible = node.visible;
         // Equipment slots (`cfg#…`) are mount points even when they carry a mesh: some mod
-        // hulls give the slot node a placeholder mesh (`dat.md`, "Assembling a unit").
+        // hulls give the slot node a placeholder mesh (`notes/formats/dat/unit-assembly.md`, "Assembling a unit").
         if node.mesh.is_none() || is_slot_name(&name) {
             self.model.mount_points.push(MountPoint {
                 name: name.clone(),
@@ -772,7 +772,7 @@ impl<'a> ModelBuilder<'a> {
         }
         // Faces whose material index is past the node's list: with one material they take
         // it (mod models: OAE 745, GWX 287 such nodes, most of their faces, among them whole
-        // hulls; `dat.md`, "Face material indices out of range"); with several the slot is
+        // hulls; `notes/formats/dat/unit-assembly.md`, "Face material indices out of range"); with several the slot is
         // unknown and they stay neutral grey.
         let fallback = match slots[..] {
             [only] => only,
@@ -837,7 +837,7 @@ impl<'a> ModelBuilder<'a> {
         };
         let name = scene.name(id).unwrap_or("");
         let is_host = self.host.as_deref() == Some(key.0.as_str());
-        // A texture record with an empty file name (mod paint-scheme slots, `dat.md`,
+        // A texture record with an empty file name (mod paint-scheme slots, `notes/formats/dat/unit-assembly.md`,
         // "Paint-scheme textures") names no texture: the slot is filled from the host or the unit folder.
         let texture = m.texture.as_ref().filter(|t| !t.name.trim().is_empty());
         if texture.is_none()
@@ -869,7 +869,7 @@ impl<'a> ModelBuilder<'a> {
                 )
             });
         // A texture the material names (or a paint-scheme slot) that does not resolve: the
-        // stored diffuse is the slot's grey code, near white (`dat.md`, "Material slots of
+        // stored diffuse is the slot's grey code, near white (`notes/formats/dat/README.md`, "Material slots of
         // mounted equipment"), not the surface's colour, so the faces would come out blank
         // white. They get a neutral mid-grey instead (the miss is logged by the library).
         let wanted = texture.is_some()
@@ -929,7 +929,7 @@ impl<'a> ModelBuilder<'a> {
     }
 }
 
-/// Material-name prefix of paint-scheme materials (`dat.md`, "Paint-scheme textures").
+/// Material-name prefix of paint-scheme materials (`notes/formats/dat/unit-assembly.md`, "Paint-scheme textures").
 const PAINT_SCHEME_PREFIX: &str = "cfg#txr_";
 
 /// Linear base colour of a material whose texture does not resolve: a neutral mid-grey
@@ -954,7 +954,7 @@ fn paint_scheme(vfs: &Vfs, name: &str, path: &str, variant: u32) -> Option<Strin
 
 /// True for a texture-less equipment slot material (`normal`, `complete`, `2 sided`,
 /// `shadow`) whose stored diffuse is the slot's grey code (255 / 245 / 235 / 225), not a
-/// colour (`dat.md`, "Material slots of mounted equipment").
+/// colour (`notes/formats/dat/unit-assembly.md`, "Material slots of mounted equipment").
 fn is_slot_code(name: &str, diffuse: [u8; 3]) -> bool {
     let lower = name.trim().to_lowercase();
     let slot = matches!(
@@ -966,7 +966,7 @@ fn is_slot_code(name: &str, diffuse: [u8; 3]) -> bool {
         && [255, 245, 235, 225].contains(&diffuse[0])
 }
 
-/// The clip name and value range of an `ExtAnimCtl` controller (`controllers.md`).
+/// The clip name and value range of an `ExtAnimCtl` controller (`notes/formats/controllers/dat-motion.md`).
 fn driver_of(c: &opensh_formats::scene::Controller) -> Option<(String, Driver)> {
     let body = controllers::decode(c).ok()?;
     let tree = body.tree()?;
@@ -1184,7 +1184,7 @@ pub fn build_mesh(
 }
 
 /// Per-position normals: angle-weighted average of the outward unit face normals of all
-/// faces using the position index (`dat.md`, "Smoothing"). Engine frame: the outward normal
+/// faces using the position index (`notes/formats/dat/README.md`, "Smoothing"). Engine frame: the outward normal
 /// of a face is `(v1 − v0) × (v2 − v0)`.
 pub(crate) fn angle_weighted_normals(positions: &[Vec3], mesh: &Mesh) -> Vec<Vec3> {
     let mut acc = vec![Vec3::ZERO; positions.len()];
@@ -1217,7 +1217,7 @@ mod tests {
     use super::*;
     use opensh_formats::scene::{Face, UvChannel};
 
-    /// A unit cube in the original frame (left-handed), outward winding per dat.md.
+    /// A unit cube in the original frame (left-handed), outward winding per notes/formats/dat/README.md.
     fn cube() -> Mesh {
         let p = |x: f32, y: f32, z: f32| [x, y, z];
         let positions = vec![

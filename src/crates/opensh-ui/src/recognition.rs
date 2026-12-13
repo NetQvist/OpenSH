@@ -1,7 +1,7 @@
 //! The recognition manual's contents from the data: every sea unit with a side-view
 //! silhouette (`data/Sea/<Base>/<Base>_sil.tga`), its `[Unit]` dimensions from
 //! `<Base>.cfg` and its display name from `data/Sea/<Language>Names.cfg`
-//! (`notes/formats/cfg.md`, `documentation/ui.md`, "Recognition manual").
+//! (`notes/formats/cfg.md`, `documentation/ui/README.md`, "Recognition manual").
 //!
 //! The book's order is our choice: by `UnitType` (the roster's ship categories), then by
 //! name.

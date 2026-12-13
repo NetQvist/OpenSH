@@ -1,4 +1,4 @@
-//! Real-data survey of the wake strips (`documentation/rendering.md`, "Wakes";
+//! Real-data survey of the wake strips (`documentation/rendering/effects.md`, "Wakes";
 //! `notes/formats/val.md`, `ShipWake`): every unit `.val` with a `ShipWake` controller, its
 //! strip time against the renderer's fit, and the foam frame the viewer passes to the
 //! renderer. `#[ignore]`; reads `OPENSH_DATA` (and `_OAE`, `_GWX`).

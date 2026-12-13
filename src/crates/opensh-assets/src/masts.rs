@@ -1,5 +1,5 @@
-//! Periscope masts of an assembled boat model (`notes/formats/dat.md`, "Periscope masts";
-//! `sim.md`, `obj_Extensible`).
+//! Periscope masts of an assembled boat model (`notes/formats/dat/unit-assembly.md`, "Periscope masts";
+//! `notes/formats/sim/objects.md`, `obj_Extensible`).
 //!
 //! A conning tower's `.sim` (the XXI's own `.sim`) puts an `obj_Extensible` controller on
 //! each periscope tube node: `type` 0 the attack periscope (the aft `…periscop B…` tube,

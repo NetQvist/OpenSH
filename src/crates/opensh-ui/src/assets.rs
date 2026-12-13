@@ -79,7 +79,7 @@ pub struct TextureStore {
 /// its fourth byte as alpha: the only such interface panels (GWX `BarBkgrTransp.tga`, OAE
 /// `BkgrDepthRudder.tga`, all texels alpha 0) are transparent backings of the dial bar,
 /// observed so in the owner's side-by-side screenshot with GWX (2026-12-12), and stock's
-/// two (`LineExt`, `SquareExt`) carry graded alpha (census: `notes/formats/menu-ini.md`).
+/// two (`LineExt`, `SquareExt`) carry graded alpha (census: `notes/formats/menu-ini/README.md`).
 pub fn decode_tga(mut bytes: Vec<u8>) -> Result<tga::Image, opensh_formats::FormatError> {
     if bytes.len() > 17 && bytes[16] == 32 && bytes[17] & 0x0F == 0 {
         bytes[17] |= 8;
@@ -98,7 +98,7 @@ fn read_texture(vfs: &Vfs, key: &str) -> Result<Texture, String> {
 /// chains) on up to all cores, each worker taking the next key; results in key order (an
 /// error as text). Needs no store, so it can run on a worker thread while the store is in
 /// use; [`TextureStore::add_decoded`] takes the result. For preloading the station pages
-/// behind the loading screen (`documentation/ui.md`, "Preloading").
+/// behind the loading screen (`documentation/ui/gpu-backend.md`, "Preloading").
 pub fn decode_textures(vfs: &Vfs, keys: &[String]) -> Vec<Result<Texture, String>> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let threads = std::thread::available_parallelism()

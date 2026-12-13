@@ -1,6 +1,6 @@
 //! The HUD's input and output as plain data: [`HudModel`] (what the instruments show, filled
 //! by the game once per frame) and [`HudCommand`] (what the player asked for). No game or
-//! simulation types: the game maps them to its orders (`documentation/ui.md`, "HUD and
+//! simulation types: the game maps them to its orders (`documentation/ui/README.md`, "HUD and
 //! stations").
 
 /// A station (camera position or 2D screen) of the stations column.

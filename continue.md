@@ -16,7 +16,7 @@ Hand-off note, 2026-12-11. Not part of the documentation; update or remove it as
    - often: `instructions/agents.md`, `instructions/git.md`, `instructions/rendering.md`.
 3. `documentation/status.md`: progress and next steps. `documentation/roadmap.md`: the
    phases.
-4. `documentation/architecture.md`: the crates. `documentation/rendering.md`: the
+4. `documentation/architecture.md`: the crates. `documentation/rendering/README.md`: the
    renderer and viewer.
 
 ## Where we are
@@ -40,7 +40,7 @@ Hand-off note, 2026-12-11. Not part of the documentation; update or remove it as
 - **Renderer v2:** cascaded sun shadows (`opensh-render/src/shadow.rs`) and a physically
   based sky (`sky.rs` + `shaders/sky.wgsl`, one model in two copies that must stay in step)
   with `Lighting::daylight`, bloom (`bloom.rs`, `shaders/bloom.wgsl`) and an apparent sun
-  disc about twice the real size. Details in `documentation/rendering.md` ("Shadows",
+  disc about twice the real size. Details in `documentation/rendering/lighting.md` ("Shadows",
   "Bloom", "Sky"). Possible art tuning: the user compares the sun's size and glare with the
   original.
 - **Formats:** every file of stock, OAE and GWX parses.
@@ -60,11 +60,11 @@ Hand-off note, 2026-12-11. Not part of the documentation; update or remove it as
 
 1. Auto-exposure (histogram compute pass): with the physical sky, shaded sides are dark at
    exposure 1 (`--exposure` is the stand-in). Add the small frame graph first: there are
-   four passes now (design notes in `rendering.md`, "Path to ADR 0009").
+   four passes now (design notes in `documentation/rendering/adr-0009-path.md`, "Path to ADR 0009").
 2. Shadow polish when needed: cascade blending, per-cascade culling.
 3. Node animation from the controller tracks (`opensh_formats::controllers`, `notes/formats/anm.md`).
 4. Phase 2: world. Terrain, coastlines, ocean, sky and weather, world coordinates
-   (`notes/content/world.md`), following ADR 0013.
+   (`notes/content/world/world.md`), following ADR 0013.
 
 ## Working rules that bit us
 
@@ -73,7 +73,7 @@ Hand-off note, 2026-12-11. Not part of the documentation; update or remove it as
 - **Real-data tests:**
   - Command: `OPENSH_DATA=../assets/stock OPENSH_DATA_OAE=../assets/oae
     OPENSH_DATA_GWX=../assets/gwx cargo test --release -p <crate> -- --ignored`.
-  - Full suites only at milestones (`instructions/testing.md`).
+  - Full suites only at milestones (`instructions/test-runs.md`).
 - **Staging:** stage named files only, never `git add -A`, while other agents work in the
   tree.
 - **Commit trailers:** end commits with the session's `Co-Authored-By` lines.
