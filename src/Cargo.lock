@@ -1724,6 +1724,7 @@ dependencies = [
  "opensh-core",
  "opensh-formats",
  "opensh-sim",
+ "opensh-testkit",
  "opensh-vfs",
  "tracing",
 ]

@@ -77,7 +77,10 @@ if let Some(c) = creaks.update(dt, &HullState { depth, depth_rate, damage }) { s
   channel, stereo files pass through.
 - **Pitch**: table pitch (± `PitchVar`) × play pitch × Doppler (scaled by
   `DopplerFactor`, speed of sound from the environment: air 343 m/s, water 1500 m/s);
-  linear-interpolation resampling from the file's rate.
+  linear-interpolation resampling from the file's rate. `set_pitch` replaces the play
+  pitch (callers pass table pitch × factor) and ramps to it per block;
+  `Mixer::voice_pitch` reads a voice's rate factor now (pitch × Doppler), and
+  `GameAudio::loop_pitches` lists a unit's sounding loops with it (offline output; tests).
 - **Low-pass**: one-pole; exterior voices get the environment cut-off (inside the hull,
   under water), every voice its occlusion cut-off (20 kHz → 400 Hz).
 - **Loops, delay, fades**: `Loop` loops seamlessly; `Delay` holds the start; stops fade
@@ -221,7 +224,7 @@ deterministic.
 ## Tests
 
 - Unit (default): mixer maths (pass-through, centre level, gain sums, mono down-mix),
-  looping, resampling and pitch, delay, stealing, buses and ramps, pan, attenuation curve,
+  looping, resampling and pitch, the pitch ramp (`set_pitch`), delay, stealing, buses and ramps, pan, attenuation curve,
   low-pass, Doppler, determinism; WAV round trip/chunks/8-bit; bank resolution, variants,
   cache eviction; speech index; message-table parsing; speech queue order, interrupts,
   per-speaker exclusion, timeouts and capacity; intercom filter band (Goertzel, 60 Hz and
@@ -239,7 +242,10 @@ deterministic.
   (every .ogg/.wav of each set, whole-file and streaming open), offline render
   determinism, `music_config` on all three sets, `stream_music_matches_full_decode`,
   `mp3_gramophone`, `music_player_offline`, `hull_creak_files`); in the game crate
-  `real_gun_audio_escort_engagement` (gun reports and voices, see "One-shot limits"). Stress: `stress_audio_mixer_voices`.
+  `real_gun_audio_escort_engagement` (gun reports and voices, see "One-shot limits"); in
+  opensh-gamesound `real_sound_engine_pitch_follows_the_telegraph` (the stock VIIC per
+  telegraph order, surfaced on the bridge and at 30 m inside: the own engine loop's and the
+  screws' rate in the mixer equals `engine_pitch` of the order's share). Stress: `stress_audio_mixer_voices`.
 - The example browses and plays:
   `cargo run --release -p opensh-audio --example play -- --data ../assets/stock --list [prefix]`,
   `--sound <name> [--at X,Y,Z] [--seconds S] [--render out.wav]`, `--file <path>`,

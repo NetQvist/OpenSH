@@ -259,7 +259,9 @@ impl GameAudio {
                             self.audio.set_volume(v, l.table_gain * vol / gain, 0.5);
                             l.volume = vol;
                         }
-                        if (pitch - l.pitch).abs() > 0.005 {
+                        // Fine enough that the note settles on the curve (a coarser step
+                        // left Ahead Standard 0.3 % flat).
+                        if (pitch - l.pitch).abs() > PITCH_STEP {
                             self.audio.set_pitch(v, l.table_pitch * pitch, 1.0);
                             l.pitch = pitch;
                         }
@@ -352,6 +354,9 @@ impl GameAudio {
         self.loops.sinking = sinking;
     }
 }
+
+/// Smallest pitch change sent to a sounding loop (a playback-rate factor).
+const PITCH_STEP: f32 = 0.001;
 
 fn velocity_of(heading: f64, speed: f64) -> Vec3 {
     // Engine frame: north = −Z, east = +X.

@@ -412,6 +412,23 @@ impl Mixer {
         self.frames_rendered
     }
 
+    /// A voice's playback-rate factor now on its recorded pitch: the pitch (ramping) times
+    /// the Doppler shift, without the resampling between the file's and the output's rate;
+    /// `None` for an unknown or finished voice. A diagnostic for tests and traces.
+    pub fn voice_pitch(&self, id: VoiceId) -> Option<f32> {
+        let v = self.voices.iter().find(|v| v.id == id)?;
+        let doppler = v.spatial.as_ref().map_or(1.0, |s| {
+            spatial::doppler(
+                &self.listener,
+                s.position,
+                s.velocity,
+                s.doppler,
+                self.env.speed_of_sound,
+            )
+        });
+        Some(v.pitch.value * doppler)
+    }
+
     /// Renders interleaved `f32` output with `channels` channels (1 = mono down-mix, 2 =
     /// stereo, more = stereo in the first two, silence in the rest). Applies pending
     /// commands first. Real-time safe.
@@ -784,6 +801,8 @@ impl Mixer {
         let (gain, fade_start, fade_end) = {
             let v = &mut self.voices[i];
             let g = v.gain.advance(n);
+            // The pitch ramps per block like the gain (`Command::SetPitch`).
+            v.pitch.advance(n);
             let f0 = v.fade.value;
             let f1 = v.fade.advance(n);
             (g, f0, f1)
@@ -990,6 +1009,34 @@ mod tests {
         link.commands.push(Command::Play(s)).unwrap();
         m.render(&mut out, 1);
         assert_eq!(out.iter().position(|&s| s == 0.0).unwrap(), 100);
+    }
+
+    #[test]
+    fn set_pitch_ramps_the_playback_rate() {
+        // 8000 Hz output, a 0.1 s ramp = 800 frames.
+        let (mut m, mut link) = Mixer::new(settings());
+        let b = buffer(8000, 1, vec![10000; 100]);
+        let mut s = start(1, b);
+        s.looping = true;
+        s.pitch = 0.5;
+        link.commands.push(Command::Play(s)).unwrap();
+        let mut out = vec![0.0; 400];
+        m.render(&mut out, 1);
+        assert_eq!(m.voice_pitch(VoiceId(1)), Some(0.5));
+        link.commands
+            .push(Command::SetPitch {
+                id: VoiceId(1),
+                pitch: 1.0,
+                ramp: 0.1,
+            })
+            .unwrap();
+        m.render(&mut out, 1);
+        let mid = m.voice_pitch(VoiceId(1)).unwrap();
+        assert!(mid > 0.55 && mid < 0.95, "half way: {mid}");
+        m.render(&mut out, 1);
+        m.render(&mut out, 1);
+        assert_eq!(m.voice_pitch(VoiceId(1)), Some(1.0));
+        assert_eq!(m.voice_pitch(VoiceId(9)), None);
     }
 
     #[test]

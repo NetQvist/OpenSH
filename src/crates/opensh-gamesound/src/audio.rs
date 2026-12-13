@@ -641,6 +641,20 @@ impl GameAudio {
         self.render_until(time);
     }
 
+    /// Offline output: the looping voices of `unit` sounding now, by sound-table name, with
+    /// the mixer's playback-rate factor on the recorded pitch (pitch ramp and Doppler;
+    /// `opensh_audio::Mixer::voice_pitch`). Empty for a device output. Tests and traces.
+    pub fn loop_pitches(&self, unit: UnitId) -> Vec<(String, f32)> {
+        let (Some(sink), Some(entry)) = (self.offline.as_ref(), self.loops.units.get(&unit)) else {
+            return Vec::new();
+        };
+        entry
+            .loops
+            .iter()
+            .filter_map(|l| Some((l.name.clone(), sink.mixer.voice_pitch(l.voice?)?)))
+            .collect()
+    }
+
     /// Offline output: renders the mix up to simulation time `seconds`.
     pub fn render_until(&mut self, seconds: f64) {
         if let Some(sink) = self.offline.as_mut() {

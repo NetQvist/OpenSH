@@ -18,4 +18,14 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
-_None._
+### 2026-12-13 — pitch changes never reached the mixer
+- What happened: every looping voice kept the pitch it started with: the own boat's engine
+  sounded the same from Ahead Slow to Flank (stuck near 0.5, the pitch at the first few rpm),
+  other ships' engines likewise; only a restart (inside ↔ outside, diesels ↔ motors) moved it.
+- Cause: the mixer's `SetPitch` set a ramp that nothing advanced (gain and fade ramps were
+  advanced per block, the pitch ramp was not); the tests checked the start pitch and the
+  sound map's curve, never a pitch change through the mixer.
+- Fix: the pitch ramp advances per block; `Mixer::voice_pitch` and a mixer unit test; an
+  end-to-end real-data test from the simulation to the mixer rate per telegraph order.
+- Prevention / migrated to: test a control's effect at the output (the mixer's state), not
+  only the value handed to it.
