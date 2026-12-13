@@ -55,6 +55,12 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
 - **Public specifications of standard formats and libraries** (TGA, BMP, DDS, WAV, Ogg
   Vorbis, MP3, WMV/ASF, ZIP, INI conventions, Direct3D/Vulkan/wgpu documentation, general
   graphics/physics literature). These are not knowledge about the original.
+- **Techniques from other games and engines** (the owner): public talks, papers, devlogs,
+  patch notes and documentation of other games (for example another submarine game's water,
+  the Crest ocean system, the Sea of Thieves talk) may be borrowed or reimplemented as ideas
+  for rendering and engine techniques. Reimplement in our own code; copy code or assets only
+  where their licence allows it, and credit the source in `documentation/`. Pages about the
+  original game stay forbidden even when they sit beside other games' pages.
 - **The user's own knowledge and observations**: screenshots, videos, logs of observable
   output, and descriptions of how the game plays and behaves, from the user's own play.
   Record these in `notes/` as "user observation" (`provenance.md`). This is
