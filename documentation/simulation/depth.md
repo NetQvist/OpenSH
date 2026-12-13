@@ -27,12 +27,11 @@ out raised; observation scope 2.78 m). the observed calm-sea readings agree: sur
 standstill and at flank the VIIC reads 5 (4.53), a IXC 5 (4.95) and a IIA 4 (3.81; its
 `SurfaceDepth` 5.0 would read 5). The earlier "surfaced reads 6 m" (*observed by an
 in the original stock game*, `notes/observed/handling/orders.md`, `notes/observed/handling/diving.md`) is a boat
-30-60 s after surfacing from periscope depth, in the seaway of that mission: a freshly
-surfaced boat rides about 1-1.5 m lower than her draught (HP air only, deck near awash)
-and the seaway swings the gauge 4-7 m; not squat or a bow wave (the calm flank run reads
-5), not gauge lag (steady for 30 s and more). Ours rides at most 0.4 m low after the HP
-blow (gauge 4.9-5.2, `EXHAUST_SHARE` 30 %) and is dry about 2 min after the order, open
-(the observed crash dive a minute after surfacing sinks like a blown boat; "Ballast"). The refit under B (only our tunings): the HP
+30-60 s after surfacing from periscope depth, in the seaway of that mission (4-7 m): 6 on
+the gauge is 5.5-6.5 m, within the rounding of a boat back at her waterline (under 0.5 m
+low from about 40 s, `notes/observed/handling/surfacing.md`); not squat or a bow wave (the
+calm flank run reads 5), not gauge lag. Ours is back within 0.5 m of her trim by 40 s
+after an ordinary surfacing ("Ballast"). The refit under B (only our tunings): the HP
 blow now waits with the planes for the order's dead time (observed: every depth order
 starts with a delay; stopped at periscope depth the gauge does not move for about 10 s),
 the flood-time law's slope 2.5 → 2.3 s per museum second (replaced by the ballast law the same day, "Per-boat handling"); the
@@ -115,13 +114,15 @@ well as the crest.
     the same rate as 0.4 of the earlier 5.72 s),
     the crash dive at the full rate (`PhysicsState::main_flooded(id)`).
   - *Blow ballast* (`Command::BlowBallast`, key `E`, the HUD's emergency surface; an
-    ordinary surfacing is `Depth(0)`): the HP blow starts at any depth (the same air moves
+    ordinary surfacing is `Depth(0)`): the HP blow starts at any depth and goes on to 30 %
+    flooded, as an ordinary surfacing
+    (the same air moves
     less water deeper and more near the surface: × (10 + 6)/(10 + d), Boyle), the planes stay at full rise
     and the hull at up to 15° (`vertical::BLOW_PITCH_CAP`) until the bow is out, then she
     levels; the ordinary rise keeps `RISE_PITCH_CAP` 12.5° and eases off. Observed screenshots: blown from 60 m about 15° bow-up through 47 and 18 m (19 s
     apart), the bow breaking at 9 m 6 s later, nearly level 7 s after. Model (test
-    `real_handling_response_crash_and_blow_angles`): 15.0°, 47 to 18 m in 16.2 s, 18 to
-    9 m in 4.4 s at 14°, level 5.7 s later, up 52 s after the order from 61.5 m (blown on
+    `real_handling_response_crash_and_blow_angles`): 15.0°, 47 to 18 m in 15.8 s, 18 to
+    9 m in 4.4 s at 14°, level 5.7 s later, up 55 s after the order from 61 m (blown on
     the way down to 70 m).
   - *Crash dive planes*: held at full dive from the order, eased linearly back to level
     over 10 m and level 10 m above the ordered crash depth (`vertical::crash_plane_share`,
@@ -224,29 +225,42 @@ well as the crest.
   surface (`dive::flood_share`) *(tuning to observed runs on the stock game at 1×,
   default realism, Type VIIC: crash-diving from 10 kn awash about 15 s, fully
   under about 25 s, model 13.5 s / 21.7 s; the observed crash dive from 10 kt, ordered a
-  minute after surfacing, within 1.5 m point by point; a clean surfaced VIIC from 17 kt at
-  periscope depth after 22.7 s, observed about 20 s; the IXC and IIA crash dives from flank
-  too deep at 75 s, open; was 5.72 s, 13 s at a flat rate, 10 s, observed in the original
+  minute after surfacing, within 3.25 m point by point (tolerance 3.5); a clean surfaced VIIC from 17 kt at
+  periscope depth after 22.7 s, observed about 20 s; from flank the IXC 4.0 m behind the VIIC at 75 s and under
+  5 s later, the IIA 1.9 m behind and under 2 s sooner (the owner: the IXC a few metres
+  behind, the IIA level or slightly ahead, under first); was 5.72 s, 13 s at a flat rate, 10 s, observed in the original
   stock game, `notes/observed/handling/diving.md`, and before that 22 s)*. Until the deck
   is under, the main tanks set how deep she floats (the planes add only their lift); she
   goes under once they are nearly full, so the time to periscope depth follows the tanks'
-  state at the order: the refit pairs the faster flooding with tanks that are mostly empty
-  a minute after surfacing (below). Surfacing: the
+  state at the order. Surfacing: the
   boat rises bow up on the planes, the helmsman easing as for any depth with the deck out
   as his aim (1.3 m above the surfaced trim), and blows near the surface (above 6 m
   reference depth), or at once when the planes give less than 0.2 m/s or her out-of-trim weight (not
   the planes' own dive) sinks her faster than that; the blow waits 7.2 s after the order
-  (`orders::BLOW_DELAY`; "Depth datum"). HP air blows to 30 % flooded in 60 s at
-  6 m reference depth *(observed in the original stock game, `notes/observed/handling/orders.md`: from periscope depth stopped she rises only about 3 m per 10 s;
-  was 20 s)*, × (10 + 6)/(10 + d) at other depths (Boyle: 1.6 × at the surface, less
-  deeper); each m³ of tank costs `1 + d/10` m³ of
-  free air (Boyle); capacity 7.9 m³ free air per m³ of reserve *(historical: VIIC 800 m³)*,
-  recharged on the surface at 2 m³/min per 800 *(historical)*. The diesel exhaust finishes
-  from 30 % in 1 min *(tuning: the observed crash dive 65 s after surfacing sinks barely for
-  10 s, as a blown boat; with it the tanks are a quarter flooded at that order, were 40 %
-  with a 3 min exhaust and the surface blow capped at the 6 m rate)*; the boat rides low
-  meanwhile and is dry about 2 min after the order to surface (from periscope depth;
-  history: some minutes; observed: about 1-1.5 m low for a minute or more, "Depth datum").
+  (`orders::BLOW_DELAY`; "Depth datum"). HP air blows 70 % of the tanks per minute at
+  6 m reference depth (`AIR_BLOW_RATE`) *(observed in the original stock game,
+  `notes/observed/handling/orders.md`: from periscope depth stopped she rises only about 3 m
+  per 10 s; was 70 % in 20 s)*, × (10 + 6)/(10 + d) at other depths (Boyle: 1.6 × at the
+  surface, less deeper); each m³ of tank costs `1 + d/10` m³ of free air (Boyle); capacity
+  7.9 m³ free air per m³ of reserve *(historical: VIIC 800 m³)*, recharged on the surface
+  at 2 m³/min per 800 *(historical)*. The HP air stops at 30 % flooded (she floats 0.39 m low,
+  `EXHAUST_FLOAT`; she floats at `flood × AWASH_DEPTH`, `vertical::float_depth`), and once
+  the deck is out the diesel exhaust blows alongside it and finishes: her waterline rises at
+  0.05 m/s (`EXHAUST_RISE`), easing off as `√(sinkage / 1.3 m)` (`EXHAUST_EASE`;
+  `vertical::exhaust_rate`) *(tuning to the recorded surfacing, `notes/observed/handling/diving.md`:
+  from 12 m at 4 kt, surface and ahead full, the gauge at 12, 11, 8, 7, 6, 6, 6 m every
+  10 s; the owner's reading of it, `notes/observed/handling/surfacing.md`: back at her
+  waterline within about 30-40 s, anything left under 0.5 m; was 30 % → empty in 1 min,
+  0.7 m low at 40 s)*. Model (test `surfacing_back_at_trim_within_forty_seconds`, stock
+  VIIC; ahead full / stopped): 0.23 / 0.16 m low at 40 s, at her trim by about 60 s; the
+  gauge 8, 5, 5, 5, 5 m at 20-60 s (the record 8, 7, 6, 6, 6: ours is up a few seconds
+  early). The exhaust goes by time, not by way or sea. A boat riding low still dives faster
+  (less to flood), but a crash dive a minute after surfacing gains nothing: the agent's
+  crash dive 65 s after surfacing within 3.25 m (tolerance 3.5; was 1.5 m with the tanks
+  then a quarter flooded). Settling back a little just after she is up (less than 1 m below
+  the surfaced depth, `dive::RESTART_DIP`, *guess*) does not restart the diesels' 8 s wait.
+  *Open:* a blow from deep, the emergency blow and surfacing with flooding are not
+  recorded; the record's quick recovery stands for all of them.
   A heavy boat deep down may not have the air to come up.
 - *Sea*: wave motion decays with depth as `exp(−max(a, k_p)·d)` (`a` the data's `Waves
   attenuation`, `k_p = (2π/T_p)²/g` the sea's peak wavenumber, item 7). Near-surface suction

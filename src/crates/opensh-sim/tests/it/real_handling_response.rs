@@ -647,8 +647,12 @@ fn real_handling_response_depth() {
 
 /// Crash dive from 10 kn (VIIC): awash about 15 s, fully under about 25 s (taken as the
 /// keel at 10.5 m on the gauge, where the tower top goes under: the owner, 2026-12-13),
-/// stops at 58-61 m.
-/// Straight from flank, IXC and IIA: barely a change for 20-30 s, at 45-46 m after 75 s.
+/// on down to `CrashDepth` (70 m on the gauge) and settled there (the owner, 2026-12-13:
+/// the run that ended at 58-61 m was still going down).
+/// Straight from flank, by class (the owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`,
+/// "Crash dives by class"): not clearly different; the IXC a few metres behind the VIIC at
+/// 75 s (sluggish in the first seconds, then diving normally), the IIA level with the VIIC
+/// or slightly ahead (under first). The earlier "45-46 m at 75 s" were estimates.
 #[test]
 #[ignore]
 fn real_handling_response_crash_dive() {
@@ -662,32 +666,73 @@ fn real_handling_response_crash_dive() {
     let under = r.until(90.0, |r| r.keel() >= TOWER_UNDER);
     t.add("VIIC crash from 10 kn: fully under (s)", 25.0, under, 5.0);
     let h = watch(&mut r, 60.0);
-    t.add("VIIC crash from 10 kn: stops at (m)", 59.5, h.deepest, 2.5);
-    let final_depth = r.keel();
+    t.add(
+        "VIIC crash from 10 kn: deepest (m)",
+        p.depths.crash,
+        h.deepest,
+        1.0,
+    );
     t.add(
         "VIIC crash from 10 kn: at 240 s (m)",
-        59.5,
-        final_depth,
-        2.5,
+        p.depths.crash,
+        r.keel(),
+        1.0,
     );
-    for (name, start, at75) in [("SSTypeIXC", 5.0, 45.0), ("SSTypeIIA", 4.0, 46.0)] {
+    // From flank, every 5 s: keel, speed and the main tanks.
+    let mut at75 = Vec::new();
+    let mut under = Vec::new();
+    for name in ["SSTypeVIIC", "SSTypeIXC", "SSTypeIIA"] {
         let (c, q) = boat(&vfs, name).expect("boat");
         let mut r = Run::new(&c, &q, q.depths.surface, q.ship.max_speed() / KNOT);
         r.order(Command::CrashDive);
-        let k20 = r.to(20.0).keel();
-        t.add(
-            format!("{name} crash from flank: keel at 20 s (m)"),
-            start + 1.0,
-            k20,
-            2.0,
+        let mut line = Vec::new();
+        let mut gone = f64::NAN;
+        while r.t < 75.0 - 1e-9 {
+            r.tick();
+            if gone.is_nan() && r.keel() >= q.depths.datum() + q.tower_height() {
+                gone = r.t;
+            }
+            if ((r.t / 5.0).round() * 5.0 - r.t).abs() < DT / 2.0 {
+                line.push(format!(
+                    "{:.0}/{:.0}/{:.2}",
+                    r.keel(),
+                    r.kt(),
+                    r.s.physics.main_flooded(r.id)
+                ));
+            }
+        }
+        println!(
+            "{name} crash from flank ({:.1} kn, flood time {:.1} s): keel m / kn / tanks \
+             every 5 s: {}; fully under {gone:.1} s",
+            q.ship.max_speed() / KNOT,
+            q.handling.flood_time,
+            line.join(" ")
         );
-        t.add(
-            format!("{name} crash from flank: keel at 75 s (m)"),
-            at75,
-            r.to(75.0).keel(),
-            4.5,
-        );
+        at75.push(r.keel());
+        under.push(gone);
     }
+    let (viic, ixc, iia) = (at75[0], at75[1], at75[2]);
+    // A few metres behind: 1-8 m shallower than the VIIC.
+    t.add(
+        "IXC crash from flank: behind the VIIC at 75 s (m)",
+        4.5,
+        viic - ixc,
+        3.5,
+    );
+    // Level with the VIIC or slightly ahead.
+    t.add(
+        "IIA crash from flank: ahead of the VIIC at 75 s (m)",
+        1.0,
+        iia - viic,
+        4.0,
+    );
+    // The gap is from getting under: the IXC goes under after the VIIC, the IIA first.
+    println!(
+        "fully under from flank: VIIC {:.1} s, IXC {:.1} s, IIA {:.1} s",
+        under[0], under[1], under[2]
+    );
+    assert!(under[1] > under[0], "IXC under before the VIIC: {under:?}");
+    assert!(under[2] <= under[0], "IIA under after the VIIC: {under:?}");
     t.check("crash dive");
 }
 

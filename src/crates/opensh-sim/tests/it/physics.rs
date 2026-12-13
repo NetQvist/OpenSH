@@ -1321,6 +1321,66 @@ fn observed_surfacing_from_periscope_depth() {
     );
 }
 
+/// The recorded surfacing (the agent's run, `notes/observed/handling/diving.md`): from 12 m
+/// at 4 kt, surface and ahead full; the gauge read 12, 11, 8, 7, 6, 6, 6 m every 10 s. She
+/// is back at her normal waterline within about 30-40 s of the order and stays there,
+/// anything left under about 0.5 m (the owner, 2026-12-13,
+/// `notes/observed/handling/surfacing.md`). Checked: the keel rounded as the gauge shows it
+/// within 1 m of each reading from 40 s on, and within 0.5 m of the trim from 40 s on, at
+/// Full and stopped (the speed does not change it).
+#[test]
+fn surfacing_back_at_trim_within_forty_seconds() {
+    let observed = [12.0, 11.0, 8.0, 7.0, 6.0, 6.0, 6.0];
+    for telegraph in [EngineOrder::Full, EngineOrder::Stop] {
+        let p = viic_at(5.8, 4.53);
+        let (mut s, id) = sub_world(Body {
+            position: DVec3::new(0.0, -p.depths.reference_depth(12.0), 0.0),
+            speed: 4.0 * KNOT,
+            ..Body::default()
+        });
+        s.physics.set_crew_orders(true);
+        let times: Vec<f64> = (1..=24).map(|i| 5.0 * i as f64).collect();
+        let run = sample_at(
+            &mut s,
+            &[
+                order(id, Command::Depth(0.0)),
+                order(id, Command::Telegraph(telegraph)),
+            ],
+            &times,
+            |s| {
+                let b = &s.bodies[id.index()];
+                (b.depth(), p.keel_depth(b), s.physics.main_flooded(id))
+            },
+        );
+        for (t, (d, k, f)) in times.iter().zip(&run) {
+            println!(
+                "surfacing at {telegraph:?}: t {t:5.1} s gauge {:2.0} m (keel {k:5.2}), below \
+                 the trim {d:5.2} m, tanks {f:.2}",
+                k.round()
+            );
+        }
+        if telegraph == EngineOrder::Full {
+            // From 40 s the gauge within a metre of the 6 m read; before, while she is still
+            // coming up, within the 2.5 m of `observed_crash_dive_and_periscope_depth` (ours
+            // is up a few seconds early).
+            for (i, o) in observed.iter().enumerate().skip(1) {
+                let keel = run[2 * i - 1].1;
+                let tol = if i >= 4 { 1.0 } else { 2.5 };
+                assert!(
+                    (keel.round() - o).abs() <= tol,
+                    "at {} s: keel {keel:.2}, observed {o}",
+                    10 * i
+                );
+            }
+        }
+        for (t, (d, _, _)) in times.iter().zip(&run) {
+            if *t >= 40.0 {
+                assert!(*d <= 0.5, "{telegraph:?}: {d:.2} m low at {t} s");
+            }
+        }
+    }
+}
+
 /// The agent's run (`notes/observed/handling/diving.md`): surface and ahead full from 12 m at 4 kt (12, 11, 8, 7,
 /// 6, 6, 6 m every 10 s), then a crash dive surfaced at 10 kt, then periscope depth from
 /// 58 m. The crash dive starts from the boat the surfacing left, riding low.

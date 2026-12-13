@@ -43,6 +43,10 @@ pub const DIESEL_CHANGEOVER: f64 = 5.0;
 /// drive until then. The owner, 2026-12-13 (engine sound): "only once she's fully up,
 /// about 8 s after the hull clears".
 pub const DIESEL_RESTART: f64 = 8.0;
+/// A freshly surfaced boat that settles back below the surfaced depth by less than this
+/// (m) while her tanks are still being blown keeps counting down to [`DIESEL_RESTART`].
+/// *Guess.*
+pub const RESTART_DIP: f64 = 1.0;
 /// The dive tank's trim level: half full the boat is neutral; full she is heavy by the
 /// tank's weight ([`super::vertical::Vertical::negative_weight`]), empty light by as much.
 /// The owner, 2026-12-13: the dive tank "floods fully to push her down", at the depth "is

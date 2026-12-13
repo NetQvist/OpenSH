@@ -170,13 +170,13 @@ fn ballast(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) {
         // `orders::BLOW_DELAY` after the order (the owner, 2026-12-12: every depth order
         // starts with a delay; stopped at periscope depth the gauge does not move for about
         // 10 s).
+        let stop = v::reserve_under(v::EXHAUST_FLOAT);
         if !blow || row.blow_wait > 0.0 {
-        } else if row.flood > v::EXHAUST_SHARE && (row.air > 0.0 || !hurt.air_limited) {
+        } else if row.flood > stop && (row.air > 0.0 || !hurt.air_limited) {
             // Deeper than the usual blow the same air moves less water, shallower more
             // (Boyle).
             let pressure = (10.0 + v::BLOW_DEPTH) / (10.0 + depth.max(0.0));
-            let step = (diving * DT * pressure * (1.0 - v::EXHAUST_SHARE) / v::AIR_BLOW_TIME)
-                .min(row.flood - v::EXHAUST_SHARE);
+            let step = (diving * DT * pressure * v::AIR_BLOW_RATE).min(row.flood - stop);
             let cost = if hurt.air_limited {
                 step * (1.0 + depth.max(0.0) / 10.0) / v::AIR_PER_RESERVE
             } else {
@@ -189,8 +189,12 @@ fn ballast(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) {
             };
             row.flood -= step * share;
             row.air = (row.air - cost * share).max(0.0);
-        } else if depth < v::AWASH_DEPTH {
-            row.flood = (row.flood - DT * v::EXHAUST_SHARE / v::EXHAUST_TIME).max(0.0);
+        }
+        // Once the deck is out the exhaust blows too, alongside the HP air.
+        if blow && row.blow_wait <= 0.0 && depth < v::AWASH_DEPTH {
+            // The exhaust: her waterline rises steadily, easing off near her trim
+            // ([`v::exhaust_rate`]).
+            row.flood = (row.flood - DT * v::exhaust_rate(row.flood)).max(0.0);
         }
     } else {
         let share = if row.crash {

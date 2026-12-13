@@ -307,7 +307,10 @@ fn real_handling_ship_rudder_values() {
 /// Type IXC and Type IIA, observed by an agent playing the original stock game
 /// (2026-12-12; calm sea, default realism): ahead flank from a standstill, the speed
 /// every 5 s from the key (kt), and a crash dive straight from flank, the depth gauge (m)
-/// and the speed (kt) every 5 s for 75 s.
+/// and the speed (kt) every 5 s for 75 s. The crash-dive series are estimates, not
+/// measurements (the owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`, "Crash
+/// dives by class"): printed only; the owner's relation between the classes is checked in
+/// `real_handling_response_crash_dive`.
 struct ClassSeries {
     class: &'static str,
     flank: &'static [f64],
@@ -373,11 +376,11 @@ fn series(class: &UnitClass, p: &SubmarineParams, crash: bool, samples: usize) -
 }
 
 /// The observed IXC and IIA (stock) against the model: flank from a standstill within
-/// 1.5 kt, the crash dive from flank within 4.5 m (depth) and 5.5 kt (speed) at every 5 s
-/// sample (the gauges show whole units). The flood time per museum second is fit to these
-/// two (best 3.6 m and 4.1 m); the speed is open: the observed boats slow gradually on the
-/// surface (18, 17, 14, 12, 11 kt over 20 s) and the model takes the submerged drag once
-/// the deck is awash, a few seconds early (`documentation/open-values.md`).
+/// 1.5 kt. The crash dive from flank is printed against the agent's estimates (not
+/// asserted; the owner's relation is in `real_handling_response_crash_dive`). The observed
+/// boats slow gradually on the surface (18, 17, 14, 12, 11 kt over 20 s) and the model
+/// takes the submerged drag once the deck is awash, a few seconds early
+/// (`documentation/open-values.md`).
 #[test]
 #[ignore]
 fn real_handling_observed_classes() {
@@ -410,7 +413,7 @@ fn real_handling_observed_classes() {
             .enumerate()
         {
             println!(
-                "{} crash dive from flank, t {:3} s: observed {d_obs:4.0} m {v_obs:4.0} kt, \
+                "{} crash dive from flank, t {:3} s: estimate {d_obs:4.0} m {v_obs:4.0} kt, \
                  model {d:5.1} m {v:5.1} kt",
                 obs.class,
                 5 * i
@@ -419,17 +422,13 @@ fn real_handling_observed_classes() {
             w.2 = w.2.max((v - v_obs).abs());
         }
         println!(
-            "{}: worst flank {:.1} kt, dive depth {:.1} m, dive speed {:.1} kt",
+            "{}: worst flank {:.1} kt; against the estimates: dive depth {:.1} m, dive speed \
+             {:.1} kt",
             obs.class, w.0, w.1, w.2
         );
-        worst.push((obs.class, w));
+        worst.push((obs.class, w.0));
     }
-    for (class, (flank, depth, speed)) in worst {
+    for (class, flank) in worst {
         assert!(flank < 1.5, "{class} flank {flank}");
-        // 6 m: the owner's later runs (notes/observed/handling/handling-response.md: IIA and IXC
-        // barely change for 20-30 s, 45-46 m at 75 s) take precedence; the model meets
-        // those, and this earlier series breaks away about 5 s sooner (35-45 s).
-        assert!(depth < 6.0, "{class} depth {depth}");
-        assert!(speed < 5.5, "{class} speed {speed}");
     }
 }

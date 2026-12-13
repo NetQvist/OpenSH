@@ -1,8 +1,8 @@
-# Handling response: speed, rudder and depth orders (as observed)
+# Handling response: speed, rudder and depth orders (the owner's estimates)
 
 | | |
 |-|-|
-| **Status** | Confirmed (observed) for what is stated; interpretation marked "(our note)" |
+| **Status** | Estimates from play, not timings (the owner, 2026-12-13: every figure the owner gave is an estimate); a recorded run (`diving.md`, `orders.md`) takes precedence where they overlap; interpretation marked "(our note)" |
 | **Provenance** | The owner's runs on the stock game at 1×, default realism, Type VIIC unless stated, 2026-12-12. Reported as figures, no screenshots in the repository. |
 
 Readings are the gauges (whole knots, metres and degrees) and the message log. Times are
@@ -12,7 +12,7 @@ seconds after the key.
 - Every order shows in the message log at once; the boat itself answers only after a
   delay (speed, rudder and depth alike).
 - (our note) The agent's run of the same day (`orders.md`) saw the message line about 2.7 s
-  after the key; the owner's runs are taken as the reference.
+  after the key; the owner's figures are estimates, the recorded run is the reference.
 
 ## Speed
 - Ahead flank from a standstill, surfaced: 1 kn at 3 s, 7 kn at 6 s, 10 at 10 s, 13 at 13 s,
@@ -51,10 +51,11 @@ Every depth order starts with a delay; holding a depth overshoots.
   1 m/s and is surfaced after about 65 s. From about 145 m it went on sinking another 15 m
   before it turned up.
 - **Crash dive (C):** a Type VIIC at 10 kn is awash after about 15 s, fully under after
-  about 25 s, and was at about 58–61 m when the run ended (the owner, 2026-12-13: left
-  alone she goes on to `CrashDepth`, 70 m on the gauge, `dive-sequence.md`). Straight from flank it is much slower: a IXC and a
-  IIA barely changed depth for 20–30 s while their speed fell, and were only at 45–46 m
-  after 75 s.
+  about 25 s (estimates), and was at about 58–61 m when the run ended (the owner, 2026-12-13: left
+  alone she goes on to `CrashDepth`, 70 m on the gauge, `dive-sequence.md`). Straight from flank a IXC and a IIA barely changed
+  depth for 20–30 s while their speed fell. The "45–46 m after 75 s" first given here was an
+  estimate, not a measurement (the owner, 2026-12-13, `dive-sequence.md`, "Crash dives by
+  class": the IXC a few metres behind the VIIC at 75 s, the IIA level or slightly ahead).
 
 ## What this shows (our note)
 - The order's delay is on the machinery, not on the log: speed about 2.7 s, rudder 4–5 s,

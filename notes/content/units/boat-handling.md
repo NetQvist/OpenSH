@@ -60,7 +60,7 @@ speeds scale with each boat's flank speeds. The flood time (at the full rate; ne
 surface the tanks fill at a third of it, `physics::dive::flood_share`) is the main ballast
 (submerged less surfaced displacement) over `ManBT_flood_speed`, × 0.41 (the owner,
 2026-12-13: what sets the dive; one constant fit so that the VIIC's 104 t / 10 000 gives
-the 4.29 s fitted with the owner's filling curve to the owner's runs on the stock game at
+the 4.29 s fitted with the owner's filling curve to the owner's estimates from play on the stock game at
 1×, default realism, 2026-12-12, `notes/observed/handling/handling-response.md`, the agent's
 crash dive from 10 kt a minute after surfacing and a clean surfaced crash dive from 17 kt;
 was × 0.55 and 5.72 s until the near-surface refit, when the tanks still held 40 % at the
@@ -96,20 +96,22 @@ Against observations (by an agent playing the original stock game, 2026-12-12; t
 `real_handling_observed_classes`):
 - Flank from a standstill: IXC within 0.8 kt, IIA within 1.3 kt (after the 2026-12-12
   refit of the power ramp and surfaced drag to the owner's VIIC runs).
-- Crash dive from flank, before the fit (flood time 10 s × museum / 27 s, the submerged
-  drag at once): IXC off by 26 m, IIA by 19.7 m; both went under far too soon. The
-  observed boats slow on the surface first (IXC 18 → 10 kt in 30 s, IIA 13 → 8 kt in
-  20 s), then go down at about 1 m/s. After the fit (motors on the surfaced hull while
-  going down; flood time from the museum's dive time fit to these two and the VIIC): IXC
-  within 3.7 m, IIA within 5.3 m (2026-12-13, keel datum and slope 2.3; were 4.1 / 5.4 m) (tolerance 6 m since the owner's later runs, which the
-  model met within 0.6 m at 20 and 75 s, put the break-away about 5 s later than this
-  series). Under the ballast law (flood times IXC 6.6 s, IIA 3.4 s since the VIIC's
-  near-surface refit) they fail again: this series IXC 20.7 m off, IIA 21.5 m; the
-  owner's runs IXC 63.1 m at 75 s (observed 45), IIA 9.7 / 65.2 m at 20 / 75 s (observed
-  5 / 46); before the refit (IXC 8.8 s, IIA 4.5 s) 14.0 / 19.0 m off and 58.1, 7.6 / 63.8
-  m. Open: the owner's rule against these observations.
-- The VIIC's observed crash dive from 10 kt stays within 1.5 m (tolerance 3.5) and its
-  other observed series are unchanged.
+- Crash dive from flank: the agent's depth series (IXC and IIA barely deeper for 20-30 s,
+  45 and 46 m at 75 s) and the same figures in the owner's figures of 2026-12-12 are
+  estimates, not measurements (the owner, 2026-12-13,
+  `notes/observed/handling/dive-sequence.md`, "Crash dives by class"); the test prints
+  them only. The owner's relation instead: not clearly different, the IXC a few metres
+  behind the VIIC at 75 s (sluggish in the first seconds), the IIA level or slightly ahead
+  (under first); the gap from getting under. Model under the ballast law (test
+  `real_handling_response_crash_dive`, from flank): VIIC 67.4 m at 75 s, IXC 63.4 m (4.0 m
+  behind), IIA 65.5 m (1.9 m behind; her motors make 6.9 kt to the VIIC's 7.6); fully
+  under VIIC 21.0 s, IXC 26.5 s, IIA 18.8 s. Each class's ballast (submerged less surfaced
+  displacement) and `ManBT_flood_speed` set its flood time, and every class fills at the
+  same near-surface share (`physics::dive::flood_share`); no per-boat constant. The
+  observed boats keep more way on the surface (IXC 18 → 10 kt in 30 s, IIA 13 → 8 kt in
+  20 s; open).
+- The VIIC's observed crash dive from 10 kt a minute after surfacing stays within 3.25 m
+  (tolerance 3.5; `notes/observed/handling/surfacing.md`).
 
 Owner figures (the owner, 2026-12-12, approximate, from play; checks only, below the
 observations): VIIC tanks about 10 s, periscope depth 35-45 s, 50 m about
@@ -138,4 +140,3 @@ there, before GWX.
 Open:
 - The XXI's circle (10 L surfaced, 15 L at 30 m) follows its `Rudders.drag` 0.02 through a
   linear law and is likely too wide.
-- The ballast law against the observed IXC and IIA crash dives from flank (above).

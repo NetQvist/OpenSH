@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| **Status** | Owner's account (approximate timings; the depths exact); interpretation marked "(our note)" |
+| **Status** | Owner's account: every figure an estimate, not a timing (the owner, 2026-12-13); the depths from the data exact; interpretation marked "(our note)" |
 | **Provenance** | The owner, 2026-12-13, from play on the stock game and the OAE and GWX packs; Type VIIC from the surface unless stated. Reported in words and figures; later the same day ten side-view screenshots of one crash dive and blow on the stock game (cited "the owner, 2026-12-13, screenshots"). |
 
 ## Periscope depth (P) from the surface, Type VIIC
@@ -89,6 +89,21 @@ A second crash dive, stock VIIC from 14 kn, seen close at the bow: just after th
 nearly in line with the hull; at 60 m (where the owner stopped) straight. The planes hold
 full dive the whole way down and ease to neutral only in the last few metres.
 
+## Crash dives by class (the owner, 2026-12-13)
+- In stock the crash dives of the classes are not clearly different. The IXC is a little
+  behind the VIIC (a few metres at 75 s): sluggish in the first seconds, then diving
+  normally. The IIA is level with the VIIC or slightly ahead: she gets under first.
+- The gap comes mostly from getting under, not from a slower descent: once under, the planes
+  and the speed set the rate, and all three are similar on the motors.
+- The data per `.sim` (the owner's reading): IIA 254 / 303 t (49 t of ballast),
+  `ManBT_flood_speed` 6 000, full-rate fill about 8 s, motors 6.9 kt; VIIC 761 / 865 t
+  (104 t), 10 000, about 10 s, 7.6 kt; IXC 1 120 / 1 232 t (112 t), 7 000, about 16 s. All
+  fill slowly near the surface, so the real times to get under are longer than these, of the
+  same order.
+- The earlier "IXC and IIA at about 45–46 m after 75 s" (`handling-response.md`, and the
+  agent's series in `notes/content/units/boat-handling.md`) were estimates, not
+  measurements.
+
 ## The crash dive's target (the owner, 2026-12-13)
 `CrashDepth` in the boat's `.cfg` (stock 70 m, OAE and GWX 80 m) is the crash dive's
 target: she heads down to it and levels off there. The game does not start a crash dive
@@ -147,10 +162,11 @@ after `;` is a comment).
   the bow down at the order); our keel datum is the `.cfg` draught.
 - The data's ratios (above) give the IXC 12.4 in stock (112 t / 9 000 in OAE and GWX:
   12.4 there too, close to the OAE VIIC's 12.0).
-- The museum-time order no longer matters. The agent's crash dives of a IIA and a IXC
-  from flank (`diving.md`) and the owner's runs (`handling-response.md`: barely a change for
-  20–30 s, 45–46 m at 75 s) went down far more slowly than their ballast ratios give;
-  open.
+- The museum-time order no longer matters. The IXC and IIA crash dives from flank once
+  read as far slower than their ballast ratios give (45–46 m at 75 s); those figures were
+  estimates ("Crash dives by class"). OpenSH from flank (stock): VIIC 67.4 m at 75 s, IXC
+  63.4 m (4.0 m behind), IIA 65.5 m (1.9 m behind, under 2 s first); fully under VIIC
+  20.7 s, IXC 25.7 s, IIA 18.7 s.
 - The OAE and GWX menu texts carry the lines "We must wait %2.0f minutes to dive." and
   "We can dive now, Sir." (and "Reloading external torpedoes."); the stock text has none.
 

@@ -112,27 +112,36 @@ pub const NEGATIVE_BLOW_TIME: f64 = 10.0;
 /// data (2026-12-13, `notes/observed/handling/dive-sequence.md`: the OAE VIIC "about 12 s at full
 /// rate") would be 10.4 s here; that leaves the VIIC's crash dives far too slow (awash
 /// 28 s), open. Refit from 5.72 s together with the HP blow's Boyle factor near the
-/// surface and [`EXHAUST_TIME`]: the agent's crash dive came 65 s after surfacing, and the
-/// tanks are now mostly empty by then (a quarter flooded, was 40 %), so the same fit also
-/// takes a clean surfaced VIIC from 17 kt to periscope depth in 22.7 s (was 26.3 s; about
+/// surface and the exhaust: the agent's crash dive came 65 s after surfacing, with the
+/// tanks dry by then (the record's quick recovery, [`EXHAUST_RISE`]; within 3.25 m); the
+/// same fit takes a clean surfaced VIIC from 17 kt to periscope depth in 22.7 s (was 26.3 s; about
 /// 20 s observed). Was 13 s (the mean rate, before the filling curve), 10 s before that.
 pub const FLOOD_TIME: f64 = 4.29;
-/// Time to blow the main tanks with HP air down to [`EXHAUST_SHARE`] at the reference
-/// depth [`BLOW_DEPTH`] (s); deeper the same air moves less water, shallower more (Boyle:
-/// × (10 + 6)/(10 + d), 1.6 at the surface; the HP air leaves the bottles at a choked rate,
-/// so the water it moves goes with the tank's pressure). Observed (2026-12-12): a VIIC at periscope depth stopped and ordered up rises only
-/// about 3 m per 10 s (12, 9, 6 m at 10, 20, 30 s; `notes/observed/handling/orders.md`); was a
+/// Share of the main tanks the HP air blows per second at the reference depth
+/// [`BLOW_DEPTH`] (70 % in 60 s); deeper the same air moves less water, shallower more
+/// (Boyle: × (10 + 6)/(10 + d), 1.6 at the surface; the HP air leaves the bottles at a
+/// choked rate, so the water it moves goes with the tank's pressure). Observed
+/// (2026-12-12): a VIIC at periscope depth stopped and ordered up rises only about 3 m per
+/// 10 s (12, 9, 6 m at 10, 20, 30 s; `notes/observed/handling/orders.md`); was 70 % in a
 /// 20 s *tuning*.
-pub const AIR_BLOW_TIME: f64 = 60.0;
-/// The HP-air blow stops at this flooded share; the diesel exhaust (low-pressure blower)
-/// finishes. *Tuning.*
-pub const EXHAUST_SHARE: f64 = 0.3;
-/// Time for the exhaust blow from [`EXHAUST_SHARE`] to empty (s, 1 min). *Tuning* to the
-/// agent's crash dive 65 s after surfacing (`notes/observed/handling/diving.md`: barely
-/// deeper for 10 s, as a blown boat), with the near-surface HP blow above: the tanks are a
-/// quarter flooded at that order and empty about 2 min after the order to surface. Was 3 min
-/// (history: the boat rides low for some minutes), which left 40 % flooded at the order.
-pub const EXHAUST_TIME: f64 = 60.0;
+pub const AIR_BLOW_RATE: f64 = 0.7 / 60.0;
+/// The HP-air blow (an ordinary surfacing and the emergency blow alike) stops once the
+/// tanks are down to where she floats this far (m) below her surfaced trim
+/// ([`float_depth`]; 30 % flooded); the diesel exhaust (low-pressure blower) finishes on
+/// the surface ([`exhaust_rate`]). *Tuning.*
+pub const EXHAUST_FLOAT: f64 = 0.39;
+/// Rise of her waterline (m/s) while the exhaust blows the tanks, easing off within
+/// [`EXHAUST_EASE`] of her trim. *Tuning* to the recorded surfacing (the agent's run,
+/// `notes/observed/handling/diving.md`: from 12 m at 4 kt, surface and ahead full, the gauge
+/// at 12, 11, 8, 7, 6, 6, 6 m every 10 s; the owner, 2026-12-13,
+/// `notes/observed/handling/surfacing.md`: back at her normal waterline within about
+/// 30-40 s of the order, anything left under about 0.5 m) and to the agent's crash dive
+/// 65 s after it (barely deeper for 10 s, as a nearly blown boat). The exhaust goes by
+/// time, not by way or sea. Was 30 % → empty in 1 min.
+pub const EXHAUST_RISE: f64 = 0.05;
+/// Within this of her trim (m) the rise eases off (`√(sinkage / ease)` of its rate): the
+/// last water leaves slowly.
+pub const EXHAUST_EASE: f64 = 1.3;
 /// HP air in free m³ per m³ of reserve buoyancy. *Historical*: Type VIIC 800 m³ free air
 /// (3.9 m³ at 205 atm) for 101 m³ of reserve.
 pub const AIR_PER_RESERVE: f64 = 800.0 / 101.5;
@@ -243,11 +252,10 @@ impl Vertical {
     }
 
     /// Net upward force (kg-equivalent) at reference depth `depth` with the main tanks
-    /// `flood` full and `trim` kg out of trim (+ = heavy): `R·(1 − flood) − R·above(d) −
-    /// trim`. Above the surfaced trim the hull out of the water pushes down.
+    /// `flood` full and `trim` kg out of trim (+ = heavy): `R·(under(d) − flood) − trim`
+    /// ([`reserve_under`]). Above the surfaced trim the hull out of the water pushes down.
     pub fn buoyancy(&self, depth: f64, flood: f64, trim: f64) -> f64 {
-        let above = ((AWASH_DEPTH - depth) / AWASH_DEPTH).max(0.0);
-        self.reserve * (1.0 - flood) - self.reserve * above - trim
+        self.reserve * (reserve_under(depth) - flood) - trim
     }
 
     /// Dynamic lift capacity at speed `u` (kg-equivalent).
@@ -282,6 +290,27 @@ impl Vertical {
             * a
             * (-2.0 * kp * axis_depth.max(0.0)).exp()
     }
+}
+
+/// Share of the reserve buoyancy under water at reference depth `depth` (m below the
+/// surfaced trim): `d / AWASH_DEPTH`, all of it once the deck is under; above the trim
+/// negative (the hull out of the water pushes down).
+pub fn reserve_under(depth: f64) -> f64 {
+    (depth / AWASH_DEPTH).min(1.0)
+}
+
+/// Where a boat with the main tanks `flood` full floats (m below her surfaced trim): the
+/// inverse of [`reserve_under`], 0 ..= [`AWASH_DEPTH`].
+pub fn float_depth(flood: f64) -> f64 {
+    flood.clamp(0.0, 1.0) * AWASH_DEPTH
+}
+
+/// The exhaust blow's rate (share of the main tanks per second) with the tanks `flood`
+/// full: her waterline rises at [`EXHAUST_RISE`], easing off within [`EXHAUST_EASE`] of her
+/// trim.
+pub fn exhaust_rate(flood: f64) -> f64 {
+    let sink = float_depth(flood);
+    EXHAUST_RISE * (sink / EXHAUST_EASE).sqrt().min(1.0) / AWASH_DEPTH
 }
 
 /// The pumps' rate at reference depth `depth` (kg/s): [`PUMP_RATE`]`·max(0, 1 − d/d_pump)`.
@@ -406,8 +435,10 @@ mod tests {
     fn floats_at_the_surfaced_trim() {
         let v = viic();
         assert!(v.buoyancy(0.0, 0.0, 0.0).abs() < 1e-9);
-        // Half flooded: settles half-way to awash.
-        assert!(v.buoyancy(0.5 * AWASH_DEPTH, 0.5, 0.0).abs() < 1e-6);
+        // Partly flooded: floats where that share of the reserve is under.
+        for f in [0.1, 0.5, 0.9] {
+            assert!(v.buoyancy(float_depth(f), f, 0.0).abs() < 1e-6);
+        }
         // Tanks full and under: neutral.
         assert_eq!(v.buoyancy(10.0, 1.0, 0.0), 0.0);
     }

@@ -168,10 +168,11 @@ pub(super) fn drive_mode(
         row.under_for = 0.0;
     }
     row.diesel_dive = diesel_dive && row.under_for < dive::DIESEL_CHANGEOVER;
-    if surfaced {
-        row.restart_wait = (row.restart_wait - DT).max(0.0);
-    } else {
+    // Settling back a little just after she is up does not start the wait over.
+    if body.depth() > model::SURFACED_TOLERANCE + dive::RESTART_DIP {
         row.restart_wait = dive::DIESEL_RESTART;
+    } else if surfaced || row.restart_wait < dive::DIESEL_RESTART {
+        row.restart_wait = (row.restart_wait - DT).max(0.0);
     }
     let restarting = row.restart_wait > 0.0 && p.electric.max_speed > 0.0;
     // The diesels drive: surfaced (once restarted), or still in a dive from the surface.

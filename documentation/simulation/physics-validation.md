@@ -22,15 +22,16 @@ from 41.5 s; the telegraph answered between 2.2 and 3.2 s); ahead flank from 1 k
 within 1.02 kt to 16.5 s and 1.20 kt to 243 s (tolerance 1.5; the test gives a head sea of
 11.2 m/s wind in which the guessed wave speed loss leaves 15.2 kt, the observed mean 15.1); rudder hard to port and back within 1.1° (the series shifted by the observed 4 s helm delay);
 surfacing from periscope depth stopped within 2.3 m (tolerance 2.5); surfacing and ahead
-full from 12 m within 1.7 m (2.5; ours rides 0.2-0.5 m below the draught for the first
-minute, observed 1-1.5 m); crash dive from 10 kt a minute after it within 1.5 m (3.5; the
-tanks a quarter flooded at the order; speed 7.6 kt from about 15 s, observed 6-7);
+full from 12 m within 2.0 m (2.5; back within 0.5 m of her trim by 40 s, test
+`surfacing_back_at_trim_within_forty_seconds`, `notes/observed/handling/surfacing.md`);
+crash dive from 10 kt a minute after it within 3.25 m (3.5; the tanks dry by then, was
+1.5 m with them a quarter flooded); speed 7.6 kt from about 15 s, observed 6-7;
 periscope depth from 58 m after it within 4.5 m (5; ours turns at 65 m about 4 s before the
 observed boat, then rises at the same 1.2 m/s); a crash dive left alone settles at `CrashDepth` (stock VIIC 70.00 m,
 deepest 70.02 m; test `crash_dive_levels_off_at_crash_depth`); dive from periscope
 depth within 3.7 m (4.5); dive from 13 m at flank and hold at 139 m within 0.04 m;
 surfacing from 145 m within 2.4 m (turns at 158-160 m, rises at 1.2 m/s). playtest of OpenSH (test `crash_dive_and_periscope_return_angles`): crash dive
-from 17 kt surfaced, periscope depth after 22.7 s (window 16-24 s from the observed about
+from 17 kt surfaced, periscope depth after 22 s (window 16-24 s from the observed about
 20 s; was 26.3 s, out, before the near-surface refit), 12° down, caught at 60 m (60.1 m: the
 planes' delay), then 60 m to periscope depth in 64 s at 12.5° up, the angle eased to under
 4° 2 m from the depth, 0.4 m above at most, no broach; the hull never changes faster than
