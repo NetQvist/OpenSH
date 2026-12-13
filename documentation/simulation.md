@@ -1971,7 +1971,8 @@ every unit from its `.eqp` links on the date plus its own `.sim` guns.
 
 | Item | Rule |
 |------|------|
-| Mount data | `type` 0 surface / 1 anti-aircraft; `shell_speed`; `recoil_time` = between rounds of a clip, `clip_size`, `reload_time` = between clips (a clip of 1: the reload is the round time) *(data: 8.8 cm 4 s, 2 cm 20 rounds at 0.215 s + 5.5 s)*; `Range` at `angle`; traverse arc and speed; `ammo_storage` AP / HE / AA / SS rounds *(data: 8.8 cm 120 / 0 / 40 / 5)*. Without data: stand-ins (`GunParams::stand_in_*`). |
+| Mount data | `type` 0 surface / 1 anti-aircraft; `shell_speed`; `recoil_time` = between rounds of a clip, `clip_size`, `reload_time` = between clips (a clip of 1: the reload is the round time) *(data: 8.8 cm 4 s, 2 cm 20 rounds at 0.215 s + 5.5 s)*; `Range` at `angle`; traverse arc and speed; `ammo_storage` AP / HE / AA / SS rounds *(data: 8.8 cm 120 / 0 / 40 / 5)*. Without data: stand-ins (`GunParams::stand_in_*`). A rate the data leaves out comes from the bore (`fallback_round_time`, *guesses* after historical practical rates: 20 mm 0.25 s a round, 37–40 mm 0.6 s, 3-inch 3 s, 4-inch 4 s, 4.7–5.5-inch 5 s, 6-inch 7.5 s, 8-inch 10 s, heavier 30 s; no bore: AA 0.6 s, surface 5 s): a missing `recoil_time` within a clip, and a one-round clip with neither `recoil_time` nor `reload_time` (none of the firing mounts of the three sets needs it; before, a missing `recoil_time` was 1 s). `Fire.effect` names the muzzle effect (the particle library's `$MGun_muzzle_flash`, `$Gun_muzzle_flash`, `$Big_muzzle_flash`, …; `GunParams::muzzle_effect`), which the game sounds as the gun's report (`documentation/audio.md`). |
+| Props | The mods fit directors, range finders, radar aerials, torpedo-tube props and sirens as `wpn_Cannon` mounts so they train on targets: rounds in the magazine but no shell link (*data*: OAE 51, GWX 30 of the library mounts, stock none; e.g. 60 s "reload", `recoil_time` 0, a 50 m/s "shell"). A magazine slot without a shell never fires (`GunParams::fires`, `pick_ammo`); such mounts still train and are left out of a ship's gun reach (`surface_reach`). Before, they fired: an OAE Bourrasque's range finders loosed a round a minute each with the big gun's report. |
 | Ballistics | Quadratic drag k fitted per gun so the range at the data's angle equals the data's range (`RangeTable`, 0.25° steps); time of flight and descent angle by range *(physics; 8.8 cm: 2 km in about 3 s)*. |
 | Stations | Boats: deck and flak (crew compartments of the same names). Usable surfaced, manned (crew model: efficiency > 0; without a crew model the `Man` order's flag), no dive pending. A boat not surfaced cannot man, lay or fire them, and her `Man` flags clear however she went under (a forced dive or flooding as well as a dive order), so the guns are manned again after surfacing (`guns::tests`). Ships: always manned; aircraft: always. |
 | Weather limit | The order to man a gun is refused while the wind is above the boat's `StormConditions` wind (`.cfg` `[Properties]`, `<max wind m/s>,<max rain 0..1>`; *data*: stock 7 m/s on every boat, OAE 7–13, GWX 8–13; `guns::manning`, read by `equip`): one cutoff, no gradual penalty, and men already at the guns stay and fire (the owner, 2026-12-12, from play: not washed off). Refusals: the gunner's "Cannot man the deck gun! Sea is too rough, sir!" / "... flak gun! ..." (strings 712 / 713, `CrewRefusal::DeckGunRoughSea` / `FlakRoughSea`); moving men to the guns on the crew page: "Cannot man the guns while in rough waters!" (404). That the key is the deck-work limit is our reading (*Likely*; the data's comment names the two values, the sets' readme calls them the boats' storm parameters). The rain value is read, not used (no rain in the simulation). Without the data or a modelled sea: WMO sea state 4 and above (`GUN_SEA_LIMIT`, *guess*). |
@@ -2034,6 +2035,20 @@ first casualty; then integrity, flooding and men down at 3, 5 and 10 min:
   than the owner's ceiling (its 20 mm never and its 5-inch only sometimes reach the armour).
 - `real_shelling_dive_after_hits` (dive to 40 m at Standard 90 s in): stock 0–2 hits before
   she is under, OAE 24–29, GWX 17–29; every boat survives but one GWX seed (sunk at 575 s).
+
+Escort rates of fire (`real_gunfire_escort_rates`: every escort class, cfg `UnitType` 3–4,
+its 1942-06 fit, stopped broadside 900 m from the stopped, surfaced boat, 120 s; every
+mount stays within its data's ceiling and props fire nothing). The data's own rates are what
+the owner heard as "shooting like crazy": the main guns are moderate, the light flak, which
+`[AI AA guns] Max fire range` (stock 1000 m, OAE 2500 m, GWX 3500 m) lets fire at a surfaced
+boat, fires hundreds of rounds a minute per mount. Per mount, rounds a minute (the AI's
+`Max fire wait` pauses included): stock 4.7-inch singles 8–9 (data 3 s a round), 4-inch
+twins 13–15; OAE 4-inch twins (Hunt, `4inMk19`: clip 2, 1 s + 2 s) 21–23, 4.7-inch twins
+19, 5-inch singles (Type 34, 10 s) 6.5; light flak 20 mm 260–330, 2-pdr quadruple 320, 40 mm
+twins 90. Whole ships: stock 257–1188 rounds a minute (16 classes, 10 rounds/s on average,
+up to 60 in one second); OAE 20–1475 (23 classes, 8.4 rounds/s, up to 51); GWX 5–2149 (31
+classes, 7.8 rounds/s, up to 90, the GWX Fletcher's seven 20 mm). Before the props fix the
+same, plus the OAE and GWX props firing (2 rounds in 120 s per range finder).
 
 To measure in the original: rate of fire of the deck gun and flak with a normal crew, hit
 rates by range and sea state, how many hits sink a merchant, damage of shell hits to the

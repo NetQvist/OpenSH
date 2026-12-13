@@ -736,6 +736,19 @@ the historical rates); `Range.range` at `Range.angle` degrees = the
 maximum range (Likely from the names: 14 175 m at 43° for the 8.8 cm); `ammo_storage` `amount` = rounds
 carried per kind (stock 8.8 cm: AP 120, HE 0, AA 40, SS 5); `obj_Turret.Traverse` `min`,
 `max`, `speed` = the training arc and rate (degrees, degrees per second, Likely).
+`Fire.effect` links a node of the particle library (`data/Library/particles.dat`) named after
+the muzzle flash: in all three sets the light flak links `$MGun_muzzle_flash` (stock 20 mm
+quadruple `$AA_Gun_muzzle_flash`), 3- to 8-inch guns `$Gun_muzzle_flash`, 14- and 15-inch
+turrets `$Big_muzzle_flash`; the sound table has `Particles.P02_$MGun_muzzle_flash`,
+`P09_$Gun_muzzle_flash`, `P03_$Big_muzzle_flash` (GWX also `P27_$MGunBr_muzzle_flash`), so
+the effect name after a `P<nn>_` prefix names the report (Likely). Props: the mods fit
+directors, range finders, radar aerials and torpedo-tube props as `wpn_Cannon` mounts
+whose `ammo_storage` slots carry rounds but no shell link (OAE 51 and GWX 30 library mounts
+with no shell at all; stock none), mostly with `recoil_time` 0, a 60 s or 480 s
+`reload_time`, `shell_speed` 50 or 980 and no `Fire.effect` (the torpedo props link
+`$Big_muzzle_flash`); OpenSH lets them train and never fire. An air-raid siren mount
+(`type` 1, one shell, 30 s, `Fire.effect` `$Air_Raid_Siren`) does fire, at aircraft.
+Bytes-only scan of every library mount with `examples`-style dumps, 2026-12-13.
 `obj_Turret.Train` / `Barrel` name the gun model's training and elevating nodes, and
 `Elevation` `min`/`max`/`speed` the elevation limits and rate (OpenSH poses the gun models
 with them: [dat.md](dat.md), "Gun mounts").

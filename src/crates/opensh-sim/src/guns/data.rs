@@ -155,6 +155,11 @@ pub struct GunParams {
     pub ammo: Vec<AmmoSlot>,
     /// Range table from the muzzle speed and maximum range.
     pub table: RangeTable,
+    /// The muzzle effect: the particle-library node `Fire.effect` links to
+    /// (`$Gun_muzzle_flash`, `$MGun_muzzle_flash`, `$Big_muzzle_flash`, …; *data*). The
+    /// sound table names the report of an effect `Particles.P<nn>_<effect>` (the game picks
+    /// the gun's sound by it). `None` without a link (the mods' directors and range finders).
+    pub muzzle_effect: Option<String>,
 }
 
 /// The bore (m) named in a library gun or shell name: a number followed by `mm`, `cm`, `in`
@@ -206,6 +211,14 @@ impl GunParams {
                 .filter_map(|a| a.shell.as_ref())
                 .find_map(|s| calibre_in_name(&s.name))
         })
+    }
+
+    /// True if the mount fires anything: at least one magazine slot links a shell. The mods
+    /// fit directors, range finders, radar aerials, torpedo-tube props and sirens as
+    /// `wpn_Cannon` mounts (so they train on targets) with rounds but no shell link (*data*:
+    /// OAE 51 and GWX 30 of the library mounts, stock none); they never fire.
+    pub fn fires(&self) -> bool {
+        self.ammo.iter().any(|a| a.shell.is_some())
     }
 
     /// Seconds per round with a full magazine cycle: one-round clips `max(reload,
@@ -317,7 +330,30 @@ impl GunParams {
                 })
                 .collect(),
             table: RangeTable::new(v, range, angle, elevation.1.max(angle)),
+            muzzle_effect: None,
         }
+    }
+}
+
+/// Seconds per round of a gun whose data gives none (`recoil_time` and `reload_time`
+/// missing or 0), by its bore (m; [`calibre_in_name`]) and role. *Guesses* after historical
+/// practical rates: 20 mm about 250 rounds a minute, 37–40 mm about 100, 3-inch 20, 4-inch
+/// 15, 4.7- to 5.5-inch 10–12, 6-inch 8, 8-inch 6, heavier 2. Without a bore: a light
+/// gun's rate for anti-aircraft mounts, a 4.7-inch's for surface mounts.
+pub fn fallback_round_time(calibre: Option<f64>, role: GunRole) -> f64 {
+    match calibre {
+        Some(c) if c < 0.025 => 0.25,
+        Some(c) if c < 0.045 => 0.6,
+        Some(c) if c < 0.085 => 3.0,
+        Some(c) if c < 0.11 => 4.0,
+        Some(c) if c < 0.145 => 5.0,
+        Some(c) if c < 0.16 => 7.5,
+        Some(c) if c < 0.21 => 10.0,
+        Some(_) => 30.0,
+        None => match role {
+            GunRole::AntiAircraft => 0.6,
+            GunRole::Surface => 5.0,
+        },
     }
 }
 
@@ -331,6 +367,9 @@ pub struct GunLibrary {
     /// Damage records of every library node that has one (shells, bombs, torpedoes) by
     /// node id.
     pub damage: BTreeMap<u64, (String, AmmoDamage)>,
+    /// Particle-library effect node names by node id (`data/Library/particles.dat`; the
+    /// guns' muzzle effects link to them).
+    pub effects: BTreeMap<u64, String>,
 }
 
 impl GunLibrary {
@@ -360,6 +399,13 @@ impl GunLibrary {
             })
             .map(|e| e.path.clone())
             .collect();
+        if let Some(p) = vfs
+            .read("data/Library/particles.dat")
+            .ok()
+            .and_then(|b| Scene::parse(&b).ok())
+        {
+            lib.effects = p.names.into_iter().map(|(id, n)| (id.0, n)).collect();
+        }
         let mut scenes: Vec<(String, Scene, Option<Scene>)> = Vec::new();
         for path in &files {
             let Ok(bytes) = vfs.read(path) else { continue };
@@ -449,7 +495,7 @@ impl GunLibrary {
             Some(1) => GunRole::AntiAircraft,
             _ => GunRole::Surface,
         };
-        let ammo = AmmoKind::ALL
+        let ammo: Vec<AmmoSlot> = AmmoKind::ALL
             .iter()
             .filter_map(|&kind| {
                 let amount = t
@@ -473,16 +519,41 @@ impl GunLibrary {
             .get("Fire.Muzzles")
             .and_then(Value::as_array)
             .map_or(1, |a| a.len().max(1) as u32);
+        let clip = t
+            .get("clip_size")
+            .and_then(Value::as_i32)
+            .map_or(1, |c| c.max(1) as u32);
+        let recoil = f(t, "recoil_time").filter(|v| *v > 0.0);
+        let mut reload = f(t, "reload_time").unwrap_or(0.0).max(0.0);
+        // Rates the data leaves out come from the bore (`fallback_round_time`): a missing
+        // round time within a clip, and a one-round clip with no reload either.
+        let fallback = || {
+            let calibre = calibre_in_name(name).or_else(|| {
+                ammo.iter()
+                    .filter_map(|a| a.shell.as_ref())
+                    .find_map(|s| calibre_in_name(&s.name))
+            });
+            fallback_round_time(calibre, role)
+        };
+        let round_interval = match recoil {
+            Some(r) => r,
+            None if clip <= 1 && reload > 0.0 => reload.min(1.0),
+            None => fallback(),
+        };
+        if clip <= 1 && reload <= 0.0 && recoil.is_none() {
+            reload = fallback();
+        }
+        let muzzle_effect = t
+            .get("Fire.effect")
+            .and_then(Value::as_id)
+            .and_then(|id| self.effects.get(&id.0).cloned());
         GunParams {
             name: name.to_string(),
             role,
             muzzle_speed,
-            round_interval: f(t, "recoil_time").filter(|v| *v > 0.0).unwrap_or(1.0),
-            clip: t
-                .get("clip_size")
-                .and_then(Value::as_i32)
-                .map_or(1, |c| c.max(1) as u32),
-            reload: f(t, "reload_time").unwrap_or(0.0).max(0.0),
+            round_interval,
+            clip,
+            reload,
             max_range,
             traverse: (
                 f(t, "obj_Turret.Traverse.min").unwrap_or(0.0),
@@ -495,6 +566,7 @@ impl GunLibrary {
             barrels,
             ammo,
             table: RangeTable::new(muzzle_speed, max_range, angle, elevation.1.max(1.0)),
+            muzzle_effect,
         }
     }
 
@@ -597,6 +669,27 @@ mod tests {
         assert_eq!(c("3InchSingle"), Some(0.0762));
         assert_eq!(c("DeckGun"), None);
         assert_eq!(GunParams::stand_in_ship_gun().calibre(), Some(0.1016));
+    }
+
+    #[test]
+    fn missing_rates_come_from_the_bore_and_props_never_fire() {
+        let f = |c: f64| fallback_round_time(Some(c), GunRole::Surface);
+        assert_eq!(f(0.02), 0.25);
+        assert_eq!(f(0.04), 0.6);
+        assert_eq!(f(0.0762), 3.0);
+        assert_eq!(f(0.1016), 4.0);
+        assert_eq!(f(0.1194), 5.0);
+        assert_eq!(f(0.152), 7.5);
+        assert_eq!(f(0.203), 10.0);
+        assert_eq!(f(0.381), 30.0);
+        assert_eq!(fallback_round_time(None, GunRole::AntiAircraft), 0.6);
+        assert_eq!(fallback_round_time(None, GunRole::Surface), 5.0);
+        let mut prop = GunParams::stand_in_ship_gun();
+        assert!(prop.fires());
+        for slot in &mut prop.ammo {
+            slot.shell = None;
+        }
+        assert!(!prop.fires());
     }
 
     #[test]

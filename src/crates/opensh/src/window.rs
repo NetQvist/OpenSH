@@ -1774,6 +1774,7 @@ impl Game {
                 }
             }
             if let Some(sound) = sound.as_deref_mut() {
+                sound.observe_guns(&p.combat);
                 sound.on_events(&p.events, &p.snapshot);
                 sound.speak(&self.log.take_spoken(), &p.snapshot);
             }

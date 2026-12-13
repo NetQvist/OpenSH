@@ -746,7 +746,7 @@ pub fn surface_reach(state: &SimState, id: UnitId) -> Option<f64> {
         .guns
         .mounts(id)
         .iter()
-        .filter(|m| m.gun.role == GunRole::Surface)
+        .filter(|m| m.gun.role == GunRole::Surface && m.gun.fires())
         .map(|m| cap.min(m.gun.table.max_range().max(m.gun.max_range)))
         .reduce(f64::max)
 }
@@ -1098,11 +1098,13 @@ fn pick_ammo(state: &SimState, id: UnitId, m: &Mount, t: UnitId) -> Option<usize
             AmmoKind::AntiAircraft,
         ]
     };
+    // A slot without a shell link fires nothing (the mods' props: directors, range
+    // finders, torpedo tubes carry rounds but no shell; [`GunParams::fires`]).
     let slot = |k: AmmoKind| {
         m.gun
             .ammo
             .iter()
-            .position(|a| a.kind == k)
+            .position(|a| a.kind == k && a.shell.is_some())
             .filter(|&s| m.ammo[s] > 0)
     };
     chosen
@@ -1576,6 +1578,25 @@ mod tests {
                 "{depth} m"
             );
         }
+    }
+
+    #[test]
+    fn a_mount_without_a_shell_never_fires() {
+        // The mods' directors and range finders: rounds in the magazine, no shell link.
+        let (mut state, boat, ship) = world(0.0);
+        let mut prop = GunParams::stand_in_deck_gun();
+        for slot in &mut prop.ammo {
+            slot.shell = None;
+            slot.amount = 1000;
+        }
+        let prop = Arc::new(prop);
+        state.guns.set_mounts(boat, vec![prop.clone()]);
+        state.guns.set_mounts(ship, vec![prop]);
+        assert_eq!(surface_reach(&state, ship), None);
+        let mut events = Vec::new();
+        man_and_fire(&mut state, boat, ship, &mut events);
+        hold(&mut state, boat, 0.0, 30.0, &mut events);
+        assert_eq!(fired(&events), 0);
     }
 
     #[test]

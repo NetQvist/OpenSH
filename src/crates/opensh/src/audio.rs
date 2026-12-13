@@ -17,6 +17,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use glam::{DVec3, Vec3};
 use opensh_audio::creaks::{Creak, CreakConfig, CreakSounds, HullCreaks, HullState};
+use opensh_audio::limit::{Decision, LimitSettings, LimitStats, OneShot, OneShotLimiter};
 use opensh_audio::music::{MusicPlayer, Situation};
 use opensh_audio::pcm::{PcmBuffer, encode_wav};
 use opensh_audio::speaker::{SpeechPlayer, SpeechSettings};
@@ -267,6 +268,14 @@ pub struct GameAudio {
     paused: bool,
     mix: (f32, f32),
     compression: u32,
+    /// The one-shot gate (distance, per gun, per sound, global cap).
+    limiter: OneShotLimiter,
+    /// The listener's position at the last update (mission frame).
+    ear: Option<DVec3>,
+    /// The guns that fired, by unit and mount (`observe_guns`).
+    gun_reports: HashMap<(UnitId, u8), sound_map::GunReport>,
+    /// The table's effect sounds by effect name ([`sound_map::particle_sounds`]).
+    effect_sounds: HashMap<String, String>,
 }
 
 impl std::fmt::Debug for GameAudio {
@@ -444,6 +453,10 @@ impl GameAudio {
             paused: false,
             mix: (1.0, 1.0),
             compression: 1,
+            limiter: OneShotLimiter::new(LimitSettings::default()),
+            ear: None,
+            gun_reports: HashMap::new(),
+            effect_sounds: sound_map::particle_sounds(bank.defs().iter().map(|d| d.name.as_str())),
         };
         game.apply_buses(0.0);
         Ok(Some(game))
@@ -583,6 +596,7 @@ impl GameAudio {
         self.creak_last = None;
         self.director = MusicDirector::default();
         self.sinking.clear();
+        self.gun_reports.clear();
         self.last_alarm = None;
         self.last_damage = None;
         self.time = 0.0;
@@ -627,8 +641,38 @@ impl GameAudio {
         }
     }
 
-    /// Plays a cue; a position makes even a table-2D sound positional.
-    fn play_cue(&mut self, cue: &sound_map::Cue) {
+    /// Plays a cue (as `sound` instead of the cue's own name if given) through the one-shot
+    /// gate; a position makes even a table-2D sound positional.
+    fn play_cue(&mut self, cue: &sound_map::Cue, sound: Option<&str>) {
+        let name = sound.unwrap_or(cue.sound);
+        let bank = self.audio.bank().clone();
+        let Some(id) = bank.id(name) else {
+            tracing::debug!("sound {name}: not in the table");
+            return;
+        };
+        let Some(def) = bank.def(id) else { return };
+        let length = bank.buffer(id).map_or(1.0, |b| b.duration() as f32);
+        let distance = match (cue.at, self.ear) {
+            (Some(at), Some(ear)) => Some((at - ear).length() as f32),
+            _ => None,
+        };
+        let shot = OneShot {
+            sound: name,
+            source: cue.source,
+            distance,
+            max_radius: if cue.at.is_some() {
+                def.max_radius
+            } else {
+                0.0
+            },
+            priority: def.priority,
+            duration: length / def.pitch.max(0.1) + cue.delay.max(def.delay),
+        };
+        match self.limiter.admit(&shot, self.clock) {
+            Decision::Drop(_) => return,
+            Decision::Replace(old) => self.audio.stop(old, 0.05),
+            Decision::Play => {}
+        }
         let params = PlayParams {
             position: cue.at.map(to_f32),
             force_3d: cue.at.is_some(),
@@ -636,7 +680,10 @@ impl GameAudio {
             delay: (cue.delay > 0.0).then_some(cue.delay),
             ..PlayParams::default()
         };
-        self.play(cue.sound, params);
+        match self.play(name, params) {
+            Some(v) => self.limiter.bind(v),
+            None => self.limiter.unbind(),
+        }
     }
 
     fn cue_context(&mut self, snap: &Snapshot) -> CueContext {
@@ -696,6 +743,14 @@ impl GameAudio {
                 _ => {}
             }
             let ctx = self.cue_context(snap);
+            // A gun the game knows sounds its own report (its muzzle effect's sound).
+            let report = match &e.kind {
+                SimEventKind::GunFired { unit, mount, .. } => self
+                    .gun_reports
+                    .get(&(*unit, *mount))
+                    .map(|r| sound_map::report_sound(r, &self.effect_sounds).to_string()),
+                _ => None,
+            };
             for cue in sound_map::event_cues(e, snap, &ctx) {
                 // One burst of interior damage at a time (a shock damages many systems).
                 if cue.sound.starts_with("Interior.") {
@@ -708,7 +763,7 @@ impl GameAudio {
                     }
                     self.last_damage = Some(now);
                 }
-                self.play_cue(&cue);
+                self.play_cue(&cue, report.as_deref());
             }
         }
     }
@@ -890,6 +945,7 @@ impl GameAudio {
             }
         }
         let ears = frame.ears;
+        self.ear = Some(ears.position);
         self.audio.set_listener(Listener {
             position: to_f32(ears.position),
             forward: ears.forward,
@@ -941,6 +997,21 @@ impl GameAudio {
             s.voice = None;
         }
         self.speaker.stop_all(&mut self.audio, fade);
+        self.limiter.clear();
+    }
+
+    /// Notes the guns that fired in a batch of events (their muzzle effect and bore, from
+    /// the [`crate::combat::CombatView`] captured with the events): each gun then sounds
+    /// its own report. Call before [`Self::on_events`] for the same batch.
+    pub fn observe_guns(&mut self, view: &crate::combat::CombatView) {
+        for (key, report) in &view.gun_reports {
+            self.gun_reports.insert(*key, report.clone());
+        }
+    }
+
+    /// The one-shot gate's counts (started, merged, culled, peak at once).
+    pub fn one_shot_stats(&self) -> LimitStats {
+        self.limiter.stats()
     }
 
     fn update_units(&mut self, frame: &AudioFrame) {
@@ -1150,7 +1221,7 @@ impl GameAudio {
                 self.surface_change = Some(frame.time);
             }
             for cue in sound_map::dive_cues(before, now, boat.position, aboard, settled) {
-                self.play_cue(&cue);
+                self.play_cue(&cue, None);
             }
         }
         // Hull creaks: inside the hull, submerged, at 1× only (the owner, 2026-12-12: heard

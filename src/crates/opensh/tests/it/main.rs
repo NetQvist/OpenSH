@@ -11,6 +11,7 @@ mod real_career;
 mod real_combat_game;
 mod real_debrief;
 mod real_eventcam;
+mod real_gun_audio;
 mod real_hud;
 mod real_land;
 mod real_loading;

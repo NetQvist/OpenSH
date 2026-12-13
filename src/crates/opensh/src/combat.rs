@@ -115,6 +115,9 @@ pub struct CombatView {
     pub aircraft: Vec<AircraftView>,
     /// Bore of the mounts that fired in the events captured with this view.
     pub calibres: Vec<((UnitId, u8), f32)>,
+    /// Muzzle effect and bore of the mounts that fired in those events (the sound picks
+    /// each gun's report by them, `crate::audio::GameAudio::observe_guns`).
+    pub gun_reports: Vec<((UnitId, u8), crate::sound_map::GunReport)>,
     /// The attack map's plot of the player's shots and running torpedoes
     /// (`opensh_sim::tdc::plot`; needs the simulation state, so it is captured here).
     pub attack: Option<opensh_sim::tdc::plot::AttackPlot>,
@@ -222,6 +225,21 @@ impl CombatView {
                 _ => None,
             })
             .collect();
+        let mut gun_reports: Vec<((UnitId, u8), crate::sound_map::GunReport)> = Vec::new();
+        for e in events {
+            if let SimEventKind::GunFired { unit, mount: m, .. } = e.kind
+                && !gun_reports.iter().any(|(k, _)| *k == (unit, m))
+                && let Some(g) = mount(unit, m)
+            {
+                gun_reports.push((
+                    (unit, m),
+                    crate::sound_map::GunReport {
+                        effect: g.gun.muzzle_effect.clone(),
+                        calibre: calibre_of(&g.gun),
+                    },
+                ));
+            }
+        }
         Self {
             stations: player.map_or_else(Vec::new, |p| guns::station_views(state, p)),
             clearing: player.and_then(|p| state.guns.clearing(p, state.tick)),
@@ -231,6 +249,7 @@ impl CombatView {
             aircraft: state.air.views(),
             mount_targets: crate::world::guns::mount_targets(state),
             calibres,
+            gun_reports,
             attack: player.and_then(|p| opensh_sim::tdc::plot::attack_plot(state, p)),
             flares: state
                 .asw

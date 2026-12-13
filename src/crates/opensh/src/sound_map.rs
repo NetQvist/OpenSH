@@ -46,6 +46,9 @@ pub struct Cue {
     pub interior: bool,
     /// Start delay, seconds.
     pub delay: f32,
+    /// What makes the sound, for the one-shot limits (`opensh_audio::limit`): a gun mount
+    /// ([`mount_source`]); `None` for sounds without a repeating source.
+    pub source: Option<u64>,
 }
 
 impl Cue {
@@ -55,6 +58,7 @@ impl Cue {
             at: Some(at),
             interior: false,
             delay: 0.0,
+            source: None,
         }
     }
 
@@ -64,6 +68,7 @@ impl Cue {
             at,
             interior: true,
             delay: 0.0,
+            source: None,
         }
     }
 
@@ -167,10 +172,14 @@ pub fn event_cues(event: &SimEvent, snap: &Snapshot, ctx: &CueContext) -> Vec<Cu
         }
         SimEventKind::GunFired {
             unit,
+            mount,
             position,
             target,
             ..
-        } => vec![Cue::at(gun_sound(snap, *unit, *target), *position)],
+        } => vec![Cue {
+            source: Some(mount_source(*unit, *mount)),
+            ..Cue::at(gun_sound(snap, *unit, *target), *position)
+        }],
         SimEventKind::ShellBurst { position, air } => vec![Cue::at(
             if *air {
                 "Particles.P19_@AAGun_explosion"
@@ -216,9 +225,74 @@ fn unit_kind(snap: &Snapshot, id: UnitId) -> Option<UnitKind> {
         .map(|u| u.kind)
 }
 
-/// The report of a gun firing (*our choice*, the table names say only machine gun, gun and
-/// big gun): aircraft guns and guns firing at aircraft (light flak) the machine-gun report,
-/// a boat's deck gun the gun report, a ship's guns the big gun's.
+/// The one-shot source key of a unit's gun mount.
+pub fn mount_source(unit: UnitId, mount: u8) -> u64 {
+    (u64::from(unit.0) << 8) | u64::from(mount)
+}
+
+/// What the game knows of a gun that fired (`crate::combat::CombatView::gun_reports`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GunReport {
+    /// The gun's muzzle effect (`opensh_sim::guns::GunParams::muzzle_effect`, *data*).
+    pub effect: Option<String>,
+    /// Bore, metres.
+    pub calibre: f32,
+}
+
+/// The sound table's reports of the particle effects: effect node name (`$Gun_muzzle_flash`)
+/// → table name (`Particles.P09_$Gun_muzzle_flash`). The table names its effect sounds
+/// `Particles.P<nn>_<effect>` (*data*: the three muzzle reports of every set, GWX's
+/// `P27_$MGunBr_muzzle_flash`, the mods' air-raid siren); `_hyd` and other suffixed
+/// variants are separate records and are not matched.
+pub fn particle_sounds<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    for name in names {
+        let Some(rest) = name.strip_prefix("Particles.P") else {
+            continue;
+        };
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let Some(effect) = rest[digits..].strip_prefix('_') else {
+            continue;
+        };
+        if digits > 0 && !effect.is_empty() {
+            out.entry(effect.to_ascii_lowercase())
+                .or_insert_with(|| name.to_string());
+        }
+    }
+    out
+}
+
+/// The report of a gun by its bore when its effect has no sound (*our choice*, the bands of
+/// the data's own links: light flak up to 40 mm links the machine-gun flash, 3- to 6-inch
+/// guns the gun flash, heavier guns the big one).
+pub fn calibre_sound(calibre: f32) -> &'static str {
+    if calibre < 0.045 {
+        "Particles.P02_$MGun_muzzle_flash"
+    } else if calibre < 0.16 {
+        "Particles.P09_$Gun_muzzle_flash"
+    } else {
+        "Particles.P03_$Big_muzzle_flash"
+    }
+}
+
+/// The report of a gun that fired: the table's sound of its muzzle effect (`sounds`:
+/// [`particle_sounds`]), else by its bore ([`calibre_sound`]).
+pub fn report_sound<'a>(
+    report: &GunReport,
+    sounds: &'a std::collections::HashMap<String, String>,
+) -> &'a str {
+    report
+        .effect
+        .as_ref()
+        .and_then(|e| sounds.get(&e.to_ascii_lowercase()))
+        .map_or(calibre_sound(report.calibre), String::as_str)
+}
+
+/// The report of a gun firing when the game does not know the gun (no
+/// [`GunReport`]; *our choice*): aircraft guns and guns firing at aircraft (light flak)
+/// the machine-gun report, a boat's deck gun the gun report, a ship's guns the big gun's.
 pub fn gun_sound(snap: &Snapshot, shooter: UnitId, target: Option<UnitId>) -> &'static str {
     let at_aircraft = target.and_then(|t| unit_kind(snap, t)) == Some(UnitKind::Aircraft);
     match unit_kind(snap, shooter) {
@@ -487,6 +561,49 @@ mod tests {
             &c,
         ));
         assert_eq!(burst, ["Particles.P08_&Shell_water_explosion"]);
+    }
+
+    #[test]
+    fn each_gun_has_the_report_of_its_muzzle_effect() {
+        let sounds = particle_sounds([
+            "Particles.P02_$MGun_muzzle_flash",
+            "Particles.P02_$MGun_muzzle_flash_hyd",
+            "Particles.P03_$Big_muzzle_flash",
+            "Particles.P09_$Gun_muzzle_flash",
+            "Particles.P08_&Shell_water_explosion",
+            "Weapons.ShellNoise",
+        ]);
+        let report = |effect: Option<&str>, calibre: f32| GunReport {
+            effect: effect.map(str::to_string),
+            calibre,
+        };
+        // The data's link decides: light flak the machine gun, a 4-inch the gun.
+        assert_eq!(
+            report_sound(&report(Some("$MGun_muzzle_flash"), 0.02), &sounds),
+            "Particles.P02_$MGun_muzzle_flash"
+        );
+        assert_eq!(
+            report_sound(&report(Some("$Gun_muzzle_flash"), 0.1016), &sounds),
+            "Particles.P09_$Gun_muzzle_flash"
+        );
+        assert_eq!(
+            report_sound(&report(Some("$Big_muzzle_flash"), 0.356), &sounds),
+            "Particles.P03_$Big_muzzle_flash"
+        );
+        // An effect without a sound (or no link): by the bore.
+        assert_eq!(
+            report_sound(&report(Some("$AA_Gun_muzzle_flash"), 0.02), &sounds),
+            "Particles.P02_$MGun_muzzle_flash"
+        );
+        assert_eq!(
+            report_sound(&report(None, 0.12), &sounds),
+            "Particles.P09_$Gun_muzzle_flash"
+        );
+        assert_eq!(
+            report_sound(&report(None, 0.38), &sounds),
+            "Particles.P03_$Big_muzzle_flash"
+        );
+        assert_ne!(mount_source(UnitId(1), 2), mount_source(UnitId(2), 1));
     }
 
     #[test]

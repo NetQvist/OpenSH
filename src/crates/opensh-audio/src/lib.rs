@@ -11,6 +11,7 @@
 //! | [`spatial`] | listener, distance attenuation, panning, Doppler, low-pass maths |
 //! | [`mixer`] | the real-time mixer and its command/event protocol |
 //! | [`audio`] | game-thread front end and backends (device, null, offline) |
+//! | [`limit`] | one-shot gate: distance culling, per-source and per-sound limits, a global cap with priority |
 //! | [`speech`] | index of crew voice lines (not in the table), the crew message table |
 //! | [`speaker`] | the crew's utterances: priority queue, playback, intercom filter |
 //!
@@ -25,6 +26,7 @@ pub mod bank;
 pub mod creaks;
 #[cfg(feature = "device")]
 mod device;
+pub mod limit;
 pub mod mixer;
 pub mod mp3;
 pub mod music;
