@@ -38,6 +38,10 @@ patterns: `Categories`, arrays of (`Value`, `Time`) steps (7 patterns in every r
 around 0.1–2, durations in seconds, Likely). Everything else is baked: the materials carry a
 `selfillu` light map (`LM01`–`LM04`) on texture channel 2.
 
+How the original shows them (fitted to screenshots, Likely): texture × light map at a fixed
+brightness, then the room fog from near to far in its stored colour
+([../observed/presentation/interior-look.md](../observed/presentation/interior-look.md)).
+
 Lamps: `Halo_01..` (with `RayTracedHalo`, `ParticleGenerator`, `LookAt`, `Fog`; a glow
 effect, not drawn as a mesh) mark where lamps are; `Halo_m_01..` are small quads with
 `LookAt` (glows that turn to the eye); `sticlelampi`/`Sticle_lampi_*` are the untextured
@@ -60,6 +64,14 @@ material but no UV channel matching the map's (survey test `real_interior_light_
 | Stock | every CT (8 submeshes, the `druck_DECK` gauges), the RR of types 7, 9, 21 (3, the cipher machine's rotors `dr7_lm1`), type-9 CR (13: clock, telegraph and depth-gauge parts, `m1`/`m2`; three of them carry only channel 4), type-21 CR (2, the telegraph handles) |
 | OAE | as stock, plus the type-7 CR's 31 added hanging food parts `salam_intreg_V01..` (material `food_lm4`) and a few added fittings (38 submeshes in that room) |
 | GWX | as stock, plus added fittings in the type-7 CR (a hatch handle, a gauge bezel, needles; 13 submeshes) and a crate in the type-2 CR |
+
+Texture sizes (stock type-7 CR, Confirmed from the bytes): the `.dat` embeds its textures
+and light maps (`int_7`, `druck_7`, `uzat_7command`, `detalii_7`, `cadrane2`, `LM01`–`LM04`, ...)
+once each at 512×512 (payload 786 476 bytes), and other materials name the same files
+without embedding them; `data/Textures/TLowRes/tex/` holds 256×256 copies under the same
+names (196 652 bytes). By the lookup order of [dat/records.md](dat/records.md) those other
+materials would get the 256×256 copies; OpenSH takes the file's own 512×512 copy before
+the low-res folder (which copy the original uses is Unknown).
 
 Sampling the atlas with the base UVs instead spreads dozens of unrelated patches over the
 part: dark noise with bright specks (the OAE food in OpenSH before the fix, 2026-12-12).

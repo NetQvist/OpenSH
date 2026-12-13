@@ -132,7 +132,7 @@ pub(crate) struct FrameUniforms {
     /// Per box: three rows of world → model, (min, wetness), (max, 0).
     pub wet: [[f32; 4]; 5 * MAX_WET_BOXES],
     /// Interior frames (`interior`): (glow tint rgb, 1 = interior), (fog rgb, fog max),
-    /// (fog near, fog far, 0, 0).
+    /// (fog near, fog far, unshaped ambient share, 0).
     pub interior: [[f32; 4]; 3],
     /// The water volume's optics (`frame.wgsl`, "Water"; [`crate::UnderwaterLook`]):
     /// extinction `c`, scattering `b`, daylight falloff `K_d`, per metre (rgb).
@@ -218,13 +218,20 @@ impl FrameUniforms {
         self.water_optics = water_optics(look);
     }
 
-    /// Switches the frame to an interior: glow tint and room fog (`interior`).
-    pub fn set_interior(&mut self, glow: glam::Vec3, fog: Option<&crate::interior::InteriorFog>) {
+    /// Switches the frame to an interior: glow tint, room fog and the unshaped ambient
+    /// share (`interior`).
+    pub fn set_interior(
+        &mut self,
+        glow: glam::Vec3,
+        fog: Option<&crate::interior::InteriorFog>,
+        fill: f32,
+    ) {
         self.interior[0] = glow.extend(1.0).to_array();
         if let Some(f) = fog {
             self.interior[1] = f.color.extend(f.max.clamp(0.0, 1.0)).to_array();
             self.interior[2] = [f.near, f.far.max(f.near + 1e-3), 0.0, 0.0];
         }
+        self.interior[2][2] = fill.max(0.0);
     }
 
     /// Writes the ships' fire lights and wet hull boxes (`sinking::derive`).
@@ -277,7 +284,8 @@ pub(crate) struct TonemapUniforms {
     /// x: weight of the scene colour, y: weight of the bloom chain's sum (0 = no bloom);
     /// z, w: 2D interface layer size in pixels (0 = none; set by the renderer).
     pub bloom: [f32; 4],
-    /// x: blur radius of the scene in pixels (0 = none; the periscope in motion).
+    /// x: blur radius of the scene in pixels (0 = none; the periscope in motion); y: tone
+    /// curve (0 = ACES filmic, 1 = neutral: linear with a soft shoulder, for interiors).
     pub post: [f32; 4],
 }
 

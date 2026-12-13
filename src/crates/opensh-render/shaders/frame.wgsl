@@ -42,7 +42,8 @@ struct Frame {
     // Per box: three rows of world -> model, (min, wetness), (max, 0).
     wet: array<vec4<f32>, 40>,
     // Interior frames (src/interior.rs): [0] rgb glow tint, w 1 = interior; [1] rgb fog
-    // colour, w fog max; [2] x fog near, y fog far (m).
+    // colour, w fog max; [2] x fog near, y fog far (m), z ambient share not shaped by the
+    // light maps.
     interior: array<vec4<f32>, 3>,
     // The water volume's optics (src/ocean.rs `UnderwaterLook`), per metre, rgb: [0]
     // extinction c, [1] scattering b, [2] daylight falloff K_d.

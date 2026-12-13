@@ -1,6 +1,7 @@
 // Tonemap pass: HDR (resolved, linear) → display (documentation/rendering/README.md).
 //
-// Bloom mixed in (energy-conserving), exposure (manual, times the auto-exposure), then the ACES filmic fit by Stephen Hill (RRT+ODT approximation with the
+// Bloom mixed in (energy-conserving), exposure (manual, times the auto-exposure), then a
+// neutral curve for interiors (params.post.y) or else the ACES filmic fit by Stephen Hill (RRT+ODT approximation with the
 // sRGB ↔ ACEScg input/output matrices), output linear for an *_srgb target, or encoded to
 // sRGB here when the target format is not an sRGB format.
 
@@ -13,7 +14,7 @@ struct Params {
     // x: weight of the scene colour, y: weight of the bloom chain (0 = no bloom); z, w: 2D
     // interface layer width and height in pixels (0 = no layer).
     bloom: vec4<f32>,
-    // x: blur radius of the scene in pixels (0 = none).
+    // x: blur radius of the scene in pixels (0 = none); y: 1 = the neutral curve (interiors).
     post: vec4<f32>,
 };
 @group(0) @binding(0) var hdr: texture_2d<f32>;
@@ -58,6 +59,22 @@ fn aces_fitted(c: vec3<f32>) -> vec3<f32> {
     return clamp(ACES_OUT * rrt_odt_fit(ACES_IN * c), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// The neutral curve (interiors): linear up to a shoulder on the brightest channel, which
+// rolls off to 1 and fades towards white above it; hue and saturation stay as lit (no toe:
+// dark colours are not crushed or saturated, unlike the filmic fit).
+fn neutral(c: vec3<f32>) -> vec3<f32> {
+    let start = 0.7;
+    let peak = max(c.r, max(c.g, c.b));
+    if peak <= start {
+        return c;
+    }
+    let d = 1.0 - start;
+    let new_peak = 1.0 - d * d / (peak + d - start);
+    let scaled = c * (new_peak / peak);
+    let g = 1.0 - 1.0 / (0.15 * (peak - new_peak) + 1.0);
+    return mix(scaled, vec3<f32>(new_peak), g);
+}
+
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     let lo = c * 12.92;
     let hi = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055;
@@ -89,7 +106,13 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if params.values.w > 0.5 {
         exposure *= exp2(exposure_state.x);
     }
-    var c = aces_fitted(max(hdr_color, vec3<f32>(0.0)) * exposure);
+    let exposed = max(hdr_color, vec3<f32>(0.0)) * exposure;
+    var c: vec3<f32>;
+    if params.post.y > 0.5 {
+        c = clamp(neutral(exposed), vec3<f32>(0.0), vec3<f32>(1.0));
+    } else {
+        c = aces_fitted(exposed);
+    }
     if pos.x < params.bloom.z && pos.y < params.bloom.w {
         let u = textureLoad(ui_layer, vec2<i32>(pos.xy), 0);
         c = c * (1.0 - u.a) + u.rgb;

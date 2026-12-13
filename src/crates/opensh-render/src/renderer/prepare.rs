@@ -278,7 +278,7 @@ impl Renderer {
                         }),
                 );
             frame_uniforms.set_ships(&scratch.lamps, &[]);
-            frame_uniforms.set_interior(room.glow, room.fog.as_ref());
+            frame_uniforms.set_interior(room.glow, room.fog.as_ref(), room.fill);
         } else {
             frame_uniforms.set_ships(&ships.lights, &ships.wet);
         }
@@ -319,7 +319,15 @@ impl Renderer {
     ) -> bool {
         let main = view.is_none();
         let queue = &self.ctx.queue;
-        let auto_exposure = self.exposure.is_auto() && view.is_none_or(|v| v.metered);
+        // A room shows its baked light as stored (no eye adaptation): a fixed exposure.
+        let fixed = self
+            .interior
+            .as_ref()
+            .and_then(|i| i.exposure)
+            .filter(|_| main);
+        let exposure = exposure * fixed.unwrap_or(1.0);
+        let auto_exposure =
+            fixed.is_none() && self.exposure.is_auto() && view.is_none_or(|v| v.metered);
         if auto_exposure && main {
             self.exposure_pass.write_uniforms(
                 queue,
@@ -336,6 +344,13 @@ impl Renderer {
         tonemap_uniforms.bloom[2] = ui_size.0 as f32;
         tonemap_uniforms.bloom[3] = ui_size.1 as f32;
         tonemap_uniforms.post[0] = if main { self.scene_blur } else { 0.0 };
+        // Interiors keep the textures' own colours: the filmic toe would crush the dim
+        // rooms and double their saturation (`documentation/rendering/interiors.md`).
+        tonemap_uniforms.post[1] = if main && self.interior.is_some() {
+            1.0
+        } else {
+            0.0
+        };
         self.tonemap.write_uniforms(queue, &tonemap_uniforms);
         auto_exposure
     }

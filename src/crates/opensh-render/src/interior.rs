@@ -60,6 +60,11 @@ pub struct InteriorFrame<'a> {
     pub glow: Vec3,
     /// Room fog.
     pub fog: Option<InteriorFog>,
+    /// Ambient light that the baked light maps do not shape, as a share of the frame's
+    /// ambient (lifts the corners the maps leave black; [`InteriorLook::fill`]).
+    pub fill: f32,
+    /// Fixed exposure while indoors (replaces the auto-exposure; `None` keeps it).
+    pub exposure: Option<f32>,
 }
 
 /// The renderer's copy of an [`InteriorFrame`].
@@ -68,6 +73,8 @@ pub(crate) struct InteriorMode {
     pub lamps: Vec<InteriorLamp>,
     pub glow: Vec3,
     pub fog: Option<InteriorFog>,
+    pub fill: f32,
+    pub exposure: Option<f32>,
 }
 
 impl InteriorMode {
@@ -76,6 +83,8 @@ impl InteriorMode {
             lamps: f.lamps.to_vec(),
             glow: f.glow,
             fog: f.fog,
+            fill: f.fill,
+            exposure: f.exposure,
         }
     }
 
@@ -171,31 +180,49 @@ impl InteriorCamera {
 pub struct InteriorLook {
     /// Ambient light = room colour × this (the baked light maps carry the lamps' light).
     pub ambient: f32,
+    /// Share of the ambient that reaches a surface whatever its light map says (added to
+    /// the light map's level): the dark corners keep their texture instead of going black.
+    pub fill: f32,
     /// Lamp radiant intensity = room colour × this.
     pub lamp: f32,
     /// Glow colour = room colour (normalised) × this.
     pub glow: f32,
+    /// Edge of a lamp's glow sprite in metres (*our choice*, sized to the glows seen round
+    /// the original's lamps).
+    pub halo_size: f32,
     /// Largest fog share.
     pub fog_max: f32,
+    /// Fog colour = the data's colour × this, tinted and dimmed with the room light (night,
+    /// flicker) relative to the day light. The inverse of the fixed exposure shows the fog
+    /// colour on screen as stored.
+    pub fog_level: f32,
     /// Near plane in metres (smaller than the data's 0.1 so close instruments stay whole).
     pub near: f32,
     /// Far plane in metres.
     pub far: f32,
     /// Auto-exposure compensation for interiors, EV (the rooms are dim; the outdoor default
-    /// would light them like day).
+    /// would light them like day); used only without a fixed [`Self::exposure`].
     pub exposure_compensation_ev: f32,
+    /// Fixed exposure indoors (`None`: the auto-exposure). With the ambient at about 1 a
+    /// light-mapped wall then shows its texture × its light map as stored, as the
+    /// original's rooms look (no adaptation: a dim corner stays dim, the night room dark red).
+    pub exposure: Option<f32>,
 }
 
 impl Default for InteriorLook {
     fn default() -> Self {
         InteriorLook {
             ambient: 2.2,
+            fill: 0.01,
             lamp: 0.35,
             glow: 1.0,
-            fog_max: 0.35,
+            halo_size: 0.45,
+            fog_max: 1.0,
+            fog_level: 1.0 / INTERIOR_EXPOSURE,
             near: 0.05,
             far: 150.0,
             exposure_compensation_ev: -1.0,
+            exposure: Some(INTERIOR_EXPOSURE),
         }
     }
 }
@@ -231,6 +258,10 @@ pub struct PreparedInterior {
     pub glow: Vec3,
     /// Room fog.
     pub fog: Option<InteriorFog>,
+    /// Unshaped ambient share ([`InteriorLook::fill`]).
+    pub fill: f32,
+    /// Fixed exposure ([`InteriorLook::exposure`]).
+    pub exposure: Option<f32>,
     /// Suggested auto-exposure compensation (EV) while indoors
     /// ([`InteriorLook::exposure_compensation_ev`]).
     pub exposure_compensation_ev: f32,
@@ -243,6 +274,8 @@ impl PreparedInterior {
             lamps: &self.lamps,
             glow: self.glow,
             fog: self.fog,
+            fill: self.fill,
+            exposure: self.exposure,
         }
     }
 }
@@ -264,6 +297,8 @@ pub struct InteriorView {
     crew_time: f64,
     /// What the crew reacts to ([`InteriorView::set_crew_cues`]).
     crew_cues: CrewCues,
+    /// The lamps' glow sprites: (instance index, lamp index).
+    halos: Vec<(usize, usize)>,
 }
 
 impl InteriorView {
@@ -280,6 +315,7 @@ impl InteriorView {
     pub fn with_crew(interior: Interior, crew: CrewSet) -> (Self, SceneDesc) {
         let mut importer = SceneImporter::new();
         let instances = importer.add_model(&interior.model, Mat4::IDENTITY);
+        let first_crew_material = importer.material_count();
         let crew_instances = CrewInstances::add(&mut importer, &crew);
         let billboards = interior
             .billboards
@@ -291,6 +327,10 @@ impl InteriorView {
             })
             .collect();
         let pose = InteriorPose::new(&interior);
+        let interior_light = room_light_level(&interior.model);
+        let mut scene = importer.finish();
+        light_crew_like_room(&mut scene, first_crew_material, &interior_light);
+        let halos = add_halos(&mut scene, interior.lamps.len());
         (
             InteriorView {
                 interior,
@@ -302,8 +342,9 @@ impl InteriorView {
                 crew_instances,
                 crew_time: 0.0,
                 crew_cues: CrewCues::default(),
+                halos,
             },
-            importer.finish(),
+            scene,
         )
     }
 
@@ -423,7 +464,41 @@ impl InteriorView {
                 }
             }
         }
+        self.place_halos(world, &camera, input, instances);
         self.lighting(input, world, camera)
+    }
+
+    /// Turns each lamp's glow to the eye, a little in front of the lamp (so the cage and
+    /// glass do not cut it), sized by [`InteriorLook::halo_size`]; hidden when the room's
+    /// light is out.
+    fn place_halos(
+        &self,
+        world: Mat4,
+        camera: &Camera,
+        input: &InteriorInput<'_>,
+        instances: &mut [DrawInstance],
+    ) {
+        let level = if input.light_level.is_finite() {
+            input.light_level.clamp(0.0, 2.0)
+        } else {
+            1.0
+        };
+        let size = self.look.halo_size * level.sqrt();
+        for &(i, lamp) in &self.halos {
+            let (Some(d), Some(l)) = (instances.get_mut(i), self.interior.lamps.get(lamp)) else {
+                continue;
+            };
+            let at = world.transform_point3(l.position);
+            let Some(to_eye) = (camera.position - at).try_normalize() else {
+                continue;
+            };
+            let toward = (camera.position - at).length().min(0.5) * 0.4;
+            d.transform = Mat4::from_scale_rotation_translation(
+                Vec3::splat(size.max(0.0)),
+                Quat::from_rotation_arc(Vec3::Z, to_eye),
+                at + to_eye * toward,
+            );
+        }
     }
 
     /// Poses the crew figures at their sockets (room → `world`), hiding those whose socket
@@ -504,7 +579,7 @@ impl InteriorView {
             Vec3::ZERO
         };
         let fog = self.interior.fog.map(|f| InteriorFog {
-            color: f.color * colour,
+            color: f.color * colour / light.day.max_element().max(1e-3) * self.look.fog_level,
             near: f.near_m.max(0.0),
             far: f.far_m,
             max: self.look.fog_max,
@@ -522,9 +597,120 @@ impl InteriorView {
             lamps,
             glow,
             fog,
+            fill: self.look.fill,
+            exposure: self.look.exposure,
             exposure_compensation_ev: self.look.exposure_compensation_ev,
         }
     }
+}
+
+/// The room's baked light level: the mean linear colour of the lit texels of its light
+/// maps (each map once); white without light maps.
+fn room_light_level(model: &opensh_assets::Model) -> Vec3 {
+    let mut seen = Vec::new();
+    let (mut sum, mut n) = (Vec3::ZERO, 0u32);
+    for map in model.materials.iter().filter_map(|m| m.light_map.as_ref()) {
+        if seen.iter().any(|s| std::sync::Arc::ptr_eq(s, map)) {
+            continue;
+        }
+        seen.push(map.clone());
+        for px in map.rgba.chunks_exact(4) {
+            if px[..3].iter().any(|&c| c > 4) {
+                sum += Vec3::new(px[0] as f32, px[1] as f32, px[2] as f32)
+                    .map(|c| opensh_assets::model::srgb_to_linear(c / 255.0));
+                n += 1;
+            }
+        }
+    }
+    if n == 0 { Vec3::ONE } else { sum / n as f32 }
+}
+
+/// The crew has no light maps: their materials (from `first` on) are scaled to the room's
+/// baked light level so the men are lit like the walls round them, not by the full
+/// ambient (`documentation/rendering/interiors.md`, "Light").
+fn light_crew_like_room(scene: &mut SceneDesc, first: usize, level: &Vec3) {
+    // Grey (the maps' warm tint would turn the uniforms brown), and four times the mean:
+    // the men stand in the lit middle of the room (matched to the original's crew,
+    // `notes/observed/presentation/interior-look.md`).
+    let grey = CREW_LIGHT * level.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    for m in scene.materials.iter_mut().skip(first) {
+        if m.light_map.is_none() && m.emissive == Vec3::ZERO {
+            let a = m.base_color_factor.w;
+            m.base_color_factor = (m.base_color_factor.truncate() * grey).extend(a);
+        }
+    }
+}
+
+/// The fixed indoor exposure: the stock command room's walls, gauges and dark corners then
+/// reach the screen at the levels of the original's (owner's screenshots, three views;
+/// `notes/observed/presentation/interior-look.md`).
+const INTERIOR_EXPOSURE: f32 = 0.85;
+
+/// The crew's light as a multiple of the room's mean baked light level (*our choice*).
+const CREW_LIGHT: f32 = 4.0;
+
+/// Edge of the glow texture in pixels.
+const HALO_TEXELS: u32 = 64;
+/// The glow's warm tint (an incandescent bulb, about 2700 K; *our choice*: the data gives
+/// the lamps no colour) and brightness relative to the room light.
+const HALO_EMISSIVE: Vec3 = Vec3::new(3.0, 2.2, 1.3);
+
+/// Adds one glow sprite per lamp (a unit quad facing +Z, a soft radial texture, blended and
+/// self-lit); returns (instance index, lamp index). The data marks the lamps with
+/// `Halo_*` glow effects (`notes/formats/interior.md`, "Light").
+fn add_halos(scene: &mut SceneDesc, lamps: usize) -> Vec<(usize, usize)> {
+    use crate::scene::{AlphaMode, ColorSpace, MaterialDesc, MeshData, TextureData, TextureRef};
+    if lamps == 0 {
+        return Vec::new();
+    }
+    let n = HALO_TEXELS;
+    let mut pixels = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            let u = (x as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+            let v = (y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+            let r = (u * u + v * v).sqrt();
+            // A bright core and a wide soft skirt, zero at the quad's edge.
+            let fall = (1.0 - r).clamp(0.0, 1.0);
+            let a = 0.55 * fall.powi(4) + 0.25 * fall.powi(2) * (1.0 - r * r).max(0.0);
+            pixels.extend_from_slice(&[255, 255, 255, (a.clamp(0.0, 1.0) * 255.0).round() as u8]);
+        }
+    }
+    let texture = scene.add_texture(TextureData {
+        label: "lamp glow".into(),
+        width: n,
+        height: n,
+        pixels,
+        color_space: ColorSpace::Srgb,
+    });
+    let material = scene.add_material(MaterialDesc {
+        label: "lamp glow".into(),
+        base_color_texture: Some(TextureRef::clamp(texture)),
+        alpha_mode: AlphaMode::Blend,
+        double_sided: true,
+        roughness: 1.0,
+        emissive: HALO_EMISSIVE,
+        ..MaterialDesc::default()
+    });
+    let corners = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)];
+    let mesh = scene.add_mesh(MeshData {
+        label: "lamp glow".into(),
+        positions: corners.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect(),
+        normals: vec![Vec3::Z; 4],
+        uv0: corners
+            .iter()
+            .map(|&(x, y)| glam::Vec2::new(x + 0.5, 0.5 - y))
+            .collect(),
+        uv1: None,
+        indices: vec![0, 1, 2, 0, 2, 3],
+    });
+    (0..lamps)
+        .map(|lamp| {
+            let i = scene.instances.len();
+            scene.add_instance(mesh, material, Mat4::from_scale(Vec3::ZERO));
+            (i, lamp)
+        })
+        .collect()
 }
 
 /// Distance within which a man notices the player's eye on him (metres; *guess*).
@@ -587,6 +773,38 @@ mod tests {
         assert!((c.pitch + 89f32.to_radians()).abs() < 1e-6);
         c.zoom_by(10.0);
         assert_eq!(c.zoom, InteriorCamera::MAX_ZOOM);
+    }
+
+    #[test]
+    fn crew_lit_like_room_but_not_maps_or_glows() {
+        use crate::scene::{MaterialDesc, TextureRef};
+        let mut scene = SceneDesc::default();
+        let room = scene.add_material(MaterialDesc::default());
+        let man = scene.add_material(MaterialDesc::default());
+        let glow = scene.add_material(MaterialDesc {
+            emissive: Vec3::ONE,
+            ..MaterialDesc::default()
+        });
+        let mapped = scene.add_material(MaterialDesc {
+            light_map: Some(TextureRef::clamp(0)),
+            ..MaterialDesc::default()
+        });
+        light_crew_like_room(&mut scene, man, &Vec3::splat(0.1));
+        let f = |i: usize| scene.materials[i].base_color_factor;
+        assert_eq!(f(room), glam::Vec4::ONE);
+        assert!((f(man).x - 0.1 * CREW_LIGHT).abs() < 1e-5 && f(man).w == 1.0);
+        assert_eq!(f(glow), glam::Vec4::ONE);
+        assert_eq!(f(mapped), glam::Vec4::ONE);
+    }
+
+    #[test]
+    fn halos_one_hidden_instance_per_lamp() {
+        let mut scene = SceneDesc::default();
+        assert!(add_halos(&mut scene, 0).is_empty());
+        let halos = add_halos(&mut scene, 3);
+        assert_eq!(halos.len(), 3);
+        assert_eq!(scene.instances.len(), 3);
+        assert_eq!(scene.materials.len(), 1);
     }
 
     #[test]

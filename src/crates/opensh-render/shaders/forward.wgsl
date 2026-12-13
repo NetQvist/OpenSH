@@ -210,7 +210,10 @@ fn fire_light(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, diffuse_color: vec3<f32>
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let base = material.base_color * textureSample(base_tex, base_samp, in.uv0);
-    let light_map = textureSample(light_tex, light_samp, in.uv1).rgb;
+    // Light maps are atlases of small baked patches on black: their mip levels would bleed
+    // the black gaps into the patches (dark seams and darkened parts at a distance), and
+    // the baked light is smooth anyway, so they are sampled at full resolution.
+    let light_map = textureSampleLevel(light_tex, light_samp, in.uv1, 0.0).rgb;
     var coverage = 1.0;
     if ALPHA_MODE == 1u {
         let cutoff = material.params.z;
@@ -251,6 +254,13 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let diffuse_color = base.rgb * (1.0 - metallic) * light_map * (1.0 - 0.45 * wet)
         * (1.0 - 0.75 * soot);
 
+    // Indoors the light maps already hold the lamps' diffuse light: the lamps add only
+    // their highlights (on gauge glass, pipes, the crew).
+    var lamp_diffuse = diffuse_color;
+    if frame.interior[0].w > 0.5 {
+        lamp_diffuse = vec3<f32>(0.0);
+    }
+
     // Direct sun.
     let f = f_schlick(f0, v_dot_h);
     let specular = d_ggx(n_dot_h, a2) * v_smith_ggx_correlated(n_dot_v, n_dot_l, a2) * f;
@@ -261,7 +271,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     }
     let direct = (diffuse + specular) * frame.sun_color.rgb * n_dot_l * shadow
         + diffuse_color / PI * wx_moon_irradiance(in.world_pos, n)
-        + fire_light(in.world_pos, n, v, diffuse_color, f0, a2);
+        + fire_light(in.world_pos, n, v, lamp_diffuse, f0, a2);
 
     // Hemispheric ambient: diffuse from the normal, specular from the (roughness-blurred)
     // reflection direction.
@@ -282,7 +292,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if frame.interior[0].w > 0.5 {
         env_spec *= light_map * base.rgb;
     }
-    let ambient = diffuse_color * sky_fill + env_spec;
+    var ambient = diffuse_color * sky_fill + env_spec;
+    if frame.interior[0].w > 0.5 {
+        // Indoors part of the ambient is not shaped by the light map: the corners the maps
+        // leave black keep their texture (documentation/rendering/interiors.md).
+        ambient += base.rgb * (1.0 - metallic) * frame.interior[2].z * sky_fill;
+    }
 
     var color = direct + ambient + material.emissive.rgb * base.rgb * frame.interior[0].rgb;
     if frame.interior[0].w > 0.5 {

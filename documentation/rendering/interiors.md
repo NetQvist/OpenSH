@@ -36,19 +36,44 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
 - Eyes: `Interior::eyes` with the library camera's field of view (75° read as horizontal at
   4:3, about 60° vertical), yaw and pitch limits and links; `switch_to(eye)` moves between
   them (`eye_by_camera(3)` is the forward command room view). Near plane 0.05 m.
-- Light: ambient = the room's day or night colour × intensity × `InteriorLook::ambient`
-  (2.2; the baked light maps carry the lamps); the lamps' positions are point lights
-  (nearest 8, `InteriorLook::lamp`); lamp glass and glows are emissive, tinted by the room
-  colour; room fog linear from the data's near to far distance, at most 35 %.
+- Light (the look matched to the original's command room, `notes/observed/presentation/interior-look.md`):
+  - Walls and fittings: base texture × (light map + `InteriorLook::fill` 0.01) × ambient,
+    ambient = the room's day or night colour × intensity × `InteriorLook::ambient` (2.2, about
+    1 by day). The light map carries the lamps' light; the small fill keeps the corners the
+    maps leave black from going pure black. Light maps are sampled at mip level 0 (their
+    atlases of patches on black would bleed black into the patches at a distance).
+  - Exposure: fixed indoors (`InteriorLook::exposure` 0.85, no auto-exposure), so texture ×
+    light map reaches the screen about as stored, as in the original; a dark corner stays
+    dark and the red night room dark red.
+  - Tone curve: neutral indoors (linear up to 0.7 on the brightest channel, then a soft
+    shoulder that fades to white; `tonemap.wgsl` `neutral`). The outdoor ACES fit crushed the
+    dim rooms and about doubled their saturation (the "weird colours").
+  - Fog: linear from the data's near to far distance (CR −2 to 10 m), up to 100 %
+    (`fog_max`), in the data's colour as stored on screen (`fog_level` = 1 / exposure),
+    tinted and dimmed with the room light. It gives the original's grey-blue haze and its
+    lifted shadows.
+  - Lamps: point lights at the lamps (nearest 8, `InteriorLook::lamp`) add only their
+    highlights indoors (the maps hold their diffuse light). Each lamp gets a glow sprite
+    (`InteriorLook::halo_size` 0.45 m, warm 2700 K tint, procedural radial texture, blended,
+    turned to the eye and set 0.2 m towards it so the cage does not cut it); lamp glass is
+    emissive at 6 × the room colour.
+  - Crew: the figures have no light maps; their materials are scaled to 4 × the grey of the
+    room's mean baked level (`light_crew_like_room`), so they sit in the room's light rather
+    than in the full ambient.
+  - Room fog colour and glows are tinted by the room colour.
 - Light maps need the mesh's light-map UVs (the renderer otherwise samples them with uv0,
   which smears the atlas over the part). `ModelBuilder` gives a mesh without the map's UV
   channel a variant of each light-mapped material: no light map, the base colour scaled by
   the map's mean level where the file's other meshes place it (`notes/formats/interior.md`,
   "Materials"; regression test `real_interior_light_map_uvs`).
-  `PreparedInterior::exposure_compensation_ev` (−1 EV) is the auto-exposure compensation to
-  use indoors (the viewer applies it).
-- Night: the stock night colour is red; the whole room turns red (auto-exposure keeps it
-  readable).
+  `PreparedInterior::exposure_compensation_ev` (−1 EV) is the auto-exposure compensation
+  used indoors only when `InteriorLook::exposure` is `None`.
+- Night: the stock night colour is red; the whole room turns red and darker (the red
+  channel stays as by day, the fixed exposure does not brighten it).
+- Matching the owner's screenshots: the original's views at the command room's main eye
+  are camera 3 turned by about −12° (forward, the planesmen), +52° (the telegraph wall) and
+  168° (the chart table), all at about `--zoom 0.78`, which suggests the original's wheel
+  zoom was out or its field of view is wider than OpenSH's reading (open question).
 
 Cost (RTX 4090, 1024×768, 4× MSAA): stock type-7 command room 233 draw calls, 262k triangles,
 about 2–10 ms per frame with readback, CPU record 0.3–1 ms, `prepare` under 0.05 ms; the mods'
@@ -83,6 +108,12 @@ Outdoors the game draws the player boat's bridge watch and gun crews the same wa
 (`opensh/src/world/crew.rs`, `Crews::draw_player` after the world's draw list in the window
 and the headless still); viewer `--unit <boat> --crew`.
 
-Not yet: the halo glow sprites (`RayTracedHalo`), flicker on damage (`Interior::flicker_level`
+Textures: a material that names a texture another material of the same file embeds uses
+that embedded copy before the low-resolution texture folder (`TextureLibrary::resolve_with_file_copy`):
+the stock rooms embed their textures and light maps at 512×512 once and name them again
+from other materials, while the folder holds 256×256 copies (gauge legends were blurred).
+
+Not yet: the data's own glow particles (`ParticleGenerator` on `Halo_*`; OpenSH draws its
+own sprite), flicker on damage (`Interior::flicker_level`
 gives the level; pass it as `light_level`), cracked glass (`TextureChanger`), clickable
 instruments, the free cameras' movement, the camera sway.

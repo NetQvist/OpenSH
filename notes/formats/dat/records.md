@@ -112,6 +112,9 @@ usually does not match the file on disk.
 4. a texture **embedded under the same name** in any `.dat` (often the same file: one
    material embeds it, other materials just name it): stock 551 references, OAE 938, GWX 1232.
    The engine therefore keeps a global name-keyed texture cache (Likely).
+   OpenSH takes a copy embedded elsewhere in the *same* file before step 3 (the interiors
+   embed 512×512 textures once and name them again; `TLowRes` has 256×256 copies:
+   [../interior.md](../interior.md), "Materials").
 
 A name with blanks round its stem (a GWX iceberg names `iceberg .tga`; the texture folder
 has `iceberg.tga`) is looked up as stored, then trimmed (OpenSH, Likely: the trimmed file is

@@ -1,7 +1,8 @@
 //! Texture resolution and caching (`notes/formats/dat/README.md`, "External texture lookup").
 //!
 //! A material names a bare `.tga` file. Lookup order: the texture embedded right after the
-//! material; the model's own folder; `data/Textures/TNormal/tex/`; `data/Textures/TLowRes/tex/`;
+//! material; the model's own folder; `data/Textures/TNormal/tex/`; the same name embedded
+//! by another material of the same file; `data/Textures/TLowRes/tex/`;
 //! a texture embedded under the same name in any `.dat` (global index, built on first need).
 //! Decoded images are cached by their source, so shared textures are decoded once while they
 //! stay in the cache; the cache is capped by bytes ([`TEXTURE_CACHE_BYTES`], least recently
@@ -20,7 +21,10 @@ use crate::lru::ByteLru;
 pub const TEXTURE_CACHE_BYTES: usize = 24 << 20;
 
 /// Folders searched after the model's own folder, in order.
-pub const TEXTURE_FOLDERS: [&str; 2] = ["data/Textures/TNormal/tex", "data/Textures/TLowRes/tex"];
+pub const TEXTURE_FOLDERS: [&str; 2] = ["data/Textures/TNormal/tex", LOW_RES_FOLDER];
+
+/// The low-resolution texture folder (the last folder searched).
+const LOW_RES_FOLDER: &str = "data/Textures/TLowRes/tex";
 
 /// A decoded texture: RGBA8, rows top to bottom (UV (0,0) = top-left).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +94,22 @@ impl TextureLibrary {
         dat_path: &str,
         embedded: Option<&[u8]>,
     ) -> Option<Arc<TextureAsset>> {
+        self.resolve_with_file_copy(vfs, name, dat_path, embedded, None)
+    }
+
+    /// [`Self::resolve`], where `file_copy` is the same name embedded elsewhere in the same
+    /// `.dat` (another material embeds it). That copy is taken before the low-resolution
+    /// folder (`data/Textures/TLowRes/tex/`), after the model's folder and `TNormal`, so a
+    /// mod's replacement there still wins: the stock rooms embed 512×512 textures and light
+    /// maps once and name them again elsewhere, and the low-res folder holds 256×256 copies.
+    pub fn resolve_with_file_copy(
+        &mut self,
+        vfs: &Vfs,
+        name: &str,
+        dat_path: &str,
+        embedded: Option<&[u8]>,
+        file_copy: Option<&[u8]>,
+    ) -> Option<Arc<TextureAsset>> {
         if name.is_empty() {
             return None;
         }
@@ -106,7 +126,7 @@ impl TextureLibrary {
         let tidy = tidy_name(name);
         let names = std::iter::once(name).chain(tidy.as_deref().filter(|t| *t != name));
         for candidate in names {
-            if let Some(found) = self.lookup(vfs, candidate, dat_path) {
+            if let Some(found) = self.lookup(vfs, candidate, dat_path, file_copy) {
                 return found;
             }
         }
@@ -125,12 +145,22 @@ impl TextureLibrary {
         vfs: &Vfs,
         name: &str,
         dat_path: &str,
+        file_copy: Option<&[u8]>,
     ) -> Option<Option<Arc<TextureAsset>>> {
         let lower = name.to_lowercase();
         let dir = dat_path.rsplit_once(['/', '\\']).map_or("", |(d, _)| d);
         let mut folders = vec![dir];
         folders.extend(TEXTURE_FOLDERS);
         for folder in folders {
+            if folder == LOW_RES_FOLDER
+                && let Some(bytes) = file_copy.filter(|b| !b.is_empty())
+            {
+                let source = TextureSource::Embedded {
+                    dat: opensh_vfs::normalise(dat_path),
+                    name: lower.clone(),
+                };
+                return Some(self.decode_cached(source, name, || Some(bytes.to_vec())));
+            }
             let path = format!("{folder}/{name}");
             if vfs.exists(&path) {
                 let source = TextureSource::File(opensh_vfs::normalise(&path));

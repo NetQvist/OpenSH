@@ -1075,7 +1075,7 @@ fn mark_materials(model: &mut Model, billboards: &[usize]) {
 /// Emissive strength of light glows (relative to the room light; our choice).
 const GLOW_EMISSIVE: f32 = 2.0;
 /// Emissive strength of lamp glass (our choice).
-const LAMP_GLASS_EMISSIVE: f32 = 1.5;
+const LAMP_GLASS_EMISSIVE: f32 = 6.0;
 
 /// Helper meshes of the mods' rooms that are not drawn: mouse pick volumes
 /// (`Dummy_Pick_*`) and proxies (`Proxy_*`), untextured pure green in the data.

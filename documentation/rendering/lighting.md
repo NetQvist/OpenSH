@@ -84,6 +84,10 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   `Lighting::exposure` alone, exactly as before auto-exposure
   (`gpu_render_exposure_manual_is_plain_multiplier`). In auto mode `Lighting::exposure` is an extra multiplier on top
   (the viewer's `--exposure`).
+- **Interiors**: while a room is set (`Renderer::set_interior`) with a fixed exposure
+  (`InteriorFrame::exposure`, `InteriorLook::exposure`, 0.85) the meter does not run and
+  the tonemap multiplies by that exposure: a room shows its baked light as stored, with no
+  eye adaptation (`interiors.md`, "Light").
 - **Fallback**: an adapter without compute shaders (`DownlevelFlags::COMPUTE_SHADERS`) runs
   manual with a logged warning when auto is requested.
 - **Defaults** (`ExposureSettings::AUTO`): compensation +0.25 EV, EV range −4 … +8,

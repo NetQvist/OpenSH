@@ -855,10 +855,13 @@ impl<'a> ModelBuilder<'a> {
         }
         let base_texture = match texture {
             _ if self.geometry_only => None,
-            Some(t) => self
-                .cache
-                .textures
-                .resolve(self.vfs, &t.name, path, t.embedded.as_deref()),
+            Some(t) => self.cache.textures.resolve_with_file_copy(
+                self.vfs,
+                &t.name,
+                path,
+                t.embedded.as_deref(),
+                embedded_in_file(scene, &t.name),
+            ),
             None => paint_scheme(self.vfs, name, path, self.texture_variant)
                 .and_then(|file| self.cache.textures.resolve(self.vfs, &file, path, None)),
         };
@@ -867,11 +870,12 @@ impl<'a> ModelBuilder<'a> {
             .filter(|_| !self.geometry_only)
             .find(|t| t.kind.eq_ignore_ascii_case("selfillu"))
             .and_then(|t| {
-                self.cache.textures.resolve(
+                self.cache.textures.resolve_with_file_copy(
                     self.vfs,
                     &t.texture.name,
                     path,
                     t.texture.embedded.as_deref(),
+                    embedded_in_file(scene, &t.texture.name),
                 )
             });
         // A texture the material names (or a paint-scheme slot) that does not resolve: the
@@ -1051,6 +1055,20 @@ fn placed_light_level(
 
 /// Mean linear level of the lit texels of `map` (black atlas gaps left out); white for an
 /// empty or black map.
+/// A copy of the texture `name` embedded elsewhere in the same file (another material or
+/// texture map embeds it; this one only names it). The interiors embed their textures and
+/// light maps at 512×512 once and name them again from other materials, while the low-res
+/// texture folder has 256×256 copies under the same names
+/// ([`crate::TextureLibrary::resolve_with_file_copy`]).
+fn embedded_in_file<'a>(scene: &'a Scene, name: &str) -> Option<&'a [u8]> {
+    let materials = scene.materials.iter().filter_map(|m| m.texture.as_ref());
+    let maps = scene.texture_maps.iter().map(|t| &t.texture);
+    materials
+        .chain(maps)
+        .filter(|t| t.name.eq_ignore_ascii_case(name))
+        .find_map(|t| t.embedded.as_deref().filter(|b| !b.is_empty()))
+}
+
 fn mean_light_level(map: &TextureAsset) -> Vec3 {
     let mut sum = Vec3::ZERO;
     let mut n = 0u32;

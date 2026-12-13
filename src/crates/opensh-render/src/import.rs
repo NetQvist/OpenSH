@@ -118,6 +118,11 @@ impl SceneImporter {
         ModelInstances { world, parts }
     }
 
+    /// Number of scene materials added so far.
+    pub fn material_count(&self) -> usize {
+        self.scene.materials.len()
+    }
+
     /// The finished scene.
     pub fn finish(self) -> SceneDesc {
         self.scene
