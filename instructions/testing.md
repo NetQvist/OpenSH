@@ -18,6 +18,10 @@ introduced.
   three data sets, with counts compared to the notes.
 - Real-data tests read the data roots from `OPENSH_DATA`, `OPENSH_DATA_OAE`,
   `OPENSH_DATA_GWX` (relative roots resolve against `src/`) and skip cleanly if unset.
+  Set all three at once, each to its own set: `OPENSH_DATA` is always stock (tests that
+  loop over the sets expect stock there and fail when it points at a pack). In a checkout
+  copy deeper in the tree (`tools/local/wtc/`) a relative root no longer reaches
+  `assets/`: give absolute roots there.
 - Group by **area** (one format, one subsystem), so a group can be run alone by name
   filter: `cargo test -p opensh-formats --release -- --ignored real_tga`.
 - **Slow** real-data tests (over about 30 s for the three sets in release: long simulated
