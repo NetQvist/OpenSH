@@ -17,7 +17,10 @@ model loads.
   the range table's elevation for its range, or along the line of sight at an aircraft;
   every other mount returns to rest. All in simulation time at the data's `Traverse` /
   `Elevation` speeds (8.8 cm 10°/s, stock 2 cm 180°/s and 90°/s) inside the limits (a
-  limited arc clamps to its nearer edge). Stills (`--screenshot`) lay at once.
+  limited arc clamps to its nearer edge). The lay is worked out in the training node's
+  frame, so a mount on a sloping deck (a few degrees of sheer) trains about its own tilted
+  axis and still points where it is laid; the elevation limits are the mount's own.
+  Stills (`--screenshot`) lay at once.
 - **Drawing**: `World::draw_list` turns the instances under the training node by
   `pivot · R_y(−train) · pivot⁻¹` and those under the elevating node additionally by
   `pivot · R_x(elevation) · pivot⁻¹` (the per-node path of the propellers; nothing is added
@@ -26,14 +29,24 @@ model loads.
   moving node with it (the gun cameras are children of the gun's body), so the eye rides
   the gun as it trains and elevates; the view direction stays the station's rest bearing
   plus the look, level, as observed in the original stock game (`notes/observed/ui/stations.md`, surfaced bridge, deck gun and flak).
-- **Muzzles**: each `Turret` carries its muzzles at rest (`Turret::muzzles`, model space):
-  the tip of the `Fire.barrel` node's geometry (else the elevating node's) along the
-  elevating node's −z, one per `Fire.Muzzles` entry, moved across by the entry's `position`
-  (metres in the barrel node's frame; an offset over 2 m is not taken). `GunRig::muzzle`
-  poses a muzzle and the bore with the mount's lay (shots take the barrels in turn);
-  `World::muzzle` maps a simulation mount to its rig (by gun name and order, as the laying
-  does) and carries it by the unit's pose into the mission frame. The muzzle flashes and
-  the drawn rounds start there (`rendering/gunfire.md`, "Game hook").
+- **Muzzles**: each `Turret` carries its muzzles at rest (`Turret::muzzles`, model space),
+  placed once the unit's equipment is in (a unit's own gun controller may sit on a mount
+  point whose gun the `.eqp` mounts): through the `Fire.barrel` node (else the elevating
+  node), at the far end of the elevating geometry along the elevating node's −z (a flash
+  hider may hang beside the barrel node), one per `Fire.Muzzles` entry, moved across by the
+  entry's `position` (metres in the barrel node's frame; an offset over 5 m is not taken; the
+  widest turrets' outer barrels sit about 4 m off). An aircraft's gun dummy without geometry
+  fires from its origin. A `Barrel` naming no node of the gun (a mod's renamed node) is read
+  as the node carrying the `Fire.barrel` node (its cradle). `GunRig::muzzle` poses a muzzle
+  and the bore with the mount's lay (shots take the barrels in turn, in the data's order);
+  `world::guns::mount_rig` maps a simulation mount to its rig (the n-th mount of a gun name
+  is the n-th rig of that name; the fitted boat's mounts come in position order on both
+  sides, so each lands on its own position) and `World::muzzle` carries the muzzle by the
+  unit's pose into the mission frame. The muzzle flashes and the drawn rounds start there
+  (`rendering/gunfire.md`, "Game hook"); a simulation mount with no gun in the model (an
+  `.eqp` entry whose mount point the model lacks) keeps the simulation's firing point.
+  `real_muzzles_every_gun_fires_from_its_barrels` (`opensh` tests) sweeps every gun of every
+  unit of the three sets and every fitted tower with each kit gun.
 
 ## Fitted conning tower
 
@@ -54,6 +67,19 @@ Game side (`opensh/src/world/fitted.rs`): `PlayerFit::of` reads the fit from
 boat its own model slot (other boats of the class keep the class's equipment). Everything
 taken from the model follows the tower: the gun rigs, the periscope and aerial masts, the
 station cameras (bridge, UZO, flak; `StationEyes::of`) and the bridge crew's sockets.
+
+The boat's radar sets join the fit (in a single mission too, whenever the simulation fitted
+a radar): the main set and OAE's fixed forward set beside a rotating one
+(`RadarState::radar`, `front_radar`, `simulation/sensors.md`) hang on the tower's radar
+mount points (`cfg#R0n_…`; the set's model is its root node in `Sensors.dat`, mounted like
+any library equipment). The mount numbers differ between the sets (stock's front mount is
+`R01`, GWX's `R02` on the same tower), so `PlayerFit::of` loads the boat's geometry with the
+fitted tower once and places by position (`place_radars`, *our reading*): a fixed forward
+set (not all round: GEMA) on the foremost mount within 0.3 m of the centre line (the
+tower's front), a rotating or all-round set on a mount off it (the mast on the port side);
+where the right kind is missing the main set takes any mount, the fixed forward one stays
+off. Checked on the stock VIIC (GEMA on the tower front, 1943) and OAE's fourth VIIC tower (FuMO 61
+on the port mast, GEMA in front). The sets do not turn.
 
 
 

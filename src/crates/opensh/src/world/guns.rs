@@ -45,8 +45,12 @@ pub struct GunRig {
     /// Scene instances that train only, and those that also elevate.
     train_instances: Vec<usize>,
     barrel_instances: Vec<usize>,
-    /// The gun's rest bearing from the bow (rad, clockwise) and elevation (rad): the
-    /// elevating node's forward axis (−z; Likely, see `notes/formats/dat/README.md`), else the training node's.
+    /// Model space → the training node's frame (a mount on a sloping deck trains about
+    /// its own tilted up axis).
+    to_train: Mat4,
+    /// The gun's rest bearing (rad, clockwise) and elevation (rad) in the training node's
+    /// frame: the elevating node's forward axis (−z; Likely, see
+    /// `notes/formats/dat/README.md`), else the training node's.
     rest_yaw: f64,
     rest_elevation: f64,
     /// Training arc (rad from the bow, clockwise; `None` = all round) and speed (rad/s).
@@ -104,7 +108,9 @@ impl GunRig {
                 }
                 let aim = barrel_pivot.unwrap_or(train_pivot);
                 let bore = aim.transform_vector3(Vec3::NEG_Z).normalize_or_zero();
-                let (rest_yaw, rest_elevation) = bearing_elevation(bore);
+                let to_train = train_pivot.inverse();
+                let (rest_yaw, rest_elevation) =
+                    bearing_elevation(to_train.transform_vector3(bore));
                 let (lo, hi) = (f64::from(t.traverse.0), f64::from(t.traverse.1));
                 Some(GunRig {
                     name: t.name.to_ascii_lowercase(),
@@ -114,6 +120,7 @@ impl GunRig {
                     barrel_nodes,
                     train_instances,
                     barrel_instances,
+                    to_train,
                     rest_yaw,
                     rest_elevation,
                     arc: (hi - lo < 359.0).then(|| (lo.to_radians(), hi.to_radians())),
@@ -131,7 +138,9 @@ impl GunRig {
     }
 
     /// The lay (training and elevation away from rest, rad) that points the gun at a
-    /// bearing from the bow and an elevation, inside the mount's limits.
+    /// bearing from the bow and an elevation (model space), inside the mount's limits: the
+    /// arc in bearings from the bow, the elevation limits in the training node's frame
+    /// (level on a level deck).
     pub fn lay_for(&self, bearing: f64, elevation: f64) -> Lay {
         let mut b = bearing.rem_euclid(TAU);
         if let Some((lo, hi)) = self.arc {
@@ -151,9 +160,14 @@ impl GunRig {
                 };
             }
         }
+        let (sb, cb) = b.sin_cos();
+        // Past the vertical the bearing would turn over: the request stops short of it.
+        let (se, ce) = elevation.clamp(-1.57, 1.57).sin_cos();
+        let want = Vec3::new((sb * ce) as f32, se as f32, (-cb * ce) as f32);
+        let (yaw, up) = bearing_elevation(self.to_train.transform_vector3(want));
         Lay {
-            train: wrap(b - self.rest_yaw),
-            elevation: elevation.clamp(self.elevation.0, self.elevation.1) - self.rest_elevation,
+            train: wrap(yaw - self.rest_yaw),
+            elevation: up.clamp(self.elevation.0, self.elevation.1) - self.rest_elevation,
         }
     }
 
@@ -180,6 +194,12 @@ impl GunRig {
         } else {
             None
         }
+    }
+
+    /// The number of muzzles (barrels; 0: none found, the flash stays at the simulation's
+    /// firing point).
+    pub fn muzzle_count(&self) -> usize {
+        self.muzzles.len()
     }
 
     /// The muzzle of shot `shot` (the mount's barrels in turn) and the bore's direction at
@@ -377,7 +397,7 @@ impl GunAims {
 
 /// The rig (index into `rigs`) of simulation mount `mount` of unit `id` (`targets`: every
 /// unit's mounts in order): the n-th rig of a gun name is the n-th mount of that name.
-fn mount_rig(rigs: &[GunRig], targets: &[MountTarget], id: UnitId, mount: u8) -> Option<usize> {
+pub fn mount_rig(rigs: &[GunRig], targets: &[MountTarget], id: UnitId, mount: u8) -> Option<usize> {
     let mounts = targets.iter().filter(|m| m.unit == id);
     let name = &mounts.clone().nth(usize::from(mount))?.gun.name;
     let nth = mounts
@@ -560,6 +580,8 @@ mod tests {
                 elevation: (-10.0, 75.0),
                 elevation_speed: 45.0,
                 muzzles: Vec::new(),
+                fire: 2,
+                muzzle_offsets: Vec::new(),
             }],
             ..Model::default()
         }
@@ -570,7 +592,9 @@ mod tests {
         let rig = &GunRig::of(&aft_gun(), &[])[0];
         assert_eq!(rig.train_nodes, 1..4);
         assert_eq!(rig.barrel_nodes, 2..4);
-        assert!((rig.rest_yaw - PI).abs() < 1e-5, "{}", rig.rest_yaw);
+        // At rest it faces aft (model space), straight ahead of its turned slot.
+        assert!(rig.rest_yaw.abs() < 1e-5, "{}", rig.rest_yaw);
+        assert!((bearing_elevation(rig.bore).0 - PI).abs() < 1e-5);
         assert!(rig.arc.is_none());
         // Aft and level: no lay; abeam to starboard: a quarter turn back (anticlockwise).
         let lay = rig.lay_for(PI, 0.0);
@@ -636,6 +660,8 @@ mod tests {
                     elevation: (-10.0, 30.0),
                     elevation_speed: 10.0,
                     muzzles: vec![slot + Vec3::new(0.0, 0.85, -2.75)],
+                    fire: 2,
+                    muzzle_offsets: Vec::new(),
                 },
                 Turret {
                     name: "20mm_Flak".into(),
@@ -647,6 +673,8 @@ mod tests {
                     elevation: (-10.0, 90.0),
                     elevation_speed: 30.0,
                     muzzles: vec![Vec3::new(-0.1, 3.8, 0.3), Vec3::new(0.1, 3.8, 0.3)],
+                    fire: 4,
+                    muzzle_offsets: Vec::new(),
                 },
             ],
             ..Model::default()
@@ -703,6 +731,22 @@ mod tests {
         let b = rigs[1].muzzle(Lay::default(), 1).unwrap().0;
         assert!((a.x + 0.1).abs() < 1e-6 && (b.x - 0.1).abs() < 1e-6);
         assert_eq!(rigs[1].muzzle(Lay::default(), 2).unwrap().0, a);
+    }
+
+    #[test]
+    fn a_mount_on_a_sloping_deck_lays_where_it_is_told() {
+        // The deck gun's slot pitched 5° bow-down (the sheer): it trains about its own
+        // tilted axis, so the lay makes up for the slope.
+        let mut model = deck_gun_and_flak();
+        model.nodes[0].local = Mat4::from_translation(Vec3::new(0.0, 1.75, -8.05))
+            * Mat4::from_rotation_x(-5f32.to_radians());
+        let rig = &GunRig::of(&model, &[])[0];
+        for (bearing, elevation) in [(0.0, 0.0), (PI, 0.0), (0.5 * PI, 0.3), (4.0, 0.1)] {
+            let (_, dir) = rig.muzzle(rig.lay_for(bearing, elevation), 0).unwrap();
+            let (b, e) = bearing_elevation(dir);
+            assert!(wrap(b - bearing).abs() < 1e-4, "{bearing}: {b}");
+            assert!((e - elevation).abs() < 1e-4, "{elevation}: {e}");
+        }
     }
 
     #[test]

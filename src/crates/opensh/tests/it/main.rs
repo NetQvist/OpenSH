@@ -24,6 +24,7 @@ mod real_loading;
 mod real_map;
 mod real_masts;
 mod real_menu;
+mod real_muzzles;
 mod real_profile_tuning;
 mod real_propellers;
 mod real_refit;

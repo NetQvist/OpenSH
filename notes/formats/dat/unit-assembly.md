@@ -137,6 +137,18 @@ node's origin is not the muzzle: on the stock 8.8 cm it sits at the trunnions, t
 geometry reaching 2.75 m forward of it along −z; on the 2 cm it is the barrel's middle
 (OpenSH takes the geometry's tip, `documentation/rendering/moving-parts.md`, "Gun mounts").
 Bytes-only read of the stock boat-gun library and the VIIC and three ship models, 2026-12-13.
+Sweep of every unit and fitted tower of the three sets (`real_muzzles_…`, 2026-12-13): stock
+869, OAE 1643, GWX 2026 gun placements; the four-gun 14-inch turrets give offsets up to
+`4.2` across (`−3.6 … 3.6` on the KGV variant), the widest of the sets; a few mod entries
+hold tens of metres (not read). Several ships' mounts sit on a slot pitched a few degrees
+(the deck's sheer; a 3-inch on a destroyer escort about 5°), so the training axis is
+tilted. Some mods name a `Barrel` node the gun lacks (a renamed cradle, e.g. a British
+eight-barrel 2-pounder), put the gun's controller on the ship's mount point with no
+geometry under it at load (GWX cruiser), or model a ship's mounts turned over or skewed (a
+GWX Soviet cruiser); aircraft guns are mostly bare dummies. Some `.eqp` entries name a
+mount point the model lacks (stock armed merchant cruiser `M02`…`M07` against
+`cfg#M01_…02`…`07`; a carrier's `M01`…`M08` with no `M` points; one escort `A10`), so the
+simulation has more mounts than the model shows guns.
 
 #### Periscope masts (Confirmed travel and time, Likely geometry, 2026-12-12)
 Each boat tower (`Objects/Turm…` models, the XXI's own hull model) has two periscope tube

@@ -198,7 +198,7 @@ pub fn load_unit(
     add_extensibles(&mut b, dat_path);
     let eqp_path = format!("{stem}.eqp");
     if !vfs.exists(&eqp_path) {
-        return Ok(b.finish());
+        return Ok(with_muzzles(b.finish()));
     }
     let mut pending = select_equipment(&vfs.read(&eqp_path)?, options);
     let mut used_mounts: Vec<usize> = Vec::new();
@@ -229,7 +229,28 @@ pub fn load_unit(
     for e in &pending {
         tracing::debug!("{eqp_path}: no mount point for {} ({})", e.node, e.link);
     }
-    Ok(b.finish())
+    Ok(with_muzzles(b.finish()))
+}
+
+/// `model` with its turrets' muzzles placed (after the equipment is in: a unit's own gun
+/// controller may sit on a mount point whose gun the `.eqp` mounts).
+fn with_muzzles(mut model: Model) -> Model {
+    let muzzles: Vec<Vec<Vec3>> = model
+        .turrets
+        .iter()
+        .map(|t| {
+            muzzles_of(
+                &model,
+                t.fire,
+                t.barrel.unwrap_or(t.train),
+                &t.muzzle_offsets,
+            )
+        })
+        .collect();
+    for (t, m) in model.turrets.iter_mut().zip(muzzles) {
+        t.muzzles = m;
+    }
+    model
 }
 
 /// How far (m) a unit file's model stands above its waterline: the height of its hull's
@@ -485,7 +506,19 @@ fn turret_of(
         f("obj_Turret.Elevation.max").unwrap_or(45.0),
     );
     let train = find("obj_Turret.Train").unwrap_or(root);
-    let barrel = find("obj_Turret.Barrel");
+    // A `Barrel` naming no node of the gun (a mod's renamed node): the node carrying the
+    // `Fire.barrel` node below the training node (its cradle), else that node (our choice).
+    let barrel = find("obj_Turret.Barrel").or_else(|| {
+        let named = t
+            .get("obj_Turret.Barrel")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        let fire = find("Fire.barrel").filter(|&f| named && f != train)?;
+        let cradle = model.nodes[fire]
+            .parent
+            .filter(|&p| p != train && model.is_descendant(p, train));
+        Some(cradle.unwrap_or(fire))
+    });
     let aim = barrel.unwrap_or(train);
     let offsets: Vec<Vec3> = t
         .get("Fire.Muzzles")
@@ -508,7 +541,9 @@ fn turret_of(
         root,
         train,
         barrel,
-        muzzles: muzzles_of(model, fire, aim, &offsets),
+        fire,
+        muzzle_offsets: offsets,
+        muzzles: Vec::new(),
         traverse: (traverse.0.min(traverse.1), traverse.0.max(traverse.1)),
         traverse_speed: f("obj_Turret.Traverse.speed")
             .filter(|v| *v > 0.0)
@@ -520,9 +555,10 @@ fn turret_of(
     })
 }
 
-/// A `Fire.Muzzles` offset longer than this is not taken (m; our choice: the mounts'
-/// barrels sit within a metre of each other, and a few mod entries hold tens of metres).
-const MAX_MUZZLE_OFFSET: f32 = 2.0;
+/// A `Fire.Muzzles` offset longer than this is not taken (m; our choice: the outer barrels
+/// of the widest turrets sit about 4 m off the node, and a few mod entries hold tens of
+/// metres).
+const MAX_MUZZLE_OFFSET: f32 = 5.0;
 
 /// Model-space transform of node `node` at rest.
 fn node_world(model: &Model, node: usize) -> Mat4 {
@@ -536,8 +572,10 @@ fn node_world(model: &Model, node: usize) -> Mat4 {
 }
 
 /// The muzzles of a gun at rest (model space; see [`Turret::muzzles`]): the farthest point
-/// of the geometry under `fire` along `aim`'s forward (−z) axis, for each of `offsets`
-/// (barrel-node frame; none: one muzzle on the node's axis).
+/// of the elevating geometry (under `aim`) along `aim`'s forward (−z) axis, through the
+/// barrel node `fire` and each of `offsets` (barrel-node frame; none: one muzzle on the
+/// node's axis). Without geometry (an
+/// aircraft's gun dummy) the muzzles lie at the node's origin.
 fn muzzles_of(model: &Model, fire: usize, aim: usize, offsets: &[Vec3]) -> Vec<Vec3> {
     let fire_world = node_world(model, fire);
     let to_fire = fire_world.inverse();
@@ -551,7 +589,7 @@ fn muzzles_of(model: &Model, fire: usize, aim: usize, offsets: &[Vec3]) -> Vec<V
     for p in model
         .parts
         .iter()
-        .filter(|p| model.is_descendant(p.node, fire))
+        .filter(|p| model.is_descendant(p.node, aim))
     {
         let m = to_fire * p.transform;
         let (lo, hi) = p.mesh.bounds;
@@ -572,9 +610,7 @@ fn muzzles_of(model: &Model, fire: usize, aim: usize, offsets: &[Vec3]) -> Vec<V
             tip = Some(tip.map_or(d, |t| t.max(d)));
         }
     }
-    let Some(tip) = tip else {
-        return Vec::new();
-    };
+    let tip = tip.unwrap_or(0.0);
     let offsets = if offsets.is_empty() {
         &[Vec3::ZERO][..]
     } else {
@@ -652,12 +688,17 @@ mod tests {
             two[0]
         );
         assert!(two[1].abs_diff_eq(tip[0], 1e-5), "{}", two[1]);
-        // No geometry: no muzzle.
+        // No geometry (a gun dummy): the node's origin.
         let bare = Model {
             parts: Vec::new(),
             ..model
         };
-        assert!(muzzles_of(&bare, 1, 0, &[]).is_empty());
+        let origin = muzzles_of(&bare, 1, 0, &[]);
+        assert!(
+            origin[0].abs_diff_eq(Vec3::new(0.0, 0.85, -7.7), 1e-5),
+            "{}",
+            origin[0]
+        );
     }
 
     const EQP: &str = "[Equipment 1]\r\nNodeName=B01\r\nLinkName=GunA\r\n\
