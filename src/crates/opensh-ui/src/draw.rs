@@ -584,7 +584,7 @@ impl Ui {
         }
         item.text
             .and_then(|id| self.strings.get(id))
-            .map(|s| s.split(';').next().unwrap_or(s))
+            .map(crate::format::first_alternative)
             .filter(|s| !s.trim().is_empty())
             .map(str::to_string)
     }

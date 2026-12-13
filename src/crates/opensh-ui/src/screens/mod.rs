@@ -22,6 +22,7 @@ use opensh_formats::menu::{ItemId, ItemKind};
 
 use crate::Ui;
 use crate::draw::{DrawCmd, DrawList};
+use crate::hud::find;
 use crate::missions::MissionEntry;
 use crate::placement::Viewport;
 use crate::settings::{RealismModel, Settings};
@@ -188,8 +189,7 @@ impl ScreenCtx<'_> {
 
     /// A menu string (empty when missing), first `;` alternative.
     pub fn string(&self, id: u32) -> String {
-        let s = self.ui.strings.get(id).unwrap_or("");
-        s.split(';').next().unwrap_or(s).trim_end().to_string()
+        self.ui.menu_string(id)
     }
 
     /// The item of this screen's pages with `id`, if it exists in this data set.
@@ -211,19 +211,21 @@ impl ScreenCtx<'_> {
         })
     }
 
-    /// Items of this screen's pages called `name` (case-insensitive).
-    pub fn items_named(&self, name: &str) -> Vec<ItemId> {
-        self.pages
-            .iter()
-            .flat_map(|&p| self.ui.tree.subtree(p))
-            .map(|n| &self.ui.tree.layout.items[n])
-            .filter(|i| {
-                i.name
-                    .as_deref()
-                    .is_some_and(|n| n.trim().eq_ignore_ascii_case(name))
-            })
-            .map(|i| i.id)
-            .collect()
+    /// The items of this screen's pages called `name` (case-insensitive;
+    /// [`find::in_pages`] order).
+    pub fn items_named<'s>(&'s self, name: &'s str) -> impl Iterator<Item = ItemId> + 's {
+        let tree = &self.ui.tree;
+        find::in_pages(tree, self.pages, name).map(|n| tree.layout.items[n].id)
+    }
+
+    /// The first item of this screen's pages called `name` ([`Self::items_named`]).
+    pub fn item_named(&self, name: &str) -> Option<ItemId> {
+        self.items_named(name).next()
+    }
+
+    /// Whether `id` is one of this screen's items called `name` ([`Self::items_named`]).
+    pub fn is_named(&self, id: ItemId, name: &str) -> bool {
+        self.items_named(name).any(|i| i == id)
     }
 
     /// Sets a text if the item exists.
@@ -683,20 +685,13 @@ impl ScreenStack {
             ItemKind::Group => 2,
             _ => 1,
         };
-        let find = |want: u8| {
-            self.pages(ui).into_iter().find_map(|p| {
-                ui.tree.subtree(p).into_iter().find_map(|n| {
-                    let item = &ui.tree.layout.items[n];
-                    (rank(item.kind) == want
-                        && item
-                            .name
-                            .as_deref()
-                            .is_some_and(|s| s.trim().eq_ignore_ascii_case(name)))
-                    .then_some(item.id)
-                })
-            })
-        };
-        (0..3).find_map(find)
+        let pages = self.pages(ui);
+        let items = &ui.tree.layout.items;
+        (0..3).find_map(|want: u8| {
+            find::in_pages(&ui.tree, &pages, name)
+                .find(|&n| rank(items[n].kind) == want)
+                .map(|n| items[n].id)
+        })
     }
 
     /// The message box's button `i` (0-based among the shown answers), for scripted input.

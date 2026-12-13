@@ -215,8 +215,7 @@ impl SpottingDialog {
         };
         state.set_visible(group, self.open.is_some());
         if let (Some(kind), Some(t)) = (self.open, self.title) {
-            let s = ui.strings.get(kind.title_string()).unwrap_or("");
-            state.set_text(t, s.split(';').next().unwrap_or(s).trim_end().to_string());
+            state.set_text(t, ui.menu_string(kind.title_string()));
         }
     }
 }

@@ -94,6 +94,14 @@ impl Ui {
         })
     }
 
+    /// Menu string `id` as the interface shows it: its first `;` alternative
+    /// ([`format::first_alternative`]) without trailing blanks; empty when missing.
+    pub fn menu_string(&self, id: u32) -> String {
+        format::first_alternative(self.strings.get(id).unwrap_or(""))
+            .trim_end()
+            .to_string()
+    }
+
     /// The bitmaps not loaded yet that the items under `pages` can show (each material
     /// slot: every button state, check mark and dial needle; videos are not decoded), the
     /// `extra` images (run-time pictures such as the damage page's sprites) and the atlases

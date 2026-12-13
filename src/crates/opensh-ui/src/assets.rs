@@ -420,6 +420,13 @@ pub fn load_strings(vfs: &Vfs, lang: &str) -> StringTable {
     StringTable::default()
 }
 
+/// The path stem of the data's officer face pictures `Off0<a><b>` (no extension; `a` 1..3
+/// the face, `b` 1..4: brown or blue jacket, without or with the peaked cap; read from the
+/// pictures). `<stem>.tga` is the photograph, `<stem>_0.tga` the portrait strip.
+pub fn officer_face_stem(face: usize, kind: usize) -> String {
+    format!("data/menu/data/ofaces/off0{face}{kind}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -102,7 +102,7 @@ build_batches (CPU) ─► shadow cascades ─► forward pass ──(MSAA resol
 fit_cascades (CPU)     Depth32F array      opaque, mask, terrain, ocean, sky, blend particles  rain/snow       histogram,  down ×N,      bloom mix,     sRGB RGBA8 (offscreen
 effects (CPU)          (1 layer each)      Rgba16Float ×4 + Depth32F ×4      (reads     (reads depth)   reduce      up ×N−1       exposure, ACES + readback) or swapchain
 weather (CPU)                                                                depth)                     (compute)   Rgba16Float
-set_ui (CPU) ─► ui2d layer (redrawn only after set_ui; Rgba16Float, premultiplied) ──────────► composited by the tonemap pass
+set_ui (CPU) ─► ui2d layer (redrawn only when set_ui changed it; Rgba16Float, premultiplied) ──────────► composited by the tonemap pass
 ```
 
 With a secondary view ("Secondary view") the same sequence first runs for its camera into

@@ -565,7 +565,7 @@ impl Screen for AcademyCourse {
         let name = cx.string(COURSE_STRING + self.index as u32);
         let title = cx.item(ids::NAME);
         cx.set_text(title, name);
-        let results = cx.items_named("Results").first().copied();
+        let results = cx.item_named("Results");
         let template = cx.string(strings::RESULTS);
         let result = result_text(cx, profile_result(cx, self.index));
         cx.set_text(results, format(&template, &[Arg::from(&result)]));

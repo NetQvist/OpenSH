@@ -51,7 +51,12 @@ pub fn travel_of(tree: &UiTree, node: NodeIndex) -> Option<(f32, f32)> {
     let item = &tree.layout.items[node];
     let num = |k: &str| {
         item.get(k)
-            .and_then(|v| v.split(';').next()?.trim().parse::<f32>().ok())
+            .and_then(|v| {
+                crate::format::first_alternative(v)
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+            })
             .unwrap_or(0.0)
     };
     let (h, v) = (num("HorizSlide"), num("VertSlide"));

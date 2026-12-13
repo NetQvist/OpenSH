@@ -13,6 +13,7 @@ use opensh_formats::menu::{ItemId, ItemKind};
 
 use super::{Action, Dialog, MissionLaunch, Nav, Screen, ScreenCtx};
 use crate::format::{Arg, format};
+use crate::hud::find;
 use crate::settings::{
     AudioSettings, LANGUAGE_CODES, Preset, REALISM_HELP, REALISM_LABEL, REALISM_OPTIONS, Settings,
 };
@@ -144,16 +145,10 @@ pub(crate) fn text_of(cx: &ScreenCtx<'_>, id: ItemId) -> Option<u32> {
         .and_then(|n| cx.ui.tree.layout.items[n].text)
 }
 
-/// A child of `parent` named `name`.
+/// A child of `parent` named `name` ([`find::child`]).
 fn child_named(cx: &ScreenCtx<'_>, parent: ItemId, name: &str) -> Option<ItemId> {
-    let n = cx.ui.tree.node(parent)?;
-    cx.ui.tree.nodes[n].children.iter().find_map(|&c| {
-        let item = &cx.ui.tree.layout.items[c];
-        item.name
-            .as_deref()
-            .is_some_and(|s| s.trim().eq_ignore_ascii_case(name))
-            .then_some(item.id)
-    })
+    let tree = &cx.ui.tree;
+    find::child(tree, tree.node(parent)?, name).map(|c| tree.layout.items[c].id)
 }
 
 /// The main menu: the porthole scene, the menu entries, the ticker.
@@ -174,10 +169,11 @@ impl Screen for MainMenu {
         let go = cx.item_by_text(strings::GO_TO_GAME, Some(ItemKind::Button));
         cx.show(go, cx.data.game_running);
         // No back button on the main menu (observed).
-        for id in cx.items_named("BackB") {
+        let back: Vec<ItemId> = cx.items_named("BackB").collect();
+        for id in back {
             cx.state.set_visible(id, false);
         }
-        let version = cx.items_named("Version").first().copied();
+        let version = cx.item_named("Version");
         cx.set_text(version, format!("OpenSH {}", env!("CARGO_PKG_VERSION")));
         profile_line(cx);
     }
@@ -317,9 +313,7 @@ impl SingleMissions {
     }
 
     fn boats_list(cx: &ScreenCtx<'_>) -> Option<ItemId> {
-        cx.items_named("SubmarineList")
-            .first()
-            .copied()
+        cx.item_named("SubmarineList")
             .or_else(|| cx.item(sm::BOATS))
     }
 
@@ -364,7 +358,7 @@ impl SingleMissions {
     fn show_realism(cx: &mut ScreenCtx<'_>) {
         let pct = cx.data.realism.percentage(&cx.data.settings.realism);
         let template = cx.string(strings::REALISM_FMT);
-        let id = cx.items_named("Realism").first().copied();
+        let id = cx.item_named("Realism");
         cx.set_text(id, format(&template, &[Arg::from(pct)]));
     }
 }
@@ -443,7 +437,7 @@ pub struct Options {
 
 impl Options {
     fn selectors(cx: &ScreenCtx<'_>) -> [(Option<ItemId>, u32); 3] {
-        let named = |n: &str| cx.items_named(n).first().copied();
+        let named = |n: &str| cx.item_named(n);
         [
             (named("Texts list"), strings::TEXTS),
             (named("Voices list"), strings::VOICES),
@@ -574,7 +568,8 @@ impl Screen for GameOptions {
 
     fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
         Self::add_full_options(cx);
-        for id in cx.items_named("Multiplayer options") {
+        let options: Vec<ItemId> = cx.items_named("Multiplayer options").collect();
+        for id in options {
             cx.state.set_visible(id, false);
         }
     }
@@ -626,7 +621,7 @@ impl Video {
             cx.state
                 .set_slider(s, self.edit.particle_density as f32 / 100.0);
         }
-        let val = cx.items_named("Val").first().copied();
+        let val = cx.item_named("Val");
         cx.set_text(val, self.edit.particle_density.to_string());
     }
 
@@ -821,7 +816,7 @@ impl Realism {
     }
 
     fn description(cx: &ScreenCtx<'_>) -> Option<ItemId> {
-        cx.items_named("Description").first().copied()
+        cx.item_named("Description")
     }
 }
 

@@ -1,0 +1,562 @@
+//! The instruments of `cfg/Dials.cfg` bound to their needles: what each dial shows
+//! ([`DialKind`]), the model's values on the needles, and drags and the wheel on the dials
+//! turned into orders.
+
+use opensh_formats::menu::ItemId;
+
+use super::{AttackCommand, Hud, HudCommand, HudModel, TdcSetting, Telegraph};
+use crate::Ui;
+use crate::dials::DialDef;
+use crate::state::UiState;
+use crate::tree::{NodeIndex, Rect};
+
+/// Metres per second in a knot. The speed dial's `RealVal=0,10.3` is in m/s: its face
+/// reads 0–20 knots over the same sweep (Likely, rendered face).
+const MS_PER_KNOT: f32 = opensh_core::units::KNOT_F32;
+
+/// What a dial shows (`Type` in `cfg/Dials.cfg`; names from the file's comments).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialKind {
+    /// 0 `DIAL_DEPTH` (fine 0–25 m and coarse 0–260 m).
+    Depth,
+    /// 1 `DIAL_SPEED` (value in m/s, face in knots).
+    Speed,
+    /// 4 `DIAL_THROTTLE` (engine telegraph).
+    Throttle,
+    /// 5 `DIAL_RUDDER`.
+    Rudder,
+    /// 12 `DIAL_GYROCOMPASS` (the card turns with the heading: `Dynamic`).
+    Compass,
+    /// 13 / 14 chronometer seconds / minutes.
+    ChronoSec,
+    /// 14.
+    ChronoMin,
+    /// 15 salvo switch.
+    SalvoMode,
+    /// 16 torpedo running depth.
+    TorpDepth,
+    /// 17 torpedo speed scale (knots).
+    TorpSpeed,
+    /// 18 torpedo speed setting (slow, medium, fast).
+    TorpSpeedSetting,
+    /// 19 pistol (impact, magnetic).
+    Pistol,
+    /// 24 target bearing.
+    Bearing,
+    /// 25 bearing units.
+    BearingUnits,
+    /// 26 target range.
+    Range,
+    /// 27 angle on bow (TDC).
+    AngleOnBow,
+    /// 28 target speed.
+    TargetSpeed,
+    /// 29 gyro angle.
+    Gyro,
+    /// 30 gyro angle units.
+    GyroUnits,
+    /// 31 / 32 tube selection (single / salvo).
+    Tube,
+    /// 33 spread angle.
+    Spread,
+    /// 34 fuel.
+    Fuel,
+    /// 35 compressed air.
+    Air,
+    /// 36 batteries.
+    Battery,
+    /// 39 CO₂.
+    Co2,
+    /// 40 / 41 estimated torpedo run, seconds / minutes.
+    RunSec,
+    /// 41.
+    RunMin,
+    /// 42 the notepad's angle on bow (periscope, UZO).
+    NotepadAob,
+    /// 20 `DIAL_TORP_STR_RUN`: pattern straight run (metres).
+    StraightRun,
+    /// 21 `DIAL_TORP_2ND_GYROANGLE`: second gyro angle (degrees).
+    SecondGyro,
+    /// 22 `DIAL_TORP_LEG`: pattern leg (metres).
+    PatternLeg,
+    /// 23 `DIAL_TORP_PATTERN_ANGLE`: pattern angle (degrees).
+    PatternAngle,
+    /// Unknown types: not driven.
+    Other,
+}
+
+impl DialKind {
+    /// The kind of a dial `Type`.
+    pub fn of(kind: i64) -> DialKind {
+        match kind {
+            0 => DialKind::Depth,
+            1 => DialKind::Speed,
+            4 => DialKind::Throttle,
+            5 => DialKind::Rudder,
+            12 => DialKind::Compass,
+            13 => DialKind::ChronoSec,
+            14 => DialKind::ChronoMin,
+            15 => DialKind::SalvoMode,
+            16 => DialKind::TorpDepth,
+            17 => DialKind::TorpSpeed,
+            18 => DialKind::TorpSpeedSetting,
+            19 => DialKind::Pistol,
+            20 => DialKind::StraightRun,
+            21 => DialKind::SecondGyro,
+            22 => DialKind::PatternLeg,
+            23 => DialKind::PatternAngle,
+            24 => DialKind::Bearing,
+            25 => DialKind::BearingUnits,
+            26 => DialKind::Range,
+            27 => DialKind::AngleOnBow,
+            28 => DialKind::TargetSpeed,
+            29 => DialKind::Gyro,
+            30 => DialKind::GyroUnits,
+            31 | 32 => DialKind::Tube,
+            33 => DialKind::Spread,
+            34 => DialKind::Fuel,
+            35 => DialKind::Air,
+            36 => DialKind::Battery,
+            39 => DialKind::Co2,
+            40 => DialKind::RunSec,
+            41 => DialKind::RunMin,
+            42 => DialKind::NotepadAob,
+            _ => DialKind::Other,
+        }
+    }
+}
+
+/// Telegraph → throttle dial value. The face (`RealVal=0,10` over 45°..345° clockwise)
+/// has ten 30° segments: four red astern segments on the right (60°..150°), `Stopp` at
+/// the bottom (180°), five black ahead segments up the left side (210°..330°); a step is
+/// a segment's centre, value `i + 0.5` (Likely: dividers measured at 45° + 30° k on the
+/// rendered face; flank at the upper left as observed). The simulation's three astern
+/// steps take the three red segments nearest stop (the outermost, `Äußerste Kraft`
+/// astern, is the original's emergency astern, which the simulation lacks).
+pub fn telegraph_value(t: Telegraph) -> f32 {
+    match t {
+        Telegraph::FullAstern => 1.5,
+        Telegraph::HalfAstern => 2.5,
+        Telegraph::SlowAstern => 3.5,
+        Telegraph::Stop => 4.5,
+        Telegraph::Slow => 5.5,
+        Telegraph::OneThird => 6.5,
+        Telegraph::Standard => 7.5,
+        Telegraph::Full => 8.5,
+        Telegraph::Flank => 9.5,
+    }
+}
+
+/// The telegraph step nearest a throttle dial value.
+pub fn telegraph_at(value: f32) -> Telegraph {
+    Telegraph::ALL
+        .into_iter()
+        .min_by(|a, b| {
+            (telegraph_value(*a) - value)
+                .abs()
+                .total_cmp(&(telegraph_value(*b) - value).abs())
+        })
+        .unwrap_or(Telegraph::Stop)
+}
+
+/// A dial of `cfg/Dials.cfg` whose needle exists in the layout.
+#[derive(Debug, Clone)]
+pub(super) struct BoundDial {
+    pub def: DialDef,
+    pub kind: DialKind,
+    /// The needle's group (the instrument).
+    pub group: Option<NodeIndex>,
+    /// The canvas rectangle of the needle in the layout (linear needles).
+    needle_rect: Option<Rect>,
+    /// The group's rectangle (linear needles are placed in it).
+    group_rect: Option<Rect>,
+}
+
+/// An ongoing drag on a dial.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Drag {
+    pub dial: usize,
+    /// Value at the press (relative dials).
+    pub start_value: f32,
+    pub start_angle: f32,
+    pub value: f32,
+    /// Value last sent (commands while dragging).
+    pub sent: Option<f32>,
+}
+
+/// The dials of `cfg/Dials.cfg` whose needles the layout has.
+pub(super) fn bind(ui: &Ui) -> Vec<BoundDial> {
+    let tree = &ui.tree;
+    crate::dials::load(&ui.vfs)
+        .into_iter()
+        .filter_map(|def| {
+            let needle = tree.node(def.needle)?;
+            let group = tree.nodes[needle].parent;
+            Some(BoundDial {
+                kind: DialKind::of(def.kind),
+                group,
+                needle_rect: tree.nodes[needle].rect,
+                group_rect: group.and_then(|g| tree.nodes[g].rect),
+                def,
+            })
+        })
+        .collect()
+}
+
+impl Hud {
+    /// The draggable dial (one with a command) whose dial face is at a point.
+    pub(super) fn dial_at(&self, ui: &Ui, x: f32, y: f32) -> Option<usize> {
+        self.placed.iter().rev().find_map(|p| {
+            if !p.rect.contains(x, y) {
+                return None;
+            }
+            let id = ui.tree.layout.items[p.node].id;
+            self.dials.iter().position(|d| {
+                !d.def.command.is_empty()
+                    && d.kind != DialKind::Other
+                    && (d.def.dial == id || d.def.needle == id)
+            })
+        })
+    }
+
+    /// Pointer direction from a dial's centre (degrees clockwise from up).
+    pub(super) fn pointer_angle(&self, ui: &Ui, dial: usize, x: f32, y: f32) -> Option<f32> {
+        let d = &self.dials[dial];
+        let centre = |id: ItemId| {
+            self.item_rect(ui, id)
+                .map(|r| (r.x + r.w * 0.5, r.y + r.h * 0.5))
+        };
+        let (cx, cy) = centre(d.def.needle).or_else(|| centre(d.def.dial))?;
+        Some((x - cx).atan2(cy - y).to_degrees())
+    }
+
+    /// The value a dial shows now (start of a relative drag).
+    pub(super) fn dial_current(&self, dial: usize) -> f32 {
+        dial_values(&self.dials[dial], &self.model)
+            .1
+            .or(dial_values(&self.dials[dial], &self.model).0)
+            .unwrap_or(self.dials[dial].def.values.0)
+    }
+
+    /// The wheel over a TDC dial nudges its value (a line = 1 degree, 0.5 kn or m, 3% of
+    /// the range), sent at once; false for the other dials.
+    pub(super) fn wheel_dial(&mut self, dial: usize, lines: i32) -> bool {
+        let d = &self.dials[dial];
+        let up = -lines as f32;
+        let (lo, hi) = (
+            d.def.values.0.min(d.def.values.1),
+            d.def.values.0.max(d.def.values.1),
+        );
+        let now = self.dial_current(dial);
+        let next = match d.kind {
+            DialKind::Bearing | DialKind::AngleOnBow | DialKind::NotepadAob => now + up,
+            DialKind::TargetSpeed | DialKind::TorpDepth | DialKind::Spread => now + 0.5 * up,
+            DialKind::Range => (now * 1.03f32.powf(up) / 10.0).round() * 10.0,
+            _ => return false,
+        };
+        let v = if d.kind == DialKind::Bearing {
+            next
+        } else {
+            next.clamp(lo, hi)
+        };
+        self.dial_command(dial, v);
+        true
+    }
+
+    pub(super) fn dial_value_at(&self, ui: &Ui, drag: &Drag, x: f32, y: f32) -> f32 {
+        let d = &self.dials[drag.dial];
+        let Some(a) = self.pointer_angle(ui, drag.dial, x, y) else {
+            return drag.value;
+        };
+        let (a0, a1) = d.def.sweep();
+        let (v0, v1) = d.def.values;
+        if d.kind == DialKind::Compass {
+            // The card turns with the heading: the pointer gives a relative bearing.
+            return (self.model.heading + a).rem_euclid(360.0);
+        }
+        if d.def.relative && (a1 - a0).abs() > f32::EPSILON {
+            let turn = angle_diff(a, drag.start_angle);
+            let v = to_face(d, drag.start_value) + turn * (v1 - v0) / (a1 - a0);
+            return from_face(d, v.clamp(v0.min(v1), v0.max(v1)));
+        }
+        from_face(d, d.def.value(a))
+    }
+
+    pub(super) fn drag_moved(&mut self) {
+        let Some(mut drag) = self.drag else { return };
+        let d = &self.dials[drag.dial];
+        if let Some(new) = d.def.new_needle {
+            let angle = if d.kind == DialKind::Compass {
+                angle_diff(drag.value, self.model.heading)
+            } else {
+                d.def.angle(to_face(d, drag.value))
+            };
+            self.state.set_angle(new, angle);
+            self.state.set_visible(new, true);
+        }
+        if d.def.drag && drag.sent != Some(drag.value) {
+            drag.sent = Some(drag.value);
+            self.drag = Some(drag);
+            self.dial_command(drag.dial, drag.value);
+        }
+    }
+
+    pub(super) fn dial_command(&mut self, dial: usize, v: f32) {
+        let d = &self.dials[dial];
+        let pattern = match d.kind {
+            DialKind::StraightRun => Some(AttackCommand::StraightRun(v.max(0.0))),
+            DialKind::SecondGyro => Some(AttackCommand::SecondGyro(v)),
+            DialKind::PatternLeg => Some(AttackCommand::PatternLeg(v.max(0.0))),
+            DialKind::PatternAngle => Some(AttackCommand::PatternAngle(v)),
+            _ => None,
+        };
+        if let Some(c) = pattern {
+            self.attack_commands.push(c);
+            return;
+        }
+        let c = match d.kind {
+            DialKind::Throttle => HudCommand::Telegraph(telegraph_at(v)),
+            DialKind::Speed => HudCommand::Speed(v / MS_PER_KNOT),
+            // `RealVal=35,-35`: positive values are to port.
+            DialKind::Rudder => HudCommand::Rudder(-v),
+            DialKind::Compass => HudCommand::Course(v),
+            DialKind::Depth => HudCommand::Depth(v.max(0.0)),
+            DialKind::TorpDepth => HudCommand::Tdc(TdcSetting::TorpedoDepth(v)),
+            DialKind::TorpSpeedSetting => {
+                HudCommand::Tdc(TdcSetting::TorpedoSpeed(v.round().clamp(0.0, 2.0) as u8))
+            }
+            DialKind::Pistol => HudCommand::Tdc(TdcSetting::Magnetic(v >= 0.5)),
+            DialKind::SalvoMode => HudCommand::Tdc(TdcSetting::Salvo(v >= 0.5)),
+            DialKind::Bearing => HudCommand::Tdc(TdcSetting::Bearing(v.rem_euclid(360.0))),
+            DialKind::Range => HudCommand::Tdc(TdcSetting::Range(v)),
+            DialKind::AngleOnBow | DialKind::NotepadAob => {
+                HudCommand::Tdc(TdcSetting::AngleOnBow(v))
+            }
+            DialKind::TargetSpeed => HudCommand::Tdc(TdcSetting::TargetSpeed(v)),
+            DialKind::Tube => {
+                HudCommand::Tdc(TdcSetting::Tube((v.round().max(1.0) - 1.0).min(7.0) as u8))
+            }
+            DialKind::Spread => HudCommand::Tdc(TdcSetting::Spread(v)),
+            _ => return,
+        };
+        self.commands.push(c);
+    }
+
+    /// The needles of the dials of a kind that were drawn last (tests, scripted drags).
+    pub fn dial_needles(&self, ui: &Ui, kind: DialKind) -> Vec<ItemId> {
+        self.dials
+            .iter()
+            .filter(|d| d.kind == kind && self.item_rect(ui, d.def.needle).is_some())
+            .map(|d| d.def.needle)
+            .collect()
+    }
+
+    /// The dial definition behind a needle.
+    pub fn dial_def(&self, needle: ItemId) -> Option<&DialDef> {
+        self.dials
+            .iter()
+            .find(|d| d.def.needle == needle)
+            .map(|d| &d.def)
+    }
+}
+
+/// Signed difference `a - b` wrapped to -180..180.
+pub(super) fn angle_diff(a: f32, b: f32) -> f32 {
+    (a - b + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// (current, ordered) values of a dial from the model; `None` hides the needle.
+fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
+    let tdc = m.tdc.as_ref();
+    match d.kind {
+        DialKind::Depth => (Some(m.depth.max(0.0)), Some(m.ordered_depth.max(0.0))),
+        DialKind::Speed => (
+            Some(m.speed.abs() * MS_PER_KNOT),
+            m.ordered_speed.map(|s| s.abs() * MS_PER_KNOT),
+        ),
+        // The answering needle (`CrtVal`) at the engine room's answer, the order handle
+        // (`NewVal`) at the order (`notes/observed/handling/orders.md`).
+        DialKind::Throttle => (
+            Some(telegraph_value(m.answered_telegraph)),
+            Some(telegraph_value(m.telegraph)),
+        ),
+        // The dial's values are port-positive (`notes/formats/menu-ini/README.md`, Rudder).
+        DialKind::Rudder => (Some(-m.rudder), m.ordered_rudder.map(|r| -r)),
+        DialKind::Compass => (Some(m.heading), m.ordered_course),
+        DialKind::ChronoSec => (Some(m.chronometer.rem_euclid(60.0)), None),
+        DialKind::ChronoMin => (Some((m.chronometer / 60.0).rem_euclid(60.0)), None),
+        DialKind::RunSec => (
+            tdc.and_then(|t| t.run_time).map(|s| s.rem_euclid(60.0)),
+            None,
+        ),
+        DialKind::RunMin => (
+            tdc.and_then(|t| t.run_time)
+                .map(|s| (s / 60.0).rem_euclid(60.0)),
+            None,
+        ),
+        DialKind::SalvoMode => (tdc.map(|t| f32::from(u8::from(t.salvo))), None),
+        DialKind::TorpDepth => (tdc.map(|t| t.torpedo_depth), None),
+        DialKind::TorpSpeed => (tdc.map(|t| t.torpedo_speed), None),
+        DialKind::TorpSpeedSetting => (tdc.map(|t| f32::from(t.torpedo_speed_setting)), None),
+        DialKind::Pistol => (tdc.map(|t| f32::from(u8::from(t.magnetic))), None),
+        DialKind::Bearing => (tdc.map(|t| t.bearing.rem_euclid(360.0)), None),
+        DialKind::BearingUnits => (tdc.map(|t| t.bearing.rem_euclid(10.0)), None),
+        DialKind::Range => (tdc.map(|t| t.range), None),
+        DialKind::AngleOnBow | DialKind::NotepadAob => (tdc.map(|t| t.angle_on_bow), None),
+        DialKind::TargetSpeed => (tdc.map(|t| t.target_speed), None),
+        DialKind::Gyro => (tdc.map(|t| t.gyro_angle.rem_euclid(360.0)), None),
+        DialKind::GyroUnits => (tdc.map(|t| t.gyro_angle.rem_euclid(10.0)), None),
+        DialKind::Tube => (Some(m.selected_tube as f32 + 1.0), None),
+        DialKind::Spread => (tdc.map(|t| t.spread), None),
+        DialKind::Fuel => (m.fuel, None),
+        // A share of the capacity on the dial's own scale (`RealVal`, kg/cm²: stock and
+        // OAE 0–200, GWX 0–205).
+        DialKind::Air => (
+            m.compressed_air
+                .map(|s| s * d.def.values.0.max(d.def.values.1)),
+            None,
+        ),
+        DialKind::Battery => (m.battery, None),
+        DialKind::Co2 => (m.co2, None),
+        DialKind::StraightRun => (
+            m.attack
+                .as_ref()
+                .map(|a| a.pattern.straight_run.unwrap_or(a.pattern.auto_run)),
+            None,
+        ),
+        DialKind::SecondGyro => (m.attack.as_ref().map(|a| a.pattern.second_gyro), None),
+        DialKind::PatternLeg => (m.attack.as_ref().map(|a| a.pattern.leg), None),
+        DialKind::PatternAngle => (m.attack.as_ref().map(|a| a.pattern.angle), None),
+        DialKind::Other => (None, None),
+    }
+}
+
+/// A dial value → the value its face shows linearly. `Logarithmic` dials (the TDC range,
+/// 300–10 000 m) have a logarithmic face: observed labels 3–10 hm over about a third of
+/// the sweep and 20–100 hm over the rest (Likely: the angle is linear in ln(value); the
+/// parameter's own meaning is Unknown).
+fn to_face(d: &BoundDial, v: f32) -> f32 {
+    let (v0, v1) = d.def.values;
+    if d.def.logarithmic.is_none() || v0 <= 0.0 || v1 <= v0 {
+        return v;
+    }
+    let v = v.clamp(v0, v1);
+    v0 + (v1 - v0) * (v / v0).ln() / (v1 / v0).ln()
+}
+
+/// Inverse of [`to_face`].
+fn from_face(d: &BoundDial, f: f32) -> f32 {
+    let (v0, v1) = d.def.values;
+    if d.def.logarithmic.is_none() || v0 <= 0.0 || v1 <= v0 {
+        return f;
+    }
+    let t = ((f - v0) / (v1 - v0)).clamp(0.0, 1.0);
+    v0 * (v1 / v0).powf(t)
+}
+
+/// Turns (or, for linear dials, moves) a dial's needles to the model's values.
+pub(super) fn set_dial(st: &mut UiState, d: &BoundDial, m: &HudModel) {
+    let (cur, new) = dial_values(d, m);
+    if d.kind == DialKind::Other {
+        return;
+    }
+    let angle = |v: f32| {
+        if d.kind == DialKind::Compass {
+            // `Dynamic`: the card turns so that the heading is at the top; the course
+            // pointer stands at the ordered course on the card (Likely).
+            angle_diff(-v, 0.0)
+        } else {
+            d.def.angle(to_face(d, v))
+        }
+    };
+    match cur {
+        Some(v) if d.def.circular => {
+            st.set_visible(d.def.needle, true);
+            st.set_angle(d.def.needle, angle(v));
+        }
+        Some(v) => {
+            // A linear needle: `DialVal` gives its bottom edge below the group's top.
+            st.set_visible(d.def.needle, true);
+            if let (Some(n), Some(g)) = (d.needle_rect, d.group_rect) {
+                let bottom = g.y + d.def.angle(to_face(d, v));
+                st.set_canvas_rect(d.def.needle, Some(Rect::new(n.x, bottom - n.h, n.w, n.h)));
+            }
+        }
+        None => st.set_visible(d.def.needle, false),
+    }
+    if let Some(n) = d.def.new_needle {
+        match new {
+            Some(v) => {
+                st.set_visible(n, true);
+                let a = if d.kind == DialKind::Compass {
+                    angle_diff(v, m.heading)
+                } else {
+                    angle(v)
+                };
+                st.set_angle(n, a);
+            }
+            None => st.set_visible(n, false),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn telegraph_round_trip() {
+        for t in Telegraph::ALL {
+            assert_eq!(telegraph_at(telegraph_value(t)), t);
+        }
+        assert_eq!(telegraph_at(0.0), Telegraph::FullAstern);
+        assert_eq!(telegraph_at(10.0), Telegraph::Flank);
+    }
+
+    #[test]
+    fn logarithmic_range_face() {
+        let def = crate::dials::DialDef {
+            name: "Sol_Range".into(),
+            kind: 26,
+            command: "Set_TDC_target_range".into(),
+            dial: ItemId(1),
+            needle: ItemId(2),
+            new_needle: None,
+            angles: (0.0, 330.0),
+            values: (300.0, 10_000.0),
+            drag: true,
+            relative: true,
+            circular: true,
+            logarithmic: Some(30.0),
+        };
+        let d = BoundDial {
+            def,
+            kind: DialKind::Range,
+            group: None,
+            needle_rect: None,
+            group_rect: None,
+        };
+        // 1000 m sits a third of the way round (ln 3.33 / ln 33.3).
+        let t = (to_face(&d, 1000.0) - 300.0) / 9700.0;
+        assert!((t - 0.3434).abs() < 1e-3, "{t}");
+        for v in [300.0, 1000.0, 2500.0, 10_000.0] {
+            assert!((from_face(&d, to_face(&d, v)) - v).abs() < 0.5, "{v}");
+        }
+        let linear = BoundDial {
+            def: crate::dials::DialDef {
+                logarithmic: None,
+                ..d.def.clone()
+            },
+            ..d
+        };
+        assert_eq!(to_face(&linear, 1000.0), 1000.0);
+        assert_eq!(DialKind::of(20), DialKind::StraightRun);
+        assert_eq!(DialKind::of(23), DialKind::PatternAngle);
+    }
+
+    #[test]
+    fn angles() {
+        assert_eq!(angle_diff(10.0, 350.0), 20.0);
+        assert_eq!(angle_diff(350.0, 10.0), -20.0);
+    }
+}

@@ -79,6 +79,12 @@ impl From<f32> for Arg<'_> {
     }
 }
 
+/// The first `;`-separated alternative of a menu string or layout name (`Kts;knots` →
+/// `Kts`), untrimmed. [`crate::Ui::menu_string`] gives a string id's, trimmed at the end.
+pub fn first_alternative(s: &str) -> &str {
+    s.split(';').next().unwrap_or(s)
+}
+
 /// Fills a template: `%[flags][width][.precision]conv` with flags `-`, `0`, `+`, blank;
 /// conversions `d i u` (integer), `f F` (real, default precision 6), `s`, `c`, `x X`, and
 /// `%%`. Arguments are used in order.

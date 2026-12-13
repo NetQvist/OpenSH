@@ -402,11 +402,11 @@ impl DamagePage {
         }
         if let Some(t) = self.team_target {
             let text = if !m.team_available {
-                string(ui, NO_TEAM_STRING)
+                ui.menu_string(NO_TEAM_STRING)
             } else {
                 match m.team {
                     Some(k) => {
-                        let name = string(ui, LOCATION_STRING + u32::from(k));
+                        let name = ui.menu_string(LOCATION_STRING + u32::from(k));
                         let time = m
                             .compartments
                             .iter()
@@ -482,11 +482,6 @@ impl DamagePage {
         }
         out
     }
-}
-
-fn string(ui: &Ui, id: u32) -> String {
-    let s = ui.strings.get(id).unwrap_or("");
-    s.split(';').next().unwrap_or(s).trim_end().to_string()
 }
 
 /// Fills a [`DamageModel`]'s compartment levels from damage shares (0..1) with the

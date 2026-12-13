@@ -414,8 +414,8 @@ impl Optic {
                 state.set_text(id, s);
             }
         };
-        let metres = super::pages::string(ui, 2027);
-        let knots = super::pages::string(ui, 2700);
+        let metres = ui.menu_string(2027);
+        let knots = ui.menu_string(2700);
         set(state, self.ship, card.ship.clone().unwrap_or_else(dash));
         set(
             state,
@@ -485,7 +485,7 @@ impl Optic {
             .or_else(|| tdc.and_then(|t| t.target_name.clone()))
             .unwrap_or("-".into());
         let st = model.stadimeter.clone().unwrap_or_default();
-        let m = super::pages::string(ui, 2027);
+        let m = ui.menu_string(2027);
         let texts = [
             Some(ship.clone()),
             Some(st.mast.map_or("-".into(), |v| format!("{v:.1} {m}"))),
@@ -537,12 +537,16 @@ fn trim_float(v: f32) -> String {
 
 /// An angle on bow with its side word (`Port`/`Stb`, strings 2704/2705).
 fn aob_text(ui: &Ui, aob: f32) -> String {
-    let side = if aob < 0.0 { 2704 } else { 2705 };
+    let side = if aob < 0.0 {
+        super::PORT_STRING
+    } else {
+        super::STARBOARD_STRING
+    };
     let word = ui.strings.get(side).unwrap_or("");
     format!(
         "{:.0} {}",
         aob.abs(),
-        word.split(';').next().unwrap_or(word)
+        crate::format::first_alternative(word)
     )
 }
 

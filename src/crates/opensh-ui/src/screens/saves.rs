@@ -111,18 +111,18 @@ pub struct PauseMenu {
 impl PauseMenu {
     fn name_box(&mut self, cx: &mut ScreenCtx<'_>, open: bool) {
         self.naming = open;
-        let group = cx.items_named("Edit grp").first().copied();
+        let group = cx.item_named("Edit grp");
         cx.show(group, open);
         if !open {
             return;
         }
         self.saves = saves_dir().map(|d| list_saves(&d)).unwrap_or_default();
         let rows = self.saves.iter().map(|s| s.name.clone()).collect();
-        if let Some(list) = cx.items_named("NameList").first().copied() {
+        if let Some(list) = cx.item_named("NameList") {
             cx.state.set_rows(list, rows);
             cx.state.select_row(list, None, 1);
         }
-        let edit = cx.items_named("NameEdit").first().copied();
+        let edit = cx.item_named("NameEdit");
         cx.set_text(edit, new_name(&self.saves));
         if let Some(e) = edit {
             cx.state.focus = Some(e);
@@ -130,9 +130,8 @@ impl PauseMenu {
     }
 
     fn typed_name(&self, cx: &ScreenCtx<'_>) -> String {
-        cx.items_named("NameEdit")
-            .first()
-            .and_then(|&e| cx.state.text(e))
+        cx.item_named("NameEdit")
+            .and_then(|e| cx.state.text(e))
             .unwrap_or_default()
             .trim()
             .to_string()
@@ -189,16 +188,14 @@ impl Screen for PauseMenu {
 
     fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
         match *event {
-            UiEvent::Selected { item, row } if cx.items_named("NameList").contains(&item) => {
+            UiEvent::Selected { item, row } if cx.is_named(item, "NameList") => {
                 if let Some(s) = self.saves.get(row) {
-                    let edit = cx.items_named("NameEdit").first().copied();
+                    let edit = cx.item_named("NameEdit");
                     cx.set_text(edit, s.name.clone());
                 }
                 Nav::Stay
             }
-            UiEvent::TextSubmitted(id) if cx.items_named("NameEdit").contains(&id) => {
-                self.confirm(cx)
-            }
+            UiEvent::TextSubmitted(id) if cx.is_named(id, "NameEdit") => self.confirm(cx),
             UiEvent::Clicked(id) => match text_of(cx, id) {
                 Some(front::OK) if self.naming => self.confirm(cx),
                 Some(strings::SAVE) => {
@@ -308,7 +305,7 @@ impl Screen for LoadSaves {
                     text: cx.string(strings::DELETE_QUESTION),
                     buttons: vec![cx.string(front::YES), cx.string(front::NO)],
                 }),
-                _ if cx.items_named("BackB").contains(&id) => Nav::Pop,
+                _ if cx.is_named(id, "BackB") => Nav::Pop,
                 _ => Nav::Stay,
             },
             _ => Nav::Stay,

@@ -1,0 +1,239 @@
+//! The crew page under the pointer: dragging a man to another compartment, a click on a
+//! dead man (the burial question), compartment titles (hover shows the description, a
+//! double click mans the station) and the page's items on screen for the game's crew
+//! screen.
+
+use opensh_formats::menu::ItemId;
+
+use super::drag::WEAPON_DRAG_START;
+use super::{Hud, PageCommand, Station, model, pages};
+use crate::Ui;
+use crate::tree::Rect;
+
+/// A man being dragged on the crew page.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CrewDrag {
+    /// (compartment, man) of the crew model.
+    man: (usize, usize),
+    /// His figure (it follows the pointer).
+    item: ItemId,
+    /// Pointer at the press (screen pixels) and the page's canvas → screen scale.
+    start: (f32, f32),
+    scale: f32,
+    /// Moved far enough to be a drag rather than a click.
+    moved: bool,
+}
+
+/// Longest time between two presses on a crew page title that makes a double click
+/// (seconds; *guess*: the desktop's usual 0.5 s).
+const DOUBLE_CLICK_SECONDS: f64 = 0.5;
+
+impl Hud {
+    /// The crew page when it shows the crew model.
+    fn crew_page(&self) -> Option<&pages::Crew> {
+        if self.model.station != Station::Crew {
+            return None;
+        }
+        self.stations.get(&Station::Crew)?.crew.as_ref()
+    }
+
+    /// A press on a man of the crew page starts a drag (or, without moving, a click).
+    pub(super) fn crew_drag_start(&mut self, ui: &Ui, x: f32, y: f32) -> bool {
+        self.crew_drag = None;
+        let (Some(crew), Some(page)) = (self.model.crew.as_ref(), self.crew_page()) else {
+            return false;
+        };
+        let found = self
+            .placed
+            .iter()
+            .rev()
+            .filter(|p| p.rect.contains(x, y))
+            .find_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                page.man_at(crew, id).map(|man| (man, id, p.scale))
+            });
+        let Some((man, item, scale)) = found else {
+            return false;
+        };
+        let look = crew.compartments[man.0].crew[man.1];
+        self.crew_drag = Some(CrewDrag {
+            man,
+            item,
+            start: (x, y),
+            scale: scale.max(1e-3),
+            moved: false,
+        });
+        self.page_state.crew_highlight = Some(man);
+        self.state.set_value(item, look + model::LOOK_HIGHLIGHT);
+        true
+    }
+
+    /// Moves the dragged man's figure with the pointer; true while a drag runs.
+    pub(super) fn crew_drag_moved(&mut self, x: f32, y: f32) -> bool {
+        let Some(mut d) = self.crew_drag else {
+            return false;
+        };
+        let (dx, dy) = (x - d.start.0, y - d.start.1);
+        d.moved |= dx.hypot(dy) >= WEAPON_DRAG_START;
+        if d.moved {
+            self.state
+                .set_offset(d.item, Some((dx / d.scale, dy / d.scale)));
+        }
+        self.crew_drag = Some(d);
+        true
+    }
+
+    /// Drops a dragged man: on another compartment's box [`PageCommand::MoveCrewman`]
+    /// (the simulation checks the move: free slot, surfaced for the deck, …); a click
+    /// without a drag on a dead man [`PageCommand::BuryDead`]. The figure springs back
+    /// either way. False when no drag ran.
+    pub(super) fn crew_drag_end(&mut self, ui: &Ui, x: f32, y: f32) -> bool {
+        let Some(d) = self.crew_drag.take() else {
+            return false;
+        };
+        self.page_state.crew_highlight = None;
+        self.state.set_offset(d.item, None);
+        let Some(crew) = self.model.crew.as_ref() else {
+            return true;
+        };
+        let Some(from) = crew.compartments.get(d.man.0) else {
+            return true;
+        };
+        if let Some(&look) = from.crew.get(d.man.1) {
+            self.state.set_value(d.item, look);
+        }
+        if !d.moved {
+            if from.dead.get(d.man.1).copied().unwrap_or(false) {
+                self.ask_bury(ui);
+            }
+            return true;
+        }
+        let Some(page) = self.crew_page() else {
+            return true;
+        };
+        let target = self
+            .placed
+            .iter()
+            .rev()
+            .filter(|p| p.rect.contains(x, y))
+            .map(|p| ui.tree.layout.items[p.node].id)
+            .filter(|&id| id != d.item)
+            .find_map(|id| page.compartment_at(crew, id));
+        if let (Some(t), Some(&member)) = (target, from.members.get(d.man.1))
+            && t != d.man.0
+        {
+            self.page_commands.push(PageCommand::MoveCrewman {
+                member,
+                to: crew.compartments[t].name.clone(),
+            });
+        }
+        true
+    }
+
+    /// The crew page's compartment title under the pointer: (model compartment, title).
+    fn crew_title_at(&self, ui: &Ui, x: f32, y: f32) -> Option<(usize, ItemId)> {
+        let (crew, page) = (self.model.crew.as_ref()?, self.crew_page()?);
+        self.placed
+            .iter()
+            .rev()
+            .filter(|p| p.rect.contains(x, y))
+            .find_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                page.title_at(crew, id).map(|k| (k, id))
+            })
+    }
+
+    /// A compartment title under the pointer lights up (the check box's highlighted
+    /// colour, orange) and the panel below shows its description (the owner, 2026-12-13,
+    /// screenshots); the panel keeps the last one *(guess)*.
+    pub(super) fn crew_title_hover(&mut self, ui: &Ui, x: f32, y: f32) -> Option<ItemId> {
+        let (k, id) = self.crew_title_at(ui, x, y)?;
+        self.page_state.crew_info = Some(k);
+        Some(id)
+    }
+
+    /// A press on a compartment title: the second within [`DOUBLE_CLICK_SECONDS`] mans
+    /// the station from the quarters ([`PageCommand::ManStation`]).
+    pub(super) fn crew_title_press(&mut self, ui: &Ui, x: f32, y: f32) -> bool {
+        let Some((k, _)) = self.crew_title_at(ui, x, y) else {
+            self.crew_title_click = None;
+            return false;
+        };
+        self.page_state.crew_info = Some(k);
+        let double = self
+            .crew_title_click
+            .is_some_and(|(last, at)| last == k && self.clock - at <= DOUBLE_CLICK_SECONDS);
+        if double {
+            self.crew_title_click = None;
+            if let Some(c) = self.model.crew.as_ref().and_then(|c| c.compartments.get(k)) {
+                self.page_commands
+                    .push(PageCommand::ManStation(c.name.clone()));
+            }
+        } else {
+            self.crew_title_click = Some((k, self.clock));
+        }
+        true
+    }
+
+    /// The men shown on the crew page: (compartment, man) of the crew model and the
+    /// figure's screen rectangle (after [`Hud::draw`]).
+    pub fn crew_figures(&self, ui: &Ui) -> Vec<((usize, usize), Rect)> {
+        let (Some(crew), Some(page)) = (self.model.crew.as_ref(), self.crew_page()) else {
+            return Vec::new();
+        };
+        self.placed
+            .iter()
+            .filter_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                page.man_at(crew, id).map(|man| (man, p.rect))
+            })
+            .collect()
+    }
+
+    /// The crew page's boxes: model compartment and the frame's screen rectangle (after
+    /// [`Hud::draw`]).
+    pub fn crew_boxes(&self, ui: &Ui) -> Vec<(usize, Rect)> {
+        let (Some(crew), Some(page)) = (self.model.crew.as_ref(), self.crew_page()) else {
+            return Vec::new();
+        };
+        let frames = page.frames(crew);
+        self.placed
+            .iter()
+            .filter_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                frames.iter().find(|f| f.1 == id).map(|f| (f.0, p.rect))
+            })
+            .collect()
+    }
+
+    /// The crew page's compartment titles: (model compartment, screen rect, lit: under the
+    /// pointer, drawn in the check box's highlighted colour), after [`Hud::draw`].
+    pub fn crew_titles(&self, ui: &Ui) -> Vec<(usize, Rect, bool)> {
+        let (Some(crew), Some(page)) = (self.model.crew.as_ref(), self.crew_page()) else {
+            return Vec::new();
+        };
+        self.placed
+            .iter()
+            .filter_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                let k = page.title_at(crew, id)?;
+                let lit = self.state.interaction(id) == crate::state::Interaction::Highlighted;
+                Some((k, p.rect, lit))
+            })
+            .collect()
+    }
+
+    /// The crew page's description panel text, if shown.
+    pub fn crew_description(&self) -> Option<String> {
+        let id = self.crew_page()?.description()?;
+        self.state
+            .is_visible(id)
+            .then(|| self.state.text(id).unwrap_or("").to_string())
+    }
+
+    /// The man being dragged on the crew page ((compartment, man) of the crew model) and
+    /// where the pointer went down, for tests and headless renders.
+    pub fn crew_drag(&self) -> Option<((usize, usize), (f32, f32))> {
+        self.crew_drag.map(|d| (d.man, d.start))
+    }
+}

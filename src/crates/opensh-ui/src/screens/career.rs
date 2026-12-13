@@ -498,7 +498,7 @@ impl NewCareer {
             return;
         };
         let first = self.years.first().copied().unwrap_or(year);
-        let info = cx.items_named("InfoYear").first().copied();
+        let info = cx.item_named("InfoYear");
         let text = cx
             .ui
             .strings
@@ -533,7 +533,7 @@ impl NewCareer {
     }
 
     fn show_flotilla(&self, cx: &mut ScreenCtx<'_>) {
-        let info = cx.items_named("InfoFlotilla").first().copied();
+        let info = cx.item_named("InfoFlotilla");
         let text = self
             .chosen()
             .map(|s| {
@@ -587,7 +587,8 @@ impl Screen for NewCareer {
         .chain([
             "Sub1", "Sub2", "Sub3", "Sub4", "Sub5", "Sub6", "Sub7", "Sub8",
         ]) {
-            for id in cx.items_named(n) {
+            let ids: Vec<_> = cx.items_named(n).collect();
+            for id in ids {
                 cx.state.set_visible(id, false);
             }
         }
@@ -662,7 +663,7 @@ impl PatrolStartPage {
     fn show_realism(cx: &mut ScreenCtx<'_>) {
         let pct = cx.data.realism.percentage(&cx.data.settings.realism);
         let template = cx.string(strings::REALISM_FMT);
-        let id = cx.items_named("Realism").first().copied();
+        let id = cx.item_named("Realism");
         cx.set_text(id, format(&template, &[Arg::from(pct)]));
     }
 }
@@ -1042,7 +1043,7 @@ impl Screen for CareerOffice {
         let c = &self.career;
         let (y, m, d) = c.date;
         let set = |cx: &mut ScreenCtx<'_>, name: &str, text: String| {
-            let id = cx.items_named(name).first().copied();
+            let id = cx.item_named(name);
             cx.set_text(id, text);
         };
         set(cx, "Year", y.to_string());
@@ -1072,7 +1073,7 @@ impl Screen for CareerOffice {
         let UiEvent::Clicked(id) = *event else {
             return Nav::Stay;
         };
-        let named = |cx: &ScreenCtx<'_>, n: &str| cx.items_named(n).contains(&id);
+        let named = |cx: &ScreenCtx<'_>, n: &str| cx.is_named(id, n);
         if named(cx, "Mission") {
             return match &self.career.next {
                 Some(start) => Nav::Push(Box::new(PatrolStartPage {
@@ -1156,7 +1157,7 @@ impl Screen for LogsDesk {
         let UiEvent::Clicked(id) = *event else {
             return Nav::Stay;
         };
-        let named = |cx: &ScreenCtx<'_>, n: &str| cx.items_named(n).contains(&id);
+        let named = |cx: &ScreenCtx<'_>, n: &str| cx.is_named(id, n);
         if named(cx, "Patrol") {
             return Nav::Push(Box::new(PatrolHistory::new(self.career.clone(), false)));
         }
@@ -1211,9 +1212,9 @@ impl Screen for SettingsMenu {
         let UiEvent::Clicked(id) = *event else {
             return Nav::Stay;
         };
-        if cx.items_named("Videoconfig").contains(&id) {
+        if cx.is_named(id, "Videoconfig") {
             Nav::Push(Box::new(Video::default()))
-        } else if cx.items_named("Sound config").contains(&id) {
+        } else if cx.is_named(id, "Sound config") {
             Nav::Push(Box::new(Sound::default()))
         } else {
             Nav::Stay
@@ -1297,7 +1298,7 @@ impl PatrolHistory {
 
     fn show(&self, cx: &mut ScreenCtx<'_>) {
         let text = Self::report(cx, &self.career, self.selected);
-        let id = cx.items_named("Hist").first().copied();
+        let id = cx.item_named("Hist");
         cx.set_text(id, text);
         if let Some(i) = id {
             cx.state.set_scroll(i, 0);
@@ -1326,7 +1327,7 @@ impl Screen for PatrolHistory {
                     .to_string()
             })
             .collect();
-        if let Some(list) = cx.items_named("Patrols").first().copied() {
+        if let Some(list) = cx.item_named("Patrols") {
             let n = rows.len();
             cx.state.set_rows(list, rows);
             cx.state
@@ -1340,7 +1341,7 @@ impl Screen for PatrolHistory {
 
     fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
         if let UiEvent::Selected { item, row } = *event
-            && cx.items_named("Patrols").contains(&item)
+            && cx.is_named(item, "Patrols")
         {
             self.selected = row.min(self.career.patrols.len().saturating_sub(1));
             self.show(cx);
@@ -1369,7 +1370,7 @@ impl LoadCareerPage {
         self.saves = careers_dir().map(|d| list_saved(&d)).unwrap_or_default();
         self.selected = self.selected.min(self.saves.len().saturating_sub(1));
         let rows = self.saves.iter().map(|c| c.line(cx)).collect();
-        if let Some(list) = cx.items_named("ListCareer").first().copied() {
+        if let Some(list) = cx.item_named("ListCareer") {
             cx.state.set_rows(list, rows);
             cx.state
                 .select_row(list, (!self.saves.is_empty()).then_some(self.selected), 1);
@@ -1414,7 +1415,7 @@ impl LoadCareerPage {
             }
             None => String::new(),
         };
-        let id = cx.items_named("InfoCareers").first().copied();
+        let id = cx.item_named("InfoCareers");
         cx.set_text(id, text);
     }
 }
@@ -1439,7 +1440,7 @@ impl Screen for LoadCareerPage {
 
     fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
         match *event {
-            UiEvent::Selected { item, row } if cx.items_named("ListCareer").contains(&item) => {
+            UiEvent::Selected { item, row } if cx.is_named(item, "ListCareer") => {
                 self.selected = row.min(self.saves.len().saturating_sub(1));
                 self.show(cx);
                 Nav::Stay

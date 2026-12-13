@@ -19,8 +19,11 @@ curve: the interface is neither lit nor exposed, and sits under the debug overla
   screens and headless UI renders.
 - **Layer** (`pass/ui2d.rs`, `shaders/ui2d.wgsl`): `Rgba16Float`, linear, premultiplied,
   sized by the `UiFrame`, top-left aligned. It is redrawn only by the first frame after
-  `set_ui` and reused until the next call (`FrameStats::ui_draw_calls` is 0 for reused
-  frames).
+  a `set_ui` (or `set_ui_top`) whose packed frame (quads, edge parameters, draw steps, size)
+  differs from the one last drawn, or after the secondary view redrew a texture it shows;
+  otherwise it is reused, so calling `set_ui` every frame with an unchanged interface
+  records nothing (`FrameStats::ui_draw_calls` is 0 for reused frames). The three edge
+  bind groups (layer, band, blur) are built once per layer and edge buffer, not per call.
 - **Quads**: one instanced triangle-strip pipeline (96-byte instances: clipped area,
   destination, signed source rectangle, linear tint or premultiplied fill colour, turn
   (cos, sin, pivot), mode 0 image / 1 fill / 2 turned image);

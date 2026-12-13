@@ -2,7 +2,10 @@
 //! [`crate::ui2d`] commands into a screen-sized linear premultiplied layer, which the
 //! tonemap pass composites over the tonemapped frame.
 //!
-//! The layer is redrawn only after [`Ui2dPass::set`]; frames in between reuse it. Quads
+//! The layer is redrawn only after a [`Ui2dPass::set`] whose packed frame (quads, edge
+//! parameters, steps, size) differs from the one drawn, or after [`Ui2dPass::touch`];
+//! frames in between reuse it. The edge bind groups are built with the layer (and again
+//! when the edge buffer grows), not per `set`. Quads
 //! with the same texture are one instanced draw (`ui2d.wgsl`, `vs_quad`/`fs_quad`); a side
 //! extension (`ExtendEdges`) ends the layer pass, averages the content's edge bands into a
 //! small texture, box-blurs it and writes the side areas, then quads continue.
@@ -69,7 +72,8 @@ struct Layer {
     view: wgpu::TextureView,
     band: wgpu::TextureView,
     blur: wgpu::TextureView,
-    /// Edge bind groups reading the layer, the band and the blur (built per `set`).
+    /// Edge bind groups reading the layer, the band and the blur (built on the first
+    /// `set` with edges after the layer or the edge buffer was (re)created).
     edge_groups: Option<[wgpu::BindGroup; 3]>,
 }
 
@@ -93,6 +97,10 @@ pub(crate) struct Ui2dPass {
     instances: wgpu::Buffer,
     edge_buffer: wgpu::Buffer,
     steps: Vec<Step>,
+    /// The quads and edge parameters in the buffers (with [`Self::steps`], the packed
+    /// frame last set: an equal one changes nothing).
+    quads: Vec<QuadRaw>,
+    edges: Vec<EdgeParams>,
     /// An interface is set (the tonemap composites the layer).
     active: bool,
     /// The layer must be redrawn.
@@ -300,6 +308,8 @@ impl Ui2dPass {
             instances: Self::instance_buffer(device, 256),
             edge_buffer: Self::edge_buffer(device, 4),
             steps: Vec::new(),
+            quads: Vec::new(),
+            edges: Vec::new(),
             active: false,
             dirty: false,
             max_edge_len: limits.max_texture_dimension_2d,
@@ -537,6 +547,8 @@ impl Ui2dPass {
             self.active = false;
             self.dirty = false;
             self.steps.clear();
+            self.quads.clear();
+            self.edges.clear();
             return Ok(false);
         };
         let (width, height) = (frame.width, frame.height);
@@ -548,6 +560,10 @@ impl Ui2dPass {
             edges,
             mut steps,
         } = crate::ui2d::pack(frame, |h| self.textures.get(h).is_some());
+        if width.max(height) > self.max_edge_len && !edges.is_empty() {
+            tracing::warn!("ui2d: layer too large for side extension; sides left as drawn");
+            steps.retain(|s| !matches!(s, Step::Edges { .. }));
+        }
         let recreated = self
             .layer
             .as_ref()
@@ -586,9 +602,14 @@ impl Ui2dPass {
                 edge_groups: None,
             });
         }
-        if width.max(height) > self.max_edge_len && !edges.is_empty() {
-            tracing::warn!("ui2d: layer too large for side extension; sides left as drawn");
-            steps.retain(|s| !matches!(s, Step::Edges { .. }));
+        // The same packed frame on the same layer: the layer and buffers hold it already.
+        if !recreated
+            && self.active
+            && steps == self.steps
+            && quads == self.quads
+            && edges == self.edges
+        {
+            return Ok(false);
         }
         queue.write_buffer(
             &self.screen_buffer,
@@ -609,6 +630,7 @@ impl Ui2dPass {
             if needed > self.edge_buffer.size() {
                 self.edge_buffer =
                     Self::edge_buffer(device, (edges.len() as u64).next_power_of_two());
+                layer.edge_groups = None;
             }
             let mut bytes = vec![0u8; needed as usize];
             for (i, e) in edges.iter().enumerate() {
@@ -639,9 +661,14 @@ impl Ui2dPass {
                     ],
                 })
             };
-            layer.edge_groups = Some([group(&layer.view), group(&layer.band), group(&layer.blur)]);
+            if layer.edge_groups.is_none() {
+                layer.edge_groups =
+                    Some([group(&layer.view), group(&layer.band), group(&layer.blur)]);
+            }
         }
         self.steps = steps;
+        self.quads = quads;
+        self.edges = edges;
         self.active = true;
         self.dirty = true;
         Ok(recreated)

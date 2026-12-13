@@ -5,6 +5,16 @@
 `HudModel` and turns clicks and drags into `HudCommand`s. It does not depend on the game
 or the simulation; the game converts in both directions.
 
+Code layout (`opensh-ui/src/hud/`): `mod.rs` holds `Hud`, its construction, `update`,
+`draw` and the accessors; the rest of its `impl` is split by concern: `layout.rs` (the HUD
+page: binding per section and the strip's items each frame), `dials.rs` (`DialKind`, the
+needles, dial drags and the wheel), `input.rs` (`handle`, hover and tooltips, clicks),
+`drag.rs` (chart sheets and torpedoes), `crew_page.rs` (the crew page's men and titles),
+`log.rs` (message log and captain's log) and `modal.rs` (contact dialog, burial question).
+The 2D pages are in `pages/` (`mod.rs`: captain's log, radio, recognition manual;
+`crew.rs` with its binding in `crew/bind.rs`: the crew and damage screen). Items are
+found by name only through `hud::find` (also for the screens).
+
 Per frame:
 ```rust
 let mut hud = Hud::new(&ui);                    // once, after Ui::load

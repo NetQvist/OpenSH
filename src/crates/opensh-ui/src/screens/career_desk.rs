@@ -198,7 +198,7 @@ pub struct LogLine {
 /// the pictures, as the crew page at sea reads them).
 fn portrait_stem(k: usize) -> String {
     let k = k % 6;
-    format!("data/menu/data/ofaces/off0{}{}", k % 3 + 1, 2 + 2 * (k / 3))
+    crate::assets::officer_face_stem(k % 3 + 1, 2 + 2 * (k / 3))
 }
 
 /// The portrait strip of officer face `k` (`Off0<a><b>_0`, 32 × 40 cells: 0 the man, +1
@@ -348,12 +348,8 @@ pub mod desk_strings {
 }
 
 fn set_named(cx: &mut ScreenCtx<'_>, name: &str, text: impl Into<String>) {
-    let id = cx.items_named(name).first().copied();
+    let id = cx.item_named(name);
     cx.set_text(id, text);
-}
-
-fn named(cx: &ScreenCtx<'_>, name: &str, id: ItemId) -> bool {
-    cx.items_named(name).contains(&id)
 }
 
 fn name_of(cx: &ScreenCtx<'_>, string: Option<u32>, name: &str) -> String {
@@ -424,7 +420,7 @@ impl Dockyard {
             &[Arg::from(self.view.renown)],
         );
         set_named(cx, "Renown", renown);
-        if let Some(id) = cx.items_named("Uboat").first().copied() {
+        if let Some(id) = cx.item_named("Uboat") {
             cx.state.set_value(id, self.view.picture);
         }
         let cats: Vec<String> = self
@@ -432,7 +428,7 @@ impl Dockyard {
             .iter()
             .map(|c| name_of(cx, c.name_string, &c.name))
             .collect();
-        if let Some(list) = cx.items_named("List").first().copied() {
+        if let Some(list) = cx.item_named("List") {
             let n = cats.len();
             cx.state.set_rows(list, cats);
             cx.state
@@ -451,7 +447,7 @@ impl Dockyard {
                     .collect()
             })
             .unwrap_or_default();
-        if let Some(list) = cx.items_named("ListWeapons").first().copied() {
+        if let Some(list) = cx.item_named("ListWeapons") {
             cx.state.set_rows(list, rows);
             cx.state.select_row(list, self.row, 1);
         }
@@ -504,7 +500,7 @@ impl Screen for Dockyard {
                     self.category = 0;
                     self.row = None;
                     self.show(cx);
-                } else if named(cx, "Validate", id) {
+                } else if cx.is_named(id, "Validate") {
                     let Some(r) = self.selected().cloned() else {
                         return Nav::Stay;
                     };
@@ -519,11 +515,11 @@ impl Screen for Dockyard {
                 }
             }
             UiEvent::Selected { item, row } => {
-                if named(cx, "List", item) {
+                if cx.is_named(item, "List") {
                     self.category = row;
                     self.row = None;
                     self.show(cx);
-                } else if named(cx, "ListWeapons", item) {
+                } else if cx.is_named(item, "ListWeapons") {
                     self.row = Some(row);
                     self.show(cx);
                 }
@@ -1053,7 +1049,7 @@ impl Screen for BarracksPage {
             self.show(cx);
             return Nav::Stay;
         }
-        if named(cx, "Awards", id) {
+        if cx.is_named(id, "Awards") {
             self.awards = match self.awards {
                 Some(_) => None,
                 None if self.view.promotions > 0 => Some(AwardTab::Promotions),
@@ -1065,9 +1061,9 @@ impl Screen for BarracksPage {
         let Some(man) = self.selected().cloned() else {
             return Nav::Stay;
         };
-        let order = if named(cx, "Enlist", id) {
+        let order = if cx.is_named(id, "Enlist") {
             CrewOrder::Enlist(man.id)
-        } else if named(cx, "Dissmis", id) {
+        } else if cx.is_named(id, "Dissmis") {
             CrewOrder::Dismiss(man.id)
         } else {
             return Nav::Stay;
@@ -1175,7 +1171,7 @@ impl LogPageScreen {
             LogPage::Awards => {
                 for (k, n) in AWARD_ITEMS.iter().enumerate() {
                     let on = self.view.decorations.get(k).copied().unwrap_or(false);
-                    let id = cx.items_named(n).first().copied();
+                    let id = cx.item_named(n);
                     cx.show(id, on);
                 }
             }
@@ -1194,18 +1190,12 @@ impl LogPageScreen {
             LogPage::Transfer => {
                 for k in 0..8 {
                     let f = self.view.flotillas.get(k);
-                    let check = cx.items_named(&format!("FT{}", k + 1)).first().copied();
+                    let check = cx.item_named(&format!("FT{}", k + 1));
                     let status = cx
-                        .items_named(&format!("Status{}", k + 1))
-                        .first()
-                        .copied()
-                        .or_else(|| {
-                            cx.items_named(&format!("Status {}", k + 1))
-                                .first()
-                                .copied()
-                        });
+                        .item_named(&format!("Status{}", k + 1))
+                        .or_else(|| cx.item_named(&format!("Status {}", k + 1)));
                     for n in [format!("F{}", k + 1), format!("BF{}", k + 1)] {
-                        let id = cx.items_named(&n).first().copied();
+                        let id = cx.item_named(&n);
                         cx.show(id, f.is_some());
                     }
                     cx.show(check, f.is_some());
@@ -1266,8 +1256,8 @@ impl LogPageScreen {
             lines.join("|")
         });
         set_named(cx, "Files", text);
-        let photo = cx.items_named("Sel").first().copied();
-        let file = cx.items_named("Files").first().copied();
+        let photo = cx.item_named("Sel");
+        let file = cx.item_named("Files");
         let rect = file.and_then(|id| {
             let n = cx.ui.tree.node(id)?;
             cx.ui.tree.nodes[n].rect
@@ -1325,22 +1315,22 @@ impl Screen for LogPageScreen {
         match self.which {
             LogPage::Files => {
                 let n = self.view.files.len().max(1);
-                if named(cx, "Next", id) {
+                if cx.is_named(id, "Next") {
                     self.page = (self.page + 1) % n;
-                } else if named(cx, "Prev", id) {
+                } else if cx.is_named(id, "Prev") {
                     self.page = (self.page + n - 1) % n;
                 }
                 self.show(cx);
             }
             LogPage::Transfer => {
-                if let Some(k) = (0..8).find(|k| named(cx, &format!("FT{}", k + 1), id)) {
+                if let Some(k) = (0..8).find(|k| cx.is_named(id, &format!("FT{}", k + 1))) {
                     self.page = k;
                     for j in 0..8 {
-                        if let Some(c) = cx.items_named(&format!("FT{}", j + 1)).first().copied() {
+                        if let Some(c) = cx.item_named(&format!("FT{}", j + 1)) {
                             cx.state.set_selected(c, j == k);
                         }
                     }
-                } else if named(cx, "Transfer", id)
+                } else if cx.is_named(id, "Transfer")
                     && let Some(f) = self.view.flotillas.get(self.page).cloned()
                     && let Some(desk) = career_desk()
                 {
