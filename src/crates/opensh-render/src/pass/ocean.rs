@@ -136,7 +136,8 @@ impl OceanPass {
                     count: None,
                 },
                 uniform_entry(4, wgpu::ShaderStages::FRAGMENT),
-                super::texture_entry(5, true),
+                // The wake foam frames (an array: the data's animation, or one frame).
+                array(5, wgpu::ShaderStages::FRAGMENT),
                 wgpu::BindGroupLayoutEntry {
                     visibility: both,
                     ..super::texture_entry(6, true)
@@ -215,17 +216,7 @@ impl OceanPass {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let foam = upload_foam(
-            device,
-            queue,
-            &TextureData {
-                label: "wake foam (procedural)".into(),
-                width: FOAM_SIZE,
-                height: FOAM_SIZE,
-                pixels: foam_pattern(),
-                color_space: ColorSpace::Linear,
-            },
-        );
+        let foam = upload_foam(device, queue, &[procedural_foam()]);
         let (hull_map, hull_map_view) = hull_map_texture(device);
         let hull_map_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("hull map"),
@@ -333,30 +324,35 @@ impl OceanPass {
         self.wakes_written = count > 0;
     }
 
-    /// Replaces the wake foam pattern (`None`: the procedural one). Any size; it tiles about
-    /// every 9 m in the world, the mean of RGB times alpha is the pattern.
-    pub fn set_foam_texture(
+    /// Replaces the wake foam pattern with the frames of its animation (empty: the
+    /// procedural pattern, one frame). The frames share one size (any size); they tile
+    /// about every 9 m in the world and play in up to four layers at the data's rates
+    /// (`ocean.wgsl`, `foam_layer`); the mean of RGB times alpha is the pattern.
+    pub fn set_foam_frames(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        texture: Option<&TextureData>,
+        frames: &[TextureData],
     ) -> Result<(), SceneError> {
-        self.foam = match texture {
-            Some(t) => {
-                t.validate()?;
-                upload_foam(device, queue, t)
+        for t in frames {
+            t.validate()?;
+            if (t.width, t.height, t.color_space)
+                != (frames[0].width, frames[0].height, frames[0].color_space)
+            {
+                // (Every frame must match the first: one array.)
+                return Err(SceneError::TextureSize {
+                    label: format!("{} (foam frames differ from {})", t.label, frames[0].label),
+                    width: t.width,
+                    height: t.height,
+                    len: t.pixels.len(),
+                });
             }
-            None => upload_foam(
-                device,
-                queue,
-                &TextureData {
-                    label: "wake foam (procedural)".into(),
-                    width: FOAM_SIZE,
-                    height: FOAM_SIZE,
-                    pixels: foam_pattern(),
-                    color_space: ColorSpace::Linear,
-                },
-            ),
+        }
+        let frames = &frames[..frames.len().min(MAX_FOAM_FRAMES)];
+        self.foam = if frames.is_empty() {
+            upload_foam(device, queue, &[procedural_foam()])
+        } else {
+            upload_foam(device, queue, frames)
         };
         if let Some(t) = &mut self.textures {
             t.bind_group = Self::bind_group(
@@ -728,8 +724,28 @@ fn write_level(
     );
 }
 
-/// Uploads a wake foam pattern with its mip chain (`Rgba8Unorm`, or `…Srgb` for sRGB data).
-fn upload_foam(device: &wgpu::Device, queue: &wgpu::Queue, t: &TextureData) -> wgpu::TextureView {
+/// Most foam frames kept (the data names twelve).
+pub(crate) const MAX_FOAM_FRAMES: usize = 16;
+
+/// The procedural foam pattern as one frame.
+fn procedural_foam() -> TextureData {
+    TextureData {
+        label: "wake foam (procedural)".into(),
+        width: FOAM_SIZE,
+        height: FOAM_SIZE,
+        pixels: foam_pattern(),
+        color_space: ColorSpace::Linear,
+    }
+}
+
+/// Uploads the wake foam frames (one size, checked by the caller) as the layers of an array
+/// with their mip chains (`Rgba8Unorm`, or `…Srgb` for sRGB data).
+fn upload_foam(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    frames: &[TextureData],
+) -> wgpu::TextureView {
+    let t = &frames[0];
     let format = match t.color_space {
         ColorSpace::Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
         ColorSpace::Linear => wgpu::TextureFormat::Rgba8Unorm,
@@ -739,7 +755,7 @@ fn upload_foam(device: &wgpu::Device, queue: &wgpu::Queue, t: &TextureData) -> w
         size: wgpu::Extent3d {
             width: t.width,
             height: t.height,
-            depth_or_array_layers: 1,
+            depth_or_array_layers: frames.len() as u32,
         },
         mip_level_count: mipmap::mip_count(t.width, t.height),
         sample_count: 1,
@@ -749,33 +765,42 @@ fn upload_foam(device: &wgpu::Device, queue: &wgpu::Queue, t: &TextureData) -> w
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
-    let mips = mipmap::generate(t.width, t.height, &t.pixels, t.color_space);
-    let levels = std::iter::once((t.width, t.height, t.pixels.as_slice())).chain(
-        mips.iter()
-            .map(|m| (m.width, m.height, m.pixels.as_slice())),
-    );
-    for (level, (w, h, data)) in levels.enumerate() {
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: level as u32,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            data,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(w * 4),
-                rows_per_image: Some(h),
-            },
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
+    for (layer, t) in frames.iter().enumerate() {
+        let mips = mipmap::generate(t.width, t.height, &t.pixels, t.color_space);
+        let levels = std::iter::once((t.width, t.height, t.pixels.as_slice())).chain(
+            mips.iter()
+                .map(|m| (m.width, m.height, m.pixels.as_slice())),
         );
+        for (level, (w, h, data)) in levels.enumerate() {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer as u32,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * 4),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
     }
-    texture.create_view(&Default::default())
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    })
 }
 
 /// The hull map's texture (`Rgba16Float`, filterable everywhere, a full mip chain): height,

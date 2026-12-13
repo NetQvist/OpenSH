@@ -50,7 +50,7 @@ demo's ground plane), `--wind <m/s>` (default 5; waves, whitecaps, smoke drift),
 `--wind-heading <deg>` (direction the wind blows towards, default 60), `--sea-seed` (default
 1), `--wake` (under way: the model moves at `--speed <kn>`, default 10, and leaves a wake;
 with a unit, the viewer reads the unit's wake strip from its `.val` (`wake_data.rs`, logged)
-and hands the first foam frame it names to `set_wake_foam_texture`; `--procedural-foam`
+and hands the foam frames it names to `set_wake_foam_frames`; `--procedural-foam`
 keeps the procedural pattern),
 `--smoke`, `--fire`, `--hit <s>` (a torpedo hit at that clock time on the hull side facing
 the camera; repeatable), `--time <s>` (the sea and effects clock: the moment a screenshot

@@ -142,7 +142,7 @@ start half width 0.9 m), a destroyer's 60 s (30 quads, 2.1 m), a battleship's 12
 or 0.6. Reading (Likely, our note): the strip's life grows with the ship, so its length is
 speed × time; the transparency pair is a speed ramp in an unknown unit. OpenSH use: the
 renderer's strip time is fitted through these times (`documentation/rendering/effects.md`, "Wakes");
-the viewer reads the controller (`opensh-viewer` `wake_data.rs`) and uses the first foam frame.
+the viewer reads the controller (`opensh-viewer` `wake_data.rs`) and passes all the foam frames it names.
 
 The Type VIIC's strip in full (stock): `MaxWakeQuads` 20, `FollowShipDistance` −3,
 `FollowShipVTextureCoordinate` 0.3, start vertices at ±0.9 m across and 4.6 along,
@@ -155,7 +155,11 @@ and per-layer texture scroll speeds rising with `ShipSpeed` (0, 0.05, 1.5) to ab
 as the grey. Reading (Likely, our note): the strip is a textured ribbon whose shape is the
 wake texture (its pointed end at the hull, the hull covering the first 0.3 of it), filled
 with up to four scrolling layers of the animated foam (`LayerNSpeed` frames per second); the
-layer sizes are tilings in an unknown unit.
+layer sizes are tilings in an unknown unit. The frames are an animation: in stock, the
+grey of `foam01` and `foam02` correlates at 0.95 pixel by pixel, `foam01` and `foam03` at
+0.72, `foam01` and `foam07` at 0.03 (computed from the decoded images, 2026-12-13): each
+frame moves the pattern on a little, so crossfading neighbours plays smoothly. Mean grey
+of `foam01` 0.62, standard deviation 0.23.
 
 | Property | Type | Values |
 |---|---|---|

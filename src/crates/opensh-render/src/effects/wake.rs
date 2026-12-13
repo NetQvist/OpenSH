@@ -50,7 +50,8 @@ const KELVIN_SCALE: f32 = 0.04;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct WakeUniforms {
-    /// x: wake count (0 = no wakes: the shader skips every wake term), y: 1 = Kelvin waves.
+    /// x: wake count (0 = no wakes: the shader skips every wake term), y: 1 = Kelvin waves,
+    /// z: patch count, w: the foam animation's clock ([`foam_clock`]).
     pub params: [f32; 4],
     /// Four vec4 per wake, see [`pack`].
     pub wakes: [[f32; 4]; 4 * MAX_WAKES],
@@ -131,10 +132,11 @@ fn speed_factor(speed: f32) -> f32 {
 }
 
 /// Half width (m) of the trail at age `a` (s), `d` metres behind the stern. A surface
-/// hull's strip starts about one and a half beams wide and spreads by about another 0.6
-/// beam (at most 5.4 m) over its white life: observed at flank on a straight run, the trail
-/// is narrow, about the hull's beam, and barely spreads (the owner's screenshots,
-/// 2026-12-13); in a turn it is wider where the after body sweeps across
+/// hull's strip starts about as wide as the band of foam along the hull at the stern (half
+/// width 0.5 beam + 0.7 beam, at most 6.3 m of it) and spreads by about another 0.6 beam
+/// (at most 5.4 m) over its white life: observed in the original stock game at 16–17 kn,
+/// the band runs on past the stern into a trail about as wide as the band there, barely
+/// spreading while white (`notes/observed/presentation/wake.md`); in a turn it is wider where the after body sweeps across
 /// ([`sweep_width`]). Once the white has gone the pale band goes on spreading, 0.6 beam
 /// (each side) per strip time: the old arcs of a turn lie as wide faint bands (observed
 /// 2026-12-13, `notes/observed/presentation/wake.md`).
@@ -145,7 +147,7 @@ pub(crate) fn trail_half_width(w: &OwnedWake, a: f32, d: f32) -> f32 {
             let f = a.max(0.0) / strip_time(w.length);
             0.5 * w.beam
                 + w.beam.min(9.0)
-                    * (0.25 + 0.35 * (1.0 - (-f / 0.5).exp()) + 0.6 * (f - 1.0).max(0.0))
+                    * (0.7 + 0.35 * (1.0 - (-f / 0.5).exp()) + 0.6 * (f - 1.0).max(0.0))
         }
         WakeKind::Submerged { .. } => 0.5 * w.beam * (1.5 + 1.2 * (d / w.length).powf(0.4)),
         WakeKind::Bubbles { .. } => 0.4 + 0.12 * d.sqrt(),
@@ -153,9 +155,10 @@ pub(crate) fn trail_half_width(w: &OwnedWake, a: f32, d: f32) -> f32 {
 }
 
 /// Trail intensity at age `a` (s) where the hull passed at `speed` (m/s): for a surface
-/// hull about 0 … 1.3, white foam above about 0.1, fading over the strip time, most of it
-/// in the first half (`(1 − f)^2.5`: observed at flank on a straight run, the white fades
-/// into the sea within 1.5 to 2 hull lengths, the owner's screenshots, 2026-12-13), then a
+/// hull about 0 … 1.3, white foam above about 0.1, fading over the strip time (`(1 −
+/// f)^1.5`: observed at flank on a straight run, white for 1.5 to 2 hull lengths, fading
+/// out smoothly, the cut foam breaking into patches as it thins; it was `^2.5`, which left
+/// the trail short and plain beside the original's), then a
 /// pale band ([`PALE_BAND`], broad and plain in a turn, faint on a straight run:
 /// [`pale_share`]) fading out by the lifetime; for submerged hulls and bubbles see the
 /// shader.
@@ -164,7 +167,7 @@ pub(crate) fn trail_intensity(w: &OwnedWake, a: f32, speed: f32, curl: f32) -> f
     match w.kind {
         WakeKind::Hull => {
             let f = a / strip_time(w.length);
-            let white = (1.0 - f).max(0.0).powf(2.5);
+            let white = (1.0 - f).max(0.0).powf(1.5);
             let pale =
                 PALE_BAND * pale_share(curl) * (1.0 - smoothstep(2.0, HULL_LIFETIME_STRIPS, f));
             foam_opacity(speed) * white.max(pale)
@@ -498,6 +501,13 @@ fn along(time: f64, age: f32, speed: f32) -> f32 {
     ((time - f64::from(age)).rem_euclid(3600.0) as f32) * speed.max(1.0)
 }
 
+/// The foam animation's clock (s): the effects time wrapped every hour (the layers' frame
+/// rates and drifts fit whole loops and tiles into an hour, `ocean.wgsl`, so the wrap does
+/// not show).
+pub(crate) fn foam_clock(time: f64) -> f32 {
+    time.rem_euclid(3600.0) as f32
+}
+
 /// Packs the wakes for the shader, relative to `camera` (render frame) at simulation
 /// `time`. Wakes are taken nearest first until [`MAX_WAKES`] or the point budget is used.
 /// `kelvin` switches the wave pattern. Returns the uniforms and the number of wakes packed.
@@ -600,7 +610,12 @@ pub(crate) fn pack(
             count += 1;
         }
     }
-    u.params = [count as f32, if kelvin { 1.0 } else { 0.0 }, 0.0, 0.0];
+    u.params = [
+        count as f32,
+        if kelvin { 1.0 } else { 0.0 },
+        0.0,
+        foam_clock(time),
+    ];
     (u, count as u32)
 }
 
@@ -729,7 +744,7 @@ fn hull_wash(
             size,
             SpriteLayer::Spray,
         );
-        p.albedo = Vec3::splat(0.85);
+        p.albedo = Vec3::splat(0.95);
         p.opacity = 0.35 * strength * smoothstep(0.0, 0.08, a) * (1.0 - smoothstep(0.4, 1.0, a));
         p.forward = 0.6;
         p.extinction = 0.1;
@@ -745,6 +760,9 @@ const BURST_LIFE: f32 = 2.0;
 /// starts throwing spray, and where the burst is full. *Guess*, fitted to the owner's
 /// screenshots (2026-12-13): bursts as the bow meets a crest in a light to moderate sea.
 const BURST_RISE: (f32, f32) = (0.25, 0.7);
+/// Share of a bow burst's puffs that are dense clumps of white water (the rest thin mist).
+/// *Our fit* to the owner's screenshots of the original: the burst reads as white water.
+const BURST_CLUMPS: f32 = 0.65;
 
 /// Bursts of spray at the stem as the bow drives into a wave crest (observed: the owner,
 /// 2026-12-13, screenshots at flank in a light to moderate sea): a cloud of soft white mist
@@ -783,7 +801,7 @@ fn bow_bursts(
         / 3.0;
     // The faster the hull, the harder it meets the crest.
     let drive = smoothstep(2.0, 7.0, v) * strength;
-    let (interval, count) = (0.025 / rate, (BURST_LIFE * rate / 0.025).ceil() as u32 + 1);
+    let (interval, count) = (0.012 / rate, (BURST_LIFE * rate / 0.012).ceil() as u32 + 1);
     let width = w.beam.min(9.0);
     for (k, a) in emitted(time, interval, BURST_LIFE, count) {
         let r = |j| rand3(seed ^ 0x6275_7273, k, j);
@@ -799,16 +817,34 @@ fn bow_bursts(
         let up = (2.0 + 2.0 * r(1)) * (1.0 - (-3.0 * t).exp()) - 0.8 * t * t;
         let out = (r(0) - 0.5) * 2.0 * width * (0.3 + 0.9 * t);
         let xz = thrown + side * out - fwd * (0.04 * l * r(2));
-        let size = (1.0 + 1.5 * r(3)) * (0.6 + 1.6 * t) * (width / 6.0).clamp(0.6, 1.5);
+        // Most puffs are dense clumps of white water, small and nearly opaque (a thin, large
+        // puff over the dark sea reads as grey smoke under an overcast sky); the rest a
+        // thinner mist round them, growing as it drifts.
+        let clump = r(6) < BURST_CLUMPS;
+        let scale = (width / 6.0).clamp(0.6, 1.5);
+        let size = if clump {
+            (0.25 + 0.5 * r(3)) * (0.8 + 0.6 * t) * scale
+        } else {
+            (0.9 + 1.2 * r(3)) * (0.6 + 1.4 * t) * scale
+        };
         let mut p = Particle::new(
             Vec3::new(xz.x, surface(xz.x, xz.y) + 0.3 + up.max(0.0), xz.y),
             size,
             SpriteLayer::Spray,
         );
-        p.albedo = Vec3::splat(0.92);
-        p.opacity = 0.65 * gate * smoothstep(0.0, 0.1, t) * (1.0 - smoothstep(0.4, 1.0, t));
-        p.forward = 0.6;
-        p.extinction = 0.05;
+        p.albedo = Vec3::splat(if clump { 1.0 } else { 0.95 });
+        let peak = if clump { 0.8 } else { 0.35 };
+        // (The clumps fall back sooner than the mist drifts off.)
+        let fade = if clump {
+            1.0 - smoothstep(0.3, 0.75, t)
+        } else {
+            1.0 - smoothstep(0.4, 1.0, t)
+        };
+        p.opacity = peak * gate * smoothstep(0.0, 0.08, t) * fade;
+        p.forward = if clump { 0.3 } else { 0.6 };
+        // White water scatters light on rather than absorbing it: hardly any shadow on
+        // the rest of the burst.
+        p.extinction = 0.02;
         p.rotation = TAU * r(5);
         emit(6 << 32 | u64::from(k), p);
     }
@@ -839,8 +875,9 @@ mod tests {
         let w = hull(8.0);
         let t = strip_time(w.length);
         assert!(trail_half_width(&w, 0.0, 0.0) < trail_half_width(&w, t, 500.0));
-        // About one and a half beams wide at the stern, about two at the end of the strip.
-        assert!((trail_half_width(&w, 0.0, 0.0) - 0.75 * w.beam).abs() < 1e-4);
+        // About as wide as the band of foam along the hull at the stern (2.4 beams), about
+        // three at the end of the strip.
+        assert!((trail_half_width(&w, 0.0, 0.0) - 1.2 * w.beam).abs() < 1e-4);
         assert!(trail_half_width(&w, t, 0.0) < 1.9 * w.beam);
         // White at the stern of a fast hull, fading over the strip time, then a broad pale
         // band spreading and fading out by the lifetime.
@@ -854,8 +891,10 @@ mod tests {
         let straight = trail_intensity(&w, 1.2 * t, w.speed, 0.0);
         assert!(straight < 0.4 * pale, "{straight}");
         assert!(trail_intensity(&w, 0.25 * t, w.speed, 0.0) > 0.4);
-        // The white has faded by about half the strip time (two hull lengths at flank).
-        assert!(trail_intensity(&w, 0.5 * t, w.speed, 0.0) < 0.3);
+        // The white has faded by about three quarters of the strip time (three hull lengths
+        // at flank), half of it gone by half the strip time.
+        assert!(trail_intensity(&w, 0.5 * t, w.speed, 0.0) < 0.5);
+        assert!(trail_intensity(&w, 0.75 * t, w.speed, 0.0) < 0.2);
         assert!(trail_half_width(&w, 3.0 * t, 0.0) > trail_half_width(&w, t, 0.0) + w.beam);
         // Slow: fainter.
         assert!(
@@ -1344,6 +1383,8 @@ mod tests {
             .map(|p| (Vec2::new(p.pos.x, p.pos.z) - bow).dot(side).abs())
             .fold(0.0f32, f32::max);
         assert!(spread > 0.5 * w.beam, "{spread}");
-        assert!(ps.iter().all(|p| p.opacity <= 0.7));
+        // Dense clumps of white water and thin mist, none of it a solid sheet.
+        assert!(ps.iter().all(|p| p.opacity <= 0.9));
+        assert!(ps.iter().any(|p| p.opacity < 0.4) && ps.iter().any(|p| p.opacity > 0.5));
     }
 }

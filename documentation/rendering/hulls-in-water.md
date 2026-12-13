@@ -28,26 +28,39 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   + 0.02 L` (a steep outer face, so the cut foam on it reads as a broad white band from near
   the water; observed in the original stock game at 16–17 kn: the water heaped along the
   fore body, the saddle tanks partly awash, `notes/observed/presentation/wake.md`), a
-  trough along the after body (−0.6 `A`, 0.3 … 0.92 L), the stern wave (0.5 `A`, its crest one crest length
+  trough along the after body (−0.45 `A`, 0.3 … 0.92 L; −0.6 bared the hull's dark
+  bottom below the saddle tanks along the whole after body), the stern wave (0.5 `A`, its crest one crest length
   behind the stern so it rises from the transom) and diverging crests from
   the shoulders (0.44 and 0.32 `A`) at the Kelvin slope; the map holds nothing more than
   2 % of the length ahead of the stem beyond the bow wave's own rise (unit test). The
-  height `A` (`hullwater::bow_wave_height`) is a share (0.8, *our fit* to the owner's
-  screenshots of the original at 16–17 kn; it was 0.33) of the highest bow
+  height `A` (`hullwater::bow_wave_height`) is a share (1.0, *our fit* to the owner's
+  screenshots of the original at 16–17 kn, the water heaped to about the saddle tanks'
+  top along the fore body; it was 0.8) of the highest bow
   wave on the stem, `2.2 tan α · U²/g / (1 + F_D)` (Noblesse, Hendrix, Faul and Slutsky,
   J. Ship Research 50, 2006; `α` the waterline's half entrance angle, `beam / (0.6 L)`,
   `F_D = U / √(g D)` the draught Froude number with the draught estimated as 0.45 beam,
   0.8 … 9 m), divided past hull speed by `1 + ((F_L − 0.5) / 0.4)²` (`F_L = U / √(g L)`:
   a light fast craft rides over its waves). It was `0.5 · U²/2g` times a size factor,
-  which heaped a 33 m motor boat at 35 kn into a 9 m mound. The share saturates towards 0.9 m (`0.9 tanh(a / 0.9)`, *our fit*: the
+  which heaped a 33 m motor boat at 35 kn into a 9 m mound. The share saturates towards 1.0 m (`tanh(a / 1 m)`, *our fit*: the
   original's big ships keep a low bow wave at speed) before the fall-off past hull speed.
-  Results: 33 m craft at 35 kn about 0.35 m, destroyer at 30 kn about 0.9 m, merchant at
-  10 kn about 0.6 m and a 67 m boat at 17 kn about 0.6 m. Bounds (unit test `bow_wave_height_stays_within_its_froude_bounds`): the
+  Results: 33 m craft at 35 kn about 0.4 m, destroyer at 30 kn about 1.0 m, merchant at
+  10 kn about 0.7 m and a 67 m boat at 16 kn about 0.7 m. Bounds (unit test `bow_wave_height_stays_within_its_froude_bounds`): the
   highest and lowest water round a hull stay within 1.0 m below `F_L` 0.3, 1.2 m up to
   0.55 and 0.7 m beyond. Crests along the hull are at least 4 m long (`MIN_FEATURE`) and
   the diverging crests at least 2 m wide, so the 0.6 … 1.6 m texels of the map and the
   ocean's mesh hold them. The foam
   and spray of the bow band and the stern trail stay with the wake (Effects).
+- **White water on the heap.** Foam where the water is heaped along the fore body
+  (`smoothstep(0.12, 0.45, bow / A)`: from the stem to about 0.4 L, fading outboard with
+  the heap) and on the stern wave's top. Its outer face looks towards a camera near the
+  water, so the white along the fore body shows from water level (observed in the original
+  stock game at 16–17 kn, `notes/observed/presentation/wake.md`); the band of foam beside the
+  hull is the wake's (Effects).
+- **Placement.** The model's origin is the surfaced waterline (the sim's surfaced draught is
+  the model's keel, `documentation/simulation/depth.md`) and the renderer draws the hull where
+  the game puts it: no draught offset of its own. Seen beside the original the boat's
+  freeboard amidships matches; the difference was the water heaped along the fore body and
+  the trough aft (above).
 - **Surfacing.** While the boat rises within 6 m of the surface the water wells up over the
   hull (up to 0.6 m at 1 m/s rise) and turns pale, the first foam showing as the casing
   nears the top. After the deck breaks the surface: a sheet of water over the casing

@@ -53,7 +53,8 @@ struct Ocean {
 // polyline of trail points per wake, all relative to the camera.
 struct Wakes {
     // x: wake count (0 = none: every wake term is skipped), y: 1 = Kelvin waves, z: patch
-    // count (sinking ships: waterline foam, boils, oil slicks; src/sinking.rs).
+    // count (sinking ships: waterline foam, boils, oil slicks; src/sinking.rs), w: effects
+    // time (s, wrapped every hour) for the foam animation.
     params: vec4<f32>,
     // Per wake: [0] bow (x, z), forward (x, z); [1] speed, length, beam, kind (0 hull,
     // 1 submerged, 2 bubbles, 3 a torpedo's surface strip); [2] Kelvin amplitude, Kelvin
@@ -69,8 +70,9 @@ struct Wakes {
     patches: array<vec4<f32>, 48>,
 };
 @group(1) @binding(4) var<uniform> wakes: Wakes;
-// Foam pattern for wakes (procedural, or a foam texture from the data); tiles in the world.
-@group(1) @binding(5) var foam_tex: texture_2d<f32>;
+// Foam pattern for wakes: the frames of the data's foam animation (or one procedural
+// frame), one per layer; tiles in the world.
+@group(1) @binding(5) var foam_tex: texture_2d_array<f32>;
 // Hulls in the water (src/hullwater.rs, documentation/rendering/hulls-in-water.md "Hulls in the water"):
 // height (m), foam, aerated water round the hulls near the camera.
 @group(1) @binding(6) var hull_map_tex: texture_2d<f32>;
@@ -128,6 +130,22 @@ const GLINT_MAX: f32 = 30000.0;
 // water under it.
 const WAKE_FOAM_TILE: f32 = 9.0;
 const AERATED_ALBEDO: vec3<f32> = vec3<f32>(0.025, 0.075, 0.080);
+// Share of the water body's light taken by brightness alone, not tint (the look's colours
+// are already the colours seen; *our fit* to the original's grey-teal sea).
+const BODY_NEUTRAL_LIGHT: f32 = 0.8;
+// Share of the dark body colour looking straight down (*our fit* to the owner's
+// screenshots of the original under overcast, the near water about a third of the horizon
+// sky's brightness; it was 1).
+const STEEP_DARK: f32 = 0.35;
+// Light scattered out of the water body relative to the look's colours (*our fit*: the
+// owner's overcast screenshots of the original and the agent's daylight series,
+// 2026-12-13, show the near sea about 0.15 of the horizon sky's linear brightness; the
+// look alone gave about 0.1). The light the water scatters back up, the subsurface term
+// of the Sea of Thieves talk (Ang, SIGGRAPH 2018), lumped into the body.
+const BODY_GAIN: f32 = 1.6;
+// Wake foam seen towards grazing is at least this bright relative to the sky it hides
+// (*our fit* to the original's white along a hull seen from near the water).
+const WAKE_FOAM_OVER_SKY: f32 = 1.25;
 const GRAVITY: f32 = 9.81;
 // Scale of the turned copy of the smallest cascade (ocean::DETAIL_SCALE).
 const DETAIL_SCALE: f32 = 0.77;
@@ -343,6 +361,50 @@ fn kelvin_slope(x: f32, y: f32, k0: f32, amp: f32, hull_len: f32, range: f32, fo
     return slope;
 }
 
+// Wake foam layers (documentation/rendering/effects.md "Cut foam"; the data's wake strips,
+// notes/formats/val.md `ShipWake`): tile sizes relative to the first layer's
+// WAKE_FOAM_TILE (the data's layer sizes 2.0, 2.5, 1.5, 3.0), frame rates (frames a
+// second, `Layer1..4Speed`) and slow world drifts (tiles a second: the data's texture
+// scroll at full speed times 0.35, rounded so an hour holds whole tiles and the wrap of
+// the clock is seamless; our choice of direction, the strip's frame is not known).
+const FOAM_LAYER_SIZE: vec4<f32> = vec4<f32>(1.0, 1.25, 0.75, 1.5);
+const FOAM_LAYER_RATE: vec4<f32> = vec4<f32>(12.0, 9.0, 10.0, 11.0);
+const FOAM_DRIFT_1: vec2<f32> = vec2<f32>(-0.025, -0.0525);
+const FOAM_DRIFT_2: vec2<f32> = vec2<f32>(0.035, -0.0625);
+const FOAM_DRIFT_3: vec2<f32> = vec2<f32>(0.025, -0.055);
+const FOAM_DRIFT_4: vec2<f32> = vec2<f32>(-0.035, -0.045);
+
+// One layer of the animated foam at texture coordinate `uv` (tiles; `ddx`, `ddy` its
+// screen derivatives): the frame `rate` frames a second into the loop, crossfaded into the
+// next (the data's frames change little from one to the next), as the pattern 0 … 1 (mean
+// of RGB times alpha). Explicit gradients: callable in non-uniform control flow.
+fn foam_layer(uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>, rate: f32) -> f32 {
+    let n = textureNumLayers(foam_tex);
+    let f = wakes.params.w * rate;
+    let i = u32(floor(f));
+    let w = f - floor(f);
+    let a = textureSampleGrad(foam_tex, ocean_samp, uv, i % n, ddx, ddy);
+    let b = textureSampleGrad(foam_tex, ocean_samp, uv, (i + 1u) % n, ddx, ddy);
+    return mix(dot(a.rgb, vec3<f32>(1.0 / 3.0)) * a.a, dot(b.rgb, vec3<f32>(1.0 / 3.0)) * b.a, w);
+}
+
+// Layers 2 to 4 of the wake foam at world-anchored base coordinate `base` (cascade
+// texture coordinate of the smallest patch; `patch_tiles` the patch's size in the first
+// layer's tiles): each its own whole number of tiles per patch (seamless where the
+// cascade's offset wraps), turned or mirrored by a lattice symmetry and shifted, so the
+// layers do not line up.
+fn foam_layers_234(base: vec2<f32>, dbx: vec2<f32>, dby: vec2<f32>, patch_tiles: f32) -> vec3<f32> {
+    let t = wakes.params.w;
+    let r = max(vec3<f32>(1.0), round(vec3<f32>(patch_tiles) / FOAM_LAYER_SIZE.yzw));
+    let q2 = vec2<f32>(base.y, -base.x) * r.x;
+    let q3 = vec2<f32>(-base.x, base.y) * r.y;
+    let q4 = vec2<f32>(-base.y, -base.x) * r.z;
+    let l2 = foam_layer(q2 + vec2<f32>(0.37, 0.61) + fract(FOAM_DRIFT_2 * t), vec2<f32>(dbx.y, -dbx.x) * r.x, vec2<f32>(dby.y, -dby.x) * r.x, FOAM_LAYER_RATE.y);
+    let l3 = foam_layer(q3 + vec2<f32>(0.71, 0.13) + fract(FOAM_DRIFT_3 * t), vec2<f32>(-dbx.x, dbx.y) * r.y, vec2<f32>(-dby.x, dby.y) * r.y, FOAM_LAYER_RATE.z);
+    let l4 = foam_layer(q4 + vec2<f32>(0.19, 0.83) + fract(FOAM_DRIFT_4 * t), vec2<f32>(-dbx.y, -dbx.x) * r.z, vec2<f32>(-dby.y, -dby.x) * r.z, FOAM_LAYER_RATE.w);
+    return vec3<f32>(l2, l3, l4);
+}
+
 // Value noise (not tiling) for streaks in wake foam.
 fn wake_value_noise(q: vec2<f32>) -> f32 {
     let i = vec2<i32>(floor(q));
@@ -433,7 +495,9 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
                 + mix(0.75, 0.3, flank) * smoothstep(0.0, mix(0.15, 0.06, flank) * hull_len, xp);
             // (The extra 0.3 m grows in with the entry too: a short hull, a periscope's
             // feather, starts as a V at its stem, not a square-fronted strip.)
-            let margin = min(beam, 9.0) * (0.45 + mix(0.4, 0.7, flank) * along) * entry * (0.4 + 0.6 * min(c.z, 1.0)) + 0.3 * entry;
+            // (At flank about 0.9 beam each side by the tower, 1.35 beams at the stern: the
+            // sheet observed at 16–17 kn, broken into patches over its outer part.)
+            let margin = min(beam, 9.0) * (mix(0.45, 0.55, flank) + mix(0.4, 0.8, flank) * along) * entry * (0.4 + 0.6 * min(c.z, 1.0)) + 0.3 * entry;
             // From the centre line out (the hull hides the inside): no strip of open water
             // between the hull and its foam whatever the hull's exact waterline.
             let off = max(ay - hb, 0.0);
@@ -442,6 +506,8 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             let edge = off / (margin * max(ragged, 0.3));
             // Brightest at the bow shoulders, then along the sides.
             let shoulder = (along - 0.15) / 0.12;
+            // The strength falls off over most of the width: dense white at the hull, the
+            // cut foam breaking into patches and holes outward.
             var bow = (1.0 - smoothstep(0.15, 1.0, edge))
                 * (0.8 + 0.3 * exp(-shoulder * shoulder) + 0.1 * along);
             // Solid white only in a thin rim at the waterline; outside it streaks and the
@@ -542,7 +608,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
                     // wash between the two rims of hull foam).
                     best = max(
                         best,
-                        intensity * (1.0 - smoothstep(0.15, 1.25, rel))
+                        intensity * (1.0 - smoothstep(0.45, 1.25, rel))
                             * (0.85 + 0.15 * smoothstep(0.0, 0.7, rel)),
                     );
                 } else {
@@ -567,7 +633,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             // patches of white); the pale band's streaks fainter.
             let streaks = smoothstep(0.25, 0.8, trail_streak);
             let laced = mix(0.55 + 0.5 * streaks, 0.45 + 0.65 * streaks, smoothstep(0.35, 0.8, best));
-            out.foam = max(out.foam, min(0.85 * best * laced, 1.1));
+            out.foam = max(out.foam, min(best * laced, 1.2));
             out.streaky = max(out.streaky, smoothstep(0.02, 0.2, best));
             out.aerated = max(out.aerated, 0.5 * min(best, 1.0));
             out.slick = max(out.slick, min(best * 4.0, 1.0));
@@ -761,22 +827,26 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let foam_pattern = 0.5 * foam_octave(small, 48, in.ref_xz, footprint)
         + 0.3 * foam_octave(small, 16, in.ref_xz, footprint)
         + 0.2 * foam_octave(mid, 32, in.ref_xz, footprint);
-    // Wake foam pattern, tiling with the smallest cascade's patch (world-anchored).
-    let foam_repeats = max(1.0, round(1.0 / (ocean.cascades[small].x * WAKE_FOAM_TILE)));
-    let foam_texel = textureSample(foam_tex, ocean_samp, cascade_uv(small, in.ref_xz) * foam_repeats);
+    // Wake foam pattern, tiling with the smallest cascade's patch (world-anchored): the
+    // first layer of the animated foam (the others only where there is wake foam, below).
+    let foam_patch_tiles = 1.0 / (ocean.cascades[small].x * WAKE_FOAM_TILE);
+    let foam_repeats = max(1.0, round(foam_patch_tiles));
+    let foam_base = cascade_uv(small, in.ref_xz);
+    let foam_dbx = dpdx(foam_base);
+    let foam_dby = dpdy(foam_base);
     var wake = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0);
     let footprint_max = max(length(dpdx(in.ref_xz)), length(dpdy(in.ref_xz)));
-    let wake_pattern = dot(foam_texel.rgb, vec3<f32>(1.0 / 3.0)) * foam_texel.a;
-    // A second layer of the foam texture, larger (the data's layer sizes 2.0 and 2.5) and
-    // turned, for the crisp hull foam; and how far the texture is below the pixel there.
-    let foam_uv2 = cascade_uv(small, in.ref_xz) * foam_repeats * 0.8;
-    let foam_texel2 = textureSample(foam_tex, ocean_samp, vec2<f32>(0.8 * foam_uv2.x - 0.6 * foam_uv2.y, 0.6 * foam_uv2.x + 0.8 * foam_uv2.y) + vec2<f32>(0.37, 0.61));
-    let wake_pattern2 = dot(foam_texel2.rgb, vec3<f32>(1.0 / 3.0)) * foam_texel2.a;
-    let wake_sheet = 0.6 * wake_pattern + 0.4 * wake_pattern2;
-    let wake_aa = 0.04 + 0.75 * fwidth(wake_sheet);
+    let wake_pattern = foam_layer(
+        foam_base * foam_repeats + fract(FOAM_DRIFT_1 * wakes.params.w),
+        foam_dbx * foam_repeats,
+        foam_dby * foam_repeats,
+        FOAM_LAYER_RATE.x,
+    );
+    // (The cut's smoothing from the first layer's screen derivatives, in uniform flow.)
+    let wake_aa = 0.04 + 0.75 * fwidth(wake_pattern);
     // (the texture's mips soften the cut first; the mean cover takes over once its
     // patches, about a sixteenth of the tile, are below the pixel)
-    let wake_far = smoothstep(1.0, 4.0, max(length(dpdx(in.ref_xz)), length(dpdy(in.ref_xz))) * 16.0 / WAKE_FOAM_TILE);
+    let wake_far = smoothstep(1.0, 4.0, footprint_max * 16.0 / WAKE_FOAM_TILE);
     var wake_patches = 0.5;
     if wakes.params.x > 0.5 {
         // Large patches of thicker and thinner foam (tens of metres).
@@ -905,8 +975,18 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if sun_up > 0.0 {
         shade = clamp(1.0 + 2.0 * (dot(n, l) - l.y), 0.7, 1.3);
     }
-    let albedo = mix(ocean.look[1].rgb, ocean.look[0].rgb, 1.0 - n_dot_v * n_dot_v) * shade;
-    let body = albedo / PI * (e_sun * sun_up + e_moon * max(lm.y, 0.0) + e_sky)
+    // (Looking steeply down the water keeps most of the light colour: the original's sea
+    // close below the camera is grey-teal, not dark; the dark colour is mostly for faces
+    // turned from the light.)
+    let albedo = mix(ocean.look[1].rgb, ocean.look[0].rgb, 1.0 - STEEP_DARK * n_dot_v * n_dot_v) * shade;
+    // The look's colours are the colours seen (the original's water, relative to its
+    // haze), so they are lit mostly by the light's brightness, little by its tint: lit by
+    // the bluish sky of an overcast day they turned navy instead of the observed grey-teal
+    // (observed by an agent playing the original stock game, 2026-12-13: overcast, the sea
+    // grey-teal near the camera; at sunset the sea stays dusky blue under an orange sun).
+    let e_body = e_sun * sun_up + e_moon * max(lm.y, 0.0) + e_sky;
+    let e_grey = vec3<f32>(dot(e_body, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let body = BODY_GAIN * albedo / PI * mix(e_body, e_grey, BODY_NEUTRAL_LIGHT)
         * (1.0 - 0.85 * sea_patch.oil);
     let crest = clamp(disp.y / max(2.0 * ocean.surface.w, 0.05), 0.0, 1.0);
     let towards_sun = pow(clamp(dot(-v, l), 0.0, 1.0), 4.0);
@@ -951,6 +1031,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // original stock game, notes/observed/presentation/wake.md). Two layers of the
         // texture at different scales and turns break up its tiling; where its patches are
         // finer than the pixel the cut softens into the mean cover.
+        // The four layers of the data's animated foam, mixed (dominated by the first, the
+        // others breaking up its tiling and keeping it moving).
+        let layers = foam_layers_234(foam_base, foam_dbx, foam_dby, foam_patch_tiles);
+        let wake_sheet = 0.5 + 1.3 * (0.45 * pattern + 0.25 * layers.x + 0.15 * layers.y + 0.15 * layers.z - 0.5);
         let cut = 1.05 - 0.95 * clamp(wake.foam * (0.8 + 0.4 * wake_patches), 0.0, 1.2);
         let crisp = smoothstep(cut - wake_aa, cut + wake_aa, wake_sheet);
         let mean_cover = clamp(1.6 * (1.0 - cut) - 0.1, 0.0, 1.0);
@@ -965,8 +1049,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             open_sun = wx_cloud_shadow(surface_pos, l);
         }
         let e_foam = frame.sun_color.rgb * max(shadow, 0.55 * open_sun);
-        let wake_light = FOAM_ALBEDO * (0.75 + 0.25 * pattern) / PI
+        var wake_light = FOAM_ALBEDO * (0.75 + 0.25 * pattern) / PI
             * (e_foam * max(dot(n, l), 0.0) + e_sky);
+        // Towards grazing views the bare sea mirrors the bright horizon about as brightly as
+        // diffuse foam is lit, and the white along a hull seen from near the water vanished.
+        // Foam is a rough, standing layer that catches that low sky light too: at least a
+        // little brighter than the sky it replaces (the original's foam reads white beside
+        // the hull from near the water: notes/observed/presentation/wake.md, 16–17 kn).
+        wake_light = max(wake_light, WAKE_FOAM_OVER_SKY * sky_r * smoothstep(0.0, 0.6, 1.0 - n_dot_v));
         color = mix(color, wake_light, cover * 0.95);
     }
 

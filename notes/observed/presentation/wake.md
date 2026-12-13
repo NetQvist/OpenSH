@@ -125,7 +125,14 @@ the bow).
 - **Trail**: from astern and above, the foam band runs on past the stern into a white trail
   about as wide as the band there, with the same broken, crisp-edged patches, fading aft.
 - **Sea**: grey-teal near the camera, the far water pale and silvery with the reflected
-  overcast sky, soft broad swells.
+  overcast sky, soft broad swells. Mean screen colours (sRGB, our measurement of the four
+  pictures): the sea near the camera about 39–59, 58–77, 66–84 (R, G, B), the sky just above
+  the horizon about 154–174, 167–185, 180–195; so the near water is about a third of the
+  horizon sky's brightness and greener than the sky (R:G:B about 0.65:0.9:1 against
+  0.85:0.92:1).
+- **From near the water** (the two beam views, the camera a few metres up): the white along
+  the hull is a broad band below the hull in the picture, brighter than the silvery water
+  around it.
 
 ## What it means for OpenSH (our note)
 

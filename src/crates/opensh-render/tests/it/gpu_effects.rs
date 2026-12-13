@@ -277,6 +277,49 @@ fn gpu_effects_wake_foam_texture_replaceable() {
     assert_eq!(procedural, render(&mut r, noon()), "procedural restored");
 }
 
+/// The foam frames play: two frames of different patterns give different pictures a
+/// fraction of a second apart, the same picture for the same time; frames of another size
+/// than the first are refused.
+#[test]
+fn gpu_effects_wake_foam_frames_play() {
+    let Some(mut r) = renderer() else { return };
+    let g = grids();
+    set_sea(&mut r, &g);
+    let frame = |seed: u8| opensh_render::TextureData {
+        label: format!("foam {seed}"),
+        width: 8,
+        height: 8,
+        pixels: (0..64u32)
+            .flat_map(|i| {
+                let v = ((i * 37 + u32::from(seed) * 101) % 256) as u8;
+                [v, v, v, 255]
+            })
+            .collect(),
+        color_space: opensh_render::ColorSpace::Linear,
+    };
+    r.set_wake_foam_frames(&[frame(1), frame(2)]).unwrap();
+    let wakes = [HULL];
+    let mut at = |time: f64| {
+        r.set_effects(Some(&EffectsFrame {
+            time,
+            wakes: &wakes,
+            ..Default::default()
+        }));
+        render(&mut r, noon())
+    };
+    let a = at(10.0);
+    assert_ne!(a, at(10.04), "the foam moves on");
+    assert_eq!(a, at(10.0), "the same time, the same frame");
+    let odd = opensh_render::TextureData {
+        width: 4,
+        height: 4,
+        pixels: vec![255; 64],
+        ..frame(3)
+    };
+    assert!(r.set_wake_foam_frames(&[frame(1), odd]).is_err());
+    r.set_wake_foam_frames(&[]).unwrap();
+}
+
 /// A burning, sinking ship 200 m ahead: no hull drawn, the sea and particles carry it.
 fn ship(t: f32, fires: &[opensh_render::FireSpot]) -> opensh_render::ShipVisual<'_> {
     use opensh_render::{HullBox, ShipLoss, ShipVisual};

@@ -154,8 +154,10 @@ fn gpu_hull_wash_hugs_the_hull_in_a_choppy_sea() {
             assert!(n > 20, "test geometry: {n} samples at {along}");
             let gain = sum / n as f32;
             report.push(format!("{along}/{side}: +{gain:.0}"));
+            // (30: the open sea itself is lighter since the water body follows the
+            // original's grey-teal; the foam is as white as before.)
             assert!(
-                gain > 40.0,
+                gain > 30.0,
                 "open water between hull and foam at {along} L, side {side}: +{gain:.1} ({report:?})"
             );
         }

@@ -34,8 +34,8 @@ pub struct LoadedModel {
     pub sink: Option<SinkParts>,
     /// Data sprites for `--gunfire` (empty otherwise).
     pub gun_sprites: Vec<opensh_app::sinking::DataSprite>,
-    /// The data's wake foam texture for `--wake` (`None`: the renderer's procedural one).
-    pub wake_foam: Option<opensh_render::scene::TextureData>,
+    /// The data's wake foam frames for `--wake` (empty: the renderer's procedural foam).
+    pub wake_foam: Vec<opensh_render::scene::TextureData>,
 }
 
 impl LoadedModel {
@@ -55,7 +55,7 @@ impl LoadedModel {
             ground,
             sink: None,
             gun_sprites: Vec::new(),
-            wake_foam: None,
+            wake_foam: Vec::new(),
         }
     }
 }
@@ -159,7 +159,7 @@ impl ModelLoader {
                 ground: None,
                 sink: Some(parts),
                 gun_sprites: Vec::new(),
-                wake_foam: None,
+                wake_foam: Vec::new(),
             });
         }
         let start = Instant::now();
@@ -192,9 +192,9 @@ impl ModelLoader {
         };
         let wake_foam = if self.wake {
             let data = crate::wake_data::load(&self.vfs, &mut self.cache, path);
-            crate::wake_data::foam_texture(&self.vfs, data.as_ref())
+            crate::wake_data::foam_frames(&self.vfs, data.as_ref())
         } else {
-            None
+            Vec::new()
         };
         Ok(LoadedModel {
             scene,

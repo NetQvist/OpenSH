@@ -409,7 +409,7 @@ impl Args {
                 load: self.screws_load.clamp(0.0, 1.0),
             });
         }
-        sea.wake_foam = loaded.wake_foam.clone();
+        sea.wake_foam = Some(loaded.wake_foam.clone());
         sea.clock = self.time;
         sea
     }

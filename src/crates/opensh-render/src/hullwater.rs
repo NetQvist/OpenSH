@@ -56,10 +56,10 @@ pub const MAP_LEVELS: usize = MAP_SIZE.trailing_zeros() as usize + 1;
 /// Share of the highest bow wave (the run-up on the stem face) the map holds along the fore
 /// body. *Our fit* to the original stock game at 16–17 kn (the water heaped along a Type
 /// VIIC's fore body, its saddle tanks partly awash: `notes/observed/presentation/wake.md`).
-const BOW_SHARE: f32 = 0.8;
+const BOW_SHARE: f32 = 1.0;
 /// The heaped water saturates towards this height (m): the original's big ships keep a low
 /// bow wave at speed (a short curl at the stem, no tall sheet; same note).
-const BOW_MAX: f32 = 0.9;
+const BOW_MAX: f32 = 1.0;
 /// Length Froude number above which the hull starts to rise over its waves (semi-planing)
 /// and the width of the fall-off beyond it.
 const PLANING_FROUDE: f32 = 0.5;
@@ -86,9 +86,9 @@ fn draught_estimate(beam: f32) -> f32 {
 /// (length Froude number `F_L = U / √(g L)` over 0.5) a light, fast hull rides up and its
 /// wave system stops growing; the map's height falls off as `1 / (1 + ((F_L − 0.5) /
 /// 0.4)²)`. Of that the map holds [`BOW_SHARE`], saturating towards [`BOW_MAX`]
-/// (`M tanh(a / M)`, before the fall-off). Results: a boat of 67 m at 17 kn about 0.6 m, a
-/// destroyer at 30 kn about 0.9 m, a fast motor boat of 33 m at 35 kn about 0.35 m, a
-/// merchant at 10 kn about 0.6 m
+/// (`M tanh(a / M)`, before the fall-off). Results: a boat of 67 m at 16 kn about 0.7 m, a
+/// destroyer at 30 kn about 1.0 m, a fast motor boat of 33 m at 35 kn about 0.4 m, a
+/// merchant at 10 kn about 0.7 m
 /// (it was ten times that when the height was a share of `U²/2g` alone).
 pub(crate) fn bow_wave_height(speed: f32, length: f32, beam: f32) -> f32 {
     let u = speed.max(0.0);
@@ -404,7 +404,7 @@ pub(crate) fn hull_sample(h: &HullWater, x: f32, y: f32) -> [f32; 3] {
         // The trough along the sides amidships.
         let trough = if x > 0.3 * l && x < 0.92 * l && outside < 4.0 * b {
             let mid = smoothstep(0.3 * l, 0.45 * l, x) * (1.0 - smoothstep(0.8 * l, 0.92 * l, x));
-            -0.6 * amp * mid * (-outside / (0.9 * b)).exp()
+            -0.45 * amp * mid * (-outside / (0.9 * b)).exp()
         } else {
             0.0
         };
@@ -440,8 +440,10 @@ pub(crate) fn hull_sample(h: &HullWater, x: f32, y: f32) -> [f32; 3] {
         // Nothing far ahead of the stem: the bow wave's own reach is a few metres.
         let ahead = smoothstep(-0.12 * l, -0.02 * l, x);
         height += steady * wave * ahead;
-        // White water on the bow crest and the stern wave's top.
-        let white = (bow / (0.5 * amp + 1e-4) - 0.6).clamp(0.0, 1.0) * ahead
+        // White water on the water heaped along the fore body (its face towards a camera
+        // near the water carries the foam: the original at 16–17 kn, the owner's
+        // screenshots) and on the stern wave's top.
+        let white = smoothstep(0.12, 0.45, bow / (amp + 1e-4)) * ahead
             + 0.4 * (stern / (0.45 * amp + 1e-4) - 0.7).clamp(0.0, 1.0);
         foam = foam.max(steady * white.min(1.0) * smoothstep(1.0, 4.0, u));
     }

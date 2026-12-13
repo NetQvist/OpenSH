@@ -94,11 +94,20 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     and small-scale waves therefore widen the glitter path instead of flickering (after
     Bruneton, Neyret & Holzschuch, "Real-time Realistic Ocean Lighting using Seamless
     Transitions from Geometry to BRDF", 2010);
-  - water body: the water look's dark colour looking straight down, its light colour
-    towards grazing views (mixed by `1 − (n·v)²`), times 0.7–1.3 by the wave faces turned
-    to or from the sun (`1 + 2(n·l − l_y)`: soft broad swells), as diffuse reflectance of
-    sun + sky irradiance, times (1 − F); light through thin wave crests (green, 0.3 of the
-    earlier guess, stronger above the mean height and looking towards the sun);
+  - water body: mostly the water look's light colour, its dark colour mixed in looking
+    straight down (mixed by `1 − 0.35 (n·v)²`, `STEEP_DARK`: the original's sea right below
+    the camera is grey-teal, not dark), times 0.7–1.3 by the wave faces turned to or from
+    the sun (`1 + 2(n·l − l_y)`: soft broad swells), as diffuse reflectance of sun + sky
+    irradiance, times 1.6 (`BODY_GAIN`: the light the water scatters back up, the
+    subsurface term of the Sea of Thieves talk, Ang, SIGGRAPH 2018, lumped into the body),
+    times (1 − F). The look's colours are the colours seen, so the body is lit 80 % by the
+    irradiance's luminance and 20 % by its tint (`BODY_NEUTRAL_LIGHT`): lit by the bluish
+    overcast sky it turned navy instead of grey-teal. Fitted to screenshots of the original
+    stock game under overcast (near water about 0.15 of the horizon sky's linear
+    brightness, R:G:B about 0.65:0.9:1; `notes/observed/presentation/wake.md`, "Sea") and
+    checked against the agent's daylight series (clear, low sun, night: the sea stays
+    teal to dusky blue under an orange sun); light through thin wave crests (green, 0.3 of
+    the earlier guess, stronger above the mean height and looking towards the sun);
   - whitecaps where the Jacobian is below the threshold, broken up by three octaves of
     tiling value noise (faded to their mean where a pixel covers their cells; even a
     whitecap's core stays lacy, and far away about half covered, so no solid white sheets);

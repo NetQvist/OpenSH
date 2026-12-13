@@ -182,7 +182,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let fwd = in.light.z * (1.0 - 0.5 * tex.a);
     let sun_term = mix(wrap, min(hg, 8.0) * 0.5, fwd);
     let e_sun = frame.sun_color.rgb * in.light.x * sun_term * wx_cloud_shadow(in.world, l);
-    let e_sky = PI * frame.sky_color.rgb * in.light.y * (0.65 + 0.35 * n.y)
+    // Spray (sprite layer 1: white water, droplets scattering light many times over) takes
+    // the sky's light from all round, not only from above its sphere normal: lit like the
+    // sphere a camera-facing burst read grey beside the white foam on the sea under an
+    // overcast sky.
+    let spray = select(0.0, 1.0, abs(in.through_layer.w - 1.0) < 0.5);
+    let e_sky = PI * frame.sky_color.rgb * in.light.y * mix(0.65 + 0.35 * n.y, 1.0, spray)
         + PI * frame.ground_color.rgb * 0.3 * max(-n.y, 0.0);
     let detail = 0.45 + tex.r;
     let lit = in.albedo_opacity.rgb / PI * (e_sun + e_sky) * detail;

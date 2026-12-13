@@ -377,8 +377,8 @@ pub struct SeaView {
     ships_set: bool,
     /// The sink's data sprites were handed to the renderer.
     pub sprites_applied: bool,
-    /// The data's wake foam texture, handed to the renderer at the first prepare.
-    pub wake_foam: Option<opensh_render::scene::TextureData>,
+    /// The data's wake foam frames, handed to the renderer at the first prepare.
+    pub wake_foam: Option<Vec<opensh_render::scene::TextureData>>,
     /// Surfacing or diving (`--surfacing`, `--diving`).
     pub transit: Option<Transit>,
     /// The sea deforms round the hull (`--no-hull-water` clears it).
@@ -469,8 +469,8 @@ impl SeaView {
         grids: Option<&SeaGrids>,
     ) -> Result<Prepared> {
         let mut done = Prepared::default();
-        if let Some(foam) = self.wake_foam.take()
-            && let Err(e) = renderer.set_wake_foam_texture(Some(&foam))
+        if let Some(foam) = self.wake_foam.take().filter(|f| !f.is_empty())
+            && let Err(e) = renderer.set_wake_foam_frames(&foam)
         {
             tracing::warn!("wake foam texture: {e}");
         }

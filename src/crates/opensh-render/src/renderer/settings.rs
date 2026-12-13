@@ -201,13 +201,22 @@ impl Renderer {
 
     /// Replaces the foam pattern of wakes with a texture (e.g. a foam texture from the
     /// user's data; it tiles about every 9 m and the mean of RGB × alpha is the pattern), or
-    /// with `None` restores the procedural one.
+    /// with `None` restores the procedural one. One frame: the foam does not play
+    /// ([`Renderer::set_wake_foam_frames`]).
     pub fn set_wake_foam_texture(
         &mut self,
         texture: Option<&TextureData>,
     ) -> Result<(), RenderError> {
+        self.set_wake_foam_frames(texture.map(std::slice::from_ref).unwrap_or_default())
+    }
+
+    /// Replaces the foam pattern of wakes with the frames of its animation (the data's
+    /// `foam01..12`, one size; at most 16 are kept), played at about 10 frames a second in
+    /// four layers (`documentation/rendering/effects.md`, "Cut foam"); empty restores the
+    /// procedural pattern.
+    pub fn set_wake_foam_frames(&mut self, frames: &[TextureData]) -> Result<(), RenderError> {
         self.ocean
-            .set_foam_texture(&self.ctx.device, &self.ctx.queue, texture)
+            .set_foam_frames(&self.ctx.device, &self.ctx.queue, frames)
             .map_err(RenderError::from)
     }
 
