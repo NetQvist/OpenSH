@@ -1,0 +1,666 @@
+//! The game's 3D scene ([`Scene3d`]): world models, land, sky, sea, effects, sinking ships,
+//! combat, propellers, guns, crews, the boat's rooms and the event camera. Each frame
+//! [`Scene3d::advance`] moves it to the shown time, [`Scene3d::build`] hands the renderer
+//! its world, effects and sea, and [`Scene3d::compose`] lights it and picks the camera
+//! (outside or the room) for the frame.
+
+use super::*;
+use crate::interp::UnitPose;
+use crate::view::ViewFrame;
+
+/// Sea cost counters (wall time, summed) for the exit report.
+#[derive(Debug, Default)]
+pub(super) struct SeaStats {
+    pub(super) grids: u32,
+    pub(super) fft: Duration,
+    pub(super) uploads: u32,
+    pub(super) upload: Duration,
+}
+
+/// What a mission's scene starts from ([`Scene3d::new`]).
+pub(super) struct SceneStart {
+    pub(super) world: World,
+    pub(super) land: Option<Land>,
+    pub(super) sky: MissionSky,
+    pub(super) effects: EffectsTracker,
+    pub(super) sea: SeaWorker,
+    pub(super) sea_state: SeaState,
+    /// Debug marker poles from the start (`--markers`).
+    pub(super) markers: bool,
+}
+
+/// The 3D world of one mission.
+pub(super) struct Scene3d {
+    pub(super) world: World,
+    /// Terrain and harbours (`None`: no world data, or `--no-land`).
+    pub(super) land: Option<Land>,
+    /// When the loading screen started waiting for the land.
+    pub(super) land_wait: Option<Instant>,
+    /// Distinct models to load when loading started (the loading screen's progress).
+    pub(super) load_total: Option<usize>,
+    /// Sun, moon, stars and weather.
+    pub(super) sky: MissionSky,
+    /// Wakes, bursts and smoke.
+    pub(super) effects: EffectsTracker,
+    /// Damaged and sinking ships.
+    pub(super) ships: crate::sinking::SinkTracker,
+    /// Gunfire and aircraft effects.
+    pub(super) combat: crate::combat::CombatTracker,
+    /// The newest guns and aircraft tables.
+    pub(super) combat_view: Arc<crate::combat::CombatView>,
+    /// Propeller angles and the simulation time they were advanced to.
+    pub(super) propellers: PropellerPhases,
+    pub(super) propeller_time: Option<f64>,
+    /// The gun mounts' lays and the simulation time they were laid at.
+    pub(super) gun_aims: crate::world::guns::GunAims,
+    /// The player's bridge watch and gun crews.
+    pub(super) crews: crate::world::crew::Crews,
+    pub(super) gun_time: Option<f64>,
+    /// Debug marker poles over submerged boats and torpedoes (Shift+F12).
+    pub(super) markers: bool,
+    /// Rooms whose "no interior" notice was logged (bit 1 command room, 2 radio room).
+    pub(super) interior_notice: u8,
+    /// The boat's rooms (`crate::interior`).
+    pub(super) interiors: crate::interior::Interiors,
+    /// What the stations show, loaded behind the loading screen ([`Game::load_step`]).
+    pub(super) preload: crate::preload::Preload,
+    /// A room to show (`Some(None)`: leave the interior), applied at the next frame (it
+    /// needs the renderer).
+    pub(super) want_interior: Option<Option<crate::interior::Place>>,
+    /// The exposure settings outside, kept while indoors.
+    pub(super) outdoor_exposure: Option<opensh_render::ExposureSettings>,
+    pub(super) instances: Vec<DrawInstance>,
+    pub(super) sea: SeaWorker,
+    pub(super) sea_state: SeaState,
+    pub(super) sea_upload: SeaUpload,
+    pub(super) sea_stats: SeaStats,
+    /// The event camera following the player's torpedoes (`crate::event_cam`).
+    pub(super) event_cam: crate::event_cam::EventCam,
+    /// The `EventCamera` video option (the realism setting can still turn it off).
+    pub(super) event_cam_option: bool,
+    /// The event camera's view of this frame (set before the HUD, completed with the
+    /// world when the main frame does not show it).
+    pub(super) event_cam_view: Option<opensh_render::SecondaryView>,
+    /// The sun is below the night threshold (last frame).
+    pub(super) night: bool,
+}
+
+/// What one frame of the scene is built from.
+pub(super) struct SceneInput<'a> {
+    pub(super) snap: &'a Snapshot,
+    /// The interpolated poses of the shown time.
+    pub(super) poses: &'a [UnitPose],
+    /// The camera of the frame.
+    pub(super) frame: &'a ViewFrame,
+    pub(super) view: &'a View,
+    pub(super) info: &'a MissionInfo,
+    /// Simulation time shown.
+    pub(super) time: f64,
+    /// Wall time since the last frame (`None`: the first frame).
+    pub(super) dt: Option<f32>,
+}
+
+/// What [`Scene3d::build`] leaves for [`Scene3d::compose`] besides its own instances.
+pub(super) struct FrameInputs {
+    /// The world with the own boat a first-person view hides (for the event camera).
+    hidden_world: Option<Vec<DrawInstance>>,
+}
+
+impl Scene3d {
+    /// The scene of a mission start: nothing loaded yet.
+    pub(super) fn new(start: SceneStart) -> Self {
+        Self {
+            world: start.world,
+            land: start.land,
+            land_wait: None,
+            load_total: None,
+            sky: start.sky,
+            effects: start.effects,
+            ships: crate::sinking::SinkTracker::default(),
+            combat: crate::combat::CombatTracker::default(),
+            combat_view: Arc::default(),
+            propellers: PropellerPhases::default(),
+            propeller_time: None,
+            gun_aims: crate::world::guns::GunAims::default(),
+            crews: crate::world::crew::Crews::default(),
+            gun_time: None,
+            markers: start.markers,
+            interior_notice: 0,
+            interiors: crate::interior::Interiors::default(),
+            preload: crate::preload::Preload::default(),
+            want_interior: None,
+            outdoor_exposure: None,
+            instances: Vec::new(),
+            sea: start.sea,
+            sea_state: start.sea_state,
+            sea_upload: SeaUpload::default(),
+            sea_stats: SeaStats::default(),
+            event_cam: crate::event_cam::EventCam::new(true),
+            event_cam_option: true,
+            event_cam_view: None,
+            night: false,
+        }
+    }
+
+    /// Logs the average sea costs.
+    pub(super) fn report_sea(&self) {
+        let s = &self.sea_stats;
+        let avg = |d: Duration, n: u32| d.as_secs_f64() * 1e3 / f64::from(n.max(1));
+        tracing::info!(
+            "sea: {} grid sets, FFT {:.2} ms avg (worker thread); {} uploads, set_ocean {:.2} ms avg (render thread)",
+            s.grids,
+            avg(s.fft, s.grids),
+            s.uploads,
+            avg(s.upload, s.uploads)
+        );
+    }
+
+    /// Frees the scene's GPU resources and clears the renderer's frames (the land, rooms,
+    /// crews, effects, sea and world).
+    pub(super) fn release(mut self, renderer: &mut Renderer) {
+        if let Some(land) = self.land {
+            tracing::info!("{}", land.summary());
+            land.release(renderer);
+        }
+        self.interiors.leave(renderer);
+        self.interiors.unload(renderer);
+        self.crews.release(renderer);
+        if let Some(e) = self.outdoor_exposure.take() {
+            renderer.set_exposure_settings(e);
+        }
+        renderer.set_interior(None);
+        renderer.set_effects(None);
+        renderer.set_ships(None);
+        renderer.set_combat(None);
+        renderer.set_screws(None);
+        renderer.set_launches(None);
+        renderer.set_hull_water(None);
+        renderer.set_terrain(None);
+        renderer.reset_exposure();
+        renderer.set_overlay(None);
+        renderer.set_weather(None);
+        renderer.set_night_sky(None);
+        if let Err(e) = renderer.set_ocean(None) {
+            tracing::warn!("clearing the sea: {e}");
+        }
+        self.world.release(renderer);
+    }
+
+    /// Moves the scene to the shown time `at` (the display clock runs at `rate`):
+    /// torpedoes leaving their tubes, what the crew reacts to (its crowd lines to
+    /// `sound`), the sea's grids.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn advance(
+        &mut self,
+        vfs: &Vfs,
+        snap: &Snapshot,
+        poses: &mut [UnitPose],
+        at: f64,
+        rate: f64,
+        dt: Option<f32>,
+        sound: Option<&mut GameAudio>,
+    ) {
+        // Torpedoes leaving their tubes are drawn coming out of the mouth (`launch`).
+        let launches = self.effects.launches();
+        crate::launch::adjust_poses(launches, at, &snap.units, poses, &self.world);
+        // What the crew reacts to this frame, outside and in the room (`world::crew::cues`).
+        let crew_cues = self.crews.frame_cues(
+            vfs,
+            f64::from(dt.unwrap_or(0.0)),
+            snap,
+            sound.as_deref().map(GameAudio::speech_player),
+        );
+        self.interiors.set_crew_cues(crew_cues);
+        // The crowd lines the crew's graphs said last frame (`PlayPhrase`: the cheer).
+        let mut phrases = self.crews.take_phrases();
+        phrases.extend(self.interiors.take_crew_phrases());
+        if !phrases.is_empty()
+            && let Some(s) = sound
+        {
+            s.say_crowd(&phrases);
+        }
+        // The sea at the shown time: the worker's grids asked ahead, blended (`sea.rs`).
+        if self.sea.present(self.sea_state, at, rate)
+            && let Some(g) = self.sea.latest()
+        {
+            self.sea_stats.grids += 1;
+            self.sea_stats.fft += g.cost;
+        }
+    }
+
+    /// Lays the guns (the one looked from follows the view) and moves the gun cameras with
+    /// them (`world::guns`).
+    pub(super) fn lay_guns(
+        &mut self,
+        view: &mut View,
+        snap: &Snapshot,
+        poses: &[UnitPose],
+        time: f64,
+        wall: Option<f32>,
+    ) {
+        let player = snap.player.as_ref().map(|p| p.id);
+        let sim = self.gun_time.map(|t0| (time - t0).max(0.0));
+        self.gun_time = Some(time);
+        self.gun_aims.update(
+            &self.world,
+            &crate::world::guns::AimInput {
+                units: &snap.units,
+                poses,
+                targets: &self.combat_view.mount_targets,
+                player: crate::world::guns::PlayerAim::of(view, player),
+                sim_seconds: Some(sim.unwrap_or(0.0)),
+                wall_seconds: Some(f64::from(wall.unwrap_or(0.0))),
+            },
+        );
+        if let Some(boat) = player.and_then(|p| snap.units.get(p.index())) {
+            view.stations = self.world.posed_station_eyes(boat, &self.gun_aims);
+        }
+    }
+
+    /// Builds the frame's world: models of units seen for the first time, propellers,
+    /// sinking ships, screws, launches, combat, the draw list (units, weapons, hazards,
+    /// land sites, crews, land), effects and the sea; the renderer gets each part's frame.
+    pub(super) fn build(
+        &mut self,
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        input: &SceneInput<'_>,
+    ) -> FrameInputs {
+        let SceneInput {
+            snap,
+            poses,
+            frame,
+            time,
+            ..
+        } = *input;
+        // Models of units that appeared since (e.g. a new class) load on first sight.
+        let world_perf = crate::perf::scope(crate::perf::Stage::World);
+        let models_tag = crate::memory::scope(crate::memory::Tag::MODELS);
+        self.world.set_focus(Some(frame.origin));
+        self.world.prepare(renderer, vfs, &snap.units);
+        self.world.release_far(renderer, &snap.units);
+        drop(models_tag);
+        if let Some(t0) = self.propeller_time {
+            self.propellers.advance(&snap.units, time - t0);
+        }
+        self.propeller_time = Some(time);
+        // Charges and stores with their models (bombs without one stay combat streaks).
+        // The tables outlive the borrows of `self` below (an `Arc`, not a copy).
+        let combat_view = Arc::clone(&self.combat_view);
+        let weapons = crate::world::weapon_poses(&snap.depth_charges, &combat_view.stores);
+        crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+            self.world.prepare_weapons(renderer, vfs, &weapons)
+        });
+        let wind = self.sea_state.wind.direction * self.sea_state.wind.speed;
+        let (ships, debris) = self.build_ships(renderer, input, wind);
+        let world = &self.world;
+        let props = self.world.prop_discs(&snap.units, poses, frame.origin);
+        let combat = self.combat.build(&crate::combat::CombatInput {
+            time,
+            units: &snap.units,
+            poses,
+            origin: frame.origin,
+            sea: self.sea.latest(),
+            wind,
+            view: &self.combat_view,
+            props: &props,
+            charges: &snap.depth_charges,
+            modelled: &|name| world.weapon_modelled(name),
+        });
+        combat.with_frame(|f| renderer.set_combat(Some(f)));
+        self.world.draw_list(
+            &snap.units,
+            poses,
+            frame,
+            self.sea.latest(),
+            &DrawOptions {
+                markers: self.markers,
+                propellers: &self.propellers,
+                weapons: &weapons,
+                ships: Some(&ships),
+                debris: &debris,
+                guns: Some(&self.gun_aims),
+            },
+            &mut self.instances,
+        );
+        self.draw_more(renderer, vfs, input);
+        // The event camera also sees the own boat hidden in a first-person view.
+        let hidden_world = (frame.hidden.is_some() && self.event_cam.is_open()).then(|| {
+            self.draw_unhidden(
+                input,
+                &DrawOptions {
+                    markers: self.markers,
+                    propellers: &self.propellers,
+                    weapons: &weapons,
+                    ships: Some(&ships),
+                    debris: &debris,
+                    guns: Some(&self.gun_aims),
+                },
+            )
+        });
+        drop(world_perf);
+        self.build_effects(renderer, input, wind);
+        if let Some(g) = self.sea.latest() {
+            let _perf = crate::perf::scope(crate::perf::Stage::Sea);
+            match self.sea_upload.apply(renderer, g, frame.origin) {
+                Ok(d) if !d.is_zero() => {
+                    self.sea_stats.uploads += 1;
+                    self.sea_stats.upload += d;
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("sea upload: {e:#}"),
+            }
+        }
+        FrameInputs { hidden_world }
+    }
+
+    /// Sinking ships (and their debris), screws and torpedo launches for the renderer.
+    fn build_ships(
+        &self,
+        renderer: &mut Renderer,
+        input: &SceneInput<'_>,
+        wind: glam::DVec2,
+    ) -> (
+        crate::sinking::ShipsBuffers,
+        Vec<opensh_render::sinking::DebrisPiece>,
+    ) {
+        let SceneInput {
+            snap,
+            poses,
+            frame,
+            time,
+            ..
+        } = *input;
+        let wind3 = glam::Vec3::new(wind.x as f32, 0.0, wind.y as f32);
+        let world = &self.world;
+        let sink_model = |u: &opensh_sim::snapshot::UnitView| world.sink_model(u);
+        let ships = self.ships.build(&crate::sinking::ShipsInput {
+            time,
+            units: &snap.units,
+            poses,
+            origin: frame.origin,
+            wind: wind3,
+            model: &sink_model,
+        });
+        let debris = ships.debris(self.world.debris_kinds());
+        ships.with_frame(|f| renderer.set_ships(Some(f)));
+        let screws = self.world.screws(
+            &snap.units,
+            poses,
+            frame.origin,
+            &self.propellers,
+            Some(&ships),
+        );
+        renderer.set_screws((!screws.is_empty()).then_some(&opensh_render::ScrewsFrame {
+            time,
+            screws: &screws,
+        }));
+        let launches = self.effects.launches();
+        let launches =
+            crate::launch::visuals(launches, time, &snap.units, poses, frame.origin, world);
+        renderer.set_launches(Some(&opensh_render::LaunchFrame {
+            launches: &launches,
+        }));
+        (ships, debris)
+    }
+
+    /// The frame's world with the own boat a first-person view hides (for the event
+    /// camera): the units and the land.
+    fn draw_unhidden(
+        &self,
+        input: &SceneInput<'_>,
+        options: &DrawOptions<'_>,
+    ) -> Vec<DrawInstance> {
+        let SceneInput {
+            snap, poses, frame, ..
+        } = *input;
+        let all = ViewFrame {
+            hidden: None,
+            ..*frame
+        };
+        let mut world = Vec::new();
+        self.world.draw_list(
+            &snap.units,
+            poses,
+            &all,
+            self.sea.latest(),
+            options,
+            &mut world,
+        );
+        if let Some(land) = self.land.as_ref() {
+            land.draw(frame.origin, &mut world);
+        }
+        world
+    }
+
+    /// The rest of the frame's draw list after the units: mines, nets and survivors, the
+    /// land defences, the player's bridge watch and gun crews, the land.
+    fn draw_more(&mut self, renderer: &mut Renderer, vfs: &Vfs, input: &SceneInput<'_>) {
+        let SceneInput {
+            snap,
+            poses,
+            frame,
+            dt,
+            ..
+        } = *input;
+        // Mines, nets and survivors (`hazards`).
+        crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+            self.world.prepare_hazards(renderer, vfs, &snap.hazards)
+        });
+        self.world
+            .draw_hazards(&snap.hazards, frame, self.sea.latest(), &mut self.instances);
+        // The land defences (`land::SiteModels`).
+        crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+            self.world.prepare_land_sites(renderer, vfs, &snap.land)
+        });
+        self.world
+            .draw_land_sites(&snap.land, frame, &mut self.instances);
+        // The player's bridge watch and gun crews (`world::crew`).
+        self.crews.draw_player(
+            renderer,
+            vfs,
+            &self.world,
+            snap,
+            poses,
+            &self.gun_aims,
+            frame,
+            f64::from(dt.unwrap_or(0.0)),
+            &mut self.instances,
+        );
+        if let Some(land) = self.land.as_mut() {
+            let _tag = crate::memory::scope(crate::memory::Tag::LAND);
+            let _perf = crate::perf::scope(crate::perf::Stage::Land);
+            if let Err(e) = land.update(renderer, frame, UploadCap::FRAME) {
+                tracing::warn!("land: {e:#}");
+            }
+            land.draw(frame.origin, &mut self.instances);
+        }
+    }
+
+    /// Wakes, bursts, smoke and the water on the hulls for the renderer.
+    fn build_effects(
+        &mut self,
+        renderer: &mut Renderer,
+        input: &SceneInput<'_>,
+        wind: glam::DVec2,
+    ) {
+        let SceneInput {
+            snap,
+            poses,
+            frame,
+            view,
+            time,
+            ..
+        } = *input;
+        let world = &self.world;
+        let shape = |u: &opensh_sim::snapshot::UnitView| world.shape(u);
+        let effects_perf = crate::perf::scope(crate::perf::Stage::Effects);
+        let effects_tag = crate::memory::scope(crate::memory::Tag::EFFECTS);
+        let effects = self.effects.build(&EffectsInput {
+            time,
+            units: &snap.units,
+            poses,
+            origin: frame.origin,
+            sea: self.sea.latest(),
+            wind,
+            periscope: snap.player.as_ref().map(|p| (p.id, view.periscope_height)),
+            periscope_head: view.periscope_eye,
+            shape: &shape,
+        });
+        drop(effects_tag);
+        drop(effects_perf);
+        effects.with_frame(|f| renderer.set_effects(Some(f)));
+        renderer.set_hull_water(Some(&opensh_render::HullWaterFrame {
+            hulls: &effects.hulls,
+        }));
+    }
+
+    /// Lights the frame (sky, flares) and picks what it shows: the boat's room when one is
+    /// open (its camera, light and instances, its exposure), else the world; the event
+    /// camera gets the world when the main frame does not show it.
+    pub(super) fn compose(
+        &mut self,
+        renderer: &mut Renderer,
+        input: &SceneInput<'_>,
+        mut built: FrameInputs,
+    ) -> FrameDesc<'_> {
+        let SceneInput {
+            snap,
+            frame,
+            info,
+            time,
+            dt,
+            ..
+        } = *input;
+        let mut lighting = self.sky.apply(renderer, time, frame.origin);
+        crate::combat::light_by_flares(&mut lighting, &self.combat_view, frame.origin);
+        self.night = self.sky.sun().sun_elevation_deg() < crate::game_hud::NIGHT_SUN_ELEVATION;
+        // Indoors: the room's camera, light and instances instead of the world's.
+        let boat = snap
+            .player
+            .as_ref()
+            .and_then(|p| snap.units.get(p.id.index()).filter(|u| u.id == p.id));
+        let indoor = snap.player.as_ref().map(|p| {
+            let t = info.time_at(time);
+            let hours = f64::from(t.hour) + f64::from(t.minute) / 60.0 + t.second / 3600.0;
+            (
+                crate::interior::gauges(p, boat, hours),
+                crate::interior::hull_of(boat),
+            )
+        });
+        let room = match indoor {
+            Some((gauges, hull)) => self.interiors.frame(
+                renderer,
+                &gauges,
+                hull,
+                self.night,
+                dt.unwrap_or(1.0 / 60.0),
+            ),
+            None => None,
+        };
+        // The event camera sees the world even when the main frame does not (a room, or
+        // the own boat hidden in a first-person view).
+        if let Some(mut view) = self.event_cam_view.take()
+            && (room.is_some() || frame.hidden.is_some())
+        {
+            let world = match built.hidden_world.take() {
+                Some(w) => w,
+                None => self.instances.clone(),
+            };
+            view.world = Some(opensh_render::SecondaryWorld {
+                lighting,
+                instances: world,
+            });
+            if let Err(e) = renderer.set_secondary_view(Some(view)) {
+                tracing::warn!("event camera: {e}");
+            }
+        }
+        match room {
+            Some((f, instances)) => {
+                let mut e = renderer.exposure_settings();
+                if self.outdoor_exposure.is_none() {
+                    self.outdoor_exposure = Some(e);
+                }
+                if e.compensation_ev != f.exposure_compensation_ev {
+                    e.compensation_ev = f.exposure_compensation_ev;
+                    renderer.set_exposure_settings(e);
+                }
+                FrameDesc {
+                    camera: f.camera,
+                    lighting: f.lighting,
+                    instances,
+                    delta_time: dt,
+                }
+            }
+            None => {
+                if let Some(e) = self.outdoor_exposure.take() {
+                    renderer.set_exposure_settings(e);
+                }
+                FrameDesc {
+                    camera: frame.camera,
+                    lighting,
+                    instances: &self.instances,
+                    delta_time: dt,
+                }
+            }
+        }
+    }
+}
+
+impl Game {
+    /// The event camera of this frame: whether it may show (option and realism), its
+    /// camera as the renderer's secondary view, and its window and icons on the HUD.
+    pub(super) fn update_event_cam(
+        &mut self,
+        renderer: &mut Renderer,
+        poses: &[UnitPose],
+        frame: &ViewFrame,
+        time: f64,
+    ) {
+        let (w, h) = (self.size.width.max(1), self.size.height.max(1));
+        let barred = self
+            .link
+            .latest()
+            .and_then(|s| s.player.as_ref().map(|p| p.realism.no_event_camera))
+            .unwrap_or(false);
+        let scene = &mut self.scene;
+        scene
+            .event_cam
+            .set_enabled(scene.event_cam_option && !barred);
+        scene.event_cam_view = None;
+        let Some(g) = self.hud.ghud.as_mut() else {
+            // The text HUD has no window for it.
+            let _ = renderer.set_secondary_view(None);
+            return;
+        };
+        let sea = scene.sea.latest();
+        let height = |x: f64, z: f64| sea.map_or(0.0, |s| s.height(glam::DVec2::new(x, z)));
+        let camera = scene.event_cam.camera(time, poses, frame.origin, &height);
+        let window = camera.and_then(|camera| {
+            let layout = g.event_cam_window(w, h)?;
+            let (pw, ph) = layout.picture_size();
+            let view = opensh_render::SecondaryView {
+                camera,
+                width: pw,
+                height: ph,
+                world: None,
+            };
+            match renderer.set_secondary_view(Some(view.clone())) {
+                Ok(Some(picture)) => {
+                    scene.event_cam_view = Some(view);
+                    Some((layout, picture, (pw, ph)))
+                }
+                Ok(None) => None,
+                Err(e) => {
+                    tracing::warn!("event camera: {e}");
+                    None
+                }
+            }
+        });
+        if window.is_none() {
+            let _ = renderer.set_secondary_view(None);
+        }
+        let icons = g.event_cam_icons(&scene.event_cam.icon_kinds(), h);
+        g.set_event_cam(Some(crate::game_hud::EventCamHud { window, icons }));
+    }
+}

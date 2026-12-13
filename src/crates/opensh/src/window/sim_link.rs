@@ -1,0 +1,375 @@
+//! The game's link to the simulation thread ([`SimLink`]: the thread, the interpolated
+//! display clock, time compression and the `--script` orders), and the game's orders
+//! through it: keys and buttons to commands, the map's orders, what the simulation
+//! publishes each frame ([`Game::drain`]).
+
+use super::*;
+
+/// The simulation thread and what the window keeps of its time.
+pub(super) struct SimLink {
+    pub(super) sim: SimThread,
+    pub(super) interp: Interpolator,
+    pub(super) compression: u32,
+    pub(super) effective: f64,
+    pub(super) paused: bool,
+    /// The simulation was paused when the menu opened.
+    pub(super) paused_before_menu: bool,
+    /// The data set's time-compression limits (`crate::profile`).
+    pub(super) limits: crate::profile::CompressionLimits,
+    /// `--script` orders, given when the simulation reaches their time.
+    script: Vec<crate::script::ScriptEntry>,
+    /// The first script entry not given yet.
+    script_next: usize,
+}
+
+impl SimLink {
+    /// The link to a started simulation thread at `compression`.
+    pub(super) fn new(
+        sim: SimThread,
+        compression: u32,
+        script: Vec<crate::script::ScriptEntry>,
+    ) -> Self {
+        Self {
+            sim,
+            interp: Interpolator::default(),
+            compression,
+            effective: f64::from(compression),
+            paused: false,
+            paused_before_menu: false,
+            limits: crate::profile::CompressionLimits::default(),
+            script,
+            script_next: 0,
+        }
+    }
+
+    /// The newest snapshot.
+    pub(super) fn latest(&self) -> Option<Arc<Snapshot>> {
+        self.interp.latest().cloned()
+    }
+
+    /// The player's boat in the newest snapshot.
+    pub(super) fn player_id(&self) -> Option<opensh_sim::UnitId> {
+        self.interp
+            .latest()
+            .and_then(|s| s.player.as_ref())
+            .map(|p| p.id)
+    }
+
+    /// Simulation time of what is shown: the interpolator's display clock (`interp.rs`).
+    pub(super) fn shown_time(&self) -> f64 {
+        self.interp.time()
+    }
+
+    /// Sends one command for `unit`.
+    pub(super) fn order(&self, unit: opensh_sim::UnitId, command: opensh_sim::Command) {
+        self.sim.send(SimControl::Order(Order { unit, command }));
+    }
+
+    /// Pauses or runs the simulation.
+    pub(super) fn pause(&self, paused: bool) {
+        self.sim.send(SimControl::Pause(paused));
+    }
+
+    /// Pause on, pause off (the pause keys and button).
+    pub(super) fn toggle_pause(&mut self) {
+        self.paused = !self.paused;
+        self.pause(self.paused);
+    }
+
+    /// Sets time compression to `level`.
+    pub(super) fn set_compression(&mut self, level: u32) {
+        self.compression = level;
+        self.sim.send(SimControl::Compression(level));
+    }
+
+    /// Takes the data set's time-compression limits (also for the simulation thread's
+    /// attention checks).
+    pub(super) fn set_limits(&mut self, limits: crate::profile::CompressionLimits) {
+        self.limits = limits;
+        self.sim.send(SimControl::Limits(limits));
+        if self.compression > limits.maximum {
+            self.set_compression(limits.maximum.max(1));
+        }
+    }
+
+    /// The next `--script` entry due at `tick`, taken.
+    fn next_script(&mut self, tick: opensh_sim::Tick) -> Option<crate::script::ScriptEntry> {
+        let e = self.script.get(self.script_next).copied()?;
+        if e.at > tick {
+            return None;
+        }
+        self.script_next += 1;
+        Some(e)
+    }
+}
+
+impl Game {
+    /// Gives an order as a key would.
+    pub(super) fn order(&mut self, action: Action) {
+        self.order_as(action, false);
+    }
+
+    /// Gives the `--script` entries whose time the newest snapshot has reached, as the
+    /// headless run does ([`crate::session::Session::run`]): attack-station orders through
+    /// the attack station, `fire` straight to the tube (bypassing the TDC), the rest as
+    /// keys would. An order is given with the first snapshot at or after its time, so at
+    /// high time compression it can come up to one snapshot late.
+    pub(super) fn run_script(&mut self) {
+        let Some(tick) = self.link.latest().map(|s| s.tick) else {
+            return;
+        };
+        while let Some(e) = self.link.next_script(tick) {
+            tracing::info!("script at {:.1} s: {:?}", tick.seconds(), e.action);
+            match e.action {
+                Action::Attack(a) => self.attack_action(a),
+                action => self.order_as(action, true),
+            }
+        }
+    }
+
+    /// [`Game::order`]; `scripted` fires straight to the tube as the headless script does.
+    pub(super) fn order_as(&mut self, action: Action, scripted: bool) {
+        let Some(snap) = self.link.latest() else {
+            return;
+        };
+        let Some(player) = snap.player.as_ref() else {
+            self.log.push(snap.tick, "No boat to command".into());
+            return;
+        };
+        let Some(boat) = snap.units.get(player.id.index()) else {
+            return;
+        };
+        if !boat.alive {
+            return;
+        }
+        if matches!(
+            action,
+            Action::Course(_) | Action::CourseStep(_) | Action::Rudder(_)
+        ) {
+            // The player takes the helm: the navigator stops following the plotted course.
+            self.map.course.take_helm();
+        }
+        let at = Instruments {
+            player,
+            heading: boat.heading,
+            depth: player.keel_depth,
+            periscope_depth: crate::session::periscope_depth(player),
+            view_bearing: self.view_bearing(&snap),
+        };
+        if let Action::Gun(g) = action {
+            match crate::guns_ui::command(
+                g,
+                &self.scene.combat_view.stations,
+                &snap,
+                at.view_bearing,
+            ) {
+                Some(command) => {
+                    if let Some(r) =
+                        crate::guns_ui::reply(&command, &self.scene.combat_view.stations)
+                    {
+                        self.log.report(snap.tick, r);
+                    }
+                    self.link.order(player.id, command);
+                }
+                None => self
+                    .log
+                    .push(snap.tick, gun_refusal(g, &self.scene.combat_view.stations)),
+            }
+            return;
+        }
+        if !scripted && action == Action::Fire(FireSpec::default()) && player.tdc.is_some() {
+            for command in crate::controls::tdc_fire_commands(&at, &self.fire) {
+                self.link.order(player.id, command);
+            }
+            return;
+        }
+        let commands = to_commands(action, &at, &self.fire);
+        if commands.is_empty() {
+            self.log
+                .push(snap.tick, format!("Cannot do that: {action:?}"));
+        }
+        for command in commands {
+            self.link.order(player.id, command);
+        }
+    }
+
+    /// Sends the fire control's tube, depth and speed setting to the TDC (so its solution
+    /// on the HUD is for the selected tube).
+    pub(super) fn sync_tdc(&mut self) {
+        let Some(id) = self
+            .link
+            .latest()
+            .and_then(|s| s.player.as_ref().filter(|p| p.tdc.is_some()).map(|p| p.id))
+        else {
+            return;
+        };
+        for command in [
+            TdcCommand::Tube(self.fire.tube),
+            TdcCommand::Depth(self.fire.depth),
+            TdcCommand::SpeedSetting(self.fire.speed),
+        ] {
+            self.link.order(id, opensh_sim::Command::Tdc(command));
+        }
+    }
+
+    /// Sends one command for the player's boat.
+    pub(super) fn send_command(&mut self, command: opensh_sim::Command) {
+        if let Some(id) = self.link.player_id() {
+            self.link.order(id, command);
+        }
+    }
+
+    /// One step of time compression up or down, within the data set's limits.
+    pub(super) fn set_compression(&mut self, up: bool) {
+        let next = step_compression(self.link.compression, up);
+        if next > self.link.limits.maximum {
+            return;
+        }
+        if next > self.link.limits.render_3d && self.map.screen != Some(MapScreen::Navigation) {
+            if let Some(snap) = self.link.latest() {
+                self.log.push(
+                    snap.tick,
+                    format!(
+                        "Time compression above x{} only on the navigation map (F5)",
+                        self.link.limits.render_3d
+                    ),
+                );
+            }
+            return;
+        }
+        self.link.set_compression(next);
+    }
+
+    /// The packs' minimum key (Shift+N): contacts no longer drop compression below the
+    /// data set's minimum (×128) while it runs at it or above (`CompressionLimits::minimum`).
+    pub(super) fn toggle_minimum(&mut self) {
+        let Some(m) = self.link.limits.minimum else {
+            return;
+        };
+        let mut limits = self.link.limits;
+        limits.minimum_on = !limits.minimum_on;
+        self.link.set_limits(limits);
+        if let Some(snap) = self.link.latest() {
+            let state = if limits.minimum_on { "on" } else { "off" };
+            self.log
+                .push(snap.tick, format!("Time compression minimum x{m} {state}"));
+        }
+    }
+
+    /// Leaving the navigation map drops a compression above the 3D limit (×32) to it.
+    pub(super) fn limit_compression_off_map(&mut self) {
+        let cap = self.link.limits.render_3d.max(1);
+        if self.map.screen != Some(MapScreen::Navigation) && self.link.compression > cap {
+            self.link.set_compression(cap);
+        }
+    }
+
+    /// Sends a map action's orders for the player's boat and logs its reports.
+    pub(super) fn apply_map(&mut self, out: MapOutput) {
+        if out == MapOutput::default() {
+            return;
+        }
+        let Some(snap) = self.link.latest() else {
+            return;
+        };
+        if let Some(player) = snap.player.as_ref() {
+            for command in out.commands {
+                self.link.order(player.id, command);
+            }
+        }
+        for text in out.reports {
+            self.log.push(snap.tick, text);
+        }
+        self.hud.dirty = true;
+    }
+
+    /// Takes everything the simulation published.
+    pub(super) fn drain(&mut self, mut sound: Option<&mut GameAudio>) {
+        let now = Instant::now();
+        let mut spotted = Vec::new();
+        for p in self.link.sim.drain() {
+            let gate = crate::spotting::GunGate::of(&p.snapshot, &p.combat);
+            spotted.extend(self.spotting.on_events(&p.events, &p.snapshot, gate));
+            self.log.observe(&p.snapshot);
+            self.scene.effects.on_events(&p.events);
+            self.scene.effects.observe(&p.snapshot);
+            self.scene.ships.on_events(&p.events);
+            self.scene.ships.observe(&p.snapshot);
+            self.scene.event_cam.on_events(&p.events, &p.snapshot);
+            self.scene.crews.on_events(&p.events, &p.snapshot);
+            self.scene
+                .combat
+                .observe(&p.combat, p.snapshot.tick.seconds());
+            self.scene.combat.on_events(&p.events, &p.snapshot);
+            self.scene.combat_view = p.combat.clone();
+            if p.mission.is_some() {
+                self.mission = p.mission.clone();
+            }
+            self.mission_radio(&p.events);
+            if !p.events.is_empty() {
+                self.log.extend(&p.events, Some(&p.snapshot));
+                self.hud.dirty = true;
+                let player = p.snapshot.player.as_ref().map(|q| q.id);
+                if p.events.iter().any(|e| {
+                    matches!(e.kind, opensh_sim::SimEventKind::TorpedoFired { shooter, .. } if Some(shooter) == player)
+                }) {
+                    self.hud.chronometer_start = Some(p.snapshot.tick.seconds());
+                }
+            }
+            if let Some(sound) = sound.as_deref_mut() {
+                sound.observe_guns(&p.combat);
+                sound.on_events(&p.events, &p.snapshot);
+                sound.speak(&self.log.take_spoken(), &p.snapshot);
+            }
+            // The picture, the sea and the ambience follow the simulation's weather.
+            if let Some(w) = &p.snapshot.weather {
+                if let Some(sea) = w.sea {
+                    self.scene.sea_state = sea;
+                }
+                self.scene.sky.set_weather(crate::sky::view_weather(w));
+                if let Some(sound) = sound.as_deref_mut() {
+                    let (wind, precip) = crate::sky::sound_weather(w);
+                    sound.set_weather(wind, precip);
+                }
+            }
+            self.link.compression = p.compression;
+            self.link.effective = p.effective;
+            self.link.paused = p.paused;
+            let rate = if p.paused { 0.0 } else { p.effective };
+            self.link.interp.push(p.snapshot, now, rate);
+        }
+        for r in spotted {
+            self.spotting_reaction(r);
+        }
+        self.leave_flooded_station();
+        if let Some(b) = self.board.as_mut() {
+            let s = b.sync(&mut self.hud.orders, &mut self.hud.radio);
+            self.hud.dirty |= s.changed;
+            if let Some(snap) = self.link.interp.latest() {
+                let tick = snap.tick;
+                for text in s.new_radio {
+                    self.log.push(tick, format!("Radio: {text}"));
+                }
+            }
+            if s.ended.is_some() {
+                self.patrol_end = s.ended;
+            }
+        }
+    }
+
+    /// Mission messages also go to the radio messages page (`F10`/`radio-messages`) with
+    /// the radio man's code.
+    pub(super) fn mission_radio(&mut self, events: &[opensh_sim::SimEvent]) {
+        for e in events {
+            if let opensh_sim::SimEventKind::MissionMessage { text, .. } = &e.kind {
+                let t = self.info.time_at(e.tick.seconds());
+                self.hud.radio.push(opensh_ui::hud::LogLine {
+                    time: (t.hour, t.minute),
+                    role: "RA".to_string(),
+                    text: text.trim().to_string(),
+                });
+                self.hud.dirty = true;
+            }
+        }
+    }
+}

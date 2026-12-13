@@ -1,0 +1,395 @@
+//! A mission's life in the window: start, loading behind the loading screen, the menu
+//! pausing it, its window parts of a save, its end.
+
+use super::scene::SceneStart;
+use super::*;
+
+/// The game's parts the preload works on (`crate::preload::Parts`).
+macro_rules! preload_parts {
+    ($game:ident, $renderer:ident, $vfs:ident, $snap:ident) => {
+        crate::preload::Parts {
+            renderer: $renderer,
+            vfs: $vfs,
+            hud: $game.hud.ghud.as_mut(),
+            interiors: &mut $game.scene.interiors,
+            world: &$game.scene.world,
+            crews: &mut $game.scene.crews,
+            boat: $snap
+                .player
+                .as_ref()
+                .and_then(|p| $snap.units.get(p.id.index()).filter(|u| u.id == p.id)),
+            guns: &$game.scene.combat_view.stations,
+        }
+    };
+}
+
+impl Game {
+    /// Starts a mission: weather and sea, the simulation thread (paused until
+    /// [`Game::begin`]), maps, log and an empty world; waits for the first snapshot.
+    /// Models load with [`Game::load_step`].
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        args: &Args,
+        loaded: Loaded,
+        land: Option<Arc<LandData>>,
+        sound: Option<&mut GameAudio>,
+        size: PhysicalSize<u32>,
+        ghud: Option<GameHud>,
+        orders: Option<OrdersModel>,
+    ) -> Result<Game> {
+        let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
+        // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
+        let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
+        if let Some(s) = sound {
+            s.begin_mission();
+            s.set_weather(weather.wind_speed, weather.precip);
+        }
+        let sea_state = sea::sea_state(&weather);
+        let info = MissionInfo::of(&scenario)?;
+        let sea_type = crate::sky::sea_type(vfs, &info);
+        // The weather (and the sea of its wind) starts here and changes by the scenario's
+        // rules (`opensh_sim::weather`).
+        crate::sky::start_weather(&mut scenario.state, weather, &info, sea_type);
+        crate::sky::force_weather_changes(&mut scenario.state, args.weather_at.as_deref())?;
+        scenario.state.sea.prepare();
+        // The sensors see as far as the picture shows (fog, rain, spray; headless the same).
+        let visibility = crate::sky::sensor_visibility(&weather, &info, sea_type);
+        scenario.state.sensors.environment.visibility = visibility;
+        // Dated torpedo failures follow the mission's (or the patrol's) date.
+        scenario.state.weapons.config.date = Some(info.date_yyyymmdd());
+        let mut view = start_view(args)?;
+        if let Some(p) = Snapshot::capture(&scenario.state).player {
+            view.periscope_height = crate::session::periscope_camera_height(&p, view.mode);
+        }
+        let compression = level_at_least(args.compression);
+        let script = match &args.script {
+            Some(s) => crate::script::parse(s)?,
+            None => Vec::new(),
+        };
+        let sea = SeaWorker::spawn(scenario.state.seed)?;
+        let board = loaded
+            .patrol
+            .as_ref()
+            .and_then(|p| p.board())
+            .map(crate::campaign::career::BoardReader::new);
+        let orders = orders.or_else(|| board.as_ref().map(|b| b.orders()));
+        crate::seabed::install(&mut scenario.state, land.as_ref());
+        let mut effects = EffectsTracker::default();
+        effects.set_torpedo_classes(crate::effects::torpedo_classes(&scenario.state));
+        let sim = SimThread::spawn(scenario.state, compression, true, loaded.patrol)?;
+        let hud_tag = crate::memory::scope(crate::memory::Tag::HUD);
+        let messages = Messages::load(vfs);
+        let book = RecognitionBook::load(vfs);
+        drop(hud_tag);
+        let mut map = crate::memory::with_tag(crate::memory::Tag::MAP, || {
+            MapState::new(&info, Some(vfs), messages.clone())
+        });
+        map.goal = board.as_ref().and_then(|b| b.goal());
+        let mut log = EventLog::new(messages);
+        log.set_visibility(visibility);
+        let world = crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+            World::new(renderer, info.date_yyyymmdd())
+        })?;
+        let land = land.and_then(|data| open_land(renderer, vfs, data, &info));
+        let scene = Scene3d::new(SceneStart {
+            world,
+            land,
+            sky: MissionSky::new(info, mission_weather(&weather, &info, sea_type))
+                .with_water(vfs, sea_type),
+            effects,
+            sea,
+            sea_state,
+            markers: args.markers,
+        });
+        let keymap = crate::keymap::KeyMap::load(
+            vfs,
+            "en",
+            crate::config::path(args.config.as_deref()).as_deref(),
+        );
+        let mut game = Game {
+            info,
+            size,
+            link: SimLink::new(sim, compression, script),
+            scene,
+            hud: HudLayer::new(ghud, orders, args.show_controls),
+            input: Input::new(keymap),
+            frame_stats: FrameStats::default(),
+            log,
+            fire: FireControl::default(),
+            view,
+            map,
+            attack: AttackUi::new(book),
+            crew: CrewScreen {
+                open: args.crew,
+                selected: None,
+            },
+            last_frame: None,
+            board,
+            patrol_end: None,
+            mission: None,
+            lost_seen: None,
+            spotting: crate::spotting::Spotting::default(),
+            memory: crate::memory::Periodic::new(MEMORY_REPORT_INTERVAL),
+        };
+        if let Some(name) = &args.station {
+            match crate::game_hud::parse_station(name) {
+                Some(s) => game.set_station(s),
+                None => anyhow::bail!("unknown station `{name}`"),
+            }
+        }
+        game.wait_first_snapshot();
+        Ok(game)
+    }
+
+    /// Waits (up to 5 s) for the simulation's first snapshot: published at once, its units
+    /// are what loads.
+    fn wait_first_snapshot(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.link.interp.latest().is_none() && Instant::now() < deadline {
+            self.drain(None);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Loads unit models for about `budget`; the share loaded so far, `None` when all are.
+    pub(super) fn load_step(
+        &mut self,
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        budget: Duration,
+    ) -> Option<f32> {
+        let snap = self.link.latest()?;
+        let start = Instant::now();
+        // Models stream around the camera: only the units near it load now.
+        let frame = self.view.frame(
+            &crate::headless::snapshot_poses(&snap),
+            snap.player.as_ref().map(|p| p.id),
+        );
+        self.scene.world.set_focus(Some(frame.origin));
+        // What the stations show decodes and builds on workers meanwhile.
+        self.scene
+            .preload
+            .start(preload_parts!(self, renderer, vfs, snap));
+        let total = *self
+            .scene
+            .load_total
+            .get_or_insert_with(|| self.scene.world.models_to_load(&snap.units));
+        for u in &snap.units {
+            if start.elapsed() >= budget {
+                break;
+            }
+            if !self.scene.world.is_prepared(u) {
+                let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
+                self.scene
+                    .world
+                    .prepare(renderer, vfs, std::slice::from_ref(u));
+            }
+        }
+        let left = self.scene.world.models_to_load(&snap.units);
+        if left > 0 {
+            return Some((1.0 - left as f32 / total.max(1) as f32) * (1.0 - LAND_SHARE));
+        }
+        // Then the stations' pages and rooms from the workers (`crate::preload`).
+        if self
+            .scene
+            .preload
+            .step(preload_parts!(self, renderer, vfs, snap))
+        {
+            return Some(1.0 - LAND_SHARE);
+        }
+        // Then the land around the start: tiles build on the workers meanwhile.
+        let since = *self.scene.land_wait.get_or_insert(start);
+        let land = self.scene.land.as_mut()?;
+        let cap = UploadCap {
+            tiles: usize::MAX,
+            budget: budget.saturating_sub(start.elapsed()),
+        };
+        let land_tag = crate::memory::scope(crate::memory::Tag::LAND);
+        let updated = land.update(renderer, &frame, cap);
+        drop(land_tag);
+        if let Err(e) = updated {
+            tracing::warn!("land: {e:#}");
+            return None;
+        }
+        if land.ready() {
+            tracing::info!("{} (loaded in {:.2?})", land.summary(), since.elapsed());
+            return None;
+        }
+        if since.elapsed() > LAND_LOAD_TIMEOUT {
+            tracing::warn!(
+                "land: still loading after {LAND_LOAD_TIMEOUT:.0?}; {}",
+                land.summary()
+            );
+            return None;
+        }
+        Some(1.0 - LAND_SHARE * 0.5)
+    }
+
+    /// Everything loaded: eyes from the boat's model, the first sea, time runs.
+    pub(super) fn begin(&mut self) {
+        if let Some(snap) = self.link.latest() {
+            if let Some(boat) = snap
+                .player
+                .as_ref()
+                .and_then(|p| snap.units.get(p.id.index()))
+            {
+                self.view.set_eyes(&self.scene.world.shape(boat));
+            }
+            // The first frame shows the sea, not an empty horizon.
+            self.scene
+                .sea
+                .update(self.scene.sea_state, snap.tick.seconds());
+            self.scene.sea.wait_first(Duration::from_secs(5));
+        }
+        self.link.sim.send(SimControl::Pause(false));
+        self.link.paused = false;
+        self.hud.dirty = true;
+        self.memory = crate::memory::Periodic::new(MEMORY_REPORT_INTERVAL);
+        eprintln!("press F1 in the window for the list of controls; Esc opens the menu");
+    }
+
+    /// The menu opens over the game: time stops.
+    pub(super) fn pause_for_menu(&mut self) {
+        self.link.paused_before_menu = self.link.paused;
+        self.input.dragging = false;
+        if !self.link.paused {
+            self.link.sim.send(SimControl::Pause(true));
+        }
+    }
+
+    /// Back from the menu: time runs again unless it was paused before.
+    pub(super) fn resume(&mut self) {
+        if !self.link.paused_before_menu {
+            self.link.sim.send(SimControl::Pause(false));
+        }
+        self.last_frame = None;
+        self.hud.dirty = true;
+    }
+
+    /// Ends the mission: the simulation and sea threads stop, the GPU resources go; the
+    /// HUD is handed back for the next mission.
+    pub(super) fn release(mut self, renderer: &mut Renderer) -> Option<GameHud> {
+        let mut ghud = self.hud.ghud.take();
+        if let Some(h) = ghud.as_mut() {
+            h.release(renderer);
+        }
+        if let Err(e) = renderer.set_secondary_view(None) {
+            tracing::warn!("event camera: {e}");
+        }
+        if let Err(e) = renderer.set_ui(None) {
+            tracing::warn!("clearing the HUD layer: {e}");
+        }
+        self.scene.report_sea();
+        self.frame_stats.report(self.size);
+        self.scene.release(renderer);
+        ghud
+    }
+
+    /// What the performance overlay shows of the game (`crate::perf`).
+    pub(super) fn perf_context(&self) -> crate::perf::Context {
+        crate::perf::Context {
+            compression: self.link.compression,
+            effective: self.link.effective,
+            paused: self.link.paused,
+            hud_texture_bytes: self.hud.ghud.as_ref().map(GameHud::texture_bytes),
+        }
+    }
+
+    /// Writes the window's parts of a patrol save (`crate::saves`): the maps' drawings,
+    /// the message log, radio page and captain's log, the notepad, the station and camera.
+    pub(super) fn save_parts(&self, doc: &mut opensh_save::SaveDoc) {
+        use crate::saves;
+        saves::save_map(&self.map, doc.section_mut(saves::MAP_SECTION));
+        saves::save_log(
+            &self.log,
+            &self.hud.radio,
+            &self.hud.captains_log,
+            doc.section_mut(saves::LOG_SECTION),
+        );
+        let notepad = doc.section_mut(saves::NOTEPAD_SECTION);
+        saves::save_notepad(&self.attack.notepad, notepad);
+        let view = doc.section_mut(saves::VIEW_SECTION);
+        saves::save_view(self.station(), &self.view, view);
+    }
+
+    /// Restores what [`Self::save_parts`] wrote into the game just made from a save (a
+    /// part that does not read is logged and left as at a mission start).
+    pub(super) fn load_parts(&mut self, doc: &opensh_save::SaveDoc) {
+        use crate::saves;
+        if let Some(s) = doc.section(saves::MAP_SECTION)
+            && let Err(e) = saves::load_map(&mut self.map, s)
+        {
+            tracing::warn!("map drawings of the save not restored: {e}");
+        }
+        if let Some(s) = doc.section(saves::LOG_SECTION) {
+            match saves::load_log(
+                &mut self.log,
+                &mut self.hud.radio,
+                &mut self.hud.captains_log,
+                s,
+            ) {
+                // The career board's radio lines are in the restored log already.
+                Ok(()) => {
+                    if let Some(b) = self.board.as_mut() {
+                        b.mark_radio_seen();
+                    }
+                }
+                Err(e) => tracing::warn!("message log of the save not restored: {e}"),
+            }
+        }
+        if let Some(s) = doc.section(saves::NOTEPAD_SECTION)
+            && let Err(e) = saves::load_notepad(&mut self.attack.notepad, s)
+        {
+            tracing::warn!("notepad of the save not restored: {e}");
+        }
+        if let Some(s) = doc.section(saves::VIEW_SECTION) {
+            if let Some(station) = saves::saved_station(s) {
+                self.set_station(station);
+            }
+            let mut view = self.view;
+            match saves::load_view(&mut view, s) {
+                Ok(()) => self.view = view,
+                Err(e) => tracing::warn!("view of the save not restored: {e}"),
+            }
+        }
+        self.hud.dirty = true;
+    }
+
+    /// The debriefing page's model as the mission stands (`None` without a script).
+    pub(super) fn mission_summary(&self) -> Option<opensh_ui::screens::debrief::DebriefModel> {
+        self.mission.as_deref().map(crate::menu::debrief_model)
+    }
+
+    /// The debriefing to open now: the boat was lost [`LOST_DEBRIEF_DELAY`] ago (once).
+    pub(super) fn lost_debrief(&mut self) -> Option<opensh_ui::screens::debrief::DebriefModel> {
+        use opensh_sim::mission::script::EndReason;
+        let d = self.mission.as_deref()?;
+        if d.end != Some(EndReason::BoatLost) {
+            return None;
+        }
+        let now = Instant::now();
+        let (since, shown) = self.lost_seen.get_or_insert((now, false));
+        if *shown || now - *since < LOST_DEBRIEF_DELAY {
+            return None;
+        }
+        *shown = true;
+        Some(crate::menu::debrief_model(d))
+    }
+}
+
+/// The terrain and harbours of the mission (`None` after a warning when they cannot be
+/// opened).
+fn open_land(
+    renderer: &mut Renderer,
+    vfs: &Vfs,
+    data: Arc<LandData>,
+    info: &MissionInfo,
+) -> Option<Land> {
+    crate::memory::with_tag(crate::memory::Tag::LAND, || {
+        Land::new(renderer, vfs, data, info)
+    })
+    .inspect_err(|e| tracing::warn!("land: {e:#}"))
+    .ok()
+}

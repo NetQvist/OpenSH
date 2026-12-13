@@ -1,0 +1,545 @@
+//! The HUD layer ([`HudLayer`]): the instruments' model, the 2D pages' and HUD's commands,
+//! the contact dialog, pointer input to the HUD and presenting the layer each frame.
+
+use super::*;
+use crate::crew_ui::CrewButton;
+use crate::tdc_panel::Button;
+
+/// The HUD over the 3D view: the original's HUD and station pages (or the interim text
+/// HUD), the 2D pages without a screen of their own and what they show.
+pub(super) struct HudLayer {
+    /// The original's HUD and station pages (`None`: the interim text HUD,
+    /// `--overlay-hud`).
+    pub(super) ghud: Option<GameHud>,
+    /// A 2D page without a screen of its own (mission orders, captain's log, radio
+    /// messages).
+    pub(super) page: Option<Station>,
+    /// The last camera station chosen (shown while the camera is the one it set: the
+    /// command room's or the free camera, the deck gun's or the binoculars').
+    pub(super) external_station: Station,
+    /// Simulation time of the player's last torpedo launch (the chronometer runs from it).
+    pub(super) chronometer_start: Option<f64>,
+    /// Mission orders for the orders page.
+    pub(super) orders: Option<OrdersModel>,
+    /// The left button went down on the HUD (its release goes there too).
+    pub(super) pressed: bool,
+    /// The captain's log entries the player wrote.
+    pub(super) captains_log: Vec<String>,
+    /// Radio messages (the reports sent), newest last.
+    pub(super) radio: Vec<opensh_ui::hud::LogLine>,
+    /// When the HUD layer was last redrawn.
+    pub(super) drawn: Option<Instant>,
+    /// The HUD layer needs a redraw.
+    pub(super) dirty: bool,
+    /// Panel buttons as last drawn.
+    pub(super) buttons: Vec<Button>,
+    /// The crew screen's buttons as last drawn.
+    pub(super) crew_buttons: Vec<CrewButton>,
+    /// The list of controls (F1) shows.
+    pub(super) help: bool,
+    /// The radar page (R) open, at this range scale (`Radar_toggle_range`).
+    pub(super) radar_page: Option<usize>,
+}
+
+impl HudLayer {
+    /// The HUD of a mission start.
+    pub(super) fn new(ghud: Option<GameHud>, orders: Option<OrdersModel>, help: bool) -> Self {
+        Self {
+            ghud,
+            page: None,
+            external_station: Station::CommandRoom,
+            chronometer_start: None,
+            orders,
+            pressed: false,
+            captains_log: Vec::new(),
+            radio: Vec::new(),
+            drawn: None,
+            dirty: true,
+            buttons: Vec::new(),
+            crew_buttons: Vec::new(),
+            help,
+            radar_page: None,
+        }
+    }
+
+    /// The HUD layer is due for a redraw at `now` (changed, or the refresh interval passed).
+    pub(super) fn due(&self, now: Instant) -> bool {
+        self.dirty || self.drawn.is_none_or(|t| now - t >= HUD_INTERVAL)
+    }
+}
+impl Game {
+    /// The original HUD's instruments for `snap`.
+    pub(super) fn hud_model(&self, snap: &Snapshot, now: f64) -> opensh_ui::hud::HudModel {
+        let chronometer = self
+            .hud
+            .chronometer_start
+            .map_or(0.0, |t| (now - t).clamp(0.0, 3599.0) as f32);
+        crate::game_hud::model(&HudContext {
+            snapshot: snap,
+            info: &self.info,
+            station: self.station(),
+            compression: self.link.compression,
+            effective: self.link.effective,
+            paused: self.link.paused,
+            view: &self.view,
+            fire: &self.fire,
+            attack: &self.attack,
+            log: &self.log,
+            night: self.scene.night,
+            chronometer,
+            orders: self.hud.orders.as_ref(),
+            book: self.hud.ghud.as_ref().map_or(&[], |g| g.book.as_slice()),
+            captains_log: &self.hud.captains_log,
+            radio: &self.hud.radio,
+            guns: &self.scene.combat_view.stations,
+        })
+    }
+
+    /// The crew page of the original HUD shows the crew model (else OpenSH's screen).
+    pub(super) fn crew_page_bound(&self, snap: &Snapshot) -> bool {
+        self.hud.ghud.is_some() && snap.player.as_ref().is_some_and(|p| p.crew.is_some())
+    }
+
+    /// The original manual page shows the open book page (else OpenSH's manual on top).
+    pub(super) fn book_page_bound(&self) -> bool {
+        self.attack.book.current().is_some_and(|page| {
+            self.hud.ghud.as_ref().is_some_and(|g| {
+                g.book
+                    .iter()
+                    .any(|b| b.class.eq_ignore_ascii_case(&page.class))
+            })
+        })
+    }
+
+    /// Carries out the 2D pages' commands (manual, notepad, captain's log, radio).
+    pub(super) fn apply_pages(&mut self, commands: Vec<opensh_ui::hud::PageCommand>) {
+        use opensh_ui::hud::PageCommand as P;
+        for c in commands {
+            match c {
+                P::RecognitionPage(d) => self.attack_action(AttackAction::BookTurn(d)),
+                P::RecognitionSelect => self.attack_action(AttackAction::Identify),
+                P::Stadimeter => self.attack_action(AttackAction::StadimeterStart),
+                P::TorpedoCard(t) => self.attack_action(AttackAction::TorpedoCard(t)),
+                P::ToggleAutoLoading => {
+                    let on = self
+                        .link
+                        .latest()
+                        .and_then(|s| s.player.as_ref().map(|p| p.stores.auto_loading));
+                    if let Some(on) = on {
+                        self.order(Action::Weapons(
+                            opensh_sim::weapons::WeaponsCommand::AutoLoading(!on),
+                        ));
+                    }
+                }
+                P::MoveTorpedo { from, to } => {
+                    let command = self.link.latest().and_then(|s| {
+                        s.player
+                            .as_ref()
+                            .map(|p| crate::game_hud::move_command(p, from, to))
+                    });
+                    if let Some(opensh_sim::Command::Weapons(c)) = command {
+                        self.order(Action::Weapons(c));
+                    }
+                }
+                P::MoveCrewman { member, to } => {
+                    match crate::game_hud::compartment_named(self.log.messages(), &to) {
+                        Some(to) => {
+                            self.order(Action::Crew(opensh_sim::crew::CrewCommand::MoveMember {
+                                member,
+                                to,
+                            }))
+                        }
+                        None => tracing::debug!("crew page: no compartment {to:?}"),
+                    }
+                }
+                P::BuryDead => {
+                    self.order(Action::Crew(opensh_sim::crew::CrewCommand::BuryDead));
+                }
+                P::ManStation(name) => {
+                    if let Some(c) = crate::game_hud::compartment_named(self.log.messages(), &name)
+                    {
+                        self.order(Action::Crew(opensh_sim::crew::CrewCommand::Station(c)));
+                    }
+                }
+                P::GunShell { flak, shell } => {
+                    let station = gun_station(flak);
+                    if let Some(&ammo) = crate::guns_ui::PAGE_SHELLS.get(usize::from(shell)) {
+                        self.order(Action::Gun(crate::guns_ui::GunAction::Ammo(station, ammo)));
+                    }
+                }
+                P::GunRange { flak, range } => self.order(Action::Gun(
+                    crate::guns_ui::GunAction::Range(gun_station(flak), Some(f64::from(range))),
+                )),
+                P::LogEntry(text) => self.hud.captains_log.push(text),
+                P::SendStatusReport | P::SendContactReport => {
+                    let Some(snap) = self.link.latest() else {
+                        continue;
+                    };
+                    let t = self.info.time_at(snap.tick.seconds());
+                    let text = if c == P::SendStatusReport {
+                        "Status report sent to headquarters.".to_string()
+                    } else {
+                        format!("Contact report sent: {} contacts.", snap.contacts.len())
+                    };
+                    self.hud.radio.push(opensh_ui::hud::LogLine {
+                        time: (t.hour, t.minute),
+                        role: String::new(),
+                        text: text.clone(),
+                    });
+                    self.log.push(snap.tick, text);
+                    if c == P::SendContactReport
+                        && let Some(b) = self.board.as_ref()
+                    {
+                        b.request(crate::campaign::career::PatrolRequest::ContactReport);
+                    }
+                }
+            }
+            self.hud.dirty = true;
+        }
+    }
+
+    /// Carries out the HUD's commands.
+    pub(super) fn apply_hud(&mut self, commands: Vec<HudCommand>) {
+        for c in commands {
+            tracing::debug!("hud: {c:?}");
+            for op in crate::game_hud::ops(&c) {
+                match op {
+                    HudOp::Order(Action::Attack(a)) => self.attack_action(a),
+                    HudOp::Order(a) => self.order(a),
+                    HudOp::Game(g) => self.game_op(g),
+                }
+            }
+            self.hud.dirty = true;
+        }
+    }
+
+    /// One pointer input to the original HUD; true if it used it.
+    pub(super) fn hud_input(&mut self, input: opensh_ui::screens::Input) -> bool {
+        let Some(h) = self.hud.ghud.as_mut() else {
+            return false;
+        };
+        let (used, commands, pages) = h.input(&input);
+        let (attack, damage) = h.take_extra();
+        let answers = h.hud.take_spotting_answers();
+        if !commands.is_empty() {
+            self.apply_hud(commands);
+        }
+        if !pages.is_empty() {
+            self.apply_pages(pages);
+        }
+        for c in attack {
+            self.send_command(opensh_sim::Command::Tdc(crate::game_hud::attack_command(c)));
+            self.hud.dirty = true;
+        }
+        for c in damage {
+            self.damage_command(c);
+        }
+        for a in answers {
+            self.spotting_answer(a);
+        }
+        used
+    }
+
+    /// A new contact: open the contact dialog (time compression to ×1) or give the kind's
+    /// default answer; or close the dialog whose contact was lost.
+    pub(super) fn spotting_reaction(&mut self, r: crate::spotting::Reaction) {
+        use crate::spotting::Reaction;
+        match r {
+            Reaction::Act { unit, kind, choice } => self.spotting_choice(unit, kind, choice),
+            Reaction::Close => {
+                if let Some(h) = self.hud.ghud.as_mut() {
+                    h.hud.close_spotting(&h.ui);
+                }
+                self.hud.dirty = true;
+            }
+            Reaction::Ask { kind, .. } => {
+                let Some(h) = self.hud.ghud.as_mut().filter(|h| h.hud.spotting_bound()) else {
+                    self.spotting.dismiss();
+                    return;
+                };
+                h.hud.show_spotting(&h.ui, kind);
+                self.input.dragging = false;
+                // ×1, or the data set's dialog rule and the player's minimum.
+                let now = self.link.latest().map_or(0.0, |s| s.tick.seconds());
+                let rule = self.link.limits.dialog;
+                let mut cap = self.spotting.dialog_cap(kind, now, rule);
+                if let Some(m) = self.link.limits.active_minimum(self.link.compression) {
+                    cap = cap.max(m);
+                }
+                if self.link.compression > cap {
+                    self.link.set_compression(cap);
+                }
+                self.hud.dirty = true;
+            }
+        }
+    }
+
+    /// The player answered the contact dialog.
+    pub(super) fn spotting_answer(&mut self, a: opensh_ui::hud::SpottingAnswer) {
+        if let Some(unit) = self.spotting.answer(&a) {
+            self.spotting_choice(unit, a.kind, a.choice);
+        }
+    }
+
+    /// Carries out a contact-dialog answer about `unit`.
+    pub(super) fn spotting_choice(
+        &mut self,
+        unit: opensh_sim::UnitId,
+        kind: opensh_ui::hud::SpottedKind,
+        c: opensh_ui::hud::SpottingChoice,
+    ) {
+        use opensh_ui::hud::SpottingChoice;
+        match c {
+            SpottingChoice::Engage => {
+                for g in crate::spotting::engage_commands(kind, unit) {
+                    self.send_command(opensh_sim::Command::Guns(g));
+                }
+            }
+            SpottingChoice::Maintain => {}
+            SpottingChoice::Dive => self.order(Action::PeriscopeDepth),
+        }
+        self.hud.dirty = true;
+    }
+
+    /// A damage-page order: the damage-control team to a location (or automatic), unless
+    /// it cannot be done (no team: string 504; outside the hull while submerged: 109).
+    pub(super) fn damage_command(&mut self, c: opensh_ui::hud::DamageCommand) {
+        use opensh_sim::crew::{Compartment, CrewCommand};
+        let opensh_ui::hud::DamageCommand::AssignTeam(id) = c;
+        let Some(snap) = self.link.latest() else {
+            return;
+        };
+        let Some(p) = snap.player.as_ref() else {
+            return;
+        };
+        let target = id.and_then(|i| Compartment::from_id(i64::from(i)));
+        if let Some((sid, fallback)) = crate::game_hud::repair_refusal(p, target) {
+            let text = format!("CE: {}", self.log.messages().text(sid, fallback));
+            self.log.push(snap.tick, text);
+        } else {
+            self.send_command(opensh_sim::Command::Crew(CrewCommand::Repair(target)));
+        }
+        self.hud.dirty = true;
+    }
+
+    /// Mouse input to the original HUD first; true if it took the event (then the camera,
+    /// map and screens do not see it).
+    pub(super) fn hud_pointer(&mut self, event: &WindowEvent) -> bool {
+        use opensh_ui::screens::Input;
+        let at =
+            |p: Option<PhysicalPosition<f64>>| p.map_or((0.0, 0.0), |p| (p.x as f32, p.y as f32));
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let (x, y) = (position.x as f32, position.y as f32);
+                let used = self.hud_input(Input::PointerMoved { x, y });
+                // A camera drag that started off the HUD goes on over it.
+                if used && !self.input.dragging {
+                    self.input.last_cursor = Some(*position);
+                    return true;
+                }
+                false
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                let (x, y) = at(self.input.last_cursor);
+                if let Some(r) = self.hud.ghud.as_ref().and_then(|g| g.event_cam_close())
+                    && r.contains(x, y)
+                {
+                    if *state == ElementState::Released {
+                        self.scene.event_cam.close();
+                    }
+                    return true;
+                }
+                match state {
+                    ElementState::Pressed => {
+                        self.hud.pressed = self.hud_input(Input::PointerDown { x, y });
+                        self.hud.pressed
+                    }
+                    ElementState::Released => {
+                        let used = self.hud_input(Input::PointerUp { x, y });
+                        let was = std::mem::take(&mut self.hud.pressed);
+                        was || (used && !self.input.dragging)
+                    }
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let (x, y) = at(self.input.last_cursor);
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y.round() as i32,
+                    MouseScrollDelta::PixelDelta(p) => -(p.y / 40.0).round() as i32,
+                };
+                self.hud_input(Input::Wheel { x, y, lines })
+            }
+            _ => false,
+        }
+    }
+
+    /// Sets the original HUD's layer: the map or crew screen under it (redrawn at the HUD
+    /// interval), the optic's opening, and the overlay for the recognition manual and the
+    /// controls list.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn present_hud(
+        &mut self,
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        snap: &Snapshot,
+        list: &opensh_ui::draw::DrawList,
+        optic: Option<opensh_ui::hud::ViewArea>,
+        now: Instant,
+    ) -> Result<()> {
+        let (w, h) = (self.size.width.max(1), self.size.height.max(1));
+        let crew_bound = self.crew_page_bound(snap);
+        let screen = self.map.is_open() || (self.crew.open && !crew_bound);
+        if self.hud.due(now) {
+            let mut chart_loading = false;
+            let under = if self.map.is_open() {
+                let _perf = crate::perf::scope(crate::perf::Stage::Map);
+                self.map
+                    .draw(snap, &self.info, w, h, Some(MAP_LOAD_BUDGET))
+                    .map(|(img, complete)| {
+                        chart_loading = !complete;
+                        img
+                    })
+            } else if self.crew.open
+                && !crew_bound
+                && let Some(p) = snap.player.as_ref()
+            {
+                let integrity = snap.units.get(p.id.index()).map_or(1.0, |u| u.integrity);
+                let (img, buttons) = crate::game_hud::crew_image(
+                    p,
+                    integrity,
+                    &self.crew,
+                    self.log.messages(),
+                    w,
+                    h,
+                );
+                self.hud.crew_buttons = buttons;
+                Some(img)
+            } else if let Some(scale) = self.hud.radar_page {
+                crate::radar_page::draw(snap, scale, w, h)
+            } else {
+                None
+            };
+            if let Some(g) = self.hud.ghud.as_mut() {
+                g.set_under_image(renderer, under);
+            }
+            // On top: the recognition manual (OpenSH's pages; the original's manual page
+            // is not bound beyond its frame) and the F1 list.
+            self.hud.buttons.clear();
+            let own_book = self.attack.book.open && !self.book_page_bound();
+            if own_book || self.hud.help {
+                let mut c = opensh_render::overlay::OverlayCanvas::new(w, h);
+                if own_book {
+                    self.attack.book.prepare(vfs);
+                    let bw = ((f64::from(h) * 0.8) as i32).min(w as i32 - 8);
+                    let bh = (f64::from(h) * 0.42) as i32;
+                    let rect = (
+                        (w as i32 - bw) / 2,
+                        (f64::from(h) * 0.38) as i32 - bh / 2,
+                        bw,
+                        bh,
+                    );
+                    let scale = if h >= 700 { 2 } else { 1 };
+                    self.hud.buttons = crate::recognition_ui::draw_book(
+                        &mut c,
+                        &self.attack.book,
+                        self.attack.notepad.ship,
+                        rect,
+                        scale,
+                    );
+                }
+                if self.hud.help {
+                    hud::draw_help(&mut c, 2, (f64::from(h) * 0.83) as i32);
+                }
+                renderer.set_overlay(Some(c.image()));
+            } else {
+                renderer.set_overlay(None);
+            }
+            self.hud.drawn = Some(now);
+            self.hud.dirty = chart_loading;
+        }
+        let under = match optic {
+            _ if screen => Under::Image,
+            Some(a) => Under::Optic(a),
+            None => Under::Scene,
+        };
+        if let Some(g) = self.hud.ghud.as_mut() {
+            g.present(renderer, list, under, w, h)?;
+        }
+        Ok(())
+    }
+
+    /// The interim text HUD (`--overlay-hud`): the instruments, the map under it when one
+    /// is open, else the attack panels and crew screen; `bearing` is the view's.
+    pub(super) fn draw_text_hud(
+        &mut self,
+        renderer: &mut Renderer,
+        vfs: &Vfs,
+        snap: &Snapshot,
+        bearing: f64,
+        now: Instant,
+    ) {
+        let hud = HudInput {
+            snapshot: Some(snap),
+            info: &self.info,
+            compression: self.link.compression,
+            effective: self.link.effective,
+            paused: self.link.paused,
+            fire: &self.fire,
+            view: &self.view,
+            view_bearing: bearing,
+            log: &self.log,
+        };
+        let mut chart_loading = false;
+        let image = if self.map.is_open() {
+            // The map covers the 3D view; the HUD (without the optics' reticle) on top.
+            let mut view = self.view;
+            view.mode = ViewMode::External;
+            let (hud_w, hud_h) = crate::map::hud_size(self.size.width, self.size.height);
+            let hud_image = hud::draw(
+                &HudInput { view: &view, ..hud },
+                self.hud.help,
+                hud_w,
+                hud_h,
+            );
+            let map_tag = crate::memory::scope(crate::memory::Tag::MAP);
+            let map_perf = crate::perf::scope(crate::perf::Stage::Map);
+            let drawn = self.map.draw(
+                snap,
+                &self.info,
+                self.size.width,
+                self.size.height,
+                Some(MAP_LOAD_BUDGET),
+            );
+            drop(map_tag);
+            drop(map_perf);
+            match drawn {
+                Some((map, complete)) => {
+                    chart_loading = !complete;
+                    crate::map::compose(map, &hud_image)
+                }
+                None => hud_image,
+            }
+        } else {
+            self.attack.book.prepare(vfs);
+            let drawn = hud::draw_with(
+                &hud,
+                Some(&self.attack),
+                Some(&self.crew),
+                self.hud.help,
+                self.size.width,
+                self.size.height,
+            );
+            self.hud.buttons = drawn.buttons;
+            self.hud.crew_buttons = drawn.crew_buttons;
+            drawn.image
+        };
+        renderer.set_overlay(Some(&image));
+        self.hud.drawn = Some(now);
+        // Chart cells still loading: draw again on the next frame.
+        self.hud.dirty = chart_loading;
+    }
+}

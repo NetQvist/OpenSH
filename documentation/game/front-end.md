@@ -2,7 +2,7 @@
 
 ## Front end
 
-Window mode has three screens (`window.rs`, `Shell`): the menus, the loading screen and the
+Window mode has three screens (`window/shell/`, `Shell`): the menus, the loading screen and the
 game, all on one renderer and one sound output.
 
 - **Menus** (`menu.rs`, `FrontEnd`): the original's pages through `opensh_ui::screens`

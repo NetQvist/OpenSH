@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use opensh_ui::hud::Station;
 
-use super::mission_reset_tests::{shell, start};
+use super::tests::mission_reset_tests::{shell, start};
 use super::*;
 
 /// Frames drawn at each station (the map's chart cells load over a few frames).
@@ -72,11 +72,11 @@ fn loaded(root: &str, size: (u32, u32)) -> Option<(Shell, Duration)> {
 /// What the station caches hold: (HUD textures, all on the GPU, interior rooms).
 fn caches(shell: &Shell) -> (usize, bool, usize) {
     let g = shell.game.as_ref().expect("a game runs");
-    let hud = g.ghud.as_ref().expect("the original HUD");
+    let hud = g.hud.ghud.as_ref().expect("the original HUD");
     (
         hud.ui.textures.len(),
         hud.all_uploaded(),
-        g.interiors.loaded_rooms().len(),
+        g.scene.interiors.loaded_rooms().len(),
     )
 }
 
@@ -102,7 +102,7 @@ fn real_stations_preloaded() {
         assert!(before.2 > 0, "{label}: the boat's rooms loaded");
         let stations = {
             let g = shell.game.as_ref().expect("a game runs");
-            crate::preload::boat_stations(&g.combat_view.stations)
+            crate::preload::boat_stations(&g.scene.combat_view.stations)
         };
         for &s in &stations {
             let _ = visit(&mut shell, s, 1);

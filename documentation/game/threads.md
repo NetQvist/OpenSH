@@ -10,7 +10,7 @@
   the lower achieved rate ("running x…") instead of stalling (ADR 0010, "budget, not
   breakage"). Between batches it sleeps on the order channel (at least 4 ms, which caps
   the publish rate at high compression), so an order applies at the next tick.
-- **Main thread** (`window.rs`): winit events, input → `Order`s over the channel, drains
+- **Main thread** (`window/`): winit events, input → `Order`s over the channel, drains
   the published snapshots each frame and renders. Orders given while paused apply when
   time runs again.
 - **Interpolation** (`interp.rs`): a display clock gives the simulation time shown each
@@ -29,7 +29,7 @@
 Time compression levels: ×1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 (the original's range,
 `notes/manual/player-interface.md`). As in the original, values above ×32 can be set only
 while the navigation map (F5) is open; leaving it drops a higher compression to ×32 (window
-mode, `window.rs`). The ×32 and ×1024 limits are the data set's `3DRender` and `Maximum`
+mode, `window/sim_link.rs`). The ×32 and ×1024 limits are the data set's `3DRender` and `Maximum`
 where it has them ("Data profile").
 
 **Event-driven slow-down** (ADR 0010): the simulation decides, the game applies. Each tick

@@ -1,0 +1,114 @@
+//! Saving the running game and loading a patrol save (`crate::saves`).
+
+use super::*;
+
+impl Shell {
+    /// Saves the running game as `name` in the saves folder (`crate::saves`); the result
+    /// goes to the game's message log (the data's "Game saved successfully!" / "Save
+    /// failed!") and the log file. Refused in danger unless `--save-anywhere`.
+    pub(in crate::window) fn save_game(
+        &mut self,
+        name: &str,
+    ) -> Result<std::path::PathBuf, String> {
+        /// "Game saved successfully!", "Save failed!" (menu strings).
+        const SAVED: u32 = 3022;
+        const FAILED: u32 = 3023;
+        let result = self.write_save(name);
+        let text = match &result {
+            Ok(path) => {
+                tracing::info!("game saved: {}", path.display());
+                self.menu_string(SAVED, "Game saved successfully!")
+            }
+            Err(e) => {
+                tracing::warn!("save: {e}");
+                format!("{} {e}", self.menu_string(FAILED, "Save failed!"))
+            }
+        };
+        if let Some(g) = self.game.as_mut()
+            && let Some(tick) = g.link.latest().map(|s| s.tick)
+        {
+            g.log.push(tick, text);
+            g.hud.dirty = true;
+        }
+        result
+    }
+
+    pub(in crate::window) fn write_save(
+        &mut self,
+        name: &str,
+    ) -> Result<std::path::PathBuf, String> {
+        let source = self
+            .source
+            .clone()
+            .ok_or_else(|| "this game cannot be saved".to_string())?;
+        let dir = crate::saves::saves_dir(self.config.as_deref())
+            .ok_or_else(|| "no settings folder to keep saves in".to_string())?;
+        let game = self
+            .game
+            .as_ref()
+            .ok_or_else(|| "no game running".to_string())?;
+        let (tx, rx) = mpsc::channel();
+        game.link.sim.send(SimControl::Capture {
+            anywhere: self.args.save_anywhere,
+            reply: tx,
+        });
+        let mut body = rx
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|_| "the simulation did not answer".to_string())?
+            .map_err(|e| e.to_string())?;
+        game.save_parts(&mut body);
+        let profile = crate::campaign::career::save_profile(&self.vfs);
+        let text = crate::saves::compose(&source, "", &body, &profile);
+        let path = crate::saves::save_path(&dir, name);
+        crate::saves::write(&path, &text).map_err(|e| format!("{e:#}"))?;
+        Ok(path)
+    }
+
+    /// Loads the quick save, if there is one (the running game ends).
+    pub(in crate::window) fn quick_load(&mut self) {
+        let Some(dir) = crate::saves::saves_dir(self.config.as_deref()) else {
+            return;
+        };
+        self.load_saved(&crate::saves::save_path(&dir, crate::saves::QUICK_SAVE));
+    }
+
+    /// Loads a patrol save: its header is read here (a broken file is reported in the
+    /// game's log and the game goes on), the scenario on the loader thread.
+    pub(in crate::window) fn load_saved(&mut self, path: &std::path::Path) {
+        /// "Error while loading the saved game!" (menu string).
+        const LOAD_ERROR: u32 = 3026;
+        let profile = crate::campaign::career::save_profile(&self.vfs);
+        let file = match crate::saves::read(path, &profile) {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!("{e:#}");
+                let text = format!(
+                    "{} {e:#}",
+                    self.menu_string(LOAD_ERROR, "Error while loading the saved game!")
+                );
+                if let Some(g) = self.game.as_mut()
+                    && let Some(tick) = g.link.latest().map(|s| s.tick)
+                {
+                    g.log.push(tick, text);
+                    g.hud.dirty = true;
+                }
+                return;
+            }
+        };
+        let mut parts = opensh_save::SaveDoc::new();
+        for s in file.doc.sections() {
+            if s.name.starts_with("game ") {
+                parts.push_section(s.clone());
+            }
+        }
+        let launch = crate::menu::Launch::Saved(path.to_path_buf(), file.source);
+        tracing::info!("loading {}", launch.describe());
+        if let Err(e) = self.start_loading(Some(launch), None) {
+            tracing::error!("{e:#}");
+            self.load = None;
+            let _ = self.open_menu();
+            return;
+        }
+        self.pending_game = Some(parts);
+    }
+}

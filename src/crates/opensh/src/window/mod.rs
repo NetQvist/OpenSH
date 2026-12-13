@@ -1,0 +1,194 @@
+//! Window mode: the winit event loop on the main thread with three screens: the original's
+//! menus ([`crate::menu`]), the loading screen ([`crate::loading`]) and the game. In the
+//! game the simulation runs on its own thread ([`crate::sim_thread`]), frames are rendered
+//! interpolated, and keyboard/mouse input turns into orders
+//! ([`crate::controls::CONTROLS`] lists every key); Escape opens the menu over the paused
+//! game (`documentation/game/front-end.md`, "Front end").
+//!
+//! The module's parts: [`shell`] (the window: menus, loading, saves), [`Game`] (one mission)
+//! with its owned parts [`SimLink`] (`sim_link.rs`: the simulation thread and time),
+//! [`Scene3d`] (`scene.rs`: the 3D world of a frame), [`HudLayer`] (`hud_layer.rs`,
+//! `hud_ops.rs`: the HUD and its pages) and [`Input`] (`input.rs`, `keys.rs`: keys and
+//! pointer); `frame.rs` draws a game frame, `stations.rs` switches stations,
+//! `lifecycle.rs` starts, loads and ends a mission.
+
+use std::f64::consts::TAU;
+use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use opensh_app::coast::UploadCap;
+use opensh_ocean::SeaState;
+use opensh_render::{DrawInstance, FrameDesc, Renderer, WindowSurface};
+use opensh_sim::sensors::periscope::Scope;
+use opensh_sim::{EngineOrder, Order, Snapshot, TdcCommand, UnitKind};
+use opensh_ui::gpu::GpuUi;
+use opensh_ui::hud::{HudCommand, OrdersModel, Station};
+use opensh_ui::screens::frontend::MainMenu;
+use opensh_ui::screens::{Action as UiAction, Screen};
+use opensh_ui::settings::{RealismModel, Settings};
+use opensh_ui::state::Key as UiKey;
+use opensh_vfs::Vfs;
+use winit::application::ApplicationHandler;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
+use winit::window::{Fullscreen, Window, WindowId};
+
+use crate::audio::{AudioFrame, Ears, GameAudio, VOLUME_STEP};
+use crate::cli::{Args, audio_options_over, audio_output, start_view};
+use crate::controls::{
+    Action, DEPTH_STEP, FireControl, FireSpec, HARD_RUDDER_DEG, Instruments, to_commands,
+};
+use crate::crew_ui::{CrewAction, CrewScreen};
+use crate::effects::{EffectsInput, EffectsTracker};
+use crate::events::EventLog;
+use crate::game_hud::{GameHud, GameOp, HudContext, HudOp, Under};
+use crate::headless::renderer_options;
+use crate::hud::{self, HudInput};
+use crate::interp::Interpolator;
+use crate::land::{Land, LandData};
+use crate::map::{MapOutput, MapScreen, MapState};
+use crate::menu::{FrontEnd, LoadingView};
+use crate::messages::Messages;
+use crate::periscope::OpticGeometry;
+use crate::recognition_ui::RecognitionBook;
+use crate::sea::{self, SeaUpload, SeaWorker};
+use crate::session::{Loaded, MissionInfo, load_from_args};
+use crate::sim_thread::{SimControl, SimThread, level_at_least, step_compression};
+use crate::sky::{MissionSky, mission_weather};
+use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, TargetPick, hit};
+use crate::view::{View, ViewMode, cycle};
+use crate::world::{DrawOptions, PropellerPhases, World};
+
+mod frame;
+mod hud_layer;
+mod hud_ops;
+mod input;
+mod keys;
+mod lifecycle;
+mod scene;
+mod shell;
+mod sim_link;
+mod stations;
+
+use hud_layer::HudLayer;
+use input::Input;
+#[cfg(test)]
+use keys::key_action;
+use keys::{gun_refusal, gun_station, periscope_key};
+use scene::Scene3d;
+pub use shell::run;
+#[cfg(test)]
+use shell::{Mode, Shell, german_voice};
+use sim_link::SimLink;
+
+/// HUD refresh interval when nothing else changes it.
+const HUD_INTERVAL: Duration = Duration::from_millis(100);
+/// Speed settings cycled by `Insert` until the simulation publishes the torpedo's table.
+const SPEED_SETTINGS: usize = 3;
+/// Chart cell loading per map redraw (the rest loads on the next redraws).
+const MAP_LOAD_BUDGET: Duration = Duration::from_millis(12);
+/// Longest the loading screen waits for the land around the start (terrain tiles and
+/// harbours); what is missing then streams in while playing.
+const LAND_LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+/// Share of the loading bar for the land after the models (ours).
+const LAND_SHARE: f32 = 0.1;
+/// Wall time between two memory reports while a game runs (`crate::memory`).
+const MEMORY_REPORT_INTERVAL: Duration = Duration::from_secs(60);
+/// Wall time from the boat's loss to its debriefing page (*ours*: time to see it go).
+const LOST_DEBRIEF_DELAY: Duration = Duration::from_secs(8);
+
+struct Running {
+    window: Arc<Window>,
+    surface: WindowSurface,
+}
+
+/// What a key in the game asks of the shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GameSignal {
+    /// Nothing for the shell.
+    None,
+    /// Open the menu (Escape with nothing else to close).
+    Menu,
+    /// Quick save (Shift+F5; `crate::saves`).
+    QuickSave,
+    /// Quick load (Shift+F9).
+    QuickLoad,
+}
+
+/// One mission being played: the simulation thread, its view and the 3D world.
+struct Game {
+    info: MissionInfo,
+    /// The window size (kept by the shell).
+    size: PhysicalSize<u32>,
+    /// The simulation thread, the interpolated display clock and time compression.
+    link: SimLink,
+    /// The 3D world, land, sky, sea, effects and rooms.
+    scene: Scene3d,
+    /// The original HUD (or the text HUD) and its pages.
+    hud: HudLayer,
+    /// Keys and pointer.
+    input: Input,
+    /// Frame time statistics of the game frames (CPU time of `redraw`).
+    frame_stats: FrameStats,
+    log: EventLog,
+    fire: FireControl,
+    view: View,
+    /// Navigation and attack maps (F5, F6), the plotted course and its navigator.
+    map: MapState,
+    /// Attack stations: notepad, stadimeter, recognition manual.
+    attack: AttackUi,
+    /// Crew and damage screen (F7).
+    crew: CrewScreen,
+    last_frame: Option<Instant>,
+    /// A career patrol's board (objectives, headquarters radio, the end of the patrol).
+    board: Option<crate::campaign::career::BoardReader>,
+    /// The career patrol ended (the shell then shows the report).
+    patrol_end: Option<crate::campaign::career::PatrolEnd>,
+    /// The mission's debriefing as last published (missions with a script).
+    mission: Option<Arc<opensh_sim::mission::debrief::Debriefing>>,
+    /// When the boat's loss was first seen (the debriefing opens [`LOST_DEBRIEF_DELAY`]
+    /// later); `Some` also once the page has opened.
+    lost_seen: Option<(Instant, bool)>,
+    /// The contact dialog: contacts asked about, default answers (`crate::spotting`).
+    spotting: crate::spotting::Spotting,
+    /// Memory reports while the game runs (`crate::memory`).
+    memory: crate::memory::Periodic,
+}
+
+/// Game frame times for the exit report.
+#[derive(Debug, Default)]
+struct FrameStats {
+    /// CPU time of each game frame (`Game::redraw`, presentation included), ms.
+    times: Vec<f32>,
+}
+
+impl FrameStats {
+    fn report(&self, size: PhysicalSize<u32>) {
+        if self.times.is_empty() {
+            return;
+        }
+        let mut t = self.times.clone();
+        t.sort_by(f32::total_cmp);
+        let mean = t.iter().sum::<f32>() / t.len() as f32;
+        let p95 = t[(t.len() * 95 / 100).min(t.len() - 1)];
+        tracing::info!(
+            "frames: {} at {}x{}: mean {mean:.2} ms, median {:.2} ms, 95th percentile {p95:.2} ms, worst {:.2} ms",
+            t.len(),
+            size.width,
+            size.height,
+            t[t.len() / 2],
+            t[t.len() - 1]
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+/// First and later opens of every station (`documentation/ui/gpu-backend.md`, "Preloading").
+#[cfg(test)]
+mod station_tests;

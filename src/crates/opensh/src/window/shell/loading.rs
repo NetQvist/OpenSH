@@ -1,0 +1,162 @@
+//! Loading a mission: the scenario on a worker thread, then the game and its models
+//! behind the loading screen.
+
+use super::*;
+
+impl Shell {
+    /// Starts loading a mission: a menu launch reads the mission on a worker thread, a
+    /// direct start brings its scenario. The running game, if any, ends.
+    pub(in crate::window) fn start_loading(
+        &mut self,
+        launch: Option<crate::menu::Launch>,
+        ready: Option<Loaded>,
+    ) -> Result<()> {
+        self.leave_game();
+        self.pending_game = None;
+        self.modes.exam = match &launch {
+            Some(crate::menu::Launch::Mission(l)) => l.exam,
+            _ => None,
+        };
+        self.source = match &launch {
+            Some(crate::menu::Launch::Mission(l)) => {
+                Some(crate::saves::Source::Mission(l.mission.path.clone()))
+            }
+            Some(crate::menu::Launch::Career(_)) => Some(crate::saves::Source::Career),
+            Some(crate::menu::Launch::Saved(_, source)) => Some(source.clone()),
+            None => self.args_source(),
+        };
+        let mission = match (&launch, &self.args.mission) {
+            (Some(l), _) => l.mission_path().map(str::to_string),
+            (None, m) => m.clone(),
+        };
+        let picture = match &launch {
+            Some(l) => l.picture(&self.vfs),
+            None => crate::loading::picture_for(&self.vfs, mission.as_deref()),
+        };
+        let lang = self.settings.languages.text.clone();
+        self.orders = match (&launch, &mission) {
+            (Some(crate::menu::Launch::Mission(l)), _) => {
+                crate::game_hud::orders_of_briefing(&l.mission.briefing)
+            }
+            (Some(crate::menu::Launch::Career(_)), _) => None,
+            (None, Some(m)) => crate::game_hud::orders_for(&self.vfs, &lang, m),
+            _ => None,
+        };
+        self.front()?.loading = Some(LoadingView::new(picture));
+        if let Some(s) = self.sound.as_mut()
+            && launch.is_some()
+        {
+            // The menu track plays on through the loading screen.
+            s.enter_menu();
+        }
+        self.load = Some(match (launch, ready) {
+            (_, Some(loaded)) => Load::Ready(Box::new(loaded)),
+            (Some(launch), None) => {
+                let roots = self.vfs.roots().to_vec();
+                let seed = self.args.seed;
+                let (tx, rx) = mpsc::channel();
+                std::thread::Builder::new()
+                    .name("mission load".into())
+                    .spawn(move || {
+                        let _tag = crate::memory::scope(crate::memory::Tag::SIM);
+                        let loaded = Vfs::new(roots)
+                            .context("opening data roots")
+                            .and_then(|vfs| launch.load(&vfs, seed));
+                        let _ = tx.send(loaded);
+                    })
+                    .context("starting the mission loader")?;
+                Load::Reading(rx)
+            }
+            (None, None) => anyhow::bail!("nothing to load"),
+        });
+        self.renderer.set_overlay(None);
+        self.mode = Mode::Loading;
+        Ok(())
+    }
+
+    /// One loading step; the progress shown.
+    pub(in crate::window) fn load_step(&mut self) -> Result<f32> {
+        let progress = match self.load.take() {
+            Some(Load::Reading(rx)) => match rx.try_recv() {
+                Ok(loaded) => {
+                    self.load = Some(Load::Ready(Box::new(loaded?)));
+                    SCENARIO_SHARE
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.load = Some(Load::Reading(rx));
+                    0.0
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    anyhow::bail!("the mission loader stopped")
+                }
+            },
+            Some(Load::Ready(loaded)) => {
+                let land = self.land_data();
+                let ghud = if self.args.overlay_hud {
+                    None
+                } else {
+                    match self.spare_hud.take() {
+                        Some(h) => Some(h),
+                        None => {
+                            let t = Instant::now();
+                            let lang = self.settings.languages.text.clone();
+                            crate::memory::with_tag(crate::memory::Tag::HUD, || {
+                                GameHud::load(self.vfs.roots(), &lang)
+                            })
+                            .inspect(|_| tracing::info!("HUD loaded in {:.2?}", t.elapsed()))
+                            .inspect_err(|e| tracing::warn!("{e:#}; using the text HUD instead"))
+                            .ok()
+                        }
+                    }
+                };
+                let mut loaded = *loaded;
+                loaded.scenario.state.set_tuning(self.tuning.clone());
+                let game = Game::new(
+                    &mut self.renderer,
+                    &self.vfs,
+                    &self.args,
+                    loaded,
+                    land,
+                    self.sound.as_mut(),
+                    self.size,
+                    ghud,
+                    self.orders.take(),
+                )?;
+                let mut game = game;
+                game.link.set_limits(self.limits);
+                game.spotting = crate::spotting::Spotting::new(self.settings.spotting);
+                if let Some(parts) = self.pending_game.take() {
+                    game.load_parts(&parts);
+                }
+                game.scene.event_cam_option = self.settings.video.event_camera;
+                self.game = Some(game);
+                self.load = Some(Load::Models);
+                SCENARIO_SHARE
+            }
+            Some(Load::Models) => {
+                let Some(game) = self.game.as_mut() else {
+                    anyhow::bail!("no game to load");
+                };
+                match game.load_step(&mut self.renderer, &self.vfs, LOAD_BUDGET) {
+                    Some(p) => {
+                        self.load = Some(Load::Models);
+                        SCENARIO_SHARE + (1.0 - SCENARIO_SHARE) * p
+                    }
+                    None => {
+                        game.begin();
+                        crate::memory::log_report("after load", self.renderer.gpu_memory());
+                        game.size = self.size;
+                        self.mode = Mode::Game;
+                        if let Some(f) = self.front.as_mut() {
+                            f.loading = None;
+                        }
+                        self.renderer.set_ui(None)?;
+                        1.0
+                    }
+                }
+            }
+            None => 1.0,
+        };
+        Ok(progress)
+    }
+}

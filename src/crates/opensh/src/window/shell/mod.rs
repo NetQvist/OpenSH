@@ -1,0 +1,674 @@
+//! The window ([`Shell`]): one renderer, one sound output, and what it shows: the menus,
+//! the loading screen or the game. Saves: `saves.rs`; loading a mission: `loading.rs`;
+//! the menus' actions and input: `menu.rs`.
+
+use super::*;
+use opensh_ui::screens::Input;
+
+mod loading;
+mod menu;
+mod saves;
+
+/// Model loading time per loading-screen frame.
+const LOAD_BUDGET: Duration = Duration::from_millis(40);
+/// Share of the loading bar for reading the mission (the rest is the models; ours).
+const SCENARIO_SHARE: f32 = 0.2;
+
+/// What the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::window) enum Mode {
+    /// The menus (over a paused game when one runs).
+    Menu,
+    /// The loading screen.
+    Loading,
+    /// The game.
+    Game,
+}
+
+/// A mission on its way: the scenario (read on a worker thread for a menu launch), then
+/// the models (on this thread, a slice per frame).
+pub(in crate::window) enum Load {
+    /// The worker reads the mission.
+    Reading(mpsc::Receiver<Result<Loaded>>),
+    /// The scenario is ready (direct starts).
+    Ready(Box<Loaded>),
+    /// `Shell::game` loads its models.
+    Models,
+}
+
+/// The window: menus, loading screen and the game, one renderer, one sound output.
+pub(in crate::window) struct Shell {
+    pub(in crate::window) args: Args,
+    pub(in crate::window) renderer: Renderer,
+    pub(in crate::window) vfs: Vfs,
+    pub(in crate::window) running: Option<Running>,
+    pub(in crate::window) size: PhysicalSize<u32>,
+    pub(in crate::window) sound: Option<GameAudio>,
+    /// The settings file (`None`: no configuration folder).
+    pub(in crate::window) config: Option<PathBuf>,
+    pub(in crate::window) settings: Settings,
+    pub(in crate::window) realism: RealismModel,
+    pub(in crate::window) front: Option<FrontEnd>,
+    pub(in crate::window) gpu: GpuUi,
+    pub(in crate::window) game: Option<Game>,
+    pub(in crate::window) mode: Mode,
+    pub(in crate::window) load: Option<Load>,
+    pub(in crate::window) cursor: (f32, f32),
+    pub(in crate::window) last_frame: Option<Instant>,
+    pub(in crate::window) frames: u32,
+    pub(in crate::window) exit_after: Option<u32>,
+    pub(in crate::window) error: Option<anyhow::Error>,
+    /// The world data, opened at the first mission start (`Some(None)`: none, or
+    /// `--no-land`).
+    pub(in crate::window) land: Option<Option<Arc<LandData>>>,
+    /// The original HUD between missions (loaded at the first mission start).
+    pub(in crate::window) spare_hud: Option<GameHud>,
+    /// Mission orders of the mission being loaded.
+    pub(in crate::window) orders: Option<OrdersModel>,
+    /// The data set's time-compression limits.
+    pub(in crate::window) limits: crate::profile::CompressionLimits,
+    /// The data set's simulation tuning (`crate::profile::load_tuning`).
+    pub(in crate::window) tuning: opensh_sim::tuning::Tuning,
+    /// The performance overlay and log (`crate::perf`).
+    pub(in crate::window) perf: crate::perf::Perf,
+    /// What the running game is rebuilt from when saved (`None`: it cannot be saved).
+    pub(in crate::window) source: Option<crate::saves::Source>,
+    /// The patrol save being loaded, whose window parts (`[game map]`, `[game log]`,
+    /// `[game notepad]`, `[game view]`) go into the game once it is made.
+    pub(in crate::window) pending_game: Option<opensh_save::SaveDoc>,
+    /// The academy exam running and the museum's 3D view (`crate::modes`).
+    pub(in crate::window) modes: crate::modes::Modes,
+}
+
+impl Shell {
+    pub(in crate::window) fn window(&self) -> Option<&Window> {
+        self.running.as_ref().map(|r| r.window.as_ref())
+    }
+
+    /// The world data for the land, opened once.
+    pub(in crate::window) fn land_data(&mut self) -> Option<Arc<LandData>> {
+        let (vfs, no_land) = (&self.vfs, self.args.no_land);
+        self.land
+            .get_or_insert_with(|| {
+                if no_land {
+                    None
+                } else {
+                    crate::memory::with_tag(crate::memory::Tag::TERRAIN, || LandData::open(vfs))
+                }
+            })
+            .clone()
+    }
+
+    /// The front end, loaded on first use.
+    pub(in crate::window) fn front(&mut self) -> Result<&mut FrontEnd> {
+        let front = match self.front.take() {
+            Some(f) => f,
+            None => FrontEnd::open(
+                self.vfs.roots(),
+                self.settings.clone(),
+                self.realism.clone(),
+                self.game.is_some(),
+            )?,
+        };
+        Ok(self.front.insert(front))
+    }
+
+    /// Shows the main menu (with GO TO GAME over a running game) and plays the menu track.
+    pub(in crate::window) fn open_menu(&mut self) -> Result<()> {
+        let running = self.game.is_some();
+        let summary = self.game.as_ref().and_then(Game::mission_summary);
+        if let Some(g) = self.game.as_mut() {
+            g.pause_for_menu();
+        }
+        if running && self.source.is_some() {
+            // The original's pause page over a game that can be saved.
+            self.front()?.pause_menu();
+        } else {
+            self.front()?.main_menu(running, summary);
+        }
+        if let Some(s) = self.sound.as_mut() {
+            s.enter_menu();
+        }
+        self.renderer.set_overlay(None);
+        self.mode = Mode::Menu;
+        Ok(())
+    }
+
+    /// The debriefing page over the paused game (the boat lost: no "Continue mission").
+    pub(in crate::window) fn open_debrief(
+        &mut self,
+        model: opensh_ui::screens::debrief::DebriefModel,
+    ) -> Result<()> {
+        if let Some(g) = self.game.as_mut() {
+            g.pause_for_menu();
+        }
+        self.front()?.debrief(model);
+        if let Some(s) = self.sound.as_mut() {
+            s.enter_menu();
+        }
+        self.renderer.set_overlay(None);
+        self.mode = Mode::Menu;
+        Ok(())
+    }
+
+    /// The player left the mission (the debriefing's Exit To Menu, also after the boat's
+    /// loss): the game ends; its debriefing goes to the log.
+    pub(in crate::window) fn end_mission(&mut self) {
+        if let Some(d) = self.game.as_ref().and_then(|g| g.mission.as_deref()) {
+            let mut d = d.clone();
+            d.end = d.end.or(Some(opensh_sim::mission::script::EndReason::Quit));
+            tracing::info!("mission ended:\n{}", d.to_text());
+            // An academy exam: scored and kept on the profile's certificate.
+            if let Some(course) = self.modes.exam.take() {
+                let mut s = self.settings.clone();
+                crate::modes::record_exam(&self.vfs, &mut s, course, &d);
+                self.apply_settings(s);
+            }
+        }
+        self.leave_game();
+    }
+
+    /// Ends the running game, if any: everything mission-scoped is in [`Game`] and goes
+    /// with it (the simulation thread is stopped and joined, the sea thread too, the
+    /// mission's GPU resources are freed); what outlives missions is reset: the HUD
+    /// (kept loaded for the next mission, its state fresh) and the sound (every mission
+    /// sound stopped, the menu track playing: [`GameAudio::stop_mission`]). Every way out
+    /// of a mission comes through here (Exit To Menu, the boat lost, another mission
+    /// started, the career patrol over, a failed load).
+    pub(in crate::window) fn leave_game(&mut self) {
+        let Some(g) = self.game.take() else {
+            return;
+        };
+        self.spare_hud = g.release(&mut self.renderer).or(self.spare_hud.take());
+        if let Some(s) = self.sound.as_mut() {
+            s.stop_mission();
+        }
+    }
+
+    /// The save source of a game started from the flags.
+    pub(in crate::window) fn args_source(&self) -> Option<crate::saves::Source> {
+        let a = &self.args;
+        if a.campaign {
+            crate::campaign::PatrolStart::parse(&a.date, &a.at, &a.boat, a.radius_km)
+                .ok()
+                .map(crate::saves::Source::Campaign)
+        } else if let Some(m) = &a.mission {
+            Some(crate::saves::Source::Mission(m.clone()))
+        } else {
+            Some(crate::saves::Source::Builtin(a.builtin().to_string()))
+        }
+    }
+
+    /// A menu string of the data (`fallback` without the front end or the string).
+    pub(in crate::window) fn menu_string(&self, id: u32, fallback: &str) -> String {
+        self.front
+            .as_ref()
+            .and_then(|f| f.ui.strings.get(id))
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fallback)
+            .to_string()
+    }
+
+    /// Back to the game from the menu.
+    pub(in crate::window) fn resume_game(&mut self) {
+        let Some(g) = self.game.as_mut() else {
+            return;
+        };
+        g.resume();
+        g.size = self.size;
+        self.mode = Mode::Game;
+        if let Err(e) = self.renderer.set_ui(None) {
+            tracing::warn!("clearing the menu layer: {e}");
+        }
+    }
+
+    /// New settings from the options pages: sound volumes, full screen, the menu texts;
+    /// saved to the settings file. Realism applies at the next mission start (the
+    /// launch carries it); vertical sync and particle density apply at once; the texture
+    /// quality has no hook yet.
+    pub(in crate::window) fn apply_settings(&mut self, s: Settings) {
+        if let Some(sound) = self.sound.as_mut() {
+            let mut o = crate::config::audio_options(&s);
+            if self.args.mute {
+                o.master = 0.0;
+            }
+            sound.set_options(o);
+            if s.languages.voice != self.settings.languages.voice {
+                sound.set_voice_language(german_voice(&s));
+            }
+        }
+        if let Some(g) = self.game.as_mut() {
+            g.scene.event_cam_option = s.video.event_camera;
+            // "Reset default action" (options) reaches the running game.
+            g.spotting.set_defaults(s.spotting);
+        }
+        if s.video.full_screen != self.settings.video.full_screen
+            && let Some(w) = self.window()
+        {
+            w.set_fullscreen(s.video.full_screen.then_some(Fullscreen::Borderless(None)));
+        }
+        if let Some(f) = self.front.as_mut() {
+            f.apply_settings(&s);
+        }
+        if let Some(run) = self.running.as_mut() {
+            run.surface.set_vsync(&self.renderer, s.video.vsync);
+        }
+        self.apply_effects_quality(&s);
+        self.settings = s;
+        if let Some(path) = &self.config
+            && let Err(e) = crate::config::save(path, &self.settings)
+        {
+            tracing::warn!("{e:#}");
+        }
+    }
+
+    /// The video options that scale the effects: particle density (0-100 %, at least 10 %).
+    pub(in crate::window) fn apply_effects_quality(&mut self, s: &Settings) {
+        let mut fx = self.renderer.effects_settings();
+        fx.particle_density = s.video.particle_density as f32 / 100.0;
+        self.renderer.set_effects_settings(fx);
+    }
+    pub(in crate::window) fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let mut attrs = Window::default_attributes()
+            .with_title("OpenSH")
+            .with_inner_size(self.size);
+        if self.mode == Mode::Menu && self.settings.video.full_screen {
+            attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        let window = Arc::new(event_loop.create_window(attrs)?);
+        let size = window.inner_size();
+        let surface = self
+            .renderer
+            .create_surface(window.clone(), size.width, size.height)?;
+        self.size = size;
+        window.request_redraw();
+        let mut surface = surface;
+        surface.set_vsync(&self.renderer, self.settings.video.vsync);
+        self.apply_effects_quality(&self.settings.clone());
+        self.running = Some(Running { window, surface });
+        if self.mode == Mode::Menu {
+            self.open_menu()?;
+        }
+        Ok(())
+    }
+
+    /// Draws the front end (menus or loading screen) over a blank frame.
+    pub(in crate::window) fn draw_front(&mut self, dt: f32) -> Result<()> {
+        let (w, h) = (self.size.width.max(1), self.size.height.max(1));
+        self.front()?;
+        let Some(front) = self.front.as_mut() else {
+            return Ok(());
+        };
+        let _ = front.handle(Input::Tick(dt));
+        let mut list = front.draw(w, h);
+        // The museum's model under its page (`crate::modes`).
+        let museum = (front.stack.current() == "museum" && front.loading.is_none())
+            .then(|| {
+                front
+                    .stack
+                    .item_rect(opensh_ui::screens::museum::view_item(), &front.ui)
+            })
+            .flatten();
+        match museum {
+            Some(rect) => opensh_ui::screens::museum::cut_hole(&mut list, rect),
+            None if self.modes.museum.is_some() => {
+                self.modes.close_museum(&mut self.renderer);
+                // A game paused under the menu uploads its sea again.
+                if let Some(g) = self.game.as_mut() {
+                    g.scene.sea_upload.reset();
+                }
+            }
+            None => {}
+        }
+        self.gpu.set_over(
+            &mut self.renderer,
+            &list,
+            &front.ui.textures,
+            w,
+            h,
+            museum.is_none().then_some([0, 0, 0]),
+        )?;
+        let Some(run) = self.running.as_mut() else {
+            return Ok(());
+        };
+        let view = museum.and_then(|rect| {
+            let aspect = rect.w / rect.h.max(1.0);
+            self.modes
+                .museum_view(&mut self.renderer, &self.vfs, aspect, None)
+                .map(|v| (v, rect))
+        });
+        match view {
+            Some((v, rect)) => {
+                let frame = v.frame(&mut self.renderer, &self.vfs, rect, (w, h), dt);
+                self.renderer.render_to_surface(&mut run.surface, &frame)?;
+            }
+            None => self
+                .renderer
+                .render_to_surface(&mut run.surface, &opensh_render::ui2d::blank_frame())?,
+        }
+        Ok(())
+    }
+
+    pub(in crate::window) fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        // Frame work not tagged by a subsystem counts as rendering.
+        let _tag = crate::memory::scope(crate::memory::Tag::RENDER);
+        self.perf.begin_frame();
+        let now = Instant::now();
+        let dt = self
+            .last_frame
+            .map_or(0.0, |t| (now - t).as_secs_f32().min(0.25));
+        self.last_frame = Some(now);
+        if self.size.width == 0 || self.size.height == 0 {
+            return Ok(());
+        }
+        match self.mode {
+            Mode::Menu => {
+                if let Some(s) = self.sound.as_mut() {
+                    s.update_menu(dt);
+                }
+                self.draw_front(dt)?;
+            }
+            Mode::Loading => {
+                if let Some(s) = self.sound.as_mut() {
+                    s.update_menu(dt);
+                }
+                let progress = match self.load_step() {
+                    Ok(p) => p,
+                    Err(e) => {
+                        // Back to the menus with the reason in the log.
+                        tracing::error!("loading failed: {e:#}");
+                        eprintln!("error: loading failed: {e:#}");
+                        self.load = None;
+                        self.leave_game();
+                        self.open_menu()?;
+                        return Ok(());
+                    }
+                };
+                if self.mode == Mode::Loading {
+                    if let Some(l) = self.front.as_mut().and_then(|f| f.loading.as_mut()) {
+                        l.progress = l.progress.max(progress);
+                    }
+                    self.draw_front(dt)?;
+                }
+            }
+            Mode::Game => {
+                let (Some(game), Some(run)) = (self.game.as_mut(), self.running.as_mut()) else {
+                    return Ok(());
+                };
+                game.redraw(
+                    &mut self.renderer,
+                    &self.vfs,
+                    Some(&mut run.surface),
+                    self.sound.as_mut(),
+                )?;
+                // A mission whose boat was lost: its debriefing (Exit To Menu only).
+                if let Some(model) = game.lost_debrief() {
+                    self.open_debrief(model)?;
+                    return Ok(());
+                }
+                // Docked at a port where a career patrol may end: the dock prompt.
+                if let Some(port) = game.board.as_mut().and_then(|b| b.take_dock_prompt()) {
+                    let model = game.mission_summary().unwrap_or_default();
+                    game.pause_for_menu();
+                    self.front()?.dock_prompt(model, &port);
+                    if let Some(s) = self.sound.as_mut() {
+                        s.enter_menu();
+                    }
+                    self.renderer.set_overlay(None);
+                    self.mode = Mode::Menu;
+                    return Ok(());
+                }
+                // A career patrol back in base: the report, then the office.
+                if let Some(end) = game.patrol_end.take() {
+                    self.leave_game();
+                    self.front()?.after_patrol(end.save.as_deref());
+                    self.renderer.set_overlay(None);
+                    self.mode = Mode::Menu;
+                }
+            }
+        }
+        let perf = self
+            .game
+            .as_ref()
+            .map(Game::perf_context)
+            .unwrap_or_default();
+        self.perf.end_frame(
+            &mut self.renderer,
+            perf,
+            (self.size.width, self.size.height),
+        );
+        self.frames += 1;
+        if self.exit_after.is_some_and(|n| self.frames >= n) {
+            println!("presented {} frames", self.frames);
+            event_loop.exit();
+        }
+        Ok(())
+    }
+}
+
+/// The menu key of a winit key event.
+fn menu_key(event: &KeyEvent) -> Option<Input> {
+    if event.state != ElementState::Pressed {
+        return None;
+    }
+    match &event.logical_key {
+        WKey::Named(NamedKey::Escape) => Some(Input::Key(UiKey::Escape)),
+        WKey::Named(NamedKey::Enter) => Some(Input::Key(UiKey::Enter)),
+        WKey::Named(NamedKey::Backspace) => Some(Input::Key(UiKey::Backspace)),
+        _ => event
+            .text
+            .as_ref()
+            .filter(|t| !t.chars().any(char::is_control))
+            .map(|t| Input::Text(t.to_string())),
+    }
+}
+
+impl ApplicationHandler for Shell {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.running.is_none()
+            && let Err(e) = self.start(event_loop)
+        {
+            self.error = Some(e);
+            event_loop.exit();
+        }
+    }
+
+    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+        if let Some(w) = self.window() {
+            w.request_redraw();
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if self.perf.key(&event) {
+            return;
+        }
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(size) => {
+                self.size = size;
+                if let Some(run) = self.running.as_mut() {
+                    run.surface.resize(&self.renderer, size.width, size.height);
+                }
+                if let Some(g) = self.game.as_mut() {
+                    g.size = size;
+                    g.hud.dirty = true;
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                if let Err(e) = self.redraw(event_loop) {
+                    self.error = Some(e);
+                    event_loop.exit();
+                }
+            }
+            event if self.mode == Mode::Menu => match event {
+                WindowEvent::CursorMoved { position, .. } => {
+                    self.cursor = (position.x as f32, position.y as f32);
+                    let (x, y) = self.cursor;
+                    self.menu_input(event_loop, Input::PointerMoved { x, y });
+                }
+                WindowEvent::MouseInput {
+                    state,
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    let (x, y) = self.cursor;
+                    let input = match state {
+                        ElementState::Pressed => Input::PointerDown { x, y },
+                        ElementState::Released => Input::PointerUp { x, y },
+                    };
+                    self.menu_input(event_loop, input);
+                }
+                WindowEvent::MouseWheel { delta, .. } => {
+                    let lines = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => -y.round() as i32,
+                        MouseScrollDelta::PixelDelta(p) => -(p.y / 40.0).round() as i32,
+                    };
+                    let (x, y) = self.cursor;
+                    self.menu_input(event_loop, Input::Wheel { x, y, lines });
+                }
+                WindowEvent::KeyboardInput { event, .. } => {
+                    if let Some(input) = menu_key(&event) {
+                        self.menu_input(event_loop, input);
+                    }
+                }
+                // Modifier state stays current for the game underneath.
+                e @ (WindowEvent::ModifiersChanged(_) | WindowEvent::Focused(_)) => {
+                    if let Some(g) = self.game.as_mut() {
+                        g.window_event(e, None);
+                    }
+                }
+                _ => {}
+            },
+            event if self.mode == Mode::Game => {
+                let Some(game) = self.game.as_mut() else {
+                    return;
+                };
+                let signal = game.window_event(event, self.sound.as_mut());
+                // A map tool's picture stands in for the cursor (back for the menu).
+                let cursor = if signal == GameSignal::Menu {
+                    game.map.reset_cursor();
+                    Some(true)
+                } else {
+                    game.map.take_cursor_change()
+                };
+                if let (Some(visible), Some(r)) = (cursor, self.running.as_ref()) {
+                    r.window.set_cursor_visible(visible);
+                }
+                if let Some(d) = game.spotting.take_changed() {
+                    let mut s = self.settings.clone();
+                    s.spotting = d;
+                    self.apply_settings(s);
+                }
+                match signal {
+                    GameSignal::Menu => {
+                        if let Err(e) = self.open_menu() {
+                            tracing::error!("opening the menu: {e:#}");
+                        }
+                    }
+                    GameSignal::QuickSave => {
+                        let _ = self.save_game(crate::saves::QUICK_SAVE);
+                    }
+                    GameSignal::QuickLoad => self.quick_load(),
+                    GameSignal::None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.leave_game();
+    }
+}
+/// Opens the window and plays: the main menu (no mission, scenario or campaign given, or
+/// `--menu`), else the scenario the flags ask for; until the window is closed or the
+/// menu's EXIT is confirmed.
+pub fn run(args: &Args) -> Result<()> {
+    let (vfs, profile) = crate::session::open_data(args)?;
+    let limits = crate::profile::CompressionLimits::load(&vfs, &profile.settings);
+    let tuning = crate::profile::load_tuning(&vfs, &profile.settings, &limits);
+    println!("data profile: {}", profile.profile.name);
+    let realism = crate::menu::realism_model(&vfs);
+    let config = crate::config::path(args.config.as_deref());
+    opensh_ui::screens::career::set_careers_dir(
+        config
+            .as_deref()
+            .and_then(|p| crate::campaign::career::careers_dir(Some(p))),
+    );
+    opensh_ui::screens::saves::set_saves_dir(crate::saves::saves_dir(config.as_deref()));
+    let settings = crate::config::load_for(config.as_deref(), &realism, &profile.settings);
+    let in_menu = args.starts_in_menu();
+    // Direct starts read the scenario before the window opens (errors end the run).
+    let ready = if in_menu {
+        None
+    } else {
+        Some(crate::memory::with_tag(crate::memory::Tag::SIM, || {
+            load_from_args(&vfs, args)
+        })?)
+    };
+    let options = audio_options_over(args, crate::config::audio_options(&settings));
+    let output = audio_output(args, false)?;
+    let mut sound = crate::memory::with_tag(crate::memory::Tag::SOUND, || {
+        GameAudio::open(vfs.roots(), &output, options, args.seed)
+    })?;
+    if let Some(s) = sound.as_mut() {
+        s.set_voice_language(german_voice(&settings));
+    }
+    let render_tag = crate::memory::scope(crate::memory::Tag::RENDER);
+    let mut renderer = Renderer::new(renderer_options(args))?;
+    println!("adapter: {}", renderer.adapter_summary());
+    opensh_app::clouds::apply(&vfs, &mut renderer)?;
+    opensh_app::foam::apply(&vfs, &mut renderer)?;
+    drop(render_tag);
+    crate::memory::log_report("with the renderer", renderer.gpu_memory());
+    let event_loop = EventLoop::new()?;
+    let mut shell = Shell {
+        args: args.clone(),
+        renderer,
+        vfs,
+        running: None,
+        size: PhysicalSize::new(args.width, args.height),
+        sound,
+        config,
+        settings,
+        realism,
+        front: None,
+        gpu: GpuUi::default(),
+        game: None,
+        mode: if in_menu { Mode::Menu } else { Mode::Loading },
+        load: None,
+        cursor: (0.0, 0.0),
+        last_frame: None,
+        frames: 0,
+        exit_after: args.exit_after_frames,
+        error: None,
+        land: None,
+        spare_hud: None,
+        orders: None,
+        limits,
+        tuning,
+        perf: crate::perf::Perf::new(args.perf_overlay, args.perf_log.as_deref())?,
+        source: None,
+        pending_game: None,
+        modes: crate::modes::Modes::default(),
+    };
+    if let Some(loaded) = ready {
+        shell.start_loading(None, Some(loaded))?;
+    }
+    event_loop.run_app(&mut shell)?;
+    if let Some(g) = shell.game.take() {
+        let _ = g.release(&mut shell.renderer);
+    }
+    match shell.error.take() {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// The settings' speech language (`[Languages] Voice`): German for `de` (or `ge`, the
+/// data's file suffix), else English.
+pub(in crate::window) fn german_voice(s: &Settings) -> bool {
+    let v = s.languages.voice.trim().to_ascii_lowercase();
+    matches!(v.as_str(), "de" | "ge" | "german" | "deutsch")
+}

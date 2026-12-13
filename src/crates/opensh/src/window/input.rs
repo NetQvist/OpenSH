@@ -1,0 +1,302 @@
+//! Keys and pointer ([`Input`]): window events of the game, the key chord through the data
+//! set's key table, mouse clicks, drags and the wheel. The keys' orders: `keys.rs`.
+
+use super::*;
+
+/// The keyboard and pointer state of the game.
+pub(super) struct Input {
+    /// The left button drags the view.
+    pub(super) dragging: bool,
+    pub(super) last_cursor: Option<PhysicalPosition<f64>>,
+    pub(super) shift: bool,
+    pub(super) ctrl: bool,
+    /// The data set's key bindings (and the user's overrides): `crate::keymap`.
+    pub(super) keymap: crate::keymap::KeyMap,
+    /// Keys held down (the free camera moves while they are).
+    pub(super) held: std::collections::HashSet<KeyCode>,
+    /// A screenshot is wanted after this frame (the Print Screen key).
+    pub(super) screenshot: bool,
+}
+
+impl Input {
+    /// No key held, with the key bindings `keymap`.
+    pub(super) fn new(keymap: crate::keymap::KeyMap) -> Self {
+        Self {
+            dragging: false,
+            last_cursor: None,
+            shift: false,
+            ctrl: false,
+            keymap,
+            held: std::collections::HashSet::new(),
+            screenshot: false,
+        }
+    }
+
+    /// The window lost the focus: no drag, no modifier, no key held.
+    fn lose_focus(&mut self) {
+        self.dragging = false;
+        self.shift = false;
+        self.ctrl = false;
+        self.held.clear();
+    }
+
+    /// Notes a key going down or up; true for a fresh press (not a release or a repeat).
+    fn track(&mut self, code: KeyCode, event: &KeyEvent) -> bool {
+        if matches!(code, KeyCode::ShiftLeft | KeyCode::ShiftRight) {
+            self.shift = event.state == ElementState::Pressed;
+        }
+        if event.state == ElementState::Pressed {
+            self.held.insert(code);
+        } else {
+            self.held.remove(&code);
+        }
+        event.state == ElementState::Pressed && !event.repeat
+    }
+}
+impl Game {
+    /// Left click: a panel button, the stadimeter's reading, else start dragging the view.
+    pub(super) fn left_press(&mut self) {
+        let Some(at) = self.input.last_cursor else {
+            self.input.dragging = true;
+            return;
+        };
+        if self.crew.open {
+            if let Some(action) = crate::crew_ui::hit(&self.hud.crew_buttons, at.x, at.y) {
+                self.crew_action(action);
+            }
+            return;
+        }
+        if self.attack.stadimeter.is_some() {
+            let alpha = self.attack.stadimeter;
+            self.attack_action(AttackAction::Stadimeter(alpha));
+            return;
+        }
+        match hit(&self.hud.buttons, at.x, at.y) {
+            Some(action) => {
+                let action = if self.input.shift {
+                    action.coarse()
+                } else {
+                    action
+                };
+                self.attack_action(action);
+            }
+            None => self.input.dragging = true,
+        }
+    }
+
+    /// The stadimeter line follows the mouse.
+    pub(super) fn stadimeter_to(&mut self, y: f64) {
+        let Some(optic) = self.view.optic() else {
+            return;
+        };
+        let size = self.size;
+        let g = OpticGeometry::new(size.width, size.height, optic, self.view.magnification());
+        self.attack.stadimeter = Some(g.elevation_at(y).max(0.0));
+        self.hud.dirty = true;
+    }
+
+    /// Sends a crew screen action's order.
+    pub(super) fn crew_action(&mut self, action: CrewAction) {
+        if let Some(command) = self.crew.apply(action)
+            && let Some(id) = self.link.player_id()
+        {
+            self.link.order(id, command);
+        }
+        self.hud.dirty = true;
+    }
+
+    /// Keys of the crew screen (F7 toggles it; while open it takes Up/Down, Enter, Delete
+    /// and Esc); true if used.
+    pub(super) fn crew_key(&mut self, code: KeyCode) -> bool {
+        if code == KeyCode::F7 {
+            self.crew.open = !self.crew.open;
+            if self.crew.open {
+                let out = self.map.close();
+                self.apply_map(out);
+                self.limit_compression_off_map();
+            }
+            return true;
+        }
+        if !self.crew.open {
+            return false;
+        }
+        let crew = self
+            .link
+            .latest()
+            .and_then(|s| s.player.as_ref().and_then(|p| p.crew.clone()));
+        match (code, crew) {
+            (KeyCode::Escape, _) => self.crew.open = false,
+            (KeyCode::ArrowUp, Some(c)) => self.crew.step(&c, -1),
+            (KeyCode::ArrowDown, Some(c)) => self.crew.step(&c, 1),
+            (KeyCode::Enter | KeyCode::NumpadEnter, _) => {
+                if let Some(c) = self.crew.selected {
+                    self.crew_action(CrewAction::Man(c));
+                }
+            }
+            (KeyCode::Delete | KeyCode::KeyR, _) => {
+                if let Some(c) = self.crew.selected {
+                    self.crew_action(CrewAction::ToQuarters(c));
+                }
+            }
+            // Views and maps close the screen; everything else stays with the boat.
+            (
+                KeyCode::F2 | KeyCode::F3 | KeyCode::F4 | KeyCode::F5 | KeyCode::F6 | KeyCode::F12,
+                _,
+            ) => {
+                self.crew.open = false;
+                return false;
+            }
+            _ => return false,
+        }
+        true
+    }
+    /// A key event of the game: held keys, then the data set's key table, then
+    /// [`Game::key_pressed`].
+    pub(super) fn key(&mut self, event: KeyEvent, sound: Option<&mut GameAudio>) -> GameSignal {
+        let PhysicalKey::Code(code) = event.physical_key else {
+            return GameSignal::None;
+        };
+        if !self.input.track(code, &event) {
+            return GameSignal::None;
+        }
+        // Screenshot (ours; the data has no command for it and binds Print Screen nowhere).
+        if code == KeyCode::PrintScreen {
+            self.input.screenshot = true;
+            return GameSignal::None;
+        }
+        // The data set's own keys: the key becomes the chord the handler below knows.
+        let (code, shift, ctrl) =
+            match self
+                .input
+                .keymap
+                .resolve(code, self.input.shift, self.input.ctrl)
+            {
+                crate::keymap::Resolved::Key(c) => (c.code, c.shift, c.ctrl),
+                crate::keymap::Resolved::Orders(list) => {
+                    for a in list {
+                        self.order(a);
+                    }
+                    return GameSignal::None;
+                }
+                crate::keymap::Resolved::Drop => return GameSignal::None,
+            };
+        let saved = (self.input.shift, self.input.ctrl);
+        (self.input.shift, self.input.ctrl) = (shift, ctrl);
+        let signal = self.key_pressed(code, sound);
+        (self.input.shift, self.input.ctrl) = saved;
+        signal
+    }
+
+    /// The sound keys: mute toggle (`None`) or a master volume step; the result goes to the
+    /// message log.
+    pub(super) fn sound_key(&mut self, step: Option<f32>, sound: Option<&mut GameAudio>) {
+        let Some(sound) = sound else {
+            return;
+        };
+        let text = match step {
+            None if sound.toggle_mute() => "Sound off".to_string(),
+            None => "Sound on".to_string(),
+            Some(d) => format!("Volume {:.0} %", sound.step_volume(d) * 100.0),
+        };
+        if let Some(snap) = self.link.latest() {
+            self.log.push(snap.tick, text);
+        }
+    }
+
+    /// A window event while the game shows (the shell handles close, resize and redraw).
+    pub(super) fn window_event(
+        &mut self,
+        event: WindowEvent,
+        sound: Option<&mut GameAudio>,
+    ) -> GameSignal {
+        if self.hud.ghud.is_some() && self.hud_pointer(&event) {
+            return GameSignal::None;
+        }
+        match event {
+            WindowEvent::Focused(false) => self.input.lose_focus(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.input.shift = m.state().shift_key();
+                self.input.ctrl = m.state().control_key();
+            }
+            WindowEvent::KeyboardInput { event, .. } => return self.key(event, sound),
+            WindowEvent::MouseInput { state, button, .. } if self.map.is_open() => {
+                let at = self
+                    .input
+                    .last_cursor
+                    .map_or(glam::DVec2::ZERO, |p| glam::DVec2::new(p.x, p.y));
+                let out = match state {
+                    ElementState::Pressed => self.map.mouse_down(button, at),
+                    ElementState::Released => self.map.mouse_up(button, at),
+                };
+                self.apply_map(out);
+                self.limit_compression_off_map();
+                self.input.dragging = false;
+                self.hud.dirty = true;
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } if self.crew.open => {
+                // Right click on a compartment: its crew to the quarters (manual p. 23).
+                if let Some(at) = self.input.last_cursor
+                    && let Some(
+                        CrewAction::Select(c) | CrewAction::Man(c) | CrewAction::ToQuarters(c),
+                    ) = crate::crew_ui::hit(&self.hud.crew_buttons, at.x, at.y)
+                {
+                    self.crew_action(CrewAction::ToQuarters(c));
+                }
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => match state {
+                ElementState::Pressed => self.left_press(),
+                ElementState::Released => self.input.dragging = false,
+            },
+            WindowEvent::CursorMoved { position, .. } if self.map.is_open() => {
+                if self
+                    .map
+                    .mouse_move(glam::DVec2::new(position.x, position.y))
+                {
+                    self.hud.dirty = true;
+                }
+                self.input.last_cursor = Some(position);
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if self.attack.stadimeter.is_some() {
+                    self.stadimeter_to(position.y);
+                }
+                if self.input.dragging
+                    && let Some(last) = self.input.last_cursor
+                {
+                    let (dx, dy) = ((position.x - last.x) as f32, (position.y - last.y) as f32);
+                    if self.scene.interiors.place().is_some() {
+                        self.scene.interiors.drag(dx, dy);
+                    } else {
+                        self.view.drag(dx, dy);
+                    }
+                    self.hud.dirty = true;
+                }
+                self.input.last_cursor = Some(position);
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+                };
+                if self.map.is_open() {
+                    self.map.wheel(f64::from(lines));
+                } else if self.scene.interiors.place().is_some() {
+                    self.scene.interiors.wheel(lines);
+                } else {
+                    self.view.wheel(lines);
+                }
+                self.hud.dirty = true;
+            }
+            _ => {}
+        }
+        GameSignal::None
+    }
+}

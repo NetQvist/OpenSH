@@ -1,0 +1,267 @@
+//! Stations: which one is shown, switching to one (its camera, map, page or room), the
+//! attack station's actions and the periscope orders of the station.
+
+use super::*;
+
+impl Game {
+    /// Current view bearing (from the newest snapshot, uninterpolated).
+    pub(super) fn view_bearing(&self, snap: &Snapshot) -> f64 {
+        crate::headless::view_bearing(&self.view, snap)
+    }
+
+    /// Applies an attack-station action (keys, panel buttons): sends its TDC orders and
+    /// logs its report. A lock in the external view also turns the camera to the target.
+    pub(super) fn attack_action(&mut self, action: AttackAction) {
+        let Some(snap) = self.link.latest() else {
+            return;
+        };
+        let Some(player) = snap.player.as_ref() else {
+            return;
+        };
+        let ctx = AttackContext {
+            snap: &snap,
+            view_bearing: self.view_bearing(&snap),
+            pick: TargetPick::of_view(&self.view),
+        };
+        let out = self.attack.apply(action, &ctx, &mut self.fire);
+        for command in out.commands {
+            self.link.order(player.id, command);
+        }
+        if let Some(text) = out.message {
+            self.log.push(snap.tick, text);
+        }
+        for text in out.more {
+            self.log.push(snap.tick, text);
+        }
+        if let Some(target) = out.locked
+            && self.view.mode == ViewMode::External
+            && let Some(c) = snap.contacts.iter().find(|c| c.target == target)
+        {
+            self.view.yaw = (-c.bearing) as f32;
+        }
+        self.hud.dirty = true;
+    }
+
+    /// While the TDC is locked, an optic follows the target (manual: "lock view to target"),
+    /// from the interpolated poses.
+    pub(super) fn follow_lock(&mut self, snap: &Snapshot, poses: &[crate::interp::UnitPose]) {
+        if self.view.optic().is_none() {
+            return;
+        }
+        let Some(p) = snap.player.as_ref() else {
+            return;
+        };
+        let Some(target) = p.tdc.and_then(|t| t.tdc.lock) else {
+            return;
+        };
+        let find = |id| poses.iter().find(|q| q.id == id);
+        if let (Some(own), Some(t)) = (find(p.id), find(target)) {
+            let d = t.position - own.position;
+            let bearing = opensh_core::angle::bearing_of(d);
+            let pitch = self.view.look_pitch;
+            self.view.look_towards(bearing, own.heading);
+            self.view.look_pitch = pitch;
+        }
+    }
+
+    /// Whether a station can be manned now: the bridge and the guns only while the bridge
+    /// is above water (`game_hud::station_available`; true without a snapshot yet).
+    pub(super) fn station_available(&self, s: Station) -> bool {
+        let snap = self.link.latest();
+        crate::game_hud::station_available(s, snap.as_ref().and_then(|n| n.player.as_ref()))
+    }
+
+    /// Switches to a station the player asked for (key, HUD button): a deck station while
+    /// the boat is dived does nothing, as observed (the view stays; no message in the data).
+    pub(super) fn pick_station(&mut self, s: Station) {
+        if self.station_available(s) {
+            self.set_station(s);
+        } else {
+            tracing::info!("{s:?}: not while submerged");
+        }
+    }
+
+    /// The boat dived (or a start station is on the dived boat's deck): off the bridge and
+    /// the guns to the command room (`game_hud::available_station`).
+    pub(super) fn leave_flooded_station(&mut self) {
+        let s = self.station();
+        if !self.station_available(s) {
+            tracing::info!("{s:?}: the bridge is under water, to the command room");
+            self.set_station(Station::CommandRoom);
+        }
+    }
+
+    /// The station shown (from the open screen or the camera).
+    pub(super) fn station(&self) -> Station {
+        if self.crew.open {
+            Station::Crew
+        } else if let Some(m) = self.map.screen {
+            match m {
+                MapScreen::Navigation => Station::NavigationMap,
+                MapScreen::Attack => Station::AttackMap,
+            }
+        } else if let Some(p) = self.hud.page {
+            p
+        } else {
+            crate::game_hud::station_of_view(&self.view, self.hud.external_station)
+        }
+    }
+
+    /// Switches to a station: its camera, map or screen.
+    pub(super) fn set_station(&mut self, station: Station) {
+        self.hud.page = None;
+        self.attack.weapons_screen = false;
+        // Any other station leaves the boat's rooms (the 3D stations below say otherwise).
+        self.scene.want_interior = Some(None);
+        self.crew.open = false;
+        match station {
+            Station::NavigationMap => self.map.open(MapScreen::Navigation),
+            Station::AttackMap => self.map.open(MapScreen::Attack),
+            Station::Crew => {
+                let out = self.map.close();
+                self.apply_map(out);
+                self.crew.open = true;
+            }
+            Station::MissionOrders | Station::CaptainsLog | Station::RadioMessages => {
+                let out = self.map.close();
+                self.apply_map(out);
+                self.hud.page = Some(station);
+            }
+            s => {
+                let out = self.map.close();
+                self.apply_map(out);
+
+                if let Some((mode, zoomed)) = crate::game_hud::station_view(s) {
+                    if mode == ViewMode::Free {
+                        self.enter_free_camera();
+                    } else if mode.gun() {
+                        self.view.enter_gun(mode, None);
+                    } else {
+                        self.view.mode = mode;
+                        self.view.zoomed = zoomed;
+                    }
+                    self.hud.external_station = s;
+                }
+                self.scene.want_interior = Some(match s {
+                    Station::CommandRoom => Some(crate::interior::Place::CommandRoom),
+                    Station::RadioRoom => Some(crate::interior::Place::RadioRoom),
+                    _ => None,
+                });
+            }
+        }
+        self.input.dragging = false;
+        self.limit_compression_off_map();
+        self.hud.dirty = true;
+    }
+
+    /// Shows or leaves the room asked for by the last station change (needs the
+    /// renderer); a boat without the room keeps the outside view and says so once.
+    pub(super) fn apply_interior(&mut self, renderer: &mut Renderer, vfs: &Vfs, snap: &Snapshot) {
+        let Some(want) = self.scene.want_interior.take() else {
+            return;
+        };
+        let Some(place) = want else {
+            self.scene.interiors.leave(renderer);
+            return;
+        };
+        let class = snap
+            .player
+            .as_ref()
+            .and_then(|p| snap.units.get(p.id.index()))
+            .map(|u| u.class.clone())
+            .unwrap_or_default();
+        if let Err(e) = self.scene.interiors.enter(renderer, vfs, &class, place) {
+            tracing::warn!("interior: {e:#}");
+            let station = if place == crate::interior::Place::RadioRoom {
+                Station::RadioRoom
+            } else {
+                Station::CommandRoom
+            };
+            self.no_interior_notice(station);
+        }
+        self.hud.dirty = true;
+    }
+
+    /// Switches the camera to the free camera, starting at the current view.
+    pub(super) fn enter_free_camera(&mut self) {
+        let poses = self.link.interp.poses();
+        let player = self.link.player_id();
+        self.view.enter_free(&poses, player);
+    }
+
+    /// Says in the log that the boat's room cannot be shown (once per mission and room):
+    /// the command room and radio room then show the external camera around the boat.
+    pub(super) fn no_interior_notice(&mut self, s: Station) {
+        let bit = if s == Station::CommandRoom { 1 } else { 2 };
+        if self.scene.interior_notice & bit != 0 {
+            return;
+        }
+        self.scene.interior_notice |= bit;
+        if let Some(snap) = self.link.latest() {
+            let room = if bit == 1 {
+                "command room"
+            } else {
+                "radio room"
+            };
+            self.log.push(
+                snap.tick,
+                format!(
+                    "No {room} interior for this boat: outside view of the boat (F12: free camera)"
+                ),
+            );
+        }
+    }
+
+    /// Raises (`Some(true)`) or lowers the current station's periscope one step, or all
+    /// the way with Ctrl; `None` (`GameOp::TogglePeriscope`) raises it fully when it is
+    /// down, else lowers it.
+    pub(super) fn move_periscope(&mut self, up: Option<bool>) {
+        let scope = crate::game_hud::station_scope(self.station());
+        let step = match up {
+            Some(up) => {
+                let code = if up {
+                    KeyCode::PageUp
+                } else {
+                    KeyCode::PageDown
+                };
+                if let Some(action) = periscope_key(code, self.input.ctrl, scope) {
+                    self.order(action);
+                }
+                return;
+            }
+            None => {
+                let ordered = self
+                    .link
+                    .latest()
+                    .and_then(|s| {
+                        s.player
+                            .as_ref()
+                            .map(|p| p.periscopes[scope.index()].ordered)
+                    })
+                    .unwrap_or(0.0);
+                if ordered >= opensh_sim::sensors::periscope::RAISED {
+                    -1.0
+                } else {
+                    1.0
+                }
+            }
+        };
+        self.order(Action::Periscope { scope, step });
+    }
+
+    /// Stops the station's periscope where it is (Delete).
+    pub(super) fn stop_periscope(&mut self) {
+        let scope = crate::game_hud::station_scope(self.station());
+        if let Some(action) = periscope_key(KeyCode::Delete, self.input.ctrl, scope) {
+            self.order(action);
+        }
+    }
+
+    /// The current station looks through an optic page (periscopes, UZO, binoculars).
+    pub(super) fn station_is_optic(&self) -> bool {
+        matches!(
+            self.station(),
+            Station::AttackPeriscope | Station::ObsPeriscope | Station::Uzo | Station::Binoculars
+        )
+    }
+}

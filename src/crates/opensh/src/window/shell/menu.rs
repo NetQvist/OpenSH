@@ -1,0 +1,113 @@
+//! What the menus ask for, and the window's input to them.
+
+use super::*;
+
+impl Shell {
+    /// Acts on what the menus asked for.
+    pub(in crate::window) fn menu_actions(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        actions: Vec<UiAction>,
+    ) {
+        for action in actions {
+            let result = match action {
+                UiAction::StartMission(_) | UiAction::StartCareer(_) => {
+                    match crate::menu::Launch::of(&action) {
+                        Some(launch) => {
+                            tracing::info!(
+                                "starting {}, realism {} %",
+                                launch.describe(),
+                                self.realism.percentage(launch.realism())
+                            );
+                            self.start_loading(Some(launch), None)
+                        }
+                        None => Ok(()),
+                    }
+                }
+                UiAction::ResumeGame => {
+                    self.resume_game();
+                    Ok(())
+                }
+                UiAction::EndMission => {
+                    self.end_mission();
+                    Ok(())
+                }
+                UiAction::SettingsChanged(s) => {
+                    self.apply_settings(s);
+                    Ok(())
+                }
+                UiAction::Quit => {
+                    event_loop.exit();
+                    Ok(())
+                }
+                UiAction::Entered(name) => {
+                    tracing::debug!("menu: {name}");
+                    Ok(())
+                }
+                UiAction::SaveGame { name, exit } => {
+                    let saved = self.save_game(&name).is_ok();
+                    if exit && saved {
+                        self.end_mission();
+                    } else {
+                        // Back to the game, the result in its message log.
+                        self.resume_game();
+                    }
+                    Ok(())
+                }
+                UiAction::LoadGame(path) => {
+                    self.load_saved(&path);
+                    Ok(())
+                }
+                UiAction::EndPatrolAtPort => {
+                    if let Some(b) = self.game.as_ref().and_then(|g| g.board.as_ref()) {
+                        b.request(crate::campaign::career::PatrolRequest::EndAtPort);
+                    }
+                    self.resume_game();
+                    Ok(())
+                }
+                UiAction::NotAvailable(name) => {
+                    tracing::info!("menu: {name} is not available in OpenSH yet");
+                    Ok(())
+                }
+            };
+            if let Err(e) = result {
+                tracing::error!("{e:#}");
+                eprintln!("error: {e:#}");
+                self.load = None;
+                let _ = self.open_menu();
+            }
+        }
+    }
+    pub(in crate::window) fn menu_input(&mut self, event_loop: &ActiveEventLoop, input: Input) {
+        if self.mode != Mode::Menu {
+            return;
+        }
+        let Some(front) = self.front.as_mut() else {
+            return;
+        };
+        // Escape on the main menu over a running game goes back to it (ours; the main
+        // menu itself has no back).
+        if input == Input::Key(UiKey::Escape)
+            && self.game.is_some()
+            && front.stack.dialog().is_none()
+            && front.stack.current() == MainMenu.name()
+        {
+            self.resume_game();
+            return;
+        }
+        // The museum's 3D view takes drags and the wheel over its area.
+        if front.stack.current() == "museum"
+            && let (Some(view), Some(rect)) = (
+                self.modes.museum.as_mut(),
+                front
+                    .stack
+                    .item_rect(opensh_ui::screens::museum::view_item(), &front.ui),
+            )
+            && view.input(&input, rect)
+        {
+            return;
+        }
+        let actions = front.handle(input);
+        self.menu_actions(event_loop, actions);
+    }
+}

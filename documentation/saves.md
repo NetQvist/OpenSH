@@ -246,7 +246,7 @@ compares every table after loading and again after running on. Saves measure 40 
 **Game-side parts** (map marks, message log, notepad, view, campaign streaming, the career
 run) implement `Persist` the same way and are written in the game's patrol save
 (`opensh/src/saves.rs`, sections `[game <name>]`; the window's parts through
-`Game::save_parts` / `load_parts` in `window.rs`, the simulation thread's in
+`Game::save_parts` / `load_parts` in `window/lifecycle.rs`, the simulation thread's in
 `saves::capture`).
 
 ### When saving is allowed
