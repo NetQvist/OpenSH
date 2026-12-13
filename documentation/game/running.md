@@ -41,7 +41,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--dump <file>` | write the state dump to a file instead of stdout |
 | `--debrief <image>` | end the mission after the run, print its debriefing and render the debriefing page (missions with a script; "Debriefing") |
 | `--view external\|bridge\|periscope`, `--look <deg>`, `--zoom` | start camera; `--look` is relative to the bow |
-| `--station <name>` | start station of the original HUD (overrides `--view`): `command-room`, `command-aft` (the command room's second spot, Shift+F2), `attack-periscope`, `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`, `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`, `free-camera` |
+| `--station <name>` | start station of the original HUD (overrides `--view`; with neither, a windowed mission with the original's HUD starts in the command room, as the original's missions do): `command-room`, `command-free` (the command room's free camera, Shift+F2, at its start; also `command-aft`), `attack-periscope`, `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`, `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`, `free-camera` |
 | `--overlay-hud` | the interim text HUD instead of the original's HUD and station pages (a debugging aid) |
 | `--yaw`, `--pitch`, `--distance`, `--focus <unit id>` | external camera |
 | `--width`, `--height`, `--backend`, `--msaa`, `--exit-after-frames`, `--show-controls` | as in the viewer; given on the command line, the size wins over the settings file's `[Video] Resolution` (`game/settings.md`) |

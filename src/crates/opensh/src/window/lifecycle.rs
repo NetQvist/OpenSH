@@ -4,6 +4,10 @@
 use super::scene::SceneStart;
 use super::*;
 
+/// Where a mission starts with the original's HUD and no `--station` or `--view`: the
+/// command room (as the original's missions do; the owner, 2026-12-13).
+const START_STATION: &str = "command-room";
+
 /// The game's parts the preload works on (`crate::preload::Parts`).
 macro_rules! preload_parts {
     ($game:ident, $renderer:ident, $vfs:ident, $snap:ident) => {
@@ -134,7 +138,13 @@ impl Game {
             spotting: crate::spotting::Spotting::default(),
             memory: crate::memory::Periodic::new(MEMORY_REPORT_INTERVAL),
         };
-        if let Some(name) = &args.station {
+        // A mission starts in the command room, as the original's does; `--station` or a
+        // `--view` other than the default picks another start.
+        let start = args.station.as_deref().or_else(|| {
+            (game.hud.ghud.is_some() && args.view == crate::cli::DEFAULT_VIEW)
+                .then_some(START_STATION)
+        });
+        if let Some(name) = start {
             match crate::game_hud::parse_station(name) {
                 Some(s) => game.set_station(s),
                 None => anyhow::bail!("unknown station `{name}`"),

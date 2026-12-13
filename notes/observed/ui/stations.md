@@ -15,6 +15,10 @@ periscope (19:25:00, 05, 10, 13, 15), torpedo computer titled "ATTACK MAP" (19:2
 and damage management (19:25:26), mission orders (19:25:28), radio room (3D, 19:25:29, 30, 32)
 and command room (3D, 19:25:34).
 
+## Start of a mission (the owner, 2026-12-13)
+The original stock game starts a mission in the command room view (F2), not an outside
+camera.
+
 ## Navigation map (19:24:53)
 The full observation of the map (zooms, grid, tools, course plotting) is
 `navigation-map.md`.

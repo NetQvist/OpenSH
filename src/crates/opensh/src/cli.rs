@@ -5,6 +5,9 @@ use std::path::PathBuf;
 use clap::Parser;
 use opensh_render::BackendChoice;
 
+/// `--view`'s default: the external camera (headless, or without the original's HUD).
+pub const DEFAULT_VIEW: &str = "external";
+
 /// OpenSH: plays the vertical slice in a window, or runs it headless.
 #[derive(Debug, Clone, Parser)]
 #[command(about = "OpenSH: play a mission in a window, or run it headless")]
@@ -106,13 +109,14 @@ pub struct Args {
     /// debugging aid).
     #[arg(long)]
     pub overlay_hud: bool,
-    /// Start station of the original HUD (overrides `--view`): command-room,
+    /// Start station of the original HUD (overrides `--view`; without either a mission
+    /// starts in the command room, as the original's does): command-room,
     /// attack-periscope, obs-periscope, bridge, uzo, binoculars, nav-map, attack-map, crew,
     /// orders, captains-log, radio-messages, radio-room, deck-gun, flak-gun, free-camera.
     #[arg(long)]
     pub station: Option<String>,
     /// Start camera: external, bridge or periscope.
-    #[arg(long, default_value = "external")]
+    #[arg(long, default_value = DEFAULT_VIEW)]
     pub view: String,
     /// First-person view direction relative to the bow in degrees (positive = starboard).
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
