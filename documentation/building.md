@@ -70,6 +70,17 @@ Tracked settings (every checkout):
   tests are still separate files until they move.
 - **`realtest` profile** (real-data and stress tests): release without LTO, incremental.
 
+Dependency trimming (current state):
+- Blocking on the GPU device request uses an own `block_on` in `opensh-render`
+  (`std::task::Wake`, thread park), not `pollster`.
+- `symphonia` keeps `ogg` and `vorbis` besides `mp3`: it is the Ogg Vorbis fallback for the
+  few streams `lewton` refuses (`opensh-audio`, `pcm::decode_vorbis`).
+- `tracing-subscriber` (`env-filter`) stays. An own subscriber would drop about 10 of ~185
+  crates (`regex-automata`, `regex-syntax`, `matchers`, `sharded-slab`, `thread_local`, ...) and
+  saved about 12 % of the external-dependency build (3m38 vs 4m08, shared machine, ±30 %), less
+  of a full build, with a different line format and no span context: not worth it.
+
+
 Measured (16 cores, sccache, Dev Drive; the machine was shared with other builds
 and a running game, so single runs vary by up to ±30 %: best or median of 2–4 runs).
 `cargo test --workspace --no-run`, dev profile:

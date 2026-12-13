@@ -11,7 +11,7 @@ GPL-3-compatible (ADR 0002).
 |------|-------|---------|
 | Vector/matrix math | `glam` (f32 `Vec3`/`Mat4`/`Quat`) | MIT / Apache-2.0 |
 | GPU | `wgpu` | MIT / Apache-2.0 |
-| Blocking on GPU futures (headless, tools) | `pollster` | MIT / Apache-2.0 |
+| Blocking on GPU futures (headless, tools) | none: a ~15-line `block_on` (`std::task::Wake` and thread park) in `opensh-render` (`context.rs`) | n/a |
 | Plain-old-data casts for GPU buffers | `bytemuck` | Zlib / MIT / Apache-2.0 |
 | Window and events | `winit` 0.30 (stable line) | Apache-2.0 |
 | Screenshot encode (PNG for comparison, JPG for keeping) | `image` with only `png`, `jpeg` features | MIT / Apache-2.0 |

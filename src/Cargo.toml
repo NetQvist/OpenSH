@@ -30,7 +30,6 @@ anyhow = "1"
 bytemuck = { version = "1", features = ["derive"] }
 glam = "0.34"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-pollster = "1"
 wgpu = "31"
 winit = "0.30"
 font8x8 = { version = "0.3", default-features = false }

@@ -122,10 +122,32 @@ fn rank(t: wgpu::DeviceType) -> u8 {
     }
 }
 
+/// Wakes the thread that is blocked in [`block_on`].
+struct ThreadWaker(std::thread::Thread);
+
+impl std::task::Wake for ThreadWaker {
+    fn wake(self: std::sync::Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// Runs a future to completion on the calling thread (park until woken).
+fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+    let mut fut = std::pin::pin!(fut);
+    let waker = std::task::Waker::from(std::sync::Arc::new(ThreadWaker(std::thread::current())));
+    let mut cx = std::task::Context::from_waker(&waker);
+    loop {
+        if let std::task::Poll::Ready(v) = fut.as_mut().poll(&mut cx) {
+            return v;
+        }
+        std::thread::park();
+    }
+}
+
 impl GpuContext {
     /// Creates the context, blocking until the device is ready.
     pub fn new(options: ContextOptions) -> Result<Self, RenderError> {
-        pollster::block_on(Self::new_async(options))
+        block_on(Self::new_async(options))
     }
 
     async fn pick(instance: &wgpu::Instance, backends: wgpu::Backends) -> Option<wgpu::Adapter> {
