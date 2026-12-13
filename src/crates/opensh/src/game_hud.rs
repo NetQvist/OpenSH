@@ -20,8 +20,9 @@ use opensh_ui::gpu::{GpuUi, textures_of};
 use opensh_ui::hud::{
     AttackCommand, AttackModel, CompartmentModel, CrewModel, DamageCommand, DamageCompartmentModel,
     DamageModel, DamageSystemModel, Hud, HudCommand, HudModel, LogLine, MapView, Officer,
-    OrdersModel, PageCommand, PatternModel, RecognitionModel, StadimeterModel, Station, TargetCard,
-    TdcModel, TdcSetting, Telegraph, TubeLamp, TubeModel, ViewArea, WeaponsModel, WeaponsTube,
+    OrdersModel, PageCommand, PatternModel, RecognitionModel, SharedList, StadimeterModel, Station,
+    TargetCard, TdcModel, TdcSetting, Telegraph, TubeLamp, TubeModel, ViewArea, WeaponsModel,
+    WeaponsTube,
 };
 use opensh_ui::placement::Viewport;
 use opensh_ui::recognition::BookPage;
@@ -35,6 +36,9 @@ use crate::events::{EventLog, SupplyReport};
 use crate::session::{MS_TO_KNOTS, MissionInfo};
 use crate::tdc_panel::{AttackAction, AttackContext, AttackUi, TargetPick};
 use crate::view::{View, ViewMode};
+
+mod log_lines;
+pub use log_lines::LogLines;
 
 /// Log lines handed to the HUD (it shows the newest and scrolls back through these).
 const LOG_LINES: usize = 40;
@@ -65,8 +69,10 @@ pub struct HudContext<'a> {
     pub fire: &'a FireControl,
     /// Attack stations (identified ship, recognition manual).
     pub attack: &'a AttackUi,
-    /// Message log.
+    /// Message log (reports' wording, visibility).
     pub log: &'a EventLog,
+    /// The message log's lines as the HUD shows them ([`LogLines`]).
+    pub log_lines: &'a SharedList<LogLine>,
     /// Night lighting.
     pub night: bool,
     /// Chronometer stopwatch (seconds).
@@ -76,9 +82,9 @@ pub struct HudContext<'a> {
     /// The original recognition manual's pages (`opensh_ui::recognition::load_book`).
     pub book: &'a [BookPage],
     /// The captain's log entries the player wrote.
-    pub captains_log: &'a [String],
+    pub captains_log: &'a SharedList<String>,
     /// Radio messages, newest last.
-    pub radio: &'a [LogLine],
+    pub radio: &'a SharedList<LogLine>,
     /// The player's gun stations (the gun pages).
     pub guns: &'a [opensh_sim::guns::StationView],
 }
@@ -268,19 +274,6 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
     let snap = c.snapshot;
     let now = c.info.time_at(snap.tick.seconds());
     let clock = f64::from(now.hour) * 3600.0 + f64::from(now.minute) * 60.0 + now.second;
-    let log = c
-        .log
-        .recent(LOG_LINES)
-        .map(|(tick, text)| {
-            let t = c.info.time_at(tick.seconds());
-            let (role, text) = split_role(text);
-            LogLine {
-                time: (t.hour, t.minute),
-                role: role.to_string(),
-                text: text.to_string(),
-            }
-        })
-        .collect();
     let mut m = HudModel {
         station: c.station,
         clock,
@@ -292,10 +285,10 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
         night: c.night,
         chronometer: c.chronometer,
         recognition_manual: c.attack.book.open,
-        log,
+        log: c.log_lines.clone(),
         orders: c.orders.cloned(),
-        captains_log: c.captains_log.to_vec(),
-        radio_messages: c.radio.to_vec(),
+        captains_log: c.captains_log.clone(),
+        radio_messages: c.radio.clone(),
         unavailable: Station::ALL
             .into_iter()
             .filter(|&s| !station_available(s, c.snapshot.player.as_ref()))
@@ -1233,6 +1226,8 @@ pub struct GameHud {
     event_cam: Option<EventCamHud>,
     /// The periscope eyepiece's bubbles and lens water (set each frame by the game).
     pub eyepiece: crate::eyepiece::Eyepiece,
+    /// The message log's lines, kept between frames ([`HudContext::log_lines`]).
+    pub log_lines: LogLines,
 }
 
 /// The event camera as the HUD shows it ([`GameHud::set_event_cam`]).
@@ -1262,6 +1257,7 @@ impl GameHud {
             commands: Vec::new(),
             event_cam: None,
             eyepiece: Default::default(),
+            log_lines: LogLines::default(),
         })
     }
 
@@ -1312,17 +1308,19 @@ impl GameHud {
             .all(|i| self.gpu.is_uploaded(opensh_ui::assets::TextureId(i as u32)))
     }
 
-    /// Fills the HUD from `model` and draws it at `width` × `height` (hit tests use this
-    /// draw). The station's pages are left out where OpenSH draws its own screen.
-    pub fn frame(&mut self, model: &HudModel, width: u32, height: u32) -> DrawList {
+    /// Fills the HUD from `model` (kept by the HUD, not copied) and draws it at `width` ×
+    /// `height` (hit tests use this draw). The station's pages are left out where OpenSH
+    /// draws its own screen.
+    pub fn frame(&mut self, model: HudModel, width: u32, height: u32) -> DrawList {
+        let (station, crew, damage) = (model.station, model.crew.is_some(), model.damage.is_some());
         self.hud.update(&self.ui, model);
         let viewport = Viewport::new(width, height);
-        if replaces_pages(model.station, model.crew.is_some()) {
-            let own = opensh_ui::hud::stations::page_names(model.station);
+        if replaces_pages(station, crew) {
+            let own = opensh_ui::hud::stations::page_names(station);
             return self.hud.draw_except(&mut self.ui, viewport, own);
         }
         let mut list = self.hud.draw(&mut self.ui, viewport);
-        if model.damage.is_some() {
+        if damage {
             self.draw_damage_clocks(&mut list, viewport);
         }
         list

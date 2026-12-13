@@ -2,13 +2,12 @@
 //! slope, wrecks on the floor. Synthetic classes with the stock Type VIIC's and a C2-like
 //! cargo ship's numbers (as in `tests/physics.rs`).
 
+use crate::common::viic_at;
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3};
 
-use opensh_sim::physics::{
-    Depths, Endurance, HullDims, KNOT, NAUTICAL_MILE, Propulsion, ShipParams, SubmarineParams,
-};
+use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams};
 use opensh_sim::seabed::{FlatSeabed, SeabedSource, SlopedSeabed};
 use opensh_sim::state::ClassParams;
 use opensh_sim::{
@@ -17,49 +16,6 @@ use opensh_sim::{
 };
 
 const HP: f64 = 745.7;
-
-fn viic() -> SubmarineParams {
-    SubmarineParams {
-        ship: ShipParams {
-            hull: HullDims {
-                length: 67.4,
-                beam: 5.3,
-                draught: 4.8,
-            },
-            mass: 761.0e3,
-            propulsion: Propulsion {
-                max_speed: 17.0 * KNOT,
-                power: 3200.0 * HP,
-                rpm: 480.0,
-            },
-            ..ShipParams::default()
-        },
-        electric: Propulsion {
-            max_speed: 7.6 * KNOT,
-            power: 750.0 * HP,
-            rpm: 290.0,
-        },
-        submerged_mass: 865.0e3,
-        depths: Depths {
-            surface: 5.8,
-            keel: 5.8,
-            periscope: 12.0,
-            snorkel: 10.0,
-            crash: 70.0,
-            max: 300.0,
-            torpedo_launch: 20.0,
-        },
-        range_surfaced: Endurance {
-            range: 6500.0 * NAUTICAL_MILE,
-            speed: 12.0 * KNOT,
-        },
-        range_submerged: Endurance {
-            range: 80.0 * NAUTICAL_MILE,
-            speed: 4.0 * KNOT,
-        },
-        ..SubmarineParams::default()
-    }
-}
 
 fn cargo() -> ShipParams {
     ShipParams {
@@ -105,7 +61,7 @@ fn boat(keel: f64, speed: f64, floor: impl SeabedSource + 'static) -> (SimState,
         ..Body::default()
     };
     world(
-        ClassParams::Submarine(viic()),
+        ClassParams::Submarine(viic_at(5.8, 5.8)),
         UnitKind::Submarine,
         body,
         floor,
@@ -147,7 +103,7 @@ fn no_source_no_floor() {
     let class = s.add_class(UnitClass {
         name: "test".into(),
         model: String::new(),
-        params: ClassParams::Submarine(viic()),
+        params: ClassParams::Submarine(viic_at(5.8, 5.8)),
     });
     let id = s.spawn(
         "u",

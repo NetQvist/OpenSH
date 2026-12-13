@@ -183,7 +183,7 @@ impl Crews {
         if self
             .boat
             .as_ref()
-            .is_some_and(|b| b.unit == boat.id && b.model == boat.model)
+            .is_some_and(|b| b.unit == boat.id && *b.model == *boat.model)
         {
             return;
         }
@@ -223,7 +223,7 @@ impl Crews {
         );
         Ok(BoatCrew {
             unit: boat.id,
-            model: boat.model.clone(),
+            model: boat.model.to_string(),
             sockets,
             posed: scene.instances.clone(),
             crew,

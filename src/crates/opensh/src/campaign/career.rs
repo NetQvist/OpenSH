@@ -148,8 +148,9 @@ pub enum PatrolRequest {
 pub struct PatrolBoard {
     /// Objective lines and whether each is done.
     pub objectives: Vec<(String, bool)>,
-    /// Radio messages received (time, text), oldest first.
-    pub radio: Vec<(CampaignTime, String)>,
+    /// Radio messages received (time, text), oldest first. Shared: rebuilt only when a
+    /// message arrives, so readers may clone it out of the lock.
+    pub radio: Arc<[(CampaignTime, String)]>,
     /// The patrol grid (the goal on the map).
     pub goal: Option<GridSquare>,
     /// Phase of the patrol.
@@ -680,7 +681,11 @@ impl CareerRun {
             {
                 b.goal = Some(sq);
             }
-            b.radio = self.tracker.radio_log.clone();
+            // The log only grows (a loaded save rebuilds the run): copy it when it did.
+            let log = &self.tracker.radio_log;
+            if b.radio.len() != log.len() || b.radio.last() != log.last() {
+                b.radio = Arc::from(log.as_slice());
+            }
             b.phase = self.tracker.phase;
             b.revision += 1;
         }
@@ -817,7 +822,7 @@ impl BoardReader {
     pub fn sync(
         &mut self,
         orders: &mut Option<opensh_ui::hud::OrdersModel>,
-        radio: &mut Vec<opensh_ui::hud::LogLine>,
+        radio: &mut opensh_ui::hud::SharedList<opensh_ui::hud::LogLine>,
     ) -> BoardSync {
         let mut out = BoardSync::default();
         let Ok(b) = self.board.lock() else {

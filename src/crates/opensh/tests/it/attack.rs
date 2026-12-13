@@ -3,7 +3,6 @@
 //! (no data needed); `real_attack_*` play the built-in slice scenario on the stock data.
 
 use std::f64::consts::PI;
-use std::path::PathBuf;
 
 use glam::DVec3;
 use opensh::recognition_ui::{RecognitionBook, ShipPage};
@@ -14,6 +13,7 @@ use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
 use opensh_sim::state::ClassParams;
 use opensh_sim::weapons::{Guidance, KNOT, SubmarineFit, TorpedoParams};
 use opensh_sim::{Body, Side, SimEventKind, SimState, Snapshot, UnitClass, UnitId, UnitKind};
+use opensh_testkit::stock_root;
 
 const MAST: f64 = 25.0;
 
@@ -243,23 +243,12 @@ fn attack_manual_stadimeter_clock_send_fire_hits() {
     assert!(hit(&session, UnitId(1)), "{}", session.dump());
 }
 
-fn data_root() -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
-}
-
 /// The slice scenario with manual targeting: identify the merchant in the recognition
 /// manual, stadimeter, clock its speed, send, fire.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_attack_slice_manual_hits_the_merchant() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };

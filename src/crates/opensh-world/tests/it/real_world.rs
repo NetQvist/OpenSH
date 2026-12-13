@@ -9,33 +9,9 @@ use std::time::Instant;
 
 use glam::DVec2;
 use opensh_core::coords::GeoPos;
-use opensh_vfs::Vfs;
+use opensh_testkit::data_sets;
 use opensh_world::terrain::{MASK_PER_DEGREE, MaskClass, cells_around};
 use opensh_world::{CellCache, CellId, SeaRegion, SeaRegions, TerrainCell, TerrainDatabase};
-
-/// The configured data sets as (label, VFS); see `opensh-formats/tests/it/real_formats.rs`.
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 fn out_dir() -> PathBuf {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/local/world");

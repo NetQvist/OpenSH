@@ -80,7 +80,7 @@ fn real_ui_weapons_drag() {
         let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
         let mut hud = Hud::new(&ui);
         let m = model();
-        hud.update(&ui, &m);
+        hud.update(&ui, m.clone());
         hud.draw(&mut ui, Viewport::new(W, H));
         // A normal reserve (slot 1, place 0) onto the empty bow tube I.
         let shot = dir.join(format!("{label}-weapons-drag.jpg"));

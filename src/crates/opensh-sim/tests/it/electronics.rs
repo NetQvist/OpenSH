@@ -1,10 +1,11 @@
 //! The boat's radar, radar warning receivers and sonar decoys (synthetic scenarios, no
 //! data; `documentation/simulation/sensors.md`, "Radar, warning receivers and decoys").
 
+use crate::common::boat_class;
 use glam::DVec3;
 use opensh_sim::air::RadarSet;
 use opensh_sim::asw::{self, AswFit};
-use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams, SubmarineParams};
+use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams};
 use opensh_sim::save::round_trip;
 use opensh_sim::sensors::acoustic::AcousticSet;
 use opensh_sim::sensors::decoy::DecoyRefusal;
@@ -15,34 +16,6 @@ use opensh_sim::state::ClassParams;
 use opensh_sim::{
     Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitId, UnitKind, step,
 };
-
-fn boat_class() -> UnitClass {
-    UnitClass {
-        name: "boat".into(),
-        model: String::new(),
-        params: ClassParams::Submarine(SubmarineParams {
-            ship: ShipParams {
-                hull: HullDims {
-                    length: 67.1,
-                    beam: 6.2,
-                    draught: 4.8,
-                },
-                mass: 761.0e3,
-                propulsion: Propulsion {
-                    max_speed: 17.0 * KNOT,
-                    ..Propulsion::default()
-                },
-                ..ShipParams::default()
-            },
-            electric: Propulsion {
-                max_speed: 7.6 * KNOT,
-                ..Propulsion::default()
-            },
-            submerged_mass: 865.0e3,
-            ..SubmarineParams::default()
-        }),
-    }
-}
 
 fn merchant_class() -> UnitClass {
     UnitClass {

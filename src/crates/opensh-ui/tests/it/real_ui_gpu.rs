@@ -4,38 +4,14 @@
 
 use crate::common;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use crate::common::data::data_sets;
 use opensh_ui::gpu::{GpuUi, render_image};
 use opensh_ui::placement::Viewport;
 use opensh_ui::state::UiState;
 use opensh_ui::tree::CanvasPolicy;
 use opensh_ui::{Ui, raster};
-use opensh_vfs::Vfs;
-
-/// The configured data sets as (label, VFS). Empty (with a message) if none is set.
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 /// Pages compared: (file stem, pages bottom to top).
 const SCREENS: &[(&str, &[&str])] = &[

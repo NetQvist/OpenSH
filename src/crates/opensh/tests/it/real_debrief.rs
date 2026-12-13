@@ -16,18 +16,8 @@ use opensh_sim::mission::mis::ObjectiveKind;
 use opensh_sim::mission::script::EndReason;
 use opensh_sim::state::ShipCategory;
 use opensh_sim::{SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
+use opensh_testkit::stock_root;
 use opensh_ui::screens::debrief::{ObjectiveState, ids};
-
-fn data_root() -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
-}
 
 /// A session of a stock mission with the data's message text.
 fn session(root: &PathBuf, path: &str) -> Option<(Session, opensh_vfs::Vfs)> {
@@ -108,7 +98,7 @@ fn log_lines(s: &Session) -> Vec<String> {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_debrief_battleship_win() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
@@ -189,7 +179,7 @@ fn real_debrief_battleship_win() {
 #[ignore = "needs OPENSH_DATA"]
 fn real_debrief_mission_message_in_log() {
     use opensh_sim::mission::script::KillRecord;
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };

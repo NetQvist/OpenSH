@@ -3,13 +3,11 @@
 //! 300 m she lasts 3½–4 min, at 350 m about 2 min; at about 80 % hull the damage starts at
 //! about 195 m, at half hull about 125 m (`documentation/simulation/damage.md`, "Damage").
 
+use crate::common::boat_class;
 use glam::DVec3;
 use opensh_sim::damage::{CRUSH_LOSS, CRUSH_ONSET};
-use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams, SubmarineParams};
-use opensh_sim::state::ClassParams;
 use opensh_sim::{
-    Body, Side, SimEvent, SimEventKind, SimState, TICKS_PER_SECOND, UnitClass, UnitId, UnitKind,
-    step,
+    Body, Side, SimEvent, SimEventKind, SimState, TICKS_PER_SECOND, UnitId, UnitKind, step,
 };
 
 /// Keel below the reference point of the default depths (stock VIIC `SurfaceDepth`).
@@ -17,31 +15,7 @@ const SURFACE: f64 = 5.8;
 
 fn boat() -> (SimState, UnitId) {
     let mut s = SimState::new(3);
-    let class = s.add_class(UnitClass {
-        name: "boat".into(),
-        model: String::new(),
-        params: ClassParams::Submarine(SubmarineParams {
-            ship: ShipParams {
-                hull: HullDims {
-                    length: 67.1,
-                    beam: 6.2,
-                    draught: 4.8,
-                },
-                mass: 761.0e3,
-                propulsion: Propulsion {
-                    max_speed: 17.0 * KNOT,
-                    ..Propulsion::default()
-                },
-                ..ShipParams::default()
-            },
-            electric: Propulsion {
-                max_speed: 7.6 * KNOT,
-                ..Propulsion::default()
-            },
-            submerged_mass: 865.0e3,
-            ..SubmarineParams::default()
-        }),
-    });
+    let class = s.add_class(boat_class());
     let id = s.spawn(
         "boat",
         UnitKind::Submarine,

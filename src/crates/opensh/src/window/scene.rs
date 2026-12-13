@@ -273,11 +273,12 @@ impl Scene3d {
             time,
             ..
         } = *input;
-        // Models of units that appeared since (e.g. a new class) load on first sight.
+        // Models of units that appeared since (e.g. a new class) load on the model loader
+        // and show once they are in (`world::loader`).
         let world_perf = crate::perf::scope(crate::perf::Stage::World);
         let models_tag = crate::memory::scope(crate::memory::Tag::MODELS);
         self.world.set_focus(Some(frame.origin));
-        self.world.prepare(renderer, vfs, &snap.units);
+        self.world.stream(renderer, vfs, &snap.units);
         self.world.release_far(renderer, &snap.units);
         drop(models_tag);
         if let Some(t0) = self.propeller_time {
@@ -288,9 +289,7 @@ impl Scene3d {
         // The tables outlive the borrows of `self` below (an `Arc`, not a copy).
         let combat_view = Arc::clone(&self.combat_view);
         let weapons = crate::world::weapon_poses(&snap.depth_charges, &combat_view.stores);
-        crate::memory::with_tag(crate::memory::Tag::MODELS, || {
-            self.world.prepare_weapons(renderer, vfs, &weapons)
-        });
+        self.world.stream_weapons(vfs, &weapons);
         let wind = self.sea_state.wind.direction * self.sea_state.wind.speed;
         let (ships, debris) = self.build_ships(renderer, input, wind);
         let world = &self.world;
@@ -637,7 +636,7 @@ impl Game {
         let height = |x: f64, z: f64| sea.map_or(0.0, |s| s.height(glam::DVec2::new(x, z)));
         let camera = scene.event_cam.camera(time, poses, frame.origin, &height);
         let window = camera.and_then(|camera| {
-            let layout = g.event_cam_window(w, h)?;
+            let layout = scene.event_cam.window(&mut g.ui, w, h)?;
             let (pw, ph) = layout.picture_size();
             let view = opensh_render::SecondaryView {
                 camera,

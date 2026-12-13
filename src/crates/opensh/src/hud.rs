@@ -187,7 +187,7 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
                 .units
                 .get(c.target.index())
                 .filter(|u| u.kind != UnitKind::Torpedo)
-                .map_or("?", |u| u.name.as_str());
+                .map_or("?", |u| &*u.name);
             format!("{name} {:03.0} {}", deg(c.bearing), range_text(c.range))
         })
         .collect();

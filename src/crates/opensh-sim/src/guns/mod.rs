@@ -45,6 +45,7 @@ pub use manning::{StormLimit, deck_too_rough, guns_too_rough, storm_limit};
 pub use constants::*;
 pub use dives::*;
 pub use firing::*;
+pub(crate) use shells::ShellScratch;
 use shells::*;
 use sites::*;
 pub use targeting::*;

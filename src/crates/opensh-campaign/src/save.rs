@@ -23,10 +23,6 @@
 //! (no header) are refused, not upgraded. Times are written `YYYY-MM-DDTHH:MM`. Unknown keys
 //! are ignored; a newer format, a damaged or cut-off file and a save of another data profile
 //! are refused.
-//!
-//! [`patrol`] holds the save types of a running patrol (not written yet).
-
-pub mod patrol;
 
 use std::path::Path;
 
@@ -60,6 +56,18 @@ pub const SCHEMA: Schema = Schema {
 pub fn iso(t: CampaignTime) -> String {
     let (y, m, d, h, min) = t.ymd_hm();
     format!("{y:04}-{m:02}-{d:02}T{h:02}:{min:02}")
+}
+
+/// The `Ended` value of a career end (empty: the career goes on).
+pub fn end_name(end: Option<&CareerEnd>) -> &'static str {
+    match end {
+        None => "",
+        Some(CareerEnd::WarOver) => "war over",
+        Some(CareerEnd::Dismissed) => "dismissed",
+        Some(CareerEnd::BoatLost) => "boat lost",
+        Some(CareerEnd::Surrendered) => "surrendered",
+        Some(CareerEnd::Captured) => "captured",
+    }
 }
 
 /// A value safe for one line and one `|` field (no line breaks, no `|`).
@@ -118,17 +126,7 @@ pub fn to_doc(c: &Career) -> SaveDoc {
         .set("FlotillaSince", iso(c.flotilla_since))
         .set("Planned", iso(c.planned))
         .set("Patrols", c.patrols.len())
-        .set(
-            "Ended",
-            match c.ended {
-                None => "",
-                Some(CareerEnd::WarOver) => "war over",
-                Some(CareerEnd::Dismissed) => "dismissed",
-                Some(CareerEnd::BoatLost) => "boat lost",
-                Some(CareerEnd::Surrendered) => "surrendered",
-                Some(CareerEnd::Captured) => "captured",
-            },
-        );
+        .set("Ended", end_name(c.ended.as_ref()));
     if let Some(o) = &c.orders {
         doc.section_mut("orders")
             .set("Number", o.number)

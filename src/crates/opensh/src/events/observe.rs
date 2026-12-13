@@ -1,0 +1,262 @@
+//! Reports from the boat's state rather than from events: ordered depth reached, tubes
+//! reloaded, silent running, flooding, depth, supplies, smoke on the horizon, and the
+//! chief engineer's answers.
+
+use super::*;
+
+impl EventLog {
+    /// No orders seen yet (the first [`observe`](Self::observe) only sets the baseline).
+    pub fn needs_baseline(&self) -> bool {
+        self.seen.is_none()
+    }
+
+    /// Compares the player's orders in `snapshot` with the last seen: an ordered depth
+    /// reached is reported. The crew's echo of an order comes only from the simulation's
+    /// `OrderAcknowledged` (the snapshot shows an order at once, the crew answers seconds
+    /// later; echoing both said the first order twice). Call it with every snapshot (or at
+    /// least once per second and right after orders).
+    pub fn observe(&mut self, snapshot: &Snapshot) {
+        // The visibility of the simulation's weather now (the HUD's visibility report).
+        if let Some(w) = &snapshot.weather {
+            self.visibility = Some(w.visibility_m);
+        }
+        self.observe_smoke(snapshot);
+        let Some(p) = snapshot.player.as_ref() else {
+            return;
+        };
+        let now = Seen {
+            telegraph: p.telegraph,
+            course: p.ordered_course,
+            depth: p.ordered_depth,
+        };
+        let keel = p.keel_depth;
+        let Some(before) = self.seen.replace(now) else {
+            return;
+        };
+        let tick = snapshot.tick;
+        // An ordered depth where the boat already is (the sim's initial "hold") is no order.
+        let depth_changed = (now.depth - before.depth).abs() > ORDER_EPSILON
+            && (keel - now.depth).abs() > DEPTH_TOLERANCE;
+        if depth_changed {
+            self.pending_depth = (now.depth > ORDER_EPSILON).then_some(now.depth);
+        }
+        if let Some(d) = self.pending_depth
+            && (keel - d).abs() <= DEPTH_TOLERANCE
+        {
+            self.pending_depth = None;
+            self.report(tick, Report::CurrentDepth(keel.max(0.0).round() as u32));
+        }
+        self.observe_status(snapshot);
+    }
+
+    /// The smoke of a group of ships beyond sight ([`SmokeRule`]): reported once per
+    /// group, looked for every [`SMOKE_CHECK_SECONDS`].
+    fn observe_smoke(&mut self, snapshot: &Snapshot) {
+        let Some(rule) = self.rules.smoke else {
+            return;
+        };
+        let now = snapshot.tick.seconds();
+        if now < self.smoke_next {
+            return;
+        }
+        self.smoke_next = now + SMOKE_CHECK_SECONDS;
+        let Some(p) = snapshot.player.as_ref() else {
+            return;
+        };
+        if !p.surfaced || self.visibility.is_some_and(|v| v < SMOKE_VISIBILITY) {
+            return;
+        }
+        let ships: Vec<&UnitView> = snapshot
+            .units
+            .iter()
+            .filter(|u| u.alive && !u.removed && u.kind == UnitKind::Ship && u.side != Side::Axis)
+            .collect();
+        let seen = |u: &UnitView| snapshot.contacts.iter().any(|c| c.target == u.id);
+        for t in &ships {
+            if self.smoke_seen.contains(&t.id)
+                || player_distance(snapshot, t.position).is_none_or(|d| d > rule.range)
+            {
+                continue;
+            }
+            let group: Vec<&&UnitView> = ships
+                .iter()
+                .filter(|u| {
+                    (u.position.x - t.position.x).hypot(u.position.z - t.position.z)
+                        <= CONVOY_RADIUS
+                })
+                .collect();
+            if group.len() < rule.group.max(1) || group.iter().any(|u| seen(u)) {
+                continue;
+            }
+            self.smoke_seen.extend(group.iter().map(|u| u.id));
+            self.report(snapshot.tick, Report::SmokeOnHorizon);
+            return;
+        }
+    }
+
+    /// Reports from the boat's state rather than from events: tubes reloaded, silent
+    /// running rigged or secured, the worst flooding, nearing and passing crush depth, the
+    /// battery running down, a refused crew order.
+    fn observe_status(&mut self, snapshot: &Snapshot) {
+        let Some(p) = snapshot.player.as_ref() else {
+            return;
+        };
+        let tick = snapshot.tick;
+        let mut reports = Vec::new();
+        let reloading: Vec<bool> = p.tubes.iter().map(|t| t.reload_seconds > 0.0).collect();
+        for (t, now) in p.tubes.iter().zip(&reloading) {
+            let before = self.reloading.get(usize::from(t.index)).copied();
+            if before == Some(true) && !now && t.loaded.is_some() {
+                reports.push(Report::TubeReady(t.index));
+            }
+        }
+        self.reloading = reloading;
+        // The packs' deck-reload lines, only where the data set has the strings.
+        let deck = (p.stores.transfer.is_some(), p.stores.securing > 0.0);
+        let before = std::mem::replace(&mut self.deck_work, deck);
+        if self.messages.has(id::DECK_RELOADING) {
+            if !before.0 && deck.0 {
+                reports.push(Report::DeckWork(DeckWork::Reloading));
+            } else if before.0 && !deck.0 && !deck.1 && !before.1 {
+                reports.push(Report::DeckWork(DeckWork::Reloaded));
+            }
+            if before.1 && !deck.1 {
+                reports.push(Report::DeckWork(DeckWork::CanDive));
+            }
+        }
+        if let Some(before) = self.silent.replace(p.silent_running)
+            && before != p.silent_running
+        {
+            reports.push(if p.silent_running {
+                Report::RigSilent
+            } else {
+                Report::SecureSilent
+            });
+        }
+        let worst = p
+            .compartments
+            .iter()
+            .map(|c| FloodLevel::of(c.flooding, c.leaking))
+            .max()
+            .unwrap_or(FloodLevel::None);
+        if worst > self.flooding && worst >= FloodLevel::Light {
+            reports.push(Report::Flooding(match worst {
+                FloodLevel::Critical => 2,
+                FloodLevel::Serious => 1,
+                _ => 0,
+            }));
+        }
+        self.flooding = worst;
+        if let Some(crush) = p.crush_depth.filter(|c| *c > 0.0) {
+            let deep = p.keel_depth >= crush * CRITICAL_DEPTH_SHARE;
+            if deep && !self.deep_warned {
+                reports.push(Report::CriticalDepth);
+            }
+            // Hysteresis: warn again only after coming 10 % shallower.
+            if deep {
+                self.deep_warned = true;
+            } else if p.keel_depth < crush * (CRITICAL_DEPTH_SHARE - 0.1) {
+                self.deep_warned = false;
+            }
+            let too_deep = p.keel_depth >= crush;
+            if too_deep && !self.too_deep_warned {
+                reports.push(Report::TooDeep);
+            }
+            if too_deep {
+                self.too_deep_warned = true;
+            } else if p.keel_depth < crush * 0.95 {
+                self.too_deep_warned = false;
+            }
+        }
+        // Little water under a submerged boat: the navigator says how much (once until
+        // there is more again).
+        if let Some(d) = p.depth_under_keel.filter(|_| !p.surfaced) {
+            if d < KEEL_WARNING && !self.keel_warned {
+                reports.push(Report::DepthUnderKeel(d.max(0.0).round() as u32));
+                self.keel_warned = true;
+            } else if d > KEEL_WARNING * 1.5 {
+                self.keel_warned = false;
+            }
+        }
+        self.observe_battery(p.battery, &mut reports);
+        if let Some(s) = p.supplies {
+            self.observe_supplies(&s, &mut reports);
+        }
+        let refusal = p.crew.as_ref().and_then(|c| c.refusal);
+        if refusal != self.refusal
+            && let Some(r) = refusal
+        {
+            reports.push(Report::Refusal(r));
+        }
+        self.refusal = refusal;
+        for r in reports {
+            self.report(tick, r);
+        }
+    }
+
+    /// Battery steps passed downwards (and empty).
+    fn observe_battery(&mut self, charge: f64, reports: &mut Vec<Report>) {
+        if let Some((step, percent)) = passed_step(&mut self.battery_warned, charge, &BATTERY_STEPS)
+        {
+            reports.push(if step == 0 {
+                Report::BatteryEmpty
+            } else {
+                Report::BatteryLow(percent)
+            });
+        }
+    }
+
+    /// Fuel, HP-air and breathing-air steps passed downwards (and empty).
+    fn observe_supplies(&mut self, s: &SuppliesView, reports: &mut Vec<Report>) {
+        if let Some((step, percent)) = passed_step(&mut self.fuel_warned, s.fuel, &SUPPLY_STEPS) {
+            reports.push(if step == 0 {
+                Report::FuelEmpty
+            } else {
+                Report::Fuel {
+                    percent,
+                    range_nm: None,
+                }
+            });
+        }
+        if let Some((step, percent)) =
+            passed_step(&mut self.air_warned, s.compressed_air, &SUPPLY_STEPS)
+        {
+            reports.push(if step == 0 {
+                Report::AirEmpty
+            } else {
+                Report::AirLow(percent)
+            });
+        }
+        if let Some((step, percent)) =
+            passed_step(&mut self.oxygen_warned, s.oxygen_reserve, &SUPPLY_STEPS)
+        {
+            reports.push(if step == 0 {
+                Report::OxygenOut
+            } else {
+                Report::OxygenLow(percent)
+            });
+        }
+    }
+
+    /// The chief engineer's answer when the captain asks about a supply (the chief's
+    /// "Reports" menu): fuel with the range at the current speed, the breathing air or the
+    /// HP air. Nothing without a player boat or supplies.
+    pub fn engineer_report(&mut self, snapshot: &Snapshot, ask: SupplyReport) {
+        let Some(s) = snapshot.player.as_ref().and_then(|p| p.supplies) else {
+            return;
+        };
+        let percent = |share: f64| (share.clamp(0.0, 1.0) * 100.0).round() as u32;
+        let report = match ask {
+            SupplyReport::Fuel if s.fuel <= 0.0 => Report::FuelEmpty,
+            SupplyReport::Fuel => Report::Fuel {
+                percent: percent(s.fuel),
+                range_nm: s
+                    .range
+                    .map(|r| (r / opensh_core::units::NAUTICAL_MILE).round() as u32),
+            },
+            SupplyReport::Oxygen => Report::OxygenReserve(percent(s.oxygen_reserve)),
+            SupplyReport::CompressedAir => Report::AirReserve(percent(s.compressed_air)),
+        };
+        self.report(snapshot.tick, report);
+    }
+}

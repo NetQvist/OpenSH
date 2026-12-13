@@ -190,10 +190,12 @@ impl Renderer {
         let result = self.encode_frame(
             &mut encoder,
             &desc,
-            &s.output_view,
-            OFFSCREEN_FORMAT,
-            s.view.width,
-            s.view.height,
+            super::frame::FrameOutput {
+                view: &s.output_view,
+                format: OFFSCREEN_FORMAT,
+                width: s.view.width,
+                height: s.view.height,
+            },
             Some(super::ViewTargets {
                 targets: &s.targets,
                 metered: s.view.world.is_none(),

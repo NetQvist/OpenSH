@@ -128,9 +128,7 @@ impl Game {
         if std::mem::take(&mut self.input.screenshot) {
             save_screenshot(renderer, &desc, w, h);
         }
-        self.frame_stats
-            .times
-            .push(now.elapsed().as_secs_f32() * 1e3);
+        self.frame_stats.record(now.elapsed().as_secs_f32() * 1e3);
         Ok(())
     }
 
@@ -172,15 +170,21 @@ impl Game {
         dt: Option<f32>,
         (w, h): (u32, u32),
     ) -> Option<HudFrame> {
-        self.hud.ghud.as_ref()?;
-        let model = self.hud_model(snap, time);
+        let log_lines = self
+            .hud
+            .ghud
+            .as_mut()?
+            .log_lines
+            .of(&self.log, &self.info)
+            .clone();
+        let model = self.hud_model(snap, time, &log_lines);
         let eyepiece =
             crate::eyepiece::EyepieceInput::of(self.station(), snap.player.as_ref(), time);
         self.hud.ghud.as_mut().map(|g| {
             g.eyepiece.observe(eyepiece);
             g.tick(dt.unwrap_or(0.0));
             let _perf = crate::perf::scope(crate::perf::Stage::HudBuild);
-            let list = crate::memory::with_tag(crate::memory::Tag::HUD, || g.frame(&model, w, h));
+            let list = crate::memory::with_tag(crate::memory::Tag::HUD, || g.frame(model, w, h));
             (list, g.view_area(), g.map_view())
         })
     }

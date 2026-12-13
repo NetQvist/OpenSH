@@ -542,8 +542,8 @@ pub fn save_log(
 /// (its other state, the reports last seen, starts as at a mission start).
 pub fn load_log(
     log: &mut crate::events::EventLog,
-    radio: &mut Vec<opensh_ui::hud::LogLine>,
-    captains_log: &mut Vec<String>,
+    radio: &mut opensh_ui::hud::SharedList<opensh_ui::hud::LogLine>,
+    captains_log: &mut opensh_ui::hud::SharedList<String>,
     s: &opensh_save::DocSection,
 ) -> Result<(), SaveError> {
     use opensh_save::Persist;
@@ -563,7 +563,9 @@ pub fn load_log(
         .into_iter()
         .map(|(time, role, text)| opensh_ui::hud::LogLine { time, role, text })
         .collect();
-    captains_log.load(s, "captains_log")?;
+    let mut entries: Vec<String> = Vec::new();
+    entries.load(s, "captains_log")?;
+    *captains_log = entries.into();
     Ok(())
 }
 

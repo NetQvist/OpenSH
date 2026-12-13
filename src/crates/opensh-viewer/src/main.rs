@@ -18,7 +18,6 @@ mod sink;
 mod ui;
 mod wake_data;
 mod window;
-mod worker;
 
 use anim::Animator;
 use library::{LoadedModel, ModelLibrary};

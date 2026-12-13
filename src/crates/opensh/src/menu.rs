@@ -18,7 +18,7 @@ use opensh_ui::draw::DrawList;
 use opensh_ui::missions::list_single_missions;
 use opensh_ui::placement::Viewport;
 use opensh_ui::screens::career::{
-    CareerLaunch, CareerOffice, PatrolHistory, SavedCareer, careers_dir, set_careers_dir,
+    CareerLaunch, CareerOffice, PatrolHistory, careers_dir, read_saved, set_careers_dir,
 };
 use opensh_ui::screens::debrief::{Debrief, DebriefModel, ObjectiveState};
 use opensh_ui::screens::frontend::MainMenu;
@@ -352,7 +352,7 @@ pub struct LoadingView {
     /// 0..1.
     pub progress: f32,
     /// The picture's texture once loaded (`Some(None)`: it did not load).
-    texture: Option<Option<opensh_ui::assets::TextureId>>,
+    texture: Option<Option<crate::loading::Picture>>,
 }
 
 impl LoadingView {
@@ -483,7 +483,7 @@ impl FrontEnd {
     /// selected), whose Back opens the office (`Page career menu`, Back to the main menu).
     /// Without a save (no careers folder) the main menu.
     pub fn after_patrol(&mut self, save: Option<&Path>) {
-        let career = save.and_then(SavedCareer::read);
+        let career = save.and_then(read_saved);
         let mut data = std::mem::take(&mut self.stack.data);
         data.game_running = false;
         let root: Box<dyn opensh_ui::screens::Screen> = match career {

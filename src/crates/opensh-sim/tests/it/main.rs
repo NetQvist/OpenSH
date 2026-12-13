@@ -10,6 +10,7 @@ mod attention;
 mod avoid;
 mod battery;
 mod collision;
+mod common;
 mod convoy;
 mod crew;
 mod damage;

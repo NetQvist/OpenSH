@@ -1,0 +1,506 @@
+//! The renderer: resource upload, the frame (CPU preparation, then the passes of
+//! [`crate::pass`]) and the two output targets (offscreen image with readback, window
+//! surface) sharing one drawing path.
+
+use std::time::{Duration, Instant};
+
+use glam::Mat4;
+use wgpu::util::DeviceExt;
+
+use crate::RenderError;
+use crate::batch::{DrawItem, PassKind, PipelineKey};
+use crate::bloom::{BloomSettings, chain_levels};
+use crate::bounds::Aabb;
+use crate::camera::Camera;
+use crate::combat::{self, CombatFrame, CombatState};
+use crate::context::{AdapterSummary, ContextOptions, GpuContext};
+use crate::effects::wake::{self, WakeUniforms};
+use crate::effects::{
+    EffectSprite, EffectsFrame, EffectsSettings, EffectsState, SpriteAlpha, particles,
+};
+use crate::exposure::{ExposureReading, ExposureSettings};
+use crate::gpu::{
+    EffectsUniforms, ExposureUniforms, FrameUniforms, InstanceRaw, MaterialUniforms,
+    TonemapUniforms, interleave,
+};
+use crate::handle::{Handle, Slots};
+use crate::hullwater::{self, HullWaterFrame, HullWaterState};
+use crate::interior::{InteriorFrame, InteriorMode};
+use crate::launch::{self, LaunchFrame, LaunchState};
+use crate::mipmap;
+use crate::ocean::{OceanFrame, OceanSettings, WaterLook};
+use crate::pass::bloom::BloomPass;
+use crate::pass::effects::EffectsPass;
+use crate::pass::exposure::ExposurePass;
+use crate::pass::forward::ForwardPass;
+use crate::pass::ocean::OceanPass;
+use crate::pass::precip::PrecipPass;
+use crate::pass::shadow::ShadowPass;
+use crate::pass::terrain::TerrainPass;
+use crate::pass::tonemap::{TonemapInputs, TonemapPass};
+use crate::pass::ui2d::Ui2dPass;
+use crate::pass::{DEPTH_FORMAT, HDR_FORMAT, PassContext};
+use crate::resources::{GpuMaterial, GpuMesh, GpuTexture, SkyLuts};
+use crate::scene::{
+    AddressMode, AlphaMode, Background, ColorSpace, Lighting, MaterialDesc, MeshData, SceneDesc,
+    SceneError, TextureData,
+};
+use crate::screws::{self, ScrewsFrame, ScrewsState};
+use crate::shadow::{ShadowSettings, fit_cascades};
+use crate::sinking::{self, ShipsFrame, ShipsState};
+use crate::surface::WindowSurface;
+use crate::targets::FrameTargets;
+use crate::terrain::{TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc};
+use crate::ui2d::{UiCommand, UiFrame, UiTextureHandle};
+use crate::upload::{SceneUpload, UploadStep};
+use crate::weather::{
+    NightSky, Weather, WeatherSettings, WeatherState, WeatherUniforms, cloud_map,
+};
+
+mod frame;
+mod inputs;
+mod layers;
+mod output;
+mod prepare;
+mod resources;
+mod secondary;
+mod settings;
+
+use frame::FrameOutput;
+use prepare::{FrameScratch, FrameView};
+
+pub use secondary::{MAX_SECONDARY_SIZE, SecondaryView, SecondaryWorld};
+
+/// The targets of a secondary view's frame ([`Renderer::set_secondary_view`]).
+#[derive(Debug, Clone, Copy)]
+struct ViewTargets<'a> {
+    targets: &'a FrameTargets,
+    /// Tonemap with the main view's auto-exposure state (else the manual exposure).
+    metered: bool,
+}
+
+/// Marker kind for mesh handles.
+#[derive(Debug)]
+pub enum MeshKind {}
+/// Marker kind for texture handles.
+#[derive(Debug)]
+pub enum TextureKind {}
+/// Marker kind for material handles.
+#[derive(Debug)]
+pub enum MaterialKind {}
+
+/// Handle to an uploaded mesh.
+pub type MeshHandle = Handle<MeshKind>;
+/// Handle to an uploaded texture.
+pub type TextureHandle = Handle<TextureKind>;
+/// Handle to an uploaded material.
+pub type MaterialHandle = Handle<MaterialKind>;
+
+/// Largest accepted output edge in pixels.
+pub const MAX_OUTPUT_SIZE: u32 = 16384;
+
+/// Options for [`Renderer::new`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RendererOptions {
+    /// Adapter/backend selection.
+    pub context: ContextOptions,
+    /// MSAA sample count: 1 or 4 (4 is used only if the adapter supports it for the HDR and
+    /// depth formats; otherwise 1 with a warning).
+    pub msaa_samples: u32,
+    /// Sun shadow quality (change later with [`Renderer::set_shadow_settings`]).
+    pub shadows: ShadowSettings,
+    /// Bloom (change later with [`Renderer::set_bloom_settings`]).
+    pub bloom: BloomSettings,
+}
+
+impl Default for RendererOptions {
+    fn default() -> Self {
+        Self {
+            context: ContextOptions::default(),
+            msaa_samples: 4,
+            shadows: ShadowSettings::default(),
+            bloom: BloomSettings::default(),
+        }
+    }
+}
+
+/// One object to draw: uploaded mesh and material plus its world transform.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DrawInstance {
+    /// Mesh.
+    pub mesh: MeshHandle,
+    /// Material.
+    pub material: MaterialHandle,
+    /// Object → world.
+    pub transform: Mat4,
+}
+
+/// Everything that varies per frame.
+#[derive(Debug, Clone, Copy)]
+pub struct FrameDesc<'a> {
+    /// The viewpoint; the aspect ratio comes from the output size.
+    pub camera: Camera,
+    /// Lighting.
+    pub lighting: Lighting,
+    /// Objects to draw.
+    pub instances: &'a [DrawInstance],
+    /// Seconds since the previous frame, for the auto-exposure's adaptation over time.
+    /// `None` snaps the exposure to this frame's target (deterministic headless frames).
+    pub delta_time: Option<f32>,
+}
+
+/// Handles of a [`SceneDesc`] after [`Renderer::upload_scene`].
+#[derive(Debug, Clone)]
+pub struct UploadedScene {
+    /// Meshes, in scene order.
+    pub meshes: Vec<MeshHandle>,
+    /// Textures, in scene order.
+    pub textures: Vec<TextureHandle>,
+    /// Materials, in scene order.
+    pub materials: Vec<MaterialHandle>,
+    /// Instances with resolved handles.
+    pub instances: Vec<DrawInstance>,
+    /// The scene's lighting.
+    pub lighting: Lighting,
+    /// World bounds of all instances.
+    pub bounds: Aabb,
+}
+
+impl UploadedScene {
+    /// A frame of this scene from `camera`.
+    pub fn frame(&self, camera: Camera) -> FrameDesc<'_> {
+        FrameDesc {
+            camera,
+            lighting: self.lighting,
+            instances: &self.instances,
+            delta_time: None,
+        }
+    }
+}
+
+/// Tightly packed RGBA8 image (sRGB-encoded, rows top to bottom), e.g. a screenshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RgbaImage {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// `width * height * 4` bytes.
+    pub pixels: Vec<u8>,
+}
+
+impl RgbaImage {
+    /// The pixel at (`x`, `y`) (top-left origin). Panics when out of range.
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        let i = (y as usize * self.width as usize + x as usize) * 4;
+        [
+            self.pixels[i],
+            self.pixels[i + 1],
+            self.pixels[i + 2],
+            self.pixels[i + 3],
+        ]
+    }
+}
+
+/// Counters of the last rendered frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FrameStats {
+    /// Instanced draw calls issued in the forward pass.
+    pub draw_calls: u32,
+    /// Shadow cascades rendered.
+    pub shadow_cascades: u32,
+    /// Instanced draw calls issued in the shadow passes (all cascades).
+    pub shadow_draw_calls: u32,
+    /// Bloom chain levels processed (0 = bloom off).
+    pub bloom_levels: u32,
+    /// The auto-exposure passes ran (the exposure value itself stays on the GPU; see
+    /// [`Renderer::read_exposure`]).
+    pub auto_exposure: bool,
+    /// Triangles of the ocean grid (0 = no ocean drawn); also counted in `triangles`.
+    pub ocean_triangles: u64,
+    /// Terrain tiles drawn (one draw call each, counted in `draw_calls`).
+    pub terrain_tiles: u32,
+    /// Terrain triangles (also counted in `triangles`).
+    pub terrain_triangles: u64,
+    /// Wakes drawn on the sea.
+    pub wakes: u32,
+    /// Effect particles (billboards) drawn.
+    pub effect_particles: u32,
+    /// Rain drops or snow flakes drawn.
+    pub precipitation_particles: u32,
+    /// Draw calls redrawing the 2D interface layer (0 when it was reused or is unset).
+    pub ui_draw_calls: u32,
+    /// Instances drawn.
+    pub instances: u32,
+    /// Triangles submitted.
+    pub triangles: u64,
+    /// CPU time spent recording and submitting the frame (µs), excluding readback.
+    pub cpu_micros: u64,
+    /// Window frames: time waiting for the next swap-chain image (µs; the GPU or the
+    /// display's refresh holding the CPU back).
+    pub acquire_micros: u64,
+    /// Window frames: time to submit the commands and present (µs).
+    pub present_micros: u64,
+}
+
+/// Offscreen output texture plus its readback buffer.
+#[derive(Debug)]
+struct Offscreen {
+    width: u32,
+    height: u32,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    readback: wgpu::Buffer,
+    padded_row: u32,
+}
+
+/// Offscreen output format (sRGB-encoded RGBA8).
+const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+/// The renderer. Owns the GPU context, pipelines and all uploaded resources.
+#[derive(Debug)]
+pub struct Renderer {
+    ctx: GpuContext,
+    samples: u32,
+    forward: ForwardPass,
+    shadow: ShadowPass,
+    bloom_pass: BloomPass,
+    exposure_pass: ExposurePass,
+    tonemap: TonemapPass,
+    /// The 2D interface layer ([`Self::set_ui`]).
+    ui: Ui2dPass,
+    ocean: OceanPass,
+    terrain: TerrainPass,
+    effects_pass: EffectsPass,
+    precip: PrecipPass,
+    /// Weather, night sky and their settings ([`Self::set_weather`]).
+    weather: WeatherState,
+    /// The cloud map (`weather::cloud_map`) and its repeat sampler, in the frame group.
+    cloud_map: wgpu::TextureView,
+    cloud_sampler: wgpu::Sampler,
+    /// The effects of the following frames ([`Self::set_effects`]).
+    effects: EffectsState,
+    effects_settings: EffectsSettings,
+    /// Damaged ships of the following frames ([`Self::set_ships`]).
+    ships: ShipsState,
+    /// Gunfire and air combat of the following frames ([`Self::set_combat`]).
+    combat: CombatState,
+    /// Propeller wash of the following frames ([`Self::set_screws`]).
+    screws: ScrewsState,
+    /// Torpedo launches of the following frames ([`Self::set_launches`]).
+    launches: LaunchState,
+    /// Hulls in the water of the following frames ([`Self::set_hull_water`]).
+    hull_water: HullWaterState,
+    /// Interior mode of the following frames ([`Self::set_interior`]).
+    interior: Option<InteriorMode>,
+    meshes: Slots<MeshKind, GpuMesh>,
+    textures: Slots<TextureKind, GpuTexture>,
+    materials: Slots<MaterialKind, GpuMaterial>,
+    sampler_repeat: wgpu::Sampler,
+    sampler_clamp: wgpu::Sampler,
+    white_srgb: wgpu::TextureView,
+    /// 2D overlay composited by the tonemap pass; a 1×1 placeholder when unused.
+    overlay: wgpu::Texture,
+    overlay_view: wgpu::TextureView,
+    /// Overlay size in use ((0, 0) = none).
+    overlay_size: (u32, u32),
+    frame_buffer: wgpu::Buffer,
+    frame_bind_group: wgpu::BindGroup,
+    sky_luts: SkyLuts,
+    bloom: BloomSettings,
+    /// Blur radius of the scene in pixels (0 = none; [`Renderer::set_scene_blur`]).
+    scene_blur: f32,
+    /// Sanitized; `Manual` when the adapter lacks compute shaders.
+    exposure: ExposureSettings,
+    /// Linear clamp sampler for the bloom passes and the tonemap's bloom lookup.
+    linear_clamp: wgpu::Sampler,
+    instance_buffer: wgpu::Buffer,
+    targets: Option<FrameTargets>,
+    offscreen: Option<Offscreen>,
+    /// The secondary view drawn before each frame ([`Self::set_secondary_view`]).
+    secondary: Option<secondary::Secondary>,
+    stats: FrameStats,
+    /// GPU time per pass ([`Self::set_gpu_timing`]).
+    gpu_timer: crate::gpu_timer::GpuTimer,
+    /// Per-frame working lists, reused from frame to frame.
+    scratch: FrameScratch,
+}
+
+fn supports_samples(adapter: &wgpu::Adapter, format: wgpu::TextureFormat, n: u32) -> bool {
+    adapter
+        .get_texture_format_features(format)
+        .flags
+        .sample_count_supported(n)
+}
+
+fn create_sampler(device: &wgpu::Device, mode: wgpu::AddressMode) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("material sampler"),
+        address_mode_u: mode,
+        address_mode_v: mode,
+        address_mode_w: mode,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        anisotropy_clamp: 16,
+        ..Default::default()
+    })
+}
+
+impl Renderer {
+    /// Creates the GPU context and all fixed resources (no window needed).
+    pub fn new(options: RendererOptions) -> Result<Self, RenderError> {
+        let ctx = GpuContext::new(options.context)?;
+        let device = &ctx.device;
+        let mut samples = options.msaa_samples.max(1);
+        if samples > 1
+            && !(supports_samples(&ctx.adapter, HDR_FORMAT, samples)
+                && supports_samples(&ctx.adapter, DEPTH_FORMAT, samples))
+        {
+            tracing::warn!("MSAA {samples}x not supported for the HDR target; using 1x");
+            samples = 1;
+        }
+        let forward = ForwardPass::new(device, samples);
+        let shadow = ShadowPass::new(device, forward.material_layout(), options.shadows);
+        let bloom_pass = BloomPass::new(device);
+        let compute = ctx
+            .adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::COMPUTE_SHADERS);
+        let exposure_pass = ExposurePass::new(device, compute);
+        let tonemap = TonemapPass::new(device);
+        let ui = Ui2dPass::new(device, &ctx.queue);
+        let ocean = OceanPass::new(device, &ctx.queue, forward.frame_layout(), samples);
+        let terrain = TerrainPass::new(device, &ctx.queue, forward.frame_layout(), samples);
+        let effects_pass = EffectsPass::new(device, &ctx.queue, forward.frame_layout(), samples);
+        let precip = PrecipPass::new(device, forward.frame_layout(), samples);
+        let cloud_view = Self::upload_data_texture_view(&ctx, &cloud_map(None, None));
+        let cloud_sampler = create_sampler(device, wgpu::AddressMode::Repeat);
+
+        let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("frame uniforms"),
+            size: std::mem::size_of::<FrameUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sky_luts = SkyLuts::new(&ctx);
+        let frame_bind_group = Self::frame_bind_group(
+            device,
+            forward.frame_layout(),
+            &frame_buffer,
+            &shadow,
+            &sky_luts,
+            (&cloud_view, &cloud_sampler),
+        );
+        let instance_buffer = Self::create_instance_buffer(device, 256);
+        let sampler_repeat = create_sampler(device, wgpu::AddressMode::Repeat);
+        let sampler_clamp = create_sampler(device, wgpu::AddressMode::ClampToEdge);
+        let overlay = Self::create_overlay_texture(device, 1, 1);
+        let overlay_view = overlay.create_view(&Default::default());
+
+        Ok(Self {
+            overlay,
+            overlay_view,
+            overlay_size: (0, 0),
+            samples,
+            forward,
+            shadow,
+            bloom_pass,
+            exposure_pass,
+            tonemap,
+            ui,
+            ocean,
+            terrain,
+            effects_pass,
+            precip,
+            weather: WeatherState::default(),
+            cloud_map: cloud_view,
+            cloud_sampler,
+            effects: EffectsState::default(),
+            effects_settings: EffectsSettings::default(),
+            ships: ShipsState::default(),
+            combat: CombatState::default(),
+            screws: ScrewsState::default(),
+            launches: LaunchState::default(),
+            hull_water: HullWaterState::default(),
+            meshes: Slots::default(),
+            textures: Slots::default(),
+            materials: Slots::default(),
+            sampler_repeat,
+            sampler_clamp,
+            white_srgb: Self::upload_texture_view(
+                &ctx,
+                &TextureData {
+                    label: "white".into(),
+                    width: 1,
+                    height: 1,
+                    pixels: vec![255; 4],
+                    color_space: ColorSpace::Srgb,
+                },
+                mipmap::AlphaUse::Coverage,
+            ),
+            frame_buffer,
+            frame_bind_group,
+            sky_luts,
+            bloom: options.bloom,
+            scene_blur: 0.0,
+            exposure: ExposureSettings::default(),
+            linear_clamp: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("linear clamp"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+            instance_buffer,
+            targets: None,
+            offscreen: None,
+            secondary: None,
+            stats: FrameStats::default(),
+            gpu_timer: crate::gpu_timer::GpuTimer::default(),
+            scratch: FrameScratch::default(),
+            interior: None,
+            ctx,
+        })
+    }
+
+    /// The adapter in use.
+    pub fn adapter_summary(&self) -> &AdapterSummary {
+        self.ctx.adapter_summary()
+    }
+
+    /// GPU memory held through wgpu's allocator: bytes in live allocations and bytes of
+    /// the memory blocks reserved for them; `None` when the backend does not report it
+    /// (memory reports, `documentation/architecture.md` "Memory").
+    pub fn gpu_memory(&self) -> Option<(u64, u64)> {
+        self.ctx
+            .device
+            .generate_allocator_report()
+            .map(|r| (r.total_allocated_bytes, r.total_reserved_bytes))
+    }
+
+    /// The live GPU allocations by resource label, largest total first (bytes, count);
+    /// `None` when the backend does not report them.
+    pub fn gpu_allocations(&self) -> Option<Vec<(String, u64, usize)>> {
+        let report = self.ctx.device.generate_allocator_report()?;
+        let mut by: std::collections::HashMap<String, (u64, usize)> =
+            std::collections::HashMap::new();
+        for a in report.allocations {
+            let e = by.entry(a.name).or_default();
+            e.0 += a.size;
+            e.1 += 1;
+        }
+        let mut out: Vec<_> = by.into_iter().map(|(k, (b, n))| (k, b, n)).collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        Some(out)
+    }
+
+    /// MSAA sample count actually used.
+    pub fn msaa_samples(&self) -> u32 {
+        self.samples
+    }
+
+    pub(crate) fn context(&self) -> &GpuContext {
+        &self.ctx
+    }
+}

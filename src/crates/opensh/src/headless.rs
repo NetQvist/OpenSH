@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use opensh_render::{ContextOptions, FrameDesc, Renderer, RendererOptions, RgbaImage};
 use opensh_sim::{SimEvent, Snapshot};
 use opensh_ui::gpu::GpuUi;
@@ -393,7 +393,7 @@ fn screenshot(
         .as_ref()
         .and_then(|p| snap.units.get(p.id.index()))
     {
-        view.set_eyes(&world.shape(boat));
+        view.set_eyes(world.shape(boat));
     }
     let (w, h) = (args.width.max(1), args.height.max(1));
     let optic = shot.as_ref().and_then(|s| s.optic(&view));
@@ -877,6 +877,7 @@ impl HudShot {
         let guns = snap.player.as_ref().map_or_else(Vec::new, |p| {
             opensh_sim::guns::station_views(&session.state, p.id)
         });
+        let log_lines = self.ghud.log_lines.of(&session.log, &session.info).clone();
         let model = crate::game_hud::model(&HudContext {
             snapshot: snap,
             info: &session.info,
@@ -888,12 +889,13 @@ impl HudShot {
             fire: &session.fire,
             attack: &session.attack,
             log: &session.log,
+            log_lines: &log_lines,
             night,
             chronometer: 0.0,
             orders: self.orders.as_ref(),
             book: &self.ghud.book,
-            captains_log: &[],
-            radio: &[],
+            captains_log: &opensh_ui::hud::SharedList::default(),
+            radio: &opensh_ui::hud::SharedList::default(),
             guns: &guns,
         });
         let time = snap.tick.seconds();
@@ -901,7 +903,7 @@ impl HudShot {
         self.ghud.eyepiece.observe(eyepiece);
         self.list = self
             .ghud
-            .frame(&model, args.width.max(1), args.height.max(1));
+            .frame(model, args.width.max(1), args.height.max(1));
     }
 
     /// The optic opening, if the station looks through one.
@@ -1002,41 +1004,4 @@ pub fn screenshot_path() -> PathBuf {
     dir.join(format!("screenshot-{secs}.png"))
 }
 
-/// Writes an image as PNG or JPEG (by extension), creating the folder.
-pub fn save_image(path: &Path, img: &RgbaImage) -> Result<()> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    }
-    match ext.as_str() {
-        "png" => image::save_buffer_with_format(
-            path,
-            &img.pixels,
-            img.width,
-            img.height,
-            image::ExtendedColorType::Rgba8,
-            image::ImageFormat::Png,
-        ),
-        "jpg" | "jpeg" => {
-            let rgb: Vec<u8> = img
-                .pixels
-                .chunks_exact(4)
-                .flat_map(|p| [p[0], p[1], p[2]])
-                .collect();
-            image::save_buffer_with_format(
-                path,
-                &rgb,
-                img.width,
-                img.height,
-                image::ExtendedColorType::Rgb8,
-                image::ImageFormat::Jpeg,
-            )
-        }
-        other => bail!("unsupported image extension {other:?} (use .png or .jpg)"),
-    }
-    .with_context(|| format!("writing {}", path.display()))
-}
+pub use opensh_app::image_io::save_image;

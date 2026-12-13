@@ -9,7 +9,6 @@
 //! OPENSH_DATA_GWX=../assets/gwx cargo test -p opensh --release --test real_seabed --
 //! --ignored --nocapture`.
 
-use std::path::PathBuf;
 use std::time::Instant;
 
 use opensh::land::LandData;
@@ -18,19 +17,8 @@ use opensh::session::open_vfs;
 use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_sim::seabed::SeabedSource;
 use opensh_sim::{SimEventKind, TICKS_PER_SECOND, step};
-use opensh_testkit::par_map;
+use opensh_testkit::{data_root, par_map};
 use opensh_vfs::Vfs;
-
-fn root(var: &str) -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os(var)?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
-}
 
 /// The data sets that are set, each on its own (the mods are complete installs).
 fn data_sets() -> Vec<(&'static str, Vfs)> {
@@ -40,7 +28,7 @@ fn data_sets() -> Vec<(&'static str, Vfs)> {
         ("OAE", "OPENSH_DATA_OAE"),
         ("GWX", "OPENSH_DATA_GWX"),
     ] {
-        if let Some(r) = root(var) {
+        if let Some(r) = data_root(var) {
             out.push((label, open_vfs(&[r]).expect("data root")));
         }
     }
@@ -188,7 +176,7 @@ fn real_seabed_single_missions() {
 #[test]
 #[ignore]
 fn real_seabed_academy_navigation_start() {
-    let Some(r) = root("OPENSH_DATA") else {
+    let Some(r) = data_root("OPENSH_DATA") else {
         eprintln!("skipped: set OPENSH_DATA");
         return;
     };

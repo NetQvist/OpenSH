@@ -148,7 +148,7 @@ fn real_ui_crew_top_row() {
         let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
         let mut hud = Hud::new(&ui);
         let m = full_model(&ui);
-        hud.update(&ui, &m);
+        hud.update(&ui, m.clone());
         shot(&mut hud, &mut ui, label, "crew-page-full");
         let crew = m.crew.as_ref().unwrap();
         let index = |name: &str| {
@@ -295,7 +295,7 @@ fn real_ui_crew_top_row() {
         hud.handle(&ui, &Input::PointerMoved { x: x0, y: y0 });
         hud.handle(&ui, &Input::PointerDown { x: x0, y: y0 });
         hud.handle(&ui, &Input::PointerMoved { x: x1, y: y1 });
-        hud.update(&ui, &m);
+        hud.update(&ui, m.clone());
         shot(&mut hud, &mut ui, label, "crew-page-full-drag");
         hud.handle(&ui, &Input::PointerUp { x: x1, y: y1 });
     });
@@ -324,7 +324,7 @@ fn real_ui_crew_title_double_click() {
         let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
         let mut hud = Hud::new(&ui);
         let m = full_model(&ui);
-        hud.update(&ui, &m);
+        hud.update(&ui, m.clone());
         hud.draw(&mut ui, Viewport::new(W, H));
         let names: Vec<String> = m
             .crew
@@ -362,7 +362,7 @@ fn real_ui_crew_title_double_click() {
         ] {
             let (x, y) = title(k);
             hud.handle(&ui, &Input::PointerMoved { x, y });
-            hud.update(&ui, &m);
+            hud.update(&ui, m.clone());
             hud.draw(&mut ui, Viewport::new(W, H));
             let lit: Vec<usize> = hud
                 .crew_titles(&ui)
@@ -418,11 +418,11 @@ fn real_ui_crew_officers_away() {
         let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
         let mut hud = Hud::new(&ui);
         let mut m = full_model(&ui);
-        hud.update(&ui, &m);
+        hud.update(&ui, m.clone());
         hud.select_officer(Some(Officer::ChiefEngineer));
         let away = [Officer::ChiefEngineer, Officer::Navigator, Officer::Weapons];
         m.officers_away = away.to_vec();
-        hud.update(&ui, &m);
+        hud.update(&ui, m.clone());
         assert_eq!(
             hud.officer(),
             None,
@@ -451,7 +451,7 @@ fn real_ui_crew_officers_away() {
         }
         assert_eq!(hud.officer(), None, "[{label}] the CE's orders stay shut");
         m.officers_away.clear();
-        hud.update(&ui, &m);
+        hud.update(&ui, m.clone());
         for i in [Input::PointerDown { x, y }, Input::PointerUp { x, y }] {
             hud.handle(&ui, &i);
         }
@@ -470,7 +470,7 @@ fn real_ui_crew_drag_and_bury() {
         let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
         let mut hud = Hud::new(&ui);
         let m = model();
-        hud.update(&ui, &m);
+        hud.update(&ui, m.clone());
         shot(&mut hud, &mut ui, label, "crew-page");
         let men = hud.crew_figures(&ui);
         println!("[{label}] crew page: {} men placed", men.len());
@@ -494,7 +494,7 @@ fn real_ui_crew_drag_and_bury() {
             },
         );
         assert_eq!(hud.crew_drag().map(|d| d.0), Some((0, 1)), "[{label}]");
-        hud.update(&ui, &m);
+        hud.update(&ui, m.clone());
         shot(&mut hud, &mut ui, label, "crew-page-drag");
         hud.handle(&ui, &Input::PointerMoved { x: x1, y: y1 });
         hud.handle(&ui, &Input::PointerUp { x: x1, y: y1 });

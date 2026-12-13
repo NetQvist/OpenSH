@@ -211,10 +211,17 @@ pub struct WarningView {
 #[derive(Debug, Clone, Default)]
 struct Row {
     set: Option<ElectronicSet>,
+    /// The main set's bands ([`receiver_bands`], resolved when fitted).
     bands: Vec<Band>,
+    /// The main set works on the snorkel ([`on_snorkel`], resolved when fitted).
+    set_on_snorkel: bool,
     /// The snorkel head's receiver fitted with the snorkel ([`WarningState::set_snorkel_receiver`]);
     /// it listens in place of a set that does not work on the snorkel.
     snorkel: Option<ElectronicSet>,
+    /// The snorkel head's set's bands and whether it works on the snorkel (resolved when
+    /// fitted).
+    snorkel_bands: Vec<Band>,
+    snorkel_on_snorkel: bool,
     on: bool,
     working: bool,
     signals: Vec<Signal>,
@@ -251,6 +258,7 @@ impl WarningState {
                 .unwrap_or_default();
             *r = Row {
                 on: set.is_some(),
+                set_on_snorkel: set.as_ref().is_some_and(|s| on_snorkel(&s.name)),
                 set,
                 bands,
                 ..Row::default()
@@ -267,6 +275,11 @@ impl WarningState {
             if r.set.is_none() && set.is_some() {
                 r.on = true;
             }
+            r.snorkel_bands = set
+                .as_ref()
+                .map(|s| receiver_bands(&s.name))
+                .unwrap_or_default();
+            r.snorkel_on_snorkel = set.as_ref().is_some_and(|s| on_snorkel(&s.name));
             r.snorkel = set;
         }
     }
@@ -317,6 +330,13 @@ impl WarningState {
 /// whose own radar is on and working ([`super::radar::RadarState::emitting`]).
 pub fn emitters(state: &SimState) -> Vec<Emitter> {
     let mut out = Vec::new();
+    fill_emitters(state, &mut out);
+    out
+}
+
+/// [`emitters`] into `out` (cleared first).
+fn fill_emitters(state: &SimState, out: &mut Vec<Emitter>) {
+    out.clear();
     let lib = state.sensors.electronics.as_deref();
     for id in state.ids() {
         let info = &state.units[id.index()];
@@ -351,10 +371,12 @@ pub fn emitters(state: &SimState) -> Vec<Emitter> {
                 let Some(name) = state.air.view(id).and_then(|v| v.radar) else {
                     continue;
                 };
-                let set = lib
-                    .and_then(|l| l.enemy_radar(&name).cloned())
-                    .or_else(|| crate::air::data::stock_radar(&name.to_ascii_lowercase()));
-                let band = set.as_ref().map_or(Band::Metre, Band::of_enemy_set);
+                let band = match lib.and_then(|l| l.enemy_radar(&name)) {
+                    Some(set) => Band::of_enemy_set(set),
+                    None => crate::air::data::stock_radar(&name.to_ascii_lowercase())
+                        .as_ref()
+                        .map_or(Band::Metre, Band::of_enemy_set),
+                };
                 out.push(Emitter {
                     unit: id,
                     position: body.position,
@@ -371,17 +393,22 @@ pub fn emitters(state: &SimState) -> Vec<Emitter> {
             _ => {}
         }
     }
-    out
 }
 
-/// The receiver's aerial height (m above the sea), if above it.
-fn aerial_height(state: &SimState, id: UnitId, set: &ElectronicSet) -> Option<f64> {
+/// The receiver's aerial height (m above the sea), if above it (`set_on_snorkel`: the set
+/// works on the snorkel, [`on_snorkel`]).
+fn aerial_height(
+    state: &SimState,
+    id: UnitId,
+    set: &ElectronicSet,
+    set_on_snorkel: bool,
+) -> Option<f64> {
     let body = &state.bodies[id.index()];
     let h = if state.units[id.index()].kind != UnitKind::Submarine
         || body.depth() <= SURFACED_MAX_DEPTH
     {
         AERIAL_HEIGHT
-    } else if on_snorkel(&set.name) && state.physics.snorkelling(id) {
+    } else if set_on_snorkel && state.physics.snorkelling(id) {
         SNORKEL_AERIAL_HEIGHT
     } else {
         return None;
@@ -398,10 +425,27 @@ pub fn hearing_range(
     band: Band,
     health: f64,
 ) -> f64 {
+    range_of(set.max_range, bands, family, band, health)
+}
+
+/// [`hearing_range`] of a set with `MaxRange` `max_range`.
+fn range_of(
+    max_range: f64,
+    bands: &[Band],
+    family: &WarningFamily,
+    band: Band,
+    health: f64,
+) -> f64 {
     if !bands.contains(&band) {
         return 0.0;
     }
-    set.max_range * family.range_factor * health.clamp(0.0, 1.0)
+    max_range * family.range_factor * health.clamp(0.0, 1.0)
+}
+
+/// The warning receivers' per-tick buffer (`scratch`): the radars transmitting.
+#[derive(Default)]
+pub(crate) struct WarningScratch {
+    emitters: Vec<Emitter>,
 }
 
 /// Switches a receiver on or off (orders).
@@ -422,19 +466,27 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     {
         return;
     }
-    let all = emitters(state);
+    let mut scratch = std::mem::take(&mut state.scratch.warning);
+    fill_emitters(state, &mut scratch.emitters);
+    let all = &scratch.emitters;
     for i in 0..state.sensors.warning.rows.len().min(state.units.len()) {
         let id = UnitId(i as u32);
         // On the snorkel the snorkel head's set listens when the main one cannot.
         let row = &state.sensors.warning.rows[i];
-        let snorkel_set = row.snorkel.clone().filter(|_| {
-            state.physics.snorkelling(id) && row.set.as_ref().is_none_or(|m| !on_snorkel(&m.name))
-        });
-        let Some(set) = snorkel_set.clone().or_else(|| row.set.clone()) else {
+        let use_snorkel = row.snorkel.is_some()
+            && state.physics.snorkelling(id)
+            && (row.set.is_none() || !row.set_on_snorkel);
+        let (set, set_on_snorkel) = if use_snorkel {
+            (row.snorkel.as_ref(), row.snorkel_on_snorkel)
+        } else {
+            (row.set.as_ref(), row.set_on_snorkel)
+        };
+        let Some(set) = set else {
             continue;
         };
+        let (max_range, sweep_period) = (set.max_range, set.sweep_period);
         let alive = state.units[i].alive;
-        let aerial = aerial_height(state, id, &set);
+        let aerial = aerial_height(state, id, set, set_on_snorkel);
         let mut health = state.damage.equipment_health(id, RECEIVER_SLOT);
         if family.uses_crew {
             health *= crate::crew::efficiency(state, id, crate::crew::System::Radio);
@@ -442,14 +494,14 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let side = state.units[i].side;
         let from = state.bodies[i].position;
         let row = &mut state.sensors.warning.rows[i];
-        let bands = if snorkel_set.is_some() {
-            receiver_bands(&set.name)
-        } else {
-            row.bands.clone()
-        };
         row.working = row.on && alive && aerial.is_some() && health > 0.0;
-        let period = if set.sweep_period > 0.0 {
-            set.sweep_period
+        let bands: &[Band] = if use_snorkel {
+            &row.snorkel_bands
+        } else {
+            &row.bands
+        };
+        let period = if sweep_period > 0.0 {
+            sweep_period
         } else {
             DEFAULT_SCAN
         };
@@ -457,13 +509,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         if row.working && (tick.0 + i as u64).is_multiple_of(scan_ticks) {
             let aerial = aerial.unwrap_or(AERIAL_HEIGHT);
             let mut strongest: f64 = 0.0;
-            for e in &all {
+            for e in all {
                 if e.unit == id || !hostile(side, state.units[e.unit.index()].side) {
                     continue;
                 }
                 let d = e.position - from;
                 let range = d.x.hypot(d.z);
-                let reach = hearing_range(&set, &bands, &family, e.band, health)
+                let reach = range_of(max_range, bands, &family, e.band, health)
                     .min(super::radar::radar_horizon(aerial, e.height));
                 if range > reach {
                     continue;
@@ -534,6 +586,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             row.trend = SignalTrend::New;
         }
     }
+    state.scratch.warning = scratch;
 }
 
 /// The receiver of a unit for the HUD.

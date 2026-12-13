@@ -7,13 +7,15 @@
 //! sheet, realism, Start), which launches a campaign patrol from the flotilla's base
 //! ([`Action::StartCareer`]).
 //!
-//! The choices come from `data/Cfg/Flotilla.cfg` (`notes/content/rules/flotillas.md`): the
-//! first `NbStartingFlotilla` flotillas, their start entries with `Starting=Yes`, the boat
-//! of the entry (type and version names from `Basic.cfg` `[SUBMARINE<n>]`), the base in use
-//! in the start month with its departure point and heading, and the first patrol's grid
-//! drawn from the first row of the month's patrol pool.
+//! The choices ([`CareerStart`]) come from the game's career desk
+//! ([`CareerDesk::starts`](super::career_desk::CareerDesk::starts), made from
+//! `data/Cfg/Flotilla.cfg`, `notes/content/rules/flotillas.md`): the first
+//! `NbStartingFlotilla` flotillas, their start entries with `Starting=Yes`, the boat of the
+//! entry, the base in use in the start month with its departure point and heading, and the
+//! first patrol's grid drawn from the first row of the month's patrol pool.
 //!
-//! Saved careers (written by the game, `opensh_campaign::save`, in [`careers_dir`]):
+//! Saved careers (written by the game, `opensh_campaign::save`, in [`careers_dir`], read
+//! and listed by the desk; the interface parses no save):
 //! CONTINUE opens the newest career with orders in the office (`Page career menu`:
 //! calendar, captain, rank, renown, boat, flotilla; the wall map opens the next patrol's
 //! orders, the desk the logs `Page logs` with the patrol history `Page_patrolHist`, the
@@ -24,19 +26,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
-use opensh_formats::ini::{Comments, Ini, Section};
 use opensh_formats::menu::ItemKind;
-use opensh_vfs::Vfs;
 
+use super::career_desk::career_desk;
 use super::frontend::{MainMenu, Realism, Sound, Stub, Video, profile_line, profile_text, text_of};
 use super::{Action, Dialog, Nav, Screen, ScreenCtx};
 use crate::format::{Arg, format};
 use crate::state::UiEvent;
-
-/// Month key prefixes of the patrol grid pools.
-const MONTH_KEYS: [&str; 12] = [
-    "Jan", "Febr", "March", "April", "May", "June", "July", "Aug", "Sept", "Oct", "Nov", "Dec",
-];
 
 /// Menu strings of the career pages.
 pub mod strings {
@@ -141,119 +137,6 @@ pub struct CareerLaunch {
     pub captain: String,
     /// Text language (for the headquarters radio messages).
     pub language: String,
-}
-
-/// Boat version names by type and version (`Basic.cfg` `[SUBMARINE<t>] Name<v>`).
-pub fn boat_names(basic: &Ini) -> Vec<Vec<String>> {
-    (0..8)
-        .map_while(|t| basic.section(&format!("SUBMARINE{t}")))
-        .map(|s| {
-            (0..16)
-                .map_while(|v| s.value(&format!("Name{v}")).map(str::to_string))
-                .collect()
-        })
-        .collect()
-}
-
-/// The unit class of a version name: `VIIC/41` → `SSTypeVIIC`.
-pub fn class_of(version: &str) -> String {
-    format!(
-        "SSType{}",
-        version.split('/').next().unwrap_or(version).trim()
-    )
-}
-
-/// The selectable starts of `Flotilla.cfg`, in file order.
-pub fn career_starts(flotilla: &Ini, names: &[Vec<String>]) -> Vec<CareerStart> {
-    let Some(s) = flotilla.section("Flotilla") else {
-        return Vec::new();
-    };
-    let n = s
-        .num("NbStartingFlotilla")
-        .or_else(|| s.num("NbFlotilla"))
-        .unwrap_or(0.0) as usize;
-    let mut out = Vec::new();
-    for f in 0..n.min(64) {
-        let dates = s.num(&format!("NbDate{f}")).unwrap_or(0.0) as usize;
-        for d in 0..dates.min(64) {
-            let starting = s
-                .value(&format!("Starting{f}{d}"))
-                .is_some_and(|v| v.eq_ignore_ascii_case("yes"));
-            let (Some(year), Some(month)) = (
-                s.num(&format!("Date{f}{d}")),
-                s.num(&format!("Month{f}{d}")),
-            ) else {
-                continue;
-            };
-            if !starting {
-                continue;
-            }
-            let (year, month) = (year as i32, (month as u32).clamp(1, 12));
-            let t = s.num(&format!("TypeSub{f}{d}")).unwrap_or(0.0) as usize;
-            let v = s.num(&format!("VersionSub{f}{d}")).unwrap_or(0.0) as usize;
-            let boat = names
-                .get(t)
-                .and_then(|vs| vs.get(v))
-                .cloned()
-                .unwrap_or_else(|| "VIIC".to_string());
-            // The base in use in the start month (else the first).
-            let bases = s.num(&format!("NbBases{f}")).unwrap_or(1.0).max(1.0) as usize;
-            let in_use = |b: usize| {
-                let ym = |k: usize| {
-                    Some(
-                        s.num(&format!("Date{f}_{b}_{k}"))? as i32 * 12
-                            + s.num(&format!("Month{f}_{b}_{k}"))? as i32,
-                    )
-                };
-                let now = year * 12 + month as i32;
-                matches!((ym(0), ym(1)), (Some(a), Some(z)) if a <= now && now <= z)
-            };
-            let b = (0..bases.min(16)).find(|&b| in_use(b)).unwrap_or(0);
-            let base = s.get(&format!("Base{f}_{b}")).unwrap_or("");
-            let (base_id, base_name) = base.split_once(';').unwrap_or(("0", base));
-            let pool: Vec<String> = (0..8)
-                .filter_map(|i| s.value(&format!("{}{f}{d}0{i}", MONTH_KEYS[month as usize - 1])))
-                .filter(|g| *g != "0")
-                .map(str::to_string)
-                .collect();
-            let grid = pool.first().cloned();
-            out.push(CareerStart {
-                flotilla: f,
-                flotilla_string: s.num(&format!("Flotilla{f}")).unwrap_or(0.0) as u32,
-                entry: d,
-                year,
-                month,
-                class: class_of(&boat),
-                boat,
-                base_string: base_id.trim().parse().unwrap_or(0),
-                base_name: base_name.trim().to_string(),
-                departure: (
-                    s.num(&format!("DeparturePointLong{f}_{b}")).unwrap_or(0.0),
-                    s.num(&format!("DeparturePointLat{f}_{b}")).unwrap_or(0.0),
-                ),
-                heading: s.num(&format!("Heading{f}_{b}")).unwrap_or(0.0),
-                grid,
-                pool,
-                renown: s.num(&format!("PlayerStartRenown{f}{d}")).unwrap_or(0.0),
-            });
-        }
-    }
-    out
-}
-
-/// Loads the starts of a data set (empty without `Flotilla.cfg`).
-pub fn load_starts(vfs: &Vfs) -> Vec<CareerStart> {
-    let read = |p: &str| {
-        vfs.read(p)
-            .map(|b| Ini::parse(&b, Comments::LineOnly))
-            .map_err(|e| tracing::warn!(path = p, %e, "career: not read"))
-            .ok()
-    };
-    let (Some(flotilla), Some(basic)) = (read("data/Cfg/Flotilla.cfg"), read("data/Cfg/Basic.cfg"))
-    else {
-        return Vec::new();
-    };
-    career_starts(&flotilla, &boat_names(&basic))
 }
 
 /// A seed for a new career's draws (the clock and a counter: two careers made in the same
@@ -436,7 +319,7 @@ pub struct CareerMenu;
 
 impl CareerMenu {
     fn to_continue() -> Option<SavedCareer> {
-        careers_dir().and_then(|d| list_saved(&d).into_iter().find(|c| c.next.is_some()))
+        saved_careers().into_iter().find(|c| c.next.is_some())
     }
 }
 
@@ -592,7 +475,7 @@ impl Screen for NewCareer {
                 cx.state.set_visible(id, false);
             }
         }
-        self.starts = load_starts(&cx.ui.vfs);
+        self.starts = career_desk().map(|d| d.starts()).unwrap_or_default();
         self.years = self.starts.iter().map(|s| s.year).collect();
         self.years.sort_unstable();
         self.years.dedup();
@@ -748,8 +631,19 @@ pub fn careers_dir() -> Option<PathBuf> {
     CAREERS_DIR.read().ok().and_then(|d| d.clone())
 }
 
-/// Extension of career save files.
-pub const SAVE_EXTENSION: &str = "career";
+/// The saved careers in the careers folder, newest first (read by the game's
+/// [`CareerDesk`](super::career_desk::CareerDesk); none without a folder or a desk).
+pub fn saved_careers() -> Vec<SavedCareer> {
+    careers_dir()
+        .zip(career_desk())
+        .map(|(dir, desk)| desk.saved_careers(&dir))
+        .unwrap_or_default()
+}
+
+/// The career saved at `path`, read by the game's desk.
+pub fn read_saved(path: &Path) -> Option<SavedCareer> {
+    career_desk()?.saved_career(path)
+}
 
 /// Menu strings of the office and the history pages.
 pub mod office_strings {
@@ -828,16 +722,6 @@ pub struct SavedCareer {
     pub ended: String,
 }
 
-fn ymd(s: &str) -> Option<(i32, u32, u32)> {
-    let d = s.split('T').next()?;
-    let mut p = d.split('-');
-    Some((
-        p.next()?.parse().ok()?,
-        p.next()?.parse().ok()?,
-        p.next()?.parse().ok()?,
-    ))
-}
-
 impl SavedCareer {
     /// A new career at `start` that is not saved yet (no path): the office shows it, its
     /// wall map opens the first orders, and the game saves it when the patrol starts.
@@ -861,85 +745,6 @@ impl SavedCareer {
         (!self.path.as_os_str().is_empty()).then_some(self.path.as_path())
     }
 
-    /// Parses save text; `None` when it is not a career save.
-    pub fn parse(path: &Path, text: &str) -> Option<SavedCareer> {
-        let ini = Ini::parse_str(text, Comments::LineOnly);
-        let c = ini.section("career")?;
-        let n = |s: &Section, k: &str| s.get(k).and_then(|v| v.trim().parse::<f64>().ok());
-        let flotilla = n(c, "Flotilla").unwrap_or(0.0) as usize;
-        let renown = n(c, "Renown").unwrap_or(0.0);
-        let next = ini.section("orders").and_then(|o| {
-            let (year, month, _) = ymd(o.get("Start")?)?;
-            Some(CareerStart {
-                flotilla,
-                flotilla_string: n(c, "FlotillaString").unwrap_or(0.0) as u32,
-                entry: 0,
-                year,
-                month,
-                boat: o.get("BoatName")?.to_string(),
-                class: o.get("Class")?.to_string(),
-                base_string: n(o, "BaseString").unwrap_or(0.0) as u32,
-                base_name: o.get("BaseName").unwrap_or("").to_string(),
-                departure: (n(o, "DepartureLong")?, n(o, "DepartureLat")?),
-                heading: n(o, "Heading").unwrap_or(0.0),
-                grid: o.get("Grid").map(str::to_string),
-                pool: Vec::new(),
-                renown,
-            })
-        });
-        let count = n(c, "Patrols").unwrap_or(0.0) as u32;
-        let patrols = (1..=count)
-            .filter_map(|k| {
-                let p = ini.section(&format!("patrol {k}"))?;
-                let mut sp = SavedPatrol {
-                    number: k,
-                    start: ymd(p.get("Start")?)?,
-                    end: ymd(p.get("End")?)?,
-                    grid: p.get("Grid").unwrap_or("").to_string(),
-                    base: p.get("Base").unwrap_or("").to_string(),
-                    boat: p.get("Boat").unwrap_or("").to_string(),
-                    hull: n(p, "Hull").unwrap_or(1.0),
-                    renown: n(p, "Renown").unwrap_or(0.0),
-                    objectives: p
-                        .get("Objectives")
-                        .and_then(|v| v.split_once(','))
-                        .map_or((false, false), |(a, b)| (a.trim() == "1", b.trim() == "1")),
-                    ..SavedPatrol::default()
-                };
-                for kill in (0..10_000).map_while(|i| p.get(&format!("Kill{i}"))) {
-                    let f: Vec<&str> = kill.split('|').collect();
-                    let tons = f.get(5).and_then(|t| t.parse::<f64>().ok()).unwrap_or(0.0);
-                    let slot = match f.get(3) {
-                        Some(&"merchant") => &mut sp.merchants,
-                        Some(&"warship") | Some(&"submarine") => &mut sp.warships,
-                        _ => continue,
-                    };
-                    slot.0 += 1;
-                    slot.1 += tons;
-                }
-                Some(sp)
-            })
-            .collect();
-        Some(SavedCareer {
-            path: path.to_path_buf(),
-            captain: c.get("Captain").unwrap_or("").to_string(),
-            rank: n(c, "RankLevel").unwrap_or(0.0) as usize,
-            renown,
-            boat: c.get("BoatName").unwrap_or("").to_string(),
-            flotilla_string: n(c, "FlotillaString").unwrap_or(0.0) as u32,
-            date: c.get("Date").and_then(ymd).unwrap_or((1939, 9, 1)),
-            patrols,
-            next,
-            ended: c.get("Ended").unwrap_or("").to_string(),
-        })
-    }
-
-    /// Reads a save file.
-    pub fn read(path: &Path) -> Option<SavedCareer> {
-        let bytes = std::fs::read(path).ok()?;
-        SavedCareer::parse(path, &String::from_utf8_lossy(&bytes))
-    }
-
     /// One line for the list.
     pub fn line(&self, cx: &ScreenCtx<'_>) -> String {
         let (y, m, d) = self.date;
@@ -955,27 +760,6 @@ impl SavedCareer {
         }
         s
     }
-}
-
-/// The saves in `dir`, newest first.
-pub fn list_saved(dir: &Path) -> Vec<SavedCareer> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut found: Vec<(std::time::SystemTime, SavedCareer)> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case(SAVE_EXTENSION))
-        })
-        .filter_map(|p| {
-            let t = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?;
-            Some((t, SavedCareer::read(&p)?))
-        })
-        .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.path.cmp(&b.1.path)));
-    found.into_iter().map(|(_, c)| c).collect()
 }
 
 /// Day of the week, 0 = Sunday.
@@ -1036,7 +820,7 @@ impl Screen for CareerOffice {
     fn enter(&mut self, cx: &mut ScreenCtx<'_>, again: bool) {
         if again
             && let Some(path) = self.career.saved_path()
-            && let Some(c) = SavedCareer::read(path)
+            && let Some(c) = read_saved(path)
         {
             self.career = c;
         }
@@ -1367,7 +1151,7 @@ pub struct LoadCareerPage {
 
 impl LoadCareerPage {
     fn list(&mut self, cx: &mut ScreenCtx<'_>) {
-        self.saves = careers_dir().map(|d| list_saved(&d)).unwrap_or_default();
+        self.saves = saved_careers();
         self.selected = self.selected.min(self.saves.len().saturating_sub(1));
         let rows = self.saves.iter().map(|c| c.line(cx)).collect();
         if let Some(list) = cx.item_named("ListCareer") {
@@ -1480,92 +1264,42 @@ impl Screen for LoadCareerPage {
 mod tests {
     use super::*;
 
-    const BASIC: &str = "[SUBMARINE0]\r\nName0=IIA\r\nName1=IID\r\n[SUBMARINE1]\r\nName0=VIIB\r\n\
-        Name1=VIIC\r\nName2=VIIC/41\r\n";
-    const FLOTILLA: &str = "[Flotilla]\r\nNbFlotilla=2\r\nNbStartingFlotilla=1\r\n\
-        Flotilla0=902\r\nNbDate0=2\r\nNbBases0=2\r\nBase0_0=752;Home\r\nDate0_0_0=1939\r\n\
-        Month0_0_0=6\r\nDate0_0_1=1940\r\nMonth0_0_1=7\r\nDeparturePointLong0_0=979726.0\r\n\
-        DeparturePointLat0_0=6426436.0\r\nHeading0_0=65.99\r\nBase0_1=751;Away\r\n\
-        Date0_1_0=1940\r\nMonth0_1_0=8\r\nDate0_1_1=1944\r\nMonth0_1_1=9\r\n\
-        DeparturePointLong0_1=-534234.0\r\nDeparturePointLat0_1=5805791.0\r\nHeading0_1=180\r\n\
-        Date00=1939\r\nMonth00=9\r\nStarting00=Yes\r\nTypeSub00=0; IIA\r\nVersionSub00=0\r\n\
-        PlayerStartRenown00=500\r\nSept0000=AN47\r\nSept0001=0\r\nSept0004=AN16\r\nSept0010=BE96\r\n\
-        Date01=1941\r\nMonth01=3\r\nStarting01=Yes\r\nTypeSub01=1; VIIC\r\nVersionSub01=2\r\n\
-        March0100=0\r\n\
-        Flotilla1=903\r\nNbDate1=1\r\nDate10=1939\r\nMonth10=9\r\nStarting10=Yes\r\n";
+    fn start() -> CareerStart {
+        CareerStart {
+            year: 1939,
+            month: 9,
+            boat: "IIA".into(),
+            class: "SSTypeIIA".into(),
+            departure: (979_726.0, 6_426_436.0),
+            grid: Some("AN47".into()),
+            pool: vec!["AN47".into(), "AN16".into()],
+            renown: 500.0,
+            ..CareerStart::default()
+        }
+    }
 
     #[test]
-    fn starts_from_the_flotilla_table() {
-        let basic = Ini::parse(BASIC.as_bytes(), Comments::LineOnly);
-        let fl = Ini::parse(FLOTILLA.as_bytes(), Comments::LineOnly);
-        let s = career_starts(&fl, &boat_names(&basic));
-        assert_eq!(s.len(), 2, "only the starting flotilla");
-        assert_eq!((s[0].year, s[0].month), (1939, 9));
-        assert_eq!(
-            (s[0].boat.as_str(), s[0].class.as_str()),
-            ("IIA", "SSTypeIIA")
-        );
-        assert_eq!((s[0].base_string, s[0].base_name.as_str()), (752, "Home"));
-        assert_eq!(s[0].grid.as_deref(), Some("AN47"));
-        assert_eq!(
-            s[0].pool,
-            vec!["AN47", "AN16"],
-            "the first row, without the empty"
-        );
+    fn a_new_career_from_a_start() {
+        let s = start();
         let drawn: std::collections::BTreeSet<String> = (0..32)
             .filter_map(|seed| {
-                let mut st = s[0].clone();
+                let mut st = s.clone();
                 st.draw_grid(seed);
                 st.grid
             })
             .collect();
         assert_eq!(drawn.into_iter().collect::<Vec<_>>(), vec!["AN16", "AN47"]);
-        let office = SavedCareer::new_career(s[0].clone(), "Otto".into());
+        let office = SavedCareer::new_career(s.clone(), "Otto".into());
         assert_eq!((office.date, office.renown), ((1939, 9, 1), 500.0));
         assert!(office.saved_path().is_none() && office.next.is_some());
-        assert_eq!(s[0].renown, 500.0);
-        let (lon, lat) = s[0].departure_degrees();
+        let (lon, lat) = s.departure_degrees();
         assert!((lon - 8.164).abs() < 1e-3 && (lat - 53.554).abs() < 1e-3);
-        assert_eq!(s[1].base_name, "Away", "1941 uses the second base");
-        assert_eq!(
-            (s[1].boat.as_str(), s[1].class.as_str()),
-            ("VIIC/41", "SSTypeVIIC")
-        );
-        assert_eq!(s[1].grid, None);
         assert_eq!(dm(8.164, 'E', 'W'), "8\u{b0} 09' E");
         assert_eq!(dm(-4.45, 'E', 'W'), "4\u{b0} 27' W");
     }
 
     #[test]
-    fn saved_careers_read_for_display() {
-        let text = "; OpenSH career save\n[career]\nFormat=1\nCaptain=Otto\nFlotilla=0\n\
-            FlotillaString=902\nDate=1939-09-29T08:00\nBoatName=IIA\nRenown=1300\n\
-            RankLevel=1\nPatrols=1\nEnded=\n\n[orders]\nNumber=2\nStart=1939-09-29T08:00\n\
-            Grid=AM24\nBaseString=752\nBaseName=Home\nDepartureLong=979726\n\
-            DepartureLat=6426436\nHeading=66\nBoatName=IIA\nClass=SSTypeIIA\n\n\
-            [patrol 1]\nStart=1939-09-01T08:00\nEnd=1939-09-20T10:00\nGrid=AN47\nBase=Home\n\
-            Boat=IIA\nObjectives=1,0\nRenown=800\nHull=0.5\n\
-            Kill0=1939-09-05T10:00|NKLC|SS A|merchant|allied|5000|300\n\
-            Kill1=1939-09-06T10:00|DDV|HMS B|warship|allied|1200|400\n";
-        let c = SavedCareer::parse(Path::new("x.career"), text).unwrap();
-        assert_eq!((c.captain.as_str(), c.rank, c.renown), ("Otto", 1, 1300.0));
-        assert_eq!(c.date, (1939, 9, 29));
-        let n = c.next.unwrap();
-        assert_eq!(
-            (n.year, n.month, n.grid.as_deref()),
-            (1939, 9, Some("AM24"))
-        );
-        assert_eq!(
-            (n.class.as_str(), n.base_name.as_str()),
-            ("SSTypeIIA", "Home")
-        );
-        let p = &c.patrols[0];
-        assert_eq!((p.merchants, p.warships), ((1, 5000.0), (1, 1200.0)));
-        assert_eq!(
-            (p.objectives, p.hull, p.end),
-            ((true, false), 0.5, (1939, 9, 20))
-        );
-        assert!(SavedCareer::parse(Path::new("y"), "[other]\nx=1").is_none());
+    fn weekdays() {
         // 1 September 1939 was a Friday, 29 September too.
         assert_eq!(weekday(1939, 9, 1), 5);
         assert_eq!(weekday(1939, 9, 29), 5);

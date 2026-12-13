@@ -22,8 +22,15 @@ use crate::state::{ClassParams, UnitClass};
 pub const TORPEDO_SIM: &str = "data/Library/Torpedo.sim";
 /// Virtual path of the torpedo library models (one root node per torpedo).
 pub const TORPEDO_DAT: &str = "data/Library/Torpedo.dat";
-/// Virtual path of the boat rules (`[SUBMARINE_AMMOn]`).
+/// Virtual path of the boat rules (`[SUBMARINE_AMMOn]`, crew rules, equipment tables).
 pub const BASIC_CFG: &str = "data/Cfg/Basic.cfg";
+
+/// Reads and parses [`BASIC_CFG`] (the one reader; callers decide what a missing file means).
+pub(crate) fn read_basic(vfs: &Vfs) -> Result<Ini, DataError> {
+    vfs.read(BASIC_CFG)
+        .map(|b| Ini::parse(&b, Comments::Inline))
+        .map_err(|e| DataError::NotFound(format!("{BASIC_CFG}: {e}")))
+}
 
 /// Seconds per unit of `wpn_SubTorpedoSys` `load_time` / `xfer_time` with a fresh (High)
 /// crew and `RealisticReload` off: the stock medium boat's tube reload (1.32) is 79 s, the
@@ -127,6 +134,16 @@ pub fn load_torpedo_classes(vfs: &Vfs) -> Result<Vec<UnitClass>, DataError> {
     Ok(out)
 }
 
+/// The class of `classes` ([`load_torpedo_classes`]) with designation `name`
+/// (case-insensitive) or type index `name` as decimal text.
+pub fn find_torpedo_class<'a>(classes: &'a [UnitClass], name: &str) -> Option<&'a UnitClass> {
+    let by_type = name.trim().parse::<i32>().ok();
+    classes.iter().find(|c| {
+        c.name.eq_ignore_ascii_case(name)
+            || matches!((&c.params, by_type), (ClassParams::Torpedo(p), Some(t)) if p.type_index == t)
+    })
+}
+
 /// The surface wake strips of the torpedo library (`ShipWake` controllers), by the
 /// lower-case designation of the node they sit on (`notes/content/units/weapon-models.md`: the
 /// steam models carry one, the electric ones none).
@@ -140,7 +157,7 @@ fn surface_wakes(dat: &Scene) -> BTreeMap<String, SurfaceWake> {
             continue;
         };
         let Some(tree) = body.tree() else { continue };
-        let time = tree.get("TotalWakeTime").and_then(Value::as_f32);
+        let time = tree.number("TotalWakeTime");
         let half = tree
             .get("StartParameters.RightVertex.StartPosition")
             .and_then(Value::as_vec2)
@@ -153,7 +170,7 @@ fn surface_wakes(dat: &Scene) -> BTreeMap<String, SurfaceWake> {
                 torpedo_designation(name).to_ascii_lowercase(),
                 SurfaceWake {
                     half_width: f64::from(half),
-                    time: f64::from(time),
+                    time,
                 },
             );
         }
@@ -181,24 +198,20 @@ fn torpedo_params(tree: &PropertyTree, class: &str, wrapped: bool) -> Option<Tor
             tree.get(key)
         }
     };
-    let f = |key: &str| base(key).and_then(Value::as_f32).map(f64::from);
+    let f = |key: &str| base(key).and_then(Value::as_number);
     let speeds = base("Speeds")?
         .as_array()?
         .iter()
         .filter_map(|s| {
-            let speed = s.get("speed")?.as_f32()?;
-            let range = s.get("range")?.as_f32()?;
-            Some((f64::from(speed) * KNOT, f64::from(range)))
+            let speed = s.get("speed")?.as_number()?;
+            let range = s.get("range")?.as_number()?;
+            Some((speed * KNOT, range))
         })
         .collect::<Vec<_>>();
     if speeds.is_empty() {
         return None;
     }
-    let straight_run = || {
-        tree.get("straight_run")
-            .and_then(Value::as_f32)
-            .map_or(0.0, f64::from)
-    };
+    let straight_run = || tree.number("straight_run").unwrap_or(0.0);
     let guidance = match class {
         "amun_FaTorpedo" => Guidance::Pattern {
             legs: tree
@@ -206,7 +219,7 @@ fn torpedo_params(tree: &PropertyTree, class: &str, wrapped: bool) -> Option<Tor
                 .and_then(Value::as_array)
                 .map(|a| {
                     a.iter()
-                        .filter_map(|l| l.get("leg_length")?.as_f32().map(f64::from))
+                        .filter_map(|l| l.get("leg_length")?.as_number())
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -260,10 +273,7 @@ pub fn load_submarine_fit(vfs: &Vfs, name: &str, year: i32) -> Result<SubmarineF
         transfer_seconds: sys.transfer * RELOAD_SECONDS_PER_UNIT,
         slots: StoreSlots::default(),
     };
-    let basic = vfs
-        .read(BASIC_CFG)
-        .map(|b| Ini::parse(&b, Comments::Inline))
-        .map_err(|e| DataError::NotFound(format!("{BASIC_CFG}: {e}")))?;
+    let basic = read_basic(vfs)?;
     let Some(ammo) = ammo_section(&basic, &class_name) else {
         tracing::debug!(%class_name, "no [SUBMARINE_AMMOn] for this class: tubes empty");
         return Ok(fit);
@@ -342,7 +352,7 @@ fn torpedo_system(vfs: &Vfs, path: &str) -> Result<TorpedoSystem, DataError> {
     let tree = body
         .tree()
         .ok_or_else(|| invalid(path, "wpn_SubTorpedoSys: no property tree"))?;
-    let f = |k: &str| tree.get(k).and_then(Value::as_f32).map_or(0.0, f64::from);
+    let f = |k: &str| tree.number(k).unwrap_or(0.0);
     Ok(TorpedoSystem {
         tubes: tree
             .get("Tubes")

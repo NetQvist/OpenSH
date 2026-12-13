@@ -13,7 +13,7 @@
 //! at spawn).
 
 use opensh_save::persist::{self, join, load_option_with, parse_key, raw, save_option};
-use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
+use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct, persist_variants};
 
 use super::run::TorpedoRun;
 use super::stores::Transfer;
@@ -83,97 +83,28 @@ persist_struct!(Transfer {
     outward,
 });
 
-fn val<T: Persist + Default>(s: &DocSection, key: &str) -> Result<T, SaveError> {
-    let mut v = T::default();
-    v.load(s, key)?;
-    Ok(v)
-}
-
-fn save_unit(s: &mut DocSection, key: &str, id: &Option<UnitId>) {
-    save_option(s, key, id);
-}
-
-fn load_unit(s: &DocSection, key: &str, id: &mut Option<UnitId>) -> Result<(), SaveError> {
-    load_option_with(s, key, id, || UnitId(0))
-}
-
-impl Persist for Program {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        match *self {
-            Program::Straight => {
-                s.set(key, "straight");
-            }
-            Program::Ladder {
-                straight_run,
-                leg,
-                starboard,
-            } => {
-                s.set(key, "ladder");
-                straight_run.save(s, &join(key, "straight_run"));
-                leg.save(s, &join(key, "leg"));
-                starboard.save(s, &join(key, "starboard"));
-            }
-            Program::Zigzag {
-                straight_run,
-                base,
-                leg,
-                angle,
-                starboard,
-            } => {
-                s.set(key, "zigzag");
-                straight_run.save(s, &join(key, "straight_run"));
-                base.save(s, &join(key, "base"));
-                leg.save(s, &join(key, "leg"));
-                angle.save(s, &join(key, "angle"));
-                starboard.save(s, &join(key, "starboard"));
-            }
-            Program::Homing { straight_run } => {
-                s.set(key, "homing");
-                straight_run.save(s, &join(key, "straight_run"));
-            }
-        }
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let f = |name: &str| join(key, name);
-        *self = match raw(s, key)? {
-            "straight" => Program::Straight,
-            "ladder" => Program::Ladder {
-                straight_run: val(s, &f("straight_run"))?,
-                leg: val(s, &f("leg"))?,
-                starboard: val(s, &f("starboard"))?,
-            },
-            "zigzag" => Program::Zigzag {
-                straight_run: val(s, &f("straight_run"))?,
-                base: val(s, &f("base"))?,
-                leg: val(s, &f("leg"))?,
-                angle: val(s, &f("angle"))?,
-                starboard: val(s, &f("starboard"))?,
-            },
-            "homing" => Program::Homing {
-                straight_run: val(s, &f("straight_run"))?,
-            },
-            other => return Err(s.bad(key, other)),
-        };
-        Ok(())
-    }
-}
-
-impl Persist for Steering {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        self.turns.save(s, &join(key, "turns"));
-        self.forced.save(s, &join(key, "forced"));
-        self.next_turn_at.save(s, &join(key, "next_turn_at"));
-        save_unit(s, &join(key, "homing_on"), &self.homing_on);
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        self.turns.load(s, &join(key, "turns"))?;
-        self.forced.load(s, &join(key, "forced"))?;
-        self.next_turn_at.load(s, &join(key, "next_turn_at"))?;
-        load_unit(s, &join(key, "homing_on"), &mut self.homing_on)
-    }
-}
+persist_variants!(Program {
+    Straight as "straight",
+    Ladder {
+        straight_run,
+        leg,
+        starboard
+    } as "ladder",
+    Zigzag {
+        straight_run,
+        base,
+        leg,
+        angle,
+        starboard
+    } as "zigzag",
+    Homing { straight_run } as "homing",
+});
+persist_struct!(Steering {
+    turns,
+    forced,
+    next_turn_at,
+    homing_on [option UnitId(0)],
+});
 
 impl TorpedoRun {
     /// A placeholder a saved run loads into.
@@ -194,80 +125,41 @@ impl TorpedoRun {
     }
 }
 
-impl Persist for TorpedoRun {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        self.shooter.save(s, &join(key, "shooter"));
-        self.course.save(s, &join(key, "course"));
-        self.depth.save(s, &join(key, "depth"));
-        self.speed.save(s, &join(key, "speed"));
-        self.range.save(s, &join(key, "range"));
-        self.travelled.save(s, &join(key, "travelled"));
-        self.program.save(s, &join(key, "program"));
-        self.steering.save(s, &join(key, "steering"));
-        self.pistol.save(s, &join(key, "pistol"));
-        self.faults.save(s, &join(key, "faults"));
-    }
+persist_struct!(TorpedoRun {
+    shooter,
+    course,
+    depth,
+    speed,
+    range,
+    travelled,
+    program,
+    steering,
+    pistol,
+    faults,
+});
 
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        self.shooter.load(s, &join(key, "shooter"))?;
-        self.course.load(s, &join(key, "course"))?;
-        self.depth.load(s, &join(key, "depth"))?;
-        self.speed.load(s, &join(key, "speed"))?;
-        self.range.load(s, &join(key, "range"))?;
-        self.travelled.load(s, &join(key, "travelled"))?;
-        self.program.load(s, &join(key, "program"))?;
-        self.steering.load(s, &join(key, "steering"))?;
-        self.pistol.load(s, &join(key, "pistol"))?;
-        self.faults.load(s, &join(key, "faults"))
-    }
-}
-
-impl Persist for Launcher {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        persist::save_slice(s, &k("tubes"), &self.tubes);
-        self.fore_reserve.save(s, &k("fore_reserve"));
-        self.aft_reserve.save(s, &k("aft_reserve"));
-        self.fore_external.save(s, &k("fore_external"));
-        self.aft_external.save(s, &k("aft_external"));
-        self.fore_reload_seconds.save(s, &k("fore_reload_seconds"));
-        self.aft_reload_seconds.save(s, &k("aft_reload_seconds"));
-        self.transfer_seconds.save(s, &k("transfer_seconds"));
-        save_option(s, &k("transfer"), &self.transfer);
-        self.securing.save(s, &k("securing"));
-        self.next_order.save(s, &k("next_order"));
-        self.slots.save(s, &k("slots"));
-        self.auto_loading.save(s, &k("auto_loading"));
-        self.in_port.save(s, &k("in_port"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        persist::load_slice(s, &k("tubes"), &mut self.tubes)?;
-        self.fore_reserve.load(s, &k("fore_reserve"))?;
-        self.aft_reserve.load(s, &k("aft_reserve"))?;
-        self.fore_external.load(s, &k("fore_external"))?;
-        self.aft_external.load(s, &k("aft_external"))?;
-        self.fore_reload_seconds
-            .load(s, &k("fore_reload_seconds"))?;
-        self.aft_reload_seconds.load(s, &k("aft_reload_seconds"))?;
-        self.transfer_seconds.load(s, &k("transfer_seconds"))?;
-        load_option_with(s, &k("transfer"), &mut self.transfer, || Transfer {
-            stern: false,
-            kind: 0,
-            left: 0.0,
-            outward: false,
-        })?;
-        // Saves before the deck-securing rule have no key: nothing to secure.
-        if s.get(&k("securing")).is_some() {
-            self.securing.load(s, &k("securing"))?;
-        }
-        self.next_order.load(s, &k("next_order"))?;
-        self.slots.load(s, &k("slots"))?;
-        self.auto_loading.load(s, &k("auto_loading"))?;
-        self.in_port.load(s, &k("in_port"))
-    }
-}
+persist_struct!(Launcher {
+    tubes [rows],
+    fore_reserve,
+    aft_reserve,
+    fore_external,
+    aft_external,
+    fore_reload_seconds,
+    aft_reload_seconds,
+    transfer_seconds,
+    transfer [option Transfer {
+        stern: false,
+        kind: 0,
+        left: 0.0,
+        outward: false,
+    }],
+    // Saves before the deck-securing rule have no key: nothing to secure.
+    securing [if_saved],
+    next_order,
+    slots,
+    auto_loading,
+    in_port,
+});
 
 impl Persist for WeaponsState {
     fn save(&self, s: &mut DocSection, key: &str) {

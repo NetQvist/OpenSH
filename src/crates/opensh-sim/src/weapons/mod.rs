@@ -626,13 +626,8 @@ impl WeaponsState {
 /// decimal text (`"0"`, `"2"`).
 pub fn load_torpedo_class(vfs: &Vfs, name: &str) -> Result<UnitClass, DataError> {
     let classes = load_torpedo_classes(vfs)?;
-    let by_type = name.trim().parse::<i32>().ok();
-    classes
-        .into_iter()
-        .find(|c| {
-            c.name.eq_ignore_ascii_case(name)
-                || matches!((&c.params, by_type), (ClassParams::Torpedo(p), Some(t)) if p.type_index == t)
-        })
+    load::find_torpedo_class(&classes, name)
+        .cloned()
         .ok_or_else(|| DataError::NotFound(name.to_string()))
 }
 

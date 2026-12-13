@@ -133,7 +133,7 @@ fn real_ui_damage_page() {
         let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
         let mut hud = Hud::new(&ui);
         let m = model();
-        hud.update(&ui, &m);
+        hud.update(&ui, m.clone());
         let list = hud.draw(&mut ui, Viewport::new(W, H));
         // The overlays draw the cfg's pictures (`comp-7`, `fludin-7`, `ssistem`).
         let drawn: Vec<String> = list

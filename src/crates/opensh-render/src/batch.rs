@@ -49,46 +49,63 @@ pub(crate) struct Batch {
     pub instances: Range<u32>,
 }
 
-/// Orders `items` and groups them. Returns the instance transforms in draw order and the
-/// batches indexing into them.
-pub(crate) fn build_batches(items: &[DrawItem], eye: Vec3) -> (Vec<Mat4>, Vec<Batch>) {
-    let mut order: Vec<usize> = (0..items.len()).collect();
-    let dist = |i: usize| items[i].transform.w_axis.truncate().distance_squared(eye);
-    order.sort_by(|&a, &b| {
-        let (ia, ib) = (&items[a], &items[b]);
-        ia.key.pass.cmp(&ib.key.pass).then_with(|| {
-            if ia.key.pass == PassKind::Blend {
-                dist(b).total_cmp(&dist(a))
-            } else {
-                (ia.key, ia.material, ia.mesh).cmp(&(ib.key, ib.material, ib.mesh))
-            }
-        })
-    });
+/// The instance transforms in draw order and the batches indexing into them, rebuilt each
+/// frame into the same lists ([`Batches::build`]).
+#[derive(Debug, Default)]
+pub(crate) struct Batches {
+    order: Vec<usize>,
+    /// Instance transforms in draw order.
+    pub transforms: Vec<Mat4>,
+    /// Draw calls over ranges of `transforms`.
+    pub batches: Vec<Batch>,
+}
 
-    let mut transforms = Vec::with_capacity(items.len());
-    let mut batches: Vec<Batch> = Vec::new();
-    for i in order {
-        let it = &items[i];
-        let n = transforms.len() as u32;
-        transforms.push(it.transform);
-        match batches.last_mut() {
-            Some(b)
-                if it.key.pass != PassKind::Blend
-                    && b.key == it.key
-                    && b.material == it.material
-                    && b.mesh == it.mesh =>
-            {
-                b.instances.end = n + 1;
+impl Batches {
+    /// Orders `items` and groups them, replacing the previous frame's lists.
+    pub(crate) fn build(&mut self, items: &[DrawItem], eye: Vec3) {
+        let Self {
+            order,
+            transforms,
+            batches,
+        } = self;
+        order.clear();
+        order.extend(0..items.len());
+        let dist = |i: usize| items[i].transform.w_axis.truncate().distance_squared(eye);
+        order.sort_by(|&a, &b| {
+            let (ia, ib) = (&items[a], &items[b]);
+            ia.key.pass.cmp(&ib.key.pass).then_with(|| {
+                if ia.key.pass == PassKind::Blend {
+                    dist(b).total_cmp(&dist(a))
+                } else {
+                    (ia.key, ia.material, ia.mesh).cmp(&(ib.key, ib.material, ib.mesh))
+                }
+            })
+        });
+
+        transforms.clear();
+        batches.clear();
+        for &i in order.iter() {
+            let it = &items[i];
+            let n = transforms.len() as u32;
+            transforms.push(it.transform);
+            match batches.last_mut() {
+                Some(b)
+                    if it.key.pass != PassKind::Blend
+                        && b.key == it.key
+                        && b.material == it.material
+                        && b.mesh == it.mesh =>
+                {
+                    b.instances.end = n + 1;
+                }
+                _ => batches.push(Batch {
+                    key: it.key,
+                    material: it.material,
+                    mesh: it.mesh,
+                    instances: n..n + 1,
+                }),
             }
-            _ => batches.push(Batch {
-                key: it.key,
-                material: it.material,
-                mesh: it.mesh,
-                instances: n..n + 1,
-            }),
         }
     }
-    (transforms, batches)
 }
 
 #[cfg(test)]
@@ -145,7 +162,9 @@ mod tests {
                 transform: at(3.0),
             },
         ];
-        let (t, batches) = build_batches(&items, Vec3::ZERO);
+        let mut built = Batches::default();
+        built.build(&items, Vec3::ZERO);
+        let (t, batches) = (built.transforms, built.batches);
         assert_eq!(t.len(), 6);
         let summary: Vec<_> = batches
             .iter()

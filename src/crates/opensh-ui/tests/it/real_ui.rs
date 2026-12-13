@@ -1,39 +1,13 @@
 //! Real-data tests for the 2D interface (ADR 0004). Ignored by default; run with
 //! `cargo test -p opensh-ui --release -- --ignored --nocapture real_ui`.
 
-use std::path::{Path, PathBuf};
-
 use crate::common::data;
 
+use crate::common::data::data_sets;
 use opensh_ui::placement::{PageMode, Viewport, has_backdrop};
 use opensh_ui::state::UiState;
 use opensh_ui::tree::{Canvas, CanvasPolicy};
 use opensh_ui::{Ui, raster};
-use opensh_vfs::Vfs;
-
-/// The configured data sets as (label, VFS). Empty (with a message) if none is set.
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 /// Every listed page lays out and draws at 16:9 and 4:3; counts canvases and modes.
 #[test]

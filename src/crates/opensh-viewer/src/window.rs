@@ -6,7 +6,7 @@
 //! (the auto-exposure adapts over time) or with `--exit-after-frames`. Fly movement and animation use the
 //! real frame time, so speeds are in metres per second and clips play in real time whatever
 //! the frame rate. A model chosen in the search loads on a worker
-//! thread ([`crate::worker`]); the window stays responsive and the result arrives as a user
+//! thread ([`opensh_app::worker`]); the window stays responsive and the result arrives as a user
 //! event, which uploads it and swaps it in. A newer choice supersedes an older one.
 //!
 //! At sea ([`crate::seascape`]) the sea and effects clock runs in real time and the window
@@ -42,7 +42,7 @@ use crate::light::Sun;
 use crate::light::describe_exposure;
 use crate::seascape::{MAX_SPEED_KN, MAX_WIND, SeaView};
 use crate::ui::{Search, Ui};
-use crate::worker::{Done, LoadWorker};
+use opensh_app::worker::{Done, LoadWorker};
 
 /// A finished background load, posted to the event loop.
 type Loaded = Done<LoadedModel>;
@@ -1094,7 +1094,7 @@ fn spawn_loader(
 ) -> Result<LoadWorker> {
     LoadWorker::spawn(
         "model-loader",
-        move |path: &str| loader.load(path),
+        move |path: &String| loader.load(path),
         // Fails only when the event loop has closed; the result is then not needed.
         move |done: Loaded| {
             let _ = proxy.send_event(done);

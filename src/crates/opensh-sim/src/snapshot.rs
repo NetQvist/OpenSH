@@ -1,4 +1,10 @@
 //! Immutable views of the state for render, UI and audio (ADR 0010, 0016).
+//!
+//! What a unit keeps from spawn on (name, class, model) is shared text (`Arc<str>`): a
+//! publish clones reference counts, not strings. [`SnapshotCache`] keeps the units'
+//! texts between captures.
+
+use std::sync::Arc;
 
 use glam::DVec3;
 
@@ -41,12 +47,12 @@ pub struct UnitView {
     pub kind: UnitKind,
     /// Side.
     pub side: Side,
-    /// Display name.
-    pub name: String,
-    /// Class name.
-    pub class: String,
-    /// Model path for rendering.
-    pub model: String,
+    /// Display name (fixed from spawn on; shared between snapshots).
+    pub name: Arc<str>,
+    /// Class name (shared between snapshots).
+    pub class: Arc<str>,
+    /// Model path for rendering (shared between snapshots).
+    pub model: Arc<str>,
     /// Position (mission frame, metres), including the wave heave.
     pub position: DVec3,
     /// Compass heading (radians).
@@ -109,9 +115,9 @@ impl Default for UnitView {
             id: UnitId(0),
             kind: UnitKind::Ship,
             side: Side::Neutral,
-            name: String::new(),
-            class: String::new(),
-            model: String::new(),
+            name: Arc::default(),
+            class: Arc::default(),
+            model: Arc::default(),
             position: DVec3::ZERO,
             heading: 0.0,
             pitch: 0.0,
@@ -134,6 +140,41 @@ impl Default for UnitView {
             bow_planes_out: 0.0,
             tube_doors: Vec::new(),
         }
+    }
+}
+
+/// A unit's texts that stay from spawn on, as the snapshots share them.
+#[derive(Debug, Clone, Default)]
+struct UnitMeta {
+    name: Arc<str>,
+    class: Arc<str>,
+    model: Arc<str>,
+}
+
+/// The units' shared texts of the last capture, reused by the next one
+/// ([`Snapshot::capture_with`]). An entry is rebuilt only when its unit's texts differ
+/// (a new unit, or another state captured with the same cache), so a cache never gives
+/// stale names.
+#[derive(Debug, Clone, Default)]
+pub struct SnapshotCache {
+    meta: Vec<UnitMeta>,
+}
+
+impl SnapshotCache {
+    /// The shared texts of unit `index`: the cached ones when they still match.
+    fn meta(&mut self, index: usize, name: &str, class: &str, model: &str) -> &UnitMeta {
+        if index >= self.meta.len() {
+            self.meta.resize_with(index + 1, UnitMeta::default);
+        }
+        let slot = &mut self.meta[index];
+        if *slot.name != *name || *slot.class != *class || *slot.model != *model {
+            *slot = UnitMeta {
+                name: name.into(),
+                class: class.into(),
+                model: model.into(),
+            };
+        }
+        slot
     }
 }
 
@@ -309,8 +350,15 @@ const NO_DEPTHS: Depths = Depths {
 };
 
 impl Snapshot {
-    /// Builds a snapshot of `state`.
+    /// Builds a snapshot of `state` (one-off; a publisher keeps a [`SnapshotCache`] and
+    /// calls [`Self::capture_with`]).
     pub fn capture(state: &SimState) -> Self {
+        Self::capture_with(state, &mut SnapshotCache::default())
+    }
+
+    /// Builds a snapshot of `state`, sharing the units' [`UnitMeta`] through `cache`.
+    pub fn capture_with(state: &SimState, cache: &mut SnapshotCache) -> Self {
+        cache.meta.truncate(state.units.len());
         let units = state
             .ids()
             .map(|id| {
@@ -320,13 +368,14 @@ impl Snapshot {
                 // The calm-water pose plus the wave motion (`physics::waves`).
                 let wave = state.physics.waves(id).pose;
                 let (length, beam) = class.length_beam();
+                let meta = cache.meta(id.index(), &info.name, &class.name, &class.model);
                 UnitView {
                     id,
                     kind: info.kind,
                     side: info.side,
-                    name: info.name.clone(),
-                    class: class.name.clone(),
-                    model: class.model.clone(),
+                    name: Arc::clone(&meta.name),
+                    class: Arc::clone(&meta.class),
+                    model: Arc::clone(&meta.model),
                     position: body.position + DVec3::Y * wave.heave,
                     heading: body.heading,
                     pitch: body.pitch + wave.pitch,
@@ -464,4 +513,35 @@ fn player_noise(state: &SimState, id: UnitId) -> f64 {
     sensors::acoustic::unit_noise(state, id, keel)
         .clamp(0.0, 1.0)
         .sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{Body, ClassParams, UnitClass};
+
+    #[test]
+    fn cache_shares_unit_texts_and_follows_changes() {
+        let mut st = SimState::new(1);
+        let class = st.add_class(UnitClass {
+            name: "C".into(),
+            model: "m".into(),
+            params: ClassParams::Ship(Default::default()),
+        });
+        st.spawn(
+            "a",
+            UnitKind::Ship,
+            Side::Allies,
+            class,
+            false,
+            Body::default(),
+        );
+        let mut cache = SnapshotCache::default();
+        let first = Snapshot::capture_with(&st, &mut cache);
+        let second = Snapshot::capture_with(&st, &mut cache);
+        assert!(Arc::ptr_eq(&first.units[0].name, &second.units[0].name));
+        assert_eq!(second, Snapshot::capture(&st));
+        st.units[0].name = "b".into();
+        assert_eq!(&*Snapshot::capture_with(&st, &mut cache).units[0].name, "b");
+    }
 }

@@ -21,6 +21,8 @@ pub(crate) mod wake;
 
 use glam::{Vec2, Vec3};
 
+use crate::refill;
+
 pub use sprites::SpriteAlpha;
 
 /// A particle sprite that can come from the data ([`crate::Renderer::set_effect_sprite`]).
@@ -290,8 +292,18 @@ fn finite3(v: Vec3) -> bool {
 
 impl EffectsState {
     /// Copies the frame, dropping entries with non-finite or meaningless values.
+    #[cfg(test)]
     pub fn from_frame(frame: &EffectsFrame<'_>) -> Self {
-        let wake_ok = |w: &Wake<'_>| {
+        let mut s = Self::default();
+        s.refill(Some(frame));
+        s
+    }
+
+    /// Replaces this copy with `frame` (`None`: nothing), dropping entries with
+    /// non-finite or meaningless values; the buffers are reused.
+    pub fn refill(&mut self, frame: Option<&EffectsFrame<'_>>) {
+        let frame = frame.copied().unwrap_or_default();
+        let wake_ok = |w: &&Wake<'_>| {
             finite3(w.position)
                 && w.heading.is_finite()
                 && w.speed.is_finite()
@@ -308,63 +320,52 @@ impl EffectsState {
                     }
                 }
         };
-        Self {
-            time: if frame.time.is_finite() {
-                frame.time
-            } else {
-                0.0
-            },
-            wind: if finite3(frame.wind) {
-                frame.wind
-            } else {
-                Vec3::ZERO
-            },
-            wakes: frame
-                .wakes
-                .iter()
-                .filter(|w| wake_ok(w))
-                .map(|w| OwnedWake {
-                    position: w.position,
-                    heading: w.heading,
-                    speed: w.speed.max(0.0),
-                    beam: w.beam,
-                    length: w.length,
-                    kind: w.kind,
-                    trail: w
-                        .trail
+        self.time = if frame.time.is_finite() {
+            frame.time
+        } else {
+            0.0
+        };
+        self.wind = if finite3(frame.wind) {
+            frame.wind
+        } else {
+            Vec3::ZERO
+        };
+        refill::rebuild(
+            &mut self.wakes,
+            frame.wakes.iter().filter(wake_ok),
+            |o| &mut o.trail,
+            |w, trail| OwnedWake {
+                position: w.position,
+                heading: w.heading,
+                speed: w.speed.max(0.0),
+                beam: w.beam,
+                length: w.length,
+                kind: w.kind,
+                trail: refill::refilled(
+                    trail,
+                    w.trail
                         .iter()
                         .filter(|p| p.position.is_finite() && p.age.is_finite() && p.age > 0.0)
                         .take(MAX_TRAIL_POINTS)
-                        .copied()
-                        .collect(),
-                })
-                .collect(),
-            points: frame
-                .points
-                .iter()
-                .filter(|p| {
-                    finite3(p.position)
-                        && p.age.is_finite()
-                        && p.age >= 0.0
-                        && p.strength.is_finite()
-                        && p.strength > 0.0
-                })
-                .copied()
-                .collect(),
-            smoke: frame
-                .smoke
-                .iter()
-                .filter(|s| {
-                    finite3(s.position)
-                        && finite3(s.velocity)
-                        && s.size.is_finite()
-                        && s.size > 0.0
-                        && s.density.is_finite()
-                        && s.density > 0.0
-                })
-                .copied()
-                .collect(),
-        }
+                        .copied(),
+                ),
+            },
+        );
+        refill::copy_filtered(&mut self.points, frame.points, |p| {
+            finite3(p.position)
+                && p.age.is_finite()
+                && p.age >= 0.0
+                && p.strength.is_finite()
+                && p.strength > 0.0
+        });
+        refill::copy_filtered(&mut self.smoke, frame.smoke, |s| {
+            finite3(s.position)
+                && finite3(s.velocity)
+                && s.size.is_finite()
+                && s.size > 0.0
+                && s.density.is_finite()
+                && s.density > 0.0
+        });
     }
 }
 

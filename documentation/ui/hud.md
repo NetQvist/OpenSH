@@ -18,7 +18,7 @@ found by name only through `hud::find` (also for the screens).
 Per frame:
 ```rust
 let mut hud = Hud::new(&ui);                    // once, after Ui::load
-hud.update(&ui, &model);                        // fill from the game state (HudModel)
+hud.update(&ui, model);                         // fill from the game state (HudModel, kept)
 hud.tick(dt);                                   // slide-out panels (or Input::Tick)
 let list = hud.draw(&mut ui, viewport);         // DrawList → GpuUi::set / raster
 // or hud.draw_except(&mut ui, viewport, &["Page barracks"]) to leave pages out
@@ -51,7 +51,10 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   `recognition_manual`, `log`
   (`LogLine{time, role, text}`, newest last; an empty `role` drops the role column),
   `orders` (mission orders text), `captains_log` (entries, `|` = line break),
-  `radio_messages` (`LogLine`s, newest last), `recognition` (`RecognitionModel{entry,
+  `radio_messages` (`LogLine`s, newest last); the three lists are `SharedList`s: the game
+  keeps them between frames and each model copies a pointer; a change gives a list a new
+  revision, and the HUD lays a list's text out again only on a new revision (readouts are
+  formatted again only when their value changed), `recognition` (`RecognitionModel{entry,
   selected}`, the manual's open page), `stadimeter` (`StadimeterModel{mast, angle, range,
   measuring}`, the notepad's range sheet), `crew` (`CrewModel{date, boat, hull_integrity,
   boat_type, compartments: [CompartmentModel{name, efficiency, crew: [look], members,

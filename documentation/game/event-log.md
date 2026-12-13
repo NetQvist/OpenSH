@@ -3,7 +3,8 @@
 ### Event log
 
 Lines read `HH:MM ROLE: text` (game clock; the last four are shown, the newest orange, older
-white; `src/crates/opensh/src/{events,speech,messages}.rs`). Every line is a `speech::Report`:
+white; `src/crates/opensh/src/{events,speech,messages}.rs`; `events/reports.rs` turns
+simulation events into reports, `events/observe.rs` watches the boat's state). Every line is a `speech::Report`:
 its text (data string or fallback) and its voice line come from the same report. Roles: CE
 chief engineer, WO watch officer, WE weapons officer, SO sonar man. Sensor and damage reports (string ids of
 `Menu/en_menu.txt`): SO sound contact with type, speed word, closing/moving away, bearing and

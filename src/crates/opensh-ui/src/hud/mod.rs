@@ -41,6 +41,7 @@ mod modal;
 pub mod model;
 pub(crate) mod pages;
 pub(crate) mod scope;
+mod shared_list;
 pub mod slides;
 pub mod spotting;
 pub mod stations;
@@ -55,8 +56,8 @@ pub use model::{
     AttackCommand, AttackModel, CompartmentModel, CrewModel, DamageClock, DamageCommand,
     DamageCompartmentModel, DamageModel, DamageSystemModel, GunPanel, HudCommand, HudModel,
     LogLine, Officer, OrdersModel, PageCommand, PatternModel, RecognitionEntry, RecognitionModel,
-    StadimeterModel, Station, TargetCard, TdcModel, TdcSetting, Telegraph, TubeLamp, TubeModel,
-    WeaponsModel, WeaponsTube,
+    SharedList, StadimeterModel, Station, TargetCard, TdcModel, TdcSetting, Telegraph, TubeLamp,
+    TubeModel, WeaponsModel, WeaponsTube,
 };
 pub use model::{
     LOOK_DEAD, LOOK_EMPTY, LOOK_HIGHLIGHT, LOOK_OFFICER, LOOK_SAILOR, LOOK_WOUNDED, crew_look,
@@ -218,6 +219,8 @@ pub struct Hud {
     /// The title string shown and the seconds since it changed ([`TITLE_SECONDS`]).
     title_shown: Option<u32>,
     title_age: f32,
+    /// What the strip's readouts and message log show, to set their text only on change.
+    shown: layout::Shown,
 }
 
 /// How long the station title stays up after a change of station (seconds). Observed in
@@ -317,12 +320,13 @@ impl Hud {
             spotting,
             title_shown: None,
             title_age: 0.0,
+            shown: layout::Shown::default(),
         };
         hud.items.tooltip_boxes = hud.tooltip.values().map(|v| v.0).collect();
         hud.items.tooltip_boxes.sort_by_key(|i| i.0);
         hud.items.tooltip_boxes.dedup();
         hud.clear_tooltips(ui);
-        hud.update(ui, &HudModel::default());
+        hud.update(ui, HudModel::default());
         hud
     }
 
@@ -519,10 +523,12 @@ impl Hud {
             .view_area(ui, &self.placed)
     }
 
-    /// Sets every item from `model` (once per frame, before [`Hud::draw`]).
-    pub fn update(&mut self, ui: &Ui, model: &HudModel) {
+    /// Sets every item from `model` (once per frame, before [`Hud::draw`]). The model is
+    /// kept as it is (no copy); its shared lists ([`SharedList`]) are laid out again only
+    /// when their revision changed, readouts only when their value did.
+    pub fn update(&mut self, ui: &Ui, model: HudModel) {
         let station_changed = model.station != self.model.station;
-        self.model = model.clone();
+        self.model = model;
         if station_changed {
             self.popup = None;
             if self.page_state.scope_lever != 0 {
@@ -531,17 +537,26 @@ impl Hud {
             self.page_state = PageState::default();
             self.captains_first = None;
         }
-        self.update_bar(ui, model);
-        self.update_readouts(ui, model);
+        self.refresh(ui);
+    }
+
+    /// Sets every item again from the model of the last update (after the HUD's own state
+    /// changed: a click, a dialog).
+    fn refresh(&mut self, ui: &Ui) {
+        // The model is taken out while the items are set (the steps borrow the HUD).
+        let model = std::mem::take(&mut self.model);
+        self.update_bar(ui, &model);
+        self.update_readouts(ui, &model);
         // Station pages.
         if let Some(view) = self.stations.get(&model.station) {
-            view.update(ui, &mut self.state, model, &self.page_state);
+            view.update(ui, &mut self.state, &model, &self.page_state);
         }
         if let Some(m) = &self.manual_view {
-            m.update(ui, &mut self.state, model);
+            m.update(ui, &mut self.state, &model);
         }
-        self.weapons_view.update(ui, &mut self.state, model);
+        self.weapons_view.update(ui, &mut self.state, &model);
         self.spotting.apply(ui, &mut self.state);
+        self.model = model;
         let pages = self.pages();
         self.slides.close_others(&pages);
         self.slides.apply(&mut self.state);

@@ -8,13 +8,13 @@
 //! A kind the gun's magazine has no shell for cannot be stocked; a kind the type does not
 //! list gets no rounds.
 
-use opensh_formats::ini::{Comments, Ini, Section};
+use opensh_formats::ini::{Ini, Section};
 use opensh_vfs::Vfs;
 
 use super::data::AmmoKind;
 use super::{GunStation, Mount};
 use crate::state::{SimState, UnitId};
-use crate::weapons::load::{BASIC_CFG, ammo_section, find_submarine, year_row};
+use crate::weapons::load::{ammo_section, find_submarine, read_basic, year_row};
 
 /// One `[AMMO_TYPEn]`: its index and rounds per kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,7 +88,7 @@ pub fn gun_stock(basic: &Ini, class_name: &str, year: i32) -> Option<GunStock> {
 pub fn load_gun_stock(vfs: &Vfs, name: &str, year: i32) -> Option<GunStock> {
     let (unit, _, cfg) = find_submarine(vfs, name).ok()?;
     let class_name = cfg.get("Unit", "ClassName").unwrap_or(&unit).to_string();
-    let basic = Ini::parse(&vfs.read(BASIC_CFG).ok()?, Comments::Inline);
+    let basic = read_basic(vfs).ok()?;
     gun_stock(&basic, &class_name, year)
 }
 
@@ -141,6 +141,7 @@ pub(crate) fn stock_player(vfs: &Vfs, state: &mut SimState, id: UnitId, date: u3
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opensh_formats::ini::Comments;
 
     const BASIC: &str = "[SUBMARINE1]\nName1=VIIC\nVersion1=1\n\
         [SUBMARINE_AMMO3]\nType=1\nVersion=1\nNbYears=2\nYear0=1939\nYear1=1943\n\

@@ -463,7 +463,7 @@ impl GunLibrary {
                 lib.shells.entry(c.target.0).or_insert(ShellParams {
                     name,
                     damage,
-                    fuse_range: f(&t, "Detonation.range").unwrap_or(50_000.0),
+                    fuse_range: t.number("Detonation.range").unwrap_or(50_000.0),
                 });
             }
         }
@@ -484,12 +484,15 @@ impl GunLibrary {
 
     /// A gun mount from a `wpn_Cannon` tree (shell links resolved in this library).
     pub fn gun_from_tree(&self, t: &PropertyTree, name: &str) -> GunParams {
-        let muzzle_speed = f(t, "shell_speed").filter(|v| *v > 0.0).unwrap_or(800.0);
-        let max_range = f(t, "Range.range").unwrap_or(0.0);
-        let angle = f(t, "Range.angle").filter(|a| *a > 0.0).unwrap_or(45.0);
+        let muzzle_speed = t
+            .number("shell_speed")
+            .filter(|v| *v > 0.0)
+            .unwrap_or(800.0);
+        let max_range = t.number("Range.range").unwrap_or(0.0);
+        let angle = t.number("Range.angle").filter(|a| *a > 0.0).unwrap_or(45.0);
         let elevation = (
-            f(t, "obj_Turret.Elevation.min").unwrap_or(-10.0),
-            f(t, "obj_Turret.Elevation.max").unwrap_or(angle),
+            t.number("obj_Turret.Elevation.min").unwrap_or(-10.0),
+            t.number("obj_Turret.Elevation.max").unwrap_or(angle),
         );
         let role = match t.get("type").and_then(Value::as_i32) {
             Some(1) => GunRole::AntiAircraft,
@@ -523,8 +526,8 @@ impl GunLibrary {
             .get("clip_size")
             .and_then(Value::as_i32)
             .map_or(1, |c| c.max(1) as u32);
-        let recoil = f(t, "recoil_time").filter(|v| *v > 0.0);
-        let mut reload = f(t, "reload_time").unwrap_or(0.0).max(0.0);
+        let recoil = t.number("recoil_time").filter(|v| *v > 0.0);
+        let mut reload = t.number("reload_time").unwrap_or(0.0).max(0.0);
         // Rates the data leaves out come from the bore (`fallback_round_time`): a missing
         // round time within a clip, and a one-round clip with no reload either.
         let fallback = || {
@@ -556,10 +559,11 @@ impl GunLibrary {
             reload,
             max_range,
             traverse: (
-                f(t, "obj_Turret.Traverse.min").unwrap_or(0.0),
-                f(t, "obj_Turret.Traverse.max").unwrap_or(360.0),
+                t.number("obj_Turret.Traverse.min").unwrap_or(0.0),
+                t.number("obj_Turret.Traverse.max").unwrap_or(360.0),
             ),
-            traverse_speed: f(t, "obj_Turret.Traverse.speed")
+            traverse_speed: t
+                .number("obj_Turret.Traverse.speed")
                 .filter(|v| *v > 0.0)
                 .unwrap_or(10.0),
             elevation,
@@ -625,7 +629,7 @@ impl GunLibrary {
 
 /// An `AmmoDamageInfo` record at `prefix` (empty or `AmmoDamageInfo.`).
 pub(crate) fn ammo_damage(t: &PropertyTree, prefix: &str) -> AmmoDamage {
-    let g = |k: &str| f(t, &format!("{prefix}{k}")).unwrap_or(0.0);
+    let g = |k: &str| t.number(&format!("{prefix}{k}")).unwrap_or(0.0);
     AmmoDamage {
         min_effect: g("MinEF"),
         max_effect: g("MaxEF").max(g("MinEF")),
@@ -643,14 +647,6 @@ pub(crate) fn tree(c: &opensh_formats::scene::Controller) -> Option<PropertyTree
             None
         }
     }
-}
-
-pub(crate) fn f(t: &PropertyTree, key: &str) -> Option<f64> {
-    let v = t.get(key)?;
-    v.as_f32()
-        .map(f64::from)
-        .or_else(|| v.as_i32().map(f64::from))
-        .filter(|x| x.is_finite())
 }
 
 #[cfg(test)]

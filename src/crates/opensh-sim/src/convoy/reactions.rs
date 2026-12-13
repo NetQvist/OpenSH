@@ -3,12 +3,13 @@
 
 use super::*;
 
-/// Reactions to the tick's events (after weapons and the depth charges): emergency turns
-/// and scatter orders.
-pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
+/// Reactions to the tick's events (after weapons and the depth charges; the tick's events
+/// start at `events[first]`): emergency turns and scatter orders.
+pub fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let cfg = state.convoy.config;
-    let hits: Vec<UnitId> = events
+    // Torpedo hits are rare: the list stays empty and unallocated on most ticks.
+    let hits: Vec<UnitId> = events[first.min(events.len())..]
         .iter()
         .filter(|e| e.tick == tick)
         .filter_map(|e| match e.kind {
@@ -73,18 +74,18 @@ pub(super) fn should_scatter(state: &SimState, ci: usize, cfg: &ConvoyConfig) ->
         return false;
     }
     let tick = state.tick;
-    let on: Vec<UnitId> = c
-        .members
-        .iter()
-        .filter(|m| m.state == MemberState::OnStation)
-        .map(|m| m.unit)
-        .collect();
-    if !on.iter().any(|&u| is_merchant(state, u)) {
+    // The members on station.
+    let on = || {
+        c.members
+            .iter()
+            .filter(|m| m.state == MemberState::OnStation)
+            .map(|m| m.unit)
+    };
+    if !on().any(|u| is_merchant(state, u)) {
         return false;
     }
-    let escorts = on
-        .iter()
-        .filter(|&&u| !is_merchant(state, u) && is_escort(state, u))
+    let escorts = on()
+        .filter(|&u| !is_merchant(state, u) && is_escort(state, u))
         .count();
     let recent = c
         .hits
@@ -96,7 +97,7 @@ pub(super) fn should_scatter(state: &SimState, ci: usize, cfg: &ConvoyConfig) ->
     }
     // A hostile surface warship in sight.
     let side = state.units[c.leader.index()].side;
-    on.iter().any(|&u| {
+    on().any(|u| {
         state.ids().any(|t| {
             let info = &state.units[t.index()];
             info.alive

@@ -19,22 +19,12 @@ use opensh::view::View;
 use opensh_app::coast::UploadCap;
 use opensh_render::{RenderError, Renderer, RendererOptions};
 use opensh_sim::Snapshot;
+use opensh_testkit::stock_root;
 
 /// A stock single mission that starts a few kilometres from a harbour.
 const HARBOUR_MISSION: &str = "data/SingleMissions/English/Narvik/narvik.mis";
 /// Most frames the land may take to settle (about 60 frames per second).
 const MAX_FRAMES: u32 = 600;
-
-fn data_root() -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
-}
 
 fn out_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../tools/local/game")
@@ -54,7 +44,7 @@ fn renderer() -> Option<Renderer> {
 #[test]
 #[ignore]
 fn real_land_tiles_resident_after_frames() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
@@ -114,7 +104,7 @@ fn real_land_tiles_resident_after_frames() {
 #[test]
 #[ignore]
 fn real_land_harbour_start_stills() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };

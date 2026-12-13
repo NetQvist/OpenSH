@@ -3,36 +3,12 @@
 //! OPENSH_DATA_GWX=../assets/gwx cargo test -p opensh-sim --release --test real_torpedoes
 //! -- --ignored --nocapture`.
 
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use opensh_sim::data::load_torpedo_class;
 use opensh_sim::state::ClassParams;
 use opensh_sim::weapons::{KNOT, load_submarine_fit, load_torpedo_classes};
-use opensh_vfs::Vfs;
-
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
+use opensh_testkit::data_sets;
 
 #[test]
 #[ignore]

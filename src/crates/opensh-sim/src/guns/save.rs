@@ -8,12 +8,12 @@
 //!
 //! Left out: the gun parameters (`Mount::gun`, `Arc` data from the library), the library,
 //! the AI gunnery constants and the storm limit (read from the data by `equip`).
-//! `AmmoKind` and `AmmoDamage` are written by local helpers (no `Persist` impl for them
-//! here, so other subsystems may write their own).
+//! `AmmoKind` saves by name, `AmmoDamage` field by field (both `Persist` here, shared with
+//! the other subsystems that keep them).
 
 use glam::DVec3;
 use opensh_save::persist::{join, load_option_with, load_slice, raw, save_option, save_slice};
-use opensh_save::{DocSection, Persist, SaveError, persist_enum};
+use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct, persist_variants};
 
 use super::data::{AmmoDamage, AmmoKind};
 use super::{FireMode, GunState, GunStation, Mount, Row, Shell, ShellOutcome};
@@ -24,144 +24,45 @@ use crate::time::Tick;
 persist_enum!(FireMode { Hold, FireAtWill });
 persist_enum!(GunStation { Deck, Flak });
 
-const KINDS: [(AmmoKind, &str); 4] = [
-    (AmmoKind::ArmourPiercing, "armour_piercing"),
-    (AmmoKind::HighExplosive, "high_explosive"),
-    (AmmoKind::AntiAircraft, "anti_aircraft"),
-    (AmmoKind::Star, "star"),
-];
+persist_enum!(AmmoKind {
+    ArmourPiercing as "armour_piercing",
+    HighExplosive as "high_explosive",
+    AntiAircraft as "anti_aircraft",
+    Star as "star",
+});
+persist_struct!(AmmoDamage {
+    min_effect,
+    max_effect,
+    penetration,
+    min_radius,
+    max_radius,
+});
+/// The kind a saved `Some` loads into (an `AmmoKind` has no default).
+const ANY_KIND: AmmoKind = AmmoKind::ArmourPiercing;
 
-fn save_kind(s: &mut DocSection, key: &str, kind: AmmoKind) {
-    let name = KINDS
-        .iter()
-        .find(|(k, _)| *k == kind)
-        .map_or("", |(_, n)| n);
-    s.set(key, name);
-}
+persist_struct!(Mount {
+    ammo,
+    in_clip,
+    volley_left,
+    health,
+    cooldown,
+    target [option UnitId(0)],
+    site,
+    laid_at,
+    train,
+    bias,
+    fired,
+    volleys,
+    loaded_kind [option ANY_KIND],
+});
 
-fn load_kind(s: &DocSection, key: &str) -> Result<AmmoKind, SaveError> {
-    let v = raw(s, key)?;
-    KINDS
-        .iter()
-        .find(|(_, n)| *n == v)
-        .map(|(k, _)| *k)
-        .ok_or_else(|| s.bad(key, v))
-}
-
-fn save_kind_opt(s: &mut DocSection, key: &str, kind: Option<AmmoKind>) {
-    match kind {
-        Some(k) => save_kind(s, key, k),
-        None => {
-            s.set(key, "");
-        }
-    }
-}
-
-fn load_kind_opt(s: &DocSection, key: &str) -> Result<Option<AmmoKind>, SaveError> {
-    if raw(s, key)?.is_empty() {
-        return Ok(None);
-    }
-    load_kind(s, key).map(Some)
-}
-
-fn save_damage(s: &mut DocSection, key: &str, d: &AmmoDamage) {
-    d.min_effect.save(s, &join(key, "min_effect"));
-    d.max_effect.save(s, &join(key, "max_effect"));
-    d.penetration.save(s, &join(key, "penetration"));
-    d.min_radius.save(s, &join(key, "min_radius"));
-    d.max_radius.save(s, &join(key, "max_radius"));
-}
-
-fn load_damage(s: &DocSection, key: &str, d: &mut AmmoDamage) -> Result<(), SaveError> {
-    d.min_effect.load(s, &join(key, "min_effect"))?;
-    d.max_effect.load(s, &join(key, "max_effect"))?;
-    d.penetration.load(s, &join(key, "penetration"))?;
-    d.min_radius.load(s, &join(key, "min_radius"))?;
-    d.max_radius.load(s, &join(key, "max_radius"))
-}
-
-impl Persist for Mount {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        self.ammo.save(s, &k("ammo"));
-        self.in_clip.save(s, &k("in_clip"));
-        self.volley_left.save(s, &k("volley_left"));
-        self.health.save(s, &k("health"));
-        self.cooldown.save(s, &k("cooldown"));
-        save_option(s, &k("target"), &self.target);
-        save_option(s, &k("site"), &self.site);
-        self.laid_at.save(s, &k("laid_at"));
-        self.train.save(s, &k("train"));
-        self.bias.save(s, &k("bias"));
-        self.fired.save(s, &k("fired"));
-        self.volleys.save(s, &k("volleys"));
-        save_kind_opt(s, &k("loaded_kind"), self.loaded_kind);
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        self.ammo.load(s, &k("ammo"))?;
-        self.in_clip.load(s, &k("in_clip"))?;
-        self.volley_left.load(s, &k("volley_left"))?;
-        self.health.load(s, &k("health"))?;
-        self.cooldown.load(s, &k("cooldown"))?;
-        load_option_with(s, &k("target"), &mut self.target, || UnitId(0))?;
-        self.site.load(s, &k("site"))?;
-        self.laid_at.load(s, &k("laid_at"))?;
-        self.train.load(s, &k("train"))?;
-        self.bias.load(s, &k("bias"))?;
-        self.fired.load(s, &k("fired"))?;
-        self.volleys.load(s, &k("volleys"))?;
-        self.loaded_kind = load_kind_opt(s, &k("loaded_kind"))?;
-        Ok(())
-    }
-}
-
-impl Persist for ShellOutcome {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        match self {
-            ShellOutcome::Hull { local } => {
-                s.set(key, "hull");
-                local.save(s, &join(key, "local"));
-            }
-            ShellOutcome::Aircraft => {
-                s.set(key, "aircraft");
-            }
-            ShellOutcome::Water => {
-                s.set(key, "water");
-            }
-            ShellOutcome::Site { site, hit } => {
-                s.set(key, "site");
-                site.save(s, &join(key, "site"));
-                hit.save(s, &join(key, "hit"));
-            }
-            ShellOutcome::Air => {
-                s.set(key, "air");
-            }
-        }
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        *self = match raw(s, key)? {
-            "hull" => {
-                let mut local = DVec3::ZERO;
-                local.load(s, &join(key, "local"))?;
-                ShellOutcome::Hull { local }
-            }
-            "aircraft" => ShellOutcome::Aircraft,
-            "water" => ShellOutcome::Water,
-            "site" => {
-                let (mut site, mut hit) = (0u32, false);
-                site.load(s, &join(key, "site"))?;
-                hit.load(s, &join(key, "hit"))?;
-                ShellOutcome::Site { site, hit }
-            }
-            "air" => ShellOutcome::Air,
-            other => return Err(s.bad(key, other)),
-        };
-        Ok(())
-    }
-}
+persist_variants!(ShellOutcome {
+    Hull { local } as "hull",
+    Aircraft as "aircraft",
+    Water as "water",
+    Site { site, hit } as "site",
+    Air as "air",
+});
 
 impl Default for Shell {
     fn default() -> Self {
@@ -181,37 +82,19 @@ impl Default for Shell {
     }
 }
 
-impl Persist for Shell {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        self.shooter.save(s, &k("shooter"));
-        self.mount.save(s, &k("mount"));
-        save_option(s, &k("target"), &self.target);
-        save_kind(s, &k("ammo"), self.ammo);
-        self.origin.save(s, &k("origin"));
-        self.end.save(s, &k("end"));
-        self.fired.save(s, &k("fired"));
-        self.impact.save(s, &k("impact"));
-        self.outcome.save(s, &k("outcome"));
-        save_damage(s, &k("damage"), &self.damage);
-        self.effect.save(s, &k("effect"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        self.shooter.load(s, &k("shooter"))?;
-        self.mount.load(s, &k("mount"))?;
-        load_option_with(s, &k("target"), &mut self.target, || UnitId(0))?;
-        self.ammo = load_kind(s, &k("ammo"))?;
-        self.origin.load(s, &k("origin"))?;
-        self.end.load(s, &k("end"))?;
-        self.fired.load(s, &k("fired"))?;
-        self.impact.load(s, &k("impact"))?;
-        self.outcome.load(s, &k("outcome"))?;
-        load_damage(s, &k("damage"), &mut self.damage)?;
-        self.effect.load(s, &k("effect"))
-    }
-}
+persist_struct!(Shell {
+    shooter,
+    mount,
+    target [option UnitId(0)],
+    ammo,
+    origin,
+    end,
+    fired,
+    impact,
+    outcome,
+    damage,
+    effect,
+});
 
 /// Saves the dive orders waiting for the gun crews (only dive orders are ever held: a
 /// depth order or a crash dive).
@@ -278,7 +161,7 @@ impl Persist for Row {
             self.mode[i].save(s, &join(&k("mode"), &i_s));
             save_option(s, &join(&k("ordered"), &i_s), &self.ordered[i]);
             save_option(s, &join(&k("site"), &i_s), &self.site[i]);
-            save_kind_opt(s, &join(&k("ammo"), &i_s), self.ammo[i]);
+            save_option(s, &join(&k("ammo"), &i_s), &self.ammo[i]);
             self.manned[i].save(s, &join(&k("manned"), &i_s));
         }
         save_clearing(s, &k("clearing"), &self.clearing);
@@ -295,7 +178,7 @@ impl Persist for Row {
                 UnitId(0)
             })?;
             self.site[i].load(s, &join(&k("site"), &i_s))?;
-            self.ammo[i] = load_kind_opt(s, &join(&k("ammo"), &i_s))?;
+            load_option_with(s, &join(&k("ammo"), &i_s), &mut self.ammo[i], || ANY_KIND)?;
             self.manned[i].load(s, &join(&k("manned"), &i_s))?;
         }
         load_clearing(s, &k("clearing"), &mut self.clearing)?;

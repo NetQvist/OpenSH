@@ -3,43 +3,16 @@
 //! the boat afloat with items damaged and no compartment destroyed (fitted to the
 //! observation by an agent playing the original stock game, 2026-12-12).
 
+use crate::common::boat_class;
 use std::sync::Arc;
 
 use glam::DVec3;
 use opensh_sim::guns::{FireMode, GunCommand, GunParams, GunStation};
-use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams, SubmarineParams};
+use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams};
 use opensh_sim::state::ClassParams;
 use opensh_sim::{
     Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitId, UnitKind, step,
 };
-
-fn boat_class() -> UnitClass {
-    UnitClass {
-        name: "boat".into(),
-        model: String::new(),
-        params: ClassParams::Submarine(SubmarineParams {
-            ship: ShipParams {
-                hull: HullDims {
-                    length: 67.1,
-                    beam: 6.2,
-                    draught: 4.8,
-                },
-                mass: 761.0e3,
-                propulsion: Propulsion {
-                    max_speed: 17.0 * KNOT,
-                    ..Propulsion::default()
-                },
-                ..ShipParams::default()
-            },
-            electric: Propulsion {
-                max_speed: 7.6 * KNOT,
-                ..Propulsion::default()
-            },
-            submerged_mass: 865.0e3,
-            ..SubmarineParams::default()
-        }),
-    }
-}
 
 /// A C2-sized cargo ship.
 fn merchant_class() -> UnitClass {

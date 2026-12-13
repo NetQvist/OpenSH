@@ -5,6 +5,7 @@
 
 mod crew;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use opensh_formats::menu::{ItemId, ItemKind};
@@ -52,6 +53,8 @@ pub(crate) struct CaptainLog {
     pub text: Option<NodeIndex>,
     pub group: Option<ItemId>,
     pub edit: Option<ItemId>,
+    /// The revision of the entries shown (the text is set again only on a new one).
+    pub shown: Cell<Option<u64>>,
 }
 
 impl CaptainLog {
@@ -80,11 +83,15 @@ impl CaptainLog {
                 .max_by(|&a, &b| area(tree, a).total_cmp(&area(tree, b))),
             group,
             edit: find::id(tree, page, "LogText"),
+            shown: Cell::new(None),
         }
     }
 
     pub fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel, entry_open: bool) {
-        if let Some(t) = self.text {
+        let revision = model.captains_log.revision();
+        if let Some(t) = self.text
+            && self.shown.replace(Some(revision)) != Some(revision)
+        {
             let id = ui.tree.layout.items[t].id;
             state.set_text(id, model.captains_log.join("||"));
         }
@@ -106,6 +113,8 @@ fn area(tree: &UiTree, n: NodeIndex) -> f32 {
 pub(crate) struct Radio {
     pub lists: Vec<(NodeIndex, ItemId)>,
     pub text: Option<ItemId>,
+    /// The messages' revision and the open message last shown (set again only on change).
+    pub shown: Cell<Option<(u64, Option<usize>)>>,
 }
 
 impl Radio {
@@ -133,14 +142,20 @@ impl Radio {
             text: of_kind(tree, page, ItemKind::StaticText)
                 .first()
                 .map(|t| t.1),
+            shown: Cell::new(None),
         }
     }
 
     /// `open`: the message shown (index into `model.radio_messages`), else the lists.
     pub fn update(&self, state: &mut UiState, model: &HudModel, open: Option<usize>) {
         let shown = open.and_then(|i| model.radio_messages.get(i));
+        let key = (model.radio_messages.revision(), open);
+        let changed = self.shown.replace(Some(key)) != Some(key);
         for (i, &(_, id)) in self.lists.iter().enumerate() {
             state.set_visible(id, shown.is_none());
+            if !changed {
+                continue;
+            }
             let rows = if i == 0 {
                 model
                     .radio_messages
@@ -160,7 +175,7 @@ impl Radio {
         }
         if let Some(t) = self.text {
             state.set_visible(t, shown.is_some());
-            if let Some(m) = shown {
+            if changed && let Some(m) = shown {
                 let head = if m.role.is_empty() {
                     format!("{:02}:{:02}", m.time.0, m.time.1)
                 } else {

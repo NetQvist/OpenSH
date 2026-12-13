@@ -6,17 +6,27 @@ use super::*;
 /// Moves the guides and steers every member keeping station (after the helmsmen, before
 /// the escorts).
 pub fn orders(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
+    let mut scratch = std::mem::take(&mut state.scratch.convoy);
     for ci in 0..state.convoy.convoys.len() {
         if state.convoy.convoys[ci].reaction == Reaction::Scattered {
             continue;
         }
-        drive(state, ci, orders, events);
+        drive(state, ci, &mut scratch.live, orders, events);
     }
+    state.scratch.convoy = scratch;
 }
 
+/// The convoys' per-tick buffer (`scratch`): one convoy's members on station.
+#[derive(Default)]
+pub(crate) struct ConvoyScratch {
+    live: Vec<(usize, UnitId, bool)>,
+}
+
+/// Drives convoy `ci` (`live`: a buffer for its members on station).
 pub(super) fn drive(
     state: &mut SimState,
     ci: usize,
+    live: &mut Vec<(usize, UnitId, bool)>,
     orders: &mut Vec<Order>,
     events: &mut Vec<SimEvent>,
 ) {
@@ -29,13 +39,15 @@ pub(super) fn drive(
             state.convoy.convoys[ci].members[k].state = MemberState::Lost;
         }
     }
-    let live: Vec<(usize, UnitId, bool)> = state.convoy.convoys[ci]
-        .members
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| m.state == MemberState::OnStation)
-        .map(|(k, m)| (k, m.unit, m.merchant))
-        .collect();
+    crate::scratch::refill(
+        live,
+        state.convoy.convoys[ci]
+            .members
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.state == MemberState::OnStation)
+            .map(|(k, m)| (k, m.unit, m.merchant)),
+    );
     if live.is_empty() {
         return;
     }
@@ -55,7 +67,7 @@ pub(super) fn drive(
     };
     let doctrine = crate::asw::doctrine::Doctrine::for_date(c.date);
     let convoy_id = c.id;
-    let straggle = steer_members(state, ci, &live, &formation, &doctrine, orders);
+    let straggle = steer_members(state, ci, live, &formation, &doctrine, orders);
     for k in straggle {
         let c = &mut state.convoy.convoys[ci];
         let m = &mut c.members[k];

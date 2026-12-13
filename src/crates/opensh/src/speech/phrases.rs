@@ -1,0 +1,330 @@
+//! The phrase tables: voice lines of ranges, tubes, systems, equipment and refusals, and
+//! the names and texts the log lines use.
+
+use super::*;
+
+pub(super) fn range_phrase(r: RangeClass) -> &'static str {
+    match r {
+        RangeClass::Short => "Short_range",
+        RangeClass::Medium => "Medium_range",
+        RangeClass::Long => "Long_range",
+    }
+}
+
+pub(super) fn number(
+    label: Option<&'static str>,
+    value: u32,
+    width: usize,
+    unit: Option<&'static str>,
+) -> Part {
+    Part::Number {
+        label,
+        digits: format!("{value:0width$}"),
+        unit,
+    }
+}
+
+pub(super) const TUBE_FIRING: [&str; 6] = [
+    "Firing_tube_1",
+    "Firing_tube_2",
+    "Firing_tube_3",
+    "Firing_tube_4",
+    "Firing_tube_5",
+    "Firing_tube_6",
+];
+pub(super) const TUBE_READY: [&str; 6] = [
+    "Tube_1_ready_sir",
+    "Tube_2_ready_sir",
+    "Tube_3_ready_sir",
+    "Tube_4_ready_sir",
+    "Tube_5_ready_sir",
+    "Tube_6_ready_sir",
+];
+
+/// The officer and phrase of a system report, if the data has a phrase.
+pub(super) fn system_phrase(system: BoatSystem, destroyed: bool) -> Option<(Role, &'static str)> {
+    use BoatSystem as S;
+    use Role::{ChiefEngineer as Ce, SoundMan as So, WeaponsOfficer as We};
+    Some(match (system, destroyed) {
+        (S::Batteries, false) => (Ce, "Batteries_damaged"),
+        (S::Batteries, true) => (Ce, "Batteries_destroyed"),
+        (S::Diesels, true) => (Ce, "Diesel_engines_destroyed"),
+        (S::ElectricMotors, true) => (Ce, "Electric_engines_destroyed"),
+        (S::Pumps, false) => (Ce, "Pumps_damaged"),
+        (S::Pumps, true) => (Ce, "Pumps_destroyed"),
+        (S::BowPlanes, false) => (Ce, "Bow_planes_damaged"),
+        (S::SternPlanes, false) => (Ce, "Stern_planes_damaged"),
+        (S::BowPlanes | S::SternPlanes, true) => (Ce, "Dive_planes_destroyed"),
+        (S::Rudder, false) => (Ce, "Rudder_damaged"),
+        (S::Rudder, true) => (Ce, "Rudder_destroyed"),
+        (S::Propellers, false) => (Ce, "Propeller_damaged"),
+        (S::Propellers, true) => (Ce, "Propeller_destroyed"),
+        (S::Hydrophone, false) => (So, "Hydrophones_damaged"),
+        (S::Hydrophone, true) => (So, "Hydrophones_destroyed"),
+        (S::BowTubes, false) => (We, "Bow_tubes_damaged_sir"),
+        (S::BowTubes, true) => (We, "Bow_tubes_destroyed_sir"),
+        (S::SternTubes, false) => (We, "Stern_tubes_damaged_sir"),
+        (S::SternTubes, true) => (We, "Stern_tubes_destroyed_sir"),
+        _ => return None,
+    })
+}
+
+/// What became of a piece of equipment, for its voice line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EquipmentState {
+    Damaged,
+    Destroyed,
+    Repaired,
+}
+
+/// The officer and voice line for a piece of equipment by damage slot (named `451 + slot`
+/// in the menu strings): the data's lines for the system (`…_damaged`, `…_destroyed`, and
+/// `…_repaired`, `…_ready` or `…_intact` when it works again). `None` where the data has
+/// none (the radio antenna's own, the active sonar, unnamed tubes).
+pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role, &'static str)> {
+    use EquipmentState::{Damaged as D, Destroyed as X, Repaired as R};
+    use Role::{ChiefEngineer as Ce, RadioMan as Ra, SoundMan as So, WeaponsOfficer as We};
+    let pick = |d, x, r| match state {
+        D => d,
+        X => x,
+        R => r,
+    };
+    Some(match slot {
+        0 => (
+            We,
+            pick(
+                "Attack_periscope_damaged_sir",
+                "Attack_periscope_destroyed_sir",
+                "Attack_periscope_ready_sir",
+            ),
+        ),
+        1 => (
+            We,
+            pick(
+                "Observation_periscope_damaged_sir",
+                "Observation_periscope_destroyed_sir",
+                "Observation_periscope_ready_sir",
+            ),
+        ),
+        2 | 5 => (
+            Ra,
+            pick(
+                "Radio_damaged_sir",
+                "Radio_destroyed_sir",
+                "Radio_repaired_sir",
+            ),
+        ),
+        3 | 6 => (
+            Ra,
+            pick(
+                "Radar_damaged_sir",
+                "Radar_destroyed_sir",
+                "Radar_repaired_sir",
+            ),
+        ),
+        4 => (
+            So,
+            pick(
+                "Hydrophones_damaged",
+                "Hydrophones_destroyed",
+                "Hydrophones_repaired",
+            ),
+        ),
+        7 => (Ce, pick("Pumps_damaged", "Pumps_destroyed", "Pumps_intact")),
+        8 => (
+            Ce,
+            pick(
+                "Fuel_Tanks_damaged",
+                "Fuel_Tanks_heavily_damaged",
+                "Fuel_Tanks_intact",
+            ),
+        ),
+        9 => (
+            Ce,
+            pick(
+                "Starboard_Diesel_engine_damaged",
+                "Starboard_Diesel_engine_destroyed",
+                "Diesel_engines_ready",
+            ),
+        ),
+        10 => (
+            Ce,
+            pick(
+                "Port_Diesel_engine_damaged",
+                "Port_Diesel_engine_destroyed",
+                "Diesel_engines_ready",
+            ),
+        ),
+        11 | 30 => (
+            Ce,
+            pick(
+                "Starboard_Electric_engine_damaged",
+                "Starboard_Electric_engine_destroyed",
+                "Electric_engines_ready",
+            ),
+        ),
+        12 | 31 => (
+            Ce,
+            pick(
+                "Port_Electric_engine_damaged",
+                "Port_Electric_engine_destroyed",
+                "Electric_engines_ready",
+            ),
+        ),
+        13 => (
+            Ce,
+            pick(
+                "Compressor_damaged",
+                "Compressor_destroyed",
+                "Compressor_intact",
+            ),
+        ),
+        14 | 35..=38 => (
+            We,
+            pick(
+                "Bow_tubes_damaged_sir",
+                "Bow_tubes_destroyed_sir",
+                "Bow_tubes_ready_sir",
+            ),
+        ),
+        15 => (
+            Ce,
+            pick(
+                "Bow_planes_damaged",
+                "Dive_planes_destroyed",
+                "Dive_planes_intact",
+            ),
+        ),
+        16 | 17 => (
+            Ce,
+            pick(
+                "Batteries_damaged",
+                "Batteries_destroyed",
+                "Batteries_intact",
+            ),
+        ),
+        18 => (
+            We,
+            pick(
+                "Stern_tube_damaged_sir",
+                "Stern_tube_destroyed_sir",
+                "Stern_tube_ready_sir",
+            ),
+        ),
+        19 => (
+            Ce,
+            pick(
+                "Stern_planes_damaged",
+                "Dive_planes_destroyed",
+                "Dive_planes_intact",
+            ),
+        ),
+        20 | 21 => (
+            Ce,
+            pick("Rudder_damaged", "Rudder_destroyed", "Rudder_intact"),
+        ),
+        22 | 23 => (
+            Ce,
+            pick(
+                "Propeller_damaged",
+                "Propeller_destroyed",
+                "Propeller_ready",
+            ),
+        ),
+        24 => (
+            We,
+            pick(
+                "Deck_gun_damaged_sir",
+                "Deck_gun_destroyed_sir",
+                "Deck_gun_ready_sir",
+            ),
+        ),
+        25 => (
+            Ce,
+            pick("Snorkel_damaged", "Snorkel_destroyed", "Snorkel_intact"),
+        ),
+        26..=28 => (
+            We,
+            pick(
+                "Flak_gun_damaged_sir",
+                "Flak_gun_destroyed_sir",
+                "Flak_gun_ready_sir",
+            ),
+        ),
+        _ => return None,
+    })
+}
+
+/// The voice line of a crew refusal the data has one for (the watch officer's rough-sea
+/// lines).
+pub(super) fn refusal_phrase(r: CrewRefusal) -> Option<(Role, &'static str)> {
+    match r {
+        CrewRefusal::DeckGunRoughSea => Some((
+            Role::WatchOfficer,
+            "Cannot_man_the_deck_gun_Sea_is_too_rough_sir",
+        )),
+        CrewRefusal::FlakRoughSea => Some((
+            Role::WatchOfficer,
+            "Cannot_man_the_flak_gun_Sea_is_too_rough_sir",
+        )),
+        // The weapons officer's clip of the line (its text is 4510; 4527 is shown, the
+        // owner, 2026-12-13, screenshot).
+        CrewRefusal::TooDeepToLaunch => {
+            Some((Role::WeaponsOfficer, "We_are_too_deep_to_launch_sir"))
+        }
+        _ => None,
+    }
+}
+
+/// Who reports a refusal: the voiced ones' speaker; the guns' crew reports by the weapons
+/// officer (the owner, 2026-12-13, screenshot: "WE: Flak Gun not active, sir!"); the helm
+/// refusal has no speaker (observed: "No officer at helms station!" without a prefix).
+pub(super) fn refusal_role(r: CrewRefusal) -> Option<Role> {
+    match r {
+        CrewRefusal::DeckGunNotCrewed | CrewRefusal::FlakNotActive => Some(Role::WeaponsOfficer),
+        _ => refusal_phrase(r).map(|(role, _)| role),
+    }
+}
+
+/// The rudder angle (degrees) at or beyond which an order is "hard over".
+pub(super) fn is_hard_over(degrees: i32) -> bool {
+    f64::from(degrees.unsigned_abs()) >= crate::controls::HARD_RUDDER_DEG - 0.5
+}
+
+/// The name of the equipment in damage slot `slot` (`451 + slot`).
+pub(super) fn equipment_name(m: &Messages, slot: u16) -> String {
+    m.text(
+        crate::messages::id::EQUIPMENT_NAMES + u32::from(slot),
+        "Equipment",
+    )
+    .to_string()
+}
+
+/// The name of a boat damage zone by index (`damage::BOAT_COMPARTMENTS`).
+pub(super) fn zone_name(m: &Messages, index: u8) -> String {
+    opensh_sim::damage::BOAT_COMPARTMENTS
+        .get(usize::from(index))
+        .map_or_else(|| format!("compartment {index}"), |z| m.zone(z.name))
+}
+
+/// The log text of a cancelled periscope order (our own words: the data has no string for
+/// it). A speed limit is named in knots, so the player knows how slow to go.
+pub(super) fn periscope_stopped(scope: Scope, reason: StopReason, refused: bool) -> String {
+    let name = match scope {
+        Scope::Attack => "attack periscope",
+        Scope::Observation => "observation periscope",
+    };
+    let action = if refused {
+        format!("Cannot raise the {name}")
+    } else {
+        format!("Lowering the {name}")
+    };
+    match reason {
+        StopReason::TooFast { limit } => {
+            let knots = (limit * opensh_core::units::MS_TO_KNOTS * 10.0).round() / 10.0;
+            format!("{action}, we are too fast, sir! Slow to {knots} knots or less.")
+        }
+        StopReason::Diving => format!("{action}, we are diving, sir!"),
+        StopReason::Damaged => format!("{action}, it is out of action, sir!"),
+    }
+}

@@ -9,7 +9,7 @@
 //! the scenario is built; nothing changes them during play).
 
 use glam::DVec3;
-use opensh_save::persist::{join, load_option_with, load_slice, save_option, save_slice};
+use opensh_save::persist::{join, save_option};
 use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
 
 use super::data::{RadarSet, StoreParams};
@@ -122,7 +122,7 @@ impl Persist for StoreParams {
         c.depth_precision.save(s, &k("charge.depth_precision"));
         c.explosion_range.save(s, &k("charge.explosion_range"));
         c.impulse.save(s, &k("charge.impulse"));
-        save_damage(s, &k("charge.damage"), &c.damage);
+        save_damage_array(s, &k("charge.damage"), &c.damage);
         self.contact_fuse.save(s, &k("contact_fuse"));
         let damage = self.damage.as_ref().map(damage_array);
         save_option(s, &k("damage"), &damage);
@@ -138,7 +138,7 @@ impl Persist for StoreParams {
         c.depth_precision.load(s, &k("charge.depth_precision"))?;
         c.explosion_range.load(s, &k("charge.explosion_range"))?;
         c.impulse.load(s, &k("charge.impulse"))?;
-        load_damage(s, &k("charge.damage"), &mut c.damage)?;
+        load_damage_array(s, &k("charge.damage"), &mut c.damage)?;
         self.contact_fuse.load(s, &k("contact_fuse"))?;
         let mut damage: Option<[f64; 5]> = None;
         damage.load(s, &k("damage"))?;
@@ -167,11 +167,14 @@ fn array_damage(a: [f64; 5]) -> AmmoDamage {
     }
 }
 
-fn save_damage(s: &mut DocSection, key: &str, d: &AmmoDamage) {
+/// A store's damage record as five numbers under `key.0` … `key.4` (the air table's own
+/// form; the other tables save it by field, `AmmoDamage`'s `Persist`).
+fn save_damage_array(s: &mut DocSection, key: &str, d: &AmmoDamage) {
     damage_array(d).save(s, key);
 }
 
-fn load_damage(s: &DocSection, key: &str, d: &mut AmmoDamage) -> Result<(), SaveError> {
+/// Reads [`save_damage_array`]'s form.
+fn load_damage_array(s: &DocSection, key: &str, d: &mut AmmoDamage) -> Result<(), SaveError> {
     let mut a = damage_array(d);
     a.load(s, key)?;
     *d = array_damage(a);
@@ -185,63 +188,32 @@ persist_struct!(FallingStore {
     params
 });
 
-impl Persist for Row {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        self.aircraft.save(s, &k("aircraft"));
-        self.started.save(s, &k("started"));
-        self.mode.save(s, &k("mode"));
-        self.phase.save(s, &k("phase"));
-        self.route.save(s, &k("route"));
-        self.next.save(s, &k("next"));
-        self.search.save(s, &k("search"));
-        self.height.save(s, &k("height"));
-        self.speed.save(s, &k("speed"));
-        self.fuel.save(s, &k("fuel"));
-        self.damage.save(s, &k("damage"));
-        self.hit_points.save(s, &k("hit_points"));
-        save_slice(s, &k("stores"), &self.stores);
-        save_option(s, &k("radar"), &self.radar);
-        self.radar_tracks.save(s, &k("radar_tracks"));
-        self.base.save(s, &k("base"));
-        save_option(s, &k("target"), &self.target);
-        self.datum.save(s, &k("datum"));
-        self.datum_velocity.save(s, &k("datum_velocity"));
-        self.datum_at.save(s, &k("datum_at"));
-        self.shallow_at.save(s, &k("shallow_at"));
-        self.announced.save(s, &k("announced"));
-        self.run.save(s, &k("run"));
-        self.attacks.save(s, &k("attacks"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        self.aircraft.load(s, &k("aircraft"))?;
-        self.started.load(s, &k("started"))?;
-        self.mode.load(s, &k("mode"))?;
-        self.phase.load(s, &k("phase"))?;
-        self.route.load(s, &k("route"))?;
-        self.next.load(s, &k("next"))?;
-        self.search.load(s, &k("search"))?;
-        self.height.load(s, &k("height"))?;
-        self.speed.load(s, &k("speed"))?;
-        self.fuel.load(s, &k("fuel"))?;
-        self.damage.load(s, &k("damage"))?;
-        self.hit_points.load(s, &k("hit_points"))?;
-        self.stores.load(s, &k("stores"))?;
-        load_option_with(s, &k("radar"), &mut self.radar, RadarSet::default)?;
-        self.radar_tracks.load(s, &k("radar_tracks"))?;
-        self.base.load(s, &k("base"))?;
-        load_option_with(s, &k("target"), &mut self.target, || UnitId(0))?;
-        self.datum.load(s, &k("datum"))?;
-        self.datum_velocity.load(s, &k("datum_velocity"))?;
-        self.datum_at.load(s, &k("datum_at"))?;
-        self.shallow_at.load(s, &k("shallow_at"))?;
-        self.announced.load(s, &k("announced"))?;
-        self.run.load(s, &k("run"))?;
-        self.attacks.load(s, &k("attacks"))
-    }
-}
+persist_struct!(Row {
+    aircraft,
+    started,
+    mode,
+    phase,
+    route,
+    next,
+    search,
+    height,
+    speed,
+    fuel,
+    damage,
+    hit_points,
+    stores,
+    radar,
+    radar_tracks,
+    base,
+    target [option UnitId(0)],
+    datum,
+    datum_velocity,
+    datum_at,
+    shallow_at,
+    announced,
+    run,
+    attacks,
+});
 
 persist_struct!(HomingRun {
     aircraft,
@@ -250,23 +222,12 @@ persist_struct!(HomingRun {
     until,
 });
 
-impl Persist for AirState {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        save_slice(s, &join(key, "rows"), &self.rows);
-        self.stores.save(s, &join(key, "stores"));
-        self.homing.save(s, &join(key, "homing"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        load_slice(s, &join(key, "rows"), &mut self.rows)?;
-        self.stores.load(s, &join(key, "stores"))?;
-        // Saves before the homing torpedoes have none.
-        if s.get(&join(&join(key, "homing"), "n")).is_some() {
-            self.homing.load(s, &join(key, "homing"))?;
-        }
-        Ok(())
-    }
-}
+persist_struct!(AirState {
+    rows [rows],
+    stores,
+    // Saves before the homing torpedoes have none.
+    homing [if_saved "n"],
+});
 
 #[cfg(test)]
 mod tests {

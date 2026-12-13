@@ -96,12 +96,10 @@ fn load_over(path: Option<&Path>, defaults: Settings) -> Settings {
     }
 }
 
-/// Writes the settings file (creating its folder).
+/// Writes the settings file atomically (creating its folder): the text goes to a temporary
+/// file that is then renamed over the old one, so a failed write never leaves a cut file.
 pub fn save(path: &Path, settings: &Settings) -> Result<()> {
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    }
-    std::fs::write(path, to_text(settings))
+    opensh_save::write_atomic(path, &to_text(settings))
         .with_context(|| format!("writing {}", path.display()))?;
     tracing::info!("settings saved to {}", path.display());
     Ok(())

@@ -130,6 +130,20 @@ impl Value {
         }
     }
 
+    /// A number of any numeric kind (float, signed or unsigned integer, untyped word) as
+    /// `f64`, if finite. The one way to read a number whose type the data may vary; prefer
+    /// this over [`Value::as_f32`] alone, which drops integers.
+    pub fn as_number(&self) -> Option<f64> {
+        let x = match *self {
+            Value::Float(f) => f64::from(f),
+            Value::Word(w) => f64::from(f32::from_bits(w)),
+            Value::Int(i) => f64::from(i),
+            Value::UInt(u) => f64::from(u),
+            _ => return None,
+        };
+        x.is_finite().then_some(x)
+    }
+
     /// The integer value (also of a [`Value::Word`]).
     pub fn as_i32(&self) -> Option<i32> {
         match *self {
@@ -264,6 +278,11 @@ impl PropertyTree {
             None => Some(v),
         }
     }
+
+    /// A finite number (float or integer) at a dotted path ([`Value::as_number`]).
+    pub fn number(&self, path: &str) -> Option<f64> {
+        self.get(path).and_then(Value::as_number)
+    }
 }
 
 fn find<'a>(props: &'a [Property], name: &str) -> Option<&'a Value> {
@@ -306,6 +325,12 @@ mod tests {
         assert_eq!(tree.get("Angles.Max"), None);
         assert_eq!(tree.get("Zero").and_then(Value::as_f32), Some(0.0));
         assert_eq!(tree.get("Zero").and_then(Value::as_i32), Some(0));
+        assert_eq!(tree.number("Angles.Min"), Some(-1.5));
+        assert_eq!(tree.number("Zero"), Some(0.0));
+        assert_eq!(Value::Int(-3).as_number(), Some(-3.0));
+        assert_eq!(Value::UInt(7).as_number(), Some(7.0));
+        assert_eq!(Value::Float(f32::NAN).as_number(), None);
+        assert_eq!(Value::Str("1".into()).as_number(), None);
         assert_eq!(
             tree.get("V").and_then(Value::as_vec3),
             Some([0.0, 2.0, 0.0])

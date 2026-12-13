@@ -2,16 +2,18 @@
 //! (`Page Uboat`), the barracks (`Page barracks`) and the log pages (`Page_CareerHist`,
 //! `Page_Awards`, `Page_UboatAces`, `Page_PersFiles`, `Page_Transfer`).
 //!
-//! The interface does not know the career's rules (`opensh-campaign` is beside it, not
-//! below): the game registers a [`CareerDesk`] ([`set_career_desk`]) that reads a career
-//! save, answers with plain view models and carries out the player's choices (buy, enlist,
-//! transfer), writing the save. Without a desk the pages are shown as laid out.
+//! The interface does not know the career's rules or files (`opensh-campaign` is beside
+//! it, not below): the game registers a [`CareerDesk`] ([`set_career_desk`]) that lists
+//! the career starts and the saved careers, reads a career save, answers with plain view
+//! models and carries out the player's choices (buy, enlist, transfer), writing the save.
+//! Without a desk the pages are shown as laid out, with no starts and no saved careers.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use opensh_formats::menu::{ItemId, ItemKind};
 
+use super::career::{CareerStart, SavedCareer};
 use super::{Action, Nav, PointerEvent, PointerPhase, Screen, ScreenCtx};
 use crate::format::{Arg, format};
 use crate::hud::model::{CompartmentModel, CrewModel, crew_look};
@@ -302,9 +304,15 @@ impl Said {
     }
 }
 
-/// The game's side of the career pages. Every call names the career save; changes are
-/// written to it.
+/// The game's side of the career pages. Every call on a career names its save; changes
+/// are written to it.
 pub trait CareerDesk: Send + Sync {
+    /// The selectable career starts of the data set (`Flotilla.cfg`), in file order.
+    fn starts(&self) -> Vec<CareerStart>;
+    /// The career saves in `dir` the running data can read, newest first.
+    fn saved_careers(&self, dir: &Path) -> Vec<SavedCareer>;
+    /// The career saved at `path` (`None`: missing, damaged, newer or of other data).
+    fn saved_career(&self, path: &Path) -> Option<SavedCareer>;
     /// The dockyard.
     fn dockyard(&self, career: &Path) -> Option<DockyardView>;
     /// Buys a dockyard row ([`DockRow::key`]); `Err`: why not.

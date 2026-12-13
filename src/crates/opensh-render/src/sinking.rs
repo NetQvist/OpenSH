@@ -34,6 +34,7 @@ use std::f32::consts::TAU;
 use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::effects::{SmokeEmitter, SmokeKind, rand3};
+use crate::refill;
 
 /// Most fire point lights per frame (nearest kept).
 pub const MAX_SHIP_LIGHTS: usize = 8;
@@ -569,8 +570,18 @@ impl OwnedShip {
 
 impl ShipsState {
     /// Copies the frame, dropping ships with non-finite or meaningless values.
+    #[cfg(test)]
     pub fn from_frame(frame: &ShipsFrame<'_>) -> Self {
-        let ok = |s: &ShipVisual<'_>| {
+        let mut s = Self::default();
+        s.refill(Some(frame));
+        s
+    }
+
+    /// Replaces this copy with `frame` (`None`: no ships), dropping ships with non-finite
+    /// or meaningless values; the buffers are reused.
+    pub fn refill(&mut self, frame: Option<&ShipsFrame<'_>>) {
+        let frame = frame.copied().unwrap_or_default();
+        let ok = |s: &&ShipVisual<'_>| {
             s.pose.is_finite()
                 && s.hull.centre.is_finite()
                 && [s.hull.length, s.hull.beam]
@@ -585,31 +596,31 @@ impl ShipsState {
                 && s.break_z.is_finite()
                 && s.oil.is_finite()
         };
-        Self {
-            time: if frame.time.is_finite() {
-                frame.time
-            } else {
-                0.0
-            },
-            wind: if frame.wind.is_finite() {
-                frame.wind
-            } else {
-                Vec3::ZERO
-            },
-            ships: frame
-                .ships
-                .iter()
-                .filter(|s| ok(s))
-                .map(|s| OwnedShip {
-                    pose: s.pose,
-                    hull: s.hull,
-                    velocity: s.velocity,
-                    loss: s.loss,
-                    since_loss: s.since_loss.max(0.0),
-                    damaged_for: s.damaged_for.max(0.0),
-                    break_z: s.break_z,
-                    fires: s
-                        .fires
+        self.time = if frame.time.is_finite() {
+            frame.time
+        } else {
+            0.0
+        };
+        self.wind = if frame.wind.is_finite() {
+            frame.wind
+        } else {
+            Vec3::ZERO
+        };
+        refill::rebuild(
+            &mut self.ships,
+            frame.ships.iter().filter(ok),
+            |o| &mut o.fires,
+            |s, fires| OwnedShip {
+                pose: s.pose,
+                hull: s.hull,
+                velocity: s.velocity,
+                loss: s.loss,
+                since_loss: s.since_loss.max(0.0),
+                damaged_for: s.damaged_for.max(0.0),
+                break_z: s.break_z,
+                fires: refill::refilled(
+                    fires,
+                    s.fires
                         .iter()
                         .filter(|f| {
                             f.position.is_finite()
@@ -619,13 +630,12 @@ impl ShipsState {
                                 && f.intensity > 0.0
                         })
                         .take(MAX_FIRES_PER_SHIP)
-                        .copied()
-                        .collect(),
-                    oil: s.oil.clamp(0.0, 1.0),
-                    seed: s.seed,
-                })
-                .collect(),
-        }
+                        .copied(),
+                ),
+                oil: s.oil.clamp(0.0, 1.0),
+                seed: s.seed,
+            },
+        );
     }
 
     pub fn is_empty(&self) -> bool {

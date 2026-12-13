@@ -8,37 +8,13 @@
 //! `cargo test -p opensh-sim --release --test real_shelling -- --ignored --nocapture`
 //! (`OPENSH_VERBOSE=1` lists every hit and item report).
 
-use std::path::{Path, PathBuf};
-
 use glam::DVec3;
 use opensh_sim::guns::{self, GunLibrary, GunRole};
 use opensh_sim::mission;
 use opensh_sim::physics::KNOT;
 use opensh_sim::{Command, EngineOrder, Order, SimEvent, SimEventKind, SimState, UnitId, step};
+use opensh_testkit::data_sets;
 use opensh_vfs::Vfs;
-
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 /// Date of the scenario (any date of 1941–1945 arms the mod packs' C2).
 const DATE: u32 = 19420601;

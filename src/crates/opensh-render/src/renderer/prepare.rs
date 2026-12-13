@@ -1,0 +1,366 @@
+//! The CPU preparation of a frame, one step each: draw order and instancing, sea effects,
+//! particles, the frame's uniform blocks and the instance upload. The steps fill the
+//! lists of [`FrameScratch`], kept between frames (cleared, not reallocated).
+
+use super::*;
+use crate::batch::Batches;
+use crate::effects::particles::{ParticleBuffers, ParticleRaw, ParticleSources};
+use crate::hullwater::HullMap;
+use crate::shadow::Cascade;
+
+/// Per-frame working lists, kept between frames so a steady scene allocates nothing.
+#[derive(Debug, Default)]
+pub(super) struct FrameScratch {
+    /// The instances with resolved pipelines.
+    items: Vec<DrawItem>,
+    /// Draw order and instanced draws.
+    pub(super) batches: Batches,
+    /// Particle building.
+    particles: ParticleBuffers,
+    /// Interior lamps as point lights.
+    lamps: Vec<sinking::FireLight>,
+    /// The instance buffer's contents.
+    instances: Vec<InstanceRaw>,
+}
+
+/// What the preparation steps of one frame share.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FrameView<'a> {
+    pub camera: &'a Camera,
+    pub width: u32,
+    pub height: u32,
+    /// Interior mode (main view only): no sky, sea, weather or effects.
+    pub indoor: bool,
+    /// The sea is drawn.
+    pub ocean: bool,
+    /// The light under the weather and by the moon.
+    pub lighting: &'a Lighting,
+    /// The effects settings, with everything off indoors.
+    pub fx: EffectsSettings,
+}
+
+/// What the sea effects step hands on: the damaged ships' and screws' derived effects
+/// and the hull map, which the particles step reads.
+#[derive(Debug, Default)]
+pub(super) struct SeaEffects {
+    /// Wakes packed into the ocean's uniforms.
+    pub wakes: u32,
+    pub ships: sinking::Derived,
+    pub screws: screws::Derived,
+    pub hull_map: Option<HullMap>,
+}
+
+impl Renderer {
+    /// Resolves the instances' handles, orders the draws into instanced batches
+    /// (`scratch.batches`) and returns the shadow casters' extent.
+    pub(super) fn prepare_draws(
+        &self,
+        frame: &FrameDesc<'_>,
+        scratch: &mut FrameScratch,
+    ) -> Result<Aabb, RenderError> {
+        scratch.items.clear();
+        let mut casters = Aabb::EMPTY;
+        for inst in frame.instances {
+            let mat = self
+                .materials
+                .get(inst.material)
+                .ok_or_else(|| RenderError::StaleHandle(format!("{:?}", inst.material)))?;
+            let mesh = self
+                .meshes
+                .get(inst.mesh)
+                .ok_or_else(|| RenderError::StaleHandle(format!("{:?}", inst.mesh)))?;
+            if mat.pass != PassKind::Blend {
+                casters = casters.union(mesh.bounds.transformed(inst.transform));
+            }
+            scratch.items.push(DrawItem {
+                key: PipelineKey {
+                    pass: mat.pass,
+                    double_sided: mat.double_sided,
+                },
+                material: inst.material,
+                mesh: inst.mesh,
+                transform: inst.transform,
+            });
+        }
+        scratch.batches.build(&scratch.items, frame.camera.position);
+        Ok(casters)
+    }
+
+    /// Wakes, damaged ships' and screws' sea patches into the ocean's uniforms, and the
+    /// height and foam map round the nearest hull in the water.
+    pub(super) fn prepare_sea_effects(&mut self, v: &FrameView<'_>) -> SeaEffects {
+        let camera = v.camera;
+        let fx = v.fx;
+        let queue = &self.ctx.queue;
+        let (mut wake_uniforms, wakes) = if v.ocean && fx.wakes && !self.effects.wakes.is_empty() {
+            wake::pack(
+                &self.effects.wakes,
+                camera.position,
+                self.effects.time,
+                fx.kelvin_waves,
+            )
+        } else {
+            (WakeUniforms::default(), 0)
+        };
+        // Damaged ships: their fires, bubbles, sea patches, lights and wet hulls.
+        let mut ships = if v.indoor || self.ships.is_empty() {
+            sinking::Derived::default()
+        } else {
+            let level = if v.ocean {
+                self.ocean.sea_level().unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            sinking::derive(&self.ships, level, camera.position)
+        };
+        // Propeller wash: bubbles and spray as particle groups, foam boils as sea patches.
+        let screws = if v.indoor || self.screws.is_empty() {
+            screws::Derived::default()
+        } else {
+            let sea = &self.ocean;
+            let level = sea.sea_level().unwrap_or(0.0);
+            let surface = |x: f32, z: f32| sea.surface_height(x, z).unwrap_or(level);
+            screws::derive(&self.screws, fx.particle_density, camera.position, &surface)
+        };
+        if fx.wakes {
+            ships.patches.extend(screws.patches.iter().copied());
+        }
+        let mut patches = 0;
+        if v.ocean && fx.wakes && !ships.patches.is_empty() {
+            wake::pack_patches(&mut wake_uniforms, &ships.patches, camera.position);
+            patches = ships.patches.len().min(sinking::MAX_PATCHES) as u32;
+        }
+        self.ocean
+            .write_wakes(queue, &wake_uniforms, wakes + patches);
+        // Hulls in the water: the height and foam map round the nearest hull.
+        let hull_map = if v.ocean && fx.wakes && !self.hull_water.is_empty() {
+            hullwater::build_map(&self.hull_water, camera.position)
+        } else {
+            None
+        };
+        self.ocean
+            .write_hull_map(queue, hull_map.as_ref(), camera.position);
+        SeaEffects {
+            wakes,
+            ships,
+            screws,
+            hull_map,
+        }
+    }
+
+    /// Gunfire and air combat, screws, launches, draining decks and bow wash as particle
+    /// groups; the flashes join the ships' lights; all particles into the effects pass.
+    pub(super) fn prepare_particles(
+        &mut self,
+        v: &FrameView<'_>,
+        sea: &mut SeaEffects,
+        scratch: &mut FrameScratch,
+    ) {
+        let camera = v.camera;
+        let fx = v.fx;
+        let mut combat = if fx.particles && !self.combat.is_empty() {
+            let view = combat::View {
+                camera: camera.position,
+                per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height as f32,
+            };
+            combat::derive(&self.combat, fx.particle_density, &view)
+        } else {
+            combat::Derived::default()
+        };
+        if fx.particles {
+            combat.groups.append(&mut sea.screws.groups);
+            if !v.indoor && !self.launches.is_empty() {
+                let density = fx.particle_density;
+                combat
+                    .groups
+                    .extend(launch::particles(&self.launches, density));
+            }
+        }
+        // The sea surface with the hull map's heave, for water pouring and heaping.
+        let ocean = &self.ocean;
+        let level = ocean.sea_level().unwrap_or(0.0);
+        let map = sea.hull_map.as_ref();
+        let sea_surface = move |x: f32, z: f32| {
+            ocean.surface_height(x, z).unwrap_or(level) + map.map_or(0.0, |m| m.height(x, z))
+        };
+        // Water pouring off the decks of hulls that have just surfaced.
+        if v.ocean && fx.wakes && fx.particles && !self.hull_water.is_empty() {
+            combat.groups.extend(hullwater::drain(
+                &self.hull_water,
+                fx.particle_density,
+                camera.position,
+                &sea_surface,
+            ));
+        }
+        // White water heaped along surface hulls and spray at their stems ("Wakes").
+        if v.ocean && fx.wakes && fx.particles && !v.indoor && !self.effects.wakes.is_empty() {
+            combat.groups.extend(wake::wash(
+                &self.effects.wakes,
+                self.effects.time,
+                fx.particle_density,
+                camera.position,
+                &sea_surface,
+            ));
+        }
+        let lights = &mut sea.ships.lights;
+        if !combat.lights.is_empty() {
+            lights.extend(combat.lights.iter().copied());
+            lights.sort_by(|a, b| {
+                a.position
+                    .distance(camera.position)
+                    .total_cmp(&b.position.distance(camera.position))
+            });
+            lights.truncate(sinking::MAX_SHIP_LIGHTS);
+        }
+        let particles: &[ParticleRaw] = if fx.particles {
+            // One clock: the ships' when set (the game passes the same time to both).
+            let time = if self.ships.is_empty() {
+                self.effects.time
+            } else {
+                self.ships.time
+            };
+            particles::build_into(
+                &mut scratch.particles,
+                &ParticleSources {
+                    state: &self.effects,
+                    time,
+                    ship_smoke: &sea.ships.smoke,
+                    ships: &sea.ships.particles,
+                    extra: &combat.groups,
+                    density: fx.particle_density,
+                    camera: camera.position,
+                    lighting: v.lighting,
+                    sea_level: v.ocean.then(|| self.ocean.sea_level()).flatten(),
+                },
+            )
+        } else {
+            &[]
+        };
+        self.effects_pass.prepare(
+            &self.ctx.device,
+            &self.ctx.queue,
+            particles,
+            &EffectsUniforms::new(camera, v.width, v.height),
+        );
+    }
+
+    /// The frame uniform block (camera, light, shadows, weather, ship or lamp lights, the
+    /// water at the camera), the precipitation and the shadow cascades.
+    pub(super) fn write_frame_uniforms(
+        &mut self,
+        v: &FrameView<'_>,
+        cascades: &[Cascade],
+        weather: WeatherUniforms,
+        ships: &sinking::Derived,
+        scratch: &mut FrameScratch,
+    ) {
+        let camera = v.camera;
+        let queue = &self.ctx.queue;
+        let mut frame_uniforms = FrameUniforms::new(
+            camera,
+            v.width as f32 / v.height as f32,
+            v.lighting,
+            cascades,
+            self.shadow.settings().resolution,
+        );
+        frame_uniforms.weather = weather;
+        if let Some(room) = self.interior.as_ref().filter(|_| v.indoor) {
+            scratch.lamps.clear();
+            scratch
+                .lamps
+                .extend(
+                    room.nearest_lamps(camera.position)
+                        .iter()
+                        .map(|l| sinking::FireLight {
+                            position: l.position,
+                            color: l.intensity,
+                            soot_radius: 0.0,
+                        }),
+                );
+            frame_uniforms.set_ships(&scratch.lamps, &[]);
+            frame_uniforms.set_interior(room.glow, room.fog.as_ref());
+        } else {
+            frame_uniforms.set_ships(&ships.lights, &ships.wet);
+        }
+        let mut precip_uniforms = EffectsUniforms::new(camera, v.width, v.height);
+        precip_uniforms.viewport[3] = 0.5 * v.height as f32 / (0.5 * camera.fov_y).tan();
+        let precip = if v.indoor {
+            0
+        } else {
+            self.weather.particle_count()
+        };
+        self.precip.prepare(queue, precip, &precip_uniforms);
+        // The sea covers the ground: the sky shows the horizon at the sea's edge samples.
+        frame_uniforms.sun_disc[2] = if v.ocean { 1.0 } else { 0.0 };
+        // The water volume under the sea, and where its surface is at the camera.
+        if v.ocean
+            && let (Some(surface), Some(level)) = (
+                self.ocean
+                    .surface_height(camera.position.x, camera.position.z),
+                self.ocean.sea_level(),
+            )
+        {
+            frame_uniforms.water[0] = surface;
+            frame_uniforms.water[1] = 1.0;
+            frame_uniforms.water[2] = level;
+        }
+        frame_uniforms.set_water_optics(&self.ocean.look().underwater);
+        queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));
+        self.shadow.write_cascades(queue, cascades);
+    }
+
+    /// The exposure and tonemap uniforms; returns whether auto-exposure runs.
+    pub(super) fn write_post_uniforms(
+        &mut self,
+        frame: &FrameDesc<'_>,
+        view: Option<ViewTargets<'_>>,
+        bloom_levels: u32,
+        exposure: f32,
+    ) -> bool {
+        let main = view.is_none();
+        let queue = &self.ctx.queue;
+        let auto_exposure = self.exposure.is_auto() && view.is_none_or(|v| v.metered);
+        if auto_exposure && main {
+            self.exposure_pass.write_uniforms(
+                queue,
+                &ExposureUniforms::new(&self.exposure, frame.delta_time),
+            );
+        }
+        let mut tonemap_uniforms = TonemapUniforms::new(
+            exposure,
+            if main { self.overlay_size } else { (0, 0) },
+            (self.bloom.strength, bloom_levels),
+            auto_exposure,
+        );
+        let ui_size = if main { self.ui.layer_size() } else { (0, 0) };
+        tonemap_uniforms.bloom[2] = ui_size.0 as f32;
+        tonemap_uniforms.bloom[3] = ui_size.1 as f32;
+        tonemap_uniforms.post[0] = if main { self.scene_blur } else { 0.0 };
+        self.tonemap.write_uniforms(queue, &tonemap_uniforms);
+        auto_exposure
+    }
+
+    /// Writes the batches' instance transforms into the instance buffer (grown to the next
+    /// power of two when too small).
+    pub(super) fn upload_instances(&mut self, scratch: &mut FrameScratch) {
+        let raw = &mut scratch.instances;
+        raw.clear();
+        raw.extend(
+            scratch
+                .batches
+                .transforms
+                .iter()
+                .map(|&t| InstanceRaw::new(t)),
+        );
+        let needed = (raw.len() * std::mem::size_of::<InstanceRaw>()) as u64;
+        if needed > self.instance_buffer.size() {
+            let capacity = (raw.len() as u64).next_power_of_two();
+            self.instance_buffer = Self::create_instance_buffer(&self.ctx.device, capacity);
+        }
+        if !raw.is_empty() {
+            self.ctx
+                .queue
+                .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(raw));
+        }
+    }
+}

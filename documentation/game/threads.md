@@ -6,7 +6,8 @@
   from the wall time since an anchor (20 Hz × compression; re-anchored on every compression
   or pause change, so ticks never drift), runs them in batches of at most 2048 ticks, and
   publishes an `Arc<Snapshot>` plus the batch's events, the compression and the achieved
-  rate. If it falls behind by more than one batch the backlog is dropped and the HUD shows
+  rate. A unit's name, class and model are shared text (`Arc<str>`) that a
+  `SnapshotCache` keeps between publishes, so a publish copies only the per-tick data. If it falls behind by more than one batch the backlog is dropped and the HUD shows
   the lower achieved rate ("running x…") instead of stalling (ADR 0010, "budget, not
   breakage"). Between batches it sleeps on the order channel (at least 4 ms, which caps
   the publish rate at high compression), so an order applies at the next tick.

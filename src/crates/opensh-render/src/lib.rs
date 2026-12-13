@@ -45,6 +45,7 @@ mod error;
 mod gpu;
 mod gpu_timer;
 mod pass;
+mod refill;
 mod renderer;
 mod resources;
 mod surface;

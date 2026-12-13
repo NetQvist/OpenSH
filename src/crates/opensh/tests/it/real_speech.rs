@@ -9,7 +9,7 @@
 //!   speech queue, written to `tools/local/speech/attack_<set>.wav`.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use opensh::speech::{self, Mood, Part, Report, Sighting, VoiceCast};
@@ -20,35 +20,10 @@ use opensh_audio::{
 };
 use opensh_sim::EngineOrder;
 use opensh_sim::sensors::acoustic::{ContactClass, RangeClass, SoundContactView, SpeedClass};
+use opensh_testkit::data_sets;
 use opensh_vfs::Vfs;
 
 const SPEECH_FOLDERS: [&str; 2] = ["data/Sound/Speech_En", "data/Sound/Speech"];
-
-fn data_sets() -> Vec<(&'static str, Arc<Vfs>)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((
-                label,
-                Arc::new(Vfs::new([root]).expect("data root readable")),
-            ));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 fn bank(vfs: &Arc<Vfs>) -> Arc<SoundBank> {
     let files: Arc<dyn SoundFiles> = vfs.clone();

@@ -1,5 +1,6 @@
 //! A single background thread that runs load jobs one at a time (ADR 0010: the stateful
-//! loader has one owner thread; the window never blocks on I/O or parsing).
+//! loader has one owner thread; the window never blocks on I/O or parsing). Shared by the
+//! viewer (model files) and the game's museum (model and year).
 //!
 //! Only the newest request matters: when several are queued, the older ones are skipped.
 //! Each request gets an increasing id; the result carries it, so the receiver can also drop
@@ -12,37 +13,38 @@ use anyhow::{Context, Result};
 
 /// The outcome of one request.
 #[derive(Debug)]
-pub struct Done<T> {
+pub struct Done<T, K = String> {
     /// The id [`LoadWorker::request`] returned.
     pub id: u64,
     /// What was asked for.
-    pub key: String,
+    pub key: K,
     /// The job's result.
     pub result: Result<T>,
 }
 
-struct Request {
+struct Request<K> {
     id: u64,
-    key: String,
+    key: K,
 }
 
 /// Owns the worker thread; dropping it lets the current job finish and joins the thread.
-pub struct LoadWorker {
-    tx: Option<Sender<Request>>,
+#[derive(Debug)]
+pub struct LoadWorker<K = String> {
+    tx: Option<Sender<Request<K>>>,
     thread: Option<JoinHandle<()>>,
     next_id: u64,
 }
 
-impl LoadWorker {
+impl<K: Send + std::fmt::Debug + 'static> LoadWorker<K> {
     /// Starts the thread. `job` runs on it for each request that is not superseded;
     /// `done` is called on it with each result (e.g. to post it to an event loop).
     pub fn spawn<T, J, D>(name: &str, mut job: J, done: D) -> Result<Self>
     where
         T: Send + 'static,
-        J: FnMut(&str) -> Result<T> + Send + 'static,
-        D: Fn(Done<T>) + Send + 'static,
+        J: FnMut(&K) -> Result<T> + Send + 'static,
+        D: Fn(Done<T, K>) + Send + 'static,
     {
-        let (tx, rx) = mpsc::channel::<Request>();
+        let (tx, rx) = mpsc::channel::<Request<K>>();
         let thread = std::thread::Builder::new()
             .name(name.to_string())
             .spawn(move || {
@@ -68,27 +70,22 @@ impl LoadWorker {
     }
 
     /// Queues a job for `key` and returns its id (ids increase with each call).
-    pub fn request(&mut self, key: &str) -> u64 {
+    pub fn request(&mut self, key: impl Into<K>) -> u64 {
+        let key = key.into();
         let id = self.next_id;
         self.next_id += 1;
         if let Some(tx) = &self.tx {
             // The thread only stops when `tx` is dropped, so sending cannot fail unless the
             // job panicked; then no result arrives, which the caller sees as "still loading".
-            if tx
-                .send(Request {
-                    id,
-                    key: key.to_string(),
-                })
-                .is_err()
-            {
-                tracing::error!("load worker has stopped; {key} will not load");
+            if let Err(e) = tx.send(Request { id, key }) {
+                tracing::error!("load worker has stopped; {:?} will not load", e.0.key);
             }
         }
         id
     }
 }
 
-impl Drop for LoadWorker {
+impl<K> Drop for LoadWorker<K> {
     fn drop(&mut self) {
         self.tx = None;
         if let Some(thread) = self.thread.take() {
@@ -107,7 +104,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut worker = LoadWorker::spawn(
             "test",
-            |key: &str| Ok(key.len()),
+            |key: &String| Ok(key.len()),
             move |d: Done<usize>| tx.send(d).unwrap(),
         )
         .unwrap();
@@ -130,12 +127,12 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut worker = LoadWorker::spawn(
             "test",
-            move |key: &str| {
+            move |key: &String| {
                 if key == "first" {
                     job_started.wait();
                     job_release.wait();
                 }
-                Ok(key.to_string())
+                Ok(key.clone())
             },
             move |d: Done<String>| tx.send(d).unwrap(),
         )
@@ -157,7 +154,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut worker = LoadWorker::spawn(
             "test",
-            |_: &str| -> Result<()> { anyhow::bail!("broken") },
+            |_: &String| -> Result<()> { anyhow::bail!("broken") },
             move |d: Done<()>| tx.send(d).unwrap(),
         )
         .unwrap();

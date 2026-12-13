@@ -92,7 +92,7 @@ pub struct HazardConfig {
     /// Lifeboats per ship model (`(model path in lower case, boats)`, sorted;
     /// [`data::lifeboats_by_model`]): only these ships launch lifeboats.
     pub lifeboats: Vec<(String, u32)>,
-    /// The lifeboats' drift (variants 0 to 2, [`data::RAFTS`]; [`data::raft_drift`]).
+    /// The lifeboats' drift (variants 0 to 2, [`data::RAFTS`]; [`data::raft_drifts`]).
     pub raft_drift: [data::RaftDrift; 3],
 }
 
@@ -174,9 +174,7 @@ impl HazardConfig {
         c.survivors = model_bounds(vfs, LIFEBOAT_MODEL.0, LIFEBOAT_MODEL.1).is_some();
         if c.survivors {
             c.lifeboats = data::lifeboats_by_model(vfs);
-            for (i, raft) in data::RAFTS.iter().enumerate() {
-                c.raft_drift[i] = data::raft_drift(vfs, raft).unwrap_or_default();
-            }
+            c.raft_drift = data::raft_drifts(vfs);
             // A boat without a mover drifts like the first raft.
             for i in 1..c.raft_drift.len() {
                 if c.raft_drift[i].time <= 0.0 {
@@ -204,42 +202,32 @@ impl HazardConfig {
     }
 }
 
-/// The decoded controllers of class `class` in `path` with their target's name.
-fn controllers(
+/// The first `class` controller of `path` (read and parsed once) for which `pick` gives a
+/// value; controllers are decoded only until one does.
+fn first_controller<T>(
     vfs: &Vfs,
     path: &str,
     class: &str,
-) -> Vec<(Option<String>, opensh_formats::controllers::PropertyTree)> {
-    let Ok(bytes) = vfs.read(path) else {
-        return Vec::new();
-    };
-    let Ok(scene) = opensh_formats::scene::Scene::parse(&bytes) else {
-        return Vec::new();
-    };
+    pick: impl Fn(&opensh_formats::controllers::PropertyTree) -> Option<T>,
+) -> Option<T> {
+    let scene = opensh_formats::scene::Scene::parse(&vfs.read(path).ok()?).ok()?;
     scene
         .controllers
         .iter()
         .filter(|c| c.class == class)
-        .filter_map(|c| {
-            let t = crate::guns::data::tree(c)?;
-            Some((scene.name(c.target).map(str::to_string), t))
-        })
-        .collect()
+        .find_map(|c| pick(&crate::guns::data::tree(c)?))
 }
 
-/// A number of the first `class` controller of `path`.
+/// A number of the first `class` controller of `path` that has `key`.
 fn controller_value(vfs: &Vfs, path: &str, class: &str, key: &str) -> Option<f64> {
-    controllers(vfs, path, class)
-        .iter()
-        .find_map(|(_, t)| crate::guns::data::f(t, key))
+    first_controller(vfs, path, class, |t| t.number(key))
 }
 
 /// The mine's damage record (`Explossive` `AmmoDamageInfo` in [`MINE_DAMAGE_FILE`]).
 pub fn mine_damage(vfs: &Vfs) -> Option<AmmoDamage> {
-    controllers(vfs, MINE_DAMAGE_FILE, "Explossive")
-        .iter()
-        .map(|(_, t)| crate::guns::data::ammo_damage(t, "AmmoDamageInfo."))
-        .find(|d| d.max_effect > 0.0)
+    first_controller(vfs, MINE_DAMAGE_FILE, "Explossive", |t| {
+        Some(crate::guns::data::ammo_damage(t, "AmmoDamageInfo.")).filter(|d| d.max_effect > 0.0)
+    })
 }
 
 /// The `VisibleUnderWater` flag (`Under`) of node `node` in `path` or the nearest of its

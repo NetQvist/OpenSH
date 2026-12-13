@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 
 use opensh_formats::controllers::{self, PropertyTree, Value};
-use opensh_formats::ini::{Comments, Ini};
+use opensh_formats::ini::Ini;
 use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
@@ -34,7 +34,7 @@ pub const BOAT_SENSORS_SIM: &str = "data/Library/Sensors.sim";
 /// The AI units' sensor library (enemy radars).
 pub const AI_SENSORS_DAT: &str = "data/Library/AI_Sensors.dat";
 /// The career's equipment tables.
-pub const BASIC_CFG: &str = "data/Cfg/Basic.cfg";
+pub use crate::weapons::load::BASIC_CFG;
 /// The library folder searched for sets missing from [`BOAT_SENSORS_DAT`].
 const LIBRARY_DIR: &str = "data/Library";
 
@@ -228,8 +228,8 @@ impl ElectronicsLibrary {
                 });
                 match c.class.as_str() {
                     "amun_Bold" => {
-                        d.life = get_f(&t, "life_time").unwrap_or(0.0) * 60.0;
-                        d.surface = get_f(&t, "surface").unwrap_or(0.0);
+                        d.life = t.number("life_time").unwrap_or(0.0) * 60.0;
+                        d.surface = t.number("surface").unwrap_or(0.0);
                         d.noise = t
                             .get("noise")
                             .and_then(|v| match v {
@@ -245,7 +245,7 @@ impl ElectronicsLibrary {
                             .and_then(Value::as_i32)
                             .unwrap_or(0)
                             .max(0) as u32;
-                        d.eject_speed = get_f(&t, "eject_speed").unwrap_or(0.0);
+                        d.eject_speed = t.number("eject_speed").unwrap_or(0.0);
                     }
                     _ => {}
                 }
@@ -258,14 +258,14 @@ impl ElectronicsLibrary {
                     continue;
                 };
                 if t.get("Type").and_then(Value::as_i32) == Some(1)
-                    && let Some(max_range) = get_f(&t, "MaxRange").filter(|r| *r > 0.0)
+                    && let Some(max_range) = t.number("MaxRange").filter(|r| *r > 0.0)
                 {
                     lib.enemy_radars.insert(
                         name.trim().to_ascii_lowercase(),
                         RadarSet {
                             name: name.trim().to_string(),
                             max_range,
-                            min_surface: get_f(&t, "MinSurface").unwrap_or(0.0),
+                            min_surface: t.number("MinSurface").unwrap_or(0.0),
                         },
                     );
                 }
@@ -420,12 +420,12 @@ fn parse_set(t: &PropertyTree, name: &str) -> Option<ElectronicSet> {
     Some(ElectronicSet {
         name: name.to_string(),
         kind,
-        max_range: get_f(t, "MaxRange").filter(|r| *r > 0.0)?,
-        precise_range: get_f(t, "PreciseRange").unwrap_or(0.0),
-        surface: get_f(t, "Surface").unwrap_or(0.0),
-        sweep_period: get_f(t, "SweepPeriod").unwrap_or(0.0),
-        beam: get_f(t, "SweepArc").unwrap_or(0.0).to_radians(),
-        prob_in_beam: get_f(t, "ProbInsideArc").unwrap_or(0.0),
+        max_range: t.number("MaxRange").filter(|r| *r > 0.0)?,
+        precise_range: t.number("PreciseRange").unwrap_or(0.0),
+        surface: t.number("Surface").unwrap_or(0.0),
+        sweep_period: t.number("SweepPeriod").unwrap_or(0.0),
+        beam: t.number("SweepArc").unwrap_or(0.0).to_radians(),
+        prob_in_beam: t.number("ProbInsideArc").unwrap_or(0.0),
         revolving: t
             .get("Revolving")
             .and_then(|v| match v {
@@ -435,8 +435,8 @@ fn parse_set(t: &PropertyTree, name: &str) -> Option<ElectronicSet> {
             .unwrap_or(false),
         windows,
         sensor_heights: (
-            get_f(t, "MinSensorHeight").unwrap_or(0.0),
-            get_f(t, "MaxSensorHeight").unwrap_or(f64::INFINITY),
+            t.number("MinSensorHeight").unwrap_or(0.0),
+            t.number("MaxSensorHeight").unwrap_or(f64::INFINITY),
         ),
     })
 }
@@ -460,14 +460,6 @@ fn tree(c: &opensh_formats::scene::Controller) -> Option<PropertyTree> {
             tracing::debug!("{}: {e}", c.class);
             None
         }
-    }
-}
-
-fn get_f(t: &PropertyTree, key: &str) -> Option<f64> {
-    match t.get(key)? {
-        Value::Float(f) => Some(f64::from(*f)),
-        Value::Int(i) => Some(f64::from(*i)),
-        _ => None,
     }
 }
 
@@ -700,9 +692,8 @@ impl EquipmentTable {
 }
 
 fn read_basic(vfs: &Vfs) -> Option<Ini> {
-    vfs.read(BASIC_CFG)
-        .map(|b| Ini::parse(&b, Comments::Inline))
-        .map_err(|e| tracing::warn!("{BASIC_CFG}: {e}; no equipment tables"))
+    crate::weapons::load::read_basic(vfs)
+        .map_err(|e| tracing::warn!("{e}; no equipment tables"))
         .ok()
 }
 
@@ -839,6 +830,7 @@ pub fn fit_unit(state: &mut SimState, id: UnitId, lib: &ElectronicsLibrary, fit:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opensh_formats::ini::Comments;
 
     const BASIC: &str = "\
 [SUBMARINE0]\r\nName0=IIA\r\n[SUBMARINE1]\r\nName0=VIIB\r\nName1=VIIC\r\nName2=VIIC/41\r\n\

@@ -34,6 +34,7 @@ use glam::{Vec2, Vec3};
 use crate::effects::particles::{Particle, emitted, smoothstep};
 use crate::effects::sprites::SpriteLayer;
 use crate::effects::{heading_forward, rand3};
+use crate::refill;
 
 /// Texels along each side of the map.
 pub const MAP_SIZE: usize = 256;
@@ -144,32 +145,35 @@ pub(crate) struct HullWaterState {
 
 impl HullWaterState {
     /// Copies the frame, dropping hulls with non-finite or meaningless values.
+    #[cfg(test)]
     pub fn from_frame(f: &HullWaterFrame<'_>) -> Self {
-        Self {
-            hulls: f
-                .hulls
+        let mut s = Self::default();
+        s.refill(Some(f));
+        s
+    }
+
+    /// Replaces this copy with `frame` (`None`: no hulls), dropping hulls with non-finite
+    /// or meaningless values; the buffer is reused.
+    pub fn refill(&mut self, frame: Option<&HullWaterFrame<'_>>) {
+        let hulls = frame.map_or(&[][..], |f| f.hulls);
+        refill::copy_filtered(&mut self.hulls, hulls, |h| {
+            h.position.is_finite()
+                && [
+                    h.heading,
+                    h.speed,
+                    h.deck,
+                    h.rise_rate,
+                    h.tower,
+                    h.tower_height,
+                ]
                 .iter()
-                .filter(|h| {
-                    h.position.is_finite()
-                        && [
-                            h.heading,
-                            h.speed,
-                            h.deck,
-                            h.rise_rate,
-                            h.tower,
-                            h.tower_height,
-                        ]
-                        .iter()
-                        .all(|v| v.is_finite())
-                        && !h.crossing_age.is_nan()
-                        && h.length > 0.5
-                        && h.beam > 0.1
-                        && h.length.is_finite()
-                        && h.beam.is_finite()
-                })
-                .copied()
-                .collect(),
-        }
+                .all(|v| v.is_finite())
+                && !h.crossing_age.is_nan()
+                && h.length > 0.5
+                && h.beam > 0.1
+                && h.length.is_finite()
+                && h.beam.is_finite()
+        });
     }
 
     pub fn is_empty(&self) -> bool {

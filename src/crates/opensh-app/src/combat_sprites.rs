@@ -137,7 +137,7 @@ pub fn load_sprites(vfs: &Vfs, cache: &mut AssetCache) -> Vec<DataSprite> {
     let mut sprites = Vec::new();
     for (role, name, bitmaps) in &found {
         for (bitmap, tex, asset) in bitmaps {
-            eprintln!(
+            tracing::info!(
                 "combat sprites: {role}: effect '{name}' bitmap '{bitmap}' texture '{tex}' {}",
                 match asset {
                     Some(a) => format!("{}x{}", a.width, a.height),
@@ -159,6 +159,6 @@ pub fn load_sprites(vfs: &Vfs, cache: &mut AssetCache) -> Vec<DataSprite> {
     pick("shell splash", EffectSprite::Spray, SpriteAlpha::Alpha);
     // The shell trace's additive blob is the glow of tracers and flashes.
     pick("shell trace", EffectSprite::Glow, SpriteAlpha::Luminance);
-    eprintln!("combat sprites: {} data sprites", sprites.len());
+    tracing::info!("combat sprites: {} data sprites", sprites.len());
     sprites
 }

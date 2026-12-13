@@ -25,10 +25,12 @@ current**: add a row when a shared building block appears, change it when one mo
 | Menu string as shown (first `;` alternative, trailing blanks trimmed); the first alternative of any `;` value | `Ui::menu_string`, `format::first_alternative` (never re-split `;` by hand) | `opensh-ui` |
 | Officer face pictures (`Off0<a><b>`: photo, portrait strip) | `assets::officer_face_stem` | `opensh-ui` |
 | Save files: header, upgrade steps, end marker, atomic write, fields with named errors (ADR 0021) | `opensh_save::{Schema, load, compose, write_atomic, SaveDoc, SaveProfile}`; kinds define their own save types (`opensh_campaign::save`) | `opensh-save` |
-| Saving running state field by field (each subsystem its own section; how to add one: `documentation/saves.md`, "Saving a subsystem's state") | `opensh_save::{Persist, persist_struct!, persist_enum!, persist_newtype!}`, `persist::{save_slice, load_slice, load_option_with}`; the simulation's sections and restore `opensh_sim::save::{save, restore, subsystems!, round_trip, differences, save_block}` | `opensh-save`, `opensh-sim` |
+| Saving running state field by field (each subsystem its own section; how to add one: `documentation/saves.md`, "Saving a subsystem's state") | `opensh_save::{Persist, persist_struct!` (field modes `[option ..]`, `[vec ..]`, `[rows]`, `[if_saved]`)`, persist_enum!, persist_variants!` (enums with data)`, persist_newtype!}`, `persist::{save_slice, load_slice, save_option, load_option_with, load_vec_with}`; the simulation's sections and restore `opensh_sim::save::{save, restore, subsystems!, round_trip, differences, save_block}` | `opensh-save`, `opensh-sim` |
 | The player's boat fit (tower, guns, systems by `Basic.cfg` slot; the year's standard fit) that the career buys and the simulation and sensors read | `opensh_sim::fit::{BoatFit, Slot, GunPos}` (`opensh_campaign::refit` re-exports) | `opensh-sim` |
+| The boat rules file `Basic.cfg` read and parsed in the simulation (one path, one reader); a torpedo class by name or type index, the library read once per catalogue | `opensh_sim::weapons::load::{BASIC_CFG, read_basic, find_torpedo_class}`, `UnitCatalog::torpedo_class` | `opensh-sim` |
 | The boats' radar, warning-receiver and decoy sets by name, the `[EQUIP4..6]` purchase tables, fitting a boat from a `BoatFit` (fit ids → set names) | `opensh_sim::sensors::library::{ElectronicsLibrary, EquipmentTable, fit_unit, equip, refit}` (`documentation/simulation/sensors.md`, "Radar, warning receivers and decoys") | `opensh-sim` |
-| Career pages' data for the interface (dockyard, barracks, logs) | `opensh_ui::screens::career_desk::CareerDesk` (the game's `campaign::desk::GameDesk`) | `opensh-ui`, `opensh` |
+| Career pages' data for the interface (career starts, saved careers, dockyard, barracks, logs); the interface never parses campaign files or saves itself | `opensh_ui::screens::career_desk::CareerDesk` (the game's `campaign::desk::GameDesk`, lists from `campaign::listing`) | `opensh-ui`, `opensh` |
+| A list kept between frames and handed to each frame's model by pointer, with a revision to redo its layout only on change (HUD logs) | `opensh_ui::hud::SharedList` (`push`, `edit`, `revision`) | `opensh-ui` |
 | Container records, object ids | `container::{Container, Record, ObjectId}` | `opensh-formats` |
 | File lookup, overlays, listing | `Vfs` | `opensh-vfs` |
 | World positions, lat/long, mission coordinates, origin rebasing, distance/bearing | `coords::{WorldPos, GeoPos, LocalFrame}` (ADR 0014) | `opensh-core` |
@@ -43,9 +45,11 @@ current**: add a row when a shared building block appears, change it when one mo
 | Terrain heights, land mask, coastlines, sea regions | `TerrainDatabase`, `CellCache`, `TerrainCell::{height_at, coastlines}`, `SeaRegions` | `opensh-world` |
 | Vector/matrix math | `glam` (no hand-written matrix code); world positions `DVec3`, local hot math `f32` SIMD types, no fast-math (ADR 0013) | workspace dep |
 | Original → engine frame/units conversion | `frame::{point, direction, local_transform}` (ADR 0011) — nowhere else | `opensh-assets` |
-| Controller bodies → typed values | `controllers::decode` (`PropertyTree::get("A.B")`, `Value::as_*`) | `opensh-formats` |
+| Controller bodies → typed values; a number whether float or integer (never `as_f32` alone, which drops integers) | `controllers::decode` (`PropertyTree::get("A.B")`, `Value::as_*`); `PropertyTree::number`, `Value::as_number` | `opensh-formats` |
 | Bounding boxes | `bounds::Aabb` (still in the renderer; move to `opensh-core` when a lower crate needs it) | `opensh-render` |
 | Camera, orbit, framing a box | `camera::{Camera, Orbit}` | `opensh-render` |
+| Renderer's per-frame copies refilled in place (flat lists, lists of entries with their own lists) | `refill::{copy_filtered, rebuild, refilled}` (crate-private); a frame's working lists in `renderer::prepare::FrameScratch` | `opensh-render` |
+| The simulation's per-tick buffers, refilled in place (not saved; a cloned state starts empty): a system `mem::take`s its buffers from the state, refills them, puts them back | `scratch::{Scratch, refill}` (crate-private, `SimState::scratch`) | `opensh-sim` |
 | Generational resource handles | `handle::{Handle<K>, Slots<K, V>}` (move to `opensh-core` later) | `opensh-render` |
 | sRGB-correct mip chains | `mipmap::generate` | `opensh-render` |
 | Test meshes | `primitives::{quad, cuboid, uv_sphere}` | `opensh-render` |
@@ -63,12 +67,13 @@ current**: add a row when a shared building block appears, change it when one mo
 | Sun shadow quality | `shadow::ShadowSettings` (`Renderer::set_shadow_settings`) | `opensh-render` |
 | Exposure (auto from a luminance histogram, or manual) | `exposure::ExposureSettings` (`Renderer::set_exposure_settings`, `reset_exposure`), `FrameDesc::delta_time` for adaptation | `opensh-render` |
 | Glare around bright pixels | `bloom::BloomSettings` (`Renderer::set_bloom_settings`) | `opensh-render` |
-| Background loading with one owner thread, newest request wins | `worker::LoadWorker` (viewer); duplicate: `ModelLoader` in `opensh/src/modes.rs`, to merge into `opensh-app` | `opensh-viewer`, `opensh` |
+| Background loading with one owner thread, newest request wins | `worker::{LoadWorker, Done}` (generic over the request key; the viewer's models and the game's museum models) | `opensh-app` |
 | Logging setup in a binary | `logging::init_logging` | `opensh-app` |
 | Open data roots and mod layers from flags / `OPENSH_DATA` / `OPENSH_MODS` | `data::{open_layers, try_open_layers, open_vfs, try_open_vfs}` | `opensh-app` |
 | Which layer a file comes from, what a layer replaces | `Vfs::{provenance, files_from_layer, overrides_of_layer}` | `opensh-vfs` |
 | Per-set differences (ADR 0019): data first, then detection from the data, then profile settings | `profile::{detect, choose, Profile, ProfileId, ProfileSettings, Resolved, Source}` (layering rule: `code-conventions.md`) | `opensh-app` |
-| Write a screenshot (PNG/JPG) | `image_io::save_image` | `opensh-app` |
+| Write a screenshot (PNG/JPG) | `image_io::save_image` (the game's `headless::save_image` re-exports it) | `opensh-app` |
+| A TGA from the data as a renderer texture (sRGB or linear, logged when missing or bad) | `textures::load_tga` (`clouds`, `foam` and the viewer's wake frames use it) | `opensh-app` |
 | Wave grids for the ocean pass: worker thread (window) or synchronous (stills), upload once per (time, origin) | `sea::{SeaWorker, evaluate, SeaGrids, SeaUpload}` (the game's `sea.rs` re-exports it and adds the mission weather → sea state mapping) | `opensh-app` |
 | Unit to render scene | `scene::load_unit_scene` | `opensh-app` |
 | F1 controls panel | `help::draw_help` | `opensh-app` |

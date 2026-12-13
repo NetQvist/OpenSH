@@ -2,8 +2,9 @@
 //! periscope by its exposure (synthetic scenarios; `documentation/simulation/sensors.md`,
 //! "Periscopes").
 
+use crate::common::viic_hull as viic;
 use glam::DVec3;
-use opensh_sim::physics::{HullDims, Propulsion, ShipParams, SubmarineParams};
+use opensh_sim::physics::{HullDims, ShipParams};
 use opensh_sim::sensors::periscope::{
     FALLBACK_EXT_TIME, MastSpec, RAISE_SPEED_FACTOR, Scope, StopReason,
 };
@@ -13,34 +14,6 @@ use opensh_sim::{
     Body, Command, Order, Side, SimEvent, SimEventKind, SimState, Snapshot, UnitClass, UnitId,
     UnitKind, step,
 };
-
-/// A Type VIIC-like boat (the figures of `tests/physics.rs`).
-fn viic() -> SubmarineParams {
-    let hp = 745.7;
-    SubmarineParams {
-        ship: ShipParams {
-            hull: HullDims {
-                length: 67.4,
-                beam: 5.3,
-                draught: 4.8,
-            },
-            mass: 761.0e3,
-            propulsion: Propulsion {
-                max_speed: 17.0 * KNOT,
-                power: 3200.0 * hp,
-                rpm: 480.0,
-            },
-            ..ShipParams::default()
-        },
-        electric: Propulsion {
-            max_speed: 7.6 * KNOT,
-            power: 750.0 * hp,
-            rpm: 290.0,
-        },
-        submerged_mass: 865.0e3,
-        ..SubmarineParams::default()
-    }
-}
 
 /// A boat at periscope depth at the origin heading east at `knots`, and a stopped ship of
 /// `unit_type` (2 an escort, 102 a cargo ship) `range` metres north of it, broadside on.

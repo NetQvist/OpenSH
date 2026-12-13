@@ -1,6 +1,7 @@
 //! The game's career desk (`documentation/game/README.md`, "Career between patrols"): the
-//! interface's [`CareerDesk`] over `opensh-campaign`. Each call reads the career save, works
-//! on it with the data set's [`CareerData`] (loaded once, on first use) and writes it back.
+//! interface's [`CareerDesk`] over `opensh-campaign`. The menus' lists (career starts, saved
+//! careers) come from [`super::listing`]; each call on a career reads its save, works on it
+//! with the data set's [`CareerData`] (loaded once, on first use) and writes it back.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -13,6 +14,7 @@ use opensh_campaign::refit::{
 use opensh_campaign::save::SaveProfile;
 use opensh_sim::crew::data::BoatLayout;
 use opensh_sim::crew::{Compartment, Qualification};
+use opensh_ui::screens::career::{CareerStart, SavedCareer};
 use opensh_ui::screens::career_desk::{
     BarracksView, BerthView, CareerDesk, CrewOrder, DockCategory, DockRow, DockyardView,
     FlotillaView, LogLine, LogsView, ManView, MedalView, Said, Word, WordArg,
@@ -458,6 +460,18 @@ pub fn logs(data: &CareerData, c: &Career) -> LogsView {
 }
 
 impl CareerDesk for GameDesk {
+    fn starts(&self) -> Vec<CareerStart> {
+        super::listing::load_starts(&self.vfs)
+    }
+
+    fn saved_careers(&self, dir: &Path) -> Vec<SavedCareer> {
+        super::listing::list_saved(dir, &self.profile)
+    }
+
+    fn saved_career(&self, path: &Path) -> Option<SavedCareer> {
+        super::listing::read_saved(path, &self.profile)
+    }
+
     fn dockyard(&self, career: &Path) -> Option<DockyardView> {
         let (data, c) = self.read(career)?;
         Some(dockyard(&data, &c))

@@ -78,23 +78,10 @@ pub fn foam_texture(vfs: &Vfs, data: Option<&WakeData>) -> Option<TextureData> {
     let name = data
         .and_then(|d| d.foam.first().cloned())
         .unwrap_or_else(|| "foam01.tga".into());
-    load_texture(vfs, &format!("{MISC}/{name}"))
-}
-
-/// A TGA from the data as linear RGBA; `None` (logged) if missing or bad.
-fn load_texture(vfs: &Vfs, path: &str) -> Option<TextureData> {
-    let bytes = vfs
-        .read(path)
-        .map_err(|e| tracing::info!("wake texture {path}: {e}"))
-        .ok()?;
-    let image = opensh_formats::tga::decode(&bytes)
-        .map_err(|e| tracing::warn!("wake texture {path}: {e}"))
-        .ok()?;
-    Some(TextureData {
-        label: path.into(),
-        width: image.width,
-        height: image.height,
-        pixels: image.rgba,
-        color_space: opensh_render::scene::ColorSpace::Linear,
-    })
+    opensh_app::textures::load_tga(
+        vfs,
+        &format!("{MISC}/{name}"),
+        opensh_render::scene::ColorSpace::Linear,
+        "wake texture",
+    )
 }

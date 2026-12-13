@@ -1,13 +1,13 @@
 //! Physics behaviour tests on synthetic classes built from the stock Type VIIC and a stock
 //! cargo-ship's numbers (`notes/content/units/submarines.md`, `notes/formats/sim/README.md`).
 
+use crate::common::viic_at;
 use std::f64::consts::PI;
 
 use glam::DVec3;
 
 use opensh_sim::physics::{
-    Depths, Endurance, HullDims, KNOT, NAUTICAL_MILE, Propulsion, ShipParams, SubmarineParams,
-    dive, model, vertical,
+    HullDims, KNOT, Propulsion, ShipParams, SubmarineParams, dive, model, vertical,
 };
 use opensh_sim::state::ClassParams;
 use opensh_sim::{
@@ -16,51 +16,6 @@ use opensh_sim::{
 };
 
 const HP: f64 = 745.7;
-
-/// Stock Type VIIC: cfg 17.0 / 7.6 kt, 67.4 × 5.3 m; `.sim` 761 / 865 t, 3200 / 750 hp,
-/// draught 4.8 m (the model's keel 4.53 m, the gauge's datum); `[Properties]` depths.
-fn viic() -> SubmarineParams {
-    SubmarineParams {
-        ship: ShipParams {
-            hull: HullDims {
-                length: 67.4,
-                beam: 5.3,
-                draught: 4.8,
-            },
-            mass: 761.0e3,
-            propulsion: Propulsion {
-                max_speed: 17.0 * KNOT,
-                power: 3200.0 * HP,
-                rpm: 480.0,
-            },
-            ..ShipParams::default()
-        },
-        electric: Propulsion {
-            max_speed: 7.6 * KNOT,
-            power: 750.0 * HP,
-            rpm: 290.0,
-        },
-        submerged_mass: 865.0e3,
-        depths: Depths {
-            surface: 5.8,
-            keel: 4.53,
-            periscope: 12.0,
-            snorkel: 10.0,
-            crash: 70.0,
-            max: 300.0,
-            torpedo_launch: 20.0,
-        },
-        range_surfaced: Endurance {
-            range: 6500.0 * NAUTICAL_MILE,
-            speed: 12.0 * KNOT,
-        },
-        range_submerged: Endurance {
-            range: 80.0 * NAUTICAL_MILE,
-            speed: 4.0 * KNOT,
-        },
-        ..SubmarineParams::default()
-    }
-}
 
 /// A stock-like C2 cargo ship: 16.5 kt, 140 × 19 m, 14 225 t, 10 000 hp.
 fn cargo() -> ShipParams {
@@ -94,7 +49,11 @@ fn world(params: ClassParams, kind: UnitKind, body: Body) -> (SimState, UnitId) 
 }
 
 fn sub_world(body: Body) -> (SimState, UnitId) {
-    world(ClassParams::Submarine(viic()), UnitKind::Submarine, body)
+    world(
+        ClassParams::Submarine(viic_at(5.8, 4.53)),
+        UnitKind::Submarine,
+        body,
+    )
 }
 
 fn run(s: &mut SimState, orders: &[Order], seconds: f64) {
@@ -132,7 +91,7 @@ fn flank_reaches_data_speed_surfaced_and_submerged() {
         "submerged {} kt",
         v / KNOT
     );
-    assert!((viic().keel_depth(&b) - 50.0).abs() < 0.1);
+    assert!((viic_at(5.8, 4.53).keel_depth(&b) - 50.0).abs() < 0.1);
 }
 
 #[test]
@@ -231,7 +190,7 @@ fn acceleration_time_is_plausible() {
     for (name, params, kind, max) in [
         (
             "VIIC",
-            ClassParams::Submarine(viic()),
+            ClassParams::Submarine(viic_at(5.8, 4.53)),
             UnitKind::Submarine,
             17.0 * KNOT,
         ),
@@ -449,7 +408,7 @@ fn dive_to_50_m_and_surface() {
         ],
         &mut events,
     );
-    let p = viic();
+    let p = viic_at(5.8, 4.53);
     let mut t = 0.05;
     let mut periscope = None;
     let mut deepest: f64 = 0.0;
@@ -513,7 +472,7 @@ fn crash_dive() {
     let mut events = Vec::new();
     step(&mut s, &[order(id, Command::CrashDive)], &mut events);
     // The indicators show the crash dive at once (flank, the data's crash depth).
-    let level = vertical::crash_level(&viic().depths);
+    let level = vertical::crash_level(&viic_at(5.8, 4.53).depths);
     assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Flank);
     assert_eq!(s.physics.helm(id).ordered_depth, level);
     assert!(!s.physics.crash_diving(id));
@@ -522,7 +481,7 @@ fn crash_dive() {
     }
     assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Flank);
     assert_eq!(s.physics.helm(id).ordered_depth, level);
-    let p = viic();
+    let p = viic_at(5.8, 4.53);
     let mut t = 3.05;
     let mut periscope = None;
     let mut min_pitch: f64 = 0.0;
@@ -611,10 +570,10 @@ fn spawn_state_is_kept() {
     assert!((b.heading - 1.0).abs() < 1e-12);
 
     let mut body = Body::default();
-    body.position.y = -viic().depths.reference_depth(30.0);
+    body.position.y = -viic_at(5.8, 4.53).depths.reference_depth(30.0);
     let (mut s, id) = sub_world(body);
     run(&mut s, &[], 300.0);
-    assert!((viic().keel_depth(&s.bodies[id.index()]) - 30.0).abs() < 1e-6);
+    assert!((viic_at(5.8, 4.53).keel_depth(&s.bodies[id.index()]) - 30.0).abs() < 1e-6);
 }
 
 #[test]
@@ -638,7 +597,7 @@ fn battery_drains_submerged() {
 /// about 4 h, full in about 5½ h. (Simulated per telegraph step in `tests/battery.rs`.)
 #[test]
 fn battery_endurance_and_recharge() {
-    let p = viic();
+    let p = viic_at(5.8, 4.53);
     let hours = |kt: f64| {
         1.0 / model::battery_drain(&p.range_submerged, p.electric.max_speed, kt * KNOT) / 3600.0
     };
@@ -798,7 +757,7 @@ fn snorkel_share(
     valve: bool,
 ) -> (SimState, UnitId, f64) {
     let (mut s, id) = sub_world(Body {
-        position: DVec3::new(0.0, -viic().depths.reference_depth(keel), 0.0),
+        position: DVec3::new(0.0, -viic_at(5.8, 4.53).depths.reference_depth(keel), 0.0),
         speed: kt * KNOT,
         ..Body::default()
     });
@@ -897,7 +856,7 @@ fn trace(
     limit: f64,
     mut done: impl FnMut(&Body) -> bool,
 ) -> Vec<Sample> {
-    let p = viic();
+    let p = viic_at(5.8, 4.53);
     let mut events = Vec::new();
     let mut out = Vec::new();
     let mut t = 0.0;
@@ -930,7 +889,7 @@ fn crash_dive_and_periscope_return_angles() {
         ..Body::default()
     });
     s.physics.set_crew_orders(true);
-    let p = viic();
+    let p = viic_at(5.8, 4.53);
     let mut events = Vec::new();
     step(&mut s, &[order(id, Command::CrashDive)], &mut events);
     let dive = trace(&mut s, id, 300.0, |b| p.keel_depth(b) >= 40.0);
@@ -1002,7 +961,7 @@ fn crash_dive_levels_off_at_crash_depth() {
         speed: 17.0 * KNOT,
         ..Body::default()
     });
-    let p = viic();
+    let p = viic_at(5.8, 4.53);
     let mut events = Vec::new();
     step(&mut s, &[order(id, Command::CrashDive)], &mut events);
     // The bow planes (° dive) as the keel passes 41, 57 and 60 m.
@@ -1045,10 +1004,12 @@ fn normal_dive_angles() {
     });
     let mut events = Vec::new();
     step(&mut s, &[order(id, Command::Depth(80.0))], &mut events);
-    let samples = trace(&mut s, id, 300.0, |b| viic().keel_depth(b) >= 79.0);
+    let samples = trace(&mut s, id, 300.0, |b| {
+        viic_at(5.8, 4.53).keel_depth(b) >= 79.0
+    });
     let afloat = samples
         .iter()
-        .filter(|x| viic().depths.reference_depth(x.1) < vertical::AWASH_DEPTH)
+        .filter(|x| viic_at(5.8, 4.53).depths.reference_depth(x.1) < vertical::AWASH_DEPTH)
         .map(|x| x.3)
         .fold(0.0, f64::min);
     let deepest = samples.iter().map(|x| x.3).fold(0.0, f64::min);
@@ -1331,7 +1292,7 @@ fn observed_rudder_timing() {
 /// `documentation/simulation/depth.md`, "Depth datum"), ours 0.4 m (the exhaust share).
 #[test]
 fn observed_surfacing_from_periscope_depth() {
-    let p = viic();
+    let p = viic_at(5.8, 4.53);
     let (mut s, id) = sub_world(Body {
         position: DVec3::new(0.0, -p.depths.reference_depth(12.0), 0.0),
         speed: 4.0 * KNOT,
@@ -1365,14 +1326,14 @@ fn observed_surfacing_from_periscope_depth() {
 /// 58 m. The crash dive starts from the boat the surfacing left, riding low.
 #[test]
 fn observed_crash_dive_and_periscope_depth() {
-    let p = viic();
+    let p = viic_at(5.8, 4.53);
     let (mut s, id) = sub_world(Body {
         position: DVec3::new(0.0, -p.depths.reference_depth(12.0), 0.0),
         speed: 4.0 * KNOT,
         ..Body::default()
     });
     s.physics.set_crew_orders(true);
-    let keel = |s: &SimState| viic().keel_depth(&s.bodies[id.index()]);
+    let keel = |s: &SimState| viic_at(5.8, 4.53).keel_depth(&s.bodies[id.index()]);
     let times = [10.1, 20.3, 30.5, 40.5, 50.6, 60.7];
     let observed = [11.0, 8.0, 7.0, 6.0, 6.0, 6.0];
     let up = sample_at(
@@ -1461,7 +1422,7 @@ fn observed_crash_dive_and_periscope_depth() {
 /// the boat goes on down for about 10 s after the hold order and turns round in about 20 s.
 #[test]
 fn observed_dive_deep_and_surface() {
-    let p = viic();
+    let p = viic_at(5.8, 4.53);
     let (mut s, id) = sub_world(Body {
         position: DVec3::new(0.0, -p.depths.reference_depth(13.0), 0.0),
         speed: 7.6 * KNOT,
@@ -1473,7 +1434,7 @@ fn observed_dive_deep_and_surface() {
         1.0,
     );
     s.physics.set_crew_orders(true);
-    let keel = |s: &SimState| viic().keel_depth(&s.bodies[id.index()]);
+    let keel = |s: &SimState| viic_at(5.8, 4.53).keel_depth(&s.bodies[id.index()]);
     let times = [
         5.3, 10.4, 15.6, 21.0, 26.2, 31.5, 36.7, 41.8, 47.0, 52.1, 57.3, 62.3, 67.4, 72.5, 77.8,
         82.8, 88.0, 93.1, 98.1, 103.2, 108.2, 113.3, 118.4, 123.6,
@@ -1565,7 +1526,7 @@ fn ordered_speed_is_held_at_low_and_high_speeds() {
 /// (surfaced, or at 30 m keel) with the telegraph at `telegraph`.
 fn swing(kt: f64, telegraph: EngineOrder, submerged: bool, seconds: f64) -> (f64, f64) {
     let depth = if submerged {
-        viic().depths.reference_depth(30.0)
+        viic_at(5.8, 4.53).depths.reference_depth(30.0)
     } else {
         0.0
     };
@@ -1653,7 +1614,7 @@ fn stern_planes_answer_the_screws() {
     let pitch = |telegraph| {
         let (mut s, id) = sub_world(Body {
             speed: 1.0 * KNOT,
-            position: DVec3::new(0.0, -viic().depths.reference_depth(30.0), 0.0),
+            position: DVec3::new(0.0, -viic_at(5.8, 4.53).depths.reference_depth(30.0), 0.0),
             ..Body::default()
         });
         run(

@@ -3,15 +3,14 @@
 //! and the stock C2 cargo ship's numbers (`notes/formats/sim/README.md`); the real-data check
 //! `real_sea_slice_classes` loads them from `OPENSH_DATA`.
 
+use crate::common::viic_hull;
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use glam::DVec3;
 use opensh_ocean::SeaState;
-use opensh_sim::physics::{
-    Depths, HullDims, HullResponse, KNOT, Propulsion, ShipParams, SubmarineParams,
-};
+use opensh_sim::physics::{HullDims, HullResponse, KNOT, Propulsion, ShipParams, SubmarineParams};
 use opensh_sim::sea::{Sea, WaveConfig, wind_direction};
 use opensh_sim::sensors;
 use opensh_sim::state::ClassParams;
@@ -22,36 +21,6 @@ use opensh_sim::{
 use opensh_vfs::Vfs;
 
 const HP: f64 = 745.7;
-
-/// Stock Type VIIC: 67.4 × 5.3 × 4.8 m, 761 t, `gc_height` 2.4 m, 17.0 kt, 3200 hp.
-fn viic() -> SubmarineParams {
-    SubmarineParams {
-        ship: ShipParams {
-            hull: HullDims {
-                length: 67.4,
-                beam: 5.3,
-                draught: 4.8,
-            },
-            mass: 761.0e3,
-            gc_height: 2.4,
-            propulsion: Propulsion {
-                max_speed: 17.0 * KNOT,
-                power: 3200.0 * HP,
-                rpm: 480.0,
-            },
-            unit_type: 200,
-            ..ShipParams::default()
-        },
-        electric: Propulsion {
-            max_speed: 7.6 * KNOT,
-            power: 750.0 * HP,
-            rpm: 290.0,
-        },
-        submerged_mass: 865.0e3,
-        depths: Depths::default(),
-        ..SubmarineParams::default()
-    }
-}
 
 /// Stock C2 cargo ship: 140.5 × 19.5 × 7.8 m, 14 225 t, `gc_height` 6.5 m.
 fn c2() -> ShipParams {
@@ -173,6 +142,19 @@ fn ships_in(wind: f64, seed: u64) -> (SimState, [UnitId; 4]) {
         ),
     ];
     (state, ids)
+}
+
+/// The shared Type VIIC with this file's centre of gravity, unit type and default depths.
+fn viic() -> SubmarineParams {
+    let base = viic_hull();
+    SubmarineParams {
+        ship: ShipParams {
+            gc_height: 2.4,
+            unit_type: 200,
+            ..base.ship
+        },
+        ..base
+    }
 }
 
 #[test]

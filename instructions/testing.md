@@ -34,6 +34,11 @@ or tool is introduced.
 - One integration-test module per area (see "Layout"); data roots and per-process caches
   come from the dev-dependency `opensh-testkit` (`data_sets()`, `first_set()`,
   `stock_root()`, `shared(key, || load())`), not from a copied `data_sets()` helper.
+  Synthetic boats shared by a test binary live in its `tests/it/common.rs` (opensh-sim:
+  `viic_hull`, `viic_at`, `boat_class`, `viic_boat`, `target_scenario`); a test that needs a
+  different boat builds on them with struct update instead of copying the literal. Only
+  `opensh-ui` keeps its own `data_sets()` (`tests/it/common/data.rs`): a `Ui` takes its VFS
+  by value, which the shared `Arc<Vfs>` does not allow.
 - **Keep real-data tests fast**: how (sets and items in parallel, loading only what is
   checked, budgeting simulated time) and what costs time: `test-speed.md`.
 - Real-data and stress tests run in `--release` and print timings for their group, so

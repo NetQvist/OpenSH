@@ -4,8 +4,6 @@
 //! merchant. Ignored by default; run from `src/` with
 //! `cargo test -p opensh-sim --release --test real_combat -- --ignored --nocapture`.
 
-use std::path::{Path, PathBuf};
-
 use glam::DVec3;
 use opensh_sim::air::{self, AirLibrary, AircraftParams};
 use opensh_sim::data::UnitCatalog;
@@ -16,31 +14,8 @@ use opensh_sim::state::ClassParams;
 use opensh_sim::{
     Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitId, UnitKind, step,
 };
+use opensh_testkit::data_sets;
 use opensh_vfs::Vfs;
-
-/// The configured data sets as (label, VFS). Empty (with a message) if none is set.
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 /// Date of the scenarios: mid-1942 (ASV Mark II era radars, Type VIIC with 8.8 cm and
 /// one 2 cm).

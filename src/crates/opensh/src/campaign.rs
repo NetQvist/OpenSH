@@ -16,6 +16,7 @@
 
 pub mod career;
 pub mod desk;
+pub mod listing;
 pub mod outfit;
 pub mod world;
 

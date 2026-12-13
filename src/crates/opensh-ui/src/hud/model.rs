@@ -3,6 +3,8 @@
 //! simulation types: the game maps them to its orders (`documentation/ui/README.md`, "HUD and
 //! stations").
 
+pub use super::shared_list::SharedList;
+
 /// A station (camera position or 2D screen) of the stations column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Station {
@@ -544,14 +546,14 @@ pub struct HudModel {
     pub chronometer: f32,
     /// The recognition manual is open.
     pub recognition_manual: bool,
-    /// Message log, oldest first.
-    pub log: Vec<LogLine>,
+    /// Message log, oldest first (shared between frames, [`SharedList`]).
+    pub log: SharedList<LogLine>,
     /// Mission orders.
     pub orders: Option<OrdersModel>,
     /// Captain's log entries, oldest first (`|` breaks lines).
-    pub captains_log: Vec<String>,
+    pub captains_log: SharedList<String>,
     /// Radio messages, oldest first (`role` = sender, may be empty).
-    pub radio_messages: Vec<LogLine>,
+    pub radio_messages: SharedList<LogLine>,
     /// The recognition manual's open page (shown when `recognition_manual` is set;
     /// `None` shows the closed cover).
     pub recognition: Option<RecognitionModel>,
@@ -624,10 +626,10 @@ impl Default for HudModel {
             night: false,
             chronometer: 0.0,
             recognition_manual: false,
-            log: Vec::new(),
+            log: SharedList::default(),
             orders: None,
-            captains_log: Vec::new(),
-            radio_messages: Vec::new(),
+            captains_log: SharedList::default(),
+            radio_messages: SharedList::default(),
             recognition: None,
             stadimeter: None,
             crew: None,

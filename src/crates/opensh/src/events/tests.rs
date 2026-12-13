@@ -1,0 +1,403 @@
+use super::*;
+use opensh_sim::sensors::ContactView;
+use opensh_sim::snapshot::PlayerView;
+
+fn snap(tick: u64, mut p: PlayerView, depth: f64, contacts: Vec<ContactView>) -> Snapshot {
+    p.keel_depth = depth;
+    let mut units = vec![UnitView {
+        id: UnitId(0),
+        kind: UnitKind::Submarine,
+        side: opensh_sim::Side::Axis,
+        name: "boat".into(),
+        class: "c".into(),
+        model: "".into(),
+        position: glam::DVec3::new(0.0, -depth, 0.0),
+        heading: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+        speed: 0.0,
+        alive: true,
+        integrity: 1.0,
+        ..UnitView::default()
+    }];
+    units.push(UnitView {
+        id: UnitId(1),
+        kind: UnitKind::Ship,
+        side: opensh_sim::Side::Allies,
+        name: "ship".into(),
+        ..units[0].clone()
+    });
+    Snapshot {
+        tick: Tick(tick),
+        units,
+        player: Some(p),
+        contacts,
+        depth_charges: Vec::new(),
+        weather: None,
+        hazards: Default::default(),
+        land: Vec::new(),
+    }
+}
+
+fn player(telegraph: EngineOrder, course: Option<f64>, depth: f64) -> PlayerView {
+    PlayerView {
+        id: UnitId(0),
+        telegraph,
+        ordered_course: course,
+        ordered_depth: depth,
+        rudder: 0.0,
+        tubes: Vec::new(),
+        battery: 1.0,
+        ..PlayerView::default()
+    }
+}
+
+fn event(tick: u64, kind: SimEventKind) -> SimEvent {
+    SimEvent {
+        tick: Tick(tick),
+        kind,
+    }
+}
+
+fn texts(log: &EventLog, n: usize) -> Vec<&str> {
+    log.recent(n).map(|(_, s)| s.as_str()).collect()
+}
+
+#[test]
+fn mission_events_become_log_lines() {
+    use opensh_sim::mission::script::{MissionStatus, ObjectiveStatus};
+    let mut log = EventLog::default();
+    let s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
+    let objective = |status, shown| {
+        event(
+            1,
+            SimEventKind::ObjectiveChanged {
+                objective: 0,
+                name: "Sink the battleship".into(),
+                status,
+                shown,
+            },
+        )
+    };
+    log.extend(
+        &[
+            event(
+                1,
+                SimEventKind::MissionMessage {
+                    text: "Head home!".into(),
+                    critical: false,
+                },
+            ),
+            objective(ObjectiveStatus::Incomplete, true),
+            objective(ObjectiveStatus::Complete, false),
+            objective(ObjectiveStatus::Complete, true),
+            event(
+                1,
+                SimEventKind::MissionStatusChanged {
+                    status: MissionStatus::Accomplished,
+                },
+            ),
+        ],
+        Some(&s),
+    );
+    assert_eq!(
+        texts(&log, 10),
+        vec![
+            "RA: Radio Message Received",
+            "RA: Head home!",
+            "Mission objectives: Sink the battleship",
+            "Sink the battleship - Complete",
+            "Primary Objectives Completed",
+        ]
+    );
+}
+
+#[test]
+fn mod_added_lines_have_their_situations() {
+    let log = EventLog::default();
+    let mut s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
+    // An enemy torpedo 3 km north running south, at the boat; another running away.
+    let torpedo = |id: u32, heading: f64| UnitView {
+        id: UnitId(id),
+        kind: UnitKind::Torpedo,
+        side: opensh_sim::Side::Allies,
+        position: glam::DVec3::new(0.0, 0.0, -3000.0),
+        heading,
+        alive: true,
+        ..UnitView::default()
+    };
+    s.units.push(torpedo(2, std::f64::consts::PI));
+    s.units.push(torpedo(3, 0.0));
+    let fired = |t: u32| {
+        event(
+            1,
+            SimEventKind::TorpedoFired {
+                shooter: UnitId(1),
+                torpedo: UnitId(t),
+                tube: 0,
+            },
+        )
+    };
+    assert_eq!(log.reports_of(&fired(2), &s), vec![Report::IncomingTorpedo]);
+    assert!(log.reports_of(&fired(3), &s).is_empty());
+    // Smoke (the packs' rule): a group of ships beyond sight is reported once; a lone
+    // ship or a hazy day gives none; stock reports none.
+    let mut far = snap(2, player(EngineOrder::Stop, None, 0.0), 0.0, Vec::new());
+    if let Some(p) = far.player.as_mut() {
+        p.surfaced = true;
+    }
+    far.units[1].position = glam::DVec3::new(0.0, 0.0, -20_000.0);
+    let rules = ReportRules {
+        smoke: Some(SmokeRule {
+            range: 25_000.0,
+            group: 2,
+        }),
+        ..ReportRules::default()
+    };
+    let smoke = |log: &mut EventLog, s: &Snapshot| {
+        log.smoke_next = 0.0;
+        log.observe(s);
+        log.take_spoken()
+            .iter()
+            .filter(|(_, r)| *r == Report::SmokeOnHorizon)
+            .count()
+    };
+    let mut packs = log.clone();
+    packs.set_rules(rules);
+    assert_eq!(smoke(&mut packs, &far), 0);
+    far.units.push(UnitView {
+        id: UnitId(5),
+        position: glam::DVec3::new(1_000.0, 0.0, -20_000.0),
+        ..far.units[1].clone()
+    });
+    let mut hazy = packs.clone();
+    hazy.set_visibility(3_000.0);
+    far.weather = None;
+    assert_eq!(smoke(&mut hazy, &far), 0);
+    assert_eq!(smoke(&mut log.clone(), &far), 0);
+    assert_eq!(smoke(&mut packs, &far), 1);
+    assert_eq!(smoke(&mut packs, &far), 0);
+    assert_eq!(rules_rounding().round_range(1_234.0), 1_200);
+}
+
+fn rules_rounding() -> ReportRules {
+    ReportRules {
+        range_steps: vec![(1_000.0, 50.0), (2_000.0, 100.0)],
+        range_step_beyond: 2_000.0,
+        smoke: None,
+    }
+}
+
+#[test]
+fn keeps_the_newest_lines() {
+    let mut log = EventLog::default();
+    for i in 0..(CAPACITY + 5) {
+        log.push(Tick(i as u64), format!("{i}"));
+    }
+    assert_eq!(log.len(), CAPACITY);
+    assert_eq!(texts(&log, 2), ["67", "68"]);
+}
+
+#[test]
+fn echoes_orders_and_reports_depth() {
+    let mut log = EventLog::default();
+    log.observe(&snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]));
+    assert!(log.is_empty());
+    let p = player(EngineOrder::Full, Some(90f64.to_radians()), 11.0);
+    // The snapshot shows the orders at once: no echo before the crew answers.
+    log.observe(&snap(1, p.clone(), 0.0, vec![]));
+    assert!(log.is_empty());
+    let s = snap(55, p.clone(), 0.0, vec![]);
+    let ack = |command| {
+        event(
+            55,
+            SimEventKind::OrderAcknowledged {
+                unit: UnitId(0),
+                command,
+            },
+        )
+    };
+    log.extend(
+        &[
+            ack(Command::Telegraph(EngineOrder::Full)),
+            ack(Command::Course(90f64.to_radians())),
+            ack(Command::Depth(11.0)),
+        ],
+        Some(&s),
+    );
+    log.observe(&s);
+    assert_eq!(
+        texts(&log, 9),
+        [
+            "CE: Ahead full",
+            "CE: New course 090 degrees!",
+            "CE: Periscope depth"
+        ]
+    );
+    // Arrived.
+    log.observe(&snap(2000, p.clone(), 10.2, vec![]));
+    assert_eq!(
+        log.recent(1).next().unwrap().1,
+        "CE: Current depth 10 meters"
+    );
+    log.observe(&snap(2001, p.clone(), 10.4, vec![]));
+    assert_eq!(log.len(), 4);
+    let spoken: Vec<_> = log.take_spoken().into_iter().map(|(_, r)| r).collect();
+    assert_eq!(
+        spoken,
+        [
+            Report::Telegraph(EngineOrder::Full),
+            Report::NewCourse(90),
+            Report::PeriscopeDepth,
+            Report::CurrentDepth(10)
+        ]
+    );
+    assert!(log.take_spoken().is_empty());
+}
+
+#[test]
+fn acknowledged_orders_replace_snapshot_echoes() {
+    let mut log = EventLog::default();
+    log.observe(&snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]));
+    let s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
+    let ack = |command| {
+        event(
+            1,
+            SimEventKind::OrderAcknowledged {
+                unit: UnitId(0),
+                command,
+            },
+        )
+    };
+    log.extend(
+        &[
+            ack(Command::Rudder(-15f64.to_radians())),
+            ack(Command::Speed(4.0)),
+            ack(Command::Depth(30.0)),
+            ack(Command::CrashDive),
+        ],
+        Some(&s),
+    );
+    assert_eq!(
+        texts(&log, 9),
+        [
+            "CE: Rudder 15 degrees to port!",
+            "CE: Set speed 8 knots!",
+            "CE: New depth 30 meters!",
+            "CE: Crash dive"
+        ]
+    );
+    // The snapshot shows the new orders now: no second echo.
+    let p = player(EngineOrder::Flank, Some(1.0), 120.0);
+    log.observe(&snap(2, p, 0.0, vec![]));
+    assert_eq!(log.len(), 4);
+    assert_eq!(log.take_spoken().len(), 4);
+}
+
+#[test]
+fn periscope_depth_echo_only_for_the_exact_order() {
+    let mut log = EventLog::default();
+    let mut p = player(EngineOrder::Stop, None, 0.0);
+    p.depths.periscope = 12.0;
+    log.observe(&snap(0, p.clone(), 0.0, vec![]));
+    let s = snap(1, p, 0.0, vec![]);
+    let ack = |command| {
+        event(
+            1,
+            SimEventKind::OrderAcknowledged {
+                unit: UnitId(0),
+                command,
+            },
+        )
+    };
+    // The key orders the data's depth; dial clicks beside it are depths in metres (12.4 m
+    // reads "12 meters", not "Periscope depth").
+    log.extend(
+        &[
+            ack(Command::Depth(12.0)),
+            ack(Command::Depth(11.0)),
+            ack(Command::Depth(12.4)),
+        ],
+        Some(&s),
+    );
+    assert_eq!(
+        texts(&log, 9),
+        [
+            "CE: Periscope depth",
+            "CE: New depth 11 meters!",
+            "CE: New depth 12 meters!"
+        ]
+    );
+}
+
+#[test]
+fn sighting_uses_bearing_and_range_class() {
+    let mut log = EventLog::default();
+    let c = ContactView {
+        target: UnitId(1),
+        bearing: 5.0f64.to_radians(),
+        range: 2500.0,
+    };
+    let s = snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![c]);
+    let gained = |observer, target| event(0, SimEventKind::ContactGained { observer, target });
+    log.extend(&[gained(UnitId(0), UnitId(1))], Some(&s));
+    assert_eq!(
+        log.recent(1).next().unwrap().1,
+        "WO: Ship spotted, sir! Bearing 005! Medium range!"
+    );
+    assert_eq!(
+        log.take_spoken()[0].1,
+        Report::Spotted {
+            kind: Sighting::Ship,
+            bearing: 5,
+            range: opensh_sim::sensors::acoustic::RangeClass::Medium
+        }
+    );
+    // The enemy sees us.
+    log.extend(&[gained(UnitId(1), UnitId(0))], Some(&s));
+    assert_eq!(
+        log.recent(1).next().unwrap().1,
+        "WE: We've been spotted, sir!"
+    );
+}
+
+#[test]
+fn torpedo_fired_then_running_and_battery_steps() {
+    let mut log = EventLog::default();
+    let s = snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
+    let fired = event(
+        0,
+        SimEventKind::TorpedoFired {
+            shooter: UnitId(0),
+            torpedo: UnitId(5),
+            tube: 1,
+        },
+    );
+    log.extend(&[fired], Some(&s));
+    assert_eq!(
+        texts(&log, 2),
+        ["WE: Firing tube 2, sir!", "WE: Torpedo in the water"]
+    );
+    let mut log = EventLog::default();
+    for (i, charge) in [0.5, 0.31, 0.29, 0.25, 0.19, 0.4, 0.28, 0.0]
+        .iter()
+        .enumerate()
+    {
+        let mut p = player(EngineOrder::Stop, None, 0.0);
+        p.battery = *charge;
+        log.observe(&snap(i as u64 * 1000, p, 0.0, vec![]));
+    }
+    assert_eq!(
+        texts(&log, 9),
+        [
+            "CE: Battery down to 29%, sir!",
+            "CE: Battery down to 19%, sir!",
+            "CE: Battery down to 28%, sir!",
+            "CE: Batteries empty, sir!"
+        ]
+    );
+    assert!(
+        log.take_spoken().is_empty(),
+        "no voice lines for the battery"
+    );
+}

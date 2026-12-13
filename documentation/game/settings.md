@@ -18,5 +18,6 @@ with "Set as default action": `Warship`, `Merchant`, `Submarine`, `Aircraft`, `G
 `Engage`/`Maintain`/`Dive`; a missing key asks; written only when one is set; the
 in-game options' "Reset default action" clears them all). Missing or malformed values keep the defaults: the menus' values in screenshots of the original (`notes/observed/ui/front-end-menus.md`),
 the data's Normal realism, and a window rather than full screen (ours). Window mode reads
-it at start and writes it on every `SettingsChanged`; headless runs read it only with
+it at start and writes it on every `SettingsChanged`, atomically (a temporary file renamed
+over the old one, `opensh_save::write_atomic`); headless runs read it only with
 `--config` (and never write it).

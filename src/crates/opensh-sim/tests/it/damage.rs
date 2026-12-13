@@ -1,11 +1,10 @@
 //! Damage: torpedo hits, explosions, flooding, sinking motion (synthetic scenarios).
 
+use crate::common::target_scenario as scenario;
 use glam::DVec3;
-use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
+use opensh_sim::physics::{HullDims, ShipParams};
 use opensh_sim::state::ClassParams;
-use opensh_sim::{
-    Body, Side, SimEvent, SimEventKind, SimState, Snapshot, UnitClass, UnitId, UnitKind, step,
-};
+use opensh_sim::{SimEvent, SimEventKind, SimState, Snapshot, UnitClass, UnitId, step};
 
 /// A stock-like small merchant: 78.3 × 10.6 m, draught 6.8 m, 2325 t.
 fn small_merchant() -> UnitClass {
@@ -96,39 +95,6 @@ fn timeline(seed: u64, class: UnitClass, hits: &[f64], seconds: f64, every: f64)
     };
     eprintln!("{name}: {out:?}");
     out
-}
-
-fn scenario(seed: u64, class: UnitClass) -> (SimState, UnitId) {
-    let mut state = SimState::new(seed);
-    let sub = state.add_class(UnitClass {
-        name: "boat".into(),
-        model: String::new(),
-        params: ClassParams::Submarine(SubmarineParams::default()),
-    });
-    let ship = state.add_class(class);
-    state.spawn(
-        "boat",
-        UnitKind::Submarine,
-        Side::Axis,
-        sub,
-        true,
-        Body {
-            position: DVec3::new(0.0, 0.0, 3000.0),
-            ..Body::default()
-        },
-    );
-    let target = state.spawn(
-        "target",
-        UnitKind::Ship,
-        Side::Allies,
-        ship,
-        false,
-        Body {
-            heading: std::f64::consts::FRAC_PI_2,
-            ..Body::default()
-        },
-    );
-    (state, target)
 }
 
 /// A torpedo-sized contact hit: `TorpedoHit` plus `Explosion` at the same point, as the

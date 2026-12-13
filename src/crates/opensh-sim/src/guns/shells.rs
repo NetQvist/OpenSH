@@ -5,11 +5,11 @@ use super::*;
 /// Applies the rounds that arrive this tick.
 pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
-    let (now, later): (Vec<Shell>, Vec<Shell>) = std::mem::take(&mut state.guns.shells)
-        .into_iter()
-        .partition(|s| s.impact.0 <= tick.0);
-    state.guns.shells = later;
-    for (k, s) in now.into_iter().enumerate() {
+    // The rounds arriving, in firing order; the rest stay in flight in their order.
+    let mut now = std::mem::take(&mut state.scratch.guns.landing);
+    now.clear();
+    now.extend(state.guns.shells.extract_if(.., |s| s.impact.0 <= tick.0));
+    for (k, s) in now.drain(..).enumerate() {
         match (s.outcome, s.target) {
             (ShellOutcome::Hull { local }, Some(t)) if state.units[t.index()].alive => {
                 let tb = state.bodies[t.index()];
@@ -90,6 +90,13 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
             }),
         }
     }
+    state.scratch.guns.landing = now;
+}
+
+/// The guns' per-tick buffer (`scratch`): the rounds landing this tick.
+#[derive(Default)]
+pub(crate) struct ShellScratch {
+    landing: Vec<Shell>,
 }
 
 /// A hit on a surfaced boat may wound a man where it strikes: on the tower the bridge

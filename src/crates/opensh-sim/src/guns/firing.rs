@@ -274,8 +274,9 @@ pub(super) fn fire_round(
     }
     let m = &state.guns.rows[i].mounts[mi];
     let gun = m.gun.clone();
-    let shell = gun.ammo[slot].shell.clone();
-    let damage = shell.as_ref().map_or(AmmoDamage::SMALL, |s| s.damage);
+    let shell = gun.ammo[slot].shell.as_ref();
+    let damage = shell.map_or(AmmoDamage::SMALL, |s| s.damage);
+    let has_shell = shell.is_some();
     let body = state.bodies[i];
     let tb = state.bodies[t.index()];
     let origin = if state.units[i].kind == UnitKind::Aircraft {
@@ -302,7 +303,7 @@ pub(super) fn fire_round(
         t,
         kind,
         gun,
-        has_shell: shell.is_some(),
+        has_shell,
         damage,
         origin,
         tb,

@@ -25,27 +25,17 @@ use opensh::view::View;
 use opensh_core::coords::GeoPos;
 use opensh_sim::tdc::TdcCommand;
 use opensh_sim::{Command, Order, Snapshot, TICKS_PER_SECOND, step};
+use opensh_testkit::stock_root;
 use opensh_vfs::Vfs;
 
 const SIZE: (u32, u32) = (1280, 720);
-
-fn data_root() -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
-}
 
 fn out_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../tools/local/game")
 }
 
 fn setup() -> Option<(Vfs, Session, MapState)> {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return None;
     };

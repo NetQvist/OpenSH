@@ -1,0 +1,49 @@
+//! Reusable per-tick buffers (`documentation/simulation/core.md`, "Performance"): the
+//! systems fill them afresh every tick instead of allocating, so they carry no state from
+//! one tick to the next. Not saved, not compared ([`crate::save::differences`]), and a
+//! cloned state starts with empty buffers.
+//!
+//! A system takes its buffers out of [`SimState::scratch`](crate::state::SimState) with
+//! `std::mem::take` (so the rest of the state stays borrowable), refills them, and puts
+//! them back at the end of its step, keeping their capacity.
+
+use crate::command::Order;
+use crate::{convoy, guns, sensors, weapons};
+
+/// The per-tick buffers of every system.
+#[derive(Default)]
+pub(crate) struct Scratch {
+    /// The tick's orders: the caller's, then those the AI adds (`step`).
+    pub(crate) orders: Vec<Order>,
+    /// Visual detection's per-unit terms (`sensors::update`).
+    pub(crate) visual: sensors::VisualScratch,
+    /// Hydrophones' and sonars' per-unit terms (`sensors::acoustic::update`).
+    pub(crate) acoustic: sensors::acoustic::AcousticScratch,
+    /// The warning receivers' radar emitters (`sensors::warning::update`).
+    pub(crate) warning: sensors::warning::WarningScratch,
+    /// The rounds landing (`guns::update`).
+    pub(crate) guns: guns::ShellScratch,
+    /// The torpedoes' homing targets (`weapons::update`).
+    pub(crate) weapons: weapons::FlightScratch,
+    /// The convoys' members on station (`convoy::orders`).
+    pub(crate) convoy: convoy::ConvoyScratch,
+}
+
+impl Clone for Scratch {
+    /// Buffers hold nothing between ticks: a clone starts empty.
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for Scratch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Scratch")
+    }
+}
+
+/// Clears `buf` and fills it from `items`, keeping its capacity.
+pub(crate) fn refill<T>(buf: &mut Vec<T>, items: impl IntoIterator<Item = T>) {
+    buf.clear();
+    buf.extend(items);
+}

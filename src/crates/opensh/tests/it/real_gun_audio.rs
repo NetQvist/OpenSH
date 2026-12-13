@@ -11,7 +11,7 @@
 //! voices and that every report the data names is in the table.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use glam::DVec3;
@@ -26,25 +26,16 @@ use opensh_sim::state::ClassParams;
 use opensh_sim::{
     Body, Command, Order, Side, SimEventKind, Snapshot, TICKS_PER_SECOND, UnitKind, step,
 };
+use opensh_testkit::{SETS, data_root};
 use opensh_vfs::Vfs;
 
+/// The configured data roots as (label, path); the differing part of the shared `data_sets`
+/// is that this test opens its own VFS per root.
 fn data_sets() -> Vec<(&'static str, PathBuf)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, root));
-        }
-    }
+    let out: Vec<_> = SETS
+        .iter()
+        .filter_map(|&(label, var)| Some((label, data_root(var)?)))
+        .collect();
     if out.is_empty() {
         eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
     }

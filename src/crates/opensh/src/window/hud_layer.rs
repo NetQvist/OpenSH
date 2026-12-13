@@ -24,9 +24,9 @@ pub(super) struct HudLayer {
     /// The left button went down on the HUD (its release goes there too).
     pub(super) pressed: bool,
     /// The captain's log entries the player wrote.
-    pub(super) captains_log: Vec<String>,
+    pub(super) captains_log: opensh_ui::hud::SharedList<String>,
     /// Radio messages (the reports sent), newest last.
-    pub(super) radio: Vec<opensh_ui::hud::LogLine>,
+    pub(super) radio: opensh_ui::hud::SharedList<opensh_ui::hud::LogLine>,
     /// When the HUD layer was last redrawn.
     pub(super) drawn: Option<Instant>,
     /// The HUD layer needs a redraw.
@@ -51,8 +51,8 @@ impl HudLayer {
             chronometer_start: None,
             orders,
             pressed: false,
-            captains_log: Vec::new(),
-            radio: Vec::new(),
+            captains_log: Default::default(),
+            radio: Default::default(),
             drawn: None,
             dirty: true,
             buttons: Vec::new(),
@@ -68,8 +68,13 @@ impl HudLayer {
     }
 }
 impl Game {
-    /// The original HUD's instruments for `snap`.
-    pub(super) fn hud_model(&self, snap: &Snapshot, now: f64) -> opensh_ui::hud::HudModel {
+    /// The original HUD's instruments for `snap`, with the message log's `log_lines`.
+    pub(super) fn hud_model(
+        &self,
+        snap: &Snapshot,
+        now: f64,
+        log_lines: &opensh_ui::hud::SharedList<opensh_ui::hud::LogLine>,
+    ) -> opensh_ui::hud::HudModel {
         let chronometer = self
             .hud
             .chronometer_start
@@ -85,6 +90,7 @@ impl Game {
             fire: &self.fire,
             attack: &self.attack,
             log: &self.log,
+            log_lines,
             night: self.scene.night,
             chronometer,
             orders: self.hud.orders.as_ref(),

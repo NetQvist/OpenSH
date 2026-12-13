@@ -10,7 +10,7 @@
 //! A saved crew needs the rebuilt scenario to have a crew for that unit as well (the
 //! scenario's loader makes it); otherwise the load fails with a restore error.
 
-use opensh_save::persist::{join, load_option_with, parse_key, save_option};
+use opensh_save::persist::{join, parse_key};
 use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
 
 use super::*;
@@ -67,15 +67,38 @@ const UNIT_REFUSALS: [CrewRefusal; 16] = [
 /// Name prefix of [`CrewRefusal::ShallowCrashDive`] (`ShallowCrashDive:<metres>`).
 const SHALLOW_CRASH_DIVE: &str = "ShallowCrashDive:";
 
+/// The saved name of a refusal without a value (`None` for one with a value).
+fn refusal_name(r: CrewRefusal) -> Option<&'static str> {
+    Some(match r {
+        CrewRefusal::CompartmentFull => "CompartmentFull",
+        CrewRefusal::QuartersFull => "QuartersFull",
+        CrewRefusal::NoCrewAvailable => "NoCrewAvailable",
+        CrewRefusal::SameCompartment => "SameCompartment",
+        CrewRefusal::AlreadyInQuarters => "AlreadyInQuarters",
+        CrewRefusal::Submerged => "Submerged",
+        CrewRefusal::RoughWater => "RoughWater",
+        CrewRefusal::DeckGunRoughSea => "DeckGunRoughSea",
+        CrewRefusal::FlakRoughSea => "FlakRoughSea",
+        CrewRefusal::WatchAndGuns => "WatchAndGuns",
+        CrewRefusal::BuryWhileSubmerged => "BuryWhileSubmerged",
+        CrewRefusal::NotAccessible => "NotAccessible",
+        CrewRefusal::NoHelmsman => "NoHelmsman",
+        CrewRefusal::DeckGunNotCrewed => "DeckGunNotCrewed",
+        CrewRefusal::FlakNotActive => "FlakNotActive",
+        CrewRefusal::TooDeepToLaunch => "TooDeepToLaunch",
+        CrewRefusal::ShallowCrashDive { .. } => return None,
+    })
+}
+
 impl Persist for CrewRefusal {
     const LEAF: bool = true;
     fn save(&self, s: &mut DocSection, key: &str) {
-        match self {
+        match *self {
             CrewRefusal::ShallowCrashDive { under_keel } => {
                 s.set(key, format!("{SHALLOW_CRASH_DIVE}{under_keel}"));
             }
-            other => {
-                s.set(key, format!("{other:?}"));
+            r => {
+                s.set(key, refusal_name(r).unwrap_or_default());
             }
         }
     }
@@ -89,31 +112,12 @@ impl Persist for CrewRefusal {
         }
         *self = UNIT_REFUSALS
             .into_iter()
-            .find(|r| format!("{r:?}") == v)
+            .find(|r| refusal_name(*r) == Some(v))
             .ok_or_else(|| s.bad(key, v))?;
         Ok(())
     }
 }
 persist_struct!(CompartmentStatus { men, effect, level });
-
-/// Saves a list of units (`UnitId` has no `Default`, so not a `Vec` impl).
-fn save_ids(s: &mut DocSection, key: &str, ids: &[UnitId]) {
-    s.set(&join(key, "n"), ids.len());
-    for (i, id) in ids.iter().enumerate() {
-        id.save(s, &join(key, &i.to_string()));
-    }
-}
-
-fn load_ids(s: &DocSection, key: &str, ids: &mut Vec<UnitId>) -> Result<(), SaveError> {
-    let n: usize = parse_key(s, &join(key, "n"))?;
-    ids.clear();
-    for i in 0..n {
-        let mut id = UnitId(0);
-        id.load(s, &join(key, &i.to_string()))?;
-        ids.push(id);
-    }
-    Ok(())
-}
 
 impl CrewMember {
     /// An empty man to load a saved one into.
@@ -139,104 +143,41 @@ impl CrewMember {
     }
 }
 
-impl Persist for CrewMember {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        self.name.save(s, &k("name"));
-        self.crew_type.save(s, &k("crew_type"));
-        self.grade.save(s, &k("grade"));
-        self.qualifications.save(s, &k("qualifications"));
-        self.experience.save(s, &k("experience"));
-        self.renown.save(s, &k("renown"));
-        self.patrols.save(s, &k("patrols"));
-        self.morale.save(s, &k("morale"));
-        self.fatigue.save(s, &k("fatigue"));
-        self.health.save(s, &k("health"));
-        self.hit_points.save(s, &k("hit_points"));
-        save_option(s, &k("compartment"), &self.compartment);
-        self.post.save(s, &k("post"));
-        self.roster_slot.save(s, &k("roster_slot"));
-        self.fatigue_ceiling_cut.save(s, &k("fatigue_ceiling_cut"));
-        self.fatigue_immune.save(s, &k("fatigue_immune"));
-    }
+persist_struct!(CrewMember {
+    name,
+    crew_type,
+    grade,
+    qualifications,
+    experience,
+    renown,
+    patrols,
+    morale,
+    fatigue,
+    health,
+    hit_points,
+    compartment [option Compartment::Bridge],
+    post,
+    roster_slot,
+    // Saves before the decoration rules lack these (none then).
+    fatigue_ceiling_cut [if_saved],
+    fatigue_immune [if_saved],
+});
 
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        self.name.load(s, &k("name"))?;
-        self.crew_type.load(s, &k("crew_type"))?;
-        self.grade.load(s, &k("grade"))?;
-        self.qualifications.load(s, &k("qualifications"))?;
-        self.experience.load(s, &k("experience"))?;
-        self.renown.load(s, &k("renown"))?;
-        self.patrols.load(s, &k("patrols"))?;
-        self.morale.load(s, &k("morale"))?;
-        self.fatigue.load(s, &k("fatigue"))?;
-        self.health.load(s, &k("health"))?;
-        self.hit_points.load(s, &k("hit_points"))?;
-        load_option_with(s, &k("compartment"), &mut self.compartment, || {
-            Compartment::Bridge
-        })?;
-        self.post.load(s, &k("post"))?;
-        self.roster_slot.load(s, &k("roster_slot"))?;
-        // Saves before the decoration rules lack these (none then).
-        if s.get(&k("fatigue_ceiling_cut")).is_some() {
-            self.fatigue_ceiling_cut
-                .load(s, &k("fatigue_ceiling_cut"))?;
-            self.fatigue_immune.load(s, &k("fatigue_immune"))?;
-        }
-        Ok(())
-    }
-}
-
-impl Persist for Crew {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        let members = k("members");
-        s.set(&join(&members, "n"), self.members.len());
-        for (i, m) in self.members.iter().enumerate() {
-            m.save(s, &join(&members, &i.to_string()));
-        }
-        self.ashore.save(s, &k("ashore"));
-        self.status.save(s, &k("status"));
-        self.surfaced.save(s, &k("surfaced"));
-        self.guns_manned.save(s, &k("guns_manned"));
-        self.watch_below.save(s, &k("watch_below"));
-        self.engine_moved.save(s, &k("engine_moved"));
-        self.guns_firing.save(s, &k("guns_firing"));
-        self.repairing.save(s, &k("repairing"));
-        save_ids(s, &k("torpedoes"), &self.torpedoes);
-        save_ids(s, &k("hit"), &self.hit);
-        save_option(s, &k("last_refusal"), &self.last_refusal);
-        self.full.save(s, &k("full"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        let members = k("members");
-        let n: usize = parse_key(s, &join(&members, "n"))?;
-        self.members.truncate(n);
-        while self.members.len() < n {
-            self.members.push(CrewMember::blank());
-        }
-        for (i, m) in self.members.iter_mut().enumerate() {
-            m.load(s, &join(&members, &i.to_string()))?;
-        }
-        self.ashore.load(s, &k("ashore"))?;
-        self.status.load(s, &k("status"))?;
-        self.surfaced.load(s, &k("surfaced"))?;
-        self.guns_manned.load(s, &k("guns_manned"))?;
-        self.watch_below.load(s, &k("watch_below"))?;
-        self.engine_moved.load(s, &k("engine_moved"))?;
-        self.guns_firing.load(s, &k("guns_firing"))?;
-        self.repairing.load(s, &k("repairing"))?;
-        load_ids(s, &k("torpedoes"), &mut self.torpedoes)?;
-        load_ids(s, &k("hit"), &mut self.hit)?;
-        load_option_with(s, &k("last_refusal"), &mut self.last_refusal, || {
-            CrewRefusal::CompartmentFull
-        })?;
-        self.full.load(s, &k("full"))
-    }
-}
+persist_struct!(Crew {
+    members [vec CrewMember::blank()],
+    ashore,
+    status,
+    surfaced,
+    guns_manned,
+    watch_below,
+    engine_moved,
+    guns_firing,
+    repairing,
+    torpedoes [vec UnitId(0)],
+    hit [vec UnitId(0)],
+    last_refusal [option CrewRefusal::CompartmentFull],
+    full,
+});
 
 impl Persist for CrewState {
     fn save(&self, s: &mut DocSection, key: &str) {
@@ -330,6 +271,24 @@ mod tests {
         let mut state_b = CrewState::default();
         state_b.rows = vec![None, Some(Box::new(crew(1)))];
         assert_eq!(round_trip(&state_a, &mut state_b).unwrap(), None);
+    }
+
+    #[test]
+    fn refusals_save_by_name() {
+        let mut s = DocSection::new("t");
+        for (i, r) in UNIT_REFUSALS
+            .into_iter()
+            .chain([CrewRefusal::ShallowCrashDive { under_keel: 12 }])
+            .enumerate()
+        {
+            let key = i.to_string();
+            r.save(&mut s, &key);
+            let mut back = CrewRefusal::CompartmentFull;
+            back.load(&s, &key).unwrap();
+            assert_eq!(back, r);
+        }
+        assert_eq!(s.get("5"), Some("Submerged"));
+        assert_eq!(s.get("16"), Some("ShallowCrashDive:12"));
     }
 
     #[test]

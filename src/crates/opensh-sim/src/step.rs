@@ -39,13 +39,16 @@ pub fn step_probed<P: StepProbe>(
     probe: &mut P,
 ) {
     let first = events.len();
+    // Flags changed on `units` between ticks are seen from here on.
+    state.refresh_player();
     // The weather first: the light, the sea and the sensors read it.
     crate::weather::update(state, events);
     probe.after("weather");
     // The light of the hour first: the escorts' night tactics read it as well as the sensors.
     sensors::daylight::update(state);
     probe.after("daylight");
-    let mut all: Vec<Order> = orders.to_vec();
+    let mut all = std::mem::take(&mut state.scratch.orders);
+    crate::scratch::refill(&mut all, orders.iter().copied());
     ai::update(state, &mut all, events);
     crate::convoy::orders(state, &mut all, events);
     asw::orders(state, &mut all, events);
@@ -71,6 +74,7 @@ pub fn step_probed<P: StepProbe>(
             let _ = crew::apply_command(state, order.unit, command);
         }
     }
+    state.scratch.orders = all;
     probe.after("orders");
     physics::update(state, events);
     probe.after("physics");
@@ -92,7 +96,7 @@ pub fn step_probed<P: StepProbe>(
     probe.after("searchlights");
     asw::update(state, events);
     probe.after("asw");
-    crate::convoy::update(state, events);
+    crate::convoy::update(state, first, events);
     probe.after("convoy");
     damage::update(state, events);
     probe.after("damage");

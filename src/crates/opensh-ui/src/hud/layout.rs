@@ -64,12 +64,42 @@ fn show(st: &mut UiState, id: Option<ItemId>, on: bool) {
     }
 }
 
-/// Sets a readout's text, orange while the value is changing (observed).
-fn readout(st: &mut UiState, id: Option<ItemId>, text: String, moving: bool) {
+/// What the strip's texts were last made from, so each is formatted only when its value
+/// changed: the value of each readout (as bits) and the message log's revision.
+#[derive(Debug, Default)]
+pub(super) struct Shown {
+    values: HashMap<ItemId, u64>,
+    log: Option<u64>,
+}
+
+impl Shown {
+    /// Records `value` for `id`; whether it differs from the last one.
+    fn changed(&mut self, id: ItemId, value: u64) -> bool {
+        self.values.insert(id, value) != Some(value)
+    }
+}
+
+/// Sets a readout's text (made by `text` only when `value` changed), orange while the
+/// value is changing (observed).
+fn readout(
+    st: &mut UiState,
+    shown: &mut Shown,
+    id: Option<ItemId>,
+    value: u64,
+    text: impl FnOnce() -> String,
+    moving: bool,
+) {
     if let Some(id) = id {
-        st.set_text(id, text);
+        if shown.changed(id, value) {
+            st.set_text(id, text());
+        }
         st.set_text_highlight(id, moving.then_some((0, ORANGE)));
     }
+}
+
+/// The bits of a readout's value.
+fn bits(v: f32) -> u64 {
+    u64::from(v.to_bits())
 }
 
 impl Hud {
@@ -138,35 +168,48 @@ impl Hud {
     /// stealth meter or visibility report, message log and the dials' needles.
     pub(super) fn update_readouts(&mut self, ui: &Ui, model: &HudModel) {
         let st = &mut self.state;
+        let shown = &mut self.shown;
         let it = &self.items;
         let target_speed = model.ordered_speed;
+        let speed = model.speed.abs();
         readout(
             st,
+            shown,
             it.knots,
-            format("%.0f", &[Arg::Float(f64::from(model.speed.abs()))]),
+            bits(speed),
+            || format("%.0f", &[Arg::Float(f64::from(speed))]),
             target_speed.is_some_and(|t| (t - model.speed).abs() > 0.5),
         );
+        let rudder = model.rudder.abs();
         readout(
             st,
+            shown,
             it.degrees,
-            format("%.0f", &[Arg::Float(f64::from(model.rudder.abs()))]),
+            bits(rudder),
+            || format("%.0f", &[Arg::Float(f64::from(rudder))]),
             model
                 .ordered_course
                 .is_some_and(|c| angle_diff(c, model.heading).abs() > 1.0),
         );
         if let Some(side) = it.side {
-            let id = if model.rudder > 0.5 {
-                STARBOARD_STRING
-            } else {
-                PORT_STRING
-            };
-            let s = ui.strings.get(id).unwrap_or("");
-            st.set_text(side, crate::format::first_alternative(s).to_string());
+            let starboard = model.rudder > 0.5;
+            if shown.changed(side, u64::from(starboard)) {
+                let id = if starboard {
+                    STARBOARD_STRING
+                } else {
+                    PORT_STRING
+                };
+                let s = ui.strings.get(id).unwrap_or("");
+                st.set_text(side, crate::format::first_alternative(s).to_string());
+            }
         }
+        let depth = model.depth.max(0.0);
         readout(
             st,
+            shown,
             it.meters,
-            format("%.0f", &[Arg::Float(f64::from(model.depth.max(0.0)))]),
+            bits(depth),
+            || format("%.0f", &[Arg::Float(f64::from(depth))]),
             (model.ordered_depth - model.depth).abs() > 0.5,
         );
         if model.crush_warning()
@@ -176,26 +219,28 @@ impl Hud {
         }
         // Clock and compression.
         let minutes = (model.clock.rem_euclid(86_400.0) / 60.0) as i64;
+        let (hour, minute) = (minutes / 60, minutes % 60);
         readout(
             st,
+            shown,
             it.hour,
-            format("%02d", &[Arg::Int(minutes / 60)]),
+            hour as u64,
+            || format("%02d", &[Arg::Int(hour)]),
             false,
         );
         readout(
             st,
+            shown,
             it.minute,
-            format("%02d", &[Arg::Int(minutes % 60)]),
+            minute as u64,
+            || format("%02d", &[Arg::Int(minute)]),
             false,
         );
-        let x = if model.paused {
-            "0".to_string()
-        } else {
-            model.compression.to_string()
-        };
+        let x = if model.paused { 0 } else { model.compression };
         let red = model.paused || model.compression_limited;
-        readout(st, it.x_green, x.clone(), false);
-        readout(st, it.x_red, x, false);
+        for item in [it.x_green, it.x_red] {
+            readout(st, shown, item, u64::from(x), || x.to_string(), false);
+        }
         show(st, it.x_green, !red);
         show(st, it.x_red, red);
         // Silent running sign and stealth meter (levels listed loudest first).
@@ -215,8 +260,11 @@ impl Hud {
                 st.set_visible(s, i == level && !model.noise_meter_hidden);
             }
         }
-        // Message log.
-        if let Some(m) = it.messages {
+        // Message log (laid out again only on a new revision).
+        if let Some(m) = it.messages
+            && shown.log != Some(model.log.revision())
+        {
+            shown.log = Some(model.log.revision());
             let id = ui.tree.layout.items[m].id;
             let text: Vec<String> = model.log.iter().map(log_line).collect();
             let newest = text.len().saturating_sub(1);

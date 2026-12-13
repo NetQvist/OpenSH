@@ -20,7 +20,7 @@ use opensh_ui::Ui;
 use opensh_ui::draw::{DrawCmd, DrawList};
 use opensh_ui::placement::Viewport;
 use opensh_ui::state::UiState;
-use opensh_ui::tree::Rect;
+use opensh_ui::tree::{NodeIndex, Rect};
 
 /// The layout page of the window (`Page event camera`), its picture group and button.
 pub const PAGE: &str = "event camera";
@@ -126,6 +126,9 @@ pub struct EventCam {
     follow: Option<Follow>,
     /// The followed torpedo's last pose (mission frame position, heading).
     last: Option<(DVec3, f64)>,
+    /// The window's layout nodes, found when the window opened on the torpedo (`None`
+    /// inside: the layout has no window).
+    nodes: Option<(UnitId, Option<WindowNodes>)>,
 }
 
 impl EventCam {
@@ -307,6 +310,21 @@ impl EventCam {
         }
     }
 
+    /// The window drawn from `ui`'s layout for a `width`×`height` screen, its layout nodes
+    /// found once per followed torpedo. `None` while closed or without the page.
+    pub fn window(&mut self, ui: &mut Ui, width: u32, height: u32) -> Option<WindowLayout> {
+        let torpedo = self.follow.filter(|_| self.enabled)?.torpedo;
+        let nodes = match self.nodes {
+            Some((t, nodes)) if t == torpedo => nodes,
+            _ => {
+                let nodes = WindowNodes::find(ui);
+                self.nodes = Some((torpedo, nodes));
+                nodes
+            }
+        };
+        nodes?.draw(ui, width, height)
+    }
+
     /// The camera for the frame at simulation time `time`: `poses` are the frame's unit
     /// poses, `origin` the render origin, `sea` the sea surface height at (x, z) of the
     /// mission frame. `None` while closed or when the torpedo has no pose.
@@ -358,21 +376,47 @@ pub struct WindowLayout {
     pub close: Option<Rect>,
 }
 
-impl WindowLayout {
-    /// Draws the layout's event camera page for a `width`×`height` screen.
-    pub fn draw(ui: &mut Ui, width: u32, height: u32) -> Option<WindowLayout> {
+/// The layout nodes of the window ([`PAGE`], [`GROUP`] and its items), found by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowNodes {
+    page: NodeIndex,
+    hud: Option<NodeIndex>,
+    group: NodeIndex,
+    close: Option<NodeIndex>,
+    border: Option<NodeIndex>,
+}
+
+impl WindowNodes {
+    /// The window's nodes in `ui`'s layout (`None` without the page or its group).
+    pub fn find(ui: &Ui) -> Option<WindowNodes> {
         let page = ui.tree.find_page(PAGE)?;
+        let group = opensh_ui::hud::find::node(&ui.tree, page, GROUP)?;
+        Some(WindowNodes {
+            page,
+            hud: ui.tree.find_page(HUD_PAGE),
+            group,
+            close: opensh_ui::hud::find::node(&ui.tree, group, CLOSE),
+            border: opensh_ui::hud::find::node(&ui.tree, group, BORDER),
+        })
+    }
+
+    /// Draws the window for a `width`×`height` screen.
+    pub fn draw(self, ui: &mut Ui, width: u32, height: u32) -> Option<WindowLayout> {
+        let WindowNodes {
+            page,
+            hud,
+            group,
+            close,
+            border,
+        } = self;
         // The window is a piece of the HUD: its page is authored on the HUD's canvas. The
         // mods rebuilt it next to their 1920x1080 HUD without a wide item, so the per-page
         // rule leaves it on the stock canvas, where OAE's frame and button run off the top
         // (y-up tops 883 and 872 on a 768-high canvas).
-        if let Some(hud) = ui.tree.find_page(HUD_PAGE) {
+        if let Some(hud) = hud {
             let canvas = ui.tree.canvas(hud);
             ui.tree.set_canvas(page, canvas);
         }
-        let group = opensh_ui::hud::find::node(&ui.tree, page, GROUP)?;
-        let close = opensh_ui::hud::find::node(&ui.tree, group, CLOSE);
-        let border = opensh_ui::hud::find::node(&ui.tree, group, BORDER);
         let list = ui.draw(
             &[page],
             Viewport::new(width, height),
@@ -396,6 +440,14 @@ impl WindowLayout {
             picture,
             close,
         })
+    }
+}
+
+impl WindowLayout {
+    /// Draws the layout's event camera page for a `width`×`height` screen (finding its
+    /// nodes by name; [`EventCam::window`] finds them once per torpedo).
+    pub fn draw(ui: &mut Ui, width: u32, height: u32) -> Option<WindowLayout> {
+        WindowNodes::find(ui)?.draw(ui, width, height)
     }
 
     /// The picture's size in whole pixels (at least 1×1).

@@ -80,10 +80,7 @@ impl DoorRig {
 impl World {
     /// The tube doors of a unit's model (empty without a model or doors).
     pub fn door_rigs(&self, unit: &UnitView) -> &[DoorRig] {
-        match self.models.get(&unit.model) {
-            Some(Some(m)) => &m.doors,
-            _ => &[],
-        }
+        self.loaded(unit).map_or(&[], |m| &m.doors)
     }
 
     /// Tube `tube`'s mouth and the way its torpedo leaves (model space), if the unit's

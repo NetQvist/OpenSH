@@ -5,29 +5,17 @@
 //! roots are resolved against `src/`); run with
 //! `cargo test -p opensh --release --test real_hud -- --ignored --nocapture`.
 
-use std::path::PathBuf;
-
 use opensh::game_hud::{self, GameHud, HudContext, HudOp};
 use opensh::script::ScriptEntry;
 use opensh::session::{Session, load_scenario, open_vfs};
 use opensh::view::View;
 use opensh_sim::{EngineOrder, Snapshot, TICKS_PER_SECOND};
+use opensh_testkit::stock_root;
 use opensh_ui::hud::{DialKind, HudCommand, Station, Telegraph, telegraph_value};
 use opensh_ui::screens::Input;
 
 const W: u32 = 1920;
 const H: u32 = 1080;
-
-fn data_root() -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
-}
 
 struct Run {
     session: Session,
@@ -40,6 +28,11 @@ impl Run {
     /// Fills and draws the HUD from the session's current state.
     fn frame(&mut self) {
         let snap = Snapshot::capture(&self.session.state);
+        let log_lines = self
+            .ghud
+            .log_lines
+            .of(&self.session.log, &self.session.info)
+            .clone();
         let model = game_hud::model(&HudContext {
             snapshot: &snap,
             info: &self.session.info,
@@ -51,15 +44,16 @@ impl Run {
             fire: &self.session.fire,
             attack: &self.session.attack,
             log: &self.session.log,
+            log_lines: &log_lines,
             night: false,
             chronometer: 0.0,
             orders: None,
             book: &self.ghud.book,
-            captains_log: &[],
-            radio: &[],
+            captains_log: &Default::default(),
+            radio: &Default::default(),
             guns: &[],
         });
-        self.ghud.frame(&model, W, H);
+        self.ghud.frame(model, W, H);
     }
 
     /// Feeds inputs; the HUD commands they produced.
@@ -104,7 +98,7 @@ impl Run {
 #[test]
 #[ignore]
 fn real_hud_slice_telegraph_and_depth() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };

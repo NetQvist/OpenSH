@@ -55,6 +55,20 @@ Contacts gained and lost over the run are unchanged in every set (stock 1837/288
   every pair is in sight, so the re-check carries most of the gain.
 - **Acoustic sensors:** pairs beyond the set's own maximum range skip the exact geometry;
   no set is cloned per tick; target velocities once per tick. Exact.
+- **Per-tick allocations:** the systems' per-unit lists (visual and acoustic terms, the
+  tick's orders, the warning receivers' emitters, a torpedo's targets, the shells landing,
+  a convoy's members on station) live in reusable buffers on the state
+  (`SimState::scratch`, not saved) instead of new `Vec`s each tick; gun target choice
+  filters lazily (no lists, no boxed closures); a torpedo borrows its class parameters;
+  radar sets are shared (`Arc`), warning receivers' bands and snorkel use are resolved
+  when the set is fitted; the player's boat is cached (`SimState::player`: kept by
+  `spawn`, refreshed at each tick's start and after a restore); the convoys' reactions
+  read only the tick's own events. Results are bit-identical (same events, same save
+  text, same snapshot over 30 minutes in all three sets). Counted with a counting
+  allocator on the stock convoy single mission with the boat surfaced, firing torpedoes and
+  guns (51 units): 154 → 51 allocations per tick; the harbour attack mission (34 units):
+  240 → 46. What remains is in systems not yet reworked: AI orders, escorts and depth
+  charges (`asw`), avoidance, collisions, damage, the AI alarm, supplies and crew.
 
 ## Who moves what
 - `physics`: ships and submarines (engines, rudder, speed, turning, depth, diving, pitch/roll).

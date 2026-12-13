@@ -6,40 +6,16 @@
 //! `OPENSH_DATA_GWX`. Run from `src/` with `cargo test -p opensh-sim --release --test
 //! real_merchants -- --ignored --nocapture`.
 
-use std::path::{Path, PathBuf};
-
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::physics::{KNOT, ShipParams};
 use opensh_sim::state::ClassParams;
 use opensh_sim::{
     Body, Command, Order, Side, SimState, TICKS_PER_SECOND, UnitClass, UnitKind, step,
 };
+use opensh_testkit::data_sets;
 use opensh_vfs::Vfs;
 
 const DT: f64 = 1.0 / TICKS_PER_SECOND as f64;
-
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 /// Every merchant class (cfg `UnitType` 100–105) of a set with a speed and a mass.
 fn merchants(vfs: &Vfs) -> Vec<(String, UnitClass, ShipParams)> {

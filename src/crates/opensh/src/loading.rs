@@ -17,8 +17,6 @@
 
 use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::tga;
-use std::collections::BTreeMap;
-use std::sync::Mutex;
 
 use opensh_ui::Ui;
 use opensh_ui::assets::{Texture, TextureId};
@@ -40,8 +38,15 @@ const BAR: Bar = (59.0, 690.0, 555.0, 14.0);
 /// A bar rectangle (x, y, w, h) in texels of the 1024×768 canvas.
 pub type Bar = (f32, f32, f32, f32);
 
-/// Frames found so far, by picture path (`None`: the picture has none).
-static FRAMES: Mutex<BTreeMap<String, Option<Bar>>> = Mutex::new(BTreeMap::new());
+/// A loaded loading picture: its texture and the bar frame found in its pixels (once, when
+/// the picture is loaded).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Picture {
+    /// The picture's texture.
+    pub texture: TextureId,
+    /// The bar's rectangle on the 1024x768 canvas ([`detect_frame`], else the stock [`BAR`]).
+    pub bar: Bar,
+}
 
 /// Luma (0..255) of an RGBA pixel.
 fn luma(px: &[u8]) -> u32 {
@@ -164,18 +169,6 @@ fn detect_pass(rgba: &[u8], width: u32, height: u32, bridge: bool) -> Option<Bar
     best.map(|b| b.2)
 }
 
-/// The bar of a texture: detected once per picture path, else the stock [`BAR`].
-fn bar_of(t: &Texture) -> Bar {
-    let mut cache = FRAMES.lock().unwrap_or_else(|e| e.into_inner());
-    cache
-        .entry(t.path.clone())
-        .or_insert_with(|| {
-            let l0 = &t.levels[0];
-            detect_frame(&l0.pixels, l0.width, l0.height)
-        })
-        .unwrap_or(BAR)
-}
-
 /// Fill colour (ours: the observed dark red, by eye).
 const FILL: [u8; 4] = [122, 18, 14, 255];
 
@@ -201,7 +194,7 @@ pub fn picture_for(vfs: &Vfs, mission: Option<&str>) -> Option<String> {
 /// Loads a loading picture as an opaque texture: the 16-bit pictures carry a one-bit
 /// alpha channel that is clear everywhere (stock `SingleMissions.tga`, `museum.tga`), so
 /// alpha is ignored (ours). `None` (logged) when it does not load.
-pub fn load_picture(ui: &mut Ui, path: &str) -> Option<TextureId> {
+pub fn load_picture(ui: &mut Ui, path: &str) -> Option<Picture> {
     let image = ui
         .vfs
         .read(path)
@@ -212,8 +205,12 @@ pub fn load_picture(ui: &mut Ui, path: &str) -> Option<TextureId> {
             for px in img.rgba.chunks_exact_mut(4) {
                 px[3] = 255;
             }
+            let bar = detect_frame(&img.rgba, img.width, img.height).unwrap_or(BAR);
             let texture = Texture::from_rgba(path, img.width, img.height, img.rgba);
-            Some(ui.textures.insert(texture))
+            Some(Picture {
+                texture: ui.textures.insert(texture),
+                bar,
+            })
         }
         Err(e) => {
             tracing::warn!(path, error = %e, "loading picture not loaded");
@@ -229,9 +226,9 @@ pub fn picture_rect(w: f32, h: f32) -> Rect {
     Rect::new((w - pw) * 0.5, (h - ph) * 0.5, pw, ph)
 }
 
-/// The loading screen: `picture` (a texture from [`load_picture`]; black without one) and
+/// The loading screen: `picture` (from [`load_picture`]; black without one) and
 /// the bar at `progress` (0..1), for a `w`×`h` screen.
-pub fn draw(ui: &Ui, picture: Option<TextureId>, progress: f32, (w, h): (u32, u32)) -> DrawList {
+pub fn draw(ui: &Ui, picture: Option<Picture>, progress: f32, (w, h): (u32, u32)) -> DrawList {
     let (w, h) = (w as f32, h as f32);
     let page = picture_rect(w, h);
     let mut bar = BAR;
@@ -240,11 +237,14 @@ pub fn draw(ui: &Ui, picture: Option<TextureId>, progress: f32, (w, h): (u32, u3
         dst: Rect::new(0.0, 0.0, w, h),
         color: [0, 0, 0, 255],
     });
-    if let Some(id) = picture
+    if let Some(Picture {
+        texture: id,
+        bar: found,
+    }) = picture
         && let Some(t) = ui.textures.get(id)
     {
         // The screen is the top 4:3 part of the texture.
-        bar = bar_of(t);
+        bar = found;
         let (tw, th) = (t.width() as f32, t.height() as f32);
         list.cmds.push(DrawCmd::Image {
             texture: id,

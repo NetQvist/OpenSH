@@ -19,6 +19,7 @@ anyhow.workspace = true
 clap.workspace = true
 opensh-app.workspace = true
 opensh-sim.workspace = true
+opensh-testkit.workspace = true
 winit.workspace = true
 
 [lints]

@@ -1,8 +1,6 @@
 //! Game sound on the stock data (`#[ignore]`, `OPENSH_DATA`; relative roots are resolved
 //! against `src/`).
 
-use std::path::PathBuf;
-
 use opensh::audio::{AudioOptions, GameAudio, Output};
 use opensh::events::EventLog;
 use opensh::session::{Session, load_scenario, open_vfs};
@@ -11,26 +9,16 @@ use opensh::view::View;
 use opensh::{script, sea};
 use opensh_audio::PcmBuffer;
 use opensh_sim::{SimEvent, SimEventKind, Snapshot};
+use opensh_testkit::stock_root;
 
 /// Sample rate of the test renders (lower than the game's to keep them light).
 const RATE: u32 = 22_050;
-
-fn data_root() -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
-}
 
 /// Every unit and boat `.dsd` parses; the scenario units' sources are printed.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_audio_unit_sounds() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
@@ -118,7 +106,7 @@ fn level(b: &PcmBuffer, from: f64, to: f64) -> (f64, f64) {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_audio_slice_render() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
@@ -142,7 +130,7 @@ fn real_audio_slice_render() {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_audio_escort_depth_charges() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
@@ -180,7 +168,7 @@ fn real_audio_escort_depth_charges() {
 #[ignore = "needs OPENSH_DATA"]
 fn real_audio_music_situations() {
     use opensh_audio::music::Situation;
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };

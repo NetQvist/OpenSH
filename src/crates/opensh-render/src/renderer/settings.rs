@@ -1,0 +1,264 @@
+//! Quality settings and looks of the renderer: shadows, bloom, exposure, ocean, terrain,
+//! effects and weather settings, sprites and cloud maps, GPU timing and frame counters.
+
+use super::*;
+
+impl Renderer {
+    /// Sun shadow settings in use (clamped to what is supported).
+    pub fn shadow_settings(&self) -> ShadowSettings {
+        self.shadow.settings()
+    }
+
+    /// Changes the sun shadow quality; reallocates the shadow map when its size or cascade
+    /// count changes.
+    pub fn set_shadow_settings(&mut self, settings: ShadowSettings) {
+        if self.shadow.set_settings(&self.ctx.device, settings) {
+            self.rebuild_frame_bind_group();
+        }
+    }
+
+    pub(super) fn rebuild_frame_bind_group(&mut self) {
+        self.frame_bind_group = Self::frame_bind_group(
+            &self.ctx.device,
+            self.forward.frame_layout(),
+            &self.frame_buffer,
+            &self.shadow,
+            &self.sky_luts,
+            (&self.cloud_map, &self.cloud_sampler),
+        );
+    }
+
+    pub(super) fn frame_bind_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        frame_buffer: &wgpu::Buffer,
+        shadow: &ShadowPass,
+        sky: &SkyLuts,
+        (clouds, cloud_sampler): (&wgpu::TextureView, &wgpu::Sampler),
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("frame"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(shadow.array_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(shadow.sampler()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&sky.transmittance),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&sky.multi_scattering),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&sky.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(clouds),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(cloud_sampler),
+                },
+            ],
+        })
+    }
+
+    /// Bloom settings in use.
+    pub fn bloom_settings(&self) -> BloomSettings {
+        self.bloom
+    }
+
+    /// Changes the bloom; the chain is rebuilt on the next frame when its level count
+    /// changes.
+    pub fn set_bloom_settings(&mut self, settings: BloomSettings) {
+        self.bloom = settings;
+    }
+
+    /// Blurs the 3D scene (not the interface layer or overlay) by this radius in pixels
+    /// (0 = off): the periscope view in motion.
+    pub fn set_scene_blur(&mut self, radius: f32) {
+        self.scene_blur = radius.max(0.0);
+    }
+
+    /// Exposure settings in use (sanitized; `Manual` if auto-exposure is unsupported).
+    pub fn exposure_settings(&self) -> ExposureSettings {
+        self.exposure
+    }
+
+    /// Changes the exposure control (default: [`ExposureSettings::default`], auto). Without
+    /// compute shaders on the adapter, auto falls back to manual with a warning. Switching
+    /// the mode forgets the adapted exposure (the next auto frame snaps).
+    pub fn set_exposure_settings(&mut self, settings: ExposureSettings) {
+        let mut s = settings.sanitized();
+        if s.is_auto() && !self.exposure_pass.supported() {
+            tracing::warn!("auto-exposure needs compute shaders; using manual exposure");
+            s.mode = crate::exposure::ExposureMode::Manual;
+        }
+        if s.mode != self.exposure.mode {
+            self.exposure_pass.reset(&self.ctx.queue);
+        }
+        self.exposure = s;
+    }
+
+    /// Forgets the adapted exposure, so the next auto frame snaps to its target (after a
+    /// cut or a scene change).
+    pub fn reset_exposure(&mut self) {
+        self.exposure_pass.reset(&self.ctx.queue);
+    }
+
+    /// The auto-exposure state after the last frame (blocking GPU readback: for tests and
+    /// tools, not per frame). `None` in manual mode or before the first auto frame.
+    pub fn read_exposure(&self) -> Result<Option<ExposureReading>, RenderError> {
+        if !self.exposure.is_auto() {
+            return Ok(None);
+        }
+        self.exposure_pass.read(&self.ctx.device, &self.ctx.queue)
+    }
+
+    /// Ocean quality in use.
+    pub fn ocean_settings(&self) -> OceanSettings {
+        self.ocean.settings()
+    }
+
+    /// Changes the ocean quality (clamped; the grid is rebuilt on the next frame).
+    pub fn set_ocean_settings(&mut self, settings: OceanSettings) {
+        self.ocean.set_settings(settings);
+    }
+
+    /// Water colours and reflectance in use.
+    pub fn water_look(&self) -> WaterLook {
+        self.ocean.look()
+    }
+
+    /// Sets the sea's colours and reflectance (clamped; `documentation/rendering/ocean.md`,
+    /// "Ocean", "Water look"); kept until changed. The game sets them from the data's
+    /// environment tables as the sun moves.
+    pub fn set_water_look(&mut self, look: WaterLook) {
+        self.ocean.set_look(look);
+    }
+
+    /// Texel format of the ocean grids on the GPU (`Rgba32Float` when the adapter filters
+    /// it, else `Rgba16Float`).
+    pub fn ocean_texture_format(&self) -> wgpu::TextureFormat {
+        self.ocean.texture_format()
+    }
+
+    /// Sets the terrain's ground textures and type table (replaces the flat default).
+    pub fn set_terrain_look(&mut self, look: &TerrainLook) -> Result<(), RenderError> {
+        self.terrain
+            .set_look(&self.ctx.device, &self.ctx.queue, look)
+            .map_err(RenderError::from)
+    }
+
+    /// Terrain quality in use.
+    pub fn terrain_settings(&self) -> TerrainSettings {
+        self.terrain.settings()
+    }
+
+    /// Changes the terrain quality (clamped).
+    pub fn set_terrain_settings(&mut self, settings: TerrainSettings) {
+        self.terrain.set_settings(&self.ctx.queue, settings);
+    }
+
+    /// Effects quality in use.
+    pub fn effects_settings(&self) -> EffectsSettings {
+        self.effects_settings
+    }
+
+    /// Changes the effects quality (clamped). [`EffectsSettings::OFF`] draws frames exactly
+    /// as without effects.
+    pub fn set_effects_settings(&mut self, settings: EffectsSettings) {
+        self.effects_settings = settings.sanitized();
+    }
+
+    /// Replaces a particle sprite with a texture (e.g. the data's smoke, flame or bubble
+    /// textures; any size, resampled to 128²), `mode` telling how its pixels give the
+    /// coverage; `None` restores the procedural sprite.
+    pub fn set_effect_sprite(
+        &mut self,
+        sprite: EffectSprite,
+        texture: Option<(&TextureData, SpriteAlpha)>,
+    ) {
+        let pixels = texture.map(|(t, mode)| {
+            crate::effects::sprites::sprite_from_texture(t.width, t.height, &t.pixels, mode)
+        });
+        self.effects_pass
+            .set_sprite(&self.ctx.queue, sprite.layer(), pixels.as_deref());
+    }
+
+    /// Replaces the foam pattern of wakes with a texture (e.g. a foam texture from the
+    /// user's data; it tiles about every 9 m and the mean of RGB × alpha is the pattern), or
+    /// with `None` restores the procedural one.
+    pub fn set_wake_foam_texture(
+        &mut self,
+        texture: Option<&TextureData>,
+    ) -> Result<(), RenderError> {
+        self.ocean
+            .set_foam_texture(&self.ctx.device, &self.ctx.queue, texture)
+            .map_err(RenderError::from)
+    }
+
+    /// Weather quality in use.
+    pub fn weather_settings(&self) -> WeatherSettings {
+        self.weather.settings
+    }
+
+    /// Changes the weather quality (clamped).
+    pub fn set_weather_settings(&mut self, settings: WeatherSettings) {
+        self.weather.set_settings(settings);
+    }
+
+    /// Replaces the procedural cloud map with one built from the data's cloud textures
+    /// (`weather::cloud_map`: the broken-cloud texture's alpha is the density, the
+    /// overcast one's brightness the detail); `None` for either keeps that part procedural.
+    pub fn set_cloud_textures(
+        &mut self,
+        broken: Option<&TextureData>,
+        overcast: Option<&TextureData>,
+    ) -> Result<(), RenderError> {
+        for t in [broken, overcast].into_iter().flatten() {
+            t.validate()?;
+        }
+        self.cloud_map = Self::upload_data_texture_view(&self.ctx, &cloud_map(broken, overcast));
+        self.rebuild_frame_bind_group();
+        Ok(())
+    }
+
+    /// Bloom chain levels for an output size under the current settings (0 = off).
+    pub(super) fn bloom_levels(&self, width: u32, height: u32) -> u32 {
+        if self.bloom.enabled() {
+            chain_levels(width, height, self.bloom.levels)
+        } else {
+            0
+        }
+    }
+
+    /// Counters of the last frame.
+    pub fn last_frame_stats(&self) -> FrameStats {
+        self.stats
+    }
+
+    /// Turns GPU timing of the main frame's passes on or off (`gpu_timer`); `false` when
+    /// asked on but the device has no timestamp queries (nothing is timed then).
+    pub fn set_gpu_timing(&mut self, on: bool) -> bool {
+        self.gpu_timer.enable(&self.ctx.device, &self.ctx.queue, on)
+    }
+
+    /// The newest GPU pass times (a frame or two old), while GPU timing is on.
+    pub fn gpu_times(&self) -> Option<crate::gpu_timer::GpuTimes> {
+        self.gpu_timer.latest().filter(|_| self.gpu_timer.enabled())
+    }
+}

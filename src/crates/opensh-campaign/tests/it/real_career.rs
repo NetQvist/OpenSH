@@ -4,7 +4,6 @@
 //! `cargo test --release -p opensh-campaign --test real_career -- --ignored --nocapture`.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 use opensh_campaign::career::{CareerData, PatrolTracker};
 use opensh_campaign::flotilla::year_month;
@@ -12,31 +11,8 @@ use opensh_campaign::grid::GridSquare;
 use opensh_campaign::radio::{RadioSchedule, load_messages};
 use opensh_campaign::save;
 use opensh_campaign::time::CampaignTime;
-use opensh_vfs::Vfs;
+use opensh_testkit::data_sets;
 use opensh_world::overview::ReliefOverview;
-
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 /// Sea level in the relief byte scale (`notes/formats/raw.md`).
 const SEA_LEVEL: u8 = 46;

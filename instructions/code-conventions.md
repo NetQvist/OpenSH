@@ -45,6 +45,9 @@ Existing oversized files are split by the structure refactor; do not add to them
   no locks on hot paths; anything stateful has a single owner thread; no global mutable
   state. Results must not depend on thread count.
 - Every long-lived cache is capped by bytes, not counts (`lru::ByteLru`).
+- Per-frame models are handed over by value (`Hud::update(ui, model)`), not cloned; parts
+  that rarely change are shared between frames (`SharedList`: a pointer plus a revision)
+  and their text is formatted again only when the revision or value changed.
 - Prefer current stable Rust features (let-chains, `impl Trait` in return position, edition
   2024 idioms) and the standard library over extra dependencies.
 
@@ -65,4 +68,8 @@ Existing oversized files are split by the structure refactor; do not add to them
   conversion, streaming, the simulation step, rendering a frame. Pick algorithms and data
   layouts with that in mind from the start.
 - Don't micro-optimise unmeasured code; measure first (timings, a profiler), then optimise.
+- Per-frame and per-publish work does not allocate in a steady state: keep working lists in
+  a scratch struct and clear them (`opensh-render` `FrameScratch`), refill owned copies of
+  inputs in place (`refill`), and share data that changes rarely by `Arc` (a snapshot's unit
+  texts, the career board's radio log) instead of cloning it each time.
 - Measured costs and timing tests: `test-speed.md`.

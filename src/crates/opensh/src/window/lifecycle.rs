@@ -235,7 +235,7 @@ impl Game {
                 .as_ref()
                 .and_then(|p| snap.units.get(p.id.index()))
             {
-                self.view.set_eyes(&self.scene.world.shape(boat));
+                self.view.set_eyes(self.scene.world.shape(boat));
             }
             // The first frame shows the sea, not an empty horizon.
             self.scene

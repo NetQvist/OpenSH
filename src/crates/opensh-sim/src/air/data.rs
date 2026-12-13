@@ -29,7 +29,7 @@ use opensh_formats::text::decode_cp1252;
 use opensh_vfs::Vfs;
 
 use crate::asw::DepthChargeParams;
-use crate::guns::data::{AmmoDamage, GunLibrary, f, tree};
+use crate::guns::data::{AmmoDamage, GunLibrary, tree};
 use crate::physics::KNOT;
 
 /// Cruising speed as a share of the maximum speed (*historical*: patrol aircraft cruised
@@ -206,7 +206,7 @@ pub fn load(vfs: &Vfs, ini: &Ini, unit: &Section, stem: &str) -> AircraftParams 
             .filter(|c| c.class == "cmdr_AIAirplane")
             .find_map(tree)
     {
-        if let Some(h) = f(&t, "min_height").filter(|h| *h > 0.0) {
+        if let Some(h) = t.number("min_height").filter(|h| *h > 0.0) {
             p.min_height = h;
         }
         p.level_bomber = t
@@ -222,7 +222,7 @@ pub fn load(vfs: &Vfs, ini: &Ini, unit: &Section, stem: &str) -> AircraftParams 
             .iter()
             .filter(|c| c.class == "ColisionableObject")
             .filter_map(tree)
-            .filter_map(|t| f(&t, "Hit_Points"))
+            .filter_map(|t| t.number("Hit_Points"))
             .fold(0.0, f64::max);
         if hp > 0.0 {
             p.hit_points = hp;
@@ -365,7 +365,7 @@ impl AirLibrary {
                     continue;
                 };
                 let d = StoreParams::stock_air_depth_charge().charge;
-                let g = |k: &str| f(&t, &format!("amun_DepthCharge.{k}"));
+                let g = |k: &str| t.number(&format!("amun_DepthCharge.{k}"));
                 let charge = DepthChargeParams {
                     name: name.to_string(),
                     fall_speed: g("fall_speed").filter(|v| *v > 0.0).unwrap_or(d.fall_speed),
@@ -402,7 +402,7 @@ impl AirLibrary {
                 if t.get("Type").and_then(Value::as_i32) != Some(1) {
                     continue;
                 }
-                let Some(max_range) = f(&t, "MaxRange").filter(|r| *r > 0.0) else {
+                let Some(max_range) = t.number("MaxRange").filter(|r| *r > 0.0) else {
                     continue;
                 };
                 lib.radars.insert(
@@ -410,7 +410,7 @@ impl AirLibrary {
                     RadarSet {
                         name: name.to_string(),
                         max_range,
-                        min_surface: f(&t, "MinSurface").unwrap_or(0.0),
+                        min_surface: t.number("MinSurface").unwrap_or(0.0),
                     },
                 );
             }

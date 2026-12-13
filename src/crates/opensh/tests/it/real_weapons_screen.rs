@@ -72,7 +72,7 @@ fn real_weapons_screen_slice_boat() {
             weapons: Some(w.clone()),
             ..Default::default()
         };
-        hud.update(&ui, &model);
+        hud.update(&ui, model.clone());
         let list = hud.draw(&mut ui, opensh_ui::placement::Viewport::new(1024, 768));
         let drawn = |name: &str| {
             let id = hud.item_named(&ui, name);

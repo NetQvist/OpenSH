@@ -14,7 +14,7 @@ such file; the keys read as the highest compression per situation, Likely;
 
 | Reason | When | Max |
 |--------|------|----:|
-| `EnemyContact { target }` | the player gains a contact on a non-Axis unit | 8 *(data: `EnemyDetected=8`)* |
+| `EnemyContact { target }` | the player gains a contact on a unit of another side than the boat's | 8 *(data: `EnemyDetected=8`)* |
 | `Damaged` | the player's boat is damaged | 1 *(data: `CriticalDamage=1`, applied to any damage: guess)* |
 | `Explosion { distance }` | an explosion within 2000 m *(guess)* | 1 *(guess)* |
 | `TorpedoLaunched { shooter, torpedo }` | another unit fires within 5000 m *(guess: hydrophone distance)* | 1 *(guess)* |

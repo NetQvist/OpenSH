@@ -64,7 +64,7 @@ pub struct Parts<'a> {
 impl Parts<'_> {
     /// The player's boat class (`SSTypeVIIC`), empty without a boat.
     fn class(&self) -> &str {
-        self.boat.map_or("", |b| b.class.as_str())
+        self.boat.map_or("", |b| &*b.class)
     }
 }
 

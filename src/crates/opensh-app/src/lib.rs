@@ -34,3 +34,5 @@ pub mod profile;
 pub mod scene;
 pub mod sea;
 pub mod sinking;
+pub mod textures;
+pub mod worker;

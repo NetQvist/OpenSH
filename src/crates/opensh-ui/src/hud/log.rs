@@ -102,7 +102,6 @@ impl Hud {
                 self.state.focus = None;
             }
         }
-        let model = self.model.clone();
-        self.update(ui, &model);
+        self.refresh(ui);
     }
 }

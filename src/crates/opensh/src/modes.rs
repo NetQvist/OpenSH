@@ -3,11 +3,12 @@
 //! drawn under the museum page). The screens themselves are in `opensh_ui::screens`
 //! (`academy`, `museum`); `documentation/game/README.md`, "Game modes".
 
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use glam::{DVec2, DVec3, Quat, Vec3};
 use opensh_app::scene::{UnitScene, load_unit_scene};
+use opensh_app::worker::{Done, LoadWorker};
 use opensh_assets::model::AssetCache;
 use opensh_assets::unit::UnitOptions;
 use opensh_render::camera::{DEFAULT_FOV_Y, Orbit};
@@ -92,19 +93,18 @@ type ModelRequest = (String, u32);
 type ModelReply = (ModelRequest, anyhow::Result<SceneDesc>);
 
 /// Loads the museum's scene ([`SceneStart`]: a mod pack's unit catalogue takes seconds)
-/// and models (a large one about a second) on threads of their own; the newest model
-/// request wins, older ones not started yet are skipped.
+/// on a thread of its own and the models (a large one about a second) on a
+/// [`LoadWorker`]; the newest model request wins, older ones not started yet are skipped.
 struct ModelLoader {
-    requests: Sender<ModelRequest>,
+    models: LoadWorker<ModelRequest>,
     replies: Receiver<ModelReply>,
     scene: Receiver<anyhow::Result<SceneStart>>,
 }
 
 impl ModelLoader {
-    /// Starts the thread on the data roots of `vfs` (it opens its own file system).
+    /// Starts the threads on the data roots of `vfs` (each opens its own file system).
     fn spawn(vfs: &Vfs) -> Option<Self> {
         let roots = vfs.roots().to_vec();
-        let (requests, inbox) = std::sync::mpsc::channel::<ModelRequest>();
         let (outbox, replies) = std::sync::mpsc::channel();
         let (scene_out, scene) = std::sync::mpsc::channel();
         // The scene on a thread of its own (the first model does not wait for it).
@@ -120,41 +120,36 @@ impl ModelLoader {
         if let Err(e) = scene_thread {
             tracing::warn!("museum: scene thread: {e}");
         }
-        let spawned = std::thread::Builder::new()
-            .name("museum-models".into())
-            .spawn(move || {
-                let vfs = match Vfs::new(roots) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        tracing::warn!("museum: opening the data: {e}");
-                        return;
-                    }
-                };
-                let mut cache = AssetCache::new();
-                while let Ok(mut request) = inbox.recv() {
-                    // Only the newest request matters.
-                    while let Ok(newer) = inbox.try_recv() {
-                        request = newer;
-                    }
-                    let options = UnitOptions {
-                        date: Some(request.1),
-                        ..UnitOptions::default()
-                    };
-                    let scene = load_unit_scene(&vfs, &mut cache, &request.0, &options)
-                        .map(|UnitScene { scene, .. }| scene);
-                    if outbox.send((request, scene)).is_err() {
-                        return;
-                    }
+        // The file system and cache open on the thread, at the first request.
+        let mut state: Option<(Vfs, AssetCache)> = None;
+        let models = LoadWorker::spawn(
+            "museum-models",
+            move |request: &ModelRequest| {
+                if state.is_none() {
+                    let vfs = Vfs::new(roots.clone())
+                        .map_err(|e| anyhow::anyhow!("opening the data: {e}"))?;
+                    state = Some((vfs, AssetCache::new()));
                 }
-            });
-        match spawned {
-            Ok(_) => Some(ModelLoader {
-                requests,
+                let (vfs, cache) = state.as_mut().expect("opened above");
+                let options = UnitOptions {
+                    date: Some(request.1),
+                    ..UnitOptions::default()
+                };
+                load_unit_scene(vfs, cache, &request.0, &options)
+                    .map(|UnitScene { scene, .. }| scene)
+            },
+            move |done: Done<SceneDesc, ModelRequest>| {
+                let _ = outbox.send((done.key, done.result));
+            },
+        );
+        match models {
+            Ok(models) => Some(ModelLoader {
+                models,
                 replies,
                 scene,
             }),
             Err(e) => {
-                tracing::warn!("museum: model thread: {e}");
+                tracing::warn!("museum: model thread: {e:#}");
                 None
             }
         }
@@ -221,9 +216,8 @@ impl MuseumView {
             return;
         }
         let request = (self.shown.model.clone(), self.shown.date);
-        if let Some(l) = &self.loader
-            && l.requests.send(request.clone()).is_ok()
-        {
+        if let Some(l) = &mut self.loader {
+            l.models.request(request.clone());
             self.pending = Some((self.shown.clone(), Instant::now()));
             return;
         }

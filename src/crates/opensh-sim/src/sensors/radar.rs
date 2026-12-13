@@ -6,6 +6,8 @@
 //! A radar that is on and working radiates: enemy warning receivers hear it
 //! (`sensors::warning::emitters`).
 
+use std::sync::Arc;
+
 use glam::DVec3;
 use opensh_core::angle::{angle_diff, bearing_of};
 use opensh_formats::ini::{Comments, Ini};
@@ -187,10 +189,11 @@ pub struct RadarView {
 
 #[derive(Debug, Clone, Default)]
 struct Row {
-    set: Option<ElectronicSet>,
+    /// The set (shared: read every tick while the row changes).
+    set: Option<Arc<ElectronicSet>>,
     /// A fixed forward set kept beside a rotating one (`Tuning::fixed_front_radar`); it
     /// shares the switch and the contacts, sweeping its own window.
-    front: Option<ElectronicSet>,
+    front: Option<Arc<ElectronicSet>>,
     front_phase: f64,
     front_beam: f64,
     on: bool,
@@ -222,7 +225,7 @@ impl RadarState {
     pub fn set_radar(&mut self, id: UnitId, set: Option<ElectronicSet>) {
         if let Some(r) = self.rows.get_mut(id.index()) {
             *r = Row {
-                set,
+                set: set.map(Arc::new),
                 ..Row::default()
             };
         }
@@ -232,19 +235,19 @@ impl RadarState {
     /// (`Tuning::fixed_front_radar`).
     pub fn set_front_radar(&mut self, id: UnitId, set: Option<ElectronicSet>) {
         if let Some(r) = self.rows.get_mut(id.index()) {
-            r.front = set;
+            r.front = set.map(Arc::new);
             r.front_phase = 0.0;
         }
     }
 
     /// The fixed forward set beside a unit's rotating radar, if any.
     pub fn front_radar(&self, id: UnitId) -> Option<&ElectronicSet> {
-        self.rows.get(id.index())?.front.as_ref()
+        self.rows.get(id.index())?.front.as_deref()
     }
 
     /// A unit's radar set.
     pub fn radar(&self, id: UnitId) -> Option<&ElectronicSet> {
-        self.rows.get(id.index())?.set.as_ref()
+        self.rows.get(id.index())?.set.as_deref()
     }
 
     /// Switched on.
@@ -569,12 +572,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 }
             }
         }
-        let alive_targets: Vec<bool> = state.units.iter().map(|u| u.alive).collect();
+        let units = &state.units;
         state.sensors.radar.rows[i].tracks.retain(|k| {
-            alive_targets
-                .get(k.target.index())
-                .copied()
-                .unwrap_or(false)
+            units.get(k.target.index()).is_some_and(|u| u.alive)
                 && (tick.0.saturating_sub(k.last_echo.0)) as f64 * DT <= decay
         });
     }

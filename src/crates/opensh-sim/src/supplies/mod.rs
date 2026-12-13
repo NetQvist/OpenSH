@@ -28,6 +28,7 @@ pub use atmosphere::{AirModel, Atmosphere};
 mod save;
 
 use crate::damage::BoatSystem;
+use crate::damage::equipment::EquipmentDef;
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::SubmarineParams;
 use crate::rng::{Stream, unit_random};
@@ -77,10 +78,75 @@ impl Default for Row {
     }
 }
 
+/// An equipment item supplies reads, by its `Basic.cfg` slot name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupplyItem {
+    /// The fuel tank ([`FUEL_TANK_SLOT`]).
+    FuelTank,
+    /// The compressor ([`COMPRESSOR_SLOT`]).
+    Compressor,
+}
+
+impl SupplyItem {
+    /// The item's slot name in `Basic.cfg` `[SUBMARINEn]`.
+    pub const fn slot_name(self) -> &'static str {
+        match self {
+            SupplyItem::FuelTank => FUEL_TANK_SLOT,
+            SupplyItem::Compressor => COMPRESSOR_SLOT,
+        }
+    }
+}
+
+/// A boat's [`SupplyItem`]s as equipment slots, found by name once (not saved): valid while
+/// the boat's equipment list keeps the length it was found in (a new fit re-finds them).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Items {
+    /// Length of the equipment list they were found in; `None` before.
+    of_len: Option<usize>,
+    fuel_tank: Option<u16>,
+    compressor: Option<u16>,
+}
+
+impl Items {
+    fn find(equipment: &[EquipmentDef]) -> Self {
+        let slot = |item: SupplyItem| {
+            equipment
+                .iter()
+                .find(|e| e.name.eq_ignore_ascii_case(item.slot_name()))
+                .map(|e| e.slot)
+        };
+        Items {
+            of_len: Some(equipment.len()),
+            fuel_tank: slot(SupplyItem::FuelTank),
+            compressor: slot(SupplyItem::Compressor),
+        }
+    }
+
+    fn slot(&self, item: SupplyItem) -> Option<u16> {
+        match item {
+            SupplyItem::FuelTank => self.fuel_tank,
+            SupplyItem::Compressor => self.compressor,
+        }
+    }
+}
+
 /// Supplies of every unit (rows made on first use; a unit without one is full).
 #[derive(Debug, Clone, Default)]
 pub struct SuppliesState {
     rows: Vec<Row>,
+    /// Each boat's [`SupplyItem`] slots (not saved).
+    items: ItemCache,
+}
+
+/// [`Items`] by unit index: derived from the boats' equipment, so left out of the state's
+/// debug text (which save checks compare).
+#[derive(Clone, Default)]
+struct ItemCache(Vec<Items>);
+
+impl std::fmt::Debug for ItemCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ItemCache")
+    }
 }
 
 impl SuppliesState {
@@ -171,25 +237,43 @@ pub fn view(state: &SimState, id: UnitId) -> Option<SuppliesView> {
         range,
         oxygen_reserve: row.air.reserve(model),
         on_bottles: row.air.on_bottles(model),
-        fuel_tank: item_health(state, id, FUEL_TANK_SLOT),
+        fuel_tank: item_health(state, id, SupplyItem::FuelTank),
         compressor: compressor_health(state, id),
     })
 }
 
-/// Health 0..1 of the boat's equipment item named `slot` (`Basic.cfg` slot name, case
-/// ignored); 1 if the boat has none.
-pub fn item_health(state: &SimState, id: UnitId, slot: &str) -> f64 {
-    state
-        .damage
-        .equipment(id)
-        .iter()
-        .find(|e| e.name.eq_ignore_ascii_case(slot))
-        .map_or(1.0, |e| state.damage.equipment_health(id, e.slot))
+/// Health 0..1 of the boat's `item`; 1 if the boat has none. Its slot comes from the
+/// boat's found [`Items`] (filled by [`update`]), else is looked up by name.
+pub fn item_health(state: &SimState, id: UnitId, item: SupplyItem) -> f64 {
+    let equipment = state.damage.equipment(id);
+    let items = state
+        .supplies
+        .items
+        .0
+        .get(id.index())
+        .filter(|i| i.of_len == Some(equipment.len()))
+        .copied()
+        .unwrap_or_else(|| Items::find(equipment));
+    items
+        .slot(item)
+        .map_or(1.0, |slot| state.damage.equipment_health(id, slot))
 }
 
 /// Health 0..1 of the compressor (physics scales the HP-air recharge by it).
 pub fn compressor_health(state: &SimState, id: UnitId) -> f64 {
-    item_health(state, id, COMPRESSOR_SLOT)
+    item_health(state, id, SupplyItem::Compressor)
+}
+
+/// Finds the boat's [`Items`] unless they are current.
+fn find_items(state: &mut SimState, id: UnitId) {
+    let equipment = state.damage.equipment(id);
+    let items = &mut state.supplies.items.0;
+    if items.len() <= id.index() {
+        items.resize(id.index() + 1, Items::default());
+    }
+    if items[id.index()].of_len != Some(equipment.len()) {
+        items[id.index()] = Items::find(equipment);
+    }
 }
 
 /// Fills fuel, HP air, the bottles and the battery and vents the boat (back in base, or a
@@ -216,6 +300,7 @@ pub(crate) fn update(state: &mut SimState, first: usize, events: &[SimEvent]) {
             continue;
         };
         let p = p.clone();
+        find_items(state, id);
         burn_fuel(state, id, &p);
         leak(state, id);
         use_air(state, id, tick_events);
@@ -250,7 +335,8 @@ fn burn_fuel(state: &mut SimState, id: UnitId, p: &SubmarineParams) {
 /// [`AIR_LEAK_RATE`]).
 fn leak(state: &mut SimState, id: UnitId) {
     if state.realism.limited_fuel {
-        let lost = (1.0 - item_health(state, id, FUEL_TANK_SLOT)) * FUEL_LEAK_RATE * DT / 3600.0;
+        let lost =
+            (1.0 - item_health(state, id, SupplyItem::FuelTank)) * FUEL_LEAK_RATE * DT / 3600.0;
         let row = state.supplies.row_mut(id);
         row.fuel = (row.fuel - lost).max(0.0);
     }
@@ -420,7 +506,7 @@ mod tests {
             .set_equipment(id, crate::damage::equipment::BoatEquipment::type_vii());
         s.damage.set_equipment_health(id, 8, 0.0);
         s.damage.set_equipment_health(id, 13, 0.0);
-        assert_eq!(item_health(&s, id, FUEL_TANK_SLOT), 0.0);
+        assert_eq!(item_health(&s, id, SupplyItem::FuelTank), 0.0);
         update(&mut s, 0, &[]);
         assert!(s.supplies.fuel(id) < 1.0 && s.physics.air(id) < 1.0);
     }

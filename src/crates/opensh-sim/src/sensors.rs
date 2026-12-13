@@ -32,6 +32,7 @@ use opensh_vfs::Vfs;
 
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::WaveView;
+use crate::scratch::refill;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
@@ -631,6 +632,20 @@ fn visual_range_from(
     r.min(horizon)
 }
 
+/// Visual detection's per-unit buffers, refilled every tick (`scratch`). Empty
+/// `local_visibility`: no visibility field (the environment's everywhere).
+#[derive(Default)]
+pub(crate) struct VisualScratch {
+    lookouts: Vec<f64>,
+    glow: Vec<f64>,
+    local_visibility: Vec<f64>,
+    scope_eyes: Vec<Option<f64>>,
+    scopes: Vec<Option<(f64, f64)>>,
+    flare: Vec<f64>,
+    shown: Vec<Option<Shown>>,
+    velocities: Vec<DVec3>,
+}
+
 /// What a target shows this tick, whoever looks (computed once per target and tick).
 #[derive(Debug, Clone, Copy)]
 struct Shown {
@@ -743,14 +758,27 @@ pub fn apply_electronics_order(
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let n = state.units.len();
+    let mut scratch = std::mem::take(&mut state.scratch.visual);
+    let VisualScratch {
+        lookouts,
+        glow,
+        local_visibility,
+        scope_eyes,
+        scopes,
+        flare,
+        shown,
+        velocities,
+    } = &mut scratch;
     // The watch's efficiency (bridge surfaced, command room submerged; 1.0 without a crew)
     // scales the visual range.
-    let lookouts: Vec<f64> = state
-        .ids()
-        .map(|id| crate::crew::efficiency(state, id, crate::crew::System::Lookouts))
-        .collect();
+    refill(
+        lookouts,
+        state
+            .ids()
+            .map(|id| crate::crew::efficiency(state, id, crate::crew::System::Lookouts)),
+    );
     // A burning unit lights itself: less of the darkness loss (`fire::FIRE_NIGHT_LIGHT`).
-    let glow: Vec<f64> = state.ids().map(|id| state.fire.glow(id)).collect();
+    refill(glow, state.ids().map(|id| state.fire.glow(id)));
     // The periscopes move first; then what each boat sees through them and shows of them.
     periscope::update(state, events);
     let mut env = state.sensors.environment;
@@ -769,38 +797,45 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         env.daylight = m.lit(env.daylight, w);
     }
     // Weather by position: the visibility at each unit (`weather::visibility_at`).
-    let local_visibility: Option<Vec<f64>> = state
+    local_visibility.clear();
+    if state
         .weather
         .as_ref()
-        .filter(|w| w.field_amplitude() > 0.0)
-        .map(|_| {
+        .is_some_and(|w| w.field_amplitude() > 0.0)
+    {
+        local_visibility.extend(
             state
                 .bodies
                 .iter()
-                .map(|b| crate::weather::visibility_at(state, b.position))
-                .collect()
-        });
+                .map(|b| crate::weather::visibility_at(state, b.position)),
+        );
+    }
     // `RealisticSensors` off: the player's own lookouts and periscope are not limited by
     // the weather (fog, rain, spray, waves; `documentation/simulation/sensors.md`,
     // "Realistic sensors").
     let realistic = state.realism.realistic_sensors;
-    let scope_eyes: Vec<Option<f64>> = state.ids().map(|id| periscope::eye(state, id)).collect();
-    let scopes: Vec<Option<(f64, f64)>> = state
-        .ids()
-        .map(|id| periscope::exposure(state, id, env.sea_state))
-        .collect();
+    refill(scope_eyes, state.ids().map(|id| periscope::eye(state, id)));
+    refill(
+        scopes,
+        state
+            .ids()
+            .map(|id| periscope::exposure(state, id, env.sea_state)),
+    );
     // Star shells light the targets under them (`asw::AswState::illumination`).
-    let flare: Vec<f64> = state
-        .bodies
-        .iter()
-        .map(|b| state.asw.illumination(b.position, tick))
-        .collect();
+    refill(
+        flare,
+        state
+            .bodies
+            .iter()
+            .map(|b| state.asw.illumination(b.position, tick)),
+    );
     let night_visibility = state.tuning.night_visibility;
     let cfg = state.sensors.visual;
     let hs = state.sea.significant_height();
     // What each target shows, whoever looks.
-    let shown: Vec<Option<Shown>> = (0..n)
-        .map(|t| {
+    refill(
+        shown,
+        (0..n).map(|t| {
             let info = &state.units[t];
             let tb = &state.bodies[t];
             let (shape, top, masking) = if info.kind == UnitKind::Aircraft {
@@ -826,7 +861,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             let lit = glow.get(t).copied().unwrap_or(0.0);
             let flared = flare.get(t).copied().unwrap_or(0.0);
             let mut env = env;
-            if let Some(v) = local_visibility.as_ref().and_then(|v| v.get(t)) {
+            if let Some(v) = local_visibility.get(t) {
                 env.visibility = *v;
             }
             let env = if lit > 0.0 || flared > 0.0 {
@@ -854,9 +889,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 night_max: f64::INFINITY,
             };
             Some(shown.with_bounds(&cfg, tb.speed, night_visibility))
-        })
-        .collect();
-    let velocities: Vec<DVec3> = state.bodies.iter().map(|b| b.forward() * b.speed).collect();
+        }),
+    );
+    refill(
+        velocities,
+        state.bodies.iter().map(|b| b.forward() * b.speed),
+    );
     let sensors = &mut state.sensors;
     sensors.positions.clear();
     sensors
@@ -886,7 +924,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let eye_terms = eye.map(|e| EyeTerms::new(&cfg, e));
         let lookout = lookouts.get(o).copied().unwrap_or(1.0);
         let unlimited = info.player && !realistic;
-        let observer_visibility = local_visibility.as_ref().and_then(|v| v.get(o).copied());
+        let observer_visibility = local_visibility.get(o).copied();
         // The observer's own caps on the range.
         let mut cap = f64::INFINITY;
         if aircraft_observer {
@@ -1015,6 +1053,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             }
         }
     }
+    state.scratch.visual = scratch;
     // Decoys move before the acoustic sets listen and ping (they may take them for the
     // boat); radars sweep before the receivers listen for them.
     decoy::update(state, events);

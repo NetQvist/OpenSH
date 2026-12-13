@@ -1,0 +1,144 @@
+//! The 2D layers over the frame: the debug overlay and the interface (`crate::ui2d`).
+
+use super::*;
+
+impl Renderer {
+    pub(super) fn tonemap_bind_group(
+        &self,
+        hdr: &wgpu::TextureView,
+        bloom: Option<&wgpu::TextureView>,
+    ) -> wgpu::BindGroup {
+        self.tonemap.bind_group(
+            &self.ctx.device,
+            &TonemapInputs {
+                hdr,
+                bloom,
+                overlay: &self.overlay_view,
+                ui: self.ui.layer_view(),
+                bloom_fallback: &self.white_srgb,
+                sampler: &self.linear_clamp,
+                exposure_state: self.exposure_pass.state(),
+            },
+        )
+    }
+
+    pub(super) fn create_overlay_texture(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+    ) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("overlay"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+    }
+
+    /// Sets (or with `None` clears) the 2D overlay drawn over every following frame:
+    /// sRGB RGBA8 with straight alpha, aligned to the output's top-left corner (parts outside
+    /// the output are ignored). Build one with [`crate::overlay::OverlayCanvas`]. Uploads
+    /// once; frames reuse it until it is set again.
+    pub fn set_overlay(&mut self, image: Option<&RgbaImage>) {
+        let Some(image) = image.filter(|i| i.width > 0 && i.height > 0) else {
+            self.overlay_size = (0, 0);
+            return;
+        };
+        let size = (image.width, image.height);
+        let current = self.overlay.size();
+        if (current.width, current.height) != size {
+            self.overlay = Self::create_overlay_texture(&self.ctx.device, size.0, size.1);
+            self.overlay_view = self.overlay.create_view(&Default::default());
+            if let Some(t) = &self.targets {
+                let bg = self.tonemap_bind_group(&t.hdr, t.bloom.as_ref().map(|b| &b.views[0]));
+                self.targets.as_mut().expect("checked").tonemap_bind_group = bg;
+            }
+        }
+        self.ctx.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.overlay,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &image.pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.0 * 4),
+                rows_per_image: Some(size.1),
+            },
+            self.overlay.size(),
+        );
+        self.overlay_size = size;
+    }
+
+    /// Uploads a 2D interface texture with its mip chain (level 0 first, RGBA8 sRGB with
+    /// straight alpha, each level half the previous rounded down; e.g. `mipmap::generate`).
+    pub fn add_ui_texture(
+        &mut self,
+        levels: &[mipmap::MipLevel],
+    ) -> Result<UiTextureHandle, RenderError> {
+        self.ui
+            .add_texture(&self.ctx.device, &self.ctx.queue, levels)
+    }
+
+    /// Writes new pixels (`width`×`height` RGBA8 sRGB, straight alpha) into a 2D interface
+    /// texture uploaded with one level, of the same size, and redraws the interface layer with it on the next frame (even when the
+    /// interface set is unchanged). `false` (nothing written) for a stale handle, a mip
+    /// chain or another size: free it and add a new one then.
+    pub fn write_ui_texture(
+        &mut self,
+        handle: UiTextureHandle,
+        size: (u32, u32),
+        pixels: &[u8],
+    ) -> bool {
+        self.ui.write_texture(&self.ctx.queue, handle, size, pixels)
+    }
+
+    /// Frees a 2D interface texture; `false` if the handle was stale.
+    pub fn remove_ui_texture(&mut self, handle: UiTextureHandle) -> bool {
+        self.ui.remove_texture(handle)
+    }
+
+    /// Sets (or with `None` clears) the 2D interface drawn over every following frame,
+    /// after tonemapping and under the debug overlay ([`crate::ui2d`]). The layer is drawn
+    /// once by the next frame and reused until set again; call this whenever the interface
+    /// changes. Images with removed textures are skipped.
+    pub fn set_ui(&mut self, frame: Option<&UiFrame<'_>>) -> Result<(), RenderError> {
+        let recreated = self.ui.set(&self.ctx.device, &self.ctx.queue, frame)?;
+        self.ui_recreated(recreated);
+        Ok(())
+    }
+
+    /// Sets the 2D commands drawn over every following interface frame's own (and alone,
+    /// on a `width`×`height` layer, while no interface is set); empty removes them. For
+    /// diagnostics panels that must show over whichever screen sets the interface.
+    pub fn set_ui_top(
+        &mut self,
+        width: u32,
+        height: u32,
+        commands: &[UiCommand],
+    ) -> Result<(), RenderError> {
+        let recreated =
+            self.ui
+                .set_top(&self.ctx.device, &self.ctx.queue, (width, height), commands)?;
+        self.ui_recreated(recreated);
+        Ok(())
+    }
+
+    pub(super) fn ui_recreated(&mut self, recreated: bool) {
+        if recreated && let Some(t) = &self.targets {
+            let bg = self.tonemap_bind_group(&t.hdr, t.bloom.as_ref().map(|b| &b.views[0]));
+            self.targets.as_mut().expect("checked").tonemap_bind_group = bg;
+        }
+    }
+}

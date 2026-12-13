@@ -10,7 +10,7 @@
 
 use crate::event::{SimEvent, SimEventKind};
 use crate::mission::script::MissionStatus;
-use crate::state::{Side, SimState, UnitId};
+use crate::state::{SimState, UnitId};
 use crate::time::Tick;
 use crate::tuning::AttentionCaps;
 
@@ -176,12 +176,13 @@ pub fn update(state: &SimState, first: usize, events: &mut Vec<SimEvent>) {
         return;
     };
     let here = state.bodies[player.index()].position;
+    let own_side = state.units[player.index()].side;
     let distance = |p: glam::DVec3| (p.x - here.x).hypot(p.z - here.z);
     let mut raised = Vec::new();
     for event in &events[first..] {
         let reason = match event.kind {
             SimEventKind::ContactGained { observer, target }
-                if observer == player && state.units[target.index()].side != Side::Axis =>
+                if observer == player && state.units[target.index()].side != own_side =>
             {
                 Some(AttentionReason::EnemyContact { target })
             }

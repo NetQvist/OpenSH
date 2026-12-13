@@ -10,7 +10,8 @@ use super::{COMPARTMENTS, Compartment, Crew, CrewMember, CrewType, Health};
 use crate::data::DataError;
 
 /// The file with the crew rules and boat layouts.
-pub const BASIC_CFG: &str = "data/Cfg/Basic.cfg";
+pub use crate::weapons::load::BASIC_CFG;
+use crate::weapons::load::read_basic;
 
 /// One rank row `[CREW_n]` (n = grade 0..8: three sailor, three petty officer and three
 /// officer ranks).
@@ -470,12 +471,6 @@ pub fn load_crew(vfs: &Vfs, class_name: &str, tier: u8) -> Result<Crew, DataErro
         });
     }
     Ok(Crew::new(rules, layout, roster))
-}
-
-fn read_basic(vfs: &Vfs) -> Result<Ini, DataError> {
-    vfs.read(BASIC_CFG)
-        .map(|b| Ini::parse(&b, Comments::Inline))
-        .map_err(|e| DataError::NotFound(format!("{BASIC_CFG}: {e}")))
 }
 
 #[cfg(test)]

@@ -1,13 +1,12 @@
 //! Fires: ignition by hits, spread, burning out, damage control, cargo explosions and
 //! burning oil (synthetic classes with the fallback burn zones).
 
+use crate::common::target_scenario as scenario;
 use glam::DVec3;
 use opensh_sim::fire::FireKind;
-use opensh_sim::physics::{HullDims, ShipParams, SubmarineParams};
+use opensh_sim::physics::{HullDims, ShipParams};
 use opensh_sim::state::ClassParams;
-use opensh_sim::{
-    Body, Side, SimEvent, SimEventKind, SimState, Snapshot, UnitClass, UnitId, UnitKind, step,
-};
+use opensh_sim::{SimEvent, SimEventKind, SimState, Snapshot, UnitClass, UnitId, step};
 
 fn ship_class(name: &str, length: f64, beam: f64, draught: f64, tonnes: f64, ut: i32) -> UnitClass {
     UnitClass {
@@ -29,39 +28,6 @@ fn ship_class(name: &str, length: f64, beam: f64, draught: f64, tonnes: f64, ut:
 /// A T2-like tanker: 160 × 21 m, 9.2 m, 21 900 t, `UnitType` 101.
 fn tanker() -> UnitClass {
     ship_class("tanker", 160.0, 21.0, 9.2, 21_900.0, 101)
-}
-
-fn scenario(seed: u64, class: UnitClass) -> (SimState, UnitId) {
-    let mut state = SimState::new(seed);
-    let sub = state.add_class(UnitClass {
-        name: "boat".into(),
-        model: String::new(),
-        params: ClassParams::Submarine(SubmarineParams::default()),
-    });
-    let ship = state.add_class(class);
-    state.spawn(
-        "boat",
-        UnitKind::Submarine,
-        Side::Axis,
-        sub,
-        true,
-        Body {
-            position: DVec3::new(0.0, 0.0, 3000.0),
-            ..Body::default()
-        },
-    );
-    let target = state.spawn(
-        "target",
-        UnitKind::Ship,
-        Side::Allies,
-        ship,
-        false,
-        Body {
-            heading: std::f64::consts::FRAC_PI_2,
-            ..Body::default()
-        },
-    );
-    (state, target)
 }
 
 fn explosion(

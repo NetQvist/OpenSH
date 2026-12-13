@@ -24,6 +24,7 @@ use glam::Vec3;
 use crate::effects::particles::{Particle, random_dir, scaled, smoothstep};
 use crate::effects::rand3;
 use crate::effects::sprites::SpriteLayer;
+use crate::refill;
 
 /// Seconds after the shot when the torpedo's nose reaches the mouth (observed: it shows
 /// at 0.75 s).
@@ -101,21 +102,17 @@ pub(crate) struct LaunchState {
 }
 
 impl LaunchState {
-    pub fn from_frame(f: &LaunchFrame<'_>) -> Self {
-        Self {
-            launches: f
-                .launches
-                .iter()
-                .filter(|l| {
-                    (0.0..LAUNCH_LIFE).contains(&l.age)
-                        && l.mouth.is_finite()
-                        && l.direction.is_finite()
-                        && l.velocity.is_finite()
-                        && l.speed.is_finite()
-                })
-                .copied()
-                .collect(),
-        }
+    /// Replaces this copy with `frame` (`None`: no launches), dropping launches out of
+    /// their life or with non-finite values; the buffer is reused.
+    pub fn refill(&mut self, frame: Option<&LaunchFrame<'_>>) {
+        let launches = frame.map_or(&[][..], |f| f.launches);
+        refill::copy_filtered(&mut self.launches, launches, |l| {
+            (0.0..LAUNCH_LIFE).contains(&l.age)
+                && l.mouth.is_finite()
+                && l.direction.is_finite()
+                && l.velocity.is_finite()
+                && l.speed.is_finite()
+        });
     }
 
     pub fn is_empty(&self) -> bool {

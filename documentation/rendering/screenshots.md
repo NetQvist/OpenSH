@@ -23,7 +23,7 @@ camera (left drag, wheel zoom) and a first-person fly camera (`Tab`/`F`; hold a 
 to look, `WASD` move, `E`/`Q` up/down, `Shift`/`Alt` faster/slower, wheel = speed, movement
 in m/s independent of frame rate). `Ctrl+F` or `/` opens the model search: every `.dat` in
 the data roots, case-insensitive substring match on all typed words, `Enter` swaps the model
-in. The load runs on a worker thread (`opensh-viewer/src/worker.rs`, ADR 0010: one owner
+in. The load runs on a worker thread (`opensh-app/src/worker.rs`, ADR 0010: one owner
 thread for the loader and its asset cache, which is reused across loads); the window stays
 responsive, the result arrives as a winit user event and is uploaded on the main thread, and
 a newer choice supersedes one still loading. `--unit` at start still loads before the window

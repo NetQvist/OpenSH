@@ -45,6 +45,7 @@ use crate::view::ViewFrame;
 pub mod crew;
 pub mod doors;
 pub mod guns;
+mod loader;
 pub mod masts;
 pub mod surfaces;
 pub mod weapons;
@@ -495,13 +496,88 @@ pub struct DrawOptions<'a> {
     pub guns: Option<&'a guns::GunAims>,
 }
 
+/// A model's index in [`World`]'s slots: resolved once per unit (and per weapon name), so
+/// the frame looks models up without building or hashing their keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ModelHandle(u32);
+
+impl ModelHandle {
+    fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// What a slot holds a model of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlotKind {
+    /// A unit model (`.dat` path).
+    Unit,
+    /// A torpedo class's or a charge's model from its library.
+    Weapon,
+}
+
+/// Where a slot's model is.
+#[derive(Debug)]
+enum SlotState {
+    /// Not loaded (never asked for, or released for distance).
+    Unloaded,
+    /// Building on the model loader ([`loader`]); not drawn until it is in.
+    Pending,
+    /// Loading failed (logged once; the placeholder is drawn).
+    Failed,
+    /// On the GPU.
+    Ready(Box<LoadedModel>),
+}
+
+/// One distinct model.
+#[derive(Debug)]
+struct ModelSlot {
+    /// The `.dat` path of a unit model, [`torpedo_key`] / [`weapon_key`] of a weapon's.
+    key: String,
+    kind: SlotKind,
+    state: SlotState,
+    /// Hull shape and sinking setup of a model released for distance (kept: small, and the
+    /// effects of far units still use them).
+    released: Option<(HullShape, SinkModel)>,
+}
+
+/// A unit's resolved model ([`World::resolve`]): valid while the unit at that index has the
+/// same id, model and class.
+#[derive(Debug, Clone)]
+struct UnitModel {
+    id: UnitId,
+    model: Arc<str>,
+    class: Arc<str>,
+    slot: ModelHandle,
+}
+
+impl UnitModel {
+    fn of(&self, unit: &UnitView) -> bool {
+        let same = |a: &Arc<str>, b: &Arc<str>| Arc::ptr_eq(a, b) || **a == **b;
+        self.id == unit.id && same(&self.model, &unit.model) && same(&self.class, &unit.class)
+    }
+}
+
 /// Loads unit models and builds the draw list.
 #[derive(Debug)]
 pub struct World {
-    /// Model per `.dat` path; `None` when loading failed (the placeholder is drawn).
-    models: HashMap<String, Option<LoadedModel>>,
-    /// Weapon models by [`torpedo_key`] / [`weapon_key`]; `None` when loading failed.
-    weapons: HashMap<String, Option<LoadedModel>>,
+    /// Every distinct model (unit, torpedo class, charge) asked for.
+    slots: Vec<ModelSlot>,
+    /// Slot by key ([`ModelSlot::key`]).
+    by_key: HashMap<String, ModelHandle>,
+    /// Slot per unit index, resolved when the unit is first seen.
+    units: Vec<Option<UnitModel>>,
+    /// Slot per charge or store name (as the weapon poses give it).
+    weapon_names: HashMap<String, ModelHandle>,
+    /// The model loader for models first seen during the mission (started on first use).
+    loader: Option<loader::Loader>,
+    /// The debris library is on its way from the loader.
+    debris_pending: bool,
+    /// Scratch for [`World::release_far`]: slots with a unit near the focus.
+    keep: Vec<bool>,
+    /// Shapes of the placeholders.
+    torpedo_shape: HullShape,
+    fallback_shape: HullShape,
     torpedo: UploadedScene,
     fallback: UploadedScene,
     depth_charge: UploadedScene,
@@ -515,9 +591,6 @@ pub struct World {
     options: UnitOptions,
     /// Where models stream around (mission frame); `None`: every unit's model loads.
     focus: Option<DVec3>,
-    /// Hull shape and sinking setup of models released for distance (kept: small, and the
-    /// effects of far units still use them).
-    released: HashMap<String, (HullShape, SinkModel)>,
     /// Mines, net panels and survivors (`crate::hazards`).
     hazards: crate::hazards::HazardModels,
     /// The land defences' models (`crate::land::SiteModels`).
@@ -793,8 +866,15 @@ impl World {
             renderer.upload_scene(&placeholder(label, half, color))
         };
         Ok(Self {
-            models: HashMap::new(),
-            weapons: HashMap::new(),
+            slots: Vec::new(),
+            by_key: HashMap::new(),
+            units: Vec::new(),
+            weapon_names: HashMap::new(),
+            loader: None,
+            debris_pending: false,
+            keep: Vec::new(),
+            torpedo_shape: HullShape::from_half_extents(TORPEDO_HALF),
+            fallback_shape: HullShape::from_half_extents(FALLBACK_HALF),
             torpedo: up(
                 "torpedo placeholder",
                 TORPEDO_HALF,
@@ -828,7 +908,6 @@ impl World {
                 ..UnitOptions::default()
             },
             focus: None,
-            released: HashMap::new(),
             hazards: crate::hazards::HazardModels::default(),
             land_sites: crate::land::SiteModels::default(),
         })
@@ -892,6 +971,112 @@ impl World {
         })
     }
 
+    /// The slot of `key`, made (unloaded) when new.
+    fn slot_of(&mut self, key: &str, kind: SlotKind) -> ModelHandle {
+        if let Some(&h) = self.by_key.get(key) {
+            return h;
+        }
+        let h = ModelHandle(self.slots.len() as u32);
+        self.slots.push(ModelSlot {
+            key: key.to_string(),
+            kind,
+            state: SlotState::Unloaded,
+            released: None,
+        });
+        self.by_key.insert(key.to_string(), h);
+        h
+    }
+
+    /// The slot of `unit`'s model (a torpedo: its class's library model), resolved once
+    /// per unit; `None` for a unit drawn without a model.
+    fn resolve(&mut self, unit: &UnitView) -> Option<ModelHandle> {
+        if unit.model.is_empty() {
+            return None;
+        }
+        if let Some(Some(r)) = self.units.get(unit.id.index())
+            && r.of(unit)
+        {
+            return Some(r.slot);
+        }
+        let slot = if unit.kind == UnitKind::Torpedo {
+            self.slot_of(&torpedo_key(unit), SlotKind::Weapon)
+        } else {
+            self.slot_of(&unit.model, SlotKind::Unit)
+        };
+        let i = unit.id.index();
+        if self.units.len() <= i {
+            self.units.resize(i + 1, None);
+        }
+        self.units[i] = Some(UnitModel {
+            id: unit.id,
+            model: unit.model.clone(),
+            class: unit.class.clone(),
+            slot,
+        });
+        Some(slot)
+    }
+
+    /// The slot of `unit`'s model if it has one: the resolved one, else by key.
+    fn handle(&self, unit: &UnitView) -> Option<ModelHandle> {
+        if let Some(Some(r)) = self.units.get(unit.id.index())
+            && r.of(unit)
+        {
+            return Some(r.slot);
+        }
+        if unit.kind == UnitKind::Torpedo {
+            self.by_key.get(&torpedo_key(unit)).copied()
+        } else {
+            self.by_key.get(&*unit.model).copied()
+        }
+    }
+
+    /// The state of `unit`'s model (`None`: never asked for).
+    fn state(&self, unit: &UnitView) -> Option<&SlotState> {
+        self.handle(unit).map(|h| &self.slots[h.index()].state)
+    }
+
+    /// `unit`'s model when it is on the GPU.
+    fn loaded(&self, unit: &UnitView) -> Option<&LoadedModel> {
+        match self.state(unit) {
+            Some(SlotState::Ready(m)) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// The slot of the charge or store `name`, resolved once per name.
+    fn weapon_slot(&mut self, name: &str) -> ModelHandle {
+        if let Some(&h) = self.weapon_names.get(name) {
+            return h;
+        }
+        let h = self.slot_of(&weapon_key(name), SlotKind::Weapon);
+        self.weapon_names.insert(name.to_string(), h);
+        h
+    }
+
+    /// The state of the charge or store `name`'s model (`None`: never asked for).
+    fn weapon_state(&self, name: &str) -> Option<&SlotState> {
+        let h = match self.weapon_names.get(name) {
+            Some(&h) => h,
+            None => *self.by_key.get(&weapon_key(name))?,
+        };
+        Some(&self.slots[h.index()].state)
+    }
+
+    /// Stores a loaded (or failed) model in its slot; a failure is logged.
+    fn store(&mut self, slot: ModelHandle, label: &str, loaded: Result<LoadedModel>) {
+        let s = &mut self.slots[slot.index()];
+        s.state = match loaded {
+            Ok(m) => SlotState::Ready(Box::new(m)),
+            Err(e) => {
+                match s.kind {
+                    SlotKind::Unit => tracing::warn!("{e:#}; drawing a placeholder"),
+                    SlotKind::Weapon => tracing::warn!("{label}: {e:#}; drawing a placeholder"),
+                }
+                SlotState::Failed
+            }
+        };
+    }
+
     /// Frees the models of units no longer near the focus: a model goes when no unit using
     /// it is within [`MODEL_KEEP_RANGE`]; it loads again when one comes within
     /// [`MODEL_LOAD_RANGE`]. Its hull shape stays. Returns the models released.
@@ -899,33 +1084,42 @@ impl World {
         if self.focus.is_none() {
             return 0;
         }
-        let keep: std::collections::HashSet<&str> = units
-            .iter()
-            .filter(|u| !u.removed && u.kind != UnitKind::Torpedo)
-            .filter(|u| self.near(u, MODEL_KEEP_RANGE))
-            .map(|u| u.model.as_str())
-            .collect();
-        let far: Vec<String> = self
-            .models
-            .iter()
-            .filter(|(k, m)| m.is_some() && !keep.contains(k.as_str()))
-            .map(|(k, _)| k.clone())
-            .collect();
-        for k in &far {
-            if let Some(Some(m)) = self.models.remove(k) {
-                tracing::debug!("model released (far): {k}");
-                renderer.release_scene(m.scene);
-                self.released.insert(k.clone(), (m.shape, m.sink));
+        let mut keep = std::mem::take(&mut self.keep);
+        keep.clear();
+        keep.resize(self.slots.len(), false);
+        for u in units {
+            if !u.removed
+                && u.kind != UnitKind::Torpedo
+                && self.near(u, MODEL_KEEP_RANGE)
+                && let Some(h) = self.handle(u)
+            {
+                keep[h.index()] = true;
             }
         }
-        far.len()
+        let mut released = 0;
+        for (slot, kept) in self.slots.iter_mut().zip(&keep) {
+            if *kept || slot.kind != SlotKind::Unit || !matches!(slot.state, SlotState::Ready(_)) {
+                continue;
+            }
+            if let SlotState::Ready(m) = std::mem::replace(&mut slot.state, SlotState::Unloaded) {
+                tracing::debug!("model released (far): {}", slot.key);
+                renderer.release_scene(m.scene);
+                slot.released = Some((m.shape, m.sink));
+                released += 1;
+            }
+        }
+        self.keep = keep;
+        released
     }
 
     /// Loads and uploads every model of `units` not loaded yet (a torpedo: its class's
-    /// library model, [`weapons::torpedo_model`]). Failures are logged once and drawn as a
-    /// placeholder.
+    /// library model, [`weapons::torpedo_model`]), on this thread: the loading screen's
+    /// path. Failures are logged once and drawn as a placeholder.
     pub fn prepare(&mut self, renderer: &mut Renderer, vfs: &Vfs, units: &[UnitView]) {
         for u in units {
+            let Some(slot) = self.resolve(u) else {
+                continue;
+            };
             if self.is_prepared(u) {
                 continue;
             }
@@ -934,7 +1128,7 @@ impl World {
                 let label = format!("torpedo {}", u.class);
                 let loaded = weapons::torpedo_model(vfs, &mut self.cache, &u.model, &u.class)
                     .and_then(|m| upload(renderer, build_weapon(&m, &label, start)));
-                self.insert_weapon(torpedo_key(u), &label, loaded);
+                self.store(slot, &label, loaded);
                 continue;
             }
             if u.kind == UnitKind::Ship && self.debris.is_none() {
@@ -942,14 +1136,7 @@ impl World {
             }
             let loaded = load_model(vfs, &mut self.cache, &u.model, &self.options)
                 .and_then(|m| upload(renderer, m));
-            let entry = match loaded {
-                Ok(m) => Some(m),
-                Err(e) => {
-                    tracing::warn!("{e:#}; drawing a placeholder");
-                    None
-                }
-            };
-            self.models.insert(u.model.clone(), entry);
+            self.store(slot, &u.model, loaded);
         }
         let missing = self.cache.textures.missing();
         if !missing.is_empty() {
@@ -957,21 +1144,122 @@ impl World {
         }
     }
 
+    /// The frame's model streaming: puts one model the loader finished on the GPU, and
+    /// hands the loader every model of `units` not asked for yet (a torpedo: its class's
+    /// library model; the debris library with the first ship). A unit whose model is on
+    /// its way is not drawn ([`World::draw_list`]); the frame never waits for a load.
+    pub fn stream(&mut self, renderer: &mut Renderer, vfs: &Vfs, units: &[UnitView]) {
+        self.take_loaded(renderer);
+        for u in units {
+            // Every unit resolves its model once (the frame's lookups use the slot).
+            let Some(slot) = self.resolve(u) else {
+                continue;
+            };
+            if self.is_prepared(u) || !matches!(self.slots[slot.index()].state, SlotState::Unloaded)
+            {
+                continue;
+            }
+            let job = if u.kind == UnitKind::Torpedo {
+                loader::Job::Torpedo {
+                    slot,
+                    model: u.model.to_string(),
+                    class: u.class.to_string(),
+                }
+            } else {
+                if u.kind == UnitKind::Ship && self.debris.is_none() && !self.debris_pending {
+                    self.debris_pending = self.send(vfs, loader::Job::Debris);
+                }
+                loader::Job::Unit {
+                    slot,
+                    path: u.model.to_string(),
+                }
+            };
+            self.request(vfs, slot, job);
+        }
+    }
+
+    /// Hands `job` (the model of `slot`) to the loader; without one the slot fails.
+    fn request(&mut self, vfs: &Vfs, slot: ModelHandle, job: loader::Job) {
+        let sent = self.send(vfs, job);
+        let s = &mut self.slots[slot.index()];
+        s.state = if sent {
+            SlotState::Pending
+        } else {
+            tracing::warn!("{}: no model loader; drawing a placeholder", s.key);
+            SlotState::Failed
+        };
+    }
+
+    /// Queues `job` on the loader (started on first use); false without a loader.
+    fn send(&mut self, vfs: &Vfs, job: loader::Job) -> bool {
+        if self.loader.is_none() {
+            self.loader = loader::Loader::spawn(vfs.roots().to_vec(), self.options.clone());
+        }
+        self.loader.as_ref().is_some_and(|l| l.send(job))
+    }
+
+    /// Uploads one model the loader finished (or the debris library), if any.
+    fn take_loaded(&mut self, renderer: &mut Renderer) {
+        let Some(l) = &self.loader else {
+            return;
+        };
+        match l.try_take() {
+            Ok(Some(loader::Done::Model { slot, label, built })) => {
+                // Loaded meanwhile on the loading screen: keep that one.
+                if matches!(self.slots[slot.index()].state, SlotState::Pending) {
+                    let loaded = built.and_then(|m| upload(renderer, *m));
+                    self.store(slot, &label, loaded);
+                }
+            }
+            Ok(Some(loader::Done::Debris { scenes, sprites })) => {
+                self.debris_pending = false;
+                if self.debris.is_none() {
+                    let scenes: Vec<UploadedScene> = scenes
+                        .iter()
+                        .filter_map(|s| {
+                            renderer
+                                .upload_scene(s)
+                                .inspect_err(|e| tracing::warn!("debris upload failed: {e}"))
+                                .ok()
+                        })
+                        .collect();
+                    tracing::info!(
+                        "sinking: {} debris kinds, {} data sprites (model loader)",
+                        scenes.len(),
+                        sprites.len()
+                    );
+                    self.debris = Some(scenes);
+                    self.set_sprites(renderer, sprites);
+                }
+            }
+            Ok(None) => {}
+            Err(()) => {
+                // The worker died: what it had is lost; those models fail.
+                tracing::warn!("model loader stopped");
+                self.loader = None;
+                self.debris_pending = false;
+                for s in &mut self.slots {
+                    if matches!(s.state, SlotState::Pending) {
+                        s.state = SlotState::Failed;
+                    }
+                }
+            }
+        }
+    }
+
     /// Uploads a model built on a worker ([`PreparedModel::build`]) unless the unit's model
     /// is loaded already; a failure is logged and drawn as a placeholder.
     pub fn add_prepared(&mut self, renderer: &mut Renderer, prepared: PreparedModel) {
         let PreparedModel { path, built } = prepared;
-        if self.models.contains_key(&path) {
+        let slot = self.slot_of(&path, SlotKind::Unit);
+        if matches!(
+            self.slots[slot.index()].state,
+            SlotState::Ready(_) | SlotState::Failed
+        ) {
             return;
         }
-        let entry = match built.and_then(|m| upload(renderer, m)) {
-            Ok(m) => Some(m),
-            Err(e) => {
-                tracing::warn!("{e:#}; drawing a placeholder");
-                None
-            }
-        };
-        self.models.insert(path, entry);
+        let loaded = built.and_then(|m| upload(renderer, m));
+        self.store(slot, &path, loaded);
     }
 
     /// Hands the data's particle sprites (smoke, flames, bubbles; [`data_sprites`] on a
@@ -984,42 +1272,58 @@ impl World {
     }
 
     /// Loads and uploads the model of every charge and store in `weapons` not tried yet
-    /// ([`weapons::weapon_model`]); failures are logged once (drums then use the
-    /// placeholder, bombs the combat pass's streak).
+    /// ([`weapons::weapon_model`]) on this thread; failures are logged once (drums then use
+    /// the placeholder, bombs the combat pass's streak).
     pub fn prepare_weapons(&mut self, renderer: &mut Renderer, vfs: &Vfs, weapons: &[WeaponPose]) {
         for w in weapons {
-            let key = weapon_key(w.name);
-            if self.weapons.contains_key(&key) {
+            let slot = self.weapon_slot(w.name);
+            if !matches!(self.slots[slot.index()].state, SlotState::Unloaded) {
                 continue;
             }
             let start = Instant::now();
             let label = format!("weapon {}", w.name);
             let loaded = weapons::weapon_model(vfs, &mut self.cache, w.kind, w.name)
                 .and_then(|m| upload(renderer, build_weapon(&m, &label, start)));
-            self.insert_weapon(key, &label, loaded);
+            self.store(slot, &label, loaded);
         }
     }
 
-    fn insert_weapon(&mut self, key: String, label: &str, loaded: Result<LoadedModel>) {
-        let entry = match loaded {
-            Ok(m) => Some(m),
-            Err(e) => {
-                tracing::warn!("{label}: {e:#}; drawing a placeholder");
-                None
+    /// [`World::prepare_weapons`] through the model loader: the charges and stores not
+    /// asked for yet are built off the frame and drawn once they are in.
+    pub fn stream_weapons(&mut self, vfs: &Vfs, weapons: &[WeaponPose]) {
+        for w in weapons {
+            let slot = self.weapon_slot(w.name);
+            if matches!(self.slots[slot.index()].state, SlotState::Unloaded) {
+                let job = loader::Job::Weapon {
+                    slot,
+                    kind: w.kind,
+                    name: w.name.to_string(),
+                };
+                self.request(vfs, slot, job);
             }
-        };
-        self.weapons.insert(key, entry);
+        }
     }
 
     /// True when the charge or store `name` is drawn with its model (loaded by
-    /// [`World::prepare_weapons`]).
+    /// [`World::prepare_weapons`]) or will be (its model on the way: nothing shows until it
+    /// is in).
     pub fn weapon_modelled(&self, name: &str) -> bool {
-        matches!(self.weapons.get(&weapon_key(name)), Some(Some(_)))
+        matches!(
+            self.weapon_state(name),
+            Some(SlotState::Ready(_) | SlotState::Pending)
+        )
     }
 
     /// Weapon models loaded successfully (torpedo classes, charges, stores).
     pub fn weapon_model_count(&self) -> usize {
-        self.weapons.values().filter(|m| m.is_some()).count()
+        self.count(SlotKind::Weapon)
+    }
+
+    fn count(&self, kind: SlotKind) -> usize {
+        self.slots
+            .iter()
+            .filter(|s| s.kind == kind && matches!(s.state, SlotState::Ready(_)))
+            .count()
     }
 
     /// Loads the debris library's pieces and the data's particle sprites (once).
@@ -1056,11 +1360,11 @@ impl World {
         unit.removed
             || unit.model.is_empty()
             || !self.near(unit, MODEL_LOAD_RANGE)
-            || if unit.kind == UnitKind::Torpedo {
-                !unit.alive || self.weapons.contains_key(&torpedo_key(unit))
-            } else {
-                self.models.contains_key(&unit.model)
-            }
+            || (unit.kind == UnitKind::Torpedo && !unit.alive)
+            || matches!(
+                self.state(unit),
+                Some(SlotState::Ready(_) | SlotState::Failed)
+            )
     }
 
     /// Distinct models of `units` still to load.
@@ -1068,7 +1372,7 @@ impl World {
         let mut models: Vec<&str> = units
             .iter()
             .filter(|u| !self.is_prepared(u))
-            .map(|u| u.model.as_str())
+            .map(|u| &*u.model)
             .collect();
         models.sort_unstable();
         models.dedup();
@@ -1077,13 +1381,10 @@ impl World {
 
     /// Frees everything this world uploaded (a mission ends).
     pub fn release(self, renderer: &mut Renderer) {
-        for m in self
-            .models
-            .into_values()
-            .chain(self.weapons.into_values())
-            .flatten()
-        {
-            renderer.release_scene(m.scene);
+        for s in self.slots {
+            if let SlotState::Ready(m) = s.state {
+                renderer.release_scene(m.scene);
+            }
         }
         for d in self.debris.into_iter().flatten() {
             renderer.release_scene(d);
@@ -1103,40 +1404,45 @@ impl World {
 
     /// Number of distinct models loaded successfully.
     pub fn model_count(&self) -> usize {
-        self.models.values().filter(|m| m.is_some()).count()
+        self.count(SlotKind::Unit)
     }
 
     /// The crew sockets of a unit's model (`None` while its model is not loaded).
     pub fn crew_sockets(&self, unit: &UnitView) -> Option<Arc<crew::CrewSockets>> {
-        match self.models.get(&unit.model) {
-            Some(Some(m)) => Some(m.crew.clone()),
-            _ => None,
-        }
+        self.loaded(unit)
+            .filter(|_| unit.kind != UnitKind::Torpedo)
+            .map(|m| m.crew.clone())
     }
 
-    /// The hull shape of a unit: its model's, or the placeholder's.
-    pub fn shape(&self, unit: &UnitView) -> HullShape {
-        match unit.kind {
-            UnitKind::Torpedo => match self.weapons.get(&torpedo_key(unit)) {
-                Some(Some(m)) => m.shape.clone(),
-                _ => HullShape::from_half_extents(TORPEDO_HALF),
-            },
-            _ => match self.models.get(&unit.model) {
-                Some(Some(m)) => m.shape.clone(),
-                _ => match self.released.get(&unit.model) {
-                    Some((shape, _)) => shape.clone(),
-                    None => HullShape::from_half_extents(FALLBACK_HALF),
-                },
-            },
+    /// The hull shape of a unit: its model's (kept when the model was released for
+    /// distance), or the placeholder's.
+    pub fn shape(&self, unit: &UnitView) -> &HullShape {
+        let slot = self.handle(unit).map(|h| &self.slots[h.index()]);
+        match (unit.kind, slot) {
+            (
+                _,
+                Some(ModelSlot {
+                    state: SlotState::Ready(m),
+                    ..
+                }),
+            ) => &m.shape,
+            (UnitKind::Torpedo, _) => &self.torpedo_shape,
+            (
+                _,
+                Some(ModelSlot {
+                    released: Some((shape, _)),
+                    ..
+                }),
+            ) => shape,
+            _ => &self.fallback_shape,
         }
     }
 
     /// The hull shape and sinking setup of a unit drawn with a model.
     pub fn sink_model(&self, unit: &UnitView) -> Option<(HullShape, SinkModel)> {
-        match self.models.get(&unit.model) {
-            Some(Some(m)) => Some((m.shape.clone(), m.sink)),
-            _ => None,
-        }
+        self.loaded(unit)
+            .filter(|_| unit.kind != UnitKind::Torpedo)
+            .map(|m| (m.shape.clone(), m.sink))
     }
 
     /// Propeller discs of the flying aircraft (render frame): one per propeller of the
@@ -1154,7 +1460,7 @@ impl World {
             }) else {
                 continue;
             };
-            let Some(Some(m)) = self.models.get(&u.model) else {
+            let Some(m) = self.loaded(u) else {
                 continue;
             };
             let rot = pose_rotation(pose.heading, pose.pitch, pose.roll);
@@ -1202,7 +1508,7 @@ impl World {
             if rpm == 0.0 {
                 continue;
             }
-            let Some(Some(m)) = self.models.get(&u.model) else {
+            let Some(m) = self.loaded(u) else {
                 continue;
             };
             let rot = pose_rotation(pose.heading, pose.pitch, pose.roll);
@@ -1256,12 +1562,14 @@ impl World {
             let angle = options.propellers.angle(unit.id);
             match unit.kind {
                 UnitKind::Torpedo if !unit.alive => continue,
-                UnitKind::Torpedo => match self.weapons.get(&torpedo_key(unit)) {
-                    Some(Some(m)) => push_spinning(out, m, transform, None, angle),
+                UnitKind::Torpedo => match self.state(unit) {
+                    Some(SlotState::Ready(m)) => push_spinning(out, m, transform, None, angle),
+                    // On its way from the model loader: nothing until it is in.
+                    Some(SlotState::Pending) => {}
                     _ => push_scene(out, &self.torpedo, transform),
                 },
-                _ => match self.models.get(&unit.model) {
-                    Some(Some(m)) => {
+                _ => match self.state(unit) {
+                    Some(SlotState::Ready(m)) => {
                         let ship = options.ships.and_then(|s| s.get(unit.id));
                         let first = out.len();
                         push_spinning(out, m, transform, ship, angle);
@@ -1284,8 +1592,10 @@ impl World {
                             doors::pose_instances(out, first, rest, d, open, transform);
                         }
                     }
+                    // On its way from the model loader: nothing until it is in.
+                    Some(SlotState::Pending) => {}
                     // Not loaded because it is far from the focus: not drawn.
-                    None if !self.near(unit, MODEL_LOAD_RANGE) => {}
+                    None | Some(SlotState::Unloaded) if !self.near(unit, MODEL_LOAD_RANGE) => {}
                     _ => push_scene(out, &self.fallback, transform),
                 },
             }
@@ -1323,8 +1633,9 @@ impl World {
                 w.rotation(),
                 (w.position - frame.origin).as_vec3(),
             );
-            match self.weapons.get(&weapon_key(w.name)) {
-                Some(Some(m)) => push_scene(out, &m.scene, transform),
+            match self.weapon_state(w.name) {
+                Some(SlotState::Ready(m)) => push_scene(out, &m.scene, transform),
+                Some(SlotState::Pending) => {}
                 _ if w.kind == WeaponKind::Drum => push_scene(out, &self.depth_charge, transform),
                 // Bombs without a model are the combat pass's streaks.
                 _ => {}
@@ -1492,9 +1803,9 @@ mod tests {
             id: UnitId(3),
             kind: UnitKind::Submarine,
             side: opensh_sim::Side::Axis,
-            name: String::new(),
-            class: String::new(),
-            model: String::new(),
+            name: "".into(),
+            class: "".into(),
+            model: "".into(),
             position: DVec3::ZERO,
             heading: 0.0,
             pitch: 0.0,

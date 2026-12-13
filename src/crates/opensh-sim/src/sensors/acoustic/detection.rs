@@ -5,32 +5,51 @@
 use super::*;
 
 /// Per-tick values every listener's passes read ([`update`]): the sea, the player, and
-/// per unit its contact class, operators, sensor factors and what it presents as a target.
-pub(super) struct Hearing {
+/// per unit its contact class, operators, sensor factors and what it presents as a target
+/// (the per-unit lists borrowed from [`AcousticScratch`]).
+pub(super) struct Hearing<'a> {
     tick: Tick,
     n: usize,
     env: SensorEnvironment,
     /// `env` without the sea, for the player's sets when `RealisticSensors` is off.
     calm: SensorEnvironment,
     player: Option<UnitId>,
+    classes: &'a [ContactClass],
+    operators: &'a [f64],
+    factors: crate::sensors::factors::AcousticFactors,
+    floors: &'a [Option<f64>],
+    boats: &'a [bool],
+    ai: &'a [bool],
+    realistic: bool,
+    disturbance_time: f64,
+    deaf: &'a [bool],
+    seed: u64,
+    /// Body, hull, keel depth and radiated noise of every unit that can be heard.
+    targets: &'a [Option<(Body, HullProfile, f64, f64)>],
+    /// Target velocities (horizontal, m/s) for the tracks.
+    velocities: &'a [DVec3],
+}
+
+/// The acoustic sensors' per-unit buffers, refilled every tick (`scratch`; read through
+/// [`Hearing`]).
+#[derive(Default)]
+pub(crate) struct AcousticScratch {
     classes: Vec<ContactClass>,
     operators: Vec<f64>,
-    factors: crate::sensors::factors::AcousticFactors,
+    noises: Vec<f64>,
     floors: Vec<Option<f64>>,
     boats: Vec<bool>,
     ai: Vec<bool>,
-    realistic: bool,
-    disturbance_time: f64,
     deaf: Vec<bool>,
-    seed: u64,
-    /// Body, hull, keel depth and radiated noise of every unit that can be heard.
     targets: Vec<Option<(Body, HullProfile, f64, f64)>>,
-    /// Target velocities (horizontal, m/s) for the tracks.
     velocities: Vec<DVec3>,
+    /// Decoys taken for boats this tick: (listener, decoy).
+    taken: Vec<(UnitId, u32)>,
 }
 
-/// The per-tick precompute of [`update`].
-pub(super) fn hearing(state: &SimState) -> Hearing {
+/// The per-tick precompute of [`update`], filling the buffers of `buf`.
+pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hearing<'a> {
+    use crate::scratch::refill;
     let tick = state.tick;
     let n = state.units.len();
     let mut env = state.sensors.environment;
@@ -38,43 +57,42 @@ pub(super) fn hearing(state: &SimState) -> Hearing {
         env.sea_state = s;
     }
     let player = state.player();
-    let classes: Vec<ContactClass> = state
-        .ids()
-        .map(|id| contact_class(state.class_of(id)))
-        .collect();
+    refill(
+        &mut buf.classes,
+        state.ids().map(|id| contact_class(state.class_of(id))),
+    );
     // The radio room's efficiency (1.0 without a crew) scales both sets' ranges.
-    let operators: Vec<f64> = state
-        .ids()
-        .map(|id| crate::crew::efficiency(state, id, crate::crew::System::Hydrophone))
-        .collect();
+    refill(
+        &mut buf.operators,
+        state
+            .ids()
+            .map(|id| crate::crew::efficiency(state, id, crate::crew::System::Hydrophone)),
+    );
     // Radiated noise of every unit (snorkel diesels, pumps).
-    let noises: Vec<f64> = state
-        .ids()
-        .map(|id| {
+    refill(
+        &mut buf.noises,
+        state.ids().map(|id| {
             let dims = state.damage.hull(id);
             let keel = keel_depth(&state.bodies[id.index()], dims.as_ref());
             unit_noise(state, id, keel)
-        })
-        .collect();
+        }),
+    );
     // The data set's sensor factors (`factors`: year, near the surface, shallow water,
     // thermal layers; stock none) and the sea floor under each boat they need.
     let factors = crate::sensors::factors::acoustic(state);
-    let floors: Vec<Option<f64>> = state
-        .bodies
-        .iter()
-        .zip(&state.units)
-        .map(|(b, u)| {
+    refill(
+        &mut buf.floors,
+        state.bodies.iter().zip(&state.units).map(|(b, u)| {
             (factors.shallow_water.is_some() && u.kind == UnitKind::Submarine)
                 .then(|| state.seabed.depth_at(b.position.x, b.position.z))
                 .flatten()
-        })
-        .collect();
-    let boats: Vec<bool> = state
-        .units
-        .iter()
-        .map(|u| u.kind == UnitKind::Submarine)
-        .collect();
-    let ai: Vec<bool> = state.units.iter().map(|u| !u.player).collect();
+        }),
+    );
+    refill(
+        &mut buf.boats,
+        state.units.iter().map(|u| u.kind == UnitKind::Submarine),
+    );
+    refill(&mut buf.ai, state.units.iter().map(|u| !u.player));
     // `RealisticSensors` off: the player's hydrophone and sonar are not limited by the sea
     // or their own speed (`documentation/simulation/sensors.md`, "Realistic sensors").
     let realistic = state.realism.realistic_sensors;
@@ -84,15 +102,18 @@ pub(super) fn hearing(state: &SimState) -> Hearing {
     };
     // The data set's tuning (`tuning`): disturbance time, deaf hydrophone on the snorkel.
     let disturbance_time = state.tuning.disturbance_time;
-    let deaf: Vec<bool> = (0..n)
-        .map(|o| {
+    refill(
+        &mut buf.deaf,
+        (0..n).map(|o| {
             state.tuning.hydrophone_deaf_on_snorkel && state.physics.snorkelling(UnitId(o as u32))
-        })
-        .collect();
+        }),
+    );
     let seed = state.seed;
     // Per-unit values needed as targets.
-    let targets: Vec<Option<(Body, HullProfile, f64, f64)>> = (0..n)
-        .map(|t| {
+    let noises = &buf.noises;
+    refill(
+        &mut buf.targets,
+        (0..n).map(|t| {
             let info = &state.units[t];
             if !info.alive || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft) {
                 return None;
@@ -102,27 +123,30 @@ pub(super) fn hearing(state: &SimState) -> Hearing {
             let body = state.bodies[t];
             let keel = keel_depth(&body, Some(&dims));
             Some((body, dims, keel, noises[t]))
-        })
-        .collect();
-    let velocities: Vec<DVec3> = state.bodies.iter().map(|b| b.forward() * b.speed).collect();
+        }),
+    );
+    refill(
+        &mut buf.velocities,
+        state.bodies.iter().map(|b| b.forward() * b.speed),
+    );
     Hearing {
         tick,
         n,
         env,
         calm,
         player,
-        classes,
-        operators,
+        classes: &buf.classes,
+        operators: &buf.operators,
         factors,
-        floors,
-        boats,
-        ai,
+        floors: &buf.floors,
+        boats: &buf.boats,
+        ai: &buf.ai,
         realistic,
         disturbance_time,
-        deaf,
+        deaf: &buf.deaf,
         seed,
-        targets,
-        velocities,
+        targets: &buf.targets,
+        velocities: &buf.velocities,
     }
 }
 
@@ -142,12 +166,14 @@ pub(super) struct Listener<'a> {
 
 /// Runs hydrophone and sonar detection and the pinging reports (after visual detection).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
-    let h = hearing(state);
+    let mut buf = std::mem::take(&mut state.scratch.acoustic);
+    let mut taken = std::mem::take(&mut buf.taken);
+    taken.clear();
+    let h = hearing(state, &mut buf);
     let (tick, n, player) = (h.tick, h.n, h.player);
     let acoustic = &mut state.sensors.acoustic;
     // Decoys in the water may be taken for the boat that launched them (`decoy`).
     let decoys = &state.sensors.decoys;
-    let mut taken: Vec<(UnitId, u32)> = Vec::new();
     acoustic
         .disturbances
         .retain(|(_, t)| (tick.0.saturating_sub(t.0)) as f64 * DT <= h.disturbance_time);
@@ -221,9 +247,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             });
         }
     }
-    for (observer, decoy) in taken {
+    for &(observer, decoy) in &taken {
         state.sensors.decoys.note_taken(observer, decoy, tick);
     }
+    buf.taken = taken;
+    state.scratch.acoustic = buf;
 }
 
 /// Unit `o`'s sonar when it is pinging and at a depth it works at.

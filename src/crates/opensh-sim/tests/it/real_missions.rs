@@ -4,37 +4,11 @@
 //! `cargo test -p opensh-sim --release --test real_missions -- --ignored --nocapture`.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use opensh_sim::mission::{self, mis};
+use opensh_testkit::data_sets;
 use opensh_vfs::Vfs;
-
-/// The configured data sets as (label, VFS). Empty (with a message) if none is set.
-/// Relative roots are taken relative to the workspace (`src/`), like `cargo run`.
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            let vfs = Vfs::new([root]).expect("data root readable");
-            out.push((label, vfs));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 fn single_missions(vfs: &Vfs) -> Vec<String> {
     vfs.files_in("data/SingleMissions")

@@ -88,6 +88,8 @@ stock; "U-Boat surrenders." (568) in all three; the tonnage replies 4838.. in th
 interface posts `PatrolRequest`s on the board (`BoardReader::request`: the radio man's menu and the dock prompt, `game/hud.md`; surrender has no button); the
 game's `CareerRun::request` carries them out. Rules from the register's OAE description
 (ADR 0020, `notes/content/mods/oae-behaviour.md`, S); shares *guesses* (`open-values.md`).
+The board (`PatrolBoard`, posted at least once per simulated second) holds the radio log as
+a shared `Arc` slice, copied from the patrol's log only when a message arrived.
 
 - **The day on station** (shared): "Patrol grid X for 24 hours" counts the time inside the
   orders' square (`STATION_HOURS`, observed: "about a day expected in it"); it is
@@ -223,5 +225,5 @@ man (`Name`, `Grade`, `Experience`, `Patrols`, `Qualifications`, `Medals`, `Comp
 `Decoration<k>=index|time`; `[log]` `Entry<k>=time|kind|fields`. A save without them
 (older development files) gets the year's standard fit, a crew and recruits on load
 (`CareerData::complete`). A save
-resumes at the start of the next patrol; mid-patrol saves exist only as save types so far
+resumes at the start of the next patrol; a career patrol in progress is kept in a patrol save
 (`saves.md`, "Patrol saves").

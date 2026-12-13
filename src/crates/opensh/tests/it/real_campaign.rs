@@ -1,22 +1,10 @@
 //! Campaign patrol on the stock data (`#[ignore]`, `OPENSH_DATA`; relative roots are
 //! resolved against `src/`).
 
-use std::path::PathBuf;
-
 use opensh::campaign::{PatrolStart, STREAM_INTERVAL, patrol_scenario};
 use opensh::session::{Session, open_vfs};
 use opensh_sim::Snapshot;
-
-fn data_root() -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
-}
+use opensh_testkit::stock_root;
 
 /// Ten minutes of patrol off Brest at full speed: traffic is placed at the start and
 /// streamed every game minute; the same seed gives the same run.
@@ -44,7 +32,7 @@ fn patrol(root: &std::path::Path, seed: u64) -> (String, opensh::campaign::Strea
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_campaign_patrol_streams_traffic() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
@@ -68,7 +56,7 @@ fn real_campaign_patrol_streams_traffic() {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_campaign_groups_leave() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };

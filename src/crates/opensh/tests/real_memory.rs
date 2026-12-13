@@ -79,7 +79,7 @@ fn build_near_models(
             let d = u.position - boat.position;
             (d.x * d.x + d.z * d.z).sqrt() <= MODEL_LOAD_RANGE
         })
-        .map(|u| u.model.as_str())
+        .map(|u| &*u.model)
         .collect();
     models.sort_unstable();
     models.dedup();

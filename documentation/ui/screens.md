@@ -100,10 +100,14 @@ path or a desk the pages are shown as laid out).
 `PatrolStartPage` (`Page Campaign`: the orders text from template string 46 — boat type,
 departure point in degrees and minutes, heading, grid, base — realism and Change Realism;
 Start → `StartCareer(CareerLaunch{start, realism, career, captain})`; a new career has no
-save path yet). `career::load_starts(vfs)` lists every flotilla's dated entries as
-`CareerStart` (year, month, boat class `SSType<version>` from `Basic.cfg`, base, departure
-point in mission metres, heading, the pool's first row and its first grid, renown). The
-saves are read by `SavedCareer::parse` from the folder `set_careers_dir` names.
+save path yet). The interface reads no campaign file itself: the starts (`CareerStart`:
+year, month, boat class `SSType<version>` from `Basic.cfg`, base, departure point in
+mission metres, heading, the pool's first row and its first grid, renown) and the saved
+careers (`SavedCareer`, `saved_careers()` from the folder `set_careers_dir` names,
+`read_saved(path)`) come from the game's `CareerDesk` (`starts`, `saved_careers`,
+`saved_career`; `opensh::campaign::listing` builds them from `opensh-campaign`'s
+`FlotillaTable`, `CareerRules` and the save framework's checked load). Without a desk
+there are no starts and no saved careers.
 
 **Career pages** (`screens::career_desk`). The interface does not depend on
 `opensh-campaign` (the same layer): the game registers a `CareerDesk`

@@ -37,7 +37,8 @@ same free-air scale: about 1 % of a VIIC's bank at 20 m), each torpedo launch 1 
 diesel start 0.5 % of the capacity (*guesses*; the OAE manual names the three uses, no
 amounts). The compressors refill it at 2 m³/min free air (*historical*) surfaced and on the
 snorkel, × the compressor's health (`Basic.cfg` slot `Compressor`;
-`supplies::compressor_health`); a damaged compressor also loses (1 − health) × 2 % of the
+`supplies::compressor_health`; the fuel tank's and the compressor's slots are found by name
+once per boat fit, `SupplyItem`); a damaged compressor also loses (1 − health) × 2 % of the
 capacity per hour (`AIR_LEAK_RATE`, *guess*). Empty: neither the main tanks nor the dive
 tank can be blown (a stopped boat stays down; she can still rise on the planes under way,
 and the diesel exhaust finishes on the surface). Off: nothing is used.

@@ -1,0 +1,266 @@
+use super::*;
+
+fn index() -> SpeechIndex {
+    let files = [
+        "data/Sound/Speech_En/1/ChE_K_New_course.ogg",
+        "data/Sound/Speech_En/1/ChE_K_0.ogg",
+        "data/Sound/Speech_En/1/ChE_K_9.ogg",
+        "data/Sound/Speech_En/1/ChE_K_0_end.ogg",
+        "data/Sound/Speech_En/1/ChE_K_degrees.ogg",
+        "data/Sound/Speech_En/1/ChE_P_Crash_dive.ogg",
+        "data/Sound/Speech_En/2/ChE_K_Crash_dive.ogg",
+        "data/Sound/Speech_En/4/WaO_K_Ship_spotted.ogg",
+        "data/Sound/Speech_En/4/WaO_K_Bearing.ogg",
+        "data/Sound/Speech_En/4/WaO_K_Long_range.ogg",
+        "data/Sound/Speech_En/2/SoM_S_Enemy_is_pinging_us_sir.ogg",
+    ];
+    SpeechIndex::build("data/Sound/Speech_En", files)
+}
+
+#[test]
+fn utterances_follow_the_message_slots() {
+    let c = SoundContactView {
+        target: opensh_sim::UnitId(1),
+        bearing: 14f64.to_radians(),
+        class: ContactClass::Warship,
+        speed: opensh_sim::sensors::acoustic::SpeedClass::Fast,
+        closing: true,
+        range: RangeClass::Long,
+    };
+    let u = Report::SoundContact(c).utterance().unwrap();
+    assert_eq!(u.role, Role::SoundMan);
+    assert_eq!(
+        u.parts,
+        vec![
+            Part::Phrase("Contact"),
+            Part::Phrase("Warship"),
+            Part::Phrase("Closing"),
+            Part::Number {
+                label: Some("Bearing"),
+                digits: "014".into(),
+                unit: None
+            },
+            Part::Phrase("Long_range"),
+        ]
+    );
+    assert_eq!(
+        Report::Telegraph(EngineOrder::OneThird)
+            .utterance()
+            .unwrap()
+            .parts,
+        vec![Part::Phrase("Ahead_One_Third")]
+    );
+    assert_eq!(
+        Report::FiringTube(2).utterance().unwrap().parts,
+        vec![Part::Phrase("Firing_tube_3")]
+    );
+    assert!(Report::FiringTube(9).utterance().is_none());
+    assert!(
+        Report::System {
+            system: BoatSystem::Sonar,
+            destroyed: false
+        }
+        .utterance()
+        .is_none()
+    );
+    assert_eq!(
+        Report::Rudder(-15).utterance().unwrap().parts,
+        vec![Part::Number {
+            label: Some("Rudder"),
+            digits: "15".into(),
+            unit: Some("degrees_to_port")
+        }]
+    );
+    assert_eq!(
+        Report::Rudder(40).utterance().unwrap().parts,
+        vec![Part::Phrase("Hard_to_starboard")]
+    );
+    assert_eq!(digit_phrases("045"), vec!["0", "4", "5_end"]);
+}
+
+#[test]
+fn equipment_and_refusals_speak_the_data_lines() {
+    let u = Report::Equipment {
+        slot: 4,
+        destroyed: true,
+    }
+    .utterance()
+    .unwrap();
+    assert_eq!(u.role, Role::SoundMan);
+    assert_eq!(u.first_phrase(), Some("Hydrophones_destroyed"));
+    let u = Report::EquipmentRepaired(10).utterance().unwrap();
+    assert_eq!(
+        (u.role, u.first_phrase()),
+        (Role::ChiefEngineer, Some("Diesel_engines_ready"))
+    );
+    // No line for the active sonar: text only, the chief's.
+    let sonar = Report::Equipment {
+        slot: 29,
+        destroyed: false,
+    };
+    assert!(sonar.utterance().is_none());
+    assert_eq!(sonar.role(), Some(Role::ChiefEngineer));
+    let u = Report::Refusal(CrewRefusal::FlakRoughSea)
+        .utterance()
+        .unwrap();
+    assert_eq!(u.role, Role::WatchOfficer);
+    assert!(
+        Report::Refusal(CrewRefusal::QuartersFull)
+            .utterance()
+            .is_none()
+    );
+    assert_eq!(
+        Report::FloodingUncontrolled
+            .utterance()
+            .unwrap()
+            .first_phrase(),
+        Some("We_cannot_stop_the_flooding")
+    );
+}
+
+#[test]
+fn text_and_voice_name_the_same_officer() {
+    let m = Messages::default();
+    for r in Report::samples() {
+        let text = r.text(&m);
+        assert!(!text.is_empty() && !text.ends_with(' '), "{r:?}");
+        match (r.role(), r.utterance()) {
+            (Some(role), Some(u)) => {
+                assert_eq!(role, u.role, "{r:?}");
+                assert!(
+                    text.starts_with(&format!("{}: ", role.log_code())),
+                    "{text}"
+                );
+            }
+            (None, u) => assert!(u.is_none(), "{r:?}"),
+            (Some(_), None) => {}
+        }
+    }
+    assert_eq!(
+        Report::Rudder(-15).text(&m),
+        "CE: Rudder 15 degrees to port!"
+    );
+    assert_eq!(Report::Rudder(-40).text(&m), "CE: Hard to port");
+    assert_eq!(
+        Report::PeriscopeStopped {
+            scope: Scope::Attack,
+            reason: StopReason::TooFast { limit: 3.8583 },
+            refused: true,
+        }
+        .text(&m),
+        "WO: Cannot raise the attack periscope, we are too fast, sir! Slow to 7.5 knots or less."
+    );
+    assert_eq!(
+        Report::BatteryLow(20).text(&m),
+        "CE: Battery down to 20%, sir!"
+    );
+    assert_eq!(
+        Report::Fuel {
+            percent: 50,
+            range_nm: Some(3250)
+        }
+        .text(&m),
+        "CE: Diesel fuel reserve down to 50%, sir! Range: 3250 nm"
+    );
+    assert_eq!(
+        Report::Spotted {
+            kind: Sighting::Aircraft,
+            bearing: 5,
+            range: RangeClass::Medium
+        }
+        .text(&m),
+        "WO: Aircraft spotted, sir! Bearing 005! Medium range!"
+    );
+}
+
+#[test]
+fn priorities_come_from_the_message_files() {
+    let mut bytes = b"[Msg3]\nMsgId=3\nPriority=1\nTimeout=20\nParam0=1\n".to_vec();
+    bytes.extend_from_slice(b"MsgOgg00=We_have_critical_flooding_sir\n");
+    let mut files = opensh_audio::MemoryFiles::default();
+    files.insert("data/Cfg/Message_CH.cfg", bytes);
+    let table = MessageTable::load(&files);
+    assert_eq!(Report::Flooding(2).priority(&table), (1, 20.0));
+    assert_eq!(
+        Report::Telegraph(EngineOrder::Full).priority(&table),
+        (ORDER_PRIORITY, ORDER_TIMEOUT)
+    );
+    assert_eq!(
+        Report::Flooding(0).priority(&table),
+        (OTHER_PRIORITY, OTHER_TIMEOUT)
+    );
+}
+
+#[test]
+fn resolution_falls_back_over_moods_sets_and_numbers() {
+    let idx = index();
+    let cast = VoiceCast::default();
+    let course = Report::NewCourse(90).utterance().unwrap();
+    assert_eq!(
+        resolve(&idx, &cast, &course, Mood::Calm).unwrap(),
+        ["New_course", "0", "9", "0_end", "degrees"]
+            .map(|p| format!("data/Sound/Speech_En/1/ChE_K_{p}.ogg"))
+    );
+    // Own set 1 has the pressed recording only; the calm mood falls back to it.
+    let crash = Report::CrashDive.utterance().unwrap();
+    assert_eq!(
+        resolve(&idx, &cast, &crash, Mood::Calm).unwrap(),
+        ["data/Sound/Speech_En/1/ChE_P_Crash_dive.ogg"]
+    );
+    // The watch officer has no digits: the bearing is left out.
+    let spotted = Report::Spotted {
+        kind: Sighting::Ship,
+        bearing: 5,
+        range: RangeClass::Long,
+    }
+    .utterance()
+    .unwrap();
+    assert_eq!(
+        resolve(&idx, &cast, &spotted, Mood::Calm).unwrap(),
+        [
+            "data/Sound/Speech_En/4/WaO_K_Ship_spotted.ogg",
+            "data/Sound/Speech_En/4/WaO_K_Long_range.ogg"
+        ]
+    );
+    // Another set's speaker when the own set lacks the line.
+    let ping = Report::Pinging.utterance().unwrap();
+    assert_eq!(
+        resolve(&idx, &cast, &ping, Mood::Calm).unwrap(),
+        ["data/Sound/Speech_En/2/SoM_S_Enemy_is_pinging_us_sir.ogg"]
+    );
+    let dud = Report::TorpedoDud.utterance().unwrap();
+    assert!(resolve(&idx, &cast, &dud, Mood::Calm).is_none());
+    // Another officer's recording of the same words.
+    let course_by_sonar = Utterance {
+        role: Role::SoundMan,
+        parts: vec![Part::Phrase("New_course")],
+    };
+    assert!(resolve(&idx, &cast, &course_by_sonar, Mood::Calm).is_none());
+    assert_eq!(
+        resolve_any(&idx, &cast, &course_by_sonar, Mood::Calm),
+        Some((
+            Role::ChiefEngineer,
+            vec!["data/Sound/Speech_En/1/ChE_K_New_course.ogg".to_string()]
+        ))
+    );
+}
+
+#[test]
+fn intercom_when_in_another_compartment() {
+    use Listening::*;
+    assert_eq!(channel(Role::SoundMan, Interior, true), Channel::Direct);
+    assert_eq!(
+        channel(Role::WatchOfficer, Interior, true),
+        Channel::Intercom
+    );
+    assert_eq!(
+        channel(Role::WatchOfficer, Interior, false),
+        Channel::Direct
+    );
+    assert_eq!(channel(Role::WatchOfficer, Deck, true), Channel::Direct);
+    assert_eq!(channel(Role::ChiefEngineer, Deck, true), Channel::Intercom);
+    assert_eq!(
+        channel(Role::ChiefEngineer, AboveWater, true),
+        Channel::Intercom
+    );
+}

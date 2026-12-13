@@ -13,7 +13,8 @@
 //! clock's time.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use glam::DVec3;
@@ -72,22 +73,61 @@ fn unit<'a>(s: &'a Snapshot, u: &UnitView) -> Option<&'a UnitView> {
 /// Poses of every unit of `curr`, interpolated from `prev` by `t` (0 = `prev`, 1 = `curr`).
 /// Units new in `curr` take their `curr` pose.
 pub fn interpolate(prev: &Snapshot, curr: &Snapshot, t: f64) -> Vec<UnitPose> {
-    interpolate_units(prev, curr, t, curr)
+    let mut out = Vec::new();
+    interpolate_into(prev, curr, t, curr, &mut out);
+    out
 }
 
-/// Poses of every unit of `units` between `prev` and `curr` by `t`; a unit missing from
-/// either takes its pose in `curr`, else in `units`.
-fn interpolate_units(prev: &Snapshot, curr: &Snapshot, t: f64, units: &Snapshot) -> Vec<UnitPose> {
+/// Poses of every unit of `units` between `prev` and `curr` by `t`, appended to `out`; a
+/// unit missing from either takes its pose in `curr`, else in `units`.
+fn interpolate_into(
+    prev: &Snapshot,
+    curr: &Snapshot,
+    t: f64,
+    units: &Snapshot,
+    out: &mut Vec<UnitPose>,
+) {
     let t = t.clamp(0.0, 1.0);
-    units
-        .units
-        .iter()
-        .map(|u| match (unit(prev, u), unit(curr, u)) {
-            (Some(p), Some(c)) => UnitPose::lerp(p, c, t),
-            (_, Some(c)) => UnitPose::of(c),
-            _ => UnitPose::of(u),
-        })
-        .collect()
+    out.extend(
+        units
+            .units
+            .iter()
+            .map(|u| match (unit(prev, u), unit(curr, u)) {
+                (Some(p), Some(c)) => UnitPose::lerp(p, c, t),
+                (_, Some(c)) => UnitPose::of(c),
+                _ => UnitPose::of(u),
+            }),
+    );
+}
+
+/// A frame's poses ([`Interpolator::poses`]), used as a slice. The buffer goes back to the
+/// interpolator when this is dropped, so the next frame's poses reuse it.
+#[derive(Debug)]
+pub struct Poses {
+    poses: Vec<UnitPose>,
+    spare: Arc<Mutex<Vec<UnitPose>>>,
+}
+
+impl Deref for Poses {
+    type Target = [UnitPose];
+    fn deref(&self) -> &[UnitPose] {
+        &self.poses
+    }
+}
+
+impl DerefMut for Poses {
+    fn deref_mut(&mut self) -> &mut [UnitPose] {
+        &mut self.poses
+    }
+}
+
+impl Drop for Poses {
+    fn drop(&mut self) {
+        let mut spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
+        if spare.capacity() < self.poses.capacity() {
+            *spare = std::mem::take(&mut self.poses);
+        }
+    }
 }
 
 /// Shortest and longest arrival interval taken into the averages (seconds).
@@ -138,6 +178,8 @@ pub struct Interpolator {
     offset: Option<f64>,
     /// The display clock (simulation seconds) and the wall time it was advanced at.
     clock: Option<(f64, f64)>,
+    /// The poses' buffer between frames ([`Poses`]).
+    spare: Arc<Mutex<Vec<UnitPose>>>,
 }
 
 impl Interpolator {
@@ -260,10 +302,23 @@ impl Interpolator {
         }
     }
 
-    /// Poses of the newest snapshot's units at the shown time.
-    pub fn poses(&self) -> Vec<UnitPose> {
+    /// Poses of the newest snapshot's units at the shown time (in the buffer of the last
+    /// frame's poses once those are dropped).
+    pub fn poses(&self) -> Poses {
+        let mut poses =
+            std::mem::take(&mut *self.spare.lock().unwrap_or_else(PoisonError::into_inner));
+        poses.clear();
+        self.poses_into(&mut poses);
+        Poses {
+            poses,
+            spare: Arc::clone(&self.spare),
+        }
+    }
+
+    /// Appends the poses of the newest snapshot's units at the shown time to `out`.
+    fn poses_into(&self, out: &mut Vec<UnitPose>) {
         let Some(newest) = self.history.back() else {
-            return Vec::new();
+            return;
         };
         let t = self.time();
         let pair = self
@@ -275,9 +330,9 @@ impl Interpolator {
             Some((a, b)) => {
                 let (ta, tb) = (a.tick.seconds(), b.tick.seconds());
                 let f = if tb > ta { (t - ta) / (tb - ta) } else { 1.0 };
-                interpolate_units(a, b, f, newest)
+                interpolate_into(a, b, f, newest, out);
             }
-            None => newest.units.iter().map(UnitPose::of).collect(),
+            None => out.extend(newest.units.iter().map(UnitPose::of)),
         }
     }
 }
@@ -296,7 +351,7 @@ mod tests {
                 side: Side::Allies,
                 name: "a".into(),
                 class: "c".into(),
-                model: String::new(),
+                model: "".into(),
                 position: DVec3::new(x, 0.0, 0.0),
                 heading,
                 pitch: 0.0,

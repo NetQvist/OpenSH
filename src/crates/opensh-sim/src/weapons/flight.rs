@@ -8,9 +8,17 @@ use super::*;
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     crate::tdc::fire_due(state, events);
     tick_launchers(state, events);
+    let mut scratch = std::mem::take(&mut state.scratch.weapons);
     for i in 0..state.units.len() {
-        advance_torpedo(state, i, events);
+        advance_torpedo(state, i, &mut scratch.targets, events);
     }
+    state.scratch.weapons = scratch;
+}
+
+/// The torpedoes' per-tick buffer (`scratch`): one torpedo's homing targets.
+#[derive(Default)]
+pub(crate) struct FlightScratch {
+    targets: Vec<run::Target>,
 }
 
 /// Per launcher: reload rates, the deck transfer (broken off with an enemy near), the
@@ -65,8 +73,14 @@ fn tick_launchers(state: &mut SimState, events: &mut Vec<SimEvent>) {
     }
 }
 
-/// Advances torpedo `i` (if it is one and running) by one tick and resolves its outcome.
-fn advance_torpedo(state: &mut SimState, i: usize, events: &mut Vec<SimEvent>) {
+/// Advances torpedo `i` (if it is one and running) by one tick and resolves its outcome
+/// (`targets`: a buffer for its homing targets).
+fn advance_torpedo(
+    state: &mut SimState,
+    i: usize,
+    targets: &mut Vec<run::Target>,
+    events: &mut Vec<SimEvent>,
+) {
     let id = UnitId(i as u32);
     if !state.units[i].alive || state.units[i].kind != UnitKind::Torpedo {
         return;
@@ -74,17 +88,19 @@ fn advance_torpedo(state: &mut SimState, i: usize, events: &mut Vec<SimEvent>) {
     let Some(mut torpedo) = state.weapons.runs[i].clone() else {
         return;
     };
-    let ClassParams::Torpedo(params) = &state.class_of(id).params else {
+    // The class's parameters, borrowed from the class table alone (the bodies and runs
+    // change below).
+    let ClassParams::Torpedo(params) = &state.classes[state.units[i].class.0 as usize].params
+    else {
         return;
     };
-    let params = params.clone();
     let mut body = state.bodies[i];
-    let targets = targets(state, id);
+    fill_targets(state, id, targets);
     let was_circling = torpedo
         .faults
         .circular_at
         .is_some_and(|d| torpedo.travelled >= d);
-    let outcome = run::advance(&mut body, &mut torpedo, &params, &targets, DT, SUBSTEPS);
+    let outcome = run::advance(&mut body, &mut torpedo, params, targets, DT, SUBSTEPS);
     if !was_circling
         && torpedo
             .faults
@@ -96,6 +112,10 @@ fn advance_torpedo(state: &mut SimState, i: usize, events: &mut Vec<SimEvent>) {
             kind: SimEventKind::TorpedoCircling { torpedo: id },
         });
     }
+    let warhead = Warhead {
+        impulse: params.impulse,
+        propulsion: params.propulsion,
+    };
     state.bodies[i] = body;
     let impact_roll = torpedo.faults.impact_roll;
     state.weapons.runs[i] = Some(torpedo);
@@ -103,11 +123,20 @@ fn advance_torpedo(state: &mut SimState, i: usize, events: &mut Vec<SimEvent>) {
         state,
         id,
         outcome,
-        &params,
+        warhead,
         body.heading,
         impact_roll,
         events,
     );
+}
+
+/// What [`resolve`] needs of a torpedo class.
+#[derive(Clone, Copy)]
+struct Warhead {
+    /// `TorpedoParams::impulse`.
+    impulse: f64,
+    /// `TorpedoParams::propulsion`.
+    propulsion: Propulsion,
 }
 
 /// A torpedo's outcome this tick: running on, run out, premature, under the keel, or a
@@ -116,7 +145,7 @@ fn resolve(
     state: &mut SimState,
     id: UnitId,
     outcome: run::Outcome,
-    params: &TorpedoParams,
+    params: Warhead,
     heading: f64,
     impact_roll: f64,
     events: &mut Vec<SimEvent>,
@@ -224,12 +253,12 @@ fn resolve(
     }
 }
 
-/// Live ships and submarines with a hull, in id order, except the torpedo itself.
-pub(super) fn targets(state: &SimState, torpedo: UnitId) -> Vec<run::Target> {
-    state
-        .ids()
-        .filter(|&t| t != torpedo)
-        .filter_map(|t| {
+/// Live ships and submarines with a hull, in id order, except the torpedo itself, into
+/// `out` (cleared first).
+fn fill_targets(state: &SimState, torpedo: UnitId, out: &mut Vec<run::Target>) {
+    crate::scratch::refill(
+        out,
+        state.ids().filter(|&t| t != torpedo).filter_map(|t| {
             let u = &state.units[t.index()];
             if !u.alive || u.kind == UnitKind::Torpedo {
                 return None;
@@ -239,8 +268,8 @@ pub(super) fn targets(state: &SimState, torpedo: UnitId) -> Vec<run::Target> {
                 body: state.bodies[t.index()],
                 hull: state.weapons.hulls[t.index()]?,
             })
-        })
-        .collect()
+        }),
+    );
 }
 
 /// A uniform number in [0, 1) from the scenario seed, the tick and the unit (no call-order

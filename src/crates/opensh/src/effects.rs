@@ -20,7 +20,7 @@
 //! Everything is a function of simulation time (`time`), so a headless frame is
 //! deterministic and a window frame shows the interpolated moment.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use glam::{DVec2, DVec3, Vec2, Vec3};
 use opensh_core::angle::heading_vector;
@@ -282,8 +282,8 @@ pub struct EffectsInput<'a> {
     /// Where that periscope's drawn head is in the boat's model space (`View::
     /// periscope_eye`), if the model has the mast: its feather starts there.
     pub periscope_head: Option<DVec3>,
-    /// The hull shape of a unit's model.
-    pub shape: &'a dyn Fn(&UnitView) -> HullShape,
+    /// The hull shape of a unit's model (borrowed from the world's models).
+    pub shape: &'a dyn Fn(&UnitView) -> &'a HullShape,
 }
 
 impl std::fmt::Debug for EffectsInput<'_> {
@@ -802,7 +802,11 @@ impl EffectsTracker {
         };
         let rel = |p: DVec3| (p - input.origin).as_vec3();
         let mut memory = self.exposure.lock();
-        memory.retain(|id, _| input.poses.iter().any(|p| p.id == *id));
+        // Only boats have an exposure: a few entries against every pose of the frame.
+        if !memory.is_empty() {
+            let posed: HashSet<UnitId> = input.poses.iter().map(|p| p.id).collect();
+            memory.retain(|id, _| posed.contains(id));
+        }
         for pose in input.poses {
             let Some(u) = input
                 .units
@@ -885,7 +889,7 @@ impl EffectsTracker {
                 };
             let centre = pose_point(pose, shape.centre);
             let pierce = if u.kind == UnitKind::Submarine && u.alive {
-                piercing_span(pose, &shape, length, beam, &|p| surface(input.sea, p))
+                piercing_span(pose, shape, length, beam, &|p| surface(input.sea, p))
             } else {
                 None
             };
@@ -898,7 +902,7 @@ impl EffectsTracker {
                     input.time,
                     pierce,
                     pose,
-                    &shape,
+                    shape,
                     casing_out,
                 );
                 memory.insert(u.id, next);
@@ -1017,10 +1021,11 @@ impl EffectsTracker {
             let seed = u.id.0.wrapping_mul(7919);
             let density = (0.25 + 0.75 * speed / FULL_SMOKE_SPEED).clamp(0.2, 1.0) as f32;
             let size = (0.22 * beam).clamp(1.5, 6.0);
-            let outlets = if shape.funnels.is_empty() {
-                vec![Vec3::new(shape.centre.x, 0.7 * top, shape.centre.z)]
+            let midships = [Vec3::new(shape.centre.x, 0.7 * top, shape.centre.z)];
+            let outlets: &[Vec3] = if shape.funnels.is_empty() {
+                &midships
             } else {
-                shape.funnels.clone()
+                &shape.funnels
             };
             for (i, o) in outlets.iter().enumerate() {
                 out.smoke.push(SmokeEmitter {
@@ -1288,7 +1293,8 @@ mod tests {
 
     fn build(tracker: &EffectsTracker, units: &[UnitView], time: f64) -> EffectsBuffers {
         let poses: Vec<UnitPose> = units.iter().map(UnitPose::of).collect();
-        let shape = |_: &UnitView| HullShape::from_half_extents(Vec3::new(4.0, 10.0, 30.0));
+        let hull = HullShape::from_half_extents(Vec3::new(4.0, 10.0, 30.0));
+        let shape = |_: &UnitView| &hull;
         tracker.build(&EffectsInput {
             time,
             units,
@@ -1320,7 +1326,8 @@ mod tests {
         u.pitch = pitch;
         let units = vec![u];
         let poses: Vec<UnitPose> = units.iter().map(UnitPose::of).collect();
-        let shape = |_: &UnitView| boat_shape();
+        let hull = boat_shape();
+        let shape = |_: &UnitView| &hull;
         EffectsTracker::default().build(&EffectsInput {
             time: 10.0,
             units: &units,
@@ -1412,7 +1419,7 @@ mod tests {
         // scope's feather except while the tower is out and a few seconds after, then
         // grows and shrinks smoothly, never wider than the tower, its trail no older than
         // the exposure.
-        let shape = |_: &UnitView| boat_shape();
+        let hull = boat_shape();
         let tracker = EffectsTracker::default();
         let lift = |t: f64| -> f64 {
             let bump = |c: f64, half: f64, a: f64| {
@@ -1449,7 +1456,7 @@ mod tests {
                 wind: DVec2::ZERO,
                 periscope: Some((UnitId(0), 12.0)),
                 periscope_head: None,
-                shape: &shape,
+                shape: &|_: &UnitView| &hull,
             });
             let surface: Vec<&(WakeSpec, usize)> = b
                 .wakes
@@ -1629,11 +1636,9 @@ mod tests {
         }
         let units = [u.clone()];
         let poses: Vec<UnitPose> = units.iter().map(UnitPose::of).collect();
-        let shape = |_: &UnitView| {
-            let mut s = HullShape::from_half_extents(Vec3::new(4.0, 10.0, 30.0));
-            s.centre = Vec3::new(0.0, 0.0, 30.0);
-            s
-        };
+        let mut hull = HullShape::from_half_extents(Vec3::new(4.0, 10.0, 30.0));
+        hull.centre = Vec3::new(0.0, 0.0, 30.0);
+        let shape = |_: &UnitView| &hull;
         let b = t.build(&EffectsInput {
             time: 11.0,
             units: &units,

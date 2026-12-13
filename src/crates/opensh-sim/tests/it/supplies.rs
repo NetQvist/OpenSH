@@ -2,91 +2,20 @@
 //! `documentation/simulation/supplies.md`, "Supplies"): consumption and refill, the realism switches,
 //! dry tanks and an empty air bank, the stock CO2 and the packs' oxygen models.
 
-use glam::DVec3;
+use crate::common::{SURFACE, viic_at, viic_boat};
 
 use opensh_sim::crew::data::RosterEntry;
 use opensh_sim::crew::{BoatLayout, Compartment, Crew, CrewMember, CrewRules, CrewType};
-use opensh_sim::physics::{
-    Depths, Endurance, HullDims, KNOT, NAUTICAL_MILE, Propulsion, ShipParams, SubmarineParams,
-    surfaced_motor_speed,
-};
-use opensh_sim::state::ClassParams;
+use opensh_sim::physics::{KNOT, surfaced_motor_speed};
 use opensh_sim::supplies::atmosphere::{O2_BOTTLED, O2_NORMAL};
 use opensh_sim::supplies::{self, AirModel, Atmosphere};
 use opensh_sim::{
-    Body, Command, EngineOrder, Order, Realism, Side, SimEvent, SimState, TICKS_PER_SECOND,
-    UnitClass, UnitId, UnitKind, step,
+    Command, EngineOrder, Order, Realism, SimEvent, SimState, TICKS_PER_SECOND, UnitId, step,
 };
-
-const HP: f64 = 745.7;
-const SURFACE: f64 = 5.8;
-
-/// Stock Type VIIC (as `tests/battery.rs`): 17.0 / 7.6 kt, 6500 nm at 12 kt, 80 nm at 4 kt.
-fn viic() -> SubmarineParams {
-    SubmarineParams {
-        ship: ShipParams {
-            hull: HullDims {
-                length: 67.4,
-                beam: 5.3,
-                draught: 4.8,
-            },
-            mass: 761.0e3,
-            propulsion: Propulsion {
-                max_speed: 17.0 * KNOT,
-                power: 3200.0 * HP,
-                rpm: 480.0,
-            },
-            ..ShipParams::default()
-        },
-        electric: Propulsion {
-            max_speed: 7.6 * KNOT,
-            power: 750.0 * HP,
-            rpm: 290.0,
-        },
-        submerged_mass: 865.0e3,
-        depths: Depths {
-            surface: SURFACE,
-            keel: SURFACE,
-            periscope: 12.0,
-            snorkel: 10.0,
-            crash: 70.0,
-            max: 300.0,
-            torpedo_launch: 20.0,
-        },
-        range_surfaced: Endurance {
-            range: 6500.0 * NAUTICAL_MILE,
-            speed: 12.0 * KNOT,
-        },
-        range_submerged: Endurance {
-            range: 80.0 * NAUTICAL_MILE,
-            speed: 4.0 * KNOT,
-        },
-        ..SubmarineParams::default()
-    }
-}
 
 /// A VIIC at keel depth `keel` (0: surfaced) and `kt` knots, every realism switch on.
 fn boat(keel: f64, kt: f64) -> (SimState, UnitId) {
-    let mut s = SimState::new(7);
-    let class = s.add_class(UnitClass {
-        name: "viic".into(),
-        model: String::new(),
-        params: ClassParams::Submarine(viic()),
-    });
-    let y = if keel > 0.0 { -(keel - SURFACE) } else { 0.0 };
-    let id = s.spawn(
-        "u",
-        UnitKind::Submarine,
-        Side::Axis,
-        class,
-        true,
-        Body {
-            position: DVec3::new(0.0, y, 0.0),
-            speed: kt * KNOT,
-            ..Body::default()
-        },
-    );
-    s.physics.set_crew_orders(false);
+    let (mut s, id) = viic_boat(keel, kt);
     s.set_realism(Realism::realistic());
     (s, id)
 }
@@ -158,7 +87,7 @@ fn charging_burns_fuel_at_rest() {
     s.physics.set_battery(id, 0.3);
     run(&mut s, &[], 3600.0);
     let used = 1.0 - s.supplies.fuel(id);
-    let expected = supplies::fuel::charge_rate(&viic().range_surfaced) * 3600.0;
+    let expected = supplies::fuel::charge_rate(&viic_at(SURFACE, SURFACE).range_surfaced) * 3600.0;
     assert!(
         (used - expected).abs() < 0.01 * expected,
         "{used} vs {expected}"
@@ -176,7 +105,7 @@ fn dry_tanks_leave_the_battery() {
     );
     assert!(!s.physics.diesels_running(id));
     let speed = s.bodies[id.index()].speed;
-    let motors = surfaced_motor_speed(&viic());
+    let motors = surfaced_motor_speed(&viic_at(SURFACE, SURFACE));
     println!(
         "dry: {:.1} kt (motors {:.1} kt), battery {:.3}",
         speed / KNOT,

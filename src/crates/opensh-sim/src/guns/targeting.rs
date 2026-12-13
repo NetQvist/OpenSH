@@ -103,14 +103,14 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
         return None;
     }
     let ai = &state.guns.ai;
-    let candidates: Vec<UnitId> = state
-        .ids()
-        .filter(|&t| {
+    // Hostile units this unit holds a contact on, in id order.
+    let candidates = || {
+        state.ids().filter(move |&t| {
             let u = &state.units[t.index()];
             t != id && u.alive && hostile(side, u.side) && state.sensors.holds(id, t)
         })
-        .collect();
-    let (wanted, range): (Box<dyn Fn(UnitId) -> bool>, f64) = match (m.gun.role, player_side) {
+    };
+    let (wanted, range) = match (m.gun.role, player_side) {
         (GunRole::AntiAircraft, _) => {
             // Aircraft first; AI ships' light guns also at a surfaced boat when there is no
             // aircraft. AI ships' flak has one open-fire distance for both, `[AI AA guns]
@@ -120,28 +120,19 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
             } else {
                 FLAK_OPEN_FIRE
             };
-            let air: Vec<UnitId> = candidates
-                .iter()
-                .copied()
+            let air = candidates()
                 .filter(|t| state.units[t.index()].kind == UnitKind::Aircraft)
-                .filter(|t| (state.bodies[t.index()].position - me).length() <= open)
-                .collect();
-            if let Some(t) = nearest(state, me, air.into_iter()) {
+                .filter(|t| (state.bodies[t.index()].position - me).length() <= open);
+            if let Some(t) = nearest(state, me, air) {
                 return Some(t);
             }
             if player_side || kind != UnitKind::Ship {
                 return None;
             }
-            (Box::new(|t| surfaced_boat(state, t)), ai.aa.max_fire_range)
+            (Wanted::SurfacedBoat, ai.aa.max_fire_range)
         }
-        (GunRole::Surface, true) => (
-            Box::new(|t| state.units[t.index()].kind == UnitKind::Ship),
-            DECK_OPEN_FIRE,
-        ),
-        (GunRole::Surface, false) => (
-            Box::new(|t| surfaced_boat(state, t)),
-            ai.cannons.max_fire_range,
-        ),
+        (GunRole::Surface, true) => (Wanted::Ship, DECK_OPEN_FIRE),
+        (GunRole::Surface, false) => (Wanted::SurfacedBoat, ai.cannons.max_fire_range),
     };
     // The AI's open-fire distance is its only limit (the owner, 2026-12-13: the weapon's
     // rated range does not hold it back); the player's guns open fire within their reach.
@@ -153,11 +144,22 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
     nearest(
         state,
         me,
-        candidates
-            .into_iter()
-            .filter(|&t| wanted(t))
+        candidates()
+            .filter(|&t| match wanted {
+                Wanted::Ship => state.units[t.index()].kind == UnitKind::Ship,
+                Wanted::SurfacedBoat => surfaced_boat(state, t),
+            })
             .filter(|t| horizontal(state.bodies[t.index()].position - me) <= range),
     )
+}
+
+/// Which surface targets a mount takes ([`choose_target`]).
+#[derive(Clone, Copy)]
+enum Wanted {
+    /// Ships (the player's deck gun).
+    Ship,
+    /// A surfaced boat (the AI's guns).
+    SurfacedBoat,
 }
 
 pub(super) fn nearest(

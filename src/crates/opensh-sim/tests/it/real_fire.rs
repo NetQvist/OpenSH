@@ -3,37 +3,12 @@
 //! Ignored by default; run from `src/` with
 //! `cargo test -p opensh-sim --release --test real_fire -- --ignored --nocapture`.
 
-use std::path::{Path, PathBuf};
-
 use glam::DVec3;
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::fire::{self, FireKind, ZoneCargo, ZoneTable};
 use opensh_sim::state::ClassParams;
 use opensh_sim::{SimEvent, SimEventKind, UnitKind, step};
-use opensh_vfs::Vfs;
-
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
+use opensh_testkit::data_sets;
 
 /// The convoy mission with tankers present in all three sets.
 const CONVOY: &str = "data/SingleMissions/English/Happy Times/happy times.mis";

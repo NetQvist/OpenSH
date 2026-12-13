@@ -241,6 +241,8 @@ pub fn restore(
     }
     restore_classes(state, doc.require(CLASSES_SECTION)?, n_classes, data)?;
     restore_units(state, doc.require(UNITS_SECTION)?, n_units, data)?;
+    // The units' `player` flags were loaded in place.
+    state.refresh_player();
     state.tick = Tick(tick);
     state.realism.load(doc.require(REALISM_SECTION)?, "")?;
     load_subsystems(state, doc)?;
@@ -308,7 +310,7 @@ fn load_class(
             .find(|c| c.name == name && c.model == model)
         {
             Some(c) => Ok(c.clone()),
-            None => crate::data::load_torpedo_class(data.vfs, name),
+            None => data.catalog.torpedo_class(data.vfs, name),
         }
     } else {
         data.catalog.load(data.vfs, name)

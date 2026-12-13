@@ -56,8 +56,7 @@ impl Hud {
         self.drag = None;
         self.popup = None;
         self.spotting.show(kind, &mut self.state);
-        let model = self.model.clone();
-        self.update(ui, &model);
+        self.refresh(ui);
     }
 
     /// The kind the open contact dialog is about (`None`: closed).
@@ -73,8 +72,7 @@ impl Hud {
     /// Closes the contact dialog without an answer.
     pub fn close_spotting(&mut self, ui: &Ui) {
         self.spotting.close();
-        let model = self.model.clone();
-        self.update(ui, &model);
+        self.refresh(ui);
     }
 
     /// Takes the contact dialog's answers since the last call.

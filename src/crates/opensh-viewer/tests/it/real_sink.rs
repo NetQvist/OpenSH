@@ -3,35 +3,11 @@
 //! the textures their materials name, and the debris library's roots. Prints what the
 //! viewer's `--sink` look takes from the data. `#[ignore]`; reads `OPENSH_DATA`.
 
-use std::path::{Path, PathBuf};
-
 use opensh_formats::container::ObjectId;
 use opensh_formats::controllers::{self, Value};
 use opensh_formats::scene::Scene;
+use opensh_testkit::data_sets;
 use opensh_vfs::Vfs;
-
-fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
-    if out.is_empty() {
-        eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
-    }
-    out
-}
 
 /// Effect roots of the particle library the sinking look uses.
 const EFFECTS: [&str; 16] = [

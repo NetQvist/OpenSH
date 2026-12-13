@@ -79,6 +79,8 @@ pub struct UnitCatalog {
     /// Gun and air libraries of the data set, loaded on first use
     /// ([`UnitCatalog::combat_libraries`]).
     combat: std::sync::OnceLock<CombatLibraries>,
+    /// The torpedo library's classes, read on first use ([`UnitCatalog::torpedo_class`]).
+    torpedoes: std::sync::OnceLock<Vec<UnitClass>>,
 }
 
 impl UnitCatalog {
@@ -127,7 +129,22 @@ impl UnitCatalog {
         Self {
             entries,
             combat: std::sync::OnceLock::new(),
+            torpedoes: std::sync::OnceLock::new(),
         }
+    }
+
+    /// A torpedo class by name or type index (as [`load_torpedo_class`]), the torpedo
+    /// library read once per catalogue (a restore asks once per torpedo in the water).
+    pub fn torpedo_class(&self, vfs: &Vfs, name: &str) -> Result<UnitClass, DataError> {
+        let classes = self.torpedoes.get_or_init(|| {
+            crate::weapons::load_torpedo_classes(vfs).unwrap_or_else(|e| {
+                tracing::warn!("torpedo library: {e}");
+                Vec::new()
+            })
+        });
+        crate::weapons::load::find_torpedo_class(classes, name)
+            .cloned()
+            .ok_or_else(|| DataError::NotFound(name.to_string()))
     }
 
     /// The data set's gun and air libraries, loaded once per catalogue (loaders of many

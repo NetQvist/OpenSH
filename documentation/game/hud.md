@@ -71,7 +71,10 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   layout's first font after the page, `Hud::damage_clocks`, our colours), periscope up, zoom, night (sun below
   −6°), the chronometer (running from the player's last launch), the recognition manual
   open, the last 40 log lines (`CE: ...` split into role and text; the game's own notices
-  an empty role) and the mission orders (the single mission's briefing). Fuel, compressed air
+  an empty role; made again only when the log has a new line, `game_hud::LogLines` keyed
+  on `EventLog::revision`) and the mission orders (the single mission's briefing). The log
+  lines, the captain's log and the radio messages are `SharedList`s kept between frames
+  (the model copies pointers); `GameHud::frame` hands the model to the HUD by value. Fuel, compressed air
   and the CO₂ / bottled-oxygen dial show the simulation's supplies (`simulation/supplies.md`,
   "Supplies"; `PlayerView::supplies`).
 - **Wide screens.** The HUD pieces follow `opensh_ui::placement` (`ui/placement.md`, "Placement"):

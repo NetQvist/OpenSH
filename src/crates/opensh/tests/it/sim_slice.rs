@@ -4,8 +4,6 @@
 //! built-in slice scenario on the stock data (`#[ignore]`, `OPENSH_DATA`; relative roots are
 //! resolved against `src/`).
 
-use std::path::PathBuf;
-
 use glam::DVec3;
 use opensh::script;
 use opensh::session::{Session, load_scenario, open_vfs};
@@ -13,6 +11,7 @@ use opensh_sim::mission::Scenario;
 use opensh_sim::physics::{ShipParams, SubmarineParams};
 use opensh_sim::state::ClassParams;
 use opensh_sim::{Body, Side, SimState, UnitClass, UnitKind};
+use opensh_testkit::stock_root;
 
 const SCRIPT: &str = "t=0:telegraph full; t=0:course 90; t=5:periscope; t=20:fire 0; \
                       t=30:rudder 20; t=40:telegraph stop; t=45:surface";
@@ -147,21 +146,10 @@ fn sim_slice_station_periscope_follows_the_speed_limit() {
     assert_eq!(extension(&session), 0.0);
 }
 
-fn data_root() -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
-}
-
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_game_slice_60s() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
@@ -188,7 +176,7 @@ fn real_game_slice_60s() {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_game_headless_binary() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
@@ -214,7 +202,7 @@ fn real_game_academy_navigation_starts_without_fog() {
     // renderer and the HUD's visibility report (via the watch officer's log) all see the
     // clear air's 20 km, and the report reads "no fog" (it once read "Heavy fog": the
     // mods' `Fog_*` report items were taken for stealth-meter levels).
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };

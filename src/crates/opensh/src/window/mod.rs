@@ -159,14 +159,30 @@ struct Game {
     memory: crate::memory::Periodic,
 }
 
-/// Game frame times for the exit report.
+/// Game frame times for the exit report: the latest [`FrameStats::WINDOW`] frames.
 #[derive(Debug, Default)]
 struct FrameStats {
-    /// CPU time of each game frame (`Game::redraw`, presentation included), ms.
+    /// CPU time of each game frame (`Game::redraw`, presentation included), ms; a ring
+    /// that overwrites the oldest once full.
     times: Vec<f32>,
+    /// Where the next value goes once the ring is full.
+    next: usize,
 }
 
 impl FrameStats {
+    /// Frames kept (about 18 minutes at 60 frames per second).
+    const WINDOW: usize = 65_536;
+
+    /// Adds one frame's time (ms), dropping the oldest when the window is full.
+    fn record(&mut self, ms: f32) {
+        if self.times.len() < Self::WINDOW {
+            self.times.push(ms);
+        } else {
+            self.times[self.next] = ms;
+            self.next = (self.next + 1) % Self::WINDOW;
+        }
+    }
+
     fn report(&self, size: PhysicalSize<u32>) {
         if self.times.is_empty() {
             return;

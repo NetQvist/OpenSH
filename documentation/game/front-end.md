@@ -44,8 +44,8 @@ game, all on one renderer and one sound output.
   single mission; `notes/formats/cfg.md`) in `data/Menu/Loading/`, placed like a stock
   screen page (4:3, centred, sides extended). The pictures carry the empty progress
   bar frame at a place that differs per data set (stock bottom left, OAE middle left, GWX
-  shorter at the bottom); OpenSH detects the frame in the picture's pixels (cached per
-  picture, the stock position as fallback) and fills its inside dark red from the left (the loading
+  shorter at the bottom); OpenSH detects the frame in the picture's pixels (once, when the picture loads, kept with it;
+  the stock position as fallback) and fills its inside dark red from the left (the loading
   screens observed in screenshots of the original,
   `notes/observed/ui/loading-screens.md`). Their one-bit alpha is clear everywhere,
   so the picture is drawn opaque. Progress: 20 % when the mission file is read (on a

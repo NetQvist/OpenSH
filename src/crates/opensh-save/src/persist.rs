@@ -20,10 +20,12 @@
 //!   ignored.
 //!
 //! Structs list their saved fields once with [`persist_struct!`] (in a module that sees the
-//! fields: the type's own module or a child module such as `<module>/save.rs`); unit-only
-//! enums with [`persist_enum!`]; newtypes with [`persist_newtype!`]. Enums with data
-//! implement [`Persist`] by hand: the variant's name under `key`, its fields under
-//! `key.<field>`.
+//! fields: the type's own module or a child module such as `<module>/save.rs`), with a
+//! mode for fields of types without a `Default` and for keys older saves lack; unit-only
+//! enums with [`persist_enum!`]; enums with data with [`persist_variants!`] (the variant's
+//! name under `key`, its fields under `key.<field>`); newtypes with [`persist_newtype!`].
+//! Write [`Persist`] by hand only for what these cannot say (a format of its own, a check
+//! against the rebuilt state).
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::str::FromStr;
@@ -235,6 +237,30 @@ pub fn load_option_with<T: Persist>(
     slot.get_or_insert_with(make).load(s, key)
 }
 
+/// Reads a list of a type without a `Default` (the text of `Vec<T>`): cut to the saved
+/// length or grown with `make()`, then each item loads in place.
+pub fn load_vec_with<T: Persist>(
+    s: &DocSection,
+    key: &str,
+    items: &mut Vec<T>,
+    mut make: impl FnMut() -> T,
+) -> Result<(), SaveError> {
+    let n: usize = parse_key(s, &join(key, "n"))?;
+    items.truncate(n);
+    items.resize_with(n, &mut make);
+    for (i, item) in items.iter_mut().enumerate() {
+        item.load(s, &join(key, &i.to_string()))?;
+    }
+    Ok(())
+}
+
+/// A new `T` loaded from under `key` ([`persist_variants!`] builds variants' fields so).
+pub fn load_new<T: Persist + Default>(s: &DocSection, key: &str) -> Result<T, SaveError> {
+    let mut v = T::default();
+    v.load(s, key)?;
+    Ok(v)
+}
+
 /// Writes an [`Option`] of a type without a `Default` (the text of `Option<T>`).
 pub fn save_option<T: Persist>(s: &mut DocSection, key: &str, slot: &Option<T>) {
     match slot {
@@ -391,8 +417,20 @@ persist_glam!(glam::DQuat, 4, f64, [x, y, z, w]);
 persist_glam!(glam::Quat, 4, f32, [x, y, z, w]);
 
 /// Implements [`Persist`] for a struct by listing the fields that are saved, each under
-/// `key.<field>` (or `key.<name>` with `field as "name"`). Fields left out keep the value
-/// the rebuilt state gave them. Invoke it where the fields are visible.
+/// `key.<field>` (or `key.<name>` with `field as "name"`), in the listed order. Fields
+/// left out keep the value the rebuilt state gave them. Invoke it where the fields are
+/// visible.
+///
+/// A field may carry a mode in brackets after it (the text stays that of the plain type):
+/// - `[option make]`: an `Option<T>` of a `T` without a `Default`; a saved `Some` loads
+///   into `make` ([`save_option`], [`load_option_with`]).
+/// - `[vec make]`: a `Vec<T>` of a `T` without a `Default`, grown with `make`
+///   ([`load_vec_with`]).
+/// - `[rows]`: a table whose rows the rebuilt state has; the saved length must match
+///   ([`save_slice`], [`load_slice`]).
+/// - `[if_saved]` / `[if_saved "sub"]`: loaded only when the save has `key.<field>` (or
+///   `key.<field>.sub`, for a record or list); saves from before the field lack it and
+///   it keeps its rebuilt value.
 ///
 /// ```
 /// #[derive(Debug, Default)]
@@ -401,13 +439,14 @@ persist_glam!(glam::Quat, 4, f32, [x, y, z, w]);
 /// ```
 #[macro_export]
 macro_rules! persist_struct {
-    ($ty:ty { $($field:ident $(as $name:literal)?),* $(,)? }) => {
+    ($ty:ty { $($field:ident $(as $name:literal)? $([$($mode:tt)*])?),* $(,)? }) => {
         impl $crate::Persist for $ty {
             fn save(&self, s: &mut $crate::DocSection, key: &str) {
-                $( $crate::Persist::save(
-                    &self.$field,
-                    s,
+                $( $crate::persist_struct!(
+                    @save s,
                     &$crate::persist::join(key, $crate::persist_struct!(@name $field $($name)?)),
+                    &self.$field,
+                    $($($mode)*)?
                 ); )*
             }
             fn load(
@@ -415,17 +454,54 @@ macro_rules! persist_struct {
                 s: &$crate::DocSection,
                 key: &str,
             ) -> ::std::result::Result<(), $crate::SaveError> {
-                $( $crate::Persist::load(
-                    &mut self.$field,
-                    s,
+                $( $crate::persist_struct!(
+                    @load s,
                     &$crate::persist::join(key, $crate::persist_struct!(@name $field $($name)?)),
-                )?; )*
+                    &mut self.$field,
+                    $($($mode)*)?
+                ); )*
                 Ok(())
             }
         }
     };
     (@name $field:ident) => { stringify!($field) };
     (@name $field:ident $name:literal) => { $name };
+    (@save $s:ident, $k:expr, $v:expr, $(if_saved $($probe:literal)?)?) => {
+        $crate::Persist::save($v, $s, $k)
+    };
+    (@save $s:ident, $k:expr, $v:expr, option $make:expr) => {
+        $crate::persist::save_option($s, $k, $v)
+    };
+    (@save $s:ident, $k:expr, $v:expr, vec $make:expr) => {
+        $crate::persist::save_slice($s, $k, $v)
+    };
+    (@save $s:ident, $k:expr, $v:expr, rows) => {
+        $crate::persist::save_slice($s, $k, $v)
+    };
+    (@load $s:ident, $k:expr, $v:expr,) => {
+        $crate::Persist::load($v, $s, $k)?
+    };
+    (@load $s:ident, $k:expr, $v:expr, option $make:expr) => {
+        $crate::persist::load_option_with($s, $k, $v, || $make)?
+    };
+    (@load $s:ident, $k:expr, $v:expr, vec $make:expr) => {
+        $crate::persist::load_vec_with($s, $k, $v, || $make)?
+    };
+    (@load $s:ident, $k:expr, $v:expr, rows) => {
+        $crate::persist::load_slice($s, $k, $v)?
+    };
+    (@load $s:ident, $k:expr, $v:expr, if_saved) => {{
+        let k: &str = $k;
+        if $s.get(k).is_some() {
+            $crate::Persist::load($v, $s, k)?;
+        }
+    }};
+    (@load $s:ident, $k:expr, $v:expr, if_saved $probe:literal) => {{
+        let k: &str = $k;
+        if $s.get(&$crate::persist::join(k, $probe)).is_some() {
+            $crate::Persist::load($v, $s, k)?;
+        }
+    }};
 }
 
 /// Implements [`Persist`] for a unit-only enum as a leaf: the variant's name (or the given
@@ -455,6 +531,52 @@ macro_rules! persist_enum {
                 let v = $crate::persist::raw(s, key)?;
                 $( if v == $crate::persist_struct!(@name $variant $($name)?) {
                     *self = Self::$variant;
+                    return Ok(());
+                } )*
+                Err(s.bad(key, v))
+            }
+        }
+    };
+}
+
+/// Implements [`Persist`] for an enum whose variants may carry named fields: the variant's
+/// name (or the given `as "name"`) under `key`, each field of the variant under
+/// `key.<field>` (field types need a `Default` to load into). A record, not a leaf.
+///
+/// ```
+/// #[derive(Debug, Default, Clone, PartialEq)]
+/// enum Course { #[default] Straight, Turn { rate: f64, left: bool } }
+/// opensh_save::persist_variants!(Course { Straight as "straight", Turn { rate, left } as "turn" });
+/// ```
+#[macro_export]
+macro_rules! persist_variants {
+    ($ty:ty { $($variant:ident $({ $($field:ident),* $(,)? })? $(as $name:literal)?),* $(,)? }) => {
+        impl $crate::Persist for $ty {
+            fn save(&self, s: &mut $crate::DocSection, key: &str) {
+                match self {
+                    $( Self::$variant $({ $($field),* })? => {
+                        s.set(key, $crate::persist_struct!(@name $variant $($name)?));
+                        $($( $crate::Persist::save(
+                            $field,
+                            s,
+                            &$crate::persist::join(key, stringify!($field)),
+                        ); )*)?
+                    } )*
+                }
+            }
+            fn load(
+                &mut self,
+                s: &$crate::DocSection,
+                key: &str,
+            ) -> ::std::result::Result<(), $crate::SaveError> {
+                let v = $crate::persist::raw(s, key)?;
+                $( if v == $crate::persist_struct!(@name $variant $($name)?) {
+                    *self = Self::$variant $({ $(
+                        $field: $crate::persist::load_new(
+                            s,
+                            &$crate::persist::join(key, stringify!($field)),
+                        )?,
+                    )* })?;
                     return Ok(());
                 } )*
                 Err(s.bad(key, v))
@@ -618,6 +740,93 @@ mod tests {
         s.set("mode", "flying");
         let e = back.load(&s, "").unwrap_err().to_string();
         assert_eq!(e, "save: bad value `flying` for `mode` in [sim test]");
+    }
+
+    #[derive(Debug, Default, Clone, PartialEq)]
+    enum Course {
+        #[default]
+        Straight,
+        Turn {
+            rate: f64,
+            left: bool,
+        },
+    }
+    persist_variants!(Course {
+        Straight as "straight",
+        Turn { rate, left } as "turn",
+    });
+
+    /// No `Default`.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    struct Unit(u32);
+    persist_newtype!(Unit);
+
+    #[derive(Debug, Default, Clone, PartialEq)]
+    struct Modes {
+        target: Option<Unit>,
+        seen: Vec<Unit>,
+        rows: Vec<u8>,
+        later: f64,
+        list: Vec<u8>,
+        course: Course,
+    }
+    persist_struct!(Modes {
+        target [option Unit(0)],
+        seen [vec Unit(0)],
+        rows [rows],
+        later [if_saved],
+        list [if_saved "n"],
+        course,
+    });
+
+    #[test]
+    fn field_modes_and_variants() {
+        let a = Modes {
+            target: Some(Unit(4)),
+            seen: vec![Unit(1), Unit(2)],
+            rows: vec![5, 6],
+            later: 2.5,
+            list: vec![1],
+            course: Course::Turn {
+                rate: 0.25,
+                left: true,
+            },
+        };
+        let mut s = DocSection::new("t");
+        a.save(&mut s, "");
+        assert_eq!(s.get("target"), Some("4"));
+        assert_eq!(s.get("seen.n"), Some("2"));
+        assert_eq!(s.get("course"), Some("turn"));
+        assert_eq!(s.get("course.rate"), Some("0.25"));
+        let mut b = Modes {
+            rows: vec![0, 0],
+            ..Modes::default()
+        };
+        b.load(&s, "").unwrap();
+        assert_eq!(b, a);
+        // Older saves without the late fields: they keep their values.
+        s.remove("later");
+        s.remove("list.n");
+        let mut c = Modes {
+            rows: vec![0, 0],
+            later: 9.0,
+            list: vec![7, 7],
+            ..Modes::default()
+        };
+        c.load(&s, "").unwrap();
+        assert_eq!((c.later, c.list), (9.0, vec![7, 7]));
+        // The rebuilt table must have the saved rows.
+        let mut d = Modes::default();
+        assert!(d.load(&s, "").is_err());
+        let mut s = DocSection::new("t");
+        Course::Straight.save(&mut s, "c");
+        assert_eq!(s.len(), 1);
+        let mut back = Course::Turn {
+            rate: 1.0,
+            left: false,
+        };
+        back.load(&s, "c").unwrap();
+        assert_eq!(back, Course::Straight);
     }
 
     #[test]

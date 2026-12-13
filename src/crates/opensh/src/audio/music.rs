@@ -1,0 +1,99 @@
+//! The music: the menu track, the situation music from [`crate::music`], silent above
+//! [`MUSIC_MAX_COMPRESSION`].
+
+use super::*;
+
+/// The music player and its situation.
+#[derive(Debug)]
+pub(super) struct MusicState {
+    /// The player (`None`: the data has no music, or no music asked for).
+    pub(super) player: Option<MusicPlayer>,
+    pub(super) director: MusicDirector,
+}
+
+impl GameAudio {
+    /// The menu music file: the sound table's `Menu.Music.Track1` (`notes/formats/
+    /// music-cfg.md`), resolved in the data.
+    pub fn menu_track(&self) -> Option<String> {
+        let bank = self.audio.bank();
+        let def = bank.get(MENU_TRACK)?;
+        def.path.clone().or_else(|| {
+            tracing::warn!("{MENU_TRACK}: no file");
+            None
+        })
+    }
+
+    /// The front end opens: every game sound stops (the music too unless the menu track
+    /// replaces it) and the menu track plays, looping, cross-faded from what played.
+    pub fn enter_menu(&mut self) {
+        self.stop_everything(0.3);
+        self.run.paused = true;
+        let track = self.menu_track();
+        let Some(music) = self.music.player.as_mut() else {
+            return;
+        };
+        // The menu track at full volume (a game left above the music's compression limit
+        // had silenced the player), and no situation music coming back over it.
+        music.set_volume(1.0);
+        music.clear_situation();
+        if music.current_track() == track.as_deref() && music.is_playing() {
+            return;
+        }
+        match track {
+            Some(path) => {
+                if let Err(e) = music.play_file(&mut self.audio, &path, true) {
+                    tracing::warn!("menu music {path}: {e}");
+                }
+            }
+            None => music.stop(&mut self.audio, 1.0),
+        }
+    }
+
+    /// Per-frame update while a menu or loading screen shows: the mix and the music only.
+    pub fn update_menu(&mut self, dt: f32) {
+        self.audio.update(dt);
+        if let Some(m) = self.music.player.as_mut() {
+            m.update(&mut self.audio, dt);
+        }
+    }
+
+    /// The music situation asked for last and the current piece, if music plays.
+    pub fn music_state(&mut self, snap: &Snapshot, time: f64) -> (Situation, Option<String>) {
+        let s = self.music.director.situation(snap, time);
+        let track = self
+            .music
+            .player
+            .as_ref()
+            .and_then(|m| m.current_track().map(str::to_string));
+        (s, track)
+    }
+
+    /// The music: the situation from the director, silent above
+    /// [`MUSIC_MAX_COMPRESSION`]; after [`Audio::update`].
+    pub(super) fn update_music(&mut self, frame: &AudioFrame, dt: f32) {
+        let Some(music) = self.music.player.as_mut() else {
+            return;
+        };
+        let situation = self.music.director.situation(frame.snapshot, frame.time);
+        music.set_situation(situation);
+        music.set_volume(if frame.compression > MUSIC_MAX_COMPRESSION {
+            0.0
+        } else {
+            1.0
+        });
+        music.update(&mut self.audio, dt);
+    }
+}
+
+/// The music player over the data's `Music/music.cfg`; `None` (logged) without one.
+pub(super) fn load_music(bank: &SoundBank, seed: u64) -> Option<MusicPlayer> {
+    let path = bank.resolve("Music/music.cfg")?;
+    let bytes = bank.read_file(&path)?;
+    match MusicConfig::parse(&bytes) {
+        Ok(cfg) => Some(MusicPlayer::new(cfg, seed ^ 0x6D75_5349)),
+        Err(e) => {
+            tracing::warn!("no music: {e}");
+            None
+        }
+    }
+}

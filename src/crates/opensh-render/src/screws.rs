@@ -24,6 +24,7 @@ use glam::{Vec2, Vec3};
 use crate::effects::particles::{Particle, emitted, horizontal, scaled, smoothstep};
 use crate::effects::rand3;
 use crate::effects::sprites::SpriteLayer;
+use crate::refill;
 use crate::sinking::{Patch, PatchKind};
 
 /// Most screws drawn (nearest kept).
@@ -80,25 +81,28 @@ pub(crate) struct ScrewsState {
 
 impl ScrewsState {
     /// Copies the frame, dropping screws with non-finite or meaningless values.
+    #[cfg(test)]
     pub fn from_frame(f: &ScrewsFrame<'_>) -> Self {
-        Self {
-            time: if f.time.is_finite() { f.time } else { 0.0 },
-            screws: f
-                .screws
-                .iter()
-                .filter(|s| {
-                    s.hub.is_finite()
-                        && s.axis.is_finite()
-                        && s.axis.length_squared() > 1e-6
-                        && s.velocity.is_finite()
-                        && s.rpm.is_finite()
-                        && s.load.is_finite()
-                        && s.radius.is_finite()
-                        && s.radius > 0.0
-                })
-                .copied()
-                .collect(),
-        }
+        let mut s = Self::default();
+        s.refill(Some(f));
+        s
+    }
+
+    /// Replaces this copy with `frame` (`None`: no screws), dropping screws with
+    /// non-finite or meaningless values; the buffer is reused.
+    pub fn refill(&mut self, frame: Option<&ScrewsFrame<'_>>) {
+        let (time, screws) = frame.map_or((0.0, &[][..]), |f| (f.time, f.screws));
+        self.time = if time.is_finite() { time } else { 0.0 };
+        refill::copy_filtered(&mut self.screws, screws, |s| {
+            s.hub.is_finite()
+                && s.axis.is_finite()
+                && s.axis.length_squared() > 1e-6
+                && s.velocity.is_finite()
+                && s.rpm.is_finite()
+                && s.load.is_finite()
+                && s.radius.is_finite()
+                && s.radius > 0.0
+        });
     }
 
     pub fn is_empty(&self) -> bool {

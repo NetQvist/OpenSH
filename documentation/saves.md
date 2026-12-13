@@ -85,8 +85,9 @@ Format 1 (base version): the header, then `[career]`, `[orders]`, `[patrol <n>]`
 between-patrols sections `[fit]`, `[barracks]`, `[man <id>]`, `[recruit <id>]`, `[awards]`
 and `[log]` (keys in `campaign/careers.md`, "Career save file"; all optional, a file without them
 is completed on load), then the end marker; written atomically. The career
-list of the menus reads `[career]`, `[orders]` and `[patrol <n>]` directly and ignores the
-header.
+lists of the menus are read the same way, through the game's career desk
+(`opensh::campaign::listing`): a save that is damaged, newer or of other data is not
+listed.
 
 Career files of older development builds (no `[save]` header, `Format` inside `[career]`,
 no end marker) are not upgraded: they are refused with "this career save is from an older
@@ -159,13 +160,28 @@ saved fields once:
 ```rust
 opensh_save::persist_struct!(Row { battery, air, pending, helm as "Helm" });
 opensh_save::persist_enum!(Mode { Patrol, Attack });   // unit-only enums, by name
+opensh_save::persist_variants!(Program {                // enums with data
+    Straight as "straight",
+    Ladder { straight_run, leg } as "ladder",
+});
 opensh_save::persist_newtype!(UnitId);
 ```
 
-Enums with data implement `Persist` by hand (the variant's name under `key`, its fields
-under `key.<field>`). `load` reads *into* the existing value: unsaved fields keep what the
-rebuild gave them, lists grow with `Default` items or are cut to the saved length; rows
-without a `Default` use `persist::{save_slice, load_slice, load_option_with}`.
+`persist_variants!` writes the variant's name under `key` and its fields under
+`key.<field>`. `load` reads *into* the existing value: unsaved fields keep what the rebuild
+gave them, lists grow with `Default` items or are cut to the saved length. A field of
+`persist_struct!` may carry a mode in brackets; the text stays that of the plain type:
+
+| Mode | For |
+|------|-----|
+| `target [option UnitId(0)]` | an `Option` of a type without a `Default` (a saved `Some` loads into the value given) |
+| `seen [vec UnitId(0)]` | a `Vec` of a type without a `Default` (grown with the value given) |
+| `tubes [rows]` | rows the rebuilt state already has; the saved count must match |
+| `securing [if_saved]`, `homing [if_saved "n"]` | a field older saves lack: loaded only when `key.<field>` (or `key.<field>.n`) is there |
+
+Write `Persist` by hand only for a format of its own or a check against the rebuilt state
+(the helpers `persist::{save_slice, load_slice, save_option, load_option_with,
+load_vec_with}`).
 
 **To add a simulation subsystem** (weather, radar, ...):
 1. create `<module>/save.rs` as a child module (`mod save;` in the module file, so it sees

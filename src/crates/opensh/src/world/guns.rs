@@ -404,10 +404,7 @@ pub(super) fn pose_instances(
 impl World {
     /// The gun mounts of a unit's model (empty without a model or guns).
     pub fn gun_rigs(&self, unit: &UnitView) -> &[GunRig] {
-        match self.models.get(&unit.model) {
-            Some(Some(m)) => &m.guns,
-            _ => &[],
-        }
+        self.loaded(unit).map_or(&[], |m| &m.guns)
     }
 
     /// The station eyes of a boat with every camera on a gun moved with the gun's lay.

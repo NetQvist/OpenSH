@@ -352,8 +352,7 @@ impl Hud {
                 });
             }
         }
-        let model = self.model.clone();
-        self.update(ui, &model);
+        self.refresh(ui);
     }
 
     /// A click on the radio messages' list: open the message of the row.
@@ -367,8 +366,7 @@ impl Hud {
         };
         if let Some(i) = radio.row_at(ui, &self.state, &self.placed, &self.model, x, y) {
             self.page_state.radio_open = Some(i);
-            let model = self.model.clone();
-            self.update(ui, &model);
+            self.refresh(ui);
         }
     }
 }

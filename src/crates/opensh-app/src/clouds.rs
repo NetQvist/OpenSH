@@ -7,6 +7,8 @@ use opensh_render::Renderer;
 use opensh_render::scene::{ColorSpace, TextureData};
 use opensh_vfs::Vfs;
 
+use crate::textures::load_tga;
+
 /// Partial (broken) cloud layer.
 pub const BROKEN_CLOUDS: &str = "data/Misc/Nori00.tga";
 /// Overcast layer.
@@ -26,18 +28,5 @@ pub fn apply(vfs: &Vfs, renderer: &mut Renderer) -> Result<bool> {
 
 /// A TGA from the data as an sRGB texture; `None` (with a log line) if missing or bad.
 pub fn load_texture(vfs: &Vfs, path: &str) -> Option<TextureData> {
-    let bytes = vfs
-        .read(path)
-        .map_err(|e| tracing::info!("cloud texture {path}: {e}"))
-        .ok()?;
-    let image = opensh_formats::tga::decode(&bytes)
-        .map_err(|e| tracing::warn!("cloud texture {path}: {e}"))
-        .ok()?;
-    Some(TextureData {
-        label: path.into(),
-        width: image.width,
-        height: image.height,
-        pixels: image.rgba,
-        color_space: ColorSpace::Srgb,
-    })
+    load_tga(vfs, path, ColorSpace::Srgb, "cloud texture")
 }

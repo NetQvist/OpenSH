@@ -21,5 +21,8 @@ opensh-world.workspace = true
 tracing.workspace = true
 winit.workspace = true
 
+[dev-dependencies]
+opensh-testkit.workspace = true
+
 [lints]
 workspace = true

@@ -35,6 +35,21 @@ use crate::sound_map::{self, CueContext, DiveState};
 use crate::speech::{self, Mood, Report, VoiceCast};
 use crate::unit_sounds::{self, ChannelGains, Listening, LoopKind, UnitSounds};
 
+mod ambience;
+mod boat;
+mod crew;
+mod cues;
+mod loops;
+mod music;
+
+use ambience::Ambience;
+use boat::BoatSounds;
+use crew::CrewVoices;
+pub use crew::{speech_index, speech_index_of};
+use cues::CueRouter;
+use loops::LoopVoices;
+use music::{MusicState, load_music};
+
 /// The speech folders by voice language: English, German (`Cfg/Localization.cfg`).
 const SPEECH_FOLDERS: [&str; 2] = ["data/Sound/Speech_En", "data/Sound/Speech"];
 /// An alarm (depth charges, damage) keeps the officers pressed for this long (sim seconds).
@@ -173,46 +188,6 @@ pub struct AudioFrame<'a> {
 /// file; stock has no lifeboats).
 pub const LIFEBOAT_SOUND: &str = "Particles.P33_#LifeBoat1";
 
-/// A looping voice on a unit.
-#[derive(Debug, Clone)]
-struct Loop {
-    name: String,
-    kind: LoopKind,
-    /// What it is on the own boat (`sound_map::OwnBoat::mix`).
-    own: sound_map::OwnLoop,
-    gains: ChannelGains,
-    table_gain: f32,
-    table_pitch: f32,
-    radius: f32,
-    /// Position of the source's node on the model (model space), if known.
-    offset: Option<Vec3>,
-    voice: Option<VoiceId>,
-    volume: f32,
-    pitch: f32,
-}
-
-#[derive(Debug, Clone, Default)]
-struct UnitLoops {
-    loops: Vec<Loop>,
-    standby: f32,
-    /// The own boat's voices were started as heard inside the hull.
-    interior: bool,
-}
-
-#[derive(Debug, Clone)]
-struct Bed {
-    name: &'static str,
-    voice: VoiceId,
-    volume: f32,
-}
-
-#[derive(Debug, Clone)]
-struct Sinking {
-    unit: UnitId,
-    until: f64,
-    voice: Option<VoiceId>,
-}
-
 /// Offline rendering state.
 struct OfflineSink {
     mixer: Mixer,
@@ -247,56 +222,57 @@ pub struct GameAudio {
     _device: Option<opensh_audio::DeviceOutput>,
     offline: Option<OfflineSink>,
     files: Arc<Vfs>,
-    speech: SpeechIndex,
     options: AudioOptions,
     rng: u64,
-    models: HashMap<String, Arc<UnitSounds>>,
-    units: HashMap<UnitId, UnitLoops>,
-    beds: Vec<Bed>,
-    weather: (f64, i64),
-    listening: Option<Listening>,
-    dive: Option<DiveState>,
-    /// Simulation time the boat last left or reached the surface.
-    surface_change: Option<f64>,
-    creak_sounds: CreakSounds,
-    creaks: HullCreaks,
-    /// Simulation time and keel depth of the last creak update (dive rate).
-    creak_last: Option<(f64, f64)>,
-    music: Option<MusicPlayer>,
-    director: MusicDirector,
     muted: bool,
-    sinking: Vec<Sinking>,
-    /// Lifeboats sounding ([`LIFEBOAT_SOUND`]): survivor key and voice.
-    lifeboats: Vec<(u64, VoiceId)>,
-    /// The crew message table (priorities and timeouts of the reports).
-    speech_messages: MessageTable,
-    /// Voice set per officer.
-    cast: VoiceCast,
-    speaker: SpeechPlayer,
-    last_alarm: Option<f64>,
-    /// Simulation time of the last interior damage sound.
-    last_damage: Option<f64>,
+    listening: Option<Listening>,
+    /// The clocks, the pause and the time compression the mix follows.
+    run: RunState,
+    /// The units' looping voices, the sinking ships and the lifeboats.
+    loops: LoopVoices,
+    /// The one-shots of simulation events.
+    cues: CueRouter,
+    /// The crew's voice lines.
+    crew: CrewVoices,
+    /// The ambience beds.
+    ambience: Ambience,
+    /// The own boat's diving sounds and hull creaks.
+    boat: BoatSounds,
+    /// The music player and its situation.
+    music: MusicState,
+}
+
+/// The clocks, the pause and the time compression the mix follows.
+#[derive(Debug, Clone, Copy)]
+struct RunState {
+    /// Audio clock (wall seconds).
     clock: f64,
+    /// Simulation time of the last update.
     time: f64,
     paused: bool,
+    /// Effects and ambience bus shares by time compression.
     mix: (f32, f32),
     compression: u32,
-    /// The one-shot gate (distance, per gun, per sound, global cap).
-    limiter: OneShotLimiter,
-    /// The listener's position at the last update (mission frame).
-    ear: Option<DVec3>,
-    /// The guns that fired, by unit and mount (`observe_guns`).
-    gun_reports: HashMap<(UnitId, u8), sound_map::GunReport>,
-    /// The table's effect sounds by effect name ([`sound_map::particle_sounds`]).
-    effect_sounds: HashMap<String, String>,
+}
+
+impl Default for RunState {
+    fn default() -> Self {
+        Self {
+            clock: 0.0,
+            time: 0.0,
+            paused: false,
+            mix: (1.0, 1.0),
+            compression: 1,
+        }
+    }
 }
 
 impl std::fmt::Debug for GameAudio {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GameAudio")
             .field("audio", &self.audio)
-            .field("units", &self.units.len())
-            .field("beds", &self.beds.len())
+            .field("units", &self.loops.units.len())
+            .field("beds", &self.ambience.beds.len())
             .finish()
     }
 }
@@ -306,31 +282,8 @@ fn next_random(state: &mut u64) -> u64 {
     opensh_core::rng::xorshift64_star(state)
 }
 
-/// The voice lines of one language folder (German `Speech`, English `Speech_En`). A
-/// language whose folder the data lacks has no voice lines at all: silence, no fallback to
-/// the other language (OAE has German only).
-pub fn speech_index(bank: &SoundBank, german: bool) -> SpeechIndex {
-    speech_index_of(|dir| bank.list_files(dir), german)
-}
-
-/// [`speech_index`] over any lister of the files below a folder.
-pub fn speech_index_of(list: impl Fn(&str) -> Vec<String>, german: bool) -> SpeechIndex {
-    let dir = SPEECH_FOLDERS[usize::from(german)];
-    let paths = list(dir);
-    SpeechIndex::build(dir, paths.iter().map(String::as_str))
-}
-
 fn to_f32(v: DVec3) -> Vec3 {
     v.as_vec3()
-}
-
-fn velocity_of(heading: f64, speed: f64) -> Vec3 {
-    // Engine frame: north = −Z, east = +X.
-    Vec3::new(
-        (heading.sin() * speed) as f32,
-        0.0,
-        (-heading.cos() * speed) as f32,
-    )
 }
 
 /// The mission state the sound holds ([`GameAudio::mission_sounds`]; tests and reports).
@@ -426,54 +379,54 @@ impl GameAudio {
             _device: device,
             offline,
             files,
-            speech,
             options,
             rng: seed.wrapping_mul(opensh_core::rng::GOLDEN) | 1,
-            models: HashMap::new(),
-            units: HashMap::new(),
-            beds: Vec::new(),
-            weather: (5.0, 0),
-            listening: None,
-            dive: None,
-            surface_change: None,
-            creak_sounds,
-            // The reference depth is set per update from the boat's crush depth (see
-            // `update_boat_state`); 1 here makes the stress the keel depth's share of it.
-            creaks: HullCreaks::new(
-                CreakConfig {
-                    reference_depth: 1.0,
-                    ..CreakConfig::default()
-                },
-                seed ^ 0x0C2E_A4C5,
-            ),
-            creak_last: None,
-            music,
-            director: MusicDirector::default(),
             muted: false,
-            sinking: Vec::new(),
-            lifeboats: Vec::new(),
-            speech_messages,
-            cast: VoiceCast::default(),
-            speaker: SpeechPlayer::new(SpeechSettings::default()),
-            last_alarm: None,
-            last_damage: None,
-            clock: 0.0,
-            time: 0.0,
-            paused: false,
-            mix: (1.0, 1.0),
-            compression: 1,
-            limiter: OneShotLimiter::new(LimitSettings::default()),
-            ear: None,
-            gun_reports: HashMap::new(),
-            effect_sounds: sound_map::particle_sounds(bank.defs().iter().map(|d| d.name.as_str())),
+            listening: None,
+            run: RunState::default(),
+            loops: LoopVoices::default(),
+            cues: CueRouter {
+                limiter: OneShotLimiter::new(LimitSettings::default()),
+                ear: None,
+                gun_reports: HashMap::new(),
+                effect_sounds: sound_map::particle_sounds(
+                    bank.defs().iter().map(|d| d.name.as_str()),
+                ),
+                last_alarm: None,
+                last_damage: None,
+            },
+            crew: CrewVoices {
+                speech,
+                messages: speech_messages,
+                cast: VoiceCast::default(),
+                speaker: SpeechPlayer::new(SpeechSettings::default()),
+            },
+            ambience: Ambience {
+                beds: Vec::new(),
+                weather: (5.0, 0),
+            },
+            boat: BoatSounds {
+                dive: None,
+                surface_change: None,
+                creak_sounds,
+                // The reference depth is set per update from the boat's crush depth (see
+                // `update_boat_state`); 1 here makes the stress the keel depth's share of it.
+                creaks: HullCreaks::new(
+                    CreakConfig {
+                        reference_depth: 1.0,
+                        ..CreakConfig::default()
+                    },
+                    seed ^ 0x0C2E_A4C5,
+                ),
+                creak_last: None,
+            },
+            music: MusicState {
+                player: music,
+                director: MusicDirector::default(),
+            },
         };
         game.apply_buses(0.0);
         Ok(Some(game))
-    }
-
-    /// Wind (m/s) and precipitation (0..2) for the ambience beds.
-    pub fn set_weather(&mut self, wind: f64, precip: i64) {
-        self.weather = (wind, precip);
     }
 
     fn random(&mut self) -> u64 {
@@ -512,51 +465,6 @@ impl GameAudio {
         self.options
     }
 
-    /// The menu music file: the sound table's `Menu.Music.Track1` (`notes/formats/
-    /// music-cfg.md`), resolved in the data.
-    pub fn menu_track(&self) -> Option<String> {
-        let bank = self.audio.bank();
-        let def = bank.get(MENU_TRACK)?;
-        def.path.clone().or_else(|| {
-            tracing::warn!("{MENU_TRACK}: no file");
-            None
-        })
-    }
-
-    /// The front end opens: every game sound stops (the music too unless the menu track
-    /// replaces it) and the menu track plays, looping, cross-faded from what played.
-    pub fn enter_menu(&mut self) {
-        self.stop_everything(0.3);
-        self.paused = true;
-        let track = self.menu_track();
-        let Some(music) = self.music.as_mut() else {
-            return;
-        };
-        // The menu track at full volume (a game left above the music's compression limit
-        // had silenced the player), and no situation music coming back over it.
-        music.set_volume(1.0);
-        music.clear_situation();
-        if music.current_track() == track.as_deref() && music.is_playing() {
-            return;
-        }
-        match track {
-            Some(path) => {
-                if let Err(e) = music.play_file(&mut self.audio, &path, true) {
-                    tracing::warn!("menu music {path}: {e}");
-                }
-            }
-            None => music.stop(&mut self.audio, 1.0),
-        }
-    }
-
-    /// Per-frame update while a menu or loading screen shows: the mix and the music only.
-    pub fn update_menu(&mut self, dt: f32) {
-        self.audio.update(dt);
-        if let Some(m) = self.music.as_mut() {
-            m.update(&mut self.audio, dt);
-        }
-    }
-
     /// A new mission starts: forgets the previous one's units, beds, voice lines, music
     /// situation and boat state (the loaded sounds and the menu music stay; the
     /// situation music takes over by the config's timing).
@@ -576,21 +484,23 @@ impl GameAudio {
     /// What of the mission the sound still holds ([`GameAudio::stop_mission`] empties it).
     pub fn mission_sounds(&self) -> MissionSounds {
         MissionSounds {
-            units: self.units.len(),
-            beds: self.beds.len(),
-            sinking: self.sinking.len(),
-            speech_idle: self.speaker.is_idle(),
-            alarm: self.last_alarm.is_some() || self.last_damage.is_some(),
+            units: self.loops.units.len(),
+            beds: self.ambience.beds.len(),
+            sinking: self.loops.sinking.len(),
+            speech_idle: self.crew.speaker.is_idle(),
+            alarm: self.cues.last_alarm.is_some() || self.cues.last_damage.is_some(),
             music_track: self
                 .music
+                .player
                 .as_ref()
                 .and_then(|m| m.current_track().map(str::to_string)),
             music_situation: self
                 .music
+                .player
                 .as_ref()
                 .and_then(|m| m.situation().map(str::to_string)),
-            compression: self.compression,
-            paused: self.paused,
+            compression: self.run.compression,
+            paused: self.run.paused,
         }
     }
 
@@ -598,33 +508,23 @@ impl GameAudio {
     /// player's playlists stay).
     fn forget_mission(&mut self) {
         self.stop_everything(0.3);
-        self.units.clear();
+        self.loops.units.clear();
         self.listening = None;
-        self.dive = None;
-        self.surface_change = None;
-        self.creak_last = None;
-        self.director = MusicDirector::default();
-        self.sinking.clear();
-        self.gun_reports.clear();
-        self.last_alarm = None;
-        self.last_damage = None;
-        self.time = 0.0;
-        self.paused = false;
-        self.compression = 1;
-        if self.mix != (1.0, 1.0) {
-            self.mix = (1.0, 1.0);
+        self.boat.dive = None;
+        self.boat.surface_change = None;
+        self.boat.creak_last = None;
+        self.music.director = MusicDirector::default();
+        self.loops.sinking.clear();
+        self.cues.gun_reports.clear();
+        self.cues.last_alarm = None;
+        self.cues.last_damage = None;
+        self.run.time = 0.0;
+        self.run.paused = false;
+        self.run.compression = 1;
+        if self.run.mix != (1.0, 1.0) {
+            self.run.mix = (1.0, 1.0);
             self.apply_buses(0.3);
         }
-    }
-
-    /// The music situation asked for last and the current piece, if music plays.
-    pub fn music_state(&mut self, snap: &Snapshot, time: f64) -> (Situation, Option<String>) {
-        let s = self.director.situation(snap, time);
-        let track = self
-            .music
-            .as_ref()
-            .and_then(|m| m.current_track().map(str::to_string));
-        (s, track)
     }
 
     fn apply_buses(&mut self, ramp: f32) {
@@ -634,13 +534,13 @@ impl GameAudio {
         self.audio.set_bus_volume(Bus::Speech, o.speech, ramp);
         self.audio.set_bus_volume(Bus::Music, o.music, ramp);
         self.audio
-            .set_bus_volume(Bus::Effects, o.effects * self.mix.0, ramp);
+            .set_bus_volume(Bus::Effects, o.effects * self.run.mix.0, ramp);
         self.audio
-            .set_bus_volume(Bus::Ambience, o.ambience * self.mix.1, ramp);
+            .set_bus_volume(Bus::Ambience, o.ambience * self.run.mix.1, ramp);
     }
 
     fn play(&mut self, name: &str, params: PlayParams) -> Option<VoiceId> {
-        tracing::debug!(t = self.time, "play {name}");
+        tracing::debug!(t = self.run.time, "play {name}");
         match self.audio.play(name, params) {
             Ok(id) => Some(id),
             Err(e) => {
@@ -650,351 +550,35 @@ impl GameAudio {
         }
     }
 
-    /// Plays a cue (as `sound` instead of the cue's own name if given) through the one-shot
-    /// gate; a position makes even a table-2D sound positional.
-    fn play_cue(&mut self, cue: &sound_map::Cue, sound: Option<&str>) {
-        let name = sound.unwrap_or(cue.sound);
-        let bank = self.audio.bank().clone();
-        let Some(id) = bank.id(name) else {
-            tracing::debug!("sound {name}: not in the table");
-            return;
-        };
-        let Some(def) = bank.def(id) else { return };
-        let length = bank.buffer(id).map_or(1.0, |b| b.duration() as f32);
-        let distance = match (cue.at, self.ear) {
-            (Some(at), Some(ear)) => Some((at - ear).length() as f32),
-            _ => None,
-        };
-        let shot = OneShot {
-            sound: name,
-            source: cue.source,
-            distance,
-            max_radius: if cue.at.is_some() {
-                def.max_radius
-            } else {
-                0.0
-            },
-            priority: def.priority,
-            duration: length / def.pitch.max(0.1) + cue.delay.max(def.delay),
-        };
-        match self.limiter.admit(&shot, self.clock) {
-            Decision::Drop(_) => return,
-            Decision::Replace(old) => self.audio.stop(old, 0.05),
-            Decision::Play => {}
-        }
-        let params = PlayParams {
-            position: cue.at.map(to_f32),
-            force_3d: cue.at.is_some(),
-            exterior: cue.interior.then_some(false),
-            delay: (cue.delay > 0.0).then_some(cue.delay),
-            ..PlayParams::default()
-        };
-        match self.play(name, params) {
-            Some(v) => self.limiter.bind(v),
-            None => self.limiter.unbind(),
-        }
-    }
-
-    fn cue_context(&mut self, snap: &Snapshot) -> CueContext {
-        let player = snap
-            .player
-            .as_ref()
-            .and_then(|p| snap.units.get(p.id.index()))
-            .map(|u| (u.id, u.position));
-        CueContext {
-            player,
-            listening: self.listening.unwrap_or(Listening::AboveWater),
-            pick: self.random() as u32,
-        }
-    }
-
-    /// One-shots for the events of a tick batch (`snap`: the state after them).
-    pub fn on_events(&mut self, events: &[SimEvent], snap: &Snapshot) {
-        if self.paused {
-            return;
-        }
-        self.director.on_events(events, snap);
-        let player = snap.player.as_ref().map(|p| p.id);
-        for e in events {
-            match &e.kind {
-                SimEventKind::Sunk { unit } => self.sinking.push(Sinking {
-                    unit: *unit,
-                    until: e.tick.seconds() + sound_map::SINKING_SECONDS,
-                    voice: None,
-                }),
-                SimEventKind::DepthChargeDetonated { .. } | SimEventKind::Damaged { .. } => {
-                    self.last_alarm = Some(e.tick.seconds());
-                }
-                // The hull grinding on the bottom (harder contacts also bring the damage
-                // sounds of their `Damaged` event).
-                SimEventKind::SeabedContact { unit, damaged, .. }
-                    if Some(*unit) == player && self.listening == Some(Listening::Interior) =>
-                {
-                    self.creak_sounds.play(
-                        &mut self.audio,
-                        &Creak {
-                            level: if *damaged { 4 } else { 2 },
-                            volume: 1.0,
-                        },
-                    );
-                }
-                SimEventKind::CrushDepth { unit, .. }
-                    if Some(*unit) == player && self.listening == Some(Listening::Interior) =>
-                {
-                    self.creak_sounds.play(
-                        &mut self.audio,
-                        &Creak {
-                            level: 4,
-                            volume: 1.0,
-                        },
-                    );
-                }
-                _ => {}
-            }
-            let ctx = self.cue_context(snap);
-            // A gun the game knows sounds its own report (its muzzle effect's sound).
-            let report = match &e.kind {
-                SimEventKind::GunFired { unit, mount, .. } => self
-                    .gun_reports
-                    .get(&(*unit, *mount))
-                    .map(|r| sound_map::report_sound(r, &self.effect_sounds).to_string()),
-                _ => None,
-            };
-            for cue in sound_map::event_cues(e, snap, &ctx) {
-                // One burst of interior damage at a time (a shock damages many systems).
-                if cue.sound.starts_with("Interior.") {
-                    let now = e.tick.seconds() + f64::from(cue.delay);
-                    if self
-                        .last_damage
-                        .is_some_and(|t| (now - t).abs() < DAMAGE_SPACING)
-                    {
-                        continue;
-                    }
-                    self.last_damage = Some(now);
-                }
-                self.play_cue(&cue, report.as_deref());
-            }
-        }
-    }
-
-    /// The voice language: German (`Speech`) or English (`Speech_En`, the default). When the
-    /// data lacks the language's folder there are no voice lines (silence; OAE has no
-    /// English voices), the other language is not used instead.
-    pub fn set_voice_language(&mut self, german: bool) {
-        self.speech = speech_index(self.audio.bank(), german);
-    }
-
-    /// The crew's speech player (who speaks what now: [`SpeechPlayer::utterances`]).
-    pub fn speech_player(&self) -> &SpeechPlayer {
-        &self.speaker
-    }
-
-    /// The voice set of each officer.
-    pub fn set_voice_cast(&mut self, cast: VoiceCast) {
-        self.cast = cast;
-    }
-
-    /// Queues the officers' voice lines for reports (from
-    /// [`crate::events::EventLog::take_spoken`]): mood from the situation, priority and
-    /// timeout from the crew message table, the intercom for officers in another
-    /// compartment.
-    pub fn speak(&mut self, reports: &[(Tick, Report)], snap: &Snapshot) {
-        if self.paused || self.speech.is_empty() {
-            return;
-        }
-        let silent = snap.player.as_ref().is_some_and(|p| p.silent_running);
-        let surfaced = snap.player.as_ref().is_none_or(|p| p.surfaced);
-        let listening = self.listening.unwrap_or(Listening::Interior);
-        for (tick, r) in reports {
-            let pressed = r.is_alarm()
-                || self
-                    .last_alarm
-                    .is_some_and(|t| tick.seconds() - t < PRESSED_SECONDS);
-            let mood = if silent {
-                Mood::Silent
-            } else if pressed {
-                Mood::Pressed
-            } else {
-                Mood::Calm
-            };
-            let Some(role) = r.role() else {
-                continue;
-            };
-            let channel = speech::channel(role, listening, surfaced);
-            let Some(request) = r.request(
-                &self.speech,
-                &self.speech_messages,
-                &self.cast,
-                mood,
-                channel,
-            ) else {
-                continue;
-            };
-            tracing::debug!(t = self.time, "voice {:?}", request.files);
-            self.speaker.say(request);
-        }
-    }
-
-    /// Says the crowd lines the crew's state graphs ask for (`PlayPhrase`, e.g. the
-    /// planesman's cheer `Ono_Cheers04` when the boat's torpedo hits). Lines of an officer
-    /// (`<Role>_<Mood>_<Line>`, such as the lookout's "Ship spotted") are left to the
-    /// reports, which say them with their numbers. A crowd line missing in the voice
-    /// language's sets is replaced by the first of its kind (`Ono_Cheers01`: the German
-    /// folders have only that one; *our choice*). Heard directly in the room, over the
-    /// intercom elsewhere.
-    pub fn say_crowd(&mut self, phrases: &[(opensh_assets::crew::Station, String)]) {
-        if self.paused || self.speech.is_empty() {
-            return;
-        }
-        for (_, stem) in phrases {
-            if opensh_audio::speech::parse_stem(stem).is_some() {
-                continue;
-            }
-            let first = format!("{}01", stem.trim_end_matches(|c: char| c.is_ascii_digit()));
-            let mut sets = self.speech.sets();
-            sets.push(opensh_audio::SHARED_SET);
-            let Some(file) = [stem.as_str(), first.as_str()].iter().find_map(|s| {
-                sets.iter()
-                    .find_map(|&set| self.speech.crowd(set, s).map(str::to_string))
-            }) else {
-                tracing::debug!("crowd line {stem}: no file");
-                continue;
-            };
-            let channel = match self.listening.unwrap_or(Listening::Interior) {
-                Listening::Interior => opensh_audio::speaker::Channel::Direct,
-                _ => opensh_audio::speaker::Channel::Intercom,
-            };
-            self.speaker.say(opensh_audio::speaker::SpeechRequest {
-                speaker: CROWD_SPEAKER,
-                priority: CROWD_PRIORITY,
-                timeout: CROWD_TIMEOUT,
-                channel,
-                files: vec![file],
-            });
-        }
-    }
-
-    /// The sounds a unit model carries, read once per model.
-    fn model_sounds(&mut self, model: &str) -> Arc<UnitSounds> {
-        let key = model.to_ascii_lowercase();
-        if let Some(s) = self.models.get(&key) {
-            return s.clone();
-        }
-        let mut sounds = unit_sounds::dsd_path(model)
-            .and_then(|p| self.files.read(&p).ok())
-            .and_then(|b| match unit_sounds::parse_dsd(&b) {
-                Ok(s) => Some(s),
-                Err(e) => {
-                    tracing::debug!("{model}: sound sources not read: {e}");
-                    None
-                }
-            })
-            .unwrap_or_default();
-        // The sources' nodes are in the model's `.dat`.
-        if !sounds.sources.is_empty()
-            && let Ok(bytes) = self.files.read(model)
-        {
-            match opensh_formats::scene::Scene::parse(&bytes) {
-                Ok(scene) => {
-                    let placed = unit_sounds::resolve_offsets(&mut sounds, &scene);
-                    tracing::debug!(
-                        "{model}: {placed} of {} sources placed",
-                        sounds.sources.len()
-                    );
-                }
-                Err(e) => tracing::debug!("{model}: nodes not read: {e}"),
-            }
-        }
-        let sounds = Arc::new(sounds);
-        self.models.insert(key, sounds.clone());
-        sounds
-    }
-
-    /// The looping channels of a unit: its model's looping sources (not the hydrophone and
-    /// `_mix` channels), else the fallback class's engine, propeller and wake.
-    fn unit_loops(&mut self, u: &opensh_sim::snapshot::UnitView) -> UnitLoops {
-        let (sources, standby) = match u.kind {
-            UnitKind::Torpedo => (
-                vec![("Torpedo.Cruise".to_string(), ChannelGains::default(), None)],
-                None,
-            ),
-            _ => {
-                let s = self.model_sounds(&u.model);
-                let mut v: Vec<(String, ChannelGains, Option<Vec3>)> = s
-                    .sources
-                    .iter()
-                    .map(|s| (s.name.clone(), s.gains, s.offset))
-                    .collect();
-                if v.is_empty() && u.kind == UnitKind::Ship {
-                    let class = unit_sounds::fallback_class(u.category, u.length);
-                    v = ["Engine", "Propeller", "Shipwake"]
-                        .iter()
-                        .map(|c| (format!("Ship.{class}.{c}"), ChannelGains::default(), None))
-                        .collect();
-                }
-                (v, s.standby_rpm)
-            }
-        };
-        let bank = self.audio.bank();
-        let loops = sources
-            .into_iter()
-            .filter(|(n, ..)| {
-                let l = n.to_ascii_lowercase();
-                !l.contains("_hyd") && !l.contains("_mix")
-            })
-            .filter_map(|(name, gains, offset)| {
-                let def = bank.get(&name)?;
-                (def.looping && def.path.is_some()).then(|| Loop {
-                    kind: LoopKind::of(&name),
-                    own: sound_map::OwnLoop::of(&name),
-                    gains,
-                    table_gain: def.gain,
-                    table_pitch: def.pitch,
-                    radius: def.max_radius,
-                    offset,
-                    voice: None,
-                    volume: 0.0,
-                    pitch: 1.0,
-                    name,
-                })
-            })
-            .collect();
-        UnitLoops {
-            loops,
-            standby: standby.unwrap_or(DEFAULT_STANDBY),
-            interior: false,
-        }
-    }
-
     /// Per-frame update: listener, environment, buses, unit loops, beds, diving sounds,
     /// creaks and voice lines. `dt`: wall seconds since the last update (the audio clock).
     pub fn update(&mut self, frame: &AudioFrame, dt: f32) {
-        self.clock += f64::from(dt.max(0.0));
-        self.time = frame.time;
-        if frame.paused != self.paused {
-            self.paused = frame.paused;
-            if self.paused {
+        self.run.clock += f64::from(dt.max(0.0));
+        self.run.time = frame.time;
+        if frame.paused != self.run.paused {
+            self.run.paused = frame.paused;
+            if self.run.paused {
                 self.stop_everything(0.2);
             }
         }
-        if self.paused {
+        if self.run.paused {
             // The music plays on through a pause.
             self.audio.update(dt);
-            if let Some(m) = self.music.as_mut() {
+            if let Some(m) = self.music.player.as_mut() {
                 m.update(&mut self.audio, dt);
             }
             return;
         }
-        if frame.compression != self.compression {
-            self.compression = frame.compression;
+        if frame.compression != self.run.compression {
+            self.run.compression = frame.compression;
             let mix = sound_map::compression_mix(frame.compression);
-            if mix != self.mix {
-                self.mix = mix;
+            if mix != self.run.mix {
+                self.run.mix = mix;
                 self.apply_buses(0.5);
             }
         }
         let ears = frame.ears;
-        self.ear = Some(ears.position);
+        self.cues.ear = Some(ears.position);
         self.audio.set_listener(Listener {
             position: to_f32(ears.position),
             forward: ears.forward,
@@ -1011,25 +595,11 @@ impl GameAudio {
         self.update_lifeboats(frame);
         self.update_beds(ears.listening);
         self.update_boat_state(frame);
-        self.speaker.update(&mut self.audio, f64::from(dt.max(0.0)));
+        self.crew
+            .speaker
+            .update(&mut self.audio, f64::from(dt.max(0.0)));
         self.audio.update(dt);
         self.update_music(frame, dt);
-    }
-
-    /// The music: the situation from the director, silent above
-    /// [`MUSIC_MAX_COMPRESSION`]; after [`Audio::update`].
-    fn update_music(&mut self, frame: &AudioFrame, dt: f32) {
-        let Some(music) = self.music.as_mut() else {
-            return;
-        };
-        let situation = self.director.situation(frame.snapshot, frame.time);
-        music.set_situation(situation);
-        music.set_volume(if frame.compression > MUSIC_MAX_COMPRESSION {
-            0.0
-        } else {
-            1.0
-        });
-        music.update(&mut self.audio, dt);
     }
 
     /// Stops every voice except the music.
@@ -1037,333 +607,18 @@ impl GameAudio {
         for bus in [Bus::Effects, Bus::Speech, Bus::Ambience] {
             self.audio.stop_all(Some(bus), fade);
         }
-        for u in self.units.values_mut() {
+        for u in self.loops.units.values_mut() {
             for l in &mut u.loops {
                 l.voice = None;
             }
         }
-        self.beds.clear();
-        for s in &mut self.sinking {
+        self.ambience.beds.clear();
+        for s in &mut self.loops.sinking {
             s.voice = None;
         }
-        self.lifeboats.clear();
-        self.speaker.stop_all(&mut self.audio, fade);
-        self.limiter.clear();
-    }
-
-    /// Notes the guns that fired in a batch of events (their muzzle effect and bore, from
-    /// the [`crate::combat::CombatView`] captured with the events): each gun then sounds
-    /// its own report. Call before [`Self::on_events`] for the same batch.
-    pub fn observe_guns(&mut self, view: &crate::combat::CombatView) {
-        for (key, report) in &view.gun_reports {
-            self.gun_reports.insert(*key, report.clone());
-        }
-    }
-
-    /// The one-shot gate's counts (started, merged, culled, peak at once).
-    pub fn one_shot_stats(&self) -> LimitStats {
-        self.limiter.stats()
-    }
-
-    fn update_units(&mut self, frame: &AudioFrame) {
-        let snap = frame.snapshot;
-        let ears = frame.ears;
-        let player = snap.player.as_ref();
-        let inside = ears.listening == Listening::Interior;
-        for u in &snap.units {
-            // A removed unit (streamed out) stops its loops; never start new ones.
-            if u.removed && !self.units.contains_key(&u.id) {
-                continue;
-            }
-            if !self.units.contains_key(&u.id) {
-                let loops = self.unit_loops(u);
-                self.units.insert(u.id, loops);
-            }
-            let pose = frame
-                .poses
-                .get(u.id.index())
-                .filter(|p| p.id == u.id)
-                .copied()
-                .unwrap_or_else(|| UnitPose::of(u));
-            let distance = (pose.position - ears.position).length() as f32;
-            let is_player = player.is_some_and(|p| p.id == u.id);
-            let submerged = match (is_player, player) {
-                (true, Some(p)) => !p.surfaced,
-                _ => pose.position.y < -2.0,
-            };
-            let mut entry = self.units.remove(&u.id).unwrap_or_default();
-            // The own boat is heard inside the hull without the hull filter: restart its
-            // voices when the listener moves in or out.
-            if is_player && entry.interior != inside {
-                for l in &mut entry.loops {
-                    if let Some(v) = l.voice.take() {
-                        self.audio.stop(v, 0.3);
-                    }
-                }
-                entry.interior = inside;
-            }
-            let standby = entry.standby;
-            for l in &mut entry.loops {
-                let (vol, pitch) = if !u.alive {
-                    (0.0, 1.0)
-                } else if is_player {
-                    own_loop(l, player, u.speed, ears.listening)
-                } else {
-                    unit_loop(l, u.kind, u.speed, standby, submerged)
-                };
-                let vol = vol * l.gains.gain(submerged, ears.listening);
-                // The own boat's engine loops switch at once (diesels ↔ motors).
-                let fade = if is_player && l.own.is_engine() {
-                    sound_map::ENGINE_SWITCH_FADE
-                } else {
-                    0.5
-                };
-                let radius = l.radius.max(1.0);
-                let audible = vol > 0.005
-                    && distance
-                        < radius
-                            * if l.voice.is_some() {
-                                STOP_RADIUS_SHARE
-                            } else {
-                                START_RADIUS_SHARE
-                            };
-                // At the source's node (exact for the distance test is not needed: the
-                // radius is hundreds of metres, the offset tens).
-                let position = to_f32(
-                    l.offset
-                        .map_or(pose.position, |o| crate::world::pose_point(&pose, o)),
-                );
-                let velocity = velocity_of(u.heading, u.speed);
-                match (l.voice, audible) {
-                    (Some(v), false) => {
-                        self.audio.stop(v, if u.alive { fade } else { 1.5 });
-                        l.voice = None;
-                    }
-                    (None, true) => {
-                        // The own boat from inside the hull: muffled, not through the
-                        // hull filter of outside sounds (`sound_map::INTERIOR_OCCLUSION`;
-                        // the volume already holds `INTERIOR_VOLUME`).
-                        let muffled = is_player && inside;
-                        let occlusion = if muffled {
-                            sound_map::INTERIOR_OCCLUSION
-                        } else {
-                            0.0
-                        };
-                        let params = PlayParams {
-                            volume: vol / opensh_audio::spatial::occlusion_gain(occlusion),
-                            pitch,
-                            position: Some(position),
-                            velocity,
-                            looping: Some(true),
-                            fade_in: if fade < 0.5 { fade } else { 0.8 },
-                            exterior: Some(!muffled),
-                            occlusion,
-                            ..PlayParams::default()
-                        };
-                        l.voice = match self.audio.play(&l.name, params) {
-                            Ok(v) => Some(v),
-                            Err(e) => {
-                                tracing::debug!("loop {}: {e}", l.name);
-                                None
-                            }
-                        };
-                        l.volume = vol;
-                        l.pitch = pitch;
-                    }
-                    (Some(v), true) => {
-                        self.audio.set_position(v, position, velocity);
-                        if (vol - l.volume).abs() > 0.01 {
-                            let occlusion = if is_player && inside {
-                                sound_map::INTERIOR_OCCLUSION
-                            } else {
-                                0.0
-                            };
-                            let gain = opensh_audio::spatial::occlusion_gain(occlusion);
-                            self.audio.set_volume(v, l.table_gain * vol / gain, 0.5);
-                            l.volume = vol;
-                        }
-                        if (pitch - l.pitch).abs() > 0.005 {
-                            self.audio.set_pitch(v, l.table_pitch * pitch, 1.0);
-                            l.pitch = pitch;
-                        }
-                    }
-                    (None, false) => {}
-                }
-            }
-            self.units.insert(u.id, entry);
-        }
-    }
-
-    /// The lifeboats' own loop (the packs' lifeboat library links [`LIFEBOAT_SOUND`] to the
-    /// boat; looping, heard within its table radius, not inside the hull: its `CameraInterior`
-    /// volume is 0).
-    fn update_lifeboats(&mut self, frame: &AudioFrame) {
-        let ears = frame.ears;
-        let radius = self
-            .audio
-            .bank()
-            .get(LIFEBOAT_SOUND)
-            .map_or(0.0, |d| f64::from(d.max_radius));
-        let inside = ears.listening == Listening::Interior;
-        let near: Vec<(u64, DVec3)> = frame
-            .snapshot
-            .hazards
-            .survivors
-            .iter()
-            .filter(|s| s.kind == opensh_sim::hazards::SurvivorKind::Lifeboat)
-            .filter(|_| radius > 0.0 && !inside)
-            .filter(|s| s.position.distance(ears.position) < radius)
-            .map(|s| (s.key, s.position))
-            .collect();
-        let mut voices = std::mem::take(&mut self.lifeboats);
-        voices.retain(|(key, v)| {
-            let keep = near.iter().any(|(k, _)| k == key);
-            if !keep {
-                self.audio.stop(*v, 1.0);
-            }
-            keep
-        });
-        for (key, at) in near {
-            match voices.iter().find(|(k, _)| *k == key) {
-                Some((_, v)) => self.audio.set_position(*v, to_f32(at), Vec3::ZERO),
-                None => {
-                    let params = PlayParams {
-                        looping: Some(true),
-                        fade_in: 1.0,
-                        ..PlayParams::at(to_f32(at))
-                    };
-                    if let Some(v) = self.play(LIFEBOAT_SOUND, params) {
-                        voices.push((key, v));
-                    }
-                }
-            }
-        }
-        self.lifeboats = voices;
-    }
-
-    fn update_sinking(&mut self, frame: &AudioFrame) {
-        let now = frame.time;
-        let mut sinking = std::mem::take(&mut self.sinking);
-        sinking.retain_mut(|s| {
-            let pos = frame
-                .snapshot
-                .units
-                .get(s.unit.index())
-                .filter(|u| u.id == s.unit)
-                .map(|u| to_f32(u.position));
-            if now > s.until || pos.is_none() {
-                if let Some(v) = s.voice.take() {
-                    self.audio.stop(v, 3.0);
-                }
-                return false;
-            }
-            let pos = pos.unwrap_or(Vec3::ZERO);
-            match s.voice {
-                Some(v) => self.audio.set_position(v, pos, Vec3::ZERO),
-                None => {
-                    s.voice = self.play(
-                        "Ship.Sink",
-                        PlayParams {
-                            fade_in: 1.0,
-                            ..PlayParams::at(pos)
-                        },
-                    );
-                }
-            }
-            true
-        });
-        self.sinking = sinking;
-    }
-
-    fn update_beds(&mut self, listening: Listening) {
-        let want = sound_map::beds(listening, self.weather.0, self.weather.1);
-        let mut beds = std::mem::take(&mut self.beds);
-        beds.retain(|b| {
-            if want.iter().any(|(n, _)| *n == b.name) {
-                true
-            } else {
-                self.audio.stop(b.voice, 1.5);
-                false
-            }
-        });
-        for (name, volume) in want {
-            match beds.iter_mut().find(|b| b.name == name) {
-                Some(b) => {
-                    if (b.volume - volume).abs() > 0.02 {
-                        let gain = self.audio.bank().get(name).map_or(1.0, |d| d.gain);
-                        self.audio.set_volume(b.voice, gain * volume, 1.0);
-                        b.volume = volume;
-                    }
-                }
-                None => {
-                    let params = PlayParams {
-                        volume,
-                        looping: Some(true),
-                        fade_in: 1.5,
-                        exterior: Some(false),
-                        ..PlayParams::default()
-                    };
-                    if let Some(voice) = self.play(name, params) {
-                        beds.push(Bed {
-                            name,
-                            voice,
-                            volume,
-                        });
-                    }
-                }
-            }
-        }
-        self.beds = beds;
-    }
-
-    /// Diving and surfacing sounds and hull creaks from the player's state.
-    fn update_boat_state(&mut self, frame: &AudioFrame) {
-        let snap = frame.snapshot;
-        let Some(p) = snap.player.as_ref() else {
-            return;
-        };
-        let Some(boat) = snap.units.get(p.id.index()).filter(|u| u.alive) else {
-            return;
-        };
-        let inside = frame.ears.listening == Listening::Interior;
-        let aboard = inside || frame.ears.listening == Listening::Deck;
-        let now = DiveState {
-            surfaced: p.surfaced,
-            ordered_depth: p.ordered_depth,
-            surface_depth: p.depths.surface,
-            crash: p.crash_diving,
-        };
-        if let Some(before) = self.dive.replace(now) {
-            let settled = self
-                .surface_change
-                .is_none_or(|t| frame.time - t > SURFACE_SETTLE);
-            if before.surfaced != now.surfaced {
-                self.surface_change = Some(frame.time);
-            }
-            for cue in sound_map::dive_cues(before, now, boat.position, aboard, settled) {
-                self.play_cue(&cue, None);
-            }
-        }
-        // Hull creaks: inside the hull, submerged, at 1× only (the owner, 2026-12-12: heard
-        // only from inside); the stress is the keel depth's share of the class's
-        // `MaxDepth`, shrunk with the hull as the crush depth shrinks (crush depth /
-        // `CRUSH_ONSET`; the scheduler's reference depth is 1).
-        let dt = self
-            .creak_last
-            .map_or(0.0, |(t, _)| (frame.time - t).max(0.0));
-        let depth_rate = match self.creak_last {
-            Some((t, d)) if frame.time > t => (p.keel_depth - d) / (frame.time - t),
-            _ => 0.0,
-        };
-        self.creak_last = Some((frame.time, p.keel_depth));
-        let Some(state) = creak_state(p, boat.integrity, depth_rate, inside, self.compression)
-        else {
-            return;
-        };
-        if let Some(c) = self.creaks.update(dt as f32, &state) {
-            tracing::debug!(t = frame.time, level = c.level, "creak");
-            self.creak_sounds.play(&mut self.audio, &c);
-        }
+        self.loops.lifeboats.clear();
+        self.crew.speaker.stop_all(&mut self.audio, fade);
+        self.cues.limiter.clear();
     }
 
     /// One simulation tick of a headless run (no interpolation, real time = simulation
@@ -1425,19 +680,6 @@ impl GameAudio {
     }
 }
 
-/// The music player over the data's `Music/music.cfg`; `None` (logged) without one.
-fn load_music(bank: &SoundBank, seed: u64) -> Option<MusicPlayer> {
-    let path = bank.resolve("Music/music.cfg")?;
-    let bytes = bank.read_file(&path)?;
-    match MusicConfig::parse(&bytes) {
-        Ok(cfg) => Some(MusicPlayer::new(cfg, seed ^ 0x6D75_5349)),
-        Err(e) => {
-            tracing::warn!("no music: {e}");
-            None
-        }
-    }
-}
-
 fn write_wav(path: &Path, buffer: &PcmBuffer) -> Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -1445,222 +687,5 @@ fn write_wav(path: &Path, buffer: &PcmBuffer) -> Result<()> {
     std::fs::write(path, encode_wav(buffer)).with_context(|| format!("writing {}", path.display()))
 }
 
-/// Volume and pitch factors of the own boat's loops (`sound_map::OwnBoat::mix`: one engine
-/// loop at a time by the simulation's engine state, pitch and volume from the shaft
-/// revolutions, screws alongside, wake and wave lap by depth; the owner, 2026-12-13).
-fn own_loop(
-    l: &Loop,
-    player: Option<&opensh_sim::snapshot::PlayerView>,
-    speed: f64,
-    listening: Listening,
-) -> (f32, f32) {
-    let Some(p) = player else {
-        return (0.0, 1.0);
-    };
-    sound_map::OwnBoat::of(p, speed).mix(l.own, listening)
-}
-
-/// Volume and pitch factors of another unit's loops by its speed.
-fn unit_loop(l: &Loop, kind: UnitKind, speed: f64, standby: f32, submerged: bool) -> (f32, f32) {
-    if kind == UnitKind::Torpedo {
-        return (1.0, 1.0);
-    }
-    let share = (speed.abs() / SHIP_REFERENCE_SPEED).min(1.2) as f32;
-    match l.kind {
-        LoopKind::Engine => {
-            let rpm = standby + (1.0 - standby) * share.min(1.0);
-            let (pitch, vol) = sound_map::engine_curve(rpm);
-            (vol, pitch)
-        }
-        LoopKind::Propeller => (sound_map::speed_volume(share), 0.85 + 0.3 * share),
-        LoopKind::Wake if !submerged => (sound_map::speed_volume(share), 1.0),
-        LoopKind::Wake => (0.0, 1.0),
-        LoopKind::Other => (1.0, 1.0),
-    }
-}
-
-/// What the creak scheduler hears of the player's boat, or `None` when no creak can sound:
-/// surfaced, not listening from inside the hull, time compressed, or no crush depth. The
-/// depth is the keel depth's share of the class's `MaxDepth` shrunk with the hull (crush
-/// depth / `CRUSH_ONSET`), for a scheduler whose reference depth is 1.
-fn creak_state(
-    p: &opensh_sim::snapshot::PlayerView,
-    integrity: f64,
-    depth_rate: f64,
-    inside: bool,
-    compression: u32,
-) -> Option<HullState> {
-    let crush = p.crush_depth.filter(|c| *c > 1.0)?;
-    if p.surfaced || !inside || compression > 1 {
-        return None;
-    }
-    Some(HullState {
-        depth: (p.keel_depth * opensh_sim::damage::CRUSH_ONSET / crush) as f32,
-        depth_rate: depth_rate as f32,
-        damage: (1.0 - integrity).clamp(0.0, 1.0) as f32,
-    })
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn creaks_only_inside_and_by_depth() {
-        // A healthy stock Type VIIC: MaxDepth 300 m, crush onset 240 m.
-        let mut p = opensh_sim::snapshot::PlayerView {
-            surfaced: false,
-            keel_depth: 120.0,
-            crush_depth: Some(240.0),
-            ..Default::default()
-        };
-        let creaks = HullCreaks::new(
-            CreakConfig {
-                reference_depth: 1.0,
-                ..CreakConfig::default()
-            },
-            1,
-        );
-        let level = |s: Option<HullState>| s.map(|s| creaks.level(creaks.stress(&s)));
-        // Inside: level 2 between 100 and 150 m.
-        assert_eq!(level(creak_state(&p, 1.0, 0.0, true, 1)), Some(2));
-        // Outside the hull (deck, external camera) or time compressed: nothing.
-        assert_eq!(creak_state(&p, 1.0, 0.0, false, 1), None);
-        assert_eq!(creak_state(&p, 1.0, 0.0, true, 2), None);
-        // At 210 m: the worst level.
-        p.keel_depth = 210.0;
-        assert_eq!(level(creak_state(&p, 1.0, 0.0, true, 1)), Some(4));
-        // Half the hull gone (crush depth 125 m): 120 m now creaks at the worst level too.
-        p.keel_depth = 120.0;
-        p.crush_depth = Some(125.0);
-        assert_eq!(level(creak_state(&p, 0.5, 0.0, true, 1)), Some(4));
-        // Surfaced: nothing.
-        p.surfaced = true;
-        assert_eq!(creak_state(&p, 1.0, 0.0, true, 1), None);
-    }
-
-    fn lp(name: &str) -> Loop {
-        Loop {
-            name: name.into(),
-            kind: LoopKind::of(name),
-            own: sound_map::OwnLoop::of(name),
-            gains: ChannelGains::default(),
-            table_gain: 1.0,
-            table_pitch: 1.0,
-            radius: 1000.0,
-            offset: None,
-            voice: None,
-            volume: 0.0,
-            pitch: 1.0,
-        }
-    }
-
-    #[test]
-    fn a_missing_voice_language_is_silent() {
-        // German only (like OAE), with a line at the folder root.
-        let all = [
-            "data/Sound/Speech/1/SoM_K_Contact.ogg",
-            "data/Sound/Speech/SoM_K_IncomingTorpedo.ogg",
-            "data/Sound/Other/1/SoM_K_X.ogg",
-        ];
-        let list = |dir: &str| -> Vec<String> {
-            all.iter()
-                .filter(|p| p.starts_with(&format!("{dir}/")))
-                .map(|p| p.to_string())
-                .collect()
-        };
-        assert!(
-            speech_index_of(list, false).is_empty(),
-            "no English fallback"
-        );
-        let german = speech_index_of(list, true);
-        assert_eq!(german.len(), 2);
-        assert_eq!(german.sets(), vec![1]);
-        // Both languages present: each reads its own folder.
-        let both = [
-            "data/Sound/Speech/1/SoM_K_Contact.ogg",
-            "data/Sound/Speech_En/1/SoM_K_Contact.ogg",
-            "data/Sound/Speech_En/2/SoM_K_Contact.ogg",
-        ];
-        let list = |dir: &str| -> Vec<String> {
-            both.iter()
-                .filter(|p| p.starts_with(&format!("{dir}/")))
-                .map(|p| p.to_string())
-                .collect()
-        };
-        assert_eq!(speech_index_of(list, true).sets(), vec![1]);
-        assert_eq!(speech_index_of(list, false).sets(), vec![1, 2]);
-    }
-
-    #[test]
-    fn output_parsing() {
-        assert_eq!(Output::parse("device").unwrap(), Output::Device);
-        assert_eq!(Output::parse("off").unwrap(), Output::Off);
-        assert_eq!(
-            Output::parse("offline:out/a.wav").unwrap(),
-            Output::Offline {
-                path: Some(PathBuf::from("out/a.wav")),
-                sample_rate: 48_000
-            }
-        );
-        assert!(Output::parse("offline:").is_err());
-        assert!(Output::parse("speaker").is_err());
-    }
-
-    #[test]
-    fn own_boat_engines_follow_the_state() {
-        // A stock VIIC-like boat on the diesels at Full (0.80 of 480 rpm), surfaced.
-        let mut p = opensh_sim::snapshot::PlayerView {
-            telegraph: opensh_sim::EngineOrder::Full,
-            max_speed_surfaced: 8.0,
-            max_speed_submerged: 4.0,
-            on_diesels: true,
-            shaft_share: 0.8,
-            rated_rpm: 480.0,
-            keel_depth: 4.8,
-            hull_under_depth: 10.5,
-            depths: opensh_sim::physics::Depths {
-                keel: 4.8,
-                ..p_depths()
-            },
-            ..Default::default()
-        };
-        let diesel = lp("Submarine.UB9.Engine.DieselEx");
-        let electric = lp("Submarine.UB9.Engine.ElectricEx");
-        let wake = lp("Submarine.Shipwake");
-        let above = Listening::AboveWater;
-        assert!(own_loop(&diesel, Some(&p), 6.0, above).0 > 0.5);
-        assert_eq!(own_loop(&electric, Some(&p), 6.0, above).0, 0.0);
-        assert!(own_loop(&wake, Some(&p), 6.0, above).0 > 0.5);
-        // Submerged on the motors (the simulation's switch), heard inside.
-        p.surfaced = false;
-        p.on_diesels = false;
-        p.rated_rpm = 290.0;
-        p.keel_depth = 40.0;
-        let inside = Listening::Interior;
-        assert_eq!(own_loop(&diesel, Some(&p), 3.0, inside).0, 0.0);
-        assert!(own_loop(&electric, Some(&p), 3.0, inside).0 > 0.5);
-        assert_eq!(own_loop(&wake, Some(&p), 3.0, inside).0, 0.0);
-        p.shaft_share = 0.0;
-        assert_eq!(own_loop(&electric, Some(&p), 0.0, inside).0, 0.0);
-        // Faster ships: higher engine pitch, louder propellers.
-        let engine = lp("Ship.Cargo.Engine");
-        let prop = lp("Ship.Cargo.Propeller");
-        let slow = unit_loop(&engine, UnitKind::Ship, 2.0, 0.8, false);
-        let fast = unit_loop(&engine, UnitKind::Ship, 8.0, 0.8, false);
-        assert!(fast.1 > slow.1);
-        assert_eq!(unit_loop(&prop, UnitKind::Ship, 0.0, 0.8, false).0, 0.0);
-    }
-
-    fn p_depths() -> opensh_sim::physics::Depths {
-        opensh_sim::snapshot::PlayerView::default().depths
-    }
-
-    #[test]
-    fn random_is_seeded() {
-        let mut a = 7u64;
-        let mut b = 7u64;
-        assert_eq!(next_random(&mut a), next_random(&mut b));
-        assert_ne!(next_random(&mut a), 7);
-    }
-}
+mod tests;

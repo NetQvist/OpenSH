@@ -8,8 +8,8 @@ use crate::common::data;
 
 use opensh_ui::hud::{
     CompartmentModel, CrewModel, DialKind, Hud, HudCommand, HudModel, LogLine, Officer,
-    PageCommand, RecognitionModel, StadimeterModel, Station, TdcModel, Telegraph, TubeLamp,
-    TubeModel,
+    PageCommand, RecognitionModel, SharedList, StadimeterModel, Station, TdcModel, Telegraph,
+    TubeLamp, TubeModel,
 };
 use opensh_ui::placement::Viewport;
 use opensh_ui::screens::Input;
@@ -19,7 +19,7 @@ use opensh_ui::{Ui, raster};
 const W: u32 = 1920;
 const H: u32 = 1080;
 
-fn log(lines: &[(&str, &str)]) -> Vec<LogLine> {
+fn log(lines: &[(&str, &str)]) -> SharedList<LogLine> {
     lines
         .iter()
         .enumerate()
@@ -178,7 +178,7 @@ impl Run {
     }
 
     fn shot(&mut self, model: &HudModel, state: &str) {
-        self.hud.update(&self.ui, model);
+        self.hud.update(&self.ui, model.clone());
         let list = self.hud.draw(&mut self.ui, Viewport::new(W, H));
         let img = raster::rasterize(&list, &self.ui.textures, W, H, [40, 60, 72, 255]);
         let dir = data::repo_root().join("tools/local/ui-hud");
@@ -316,7 +316,8 @@ fn real_ui_hud_pages() {
                 role: String::new(),
                 text: "Weather report: wind 4, visibility good.".into(),
             },
-        ];
+        ]
+        .into();
         m.log.push(LogLine {
             time: (13, 45),
             role: String::new(),
@@ -340,7 +341,7 @@ fn real_ui_hud_pages() {
             range: Some(1450.0),
             measuring: false,
         });
-        run.hud.update(&run.ui, &a);
+        run.hud.update(&run.ui, a.clone());
         run.click_named("Range");
         run.shot(&a, "manual-sheet");
         assert!(run.click_named("Next unit"), "[{}] next unit", run.label);
@@ -354,7 +355,7 @@ fn real_ui_hud_pages() {
         // The stations column and the map tools slid out (hovered).
         let mut n = cruising();
         n.station = Station::NavigationMap;
-        run.hud.update(&run.ui, &n);
+        run.hud.update(&run.ui, n.clone());
         run.draw();
         if let Some(v) = run.hud.map_view(&run.ui) {
             println!(
@@ -409,7 +410,7 @@ fn real_ui_hud_screens() {
         let mut shots = 0;
         // Surfaced: command room with the chief engineer's menu, bridge, maps, crew.
         let mut m = cruising();
-        run.hud.update(&run.ui, &m);
+        run.hud.update(&run.ui, m.clone());
         run.hud.select_officer(Some(Officer::ChiefEngineer));
         for s in [
             Station::CommandRoom,
@@ -449,7 +450,7 @@ fn real_ui_hud_screens() {
         );
         // Deep: alternative instruments (speed, rudder, coarse depth), gauges pop-up.
         let m = deep();
-        run.hud.update(&run.ui, &m);
+        run.hud.update(&run.ui, m.clone());
         run.draw();
         for toggle in [
             "Toggle Throttle Speed",
@@ -460,7 +461,7 @@ fn real_ui_hud_screens() {
             run.click_named(toggle);
         }
         run.hud.select_officer(Some(Officer::ChiefEngineer));
-        run.hud.update(&run.ui, &m);
+        run.hud.update(&run.ui, m.clone());
         // The gauges pop-up (stock and OAE; GWX moves the gauges out of the officer menu).
         if !run.click_named("&>CE Report dials") {
             println!("[{}] no report-dials category", run.label);
@@ -483,7 +484,7 @@ fn real_ui_hud_interaction() {
     par_runs(|mut run| {
         let label = run.label;
         let m = cruising();
-        run.hud.update(&run.ui, &m);
+        run.hud.update(&run.ui, m.clone());
         run.draw();
 
         // Telegraph: press on the throttle dial at the angle of a notch.
@@ -571,7 +572,7 @@ fn real_ui_hud_interaction() {
         // by default, so the buttons are free on all three sets).
         let mut a = attack();
         a.station = Station::AttackPeriscope;
-        run.hud.update(&run.ui, &a);
+        run.hud.update(&run.ui, a.clone());
         assert!(run.click_named("Torp launch"), "[{label}] fire button");
         assert!(run.click_named("Tube III"), "[{label}] tube lamp");
         assert_eq!(
@@ -605,7 +606,7 @@ fn real_ui_hud_tdc_pattern_dials() {
             },
             solution_valid: Some(true),
         });
-        run.hud.update(&run.ui, &a);
+        run.hud.update(&run.ui, a.clone());
         run.draw();
         if !run.click_named("Fat/Lut I") {
             println!("[{label}] no FaT/LuT button on the TDC page");
@@ -669,7 +670,7 @@ fn real_ui_hud_dial_closeups() {
             Telegraph::Flank,
         ] {
             m.telegraph = t;
-            run.hud.update(&run.ui, &m);
+            run.hud.update(&run.ui, m.clone());
             let list = run.hud.draw(&mut run.ui, Viewport::new(w, h));
             let img = raster::rasterize(&list, &run.ui.textures, w, h, [40, 60, 72, 255]);
             // The quick controls: the bottom right quarter-strip.
@@ -680,7 +681,7 @@ fn real_ui_hud_dial_closeups() {
         }
         // The alternative instruments and the gauges pop-up, deep.
         let m = deep();
-        run.hud.update(&run.ui, &m);
+        run.hud.update(&run.ui, m.clone());
         for toggle in [
             "Toggle Throttle Speed",
             "Toggle Rudder Heading",
@@ -690,7 +691,7 @@ fn real_ui_hud_dial_closeups() {
             run.click_named(toggle);
         }
         run.hud.select_officer(Some(Officer::ChiefEngineer));
-        run.hud.update(&run.ui, &m);
+        run.hud.update(&run.ui, m.clone());
         run.click_named("&>CE Report dials");
         let list = run.hud.draw(&mut run.ui, Viewport::new(w, h));
         let img = raster::rasterize(&list, &run.ui.textures, w, h, [40, 60, 72, 255]);
@@ -762,7 +763,7 @@ fn real_ui_hud_spotting_dialog() {
         let label = run.label;
         let mut m = cruising();
         m.station = Station::AttackPeriscope;
-        run.hud.update(&run.ui, &m);
+        run.hud.update(&run.ui, m.clone());
         run.hud.show_spotting(&run.ui, SpottedKind::Merchant);
         let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
         let rect = |run: &Run, name: &str| {
@@ -838,7 +839,7 @@ fn real_ui_hud_strip_dials_wide() {
             for station in [Station::Bridge, Station::CommandRoom] {
                 let mut m = cruising();
                 m.station = station;
-                run.hud.update(&run.ui, &m);
+                run.hud.update(&run.ui, m.clone());
                 let list = run.hud.draw(&mut run.ui, Viewport::new(w, h));
                 let img = raster::rasterize(&list, &run.ui.textures, w, h, bg);
                 let dir = data::repo_root().join("tools/local/game/gwx-hud");
@@ -983,7 +984,7 @@ fn real_ui_hud_top_strip() {
             let mut hud = Hud::new(&ui);
             let mut m = attack();
             m.station = Station::AttackPeriscope;
-            hud.update(&ui, &m);
+            hud.update(&ui, m.clone());
             let list = hud.draw(&mut ui, vp);
             let pages = hud.pages();
             let station: Vec<_> = pages
@@ -1044,7 +1045,7 @@ fn real_ui_hud_top_strip() {
             assert!(title_seen, "[{label} {w}x{h}] title shown on arrival");
             // The title goes; then the strip's text cells do not overlap.
             hud.tick(TITLE_SECONDS + 0.5);
-            hud.update(&ui, &m);
+            hud.update(&ui, m.clone());
             let list = hud.draw(&mut ui, vp);
             assert!(
                 !list
@@ -1127,7 +1128,7 @@ fn real_ui_hud_periscope_lever() {
             periscope_cover: Some(0.0),
             ..Default::default()
         };
-        run.hud.update(&run.ui, &m);
+        run.hud.update(&run.ui, m.clone());
         run.draw();
         let id = run
             .hud
@@ -1161,14 +1162,14 @@ fn real_ui_hud_periscope_lever() {
         );
         // The cover's pieces show closed and go when open.
         if let Some(cover) = run.hud.item_named(&run.ui, "Bottom cover") {
-            run.hud.update(&run.ui, &m);
+            run.hud.update(&run.ui, m.clone());
             run.draw();
             assert!(
                 run.hud.item_rect(&run.ui, cover).is_some(),
                 "[{label}] closed"
             );
             m.periscope_cover = Some(1.0);
-            run.hud.update(&run.ui, &m);
+            run.hud.update(&run.ui, m.clone());
             run.draw();
             assert!(
                 run.hud.item_rect(&run.ui, cover).is_none(),

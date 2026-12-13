@@ -3,11 +3,12 @@
 //! hedgehog and star shells; synthetic classes, no data. The 40-ship timing is the
 //! `stress_convoy_*` test (`--ignored`).
 
+use crate::common::boat_class;
 use glam::DVec3;
 use opensh_sim::ai::{Route, Waypoint};
 use opensh_sim::asw::{self, AswFit, EscortMode, Launcher};
 use opensh_sim::convoy::{self, ConvoyId, MemberState, Reaction};
-use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams, SubmarineParams};
+use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams};
 use opensh_sim::sensors::acoustic::AcousticSet;
 use opensh_sim::state::ClassParams;
 use opensh_sim::{
@@ -46,34 +47,6 @@ fn raider() -> UnitClass {
         p.mast = Some(35.0);
     }
     c
-}
-
-fn boat_class() -> UnitClass {
-    UnitClass {
-        name: "boat".into(),
-        model: String::new(),
-        params: ClassParams::Submarine(SubmarineParams {
-            ship: ShipParams {
-                hull: HullDims {
-                    length: 67.1,
-                    beam: 6.2,
-                    draught: 4.8,
-                },
-                mass: 761.0e3,
-                propulsion: Propulsion {
-                    max_speed: 17.0 * KNOT,
-                    ..Propulsion::default()
-                },
-                ..ShipParams::default()
-            },
-            electric: Propulsion {
-                max_speed: 7.6 * KNOT,
-                ..Propulsion::default()
-            },
-            submerged_mass: 865.0e3,
-            ..SubmarineParams::default()
-        }),
-    }
 }
 
 struct Convoy {
@@ -255,7 +228,7 @@ fn torpedo_hit_turns_the_convoy_away_and_back() {
             position: c.state.bodies[hit.index()].position,
         },
     });
-    convoy::update(&mut c.state, &mut c.events);
+    convoy::update(&mut c.state, 0, &mut c.events);
     let v = c.state.convoy.view(c.id).unwrap();
     let Reaction::EmergencyTurn { offset, .. } = v.reaction else {
         panic!("{:?}", v.reaction);

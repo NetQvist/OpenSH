@@ -19,8 +19,13 @@
   aircraft bombs and depth charges nose (model −Z) along their velocity; a depth charge
   whose root has no geometry (every set's) as the drum the stern rack rolls off (the
   `DCRack_BarrelFall` node, its origin at its centre) in the rack's attitude. Models load
-  on first sight (`World::prepare`, `World::prepare_weapons`); a load failure is logged
-  once and leaves the placeholder: a 7 m grey box for a torpedo, a small dark box for a
+  on first sight: during a mission on the model loader's worker thread (`world::loader`;
+  `World::stream`, `World::stream_weapons`), the main thread putting one finished model per
+  frame on the GPU, the unit, torpedo or charge not drawn until then (and a store
+  without its model drawn as no streak either); on the loading screen and in headless
+  stills on the calling thread (`World::prepare`, `World::prepare_weapons`). A unit
+  resolves its model slot once (`World::resolve`), so the frame builds no model keys. A
+  load failure is logged once and leaves the placeholder: a 7 m grey box for a torpedo, a small dark box for a
   drum, the combat pass's streak for a bomb (`CombatInput::modelled` says which stores
   the world draws).
 - **Debug markers** (`world.rs`, off by default; Shift+F12 or `--markers`): an orange pole
@@ -258,7 +263,8 @@
     for all of it (at most 120 s). `--no-land` turns it off.
 - **Unit models stream by range** (`World::set_focus`, `MODEL_LOAD_RANGE` 30 km,
   `MODEL_KEEP_RANGE` 40 km): the window loads a unit's model (and the loading screen waits)
-  only when it is within 30 km of the camera, and releases a model with no unit within 40 km
+  only when it is within 30 km of the camera (after the loading screen on the model
+  loader, above), and releases a model with no unit within 40 km
   (its hull shape stays for the simulation). Headless stills load every model. Budget and
   caches: `documentation/architecture.md` "Memory".
   - Cost (release, RTX 4090, 16 threads, 1920 × 1080, MSAA 4×): a harbour

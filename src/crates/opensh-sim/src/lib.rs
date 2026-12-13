@@ -66,6 +66,7 @@ pub mod ram;
 pub mod realism;
 mod rng;
 pub mod save;
+mod scratch;
 pub mod sea;
 pub mod seabed;
 pub mod searchlight;

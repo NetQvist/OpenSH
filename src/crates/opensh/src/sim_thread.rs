@@ -177,6 +177,8 @@ struct Runner {
     pacer: Pacer,
     orders: Vec<Order>,
     events: Vec<SimEvent>,
+    /// The units' shared names and models between publishes.
+    snapshots: opensh_sim::snapshot::SnapshotCache,
     control: Receiver<SimControl>,
     publish: Sender<Published>,
     rate_window: (Instant, u64),
@@ -203,6 +205,7 @@ impl Runner {
             pacer: Pacer::new(now, tick, compression),
             orders: Vec::new(),
             events: Vec::new(),
+            snapshots: Default::default(),
             control,
             publish,
             rate_window: (now, tick),
@@ -246,7 +249,7 @@ impl Runner {
         let perf = crate::perf::sim_clock();
         let events = std::mem::take(&mut self.events);
         let published = Published {
-            snapshot: Arc::new(Snapshot::capture(&self.state)),
+            snapshot: Arc::new(Snapshot::capture_with(&self.state, &mut self.snapshots)),
             combat: Arc::new(crate::combat::CombatView::capture(&self.state, &events)),
             mission: Debriefing::of(&self.state, None).map(Arc::new),
             events,

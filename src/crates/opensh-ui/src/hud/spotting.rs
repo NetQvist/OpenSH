@@ -306,7 +306,7 @@ mod tests {
             }]
         );
         assert_eq!(hud.spotting(), None);
-        hud.update(&ui, &hud.model().clone());
+        hud.update(&ui, hud.model().clone());
         assert!(!hud.state().is_visible(ItemId(0x3F33_0000)));
     }
 

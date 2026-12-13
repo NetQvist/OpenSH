@@ -130,10 +130,18 @@ pub fn lifeboats_by_model(vfs: &Vfs) -> Vec<(String, u32)> {
     out
 }
 
+/// The drift of each raft of [`RAFTS`] (default where the library or a mover is missing),
+/// [`LIFEBOAT_LIBRARY`] read once.
+pub fn raft_drifts(vfs: &Vfs) -> [RaftDrift; 3] {
+    let Some(s) = scene(vfs, LIFEBOAT_LIBRARY) else {
+        return [RaftDrift::default(); 3];
+    };
+    RAFTS.map(|raft| raft_drift(&s, raft).unwrap_or_default())
+}
+
 /// The drift of raft `raft` ([`RAFTS`]): the position track of the `LB_Mover*` node under
-/// it in [`LIFEBOAT_LIBRARY`].
-pub fn raft_drift(vfs: &Vfs, raft: &str) -> Option<RaftDrift> {
-    let s = scene(vfs, LIFEBOAT_LIBRARY)?;
+/// it in the library scene `s`.
+fn raft_drift(s: &Scene, raft: &str) -> Option<RaftDrift> {
     let root = s
         .nodes
         .iter()

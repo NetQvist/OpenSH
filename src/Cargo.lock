@@ -1748,7 +1748,6 @@ dependencies = [
  "opensh-assets",
  "opensh-core",
  "opensh-ocean",
- "pollster",
  "thiserror 2.0.21",
  "tracing",
  "wgpu",
@@ -1799,6 +1798,7 @@ dependencies = [
  "opensh-formats",
  "opensh-render",
  "opensh-sim",
+ "opensh-testkit",
  "opensh-vfs",
  "thiserror 2.0.21",
  "tracing",
@@ -1826,6 +1826,7 @@ dependencies = [
  "opensh-formats",
  "opensh-ocean",
  "opensh-render",
+ "opensh-testkit",
  "opensh-vfs",
  "opensh-world",
  "tracing",
@@ -1841,6 +1842,7 @@ dependencies = [
  "opensh-core",
  "opensh-formats",
  "opensh-memtrack",
+ "opensh-testkit",
  "opensh-vfs",
  "thiserror 2.0.21",
  "tracing",
@@ -1973,12 +1975,6 @@ dependencies = [
  "rustix 1.1.6",
  "windows-sys 0.101.0",
 ]
-
-[[package]]
-name = "pollster"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e9b9cf600136f5b976fbc5727d58c26e1ecab8ee23088d44ef1c7af793550ab"
 
 [[package]]
 name = "portable-atomic"

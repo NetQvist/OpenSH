@@ -15,18 +15,8 @@ use opensh::menu::{FrontEnd, Launch, START_CAREER, parse_script, realism_model, 
 use opensh::session::{Session, open_vfs};
 use opensh_campaign::career::PatrolPhase;
 use opensh_core::coords::{GeoPos, WorldPos};
-use opensh_ui::screens::career::{SavedCareer, set_careers_dir};
-
-fn data_root() -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
-}
+use opensh_testkit::stock_root;
+use opensh_ui::screens::career::{read_saved, set_careers_dir};
 
 const SIZE: (u32, u32) = (1600, 900);
 
@@ -69,7 +59,7 @@ fn front(root: &Path) -> FrontEnd {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_career_patrol_cycle() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
@@ -124,7 +114,7 @@ fn real_career_patrol_cycle() {
     let b = board(&shared);
     assert_eq!(b.phase, PatrolPhase::Returning, "{:?}", b.objectives);
     assert!(b.objectives.iter().all(|(_, d)| *d));
-    for (t, line) in &b.radio {
+    for (t, line) in b.radio.iter() {
         println!("radio {t}: {line}");
     }
     assert!(b.radio.iter().any(|(_, l)| l.contains("Return to")));
@@ -188,7 +178,7 @@ fn real_career_patrol_cycle() {
     )
     .unwrap();
     assert_eq!(fe.stack.current(), "career office");
-    let saved = SavedCareer::read(&save).unwrap();
+    let saved = read_saved(&save).expect("the saved career, read by the game's desk");
     assert_eq!(saved.patrols.len(), 1);
     if std::env::var_os("OPENSH_CONFIG").is_none() {
         let _ = std::fs::remove_dir_all(&dir);

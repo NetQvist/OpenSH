@@ -101,7 +101,7 @@ fn spawn_builders(vfs: &Vfs, state: &SimState, date: u32) -> Receiver<Built> {
         .units
         .iter()
         .filter(|u| u.kind != UnitKind::Torpedo && !u.model.is_empty())
-        .map(|u| u.model.clone())
+        .map(|u| u.model.to_string())
         .collect();
     models.sort_unstable();
     models.dedup();

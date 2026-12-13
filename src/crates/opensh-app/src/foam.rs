@@ -6,6 +6,8 @@ use opensh_render::Renderer;
 use opensh_render::scene::{ColorSpace, TextureData};
 use opensh_vfs::Vfs;
 
+use crate::textures::load_tga;
+
 /// The foam frame the wakes use.
 pub const FOAM_TEXTURE: &str = "data/Misc/foam01.tga";
 
@@ -22,18 +24,5 @@ pub fn apply(vfs: &Vfs, renderer: &mut Renderer) -> Result<bool> {
 /// A TGA from the data as linear RGBA (the foam pattern is coverage, not colour); `None`
 /// (logged) if missing or bad.
 pub fn load_texture(vfs: &Vfs, path: &str) -> Option<TextureData> {
-    let bytes = vfs
-        .read(path)
-        .map_err(|e| tracing::info!("foam texture {path}: {e}"))
-        .ok()?;
-    let image = opensh_formats::tga::decode(&bytes)
-        .map_err(|e| tracing::warn!("foam texture {path}: {e}"))
-        .ok()?;
-    Some(TextureData {
-        label: path.into(),
-        width: image.width,
-        height: image.height,
-        pixels: image.rgba,
-        color_space: ColorSpace::Linear,
-    })
+    load_tga(vfs, path, ColorSpace::Linear, "foam texture")
 }

@@ -862,9 +862,9 @@ pub(crate) fn build(
     )
 }
 
-/// [`build`] with extra groups of ready-made particles (gunfire and air combat,
-/// `crate::combat`), each shaded as one group, and the sea level (render frame; blasts
-/// under water light the sea above them and their bubbles burst there).
+/// [`build`] with extra groups of ready-made particles and the sea level
+/// ([`ParticleSources`]).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_with(
     state: &EffectsState,
@@ -877,16 +877,95 @@ pub(crate) fn build_with(
     lighting: &Lighting,
     sea_level: Option<f32>,
 ) -> Vec<ParticleRaw> {
+    let mut buffers = ParticleBuffers::default();
+    build_into(
+        &mut buffers,
+        &ParticleSources {
+            state,
+            time,
+            ship_smoke,
+            ships,
+            extra,
+            density,
+            camera,
+            lighting,
+            sea_level,
+        },
+    );
+    buffers.out
+}
+
+/// What a frame's particles are made from ([`build_into`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ParticleSources<'a> {
+    /// The effects of the frame.
+    pub state: &'a EffectsState,
+    /// The effects clock.
+    pub time: f64,
+    /// Smoke of damaged ships.
+    pub ship_smoke: &'a [SmokeEmitter],
+    /// Bubbles and spray of damaged ships.
+    pub ships: &'a [ShipParticles],
+    /// Ready-made groups (gunfire and air combat, `crate::combat`; screws, launches,
+    /// draining decks, bow wash), each shaded as one group.
+    pub extra: &'a [Vec<Particle>],
+    /// Particle density setting.
+    pub density: f32,
+    /// Eye position.
+    pub camera: Vec3,
+    /// The frame's light.
+    pub lighting: &'a Lighting,
+    /// Sea level (render frame; blasts under water light the sea above them and their
+    /// bubbles burst there).
+    pub sea_level: Option<f32>,
+}
+
+/// The working lists of [`build_into`], kept between frames so building allocates only
+/// while the scene grows.
+#[derive(Debug, Default)]
+pub(crate) struct ParticleBuffers {
+    particles: Vec<Particle>,
+    /// Per particle: sun transmittance, sky visibility, air in-scattering and transmittance.
+    lights: Vec<(f32, f32, Vec3, Vec3)>,
+    group: Vec<Particle>,
+    sorted: Vec<(f32, ParticleRaw)>,
+    /// The result of the last build.
+    pub out: Vec<ParticleRaw>,
+}
+
+/// All particles of the frame, lit, with aerial perspective, sorted back to front and
+/// packed for the GPU (at most [`MAX_PARTICLES`], the nearest kept), into `buffers.out`.
+pub(crate) fn build_into<'b>(
+    buffers: &'b mut ParticleBuffers,
+    src: &ParticleSources<'_>,
+) -> &'b [ParticleRaw] {
+    let ParticleSources {
+        state,
+        time,
+        ship_smoke,
+        ships,
+        extra,
+        density,
+        camera,
+        lighting,
+        sea_level,
+    } = *src;
+    let ParticleBuffers {
+        particles,
+        lights,
+        group,
+        sorted,
+        out,
+    } = buffers;
+    particles.clear();
+    lights.clear();
+    group.clear();
     let wind = horizontal(state.wind);
     let sun = lighting.direction_to_sun.try_normalize().unwrap_or(Vec3::Y);
     let sky = match lighting.background {
         Background::Sky(sky) => Some(sky),
         Background::Color(_) => None,
     };
-    let mut particles = Vec::new();
-    // Per particle: sun transmittance, sky visibility, air in-scattering and transmittance.
-    let mut lights = Vec::new();
-    let mut group = Vec::new();
     let mut flush = |group: &mut Vec<Particle>, particles: &mut Vec<Particle>| {
         if group.is_empty() {
             return;
@@ -923,61 +1002,65 @@ pub(crate) fn build_with(
                     scaled(24, density),
                 ],
                 wind,
-                &mut group,
+                group,
             ),
             PointEffectKind::ShellSplash => water_column(
                 e,
                 18.0,
                 [scaled(32, density), scaled(8, density), scaled(10, density)],
                 wind,
-                &mut group,
+                group,
             ),
-            PointEffectKind::Explosion => explosion(e, density, wind, &mut group),
+            PointEffectKind::Explosion => explosion(e, density, wind, group),
             PointEffectKind::UnderwaterBlast => {
-                underwater_blast(e, density, sea_level, &mut group);
+                underwater_blast(e, density, sea_level, group);
             }
-            PointEffectKind::Dome => dome(e, density, wind, &mut group),
+            PointEffectKind::Dome => dome(e, density, wind, group),
         }
-        flush(&mut group, &mut particles);
+        flush(group, particles);
     }
     for s in state.smoke.iter().chain(ship_smoke) {
-        smoke(s, time, density, wind, &mut group);
-        flush(&mut group, &mut particles);
+        smoke(s, time, density, wind, group);
+        flush(group, particles);
     }
     for src in ships {
-        ship_particles(src, time, density, wind, &mut group);
-        flush(&mut group, &mut particles);
+        ship_particles(src, time, density, wind, group);
+        flush(group, particles);
     }
     for g in extra {
         group.extend_from_slice(g);
-        flush(&mut group, &mut particles);
+        flush(group, particles);
     }
-    let mut items: Vec<(f32, ParticleRaw)> = particles
-        .iter()
-        .zip(&lights)
-        .filter(|(p, _)| p.opacity > 1e-3 && p.size > 0.0 && p.pos.is_finite())
-        .map(|(p, &(sun_t, sky_v, inscatter, through))| {
-            let dist = p.pos.distance(camera);
-            let raw = ParticleRaw {
-                center_size: p.pos.extend(p.size).to_array(),
-                albedo_opacity: p.albedo.extend(p.opacity.min(1.0)).to_array(),
-                emissive_rotation: p.emissive.extend(p.rotation).to_array(),
-                through_layer: through.extend(p.layer.index()).to_array(),
-                inscatter_soft: inscatter.extend(0.35 * p.size).to_array(),
-                light: [sun_t, sky_v, p.forward, p.occlusion],
-                streak: p.streak.extend(p.edge_fade).to_array(),
-                sheet: p.sheet.extend(0.0).to_array(),
-            };
-            (dist, raw)
-        })
-        .collect();
-    if items.len() > MAX_PARTICLES {
-        items.sort_by(|a, b| a.0.total_cmp(&b.0));
-        items.truncate(MAX_PARTICLES);
+    sorted.clear();
+    sorted.extend(
+        particles
+            .iter()
+            .zip(lights.iter())
+            .filter(|(p, _)| p.opacity > 1e-3 && p.size > 0.0 && p.pos.is_finite())
+            .map(|(p, &(sun_t, sky_v, inscatter, through))| {
+                let dist = p.pos.distance(camera);
+                let raw = ParticleRaw {
+                    center_size: p.pos.extend(p.size).to_array(),
+                    albedo_opacity: p.albedo.extend(p.opacity.min(1.0)).to_array(),
+                    emissive_rotation: p.emissive.extend(p.rotation).to_array(),
+                    through_layer: through.extend(p.layer.index()).to_array(),
+                    inscatter_soft: inscatter.extend(0.35 * p.size).to_array(),
+                    light: [sun_t, sky_v, p.forward, p.occlusion],
+                    streak: p.streak.extend(p.edge_fade).to_array(),
+                    sheet: p.sheet.extend(0.0).to_array(),
+                };
+                (dist, raw)
+            }),
+    );
+    if sorted.len() > MAX_PARTICLES {
+        sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        sorted.truncate(MAX_PARTICLES);
     }
     // Back to front (stable: equal distances keep their generation order).
-    items.sort_by(|a, b| b.0.total_cmp(&a.0));
-    items.into_iter().map(|(_, raw)| raw).collect()
+    sorted.sort_by(|a, b| b.0.total_cmp(&a.0));
+    out.clear();
+    out.extend(sorted.drain(..).map(|(_, raw)| raw));
+    out
 }
 
 /// Horizontal (x, z) of a vector (tests).

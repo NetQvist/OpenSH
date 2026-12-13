@@ -115,10 +115,7 @@ pub(super) fn pose_instances(
 impl World {
     /// The periscope masts of a unit's model (empty without a model or masts).
     pub fn mast_rigs(&self, unit: &UnitView) -> &[MastRig] {
-        match self.models.get(&unit.model) {
-            Some(Some(m)) => &m.masts,
-            _ => &[],
-        }
+        self.loaded(unit).map_or(&[], |m| &m.masts)
     }
 
     /// Where periscope `scope`'s head stands on the unit's model at its present share

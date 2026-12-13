@@ -10,18 +10,8 @@ use opensh::menu::{
 };
 use opensh::session::{Session, open_vfs};
 use opensh_sim::realism::Realism;
+use opensh_testkit::stock_root;
 use opensh_ui::screens::Action;
-
-fn data_root() -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os("OPENSH_DATA")?);
-    Some(if root.is_relative() {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(root)
-    } else {
-        root
-    })
-}
 
 const SIZE: (u32, u32) = (1600, 900);
 
@@ -30,7 +20,7 @@ const SIZE: (u32, u32) = (1600, 900);
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_menu_starts_first_single_mission() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
@@ -78,7 +68,7 @@ fn real_menu_starts_first_single_mission() {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_menu_starts_academy_course() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
@@ -110,7 +100,7 @@ fn real_menu_starts_academy_course() {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_menu_starts_career_patrol() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
@@ -161,7 +151,7 @@ fn real_menu_starts_career_patrol() {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_menu_in_game_resume_and_quit() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
@@ -190,7 +180,7 @@ fn real_menu_in_game_resume_and_quit() {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_menu_settings_survive_the_file() {
-    let Some(root) = data_root() else {
+    let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };

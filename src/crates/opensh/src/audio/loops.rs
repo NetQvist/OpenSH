@@ -1,0 +1,403 @@
+//! The units' looping voices (engines, propellers, wakes, running torpedoes), the sinking
+//! ships and the lifeboats.
+
+use super::*;
+
+/// A looping voice on a unit.
+#[derive(Debug, Clone)]
+pub(super) struct Loop {
+    pub(super) name: String,
+    pub(super) kind: LoopKind,
+    /// What it is on the own boat (`sound_map::OwnBoat::mix`).
+    pub(super) own: sound_map::OwnLoop,
+    pub(super) gains: ChannelGains,
+    pub(super) table_gain: f32,
+    pub(super) table_pitch: f32,
+    pub(super) radius: f32,
+    /// Position of the source's node on the model (model space), if known.
+    pub(super) offset: Option<Vec3>,
+    pub(super) voice: Option<VoiceId>,
+    pub(super) volume: f32,
+    pub(super) pitch: f32,
+}
+
+/// The looping voices of one unit.
+#[derive(Debug, Clone, Default)]
+pub(super) struct UnitLoops {
+    pub(super) loops: Vec<Loop>,
+    pub(super) standby: f32,
+    /// The own boat's voices were started as heard inside the hull.
+    pub(super) interior: bool,
+}
+
+/// A sinking ship sounding until `until` (simulation seconds).
+#[derive(Debug, Clone)]
+pub(super) struct Sinking {
+    pub(super) unit: UnitId,
+    pub(super) until: f64,
+    pub(super) voice: Option<VoiceId>,
+}
+
+/// The looping voices of the units, the sinking ships and the lifeboats.
+#[derive(Debug, Default)]
+pub(super) struct LoopVoices {
+    /// The sounds of each unit model, read once.
+    pub(super) models: HashMap<String, Arc<UnitSounds>>,
+    pub(super) units: HashMap<UnitId, UnitLoops>,
+    pub(super) sinking: Vec<Sinking>,
+    /// Lifeboats sounding ([`LIFEBOAT_SOUND`]): survivor key and voice.
+    pub(super) lifeboats: Vec<(u64, VoiceId)>,
+}
+
+impl GameAudio {
+    /// The sounds a unit model carries, read once per model.
+    pub(super) fn model_sounds(&mut self, model: &str) -> Arc<UnitSounds> {
+        let key = model.to_ascii_lowercase();
+        if let Some(s) = self.loops.models.get(&key) {
+            return s.clone();
+        }
+        let mut sounds = unit_sounds::dsd_path(model)
+            .and_then(|p| self.files.read(&p).ok())
+            .and_then(|b| match unit_sounds::parse_dsd(&b) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    tracing::debug!("{model}: sound sources not read: {e}");
+                    None
+                }
+            })
+            .unwrap_or_default();
+        // The sources' nodes are in the model's `.dat`.
+        if !sounds.sources.is_empty()
+            && let Ok(bytes) = self.files.read(model)
+        {
+            match opensh_formats::scene::Scene::parse(&bytes) {
+                Ok(scene) => {
+                    let placed = unit_sounds::resolve_offsets(&mut sounds, &scene);
+                    tracing::debug!(
+                        "{model}: {placed} of {} sources placed",
+                        sounds.sources.len()
+                    );
+                }
+                Err(e) => tracing::debug!("{model}: nodes not read: {e}"),
+            }
+        }
+        let sounds = Arc::new(sounds);
+        self.loops.models.insert(key, sounds.clone());
+        sounds
+    }
+
+    /// The looping channels of a unit: its model's looping sources (not the hydrophone and
+    /// `_mix` channels), else the fallback class's engine, propeller and wake.
+    pub(super) fn unit_loops(&mut self, u: &opensh_sim::snapshot::UnitView) -> UnitLoops {
+        let (sources, standby) = match u.kind {
+            UnitKind::Torpedo => (
+                vec![("Torpedo.Cruise".to_string(), ChannelGains::default(), None)],
+                None,
+            ),
+            _ => {
+                let s = self.model_sounds(&u.model);
+                let mut v: Vec<(String, ChannelGains, Option<Vec3>)> = s
+                    .sources
+                    .iter()
+                    .map(|s| (s.name.clone(), s.gains, s.offset))
+                    .collect();
+                if v.is_empty() && u.kind == UnitKind::Ship {
+                    let class = unit_sounds::fallback_class(u.category, u.length);
+                    v = ["Engine", "Propeller", "Shipwake"]
+                        .iter()
+                        .map(|c| (format!("Ship.{class}.{c}"), ChannelGains::default(), None))
+                        .collect();
+                }
+                (v, s.standby_rpm)
+            }
+        };
+        let bank = self.audio.bank();
+        let loops = sources
+            .into_iter()
+            .filter(|(n, ..)| {
+                let l = n.to_ascii_lowercase();
+                !l.contains("_hyd") && !l.contains("_mix")
+            })
+            .filter_map(|(name, gains, offset)| {
+                let def = bank.get(&name)?;
+                (def.looping && def.path.is_some()).then(|| Loop {
+                    kind: LoopKind::of(&name),
+                    own: sound_map::OwnLoop::of(&name),
+                    gains,
+                    table_gain: def.gain,
+                    table_pitch: def.pitch,
+                    radius: def.max_radius,
+                    offset,
+                    voice: None,
+                    volume: 0.0,
+                    pitch: 1.0,
+                    name,
+                })
+            })
+            .collect();
+        UnitLoops {
+            loops,
+            standby: standby.unwrap_or(DEFAULT_STANDBY),
+            interior: false,
+        }
+    }
+
+    pub(super) fn update_units(&mut self, frame: &AudioFrame) {
+        let snap = frame.snapshot;
+        let ears = frame.ears;
+        let player = snap.player.as_ref();
+        let inside = ears.listening == Listening::Interior;
+        for u in &snap.units {
+            // A removed unit (streamed out) stops its loops; never start new ones.
+            if u.removed && !self.loops.units.contains_key(&u.id) {
+                continue;
+            }
+            if !self.loops.units.contains_key(&u.id) {
+                let loops = self.unit_loops(u);
+                self.loops.units.insert(u.id, loops);
+            }
+            let pose = frame
+                .poses
+                .get(u.id.index())
+                .filter(|p| p.id == u.id)
+                .copied()
+                .unwrap_or_else(|| UnitPose::of(u));
+            let distance = (pose.position - ears.position).length() as f32;
+            let is_player = player.is_some_and(|p| p.id == u.id);
+            let submerged = match (is_player, player) {
+                (true, Some(p)) => !p.surfaced,
+                _ => pose.position.y < -2.0,
+            };
+            let mut entry = self.loops.units.remove(&u.id).unwrap_or_default();
+            // The own boat is heard inside the hull without the hull filter: restart its
+            // voices when the listener moves in or out.
+            if is_player && entry.interior != inside {
+                for l in &mut entry.loops {
+                    if let Some(v) = l.voice.take() {
+                        self.audio.stop(v, 0.3);
+                    }
+                }
+                entry.interior = inside;
+            }
+            let standby = entry.standby;
+            for l in &mut entry.loops {
+                let (vol, pitch) = if !u.alive {
+                    (0.0, 1.0)
+                } else if is_player {
+                    own_loop(l, player, u.speed, ears.listening)
+                } else {
+                    unit_loop(l, u.kind, u.speed, standby, submerged)
+                };
+                let vol = vol * l.gains.gain(submerged, ears.listening);
+                // The own boat's engine loops switch at once (diesels ↔ motors).
+                let fade = if is_player && l.own.is_engine() {
+                    sound_map::ENGINE_SWITCH_FADE
+                } else {
+                    0.5
+                };
+                let radius = l.radius.max(1.0);
+                let audible = vol > 0.005
+                    && distance
+                        < radius
+                            * if l.voice.is_some() {
+                                STOP_RADIUS_SHARE
+                            } else {
+                                START_RADIUS_SHARE
+                            };
+                // At the source's node (exact for the distance test is not needed: the
+                // radius is hundreds of metres, the offset tens).
+                let position = to_f32(
+                    l.offset
+                        .map_or(pose.position, |o| crate::world::pose_point(&pose, o)),
+                );
+                let velocity = velocity_of(u.heading, u.speed);
+                match (l.voice, audible) {
+                    (Some(v), false) => {
+                        self.audio.stop(v, if u.alive { fade } else { 1.5 });
+                        l.voice = None;
+                    }
+                    (None, true) => {
+                        // The own boat from inside the hull: muffled, not through the
+                        // hull filter of outside sounds (`sound_map::INTERIOR_OCCLUSION`;
+                        // the volume already holds `INTERIOR_VOLUME`).
+                        let muffled = is_player && inside;
+                        let occlusion = if muffled {
+                            sound_map::INTERIOR_OCCLUSION
+                        } else {
+                            0.0
+                        };
+                        let params = PlayParams {
+                            volume: vol / opensh_audio::spatial::occlusion_gain(occlusion),
+                            pitch,
+                            position: Some(position),
+                            velocity,
+                            looping: Some(true),
+                            fade_in: if fade < 0.5 { fade } else { 0.8 },
+                            exterior: Some(!muffled),
+                            occlusion,
+                            ..PlayParams::default()
+                        };
+                        l.voice = match self.audio.play(&l.name, params) {
+                            Ok(v) => Some(v),
+                            Err(e) => {
+                                tracing::debug!("loop {}: {e}", l.name);
+                                None
+                            }
+                        };
+                        l.volume = vol;
+                        l.pitch = pitch;
+                    }
+                    (Some(v), true) => {
+                        self.audio.set_position(v, position, velocity);
+                        if (vol - l.volume).abs() > 0.01 {
+                            let occlusion = if is_player && inside {
+                                sound_map::INTERIOR_OCCLUSION
+                            } else {
+                                0.0
+                            };
+                            let gain = opensh_audio::spatial::occlusion_gain(occlusion);
+                            self.audio.set_volume(v, l.table_gain * vol / gain, 0.5);
+                            l.volume = vol;
+                        }
+                        if (pitch - l.pitch).abs() > 0.005 {
+                            self.audio.set_pitch(v, l.table_pitch * pitch, 1.0);
+                            l.pitch = pitch;
+                        }
+                    }
+                    (None, false) => {}
+                }
+            }
+            self.loops.units.insert(u.id, entry);
+        }
+    }
+
+    /// The lifeboats' own loop (the packs' lifeboat library links [`LIFEBOAT_SOUND`] to the
+    /// boat; looping, heard within its table radius, not inside the hull: its `CameraInterior`
+    /// volume is 0).
+    pub(super) fn update_lifeboats(&mut self, frame: &AudioFrame) {
+        let ears = frame.ears;
+        let radius = self
+            .audio
+            .bank()
+            .get(LIFEBOAT_SOUND)
+            .map_or(0.0, |d| f64::from(d.max_radius));
+        let inside = ears.listening == Listening::Interior;
+        let near: Vec<(u64, DVec3)> = frame
+            .snapshot
+            .hazards
+            .survivors
+            .iter()
+            .filter(|s| s.kind == opensh_sim::hazards::SurvivorKind::Lifeboat)
+            .filter(|_| radius > 0.0 && !inside)
+            .filter(|s| s.position.distance(ears.position) < radius)
+            .map(|s| (s.key, s.position))
+            .collect();
+        let mut voices = std::mem::take(&mut self.loops.lifeboats);
+        voices.retain(|(key, v)| {
+            let keep = near.iter().any(|(k, _)| k == key);
+            if !keep {
+                self.audio.stop(*v, 1.0);
+            }
+            keep
+        });
+        for (key, at) in near {
+            match voices.iter().find(|(k, _)| *k == key) {
+                Some((_, v)) => self.audio.set_position(*v, to_f32(at), Vec3::ZERO),
+                None => {
+                    let params = PlayParams {
+                        looping: Some(true),
+                        fade_in: 1.0,
+                        ..PlayParams::at(to_f32(at))
+                    };
+                    if let Some(v) = self.play(LIFEBOAT_SOUND, params) {
+                        voices.push((key, v));
+                    }
+                }
+            }
+        }
+        self.loops.lifeboats = voices;
+    }
+
+    pub(super) fn update_sinking(&mut self, frame: &AudioFrame) {
+        let now = frame.time;
+        let mut sinking = std::mem::take(&mut self.loops.sinking);
+        sinking.retain_mut(|s| {
+            let pos = frame
+                .snapshot
+                .units
+                .get(s.unit.index())
+                .filter(|u| u.id == s.unit)
+                .map(|u| to_f32(u.position));
+            if now > s.until || pos.is_none() {
+                if let Some(v) = s.voice.take() {
+                    self.audio.stop(v, 3.0);
+                }
+                return false;
+            }
+            let pos = pos.unwrap_or(Vec3::ZERO);
+            match s.voice {
+                Some(v) => self.audio.set_position(v, pos, Vec3::ZERO),
+                None => {
+                    s.voice = self.play(
+                        "Ship.Sink",
+                        PlayParams {
+                            fade_in: 1.0,
+                            ..PlayParams::at(pos)
+                        },
+                    );
+                }
+            }
+            true
+        });
+        self.loops.sinking = sinking;
+    }
+}
+
+fn velocity_of(heading: f64, speed: f64) -> Vec3 {
+    // Engine frame: north = −Z, east = +X.
+    Vec3::new(
+        (heading.sin() * speed) as f32,
+        0.0,
+        (-heading.cos() * speed) as f32,
+    )
+}
+
+/// Volume and pitch factors of the own boat's loops (`sound_map::OwnBoat::mix`: one engine
+/// loop at a time by the simulation's engine state, pitch and volume from the shaft
+/// revolutions, screws alongside, wake and wave lap by depth; the owner, 2026-12-13).
+pub(super) fn own_loop(
+    l: &Loop,
+    player: Option<&opensh_sim::snapshot::PlayerView>,
+    speed: f64,
+    listening: Listening,
+) -> (f32, f32) {
+    let Some(p) = player else {
+        return (0.0, 1.0);
+    };
+    sound_map::OwnBoat::of(p, speed).mix(l.own, listening)
+}
+
+/// Volume and pitch factors of another unit's loops by its speed.
+pub(super) fn unit_loop(
+    l: &Loop,
+    kind: UnitKind,
+    speed: f64,
+    standby: f32,
+    submerged: bool,
+) -> (f32, f32) {
+    if kind == UnitKind::Torpedo {
+        return (1.0, 1.0);
+    }
+    let share = (speed.abs() / SHIP_REFERENCE_SPEED).min(1.2) as f32;
+    match l.kind {
+        LoopKind::Engine => {
+            let rpm = standby + (1.0 - standby) * share.min(1.0);
+            let (pitch, vol) = sound_map::engine_curve(rpm);
+            (vol, pitch)
+        }
+        LoopKind::Propeller => (sound_map::speed_volume(share), 0.85 + 0.3 * share),
+        LoopKind::Wake if !submerged => (sound_map::speed_volume(share), 1.0),
+        LoopKind::Wake => (0.0, 1.0),
+        LoopKind::Other => (1.0, 1.0),
+    }
+}

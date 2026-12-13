@@ -12,25 +12,17 @@ pub fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
-/// The configured data sets as (label, VFS). Empty (with a message) if none is set.
-/// Relative roots are resolved against `src/`.
+/// The configured data sets as (label, VFS), each indexed afresh: a `Ui` takes its VFS by
+/// value, so the shared `Arc<Vfs>` of `opensh_testkit::data_sets` does not do. Empty (with a
+/// message) if none is set.
 pub fn data_sets() -> Vec<(&'static str, Vfs)> {
-    let mut out = Vec::new();
-    for (label, var) in [
-        ("stock", "OPENSH_DATA"),
-        ("oae", "OPENSH_DATA_OAE"),
-        ("gwx", "OPENSH_DATA_GWX"),
-    ] {
-        if let Some(root) = std::env::var_os(var) {
-            let mut root = PathBuf::from(root);
-            if root.is_relative() {
-                root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(root);
-            }
-            out.push((label, Vfs::new([root]).expect("data root readable")));
-        }
-    }
+    let out: Vec<_> = opensh_testkit::SETS
+        .iter()
+        .filter_map(|&(label, var)| {
+            let root = opensh_testkit::data_root(var)?;
+            Some((label, Vfs::new([root]).expect("data root readable")))
+        })
+        .collect();
     if out.is_empty() {
         eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
     }

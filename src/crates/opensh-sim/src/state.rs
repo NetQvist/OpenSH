@@ -253,6 +253,12 @@ pub struct SimState {
     pub weather: Option<crate::weather::DynamicWeather>,
     /// Minefields, nets and the survivors of sinkings (`hazards`).
     pub hazards: crate::hazards::HazardState,
+    /// The player's boat as last found ([`SimState::player`]): the first unit flagged
+    /// `player`, kept by [`SimState::spawn`] and refreshed at the start of every tick. A
+    /// cache, not saved.
+    player_index: Option<UnitId>,
+    /// Reusable per-tick buffers of the systems (`scratch`); not saved.
+    pub(crate) scratch: crate::scratch::Scratch,
 }
 
 impl SimState {
@@ -333,8 +339,24 @@ impl SimState {
         }
     }
 
-    /// The player's boat, if any.
+    /// The player's boat, if any: the first unit flagged `player`. Cached: a change of the
+    /// flags made directly on [`SimState::units`] is seen at the next tick or
+    /// [`SimState::refresh_player`]; until then the cache is still used while its unit
+    /// keeps the flag, and a scan finds the boat otherwise.
     pub fn player(&self) -> Option<UnitId> {
+        match self.player_index {
+            Some(id) if self.units.get(id.index()).is_some_and(|u| u.player) => Some(id),
+            _ => self.find_player(),
+        }
+    }
+
+    /// Finds the player's boat again after the `player` flags were changed directly on
+    /// [`SimState::units`] ([`SimState::player`]; every tick does this first).
+    pub fn refresh_player(&mut self) {
+        self.player_index = self.find_player();
+    }
+
+    fn find_player(&self) -> Option<UnitId> {
         self.units
             .iter()
             .position(|u| u.player)
@@ -365,6 +387,9 @@ impl SimState {
             loadout: None,
             cargo: None,
         });
+        if player {
+            self.refresh_player();
+        }
         self.bodies.push(body);
         let class = self.classes[class.0 as usize].clone();
         self.physics.on_spawn(id, &class);

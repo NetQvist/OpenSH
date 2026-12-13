@@ -92,10 +92,27 @@ Code layout: each pass is a module under `src/pass/` (`shadow`, `forward` with t
 `ocean` and `terrain` (recorded inside the forward pass), `effects`, `exposure`, `bloom`, `ui2d`, `tonemap`) that owns its bind-group layouts and pipelines and records itself from a
 `PassContext` (the frame targets, draw batches, mesh and material slots, instance buffer and
 frame bind group). The size-dependent transient targets live in `FrameTargets`
-(`targets.rs`). `Renderer::encode_frame` first prepares the frame on the CPU (resolve items,
-batches, cascades, uniform writes), then calls the passes as an explicit ordered list (the
-"frame graph"). wgpu inserts the resource barriers between passes, so there is no dynamic
-graph and no target aliasing yet; a new pass is added to that list and to this section.
+(`targets.rs`). `Renderer::encode_frame` (`renderer/frame.rs`) first prepares the frame on
+the CPU in named steps (`renderer/prepare.rs`: resolve items and build batches, sea effects,
+particles, frame uniforms, exposure and tonemap uniforms, instance upload), then calls the
+passes as an explicit ordered list (the "frame graph"). wgpu inserts the resource barriers
+between passes, so there is no dynamic graph and no target aliasing yet; a new pass is added
+to that list and to this section.
+
+The renderer's code is split by concern under `src/renderer/`: `mod.rs` (types, the
+`Renderer` struct, `new`), `settings.rs` (quality settings and looks), `inputs.rs` (the
+per-frame `set_*` inputs), `resources.rs` (meshes, textures, materials, scene upload),
+`layers.rs` (overlay and interface layer), `frame.rs` and `prepare.rs` (recording a frame),
+`output.rs` (offscreen readback, window surfaces), `secondary.rs` (secondary view).
+
+Per-frame memory: the `set_*` inputs (`set_effects`, `set_ships`, `set_combat`,
+`set_screws`, `set_launches`, `set_hull_water`) copy the caller's borrowed frame into the
+renderer's own copy of the previous frame, reusing its lists (`refill.rs`; nested lists such
+as wake trails and ship fires keep theirs too). The frame's working lists (draw items, draw
+order, instance transforms, batches, instance data, interior lamps and the particle
+builder's lists) live in `FrameScratch` and are cleared, not reallocated, each frame. The
+shadow cascades (at most four) and the derived effects of ships, screws and combat are still
+built per frame.
 
 ```
 build_batches (CPU) ─► shadow cascades ─► forward pass ──(MSAA resolve)──► effects ─► precipitation ─► exposure ─► bloom chain ─► tonemap pass ─► output

@@ -17,7 +17,8 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   wave height while the torpedo runs submerged; the hit from 28 m back, 14 m off and 5 m
   above the sea, looking 6 m above the impact. Vertical field 55°.
 - **Window.** `Page event camera` drawn from the layout with OpenSH's HUD placement (group
-  `Event cam`, its `Border` and `Close`) on the HUD page's canvas (`UiTree::set_canvas`:
+  `Event cam`, its `Border` and `Close`, found by name once per followed torpedo:
+  `EventCam::window`, `WindowNodes`) on the HUD page's canvas (`UiTree::set_canvas`:
   the mods rebuilt the page for their 1920x1080 HUD without a wide item; on 768 lines
   OAE's frame and button would run off the top). The picture fills the frame art's
   rectangle: stock stretches `EvCamB.tga` over the `Border` = the group (228x150); the
