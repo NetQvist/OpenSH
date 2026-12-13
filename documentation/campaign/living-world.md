@@ -14,7 +14,8 @@ the places, units and texts; the numbers marked *guess* are in `open-values.md`.
 | Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &friends, &texts)`, `update(t, boat, group_at, &texts)` → `OrderEvent`s; `objectives()` for the patrol's objective list. |
 | Resupply | `world::resupply::supply_points(&groups, side, origin)`, `ResupplyState` (`beside`, `tanker_check`, `take_tanker`, `take_port`), `ResupplyRules`, `dock_prompt`. |
 | Land | `world::land::site_specs(&group, origin)` → `opensh_sim::land::LandSiteSpec`s (`simulation/land-defences.md`, "Land defences"). |
-| Game | `opensh::campaign::world::WorldRun` (one per patrol, saved under `[game campaign] world.*`): `update` every streaming step (air sessions, reports, docking), `update_orders`, `land_entered` / `group_left`; its messages go to the message log and the patrol's radio log, its open orders to the objectives. |
+| Other boats | `world::attacks::BoatAttacks::new(seed)`, `scan(&groups, t, &friends, &pack, in_bubble, side, tonnage) -> Vec<BoatAttack>`, `strip(&group)`, `mark_gone`, `record`, `tally()`; `pack_at(&orders, t)`. |
+| Game | `opensh::campaign::world::WorldRun` (one per patrol, saved under `[game campaign] world.*`): `update` every streaming step (air sessions, reports, the other boats' attacks, docking), `update_orders`, `land_entered` / `group_left`, `track_torpedoes` every tick, `ship_sunk`, `spawn_pack`, `player_report`, `port`; its messages go to the message log and the patrol's radio log, its open orders to the objectives. |
 
 **Air traffic.** The air sessions of "Air patrols" now run in a patrol: each `AirLaunch`
 is spawned with `mission::spawn_group`; an aircraft is dropped when it is beyond
@@ -62,7 +63,11 @@ group is gone. The
 pack: friendly boats within 400 km (`JOIN_RANGE_M`) of the convoy join, each arriving at
 12 kn (`PACK_SPEED_KN`); no pack gives the data's "attack alone" line (strings 4863–4889 in
 the packs: first report, homing signals, pack assembled, pack failed; picked by the seed).
-"Pack has assembled" comes when the last boat arrives. AI boats do not yet attack. Run: OAE,
+"Pack has assembled" comes when the last boat arrives; the boats then attack ("Other boats
+attacking"). The player's own contact report (`PatrolRequest::ContactReport`, the radio room's
+"Send contact report", 2906): the group in play nearest the boat within the long contact
+range is reported as the boat's sighting ("Report sent!", 4811; nothing in reach: "Could not
+send report!", 4812) and goes through the same order and pack rules. Run: OAE,
 56 N 29 W, 1942-09-15 12:00: after 1 h "Type VIIC/41#35: Radio Report Received! Convoy (29
 ships), grid AK6213 ...", the order, "Good work! Maintain contact. Homing signals every
 hour. (Type VIIC/41#35, Type VIIC/41#43)", 4 min later "Pack has assembled ..."
@@ -78,8 +83,14 @@ of the player's side (`Tanker`). The data holds no docking distance or speed (se
 The boat docks when surfaced, at most 3 kn
 (`max_speed_kn`, *guess*) and within 3 km of a port, 1 km of a supply ship or 500 m of a
 U-tanker (*guesses*) for a minute (`DOCK_MINUTES`); the prompt "Dock at: <name>" (string 151)
-then offers Continue mission / Return to base (575 / 576); for now the game always
-continues. A port or supply ship: a full refit (`supplies::replenish`, every empty reserve
+then offers Continue mission / Return to base (575 / 576). The refit is given at once; the
+patrol continues unless, while still docked at a home base or a foreign port
+(`DockKind::ends_patrol`, the land layer's naval bases of the player's side: `Base`,
+`ForeignPort`; `WorldRun::port`, the board's `port`), the interface posts
+`PatrolRequest::EndAtPort`: the patrol then ends there as at home (the record names the port;
+the career's base rules give the next orders from the flotilla's base, "Careers"). Supply
+ships and U-tankers cannot end a patrol (the owner: "refit and continue, or end it there" is
+said of ports). A port or supply ship: a full refit (`supplies::replenish`, every empty reserve
 place loaded, hull repaired). A U-tanker (the owner): 1–4 torpedoes (rolled), a quarter of
 the hull damage repaired (*guess*: "some hull repair"), fuel up to 30 %, refused when the wind is above the boat's deck-work limit (*data*:
 `StormConditions`, as for manning the guns; 10 m/s, *guess*, only for a boat without one;
@@ -99,7 +110,34 @@ Numbers (`tests/it/real_world.rs`, seed 1):
 | Reports in 3 places × 4 days (by boats) | 36 (0) | 8 (1) | 3 (0) |
 | Orders / largest pack | 1 / 0 | 7 / 1 | 1 / 0 |
 
-Not modelled yet: the dock prompt's choice (Return to base at a foreign port), AI boats
-attacking, land sites' headings, carriers' air groups, parked
-vehicles, radio orders other than intercepts, the patrol grid's one-day rule (the patrol
-orders keep theirs, "Careers").
+## Other boats attacking (`world::attacks`; the game's `WorldRun`)
+
+The owner: "AI boats sometimes join an attack". The rules are ours (`open-values.md`).
+
+**Away from the player** (abstract, at each report scan): a friendly boat of the layers meets
+a hostile convoy when it sails in the convoy's own group (the packs' shadowers, *data*) or is
+within the long contact range of it (`Contacts.cfg`, *data*); the arrived boats of an open
+intercept order's pack meet its convoy. A boat meeting a convoy attacks with 50 % once per
+12 h (one attack a night), at most 3 times a patrol, and sinks 1–2 of the convoy's merchants
+(rolled from the seed, `Purpose::BoatAttack`). The radio log gets "<boat>: Convoy attacked in
+grid <grid>. N ships sunk, T tons." (ours: the data has no line for another boat's success);
+the tonnage is the unit cfg's `Displacement`. The ships sunk stay gone: a convoy that streams
+into the bubble later comes without them (`BoatAttacks::strip`); ships the player sinks are
+recorded the same way, so a group that leaves and comes back no longer brings them back.
+`BoatAttacks::tally` is the patrol's table of the other boats' ships and tonnage. Groups in
+the bubble are left to the simulation.
+
+**In the bubble** (the simulation): every streaming step an AI U-boat of the player's side
+(not a U-tanker) fires one torpedo every 10 minutes at the nearest enemy merchant within 3 km,
+from a loaded tube whose gyro can bear, aimed with lead for the target's course and speed, at
+3 m (`opensh_sim::weapons::fire`; the sim has no AI torpedo attack of its own, so the game
+aims). Each AI torpedo is followed every tick; one that ends within 120 m of a ship struck it:
+that ship is the boat's kill when it sinks ("<boat>: <ship> sunk, T tons.") and is never
+counted for the player (`CareerRun::not_ours`). Arrived pack boats of an order whose convoy is
+in the bubble come into play 6 km from it, heading for it (`WorldRun::spawn_pack`, class from
+the last report scan). The AI torpedoes running and the ships they struck are not saved.
+
+Not modelled yet: land sites' headings, carriers' air groups, parked vehicles; the
+interface's buttons for the requests (the board takes them: `careers.md`, "Requests and
+outcomes at sea"); AI boats diving, evading or shadowing in the bubble; the other boats'
+tonnage on the aces list.

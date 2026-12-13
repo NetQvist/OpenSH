@@ -92,7 +92,7 @@ of the original decides (`documentation/open-values.md`).
 | Career start 1 August 1939; new flotillas and bases by date | L | `Flotilla.cfg`, campaign files | data | S |
 | Longer boat ranges (+25 %, Type II +33 %) | L, KC | unit cfgs | data | S |
 | Engine upgrades give no speed | L | upgrade data | data | S |
-| Wolfpack contact reports, headquarters replies, patrol-grid change, abandon / surrender, U-tanker resupply, "smoke on the horizon" | KC | – | no (follow-ups) | S |
+| Wolfpack contact reports, headquarters replies, patrol-grid change, abandon / surrender, U-tanker resupply, "smoke on the horizon" | KC | menu strings 2919–2925, 2905, 4809, 4838–4850, 4863–4892 (D) | done but "smoke on the horizon" (`documentation/campaign/living-world.md`, `careers.md` "Requests and outcomes at sea") | S |
 
 ## Interface and keys
 | Behaviour | Ed. | Data | OpenSH | Conf. |

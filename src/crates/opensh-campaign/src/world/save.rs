@@ -1,9 +1,11 @@
 //! `Persist` for the world's patrol state (`saves.md`, "[game campaign]"): the report
-//! clock, the generated orders with their packs and the resupply state. Air patrols persist
+//! clock, the generated orders with their packs, the other boats' attacks and the resupply
+//! state. Air patrols persist
 //! in `crate::air`. The contact reports themselves are transient (radio lines in the log).
 
 use opensh_save::{persist_enum, persist_newtype, persist_struct};
 
+use super::attacks::{BoatAttacks, SunkShip};
 use super::orders::{InterceptOrder, Pack, PackBoat, WorldOrders};
 use super::reports::{ContactKind, ContactReports};
 use super::resupply::ResupplyState;
@@ -30,6 +32,21 @@ persist_struct!(InterceptOrder {
     pack,
 });
 persist_struct!(WorldOrders { seed, orders });
+persist_struct!(SunkShip {
+    boat,
+    group,
+    name,
+    class,
+    tonnage,
+    at,
+});
+persist_struct!(BoatAttacks {
+    seed,
+    kills,
+    gone,
+    last,
+    attacks,
+});
 persist_struct!(ResupplyState {
     seed,
     last_tanker,

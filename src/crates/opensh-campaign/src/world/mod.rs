@@ -9,11 +9,14 @@
 //! - [`resupply`]: supply points (friendly naval bases, the scripted layer's supply ships
 //!   and secret ports, U-tankers) and the docking rules.
 //! - [`land`]: the land layer's defences as sites for the simulation's `land` module.
+//! - [`attacks`]: the other U-boats attacking the convoys they meet (abstract away from the
+//!   player; the ships sunk stay gone when a group streams in).
 //!
 //! Air patrols are [`crate::air`]. The owner's description of the original (2026-12-13):
 //! `notes/observed/career/campaign-world.md`. Every state here has a `Persist` impl (`save`), so a
 //! patrol save carries it (`saves.md`, "[game campaign]").
 
+pub mod attacks;
 pub mod land;
 pub mod orders;
 pub mod reports;
@@ -26,7 +29,9 @@ use opensh_vfs::Vfs;
 use crate::layers::Layer;
 use crate::spawn::GroupKey;
 
+pub use attacks::{AttackRules, BoatAttack, BoatAttacks, BoatTally, PackAttacker, SunkShip};
 pub use land::site_specs;
+pub(crate) use orders::line as roll_line;
 pub use orders::{InterceptOrder, OrderEvent, Pack, WorldOrders};
 pub use reports::{
     ContactKind, ContactReport, ContactReports, FriendlyBoat, RadioContacts, ReportScan, Reporter,

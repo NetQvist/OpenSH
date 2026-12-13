@@ -383,14 +383,14 @@ impl ContactReports {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::layers::{Layer, parse_layer};
     use crate::roster::Roster;
 
     /// One British convoy template (5 merchants, 1 escort) reported every 6 hours at 100 %,
     /// and a German U-boat group about 11 km off it (within stock's 20 km long contact range).
-    const LAYER: &str = "\r\n[Mission]\r\nMissionType=0\r\nMissionDataType=1\r\n\r\n\
+    pub(crate) const LAYER: &str = "\r\n[Mission]\r\nMissionType=0\r\nMissionDataType=1\r\n\r\n\
         [RndGroup 1]\r\nGroupName=HX\r\nCategory=0\r\nCommandEntry=0\r\nLong=0.000000\r\nLat=6000000.000000\r\n\
         Height=0.000000\r\nDelayMin=60\r\nDelayMinInterv=100000\r\nSpawnProbability=100\r\nRandStartRadius=0.000000\r\n\
         ReportPosMin=360\r\nReportPosProbability=100\r\nHeading=90.000000\r\nSpeed=8.000000\r\nColumnsNo=2\r\nSpacing=600\r\n\

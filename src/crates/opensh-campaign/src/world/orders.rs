@@ -118,7 +118,7 @@ pub struct WorldOrders {
 }
 
 /// One of the data's lines in `ids`, rolled; `fallback` without them.
-fn line(
+pub(crate) fn line(
     texts: &WorldTexts,
     ids: std::ops::RangeInclusive<u32>,
     seed: u64,

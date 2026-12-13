@@ -10,14 +10,23 @@
 //! - **contact reports, orders and the pack** every [`REPORT_INTERVAL`]: headquarters' and
 //!   friendly boats' reports, the intercept order and its pack ([`opensh_campaign::world`]);
 //! - **resupply**: stopped alongside a U-tanker or in a friendly or supply port, the boat is
-//!   offered the dock prompt and takes "Continue mission" (the refit; there is no prompt
-//!   screen yet, so the choice is always to continue).
+//!   offered the dock prompt and takes "Continue mission" (the refit). Docked at a home base
+//!   or a foreign port, [`WorldRun::port`] names it: a career patrol may end there
+//!   ("Return to base", the board's request, `super::career`);
+//! - **other U-boats attacking** ([`opensh_campaign::world::attacks`]): away from the boat
+//!   abstractly at each report scan; in the tactical bubble the friendly boats of the
+//!   streamed groups, and the pack boats brought in beside an ordered convoy, fire torpedoes
+//!   at merchants in reach ([`opensh_sim::weapons::fire`]); a ship one of their torpedoes
+//!   struck is that boat's kill, not the player's.
 //!
 //! Messages go to [`WorldRun::log`] (and a career patrol's radio log).
 
+use std::collections::{BTreeSet, HashMap};
+
+use glam::DVec3;
 use opensh_campaign::world::{
-    self, ContactReports, DockKind, ResupplyRules, ResupplyState, SupplyPoint, WorldOrders,
-    WorldTexts, pack_key, supply_points,
+    self, BoatAttacks, ContactReports, DockKind, FriendlyBoat, ResupplyRules, ResupplyState,
+    SunkShip, SupplyPoint, WorldOrders, WorldTexts, pack_key, supply_points,
 };
 use opensh_campaign::{
     AirCover, AirPatrols, Area, Campaign, CampaignTime, GroupCategory, SpawnGroup,
@@ -40,6 +49,24 @@ const PLAYER_ORIGIN: &str = "German";
 const PORT_SCAN_M: f64 = 20_000.0;
 /// Knots to m/s.
 const KNOT: f64 = 1852.0 / 3600.0;
+/// An AI U-boat fires at a merchant this close (m). *Guess*: a close night attack.
+const AI_FIRE_RANGE_M: f64 = 3000.0;
+/// Seconds between two shots of one AI U-boat. *Guess*.
+const AI_SHOT_INTERVAL: f64 = 600.0;
+/// Running depth of an AI U-boat's torpedo (m). *Guess*: under a merchant's waterline.
+const AI_TORPEDO_DEPTH: f64 = 3.0;
+/// A torpedo that ends this close to a ship struck it (m). *Guess*: half a long hull.
+const STRIKE_RADIUS_M: f64 = 120.0;
+/// A pack boat brought into the bubble starts this far from its convoy (m). *Guess*.
+const PACK_SPAWN_M: f64 = 6000.0;
+
+/// A torpedo an AI U-boat fired, followed until it ends.
+#[derive(Debug, Clone, Copy)]
+struct AiTorpedo {
+    torpedo: UnitId,
+    boat: UnitId,
+    last: DVec3,
+}
 
 /// Counts of what the world did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -73,10 +100,28 @@ pub struct WorldRun {
     pub orders: WorldOrders,
     /// Resupply state.
     pub resupply: ResupplyState,
+    /// The other U-boats' attacks (abstract and in the simulation) and the ships gone.
+    pub attacks: BoatAttacks,
     /// Messages (time, text), oldest first.
     pub log: Vec<(CampaignTime, String)>,
     /// Counts.
     pub stats: WorldStats,
+    /// The home base or foreign port the boat is docked at (the patrol may end there).
+    port: Option<String>,
+    /// The friendly boats of the last report scan.
+    friends: Vec<FriendlyBoat>,
+    /// Pack boats brought into the bubble (names).
+    pack_spawned: Vec<String>,
+    /// AI torpedoes running.
+    ai_torpedoes: Vec<AiTorpedo>,
+    /// Ships an AI torpedo struck, and the boat (not the player's kills).
+    struck: Vec<(UnitId, UnitId)>,
+    /// Struck ships not yet passed to the career.
+    struck_new: Vec<UnitId>,
+    /// Each AI boat's last shot (simulation seconds).
+    last_shot: HashMap<UnitId, f64>,
+    /// Class tonnage (unit cfg `Displacement`).
+    tonnage: HashMap<String, f64>,
     next_report: f64,
     seed: u64,
 }
@@ -98,6 +143,8 @@ impl WorldRun {
         reports.contacts = contacts;
         let mut orders = WorldOrders::new(seed);
         orders.contacts = contacts;
+        let mut attacks = BoatAttacks::new(seed);
+        attacks.rules.meet_m = contacts.long_range_m;
         WorldRun {
             cover: AirCover::load(vfs, campaign),
             texts: WorldTexts::load(vfs, lang),
@@ -108,11 +155,44 @@ impl WorldRun {
             reports,
             orders,
             resupply: ResupplyState::new(seed),
+            attacks,
             log: Vec::new(),
             stats: WorldStats::default(),
+            port: None,
+            friends: Vec::new(),
+            pack_spawned: Vec::new(),
+            ai_torpedoes: Vec::new(),
+            struck: Vec::new(),
+            struck_new: Vec::new(),
+            last_shot: HashMap::new(),
+            tonnage: HashMap::new(),
             next_report: 0.0,
             seed,
         }
+    }
+
+    /// The home base or foreign port the boat is docked at, if any.
+    pub fn port(&self) -> Option<&str> {
+        self.port.as_deref()
+    }
+
+    /// The friendly boats of the last report scan.
+    pub fn friends(&self) -> &[FriendlyBoat] {
+        &self.friends
+    }
+
+    /// Ships an AI torpedo struck since the last call (the career does not count them).
+    pub fn take_struck(&mut self) -> Vec<UnitId> {
+        std::mem::take(&mut self.struck_new)
+    }
+
+    fn class_tonnage(&mut self, vfs: &Vfs, catalog: &UnitCatalog, class: &str) -> f64 {
+        if let Some(t) = self.tonnage.get(class) {
+            return *t;
+        }
+        let t = super::career::class_figures(vfs, catalog, class).tonnage;
+        self.tonnage.insert(class.to_string(), t);
+        t
     }
 
     fn say(&mut self, t: CampaignTime, text: String) {
@@ -152,7 +232,8 @@ impl WorldRun {
     }
 
     /// One update at campaign time `t` with the boat at `centre`: air sessions, reports
-    /// and orders given, docking. Then call [`Self::update_orders`].
+    /// and orders given, the other boats' attacks (`in_bubble`: the groups the simulation
+    /// runs, [`pack_key`]s), docking. Then call [`Self::update_orders`].
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
@@ -163,13 +244,16 @@ impl WorldRun {
         t: CampaignTime,
         centre: GeoPos,
         radius_m: f64,
+        in_bubble: &BTreeSet<u64>,
     ) {
         let now = state.tick.seconds();
         let boat = WorldPos::from_geo(centre);
         self.air(state, vfs, catalog, t, boat, radius_m);
         if now >= self.next_report {
             self.next_report = now + REPORT_INTERVAL;
-            let scan = self.reports.update(campaign, t, centre, PLAYER_SIDE);
+            let reach = self.reports.contacts.reach_m();
+            let groups = campaign.spawns_in(t, &Area::around(centre, reach), self.seed);
+            let scan = self.reports.scan(&groups, t, boat, PLAYER_SIDE);
             for r in &scan.reports {
                 self.stats.reports += 1;
                 let line = r.text(&self.texts);
@@ -178,8 +262,239 @@ impl WorldRun {
                     self.order_event(t, e);
                 }
             }
+            self.friends = scan.friends;
+            self.abstract_attacks(vfs, catalog, &groups, t, in_bubble);
         }
+        self.ai_fire(state);
         self.dock(state, campaign, t, centre);
+    }
+
+    /// A player's contact report of `report` (sent from the boat; `None`: nothing in
+    /// sight to report): headquarters' order and pack as for any report
+    /// ([`WorldOrders::on_report`]).
+    pub fn player_report(
+        &mut self,
+        t: CampaignTime,
+        centre: GeoPos,
+        report: Option<&world::ContactReport>,
+    ) {
+        let Some(report) = report else {
+            let line = self.texts.or(4812, "Could not send report!");
+            self.say(t, line);
+            return;
+        };
+        let sent = self.texts.or(4811, "Report sent!");
+        self.say(t, sent);
+        let friends = self.friends.clone();
+        for e in self.orders.on_report(report, centre, &friends, &self.texts) {
+            self.order_event(t, e);
+        }
+    }
+
+    /// The other boats' attacks away from the player.
+    fn abstract_attacks(
+        &mut self,
+        vfs: &Vfs,
+        catalog: &UnitCatalog,
+        groups: &[SpawnGroup],
+        t: CampaignTime,
+        in_bubble: &BTreeSet<u64>,
+    ) {
+        let pack = world::attacks::pack_at(&self.orders, t);
+        let mut attacks = std::mem::take(&mut self.attacks);
+        let friends = std::mem::take(&mut self.friends);
+        let done = attacks.scan(
+            groups,
+            t,
+            &friends,
+            &pack,
+            |k| in_bubble.contains(&k),
+            PLAYER_SIDE,
+            |c| self.class_tonnage(vfs, catalog, c),
+        );
+        self.attacks = attacks;
+        self.friends = friends;
+        for a in done {
+            self.say(t, a.text());
+        }
+    }
+
+    /// A ship of a campaign group (`group`, a [`pack_key`]) sank in the simulation: gone
+    /// for good, and another boat's kill when its torpedo struck it.
+    pub fn ship_sunk(
+        &mut self,
+        state: &SimState,
+        vfs: &Vfs,
+        catalog: &UnitCatalog,
+        group: u64,
+        id: UnitId,
+        t: CampaignTime,
+    ) {
+        let u = &state.units[id.index()];
+        let Some(&(_, boat)) = self.struck.iter().find(|(s, _)| *s == id) else {
+            self.attacks.mark_gone(group, &u.name);
+            return;
+        };
+        let class = state.class_of(id).name.clone();
+        let tonnage = self.class_tonnage(vfs, catalog, &class);
+        let ship = SunkShip {
+            boat: state.units[boat.index()].name.clone(),
+            group,
+            name: u.name.clone(),
+            class,
+            tonnage,
+            at: t,
+        };
+        let line = format!(
+            "{}: {} sunk, {:.0} tons.",
+            ship.boat, ship.name, ship.tonnage
+        );
+        self.attacks.record(ship);
+        self.say(t, line);
+    }
+
+    /// Follows the AI boats' torpedoes (call after every tick): one that ended beside a
+    /// ship struck it.
+    pub fn track_torpedoes(&mut self, state: &SimState) {
+        if self.ai_torpedoes.is_empty() {
+            return;
+        }
+        let mut ended = Vec::new();
+        self.ai_torpedoes.retain_mut(|r| {
+            let u = &state.units[r.torpedo.index()];
+            if u.alive && !u.removed {
+                r.last = state.bodies[r.torpedo.index()].position;
+                return true;
+            }
+            ended.push(*r);
+            false
+        });
+        for r in ended {
+            let hit = state
+                .units
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| u.kind == UnitKind::Ship && !u.removed)
+                .map(|(i, _)| (i, horizontal(state.bodies[i].position - r.last)))
+                .filter(|(_, d)| *d <= STRIKE_RADIUS_M)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((i, _)) = hit {
+                let id = UnitId(i as u32);
+                self.struck.retain(|(s, _)| *s != id);
+                self.struck.push((id, r.boat));
+                self.struck_new.push(id);
+            }
+        }
+    }
+
+    /// The AI U-boats in the bubble fire at merchants in reach.
+    fn ai_fire(&mut self, state: &mut SimState) {
+        let now = state.tick.seconds();
+        let boats: Vec<UnitId> = state
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| {
+                u.alive
+                    && !u.removed
+                    && !u.player
+                    && u.kind == UnitKind::Submarine
+                    && u.side == Side::Axis
+            })
+            .map(|(i, _)| UnitId(i as u32))
+            .filter(|id| !world::is_tanker(&state.class_of(*id).name))
+            .filter(|id| {
+                self.last_shot
+                    .get(id)
+                    .is_none_or(|l| now - l >= AI_SHOT_INTERVAL)
+            })
+            .collect();
+        let mut events = Vec::new();
+        for boat in boats {
+            let Some((target, shot)) = aim(state, boat) else {
+                continue;
+            };
+            if let Some(torpedo) = opensh_sim::weapons::fire(state, boat, &shot, &mut events) {
+                self.last_shot.insert(boat, now);
+                self.ai_torpedoes.push(AiTorpedo {
+                    torpedo,
+                    boat,
+                    last: state.bodies[torpedo.index()].position,
+                });
+                tracing::info!(
+                    "campaign: {} fires at {}",
+                    state.units[boat.index()].name,
+                    state.units[target.index()].name
+                );
+            }
+        }
+    }
+
+    /// The arrived pack boats of the open order whose convoy the simulation runs come into
+    /// the bubble beside it (`convoy_at`: the convoy's position and course, mission frame).
+    pub fn spawn_pack(
+        &mut self,
+        state: &mut SimState,
+        vfs: &Vfs,
+        catalog: &UnitCatalog,
+        t: CampaignTime,
+        in_bubble: &BTreeSet<u64>,
+        convoy_at: impl Fn(u64) -> Option<DVec3>,
+    ) {
+        let pack = world::attacks::pack_at(&self.orders, t);
+        for (n, p) in pack.iter().enumerate() {
+            if self.pack_spawned.contains(&p.name) || !in_bubble.contains(&p.group) {
+                continue;
+            }
+            let Some(at) = convoy_at(p.group) else {
+                continue;
+            };
+            let Some(class) = self
+                .friends
+                .iter()
+                .find(|f| f.name == p.name)
+                .map(|f| f.class.clone())
+            else {
+                continue;
+            };
+            self.pack_spawned.push(p.name.clone());
+            let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+            let a = std::f64::consts::FRAC_PI_4 + n as f64 * std::f64::consts::FRAC_PI_2;
+            let start = origin.offset(at + DVec3::new(a.sin(), 0.0, -a.cos()) * PACK_SPAWN_M);
+            let goal = origin.offset(at);
+            let [long, lat, _] = start.to_mission();
+            let [glong, glat, _] = goal.to_mission();
+            let heading = (a.to_degrees() + 180.0).rem_euclid(360.0);
+            let unit = opensh_sim::mission::mis::MisUnit {
+                section: format!("Campaign pack {}", p.name),
+                name: p.name.clone(),
+                class,
+                type_code: 200,
+                origin: PLAYER_ORIGIN.into(),
+                side: PLAYER_SIDE,
+                long,
+                lat,
+                heading_deg: heading,
+                speed_kn: 8.0,
+                crew_rating: opensh_sim::mission::mis::DEFAULT_CREW_RATING,
+                waypoints: vec![opensh_sim::mission::mis::MisWaypoint {
+                    long: glong,
+                    lat: glat,
+                    speed_kn: 8.0,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let group = opensh_sim::mission::mis::MisGroup {
+                name: format!("Pack {}", p.name),
+                command_unit_name: p.name.clone(),
+                units: vec![unit],
+            };
+            let (ids, _) = mission::spawn_group(state, vfs, catalog, &group, t.date_code());
+            if !ids.is_empty() {
+                tracing::info!("campaign: pack boat {} joins at its convoy", p.name);
+            }
+        }
     }
 
     /// The open order at `t` with the boat at `centre`: `group_at` gives the ordered
@@ -308,13 +623,20 @@ impl WorldRun {
             .map(|(p, _)| p.clone());
         let stopped = body.speed.abs() <= self.rules.max_speed_kn * KNOT;
         let beside = near.as_ref().filter(|_| stopped).map(|p| p.name.as_str());
-        if !self.resupply.beside(beside, t) {
+        let due = self.resupply.beside(beside, t);
+        if self.resupply.docked_at.is_none() {
+            self.port = None;
+        }
+        if !due {
             return;
         }
         let Some(point) = near else {
             return;
         };
         self.resupply.docked_at = Some(point.name.clone());
+        if point.kind.ends_patrol() {
+            self.port = Some(point.name.clone());
+        }
         let prompt = world::resupply::dock_prompt(&self.texts, &point.name);
         self.say(t, prompt);
         let boat_class = state.class_of(player).name.clone();
@@ -366,6 +688,9 @@ impl WorldRun {
         self.reports.save(s, &join(key, "reports"));
         self.orders.save(s, &join(key, "orders"));
         self.resupply.save(s, &join(key, "resupply"));
+        self.attacks.save(s, &join(key, "attacks"));
+        self.port.save(s, &join(key, "port"));
+        self.pack_spawned.save(s, &join(key, "pack_spawned"));
         self.log.save(s, &join(key, "log"));
         let st = self.stats;
         [
@@ -394,6 +719,9 @@ impl WorldRun {
         self.reports.load(s, &join(key, "reports"))?;
         self.orders.load(s, &join(key, "orders"))?;
         self.resupply.load(s, &join(key, "resupply"))?;
+        self.attacks.load(s, &join(key, "attacks"))?;
+        self.port.load(s, &join(key, "port"))?;
+        self.pack_spawned.load(s, &join(key, "pack_spawned"))?;
         self.log.load(s, &join(key, "log"))?;
         let mut c = [0usize; 5];
         c.load(s, &join(key, "stats"))?;
@@ -406,4 +734,92 @@ impl WorldRun {
         };
         self.next_report.load(s, &join(key, "next_report"))
     }
+}
+
+/// Horizontal length of a mission-frame vector.
+fn horizontal(v: DVec3) -> f64 {
+    v.x.hypot(v.z)
+}
+
+/// The nearest enemy merchant within [`AI_FIRE_RANGE_M`] of AI boat `boat` and a shot at
+/// it from a loaded tube that can bear (lead for the target's course and speed).
+fn aim(state: &SimState, boat: UnitId) -> Option<(UnitId, opensh_sim::weapons::Shot)> {
+    use opensh_sim::state::ShipCategory;
+    let b = state.bodies[boat.index()];
+    let target = state
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(i, u)| {
+            u.alive
+                && !u.removed
+                && u.kind == UnitKind::Ship
+                && u.side == Side::Allies
+                && state.class_of(UnitId(*i as u32)).category() == ShipCategory::Merchant
+        })
+        .map(|(i, _)| {
+            (
+                UnitId(i as u32),
+                horizontal(state.bodies[i].position - b.position),
+            )
+        })
+        .filter(|(_, d)| *d <= AI_FIRE_RANGE_M)
+        .min_by(|a, b| a.1.total_cmp(&b.1))?
+        .0;
+    let tb = state.bodies[target.index()];
+    let tubes = state.weapons.tubes(boat);
+    for t in tubes.iter().filter(|t| t.loaded.is_some()) {
+        let Some(loaded) = state.weapons.loaded(boat, t.index) else {
+            continue;
+        };
+        let Some((speed, range)) = loaded.params.setting(0) else {
+            continue;
+        };
+        // Lead: the course that meets the target running straight on.
+        let r = tb.position - b.position;
+        let v = DVec3::new(tb.heading.sin(), 0.0, -tb.heading.cos()) * tb.speed;
+        let (rx, rz, vx, vz) = (r.x, r.z, v.x, v.z);
+        let qa = vx * vx + vz * vz - speed * speed;
+        let qb = 2.0 * (rx * vx + rz * vz);
+        let qc = rx * rx + rz * rz;
+        let disc = qb * qb - 4.0 * qa * qc;
+        if qa.abs() < 1e-9 || disc < 0.0 {
+            continue;
+        }
+        let tt = [
+            (-qb - disc.sqrt()) / (2.0 * qa),
+            (-qb + disc.sqrt()) / (2.0 * qa),
+        ]
+        .into_iter()
+        .filter(|x| *x > 0.0)
+        .fold(f64::INFINITY, f64::min);
+        if !tt.is_finite() || tt * speed > range {
+            continue;
+        }
+        let p = r + v * tt;
+        let course = p.x.atan2(-p.z);
+        let launch = if t.stern {
+            b.heading + std::f64::consts::PI
+        } else {
+            b.heading
+        };
+        let off = (course - launch + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+            - std::f64::consts::PI;
+        if off.abs() > loaded.params.max_gyro_angle {
+            continue;
+        }
+        return Some((
+            target,
+            opensh_sim::weapons::Shot {
+                tube: t.index,
+                course,
+                depth: AI_TORPEDO_DEPTH,
+                speed_setting: 0,
+                pattern: Default::default(),
+                aim_run: None,
+                pistol: Default::default(),
+            },
+        ));
+    }
+    None
 }

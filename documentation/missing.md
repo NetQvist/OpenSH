@@ -36,13 +36,14 @@ never from how the packs patch the original program.
 - **Settings not applied:** texture quality (no hook); resolution is `--width`/`--height`,
   not in the settings file.
 - **Campaign world** (`campaign/living-world.md`, "The living world"; air patrols, shore batteries and
-  flak, contact reports, intercept orders with packs, U-tanker and port resupply landed
-  2026-12-13): the dock prompt's choice (always continues; no ending the patrol at a foreign
-  port); AI boats do not attack; land sites face north (no heading from the layer), the
-  deck gun takes them only firing at will (no page or map pick sends `TargetSite`), land
-  units that are not defences are neither drawn nor hit; no carriers as
-  air bases, no parked vehicles; radio orders other than intercepts; the patrol grid's
-  one-day rule; the end-of-patrol rule is our own.
+  flak, contact reports, intercept orders with packs, U-tanker and port resupply, other
+  boats attacking, ending a patrol at a port, the career requests landed 2026-12-13): no
+  buttons or keys for the board's requests (new grid, abandon ship, surrender, end at the
+  port, contact report: `campaign/careers.md` "Requests and outcomes at sea"); AI boats in
+  the bubble only fire (no diving, evading or shadowing); land sites face north (no heading
+  from the layer), the deck gun takes them only firing at will (no page or map pick sends
+  `TargetSite`), land units that are not defences are neither drawn nor hit; no carriers as
+  air bases, no parked vehicles; the end-of-patrol rule is our own.
 - **Hazards and aftermath:** an AI ship held at a net does not steer round it; men in the
   water are not tied to the packs' debris pieces (a count by ship length); the lifeboat
   groups' rowing boat is drawn as a raft (stock has no survivors, as in the original: `notes/observed/combat/hazards.md`);
@@ -73,9 +74,9 @@ never from how the packs patch the original program.
 - Officers' range reports rounded; aircraft acoustic
   torpedoes from July 1943; fixed front radar plus rotating side radar and their keys;
   external reloads limited by speed and interrupted; the "smoke on the horizon" report.
-- Career: abandon ship and surrender, asking HQ for a grid change (may be
-  refused), HQ replies graded by tonnage, a replacement grid after a base change, convoy lane
-  spacing; Far East (Monsun) relies on the data only.
+- Career: a replacement grid after a base change, status-report replies, a new career
+  after an abandoned boat's crew is rescued (ours keeps the career), convoy lane spacing;
+  Far East (Monsun) relies on the data only.
 - Interface: the pack's extra keys (UZO, radar, hydrophone, decoys, radio, ×128 minimum); the
   weather meter in place of the noise meter.
 
@@ -88,8 +89,8 @@ never from how the packs patch the original program.
   down; hull-integrity ring colours.
 - Fatigue changes only at ×32 or below; fog cut to ×16; the compression minimum key; awards
   affecting fatigue; the idle engine room counting as rest space.
-- Grid changes, "smoke on the horizon", abandon ship, surrender; wolfpack boats that attack
-  (the reports and packs landed, `campaign/living-world.md` "The living world").
+- "Smoke on the horizon" (grid changes, abandon ship, surrender and attacking wolfpack boats
+  landed, `campaign/careers.md` "Requests and outcomes at sea", `campaign/living-world.md`).
 - Interface and content: notepad, nomograph, zoomed-map tools; the pack's launcher and
   options selector (optional mods need layers added by hand); some naval-grid squares guessed.
 

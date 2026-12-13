@@ -19,7 +19,7 @@ pub mod desk;
 pub mod outfit;
 pub mod world;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
@@ -141,13 +141,29 @@ impl PatrolStreamer {
             .map(|(n, ids)| (n.as_str(), ids.as_slice()))
     }
 
-    /// Call after every tick: runs a streaming update when one is due, then the career
-    /// check.
+    /// Call after every tick: follows the other boats' torpedoes, runs a streaming update
+    /// when one is due, takes the interface's requests, then the career check.
     pub fn after_tick(&mut self, state: &mut SimState) {
+        self.world.track_torpedoes(state);
         if state.tick.seconds() >= self.next_update {
             self.update(state);
         }
+        let requests = self
+            .career
+            .as_mut()
+            .map(career::CareerRun::take_requests)
+            .unwrap_or_default();
+        for r in requests {
+            if r == career::PatrolRequest::ContactReport {
+                self.contact_report(state);
+            } else if let Some(run) = self.career.as_mut() {
+                run.request(r, state, self.start.time);
+            }
+        }
+        let struck = self.world.take_struck();
         if let Some(run) = self.career.as_mut() {
+            run.not_ours(&struck);
+            run.set_port(self.world.port());
             run.after_tick(state, self.start.time, &self.vfs, &self.catalog);
             if self.world_seen < self.world.log.len() {
                 run.world_news(&self.world.log[self.world_seen..], self.world.objectives());
@@ -287,6 +303,18 @@ impl PatrolStreamer {
             .wrapped()
             .to_geo();
         let t = self.time_at(now);
+        // Ships of the groups in play sunk in the simulation stay gone (and are another
+        // boat's kill when its torpedo struck them).
+        for (key, (_, ids)) in &self.groups {
+            let k = opensh_campaign::world::pack_key(*key);
+            for id in ids {
+                let u = &state.units[id.index()];
+                if !u.alive && !u.removed && !self.world.attacks.is_gone(k, &u.name) {
+                    self.world
+                        .ship_sunk(state, &self.vfs, &self.catalog, k, *id, t);
+                }
+            }
+        }
         let update = self.streamer.update(&self.campaign, t, centre);
         self.stats.updates += 1;
         let date = t.date_code();
@@ -301,7 +329,12 @@ impl PatrolStreamer {
                 tracing::info!(t = now, "campaign group left: {name} ({} units)", ids.len());
             }
         }
-        for g in update.entered.iter().filter(|g| !g.units.is_empty()) {
+        let entered: Vec<SpawnGroup> = update
+            .entered
+            .iter()
+            .map(|g| self.world.attacks.strip(g))
+            .collect();
+        for g in entered.iter().filter(|g| !g.units.is_empty()) {
             let (ids, report) =
                 mission::spawn_group(state, &self.vfs, &self.catalog, &g.to_mis_group(), date);
             self.stats.units_skipped += report.skipped();
@@ -324,6 +357,12 @@ impl PatrolStreamer {
             self.groups.insert(g.key, (g.name.clone(), ids));
         }
         let radius = self.start.radius_m;
+        let in_bubble: BTreeSet<u64> = self
+            .groups
+            .iter()
+            .filter(|(_, (_, ids))| !ids.is_empty())
+            .map(|(k, _)| opensh_campaign::world::pack_key(*k))
+            .collect();
         self.world.update(
             state,
             &self.campaign,
@@ -332,7 +371,29 @@ impl PatrolStreamer {
             t,
             centre,
             radius,
+            &in_bubble,
         );
+        let groups = &self.groups;
+        let mean_of = |key: u64| -> Option<glam::DVec3> {
+            let key = opensh_campaign::world::unpack_key(key)?;
+            let alive: Vec<_> = groups
+                .get(&key)?
+                .1
+                .iter()
+                .filter(|id| state.units[id.index()].alive)
+                .map(|id| state.bodies[id.index()].position)
+                .collect();
+            (!alive.is_empty())
+                .then(|| alive.iter().copied().sum::<glam::DVec3>() / alive.len() as f64)
+        };
+        let convoys: Vec<(u64, glam::DVec3)> = in_bubble
+            .iter()
+            .filter_map(|k| mean_of(*k).map(|p| (*k, p)))
+            .collect();
+        self.world
+            .spawn_pack(state, &self.vfs, &self.catalog, t, &in_bubble, |k| {
+                convoys.iter().find(|(c, _)| *c == k).map(|(_, p)| *p)
+            });
         let groups = &self.groups;
         let campaign = &self.campaign;
         let seed = self.seed;
@@ -366,6 +427,77 @@ impl PatrolStreamer {
         );
     }
 }
+impl PatrolStreamer {
+    /// The player's contact report: the group in play nearest the boat within the data's
+    /// long contact range, as headquarters would hear it from her.
+    fn contact_report(&mut self, state: &SimState) {
+        use opensh_campaign::world::{ContactKind, ContactReport, Reporter, pack_key};
+        use opensh_sim::state::ShipCategory;
+        let Some(player) = state.player() else {
+            return;
+        };
+        let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+        let me = state.bodies[player.index()].position;
+        let centre = origin.offset(me).wrapped().to_geo();
+        let t = self.time_at(state.tick.seconds());
+        let reach = self.world.orders.contacts.long_range_m;
+        let near = self
+            .groups
+            .iter()
+            .filter_map(|(key, (_, ids))| {
+                let alive: Vec<UnitId> = ids
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        let u = &state.units[id.index()];
+                        u.alive && u.kind == opensh_sim::state::UnitKind::Ship
+                    })
+                    .collect();
+                let first = *alive.first()?;
+                let mean = alive
+                    .iter()
+                    .map(|id| state.bodies[id.index()].position)
+                    .sum::<glam::DVec3>()
+                    / alive.len() as f64;
+                let d = (mean - me).x.hypot((mean - me).z);
+                (d <= reach).then_some((*key, alive, first, mean, d))
+            })
+            .min_by(|a, b| a.4.total_cmp(&b.4));
+        let report = near.map(|(key, alive, first, mean, _)| {
+            let count = |c: ShipCategory| {
+                alive
+                    .iter()
+                    .filter(|id| state.class_of(**id).category() == c)
+                    .count()
+            };
+            let (merchants, warships) =
+                (count(ShipCategory::Merchant), count(ShipCategory::Warship));
+            let kind = if merchants >= 5 && warships >= 1 {
+                ContactKind::Convoy
+            } else if warships >= 2 && merchants == 0 {
+                ContactKind::TaskForce
+            } else {
+                ContactKind::Ships
+            };
+            let b = state.bodies[first.index()];
+            let position = origin.offset(mean);
+            ContactReport {
+                group: pack_key(key),
+                at: t,
+                position,
+                grid: opensh_campaign::grid::GridSquare::name_at(position.wrapped().to_geo(), 4)
+                    .unwrap_or_else(|| "?".into()),
+                course_deg: b.heading.to_degrees().rem_euclid(360.0),
+                speed_kn: b.speed * 3600.0 / 1852.0,
+                kind,
+                ships: alive.len(),
+                reporter: Reporter::Boat("own boat".into()),
+            }
+        });
+        self.world.player_report(t, centre, report.as_ref());
+    }
+}
+
 fn coordinate(text: &str, pos: char, neg: char) -> Option<f64> {
     let t = text.trim();
     let last = t.chars().last()?.to_ascii_uppercase();

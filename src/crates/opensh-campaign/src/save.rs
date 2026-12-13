@@ -125,6 +125,8 @@ pub fn to_doc(c: &Career) -> SaveDoc {
                 Some(CareerEnd::WarOver) => "war over",
                 Some(CareerEnd::Dismissed) => "dismissed",
                 Some(CareerEnd::BoatLost) => "boat lost",
+                Some(CareerEnd::Surrendered) => "surrendered",
+                Some(CareerEnd::Captured) => "captured",
             },
         );
     if let Some(o) = &c.orders {
@@ -620,6 +622,8 @@ pub fn from_doc(doc: &SaveDoc) -> Result<Career, SaveError> {
             "war over" => Some(CareerEnd::WarOver),
             "dismissed" => Some(CareerEnd::Dismissed),
             "boat lost" => Some(CareerEnd::BoatLost),
+            "surrendered" => Some(CareerEnd::Surrendered),
+            "captured" => Some(CareerEnd::Captured),
             _ => None,
         },
     })

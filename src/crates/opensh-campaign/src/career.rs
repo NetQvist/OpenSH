@@ -13,6 +13,9 @@
 //! (`notes/observed/career/career.md`: [`Berth`], the land layer's naval base unit). *Ours*: how close to the base ends a patrol, that time
 //! on station adds up while inside the grid, the hour of departure.
 
+pub mod hq;
+pub mod requests;
+
 use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_formats::ini::{Comments, Ini, Section};
 use opensh_vfs::Vfs;
@@ -747,6 +750,10 @@ pub enum CareerEnd {
     Dismissed,
     /// The boat was lost.
     BoatLost,
+    /// The captain surrendered the boat (`requests`).
+    Surrendered,
+    /// The crew of the abandoned boat was taken prisoner (`requests`).
+    Captured,
 }
 
 /// The career state.

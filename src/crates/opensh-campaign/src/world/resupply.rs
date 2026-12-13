@@ -66,6 +66,12 @@ impl DockKind {
         self != DockKind::Tanker
     }
 
+    /// The patrol may end here, as at home ("Return to base" at the dock prompt): a naval
+    /// base or a foreign port; not a supply ship or a U-tanker (the owner, 2026-12-13).
+    pub fn ends_patrol(self) -> bool {
+        matches!(self, DockKind::Base | DockKind::ForeignPort)
+    }
+
     /// Docking distance (map metres). *Guess*: alongside a tanker; inside a harbour's
     /// basin for a port (the base point lies in the harbour).
     pub fn range_m(self) -> f64 {

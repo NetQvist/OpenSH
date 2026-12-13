@@ -44,6 +44,12 @@ pub(crate) enum Purpose {
     Tanker = 14,
     /// Which of the data's headquarters lines a message uses.
     Line = 15,
+    /// Whether another U-boat attacks a convoy it meets, and what it sinks.
+    BoatAttack = 16,
+    /// Headquarters' answer to a request for a new patrol grid, and the grid.
+    GridRequest = 17,
+    /// What becomes of the crew of an abandoned boat.
+    Abandon = 18,
 }
 
 /// A stream of draws keyed by a seed and identity words.

@@ -15,6 +15,6 @@ mission parser and unit/route types). Depends on `opensh-core`, `opensh-formats`
 |------|--------|-----------|
 | `layers.md` | API, how the layers combine (random, scripted, land), determinism, movement, streaming, what the sim and game must do. | Read first when touching `opensh-campaign`. |
 | `air-patrols.md` | Air patrols. | changing campaign aircraft. |
-| `living-world.md` | The living world (`world`). | changing traffic, shore batteries, searchlights or harbours around the player. |
-| `careers.md` | Careers, between patrols, career save file. | changing a career, refits, awards or the career save. |
+| `living-world.md` | The living world (`world`): air, land defences, contact reports, orders and packs, resupply and the dock prompt, other boats attacking. | changing traffic, shore batteries, searchlights, harbours, packs or AI boats around the player. |
+| `careers.md` | Careers, requests and outcomes at sea (grid change, abandon ship, surrender, headquarters' replies), between patrols, career save file. | changing a career, its requests, refits, awards or the career save. |
 | `statistics.md` | Statistics from the real data. | checking spawn counts. |

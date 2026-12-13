@@ -6,6 +6,12 @@
 //! in base, writes the report into the career, refits, saves and posts the end on the
 //! [`PatrolBoard`] that the window and tests read.
 //!
+//! Requests from the interface go through the board ([`BoardReader::request`]): a new patrol
+//! grid, abandoning or surrendering the boat, ending the patrol at the port the boat is
+//! docked at, a contact report (`opensh_campaign::career::requests`; each set offers what
+//! its data carries, [`CareerSwitches`]). The packs' headquarters reply to sinkings by
+//! tonnage (`opensh_campaign::career::hq`).
+//!
 //! Saves live in the user's settings folder ([`careers_dir`]), never in a data root. They
 //! record the data profile and layers they were made with ([`save_profile`]); a save of
 //! other data is refused (`documentation/saves.md`).
@@ -16,6 +22,9 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use opensh_app::profile::{self, ProfileId};
+use opensh_campaign::career::requests::{
+    Abandon, AbandonFate, AbandonRules, CareerSwitches, GridChange, GridRules,
+};
 use opensh_campaign::career::{
     Career, CareerData, CareerEnd, Kill, KillKind, KillSide, PatrolEvent, PatrolPhase,
     PatrolRecord, PatrolTracker,
@@ -24,6 +33,7 @@ use opensh_campaign::grid::GridSquare;
 use opensh_campaign::radio::{RadioSchedule, load_messages};
 use opensh_campaign::save::{self, SaveProfile};
 use opensh_campaign::time::CampaignTime;
+use opensh_campaign::world::WorldTexts;
 use opensh_core::coords::WorldPos;
 use opensh_formats::ini::{Comments, Ini};
 use opensh_sim::data::UnitCatalog;
@@ -118,6 +128,21 @@ pub struct PatrolEnd {
     pub career_over: Option<CareerEnd>,
 }
 
+/// A request from the interface to a career patrol (radio room, dock prompt).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PatrolRequest {
+    /// Ask headquarters for a new patrol grid (packs).
+    NewGrid,
+    /// Abandon (scuttle) the boat (packs; irreversible).
+    AbandonShip,
+    /// Surrender the boat.
+    Surrender,
+    /// "Return to base" at the dock prompt: end the patrol at the port docked at.
+    EndAtPort,
+    /// Report the convoy in sight to headquarters (a pack may gather on it).
+    ContactReport,
+}
+
 /// What a career patrol shows: objectives, radio log, the goal, the end.
 #[derive(Debug, Clone, Default)]
 pub struct PatrolBoard {
@@ -131,6 +156,13 @@ pub struct PatrolBoard {
     pub phase: PatrolPhase,
     /// Set when the boat is back in base.
     pub ended: Option<PatrolEnd>,
+    /// The home base or foreign port the boat is docked at: the dock prompt may end the
+    /// patrol there ([`PatrolRequest::EndAtPort`]).
+    pub port: Option<String>,
+    /// The requests and outcomes this data set offers.
+    pub switches: CareerSwitches,
+    /// Requests not yet taken by the patrol.
+    pub requests: Vec<PatrolRequest>,
     /// Counts changes (pollers compare it).
     pub revision: u64,
 }
@@ -140,9 +172,31 @@ pub type SharedBoard = Arc<Mutex<PatrolBoard>>;
 
 /// Unit cfg values for the report.
 #[derive(Debug, Clone, Copy, Default)]
-struct ClassFigures {
-    tonnage: f64,
-    renown: f64,
+pub(crate) struct ClassFigures {
+    /// `Displacement` (tons).
+    pub tonnage: f64,
+    /// `RenownAwarded`.
+    pub renown: f64,
+}
+
+/// A class's `[Unit] Displacement` and `RenownAwarded` from its cfg (0 when missing).
+pub(crate) fn class_figures(vfs: &Vfs, catalog: &UnitCatalog, class: &str) -> ClassFigures {
+    catalog
+        .find(class)
+        .and_then(|e| vfs.read(&e.cfg).ok())
+        .map(|b| {
+            let ini = Ini::parse(&b, Comments::Inline);
+            let v = |k: &str| {
+                ini.get("Unit", k)
+                    .and_then(|v| v.trim().replace(',', ".").parse::<f64>().ok())
+                    .unwrap_or(0.0)
+            };
+            ClassFigures {
+                tonnage: v("Displacement"),
+                renown: v("RenownAwarded"),
+            }
+        })
+        .unwrap_or_default()
 }
 
 /// The career side of a running patrol.
@@ -169,6 +223,16 @@ pub struct CareerRun {
     /// The language of the headquarters messages (a mid-patrol save rebuilds the radio
     /// schedule in it).
     lang: String,
+    /// The data's lines for requests and replies.
+    texts: WorldTexts,
+    /// What this set offers.
+    switches: CareerSwitches,
+    /// A request for a new grid.
+    pub grid_change: GridChange,
+    /// Abandoning the boat.
+    pub abandon: Abandon,
+    /// The port the boat is docked at (from the world).
+    port: Option<String>,
 }
 
 impl CareerRun {
@@ -192,9 +256,12 @@ impl CareerRun {
             .map(|f| f.bases.clone())
             .unwrap_or_default();
         let tracker = PatrolTracker::new(orders, radio).with_bases(bases);
+        let texts = WorldTexts::load(vfs, lang);
+        let switches = CareerSwitches::from_texts(&texts);
         let board = Arc::new(Mutex::new(PatrolBoard {
             objectives: tracker.objectives().to_vec(),
             goal: tracker.square.clone(),
+            switches,
             ..PatrolBoard::default()
         }));
         Some(CareerRun {
@@ -211,7 +278,180 @@ impl CareerRun {
             crew_health: Vec::new(),
             world_objectives: Vec::new(),
             lang: lang.to_string(),
+            texts,
+            switches,
+            grid_change: GridChange::default(),
+            abandon: Abandon::default(),
+            port: None,
         })
+    }
+
+    /// What this data set offers.
+    pub fn switches(&self) -> CareerSwitches {
+        self.switches
+    }
+
+    /// Ships the player did not sink (another boat's torpedo struck them): never counted.
+    pub fn not_ours(&mut self, ids: &[UnitId]) {
+        self.counted.extend(ids.iter().copied());
+    }
+
+    /// The port the boat is docked at now (`super::world::WorldRun::port`).
+    pub fn set_port(&mut self, port: Option<&str>) {
+        if self.port.as_deref() != port {
+            self.port = port.map(str::to_string);
+            if let Ok(mut b) = self.board.lock() {
+                b.port = self.port.clone();
+                b.revision += 1;
+            }
+        }
+    }
+
+    /// The requests the interface posted since the last call.
+    pub fn take_requests(&mut self) -> Vec<PatrolRequest> {
+        self.board
+            .lock()
+            .map(|mut b| std::mem::take(&mut b.requests))
+            .unwrap_or_default()
+    }
+
+    fn radio(&mut self, t: CampaignTime, line: String) {
+        tracing::info!("career: radio: {line}");
+        self.tracker.radio_log.push((t, line));
+    }
+
+    /// Carries out a request at simulation state `state` (patrol start `start`).
+    /// [`PatrolRequest::ContactReport`] belongs to the world (`super::PatrolStreamer`).
+    pub fn request(&mut self, req: PatrolRequest, state: &SimState, start: CampaignTime) {
+        if self.tracker.phase == PatrolPhase::InBase {
+            return;
+        }
+        let t = start.plus_minutes(state.tick.seconds() / 60.0);
+        let player = state.player().filter(|p| state.units[p.index()].alive);
+        let surfaced = player.is_some_and(|p| {
+            opensh_sim::physics::SubmarineParams::surfaced(&state.bodies[p.index()])
+        });
+        let hull = player.map_or(0.0, |p| state.damage.integrity(p));
+        let no = || "No request".to_string();
+        match req {
+            PatrolRequest::NewGrid => {
+                let line = if self.switches.grid_change {
+                    let fuel = player.map_or(0.0, |p| state.supplies.fuel(p));
+                    let done = self.tracker.station_done.is_some();
+                    match self.grid_change.request(
+                        &GridRules::default(),
+                        t,
+                        done,
+                        fuel,
+                        surfaced,
+                        &self.texts,
+                    ) {
+                        Ok(l) | Err(l) => l,
+                    }
+                } else {
+                    self.texts.get(91).unwrap_or_else(no)
+                };
+                self.radio(t, format!("BdU: {line}"));
+            }
+            PatrolRequest::AbandonShip => {
+                if self.switches.abandon_ship
+                    && let Some(line) = self.abandon.order(t, &self.texts)
+                {
+                    self.radio(t, line);
+                }
+            }
+            PatrolRequest::Surrender => {
+                if self.switches.surrender && surfaced {
+                    let line = opensh_campaign::career::requests::surrender_line(&self.texts);
+                    self.radio(t, line);
+                    self.end_as(t, hull, true, Some(CareerEnd::Surrendered));
+                }
+            }
+            PatrolRequest::EndAtPort => {
+                if let Some(port) = self.port.clone() {
+                    tracing::info!("career: the patrol ends at {port}");
+                    self.tracker.orders.base_name = port;
+                    self.tracker.ended = Some(t);
+                    self.end_as(t, hull, false, None);
+                }
+            }
+            PatrolRequest::ContactReport => {}
+        }
+        self.post();
+    }
+
+    /// Headquarters' answer to a grid request, the new grid reached, abandoning the boat.
+    fn requests_update(
+        &mut self,
+        t: CampaignTime,
+        pos: opensh_core::coords::GeoPos,
+        surfaced: bool,
+        hull: f64,
+    ) {
+        let seed = self.career.seed ^ u64::from(self.tracker.orders.number);
+        let fl = self.data.flotillas.get(self.career.flotilla);
+        let number = self.tracker.orders.number;
+        let current = self.tracker.orders.grid.clone();
+        let answer = self.grid_change.update(
+            &GridRules::default(),
+            t,
+            seed,
+            |salt| {
+                let fl = fl?;
+                (0..4)
+                    .filter_map(|k| fl.patrol_grid(t, number + 1 + k, seed ^ salt))
+                    .find(|g| *g != current)
+            },
+            &self.texts,
+        );
+        if let Some(line) = answer {
+            self.radio(t, format!("BdU: {line}"));
+        }
+        if let Some(sq) = self
+            .grid_change
+            .granted
+            .as_deref()
+            .and_then(GridSquare::parse)
+            && self.grid_change.arrive(t, sq.contains(pos))
+        {
+            let line = self
+                .texts
+                .get(opensh_campaign::career::requests::text_ids::RETURN_HOME)
+                .unwrap_or_else(|| format!("Patrol of grid {} complete. Return to base.", sq.name));
+            self.radio(t, format!("BdU: {line}"));
+        }
+        let (lines, fate) = self.abandon.update(
+            &AbandonRules::default(),
+            t,
+            surfaced,
+            hull,
+            seed,
+            &self.texts,
+        );
+        for l in lines {
+            self.radio(t, l);
+        }
+        if let Some(fate) = fate {
+            let lost = match fate {
+                AbandonFate::RescuedByUboat { lost } | AbandonFate::Captured { lost } => lost,
+            };
+            let ids: Vec<u32> = self.crew_health.iter().map(|(id, _)| *id).collect();
+            for id in opensh_campaign::career::requests::men_lost(&ids, lost, seed) {
+                if let Some(h) = self.crew_health.iter_mut().find(|(i, _)| *i == id) {
+                    h.1 = opensh_sim::crew::Health::Dead;
+                }
+            }
+            match fate {
+                AbandonFate::RescuedByUboat { .. } => {
+                    self.radio(t, "The crew was picked up by a U-boat.".into());
+                    self.end_as(t, 0.0, false, None);
+                }
+                AbandonFate::Captured { .. } => {
+                    self.radio(t, "The crew was taken prisoner.".into());
+                    self.end_as(t, 0.0, true, Some(CareerEnd::Captured));
+                }
+            }
+        }
     }
 
     /// The language of the headquarters messages.
@@ -238,6 +478,8 @@ impl CareerRun {
         self.had_player.save(s, "had_player");
         opensh_save::persist::save_slice(s, "crew_health", &self.crew_health);
         self.world_objectives.save(s, "world_objectives");
+        self.grid_change.save(s, "grid_change");
+        self.abandon.save(s, "abandon");
         self.tracker.save(s, "tracker");
     }
 
@@ -258,6 +500,8 @@ impl CareerRun {
         self.crew_health = vec![(0, opensh_sim::crew::Health::Healthy); n];
         opensh_save::persist::load_slice(s, "crew_health", &mut self.crew_health)?;
         self.world_objectives.load(s, "world_objectives")?;
+        self.grid_change.load(s, "grid_change")?;
+        self.abandon.load(s, "abandon")?;
         self.tracker.load(s, "tracker")?;
         self.post();
         Ok(())
@@ -277,22 +521,7 @@ impl CareerRun {
         if let Some(f) = self.figures.get(class) {
             return *f;
         }
-        let f = catalog
-            .find(class)
-            .and_then(|e| vfs.read(&e.cfg).ok())
-            .map(|b| {
-                let ini = Ini::parse(&b, Comments::Inline);
-                let v = |k: &str| {
-                    ini.get("Unit", k)
-                        .and_then(|v| v.trim().replace(',', ".").parse::<f64>().ok())
-                        .unwrap_or(0.0)
-                };
-                ClassFigures {
-                    tonnage: v("Displacement"),
-                    renown: v("RenownAwarded"),
-                }
-            })
-            .unwrap_or_default();
+        let f = class_figures(vfs, catalog, class);
         self.figures.insert(class.to_string(), f);
         f
     }
@@ -343,6 +572,21 @@ impl CareerRun {
                 kill.tonnage,
                 kill.renown(&self.data.rules)
             );
+            if self.switches.hq_replies {
+                let before: f64 = self.tracker.kills.iter().map(|k| k.tonnage).sum();
+                let lines = opensh_campaign::career::hq::replies(
+                    &self.texts,
+                    self.career.seed,
+                    self.tracker.kills.len() as u64,
+                    kill.tonnage,
+                    before,
+                    before + kill.tonnage,
+                    kill.side != KillSide::Allied,
+                );
+                for l in lines {
+                    self.radio(t, l);
+                }
+            }
             self.tracker.add_kill(kill);
         }
     }
@@ -384,7 +628,13 @@ impl CareerRun {
         let surfaced = opensh_sim::physics::SubmarineParams::surfaced(body);
         let can_listen = surfaced || body.depth() <= periscope.max(0.0) + 1.0;
         let events = self.tracker.update(t, pos, surfaced, can_listen);
+        let radio_before = self.tracker.radio_log.len();
+        let hull = state.damage.integrity(player);
+        self.requests_update(t, pos, surfaced, hull);
         if events.is_empty() {
+            if self.tracker.radio_log.len() != radio_before {
+                self.post();
+            }
             return events;
         }
         for e in &events {
@@ -420,7 +670,16 @@ impl CareerRun {
     fn post(&self) {
         if let Ok(mut b) = self.board.lock() {
             b.objectives = self.tracker.objectives().to_vec();
+            b.objectives.extend(self.grid_change.objective());
             b.objectives.extend(self.world_objectives.iter().cloned());
+            if let Some(sq) = self
+                .grid_change
+                .granted
+                .as_deref()
+                .and_then(GridSquare::parse)
+            {
+                b.goal = Some(sq);
+            }
             b.radio = self.tracker.radio_log.clone();
             b.phase = self.tracker.phase;
             b.revision += 1;
@@ -429,6 +688,14 @@ impl CareerRun {
 
     /// Ends the patrol now (back in base, or `lost`): report, refit, next orders, save.
     pub fn end(&mut self, t: CampaignTime, hull: f64, lost: bool) {
+        self.end_as(t, hull, lost, None);
+    }
+
+    /// [`Self::end`], the career ending as `ends` when given (surrender, capture).
+    pub fn end_as(&mut self, t: CampaignTime, hull: f64, lost: bool, ends: Option<CareerEnd>) {
+        if self.board.lock().is_ok_and(|b| b.ended.is_some()) {
+            return;
+        }
         if self.tracker.ended.is_none() {
             self.tracker.ended = Some(t);
         }
@@ -439,6 +706,10 @@ impl CareerRun {
         let record = self
             .data
             .finish_patrol(&mut self.career, &self.tracker, t, hull, lost);
+        if let Some(e) = ends {
+            self.career.ended = Some(e);
+            self.career.orders = None;
+        }
         tracing::info!("career: patrol report\n{}", record.report());
         if let Some(p) = &self.save
             && let Err(e) = write_save(p, &self.career, &self.profile)
@@ -503,6 +774,19 @@ impl BoardReader {
         if let Ok(b) = self.board.lock() {
             self.radio_seen = b.radio.len();
         }
+    }
+
+    /// Posts a request to the patrol (radio room, dock prompt); the patrol takes it at its
+    /// next check.
+    pub fn request(&self, req: PatrolRequest) {
+        if let Ok(mut b) = self.board.lock() {
+            b.requests.push(req);
+        }
+    }
+
+    /// The port the boat is docked at, where the patrol may end.
+    pub fn port(&self) -> Option<String> {
+        self.board.lock().ok().and_then(|b| b.port.clone())
     }
 
     /// The patrol grid square (marked on the navigation map).

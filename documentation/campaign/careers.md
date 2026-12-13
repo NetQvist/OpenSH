@@ -76,7 +76,51 @@
   next date is the return day plus `NbDaysInBase`, at a random hour and minute (below). The boat follows the
   flotilla's dated entry when that boat is newer; the torpedo load is the year's default
   load. The next orders are set. The career ends when the boat is lost, when renown falls to
-  `EndCampaign`, or after 8 May 1945.
+  `EndCampaign`, after 8 May 1945, or at sea by surrender or capture (below; `CareerEnd`
+  `Surrendered`, `Captured`, saved as `Ended=surrendered` / `captured`).
+
+### Requests and outcomes at sea (`career::requests`, `career::hq`)
+
+One mechanism for all three sets; each set offers what its data carries
+(`CareerSwitches::from_texts`, from the menu strings, *data*). The packs' `hsie.ini` holds no
+switch for these (`notes/formats/hsie-ini.md`: only `Val1`..`Val24`), so the strings decide:
+the grid-change answers 2920–2925 and the abandon lines 2905 / 4809 are in OAE and GWX, not
+stock; "U-Boat surrenders." (568) in all three; the tonnage replies 4838.. in the packs. The
+interface posts `PatrolRequest`s on the board (`BoardReader::request`; no buttons yet); the
+game's `CareerRun::request` carries them out. Rules from the register's OAE description
+(ADR 0020, `notes/content/mods/oae-behaviour.md`, S); shares *guesses* (`open-values.md`).
+
+- **The day on station** (shared): "Patrol grid X for 24 hours" counts the time inside the
+  orders' square (`STATION_HOURS`, observed; the owner: "about a day expected in it"); it is
+  also what a grid request needs first.
+- **A new patrol grid** (`GridChange`, packs): asked surfaced (else "We must surface to
+  transmit.", ours), once a patrol (2921), after the first grid's day on station (2920),
+  with more than half the fuel (2924); acknowledged (2925); about two hours later
+  (`GridRules::answer_min` 120) refused with 50 % (2922) or granted: "New patrol grid XXXX
+  assigned." (2923, `XXXX` filled), the grid drawn from the flotilla's pool for the date
+  (`Flotilla::patrol_grid`, a later patrol number, not the current grid). The new grid is an
+  objective "Patrol new grid Y" and the map's goal; reaching it counts as patrolling it
+  (S), and headquarters orders the boat home (the packs' 4837, else ours). Saved as
+  `[game career] grid_change.*`.
+- **Abandon ship** (`Abandon`, packs): the order is irreversible ("Abandon U-boat!", 2905);
+  at the next surfaced check the charges are set ("Prepare to abandon U-boat!", 4809; the
+  packs' 566 "Scuttling charges set! 10 minutes ..."), 10 minutes later the boat is gone:
+  up to half the men are lost (rolled; marked dead for `Career::crew_returned`), and with a
+  chance equal to the hull integrity when the charges were set (*ours*: the description ties
+  it to the hull without saying how) a U-boat picks up the rest: the patrol ends (hull 0,
+  not lost) and the career goes on (the packs start a new career from that date: ours keeps
+  the same one); otherwise the enemy does and the career ends (`Captured`). Sunk by the
+  enemy before the charges go off: the boat is lost as usual. Saved as `abandon.*`.
+- **Surrender** (all sets): surfaced only (ours); "U-Boat surrenders." (568); the patrol
+  ends as lost and the career as `Surrendered`.
+- **Ending at a port**: docked at a home base or a foreign port (`living-world.md`,
+  "Resupply"), `EndAtPort` ends the patrol there as at home: the record names the port, the
+  next orders follow the career's base rules (the flotilla's base for the date).
+- **Headquarters' replies** (`hq::replies`, packs): as a sinking is counted, a line for a
+  new tonnage category of the patrol (20 000 … 100 000 t, 4838–4842), else for a single
+  sinking over 15 000 / 10 000 / 2 000 t (4843–4850, rolled), or "only sink hostile ships"
+  (4835) for a neutral or own-side ship (the grades are the lines' own comments, *data*;
+  when they come is ours). Stock has none of these lines.
 
 ### Between patrols (`refit`, `barracks`, `awards`, `office`)
 
