@@ -430,7 +430,8 @@ impl Screen for SingleMissions {
 }
 
 /// The OPTIONS page: three language selectors, links to video and sound, apply, and
-/// OpenSH's "Controls" button to its key remapping page ([`super::controls`]).
+/// OpenSH's "Controls" and "Graphics" buttons to its key remapping page
+/// ([`super::controls`]) and graphics page ([`super::graphics`]).
 #[derive(Debug, Default)]
 pub struct Options {
     edit: Option<Settings>,
@@ -463,6 +464,11 @@ impl Screen for Options {
         super::controls::show_items(cx, false);
         cx.state
             .set_text(ItemId(super::controls::OPEN_BUTTON), "Controls");
+        // OpenSH's graphics page (ours: graphics settings of our own renderer).
+        super::graphics::add_open_button(cx);
+        super::graphics::show_items(cx, false);
+        cx.state
+            .set_text(ItemId(super::graphics::OPEN_BUTTON), "Graphics");
         let settings = cx.data.settings.clone();
         let codes = [
             &settings.languages.text,
@@ -504,6 +510,9 @@ impl Screen for Options {
             }
             UiEvent::Clicked(id) if id.0 == super::controls::OPEN_BUTTON => {
                 Nav::Push(Box::new(super::controls::Controls::default()))
+            }
+            UiEvent::Clicked(id) if id.0 == super::graphics::OPEN_BUTTON => {
+                Nav::Push(Box::new(super::graphics::Graphics::default()))
             }
             UiEvent::Clicked(id) => match text_of(cx, id) {
                 Some(strings::VIDEO) => Nav::Push(Box::new(Video::default())),

@@ -226,6 +226,8 @@ pub struct SimState {
     pub land: crate::land::LandState,
     /// Ships' and shore searchlights (`searchlight`).
     pub searchlights: crate::searchlight::SearchlightState,
+    /// The boats' radio aerial, hatches, flag and crew on deck (`fittings`).
+    pub fittings: crate::fittings::FittingsState,
     /// Fires, cargo explosions and burning oil (`fire`).
     pub fire: fire::FireState,
     /// Convoys and formations: stations, zig-zags, reactions (`convoy`).
@@ -404,6 +406,7 @@ impl SimState {
         self.guns.on_spawn(id, &class);
         self.fire.on_spawn(id, &class);
         self.seabed.on_spawn(id);
+        self.fittings.on_spawn(id, &class);
         id
     }
 

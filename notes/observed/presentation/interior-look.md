@@ -33,6 +33,18 @@ field (91° across at 4:3) they match at zoom 1 (gauge sizes and room edges agre
   ([../../formats/interior.md](../../formats/interior.md), "Cameras"), so the steps and
   limits are OpenSH's choice (1 to 3×).
 
+## Free camera
+- The owner (2026-12-13): the free camera inside the boat (Shift+F2) moves with the keyboard
+  around the inside of the boat, and the wheel zooms there too.
+- Its first frame (observed by an agent playing the original stock game, 2026-12-12, by day
+  and by night): titled "COMMAND ROOM", from further aft than F2, looking forward: the
+  periscope column at the left (about x 130–310 of 1024), the ladder in the middle
+  (x 520–600), a man at the valve wall right of it, the two battery ammeters at the right
+  edge (x 870–1024, at y 260–380); the left arrow turns it to the hatch and the side wall.
+  OpenSH matches it from camera 0 on camera 4's dummy moved about 0.7 m right and 0.35 m
+  forward and turned 14° left ([../../formats/interior.md](../../formats/interior.md),
+  "Cameras").
+
 ## Measured (sRGB 0–1, 3D area only)
 | Shot | Mean RGB | Mean saturation | Luminance 5 / 25 / 50 / 75 / 95 % |
 |------|----------|-----------------|-----------------------------------|

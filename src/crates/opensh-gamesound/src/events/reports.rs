@@ -45,6 +45,15 @@ impl EventLog {
             SimEventKind::DecoyLaunched { unit, .. } if player(*unit) => {
                 one(Report::DeployingDecoys)
             }
+            SimEventKind::FittingSet { unit, fitting, up } if player(*unit) => {
+                one(Report::Fitting {
+                    fitting: *fitting,
+                    up: *up,
+                })
+            }
+            SimEventKind::FittingRefused { unit, fitting } if player(*unit) => {
+                one(Report::FittingRefused(*fitting))
+            }
             // An order the crew cannot carry out (`opensh_sim::crew::posts`).
             SimEventKind::OrderRefused { unit, reason } if player(*unit) => {
                 one(Report::Refusal(*reason))

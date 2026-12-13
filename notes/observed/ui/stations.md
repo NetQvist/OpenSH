@@ -339,6 +339,13 @@ Type VIIC surfaced and stopped in calm weather; positions are screen pixels.
   "40" and "1000". Title "SECONDARY FLAK GUN". F11 again did not change the view (one flak
   gun).
 - The horizon stays level in all three.
+- Framing (compared 2026-12-13 with OpenSH's renders of the same stations at 1024×768): the
+  bridge's UZO column is about 122 px across (OpenSH 130), the tower rim's joint at the
+  right at x 735 in both; the deck gun's sight ring at (278, 355) (OpenSH (271, 352)) and
+  the deck's right edge at x 688 on y 640 (OpenSH 690). So the deck stations' 75° is the
+  horizontal field of a 4:3 screen, not the vertical one of the rooms
+  ([../../formats/interior.md](../../formats/interior.md), "Cameras"). The flak view could
+  not be compared (OpenSH's eye stands elsewhere).
 
 ## UZO with a target (2026-12-12)
 

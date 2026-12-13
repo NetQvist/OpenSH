@@ -229,9 +229,10 @@
     600 frames): FFT 6.8 ms average on the worker thread, `set_ocean` (mips, foam quantile,
     upload) 1.9 ms per frame on the render thread. Headless: 40–120 ms for the field plus
     one evaluation.
-- **Sun and sky** (`sky.rs`): `opensh_core::astro::sky_state` for the mission start plus
+- **Sun and sky** (`sky.rs`): `opensh_core::astro::sky_state` for the mission start in UTC
+  (a mission file's time is its zone's local clock, `MissionInfo::julian_at`) plus
   the elapsed time at the mission origin's latitude/longitude, turned into
-  `Lighting::daylight`; recomputed every 10 simulated seconds, with the night sky
+  `Lighting::daylight` with the outdoor fill light (`OUTDOOR_FILL`, `rendering/lighting.md`); recomputed every 10 simulated seconds, with the night sky
   (`NightSky`: the moon's direction, the stars turned by the local sidereal time). Auto-exposure as the renderer
   sets it (headless frames snap, window frames adapt). The simulation computes its own
   sensor daylight from the same `sky_state` (`simulation/sensors.md`, "Daylight"): the game passes
@@ -319,7 +320,9 @@
   - station cameras (`station_eye::read_cameras`, `data/Library/Cameras.dat`, the camera
     nodes `_Dummy_Cam_ConningDeck`, `_DeckGun`, `_DeckGunZoom`, `_AA20mmPortGun`,
     `_AA37mmGun`): `CameraParams.AngularAngle` is the horizontal field at 4:3 (stock 75°;
-    OAE 69°, GWX 72°), `Optical.ZoomLevels` the zoom steps (stock deck gun 1/2/4, 20 mm
+    OAE 69°, GWX 72°; Hor+ from the vertical field that gives; unlike the rooms, whose 75°
+    is the vertical field: the original's unzoomed bridge and deck gun frames match this
+    reading, `notes/observed/ui/stations.md`), `Optical.ZoomLevels` the zoom steps (stock deck gun 1/2/4, 20 mm
     1/2), `RestrictedRotation`/`AxisRotation` the look-up/down limits (stock deck gun
     −10..70°, bridge −30..90°), `CameraParams.Clip` the near plane. The deck gun's zoom
     steps: 1× at the gun camera, then the sight camera's steps above 1× with the page's

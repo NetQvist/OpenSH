@@ -5,6 +5,7 @@
 use super::*;
 use opensh_ui::screens::Input;
 
+mod display;
 mod loading;
 mod menu;
 mod saves;
@@ -82,6 +83,10 @@ pub(in crate::window) struct Shell {
     pub(in crate::window) key_aliases: Vec<(String, String)>,
     /// Shift and Ctrl held (the controls page's key capture).
     pub(in crate::window) modifiers: (bool, bool),
+    /// The frame cap's shortest time between frames (`None`: no cap; `display.rs`).
+    pub(in crate::window) frame_interval: Option<Duration>,
+    /// When the next frame is due under the frame cap.
+    pub(in crate::window) next_frame: Option<Instant>,
 }
 
 impl Shell {
@@ -126,6 +131,7 @@ impl Shell {
                     self.game.is_some(),
                 )?;
                 f.stack.data.keys = self.key_map().rows();
+                f.stack.data.display = self.display_caps();
                 f
             }
         };
@@ -243,10 +249,11 @@ impl Shell {
         }
     }
 
-    /// New settings from the options pages: sound volumes, full screen, the menu texts;
-    /// saved to the settings file. Realism applies at the next mission start (the
-    /// launch carries it); vertical sync and particle density apply at once, the keyboard
-    /// language too (the key table is read again).
+    /// New settings from the options pages: sound volumes, the display and graphics
+    /// options (`display.rs`; all at once but the MSAA count), the menu texts; saved to the
+    /// settings file. Realism applies at the next mission start (the launch carries it);
+    /// particle density applies at once, the keyboard language too (the key table is read
+    /// again).
     pub(in crate::window) fn apply_settings(&mut self, s: Settings) {
         if let Some(sound) = self.sound.as_mut() {
             let mut o = crate::config::audio_options(&s);
@@ -263,16 +270,9 @@ impl Shell {
             // "Reset default action" (options) reaches the running game.
             g.spotting.set_defaults(s.spotting);
         }
-        if s.video.full_screen != self.settings.video.full_screen
-            && let Some(w) = self.window()
-        {
-            w.set_fullscreen(s.video.full_screen.then_some(Fullscreen::Borderless(None)));
-        }
+        self.apply_display(&s.video);
         if let Some(f) = self.front.as_mut() {
             f.apply_settings(&s);
-        }
-        if let Some(run) = self.running.as_mut() {
-            run.surface.set_vsync(&self.renderer, s.video.vsync);
         }
         self.apply_effects_quality(&s);
         let keys_changed = s.languages.keyboard != self.settings.languages.keyboard;
@@ -339,7 +339,10 @@ impl Shell {
             .with_title("OpenSH")
             .with_inner_size(self.size);
         if self.mode == Mode::Menu && self.settings.video.full_screen {
-            attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
+            attrs = attrs.with_fullscreen(Self::fullscreen_for(
+                &self.settings.video,
+                event_loop.primary_monitor(),
+            ));
         }
         let window = Arc::new(event_loop.create_window(attrs)?);
         let size = window.inner_size();
@@ -349,7 +352,9 @@ impl Shell {
         self.size = size;
         window.request_redraw();
         let mut surface = surface;
-        surface.set_vsync(&self.renderer, self.settings.video.vsync);
+        surface.set_vsync_mode(&self.renderer, crate::graphics::vsync(&self.settings.video));
+        crate::graphics::apply(&mut self.renderer, &self.settings.video.graphics);
+        self.frame_interval = crate::graphics::frame_interval(&self.settings.video.graphics);
         self.apply_effects_quality(&self.settings.clone());
         self.running = Some(Running { window, surface });
         if self.mode == Mode::Menu {
@@ -424,6 +429,7 @@ impl Shell {
             .last_frame
             .map_or(0.0, |t| (now - t).as_secs_f32().min(0.25));
         self.last_frame = Some(now);
+        self.frame_drawn(now);
         if self.size.width == 0 || self.size.height == 0 {
             return Ok(());
         }
@@ -554,10 +560,8 @@ impl ApplicationHandler for Shell {
         }
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        if let Some(w) = self.window() {
-            w.request_redraw();
-        }
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.pace_frames(event_loop);
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -708,7 +712,14 @@ pub fn run(args: &Args) -> Result<()> {
         s.set_voice_language(german_voice(&settings));
     }
     let render_tag = crate::memory::scope(crate::memory::Tag::RENDER);
-    let mut renderer = Renderer::new(renderer_options(args))?;
+    let mut options = renderer_options(args);
+    // The Graphics page's anti-aliasing, unless `--msaa` is given (the MSAA count is fixed
+    // for the renderer's life).
+    if !args.msaa_given {
+        options.msaa_samples = settings.video.graphics.anti_aliasing.samples();
+    }
+    options.graphics = crate::graphics::renderer_graphics(&settings.video.graphics);
+    let mut renderer = Renderer::new(options)?;
     println!("adapter: {}", renderer.adapter_summary());
     opensh_app::clouds::apply(&vfs, &mut renderer)?;
     opensh_app::foam::apply(&vfs, &mut renderer)?;
@@ -747,6 +758,8 @@ pub fn run(args: &Args) -> Result<()> {
         modes: crate::modes::Modes::default(),
         key_aliases: crate::keymap::aliases(&profile.settings),
         modifiers: (false, false),
+        frame_interval: None,
+        next_frame: None,
     };
     if let Some(loaded) = ready {
         shell.start_loading(None, Some(loaded))?;

@@ -104,9 +104,12 @@ pub struct VideoSettings {
     pub high_textures: bool,
     /// Particle density 0..=100.
     pub particle_density: u32,
-    /// The window's size in pixels at start (OpenSH's own setting, `[Video] Resolution`;
-    /// `None`: the command line's size; `--width`/`--height` given on the command line win).
+    /// The window's size in pixels, or the exclusive full-screen mode's (OpenSH's own
+    /// setting, `[Video] Resolution`; `None`: the command line's size; `--width`/`--height`
+    /// given on the command line win at start).
     pub resolution: Option<(u32, u32)>,
+    /// OpenSH's own graphics options (the Graphics page, [`crate::screens::graphics`]).
+    pub graphics: GraphicsOptions,
 }
 
 impl Default for VideoSettings {
@@ -120,7 +123,194 @@ impl Default for VideoSettings {
             high_textures: true,
             particle_density: 100,
             resolution: None,
+            graphics: GraphicsOptions::default(),
         }
+    }
+}
+
+/// Full screen without a frame over the desktop, or the display switched to the chosen
+/// resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FullScreenMode {
+    /// A borderless window the size of the monitor (the desktop's resolution).
+    #[default]
+    Borderless,
+    /// Exclusive full screen in [`VideoSettings::resolution`] (the monitor's nearest mode).
+    Exclusive,
+}
+
+/// Anti-aliasing: none, a post pass, or multisampling of the 3D passes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AntiAliasing {
+    /// None.
+    Off,
+    /// FXAA on the finished image (cheap; also smooths texture and foliage edges).
+    Fxaa,
+    /// MSAA with 2 samples.
+    Msaa2,
+    /// MSAA with 4 samples (the default).
+    #[default]
+    Msaa4,
+    /// MSAA with 8 samples.
+    Msaa8,
+}
+
+impl AntiAliasing {
+    /// Every choice, in the page's order.
+    pub const ALL: [AntiAliasing; 5] = [
+        AntiAliasing::Off,
+        AntiAliasing::Fxaa,
+        AntiAliasing::Msaa2,
+        AntiAliasing::Msaa4,
+        AntiAliasing::Msaa8,
+    ];
+
+    /// MSAA samples per pixel (1 without MSAA).
+    pub fn samples(self) -> u32 {
+        match self {
+            AntiAliasing::Off | AntiAliasing::Fxaa => 1,
+            AntiAliasing::Msaa2 => 2,
+            AntiAliasing::Msaa4 => 4,
+            AntiAliasing::Msaa8 => 8,
+        }
+    }
+
+    /// The settings file's word (`Off`, `FXAA`, `MSAA2` ...).
+    pub fn key(self) -> &'static str {
+        match self {
+            AntiAliasing::Off => "Off",
+            AntiAliasing::Fxaa => "FXAA",
+            AntiAliasing::Msaa2 => "MSAA2",
+            AntiAliasing::Msaa4 => "MSAA4",
+            AntiAliasing::Msaa8 => "MSAA8",
+        }
+    }
+
+    /// The choice for a settings file word (any case).
+    pub fn from_key(key: &str) -> Option<AntiAliasing> {
+        Self::ALL
+            .into_iter()
+            .find(|a| a.key().eq_ignore_ascii_case(key.trim()))
+    }
+}
+
+/// Sun shadow quality.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShadowQuality {
+    /// No sun shadows.
+    Off,
+    /// Small maps, a short distance.
+    Low,
+    /// Medium maps and distance.
+    Medium,
+    /// The renderer's full cascades (the default).
+    #[default]
+    High,
+}
+
+impl ShadowQuality {
+    /// Every choice, in the page's order.
+    pub const ALL: [ShadowQuality; 4] = [
+        ShadowQuality::Off,
+        ShadowQuality::Low,
+        ShadowQuality::Medium,
+        ShadowQuality::High,
+    ];
+
+    /// The settings file's and the page's word.
+    pub fn key(self) -> &'static str {
+        match self {
+            ShadowQuality::Off => "Off",
+            ShadowQuality::Low => "Low",
+            ShadowQuality::Medium => "Medium",
+            ShadowQuality::High => "High",
+        }
+    }
+
+    /// The choice for a settings file word (any case).
+    pub fn from_key(key: &str) -> Option<ShadowQuality> {
+        Self::ALL
+            .into_iter()
+            .find(|q| q.key().eq_ignore_ascii_case(key.trim()))
+    }
+}
+
+/// Field of view of the outside cameras, degrees vertical: default, limits.
+pub const FOV_DEFAULT: u32 = 50;
+/// Narrowest outside field of view (degrees vertical).
+pub const FOV_MIN: u32 = 30;
+/// Widest outside field of view (degrees vertical).
+pub const FOV_MAX: u32 = 90;
+/// Render scale limits in percent of the output size per axis.
+pub const RENDER_SCALE_RANGE: (u32, u32) = (50, 200);
+/// Display gamma limits.
+pub const GAMMA_RANGE: (f32, f32) = (0.5, 2.0);
+
+/// OpenSH's own graphics options (ours: graphics settings do not follow the original's;
+/// the assets always load at full quality, so there is no texture option). Saved in
+/// `[Video]` beside the original page's switches; full screen and vertical sync are the
+/// original page's `full_screen` and `vsync`, refined here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphicsOptions {
+    /// What full screen means.
+    pub full_screen_mode: FullScreenMode,
+    /// With vertical sync on: adaptive (late frames shown at once, no stall), where the
+    /// display allows.
+    pub adaptive_vsync: bool,
+    /// Frames per second at most (0 = no cap).
+    pub frame_cap: u32,
+    /// The 3D image's size in percent of the window per axis (the interface stays sharp).
+    pub render_scale: u32,
+    /// Display gamma (1 = as rendered; above 1 brighter dark tones).
+    pub gamma: f32,
+    /// Anti-aliasing.
+    pub anti_aliasing: AntiAliasing,
+    /// Anisotropic filtering of the models' textures: 1 (off), 2, 4, 8, 16.
+    pub anisotropy: u32,
+    /// Sun shadows.
+    pub shadows: ShadowQuality,
+    /// Glare around bright light.
+    pub bloom: bool,
+    /// Field of view of the outside cameras (free, orbit, ship), degrees vertical; the
+    /// optics and the rooms keep the data's.
+    pub fov: u32,
+}
+
+impl Default for GraphicsOptions {
+    fn default() -> Self {
+        GraphicsOptions {
+            full_screen_mode: FullScreenMode::Borderless,
+            adaptive_vsync: false,
+            frame_cap: 0,
+            render_scale: 100,
+            gamma: 1.0,
+            anti_aliasing: AntiAliasing::Msaa4,
+            anisotropy: 16,
+            shadows: ShadowQuality::High,
+            bloom: true,
+            fov: FOV_DEFAULT,
+        }
+    }
+}
+
+impl GraphicsOptions {
+    /// The options in range: scale, gamma, field of view clamped, anisotropy a power of two
+    /// in 1..=16, a frame cap of 0 or 10..=1000.
+    pub fn sanitized(mut self) -> Self {
+        let (lo, hi) = RENDER_SCALE_RANGE;
+        self.render_scale = self.render_scale.clamp(lo, hi);
+        self.gamma = if self.gamma.is_finite() {
+            self.gamma.clamp(GAMMA_RANGE.0, GAMMA_RANGE.1)
+        } else {
+            1.0
+        };
+        self.fov = self.fov.clamp(FOV_MIN, FOV_MAX);
+        let a = self.anisotropy.clamp(1, 16);
+        self.anisotropy = 1 << (31 - a.leading_zeros());
+        if self.frame_cap != 0 {
+            self.frame_cap = self.frame_cap.clamp(10, 1000);
+        }
+        self
     }
 }
 

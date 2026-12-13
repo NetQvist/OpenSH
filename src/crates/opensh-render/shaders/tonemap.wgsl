@@ -50,7 +50,10 @@ const ACES_OUT = mat3x3<f32>(
 );
 
 fn rrt_odt_fit(v: vec3<f32>) -> vec3<f32> {
-    let a = v * (v + 0.0245786) - 0.000090537;
+    // The fit's constant term (−0.000090537) is left out: it cut every input below about
+    // 0.0035 to black, so night hulls and the twilight sky vanished; without it the curve
+    // starts at 0 with the same shape (within 2 % above 0.05).
+    let a = v * (v + 0.0245786);
     let b = v * (0.983729 * v + 0.4329510) + 0.238081;
     return a / b;
 }

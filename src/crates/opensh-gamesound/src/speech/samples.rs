@@ -127,6 +127,44 @@ impl Report {
                 range: RangeClass::Long,
             }));
         }
+        let c = SoundContactView {
+            target: opensh_sim::UnitId(1),
+            bearing: 14f64.to_radians(),
+            class: ContactClass::Warship,
+            speed: opensh_sim::sensors::acoustic::SpeedClass::Fast,
+            closing: true,
+            range: RangeClass::Medium,
+        };
+        for warship in [false, true] {
+            v.push(Self::Hydrophone(HydrophoneReport::Nearest {
+                contact: c,
+                warship,
+            }));
+            v.push(Self::Hydrophone(HydrophoneReport::NoContact { warship }));
+        }
+        v.extend([
+            Self::Hydrophone(HydrophoneReport::Sweeping),
+            Self::Hydrophone(HydrophoneReport::Following(c)),
+            Self::Hydrophone(HydrophoneReport::NowOn(c)),
+            Self::Hydrophone(HydrophoneReport::Lost {
+                class: ContactClass::Merchant,
+                bearing: 0.5,
+            }),
+        ]);
+        {
+            use opensh_sim::fittings::Fitting as F;
+            for f in [F::Aerial, F::Hatches, F::Flag, F::CrewOnDeck] {
+                v.push(Self::Fitting {
+                    fitting: f,
+                    up: true,
+                });
+                v.push(Self::Fitting {
+                    fitting: f,
+                    up: false,
+                });
+                v.push(Self::FittingRefused(f));
+            }
+        }
         v.extend([
             Self::AircraftAttacking,
             Self::AircraftShotDown,

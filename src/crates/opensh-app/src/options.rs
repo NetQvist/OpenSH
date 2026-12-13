@@ -1,7 +1,7 @@
 //! Renderer options from command-line values.
 
 use opensh_render::{
-    BackendChoice, BloomSettings, ContextOptions, RendererOptions, ShadowSettings,
+    BackendChoice, BloomSettings, ContextOptions, GraphicsSettings, RendererOptions, ShadowSettings,
 };
 
 /// Renderer options for the chosen backend and MSAA count (adapter fallback allowed, default
@@ -15,6 +15,7 @@ pub fn renderer_options(backend: BackendChoice, msaa_samples: u32) -> RendererOp
         msaa_samples,
         shadows: ShadowSettings::default(),
         bloom: BloomSettings::default(),
+        graphics: GraphicsSettings::default(),
     }
 }
 

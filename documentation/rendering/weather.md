@@ -80,6 +80,14 @@ during the mission) belong to the simulation; the renderer only draws the curren
   forward lobe around the sun, so fog takes the horizon's colour (observed in screenshots of the original,
   `notes/observed/presentation/storm.md`). Applied to geometry, terrain, the ocean (whose reflected sky is
   already fogged), particles (premultiplied) and the sky (rays out to 200 km).
+- **Haze colour from the data** (`weather::haze_light`): with a water look set
+  (`Renderer::set_water_look`, the game's colour tables by sun height and weather type) the
+  isotropic in-scattered light takes 60 % of the hue of the look's `haze` (the tables'
+  `FogColor`, `notes/formats/env.md`) and at least the brightness of the clear sky 1.5° above
+  the horizon (mean of four azimuths) × the clouds' mean transmittance. The original's horizon
+  shows that colour (pale blue-grey by day, grey under a deck, blue at dusk; observed by an agent
+  playing the original stock game, `notes/observed/presentation/daylight.md`); ours had been grey-white by day and
+  darker than the sea at dusk. Without a water look the physical colour stays.
 - **Clouds**: one 2.5D deck on a sphere shell at the cloud base, ray-intersected per pixel
   (sky) or per reflection (ocean: averaged over the reflected rays' cone, below). Optical depth from the map ×
   kind; opacity 1 − e^−τ, light under it two-stream diffuse transmittance 1 / (1 + 0.1125 τ)
@@ -119,7 +127,7 @@ during the mission) belong to the simulation; the renderer only draws the curren
 | `SPRAY_WIND`, `SPRAY_VISIBILITY_M` | 11 → 25 m/s, 2.5 km | guess |
 | Cloud optical depths, bases | 10/24/60, 1500/700/450 m | physics (typical cumulus, stratus, nimbostratus) |
 | `OVERCAST_TINT` | 0.88, 1.00, 1.32 (linear) | observed in storm screenshots of the original |
-| `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 10⁻³; (1.4, 1.75, 2.5)·10⁻⁵; 4·10⁻⁷ | art direction tuned on observed screenshots of the original below at the auto-exposure limit (`max_ev` 8) |
+| `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 10⁻³; (1.4, 1.75, 2.5)·10⁻⁵; 4·10⁻⁷ | art direction tuned on observed screenshots of the original below at the auto-exposure limit of the time (`max_ev` 8; now 10, `lighting.md`) |
 | `MOON_SUN_RATIO` | 2.1·10⁻⁶ | physics |
 
 ### Cost

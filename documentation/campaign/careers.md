@@ -42,7 +42,8 @@
   `real_campaign_grid_pool_sea`).
 - `radio::RadioSchedule` holds the headquarters messages
   (`data/Campaigns/Campaign/messages_<lang>.txt`) by date, with a probability roll and
-  repeats. Messages are received only while the boat can listen.
+  repeats. Messages are received only while the boat can listen (surfaced or within 1 m of
+  periscope depth) with her radio aerial up (`simulation/fittings.md`).
 - `career::CareerRules` reads `Basic.cfg`: `[RENOWN]`, `[PLAYER_RENOWN]`, `[TIME]
   NbDaysInBase`, `[SUBMARINE<n>]` and `[SUBMARINE_AMMO<n>]` (the torpedo load by year).
 - `career::PatrolTracker` runs the objectives: "Reach grid X", then "Patrol grid X for 24
@@ -134,8 +135,9 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   (4835) for a neutral or own-side ship (the grades are the lines' own comments, *data*;
   when they come is ours). Stock has none of these lines.
 - **Status report** (`StatusReport`, all sets; the radio man's "Send patrol report" and
-  the radio page's "Send Status Report"): sent surfaced ("Report sent!", 4811; submerged
-  "Could not send report!", 4812: *ours*, as the grid request). In the packs headquarters
+  the radio page's "Send Status Report"): sent surfaced with the radio aerial up ("Report
+  sent!", 4811; submerged or the aerial down "Could not send report!", 4812: *ours*, as the
+  grid request; `simulation/fittings.md`). In the packs headquarters
   answers at once (*ours*) by the tonnage of the whole patrol so far (S, the register's OAE
   description; `hq::status_reply`): the line of its tonnage category (4838–4842), below
   20 000 t a rolled acknowledgement (4851–4858, *ours*).

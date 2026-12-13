@@ -80,7 +80,7 @@ impl ExposureSettings {
         mode: ExposureMode::Auto,
         compensation_ev: 0.25,
         min_ev: -4.0,
-        max_ev: 8.0,
+        max_ev: 10.0,
         brighten_speed: 1.0,
         darken_speed: 3.0,
         low_percentile: 0.15,

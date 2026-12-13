@@ -13,7 +13,9 @@ use anyhow::{Context, Result};
 use opensh_formats::ini::{Comments, Ini};
 use opensh_sim::realism::KEYS;
 use opensh_ui::hud::{SpottedKind, SpottingChoice};
-use opensh_ui::settings::{RealismModel, Settings};
+use opensh_ui::settings::{
+    AntiAliasing, FullScreenMode, GraphicsOptions, RealismModel, Settings, ShadowQuality,
+};
 
 /// File name inside the configuration folder.
 pub const FILE_NAME: &str = "settings.ini";
@@ -134,6 +136,7 @@ pub fn to_text(s: &Settings) -> String {
     if let Some((w, h)) = v.resolution {
         out += &format!("Resolution={w}x{h}\n");
     }
+    out += &graphics_text(&v.graphics);
     let a = &s.audio;
     out += &format!(
         "\n[Sound]\nMusic={}\nGeneral={:.3}\nMusicVolume={:.3}\nEffects={:.3}\nSpeech={:.3}\n",
@@ -175,6 +178,73 @@ pub fn to_text(s: &Settings) -> String {
         }
     }
     out
+}
+
+/// The Graphics page's `[Video]` lines (OpenSH's own keys).
+fn graphics_text(g: &GraphicsOptions) -> String {
+    let mode = match g.full_screen_mode {
+        FullScreenMode::Borderless => "Borderless",
+        FullScreenMode::Exclusive => "Exclusive",
+    };
+    format!(
+        "FullScreenMode={mode}\nAdaptiveVSync={}\nFrameCap={}\nRenderScale={}\nGamma={:.2}\n\
+         AntiAliasing={}\nAnisotropy={}\nShadows={}\nBloom={}\nFieldOfView={}\n",
+        flag(g.adaptive_vsync),
+        g.frame_cap,
+        g.render_scale,
+        g.gamma,
+        g.anti_aliasing.key(),
+        g.anisotropy,
+        g.shadows.key(),
+        flag(g.bloom),
+        g.fov
+    )
+}
+
+/// The Graphics page's `[Video]` keys over `g`; missing or malformed ones keep its values.
+fn read_graphics(ini: &Ini, g: &mut GraphicsOptions) {
+    let Some(v) = ini.section("Video") else {
+        return;
+    };
+    let word = |k: &str| v.get(k).map(str::trim).filter(|w| !w.is_empty());
+    match word("FullScreenMode") {
+        Some(w) if w.eq_ignore_ascii_case("Exclusive") => {
+            g.full_screen_mode = FullScreenMode::Exclusive;
+        }
+        Some(w) if w.eq_ignore_ascii_case("Borderless") => {
+            g.full_screen_mode = FullScreenMode::Borderless;
+        }
+        _ => {}
+    }
+    let uint = |k: &str| v.get_i64(k).and_then(|n| u32::try_from(n).ok());
+    if let Some(b) = v.get_bool("AdaptiveVSync") {
+        g.adaptive_vsync = b;
+    }
+    if let Some(n) = uint("FrameCap") {
+        g.frame_cap = n;
+    }
+    if let Some(n) = uint("RenderScale") {
+        g.render_scale = n;
+    }
+    if let Some(x) = v.get_f64("Gamma") {
+        g.gamma = x as f32;
+    }
+    if let Some(a) = word("AntiAliasing").and_then(AntiAliasing::from_key) {
+        g.anti_aliasing = a;
+    }
+    if let Some(n) = uint("Anisotropy") {
+        g.anisotropy = n;
+    }
+    if let Some(q) = word("Shadows").and_then(ShadowQuality::from_key) {
+        g.shadows = q;
+    }
+    if let Some(b) = v.get_bool("Bloom") {
+        g.bloom = b;
+    }
+    if let Some(n) = uint("FieldOfView") {
+        g.fov = n;
+    }
+    *g = g.clone().sanitized();
 }
 
 /// A window size `1280x720` (also `1280 x 720`); `None` when malformed or zero.
@@ -244,6 +314,7 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
     if let Some(r) = ini.get("Video", "Resolution").and_then(parse_resolution) {
         s.video.resolution = Some(r);
     }
+    read_graphics(&ini, &mut s.video.graphics);
     boolean("Sound", "Music", &mut s.audio.music);
     volume("Sound", "General", &mut s.audio.general);
     volume("Sound", "MusicVolume", &mut s.audio.music_volume);
@@ -327,6 +398,31 @@ mod tests {
             ..args.clone()
         };
         assert_eq!(given.window_size(Some((1600, 900))), (1280, 720));
+    }
+
+    #[test]
+    fn graphics_options_round_trip_and_clamp() {
+        let mut s = Settings::default();
+        let g = &mut s.video.graphics;
+        g.full_screen_mode = FullScreenMode::Exclusive;
+        g.adaptive_vsync = true;
+        g.frame_cap = 75;
+        g.render_scale = 150;
+        g.gamma = 1.25;
+        g.anti_aliasing = AntiAliasing::Fxaa;
+        g.anisotropy = 4;
+        g.shadows = ShadowQuality::Low;
+        g.bloom = false;
+        g.fov = 70;
+        let back = from_text(to_text(&s).as_bytes(), Settings::default());
+        assert_eq!(back.video.graphics, s.video.graphics);
+        let odd = from_text(
+            b"[Video]\nRenderScale=900\nAnisotropy=12\nAntiAliasing=SSAA\nFieldOfView=5\n",
+            Settings::default(),
+        );
+        let g = &odd.video.graphics;
+        assert_eq!((g.render_scale, g.anisotropy, g.fov), (200, 8, 30));
+        assert_eq!(g.anti_aliasing, AntiAliasing::Msaa4);
     }
 
     #[test]

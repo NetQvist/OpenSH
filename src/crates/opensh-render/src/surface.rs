@@ -10,6 +10,8 @@ use crate::context::GpuContext;
 pub struct WindowSurface {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    /// The present modes the adapter offers for this surface.
+    modes: Vec<wgpu::PresentMode>,
 }
 
 impl WindowSurface {
@@ -42,8 +44,48 @@ impl WindowSurface {
         config.format = format;
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&ctx.device, &config);
-        tracing::info!("window surface: {format:?}, {width}x{height}");
-        Ok(Self { surface, config })
+        tracing::info!(
+            "window surface: {format:?}, {width}x{height}, present modes {:?}",
+            caps.present_modes
+        );
+        Ok(Self {
+            surface,
+            config,
+            modes: caps.present_modes,
+        })
+    }
+
+    /// The present modes the adapter offers for this surface (`Fifo` always; `FifoRelaxed`
+    /// is adaptive vsync, `Mailbox` and `Immediate` present without waiting).
+    pub fn present_modes(&self) -> &[wgpu::PresentMode] {
+        &self.modes
+    }
+
+    /// The present mode in use.
+    pub fn present_mode(&self) -> wgpu::PresentMode {
+        self.config.present_mode
+    }
+
+    /// Sets the present mode; one the surface lacks falls back (`FifoRelaxed` to `Fifo`,
+    /// the others to `AutoNoVsync`). Returns the mode set.
+    pub fn set_present_mode(
+        &mut self,
+        renderer: &crate::Renderer,
+        mode: wgpu::PresentMode,
+    ) -> wgpu::PresentMode {
+        use wgpu::PresentMode as P;
+        let mode = match mode {
+            P::AutoVsync | P::AutoNoVsync => mode,
+            m if self.modes.contains(&m) => m,
+            P::FifoRelaxed => P::Fifo,
+            _ => P::AutoNoVsync,
+        };
+        if self.config.present_mode != mode {
+            self.config.present_mode = mode;
+            self.surface
+                .configure(&renderer.context().device, &self.config);
+        }
+        mode
     }
 
     /// Vertical synchronisation on (waits for the display) or off (presents at once where the
@@ -54,11 +96,34 @@ impl WindowSurface {
         } else {
             wgpu::PresentMode::AutoNoVsync
         };
-        if self.config.present_mode != mode {
-            self.config.present_mode = mode;
-            self.surface
-                .configure(&renderer.context().device, &self.config);
+        self.set_present_mode(renderer, mode);
+    }
+
+    /// Sets vertical sync (`Adaptive` falls back to `On` where the surface lacks it);
+    /// returns what is in effect.
+    pub fn set_vsync_mode(
+        &mut self,
+        renderer: &crate::Renderer,
+        vsync: crate::VSync,
+    ) -> crate::VSync {
+        use crate::VSync as V;
+        let mode = match vsync {
+            V::Off => wgpu::PresentMode::AutoNoVsync,
+            V::On => wgpu::PresentMode::AutoVsync,
+            V::Adaptive => wgpu::PresentMode::FifoRelaxed,
+        };
+        match self.set_present_mode(renderer, mode) {
+            wgpu::PresentMode::FifoRelaxed => V::Adaptive,
+            wgpu::PresentMode::AutoNoVsync
+            | wgpu::PresentMode::Immediate
+            | wgpu::PresentMode::Mailbox => V::Off,
+            _ => V::On,
         }
+    }
+
+    /// `true` when the surface offers adaptive vertical sync.
+    pub fn supports_adaptive_vsync(&self) -> bool {
+        self.modes.contains(&wgpu::PresentMode::FifoRelaxed)
     }
 
     /// Reconfigures for a new size (ignored while either side is zero, e.g. minimised).

@@ -13,13 +13,20 @@
 //! rig of its gun (`world::guns::mount_rig`), the fitted ones to the rig on their own
 //! position. Mounts without a muzzle are listed.
 //!
+//! Land sites (`real_muzzles_every_land_gun_has_a_rig`): every class under `data/Land`
+//! with each `Loadout` of its `.eqp`, assembled as the game draws it
+//! (`opensh::land::site_model`), has a rig with muzzles for every gun the simulation gives
+//! the site (`GunLibrary::unit_guns`), found as the game finds it (`world::guns::site_rig`),
+//! and those rigs pass the checks above. Mounts beyond the model's mount points for their
+//! gun are listed (fallbacks).
+//!
 //! `cargo test -p opensh --release --test it -- --ignored real_muzzles --nocapture`
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
-use opensh::world::guns::{GunRig, MountTarget, mount_rig};
+use opensh::world::guns::{GunRig, MountTarget, SiteMount, mount_rig, site_rig};
 use opensh_assets::unit::EquipmentEntry;
 use opensh_assets::{AssetCache, Model, UnitOptions, load_unit};
 use opensh_formats::ini::{Comments, Ini};
@@ -545,4 +552,145 @@ fn real_muzzles_every_gun_fires_from_its_barrels() {
         failed += problems;
     }
     assert_eq!(failed, 0, "gun mounts with problems");
+}
+
+/// The `Loadout` labels of a land class's `.eqp` (and the base set, `None`).
+fn loadouts(vfs: &Vfs, path: &str) -> Vec<Option<String>> {
+    let mut out = vec![None];
+    let eqp = format!("{}.eqp", path.trim_end_matches(".dat"));
+    if let Ok(b) = vfs.read(&eqp) {
+        let ini = Ini::parse(&b, Comments::Inline);
+        for sec in &ini.sections {
+            if let Some(l) = sec.get("Loadout").map(str::trim).filter(|l| !l.is_empty())
+                && !out
+                    .iter()
+                    .flatten()
+                    .any(|o: &String| o.eq_ignore_ascii_case(l))
+            {
+                out.push(Some(l.to_string()));
+            }
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+struct LandTally {
+    /// Class, loadout and date combinations with guns that fire.
+    armed: usize,
+    /// Gun kinds rigged.
+    kinds: BTreeSet<String>,
+    /// Guns without a library entry (laid with a stand-in's table).
+    unlisted: BTreeSet<String>,
+    /// The checks of `check_model`.
+    t: Tally,
+}
+
+fn check_land_set(vfs: &Vfs) -> LandTally {
+    let lib = GunLibrary::load(vfs);
+    let mut cache = AssetCache::new();
+    let mut out = LandTally::default();
+    let paths: Vec<String> = unit_paths(vfs)
+        .into_iter()
+        .filter(|p| p.starts_with("data/Land/"))
+        .collect();
+    for path in &paths {
+        let class = path.rsplit('/').next().unwrap_or(path).to_string();
+        for loadout in loadouts(vfs, path) {
+            let mut seen: BTreeSet<Vec<String>> = BTreeSet::new();
+            for date in DATES {
+                let guns = lib.unit_guns(vfs, path, date, loadout.as_deref());
+                let firing: Vec<&Arc<GunParams>> = guns.iter().filter(|g| g.fires()).collect();
+                let names: Vec<String> = guns.iter().map(|g| g.name.to_lowercase()).collect();
+                if firing.is_empty() || !seen.insert(names) {
+                    continue;
+                }
+                out.armed += 1;
+                let what = format!("{class} {loadout:?} {date}");
+                let site = opensh_sim::land::LandSiteView {
+                    model: path.clone(),
+                    loadout: loadout.clone(),
+                    ..Default::default()
+                };
+                let m = match opensh::land::site_model(vfs, &mut cache, &site, Some(date)) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        out.t
+                            .problem(&class, "model does not load", format!("{what}: {e:#}"));
+                        continue;
+                    }
+                };
+                check_model(&m, &lib, &guns, &what, false, &mut out.t);
+                let rigs = GunRig::of(&m, &[]);
+                let mounts: Vec<SiteMount> = guns
+                    .iter()
+                    .map(|g| SiteMount {
+                        site: 0,
+                        gun: g.clone(),
+                        target: None,
+                    })
+                    .collect();
+                for (k, g) in guns.iter().enumerate() {
+                    if !g.fires() {
+                        continue;
+                    }
+                    if !lib.guns.contains_key(&g.name.to_ascii_lowercase()) {
+                        out.unlisted.insert(g.name.clone());
+                    }
+                    match site_rig(&rigs, &mounts, 0, k as u8) {
+                        Some(i) if rigs[i].muzzle_count() > 0 => {
+                            out.kinds.insert(g.name.to_ascii_lowercase());
+                        }
+                        Some(_) => {
+                            out.t
+                                .problem(&g.name, "land rig without a muzzle", what.clone())
+                        }
+                        // More mounts of a gun than the model has mount points for it
+                        // (an `.eqp` entry on a point the model lacks, as for ships):
+                        // listed; the flash stays at the site's firing point.
+                        None if rigs.iter().any(|r| r.name.eq_ignore_ascii_case(&g.name)) => {
+                            out.t.fell_back(&g.name, format!("{what}: gun {k}"))
+                        }
+                        None => out
+                            .t
+                            .problem(&g.name, "land gun without a rig", what.clone()),
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "needs OPENSH_DATA / OPENSH_DATA_OAE / OPENSH_DATA_GWX"]
+fn real_muzzles_every_land_gun_has_a_rig() {
+    let results = par_sets(|set, vfs| (set, check_land_set(vfs)));
+    let mut failed = 0;
+    for (set, l) in &results {
+        let problems: usize = l.t.problems.values().map(|v| v.0).sum();
+        println!(
+            "{set}: {} armed land class/loadout/date combinations, {} gun kinds rigged ({}), \
+             {} turret placements ({} firing), {} without a library entry {:?}, {problems} problems",
+            l.armed,
+            l.kinds.len(),
+            l.kinds.iter().cloned().collect::<Vec<_>>().join(", "),
+            l.t.mounts,
+            l.t.firing,
+            l.unlisted.len(),
+            l.unlisted
+        );
+        for (gun, (n, e)) in &l.t.fallback {
+            println!("  {set} fallback {gun} x{n} (e.g. {e})");
+        }
+        for (p, (n, e)) in &l.t.notes {
+            println!("  {set} note {p} x{n} (e.g. {e})");
+        }
+        for (p, (n, e)) in &l.t.problems {
+            println!("  {set} {p} x{n} (e.g. {e})");
+        }
+        assert!(l.armed > 0, "{set}: no armed land class");
+        failed += problems;
+    }
+    assert_eq!(failed, 0, "land guns with problems");
 }

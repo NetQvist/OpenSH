@@ -52,7 +52,7 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
 
 ### The original HUD (`game_hud.rs`)
 - **Model.** Each frame `game_hud::model` fills the `HudModel` from the newest snapshot:
-  clock (UTC, like the log; whether the original shows zone time is not known), compression
+  clock (the mission clock, like the log: a mission file's zone time, `session::MissionInfo::time_at`; the sun and moon use UTC, `julian_at`), compression
   (red when the achieved rate is below 90 % of the requested one or paused), heading,
   ordered course, speed and ordered speed in knots, telegraph (the order handle at once,
   the answering needle at the crew's answer: `PlayerView.answered_telegraph`), rudder and
@@ -112,7 +112,10 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   recognition manual, stations, time compression, pause, periscope up/down, map tools by
   name (zoom, ruler, compass, protractor, eraser, mark, course, speed). Officer orders:
   raise/lower snorkel (`Command::Snorkel`), knuckles (hard rudder), return to course,
-  fire torpedo, the target-nearest orders (lock), the sound man's sweeps (a ping), the
+  fire torpedo, the target-nearest orders (lock), the sound man's sweeps (a ping), his
+  hydrophone orders "Report on nearest (warship) contact", "Follow nearest sound (warship)
+  contact", "Normal sweep" and "Repeat last report" (`GameOp::Sonar`,
+  `opensh::sonar_watch`, `game/controls.md`), the
   radio man's "Send weather report" (`GameOp::WeatherReport`: the weather here in the data's
   summary and, on a career patrol, `PatrolRequest::WeatherReport` with headquarters' reply,
   else the radio log's line; `simulation/sensors.md` Weather); the chief's report
@@ -124,7 +127,10 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   from the radio room" below); the weapons officer's target and solution orders
   (`GameOp::OfficerSolution`: lock and send his estimate; refused with a log line under
   the realism switch `NoWeaponOfficerAssist`, string 2356); the others log "Not available
-  in OpenSH yet".
+  in OpenSH yet". Stations-column buttons that are not stations (OAE's "DF Antenna Up /
+  Down", "Flag Up / Down": `Command::Fitting`, `simulation/fittings.md`; "Radar Up / Down":
+  a continuous sweep / radar off) do their order; the others ("UZO Up / Down") log "Not
+  available in OpenSH yet".
 - **Requests from the radio room** (`Game::patrol_request`): the radio man's "Report"
   menu is what the layouts offer (the "Request" and "Radio" buttons have no menu in any
   set; the strings 2910–2913, air reconnaissance, air strike, supply, escort to base,
@@ -216,7 +222,7 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
 
 ### The interim text HUD (`--overlay-hud`)
 
-Plain overlay text (ADR 0008's styled UI comes later): mission UTC time and elapsed time,
+Plain overlay text (ADR 0008's styled UI comes later): mission clock time and elapsed time,
 compression (or PAUSED, or the achieved rate when lower), speed in knots, heading, ordered
 course, rudder, depth and ordered depth, telegraph, tubes (`>` marks the selected one;
 ready / reload seconds / empty) with the torpedo settings, up to four contacts (bearing and

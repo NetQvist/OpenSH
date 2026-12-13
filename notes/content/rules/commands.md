@@ -136,6 +136,28 @@ running rig/secure, hydrophone volume, sonar ping, radar controls.
   periscope, `GoBack` of the interior cameras points to `Command_room_free_camera`, more `MnID`s.
 - GWX: 297 sections (9 new: the officer `_end` commands, `Rise_UZO`/`Lower_whole_UZO`, `Request_New_grid`),
   22 key differences, plus `Commands_fr.cfg` and a German file; Ctrl+C `Get_depth_under_sub_keel`.
+- **The packs' officer keys** (Confirmed for the bindings, read from the files): both packs put
+  Shift (`Cs`) and Ctrl (`Cc`) with one letter on each officer's root command and its `_end`.
+  OAE comments them after the key: `Maneuver_officer` Shift+H "open hatches" / `_end` Ctrl+H
+  "close hatches", `Navigation_officer` Shift+D "crew on deck" / Ctrl+D "crew off deck",
+  `Weapons_officer` Shift+F "raise flags" / Ctrl+F "lower flags", `Watch_officer` Shift+U
+  "UZO to bridge" / Ctrl+U "UZO from bridge"; `Radio_operator` Shift+V / Ctrl+V and
+  `Sonar_operator` Shift+O / Ctrl+O have no comment. GWX, without comments: `Maneuver_officer`
+  D, `Navigation_officer` U, `Weapons_officer` H, `Watch_officer` F, `Radio_operator` V,
+  `Sonar_operator` O: the same six letters on the same six commands in another order
+  (Likely the same functions by letter; GWX's file gives no meaning). In both packs Shift+O /
+  Ctrl+O also sit on `Rise_whole_obs_periscope` / `Lower_whole_obs_periscope`, GWX's Shift+U /
+  Ctrl+U on `Rise_UZO` / `Lower_whole_UZO`. OAE's layout has stations-column buttons "DF
+  Antenna Up / Down", "Flag Up / Down", "UZO Up / Down", "Radar Up / Down" whose item ids are
+  the `MnID`s of those officer commands and of the radar commands. The OAE documentation
+  (register, ADR 0020) names Shift/Ctrl+V the D/F aerial up / down.
+- **Hydrophone operator** (ids 480–486): OAE binds `Hydrophone_normal_sweep` Shift+S,
+  `Follow_nearest_sound_contact` Shift+C, `Follow_nearest_warship_sound_contact` Shift+W;
+  stock and GWX bind none (menu only). Their answers are menu strings 4900 "Sweeping!",
+  4912 / 4922 the nearest (warship) contact, 4913 / 4923 none, 4919 "Following contact …",
+  4920 "… now on Bearing …", 4921 "… lost on Bearing …" (each set; the packs word 4912 and
+  4922 a little differently). `Toggle_TDC_autoupdate`: OAE Ctrl+T; GWX's key is commented out;
+  stock none.
 
 ## Which file and the mouse flags
 - The file's language: the settings file the original writes for the player (a `main.cfg`

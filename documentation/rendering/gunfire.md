@@ -63,7 +63,12 @@ barrel and along its bore (`World::muzzle`, `rendering/moving-parts.md`, "Gun mo
 the deck gun's flash at its barrel tip on the casing, the flak's at theirs, a ship's turret
 barrels in turn); placed once, its smoke stays where the shot was fired. A unit without a
 rigged gun (aircraft, a model not loaded) keeps the simulation's point and the direction
-to the target. A drawn round starts at its shot's placed muzzle. Each of `state.guns.shells` still in flight (`fired` <= now <
+to the target. Land sites fire the same way: `LandGunFired { site, gun, .. }` starts a
+flash (the calibre from the site's gun: its bore, else its name and role) that
+`place_flashes` moves to the muzzle of the site's posed gun (`World::site_muzzle`); the
+tracker keys flashes and rounds by `Shooter` (a unit or a site) and mount. A drawn round
+starts at its shot's placed muzzle; `state.land.shells` are drawn as the ships' rounds
+(from the site to where they fall, light flak with tracers). Each of `state.guns.shells` still in flight (`fired` <= now <
 `impact`) -> `ShellVisual` with `tracer = true` for light flak (every 3rd round) and false
 for the deck gun. `ShellHit` -> `Burst::Hit` on a hull or aircraft; a miss on the sea ->
 `Burst::Splash` at the sea surface (add the wave height) at the impact time; `ShellBurst {

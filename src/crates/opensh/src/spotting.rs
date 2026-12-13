@@ -627,6 +627,7 @@ mod tests {
             weather: None,
             hazards: Default::default(),
             land: Vec::new(),
+            clock_shift_s: 0,
         };
         assert_eq!(GunGate::of(&at(depths.keel), &combat), BOTH);
         assert_eq!(

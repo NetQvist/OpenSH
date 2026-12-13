@@ -293,6 +293,9 @@ impl Game {
             let gate = crate::spotting::GunGate::of(&p.snapshot, &p.combat);
             spotted.extend(self.spotting.on_events(&p.events, &p.snapshot, gate));
             self.log.observe(&p.snapshot);
+            if let Some(r) = self.sonar.observe(&p.snapshot) {
+                self.log.report(p.snapshot.tick, r);
+            }
             self.scene.effects.on_events(&p.events);
             self.scene.effects.observe(&p.snapshot);
             self.scene.ships.on_events(&p.events);
@@ -335,6 +338,7 @@ impl Game {
                     sound.set_weather(wind, precip);
                 }
             }
+            self.follow_debug_clock(&p.snapshot);
             self.link.compression = p.compression;
             self.link.effective = p.effective;
             self.link.paused = p.paused;

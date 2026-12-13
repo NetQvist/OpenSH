@@ -26,6 +26,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--menu-script "<steps>"` | headless: drive the menus first (see "Front end"); a launched mission then runs for `--seconds`/`--ticks` (alone: 0 ticks) |
 | `--config <file>` | the user settings file (see "Settings file"); headless runs read one only when given |
 | `--campaign`, `--date <YYYY-MM-DD[THH:MM]>`, `--at <lat>N\|S,<lon>E\|W`, `--boat <class>`, `--radius-km <km>` | campaign patrol (see "Campaign patrol"): start time (default 1941-06-01T12:00), position (default 47.5N,5W), boat class (default `SSTypeVIIC`), traffic radius (default 200 km) |
+| `--debug` | window: allow the debug panel of weather and time (Ctrl+F9; `debug-panel.md`) |
 | `--markers` | show the debug marker poles over torpedoes and dived boats (window: Shift+F12) |
 | `--perf-overlay` | show the performance overlay (window: Ctrl+Shift+F12 toggles it; headless: drawn over the `--screenshot` after 30 timed frames of it); see "Performance overlay" |
 | `--perf-log <file.csv>` | window: write one CSV row of timings per frame (a path outside the repository); see "Performance overlay" |
@@ -50,7 +51,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--audio device\|off\|offline:<file.wav>` | sound output: the device (window default), none (headless default), or headless: the run's sound rendered at simulation pace into a WAV file (48 kHz stereo, never into a data root) |
 | `--mute`, `--volume`, `--sfx-volume`, `--ambience-volume`, `--speech-volume`, `--music-volume` | master off; master, effects, ambience, voice and music volumes 0..1 (default 1; in a window the settings file's, the flags given on top) |
 
-The state dump (stdout; logs go to stderr) lists the tick and UTC time, every unit
+The state dump (stdout; logs go to stderr) lists the tick and the mission clock (`UTC`, or a mission file's zone such as `UTC-1`), every unit
 (position, heading, speed in knots, reference-point depth, integrity), the player's helm
 (with keel depth) and tubes, contacts and the event log, one item per line with fixed
 formatting, so runs can be compared as text.

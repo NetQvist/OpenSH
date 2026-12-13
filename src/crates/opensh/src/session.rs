@@ -24,10 +24,13 @@ use opensh_gamesound::events::EventLog;
 /// What the game needs to know about the mission besides the simulation state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MissionInfo {
-    /// Mission start (UTC).
+    /// Mission start by the mission clock (the HUD clock): UTC + [`Self::clock_offset_h`].
     pub start: UtcDateTime,
     /// Latitude and longitude (degrees) of the mission frame's origin.
     pub origin_lat_lon: (f64, f64),
+    /// Hours the mission clock runs ahead of UTC (a mission file's nautical time zone,
+    /// `opensh_sim::mission::clock_zone_hours`; 0 for built-in scenarios and patrols).
+    pub clock_offset_h: i32,
 }
 
 /// The periscope a view `mode` looks through (the attack periscope for any other mode).
@@ -49,24 +52,39 @@ pub fn periscope_camera_height(p: &PlayerView, mode: crate::view::ViewMode) -> f
 impl MissionInfo {
     /// From a loaded scenario.
     pub fn of(scenario: &Scenario) -> Result<Self> {
-        let (y, mo, d, h, mi, s) = scenario.start_utc;
+        let (y, mo, d, h, mi, s) =
+            opensh_sim::mission::shift_hours(scenario.start_utc, scenario.clock_offset_h);
         let narrow = |v: u32| u8::try_from(v).unwrap_or(u8::MAX);
         let start = UtcDateTime::new(y, narrow(mo), narrow(d), narrow(h), narrow(mi), s as f64)
             .ok_or_else(|| anyhow!("invalid mission start {:?}", scenario.start_utc))?;
         Ok(Self {
             start,
             origin_lat_lon: scenario.origin_lat_lon,
+            clock_offset_h: scenario.clock_offset_h,
         })
     }
 
-    /// The UTC time `seconds` after the start.
+    /// The mission clock (the HUD's, the log's) `seconds` after the start.
     pub fn time_at(&self, seconds: f64) -> UtcDateTime {
-        self.julian_at(seconds).to_utc()
+        self.start
+            .julian_day()
+            .add_seconds(seconds.floor() as i64)
+            .to_utc()
     }
 
-    /// The Julian Day `seconds` after the start.
+    /// The Julian Day (UT, for the sun and moon) `seconds` after the start.
     pub fn julian_at(&self, seconds: f64) -> JulianDay {
-        self.start.julian_day().add_seconds(seconds.floor() as i64)
+        self.start
+            .julian_day()
+            .add_seconds(seconds.floor() as i64 - i64::from(self.clock_offset_h) * 3600)
+    }
+
+    /// The clock's label in the state dump: `UTC`, or `UTC-1` for a zone's local time.
+    pub fn clock_label(&self) -> String {
+        match self.clock_offset_h {
+            0 => "UTC".to_string(),
+            h => format!("UTC{h:+}"),
+        }
     }
 
     /// The start date as `YYYYMMDD` (for unit equipment dates).
@@ -508,10 +526,11 @@ pub fn dump(snap: &Snapshot, info: &MissionInfo, log: &EventLog) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "tick {} ({} s), {} UTC",
+        "tick {} ({} s), {} {}",
         snap.tick.0,
         seconds,
-        format_utc(&info.time_at(seconds))
+        format_utc(&info.time_at(seconds)),
+        info.clock_label()
     );
     for u in snap.units.iter().filter(|u| !u.removed) {
         let kind = match u.kind {
@@ -613,8 +632,20 @@ mod tests {
         let info = MissionInfo {
             start: UtcDateTime::new(1941, 6, 1, 23, 59, 0.0).unwrap(),
             origin_lat_lon: (50.0, -20.0),
+            clock_offset_h: 0,
         };
         assert_eq!(format_utc(&info.time_at(90.0)), "1941-06-02 00:00:30");
+        // A zone clock: the HUD shows the local time, the sky gets UTC an hour later.
+        let local = MissionInfo {
+            clock_offset_h: -1,
+            ..info
+        };
+        assert_eq!(format_utc(&local.time_at(90.0)), "1941-06-02 00:00:30");
+        assert_eq!(
+            format_utc(&local.julian_at(90.0).to_utc()),
+            "1941-06-02 01:00:30"
+        );
+        assert_eq!(local.clock_label(), "UTC-1");
         assert_eq!(format_elapsed(3725.9), "1:02:05");
         assert_eq!(info.date_yyyymmdd(), 19410601);
     }

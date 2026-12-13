@@ -19,9 +19,12 @@ never from how the packs patch the original program.
   (`open-values.md`); missing: portraits of petty officers and seamen (the data has officer faces only), the
   wound badge (no rule), the barracks and personnel pages not checked against the
   original's.
-- **Keys:** only commands OpenSH implements follow the data's table (hydrophone operator,
-  aerials, hatches, flags, camera zoom steps and TDC auto-update keys have no function).
-- **Settings:** no menu for the window size (`[Video] Resolution` in the file only).
+- **Keys:** only commands OpenSH implements follow the data's table (camera zoom steps have
+  no function). The fittings' keys (aerial, hatches, flag, crew on deck) work by rules of
+  our own and the boat's model does not show them (`simulation/fittings.md`).
+- **Settings:** the Graphics page has no temporal AA, upscalers, motion blur or HDR output
+  (`rendering/graphics.md`, "Not built"); the MSAA count changes only on restart; a custom
+  frame cap is set in the file only (`FrameCap`).
 - **Campaign world** (`campaign/living-world.md`, "The living world"; air patrols, shore batteries and
   flak, contact reports, intercept orders with packs, U-tanker and port resupply, other
   boats attacking, ending a patrol at a port, the career requests): the end-of-patrol
@@ -43,11 +46,13 @@ never from how the packs patch the original program.
 - Sensor factors (`simulation/sensor-factors.md`): the moon light multiplier (the drawn
   moonlight) and the night fog distances by moon phase (the drawn fog) are not applied.
 - Career: Far East (Monsun) relies on the data only.
-- Interface: the pack's hydrophone (Shift+S/C/W) and radio aerial (Shift+V, Ctrl+V) keys
-  (no such functions); Shift+N and Shift+M are fixed keys (not in its keyboard file).
+- Interface: Shift+N and Shift+M are fixed keys (not in its keyboard file); the victory
+  pennants its documentation puts on Shift+K are not built (its keyboard file binds Shift+K
+  to the flak's "update target").
 
 ## GWX (on top of the shared gaps)
-- The pack's officer keys (Shift/Ctrl with D, H, F, V, O; no such functions).
+- The pack's officer keys (Shift/Ctrl with D, H, F, V) are read as OAE's (crew on deck,
+  hatches, flag, aerial; Likely), not confirmed by the pack's file or documentation.
 - Partial: the push of near depth charges has a guessed size.
 - Interface and content: the pack's launcher and
   options selector (optional mods need layers added by hand); some naval-grid squares guessed.

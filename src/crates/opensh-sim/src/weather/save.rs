@@ -54,6 +54,7 @@ opensh_save::persist_struct!(DynamicWeather {
     applied,
     last_update,
     field,
+    held [if_saved],
 });
 
 /// The field's state. Saves from before weather by position lack it: loading keeps the

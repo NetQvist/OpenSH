@@ -480,7 +480,7 @@ impl Game {
             // is not bound beyond its frame) and the F1 list.
             self.hud.buttons.clear();
             let own_book = self.attack.book.open && !self.book_page_bound();
-            if own_book || self.hud.help {
+            if own_book || self.hud.help || self.debug.open {
                 let mut c = opensh_render::overlay::OverlayCanvas::new(w, h);
                 if own_book {
                     self.attack.book.prepare(vfs);
@@ -504,6 +504,7 @@ impl Game {
                 if self.hud.help {
                     hud::draw_help(&mut c, 2, (f64::from(h) * 0.83) as i32);
                 }
+                self.draw_debug_panel(&mut c, snap);
                 renderer.set_overlay(Some(c.image()));
             } else {
                 renderer.set_overlay(None);
@@ -587,6 +588,7 @@ impl Game {
             self.hud.crew_buttons = drawn.crew_buttons;
             drawn.image
         };
+        let image = self.with_debug_panel(image, snap);
         renderer.set_overlay(Some(&image));
         self.hud.drawn = Some(now);
         // Chart cells still loading: draw again on the next frame.

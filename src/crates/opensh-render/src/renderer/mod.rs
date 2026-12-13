@@ -23,6 +23,7 @@ use crate::gpu::{
     EffectsUniforms, ExposureUniforms, FrameUniforms, InstanceRaw, MaterialUniforms,
     TonemapUniforms, interleave,
 };
+use crate::graphics::GraphicsSettings;
 use crate::handle::{Handle, Slots};
 use crate::hullwater::{self, HullWaterFrame, HullWaterState};
 use crate::interior::{InteriorFrame, InteriorMode};
@@ -30,6 +31,7 @@ use crate::launch::{self, LaunchFrame, LaunchState};
 use crate::mipmap;
 use crate::ocean::{OceanFrame, OceanSettings, WaterLook};
 use crate::pass::bloom::BloomPass;
+use crate::pass::compose::{ComposeInputs, ComposePass};
 use crate::pass::effects::EffectsPass;
 use crate::pass::exposure::ExposurePass;
 use crate::pass::forward::ForwardPass;
@@ -58,6 +60,7 @@ use crate::weather::{
 };
 
 mod frame;
+mod graphics;
 mod inputs;
 mod layers;
 mod output;
@@ -104,13 +107,16 @@ pub const MAX_OUTPUT_SIZE: u32 = 16384;
 pub struct RendererOptions {
     /// Adapter/backend selection.
     pub context: ContextOptions,
-    /// MSAA sample count: 1 or 4 (4 is used only if the adapter supports it for the HDR and
-    /// depth formats; otherwise 1 with a warning).
+    /// MSAA sample count: 1, 2, 4 or 8 (used only if the adapter supports it for the HDR
+    /// and depth formats; otherwise the next lower supported count with a warning). Fixed
+    /// for the renderer's life: the 3D pipelines are built for it.
     pub msaa_samples: u32,
     /// Sun shadow quality (change later with [`Renderer::set_shadow_settings`]).
     pub shadows: ShadowSettings,
     /// Bloom (change later with [`Renderer::set_bloom_settings`]).
     pub bloom: BloomSettings,
+    /// Display quality (change later with [`Renderer::set_graphics`]).
+    pub graphics: GraphicsSettings,
 }
 
 impl Default for RendererOptions {
@@ -120,6 +126,7 @@ impl Default for RendererOptions {
             msaa_samples: 4,
             shadows: ShadowSettings::default(),
             bloom: BloomSettings::default(),
+            graphics: GraphicsSettings::default(),
         }
     }
 }
@@ -267,6 +274,10 @@ pub struct Renderer {
     bloom_pass: BloomPass,
     exposure_pass: ExposurePass,
     tonemap: TonemapPass,
+    /// FXAA, render scale, gamma and the layers when the display settings need it.
+    compose: ComposePass,
+    /// Display quality ([`Self::set_graphics`]), sanitized.
+    graphics: GraphicsSettings,
     /// The 2D interface layer ([`Self::set_ui`]).
     ui: Ui2dPass,
     ocean: OceanPass,
@@ -333,7 +344,11 @@ fn supports_samples(adapter: &wgpu::Adapter, format: wgpu::TextureFormat, n: u32
         .sample_count_supported(n)
 }
 
-fn create_sampler(device: &wgpu::Device, mode: wgpu::AddressMode) -> wgpu::Sampler {
+fn create_sampler(
+    device: &wgpu::Device,
+    mode: wgpu::AddressMode,
+    anisotropy: u16,
+) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("material sampler"),
         address_mode_u: mode,
@@ -342,7 +357,7 @@ fn create_sampler(device: &wgpu::Device, mode: wgpu::AddressMode) -> wgpu::Sampl
         mag_filter: wgpu::FilterMode::Linear,
         min_filter: wgpu::FilterMode::Linear,
         mipmap_filter: wgpu::MipmapFilterMode::Linear,
-        anisotropy_clamp: 16,
+        anisotropy_clamp: anisotropy,
         ..Default::default()
     })
 }
@@ -352,14 +367,16 @@ impl Renderer {
     pub fn new(options: RendererOptions) -> Result<Self, RenderError> {
         let ctx = GpuContext::new(options.context)?;
         let device = &ctx.device;
-        let mut samples = options.msaa_samples.max(1);
-        if samples > 1
-            && !(supports_samples(&ctx.adapter, HDR_FORMAT, samples)
-                && supports_samples(&ctx.adapter, DEPTH_FORMAT, samples))
-        {
-            tracing::warn!("MSAA {samples}x not supported for the HDR target; using 1x");
-            samples = 1;
+        let wanted = options.msaa_samples.clamp(1, 8).next_power_of_two();
+        let samples = Self::supported_msaa(&ctx.adapter)
+            .into_iter()
+            .rev()
+            .find(|&n| n <= wanted)
+            .unwrap_or(1);
+        if samples != wanted {
+            tracing::warn!("MSAA {wanted}x not supported for the HDR target; using {samples}x");
         }
+        let graphics = options.graphics.sanitized();
         let forward = ForwardPass::new(device, samples);
         let shadow = ShadowPass::new(device, forward.material_layout(), options.shadows);
         let bloom_pass = BloomPass::new(device);
@@ -376,7 +393,7 @@ impl Renderer {
         let effects_pass = EffectsPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let precip = PrecipPass::new(device, forward.frame_layout(), samples);
         let cloud_view = Self::upload_data_texture_view(&ctx, &cloud_map(None, None));
-        let cloud_sampler = create_sampler(device, wgpu::AddressMode::Repeat);
+        let cloud_sampler = create_sampler(device, wgpu::AddressMode::Repeat, 16);
 
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame uniforms"),
@@ -394,8 +411,10 @@ impl Renderer {
             (&cloud_view, &cloud_sampler),
         );
         let instance_buffer = Self::create_instance_buffer(device, 256);
-        let sampler_repeat = create_sampler(device, wgpu::AddressMode::Repeat);
-        let sampler_clamp = create_sampler(device, wgpu::AddressMode::ClampToEdge);
+        let sampler_repeat = create_sampler(device, wgpu::AddressMode::Repeat, graphics.anisotropy);
+        let sampler_clamp =
+            create_sampler(device, wgpu::AddressMode::ClampToEdge, graphics.anisotropy);
+        let compose = ComposePass::new(device);
         let overlay = Self::create_overlay_texture(device, 1, 1);
         let overlay_view = overlay.create_view(&Default::default());
 
@@ -409,6 +428,8 @@ impl Renderer {
             bloom_pass,
             exposure_pass,
             tonemap,
+            compose,
+            graphics,
             ui,
             ocean,
             terrain,
@@ -498,6 +519,28 @@ impl Renderer {
     /// MSAA sample count actually used.
     pub fn msaa_samples(&self) -> u32 {
         self.samples
+    }
+
+    /// The MSAA sample counts this adapter supports for the frame's HDR and depth targets
+    /// (ascending, always starting with 1).
+    pub fn msaa_supported(&self) -> Vec<u32> {
+        Self::supported_msaa(&self.ctx.adapter)
+    }
+
+    fn supported_msaa(adapter: &wgpu::Adapter) -> Vec<u32> {
+        // Without the adapter's own format features only the guaranteed counts are valid.
+        let own = adapter
+            .features()
+            .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
+        [1, 2, 4, 8]
+            .into_iter()
+            .filter(|&n| {
+                n == 1
+                    || ((own || n == 4)
+                        && supports_samples(adapter, HDR_FORMAT, n)
+                        && supports_samples(adapter, DEPTH_FORMAT, n))
+            })
+            .collect()
     }
 
     pub(crate) fn context(&self) -> &GpuContext {

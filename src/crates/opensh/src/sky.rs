@@ -29,6 +29,14 @@ use opensh_vfs::Vfs;
 
 use crate::session::MissionInfo;
 
+/// The fill light on outdoor models (`Lighting::ambient_fill`): the ambient on a hull side
+/// turned away from the sun at least 0.35 of the direct sun's irradiance. Observed by an agent
+/// playing the original stock game (2026-12-13, `notes/observed/presentation/daylight.md`):
+/// a hull side turned away from the morning sun is only a little darker than the lit
+/// side (sRGB about 101–115 against 114–121), where the physical sky alone leaves it at
+/// about a third.
+pub const OUTDOOR_FILL: f32 = 0.35;
+
 /// Simulated seconds between lighting updates.
 pub const UPDATE_SECONDS: f64 = 10.0;
 
@@ -60,6 +68,13 @@ impl SunClock {
         }
     }
 
+    /// Takes a new mission clock (the debug panel's clock shift); recomputed at the next
+    /// call.
+    pub fn set_info(&mut self, info: MissionInfo) {
+        self.info = info;
+        self.bucket = None;
+    }
+
     /// Lighting `seconds` after the mission start.
     pub fn lighting(&mut self, seconds: f64) -> Lighting {
         self.update(seconds);
@@ -82,7 +97,10 @@ impl SunClock {
         let t = self.info.julian_at(bucket as f64 * UPDATE_SECONDS);
         let sky = sky_state(t, &Observer::sea_level(lat, lon), Refraction::Standard);
         self.elevation_deg = sky.sun.elevation_deg;
-        self.lighting = Lighting::daylight(sky.sun.direction(), SkyDesc::default());
+        self.lighting = Lighting {
+            ambient_fill: OUTDOOR_FILL,
+            ..Lighting::daylight(sky.sun.direction(), SkyDesc::default())
+        };
         let lst = greenwich_mean_sidereal_time_deg(t) + lon;
         self.night = NightSky::new(sky.moon.direction(), lat, lst);
     }
@@ -417,6 +435,7 @@ mod tests {
         MissionInfo {
             start: UtcDateTime::new(1941, month, 1, 0, 0, 0.0).unwrap(),
             origin_lat_lon: (70.0, 20.0),
+            clock_offset_h: 0,
         }
     }
 
@@ -445,6 +464,7 @@ mod tests {
         let info = MissionInfo {
             start: UtcDateTime::new(1941, 6, 1, 18, 0, 0.0).unwrap(),
             origin_lat_lon: (50.0, -20.0),
+            clock_offset_h: 0,
         };
         let origin = WorldPos::from_geo(GeoPos::new(-20.0, 50.0, 0.0));
         let clock = opensh_sim::sensors::daylight::SkyClock::from_mission(

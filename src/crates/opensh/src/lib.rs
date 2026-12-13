@@ -46,6 +46,7 @@
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
 //! | [`memory`] | Memory reports: private bytes, the heap by subsystem (`memtrack` feature) |
 //! | [`perf`] | Performance overlay (Ctrl+Shift+F12, `--perf-overlay`) and CSV log (`--perf-log`): stage timers, frame statistics, GPU pass times |
+//! | [`graphics`] | The Graphics page's options as renderer settings, vsync, frame cap, field of view |
 //! | [`window`] | Window mode (winit): menus, loading screen, game |
 //! | [`headless`] | Headless runs, screenshots and state dumps |
 
@@ -55,10 +56,12 @@ pub mod combat;
 pub mod config;
 pub mod controls;
 pub mod crew_ui;
+pub mod debug_weather;
 pub mod effects;
 pub mod event_cam;
 pub mod eyepiece;
 pub mod game_hud;
+pub mod graphics;
 pub mod guns_ui;
 pub mod hazards;
 pub mod headless;
@@ -88,6 +91,7 @@ pub mod session;
 pub mod sim_thread;
 pub mod sinking;
 pub mod sky;
+pub mod sonar_watch;
 pub mod spotting;
 pub mod station_eye;
 pub mod tdc_panel;

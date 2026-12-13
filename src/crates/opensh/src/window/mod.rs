@@ -61,6 +61,7 @@ use opensh_gamesound::audio::{AudioFrame, GameAudio, VOLUME_STEP};
 use opensh_gamesound::events::EventLog;
 use opensh_gamesound::messages::Messages;
 
+mod debug_weather;
 mod frame;
 mod hud_layer;
 mod hud_ops;
@@ -155,8 +156,12 @@ struct Game {
     lost_seen: Option<(Instant, bool)>,
     /// The contact dialog: contacts asked about, default answers (`crate::spotting`).
     spotting: crate::spotting::Spotting,
+    /// The sound man's standing order (follow a contact or sweep; `crate::sonar_watch`).
+    sonar: crate::sonar_watch::SonarWatch,
     /// Memory reports while the game runs (`crate::memory`).
     memory: crate::memory::Periodic,
+    /// The debug panel of weather and time (`--debug`, Ctrl+F9; `crate::debug_weather`).
+    debug: crate::debug_weather::DebugPanel,
 }
 
 /// Game frame times for the exit report: the latest [`FrameStats::WINDOW`] frames.

@@ -138,6 +138,7 @@ subsystems! {
     "guns" => guns,
     "land" => land,
     "searchlights" => searchlights,
+    "fittings" => fittings,
     "asw" => asw,
 }
 

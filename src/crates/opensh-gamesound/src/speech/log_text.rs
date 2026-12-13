@@ -164,6 +164,9 @@ impl Report {
             Self::DecoysNotAvailable => m
                 .text(id::DECOYS_NOT_AVAILABLE, "Decoys not available!")
                 .into(),
+            Self::Fitting { fitting, up } => fitting_text(fitting, up).into(),
+            // fallback: no set has a line for these refusals.
+            Self::FittingRefused(f) => format!("Cannot {} while submerged!", fitting_verb(f)),
             _ => unreachable!("{self:?} is in another family"),
         }
     }
@@ -243,6 +246,7 @@ impl Report {
                 m.text(id::UNIT_DESTROYED + k, fallback).into()
             }
             Self::SoundContact(c) => m.sound_contact(&c),
+            Self::Hydrophone(r) => hydrophone_text(m, r),
             // fallback: the data has no sonar echo report.
             Self::SonarEcho { bearing: b, range } => {
                 format!("Sonar echo! Bearing {}, range {range} meters!", bearing(b))
@@ -420,5 +424,98 @@ impl Report {
             ),
             _ => unreachable!("{self:?} is in another family"),
         }
+    }
+}
+
+/// The sound man's answer to a hydrophone order (strings 4900, 4912–4923).
+fn hydrophone_text(m: &Messages, r: HydrophoneReport) -> String {
+    use crate::messages::bearing_digits;
+    match r {
+        HydrophoneReport::Sweeping => m.text(id::SWEEPING, "Sweeping!").into(),
+        HydrophoneReport::Nearest {
+            contact: c,
+            warship,
+        } => {
+            let (sid, fallback) = if warship {
+                (
+                    id::NEAREST_WARSHIP_CONTACT,
+                    "Nearest warship sound contact: %s %s! %s Bearing %03.0f! %s",
+                )
+            } else {
+                (
+                    id::NEAREST_SOUND_CONTACT,
+                    "Nearest sound contact: %s %s! %s Bearing %03.0f! %s",
+                )
+            };
+            m.line(
+                sid,
+                fallback,
+                &[
+                    m.contact_class(c.class),
+                    m.contact_speed(c.speed),
+                    m.contact_aspect(c.closing),
+                    &bearing_digits(c.bearing),
+                    m.sonar_range(c.range),
+                ],
+            )
+        }
+        HydrophoneReport::NoContact { warship: false } => {
+            m.text(id::NO_SOUND_CONTACT, "No sound contact!").into()
+        }
+        HydrophoneReport::NoContact { warship: true } => m
+            .text(id::NO_WARSHIP_CONTACT, "No warship sound contact!")
+            .into(),
+        HydrophoneReport::Following(c) => m.line(
+            id::FOLLOWING_CONTACT,
+            "Following contact %s! Bearing %03.0f! %s! %s",
+            &[
+                m.contact_class(c.class),
+                &bearing_digits(c.bearing),
+                m.contact_speed(c.speed),
+                m.contact_aspect(c.closing),
+            ],
+        ),
+        HydrophoneReport::NowOn(c) => m.line(
+            id::CONTACT_NOW_ON,
+            "%s now on Bearing %03.0f, %s! %s",
+            &[
+                m.contact_class(c.class),
+                &bearing_digits(c.bearing),
+                m.contact_speed(c.speed),
+                m.contact_aspect(c.closing),
+            ],
+        ),
+        HydrophoneReport::Lost { class, bearing } => m.line(
+            id::CONTACT_LOST,
+            "%s lost on Bearing %03.0f!",
+            &[m.contact_class(class), &bearing_digits(bearing)],
+        ),
+    }
+}
+
+/// fallback: no set has a line for the deck fittings (the packs' layout names their
+/// buttons "DF Antenna Up", "Flag Up").
+fn fitting_text(f: opensh_sim::fittings::Fitting, up: bool) -> &'static str {
+    use opensh_sim::fittings::Fitting as F;
+    match (f, up) {
+        (F::Aerial, true) => "Radio aerial raised!",
+        (F::Aerial, false) => "Radio aerial lowered!",
+        (F::Hatches, true) => "Hatches open!",
+        (F::Hatches, false) => "Hatches closed!",
+        (F::Flag, true) => "Flag raised!",
+        (F::Flag, false) => "Flag lowered!",
+        (F::CrewOnDeck, true) => "Crew on deck!",
+        (F::CrewOnDeck, false) => "Crew below deck!",
+    }
+}
+
+/// What a refused fitting order would have done ("open the hatches").
+fn fitting_verb(f: opensh_sim::fittings::Fitting) -> &'static str {
+    use opensh_sim::fittings::Fitting as F;
+    match f {
+        F::Aerial => "raise the aerial",
+        F::Hatches => "open the hatches",
+        F::Flag => "raise the flag",
+        F::CrewOnDeck => "send the crew on deck",
     }
 }

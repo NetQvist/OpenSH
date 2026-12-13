@@ -60,17 +60,17 @@ mod ids {
 pub const OPEN_BUTTON: u32 = ids::OPEN;
 
 /// Rows the list shows at once.
-const VISIBLE_ROWS: usize = 12;
+pub(super) const VISIBLE_ROWS: usize = 12;
 
 /// The template button of the options page (its "Video settings").
-fn template_button(cx: &ScreenCtx<'_>) -> Option<opensh_formats::menu::Item> {
+pub(super) fn template_button(cx: &ScreenCtx<'_>) -> Option<opensh_formats::menu::Item> {
     let id = cx.item_by_text(strings::VIDEO, Some(ItemKind::Button))?;
     let node = cx.ui.tree.node(id)?;
     Some(cx.ui.tree.layout.items[node].clone())
 }
 
 /// A copy of `template` as item `id` at `(x, y, w)` (layout units of the page).
-fn placed(
+pub(super) fn placed(
     template: &opensh_formats::menu::Item,
     id: u32,
     name: &str,
@@ -90,26 +90,54 @@ fn placed(
     item
 }
 
-/// Adds the options page's "Controls" button (a copy of its "Sound settings" button,
-/// under "Video settings"; once per interface).
+/// Width of the options page's added buttons (layout units): "Controls" and "Graphics"
+/// side by side under "Video settings".
+pub(super) const OPEN_BUTTON_WIDTH: f32 = 150.0;
+
+/// Adds the options page's "Controls" button (a copy of its "Video settings" button,
+/// under it; once per interface).
 pub(crate) fn add_open_button(cx: &mut ScreenCtx<'_>) {
-    if cx.ui.tree.node(ItemId(ids::OPEN)).is_some() {
+    add_button_under_video(cx, ids::OPEN, "Controls", 0.0);
+}
+
+/// Adds a copy of the options page's "Video settings" button one row under it and
+/// `right` layout units to the right, [`OPEN_BUTTON_WIDTH`] wide, as item `id` (once per
+/// interface).
+pub(super) fn add_button_under_video(cx: &mut ScreenCtx<'_>, id: u32, name: &str, right: f32) {
+    if cx.ui.tree.node(ItemId(id)).is_some() {
         return;
     }
     let Some(t) = template_button(cx) else {
         return;
     };
-    let (x, y, w) = t
-        .pos
-        .map_or((88.0, 252.0, 292.0), |p| (p.x, p.y - 40.0, p.w));
-    cx.ui
-        .tree
-        .push_item(placed(&t, ids::OPEN, "Controls", None, (x, y, w)));
+    let (x, y) = t.pos.map_or((88.0, 252.0), |p| (p.x, p.y - 40.0));
+    cx.ui.tree.push_item(placed(
+        &t,
+        id,
+        name,
+        None,
+        (x + right, y, OPEN_BUTTON_WIDTH),
+    ));
 }
 
-/// Adds the controls page's items to the options page (once per interface).
-fn add_items(cx: &mut ScreenCtx<'_>) {
-    if cx.ui.tree.node(ItemId(ids::LIST)).is_some() {
+/// A button of a list page: id, name, menu string of its label, position `(x, y)`.
+pub(super) type PageButton<'a> = (u32, &'a str, Option<u32>, (f32, f32));
+
+/// The items of a page built on the options page: a list, a status line and buttons.
+pub(super) struct ListPage<'a> {
+    /// The list's id and name.
+    pub list: (u32, &'a str),
+    /// The status line's id and name.
+    pub status: (u32, &'a str),
+    /// The buttons.
+    pub buttons: &'a [PageButton<'a>],
+}
+
+/// Adds a list page's items to the options page (once per interface): the saved careers'
+/// list box moved here with [`VISIBLE_ROWS`] left-aligned rows, the page's top-left text
+/// as the status line, copies of its "Video settings" button.
+pub(super) fn add_list_page(cx: &mut ScreenCtx<'_>, page: &ListPage<'_>) {
+    if cx.ui.tree.node(ItemId(page.list.0)).is_some() {
         return;
     }
     let Some(button) = template_button(cx) else {
@@ -133,9 +161,9 @@ fn add_items(cx: &mut ScreenCtx<'_>) {
         .find(|i| i.kind == ItemKind::StaticText && i.text == Some(0))
         .cloned();
     if let Some(mut l) = list {
-        l.id = ItemId(ids::LIST);
+        l.id = ItemId(page.list.0);
         l.parent = Some(page_id);
-        l.name = Some("Controls list".into());
+        l.name = Some(page.list.1.into());
         // Left-aligned rows, centred in their height (the careers list centres them).
         l.text_flags = Some(0x4);
         if let Some(p) = l.pos.as_mut() {
@@ -149,25 +177,63 @@ fn add_items(cx: &mut ScreenCtx<'_>) {
         cx.ui.tree.push_item(l);
     }
     if let Some(mut s) = status {
-        s.id = ItemId(ids::STATUS);
+        s.id = ItemId(page.status.0);
         s.parent = Some(page_id);
-        s.name = Some("Controls status".into());
+        s.name = Some(page.status.1.into());
         if let Some(p) = s.pos.as_mut() {
             (p.x, p.y, p.w, p.h) = (88.0, 290.0, 480.0, 30.0);
         }
         cx.ui.tree.push_item(s);
     }
-    let buttons = [
-        (ids::CHANGE, "Change key", None, (88.0, 250.0)),
-        (ids::CLEAR, "Clear", None, (330.0, 250.0)),
-        (ids::DEFAULTS, "Defaults", None, (330.0, 205.0)),
-        (ids::APPLY, "Apply", Some(strings::APPLY), (88.0, 205.0)),
-    ];
-    for (id, name, text, (x, y)) in buttons {
+    for &(id, name, text, (x, y)) in page.buttons {
         cx.ui
             .tree
             .push_item(placed(&button, id, name, text, (x, y, 230.0)));
     }
+}
+
+/// Opens a list page on the options page: the page's own selectors and buttons and the
+/// other list pages' items give way to `own` (shown), the title reads `title`.
+pub(super) fn enter_list_page(cx: &mut ScreenCtx<'_>, own: &[u32], title: &str) {
+    profile_line(cx);
+    show_items(cx, false);
+    super::graphics::show_items(cx, false);
+    let hide: Vec<ItemId> = cx
+        .pages
+        .iter()
+        .flat_map(|&p| cx.ui.tree.subtree(p))
+        .map(|n| &cx.ui.tree.layout.items[n])
+        .filter(|i| {
+            matches!(i.kind, ItemKind::Button | ItemKind::HorizListBox) && !own.contains(&i.id.0)
+        })
+        .map(|i| i.id)
+        .collect();
+    for id in hide {
+        cx.state.set_visible(id, false);
+    }
+    for &id in own {
+        cx.state.set_visible(ItemId(id), true);
+    }
+    if let Some(t) = cx.item_by_text(strings::OPTIONS, Some(ItemKind::StaticText)) {
+        cx.state.set_text(t, title);
+    }
+}
+
+/// Adds the controls page's items to the options page (once per interface).
+fn add_items(cx: &mut ScreenCtx<'_>) {
+    add_list_page(
+        cx,
+        &ListPage {
+            list: (ids::LIST, "Controls list"),
+            status: (ids::STATUS, "Controls status"),
+            buttons: &[
+                (ids::CHANGE, "Change key", None, (88.0, 250.0)),
+                (ids::CLEAR, "Clear", None, (330.0, 250.0)),
+                (ids::DEFAULTS, "Defaults", None, (330.0, 205.0)),
+                (ids::APPLY, "Apply", Some(strings::APPLY), (88.0, 205.0)),
+            ],
+        },
+    );
 }
 
 /// Shows or hides the controls page's items (the options page hides them).
@@ -248,27 +314,8 @@ impl Screen for Controls {
     }
 
     fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
-        profile_line(cx);
         add_items(cx);
-        // The options page's own selectors and buttons give way to ours.
-        let hide: Vec<ItemId> = cx
-            .pages
-            .iter()
-            .flat_map(|&p| cx.ui.tree.subtree(p))
-            .map(|n| &cx.ui.tree.layout.items[n])
-            .filter(|i| {
-                matches!(i.kind, ItemKind::Button | ItemKind::HorizListBox)
-                    && !ids::PAGE.contains(&i.id.0)
-            })
-            .map(|i| i.id)
-            .collect();
-        for id in hide {
-            cx.state.set_visible(id, false);
-        }
-        show_items(cx, true);
-        if let Some(title) = cx.item_by_text(strings::OPTIONS, Some(ItemKind::StaticText)) {
-            cx.state.set_text(title, "CONTROLS");
-        }
+        enter_list_page(cx, &ids::PAGE, "CONTROLS");
         for (id, label) in [
             (ids::CHANGE, "Change key"),
             (ids::CLEAR, "Clear"),

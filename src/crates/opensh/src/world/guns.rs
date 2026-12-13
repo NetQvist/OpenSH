@@ -11,6 +11,10 @@
 //! (the per-node draw path, as for propellers), and [`World::posed_station_eyes`] moves
 //! the station cameras that hang under them (the flak and deck-gun camera dummies are
 //! children of the gun's body, so the eye rides with the gun; the view stays level).
+//!
+//! Land sites (`crate::land::SiteModels`) carry the same rigs: their guns train on the
+//! boat the simulation's site fires at ([`SiteMount`]) and fire from their muzzles
+//! ([`World::site_muzzle`]), posed by the site's place and heading.
 
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -20,11 +24,13 @@ use std::sync::Arc;
 use glam::{DVec3, Mat4, Vec3};
 use opensh_assets::Model;
 use opensh_render::DrawInstance;
-use opensh_sim::guns::GunParams;
+use opensh_sim::guns::{GunParams, GunRole};
+use opensh_sim::land::LandSiteView;
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::{SimState, UnitId, UnitKind};
 
 use super::World;
+use crate::combat::Shooter;
 use crate::station_eye::{StationEye, StationEyes};
 use crate::view::{View, ViewMode};
 use opensh_sim::pose::{UnitPose, pose_point, pose_rotation};
@@ -280,6 +286,69 @@ pub fn mount_targets(state: &SimState) -> Vec<MountTarget> {
         .collect()
 }
 
+/// A land site's gun and its target (every site's guns, in gun order), captured with the
+/// combat view: the simulation keeps a site's guns by name only, so the gun is the
+/// library's of that name (a stand-in of its role and name without one).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SiteMount {
+    /// The site (index in `LandState::sites`).
+    pub site: u32,
+    /// The gun (its name matches the model's turret; its range table gives the elevation).
+    pub gun: Arc<GunParams>,
+    /// The boat it fires at, if any.
+    pub target: Option<UnitId>,
+}
+
+/// Every land site's guns with their targets (the site's).
+pub fn site_mounts(state: &SimState) -> Vec<SiteMount> {
+    let lib = state.guns.library.as_deref();
+    state
+        .land
+        .active()
+        .flat_map(|(i, s)| {
+            let target = s.target.filter(|_| s.in_action()).map(UnitId);
+            s.guns.iter().map(move |g| {
+                let gun = lib
+                    .and_then(|l| l.guns.get(&g.name.to_ascii_lowercase()))
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        let stand_in = if g.anti_aircraft {
+                            GunParams::stand_in_flak()
+                        } else {
+                            GunParams::stand_in_deck_gun()
+                        };
+                        Arc::new(GunParams {
+                            name: g.name.clone(),
+                            role: if g.anti_aircraft {
+                                GunRole::AntiAircraft
+                            } else {
+                                GunRole::Surface
+                            },
+                            ..stand_in
+                        })
+                    });
+                SiteMount {
+                    site: i as u32,
+                    gun,
+                    target,
+                }
+            })
+        })
+        .collect()
+}
+
+/// The pose a land site's model and guns stand at: on its ground, turned to its heading,
+/// level (as `crate::land::sites::site_transform`).
+pub fn site_pose(site: &LandSiteView) -> UnitPose {
+    UnitPose {
+        id: UnitId(u32::MAX),
+        position: site.position,
+        heading: site.heading,
+        pitch: 0.0,
+        roll: 0.0,
+    }
+}
+
 /// The gun the player looks from and where (the gun stations).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayerAim {
@@ -326,18 +395,65 @@ pub struct AimInput<'a> {
     /// Wall seconds since the last update (the player's own gun follows the view in real
     /// time, also while paused).
     pub wall_seconds: Option<f64>,
+    /// The land sites drawn (the snapshot's).
+    pub sites: &'a [LandSiteView],
+    /// Their guns and targets ([`site_mounts`]).
+    pub site_mounts: &'a [SiteMount],
 }
 
 /// Every mount's current lay.
 #[derive(Debug, Clone, Default)]
 pub struct GunAims {
     lays: HashMap<UnitId, Vec<Lay>>,
+    /// The land sites' (by site index).
+    sites: HashMap<u32, Vec<Lay>>,
+}
+
+/// A simulation mount as a rig lays it: its gun and its target's pose, if it has one
+/// (with whether the target flies).
+type MountAim<'a> = (&'a GunParams, Option<(UnitPose, bool)>);
+
+/// Lays `rigs` (their lays in `lays`) of a mount standing at `pose` on the targets of the
+/// simulation's `mounts` (in mount order: the n-th rig of a gun name is the n-th mount of
+/// that name); the rig carrying `player`'s eye follows the view instead.
+fn lay_rigs(
+    rigs: &[GunRig],
+    lays: &mut Vec<Lay>,
+    pose: &UnitPose,
+    mounts: &[MountAim<'_>],
+    player: Option<PlayerAim>,
+    input: &AimInput<'_>,
+) {
+    lays.resize(rigs.len(), Lay::default());
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for (rig, lay) in rigs.iter().zip(lays.iter_mut()) {
+        let nth = seen.entry(rig.name.as_str()).or_insert(0);
+        let mount = mounts
+            .iter()
+            .filter(|m| m.0.name.eq_ignore_ascii_case(&rig.name))
+            .nth(*nth);
+        *nth += 1;
+        let (want, seconds) = if let Some(p) = player.filter(|p| rig.carries(p.eye_node)) {
+            (rig.lay_for(p.bearing, p.elevation), input.wall_seconds)
+        } else if let Some((gun, Some((t, air)))) = mount {
+            let (bearing, elevation) = lay_on(pose, t, gun, *air);
+            (rig.lay_for(bearing, elevation), input.sim_seconds)
+        } else {
+            (Lay::default(), input.sim_seconds)
+        };
+        *lay = rig.slew(*lay, want, seconds);
+    }
 }
 
 impl GunAims {
     /// The lays of a unit's rigs (rig order), if laid.
     pub fn of(&self, id: UnitId) -> Option<&[Lay]> {
         self.lays.get(&id).map(Vec::as_slice)
+    }
+
+    /// The lays of a land site's rigs (rig order), if laid.
+    pub fn of_site(&self, site: u32) -> Option<&[Lay]> {
+        self.sites.get(&site).map(Vec::as_slice)
     }
 
     /// Lays every mount of the units in `input` with a rigged model in `world`.
@@ -349,6 +465,15 @@ impl GunAims {
                 .filter(|p| p.id == id)
                 .or_else(|| input.poses.iter().find(|p| p.id == id))
         };
+        let target_of = |t: Option<UnitId>| {
+            let t = t?;
+            let pose = *pose_of(t)?;
+            let air = input
+                .units
+                .get(t.index())
+                .is_some_and(|u| u.id == t && u.kind == UnitKind::Aircraft);
+            Some((pose, air))
+        };
         self.lays.retain(|id, _| pose_of(*id).is_some());
         for unit in input.units {
             let rigs = world.gun_rigs(unit);
@@ -358,39 +483,31 @@ impl GunAims {
             let Some(pose) = pose_of(unit.id) else {
                 continue;
             };
-            let mounts: Vec<&MountTarget> =
-                input.targets.iter().filter(|m| m.unit == unit.id).collect();
-            let lays = self
-                .lays
-                .entry(unit.id)
-                .or_insert_with(|| vec![Lay::default(); rigs.len()]);
-            lays.resize(rigs.len(), Lay::default());
-            // The n-th rig of a gun name is the n-th simulation mount of that name.
-            let mut seen: HashMap<&str, usize> = HashMap::new();
-            for (rig, lay) in rigs.iter().zip(lays.iter_mut()) {
-                let nth = seen.entry(rig.name.as_str()).or_insert(0);
-                let mount = mounts
-                    .iter()
-                    .filter(|m| m.gun.name.eq_ignore_ascii_case(&rig.name))
-                    .nth(*nth);
-                *nth += 1;
-                let player = input
-                    .player
-                    .filter(|p| p.unit == unit.id && rig.carries(p.eye_node));
-                let (want, seconds) = if let Some(p) = player {
-                    (rig.lay_for(p.bearing, p.elevation), input.wall_seconds)
-                } else if let Some((m, t)) =
-                    mount.and_then(|m| m.target.and_then(|t| pose_of(t).map(|p| (m, p))))
-                {
-                    let target = input.units.get(t.id.index()).filter(|u| u.id == t.id);
-                    let air = target.is_some_and(|u| u.kind == UnitKind::Aircraft);
-                    let (bearing, elevation) = lay_on(pose, t, &m.gun, air);
-                    (rig.lay_for(bearing, elevation), input.sim_seconds)
-                } else {
-                    (Lay::default(), input.sim_seconds)
-                };
-                *lay = rig.slew(*lay, want, seconds);
+            let mounts: Vec<MountAim<'_>> = input
+                .targets
+                .iter()
+                .filter(|m| m.unit == unit.id)
+                .map(|m| (&*m.gun, target_of(m.target)))
+                .collect();
+            let lays = self.lays.entry(unit.id).or_default();
+            let player = input.player.filter(|p| p.unit == unit.id);
+            lay_rigs(rigs, lays, pose, &mounts, player, input);
+        }
+        self.sites
+            .retain(|s, _| input.sites.iter().any(|v| v.site == *s));
+        for site in input.sites {
+            let rigs = world.site_rigs(site);
+            if rigs.is_empty() || site.destroyed {
+                continue;
             }
+            let mounts: Vec<MountAim<'_>> = input
+                .site_mounts
+                .iter()
+                .filter(|m| m.site == site.site)
+                .map(|m| (&*m.gun, target_of(m.target)))
+                .collect();
+            let lays = self.sites.entry(site.site).or_default();
+            lay_rigs(rigs, lays, &site_pose(site), &mounts, None, input);
         }
     }
 }
@@ -398,11 +515,32 @@ impl GunAims {
 /// The rig (index into `rigs`) of simulation mount `mount` of unit `id` (`targets`: every
 /// unit's mounts in order): the n-th rig of a gun name is the n-th mount of that name.
 pub fn mount_rig(rigs: &[GunRig], targets: &[MountTarget], id: UnitId, mount: u8) -> Option<usize> {
-    let mounts = targets.iter().filter(|m| m.unit == id);
-    let name = &mounts.clone().nth(usize::from(mount))?.gun.name;
-    let nth = mounts
-        .take(usize::from(mount))
-        .filter(|m| m.gun.name.eq_ignore_ascii_case(name))
+    let names: Vec<&str> = targets
+        .iter()
+        .filter(|m| m.unit == id)
+        .map(|m| m.gun.name.as_str())
+        .collect();
+    nth_rig(rigs, &names, mount)
+}
+
+/// The rig (index into `rigs`) of a site's gun `gun` (`mounts`: every site's guns in order,
+/// [`site_mounts`]), as [`mount_rig`].
+pub fn site_rig(rigs: &[GunRig], mounts: &[SiteMount], site: u32, gun: u8) -> Option<usize> {
+    let names: Vec<&str> = mounts
+        .iter()
+        .filter(|m| m.site == site)
+        .map(|m| m.gun.name.as_str())
+        .collect();
+    nth_rig(rigs, &names, gun)
+}
+
+/// The rig of mount `mount` of a carrier whose mounts' guns are `names` (mount order): the
+/// n-th rig of a gun name is the n-th mount of that name.
+fn nth_rig(rigs: &[GunRig], names: &[&str], mount: u8) -> Option<usize> {
+    let name = names.get(usize::from(mount))?;
+    let nth = names[..usize::from(mount)]
+        .iter()
+        .filter(|n| n.eq_ignore_ascii_case(name))
         .count();
     rigs.iter()
         .enumerate()
@@ -411,23 +549,52 @@ pub fn mount_rig(rigs: &[GunRig], targets: &[MountTarget], id: UnitId, mount: u8
         .map(|(i, _)| i)
 }
 
+/// The rigs and mounts a frame's flashes are placed on ([`flash_muzzles`]).
+#[derive(Debug, Clone, Copy)]
+pub struct MuzzleInput<'a> {
+    /// Every unit.
+    pub units: &'a [UnitView],
+    /// Their poses.
+    pub poses: &'a [UnitPose],
+    /// The units' mounts ([`mount_targets`]).
+    pub targets: &'a [MountTarget],
+    /// The land sites drawn.
+    pub sites: &'a [LandSiteView],
+    /// Their guns ([`site_mounts`]).
+    pub site_mounts: &'a [SiteMount],
+}
+
 /// The muzzles of the frame's posed guns for `CombatTracker::place_flashes`:
-/// `(unit, mount, shot)` → muzzle and bore direction (mission frame; [`World::muzzle`]).
+/// `(shooter, mount, shot)` → muzzle and bore direction (mission frame; [`World::muzzle`],
+/// [`World::site_muzzle`]).
 pub fn flash_muzzles<'a>(
     world: &'a World,
-    units: &'a [UnitView],
-    poses: &'a [UnitPose],
+    input: MuzzleInput<'a>,
     aims: &'a GunAims,
-    targets: &'a [MountTarget],
-) -> impl Fn(UnitId, u8, u32) -> Option<(DVec3, DVec3)> + 'a {
-    move |id, mount, shot| {
-        let unit = units.get(id.index()).filter(|u| u.id == id)?;
-        let pose = poses
-            .get(id.index())
-            .filter(|p| p.id == id)
-            .or_else(|| poses.iter().find(|p| p.id == id))?;
-        world.muzzle(unit, pose, aims, targets, mount, shot)
+) -> impl Fn(Shooter, u8, u32) -> Option<(DVec3, DVec3)> + 'a {
+    move |shooter, mount, shot| match shooter {
+        Shooter::Unit(id) => {
+            let unit = input.units.get(id.index()).filter(|u| u.id == id)?;
+            let pose = input
+                .poses
+                .get(id.index())
+                .filter(|p| p.id == id)
+                .or_else(|| input.poses.iter().find(|p| p.id == id))?;
+            world.muzzle(unit, pose, aims, input.targets, mount, shot)
+        }
+        Shooter::Site(s) => {
+            let site = input.sites.iter().find(|v| v.site == s)?;
+            world.site_muzzle(site, aims, input.site_mounts, mount, shot)
+        }
     }
+}
+
+/// The muzzle of `rig` at `lay` for shot `shot` and the bore's direction, on a carrier at
+/// `pose` (mission frame).
+fn posed_muzzle(rig: &GunRig, lay: Lay, shot: u32, pose: &UnitPose) -> Option<(DVec3, DVec3)> {
+    let (p, d) = rig.muzzle(lay, shot)?;
+    let turn = pose_rotation(pose.heading, pose.pitch, pose.roll);
+    Some((pose_point(pose, p), (turn * d).as_dvec3()))
 }
 
 /// Bearing from the bow and elevation that lay a gun on `boat` at `target`: the range
@@ -448,7 +615,7 @@ fn lay_on(boat: &UnitPose, target: &UnitPose, gun: &GunParams, air: bool) -> (f6
 
 /// Turns the instances of a unit's mounts drawn from `first` on (its model's instances in
 /// order) to their lays; `transform` is the unit's pose.
-pub(super) fn pose_instances(
+pub(crate) fn pose_instances(
     out: &mut [DrawInstance],
     first: usize,
     rest: &[DrawInstance],
@@ -502,9 +669,32 @@ impl World {
             .and_then(|l| l.get(i))
             .copied()
             .unwrap_or_default();
-        let (p, d) = rig.muzzle(lay, shot)?;
-        let turn = pose_rotation(pose.heading, pose.pitch, pose.roll);
-        Some((pose_point(pose, p), (turn * d).as_dvec3()))
+        posed_muzzle(rig, lay, shot, pose)
+    }
+
+    /// The gun mounts of a land site's model (empty without a loaded model or guns).
+    pub fn site_rigs(&self, site: &LandSiteView) -> &[GunRig] {
+        self.land_sites.rigs(site)
+    }
+
+    /// The muzzle of gun `gun` of land site `site` for shot `shot` and the bore's direction
+    /// (mission frame), as [`World::muzzle`] (`mounts`: every site's guns, [`site_mounts`]).
+    pub fn site_muzzle(
+        &self,
+        site: &LandSiteView,
+        aims: &GunAims,
+        mounts: &[SiteMount],
+        gun: u8,
+        shot: u32,
+    ) -> Option<(DVec3, DVec3)> {
+        let rigs = self.site_rigs(site);
+        let i = site_rig(rigs, mounts, site.site, gun)?;
+        let lay = aims
+            .of_site(site.site)
+            .and_then(|l| l.get(i))
+            .copied()
+            .unwrap_or_default();
+        posed_muzzle(&rigs[i], lay, shot, &site_pose(site))
     }
 
     /// The station eyes of a boat with every camera on a gun moved with the gun's lay.
@@ -731,6 +921,61 @@ mod tests {
         let b = rigs[1].muzzle(Lay::default(), 1).unwrap().0;
         assert!((a.x + 0.1).abs() < 1e-6 && (b.x - 0.1).abs() < 1e-6);
         assert_eq!(rigs[1].muzzle(Lay::default(), 2).unwrap().0, a);
+    }
+
+    #[test]
+    fn a_land_site_lays_its_gun_on_the_boat_and_fires_from_the_tip() {
+        let rigs = GunRig::of(&deck_gun_and_flak(), &[]);
+        let gun = Arc::new(GunParams {
+            name: "88mm_Deck".into(),
+            ..GunParams::stand_in_deck_gun()
+        });
+        let mounts = [SiteMount {
+            site: 4,
+            gun: gun.clone(),
+            target: Some(UnitId(0)),
+        }];
+        assert_eq!(site_rig(&rigs, &mounts, 4, 0), Some(0));
+        assert_eq!(site_rig(&rigs, &mounts, 5, 0), None);
+        // A site facing north on a 20 m cliff, the boat 3 km due east.
+        let site = LandSiteView {
+            site: 4,
+            position: DVec3::new(0.0, 20.0, 0.0),
+            ..LandSiteView::default()
+        };
+        let pose = site_pose(&site);
+        let boat = UnitPose {
+            id: UnitId(0),
+            position: DVec3::new(3000.0, 0.0, 0.0),
+            heading: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+        };
+        let input = AimInput {
+            units: &[],
+            poses: &[],
+            targets: &[],
+            player: None,
+            sim_seconds: None,
+            wall_seconds: None,
+            sites: &[],
+            site_mounts: &[],
+        };
+        let mut lays = Vec::new();
+        lay_rigs(
+            &rigs,
+            &mut lays,
+            &pose,
+            &[(&*gun, Some((boat, false)))],
+            None,
+            &input,
+        );
+        let (p, d) = posed_muzzle(&rigs[0], lays[0], 0, &pose).unwrap();
+        // Trained abeam to the east, elevated by the range table, the tip on the cliff.
+        assert!(d.x > 0.9 && d.z.abs() < 1e-3 && d.y > 0.0, "{d}");
+        assert!((p.y - 22.6).abs() < 0.5, "{p}");
+        // The flak, with no mount of its name, stays at rest.
+        assert_eq!(lays[1], Lay::default());
     }
 
     #[test]

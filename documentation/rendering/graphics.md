@@ -1,0 +1,90 @@
+# Display quality: anti-aliasing, render scale, gamma, filtering
+
+The renderer's display options (`opensh_render::graphics::GraphicsSettings`,
+`Renderer::set_graphics`) and the compose pass. The game's Graphics page and its file keys:
+`documentation/game/settings.md`, "Graphics"; the page: `documentation/ui/screens.md`.
+Graphics settings are OpenSH's own (the original's video options are not followed), and the
+assets always load at full quality: there is no texture-quality option, mip chains are full
+and textures are never capped.
+
+## Settings
+
+| Setting | Values | Applies |
+|---------|--------|---------|
+| Post anti-aliasing (`PostAa`) | `Off`, `Fxaa` | at once |
+| Render scale | 0.5–2.0 of the output per axis (the 3D passes only) | at once (targets resized on the next frame) |
+| Gamma | 0.5–2.0 on the display-encoded image (`c^(1/gamma)`) | at once |
+| Anisotropy | 1, 2, 4, 8, 16 on the material samplers | at once (samplers and every material's bind group remade) |
+| MSAA (`RendererOptions::msaa_samples`) | 1, 2, 4, 8 where the adapter supports the HDR and depth formats | renderer creation only |
+| Shadows (`ShadowSettings`) | cascades, map size, distance | at once (`lighting.md`) |
+| Bloom (`BloomSettings`) | strength, levels; `OFF` | at once (`lighting.md`) |
+| Vertical sync (`WindowSurface::set_vsync_mode`, `VSync`) | `Off`, `On` (`Fifo`), `Adaptive` (`FifoRelaxed`, else `Fifo`) | at once (surface reconfigured) |
+
+`GraphicsSettings::default()` (no FXAA, scale 1, gamma 1, anisotropy 16) draws exactly the
+frame without the compose pass, so headless and test images are unchanged; tools and tests
+never read the user's settings. The terrain and ocean samplers keep 16× anisotropy.
+
+The device requests `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` when the adapter has it: MSAA
+2× and 8× need it (WebGPU guarantees only 1× and 4× for `Rgba16Float`).
+`Renderer::msaa_supported` lists the usable counts; an unsupported count falls back to the
+next lower one with a warning.
+
+## Why MSAA plus FXAA
+
+The forward renderer resolves one MSAA HDR target before the effects, exposure and bloom
+(`frame.md`), so MSAA fits the passes at little cost: geometric edges of hulls, masts and
+the horizon, and alpha-to-coverage on masked foliage and rigging. It does not smooth
+texture-interior aliasing or the particles, and its count is baked into the 3D pipelines
+(forward, ocean, terrain, effects, precipitation), hence restart. FXAA is the cheap post
+path: one pass on the finished image, no history (no temporal reprojection: the sea's
+displaced grid and the moving wakes would smear), so it changes live and also works with
+MSAA off. Temporal AA and SMAA are not built.
+
+## Compose pass
+
+Runs only when `GraphicsSettings::needs_compose()` (FXAA, scale ≠ 1 or gamma ≠ 1), for
+the main view only (secondary views are unchanged):
+
+```
+3D passes at render scale ─► tonemap ─► compose source (Rgba8Unorm, display-encoded) ─► compose ─► output
+                              (interface and overlay off)                               FXAA or scaling filter, gamma,
+                                                                                        interface layer + overlay at output size, encode
+```
+
+- The tonemap writes display-encoded values into the source (its pipeline encodes for a
+  non-sRGB target), so FXAA and the scaling filter work on perceptual values.
+- Scaling: one bilinear tap; a source larger than the output (scale above 1) takes four taps
+  a quarter output pixel apart (a box at 2×).
+- FXAA: edge direction from the luma of the four diagonal neighbours, two or four taps along
+  it, the wider blend kept while its luma stays in the neighbourhood's range; low-contrast
+  pixels (below 1/32, or 1/8 of the local maximum) are left alone.
+- The interface layer and the debug overlay are composited here at the output's resolution,
+  so the 2D interface stays sharp at any render scale.
+- Code: `pass/compose.rs`, `shaders/compose.wgsl`; the renderer side
+  `renderer/graphics.rs`. The GPU timer's `tonemap` slot includes the compose pass.
+
+## Cost
+
+GPU time per frame from the pass timer, 1920×1080, the demo scene over a 10 m/s wind sea
+under the sky, best of three runs of 60 frames (`stress_graphics_aa_and_scale_cost`;
+run-to-run noise about ±0.15 ms):
+
+| Case | MSAA 1× | MSAA 4× |
+|------|---------|---------|
+| Direct (no compose) | 0.79 ms | 0.74 ms |
+| FXAA | 0.70 ms | 0.86 ms |
+| Scale 50 % | 0.25 ms | 0.26 ms |
+| Scale 75 % | 0.37 ms | 0.55 ms |
+| Scale 150 % | 1.10 ms | 1.30 ms |
+| Scale 200 % | 1.97 ms | 2.23 ms |
+
+MSAA 2× 0.67 ms, 8× 0.86 ms (direct). The compose pass itself costs 0.01–0.02 ms (FXAA
+included; 0.05–0.11 ms when downsampling from 200 %); the 3D passes scale with the pixel
+count. On this light scene the MSAA counts differ by less than the noise; their cost grows
+with overdraw (ocean, particles, interiors).
+
+## Not built
+
+Motion blur (none: no velocity buffer), temporal AA, upscalers (FSR/DLSS-like), HDR
+output. A future option needs a cheap or off path like the ones above
+(`instructions/rendering.md`).

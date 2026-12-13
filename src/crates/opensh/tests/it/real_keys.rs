@@ -6,8 +6,12 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use opensh::controls::Action;
 use opensh::keymap::{KeyMap, KeyOp, Resolved, aliases, data_language};
+use opensh::sonar_watch::SonarOrder;
 use opensh_app::profile::{self, ProfileSettings};
+use opensh_sim::fittings::Fitting;
+use opensh_sim::sensors::periscope::Scope;
 use opensh_vfs::Vfs;
 use winit::keyboard::KeyCode as K;
 
@@ -31,6 +35,39 @@ fn vfs(var: &str) -> Option<(Vfs, Vec<(String, String)>)> {
 
 fn key(code: K, shift: bool, ctrl: bool) -> Resolved {
     Resolved::Key(opensh::keymap::Chord { code, shift, ctrl })
+}
+
+fn fit(f: Fitting, up: bool) -> Resolved {
+    Resolved::Orders(vec![Action::Fitting(f, up)])
+}
+
+/// The packs' officer keys by letter (OAE's comments; GWX read the same way): D crew on
+/// deck, H hatches, F flag, V the aerial, O the observation periscope all the way.
+fn assert_officer_keys(m: &KeyMap) {
+    for (code, f) in [
+        (K::KeyD, Fitting::CrewOnDeck),
+        (K::KeyH, Fitting::Hatches),
+        (K::KeyF, Fitting::Flag),
+        (K::KeyV, Fitting::Aerial),
+    ] {
+        assert_eq!(
+            m.resolve(code, true, false, false),
+            fit(f, true),
+            "{code:?}"
+        );
+        assert_eq!(
+            m.resolve(code, false, true, false),
+            fit(f, false),
+            "{code:?}"
+        );
+    }
+    assert_eq!(
+        m.resolve(K::KeyO, true, false, false),
+        Resolved::Orders(vec![Action::Periscope {
+            scope: Scope::Observation,
+            step: 1.0
+        }])
+    );
 }
 
 #[test]
@@ -85,6 +122,24 @@ fn real_keys_tables() {
             m.resolve(K::KeyJ, false, true, false),
             key(K::KeyJ, false, true)
         );
+        // The hydrophone operator's keys and the TDC's auto update.
+        assert_eq!(
+            m.resolve(K::KeyS, true, false, false),
+            Resolved::Op(KeyOp::Sonar(SonarOrder::Sweep))
+        );
+        assert_eq!(
+            m.resolve(K::KeyC, true, false, false),
+            Resolved::Op(KeyOp::Sonar(SonarOrder::Follow { warship: false }))
+        );
+        assert_eq!(
+            m.resolve(K::KeyW, true, false, false),
+            Resolved::Op(KeyOp::Sonar(SonarOrder::Follow { warship: true }))
+        );
+        assert_eq!(
+            m.resolve(K::KeyT, false, true, false),
+            Resolved::Orders(vec![Action::TdcAutoUpdate(None)])
+        );
+        assert_officer_keys(&m);
     }
     if let Some((vfs, a)) = vfs("OPENSH_DATA_GWX") {
         let m = KeyMap::load(&vfs, "fr", &a, None);
@@ -104,5 +159,7 @@ fn real_keys_tables() {
             m.resolve(K::KeyL, false, true, false),
             Resolved::Op(KeyOp::OfficerSolution)
         );
+        assert_officer_keys(&m);
+        assert_officer_keys(&KeyMap::load(&vfs, "en", &a, None));
     }
 }

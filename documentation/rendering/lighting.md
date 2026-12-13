@@ -90,7 +90,7 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   eye adaptation (`interiors.md`, "Light").
 - **Fallback**: an adapter without compute shaders (`DownlevelFlags::COMPUTE_SHADERS`) runs
   manual with a logged warning when auto is requested.
-- **Defaults** (`ExposureSettings::AUTO`): compensation +0.25 EV, EV range −4 … +8,
+- **Defaults** (`ExposureSettings::AUTO`): compensation +0.25 EV, EV range −4 … +10 (the upper limit raised from +8 so an overcast night at sea reads as dark blue with pale crests, as the original's does, instead of black; a clear moonless night meters just above +8 and barely changes),
   percentiles 0.15 / 0.98, centre weight 2, adaptation strength 0.75, brighten 1/s,
   darken 3/s. Tuned on game screenshots over the real ocean (`documentation/game/README.md`, 50° N
   in June, 1280×720, headless, so snapped). The earlier defaults (−1 EV, strength 0.6,
@@ -121,3 +121,25 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   measurement noise (≤ 0.25 ms) on the reference GPU (`stress_render_exposure_cost`).
 - **Not yet**: physical units (EV100 from lux), a local (per-region) exposure or exposure
   fusion, metering that ignores the 2D overlay areas, a debug histogram view.
+
+## Fill light
+
+Outdoor models get an art-directed fill on top of the physical hemisphere ambient
+(`Lighting::ambient_fill`, `weather::object_fill`, `forward.wgsl`), because the original
+lights a hull turned away from the sun almost as brightly as the lit side (observed by an agent
+playing the original stock game: sRGB about 101–115 against 114–121 at 08:00;
+`notes/observed/presentation/daylight.md`), where the physical sky alone leaves it at about
+a third.
+
+- **Share** `ambient_fill` (the game: `sky::OUTDOOR_FILL` 0.35; 0 = physical, the default):
+  the ambient on a vertical surface, `π (sky + ground) / 2`, is raised to at least that share
+  of the direct sun's irradiance after the clouds' mean transmittance. The renderer turns the
+  share into a multiplier `m` per frame (`object_fill`, after the weather's lighting) and
+  packs it into `sky_color.w`; the shader adds `m` × the hemisphere ambient, 65 % of it made
+  grey (a blue sky fill would tint the paint).
+- **Floor**: `m` is at least share × 2 (`FILL_FLOOR`: an overcast hull at about twice our
+  physical ambient, as observed), rising by share × 16 as the sun sinks to 12° below the
+  horizon (`NIGHT_FILL_FLOOR`: the original's night hull just readable above the sea).
+- Not indoors (the room's light maps) and not under water (fades with the under-water weight).
+- Cost: one multiply-add per pixel and a few CPU operations per frame.
+

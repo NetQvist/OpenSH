@@ -97,6 +97,17 @@ pub enum Command {
     RadarWarning(bool),
     /// Launch one sonar decoy astern (`sensors::decoy`); a refusal is an event.
     LaunchDecoy,
+    /// Raise (`up`) or take in a deck fitting: the radio aerial, the hatches, the flag,
+    /// the crew on deck (`fittings`); a refusal is an event.
+    Fitting {
+        /// Which.
+        fitting: crate::fittings::Fitting,
+        /// Raise, open, muster (else lower, close, send below).
+        up: bool,
+    },
+    /// A debug order from the game's debug panel: weather held, clock moved (`debug`).
+    /// Addressed to the player's boat; acts on the whole scenario.
+    Debug(crate::debug::DebugCommand),
 }
 
 /// A command addressed to a unit.

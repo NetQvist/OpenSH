@@ -147,6 +147,8 @@ impl Renderer {
     /// "Ocean", "Water look"); kept until changed. The game sets them from the data's
     /// environment tables as the sun moves.
     pub fn set_water_look(&mut self, look: WaterLook) {
+        // The fog takes the haze colour's hue (`weather::haze_light`).
+        self.weather.haze = Some(look.haze);
         self.ocean.set_look(look);
     }
 

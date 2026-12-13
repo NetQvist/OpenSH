@@ -408,6 +408,8 @@ fn screenshot(
     // The guns laid at once (a still): the one looked from on the view, the others on
     // their targets; the gun cameras ride with them.
     let combat_view = CombatView::capture(&session.state, &[]);
+    // The land sites' models first: their guns are laid with the ships'.
+    world.prepare_land_sites(&mut renderer, vfs, &snap.land);
     let mut gun_aims = crate::world::guns::GunAims::default();
     gun_aims.update(
         &world,
@@ -418,6 +420,8 @@ fn screenshot(
             player: crate::world::guns::PlayerAim::of(&view, snap.player.as_ref().map(|p| p.id)),
             sim_seconds: None,
             wall_seconds: None,
+            sites: &snap.land,
+            site_mounts: &combat_view.site_mounts,
         },
     );
     if let Some(boat) = snap
@@ -482,10 +486,14 @@ fn screenshot(
     let mut tracker = session.combat.clone();
     tracker.place_flashes(crate::world::guns::flash_muzzles(
         &world,
-        &snap.units,
-        &poses,
+        crate::world::guns::MuzzleInput {
+            units: &snap.units,
+            poses: &poses,
+            targets: &combat_view.mount_targets,
+            sites: &snap.land,
+            site_mounts: &combat_view.site_mounts,
+        },
         &gun_aims,
-        &combat_view.mount_targets,
     ));
     let combat = tracker.build(&CombatInput {
         time: snap.tick.seconds(),
@@ -532,7 +540,7 @@ fn screenshot(
     world.draw_hazards(&snap.hazards, &frame, Some(sea), &mut instances);
     // The land defences (`land::SiteModels`).
     world.prepare_land_sites(&mut renderer, vfs, &snap.land);
-    world.draw_land_sites(&snap.land, &frame, &mut instances);
+    world.draw_land_sites(&snap.land, &frame, Some(&gun_aims), &mut instances);
     // The player's bridge watch and gun crews (`world::crew`).
     let mut crews = crate::world::crew::Crews::default();
     crews.draw_player(

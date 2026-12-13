@@ -70,6 +70,8 @@ pub fn step_probed<P: StepProbe>(
         sensors::periscope::apply_order(state, *order);
         sensors::apply_electronics_order(state, *order, events);
         guns::apply_order(state, *order, events);
+        crate::fittings::apply_order(state, *order, events);
+        crate::debug::apply_order(state, *order);
         if let Command::Crew(command) = order.command {
             // A refusal is recorded on the crew (`Crew::last_refusal()`), not an error.
             let _ = crew::apply_command(state, order.unit, command);
@@ -81,6 +83,8 @@ pub fn step_probed<P: StepProbe>(
     probe.after("physics");
     crate::seabed::update(state, events);
     probe.after("seabed");
+    crate::fittings::update(state);
+    probe.after("fittings");
     crate::collision::update(state, events);
     probe.after("collision");
     crate::hazards::update(state, events);

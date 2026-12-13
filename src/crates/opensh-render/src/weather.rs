@@ -616,6 +616,9 @@ struct MoonSkyCache {
 pub(crate) struct WeatherState {
     pub weather: Option<Weather>,
     pub night: Option<NightSky>,
+    /// The data's horizon haze colour (sRGB, [`crate::WaterLook::haze`]): the fog takes its
+    /// hue ([`haze_light`]).
+    pub haze: Option<Vec3>,
     pub settings: WeatherSettings,
     moon_cache: MoonSkyCache,
 }
@@ -646,6 +649,7 @@ impl WeatherState {
             self.weather.as_ref(),
             night.as_ref(),
             moon_sky_per_unit,
+            self.haze,
         );
         let s = self.settings;
         if !s.clouds {
@@ -703,6 +707,83 @@ pub fn weather_lighting(
     state.prepare(lighting).0
 }
 
+/// Height above the horizon (degrees) of the clear sky whose brightness the haze keeps at
+/// least ([`haze_light`]), as the sea's body colours are measured against it
+/// (`ocean::body_scale`).
+const HAZE_HORIZON_DEG: f32 = 1.5;
+
+/// The fog's isotropic in-scattered light `iso` (linear) with the hue of the data's haze
+/// colour `haze_srgb` (the colour tables' `FogColor` by sun height and weather, which the
+/// original's horizon shows: observed by an agent playing the original stock game,
+/// 2026-12-13, `notes/observed/presentation/daylight.md`) and at least the brightness
+/// `horizon` (luminance of the clear sky just above the horizon): the haze at the horizon
+/// is then pale blue-grey by day, grey under a deck and blue at dusk, and never darker
+/// than the sky over it. Unchanged for a black haze colour.
+pub fn haze_light(iso: Vec3, haze_srgb: Vec3, horizon: f32) -> Vec3 {
+    let lin = Vec3::new(
+        srgb_channel_to_linear(haze_srgb.x),
+        srgb_channel_to_linear(haze_srgb.y),
+        srgb_channel_to_linear(haze_srgb.z),
+    );
+    let l = luma(lin);
+    if l < 1e-4 {
+        return iso;
+    }
+    // Only part of the hue: the dark tables' near-pure blues (0, 2, 9 at night) would
+    // turn a lifted night horizon saturated blue.
+    Vec3::ONE.lerp(lin / l, HAZE_HUE) * luma(iso).max(horizon.max(0.0))
+}
+
+/// Share of the haze colour's hue the fog takes ([`haze_light`]).
+const HAZE_HUE: f32 = 0.6;
+
+fn srgb_channel_to_linear(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// The least ambient multiplier of the fill light, per unit of [`Lighting::ambient_fill`]:
+/// with a share of 0.5 the ambient on objects is at least doubled, also under a full deck
+/// and at night, where the sun gives no fill (tuned on the daylight comparison with the
+/// original, `notes/observed/presentation/daylight.md`: the overcast hull about twice our
+/// physical ambient, the night hull just readable above black).
+const FILL_FLOOR: f32 = 2.0;
+
+/// The fill floor's growth as the sun goes down (per unit of [`Lighting::ambient_fill`],
+/// full with the sun 12° below the horizon): the original's night hull stays readable
+/// against the sea (sRGB about 5, 8, 11 on a 7, 13, 17 sea), where our moonless sky light
+/// alone leaves it black.
+const NIGHT_FILL_FLOOR: f32 = 16.0;
+
+/// The frame's ambient multiplier on outdoor objects for the fill share `share`
+/// ([`Lighting::ambient_fill`]): the hemisphere ambient on a vertical surface,
+/// `π (sky + ground) / 2`, is raised to at least `share` × the direct sun's irradiance
+/// (`sun_transmittance`: the clouds' mean share of it), and by at least `share` ×
+/// [`FILL_FLOOR`] (more as the sun sets, [`NIGHT_FILL_FLOOR`]). Returns the extra factor `m` (the shader multiplies the ambient by
+/// `1 + m`); 0 for a share of 0.
+pub fn object_fill(lighting: &Lighting, sun_transmittance: f32, share: f32) -> f32 {
+    if share <= 0.0 {
+        return 0.0;
+    }
+    let sun = luma(lighting.sun_color) * sun_transmittance.clamp(0.0, 1.0);
+    let vertical = luma(PI * 0.5 * (lighting.sky_color + lighting.ground_color));
+    let from_sun = if vertical > 1e-12 {
+        share * sun / vertical - 1.0
+    } else {
+        0.0
+    };
+    let sun_y = lighting.direction_to_sun.normalize_or_zero().y;
+    let t = (-sun_y / 12f32.to_radians().sin()).clamp(0.0, 1.0);
+    let night = t * t * (3.0 - 2.0 * t);
+    from_sun
+        .clamp(0.0, 50.0)
+        .max(share * (FILL_FLOOR + NIGHT_FILL_FLOOR * night))
+}
+
 /// Tint of the light under a full deck, linear (observation: the storm overcast's sRGB
 /// 80, 85, 97 in linear ratios, normalised to luminance 1).
 const OVERCAST_TINT: Vec3 = Vec3::new(0.88, 1.0, 1.32);
@@ -712,10 +793,12 @@ fn prepare(
     weather: Option<&Weather>,
     night: Option<&NightSky>,
     moon_sky_per_unit: Vec3,
+    haze: Option<Vec3>,
 ) -> (Lighting, WeatherUniforms) {
     let mut u = WeatherUniforms::off();
     let mut l = *lighting;
     if weather.is_none() && night.is_none() {
+        l.ambient_fill = object_fill(&l, 1.0, lighting.ambient_fill);
         return (l, u);
     }
     let sky_desc = match lighting.background {
@@ -824,6 +907,7 @@ fn prepare(
     };
     l.sky_color = sky_color;
     l.ground_color = ground_color;
+    l.ambient_fill = object_fill(&l, mean_t, lighting.ambient_fill);
 
     if let Some(w) = weather {
         let (fog, precip, spray) = w.extinctions();
@@ -838,7 +922,19 @@ fn prepare(
         // Fog lit by the sky and ground and, multiply scattered, by the sun and moon.
         const ALBEDO: f32 = 0.95;
         let diffuse_sun = (lighting.sun_color * sun.y.max(0.0) + moon_ground * moon_up) * mean_t;
-        let iso = ALBEDO * (0.7 * sky_color + 0.3 * ground_color + diffuse_sun / (2.0 * PI));
+        let mut iso = ALBEDO * (0.7 * sky_color + 0.3 * ground_color + diffuse_sun / (2.0 * PI));
+        if let (Some(h), Background::Sky(desc)) = (haze, lighting.background) {
+            let el = HAZE_HORIZON_DEG.to_radians();
+            let horizon = (0..4)
+                .map(|i| {
+                    let az = i as f32 * std::f32::consts::FRAC_PI_2 + 0.4;
+                    let dir = Vec3::new(el.cos() * az.sin(), el.sin(), -el.cos() * az.cos());
+                    sky::radiance(MIN_ALTITUDE, dir, sun, &desc)
+                })
+                .sum::<Vec3>()
+                / 4.0;
+            iso = haze_light(iso, h, luma(horizon) * mean_t);
+        }
         u.fog_light = iso.extend(ALBEDO * 0.5 * mean_t).to_array();
         let i = w.precipitation_intensity.clamp(0.0, 1.0);
         let kind = match w.precipitation {
@@ -1121,7 +1217,7 @@ mod tests {
     #[test]
     fn no_weather_changes_nothing() {
         let l = Lighting::daylight(sun_direction(30.0, 40.0), SkyDesc::default());
-        let (out, u) = prepare(&l, None, None, Vec3::ZERO);
+        let (out, u) = prepare(&l, None, None, Vec3::ZERO, None);
         assert_eq!(out, l);
         assert_eq!(u, WeatherUniforms::off());
     }

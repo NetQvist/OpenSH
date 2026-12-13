@@ -19,6 +19,7 @@
 //! | [`weather`] | Fog, clouds, rain and snow ([`Weather`]), moon and stars ([`NightSky`]), mission weather mapping |
 //! | [`exposure`] | Exposure settings (manual / auto) and the auto-exposure math |
 //! | [`shadow`] | Sun shadow settings and the cascade fit |
+//! | [`graphics`] | Display quality: post anti-aliasing, render scale, gamma, anisotropy ([`GraphicsSettings`]) |
 //! | [`camera`] | Reverse-Z perspective camera, orbit helper, bounding-box framing |
 //! | [`bounds`] | Axis-aligned bounding boxes |
 //! | [`primitives`] | Procedural quad, box and sphere meshes |
@@ -59,6 +60,7 @@ pub mod combat;
 pub mod demo;
 pub mod effects;
 pub mod exposure;
+pub mod graphics;
 pub mod handle;
 pub mod hullwater;
 pub mod import;
@@ -92,6 +94,7 @@ pub use effects::{
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
 pub use gpu_timer::{GpuTimes, PASSES as GPU_PASSES};
+pub use graphics::{GraphicsSettings, PostAa, VSync};
 pub use hullwater::{HullWater, HullWaterFrame};
 pub use interior::{
     InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,

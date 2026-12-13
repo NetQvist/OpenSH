@@ -36,7 +36,7 @@ use crate::view::ViewFrame;
 
 mod sites;
 
-pub use sites::SiteModels;
+pub use sites::{SiteModels, site_model};
 
 /// Side of a harbour area (map metres): half a degree.
 pub const AREA_SIZE: f64 = 60_000.0;

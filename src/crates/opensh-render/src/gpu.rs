@@ -181,7 +181,7 @@ impl FrameUniforms {
             camera_pos: camera.position.extend(1.0).to_array(),
             sun_dir: sun.extend(0.0).to_array(),
             sun_color: l.sun_color.extend(0.0).to_array(),
-            sky_color: l.sky_color.extend(0.0).to_array(),
+            sky_color: l.sky_color.extend(l.ambient_fill.max(0.0)).to_array(),
             ground_color: l.ground_color.extend(0.0).to_array(),
             camera_forward: camera.forward().extend(0.0).to_array(),
             shadow_matrices,

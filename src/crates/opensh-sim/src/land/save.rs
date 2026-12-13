@@ -45,6 +45,7 @@ persist_struct!(LandSite {
     strength,
     damage,
     destroyed,
+    loadout[if_saved],
 });
 persist_struct!(SiteStrength {
     hit_points,
@@ -55,6 +56,8 @@ persist_struct!(SiteStrength {
 });
 persist_struct!(LandShell {
     site,
+    gun[if_saved],
+    fired[if_saved],
     target,
     penetration,
     local,
@@ -112,9 +115,12 @@ mod tests {
                 },
                 damage: 40.25,
                 destroyed: true,
+                loadout: Some("40mm Quadruple".into()),
             }],
             shells: vec![LandShell {
                 site: 0,
+                gun: 1,
+                fired: Tick(80),
                 target: Some(3),
                 impact: Tick(99),
                 hit: true,

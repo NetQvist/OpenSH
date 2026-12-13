@@ -471,7 +471,9 @@ impl PatrolStreamer {
                 (d <= reach).then_some((*key, ids, d))
             })
             .min_by(|a, b| a.2.total_cmp(&b.2));
-        let report = near.and_then(|(key, ids, _)| {
+        // With the radio aerial down nothing goes out ("Could not send report!").
+        let aerial = opensh_sim::fittings::aerial_up(state, player);
+        let report = near.filter(|_| aerial).and_then(|(key, ids, _)| {
             group_report(state, key, ids, t, Reporter::Boat("own boat".into()))
         });
         self.world.player_report(t, centre, report.as_ref());

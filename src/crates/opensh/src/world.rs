@@ -905,18 +905,21 @@ impl World {
         vfs: &Vfs,
         sites: &[opensh_sim::land::LandSiteView],
     ) {
+        let date = self.options.date;
         self.land_sites
-            .prepare(renderer, vfs, &mut self.cache, sites);
+            .prepare(renderer, vfs, &mut self.cache, sites, date);
     }
 
-    /// Appends the land sites of `sites` to `out`.
+    /// Appends the land sites of `sites` to `out`, their guns at their lays in `aims`
+    /// (`None`: at rest).
     pub fn draw_land_sites(
         &self,
         sites: &[opensh_sim::land::LandSiteView],
         frame: &ViewFrame,
+        aims: Option<&guns::GunAims>,
         out: &mut Vec<DrawInstance>,
     ) {
-        self.land_sites.draw(sites, frame.origin, out);
+        self.land_sites.draw(sites, frame.origin, aims, out);
     }
 
     /// Loads the hazard models once anything of `view` is to be drawn.

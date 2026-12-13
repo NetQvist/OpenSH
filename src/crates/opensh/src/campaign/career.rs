@@ -344,8 +344,10 @@ impl CareerRun {
         }
         let t = start.plus_minutes(state.tick.seconds() / 60.0);
         let player = state.player().filter(|p| state.units[p.index()].alive);
+        // The radio sends on the surface with its aerial up (`opensh_sim::fittings`).
         let surfaced = player.is_some_and(|p| {
             opensh_sim::physics::SubmarineParams::surfaced(&state.bodies[p.index()])
+                && opensh_sim::fittings::aerial_up(state, p)
         });
         let hull = player.map_or(0.0, |p| state.damage.integrity(p));
         let no = || "No request".to_string();
@@ -698,7 +700,9 @@ impl CareerRun {
             _ => 0.0,
         };
         let surfaced = opensh_sim::physics::SubmarineParams::surfaced(body);
-        let can_listen = surfaced || body.depth() <= periscope.max(0.0) + 1.0;
+        // The radio receives near the surface with its aerial up (`opensh_sim::fittings`).
+        let can_listen = (surfaced || body.depth() <= periscope.max(0.0) + 1.0)
+            && opensh_sim::fittings::aerial_up(state, player);
         let events = self.tracker.update(t, pos, surfaced, can_listen);
         let radio_before = self.tracker.radio_log.len();
         let hull = state.damage.integrity(player);

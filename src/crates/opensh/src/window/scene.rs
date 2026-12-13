@@ -250,6 +250,8 @@ impl Scene3d {
                 player: crate::world::guns::PlayerAim::of(view, player),
                 sim_seconds: Some(sim.unwrap_or(0.0)),
                 wall_seconds: Some(f64::from(wall.unwrap_or(0.0))),
+                sites: &snap.land,
+                site_mounts: &self.combat_view.site_mounts,
             },
         );
         if let Some(boat) = player.and_then(|p| snap.units.get(p.index())) {
@@ -297,10 +299,14 @@ impl Scene3d {
         // Flashes of new shots at the muzzles of the posed guns (`lay_guns` laid them).
         self.combat.place_flashes(crate::world::guns::flash_muzzles(
             world,
-            &snap.units,
-            poses,
+            crate::world::guns::MuzzleInput {
+                units: &snap.units,
+                poses,
+                targets: &combat_view.mount_targets,
+                sites: &snap.land,
+                site_mounts: &combat_view.site_mounts,
+            },
             &self.gun_aims,
-            &combat_view.mount_targets,
         ));
         let combat = self.combat.build(&crate::combat::CombatInput {
             time,
@@ -438,7 +444,8 @@ impl Scene3d {
         // (`draw_more` runs first).
         self.world
             .draw_hazards(&snap.hazards, &all, self.sea.latest(), &mut world);
-        self.world.draw_land_sites(&snap.land, &all, &mut world);
+        self.world
+            .draw_land_sites(&snap.land, &all, Some(&self.gun_aims), &mut world);
         if let Some(land) = self.land.as_ref() {
             land.draw(frame.origin, &mut world);
         }
@@ -466,7 +473,7 @@ impl Scene3d {
             self.world.prepare_land_sites(renderer, vfs, &snap.land)
         });
         self.world
-            .draw_land_sites(&snap.land, frame, &mut self.instances);
+            .draw_land_sites(&snap.land, frame, Some(&self.gun_aims), &mut self.instances);
         // The player's bridge watch and gun crews (`world::crew`).
         self.crews.draw_player(
             renderer,

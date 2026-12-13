@@ -36,6 +36,7 @@ fn snap(tick: u64, mut p: PlayerView, depth: f64, contacts: Vec<ContactView>) ->
         weather: None,
         hazards: Default::default(),
         land: Vec::new(),
+        clock_shift_s: 0,
     }
 }
 

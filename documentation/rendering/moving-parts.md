@@ -47,6 +47,18 @@ model loads.
   `.eqp` entry whose mount point the model lacks) keeps the simulation's firing point.
   `real_muzzles_every_gun_fires_from_its_barrels` (`opensh` tests) sweeps every gun of every
   unit of the three sets and every fitted tower with each kit gun.
+- **Land sites**: shore batteries and flak sites carry the same rigs
+  (`rendering/land-sites.md`): their model is assembled as a unit's with the site's
+  `Loadout`, `SiteModels` keeps its `GunRig`s, `GunAims::update` lays them on the boat the
+  site fires at (`CombatView::site_mounts`: every site's guns in gun order with the site's
+  target; matched to the rigs by gun name and order, `world::guns::site_rig`) from the
+  site's pose (`world::guns::site_pose`: its ground position and heading, level), and
+  `World::site_muzzle` gives the muzzle a `LandGunFired` flashes from. A destroyed site's
+  guns stay as they were. `real_muzzles_every_land_gun_has_a_rig` sweeps every land class
+  with each loadout at three dates on the three sets: every gun kind the simulation gives
+  a site has a rig with muzzles (stock 7 kinds, OAE and GWX 17 each). GWX's Maunsell fort
+  lists four 4.7-inch mounts on four mount points while its model has two of them: the
+  third and fourth fire from the site's point (listed, as a ship's mount without a gun).
 
 ## Fitted conning tower
 

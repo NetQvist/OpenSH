@@ -196,9 +196,12 @@ impl GpuContext {
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("opensh device"),
                 // Optional: filtered `Rgba32Float` ocean grids (else `Rgba16Float`); GPU
-                // pass timing (`gpu_timer`, both timestamp features or neither).
+                // pass timing (`gpu_timer`, both timestamp features or neither); the
+                // adapter's own format features (MSAA 2x and 8x besides the guaranteed 4x).
                 required_features: adapter.features()
-                    & (wgpu::Features::FLOAT32_FILTERABLE | timestamp_features(&adapter)),
+                    & (wgpu::Features::FLOAT32_FILTERABLE
+                        | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+                        | timestamp_features(&adapter)),
                 required_limits: adapter.limits(),
                 // Small memory blocks (8–16 MB device, 4–8 MB host and staging instead of
                 // the default 128–256 / 64–128 MB): far less memory reserved but unused,

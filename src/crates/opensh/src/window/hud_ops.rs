@@ -102,6 +102,13 @@ impl Game {
                 self.fire.speed = i;
                 self.sync_tdc();
             }
+            GameOp::Sonar(order) => {
+                if let Some(snap) = self.link.latest() {
+                    let r = self.sonar.order(order, &snap);
+                    self.log.report(snap.tick, r);
+                    self.hud.dirty = true;
+                }
+            }
             GameOp::Unavailable(name) => self.unavailable(&name),
         }
     }

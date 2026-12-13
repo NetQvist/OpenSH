@@ -26,6 +26,10 @@ pub(crate) struct GpuMaterial {
     pub bind_group: wgpu::BindGroup,
     pub pass: PassKind,
     pub double_sided: bool,
+    /// What the bind group reads, kept to rebuild it with new samplers (anisotropy).
+    pub uniforms: wgpu::Buffer,
+    /// Base colour and light map textures with their address modes.
+    pub textures: [(wgpu::TextureView, crate::scene::AddressMode); 2],
 }
 
 /// The sky's look-up tables on the GPU (built once on the CPU, `sky::luts`).

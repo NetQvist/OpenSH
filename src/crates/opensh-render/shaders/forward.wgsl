@@ -288,6 +288,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         env = mix(env, water_environment(env_y, r), under);
         sky_fill = mix(sky_fill, water_hemisphere(n.y), under);
     }
+    if frame.interior[0].w < 0.5 {
+        // Outdoors: the art-directed fill light (src/weather.rs `object_fill`), greyer
+        // than the sky's blue.
+        let fill_grey = vec3<f32>(dot(sky_fill, vec3<f32>(0.2126, 0.7152, 0.0722)));
+        sky_fill += frame.sky_color.w * (1.0 - under) * mix(fill_grey, sky_fill, 0.35);
+    }
     var env_spec = f_env * env * (1.0 - 0.5 * roughness);
     if frame.interior[0].w > 0.5 {
         env_spec *= light_map * base.rgb;

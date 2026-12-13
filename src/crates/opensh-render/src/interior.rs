@@ -101,16 +101,20 @@ impl InteriorMode {
     }
 }
 
-/// Look-around at a room's fixed eye points: which eye, where the player looks, zoom.
+/// Look-around at a room's fixed eye points: which eye, where the player looks, zoom; or
+/// the room's free camera ([`Self::free`]), which moves through the room.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InteriorCamera {
     /// Index into [`Interior::eyes`].
     pub eye: usize,
     /// Turn from the eye's rest direction about the room's up axis, radians (positive = to
-    /// the left).
+    /// the left). The free camera: from the room's −Z.
     pub yaw: f32,
-    /// Look up (positive) or down from the rest direction, radians.
+    /// Look up (positive) or down from the rest direction, radians. The free camera: from
+    /// level.
     pub pitch: f32,
+    /// The free camera's eye in room space (`None`: at the eye point).
+    pub position: Option<Vec3>,
     /// Zoom factor (1 = the eye's field of view, the widest).
     pub zoom: f32,
     /// How much of the hull's roll and pitch the view follows (0 = the head stays level and
@@ -136,16 +140,43 @@ impl InteriorCamera {
             eye,
             yaw: 0.0,
             pitch: 0.0,
+            position: None,
             zoom: 1.0,
             hull_follow: 0.3,
         }
     }
 
+    /// The free camera at `position` (room space) looking along `forward`; `eye` is the
+    /// eye point it started at (its hidden crew are shown again).
+    pub fn free(eye: usize, position: Vec3, forward: Vec3) -> Self {
+        let f = forward.try_normalize().unwrap_or(Vec3::NEG_Z);
+        let limit = Self::DEFAULT_PITCH_LIMIT.to_radians();
+        InteriorCamera {
+            yaw: (-f.x).atan2(-f.z),
+            pitch: f.y.clamp(-1.0, 1.0).asin().clamp(-limit, limit),
+            position: Some(position),
+            ..Self::new(eye)
+        }
+    }
+
+    /// Whether this is the free camera.
+    pub fn is_free(&self) -> bool {
+        self.position.is_some()
+    }
+
+    /// The free camera's view direction, right and up in room space (`None` at an eye
+    /// point).
+    pub fn free_axes(&self) -> Option<(Vec3, Vec3, Vec3)> {
+        self.position?;
+        let r = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch);
+        Some((r * Vec3::NEG_Z, r * Vec3::X, Vec3::Y))
+    }
     /// Moves to another eye, looking along its rest direction (zoom kept).
     pub fn switch_to(&mut self, eye: usize) {
         self.eye = eye;
         self.yaw = 0.0;
         self.pitch = 0.0;
+        self.position = None;
     }
 
     /// Turns the view by `d_yaw` (positive left) and `d_pitch` (positive up) radians, within
@@ -154,15 +185,20 @@ impl InteriorCamera {
         self.set_look(self.yaw + d_yaw, self.pitch + d_pitch, eye);
     }
 
-    /// Sets the view direction, clamped to the eye's limits.
+    /// Sets the view direction, clamped to the eye's limits (the free camera: all round,
+    /// up and down to [`Self::DEFAULT_PITCH_LIMIT`]).
     pub fn set_look(&mut self, yaw: f32, pitch: f32, eye: &Eye) {
         let limit = Self::DEFAULT_PITCH_LIMIT;
-        let p = eye
-            .pitch_limits
-            .unwrap_or(glam::Vec2::new(-limit, limit))
-            .clamp(glam::Vec2::splat(-limit), glam::Vec2::splat(limit));
+        let p = if self.is_free() {
+            glam::Vec2::new(-limit, limit)
+        } else {
+            eye.pitch_limits
+                .unwrap_or(glam::Vec2::new(-limit, limit))
+                .clamp(glam::Vec2::splat(-limit), glam::Vec2::splat(limit))
+        };
         self.pitch = pitch.clamp(p.x.to_radians(), p.y.to_radians());
-        self.yaw = match eye.yaw_limits {
+        let yaw_limits = if self.is_free() { None } else { eye.yaw_limits };
+        self.yaw = match yaw_limits {
             Some(y) => yaw.clamp(y.x.to_radians(), y.y.to_radians()),
             None => {
                 (yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
@@ -409,7 +445,10 @@ impl InteriorView {
 
     /// Room → world: the hull's tilt about the eye.
     fn room_to_world(&self, camera: &InteriorCamera, hull: HullAttitude) -> Mat4 {
-        let pivot = self.eye(camera).map_or(Vec3::ZERO, Eye::position);
+        let pivot = camera
+            .position
+            .or_else(|| self.eye(camera).map(Eye::position))
+            .unwrap_or(Vec3::ZERO);
         Mat4::from_translation(pivot)
             * Mat4::from_quat(hull.rotation())
             * Mat4::from_translation(-pivot)
@@ -417,10 +456,17 @@ impl InteriorView {
 
     /// The camera for an eye and look direction, the hull tilted by `hull`.
     pub fn camera(&self, camera: &InteriorCamera, hull: HullAttitude) -> Camera {
-        let (position, base, fov_y) = match self.eye(camera) {
+        let (mut position, mut base, mut fov_y) = match self.eye(camera) {
             Some(e) => (e.position(), e.rotation(), e.fov_y()),
             None => (Vec3::ZERO, Quat::IDENTITY, 60f32.to_radians()),
         };
+        if let Some(p) = camera.position {
+            position = p;
+            base = Quat::IDENTITY;
+            if let Some(f) = &self.interior.free_camera {
+                fov_y = f.fov_y();
+            }
+        }
         let look = Quat::from_rotation_y(camera.yaw) * base * Quat::from_rotation_x(camera.pitch);
         let follow = Quat::IDENTITY.slerp(hull.rotation(), camera.hull_follow.clamp(0.0, 1.0));
         let zoom = camera
@@ -553,7 +599,10 @@ impl InteriorView {
         self.crew_cues.orders.clear();
         self.crew_cues.shock = None;
         self.crew_cues.collision = false;
-        let camera = self.eye(input.camera).map(|e| e.camera);
+        // The free camera is no one's seat: nobody is hidden from it.
+        let camera = (!input.camera.is_free())
+            .then(|| self.eye(input.camera).map(|e| e.camera))
+            .flatten();
         let hidden = &self.interior.hidden;
         let place = |f: &CrewFigure| {
             let hide = !f.walk.shown()
@@ -605,6 +654,7 @@ impl InteriorView {
                 sky_color: ambient,
                 ground_color: ambient * 0.8,
                 background: Background::Color(fog.map_or(Vec3::ZERO, |f| f.color * 0.5)),
+                ambient_fill: 0.0,
                 exposure: 1.0,
             },
             lamps,
@@ -763,6 +813,7 @@ mod tests {
             name: "InteriorFore".into(),
             node: 0,
             transform: Mat4::from_translation(Vec3::new(0.0, 1.6, 0.0)),
+            mount: Mat4::from_translation(Vec3::new(0.0, 1.6, 0.0)),
             fov_deg: 75.0,
             clip: Vec2::new(0.1, 20.0),
             free: false,
@@ -770,6 +821,23 @@ mod tests {
             pitch_limits: pitch,
             links: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_free_camera_looks_all_round_and_flies_along_the_view() {
+        let limited = eye(Some(Vec2::new(-30.0, 30.0)), Some(Vec2::new(-10.0, 10.0)));
+        let mut c = InteriorCamera::free(0, Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0));
+        assert!(c.is_free());
+        // Looking along +X: yaw −90° (positive yaw turns left from −Z).
+        assert!((c.yaw + std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        let (fwd, right, up) = c.free_axes().unwrap();
+        assert!((fwd - Vec3::X).length() < 1e-5 && (right - Vec3::Z).length() < 1e-5);
+        assert_eq!(up, Vec3::Y);
+        // The eye's limits do not hold for the free camera.
+        c.look(2.0, 1.0, &limited);
+        assert!((c.pitch - 1.0).abs() < 1e-6);
+        c.switch_to(0);
+        assert!(!c.is_free() && c.free_axes().is_none());
     }
 
     #[test]

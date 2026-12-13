@@ -1018,13 +1018,19 @@ pub(crate) fn can_listen(state: &SimState, player: Option<UnitId>) -> bool {
     SubmarineParams::surfaced(body) || body.depth() <= periscope.max(0.0) + 1.0
 }
 
+/// Whether the player's radio receives: [`can_listen`] with the radio aerial up
+/// (`fittings`, *ours*).
+pub fn can_receive(state: &SimState, player: Option<UnitId>) -> bool {
+    can_listen(state, player) && player.is_none_or(|p| crate::fittings::aerial_up(state, p))
+}
+
 /// Delivers the waiting messages: at once, or (repeated until received) when the boat
 /// can listen.
 fn deliver(s: &mut MissionScript, state: &SimState, events: &mut Vec<SimEvent>) {
     if s.pending.is_empty() {
         return;
     }
-    let listen = can_listen(state, s.player);
+    let listen = can_receive(state, s.player);
     let mut waiting = Vec::new();
     for e in std::mem::take(&mut s.pending) {
         let Action::Message {

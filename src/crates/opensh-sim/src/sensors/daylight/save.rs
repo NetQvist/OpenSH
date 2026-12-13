@@ -1,7 +1,8 @@
 //! Patrol-save of the sky clock (ADR 0021; `crate::save`).
 //!
-//! Saved: the cloud cover (the weather changes it), the light at the last update and the
-//! update bucket (so the next recompute falls on the same tick).
+//! Saved: the cloud cover (the weather changes it), the light at the last update, the
+//! update bucket (so the next recompute falls on the same tick) and the debug panel's
+//! clock shift.
 //!
 //! Left out: the start instant and the frame origin (set by the mission loader).
 
@@ -24,6 +25,7 @@ impl Persist for SkyClock {
         self.cloud_cover.save(s, &k("cloud_cover"));
         save_option(s, &k("light"), &self.light);
         self.bucket.save(s, &k("bucket"));
+        self.shift_s.save(s, &k("shift_s"));
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
@@ -36,6 +38,11 @@ impl Persist for SkyClock {
             lux: 0.0,
             daylight: 0.0,
         })?;
-        self.bucket.load(s, &k("bucket"))
+        self.bucket.load(s, &k("bucket"))?;
+        // Saves from before the debug clock lack it (0).
+        if s.get(&k("shift_s")).is_some() {
+            self.shift_s.load(s, &k("shift_s"))?;
+        }
+        Ok(())
     }
 }

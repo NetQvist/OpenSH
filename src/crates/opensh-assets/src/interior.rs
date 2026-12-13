@@ -12,6 +12,8 @@
 //! - [`Pendulum`]s: hanging items that swing with the hull,
 //! - the room light (day and night colours), the room fog, lamp positions and flicker
 //!   patterns.
+//! - the room's [`FreeCamera`] (how the free camera moves) and, built on demand, a
+//!   [`RoomCollider`] that keeps a moving eye inside the room.
 //!
 //! [`InteriorPose`] turns a state and the hull's attitude into node transforms each frame.
 
@@ -22,6 +24,10 @@ use opensh_formats::container::ObjectId;
 use opensh_formats::controllers::{self, PropertyTree, Value};
 use opensh_formats::scene::{NodeKind, Scene};
 use opensh_vfs::Vfs;
+
+mod collide;
+
+pub use collide::RoomCollider;
 
 use crate::anim::Pose;
 use crate::model::{AlphaMode, AssetCache, Model, ModelBuilder, srgb_to_linear};
@@ -56,6 +62,17 @@ pub enum Room {
 impl Room {
     /// Every room, in file-suffix order.
     pub const ALL: [Room; 3] = [Room::Command, Room::ConningTower, Room::Radio];
+
+    /// The library index of the room's free camera (`_Dummy_Cam_FreeCommandRoom` 0,
+    /// `_Dummy_Cam_FreeConningTower` 20, `_Dummy_Cam_FreeRadioRoom` 19; the keyboard file's
+    /// `Command_room_free_camera`, `Conning_tower_free_camera`, `Radio_room_free_camera`).
+    pub fn free_camera_index(self) -> i32 {
+        match self {
+            Room::Command => 0,
+            Room::ConningTower => 20,
+            Room::Radio => 19,
+        }
+    }
 
     /// The two-letter file suffix.
     pub fn suffix(self) -> &'static str {
@@ -347,6 +364,10 @@ pub struct Eye {
     /// Model-space eye transform at rest (the dummy chain of the library applied); the eye
     /// looks along its local −Z with +Y up.
     pub transform: Mat4,
+    /// Model-space transform of the room's dummy the camera sits on (before the library
+    /// chain): where another library camera on the same dummy would sit
+    /// ([`FreeCamera::start`]).
+    pub mount: Mat4,
     /// `CameraParams.AngularAngle` in degrees (75 for every stock interior camera): the
     /// vertical field of view, at every aspect ratio (Hor+: wider screens see more at the
     /// sides). Fitted to the original's command room at 4:3, where it gives 90° across
@@ -378,6 +399,46 @@ impl Eye {
     }
 
     /// Vertical field of view in radians ([`Self::fov_deg`]).
+    pub fn fov_y(&self) -> f32 {
+        self.fov_deg.clamp(10.0, 150.0).to_radians()
+    }
+}
+
+/// A room's free camera from the camera library (`FreeMove`, `CameraParams.FreeMode`):
+/// how it moves and sees. No stock or mod room places the command room's one (camera 0) on
+/// a dummy; the game starts it at an eye point (`notes/formats/interior.md`, "Cameras").
+#[derive(Debug, Clone, PartialEq)]
+pub struct FreeCamera {
+    /// Camera index.
+    pub camera: i32,
+    /// The library dummy chain (identity for the stock free cameras: they look along the
+    /// room dummy's −Z).
+    pub chain: Mat4,
+    /// `CameraParams.AngularAngle`: the vertical field of view in degrees (as [`Eye::fov_deg`]).
+    pub fov_deg: f32,
+    /// `FreeMove.MoveSpeed` (stock 0.1, GWX 0.05; unit Unknown: OpenSH scales it).
+    pub move_speed: f32,
+    /// `FreeMove.MoveRun`: the speed factor of the fast keys (Likely; stock 2, OAE 3).
+    pub move_run: f32,
+    /// `FreeMove.RotationSpeed`: degrees per second of the turn keys (Likely; stock 120,
+    /// the mods 40).
+    pub rotation_speed_deg: f32,
+    /// `FreeMove.RotationRun`: the factor of the fast turn keys (Likely).
+    pub rotation_run: f32,
+    /// `FreeMove.MaxAngle`: the look up / down limit in degrees (Likely; stock 90, the
+    /// mods 105).
+    pub max_angle_deg: f32,
+}
+
+impl FreeCamera {
+    /// The free camera put on the dummy of `eye` (model space, looking along its −Z), as the
+    /// rooms that place theirs do (the radio room's and conning tower's sit on the same
+    /// dummy as the room's main camera).
+    pub fn start(&self, eye: &Eye) -> Mat4 {
+        eye.mount * self.chain
+    }
+
+    /// Vertical field of view in radians.
     pub fn fov_y(&self) -> f32 {
         self.fov_deg.clamp(10.0, 150.0).to_radians()
     }
@@ -465,6 +526,9 @@ pub struct Interior {
     /// Nodes hidden from some cameras (`HideObj`): node index and camera indices (crew
     /// sockets of the station the player takes).
     pub hidden: Vec<(usize, Vec<i32>)>,
+    /// The room's free camera from the library ([`Room::free_camera_index`]), if the
+    /// library has it with its `FreeMove`.
+    pub free_camera: Option<FreeCamera>,
 }
 
 impl Interior {
@@ -638,13 +702,16 @@ impl Interior {
         let shift = Mat4::from_translation(-origin);
         for e in &mut eyes {
             e.transform = shift * e.transform;
+            e.mount = shift * e.mount;
         }
         for l in &mut lamps {
             l.position -= origin;
         }
+        let free_camera = library.free_camera(room.free_camera_index());
         Ok(Interior {
             boat: boat.to_string(),
             room,
+            free_camera,
             model,
             origin,
             eyes,
@@ -837,6 +904,8 @@ struct LibraryCamera {
     yaw: Option<Vec2>,
     pitch: Option<Vec2>,
     links: Vec<i32>,
+    /// `FreeMove`: move speed, run factor, rotation speed, rotation run factor, max angle.
+    motion: Option<[f32; 5]>,
 }
 
 impl CameraLibrary {
@@ -863,6 +932,28 @@ impl CameraLibrary {
         CameraLibrary { cameras }
     }
 
+    /// The free camera `camera`, if the library has it with a `FreeMove`.
+    fn free_camera(&self, camera: i32) -> Option<FreeCamera> {
+        let c = self.cameras.get(&camera)?;
+        let [
+            move_speed,
+            move_run,
+            rotation_speed_deg,
+            rotation_run,
+            max_angle_deg,
+        ] = c.motion?;
+        Some(FreeCamera {
+            camera,
+            chain: c.chain,
+            fov_deg: c.fov_deg.unwrap_or(75.0),
+            move_speed,
+            move_run,
+            rotation_speed_deg,
+            rotation_run,
+            max_angle_deg,
+        })
+    }
+
     fn eye(&self, camera: i32, node: usize, node_world: Mat4) -> Eye {
         let c = self.cameras.get(&camera).cloned().unwrap_or_default();
         Eye {
@@ -874,6 +965,7 @@ impl CameraLibrary {
             },
             node,
             transform: node_world * c.chain,
+            mount: node_world,
             fov_deg: c.fov_deg.unwrap_or(75.0),
             clip: c.clip.unwrap_or(Vec2::new(0.1, 20.0)),
             free: c.free,
@@ -920,7 +1012,17 @@ fn library_camera(
                         cam.free = true;
                     }
                 }
-                "FreeMove" => cam.free = true,
+                "FreeMove" => {
+                    cam.free = true;
+                    let f = |k: &str, default: f32| t.number(k).map_or(default, |v| v as f32);
+                    cam.motion.get_or_insert([
+                        f("MoveSpeed", 0.1),
+                        f("MoveRun", 2.0),
+                        f("RotationSpeed", 120.0),
+                        f("RotationRun", 2.0),
+                        f("MaxAngle", 90.0),
+                    ]);
+                }
                 "AxisRotation" => {
                     let range = range_of(&t, "Angles");
                     match t.get("Axe").and_then(Value::as_i32) {
@@ -1110,6 +1212,7 @@ mod tests {
             name: "InteriorFore".into(),
             node: 0,
             transform: Mat4::IDENTITY,
+            mount: Mat4::IDENTITY,
             fov_deg: 75.0,
             clip: Vec2::new(0.1, 20.0),
             free: false,
@@ -1240,6 +1343,7 @@ mod tests {
             fog: None,
             flicker: Vec::new(),
             hidden: Vec::new(),
+            free_camera: None,
         }
     }
 

@@ -41,12 +41,29 @@ impl Renderer {
             return Err(RenderError::InvalidSize { width, height });
         }
         let start = Instant::now();
+        // The main view draws its 3D image at the render scale into the compose pass's
+        // source when the display settings need that pass; the compose pass then writes
+        // `out` (`documentation/rendering/graphics.md`).
+        let mut finish = None;
+        let source;
+        let mut out = out;
         if view.is_none() {
-            self.ensure_targets(width, height);
+            let ((w3, h3), compose) = self.main_view_size(width, height);
+            self.ensure_targets(w3, h3);
+            if compose {
+                source = self.prepare_compose((w3, h3), (width, height, out.format));
+                finish = Some(out);
+                out = FrameOutput {
+                    view: &source,
+                    format: crate::pass::compose::SOURCE_FORMAT,
+                    width: w3,
+                    height: h3,
+                };
+            }
         }
         // The working lists live in `self` between frames; taken out while the steps run.
         let mut scratch = std::mem::take(&mut self.scratch);
-        let result = self.encode_with(encoder, frame, out, view, &mut scratch);
+        let result = self.encode_with(encoder, frame, out, finish, view, &mut scratch);
         self.scratch = scratch;
         let stats = result?;
         self.stats = FrameStats {
@@ -62,6 +79,7 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         frame: &FrameDesc<'_>,
         out: FrameOutput<'_>,
+        finish: Option<FrameOutput<'_>>,
         view: Option<ViewTargets<'_>>,
         scratch: &mut FrameScratch,
     ) -> Result<FrameStats, RenderError> {
@@ -142,7 +160,7 @@ impl Renderer {
         self.record_passes(
             encoder,
             &scratch.batches.batches,
-            out,
+            (out, finish),
             view,
             &passes,
             &mut stats,
@@ -150,12 +168,13 @@ impl Renderer {
         Ok(stats)
     }
 
-    /// Records the pass sequence (the frame graph).
+    /// Records the pass sequence (the frame graph); `finish` is the output of the compose
+    /// pass when it runs (then `out` is its source).
     fn record_passes(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         batches: &[crate::batch::Batch],
-        out: FrameOutput<'_>,
+        (out, finish): (FrameOutput<'_>, Option<FrameOutput<'_>>),
         view: Option<ViewTargets<'_>>,
         passes: &Passes,
         stats: &mut FrameStats,
@@ -212,6 +231,9 @@ impl Renderer {
         }
         mark(encoder, 7);
         self.tonemap.record(encoder, &cx, out.view, out.format);
+        if let Some(f) = finish {
+            self.compose.record(encoder, f.view, f.format);
+        }
         mark(encoder, 8);
         if timed {
             self.gpu_timer.resolve(encoder);

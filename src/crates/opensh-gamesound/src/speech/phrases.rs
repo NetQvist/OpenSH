@@ -11,6 +11,14 @@ pub(super) fn range_phrase(r: RangeClass) -> &'static str {
     }
 }
 
+/// The sound man's class word (`Message_SO.cfg` message 1).
+pub(super) fn contact_class_phrase(c: ContactClass) -> &'static str {
+    match c {
+        ContactClass::Warship => "Warship",
+        ContactClass::Merchant => "Merchant",
+    }
+}
+
 pub(super) fn number(
     label: Option<&'static str>,
     value: u32,

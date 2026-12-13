@@ -13,9 +13,9 @@ keyboard language, `game/controls.md`), `[Video]` (`EventCamera`, `FullScreen`, 
 `ParticleDensity` 0..100: `VSync` and `ParticleDensity` apply at once, `FullScreen` too;
 `HighTextures` is kept but changes nothing: graphics settings are OpenSH's own, not the
 original's options, and the textures are never reduced (no lower mip levels or size caps);
-`Resolution=<w>x<h>` (OpenSH's own key, not the original's options value, no menu yet): the
-window's size at start, written only when set; `--width`/`--height` on the command line win,
-headless runs use only them), `[Sound]` (`Music` 0/1, `General`, `MusicVolume`, `Effects`,
+`Resolution=<w>x<h>` (OpenSH's own key, not the original's options value): the window's
+size, or the exclusive full-screen mode's, written only when set; `--width`/`--height` on
+the command line win at start, headless runs use only them; the Graphics page's keys below), `[Sound]` (`Music` 0/1, `General`, `MusicVolume`, `Effects`,
 `Speech` 0..1), `[Realism]` (the 17 `GameplaySettings.cfg` keys, 0/1), `[Profile]`
 (`Rank`, `Name`, `Names`: the profiles list, `|`-separated; default one profile "Player",
 observed in the original stock game, `notes/observed/career/career.md`;
@@ -30,3 +30,28 @@ over the old one, `opensh_save::write_atomic`); headless runs read it only with
 
 Key overrides live beside it in `keys.ini` (`game/controls.md`), written by the options'
 Controls page.
+
+## Graphics
+
+OpenSH's own options (the Graphics page, `ui/screens.md`; the renderer side
+`rendering/graphics.md`), in `[Video]`; mapped to the renderer in `graphics.rs` and applied
+by the window (`window/shell/display.rs`). Everything applies at once except the MSAA count
+(the renderer's pipelines are built for it: on restart, the page says so). Missing or
+malformed values keep the defaults; out-of-range ones are clamped.
+
+| Key | Values (default) | Effect |
+|-----|------------------|--------|
+| `FullScreen` | 0/1 (0) | the original page's switch: a window, or full screen in `FullScreenMode` |
+| `FullScreenMode` | `Borderless`, `Exclusive` (`Borderless`) | borderless: a frameless window the monitor's size; exclusive: the monitor's mode of `Resolution` (else its own size) with the highest refresh rate |
+| `VSync`, `AdaptiveVSync` | 0/1 (0, 0) | off (present at once), on (`Fifo`), adaptive (`FifoRelaxed` where the surface offers it, else on) |
+| `FrameCap` | 0 or 10–1000 fps (0) | frames no closer than 1/cap (the event loop waits until the next is due; steady pacing); the page steps Off/30/60/120/144, other values from the file only |
+| `RenderScale` | 50–200 % (100) | the 3D image's size; the interface stays at the window's |
+| `Gamma` | 0.50–2.00 (1.00) | display gamma ("Brightness") |
+| `AntiAliasing` | `Off`, `FXAA`, `MSAA2`, `MSAA4`, `MSAA8` (`MSAA4`) | counts the GPU lacks are not offered; `--msaa` on the command line wins |
+| `Anisotropy` | 1, 2, 4, 8, 16 (16) | the models' texture samplers |
+| `Shadows` | `Off`, `Low`, `Medium`, `High` (`High`) | sun shadow cascades: off; 2 × 1024², 150 m; 3 × 2048², 250 m; 4 × 2048², 400 m |
+| `Bloom` | 0/1 (1) | glare around bright light |
+| `FieldOfView` | 30–90 degrees vertical (50) | the outside cameras (external orbit, ship camera, free camera); the optics, gun and bridge cameras use the data's, the rooms 75° |
+
+There is no motion blur and no texture option (the assets always load at full quality).
+Headless runs and tests never read these: they keep the renderer's fixed defaults.

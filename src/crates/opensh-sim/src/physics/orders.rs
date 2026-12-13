@@ -454,7 +454,9 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         | Command::Periscope { .. }
         | Command::Radar(_)
         | Command::RadarWarning(_)
-        | Command::LaunchDecoy => {}
+        | Command::LaunchDecoy
+        | Command::Fitting { .. }
+        | Command::Debug(_) => {}
     }
 }
 

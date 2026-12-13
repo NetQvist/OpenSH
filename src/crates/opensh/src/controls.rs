@@ -108,6 +108,12 @@ pub enum Action {
     Gun(crate::guns_ui::GunAction),
     /// A weapons-page order: the "Auto Loading" switch, moving a torpedo.
     Weapons(opensh_sim::weapons::WeaponsCommand),
+    /// The TDC's auto update on (`Some(true)`), off, or toggled (`None`; the data's
+    /// `Toggle_TDC_autoupdate`, the TDC page's switch).
+    TdcAutoUpdate(Option<bool>),
+    /// Raise (true) or take in a deck fitting: the radio aerial, the hatches, the flag,
+    /// the crew on deck (the packs' officer keys; `opensh_sim::fittings`).
+    Fitting(opensh_sim::fittings::Fitting, bool),
 }
 
 /// A fire order; unset fields come from the [`FireControl`] and the view.
@@ -278,6 +284,11 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
             extension: at.player.periscopes[scope.index()].extension,
         },
         Action::Tdc(c) => Command::Tdc(c),
+        Action::TdcAutoUpdate(set) => {
+            let on = at.player.tdc.as_ref().is_some_and(|t| t.tdc.auto_update);
+            Command::Tdc(TdcCommand::AutoUpdate(set.unwrap_or(!on)))
+        }
+        Action::Fitting(fitting, up) => Command::Fitting { fitting, up },
         Action::Weapons(c) => Command::Weapons(c),
         Action::TdcRelativeBearing(deg) => Command::Tdc(TdcCommand::Bearing(wrap_bearing(
             at.heading + deg.to_radians(),

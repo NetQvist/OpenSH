@@ -67,6 +67,10 @@ pub struct Args {
     /// Shift+F12 toggles them).
     #[arg(long)]
     pub markers: bool,
+    /// Window: allow the debug panel of weather and time (Ctrl+F9 opens it;
+    /// `documentation/game/debug-panel.md`).
+    #[arg(long)]
+    pub debug: bool,
     /// Seed for all simulation randomness.
     #[arg(long, default_value_t = 1)]
     pub seed: u64,
@@ -153,9 +157,13 @@ pub struct Args {
     /// Graphics backend: auto (WGPU_BACKEND, else Vulkan), vulkan, dx12, gl, metal.
     #[arg(long, default_value = "auto")]
     pub backend: BackendChoice,
-    /// MSAA samples (1 or 4).
+    /// MSAA samples (1, 2, 4 or 8). In window mode, given on the command line it wins over
+    /// the settings file's `[Video] AntiAliasing`.
     #[arg(long, default_value_t = 4)]
     pub msaa: u32,
+    /// `--msaa` was given on the command line ([`Args::from_command_line`]).
+    #[arg(skip)]
+    pub msaa_given: bool,
     /// Window mode: close after this many presented frames (smoke tests).
     #[arg(long)]
     pub exit_after_frames: Option<u32>,
@@ -268,6 +276,7 @@ impl Args {
         args.size_given = ["width", "height"]
             .iter()
             .any(|k| matches.value_source(k) == Some(ValueSource::CommandLine));
+        args.msaa_given = matches.value_source("msaa") == Some(ValueSource::CommandLine);
         args
     }
 

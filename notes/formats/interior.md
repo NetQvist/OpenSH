@@ -139,7 +139,7 @@ on top of the room dummy (e.g. index 3: ry −60°, then +60°, then rx −11°;
 | `AxisRotation` | `Axe` 0/1, `Angles` (Min, Max), `Radius` | pitch (0) and yaw (1) limits in degrees; 0/0 = free; `Radius` Unknown |
 | `RestrictedRotation` | `Azimunth`, `Elevation` (Min, Max) | the same limits for other cameras |
 | `CameraPositioner` | `VirtualCameras` → `Object` ids | neighbouring cameras (fore → aft and radio room; aft → fore) |
-| `FreeMove`, `FreeMode` | `MoveSpeed` 0.1, `RotationSpeed` 120 | free cameras (0 command room, 19 radio room, 20 conning tower) |
+| `FreeMove`, `FreeMode` | `MoveSpeed` 0.1, `MoveInertia` 0.01, `MoveRun` 2, `RotationSpeed` 120, `RotationInertia` 0.05, `RotationRun` 2, `MaxAngle` 90, `MaxHeight` 10000 | free cameras (0 command room, 19 radio room, 20 conning tower); OAE: `MoveRun` 3, `RotationSpeed` 40, `MaxAngle` 105, a `TerrainCollider` `Radius` −0.09 on camera 0 and `FreeMove` also on the station cameras 4, 12, 13, 21, 22, 23; GWX: camera 0 `MoveSpeed` 0.05, `RotationSpeed` 40, `MaxAngle` 105. Run factors, rotation in degrees per second and `MaxAngle` as the look limit: Likely; `MoveSpeed`'s unit Unknown |
 | `MechShocksPendulum`, `RotSpring` | | camera sway (not used) |
 
 | Index | Name | Room dummy (type 7) | Limits (pitch; yaw) |
@@ -160,6 +160,27 @@ same gauges and the same column. The radio room key shows camera 8 (wooden cabin
 the watertight door at the right): the render matches it. The second command room spot shows
 the periscope column close in front.
 
+Free cameras (decoded 2026-12-13, all three sets): the library chains of cameras 0, 19 and
+20 carry no rotation (they look along their dummy's −Z). The radio room's and conning
+tower's `.cam` put 19 and 20 on the dummy of the room's main camera (8, 15). **No command
+room of any set places camera 0** (the `.cam` lists only 3, 4, 12, 13, 21; the mods'
+merged rooms add the radio room's cameras), although the keyboard file binds
+`Command_room_free_camera` to Shift+F2 (`notes/content/rules/commands.md`). The original's
+first Shift+F2 frame (the periscope column at the left, the ladder in the middle, the
+battery ammeters at the right edge; observed by an agent playing the original stock game,
+2026-12-12, [interior-look.md](../observed/presentation/interior-look.md), "Free camera")
+is close to camera 0 put on camera 4's dummy (`Dmy_INTCAM2`), looking along it, moved
+about 0.7 m to the right and 0.35 m forward and turned about 14° to the left (Likely; the
+start is fitted, not read).
+
+`AngularAngle` indoors and on deck (Likely): the room cameras (`Environment` 1) read it as
+the vertical field; the deck stations' cameras (bridge 5, deck gun 7, flak 9 to 11,
+`Environment` 3, also 75) match the original's unzoomed bridge and deck gun frames only read
+as the horizontal field of a 4:3 screen (about 60° high): the UZO column and the tower rim
+of the bridge, the sight ring and the deck edge of the deck gun fall within about 7 % of the
+original's pixels, where the vertical reading would draw them a quarter smaller ([stations.md](../observed/ui/stations.md),
+"Surfaced bridge, deck gun and flak"). `Environment` may be what tells them apart (Unknown).
+
 `HideObj` hides crew sockets in the matching station camera (`CamerasList`: the helmsman's
 socket in 21, the navigator's in 12, the weapons officer's in 13).
 
@@ -171,3 +192,5 @@ drawn yet).
 - Lamp glow size and brightness (the `RayTracedHalo` fields).
 - What the flicker categories are triggered by (depth charges, damage: Likely).
 - The night colour: whether it replaces the day colour or tints the baked light maps.
+- The unit of `FreeMove.MoveSpeed`; where the original really starts the command room's
+  free camera, and whether it collides with the room (the stock data has no collider for it).

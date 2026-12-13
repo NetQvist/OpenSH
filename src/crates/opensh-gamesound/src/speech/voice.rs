@@ -84,6 +84,8 @@ impl Report {
             Self::GunMode { fire: true, .. } => vec![P("Firing_at_will")],
             Self::GunMode { fire: false, .. } => vec![P("Holding_fire")],
             Self::DecoysNotAvailable
+            | Self::Fitting { .. }
+            | Self::FittingRefused(_)
             | Self::DeckClearing(_)
             | Self::DeckWork(_)
             | Self::TransferNotPossible
@@ -127,6 +129,23 @@ impl Report {
                 number(Some("Bearing"), whole_degrees(c.bearing), 3, None),
                 P(range_phrase(c.range)),
             ],
+            // The nearest contact as the contact report (message 1); following it as
+            // message 5 (class, aspect, bearing; *our reading* of that message's use).
+            Self::Hydrophone(HydrophoneReport::Nearest { contact: c, .. }) => vec![
+                P("Contact"),
+                P(contact_class_phrase(c.class)),
+                P(if c.closing { "Closing" } else { "Moving_away" }),
+                number(Some("Bearing"), whole_degrees(c.bearing), 3, None),
+                P(range_phrase(c.range)),
+            ],
+            Self::Hydrophone(HydrophoneReport::Following(c) | HydrophoneReport::NowOn(c)) => {
+                vec![
+                    P(contact_class_phrase(c.class)),
+                    P(if c.closing { "Closing" } else { "Moving_away" }),
+                    number(Some("Bearing"), whole_degrees(c.bearing), 3, None),
+                ]
+            }
+            Self::Hydrophone(_) => return None,
             Self::Pinging => vec![P("Enemy_is_pinging_us_sir")],
             // The radio man's message 0 (`Message_RA.cfg`): `Single_contact`, the bearing,
             // the range word (one contact per report here).

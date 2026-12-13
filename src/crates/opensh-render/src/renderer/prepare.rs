@@ -334,13 +334,15 @@ impl Renderer {
                 &ExposureUniforms::new(&self.exposure, frame.delta_time),
             );
         }
+        // The compose pass, when it runs, lays the interface and overlay at full size.
+        let layers = main && !self.graphics.needs_compose();
         let mut tonemap_uniforms = TonemapUniforms::new(
             exposure,
-            if main { self.overlay_size } else { (0, 0) },
+            if layers { self.overlay_size } else { (0, 0) },
             (self.bloom.strength, bloom_levels),
             auto_exposure,
         );
-        let ui_size = if main { self.ui.layer_size() } else { (0, 0) };
+        let ui_size = if layers { self.ui.layer_size() } else { (0, 0) };
         tonemap_uniforms.bloom[2] = ui_size.0 as f32;
         tonemap_uniforms.bloom[3] = ui_size.1 as f32;
         tonemap_uniforms.post[0] = if main { self.scene_blur } else { 0.0 };

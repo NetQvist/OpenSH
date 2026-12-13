@@ -246,6 +246,9 @@ pub struct LandSite {
     pub damage: f64,
     /// Out of hit points: silent and dark, drawn as it stands.
     pub destroyed: bool,
+    /// The mission's `Loadout` label it was added with (picks its equipment, as for its
+    /// guns; the model is drawn with the same).
+    pub loadout: Option<String>,
 }
 
 impl LandSite {
@@ -287,6 +290,7 @@ impl Default for LandSite {
             strength: SiteStrength::default(),
             damage: 0.0,
             destroyed: false,
+            loadout: None,
         }
     }
 }
@@ -296,6 +300,10 @@ impl Default for LandSite {
 pub struct LandShell {
     /// Index of the firing site.
     pub site: u32,
+    /// The site's gun that fired (index in `LandSite::guns`).
+    pub gun: u8,
+    /// When it was fired.
+    pub fired: Tick,
     /// The boat aimed at (unit number).
     pub target: Option<u32>,
     /// Arrives.
@@ -350,6 +358,8 @@ pub struct LandSiteView {
     pub destroyed: bool,
     /// Health 0..1.
     pub health: f64,
+    /// The `Loadout` label its equipment was chosen by (the model's guns).
+    pub loadout: Option<String>,
 }
 
 impl Default for LandSiteView {
@@ -363,6 +373,7 @@ impl Default for LandSiteView {
             side: Side::Neutral,
             destroyed: false,
             health: 1.0,
+            loadout: None,
         }
     }
 }
@@ -383,6 +394,7 @@ impl LandSiteView {
                 side: s.side,
                 destroyed: s.destroyed,
                 health: s.health(),
+                loadout: s.loadout.clone(),
             })
             .collect()
     }
@@ -521,6 +533,7 @@ pub fn site_of(spec: &LandSiteSpec, guns: &[Arc<GunParams>]) -> Option<LandSite>
         hits: 0,
         target: None,
         sight: crate::sensors::AIRCRAFT_VISUAL_RANGE,
+        loadout: spec.loadout.clone(),
         ..LandSite::default()
     })
 }
@@ -761,6 +774,8 @@ fn fire(
     }
     state.land.shells.push(LandShell {
         site: si as u32,
+        gun: gi as u8,
+        fired: tick,
         target: Some(t.0),
         impact,
         hit,
@@ -774,6 +789,7 @@ fn fire(
         tick,
         kind: SimEventKind::LandGunFired {
             site: si as u32,
+            gun: gi as u8,
             position,
             target: t,
         },

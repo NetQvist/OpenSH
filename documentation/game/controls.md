@@ -20,7 +20,8 @@ movement comes from the table's `Move_*`, `Strafe_*` and `Rot_*` commands with t
 modifiers (stock: Up/Down and numpad 8/2 forward/back, Left/Right turn, Ctrl+Left/Right or a
 captured Left/Right strafe, Home/End and numpad 7/1 up/down, numpad 9/3 tilt; the `_fast`
 commands, Shift, move five times as fast; the data's Ctrl variants are the same commands at
-normal speed). **Pack keys bound to what OpenSH does:** the radar page on `Radar_view` /
+normal speed); the wheel moves it 10 m a line along the view direction, so looking down and
+scrolling back climbs as it backs away (the owner). **Pack keys bound to what OpenSH does:** the radar page on `Radar_view` /
 `Toggle_radar_view` (the packs' R, which also starts a sweep), `Radar_one_sweep`,
 `Radar_continuous_sweep`, `Radar_turn_off`, `Rise_snorkel`, `Lower_snorkel`, `Deploy_decoys`,
 GWX's `Rise_UZO` / `Lower_whole_UZO` (Shift+U the UZO view, Ctrl+U back to the bridge; *ours*),
@@ -28,12 +29,38 @@ OAE's UZO keys on its watch-officer commands (the profile's `[KEYS] Aliases`, AD
 gun orders `DGuns_*` / `AAGuns_*` `Fire_at_will`, `Hold_fire`, `Update_target` (OAE Ctrl+L,
 Ctrl+K, Shift+K), `Report_depth_under_keel` / GWX's `Get_depth_under_sub_keel` (Ctrl+C),
 `Send_weather_report`, GWX's `WP_Solution_to_target` (Ctrl+L), and the packs'
-`Time_compr_normal` (Enter: time compression ×1). Enter and Space also serve the open screens
-(contact dialog, stadimeter, recognition manual, crew screen): where a set moved or replaced
-their command they reach such a screen first and only then do the set's command, so Enter no
-longer fires in the packs. Not bound (OpenSH has no such function): the packs' hydrophone
-operator keys (Shift+S, Shift+C, Shift+W), the radio operator's aerial keys (Shift+V, Ctrl+V),
-hatches, flags and crew on deck, camera zoom steps and the TDC auto-update.
+`Time_compr_normal` (Enter: time compression ×1), the packs' `Rise_whole_obs_periscope` /
+`Lower_whole_obs_periscope` (Shift+O / Ctrl+O: the observation periscope all the way up or
+down), `Toggle_TDC_autoupdate` (OAE Ctrl+T; stock and GWX have no key: the TDC page's auto
+update switch toggled, `Action::TdcAutoUpdate`), GWX's `Request_New_grid` (no key in its
+file; the same request as OAE's fixed Shift+M). **The hydrophone operator** (OAE Shift+S
+`Hydrophone_normal_sweep`, Shift+C `Follow_nearest_sound_contact`, Shift+W
+`Follow_nearest_warship_sound_contact`; `Report_nearest_sound_contact`,
+`Report_nearest_warship_sound_contact` and `Repeat_last_report` have no key in any set, the
+sonar operator's menu gives all six): `opensh::sonar_watch`, the sound man answers with the
+data's lines (4900 "Sweeping!", 4912 / 4922 the nearest (warship) contact, 4913 / 4923 none,
+4919 "Following contact …", then 4920 "… now on Bearing …" when the followed contact's bearing
+has moved 5° or its speed or aspect word changed, at most once a game minute, and 4921 "… lost
+on Bearing …" once it is no longer held: *our choice*, `open-values.md`); the nearest is the
+one with the nearest range word, then the shortest distance. The order is not saved.
+**The packs' officer keys** (`[KEYS] Aliases` of the profiles, onto OpenSH's own command names
+`Raise_radio_aerial` / `Lower_radio_aerial`, `Open_hatches` / `Close_hatches`, `Raise_flag` /
+`Lower_flag`, `Crew_on_deck` / `Crew_off_deck`): OAE's file comments its officer commands'
+keys (Shift/Ctrl+H "open/close hatches", Shift/Ctrl+D "crew on/off deck", Shift/Ctrl+F
+"raise/lower flags", Shift/Ctrl+U the UZO) and its documentation names Shift/Ctrl+V the D/F
+aerial; GWX puts the same six letters with Shift/Ctrl on the same six officer commands in
+another order without comments and is read by the letters (Likely): Shift / Ctrl with V
+aerial up / down, H hatches open / closed, F flag up / down, D crew on deck / below. They
+give `Command::Fitting` (`simulation/fittings.md`): with the aerial down the radio neither
+receives nor sends; hatches, flag and crew on deck need a surfaced boat ("Cannot … while
+submerged!") and are taken in when she leaves the surface. The officers answer in the log
+(fallback texts: no set has a line). OAE's stations-column buttons "DF Antenna Up / Down",
+"Flag Up / Down" do the same, "Radar Up / Down" a continuous sweep / radar off. In the packs
+these keys replace OpenSH's own Shift+H (sonar ping) and Shift+D (10 m shallower). Enter and
+Space also serve the open screens (contact dialog, stadimeter, recognition manual, crew
+screen): where a set moved or replaced their command they reach such a screen first and only
+then do the set's command, so Enter no longer fires in the packs. Not bound (OpenSH has no
+such function): camera zoom steps.
 The table below lists the stock keys; the handler is written against them, and a pressed key is
 first turned into the stock chord of the command the set bound it to (a key the set moved away
 from an implemented command does nothing; Enter and Space always pass, the screens use them).
@@ -75,9 +102,9 @@ Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
 | `L` | lock the TDC on the contact nearest the crosshair inside the optic's field (external view: the nearest contact, camera turned to it); again: unlock | yes ("lock view to target") |
 | `N` | recognition manual (Left/Right page, Space identify, `N`/Esc close) | yes (manual p. 17; p. 39 says `M`) |
 | F2 / F3 / F4 | command room (the boat's interior, camera 3) / attack periscope / bridge view (surfaced only, see "Deck stations" below) | yes |
-| Shift+F2 | the command room's second spot at the periscope column (camera 4; else the conning tower) | yes (observed in the original stock game) |
+| Shift+F2 | the command room's free camera (`Command_room_free_camera`): starts aft of the periscope column looking forward; the data's free-camera keys fly it through the room (Up/Down or numpad 8/2 forward/back along the view, Left/Right or numpad 4/6 turn, Ctrl+Left/Right or Left/Right while dragging strafe, Home/End or numpad 7/1 up/down, numpad 9/3 look up/down, Shift fast), mouse drag looks round, wheel and Tab zoom; it stays inside the room | yes (observed in the original stock game; moving and zooming: the owner, 2026-12-13) |
 | F9 | radio room (camera 8) | yes |
-| Mouse drag / wheel / Tab in a room | look round inside the eye point's limits / zoom (no move) / zoom steps 1, 1.75, 3× | yes (the owner, 2026-12-13) |
+| Mouse drag / wheel / Tab in a room | look round inside the eye point's limits (the free camera: all round) / zoom (no move) / zoom steps 1, 1.75, 3× | yes (the owner, 2026-12-13) |
 | F12 | free camera (below) | yes |
 | `O` / `U` / `B` | observation periscope / UZO / bridge binoculars (UZO and binoculars surfaced only) | yes |
 | Mouse on the TDC panel | notepad, stadimeter, clock, send, reset, TDC dials, tubes, LOCK, FIRE (Shift: coarse steps) | the original's station panels are mouse-driven |
@@ -93,6 +120,7 @@ Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
 | F7 | crew and damage screen (below; again or Esc: close) | yes (crew management) |
 | Shift+F12 | debug marker poles on / off | new |
 | Shift+F5 / Shift+F9 | quick save / quick load (`saves/quicksave.patrol`; "Saving and loading") | new (the original has no quick keys; Shift+F5 and Shift+F9 are unbound in the command tables of all three sets) |
+| Ctrl+F9 | with `--debug`: the debug panel of weather and time on / off; its keys: `debug-panel.md` | new (F9 and Shift+F9 are bound or ours; Ctrl+F9 is unbound in the command tables of all three sets) |
 | Ctrl+Shift+F12 | performance overlay on / off (also in the menus) | new (F12, Ctrl+F12 and Shift+F12 are bound in the command tables of all three sets, Ctrl+Shift+F12 in none) |
 | Numpad `+`/`−` (also `=`/`-`) | time compression up / down (above ×32 only on the navigation map) | yes |
 | Shift+`N` | OAE and GWX: the time-compression minimum (×128) on / off: contacts and the contact dialog no longer drop compression below it on the navigation map (`simulation/attention.md`); not in the data's command file (fixed key) | the packs' patch key |

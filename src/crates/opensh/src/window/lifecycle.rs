@@ -136,7 +136,9 @@ impl Game {
             detected: false,
             lost_seen: None,
             spotting: crate::spotting::Spotting::default(),
+            sonar: crate::sonar_watch::SonarWatch::default(),
             memory: crate::memory::Periodic::new(MEMORY_REPORT_INTERVAL),
+            debug: crate::debug_weather::DebugPanel::new(args.debug, &info),
         };
         // A mission starts in the command room, as the original's does; `--station` or a
         // `--view` other than the default picks another start.

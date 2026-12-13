@@ -164,17 +164,12 @@ impl Renderer {
                         .textures
                         .get(r.texture)
                         .ok_or_else(|| RenderError::StaleHandle(format!("{:?}", r.texture)))?;
-                    let s = match r.address {
-                        AddressMode::Repeat => &self.sampler_repeat,
-                        AddressMode::ClampToEdge => &self.sampler_clamp,
-                    };
-                    (&t.view, s)
+                    (t.view.clone(), r.address)
                 }
-                None => (&self.white_srgb, &self.sampler_repeat),
+                None => (self.white_srgb.clone(), AddressMode::Repeat),
             })
         };
-        let (base_view, base_sampler) = resolve(&m.base_color_texture)?;
-        let (light_view, light_sampler) = resolve(&m.light_map)?;
+        let textures = [resolve(&m.base_color_texture)?, resolve(&m.light_map)?];
         let (pass, cutoff) = match m.alpha_mode {
             AlphaMode::Opaque => (PassKind::Opaque, 0.0),
             AlphaMode::Mask { cutoff } => (PassKind::Mask, cutoff),
@@ -185,43 +180,74 @@ impl Renderer {
             params: [m.roughness, m.metallic, cutoff, 0.0],
             emissive: m.emissive.extend(0.0).to_array(),
         };
-        let device = &self.ctx.device;
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(&m.label),
-            contents: bytemuck::bytes_of(&uniforms),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(&m.label),
-            layout: self.forward.material_layout(),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(base_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(base_sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(light_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::Sampler(light_sampler),
-                },
-            ],
-        });
+        let buffer = self
+            .ctx
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(&m.label),
+                contents: bytemuck::bytes_of(&uniforms),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let bind_group = self.material_bind_group(&m.label, &buffer, &textures);
         Ok(self.materials.insert(GpuMaterial {
             bind_group,
             pass,
             double_sided: m.double_sided,
+            uniforms: buffer,
+            textures,
         }))
+    }
+
+    /// A material's bind group: uniforms, base colour and light map with the current
+    /// samplers for their address modes.
+    fn material_bind_group(
+        &self,
+        label: &str,
+        buffer: &wgpu::Buffer,
+        textures: &[(wgpu::TextureView, AddressMode); 2],
+    ) -> wgpu::BindGroup {
+        let sampler = |a: AddressMode| match a {
+            AddressMode::Repeat => &self.sampler_repeat,
+            AddressMode::ClampToEdge => &self.sampler_clamp,
+        };
+        let [(base, base_address), (light, light_address)] = textures;
+        self.ctx
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: self.forward.material_layout(),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(base),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(sampler(*base_address)),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(light),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(sampler(*light_address)),
+                    },
+                ],
+            })
+    }
+
+    /// Rebuilds every material's bind group with the current samplers.
+    pub(super) fn rebind_materials(&mut self) {
+        let mut materials = std::mem::take(&mut self.materials);
+        for m in materials.values_mut() {
+            m.bind_group = self.material_bind_group("material", &m.uniforms, &m.textures);
+        }
+        self.materials = materials;
     }
 
     /// Frees a mesh; returns `false` for a stale handle.

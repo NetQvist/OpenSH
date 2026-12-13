@@ -1289,6 +1289,7 @@ mod tests {
             weather: None,
             hazards: Default::default(),
             land: Vec::new(),
+            clock_shift_s: 0,
         }
     }
 

@@ -65,12 +65,31 @@ const SMOKE_HEALTH: f64 = 0.6;
 /// Aircraft below this health burn. *Guess.*
 const BURN_HEALTH: f64 = 0.3;
 
+/// What fired a gun: a unit, or a land site (`opensh_sim::land`; index in
+/// `LandState::sites`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Shooter {
+    /// A ship, boat or aircraft.
+    Unit(UnitId),
+    /// A shore battery or flak site.
+    Site(u32),
+}
+
+impl Shooter {
+    fn key(self) -> u64 {
+        match self {
+            Shooter::Unit(u) => u64::from(u.0),
+            Shooter::Site(s) => (1 << 40) | u64::from(s),
+        }
+    }
+}
+
 /// A round in flight as the game draws it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShellView {
-    /// Firing unit.
-    pub shooter: UnitId,
-    /// Its mount that fired.
+    /// What fired it.
+    pub shooter: Shooter,
+    /// Its mount (a site's: its gun) that fired.
     pub mount: u8,
     /// The simulation's firing point (mission frame; the drawn round starts at the
     /// muzzle flash of its shot when there is one, [`CombatTracker::place_flashes`]).
@@ -118,7 +137,7 @@ pub struct CombatView {
     /// Every aircraft.
     pub aircraft: Vec<AircraftView>,
     /// Bore of the mounts that fired in the events captured with this view.
-    pub calibres: Vec<((UnitId, u8), f32)>,
+    pub calibres: Vec<((Shooter, u8), f32)>,
     /// Muzzle effect and bore of the mounts that fired in those events (the sound picks
     /// each gun's report by them, `opensh_gamesound::audio::GameAudio::observe_guns`).
     pub gun_reports: Vec<((UnitId, u8), opensh_gamesound::sound_map::GunReport)>,
@@ -129,6 +148,8 @@ pub struct CombatView {
     pub flares: Vec<FlareView>,
     /// Every unit's gun mounts and their targets (the models' guns train on them).
     pub mount_targets: Vec<crate::world::guns::MountTarget>,
+    /// Every land site's guns and their targets.
+    pub site_mounts: Vec<crate::world::guns::SiteMount>,
     /// Searchlights burning, ships' and shore (`opensh_sim::searchlight::beams`).
     pub searchlights: Vec<opensh_sim::searchlight::BeamView>,
 }
@@ -177,6 +198,24 @@ pub fn calibre_of(gun: &GunParams) -> f32 {
     }
 }
 
+/// The bore of a land site's gun (m): its own, else as [`calibre_of`] by its name and role.
+fn site_calibre(gun: &opensh_sim::land::SiteGun) -> f32 {
+    gun.calibre.map_or_else(
+        || {
+            calibre_of(&GunParams {
+                name: gun.name.clone(),
+                role: if gun.anti_aircraft {
+                    GunRole::AntiAircraft
+                } else {
+                    GunRole::Surface
+                },
+                ..GunParams::stand_in_flak()
+            })
+        },
+        |c| c as f32,
+    )
+}
+
 fn mix(a: u64, b: u64) -> u64 {
     opensh_core::rng::finalize(a ^ b.wrapping_mul(opensh_core::rng::GOLDEN))
 }
@@ -187,28 +226,55 @@ impl CombatView {
     pub fn capture(state: &SimState, events: &[SimEvent]) -> Self {
         let player = state.player();
         let mount = |id: UnitId, m: u8| state.guns.mounts(id).get(usize::from(m));
-        let shells = state
-            .guns
-            .shells
-            .iter()
-            .map(|s| {
-                let gun = mount(s.shooter, s.mount).map(|m| m.gun.clone());
-                let light = gun
-                    .as_ref()
-                    .is_some_and(|g| g.role == GunRole::AntiAircraft);
-                let seed = mix(u64::from(s.shooter.0) << 8 | u64::from(s.mount), s.fired.0);
-                ShellView {
-                    shooter: s.shooter,
-                    mount: s.mount,
-                    origin: s.origin,
-                    end: s.end,
-                    fired: s.fired.seconds(),
-                    impact: s.impact.seconds(),
-                    calibre: gun.as_deref().map_or(AA_CALIBRE, calibre_of),
-                    tracer: light && seed.is_multiple_of(TRACER_EVERY),
-                }
-            })
-            .collect();
+        let shells = state.guns.shells.iter().map(|s| {
+            let gun = mount(s.shooter, s.mount).map(|m| m.gun.clone());
+            let light = gun
+                .as_ref()
+                .is_some_and(|g| g.role == GunRole::AntiAircraft);
+            let seed = mix(u64::from(s.shooter.0) << 8 | u64::from(s.mount), s.fired.0);
+            ShellView {
+                shooter: Shooter::Unit(s.shooter),
+                mount: s.mount,
+                origin: s.origin,
+                end: s.end,
+                fired: s.fired.seconds(),
+                impact: s.impact.seconds(),
+                calibre: gun.as_deref().map_or(AA_CALIBRE, calibre_of),
+                tracer: light && seed.is_multiple_of(TRACER_EVERY),
+            }
+        });
+        // The land sites' rounds: from the site's guns to where they fall.
+        let site_gun = |site: u32, gun: u8| {
+            state
+                .land
+                .sites
+                .get(site as usize)
+                .and_then(|s| s.guns.get(usize::from(gun)))
+        };
+        let land_shells = state.land.shells.iter().map(|s| {
+            let gun = site_gun(s.site, s.gun);
+            let light = gun.is_some_and(|g| g.anti_aircraft);
+            let seed = mix(
+                (1 << 40 | u64::from(s.site)) << 8 | u64::from(s.gun),
+                s.fired.0,
+            );
+            let origin = state
+                .land
+                .sites
+                .get(s.site as usize)
+                .map_or(s.end, |site| site.position);
+            ShellView {
+                shooter: Shooter::Site(s.site),
+                mount: s.gun,
+                origin,
+                end: s.end,
+                fired: s.fired.seconds(),
+                impact: s.impact.seconds(),
+                calibre: gun.map_or(SURFACE_CALIBRE, site_calibre),
+                tracer: light && seed.is_multiple_of(TRACER_EVERY),
+            }
+        });
+        let shells = shells.chain(land_shells).collect();
         let stores = state
             .air
             .stores_in_air()
@@ -224,7 +290,10 @@ impl CombatView {
             .iter()
             .filter_map(|e| match e.kind {
                 SimEventKind::GunFired { unit, mount: m, .. } => {
-                    mount(unit, m).map(|g| ((unit, m), calibre_of(&g.gun)))
+                    mount(unit, m).map(|g| ((Shooter::Unit(unit), m), calibre_of(&g.gun)))
+                }
+                SimEventKind::LandGunFired { site, gun, .. } => {
+                    site_gun(site, gun).map(|g| ((Shooter::Site(site), gun), site_calibre(g)))
                 }
                 _ => None,
             })
@@ -253,6 +322,7 @@ impl CombatView {
             stores,
             aircraft: state.air.views(),
             mount_targets: crate::world::guns::mount_targets(state),
+            site_mounts: crate::world::guns::site_mounts(state),
             searchlights: opensh_sim::searchlight::beams(state),
             calibres,
             gun_reports,
@@ -290,7 +360,7 @@ struct Pending {
 /// A gun that fired (mission frame).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Flash {
-    unit: UnitId,
+    shooter: Shooter,
     mount: u8,
     /// The mount's shot count (picks the barrel of a multi-barrel mount).
     shot: u32,
@@ -321,12 +391,12 @@ pub struct CombatTracker {
     bursts: Vec<Pending>,
     crashes: Vec<Crashed>,
     falling: HashSet<UnitId>,
-    calibres: HashMap<(UnitId, u8), f32>,
+    calibres: HashMap<(Shooter, u8), f32>,
     /// Shots seen per mount (the barrel of each flash).
-    shots: HashMap<(UnitId, u8), u32>,
-    /// Muzzles of the placed shots whose rounds may still fly (unit, mount, fired):
+    shots: HashMap<(Shooter, u8), u32>,
+    /// Muzzles of the placed shots whose rounds may still fly (shooter, mount, fired):
     /// the drawn rounds start there.
-    muzzles: Vec<((UnitId, u8, f64), DVec3)>,
+    muzzles: Vec<((Shooter, u8, f64), DVec3)>,
     /// Ends and bores of the rounds of the last view (sizes of their splashes).
     ends: Vec<(DVec3, f32)>,
     count: u32,
@@ -477,6 +547,31 @@ impl CombatTracker {
             .unwrap_or(fallback)
     }
 
+    /// Starts a flash of `shooter`'s mount `mount` fired at `time` (the simulation's firing
+    /// point and aim until [`CombatTracker::place_flashes`] moves it to the muzzle).
+    fn flash(&mut self, shooter: Shooter, mount: u8, position: DVec3, aim: DVec3, time: f64) {
+        let calibre = self
+            .calibres
+            .get(&(shooter, mount))
+            .copied()
+            .unwrap_or(AA_CALIBRE);
+        let seed = self.seed();
+        let count = self.shots.entry((shooter, mount)).or_insert(0);
+        let shot = *count;
+        *count = count.wrapping_add(1);
+        self.flashes.push(Flash {
+            shooter,
+            mount,
+            shot,
+            position,
+            direction: aim,
+            placed: false,
+            fired: time,
+            calibre,
+            seed,
+        });
+    }
+
     /// Starts the flashes, bursts and crashes of `events` (`snap`: the state they belong
     /// to, for aim directions and sizes).
     pub fn on_events(&mut self, events: &[SimEvent], snap: &Snapshot) {
@@ -499,26 +594,20 @@ impl CombatTracker {
                                 .map(|u| DVec3::new(u.heading.sin(), 0.05, -u.heading.cos()))
                         })
                         .unwrap_or(DVec3::NEG_Z);
-                    let calibre = self
-                        .calibres
-                        .get(&(unit, mount))
-                        .copied()
-                        .unwrap_or(AA_CALIBRE);
-                    let seed = self.seed();
-                    let count = self.shots.entry((unit, mount)).or_insert(0);
-                    let shot = *count;
-                    *count = count.wrapping_add(1);
-                    self.flashes.push(Flash {
-                        unit,
-                        mount,
-                        shot,
-                        position,
-                        direction: aim,
-                        placed: false,
-                        fired: t,
-                        calibre,
-                        seed,
-                    });
+                    self.flash(Shooter::Unit(unit), mount, position, aim, t);
+                }
+                // A shore battery or flak site: towards the boat it fires at.
+                SimEventKind::LandGunFired {
+                    site,
+                    gun,
+                    position,
+                    target,
+                } => {
+                    let aim = unit_of(snap, target)
+                        .map(|t| t.position - position)
+                        .filter(|d| d.length_squared() > 1.0)
+                        .unwrap_or(DVec3::NEG_Z);
+                    self.flash(Shooter::Site(site), gun, position, aim, t);
                 }
                 SimEventKind::ShellBurst { position, air } => {
                     let size = self.size_at(position, AA_CALIBRE);
@@ -609,19 +698,19 @@ impl CombatTracker {
     }
 
     /// Moves the flashes not yet placed to the muzzle of their gun's posed barrel:
-    /// `muzzle(unit, mount, shot)` gives the muzzle and the bore's direction (mission frame;
+    /// `muzzle(shooter, mount, shot)` gives the muzzle and the bore's direction (mission frame;
     /// `World::muzzle`). Each flash is placed once, so its smoke stays where the shot was
     /// fired; one `muzzle` finds nothing for (no model, an aircraft) keeps the simulation's
     /// firing point and is tried again next frame.
-    pub fn place_flashes(&mut self, muzzle: impl Fn(UnitId, u8, u32) -> Option<(DVec3, DVec3)>) {
+    pub fn place_flashes(&mut self, muzzle: impl Fn(Shooter, u8, u32) -> Option<(DVec3, DVec3)>) {
         for f in self.flashes.iter_mut().filter(|f| !f.placed) {
-            if let Some((p, d)) = muzzle(f.unit, f.mount, f.shot) {
+            if let Some((p, d)) = muzzle(f.shooter, f.mount, f.shot) {
                 f.position = p;
                 if d.length_squared() > 1e-12 {
                     f.direction = d;
                 }
                 f.placed = true;
-                self.muzzles.push(((f.unit, f.mount, f.fired), p));
+                self.muzzles.push(((f.shooter, f.mount, f.fired), p));
             }
         }
     }
@@ -707,7 +796,7 @@ impl CombatTracker {
                 impact: s.impact,
                 calibre: s.calibre,
                 tracer: s.tracer,
-                seed: (mix(u64::from(s.shooter.0), s.fired.to_bits()) & 0xFFFF_FFFF) as u32,
+                seed: (mix(s.shooter.key(), s.fired.to_bits()) & 0xFFFF_FFFF) as u32,
             })
             .collect();
         out.bursts = self
@@ -879,6 +968,7 @@ mod tests {
             weather: None,
             hazards: Default::default(),
             land: Vec::new(),
+            clock_shift_s: 0,
         };
         let mut t = CombatTracker::default();
         let ev = |tick: u64, kind| SimEvent {
@@ -939,6 +1029,7 @@ mod tests {
             weather: None,
             hazards: Default::default(),
             land: Vec::new(),
+            clock_shift_s: 0,
         };
         let fired = |tick: u64| SimEvent {
             tick: Tick(tick),
@@ -951,7 +1042,7 @@ mod tests {
             },
         };
         let shell = ShellView {
-            shooter: UnitId(0),
+            shooter: Shooter::Unit(UnitId(0)),
             mount: 1,
             origin: DVec3::new(0.0, 4.0, 0.0),
             end: DVec3::new(0.0, 0.0, -1500.0),
@@ -969,7 +1060,7 @@ mod tests {
         t.on_events(&[fired(20), fired(40)], &snap);
         // Only the deck gun (unit 0, mount 1) has a muzzle: 10 m forward, a barrel per shot.
         t.place_flashes(|u, m, shot| {
-            (u == UnitId(0) && m == 1).then(|| {
+            (u == Shooter::Unit(UnitId(0)) && m == 1).then(|| {
                 (
                     DVec3::new(f64::from(shot), 2.6, -10.0),
                     DVec3::new(0.0, 0.1, -1.0),

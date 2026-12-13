@@ -48,6 +48,7 @@ current**: add a row when a shared building block appears, change it when one mo
 | Controller bodies → typed values; a number whether float or integer (never `as_f32` alone, which drops integers) | `controllers::decode` (`PropertyTree::get("A.B")`, `Value::as_*`); `PropertyTree::number`, `Value::as_number` | `opensh-formats` |
 | Bounding boxes | `bounds::Aabb` (still in the renderer; move to `opensh-core` when a lower crate needs it) | `opensh-render` |
 | Camera, orbit, framing a box | `camera::{Camera, Orbit}` | `opensh-render` |
+| Keeping a moving eye inside a model's triangles (grid, sphere clearance, sliding) | `interior::RoomCollider` | `opensh-assets` |
 | Renderer's per-frame copies refilled in place (flat lists, lists of entries with their own lists) | `refill::{copy_filtered, rebuild, refilled}` (crate-private); a frame's working lists in `renderer::prepare::FrameScratch` | `opensh-render` |
 | The simulation's per-tick buffers, refilled in place (not saved; a cloned state starts empty): a system `mem::take`s its buffers from the state, refills them, puts them back; one struct per system (`ai::AiScratch`, `asw::AswScratch`, `damage::HitScratch`, ...) | `scratch::{Scratch, refill}` (crate-private, `SimState::scratch`) | `opensh-sim` |
 | Generational resource handles | `handle::{Handle<K>, Slots<K, V>}` (move to `opensh-core` later) | `opensh-render` |
@@ -67,6 +68,8 @@ current**: add a row when a shared building block appears, change it when one mo
 | Sun shadow quality | `shadow::ShadowSettings` (`Renderer::set_shadow_settings`) | `opensh-render` |
 | Exposure (auto from a luminance histogram, or manual) | `exposure::ExposureSettings` (`Renderer::set_exposure_settings`, `reset_exposure`), `FrameDesc::delta_time` for adaptation | `opensh-render` |
 | Glare around bright pixels | `bloom::BloomSettings` (`Renderer::set_bloom_settings`) | `opensh-render` |
+| Display quality: FXAA, render scale, gamma, anisotropy (the compose pass); vertical sync of a window | `graphics::{GraphicsSettings, VSync}` (`Renderer::set_graphics`, `msaa_supported`, `WindowSurface::set_vsync_mode`); the Graphics page's options as these `opensh::graphics` | `opensh-render`, `opensh` |
+| A page of our own on the options page (a list, a status line, button copies) | `screens::controls::{ListPage, add_list_page, enter_list_page, add_button_under_video}` (the Controls and Graphics pages) | `opensh-ui` |
 | Background loading with one owner thread, newest request wins | `worker::{LoadWorker, Done}` (generic over the request key; the viewer's models and the game's museum models) | `opensh-app` |
 | Logging setup in a binary | `logging::init_logging` | `opensh-app` |
 | Open data roots and mod layers from flags / `OPENSH_DATA` / `OPENSH_MODS` | `data::{open_layers, try_open_layers, open_vfs, try_open_vfs}` | `opensh-app` |

@@ -26,6 +26,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `sound.md` | Sound in the game. | wiring game events to sounds. |
 | `saving.md` | Saving and loading. | changing save/load in the game. |
 | `patrols.md` | Campaign patrol, career patrols, debriefing. | changing a patrol's start, end or debriefing. |
+| `debug-panel.md` | Debug panel of weather and time (`--debug`, Ctrl+F9). | testing the renderer, sensors or sound at a chosen weather or hour. |
 | `performance-overlay.md` | Performance overlay. | measuring frame cost in the game. |
 | `tests.md` | Game tests. | adding or running game tests. |
 | `interiors.md` | Interiors in the game. | changing interior stations. |

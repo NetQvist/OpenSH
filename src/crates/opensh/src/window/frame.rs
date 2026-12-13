@@ -138,8 +138,8 @@ impl Game {
         Ok(())
     }
 
-    /// The free and ship cameras move with the held keys (every frame: an idle frame
-    /// resets the held-key ramps).
+    /// The free, ship and interior free cameras move with the held keys (every frame: an
+    /// idle frame resets the held-key ramps).
     fn move_cameras(&mut self, dt: Option<f32>) {
         let input = &self.input;
         if self.view.mode == ViewMode::Free && !self.map.is_open() {
@@ -154,6 +154,13 @@ impl Game {
                 .keymap
                 .free_move(&input.held, input.shift, input.ctrl, input.dragging);
             self.view.ship_move(m.rise, f64::from(dt.unwrap_or(0.0)));
+        }
+        // The command room's free camera (Shift+F2) flies through the room.
+        if self.scene.interiors.is_free() && !self.map.is_open() {
+            let m = input
+                .keymap
+                .free_move(&input.held, input.shift, input.ctrl, input.dragging);
+            self.scene.interiors.fly(m, dt.unwrap_or(0.0));
         }
     }
 

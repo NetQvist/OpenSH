@@ -16,6 +16,7 @@ pub mod career_desk;
 pub mod controls;
 pub mod debrief;
 pub mod frontend;
+pub mod graphics;
 pub mod museum;
 pub mod saves;
 
@@ -148,6 +149,8 @@ pub struct FrontEndData {
     pub detected: bool,
     /// The key bindings the controls page edits ([`controls::KeyRow`]).
     pub keys: Vec<controls::KeyRow>,
+    /// What the display and GPU offer the graphics page ([`graphics::DisplayCaps`]).
+    pub display: graphics::DisplayCaps,
 }
 
 /// A modal message box (the layout's `Page message` group: title, text and up to four

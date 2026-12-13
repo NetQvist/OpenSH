@@ -1,0 +1,114 @@
+//! The Graphics page's options (`opensh_ui::settings::GraphicsOptions`) as renderer
+//! settings (`documentation/game/settings.md`, "Graphics"): display quality, shadows,
+//! bloom, vertical sync, the MSAA count at start, the outside cameras' field of view and
+//! the frame cap. Pure mappings; the window applies them (`window/shell/display.rs`).
+
+use std::time::Duration;
+
+use opensh_render::{BloomSettings, GraphicsSettings, PostAa, ShadowSettings, VSync};
+use opensh_ui::settings::{AntiAliasing, GraphicsOptions, ShadowQuality, VideoSettings};
+
+/// The renderer's display quality for the options.
+pub fn renderer_graphics(g: &GraphicsOptions) -> GraphicsSettings {
+    GraphicsSettings {
+        post_aa: if g.anti_aliasing == AntiAliasing::Fxaa {
+            PostAa::Fxaa
+        } else {
+            PostAa::Off
+        },
+        render_scale: g.render_scale as f32 / 100.0,
+        gamma: g.gamma,
+        anisotropy: g.anisotropy.clamp(1, 16) as u16,
+    }
+    .sanitized()
+}
+
+/// Sun shadows for a quality: map size, cascades and distance (High is the renderer's
+/// default: 4 cascades of 2048², 400 m).
+pub fn shadow_settings(q: ShadowQuality) -> ShadowSettings {
+    let full = ShadowSettings::default();
+    match q {
+        ShadowQuality::Off => ShadowSettings::OFF,
+        ShadowQuality::Low => ShadowSettings {
+            cascades: 2,
+            resolution: 1024,
+            distance: 150.0,
+            ..full
+        },
+        ShadowQuality::Medium => ShadowSettings {
+            cascades: 3,
+            resolution: 2048,
+            distance: 250.0,
+            ..full
+        },
+        ShadowQuality::High => full,
+    }
+}
+
+/// Bloom on (the renderer's default glare) or off.
+pub fn bloom_settings(on: bool) -> BloomSettings {
+    if on {
+        BloomSettings::default()
+    } else {
+        BloomSettings::OFF
+    }
+}
+
+/// Vertical sync of the video settings.
+pub fn vsync(v: &VideoSettings) -> VSync {
+    match (v.vsync, v.graphics.adaptive_vsync) {
+        (false, _) => VSync::Off,
+        (true, false) => VSync::On,
+        (true, true) => VSync::Adaptive,
+    }
+}
+
+/// The outside cameras' vertical field of view in radians.
+pub fn outside_fov(g: &GraphicsOptions) -> f32 {
+    (g.fov as f32).to_radians()
+}
+
+/// The shortest time between frames under the frame cap (`None`: no cap).
+pub fn frame_interval(g: &GraphicsOptions) -> Option<Duration> {
+    (g.frame_cap > 0).then(|| Duration::from_secs_f64(1.0 / f64::from(g.frame_cap)))
+}
+
+/// Applies the options the renderer changes live: display quality, shadows, bloom.
+pub fn apply(renderer: &mut opensh_render::Renderer, g: &GraphicsOptions) {
+    renderer.set_graphics(renderer_graphics(g));
+    renderer.set_shadow_settings(shadow_settings(g.shadows));
+    renderer.set_bloom_settings(bloom_settings(g.bloom));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_map_to_renderer_settings() {
+        let mut g = GraphicsOptions::default();
+        let d = renderer_graphics(&g);
+        assert!(!d.needs_compose(), "the defaults draw directly");
+        assert_eq!(d.anisotropy, 16);
+        g.anti_aliasing = AntiAliasing::Fxaa;
+        g.render_scale = 75;
+        let r = renderer_graphics(&g);
+        assert_eq!((r.post_aa, r.render_scale), (PostAa::Fxaa, 0.75));
+        assert_eq!(shadow_settings(ShadowQuality::Off).cascades, 0);
+        assert_eq!(
+            shadow_settings(ShadowQuality::High),
+            ShadowSettings::default()
+        );
+        assert!(shadow_settings(ShadowQuality::Low).resolution < 2048);
+        assert!(!bloom_settings(false).enabled());
+        assert_eq!(frame_interval(&g), None);
+        g.frame_cap = 50;
+        assert_eq!(frame_interval(&g), Some(Duration::from_millis(20)));
+        let v = VideoSettings {
+            vsync: true,
+            ..Default::default()
+        };
+        assert_eq!(vsync(&v), VSync::On);
+        assert!((outside_fov(&g).to_degrees() - 50.0).abs() < 1e-4);
+    }
+}

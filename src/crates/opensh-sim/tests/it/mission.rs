@@ -245,7 +245,10 @@ fn builds_scenario_with_player_origin_and_skips() {
     assert_eq!(r.out_of_service, 1);
     assert_eq!(r.delayed, 0, "nothing waits for an event");
     assert_eq!(r.skipped(), 2);
+    // The file's 12:30 is the local clock of zone UTC−1 at 20° W (`build_scenario` alone
+    // keeps it; `load_mission` converts).
     assert_eq!(s.start_utc, (1941, 6, 1, 12, 30, 0));
+    assert_eq!(s.clock_offset_h, 0);
     // Origin = the player's start: -20 E (= 20 W), 49.991667 N.
     assert!((s.origin_lat_lon.1 - (-2_401_000.0 / 120_000.0)).abs() < 1e-9);
     assert!((s.origin_lat_lon.0 - 5_999_000.0 / 120_000.0).abs() < 1e-9);
@@ -351,6 +354,7 @@ fn slice_scenario_without_data_uses_stand_ins() {
     let vfs = opensh_vfs::Vfs::default();
     let s = mission::slice_scenario(&vfs, 3).unwrap();
     assert_eq!(s.start_utc, (1941, 6, 1, 12, 0, 0));
+    assert_eq!(s.clock_offset_h, 0, "the slice's start is UTC");
     assert!((s.origin_lat_lon.0 - 50.0).abs() < 1e-12);
     assert!((s.origin_lat_lon.1 + 20.0).abs() < 1e-12);
     let st = &s.state;
@@ -457,4 +461,21 @@ fn heavy_fog_limits_sighting_to_the_fog_range() {
     let f = mis::parse(SAMPLE.as_bytes()).unwrap();
     let light = build_scenario(&f, 1, hand_class, |_| None).state;
     assert!((light.sensors.environment.visibility - 5_000.0).abs() < 50.0);
+}
+
+#[test]
+fn mission_clock_is_the_nautical_zone_time() {
+    assert_eq!(mission::clock_zone_hours(-20.0), -1);
+    assert_eq!(mission::clock_zone_hours(-7.4), 0);
+    assert_eq!(mission::clock_zone_hours(8.0), 1);
+    assert_eq!(mission::clock_zone_hours(-179.0), -12);
+    // 00:30 local at UTC+1 is 23:30 UTC the day before, across a year end too.
+    assert_eq!(
+        mission::shift_hours((1942, 1, 1, 0, 30, 0), -1),
+        (1941, 12, 31, 23, 30, 0)
+    );
+    assert_eq!(
+        mission::shift_hours((1941, 7, 1, 23, 0, 0), 2),
+        (1941, 7, 2, 1, 0, 0)
+    );
 }

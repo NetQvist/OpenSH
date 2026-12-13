@@ -55,7 +55,8 @@ pub const FREE_MAX_SPEED: f64 = 150.0;
 /// Free camera turn rate (radians per second): 55 °/s, fitted to the owner's account
 /// (180° in about 3.3 s, 2.75 s fell short).
 pub const FREE_TURN: f64 = 0.96;
-/// Free camera: metres per wheel line (forward). *Our choice*.
+/// Free camera: metres per wheel line, along the view direction (looking down and
+/// scrolling back moves back and up; the owner, 2026-12-13). *Our choice* of size.
 const FREE_WHEEL_STEP: f64 = 10.0;
 /// Free camera start: metres ahead of the boat's reference point (the fore deck, about
 /// 30 m short of the stem of a Type VIIC, so that 0.25 s of back brings it to about the
@@ -234,6 +235,9 @@ pub struct View {
     pub ship_pitch: f32,
     /// Ship camera distance from the boat (metres).
     pub ship_distance: f32,
+    /// Vertical field of view of the outside cameras (external, ship, free; radians): the
+    /// Graphics page's setting. The optics and stations keep the data's.
+    pub outside_fov: f32,
 }
 
 /// Free camera movement held this frame (each −1, 0 or 1) and the speed factor.
@@ -280,6 +284,7 @@ impl Default for View {
             ship_yaw: 0.0,
             ship_pitch: 0.15,
             ship_distance: SHIP_DISTANCE,
+            outside_fov: DEFAULT_FOV_Y,
         }
     }
 }
@@ -555,7 +560,7 @@ impl View {
                 camera: Camera {
                     position: Vec3::ZERO,
                     rotation,
-                    fov_y: DEFAULT_FOV_Y,
+                    fov_y: self.outside_fov,
                     near: 0.2,
                     far: FAR,
                 },
@@ -574,14 +579,14 @@ impl View {
                     yaw: boat.heading as f32 + self.ship_yaw,
                     pitch: self.ship_pitch,
                     distance: self.ship_distance,
-                    fov_y: DEFAULT_FOV_Y,
+                    fov_y: self.outside_fov,
                 };
                 let eye = orbit.eye();
                 ViewFrame {
                     camera: Camera::look_at(
                         eye,
                         Vec3::ZERO,
-                        DEFAULT_FOV_Y,
+                        self.outside_fov,
                         (self.ship_distance * 0.002).max(0.1),
                         FAR,
                     ),
@@ -669,12 +674,12 @@ impl View {
                     yaw: self.yaw,
                     pitch: self.pitch,
                     distance: self.distance,
-                    fov_y: DEFAULT_FOV_Y,
+                    fov_y: self.outside_fov,
                 };
                 let eye = orbit.eye();
                 let near = (self.distance * 0.002).max(0.1);
                 ViewFrame {
-                    camera: Camera::look_at(eye, Vec3::ZERO, DEFAULT_FOV_Y, near, FAR),
+                    camera: Camera::look_at(eye, Vec3::ZERO, self.outside_fov, near, FAR),
                     origin,
                     bearing: bearing_of(-eye),
                     hidden: None,
@@ -740,8 +745,10 @@ impl View {
             }
             ViewMode::Free => {
                 let (s, c) = self.free_yaw.sin_cos();
-                let ahead = DVec3::new(s, 0.0, -c);
-                self.free_eye += ahead * f64::from(lines) * FREE_WHEEL_STEP;
+                let (sp, cp) = self.free_pitch.sin_cos();
+                let view = DVec3::new(s * cp, sp, -c * cp);
+                self.free_eye += view * f64::from(lines) * FREE_WHEEL_STEP;
+                self.free_eye.y = self.free_eye.y.clamp(FREE_HEIGHT.0, FREE_HEIGHT.1);
             }
             // The wheel does nothing on the ship camera (the owner's account).
             ViewMode::Ship => {}
@@ -1077,6 +1084,14 @@ mod tests {
             (v.free_yaw - yaw).rem_euclid(TAU) > 0.0 && (v.free_yaw - yaw).rem_euclid(TAU) < 1.0
         );
         assert!(v.free_pitch > 0.0);
+        // The wheel moves along the view: looking down, scrolling back climbs and backs.
+        v.free_pitch = -0.5;
+        v.free_eye.y = 20.0;
+        let before = v.free_eye;
+        v.wheel(-1.0);
+        assert!(v.free_eye.y > before.y, "backs up the view line");
+        v.wheel(2.0);
+        assert!(v.free_eye.y < before.y, "forward goes down the view line");
         v.wheel(3.0);
         let mut ship = View::default();
         ship.enter_ship();

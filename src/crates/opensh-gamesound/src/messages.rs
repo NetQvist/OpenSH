@@ -68,6 +68,25 @@ pub mod id {
     /// "Sound contact, sir! %s %s %s Bearing %03d! %s range!" (class, speed, aspect,
     /// bearing, range word).
     pub const SOUND_CONTACT: u32 = 815;
+    /// "Sweeping!" (the sound man back on the all-round sweep).
+    pub const SWEEPING: u32 = 4900;
+    /// "Nearest sound contact: %s %s! %s Bearing %03.0f! %s" (type, speed, aspect,
+    /// bearing, range).
+    pub const NEAREST_SOUND_CONTACT: u32 = 4912;
+    /// "No sound contact!"
+    pub const NO_SOUND_CONTACT: u32 = 4913;
+    /// "Short range!", "Medium range!", "Long range!" (+0 … +2; the sound room's).
+    pub const SONAR_RANGES: u32 = 4916;
+    /// "Following contact %s! Bearing %03.0f! %s! %s" (type, bearing, speed, aspect).
+    pub const FOLLOWING_CONTACT: u32 = 4919;
+    /// "%s now on Bearing %03.0f, %s! %s" (type, bearing, speed, aspect).
+    pub const CONTACT_NOW_ON: u32 = 4920;
+    /// "%s lost on Bearing %03.0f!" (type, bearing).
+    pub const CONTACT_LOST: u32 = 4921;
+    /// "Nearest warship sound contact: %s %s! %s Bearing %03.0f! %s".
+    pub const NEAREST_WARSHIP_CONTACT: u32 = 4922;
+    /// "No warship sound contact!"
+    pub const NO_WARSHIP_CONTACT: u32 = 4923;
     /// "Warship"
     pub const WARSHIP: u32 = 821;
     /// "Merchant"
@@ -366,38 +385,55 @@ impl Messages {
     /// The sound man's report: "Sound contact, sir! Warship Moving Fast Closing! Bearing
     /// 014! Long range!" (`notes/observed/reference/video1-message-log.md`).
     pub fn sound_contact(&self, c: &SoundContactView) -> String {
-        let class = match c.class {
+        self.line(
+            id::SOUND_CONTACT,
+            "Sound contact, sir! %s %s %s Bearing %03d! %s range!",
+            &[
+                self.contact_class(c.class),
+                self.contact_speed(c.speed),
+                self.contact_aspect(c.closing),
+                &bearing_digits(c.bearing),
+                self.range_class_word(c.range),
+            ],
+        )
+    }
+
+    /// "Warship" or "Merchant".
+    pub fn contact_class(&self, class: ContactClass) -> &str {
+        match class {
             ContactClass::Warship => self.text(id::WARSHIP, "Warship"),
             ContactClass::Merchant => self.text(id::MERCHANT, "Merchant"),
-        };
-        let (slot, fallback) = match c.speed {
+        }
+    }
+
+    /// The speed words ("Moving Fast").
+    pub fn contact_speed(&self, speed: SpeedClass) -> &str {
+        let (slot, fallback) = match speed {
             SpeedClass::Stationary => (0, "Stationary"),
             SpeedClass::Slow => (1, "Moving Slow"),
             SpeedClass::Medium => (2, "Medium Speed"),
             SpeedClass::Fast => (3, "Moving Fast"),
             SpeedClass::VeryFast => (4, "Moving Very Fast"),
         };
-        let speed = self.text(id::SPEED_WORDS + slot, fallback);
-        let aspect = if c.closing {
+        self.text(id::SPEED_WORDS + slot, fallback)
+    }
+
+    /// "Closing!" or "Moving away!".
+    pub fn contact_aspect(&self, closing: bool) -> &str {
+        if closing {
             self.text(id::CLOSING, "Closing!")
         } else {
             self.text(id::MOVING_AWAY, "Moving away!")
-        };
-        let bearing = format!(
-            "{:03}",
-            c.bearing.to_degrees().rem_euclid(360.0).round() as u32 % 360
-        );
-        self.line(
-            id::SOUND_CONTACT,
-            "Sound contact, sir! %s %s %s Bearing %03d! %s range!",
-            &[
-                class,
-                speed,
-                aspect,
-                &bearing,
-                self.range_class_word(c.range),
-            ],
-        )
+        }
+    }
+
+    /// The sound room's range words with "range!" ("Short range!", strings 4916–4918).
+    pub fn sonar_range(&self, r: RangeClass) -> &str {
+        match r {
+            RangeClass::Short => self.text(id::SONAR_RANGES, "Short range!"),
+            RangeClass::Medium => self.text(id::SONAR_RANGES + 1, "Medium range!"),
+            RangeClass::Long => self.text(id::SONAR_RANGES + 2, "Long range!"),
+        }
     }
 
     /// A crew compartment's name ("Command Room").
@@ -570,6 +606,14 @@ pub fn zone_compartment(zone: &str) -> Option<Compartment> {
         "TorpedoRoomFront" => Compartment::BowTorpedo,
         _ => return None,
     })
+}
+
+/// A compass bearing (radians) as three digits ("014").
+pub fn bearing_digits(bearing: f64) -> String {
+    format!(
+        "{:03}",
+        bearing.to_degrees().rem_euclid(360.0).round() as u32 % 360
+    )
 }
 
 /// Replaces `%d`, `%03d`, `%s`, `%.0f`-style specifiers with `args` in order.

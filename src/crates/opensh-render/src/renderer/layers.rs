@@ -62,6 +62,7 @@ impl Renderer {
                 let bg = self.tonemap_bind_group(&t.hdr, t.bloom.as_ref().map(|b| &b.views[0]));
                 self.targets.as_mut().expect("checked").tonemap_bind_group = bg;
             }
+            self.compose.invalidate();
         }
         self.ctx.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -136,6 +137,9 @@ impl Renderer {
     }
 
     pub(super) fn ui_recreated(&mut self, recreated: bool) {
+        if recreated {
+            self.compose.invalidate();
+        }
         if recreated && let Some(t) = &self.targets {
             let bg = self.tonemap_bind_group(&t.hdr, t.bloom.as_ref().map(|b| &b.views[0]));
             self.targets.as_mut().expect("checked").tonemap_bind_group = bg;

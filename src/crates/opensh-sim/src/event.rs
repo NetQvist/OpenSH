@@ -145,6 +145,22 @@ pub enum SimEventKind {
         /// Why.
         reason: crate::crew::CrewRefusal,
     },
+    /// A deck fitting was raised or taken in by order (`fittings`).
+    FittingSet {
+        /// The boat.
+        unit: UnitId,
+        /// Which.
+        fitting: crate::fittings::Fitting,
+        /// Raised, opened, mustered.
+        up: bool,
+    },
+    /// A deck fitting cannot be raised: the boat is not surfaced (`fittings`).
+    FittingRefused {
+        /// The boat.
+        unit: UnitId,
+        /// Which.
+        fitting: crate::fittings::Fitting,
+    },
     /// A decoy launch was refused ("Decoys not available!").
     DecoyRefused {
         /// The boat.
@@ -402,6 +418,8 @@ pub enum SimEventKind {
     LandGunFired {
         /// Index of the site in `LandState::sites`.
         site: u32,
+        /// The site's gun (index in `LandSite::guns`).
+        gun: u8,
         /// Where the guns are (mission frame).
         position: DVec3,
         /// The boat fired at.

@@ -130,6 +130,11 @@ impl<K, V> Slots<K, V> {
         e.1.take()
     }
 
+    /// The live values, for changing.
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        self.entries.iter_mut().filter_map(|(_, v)| v.as_mut())
+    }
+
     /// Number of live values.
     pub fn len(&self) -> usize {
         self.entries.len() - self.free.len()

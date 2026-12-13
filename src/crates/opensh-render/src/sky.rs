@@ -500,6 +500,7 @@ impl Lighting {
             sky_color: sky_irradiance / PI,
             ground_color: sky.ground_albedo * ground_irradiance / PI,
             background: Background::Sky(sky),
+            ambient_fill: 0.0,
             exposure: 1.0,
         }
     }

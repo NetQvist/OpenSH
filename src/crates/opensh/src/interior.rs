@@ -5,9 +5,14 @@
 //! player's boat.
 //!
 //! - F2: the command room from camera 3 (forward past the periscope column), F9: the radio
-//!   room from camera 8, Shift+F2: the command room's second spot, camera 4 (the periscope
-//!   column close in front; both observed in the original, `notes/formats/interior.md`,
-//!   "Cameras"), else the conning tower's first eye.
+//!   room from camera 8, Shift+F2: the command room's free camera (the keyboard file's
+//!   `Command_room_free_camera`, library camera 0), starting on camera 4's dummy and looking
+//!   along it as the library's free camera does (forward along the boat, the periscope
+//!   column at the left: as the original's Shift+F2 first shows it; observed in the
+//!   original, `notes/formats/interior.md`, "Cameras"), else on the conning tower's first
+//!   eye. The free camera flies through the room with the data's
+//!   free-camera movement keys at the library free camera's speeds ([`Interiors::fly`]),
+//!   kept inside the room by its triangles ([`RoomCollider`]).
 //! - The gauges ([`gauges`]) follow the snapshot: depth, speed, shaft revolutions, rudder,
 //!   course, telegraphs (the answering needle), battery, water under the keel, the clock.
 //!   The simulation has no fuel, air or CO₂ yet: full tanks and air, no CO₂.
@@ -17,7 +22,7 @@
 use anyhow::{Context, Result, bail};
 use opensh_assets::AssetCache;
 use opensh_assets::crew::{self, CrewKit, CrewSet};
-use opensh_assets::interior::{self, HullAttitude, Interior, InteriorState, Room};
+use opensh_assets::interior::{self, HullAttitude, Interior, InteriorState, Room, RoomCollider};
 use opensh_render::{
     Camera, DrawInstance, InteriorCamera, InteriorInput, InteriorView, Lighting, Renderer,
     SceneDesc, UploadedScene,
@@ -33,22 +38,48 @@ use crate::session::MS_TO_KNOTS;
 pub enum Place {
     /// F2: the command room, forward view (camera 3).
     CommandRoom,
-    /// Shift+F2: the command room's second spot (camera 4), at the periscope column.
-    CommandAft,
+    /// Shift+F2: the command room's free camera, starting at camera 4 at the periscope
+    /// column.
+    CommandFree,
     /// F9: the radio room (camera 8).
     RadioRoom,
 }
 
 /// The library camera of the forward command room view.
 const CAMERA_FORE: i32 = 3;
-/// The library camera of the second command room spot.
-const CAMERA_AFT: i32 = 4;
+/// The library camera on whose dummy the command room's free camera starts (no room places
+/// camera 0; from this dummy, looking along it, the view matches the original's Shift+F2).
+const CAMERA_FREE_START: i32 = 4;
 /// The library camera of the radio room view.
 const CAMERA_RADIO: i32 = 8;
 /// Mouse look: radians per pixel of drag (the external view's feel; our choice).
 const LOOK_PER_PIXEL: f32 = 0.004;
 /// Wheel: zoom factor per notch (our choice).
 const ZOOM_PER_NOTCH: f32 = 1.1;
+/// Free camera: metres per second per unit of the library's `FreeMove.MoveSpeed` (*guess*:
+/// the unit is unknown; stock 0.1 gives 1.5 m/s, a brisk walk through the room, GWX's 0.05
+/// half that).
+const FREE_SPEED_PER_UNIT: f32 = 15.0;
+/// Free camera: radius of the sphere kept clear of the room's triangles (metres; *our
+/// choice*, the stock data gives the interior free cameras no collider).
+const FREE_RADIUS: f32 = 0.15;
+/// Free camera start on camera 4's dummy, in the dummy's frame: metres to the right and
+/// forward, and degrees turned to the left (fitted to the original's first Shift+F2 frame,
+/// `notes/observed/presentation/interior-look.md`, "Free camera": the periscope column at
+/// the left, the ladder in the middle, the battery ammeters at the right edge).
+const FREE_START: (f32, f32, f32) = (0.7, 0.35, 14.0);
+/// Free camera movement when the library has no `FreeMove` for the room's free camera: the
+/// stock command room's values.
+const STOCK_FREE_MOVE: interior::FreeCamera = interior::FreeCamera {
+    camera: 0,
+    chain: glam::Mat4::IDENTITY,
+    fov_deg: 75.0,
+    move_speed: 0.1,
+    move_run: 2.0,
+    rotation_speed_deg: 120.0,
+    rotation_run: 2.0,
+    max_angle_deg: 90.0,
+};
 /// Highest shaft revolutions (per minute) at flank speed. *Historical* (the Type VII's
 /// diesels ran at about 470 rpm).
 const MAX_RPM: f32 = 470.0;
@@ -60,7 +91,7 @@ const INTERIOR_AIR_SCALE: f32 = 200.0;
 pub fn place_of_station(name: &str) -> Option<Place> {
     match name.to_ascii_lowercase().replace('_', "-").as_str() {
         "command-room" | "command" => Some(Place::CommandRoom),
-        "command-aft" | "command-room-aft" => Some(Place::CommandAft),
+        "command-free" | "command-aft" | "command-room-aft" => Some(Place::CommandFree),
         "radio-room" => Some(Place::RadioRoom),
         _ => None,
     }
@@ -75,9 +106,9 @@ pub fn boat_folder(class: &str) -> &'static str {
 fn room_for(place: Place, rooms: &[Room]) -> Vec<(Room, Option<i32>)> {
     match place {
         Place::CommandRoom => vec![(Room::Command, Some(CAMERA_FORE)), (Room::Command, None)],
-        Place::CommandAft => vec![
-            (Room::Command, Some(CAMERA_AFT)),
-            (Room::ConningTower, Some(CAMERA_AFT)),
+        Place::CommandFree => vec![
+            (Room::Command, Some(CAMERA_FREE_START)),
+            (Room::ConningTower, Some(CAMERA_FREE_START)),
             (Room::ConningTower, Some(0)),
             (Room::ConningTower, None),
         ],
@@ -216,6 +247,8 @@ struct Loaded {
     uploaded: UploadedScene,
     instances: Vec<DrawInstance>,
     camera: InteriorCamera,
+    /// The room's triangles for the free camera (built the first time it moves).
+    collider: Option<RoomCollider>,
 }
 
 /// The interior shown. The boat's rooms load behind the loading screen
@@ -234,7 +267,7 @@ pub struct Interiors {
 }
 
 /// The places of the stations, for [`Interiors::prepare`].
-const PLACES: [Place; 3] = [Place::CommandRoom, Place::CommandAft, Place::RadioRoom];
+const PLACES: [Place; 3] = [Place::CommandRoom, Place::CommandFree, Place::RadioRoom];
 
 impl std::fmt::Debug for Interiors {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -296,7 +329,22 @@ impl Interiors {
             let l = &mut self.rooms[i];
             if let Some(eye) = eye_of(&l.view, camera) {
                 if self.shown != Some(i) || l.camera.eye != eye || self.place != Some(place) {
-                    l.camera = InteriorCamera::new(eye);
+                    l.camera = if place == Place::CommandFree {
+                        let room = l.view.interior();
+                        let start = room
+                            .free_camera
+                            .as_ref()
+                            .unwrap_or(&STOCK_FREE_MOVE)
+                            .start(&room.eyes[eye]);
+                        let (right, ahead, left) = FREE_START;
+                        let start = start
+                            * glam::Mat4::from_translation(glam::Vec3::new(right, 0.0, -ahead))
+                            * glam::Mat4::from_rotation_y(left.to_radians());
+                        let (_, r, t) = start.to_scale_rotation_translation();
+                        InteriorCamera::free(eye, t, r * glam::Vec3::NEG_Z)
+                    } else {
+                        InteriorCamera::new(eye)
+                    };
                 }
                 self.shown = Some(i);
                 self.place = Some(place);
@@ -395,6 +443,7 @@ impl Interiors {
             uploaded,
             instances,
             camera: InteriorCamera::new(0),
+            collider: None,
         });
         Ok(self.rooms.len() - 1)
     }
@@ -435,6 +484,61 @@ impl Interiors {
             l.camera
                 .look(-dx * LOOK_PER_PIXEL, -dy * LOOK_PER_PIXEL, eye);
         }
+    }
+
+    /// Whether the room shown is seen from its free camera (Shift+F2).
+    pub fn is_free(&self) -> bool {
+        self.place.is_some()
+            && self
+                .shown
+                .and_then(|i| self.rooms.get(i))
+                .is_some_and(|l| l.camera.is_free())
+    }
+
+    /// Moves the free camera by the keys held (`m`, the data's free-camera movement
+    /// commands) over `dt` seconds: turns at the library's `RotationSpeed`, flies along the
+    /// view at its `MoveSpeed` ([`FREE_SPEED_PER_UNIT`]), the fast keys by `MoveRun` and
+    /// `RotationRun`, kept [`FREE_RADIUS`] clear of the room's triangles. Nothing at a
+    /// fixed eye point.
+    pub fn fly(&mut self, m: crate::view::FreeMove, dt: f32) {
+        let Some(l) = self.shown_mut() else { return };
+        if !(l.camera.is_free() && dt.is_finite() && dt > 0.0) {
+            return;
+        }
+        let dt = dt.min(0.1);
+        let room = l.view.interior();
+        let f = room.free_camera.clone().unwrap_or(STOCK_FREE_MOVE);
+        let fast = m.speed > 1.0;
+        let turn = f.rotation_speed_deg.to_radians() * if fast { f.rotation_run } else { 1.0 };
+        if m.turn != 0.0 || m.tilt != 0.0 {
+            let eye = &room.eyes[l.camera.eye.min(room.eyes.len().saturating_sub(1))];
+            l.camera.look(
+                -(m.turn as f32) * turn * dt,
+                (m.tilt as f32) * turn * dt,
+                eye,
+            );
+        }
+        let (Some(at), Some((forward, right, up))) = (l.camera.position, l.camera.free_axes())
+        else {
+            return;
+        };
+        let way = forward * m.forward as f32 + right * m.strafe as f32 + up * m.rise as f32;
+        if way == glam::Vec3::ZERO {
+            return;
+        }
+        let speed = f.move_speed * FREE_SPEED_PER_UNIT * if fast { f.move_run } else { 1.0 };
+        let collider = l.collider.get_or_insert_with(|| {
+            let start = std::time::Instant::now();
+            let c = RoomCollider::of(room);
+            tracing::info!(
+                "interior: free camera collider, {} triangles in {:.2?}",
+                c.len(),
+                start.elapsed()
+            );
+            c
+        });
+        let to = at + way.normalize() * speed * dt;
+        l.camera.position = Some(collider.slide(at, to, FREE_RADIUS));
     }
 
     /// The next fixed zoom step (`Cam_zoom_cycle`, Tab).
@@ -603,9 +707,10 @@ mod tests {
             (Room::Command, Some(3))
         );
         assert_eq!(
-            room_for(Place::CommandAft, &all)[0],
+            room_for(Place::CommandFree, &all)[0],
             (Room::Command, Some(4))
         );
+        assert_eq!(place_of_station("command-free"), Some(Place::CommandFree));
         assert_eq!(room_for(Place::RadioRoom, &all)[0], (Room::Radio, Some(8)));
         // Type 2: the radio room's eyes are in the command room.
         assert_eq!(

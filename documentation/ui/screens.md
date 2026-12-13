@@ -43,12 +43,12 @@ runs, EXIT asks "Quit game?"), `SingleMissionMenu` → `SingleMissions` (mission
 class from its configuration year to the mission year (ours), "Realism N%", Start) →
 `Realism` (17 switches, presets after "Are you sure?", percentage, descriptions on
 hover, Accept), `Options` (three language selectors) → `Video` (check boxes, particle
-slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB) / `Controls`, `Credits`
+slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB) / `Controls` / `Graphics`, `Credits`
 (blank), `Stub` page for multiplayer.
 
 `screens::controls` (OpenSH's own page, *ours*: the original's options have no key
-remapping, only the keyboard language): the options page gets a "Controls" button (a copy
-of its "Sound settings" button under "Video settings"); the page is the options page
+remapping, only the keyboard language): the options page gets a "Controls" button (a narrowed
+copy of its "Video settings" button, under it); the page is the options page
 (`Page settings`) with its selectors and buttons hidden, a copy of the saved careers list
 (`ListCareer`, left-aligned, 12 rows) with one row per command OpenSH implements ("text:
 keys", the data's `Str` text, else the command name), a status line (a copy of the page's
@@ -58,6 +58,18 @@ Clear, Defaults (the data set's keys) and Apply changes (`Action::KeysChanged` w
 changed commands; the game rewrites `keys.ini` and reads the table again). The labels are
 English (the data has no strings for them). The rows come from `FrontEndData::keys`
 (`KeyRow`); the window sends every named key press as `Input::Chord` (`Screen::chord`).
+
+`screens::graphics` (OpenSH's own page, *ours*: graphics settings of our own renderer):
+"Graphics" beside "Controls" on the options page; the page is built the same way
+(`controls::{add_list_page, enter_list_page}`: the list, status line and button copies)
+with one row per setting ("label:  value", `graphics::Row`): window mode, resolution,
+vertical sync, frame rate limit, render scale, brightness (gamma), anti-aliasing, texture
+filtering, shadows, bloom, field of view. "Previous" and "Next" step the selected row
+within what the display and GPU offer (`DisplayCaps` in `FrontEndData::display`, filled by
+the window: the monitor's resolutions, the MSAA counts, adaptive vsync), stopping at the
+ends; Defaults (OpenSH's); Apply changes emits `SettingsChanged` (keys:
+`game/settings.md`, "Graphics"); the status line notes a row's meaning, and on Apply that an
+MSAA change takes effect on restart. English labels (the data has no strings).
 Items under a page with no rectangle of its own are placed on its canvas
 (`UiTree::push_item`).
 

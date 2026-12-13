@@ -54,7 +54,7 @@ Module `sensors::daylight` (`src/crates/opensh-sim/src/sensors/daylight.rs`). Th
 computes the light itself: `SensorState::sky` holds a `SkyClock { start (Julian Day UT),
 origin (mission frame), cloud_cover }`, set by the mission loader (`mission::sky_clock` in
 `build_scenario`, so missions and campaign patrols, and in the slice scenarios) from the
-mission's start time (taken as UTC, as for the sky), the frame's origin and the `Clouds` /
+mission's start time (in UTC, converted from a mission file's zone time as for the sky, `simulation/missions.md`), the frame's origin and the `Clouds` /
 `Precip` levels. `daylight::update` runs first in every tick (before the AI, whose escorts
 read the night) and, every 10 simulated seconds (counted from the tick, so deterministic),
 sets `environment.daylight` from the sun and moon at the player's position (else the
@@ -128,6 +128,7 @@ wind, and the sea's wind) follow them at bounded rates, so nothing jumps.
 | Report | A change whose severity (fog + clouds/2 + precip + wind/5) moves by 0.5 or more emits `SimEventKind::WeatherChanged { worse, levels }`: the navigator's "The weather is improving!" / "The weather is changing for the worse!" (strings 4714 / 4715 and their voice lines, *data*) and the weather summary (string 4128 with the set's level names 4100–4122, *data*). |
 | Save | `weather/save.rs`: the rules, start, target, conditions, next change, forced changes, runs (the `Persist` trait, "sim weather"). Restore resumes the same sequence. |
 | Testing | `DynamicWeather::force(tick, levels)` sets the target at a tick (`--weather-at "t=0:fog; t=2400:storm"`); the conditions still follow at their rates. |
+| Debug hold | `DynamicWeather::hold` (`weather::held`, from the debug panel's `Command::Debug(DebugCommand::HoldWeather)`, `game/debug-panel.md`): fog 0..3, clouds 0..2, precipitation 0..2 with rain or snow (snow anywhere), wind 0..20 m/s (past the data's 15) and heading. While held the conditions are pinned to these values at once (the sea's wind too, so the sea is rebuilt at the next second), the fronts by position are off, and the natural targets go on being drawn underneath without reports; released (`None`), the conditions return to the natural target at the usual rates. Saved (`held`, missing in older saves: none). |
 
 Not built: ships slowing in storms (observed: no memory of AI convoys changing
 speed with the weather; no set's data has a rule); one sea (wave field) for the whole scene: the sea

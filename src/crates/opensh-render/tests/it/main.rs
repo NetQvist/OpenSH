@@ -5,6 +5,7 @@
 
 mod gpu_combat;
 mod gpu_effects;
+mod gpu_graphics;
 mod gpu_hull_water;
 mod gpu_render;
 mod gpu_screws;
@@ -14,6 +15,7 @@ mod gpu_upload;
 mod gpu_wake_edges;
 mod gpu_wake_hull;
 mod gpu_weather;
+mod stress_graphics;
 mod stress_render;
 mod stress_secondary;
 mod stress_weather;

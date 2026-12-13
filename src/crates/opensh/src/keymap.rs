@@ -7,7 +7,10 @@
 //! (or the user's override file) bound the pressed key to. A command OpenSH does not
 //! implement is ignored (its key passes through unchanged); a key the set has moved away
 //! from an implemented command does nothing. A few pack commands with no stock key (radar
-//! sweeps, snorkel up/down) resolve to orders directly.
+//! sweeps, snorkel up/down, the whole observation periscope, the TDC's auto update) resolve
+//! to orders directly; the hydrophone operator's commands to [`KeyOp::Sonar`]. The packs'
+//! officer keys reach OpenSH's own fitting commands (`Raise_radio_aerial`, `Open_hatches`,
+//! `Raise_flag`, `Crew_on_deck` and their opposites) through the data profile's aliases.
 //!
 //! OpenSH's own commands (no set has a key for them): the chief engineer's supply reports
 //! `Report_fuel_level` (Ctrl+Shift+F), `Report_co2_level` (Ctrl+Shift+O) and
@@ -156,6 +159,12 @@ pub enum KeyOp {
     OfficerSolution,
     /// Time compression back to ×1 (the packs' `Time_compr_normal`).
     CompressionNormal,
+    /// An order to the sound man (`Hydrophone_normal_sweep`, `Follow_nearest_…`,
+    /// `Report_nearest_…`, `Repeat_last_report`; `crate::sonar_watch`).
+    Sonar(crate::sonar_watch::SonarOrder),
+    /// Ask headquarters for a new patrol grid (GWX's `Request_New_grid`, no key in its
+    /// file; OAE's fixed Shift+M does the same).
+    NewGrid,
 }
 
 /// OpenSH's own commands: name, what they do and their default chord (Ctrl+Shift with a
@@ -172,6 +181,7 @@ const OWN_COMMANDS: [(&str, SupplyReport, K); 3] = [
 
 /// The game operation of a command.
 fn op(name: &str) -> Option<KeyOp> {
+    use crate::sonar_watch::SonarOrder;
     if let Some((_, r, _)) = OWN_COMMANDS.iter().find(|(n, _, _)| *n == name) {
         return Some(KeyOp::Report(*r));
     }
@@ -180,6 +190,17 @@ fn op(name: &str) -> Option<KeyOp> {
         "send_weather_report" => KeyOp::WeatherReport,
         "wp_solution_to_target" => KeyOp::OfficerSolution,
         "time_compr_normal" => KeyOp::CompressionNormal,
+        "hydrophone_normal_sweep" => KeyOp::Sonar(SonarOrder::Sweep),
+        "follow_nearest_sound_contact" => KeyOp::Sonar(SonarOrder::Follow { warship: false }),
+        "follow_nearest_warship_sound_contact" => {
+            KeyOp::Sonar(SonarOrder::Follow { warship: true })
+        }
+        "report_nearest_sound_contact" => KeyOp::Sonar(SonarOrder::Report { warship: false }),
+        "report_nearest_warship_sound_contact" => {
+            KeyOp::Sonar(SonarOrder::Report { warship: true })
+        }
+        "repeat_last_report" => KeyOp::Sonar(SonarOrder::Repeat),
+        "request_new_grid" => KeyOp::NewGrid,
         _ => return None,
     })
 }
@@ -264,7 +285,9 @@ fn canonical(name: &str) -> Option<Chord> {
 /// Pack commands with no handler key: the orders they give.
 fn orders(name: &str) -> Option<Vec<Action>> {
     use crate::guns_ui::GunAction as G;
+    use opensh_sim::fittings::Fitting;
     use opensh_sim::guns::{FireMode, GunStation::Deck, GunStation::Flak};
+    use opensh_sim::sensors::periscope::Scope;
     let gun = |list: Vec<G>| list.into_iter().map(Action::Gun).collect();
     Some(match name {
         "radar_turn_off" => vec![Action::Radar(Some(false))],
@@ -278,6 +301,27 @@ fn orders(name: &str) -> Option<Vec<Action>> {
         "aaguns_fire_at_will" => gun(vec![G::Target(Flak), G::Mode(Flak, FireMode::FireAtWill)]),
         "aaguns_hold_fire" => gun(vec![G::Mode(Flak, FireMode::Hold)]),
         "aaguns_update_target" => gun(vec![G::Target(Flak)]),
+        // The packs' Shift+O / Ctrl+O: the observation periscope all the way.
+        "rise_whole_obs_periscope" => vec![Action::Periscope {
+            scope: Scope::Observation,
+            step: 1.0,
+        }],
+        "lower_whole_obs_periscope" => vec![Action::Periscope {
+            scope: Scope::Observation,
+            step: -1.0,
+        }],
+        "toggle_tdc_autoupdate" => vec![Action::TdcAutoUpdate(None)],
+        // OpenSH's names for the packs' fitting keys, reached through the profile's
+        // `[KEYS] Aliases` (OAE's file comments its officer keys "open hatches", "crew on
+        // deck", "raise flags"; its layout's "DF Antenna Up").
+        "raise_radio_aerial" => vec![Action::Fitting(Fitting::Aerial, true)],
+        "lower_radio_aerial" => vec![Action::Fitting(Fitting::Aerial, false)],
+        "open_hatches" => vec![Action::Fitting(Fitting::Hatches, true)],
+        "close_hatches" => vec![Action::Fitting(Fitting::Hatches, false)],
+        "raise_flag" => vec![Action::Fitting(Fitting::Flag, true)],
+        "lower_flag" => vec![Action::Fitting(Fitting::Flag, false)],
+        "crew_on_deck" => vec![Action::Fitting(Fitting::CrewOnDeck, true)],
+        "crew_off_deck" => vec![Action::Fitting(Fitting::CrewOnDeck, false)],
         _ => return None,
     })
 }

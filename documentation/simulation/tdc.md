@@ -18,7 +18,8 @@ p. 40: AOB corrected automatically as the optic moves; p. 43: other ships of a c
 the same course get a correct AOB). `Reset` clears range, speed and AOB and the lock;
 torpedo settings stay.
 
-**Auto-update** (default on; the data's command `Toggle_TDC_autoupdate`): each tick the
+**Auto-update** (default on; the data's command `Toggle_TDC_autoupdate`, OAE Ctrl+T, and the
+TDC page's switch: `TdcCommand::AutoUpdate`; `game/controls.md`): each tick the
 believed relative position (bearing, range) moves by (target velocity − own velocity) × DT
 and the range follows. With the **optic input** on (default; manual: the TDC normally takes
 its data from the optic) the bearing is the optic's; off, it is dead-reckoned too. *(Our

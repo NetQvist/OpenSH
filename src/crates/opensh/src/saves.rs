@@ -663,6 +663,7 @@ mod tests {
         let info = crate::session::MissionInfo {
             start: opensh_core::astro::UtcDateTime::new(1941, 6, 1, 12, 0, 0.0).unwrap(),
             origin_lat_lon: (50.0, -20.0),
+            clock_offset_h: 0,
         };
         let new_map = || {
             crate::map::MapState::new(&info, None, opensh_gamesound::messages::Messages::default())

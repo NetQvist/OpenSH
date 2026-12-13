@@ -362,6 +362,12 @@ pub struct Lighting {
     pub ground_color: Vec3,
     /// What empty pixels show.
     pub background: Background,
+    /// Art-directed fill light on outdoor objects: the share of the direct sun's irradiance
+    /// (after the clouds) that the ambient on a vertical surface is raised to at least, so a
+    /// hull turned away from the sun keeps its paint readable as in the original (0 =
+    /// physical only; `documentation/rendering/lighting.md`, "Fill light"). The renderer
+    /// turns it into the frame's ambient multiplier ([`crate::weather::object_fill`]).
+    pub ambient_fill: f32,
     /// Exposure multiplier applied before tonemapping; with auto-exposure
     /// ([`crate::ExposureSettings`]) a manual adjustment on top of the metered exposure.
     pub exposure: f32,
@@ -376,6 +382,7 @@ impl Default for Lighting {
             sky_color: Vec3::new(0.32, 0.40, 0.52),
             ground_color: Vec3::new(0.12, 0.11, 0.10),
             background: Background::Color(Vec3::new(0.35, 0.45, 0.60)),
+            ambient_fill: 0.0,
             exposure: 1.0,
         }
     }

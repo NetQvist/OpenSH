@@ -699,6 +699,8 @@ pub enum GameOp {
     /// The weapons officer picks a target and sends his solution to the TDC (refused with
     /// the realism switch `NoWeaponOfficerAssist`).
     OfficerSolution,
+    /// An order to the sound man (`crate::sonar_watch`): report, follow, sweep, repeat.
+    Sonar(crate::sonar_watch::SonarOrder),
     /// A map tool button.
     MapTool(opensh_ui::hud::MapTool),
     /// The torpedo speed setting (index).
@@ -790,7 +792,51 @@ fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
         "one sweep" | "continuous sweep" if officer == Officer::Sonar => {
             order_op(Action::SonarPing)
         }
+        // The sound man's hydrophone orders (strings 2883-2890).
+        _ if sonar_order(n).is_some() => sonar_order(n)
+            .map(|o| vec![HudOp::Game(GameOp::Sonar(o))])
+            .unwrap_or_default(),
         _ => vec![HudOp::Game(GameOp::Unavailable(order.to_string()))],
+    }
+}
+
+/// The sound man's order of a sonar-menu entry (layout name, lower case, without `&`).
+fn sonar_order(n: &str) -> Option<crate::sonar_watch::SonarOrder> {
+    use crate::sonar_watch::SonarOrder as S;
+    Some(match n {
+        "normal sweep" => S::Sweep,
+        "follow nearest sound contact" => S::Follow { warship: false },
+        "follow nearest sound warship contact" | "follow nearest warship sound contact" => {
+            S::Follow { warship: true }
+        }
+        "report on nearest contact" | "report on nearest sound contact" => {
+            S::Report { warship: false }
+        }
+        "report on nearest warship contact" => S::Report { warship: true },
+        "repeat last report" => S::Repeat,
+        _ => return None,
+    })
+}
+
+/// A stations-column button that is not a station (OAE's "DF Antenna Up", "Flag Down",
+/// "Radar Up"; the buttons carry the menu ids of the officer commands the pack's keys
+/// use).
+fn shortcut(name: &str) -> Vec<HudOp> {
+    use opensh_sim::fittings::Fitting;
+    let n = name.trim().to_ascii_lowercase();
+    let fit = |f, up| vec![HudOp::Order(Action::Fitting(f, up))];
+    match n.as_str() {
+        "df antenna up" => fit(Fitting::Aerial, true),
+        "df antenna down" => fit(Fitting::Aerial, false),
+        "flag up" => fit(Fitting::Flag, true),
+        "flag down" => fit(Fitting::Flag, false),
+        // The pack's radar keys: Shift+R a continuous sweep, Ctrl+R off.
+        "radar up" => vec![
+            HudOp::Order(Action::Radar(Some(true))),
+            HudOp::Order(Action::RadarFocus(false)),
+        ],
+        "radar down" => vec![HudOp::Order(Action::Radar(Some(false)))],
+        _ => vec![HudOp::Game(GameOp::Unavailable(name.to_string()))],
     }
 }
 
@@ -813,7 +859,7 @@ pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
         HudCommand::CrashDive => order(Action::CrashDive),
         HudCommand::SilentRunning(on) => order(Action::SilentRunning(Some(*on))),
         HudCommand::Station(s) => game(GameOp::Station(*s)),
-        HudCommand::Shortcut(name) => game(GameOp::Unavailable(name.clone())),
+        HudCommand::Shortcut(name) => shortcut(name),
         HudCommand::TimeCompression(d) => game(GameOp::Compression(*d)),
         HudCommand::TogglePause => game(GameOp::TogglePause),
         HudCommand::OfficerOrder { officer, order } => officer_order(*officer, order),
@@ -919,8 +965,11 @@ pub fn orders_of_briefing(briefing: &str) -> Option<OrdersModel> {
 /// `free-camera`).
 pub fn parse_station(s: &str) -> Option<Station> {
     Some(match s.to_ascii_lowercase().replace('_', "-").as_str() {
-        // `command-aft`: the command room's second spot (Shift+F2; `crate::interior`).
-        "command-room" | "command" | "command-aft" | "command-room-aft" => Station::CommandRoom,
+        // `command-free` (`command-aft`): the command room's free camera (Shift+F2;
+        // `crate::interior`).
+        "command-room" | "command" | "command-free" | "command-aft" | "command-room-aft" => {
+            Station::CommandRoom
+        }
         "attack-periscope" | "periscope" => Station::AttackPeriscope,
         "obs-periscope" | "observation" => Station::ObsPeriscope,
         "bridge" => Station::Bridge,
@@ -1768,6 +1817,36 @@ mod tests {
             op(Officer::Weapons, "WP Target nearest ship"),
             vec![HudOp::Game(GameOp::OfficerSolution)]
         );
+    }
+
+    #[test]
+    fn sonar_orders_and_fitting_buttons() {
+        use crate::sonar_watch::SonarOrder;
+        use opensh_sim::fittings::Fitting;
+        let sonar = |order: &str| {
+            ops(&HudCommand::OfficerOrder {
+                officer: Officer::Sonar,
+                order: order.into(),
+            })
+        };
+        assert_eq!(
+            sonar("Follow nearest sound warship contact"),
+            vec![HudOp::Game(GameOp::Sonar(SonarOrder::Follow {
+                warship: true
+            }))]
+        );
+        assert_eq!(
+            sonar("Repeat last report"),
+            vec![HudOp::Game(GameOp::Sonar(SonarOrder::Repeat))]
+        );
+        assert_eq!(
+            ops(&HudCommand::Shortcut("DF Antenna Down".into())),
+            vec![HudOp::Order(Action::Fitting(Fitting::Aerial, false))]
+        );
+        assert!(matches!(
+            ops(&HudCommand::Shortcut("UZO Up ".into()))[..],
+            [HudOp::Game(GameOp::Unavailable(_))]
+        ));
     }
 
     #[test]

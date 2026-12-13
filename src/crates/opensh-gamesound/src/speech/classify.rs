@@ -92,6 +92,7 @@ impl Report {
             | Self::WeatherSummary { .. } => Navigator,
             Self::ShipSinking
             | Self::SoundContact(_)
+            | Self::Hydrophone(_)
             | Self::SonarEcho { .. }
             | Self::Pinging
             | Self::DepthCharges
@@ -103,6 +104,13 @@ impl Report {
             }
             Self::RadarContact { .. } | Self::RadarSignals { .. } => RadioMan,
             Self::DeployingDecoys | Self::DecoysNotAvailable => ChiefEngineer,
+            Self::Fitting { fitting, .. } | Self::FittingRefused(fitting) => match fitting {
+                opensh_sim::fittings::Fitting::Aerial => RadioMan,
+                opensh_sim::fittings::Fitting::Hatches => ChiefEngineer,
+                opensh_sim::fittings::Fitting::Flag | opensh_sim::fittings::Fitting::CrewOnDeck => {
+                    WatchOfficer
+                }
+            },
             Self::Refusal(r) => return refusal_role(*r),
             Self::BoatDestroyed => return None,
         })
@@ -205,7 +213,9 @@ impl Report {
             | Self::DiveWait { .. }
             | Self::PeriscopeStopped { .. }
             | Self::DeployingDecoys
-            | Self::DecoysNotAvailable => Weapons,
+            | Self::DecoysNotAvailable
+            | Self::Fitting { .. }
+            | Self::FittingRefused(_) => Weapons,
             Self::Spotted { .. }
             | Self::AircraftAttacking
             | Self::AircraftShotDown
@@ -213,6 +223,7 @@ impl Report {
             | Self::ShipSinking
             | Self::UnitDestroyed(..)
             | Self::SoundContact(..)
+            | Self::Hydrophone(..)
             | Self::SonarEcho { .. }
             | Self::Pinging
             | Self::RadarContact { .. }

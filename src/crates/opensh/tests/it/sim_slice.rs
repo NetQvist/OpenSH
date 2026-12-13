@@ -51,6 +51,7 @@ fn synthetic() -> Scenario {
     Scenario {
         state,
         start_utc: (1941, 6, 1, 12, 0, 0),
+        clock_offset_h: 0,
         origin_lat_lon: (50.0, -20.0),
         title: String::new(),
         weather: Default::default(),

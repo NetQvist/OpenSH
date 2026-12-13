@@ -36,6 +36,9 @@ pub struct Snapshot {
     pub hazards: crate::hazards::HazardView,
     /// The land sites in play, for drawing their models (`land`).
     pub land: Vec<crate::land::LandSiteView>,
+    /// Seconds the debug panel moved the clock (`debug`; 0 normally): the game's mission
+    /// clock is the start plus the tick's seconds plus this.
+    pub clock_shift_s: i64,
 }
 
 /// One unit's pose and status.
@@ -318,6 +321,8 @@ pub struct PlayerView {
     pub radar_warning: Option<sensors::warning::WarningView>,
     /// The decoy launcher (`None` without one).
     pub decoys: Option<sensors::decoy::DecoyLauncherView>,
+    /// The radio aerial, hatches, flag and crew on deck (`fittings`).
+    pub fittings: crate::fittings::Fittings,
     /// Boat compartments for the damage screen (empty for a ship).
     pub compartments: Vec<damage::CompartmentView>,
     /// Boat systems with their health 0..1 (empty for a ship).
@@ -378,6 +383,7 @@ impl Default for PlayerView {
             radar: None,
             radar_warning: None,
             decoys: None,
+            fittings: crate::fittings::Fittings::default(),
             compartments: Vec::new(),
             systems: Vec::new(),
             crush_depth: None,
@@ -520,6 +526,7 @@ impl Snapshot {
                 radar: sensors::radar::view(state, id),
                 radar_warning: sensors::warning::view(state, id),
                 decoys: sensors::decoy::view(state, id),
+                fittings: state.fittings.get(id),
                 compartments: state.damage.compartment_views(id),
                 systems: state.damage.systems(id),
                 crush_depth: state.damage.crush_depth(id),
@@ -545,6 +552,7 @@ impl Snapshot {
                 .map(|w| w.view(state.sea.sea_state())),
             hazards: crate::hazards::HazardView::capture(state),
             land: crate::land::LandSiteView::capture(state),
+            clock_shift_s: crate::debug::clock_shift_s(state),
         }
     }
 }

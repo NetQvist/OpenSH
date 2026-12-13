@@ -10,6 +10,7 @@ use opensh_formats::menu::ItemId;
 use opensh_ui::placement::Viewport;
 use opensh_ui::screens::controls::{self, KeyRow};
 use opensh_ui::screens::frontend::{MainMenu, strings};
+use opensh_ui::screens::graphics;
 use opensh_ui::screens::{Action, Input, ScreenStack};
 use opensh_ui::tree::CanvasPolicy;
 use opensh_ui::{Ui, raster};
@@ -273,6 +274,36 @@ fn real_ui_flow_front_end() {
             "[{label}] controls page"
         );
         r.back();
+
+        // Graphics (OpenSH's page): the render scale one step up, applied.
+        r.click(ItemId(graphics::OPEN_BUTTON), "Graphics");
+        r.expect_screen("graphics");
+        let list = r.named("Graphics list");
+        let rect = r.stack.item_rect(list, &r.ui).unwrap();
+        let row = graphics::Row::ALL
+            .iter()
+            .position(|&w| w == graphics::Row::RenderScale)
+            .unwrap() as f32;
+        // Row k's centre: the list shows 12 rows.
+        let y = rect.y + rect.h * (row + 0.5) / 12.0;
+        r.actions
+            .extend(r.stack.click_at(&mut r.ui, rect.x + 30.0, y).unwrap());
+        let next = r.named("Next");
+        r.click(next, "Next");
+        let apply = r.named("Apply");
+        r.click(apply, "Apply");
+        r.shot("graphics");
+        let video = r.actions.iter().rev().find_map(|a| match a {
+            Action::SettingsChanged(s) => Some(s.video.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            video.map(|v| v.graphics.render_scale),
+            Some(110),
+            "[{label}] graphics page"
+        );
+        r.back();
+        r.shot("options-after");
         r.back();
         r.expect_screen("main menu");
 

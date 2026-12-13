@@ -76,6 +76,15 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
   widest, 3 the narrowest, which brings a gauge across the room up readable and stays short
   of the periscope's and binoculars' magnifications (`InteriorCamera::{MIN,MAX}_ZOOM`,
   `ZOOM_STEPS`, our choice: the data gives the room cameras no zoom levels).
+- Free camera (`InteriorCamera::free`, Shift+F2 in the game): an eye position in room
+  space instead of an eye point, looking all round (pitch to ±89°, the eye's limits do not
+  apply), `free_axes` give the view's forward, right and up for moving it; its field is the
+  room's library free camera's (`Interior::free_camera`, `FreeCamera`: `FreeMove` speeds,
+  run factors, `MaxAngle`); it hides no crew. `FreeCamera::start(eye)` puts it on an eye's
+  dummy (`Eye::mount`). `RoomCollider::of(room)` (the room's triangles at rest, glows left
+  out, in a 0.5 m grid; 262k triangles in about 20 ms) keeps a sphere clear of the room:
+  `slide(from, to, radius)` moves in steps of half the radius, sliding along walls axis by
+  axis, never closer than it started, inside the room's box.
 - Matching the owner's screenshots: the original's views at the command room's main eye
   are camera 3 turned by about −12° (forward, the planesmen), +52° (the telegraph wall) and
   168° (the chart table), unzoomed (`notes/observed/presentation/interior-look.md`).
@@ -121,4 +130,5 @@ from other materials, while the folder holds 256×256 copies (gauge legends were
 Not yet: the data's own glow particles (`ParticleGenerator` on `Halo_*`; OpenSH draws its
 own sprite), flicker on damage (`Interior::flicker_level`
 gives the level; pass it as `light_level`), cracked glass (`TextureChanger`), clickable
-instruments, the free cameras' movement, the camera sway.
+instruments, the camera sway, free cameras for the radio room and conning tower (the
+keyboard file binds no key to them).

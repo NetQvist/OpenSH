@@ -159,14 +159,18 @@ impl Game {
         if !self.input.track(code, &event) {
             return GameSignal::None;
         }
+        // The debug panel (`--debug`, Ctrl+F9) takes its keys before the key table.
+        if self.debug_panel_key(code) {
+            return GameSignal::None;
+        }
         // Screenshot (ours; the data has no command for it and binds Print Screen nowhere).
         if code == KeyCode::PrintScreen {
             self.input.screenshot = true;
             return GameSignal::None;
         }
-        // The free camera's movement keys (the data's movement commands) move it every
+        // The free cameras' movement keys (the data's movement commands) move them every
         // frame while held (`frame.rs`); they give no other order meanwhile.
-        if self.view.mode == ViewMode::Free
+        if (self.view.mode == ViewMode::Free || self.scene.interiors.is_free())
             && !self.map.is_open()
             && self.input.keymap.free_camera_key(
                 code,
@@ -267,6 +271,11 @@ impl Game {
                 self.link.set_compression(1);
                 self.hud.dirty = true;
             }
+            KeyOp::Sonar(order) => self.game_op(GameOp::Sonar(order)),
+            KeyOp::NewGrid => self.game_op(GameOp::Request {
+                request: crate::campaign::career::PatrolRequest::NewGrid,
+                order: "Request new grid".into(),
+            }),
         }
     }
 

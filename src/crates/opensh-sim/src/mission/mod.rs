@@ -37,9 +37,14 @@ pub use mis::{MisFile, MisUnit};
 pub struct Scenario {
     /// Initial simulation state (units spawned, AI waypoints set).
     pub state: SimState,
-    /// Mission start, UTC: (year, month, day, hour, minute, second). The files' start time
-    /// is taken as UTC (whether it is local time is not known).
+    /// Mission start, UTC: (year, month, day, hour, minute, second). A mission file's start
+    /// time is the local clock of its origin's nautical time zone ([`clock_zone_hours`]),
+    /// converted here; built-in scenarios and patrols give theirs in UTC.
     pub start_utc: (i32, u32, u32, u32, u32, u32),
+    /// Hours the mission clock (the file's start time, the HUD clock) runs ahead of UTC:
+    /// the origin's nautical time zone for a mission file, 0 for built-in scenarios and
+    /// patrols.
+    pub clock_offset_h: i32,
     /// Latitude/longitude in degrees of the mission frame's origin.
     pub origin_lat_lon: (f64, f64),
     /// Mission title (empty for the built-in scenario).
@@ -174,6 +179,7 @@ pub fn load_mission_with(
         |name| submarine_fit(vfs, name, year),
     );
     scenario.state.sea.set_config(sea::WaveConfig::load(vfs));
+    localise_clock(&mut scenario);
     let crew_rating = file
         .all_units()
         .find(|u| u.commander && kind_of_type(u.type_code) == Some(UnitKind::Submarine))
@@ -208,6 +214,67 @@ pub fn load_mission_with(
         "mission loaded"
     );
     Ok(scenario)
+}
+
+/// The nautical time zone of longitude `lon_deg`: hours ahead of UTC, the longitude over
+/// 15° rounded (−12..=12).
+///
+/// A mission file's start time is this local clock, not UTC: observed by an agent playing
+/// the original stock game (2026-12-13, a mission on 1 July 1941 in the open North Atlantic):
+/// sunrise between 04:00 and 05:00, sunset between 20:00 and 21:00, darkness 22:00–02:00 and
+/// the glitter under a sun due east at 08:00, south at noon and west at 16:00, i.e. local
+/// noon near 12:00 by the game clock (`notes/observed/presentation/daylight.md`).
+pub fn clock_zone_hours(lon_deg: f64) -> i32 {
+    (lon_deg / 15.0).round().clamp(-12.0, 12.0) as i32
+}
+
+/// `(year, month, day, hour, minute, second)` moved by whole hours (across days, months and
+/// years); unchanged when it is not a valid date.
+pub fn shift_hours(
+    t: (i32, u32, u32, u32, u32, u32),
+    hours: i32,
+) -> (i32, u32, u32, u32, u32, u32) {
+    let (y, mo, d, h, mi, s) = t;
+    let narrow = |v: u32| u8::try_from(v).ok();
+    let Some(start) = (|| {
+        opensh_core::astro::UtcDateTime::new(
+            y,
+            narrow(mo)?,
+            narrow(d)?,
+            narrow(h)?,
+            narrow(mi)?,
+            f64::from(s),
+        )
+    })() else {
+        return t;
+    };
+    let u = start
+        .julian_day()
+        .add_seconds(i64::from(hours) * 3600)
+        .to_utc();
+    (
+        u.year,
+        u32::from(u.month),
+        u32::from(u.day),
+        u32::from(u.hour),
+        u32::from(u.minute),
+        u.second.floor() as u32,
+    )
+}
+
+/// Reads a mission file's start time as the local clock of its origin's time zone
+/// ([`clock_zone_hours`]): moves `start_utc` to UTC, sets the offset and restarts the
+/// sensors' daylight clock on the true UTC.
+fn localise_clock(scenario: &mut Scenario) {
+    let zone = clock_zone_hours(scenario.origin_lat_lon.1);
+    if zone == 0 {
+        return;
+    }
+    scenario.start_utc = shift_hours(scenario.start_utc, -zone);
+    scenario.clock_offset_h = zone;
+    if let Some(clock) = scenario.state.sensors.sky {
+        scenario.state.sensors.sky = sky_clock(scenario.start_utc, clock.origin, &scenario.weather);
+    }
 }
 
 /// The cfg `Displacement` (tons) of a unit class, as the career counts it; `None` if the
@@ -399,6 +466,7 @@ pub fn build_scenario(
     Scenario {
         state,
         start_utc,
+        clock_offset_h: 0,
         origin_lat_lon: (geo.lat, geo.lon),
         title: h.title.clone(),
         weather,
@@ -1066,6 +1134,7 @@ pub(crate) fn slice_units(vfs: &Vfs, seed: u64) -> Result<Scenario, MissionError
     Ok(Scenario {
         state,
         start_utc: SLICE_START_UTC,
+        clock_offset_h: 0,
         origin_lat_lon: (geo.lat, geo.lon),
         title: String::new(),
         weather: SLICE_WEATHER,

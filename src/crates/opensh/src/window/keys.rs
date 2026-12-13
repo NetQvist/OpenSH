@@ -255,10 +255,10 @@ impl Game {
             );
             return Some(GameSignal::None);
         }
-        // Shift+F2: the command room's second spot at the periscope column.
+        // Shift+F2: the command room's free camera, from the periscope column.
         if self.hud.ghud.is_some() && !self.input.ctrl && self.input.shift && code == KeyCode::F2 {
             self.set_station(Station::CommandRoom);
-            self.scene.want_interior = Some(Some(crate::interior::Place::CommandAft));
+            self.scene.want_interior = Some(Some(crate::interior::Place::CommandFree));
             return Some(GameSignal::None);
         }
         if self.hud.ghud.is_some()

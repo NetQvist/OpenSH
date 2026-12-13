@@ -39,6 +39,7 @@ use crate::sensors::daylight;
 use crate::state::SimState;
 use crate::time::{TICKS_PER_SECOND, Tick};
 use crate::tuning::BadWeatherLimit;
+pub use held::HeldWeather;
 
 /// Strongest wind (m/s): the mission editor's limit ("m/s, max 15", stock manual) and the
 /// data's largest `WindSpeed` (15 in all three sets); OAE's documentation also caps the
@@ -440,6 +441,8 @@ pub struct WeatherView {
     pub month: Option<u32>,
     /// The weather can change in this scenario.
     pub changing: bool,
+    /// Values held by the debug panel ([`held`]), if any.
+    pub held: Option<HeldWeather>,
 }
 
 /// What a save needs to resume the weather (the rules come from the scenario again).
@@ -487,6 +490,8 @@ pub struct DynamicWeather {
     last_update: Option<Tick>,
     /// Weather by position ([`field`]).
     field: field::FieldState,
+    /// Values held by the debug panel until released ([`held`]).
+    held: Option<HeldWeather>,
 }
 
 impl Default for DynamicWeather {
@@ -521,6 +526,7 @@ impl DynamicWeather {
             applied: (f64::NAN, f64::NAN),
             last_update: None,
             field: field::FieldState::default(),
+            held: None,
         };
         w.applied = (w.visibility_m(), now.cloud_cover);
         w
@@ -540,6 +546,11 @@ impl DynamicWeather {
         if !self.applied.0.is_nan() {
             self.applied.0 = self.visibility_m();
         }
+    }
+
+    /// The region: sea type and month 1..12.
+    pub fn region(&self) -> (Option<i64>, Option<u32>) {
+        (self.sea_type, self.month)
     }
 
     /// The rules.
@@ -566,6 +577,9 @@ impl DynamicWeather {
     /// [`field::MISSION_AMPLITUDE`] in a mission whose weather may change, 0 (one weather
     /// everywhere) when it is fixed.
     pub fn field_amplitude(&self) -> f64 {
+        if self.held.is_some() {
+            return 0.0;
+        }
         match self.rules.drift {
             Drift::Patrol => field::PATROL_AMPLITUDE,
             Drift::Mission if self.rules.changes() => field::MISSION_AMPLITUDE,
@@ -613,6 +627,13 @@ impl DynamicWeather {
     }
 
     fn precipitation_of(&self, c: &Conditions) -> Precipitation {
+        if let Some(h) = self.held {
+            return if c.precip_intensity > 0.0 {
+                h.precipitation()
+            } else {
+                Precipitation::None
+            };
+        }
         let level = i64::from(c.precip_intensity > 0.0);
         Precipitation::of_mission(level, self.sea_type, self.month)
     }
@@ -647,6 +668,18 @@ impl DynamicWeather {
     pub fn force(&mut self, at: Tick, levels: Levels) {
         let i = self.forced.partition_point(|(t, _)| *t <= at);
         self.forced.insert(i, (at, levels));
+    }
+
+    /// Holds the weather at `held` (pinned at once, kept until released), or with `None`
+    /// releases it: the conditions then return to the natural weather at their rates
+    /// ([`held`]).
+    pub fn hold(&mut self, held: Option<HeldWeather>) {
+        self.held = held.map(HeldWeather::clean);
+    }
+
+    /// The values held by the debug panel, if any.
+    pub fn held(&self) -> Option<HeldWeather> {
+        self.held
     }
 
     /// The forced changes still to come (time, levels).
@@ -694,7 +727,8 @@ impl DynamicWeather {
             sea,
             sea_type: self.sea_type,
             month: self.month,
-            changing: self.rules.changes() || !self.forced.is_empty(),
+            changing: self.rules.changes() || !self.forced.is_empty() || self.held.is_some(),
+            held: self.held,
         }
     }
 
@@ -891,6 +925,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         };
         w.next_change = Some(Tick(tick.0 + first));
     }
+    // Natural changes go on under held weather, unreported (`held`).
+    let mut unheard = Vec::new();
+    let events = if w.held.is_some() {
+        &mut unheard
+    } else {
+        events
+    };
     while let Some(&(at, levels)) = w.forced.first() {
         if at > tick {
             break;
@@ -917,8 +958,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         (tick.0.saturating_sub(last.0)) as f64 / f64::from(TICKS_PER_SECOND)
     });
     w.last_update = Some(tick);
-    let target = w.target_conditions();
-    w.now.advance(&target, dt);
+    match w.held {
+        Some(h) => w.now = h.conditions(),
+        None => {
+            let target = w.target_conditions();
+            w.now.advance(&target, dt);
+        }
+    }
     let now = w.now;
     w.field.drift(&now, dt);
     let here = w.here();
@@ -1013,6 +1059,7 @@ pub fn wind_vector(c: &Conditions) -> DVec2 {
 }
 
 pub mod field;
+pub mod held;
 mod save;
 pub mod start;
 #[cfg(test)]

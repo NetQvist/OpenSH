@@ -90,5 +90,6 @@ pub fn front_end_data(vfs: &Vfs, lang: &str) -> FrontEndData {
         mission_summary: None,
         detected: false,
         keys: Vec::new(),
+        display: Default::default(),
     }
 }

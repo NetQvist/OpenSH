@@ -89,7 +89,7 @@ towards +X; positive pitch is above the target.
 ## Frame and passes
 
 Code layout: each pass is a module under `src/pass/` (`shadow`, `forward` with the sky,
-`ocean` and `terrain` (recorded inside the forward pass), `effects`, `exposure`, `bloom`, `ui2d`, `tonemap`) that owns its bind-group layouts and pipelines and records itself from a
+`ocean` and `terrain` (recorded inside the forward pass), `effects`, `exposure`, `bloom`, `ui2d`, `tonemap`, `compose`) that owns its bind-group layouts and pipelines and records itself from a
 `PassContext` (the frame targets, draw batches, mesh and material slots, instance buffer and
 frame bind group). The size-dependent transient targets live in `FrameTargets`
 (`targets.rs`). `Renderer::encode_frame` (`renderer/frame.rs`) first prepares the frame on
@@ -102,7 +102,8 @@ to that list and to this section.
 The renderer's code is split by concern under `src/renderer/`: `mod.rs` (types, the
 `Renderer` struct, `new`), `settings.rs` (quality settings and looks), `inputs.rs` (the
 per-frame `set_*` inputs), `resources.rs` (meshes, textures, materials, scene upload),
-`layers.rs` (overlay and interface layer), `frame.rs` and `prepare.rs` (recording a frame),
+`layers.rs` (overlay and interface layer), `graphics.rs` (display quality, the compose pass's
+setup), `frame.rs` and `prepare.rs` (recording a frame),
 `output.rs` (offscreen readback, window surfaces), `secondary.rs` (secondary view).
 
 Per-frame memory: the `set_*` inputs (`set_effects`, `set_ships`, `set_combat`,
@@ -190,9 +191,14 @@ the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
    it; see "2D interface". Skipped otherwise.
 8. **Tonemap pass** (`shaders/tonemap.wgsl`): bloom mixed in, exposure (`Lighting::exposure`
    × the auto-exposure state in auto mode), ACES filmic fit
-   (S. Hill: input/output matrices + RRT/ODT rational fit), written to an sRGB target. One pipeline per output format,
+   (S. Hill: input/output matrices + RRT/ODT rational fit, without the fit's constant term, which cut every input below about 0.0035 to black: night hulls and the twilight sky vanished), written to an sRGB target. One pipeline per output format,
    created on first use. After the tone curve it composites the 2D interface layer
    (premultiplied "over", see "2D interface"), then the debug overlay.
+9. **Compose** (`shaders/compose.wgsl`): only when the display settings need it (FXAA, a
+   render scale or gamma other than 1; `graphics.md`). Then the 3D passes run at the render
+   scale, the tonemap writes a display-encoded `Rgba8Unorm` source without the interface
+   and overlay, and this pass filters it to the output size and composites those two at
+   full resolution.
 
 ## Secondary view
 

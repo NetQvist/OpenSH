@@ -169,6 +169,9 @@ pub struct SkyClock {
     pub cloud_cover: f64,
     /// The light at the last update.
     pub light: Option<Light>,
+    /// Seconds the clock was moved by the debug panel
+    /// ([`crate::debug::DebugCommand::ShiftClock`]; 0 normally).
+    pub shift_s: i64,
     bucket: Option<u64>,
 }
 
@@ -180,6 +183,7 @@ impl SkyClock {
             origin,
             cloud_cover: cloud_cover.clamp(0.0, 1.0),
             light: None,
+            shift_s: 0,
             bucket: None,
         }
     }
@@ -208,10 +212,20 @@ impl SkyClock {
         ))
     }
 
-    /// The instant `seconds` (whole) after the start.
+    /// The instant `seconds` (whole) after the start (moved by [`Self::shift_s`]).
     pub fn time_at(&self, seconds: u64) -> JulianDay {
-        self.start
-            .add_seconds(i64::try_from(seconds).unwrap_or(i64::MAX))
+        self.start.add_seconds(
+            i64::try_from(seconds)
+                .unwrap_or(i64::MAX)
+                .saturating_add(self.shift_s),
+        )
+    }
+
+    /// Moves the clock by `seconds` (the debug panel); the light is recomputed at the next
+    /// update.
+    pub fn shift_by(&mut self, seconds: i64) {
+        self.shift_s = self.shift_s.saturating_add(seconds);
+        self.bucket = None;
     }
 }
 

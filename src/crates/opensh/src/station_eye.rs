@@ -216,8 +216,9 @@ fn seat_of(model: &Model, node: usize) -> FlakSeat {
 /// One library camera of a surfaced station.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StationCamera {
-    /// `CameraParams.AngularAngle` (degrees; the horizontal field at 4:3, as for the
-    /// interiors, Likely).
+    /// `CameraParams.AngularAngle` (degrees; the horizontal field at 4:3, unlike the rooms'
+    /// vertical one: the original's unzoomed bridge and deck gun frames match this reading,
+    /// `notes/formats/interior.md`, "Cameras"; Likely).
     pub field_deg: f64,
     /// `Optical.ZoomLevels` (1 = no optic).
     pub zoom_levels: &'static [f32],

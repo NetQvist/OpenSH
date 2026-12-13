@@ -258,6 +258,38 @@ pub enum DeckWork {
     CanDive,
 }
 
+/// The sound man's answers to the hydrophone orders (the sonar operator's menu and the
+/// packs' keys; strings 4900, 4912–4923).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HydrophoneReport {
+    /// "Sweeping!": back on the all-round sweep.
+    Sweeping,
+    /// "Nearest sound contact: <type> <speed>! <aspect> Bearing NNN! <range>" (a warship
+    /// only: "Nearest warship sound contact: …").
+    Nearest {
+        /// The contact.
+        contact: SoundContactView,
+        /// Asked for the nearest warship.
+        warship: bool,
+    },
+    /// "No sound contact!" ("No warship sound contact!").
+    NoContact {
+        /// Asked for a warship.
+        warship: bool,
+    },
+    /// "Following contact <type>! Bearing NNN! <speed>! <aspect>".
+    Following(SoundContactView),
+    /// "<type> now on Bearing NNN, <speed>! <aspect>": the followed contact moved.
+    NowOn(SoundContactView),
+    /// "<type> lost on Bearing NNN!": the followed contact is no longer heard.
+    Lost {
+        /// Its class.
+        class: ContactClass,
+        /// Its last bearing (compass radians).
+        bearing: f64,
+    },
+}
+
 /// One report of the crew.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Report {
@@ -366,6 +398,8 @@ pub enum Report {
     // Sound room.
     /// "Sound contact, sir! <type> <speed> <closing>! Bearing NNN! <range> range!"
     SoundContact(SoundContactView),
+    /// The sound man answers a hydrophone order or reports the contact he follows.
+    Hydrophone(HydrophoneReport),
     /// Active sonar echo with bearing and range (no data string).
     SonarEcho {
         /// Bearing, whole degrees.
@@ -390,6 +424,17 @@ pub enum Report {
         /// The signal grew stronger since the last report (else it is new).
         stronger: bool,
     },
+    /// A deck fitting raised or taken in by order: the radio aerial (the radio man), the
+    /// hatches (the chief), the flag and the crew on deck (the watch officer). No set has
+    /// a string or voice line for these (fallback texts).
+    Fitting {
+        /// Which.
+        fitting: opensh_sim::fittings::Fitting,
+        /// Raised, opened, mustered.
+        up: bool,
+    },
+    /// A deck fitting cannot be raised while the boat is dived (fallback text).
+    FittingRefused(opensh_sim::fittings::Fitting),
     /// "Deploying decoys!" (string 4413; the chief's voice line).
     DeployingDecoys,
     /// "Decoys not available!" (string 4414; no voice line).
