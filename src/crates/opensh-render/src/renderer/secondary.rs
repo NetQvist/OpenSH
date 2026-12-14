@@ -86,6 +86,7 @@ impl Renderer {
                 self.reflection
                     .release(crate::pass::reflection::ReflectionSlot::Secondary);
             }
+            self.secondary_temporal.reset();
             return Ok(None);
         };
         if !view.size_ok() {
@@ -149,7 +150,29 @@ impl Renderer {
     /// the first frame), so the first view set later builds no pipeline. Call it behind a
     /// loading screen.
     pub fn prepare_secondary_view(&mut self) {
-        self.tonemap.prepare(&self.ctx.device, OFFSCREEN_FORMAT);
+        self.tonemap
+            .prepare(&self.ctx.device, OFFSCREEN_FORMAT, false);
+        // With temporal anti-aliasing the picture is tonemapped into the temporal source.
+        self.tonemap
+            .prepare(&self.ctx.device, crate::pass::compose::SOURCE_FORMAT, true);
+    }
+
+    /// Remakes the view's frame targets (a new MSAA count) and forgets its history.
+    pub(super) fn remake_secondary_targets(&mut self) {
+        self.secondary_temporal.reset();
+        let Some(mut s) = self.secondary.take() else {
+            return;
+        };
+        s.targets = FrameTargets::new(
+            &self.ctx.device,
+            (s.targets.width, s.targets.height),
+            self.samples,
+            0,
+            |_| unreachable!("no bloom chain in the secondary view"),
+            |_| None,
+            |hdr, bloom| self.tonemap_bind_group(hdr, bloom),
+        );
+        self.secondary = Some(s);
     }
 
     /// The secondary view's picture as a 2D interface texture (`None` without a view).

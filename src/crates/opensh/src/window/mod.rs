@@ -146,6 +146,9 @@ struct Game {
     /// Crew and damage screen (F7).
     crew: CrewScreen,
     last_frame: Option<Instant>,
+    /// The camera mode of the last rendered frame: a change is a cut for the temporal
+    /// history (`Renderer::reset_temporal`).
+    last_view_mode: Option<crate::view::ViewMode>,
     /// A career patrol's board (objectives, headquarters radio, the end of the patrol).
     board: Option<crate::campaign::career::BoardReader>,
     /// The career patrol ended (the shell then shows the report).

@@ -193,7 +193,8 @@ fn graphics_text(g: &GraphicsOptions) -> String {
     format!(
         "FullScreenMode={mode}\nAdaptiveVSync={}\nFrameCap={}\nRenderScale={}\nGamma={:.2}\n\
          AntiAliasing={}\nAnisotropy={}\nShadows={}\nBloom={}\nFieldOfView={}\nSharpen={}\n\
-         UiFilter={}\nCrispText={}\nSurfaceDetail={}\nReflections={}\n",
+         UiFilter={}\nCrispText={}\nSurfaceDetail={}\nReflections={}\nUpscaling={}\n\
+         MotionBlur={}\nHdrOutput={}\nPaperWhite={}\n",
         flag(g.adaptive_vsync),
         g.frame_cap,
         g.render_scale,
@@ -207,7 +208,11 @@ fn graphics_text(g: &GraphicsOptions) -> String {
         opensh_ui::settings::ui_filter_key(g.ui_filter),
         flag(g.crisp_text),
         flag(g.surface_detail),
-        opensh_ui::settings::reflections_key(g.reflections)
+        opensh_ui::settings::reflections_key(g.reflections),
+        opensh_ui::settings::upscaling_key(g.upscaling),
+        flag(g.motion_blur),
+        flag(g.hdr),
+        g.paper_white
     )
 }
 
@@ -268,6 +273,18 @@ fn read_graphics(ini: &Ini, g: &mut GraphicsOptions) {
     }
     if let Some(r) = word("Reflections").and_then(opensh_ui::settings::reflections_from_key) {
         g.reflections = r;
+    }
+    if let Some(u) = word("Upscaling").and_then(opensh_ui::settings::upscaling_from_key) {
+        g.upscaling = u;
+    }
+    if let Some(b) = v.get_bool("MotionBlur") {
+        g.motion_blur = b;
+    }
+    if let Some(b) = v.get_bool("HdrOutput") {
+        g.hdr = b;
+    }
+    if let Some(n) = uint("PaperWhite") {
+        g.paper_white = n;
     }
     *g = g.clone().sanitized();
 }
@@ -445,16 +462,21 @@ mod tests {
         g.crisp_text = false;
         g.surface_detail = true;
         g.reflections = opensh_ui::settings::Reflections::Low;
+        g.upscaling = opensh_ui::settings::Upscaling::Balanced;
+        g.motion_blur = true;
+        g.hdr = true;
+        g.paper_white = 260;
         let back = from_text(to_text(&s).as_bytes(), Settings::default());
         assert_eq!(back.video.graphics, s.video.graphics);
         let odd = from_text(
             b"[Video]\nRenderScale=900\nAnisotropy=12\nAntiAliasing=SSAA\nFieldOfView=5\n\
-              Sharpen=300\nUiFilter=pixels\nReflections=low\n",
+              Sharpen=300\nUiFilter=pixels\nReflections=low\nAntiAliasing=taa\nPaperWhite=9\n",
             Settings::default(),
         );
         let g = &odd.video.graphics;
         assert_eq!((g.render_scale, g.anisotropy, g.fov), (200, 8, 30));
-        assert_eq!(g.anti_aliasing, AntiAliasing::Msaa4);
+        assert_eq!(g.anti_aliasing, AntiAliasing::Taa);
+        assert_eq!(g.paper_white, opensh_ui::settings::PAPER_WHITE_RANGE.0);
         assert_eq!(g.sharpen, 100);
         assert_eq!(g.ui_filter, opensh_ui::settings::UiFilter::Pixels);
         assert_eq!(g.reflections, opensh_ui::settings::Reflections::Low);

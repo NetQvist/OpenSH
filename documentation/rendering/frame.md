@@ -75,6 +75,8 @@ GPU side (`Renderer`):
 | `set_interior(Option<&InteriorFrame>)` | Interior mode for the following frames: only the instances, lit by the room's lamps, with glow tint and room fog; no sky, sea, terrain, weather, shadows or outdoor effects ("Interiors"). |
 | `set_effect_sprite(EffectSprite, Option<(&TextureData, SpriteAlpha)>)` | Replaces a particle sprite (smoke, spray, flame, bubbles) with a data texture, `None` restores the procedural one. |
 | `set_secondary_view(Option<SecondaryView>)` → `Option<UiTextureHandle>`; `secondary_view_texture()`, `last_secondary_stats()`, `read_secondary_view()` | A second small camera drawn before every main frame into its own persistent targets, shown by the 2D interface as a texture ("Secondary view"); stats of its last frame; blocking readback for tests and tools. |
+| `set_graphics(GraphicsSettings)`, `set_msaa_samples(n)` → count | Display quality at run time (`graphics.md`); the MSAA count remakes the multisampled pipelines and targets at once. |
+| `set_view_origin(DVec3)`, `reset_temporal()` | The render origin's world position (for the motion vectors across origin moves) and a cut: the temporal histories start again (`temporal.md`). |
 | `set_cull_settings(CullSettings)` / `cull_settings()` | Instance culling ("Culling"): frustum on/off, the small-part size threshold in pixels; `CullSettings::OFF` draws everything. |
 | `last_frame_stats()` | Draw calls, instances, triangles (ocean triangles separately too), instances culled from the view, shadow cascades, shadow draw calls and caster instances, bloom levels, whether auto-exposure ran, CPU record time. |
 
@@ -229,11 +231,16 @@ the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
    (S. Hill: input/output matrices + RRT/ODT rational fit, without the fit's constant term, which cut every input below about 0.0035 to black: night hulls and the twilight sky vanished), written to an sRGB target. One pipeline per output format,
    created on first use. After the tone curve it composites the 2D interface layer
    (premultiplied "over", see "2D interface"), then the debug overlay.
-9. **Compose** (`shaders/compose.wgsl`): only when the display settings need it (FXAA, a
-   render scale or gamma other than 1; `graphics.md`). Then the 3D passes run at the render
-   scale, the tonemap writes a display-encoded `Rgba8Unorm` source without the interface
-   and overlay, and this pass filters it to the output size and composites those two at
-   full resolution.
+9. **Motion vectors and temporal pass** (`temporal.md`): only with TAA, upscaling or motion
+   blur. The motion vectors from the depth buffer (the camera) and the moved or morphed
+   instances; the temporal pass blends the tonemapped source with the reprojected history
+   at the output size.
+10. **Compose** (`shaders/compose.wgsl`): only when the display settings need it (FXAA, TAA,
+   upscaling, motion blur, a render scale or gamma other than 1; `graphics.md`). Then the 3D
+   passes run at the render scale, the tonemap writes a display-encoded `Rgba8Unorm` source
+   (`Rgba16Float` with HDR output) without the interface and overlay, and this pass filters
+   it (or takes the temporal pass's output) to the output size, blurs along the motion and
+   composites those two at full resolution.
 
 ## Culling
 
@@ -315,7 +322,8 @@ camera following a torpedo (`documentation/game/event-camera.md`, "Event camera"
   exposure when the world is given, as the main view's is then the room's), lifted by
   `ocean::SECONDARY_UNDERWATER_EV` (4 EV) while its camera is under water (the main view
   is usually above it; fitted to the original's torpedo-camera inset), no overlay or
-  interface. MSAA is the renderer's (the pipelines are shared). Its picture format
+  interface. MSAA is the renderer's (the pipelines are shared); with TAA it keeps a history
+  of its own (`temporal.md`). Its picture format
   needs a tonemap pipeline variant of its own; `prepare_secondary_view()` makes it ahead
   (the game calls it behind the loading screen), so the first view builds no pipeline.
 - **Frame.** The passes share their per-frame buffers (frame uniforms, ocean and wake

@@ -19,67 +19,7 @@ pub(crate) struct PrecipPass {
 
 impl PrecipPass {
     pub fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout, samples: u32) -> Self {
-        let multisampled = samples > 1;
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("precipitation"),
-            entries: &[
-                uniform_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled,
-                    },
-                    count: None,
-                },
-            ],
-        });
-        let depth_type = if multisampled {
-            "texture_depth_multisampled_2d"
-        } else {
-            "texture_depth_2d"
-        };
-        let source = with_frame!("precip.wgsl").replace("DEPTH_TEXTURE_TYPE", depth_type);
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("precip.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("precipitation"),
-            bind_group_layouts: &[Some(frame_layout), Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("precipitation"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let (layout, pipeline) = precip_pipeline(device, frame_layout, samples);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("precipitation uniforms"),
             size: std::mem::size_of::<EffectsUniforms>() as u64,
@@ -101,6 +41,16 @@ impl PrecipPass {
         if count > 0 {
             queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(uniforms));
         }
+    }
+
+    /// Remakes the layout and pipeline for an MSAA count (the depth it reads).
+    pub fn set_samples(
+        &mut self,
+        device: &wgpu::Device,
+        frame_layout: &wgpu::BindGroupLayout,
+        samples: u32,
+    ) {
+        (self.layout, self.pipeline) = precip_pipeline(device, frame_layout, samples);
     }
 
     /// Particles to draw this frame (the forward pass keeps its depth when > 0).
@@ -152,4 +102,74 @@ impl PrecipPass {
         stats.draw_calls += 1;
         stats.precipitation_particles = self.count;
     }
+}
+
+/// The precipitation pass's depth-reading layout and pipeline for an MSAA count.
+fn precip_pipeline(
+    device: &wgpu::Device,
+    frame_layout: &wgpu::BindGroupLayout,
+    samples: u32,
+) -> (wgpu::BindGroupLayout, wgpu::RenderPipeline) {
+    let multisampled = samples > 1;
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("precipitation"),
+        entries: &[
+            uniform_entry(0, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT),
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled,
+                },
+                count: None,
+            },
+        ],
+    });
+    let depth_type = if multisampled {
+        "texture_depth_multisampled_2d"
+    } else {
+        "texture_depth_2d"
+    };
+    let source = with_frame!("precip.wgsl").replace("DEPTH_TEXTURE_TYPE", depth_type);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("precip.wgsl"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("precipitation"),
+        bind_group_layouts: &[Some(frame_layout), Some(&layout)],
+        immediate_size: 0,
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("precipitation"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: HDR_FORMAT,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    (layout, pipeline)
 }

@@ -13,9 +13,20 @@ use opensh_render::{
 const W: u32 = 1920;
 const H: u32 = 1080;
 
-/// Mean GPU frame time (ms) and the tonemap slot's (tonemap + compose) of `n` frames of
-/// the demo scene on a wind sea (10 m/s) under the sky.
+/// Mean GPU frame time (ms) and the tonemap and compose slots' (tonemap, motion vectors,
+/// temporal pass, compose) of `n` frames of the demo scene on a wind sea (10 m/s) under the
+/// sky.
 fn gpu_ms(r: &mut Renderer, settings: GraphicsSettings, n: u32) -> Option<(f32, f32)> {
+    gpu_ms_at(r, settings, n, (W, H)).map(|(t, l, _)| (t, l))
+}
+
+/// [`gpu_ms`] at a size; also the last frame's picture.
+fn gpu_ms_at(
+    r: &mut Renderer,
+    settings: GraphicsSettings,
+    n: u32,
+    (w, h): (u32, u32),
+) -> Option<(f32, f32, opensh_render::RgbaImage)> {
     use glam::DVec2;
     use opensh_render::{OceanCascade, OceanFrame};
     r.set_graphics(settings);
@@ -41,22 +52,131 @@ fn gpu_ms(r: &mut Renderer, settings: GraphicsSettings, n: u32) -> Option<(f32, 
     let mut scene = demo::demo_scene();
     scene.lighting = Lighting::daylight(sun_direction(135.0, 40.0), SkyDesc::default());
     let up = r.upload_scene(&scene).ok()?;
-    let cam = Orbit::frame(up.bounds, 0.3, 0.15, DEFAULT_FOV_Y, W as f32 / H as f32)
+    let cam = Orbit::frame(up.bounds, 0.3, 0.15, DEFAULT_FOV_Y, w as f32 / h as f32)
         .camera(up.bounds.radius());
     let frame = up.frame(cam);
     for _ in 0..5 {
-        r.render_image(&frame, W, H).ok()?;
+        r.render_image(&frame, w, h).ok()?;
     }
     let (mut total, mut last, mut k) = (0.0, 0.0, 0);
+    let mut img = None;
     for _ in 0..n {
-        r.render_image(&frame, W, H).ok()?;
+        img = Some(r.render_image(&frame, w, h).ok()?);
         if let Some(t) = r.gpu_times() {
             total += t.total;
-            last += t.passes[8];
+            last += t.passes[8] + t.passes[9];
             k += 1;
         }
     }
-    (k > 0).then(|| (total / k as f32, last / k as f32))
+    r.release_scene(up);
+    let img = img?;
+    (k > 0).then(|| (total / k as f32, last / k as f32, img))
+}
+
+/// A `w`×`h` crop of `img` at (`x`, `y`), each pixel drawn 2×2 (for looking at edges).
+fn crop2(
+    img: &opensh_render::RgbaImage,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+) -> opensh_render::RgbaImage {
+    let mut pixels = Vec::with_capacity((w * h * 16) as usize);
+    for row in 0..h * 2 {
+        for col in 0..w * 2 {
+            pixels.extend_from_slice(&img.pixel(x + col / 2, y + row / 2));
+        }
+    }
+    opensh_render::RgbaImage {
+        width: w * 2,
+        height: h * 2,
+        pixels,
+    }
+}
+
+#[test]
+#[ignore]
+fn stress_graphics_temporal_cost() {
+    use opensh_render::Upscaling;
+    for (w, h) in [(1920, 1080), (2560, 1440)] {
+        for samples in [4, 1] {
+            let mut r = match Renderer::new(RendererOptions {
+                msaa_samples: samples,
+                ..Default::default()
+            }) {
+                Ok(r) => r,
+                Err(RenderError::NoAdapter(why)) => {
+                    eprintln!("skipping: {why}");
+                    return;
+                }
+                Err(e) => panic!("{e}"),
+            };
+            if !r.set_gpu_timing(true) {
+                eprintln!("skipping: no timestamp queries");
+                return;
+            }
+            let d = GraphicsSettings::default();
+            let taa = GraphicsSettings {
+                post_aa: PostAa::Taa,
+                ..d
+            };
+            let up = |u| GraphicsSettings { upscaling: u, ..d };
+            let mut cases = vec![
+                ("direct", d),
+                ("TAA", taa),
+                (
+                    "TAA+blur",
+                    GraphicsSettings {
+                        motion_blur: 1.0,
+                        ..taa
+                    },
+                ),
+                (
+                    "blur",
+                    GraphicsSettings {
+                        motion_blur: 1.0,
+                        ..d
+                    },
+                ),
+            ];
+            if samples == 1 {
+                cases.extend([
+                    (
+                        "FXAA",
+                        GraphicsSettings {
+                            post_aa: PostAa::Fxaa,
+                            ..d
+                        },
+                    ),
+                    ("quality", up(Upscaling::Quality)),
+                    ("balanced", up(Upscaling::Balanced)),
+                    ("performance", up(Upscaling::Performance)),
+                ]);
+            }
+            for (name, s) in cases {
+                let mut best: Option<(f32, f32)> = None;
+                for _ in 0..3 {
+                    if let Some((total, last, img)) = gpu_ms_at(&mut r, s, 60, (w, h)) {
+                        if best.is_none_or(|b| total < b.0) {
+                            best = Some((total, last));
+                        }
+                        if w == 1920 {
+                            let tag = name.replace('+', "_");
+                            crate::gpu_temporal::shot(
+                                &format!("sea_msaa{samples}_{tag}"),
+                                &crop2(&img, 760, 420, 400, 240),
+                            );
+                        }
+                    }
+                }
+                if let Some((total, last)) = best {
+                    eprintln!(
+                        "{w}x{h} MSAA {samples}x, {name:>11}: GPU {total:.3} ms (tonemap+compose {last:.3} ms)"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

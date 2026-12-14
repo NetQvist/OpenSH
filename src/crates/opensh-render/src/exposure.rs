@@ -64,6 +64,12 @@ pub struct ExposureSettings {
     /// 1 brings every scene to the same mid-grey; less keeps dusk and night darker than
     /// day, as the eye sees them.
     pub adaptation_strength: f32,
+    /// Ceiling of the metered average, in EV relative to the luminance of the sky just
+    /// above the horizon (the mean over all azimuths, supplied per frame by the renderer;
+    /// `None` = no ceiling): with the sun up, a view into the sun (its glitter on the sea,
+    /// the bright sky round it) meters no brighter than a view of the sea away from it, so
+    /// the picture does not darken ([`meter_ceiling_log2`]).
+    pub horizon_ceiling_ev: Option<f32>,
 }
 
 impl Default for ExposureSettings {
@@ -87,6 +93,7 @@ impl ExposureSettings {
         high_percentile: 0.98,
         center_weight: 2.0,
         adaptation_strength: 0.75,
+        horizon_ceiling_ev: Some(HORIZON_CEILING_EV),
     };
 
     /// Manual exposure (only `Lighting::exposure`), the other values as in [`Self::AUTO`].
@@ -122,8 +129,41 @@ impl ExposureSettings {
                 .clamp(0.0, MAX_CENTER_WEIGHT),
             adaptation_strength: finite(self.adaptation_strength, d.adaptation_strength)
                 .clamp(0.0, 1.0),
+            horizon_ceiling_ev: self.horizon_ceiling_ev.filter(|v| v.is_finite()),
         }
     }
+}
+
+/// Default [`ExposureSettings::horizon_ceiling_ev`]. *Our fit* to the daylight comparison
+/// with the original (`notes/observed/presentation/daylight.md`): its picture keeps one
+/// brightness looking into the sun and away from it; ours metered a view of the sea away
+/// from the sun 1.7–2.1 EV below the horizon sky, and one into the sun only 0.1–0.6 below,
+/// so the glitter darkened the whole picture by about 1.1 EV. At −1.5 the hull looking into
+/// the sun (08, 16, 18 h) matches the original's within about 10 levels; at −1.85 (the views
+/// away from the sun) it came out brighter than the original's.
+pub const HORIZON_CEILING_EV: f32 = -1.5;
+/// How far (EV) the ceiling rises as the sun's glitter fades ([`glitter_weight`] 1 → 0):
+/// enough to leave a low sun's or an overcast sky's metering alone.
+pub const CEILING_FADE_EV: f32 = 3.0;
+/// Sun heights (sine of the elevation) over which the ceiling fades in: none with the sun
+/// below 2°, full from 12° (*our fit*: at sunrise and sunset the original's picture is
+/// darker into the sun, and the meter is left as it was).
+pub const GLITTER_SUN_SIN: (f32, f32) = (0.0349, 0.2079);
+
+/// How much the sun's glitter can brighten a view (0–1): the sun's height
+/// ([`GLITTER_SUN_SIN`], smooth) times the mean share of the sun the clouds let through.
+pub fn glitter_weight(sun_sin: f32, sun_transmittance: f32) -> f32 {
+    let (lo, hi) = GLITTER_SUN_SIN;
+    let t = ((sun_sin - lo) / (hi - lo)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t) * sun_transmittance.clamp(0.0, 1.0)
+}
+
+/// The ceiling of the metered log2 luminance for a horizon sky of luminance `horizon` and a
+/// [`glitter_weight`]; `None` without one (no setting, no sky, under water, no glitter).
+pub fn meter_ceiling_log2(horizon: f32, glitter: f32, s: &ExposureSettings) -> Option<f32> {
+    let ev = s.horizon_ceiling_ev?;
+    (horizon > 0.0 && horizon.is_finite() && glitter > 0.0)
+        .then(|| horizon.log2() + ev + CEILING_FADE_EV * (1.0 - glitter.clamp(0.0, 1.0)))
 }
 
 /// Relative luminance of linear Rec. 709 RGB.
@@ -262,6 +302,58 @@ mod tests {
         // 25 % of 2 pixels: half of the first one is left out.
         let expect = (0.5 * bin_log2(10) + bin_log2(20)) / 1.5;
         assert!((m - expect).abs() < 1e-5);
+    }
+
+    /// The target exposure of a frame given as (luminance, pixel count) parts, metered
+    /// with the default settings and the ceiling for `horizon` and `glitter`.
+    fn frame_target(parts: &[(f32, u32)], horizon: f32, glitter: f32) -> f32 {
+        let s = ExposureSettings::default();
+        let mut h = [0u32; HISTOGRAM_BINS];
+        for &(l, n) in parts {
+            h[histogram_bin(l)] += n;
+        }
+        let m = trimmed_mean_log2(&h, s.low_percentile, s.high_percentile).unwrap();
+        let m = meter_ceiling_log2(horizon, glitter, &s).map_or(m, |c| m.min(c));
+        target_ev(m, &s)
+    }
+
+    #[test]
+    fn glitter_does_not_darken_the_frame() {
+        // A view of the sea under a horizon sky of luminance 1: a tenth of sky, the sea a
+        // fifth of it (metered about 2 EV below the horizon, as the daylight views away
+        // from the sun). Looking into the sun the sky round the sun is twice as bright and
+        // the glitter covers half the frame at the horizon's brightness.
+        let away = [(1.0, 100), (0.2, 900)];
+        let into_sun = [(2.0, 100), (1.0, 450), (0.3, 450)];
+        let without = frame_target(&away, 0.0, 1.0) - frame_target(&into_sun, 0.0, 1.0);
+        assert!(
+            without > 1.0,
+            "without a ceiling the glitter darkens: {without}"
+        );
+        let with = frame_target(&away, 1.0, 1.0) - frame_target(&into_sun, 1.0, 1.0);
+        assert!(
+            with.abs() < 0.5,
+            "the glitter darkens the frame by {with} EV"
+        );
+        // The view away from the sun meters as without the ceiling.
+        assert_eq!(frame_target(&away, 1.0, 1.0), frame_target(&away, 0.0, 1.0));
+        // With the sun low or hidden the ceiling lets the bright view meter as it is.
+        assert_eq!(
+            frame_target(&into_sun, 1.0, 0.0),
+            frame_target(&into_sun, 0.0, 0.0)
+        );
+        assert_eq!(glitter_weight(0.0, 1.0), 0.0);
+        assert_eq!(glitter_weight(0.5, 1.0), 1.0);
+        assert_eq!(glitter_weight(0.5, 0.0), 0.0);
+        let no = ExposureSettings {
+            horizon_ceiling_ev: None,
+            ..ExposureSettings::default()
+        };
+        assert_eq!(meter_ceiling_log2(1.0, 1.0, &no), None);
+        assert_eq!(
+            meter_ceiling_log2(0.0, 1.0, &ExposureSettings::default()),
+            None
+        );
     }
 
     #[test]

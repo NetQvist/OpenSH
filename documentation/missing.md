@@ -23,13 +23,14 @@ never from how the packs patch the original program.
   other tabs, the awards mode and the personnel files (no observations of them).
 - **Keys:** only commands OpenSH implements follow the data's table (camera zoom steps have
   no function).
-- **Fittings:** the flag does not wave (a vertex morph) and the packs' crew on deck stand
-  still (their own waving graphs are not played); the graphs' other triggers (OAE's reports
+- **Fittings:** OAE's crew on deck play their graphs' idle branches only (the orders that
+  start and end a wave are not fed); the graphs' other triggers (OAE's reports
   raising the aerial; hits, guns, silent running and flank speed sending the deck crew
   below) are not followed (`simulation/fittings.md`, `rendering/moving-parts.md`).
-- **Settings:** the Graphics page has no temporal AA, upscalers, motion blur or HDR output
-  (`rendering/graphics.md`, "Not built"); the MSAA count changes only on restart; a custom
-  frame cap is set in the file only (`FrameCap`).
+- **Settings:** the motion vectors have no own motion for the sea's waves and the
+  particles (they take the camera's; TAA leans on its clipping there), and the shadows of
+  moving objects trail faintly under TAA (`rendering/temporal.md`); HDR output is not yet
+  checked on an HDR display.
 - **Campaign world** (`campaign/living-world.md`, "The living world"; air patrols, shore batteries and
   flak, contact reports, intercept orders with packs, U-tanker and port resupply, other
   boats attacking, ending a patrol at a port, the career requests): the end-of-patrol

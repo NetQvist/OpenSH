@@ -53,6 +53,7 @@ mod renderer;
 mod resources;
 mod surface;
 mod targets;
+mod temporal;
 mod upload;
 
 pub mod bloom;
@@ -99,7 +100,10 @@ pub use effects::{
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
 pub use gpu_timer::{GpuTimes, PASSES as GPU_PASSES};
-pub use graphics::{GraphicsSettings, PostAa, Reflections, UiFilter, VSync};
+pub use graphics::{
+    DEFAULT_PAPER_WHITE, GraphicsSettings, PAPER_WHITE_RANGE, PostAa, Reflections, UiFilter,
+    Upscaling, VSync,
+};
 pub use hullwater::{HullWater, HullWaterFrame};
 pub use interior::{
     InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,
@@ -115,6 +119,9 @@ pub use renderer::{
     MeshKind, Renderer, RendererOptions, RgbaImage, TextureHandle, TextureKind, UploadedScene,
 };
 pub use renderer::{MAX_SECONDARY_SIZE, SecondaryView, SecondaryWorld};
+pub use renderer::{
+    MorphDesc, MorphHandle, MorphKind, MorphPoseDesc, MorphTarget, MorphTargetKind,
+};
 pub use scene::{
     AddressMode, AlphaMode, Background, ColorSpace, InstanceDesc, Lighting, MaterialDesc, MeshData,
     SceneDesc, SceneError, TextureData, TextureRef,

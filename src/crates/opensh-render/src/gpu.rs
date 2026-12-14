@@ -97,7 +97,8 @@ pub(crate) struct FrameUniforms {
     pub sun_color: [f32; 4],
     pub sky_color: [f32; 4],
     pub ground_color: [f32; 4],
-    /// xyz: unit camera forward (view depth = dot(p − camera, forward)).
+    /// xyz: unit camera forward (view depth = dot(p − camera, forward)); w: the material
+    /// textures' LOD bias (negative when upscaling, `temporal.md`).
     pub camera_forward: [f32; 4],
     /// World → shadow clip per cascade.
     pub shadow_matrices: [[[f32; 4]; 4]; MAX_CASCADES],
@@ -312,6 +313,10 @@ pub(crate) struct TonemapUniforms {
     /// curve (0 = ACES filmic, 1 = neutral: linear with a soft shoulder, for interiors); z:
     /// overexposure in stops (a flash filling an optic).
     pub post: [f32; 4],
+    /// HDR output (`graphics.md`, "HDR output"): x: 1 = the extended tone curve, y: its
+    /// peak in paper-white units, z: the factor on the written values (paper white / 80
+    /// nits for an scRGB target written directly, else 1).
+    pub hdr: [f32; 4],
 }
 
 impl TonemapUniforms {
@@ -338,6 +343,7 @@ impl TonemapUniforms {
             .to_array(),
             bloom: [scene, blur, 0.0, 0.0],
             post: [0.0; 4],
+            hdr: [0.0, 1.0, 1.0, 0.0],
         }
     }
 }
@@ -350,13 +356,21 @@ pub(crate) struct ExposureUniforms {
     pub meter: [f32; 4],
     /// Min and max EV, brighten and darken speed.
     pub limits: [f32; 4],
-    /// Centre weight, adaptation strength, compensation (EV), unused.
+    /// Centre weight, adaptation strength, compensation (EV), ceiling of the metered log2
+    /// luminance (`exposure::meter_ceiling_log2`; a huge value = none).
     pub metering: [f32; 4],
 }
 
 impl ExposureUniforms {
-    /// `settings` must be sanitized; `delta_time` `None` snaps to the target.
-    pub fn new(settings: &ExposureSettings, delta_time: Option<f32>) -> Self {
+    /// `settings` must be sanitized; `delta_time` `None` snaps to the target; `horizon` is
+    /// the luminance of the sky just above the horizon (0 = unknown: no ceiling) and
+    /// `glitter` the `exposure::glitter_weight`.
+    pub fn new(
+        settings: &ExposureSettings,
+        delta_time: Option<f32>,
+        horizon: f32,
+        glitter: f32,
+    ) -> Self {
         let dt = delta_time
             .filter(|d| d.is_finite())
             .map_or(-1.0, |d| d.max(0.0));
@@ -377,7 +391,7 @@ impl ExposureUniforms {
                 settings.center_weight,
                 settings.adaptation_strength,
                 settings.compensation_ev,
-                0.0,
+                crate::exposure::meter_ceiling_log2(horizon, glitter, settings).unwrap_or(1e9),
             ],
         }
     }
@@ -454,7 +468,7 @@ mod tests {
             CASCADE_STRIDE
         );
         assert_eq!(std::mem::size_of::<MaterialUniforms>(), 48);
-        assert_eq!(std::mem::size_of::<TonemapUniforms>(), 48);
+        assert_eq!(std::mem::size_of::<TonemapUniforms>(), 64);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
         assert_eq!(std::mem::size_of::<OceanUniforms>(), 448);
         assert_eq!(std::mem::size_of::<EffectsUniforms>(), 112);

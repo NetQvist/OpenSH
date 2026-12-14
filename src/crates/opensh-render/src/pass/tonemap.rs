@@ -33,8 +33,16 @@ pub(crate) struct TonemapPass {
     layout: wgpu::BindGroupLayout,
     module: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
-    pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    /// By output format and whether the pass encodes to sRGB itself.
+    pipelines: HashMap<(wgpu::TextureFormat, bool), wgpu::RenderPipeline>,
     buffer: wgpu::Buffer,
+}
+
+/// Whether the tonemap writing `format` encodes to sRGB itself: non-sRGB formats, except
+/// an HDR window surface's [`crate::pass::HDR_OUTPUT_FORMAT`] (linear scRGB), unless it is
+/// the compose pass's source (`compose_source`).
+pub(crate) fn encodes(format: wgpu::TextureFormat, compose_source: bool) -> bool {
+    !is_srgb(format) && (compose_source || format != super::HDR_OUTPUT_FORMAT)
 }
 
 impl TonemapPass {
@@ -80,11 +88,11 @@ impl TonemapPass {
         queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(uniforms));
     }
 
-    /// Creates the pipeline for an output format on first use; call before [`Self::record`].
-    pub fn prepare(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
-        self.pipelines.entry(format).or_insert_with(|| {
-            let encode = if is_srgb(format) { 0.0 } else { 1.0 };
-            let constants = [("ENCODE_SRGB", encode)];
+    /// Creates the pipeline for an output format on first use (`encode`: the pass encodes
+    /// to sRGB, [`encodes`]); call before [`Self::record`].
+    pub fn prepare(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat, encode: bool) {
+        self.pipelines.entry((format, encode)).or_insert_with(|| {
+            let constants = [("ENCODE_SRGB", if encode { 1.0 } else { 0.0 })];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("tonemap"),
                 layout: Some(&self.pipeline_layout),
@@ -165,7 +173,7 @@ impl TonemapPass {
         encoder: &mut wgpu::CommandEncoder,
         cx: &PassContext<'_>,
         output: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
+        (format, encode): (wgpu::TextureFormat, bool),
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("tonemap"),
@@ -180,7 +188,7 @@ impl TonemapPass {
             })],
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipelines[&format]);
+        pass.set_pipeline(&self.pipelines[&(format, encode)]);
         pass.set_bind_group(0, &cx.targets.tonemap_bind_group, &[]);
         pass.draw(0..3, 0..1);
     }

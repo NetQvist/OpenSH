@@ -260,6 +260,8 @@ pub struct Model {
     pub extensibles: Vec<Extensible>,
     /// Clickable objects (units: from the `.cam` files of the unit and its equipment).
     pub focusables: Vec<Focusable>,
+    /// Parts whose mesh morphs (`MeshAnimation` nodes; [`crate::morph`]).
+    pub morphs: Vec<crate::morph::PartMorph>,
 }
 
 impl Model {
@@ -337,7 +339,13 @@ pub struct AssetCache {
     /// use).
     graph_index: Option<Arc<HashMap<String, Arc<StateGraph>>>>,
     pub(crate) library: Option<Arc<LibraryIndex>>,
+    /// Decoded vertex morphs by source ([`crate::morph::MorphData`]; a mesh mounted by
+    /// several models decodes once), capped by bytes ([`MORPH_CACHE_BYTES`]).
+    morphs: ByteLru<String, Arc<crate::morph::MorphData>>,
 }
+
+/// Cap of the decoded vertex morphs kept in an [`AssetCache`] (bytes).
+pub const MORPH_CACHE_BYTES: usize = 64 << 20;
 
 impl Default for AssetCache {
     fn default() -> Self {
@@ -348,6 +356,7 @@ impl Default for AssetCache {
             anm_index: None,
             graph_index: None,
             library: None,
+            morphs: ByteLru::new(MORPH_CACHE_BYTES),
         }
     }
 }
@@ -382,6 +391,26 @@ impl AssetCache {
     /// Parsed bytes of the scenes held now (`Scene::heap_bytes`).
     pub fn scene_file_bytes(&self) -> usize {
         self.scenes.bytes()
+    }
+
+    /// Whether the morph frames under `key` are cached ([`Self::morph_data`]).
+    pub fn has_morph(&self, key: &str) -> bool {
+        self.morphs.contains(&key.to_string())
+    }
+
+    /// The decoded morph frames under `key` (a source: file and record), decoding them with
+    /// `decode` the first time (and again once evicted); `None` when they do not decode.
+    pub fn morph_data(
+        &mut self,
+        key: String,
+        decode: impl FnOnce() -> Option<crate::morph::MorphData>,
+    ) -> Option<Arc<crate::morph::MorphData>> {
+        if let Some(d) = self.morphs.get(&key) {
+            return Some(d);
+        }
+        let d = Arc::new(decode()?);
+        self.morphs.insert(key, d.clone(), d.bytes());
+        Some(d)
     }
 
     /// Parses (once) and returns the scene file at `path`.
@@ -544,6 +573,8 @@ pub struct ModelBuilder<'a> {
     cache: &'a mut AssetCache,
     materials: HashMap<(String, ObjectId), usize>,
     meshes: HashMap<(String, ObjectId), Arc<MeshAsset>>,
+    /// Morph bases of the `MeshAnimation` nodes' meshes, keyed like `meshes`.
+    morph_bases: HashMap<(String, ObjectId), Arc<crate::morph::MorphBase>>,
     model: Model,
     /// Model-space rest transform per node (parallel to `model.nodes`).
     worlds: Vec<Mat4>,
@@ -582,6 +613,7 @@ impl<'a> ModelBuilder<'a> {
             cache,
             materials: HashMap::new(),
             meshes: HashMap::new(),
+            morph_bases: HashMap::new(),
             model: Model::default(),
             worlds: Vec::new(),
             pending: Vec::new(),
@@ -922,6 +954,26 @@ impl<'a> ModelBuilder<'a> {
         {
             let built = self.mesh_for(scene, path, node, mesh);
             if !built.indices.is_empty() {
+                if let Some(base) = self
+                    .morph_bases
+                    .get(&(opensh_vfs::normalise(path), node.id))
+                    .cloned()
+                {
+                    let key = format!("{}#{:?}", opensh_vfs::normalise(path), node.mesh);
+                    let own = self
+                        .cache
+                        .morph_data(key, || {
+                            let track = crate::morph::own_track(scene, node.mesh)?;
+                            base.decode_data(&track)
+                        })
+                        .map(|data| Arc::new(base.with(&name, data)));
+                    self.model.morphs.push(crate::morph::PartMorph {
+                        node: index,
+                        mesh: built.clone(),
+                        base: base.clone(),
+                        own,
+                    });
+                }
                 self.model.parts.push(Part {
                     name,
                     node: index,
@@ -975,6 +1027,14 @@ impl<'a> ModelBuilder<'a> {
             _ => self.fallback_material(),
         };
         let built = Arc::new(build_mesh(mesh, &slots, fallback, light_channel));
+        // A morphing mesh (`MeshAnimation`) keeps what its tracks decode against.
+        if scene
+            .controllers_of(node.id)
+            .any(|c| c.class == crate::morph::MESH_ANIMATION_CLASS)
+            && let Some(base) = crate::morph::MorphBase::new(mesh, &slots, fallback, light_channel)
+        {
+            self.morph_bases.insert(key.clone(), Arc::new(base));
+        }
         self.meshes.insert(key, built.clone());
         built
     }

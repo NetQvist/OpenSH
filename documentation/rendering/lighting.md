@@ -71,6 +71,20 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   compensation_ev, min_ev, max_ev)`. With `adaptation_strength` < 1 only part of a
   brightness change is made up, so dusk and night stay darker than day (as the eye sees
   them) instead of all scenes ending at the same grey.
+- **Ceiling into the sun** (`horizon_ceiling_ev`, default −1.5, `HORIZON_CEILING_EV`): the
+  metered average is at most log2 of the luminance of the sky just above the horizon (the
+  mean over four azimuths, `weather::horizon_radiance` with the glow and clouds, the same
+  value as the sea glint's soft cap) plus the ceiling, raised by up to 3 EV
+  (`CEILING_FADE_EV`) as the sun's glitter fades (`glitter_weight`: the sun's height,
+  smooth from 2° to 12°, times the clouds' mean sun transmittance; none with no glitter
+  weight, under water or indoors). A view of the sea away from the sun meters 1.7–2.1 EV
+  below the horizon sky and is untouched; one into the sun (its glitter on the sea and the
+  bright sky round it) meters only 0.1–0.6 below and darkened the whole picture by about
+  1.1 EV, where the original's picture keeps one brightness both ways. *Our fit* to the
+  daylight comparison (`notes/observed/presentation/daylight.md`, "Fifth round"): the
+  hull's tower looking into the sun at 08, 16 and 18 h within about 10 levels of the
+  original's (−1.85, the away views' level, overshot by up to 20). Computed on the CPU
+  (`meter_ceiling_log2`) and applied in the reduction (`min`).
 - **Adaptation**: with `FrameDesc::delta_time` = Some(dt), `ev += (target − ev) × (1 −
   e^(−dt × speed))` in EV, `brighten_speed` (1/s) when the exposure rises (into the dark:
   slow, like the eye), `darken_speed` when it falls (into the light: fast). With `None`, at
@@ -101,7 +115,7 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   manual with a logged warning when auto is requested.
 - **Defaults** (`ExposureSettings::AUTO`): compensation +0.25 EV, EV range −4 … +10 (the upper limit raised from +8 so an overcast night at sea reads as dark blue with pale crests, as the original's does, instead of black; a clear moonless night meters just above +8 and barely changes),
   percentiles 0.15 / 0.98, centre weight 2, adaptation strength 0.75, brighten 1/s,
-  darken 3/s. Tuned on game screenshots over the real ocean (`documentation/game/README.md`, 50° N
+  darken 3/s, ceiling −1.5 EV under the horizon sky. Tuned on game screenshots over the real ocean (`documentation/game/README.md`, 50° N
   in June, 1280×720, headless, so snapped). The earlier defaults (−1 EV, strength 0.6,
   tuned over the dark stand-in sea) left noon views dim, because open water reflects little
   at a high sun and a sea-filled frame meters about 1–2 EV below mid-grey. Exposure in EV

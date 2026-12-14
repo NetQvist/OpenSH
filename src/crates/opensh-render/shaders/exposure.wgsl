@@ -18,7 +18,8 @@ struct Params {
     // x: min EV, y: max EV, z: brighten speed, w: darken speed (1/s).
     limits: vec4<f32>,
     // x: centre weight (extra weight of the image centre, 0 = flat average),
-    // y: adaptation strength (0–1), z: compensation (EV).
+    // y: adaptation strength (0–1), z: compensation (EV), w: ceiling of the metered log2
+    // luminance (the glitter into the sun; src/exposure.rs `meter_ceiling_log2`).
     metering: vec4<f32>,
 };
 
@@ -105,7 +106,7 @@ fn reduce_main(@builtin(local_invocation_index) li: u32) {
     let prev = state;
     var metered = prev.y;
     if weight > 0.0 {
-        metered = sum / weight;
+        metered = min(sum / weight, params.metering.w);
     }
     // `target_ev` and `adapt`.
     let target_ev = clamp(

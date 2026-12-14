@@ -2,8 +2,8 @@
 //! anti-aliasing, the render scale of the 3D image, sharpening, the display gamma, the
 //! anisotropic filtering of the material samplers and the 2D interface's scaling
 //! (`documentation/rendering/ui-scaling.md`). All of it changes live
-//! ([`crate::Renderer::set_graphics`]); MSAA is fixed when the renderer is made
-//! ([`crate::RendererOptions::msaa_samples`]), shadows and bloom have their own settings.
+//! ([`crate::Renderer::set_graphics`]); the MSAA count changes live too, by its own call
+//! ([`crate::Renderer::set_msaa_samples`]); shadows and bloom have their own settings.
 //!
 //! The defaults draw a frame exactly as without these settings (no extra pass), so
 //! headless images stay as they were.
@@ -17,6 +17,38 @@ pub enum PostAa {
     Off,
     /// Fast approximate anti-aliasing on the display-encoded image (luma edges, one pass).
     Fxaa,
+    /// Temporal anti-aliasing: a jittered projection and a history reprojected with motion
+    /// vectors, clipped to the current frame's neighbourhood
+    /// (`documentation/rendering/temporal.md`).
+    Taa,
+}
+
+/// Temporal upscaling: the 3D passes draw below the output's size and the temporal
+/// history reconstructs the output (`documentation/rendering/temporal.md`). Any mode but
+/// `Off` turns the temporal pass on and replaces the render scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Upscaling {
+    /// No upscaling (the render scale applies).
+    #[default]
+    Off,
+    /// 1/1.5 of the output per axis (44 % of the pixels).
+    Quality,
+    /// 1/1.7 per axis (35 %).
+    Balanced,
+    /// Half per axis (25 %).
+    Performance,
+}
+
+impl Upscaling {
+    /// The output's size over the 3D image's, per axis (1 when off).
+    pub fn ratio(self) -> f32 {
+        match self {
+            Upscaling::Off => 1.0,
+            Upscaling::Quality => 1.5,
+            Upscaling::Balanced => 1.7,
+            Upscaling::Performance => 2.0,
+        }
+    }
 }
 
 /// Vertical synchronisation of a window surface
@@ -88,6 +120,11 @@ impl Reflections {
 pub const MIN_RENDER_SCALE: f32 = 0.5;
 /// Largest render scale (twice the output's width and height: 4× supersampling).
 pub const MAX_RENDER_SCALE: f32 = 2.0;
+/// Paper white of an HDR output by default (nits): the brightness of the interface and of
+/// what the standard range shows as white.
+pub const DEFAULT_PAPER_WHITE: f32 = 200.0;
+/// Paper white limits (nits).
+pub const PAPER_WHITE_RANGE: (f32, f32) = (80.0, 500.0);
 
 /// Display quality settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -116,6 +153,14 @@ pub struct GraphicsSettings {
     pub surface_detail: f32,
     /// Reflections of objects in the sea (off: the sea mirrors only the sky).
     pub reflections: Reflections,
+    /// Temporal upscaling (replaces the render scale; turns the temporal pass on).
+    pub upscaling: Upscaling,
+    /// Motion blur, 0 (off) to 1 (a half-frame shutter), from the motion vectors of the
+    /// camera and of moving objects.
+    pub motion_blur: f32,
+    /// Paper white of an HDR window surface in nits ([`PAPER_WHITE_RANGE`]); ignored by
+    /// standard-range outputs ([`crate::WindowSurface::set_hdr`]).
+    pub paper_white: f32,
 }
 
 impl Default for GraphicsSettings {
@@ -130,6 +175,9 @@ impl Default for GraphicsSettings {
             crisp_text: false,
             surface_detail: 0.0,
             reflections: Reflections::Off,
+            upscaling: Upscaling::Off,
+            motion_blur: 0.0,
+            paper_white: DEFAULT_PAPER_WHITE,
         }
     }
 }
@@ -137,7 +185,8 @@ impl Default for GraphicsSettings {
 impl GraphicsSettings {
     /// The settings in range: scale and gamma clamped (a non-finite value becomes 1),
     /// anisotropy rounded down to a power of two in 1..=16, sharpening and surface detail
-    /// clamped to 0..=1 (a non-finite value becomes 0).
+    /// clamped to 0..=1 (a non-finite value becomes 0), as is motion blur; paper white
+    /// clamped to [`PAPER_WHITE_RANGE`].
     pub fn sanitized(self) -> Self {
         let finite = |v: f32| if v.is_finite() { v } else { 1.0 };
         let unit = |v: f32| {
@@ -154,14 +203,33 @@ impl GraphicsSettings {
             anisotropy: 1 << (15 - a.leading_zeros()),
             sharpen: unit(self.sharpen),
             surface_detail: unit(self.surface_detail),
+            motion_blur: unit(self.motion_blur),
+            paper_white: if self.paper_white.is_finite() {
+                self.paper_white
+                    .clamp(PAPER_WHITE_RANGE.0, PAPER_WHITE_RANGE.1)
+            } else {
+                DEFAULT_PAPER_WHITE
+            },
             ..self
         }
     }
 
-    /// `true` when the frame needs the compose pass (FXAA, a render scale other than 1,
-    /// sharpening or a gamma other than 1); else the tonemap writes the output directly.
+    /// `true` when the temporal pass runs (TAA or upscaling): jittered frames and a history.
+    pub fn temporal(&self) -> bool {
+        self.post_aa == PostAa::Taa || self.upscaling != Upscaling::Off
+    }
+
+    /// `true` when the frame needs motion vectors (the temporal pass or motion blur).
+    pub fn motion_vectors(&self) -> bool {
+        self.temporal() || self.motion_blur > 1e-3
+    }
+
+    /// `true` when the frame needs the compose pass (FXAA, TAA, upscaling, motion blur, a
+    /// render scale other than 1, sharpening or a gamma other than 1); else the tonemap
+    /// writes the output directly.
     pub fn needs_compose(&self) -> bool {
         self.post_aa != PostAa::Off
+            || self.motion_vectors()
             || (self.render_scale - 1.0).abs() > 1e-3
             || (self.gamma - 1.0).abs() > 1e-3
             || self.sharpen > 1e-3
@@ -169,13 +237,16 @@ impl GraphicsSettings {
 
     /// The 3D image's size for an output size (at least 1, at most
     /// [`crate::MAX_OUTPUT_SIZE`]).
+    /// Upscaling replaces the render scale.
     pub fn scaled_size(&self, width: u32, height: u32) -> (u32, u32) {
-        if (self.render_scale - 1.0).abs() <= 1e-3 {
+        let scale = match self.upscaling {
+            Upscaling::Off => self.render_scale,
+            u => 1.0 / u.ratio(),
+        };
+        if (scale - 1.0).abs() <= 1e-3 {
             return (width, height);
         }
-        let s = |v: u32| {
-            ((v as f32 * self.render_scale).round() as u32).clamp(1, crate::MAX_OUTPUT_SIZE)
-        };
+        let s = |v: u32| ((v as f32 * scale).round() as u32).clamp(1, crate::MAX_OUTPUT_SIZE);
         (s(width), s(height))
     }
 }
@@ -236,6 +307,44 @@ mod tests {
                 ..d
             }
             .needs_compose()
+        );
+        // TAA, upscaling and motion blur need the compose pass and motion vectors; only the
+        // first two are temporal. Upscaling replaces the render scale.
+        let taa = GraphicsSettings {
+            post_aa: PostAa::Taa,
+            ..d
+        };
+        assert!(taa.needs_compose() && taa.temporal() && taa.motion_vectors());
+        assert!(!d.motion_vectors());
+        let up = GraphicsSettings {
+            upscaling: Upscaling::Performance,
+            render_scale: 1.5,
+            ..d
+        };
+        assert!(up.temporal());
+        assert_eq!(up.scaled_size(1920, 1080), (960, 540));
+        assert_eq!(
+            GraphicsSettings {
+                upscaling: Upscaling::Quality,
+                ..d
+            }
+            .scaled_size(1920, 1080),
+            (1280, 720)
+        );
+        let blur = GraphicsSettings {
+            motion_blur: 0.5,
+            ..d
+        };
+        assert!(blur.needs_compose() && blur.motion_vectors() && !blur.temporal());
+        let odd = GraphicsSettings {
+            motion_blur: 4.0,
+            paper_white: 9000.0,
+            ..d
+        }
+        .sanitized();
+        assert_eq!(
+            (odd.motion_blur, odd.paper_white),
+            (1.0, PAPER_WHITE_RANGE.1)
         );
     }
 }

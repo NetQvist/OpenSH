@@ -130,6 +130,27 @@ impl<K, V> Slots<K, V> {
         e.1.take()
     }
 
+    /// The live values.
+    pub fn values(&self) -> impl Iterator<Item = &V> {
+        self.entries.iter().filter_map(|(_, v)| v.as_ref())
+    }
+
+    /// The live handles and their values.
+    pub fn iter(&self) -> impl Iterator<Item = (Handle<K>, &V)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (g, v))| Some((Handle::new(i as u32, *g), v.as_ref()?)))
+    }
+
+    /// The live handles and their values, for changing.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (Handle<K>, &mut V)> {
+        self.entries
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, (g, v))| Some((Handle::new(i as u32, *g), v.as_mut()?)))
+    }
+
     /// The live values, for changing.
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
         self.entries.iter_mut().filter_map(|(_, v)| v.as_mut())

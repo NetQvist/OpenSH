@@ -1,7 +1,8 @@
 //! The Graphics page's options (`opensh_ui::settings::GraphicsOptions`) as renderer
-//! settings (`documentation/game/settings.md`, "Graphics"): display quality, shadows,
-//! bloom, vertical sync, the MSAA count at start, the outside cameras' field of view and
-//! the frame cap. Pure mappings; the window applies them (`window/shell/display.rs`).
+//! settings (`documentation/game/settings.md`, "Graphics"): display quality (with TAA,
+//! upscaling, motion blur and the HDR paper white), shadows, bloom, vertical sync, the MSAA
+//! count, the outside cameras' field of view and the frame cap. Pure mappings; the window
+//! applies them (`window/shell/display.rs`).
 
 use std::time::Duration;
 
@@ -11,10 +12,10 @@ use opensh_ui::settings::{AntiAliasing, GraphicsOptions, ShadowQuality, VideoSet
 /// The renderer's display quality for the options.
 pub fn renderer_graphics(g: &GraphicsOptions) -> GraphicsSettings {
     GraphicsSettings {
-        post_aa: if g.anti_aliasing == AntiAliasing::Fxaa {
-            PostAa::Fxaa
-        } else {
-            PostAa::Off
+        post_aa: match g.anti_aliasing {
+            AntiAliasing::Fxaa => PostAa::Fxaa,
+            AntiAliasing::Taa => PostAa::Taa,
+            _ => PostAa::Off,
         },
         render_scale: g.render_scale as f32 / 100.0,
         gamma: g.gamma,
@@ -24,6 +25,9 @@ pub fn renderer_graphics(g: &GraphicsOptions) -> GraphicsSettings {
         crisp_text: g.crisp_text,
         surface_detail: if g.surface_detail { 1.0 } else { 0.0 },
         reflections: g.reflections,
+        upscaling: g.upscaling,
+        motion_blur: if g.motion_blur { 1.0 } else { 0.0 },
+        paper_white: g.paper_white as f32,
     }
     .sanitized()
 }
@@ -78,8 +82,12 @@ pub fn frame_interval(g: &GraphicsOptions) -> Option<Duration> {
     (g.frame_cap > 0).then(|| Duration::from_secs_f64(1.0 / f64::from(g.frame_cap)))
 }
 
-/// Applies the options the renderer changes live: display quality, shadows, bloom.
-pub fn apply(renderer: &mut opensh_render::Renderer, g: &GraphicsOptions) {
+/// Applies the options the renderer changes live: display quality, shadows, bloom and,
+/// unless `--msaa` was given, the MSAA count.
+pub fn apply(renderer: &mut opensh_render::Renderer, g: &GraphicsOptions, msaa: bool) {
+    if msaa {
+        renderer.set_msaa_samples(g.anti_aliasing.samples());
+    }
     renderer.set_graphics(renderer_graphics(g));
     renderer.set_shadow_settings(shadow_settings(g.shadows));
     renderer.set_bloom_settings(bloom_settings(g.bloom));
@@ -106,6 +114,14 @@ mod tests {
         g.render_scale = 75;
         let r = renderer_graphics(&g);
         assert_eq!((r.post_aa, r.render_scale), (PostAa::Fxaa, 0.75));
+        assert_eq!(d.post_aa, PostAa::Off);
+        assert!(!d.temporal() && d.motion_blur == 0.0);
+        g.anti_aliasing = AntiAliasing::Taa;
+        g.motion_blur = true;
+        g.upscaling = opensh_render::Upscaling::Performance;
+        let t = renderer_graphics(&g);
+        assert_eq!((t.post_aa, t.motion_blur), (PostAa::Taa, 1.0));
+        assert_eq!(t.upscaling, opensh_render::Upscaling::Performance);
         assert_eq!(shadow_settings(ShadowQuality::Off).cascades, 0);
         assert_eq!(
             shadow_settings(ShadowQuality::High),

@@ -19,9 +19,10 @@ use std::sync::Arc;
 use glam::{Mat4, Quat, Vec3};
 use opensh_vfs::Vfs;
 
-use crate::anim::{Clip, ClipBinding, NodeTrack};
+use crate::anim::{Clip, ClipBinding, NodeTrack, binding_key};
 use crate::crew::graph::{KIND_EVENT, StateGraph};
 use crate::model::{AssetCache, Model};
+use crate::morph::MeshMorph;
 
 /// A moving fitting on a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -136,6 +137,73 @@ pub struct FittingRig {
     up: Option<ClipBinding>,
     hold: Option<ClipBinding>,
     down: Option<ClipBinding>,
+    /// The hold loop's vertex morphs on parts below the node (the flag waving: `FLG_Play`
+    /// on `<subs_flag>`), played while the fitting is held up ([`Self::wave_time`]).
+    pub waves: Vec<FittingWave>,
+}
+
+/// A vertex morph of a fitting's hold loop on a morphing part of the model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FittingWave {
+    /// Index into [`Model::morphs`].
+    pub part: usize,
+    /// The decoded morph.
+    pub morph: Arc<MeshMorph>,
+}
+
+/// The morph tracks of clip `name` on the morphing parts of `model` below `root`, decoded
+/// against each part's mesh.
+fn waves(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    model: &Model,
+    root: usize,
+    name: Option<&str>,
+) -> Vec<FittingWave> {
+    let Some(clip) = name.and_then(|n| cache.anm_clip(vfs, n)) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for track in &clip.morphs {
+        let key = binding_key(&track.node);
+        let found = model.morphs.iter().position(|m| {
+            model.is_descendant(m.node, root)
+                && binding_key(&model.nodes[m.node].name).eq_ignore_ascii_case(key)
+        });
+        let Some(part) = found else { continue };
+        let base = model.morphs[part].base.clone();
+        let key = format!(
+            "{}|{}|{}|{}",
+            clip.source,
+            clip.name,
+            track.node,
+            base.count()
+        );
+        // The clip's file is read again only when the frames are not cached.
+        let decoded = (!cache.has_morph(&key))
+            .then(|| {
+                crate::crew::face::clip_morph(vfs, cache, &clip, &track.node, &base.raw.positions)
+            })
+            .flatten();
+        let data = cache.morph_data(key, || {
+            let d = decoded?;
+            let keys = d.keys.iter().map(|&(t, f)| (t, f as u32)).collect();
+            base.data(keys, &d.frames)
+        });
+        let morph = data.map(|d| base.with(&clip.name, d));
+        match morph {
+            Some(m) => out.push(FittingWave {
+                part,
+                morph: Arc::new(m),
+            }),
+            None => tracing::debug!(
+                "{}: morph on {} does not fit its mesh",
+                clip.name,
+                track.node
+            ),
+        }
+    }
+    out
 }
 
 /// A clip bound below `root`, if it moves a node there.
@@ -170,6 +238,7 @@ pub fn fitting_rigs(vfs: &Vfs, cache: &mut AssetCache, model: &Model) -> Vec<Fit
             up: bind(vfs, cache, model, *node, clips.up.as_deref()),
             hold: bind(vfs, cache, model, *node, clips.hold.as_deref()),
             down: bind(vfs, cache, model, *node, clips.down.as_deref()),
+            waves: waves(vfs, cache, model, *node, clips.hold.as_deref()),
         };
         if rig.up.is_some() || rig.down.is_some() {
             out.push(rig);
@@ -199,6 +268,14 @@ impl FittingRig {
     /// The hold loop's length (s; 0 without a loop).
     pub fn hold_seconds(&self) -> f64 {
         length(self.hold.as_ref())
+    }
+
+    /// Seconds into the hold loop's morphs ([`Self::waves`]) for a fitting `up` for
+    /// `elapsed` seconds: from the end of the up clip while it is up; `None` otherwise (the
+    /// parts show their rest shape).
+    pub fn wave_time(&self, up: bool, elapsed: f64) -> Option<f64> {
+        let held = elapsed - self.up_seconds();
+        (up && !self.waves.is_empty() && held >= 0.0).then_some(held)
     }
 
     /// Every node a clip of the fitting moves.
@@ -271,37 +348,48 @@ impl FittingRig {
         up: bool,
         elapsed: f64,
     ) -> Vec<(usize, Mat4)> {
-        let locals = self.locals(up, elapsed);
-        if locals.is_empty() {
-            return Vec::new();
-        }
-        let mut posed: Vec<(usize, Mat4)> = Vec::new();
-        let mut out = Vec::new();
-        for i in self.node..model.nodes.len() {
-            if !model.is_descendant(i, self.node) {
-                continue;
-            }
-            let node = &model.nodes[i];
-            let local = locals
-                .iter()
-                .find(|(n, _)| *n == i)
-                .map_or(node.local, |(_, l)| *l);
-            let parent = match node.parent {
-                Some(p) if p != i => posed
-                    .iter()
-                    .find(|(n, _)| *n == p)
-                    .map(|(_, w)| *w)
-                    .or_else(|| worlds.get(p).copied()),
-                _ => None,
-            };
-            let world = parent.map_or(local, |p| p * local);
-            posed.push((i, world));
-            if let Some(rest) = worlds.get(i) {
-                out.push((i, world * rest.inverse()));
-            }
-        }
-        out
+        subtree_motions(model, worlds, self.node, &self.locals(up, elapsed))
     }
+}
+
+/// Model-space motions (applied on the left of the rest transforms) of every node of
+/// `model` under `root` when the nodes in `locals` take those local transforms; `worlds`
+/// are the model's rest node transforms (parents precede children). Empty without locals.
+pub fn subtree_motions(
+    model: &Model,
+    worlds: &[Mat4],
+    root: usize,
+    locals: &[(usize, Mat4)],
+) -> Vec<(usize, Mat4)> {
+    if locals.is_empty() {
+        return Vec::new();
+    }
+    let mut posed: Vec<(usize, Mat4)> = Vec::new();
+    let mut out = Vec::new();
+    for i in root..model.nodes.len() {
+        if !model.is_descendant(i, root) {
+            continue;
+        }
+        let node = &model.nodes[i];
+        let local = locals
+            .iter()
+            .find(|(n, _)| *n == i)
+            .map_or(node.local, |(_, l)| *l);
+        let parent = match node.parent {
+            Some(p) if p != i => posed
+                .iter()
+                .find(|(n, _)| *n == p)
+                .map(|(_, w)| *w)
+                .or_else(|| worlds.get(p).copied()),
+            _ => None,
+        };
+        let world = parent.map_or(local, |p| p * local);
+        posed.push((i, world));
+        if let Some(rest) = worlds.get(i) {
+            out.push((i, world * rest.inverse()));
+        }
+    }
+    out
 }
 
 /// Pushes the local transform of every node `b` drives at `t`; with `over`, the nodes'
@@ -500,6 +588,7 @@ mod tests {
             up: b(up),
             hold: b(hold),
             down: b(down),
+            waves: Vec::new(),
         };
         (model, rig)
     }

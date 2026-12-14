@@ -370,7 +370,10 @@ fn detail_normal(n: vec3<f32>, uv: vec2<f32>, d: Detail) -> vec3<f32> {
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let base = material.base_color * textureSample(base_tex, base_samp, in.uv0);
+    // The LOD bias (frame.camera_forward.w) is negative when upscaling: the textures keep
+    // the output's detail (documentation/rendering/temporal.md, "Upscaling").
+    let base = material.base_color
+        * textureSampleBias(base_tex, base_samp, in.uv0, frame.camera_forward.w);
     let detail = surface_detail(in.uv0, in.world_pos);
     // Light maps are atlases of small baked patches on black: their mip levels would bleed
     // the black gaps into the patches (dark seams and darkened parts at a distance), and

@@ -1,18 +1,24 @@
 //! Compose pass (`documentation/rendering/graphics.md`): the tonemapped 3D image, drawn at
-//! the render scale into [`SOURCE_FORMAT`], to the output: FXAA, scaling, display gamma, the
-//! 2D interface layer and the overlay at the output's resolution. Only frames whose
-//! [`GraphicsSettings::needs_compose`] run it; the others tonemap straight to the output.
+//! the render scale into [`SOURCE_FORMAT`] (or the temporal pass's output at the output
+//! size), to the output: FXAA, scaling, motion blur, sharpening, display gamma, the 2D
+//! interface layer and the overlay at the output's resolution, and the scRGB scale of an
+//! HDR output. Only frames whose [`GraphicsSettings::needs_compose`] run it; the others
+//! tonemap straight to the output.
 
 use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
 
-use super::{is_srgb, sampler_entry, texture_entry, uniform_entry};
+use super::{sampler_entry, texture_entry, uniform_entry};
 use crate::graphics::{GraphicsSettings, PostAa};
 
 /// The tonemapped image between the two passes: display-encoded values (the tonemap pass
 /// encodes for a non-sRGB target), so FXAA and the scaling filter work on perceptual values.
 pub(crate) const SOURCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// The source for an HDR output: encoded values above 1 (up to the HDR peak).
+pub(crate) const HDR_SOURCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Longest motion blur streak, in parts of the image's width and height.
+const MAX_BLUR: f32 = 0.05;
 
 /// `Params` uniform in `compose.wgsl`.
 #[repr(C)]
@@ -21,6 +27,8 @@ struct ComposeUniforms {
     size: [f32; 4],
     mode: [f32; 4],
     layers: [f32; 4],
+    motion: [f32; 4],
+    hdr: [f32; 4],
 }
 
 /// What the compose pass reads besides its source.
@@ -32,12 +40,20 @@ pub(crate) struct ComposeInputs<'a> {
     pub overlay: (&'a wgpu::TextureView, (u32, u32)),
     /// Linear clamp sampler.
     pub sampler: &'a wgpu::Sampler,
+    /// The temporal pass's output at the output size, read instead of the source.
+    pub temporal: Option<&'a wgpu::TextureView>,
+    /// Motion vectors for the motion blur.
+    pub motion: Option<&'a wgpu::TextureView>,
+    /// HDR output: (the HDR peak in paper-white units, paper white / 80 nits); `None` for
+    /// standard range.
+    pub hdr: Option<(f32, f32)>,
 }
 
 /// The source texture of one size.
 #[derive(Debug)]
 struct Source {
     size: (u32, u32),
+    format: wgpu::TextureFormat,
     view: wgpu::TextureView,
 }
 
@@ -51,8 +67,13 @@ pub(crate) struct ComposePass {
     buffer: wgpu::Buffer,
     source: Option<Source>,
     /// Reads the source, the interface layer and the overlay; `None` after any of them
-    /// changed ([`Self::invalidate`]).
+    /// changed ([`Self::invalidate`]). Made every frame while the temporal output or the
+    /// motion vectors are read (their textures alternate or follow the render size).
     bind_group: Option<wgpu::BindGroup>,
+    /// The bind group reads per-frame inputs (the next frame makes its own).
+    bound_per_frame: bool,
+    /// Stands in for the motion vectors when there are none.
+    no_motion: wgpu::TextureView,
 }
 
 impl ComposePass {
@@ -65,6 +86,7 @@ impl ComposePass {
                 uniform_entry(2, wgpu::ShaderStages::FRAGMENT),
                 texture_entry(3, false),
                 texture_entry(4, false),
+                texture_entry(5, true),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -82,6 +104,23 @@ impl ComposePass {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let no_motion = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("no motion"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: crate::temporal::MOTION_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+            .create_view(&Default::default());
         Self {
             layout,
             module,
@@ -90,6 +129,8 @@ impl ComposePass {
             buffer,
             source: None,
             bind_group: None,
+            bound_per_frame: false,
+            no_motion,
         }
     }
 
@@ -98,9 +139,19 @@ impl ComposePass {
         self.bind_group = None;
     }
 
-    /// The source texture for a 3D image of `size` (recreated when the size changes).
-    pub fn source(&mut self, device: &wgpu::Device, size: (u32, u32)) -> &wgpu::TextureView {
-        if self.source.as_ref().is_none_or(|s| s.size != size) {
+    /// The source texture for a 3D image of `size` in `format` ([`SOURCE_FORMAT`], or
+    /// [`HDR_SOURCE_FORMAT`] for an HDR output; recreated when either changes).
+    pub fn source(
+        &mut self,
+        device: &wgpu::Device,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+    ) -> &wgpu::TextureView {
+        if self
+            .source
+            .as_ref()
+            .is_none_or(|s| s.size != size || s.format != format)
+        {
             let view = device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("compose source"),
@@ -112,14 +163,14 @@ impl ComposePass {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: SOURCE_FORMAT,
+                    format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
                     texture_binding_view_dimension: None,
                 })
                 .create_view(&Default::default());
-            self.source = Some(Source { size, view });
+            self.source = Some(Source { size, format, view });
             self.bind_group = None;
         }
         &self.source.as_ref().expect("created above").view
@@ -139,14 +190,19 @@ impl ComposePass {
         let Some(source) = &self.source else {
             return;
         };
-        let (sw, sh) = source.size;
+        // The temporal output is already at the output size.
+        let (sw, sh) = if inputs.temporal.is_some() {
+            (width, height)
+        } else {
+            source.size
+        };
         let flag = |b: bool| if b { 1.0 } else { 0.0 };
         let (ui_view, ui_size) = inputs.ui;
         let (overlay_view, overlay_size) = inputs.overlay;
         let uniforms = ComposeUniforms {
             size: [sw as f32, sh as f32, width as f32, height as f32],
             mode: [
-                flag(settings.post_aa == PostAa::Fxaa),
+                flag(settings.post_aa == PostAa::Fxaa && inputs.temporal.is_none()),
                 1.0 / settings.gamma,
                 flag(sw > width || sh > height),
                 settings.sharpen,
@@ -157,13 +213,30 @@ impl ComposePass {
                 ui_size.0 as f32,
                 ui_size.1 as f32,
             ],
+            motion: [
+                if inputs.motion.is_some() {
+                    settings.motion_blur
+                } else {
+                    0.0
+                },
+                MAX_BLUR,
+                0.0,
+                0.0,
+            ],
+            hdr: match inputs.hdr {
+                Some((peak, scale)) => [1.0, scale, encoded(peak), 0.0],
+                None => [0.0, 1.0, 1.0, 0.0],
+            },
         };
         queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&uniforms));
-        if self.bind_group.is_none() {
+        let per_frame = inputs.temporal.is_some() || inputs.motion.is_some();
+        if self.bind_group.is_none() || per_frame || self.bound_per_frame {
             let entries = [
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&source.view),
+                    resource: wgpu::BindingResource::TextureView(
+                        inputs.temporal.unwrap_or(&source.view),
+                    ),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -181,16 +254,23 @@ impl ComposePass {
                     binding: 4,
                     resource: wgpu::BindingResource::TextureView(overlay_view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(
+                        inputs.motion.unwrap_or(&self.no_motion),
+                    ),
+                },
             ];
             self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("compose"),
                 layout: &self.layout,
                 entries: &entries,
             }));
+            self.bound_per_frame = per_frame;
         }
         self.pipelines.entry(format).or_insert_with(|| {
-            let encode = if is_srgb(format) { 0.0 } else { 1.0 };
-            let constants = [("ENCODE_SRGB", encode)];
+            let encode = super::tonemap::encodes(format, false);
+            let constants = [("ENCODE_SRGB", if encode { 1.0 } else { 0.0 })];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("compose"),
                 layout: Some(&self.pipeline_layout),
@@ -245,5 +325,14 @@ impl ComposePass {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, bind_group, &[]);
         pass.draw(0..3, 0..1);
+    }
+}
+
+/// The sRGB encoding of a linear value (above 1 too: the curve continues).
+pub(crate) fn encoded(linear: f32) -> f32 {
+    if linear <= 0.003_130_8 {
+        linear * 12.92
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
     }
 }

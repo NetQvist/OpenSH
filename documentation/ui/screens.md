@@ -64,14 +64,14 @@ English (the data has no strings for them). The rows come from `FrontEndData::ke
 "Graphics" beside "Controls" on the options page; the page is built the same way
 (`controls::{add_list_page, enter_list_page}`: the list, status line and button copies)
 with one row per setting ("label:  value", `graphics::Row`): window mode, resolution,
-vertical sync, frame rate limit, render scale, brightness (gamma), anti-aliasing, texture
-filtering, shadows, sea reflections, bloom, field of view, sharpening, interface scaling, crisp text,
-surface detail. "Previous" and "Next" step the selected row
+vertical sync, frame rate limit, render scale, upscaling, brightness (gamma), anti-aliasing,
+texture filtering, shadows, sea reflections, bloom, motion blur, field of view, sharpening,
+interface scaling, crisp text, surface detail, HDR output and paper white. "Previous" and "Next" step the selected row
 within what the display and GPU offer (`DisplayCaps` in `FrontEndData::display`, filled by
-the window: the monitor's resolutions, the MSAA counts, adaptive vsync), stopping at the
-ends; Defaults (OpenSH's); Apply changes emits `SettingsChanged` (keys:
-`game/settings.md`, "Graphics"); the status line notes a row's meaning, and on Apply that an
-MSAA change takes effect on restart. English labels (the data has no strings).
+the window: the monitor's resolutions, the MSAA counts, adaptive vsync, HDR output; the HDR
+row is shown only where the surface offers it), stopping at the ends; Defaults (OpenSH's);
+Apply changes emits `SettingsChanged` (keys: `game/settings.md`, "Graphics"); the status
+line notes a row's meaning. English labels (the data has no strings).
 Items under a page with no rectangle of its own are placed on its canvas
 (`UiTree::push_item`).
 

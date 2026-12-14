@@ -423,6 +423,11 @@ impl Renderer {
         );
         frame_uniforms.weather = weather;
         frame_uniforms.shadow_params[3] = self.graphics.surface_detail;
+        // Temporal anti-aliasing: the 3D passes draw through the jittered projection.
+        if let Some(vp) = self.jittered.take() {
+            frame_uniforms.view_proj = vp.to_cols_array_2d();
+        }
+        frame_uniforms.camera_forward[3] = std::mem::take(&mut self.lod_bias);
         if let Some(room) = self.interior.as_ref().filter(|_| v.indoor) {
             scratch.lamps.clear();
             scratch
@@ -493,6 +498,7 @@ impl Renderer {
         view: Option<ViewTargets<'_>>,
         bloom_levels: u32,
         exposure: f32,
+        (horizon, glitter): (f32, f32),
     ) -> bool {
         let main = view.is_none();
         let queue = &self.ctx.queue;
@@ -519,9 +525,10 @@ impl Renderer {
                 settings.adaptation_strength = 1.0;
                 settings.compensation_ev = crate::ocean::UNDERWATER_EXPOSURE_EV;
                 settings.max_ev += crate::ocean::UNDERWATER_MAX_EV_RAISE;
+                settings.horizon_ceiling_ev = None;
             }
-            self.exposure_pass
-                .write_uniforms(queue, &ExposureUniforms::new(&settings, frame.delta_time));
+            let uniforms = ExposureUniforms::new(&settings, frame.delta_time, horizon, glitter);
+            self.exposure_pass.write_uniforms(queue, &uniforms);
         }
         // The compose pass, when it runs, lays the interface and overlay at full size.
         let layers = main && !self.graphics.needs_compose();
@@ -535,6 +542,11 @@ impl Renderer {
         tonemap_uniforms.bloom[2] = ui_size.0 as f32;
         tonemap_uniforms.bloom[3] = ui_size.1 as f32;
         tonemap_uniforms.post[0] = if main { self.scene_blur } else { 0.0 };
+        tonemap_uniforms.hdr = if main {
+            self.hdr_frame
+        } else {
+            [0.0, 1.0, 1.0, 0.0]
+        };
         // Interiors keep the textures' own colours: the filmic toe would crush the dim
         // rooms and double their saturation (`documentation/rendering/interiors.md`).
         tonemap_uniforms.post[1] = if main && self.interior.is_some() {

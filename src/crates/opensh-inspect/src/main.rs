@@ -57,6 +57,14 @@ enum Command {
         #[arg(long)]
         keys: bool,
     },
+    /// Survey vertex morphs: every morph track (kind 5) of every container file below a
+    /// folder, with its clip, node, keys and frames, and every `MeshAnimation` node with its
+    /// mesh's position count.
+    Morphs {
+        /// Only below this virtual folder (default: all).
+        #[arg(long)]
+        dir: Option<String>,
+    },
     /// Show a TGA header and check that it decodes.
     Tga {
         /// Virtual path.
@@ -114,6 +122,7 @@ fn main() -> Result<()> {
             values,
             keys,
         } => scene(&vfs, &path, full, values, keys),
+        Command::Morphs { dir } => morphs(&vfs, dir.as_deref()),
         Command::Tga { path, png } => tga_info(&vfs, &path, png.as_deref()),
         Command::Crop { .. } => unreachable!("handled before the data root"),
     }
@@ -265,7 +274,8 @@ fn print_body(c: &opensh_formats::scene::Controller, all_keys: bool) {
                 TrackKeys::Rotation(k) if !k.is_empty() => keys_of(k, all_keys),
                 TrackKeys::Scalar(k) if !k.is_empty() => keys_of(k, all_keys),
                 TrackKeys::Transform(_) => println!("      transform track"),
-                _ => println!("      empty or morph track"),
+                TrackKeys::Morph(m) => print_morph(m, all_keys),
+                _ => println!("      empty track"),
             }
         }
         Ok(ControllerBody::AnimationObject(a)) => {
@@ -274,6 +284,160 @@ fn print_body(c: &opensh_formats::scene::Controller, all_keys: bool) {
         Ok(_) => {}
         Err(e) => println!("      undecoded: {e}"),
     }
+}
+
+/// A vertex-morph track (`anm.md`): its keys (first and last, or all), the frame count, the
+/// stored values per frame and each frame's header read as `f32 scale, f32 offset` with the
+/// range of its values decoded as `i16 × scale + offset`.
+fn print_morph(m: &opensh_formats::controllers::MorphTrack, all_keys: bool) {
+    use opensh_formats::controllers::MorphFrames;
+    let times: Vec<String> = m
+        .keys
+        .iter()
+        .map(|k| format!("{}@{}", k.frame, k.time))
+        .collect();
+    let shown = if all_keys || times.len() <= 6 {
+        times.join(" ")
+    } else {
+        format!(
+            "{} .. {}",
+            times[..3].join(" "),
+            times[times.len() - 3..].join(" ")
+        )
+    };
+    println!("      morph: {} keys (frame@time): {shown}", m.keys.len());
+    match &m.frames {
+        MorphFrames::Frames {
+            vertex_count,
+            frames,
+        } => {
+            println!("      {} frames × {vertex_count} values", frames.len());
+            for (i, f) in frames.iter().enumerate() {
+                if !all_keys && i >= 3 && i + 1 < frames.len() {
+                    continue;
+                }
+                let h = f.header;
+                let scale = f32::from_le_bytes([h[0], h[1], h[2], h[3]]);
+                let offset = f32::from_le_bytes([h[4], h[5], h[6], h[7]]);
+                let (lo, hi) = f.data.iter().fold((i16::MAX, i16::MIN), |(lo, hi), &v| {
+                    (lo.min(v as i16), hi.max(v as i16))
+                });
+                println!(
+                    "        frame {i}: scale {scale} offset {offset}, i16 {lo}..{hi} -> {}..{}",
+                    f32::from(lo) * scale + offset,
+                    f32::from(hi) * scale + offset
+                );
+            }
+        }
+        MorphFrames::Raw(b) => println!("      {} bytes not following the size rule", b.len()),
+    }
+}
+
+/// `morphs`: one line per morph track (`track <file> clip=<clip> node=<node> …`) and per
+/// `MeshAnimation` node (`meshanim <file> node=<node> positions=<n>`).
+fn morphs(vfs: &Vfs, dir: Option<&str>) -> Result<()> {
+    use opensh_formats::controllers::{ControllerBody, MorphFrames, TrackKeys, decode};
+    use std::collections::HashMap;
+    let list = match dir {
+        Some(d) => vfs.files_in(d),
+        None => vfs.files(),
+    };
+    for e in list {
+        if !matches!(
+            e.extension().as_str(),
+            "dat" | "anm" | "sim" | "val" | "zon" | "dsd"
+        ) {
+            continue;
+        }
+        let Ok(data) = vfs.read(&e.path) else {
+            continue;
+        };
+        let Ok(s) = Scene::parse(&data) else { continue };
+        let mut bound: HashMap<ObjectId, (String, String)> = HashMap::new();
+        for c in &s.controllers {
+            if let Ok(ControllerBody::AnimationObject(a)) = decode(c) {
+                for b in &a.bindings {
+                    bound.insert(b.track, (a.name.clone(), b.node.clone()));
+                }
+            }
+        }
+        for c in &s.controllers {
+            if c.class == "MeshAnimation" {
+                let positions = s
+                    .node(c.target)
+                    .and_then(|n| s.mesh(n.mesh))
+                    .map_or(0, |m| m.positions.len());
+                println!(
+                    "meshanim {} node={} positions={positions}",
+                    e.path,
+                    s.name(c.target).unwrap_or("?")
+                );
+            }
+            let Ok(ControllerBody::Track(t)) = decode(c) else {
+                continue;
+            };
+            let TrackKeys::Morph(m) = &t.keys else {
+                continue;
+            };
+            let (clip, node) = bound
+                .get(&c.id)
+                .cloned()
+                .unwrap_or_else(|| ("-".into(), s.name(c.target).unwrap_or("-").into()));
+            // What the track targets: a mesh (then the nodes showing it), a node, a
+            // controller or nothing in this file.
+            use opensh_formats::scene::ObjectRef;
+            let target = match s.find(c.target) {
+                Some(ObjectRef::Mesh(i)) => {
+                    let users: Vec<&str> = s
+                        .nodes
+                        .iter()
+                        .filter(|n| n.mesh == c.target)
+                        .map(|n| s.name(n.id).unwrap_or("?"))
+                        .collect();
+                    format!(
+                        "mesh(positions={} nodes={})",
+                        s.meshes[i].positions.len(),
+                        users.join(",")
+                    )
+                }
+                Some(ObjectRef::Node(_)) => "node".into(),
+                Some(_) => "other".into(),
+                None if s.controllers.iter().any(|o| o.id == c.target) => "controller".into(),
+                None => "none".into(),
+            };
+            let (t0, t1) = m
+                .keys
+                .first()
+                .zip(m.keys.last())
+                .map_or((0.0, 0.0), |(a, b)| (a.time, b.time));
+            let frames = match &m.frames {
+                MorphFrames::Frames {
+                    vertex_count,
+                    frames,
+                } => format!("dense frames={} values={vertex_count}", frames.len()),
+                MorphFrames::Raw(b) => {
+                    let f = b.get(..8).map_or((0, 0), |h| {
+                        (
+                            u32::from_le_bytes([h[0], h[1], h[2], h[3]]),
+                            u32::from_le_bytes([h[4], h[5], h[6], h[7]]),
+                        )
+                    });
+                    format!("raw bytes={} frames={} values={}", b.len(), f.0, f.1)
+                }
+            };
+            let frames_used: std::collections::BTreeSet<u16> =
+                m.keys.iter().map(|k| k.frame).collect();
+            println!(
+                "track {} clip={clip} node={node} target={target} flags={:#04x} keys={} \
+                 t={t0}..{t1} distinct_frames={} {frames}",
+                e.path,
+                t.flags,
+                m.keys.len(),
+                frames_used.len()
+            );
+        }
+    }
+    Ok(())
 }
 
 fn print_node(s: &Scene, id: ObjectId, depth: usize) {

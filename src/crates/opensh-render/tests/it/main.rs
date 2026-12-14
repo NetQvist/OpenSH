@@ -13,6 +13,7 @@ mod gpu_reflection;
 mod gpu_render;
 mod gpu_screws;
 mod gpu_secondary;
+mod gpu_temporal;
 mod gpu_terrain;
 mod gpu_upload;
 mod gpu_wake_edges;

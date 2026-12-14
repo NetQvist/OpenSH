@@ -54,6 +54,7 @@ pub mod fittings;
 pub mod guns;
 mod loader;
 pub mod masts;
+pub mod morphs;
 pub mod pennants;
 pub mod surfaces;
 pub mod weapons;
@@ -378,6 +379,8 @@ struct LoadedModel {
     aerials: Vec<aerials::AerialRig>,
     /// The radio aerial, flag and deck crew that the fittings move ([`fittings`]).
     fittings: fittings::FittingRigs,
+    /// Meshes that morph: flags, pennants, sails, figures ([`morphs`]).
+    morphs: morphs::MorphRigs,
     /// The pennant points: node and rest model-space transform ([`pennants`]).
     pennant_points: Vec<(usize, Mat4)>,
     /// Per scene instance (empty: every instance is drawn as is).
@@ -401,6 +404,7 @@ struct BuiltModel<S = SceneDesc> {
     doors: Vec<doors::DoorRig>,
     aerials: Vec<aerials::AerialRig>,
     fittings: fittings::FittingRigs,
+    morphs: morphs::MorphRigs,
     pennant_points: Vec<(usize, Mat4)>,
     roles: Vec<Role>,
     sink: SinkModel,
@@ -683,6 +687,9 @@ fn load_model(
     let aerial_rigs = aerials::AerialRig::of(&model, found, &placed.parts);
     let fitting_rigs = opensh_assets::fittings::fitting_rigs(vfs, cache, &model);
     let fitting_rigs = fittings::FittingRigs::of(&model, fitting_rigs, &placed.parts);
+    let deck = opensh_assets::deck_crew::deck_figures(vfs, cache, &model);
+    let morph_rigs =
+        morphs::MorphRigs::of(&model, fitting_rigs.rigs(), deck, &importer, &placed.parts);
     let pennant_points = opensh_assets::pennants::pennant_points(&model);
     let mut roles = Vec::new();
     let mut sink = SinkModel {
@@ -745,6 +752,7 @@ fn load_model(
         doors: door_rigs,
         aerials: aerial_rigs,
         fittings: fitting_rigs,
+        morphs: morph_rigs,
         pennant_points,
         roles,
         sink,
@@ -781,6 +789,7 @@ fn build_weapon(model: &Model, label: &str, start: Instant) -> BuiltModel {
         doors: Vec::new(),
         aerials: Vec::new(),
         fittings: fittings::FittingRigs::default(),
+        morphs: morphs::MorphRigs::default(),
         pennant_points: Vec::new(),
         roles: Vec::new(),
         crew: Arc::default(),
@@ -800,6 +809,7 @@ impl<S> BuiltModel<S> {
             doors: self.doors,
             aerials: self.aerials,
             fittings: self.fittings,
+            morphs: self.morphs,
             pennant_points: self.pennant_points,
             roles: self.roles,
             sink: self.sink,
@@ -819,6 +829,7 @@ impl<S> BuiltModel<S> {
             doors: self.doors,
             aerials: self.aerials,
             fittings: self.fittings,
+            morphs: self.morphs,
             pennant_points: self.pennant_points,
             roles: self.roles,
             sink: self.sink,
@@ -840,13 +851,17 @@ impl BuiltModel {
 fn upload_prepared(renderer: &mut Renderer, mut m: BuiltModel<SceneUpload>) -> Result<LoadedModel> {
     let (scene, _) = renderer.step_scene_upload(&mut m.scene, Duration::MAX)?;
     let scene = scene.context("the scene upload did not finish")?;
-    Ok(m.into_loaded(scene))
+    let mut loaded = m.into_loaded(scene);
+    loaded.morphs.upload(renderer, &loaded.scene);
+    Ok(loaded)
 }
 
 /// Uploads a built model.
 fn upload(renderer: &mut Renderer, m: BuiltModel) -> Result<LoadedModel> {
     let scene = renderer.upload_scene(&m.scene)?;
-    Ok(m.into_loaded(scene))
+    let mut loaded = m.into_loaded(scene);
+    loaded.morphs.upload(renderer, &loaded.scene);
+    Ok(loaded)
 }
 
 /// A unit model built on a worker thread, waiting for its upload ([`World::add_prepared`]).
@@ -1238,8 +1253,10 @@ impl World {
             if *kept || slot.kind != SlotKind::Unit || !matches!(slot.state, SlotState::Ready(_)) {
                 continue;
             }
-            if let SlotState::Ready(m) = std::mem::replace(&mut slot.state, SlotState::Unloaded) {
+            if let SlotState::Ready(mut m) = std::mem::replace(&mut slot.state, SlotState::Unloaded)
+            {
                 tracing::debug!("model released (far): {}", slot.key);
+                m.morphs.release(renderer);
                 renderer.release_scene(m.scene);
                 slot.released = Some((m.shape, m.sink));
                 released += 1;
@@ -1390,7 +1407,8 @@ impl World {
     ) {
         if matches!(self.slots[slot.index()].state, SlotState::Pending) {
             self.store(slot, label, loaded);
-        } else if let Ok(m) = loaded {
+        } else if let Ok(mut m) = loaded {
+            m.morphs.release(renderer);
             renderer.release_scene(m.scene);
         }
     }
@@ -1634,7 +1652,8 @@ impl World {
             b.cancel(renderer);
         }
         for s in self.slots {
-            if let SlotState::Ready(m) = s.state {
+            if let SlotState::Ready(mut m) = s.state {
+                m.morphs.release(renderer);
                 renderer.release_scene(m.scene);
             }
         }
@@ -1872,6 +1891,7 @@ impl World {
                             .filter(|f| whole && f.unit == unit.id && !m.fittings.is_empty())
                         {
                             m.fittings.pose_instances(out, first, rest, &f);
+                            m.morphs.pose_deck_instances(out, first, rest, &f);
                         }
                         if let Some(p) = options.pennants.filter(|p| whole && p.unit == unit.id) {
                             let f = options.fittings.filter(|f| f.unit == unit.id);

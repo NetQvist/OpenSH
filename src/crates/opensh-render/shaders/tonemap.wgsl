@@ -17,6 +17,9 @@ struct Params {
     // x: blur radius of the scene in pixels (0 = none); y: 1 = the neutral curve (interiors);
     // z: overexposure in stops (a flash filling an optic whites it out).
     post: vec4<f32>,
+    // HDR output: x: 1 = the extended curve, y: its peak in paper-white units, z: the
+    // factor on the written values (paper white / 80 nits for scRGB written here, else 1).
+    hdr: vec4<f32>,
 };
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: Params;
@@ -61,6 +64,22 @@ fn rrt_odt_fit(v: vec3<f32>) -> vec3<f32> {
 
 fn aces_fitted(c: vec3<f32>) -> vec3<f32> {
     return clamp(ACES_OUT * rrt_odt_fit(ACES_IN * c), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// HDR output: the same fit up to an input of 0.8 (about half of the standard range's white:
+// the shadows and middle tones look as in the standard range), then an exponential
+// shoulder with the fit's slope there that rolls off to `peak` (paper-white units) instead
+// of to white.
+const HDR_KNEE: f32 = 0.8;
+
+fn aces_hdr(c: vec3<f32>, peak: f32) -> vec3<f32> {
+    let v = ACES_IN * c;
+    let f0 = rrt_odt_fit(vec3<f32>(HDR_KNEE)).x;
+    let slope = (rrt_odt_fit(vec3<f32>(HDR_KNEE + 1e-3)).x - f0) * 1e3;
+    let room = max(peak - f0, 1e-3);
+    let shoulder = f0 + room * (1.0 - exp(-slope * max(v - HDR_KNEE, vec3<f32>(0.0)) / room));
+    let f = select(rrt_odt_fit(v), shoulder, v > vec3<f32>(HDR_KNEE));
+    return clamp(ACES_OUT * f, vec3<f32>(0.0), vec3<f32>(peak));
 }
 
 // The neutral curve (interiors): linear up to a shoulder on the brightest channel, which
@@ -115,6 +134,8 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     var c: vec3<f32>;
     if params.post.y > 0.5 {
         c = clamp(neutral(exposed), vec3<f32>(0.0), vec3<f32>(1.0));
+    } else if params.hdr.x > 0.5 {
+        c = aces_hdr(exposed, params.hdr.y);
     } else {
         c = aces_fitted(exposed);
     }
@@ -129,5 +150,5 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if ENCODE_SRGB {
         c = linear_to_srgb(c);
     }
-    return vec4<f32>(c, 1.0);
+    return vec4<f32>(c * params.hdr.z, 1.0);
 }

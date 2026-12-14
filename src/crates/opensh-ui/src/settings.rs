@@ -146,6 +146,9 @@ pub enum AntiAliasing {
     Off,
     /// FXAA on the finished image (cheap; also smooths texture and foliage edges).
     Fxaa,
+    /// Temporal anti-aliasing (jittered frames and a history; smooths every edge, the
+    /// textures and the foliage alike).
+    Taa,
     /// MSAA with 2 samples.
     Msaa2,
     /// MSAA with 4 samples (the default).
@@ -157,9 +160,10 @@ pub enum AntiAliasing {
 
 impl AntiAliasing {
     /// Every choice, in the page's order.
-    pub const ALL: [AntiAliasing; 5] = [
+    pub const ALL: [AntiAliasing; 6] = [
         AntiAliasing::Off,
         AntiAliasing::Fxaa,
+        AntiAliasing::Taa,
         AntiAliasing::Msaa2,
         AntiAliasing::Msaa4,
         AntiAliasing::Msaa8,
@@ -168,7 +172,7 @@ impl AntiAliasing {
     /// MSAA samples per pixel (1 without MSAA).
     pub fn samples(self) -> u32 {
         match self {
-            AntiAliasing::Off | AntiAliasing::Fxaa => 1,
+            AntiAliasing::Off | AntiAliasing::Fxaa | AntiAliasing::Taa => 1,
             AntiAliasing::Msaa2 => 2,
             AntiAliasing::Msaa4 => 4,
             AntiAliasing::Msaa8 => 8,
@@ -180,6 +184,7 @@ impl AntiAliasing {
         match self {
             AntiAliasing::Off => "Off",
             AntiAliasing::Fxaa => "FXAA",
+            AntiAliasing::Taa => "TAA",
             AntiAliasing::Msaa2 => "MSAA2",
             AntiAliasing::Msaa4 => "MSAA4",
             AntiAliasing::Msaa8 => "MSAA8",
@@ -270,6 +275,40 @@ pub fn ui_filter_from_key(word: &str) -> Option<UiFilter> {
 /// Reflections of hulls and the coast in the sea (`documentation/rendering/reflections.md`).
 pub use opensh_render::Reflections;
 
+/// Temporal upscaling (`documentation/rendering/temporal.md`).
+pub use opensh_render::Upscaling;
+
+/// Every upscaling choice, in the page's order.
+pub const UPSCALING: [Upscaling; 4] = [
+    Upscaling::Off,
+    Upscaling::Quality,
+    Upscaling::Balanced,
+    Upscaling::Performance,
+];
+
+/// The settings file's word for an upscaling mode (`Off`, `Quality`, `Balanced`,
+/// `Performance`).
+pub fn upscaling_key(u: Upscaling) -> &'static str {
+    match u {
+        Upscaling::Off => "Off",
+        Upscaling::Quality => "Quality",
+        Upscaling::Balanced => "Balanced",
+        Upscaling::Performance => "Performance",
+    }
+}
+
+/// The upscaling mode for a settings file word (any case).
+pub fn upscaling_from_key(word: &str) -> Option<Upscaling> {
+    UPSCALING
+        .into_iter()
+        .find(|u| upscaling_key(*u).eq_ignore_ascii_case(word.trim()))
+}
+
+/// Paper white of an HDR display in nits: default and limits.
+pub const PAPER_WHITE_DEFAULT: u32 = 200;
+/// Paper white limits (nits).
+pub const PAPER_WHITE_RANGE: (u32, u32) = (80, 500);
+
 /// The settings file's word for a reflection quality (`Off`, `Low`, `High`).
 pub fn reflections_key(r: Reflections) -> &'static str {
     match r {
@@ -324,6 +363,14 @@ pub struct GraphicsOptions {
     pub surface_detail: bool,
     /// Reflections of hulls, buildings and the coast in the sea.
     pub reflections: Reflections,
+    /// Temporal upscaling (replaces the render scale).
+    pub upscaling: Upscaling,
+    /// Motion blur of the camera and moving objects (a taste option).
+    pub motion_blur: bool,
+    /// HDR output where the display offers it.
+    pub hdr: bool,
+    /// HDR paper white in nits (the interface's and the standard range's white).
+    pub paper_white: u32,
 }
 
 impl Default for GraphicsOptions {
@@ -348,13 +395,18 @@ impl Default for GraphicsOptions {
             // Full size: the pass costs a few hundredths of a millisecond on a current GPU
             // (`documentation/rendering/reflections.md`, "Cost").
             reflections: Reflections::High,
+            upscaling: Upscaling::Off,
+            motion_blur: false,
+            hdr: false,
+            paper_white: PAPER_WHITE_DEFAULT,
         }
     }
 }
 
 impl GraphicsOptions {
     /// The options in range: scale, gamma, field of view clamped, anisotropy a power of two
-    /// in 1..=16, a frame cap of 0 or 10..=1000, sharpening at most [`SHARPEN_MAX`].
+    /// in 1..=16, a frame cap of 0 or 10..=1000, sharpening at most [`SHARPEN_MAX`], paper
+    /// white within [`PAPER_WHITE_RANGE`].
     pub fn sanitized(mut self) -> Self {
         let (lo, hi) = RENDER_SCALE_RANGE;
         self.render_scale = self.render_scale.clamp(lo, hi);
@@ -370,6 +422,9 @@ impl GraphicsOptions {
             self.frame_cap = self.frame_cap.clamp(10, 1000);
         }
         self.sharpen = self.sharpen.min(SHARPEN_MAX);
+        self.paper_white = self
+            .paper_white
+            .clamp(PAPER_WHITE_RANGE.0, PAPER_WHITE_RANGE.1);
         self
     }
 }

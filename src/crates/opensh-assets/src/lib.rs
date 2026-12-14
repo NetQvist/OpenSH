@@ -9,6 +9,7 @@
 pub mod aerials;
 pub mod anim;
 pub mod crew;
+pub mod deck_crew;
 pub mod doors;
 pub mod fittings;
 pub mod frame;
@@ -16,6 +17,7 @@ pub mod interior;
 pub mod lru;
 pub mod masts;
 pub mod model;
+pub mod morph;
 pub mod pennants;
 pub mod surfaces;
 pub mod textures;

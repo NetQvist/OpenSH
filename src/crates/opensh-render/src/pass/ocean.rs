@@ -69,6 +69,8 @@ struct OceanState {
 #[derive(Debug)]
 pub(crate) struct OceanPass {
     layout: wgpu::BindGroupLayout,
+    pipeline_layout: wgpu::PipelineLayout,
+    module: wgpu::ShaderModule,
     pipeline: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
     sampler: wgpu::Sampler,
@@ -104,6 +106,11 @@ pub(crate) struct OceanPass {
 }
 
 impl OceanPass {
+    /// Remakes the sea's pipeline for an MSAA count.
+    pub fn set_samples(&mut self, device: &wgpu::Device, samples: u32) {
+        self.pipeline = ocean_pipeline(device, &self.pipeline_layout, &self.module, samples);
+    }
+
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -161,46 +168,7 @@ impl OceanPass {
             bind_group_layouts: &[Some(frame_layout), Some(&layout), Some(reflection_layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("ocean"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 8,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2],
-                })],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face: wgpu::FrontFace::Ccw,
-                // Both sides: the underside is seen from below the surface.
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Greater),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: samples,
-                ..Default::default()
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(HDR_FORMAT.into())],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = ocean_pipeline(device, &pipeline_layout, &module, samples);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ocean uniforms"),
             size: std::mem::size_of::<OceanUniforms>() as u64,
@@ -235,6 +203,8 @@ impl OceanPass {
         queue.write_buffer(&hull_map_uniforms, 0, bytemuck::bytes_of(&[0.0f32; 4]));
         Self {
             layout,
+            pipeline_layout,
+            module,
             pipeline,
             uniforms,
             sampler,
@@ -764,4 +734,53 @@ fn hull_map_texture(device: &wgpu::Device) -> (wgpu::Texture, wgpu::TextureView)
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     (texture, view)
+}
+
+/// The sea's pipeline for an MSAA count.
+fn ocean_pipeline(
+    device: &wgpu::Device,
+    pipeline_layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    samples: u32,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("ocean"),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: 8,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x2],
+            })],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            front_face: wgpu::FrontFace::Ccw,
+            // Both sides: the underside is seen from below the surface.
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Greater),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: samples,
+            ..Default::default()
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(HDR_FORMAT.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }

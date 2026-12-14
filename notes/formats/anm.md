@@ -158,8 +158,9 @@ Assembled units (OpenSH reader, all units of `data/Sea` and `data/Submarine`, no
 7 of 64 units carry bound clips (18 bindings: the 20 mm twin and quad flak mounts' elevation and
 traverse); OAE 9 of 222 (21, adds the 37 mm and 88 mm deck-gun clips); GWX 7 of 209 (17, adds a deck-gun library with
 20 and 8 driven nodes). With the 1941 date the stock Type VIIC binds the 88 mm deck gun's
-`…_vert` (0–20°) and `…_oriz` (0–360°) clips and its 20 mm mount. No rudder, propeller, radar or
-flag clips exist; those move by code-driven controller classes (`AxisRotation`, `obj_Turret`, …).
+`…_vert` (0–20°) and `…_oriz` (0–360°) clips and its 20 mm mount. No rudder, propeller or radar
+clips exist; those move by code-driven controller classes (`AxisRotation`, `obj_Turret`, …).
+Flags, sails and harbour figures wave by vertex morphs (below, "Mesh morphs in `.dat` files").
 
 ## Stock vs OAE vs GWX
 Same layouts. OAE also has **named** track controllers (`PositionKeyFrames`,
@@ -188,12 +189,55 @@ samples it; it binds the clips of every unit:
 | longest clip | 12 s | 603 s | 300 s |
 
 Fewer node/morph tracks than track controllers (stock 1508 transform, 486 morph) are bound by an
-`AnimationObject`; the rest are not referenced by any binding (not investigated further). All
+`AnimationObject`; of the rest, the morph tracks target a mesh record (next section). All
 samples are finite; at time 0 every bound unit clip reproduces the rest pose except 2 GWX bindings
 (one submarine's deck-gun clips). One interior `.dat` file in OAE and in GWX is empty and does not parse.
 
 `opensh_assets::anim::node_tracks_from_scene` reads such tracks (named after their node);
 the tube doors' check is `real_doors` (every tube of every boat in the three sets).
+
+## Mesh morphs in `.dat` files (Confirmed in all three sets, 2026-12-14)
+
+Source: the bytes, through `opensh-inspect morphs` (every morph track of every `.anm`/`.dat`
+with its target, keys and frame size) and `real_morph` (`opensh-assets/tests/it/real_morph.rs`).
+
+| | stock | OAE | GWX |
+|-|------:|----:|----:|
+| morph tracks bound by an `AnimationObject` (clips) | 418 | 505 | 434 |
+| morph tracks whose controller target is a **mesh record** | 68 | 309 | 78 |
+| `MeshAnimation` controller nodes | 84 | 379 | 279 |
+
+- A morph track outside a clip names a mesh record (by id) as its controller target, not a
+  node; the nodes showing that mesh carry a `MeshAnimation` controller (no properties) on
+  their node. Every such track (68/68, 309/309, 78/78) uses the dense layout above with V =
+  3 × the mesh's stored positions: absolute positions in the mesh's own frame per frame, not
+  deltas, in the order of the mesh record's positions. The first frame equals the stored
+  mesh within 1 cm in stock 58/58 parts, OAE 207/284, GWX 106/215; the rest start in a
+  different shape (the stored mesh is then a separate rest shape).
+- Users: the nation flags of the ship flag library (stock: 40 flag nodes sharing 10 meshes
+  of 70 positions, 25 frames over 2.125 s; GWX: one 3362-position mesh shared by about 90
+  flags, 331 frames at 125 frames/s), the boats' pennants on OAE conning towers (494
+  positions, 100 frames at 0.08 s), sails (GWX, 1350 positions, 25 frames over 8 s), harbour
+  figures (workers, a band, people waving, a motorcycle, a seagull of 64 positions and 36
+  frames over 1.17 s), oarsmen and gun crews of the ship libraries. Rates: stock mostly 11
+  frames/s, GWX mostly 25 frames/s. No key time is negative and every track starts at 0.
+- `MeshAnimation` nodes without a track in their file: OAE tower gun-crew nodes
+  (`_P_20mmGB_CT…`) and the figures of the deck-crew library below; their morphs come from
+  clips.
+- The boats' raised flag (`FLG_Play` in the flag clip file; OAE and GWX) is a clip whose
+  morph track names the flag node (`subs_flag` of the boat flag library): OAE 100 keys at
+  0.0625 s (6.19 s) on 882 positions, GWX 419 keys at 0.02 s (8.36 s) on 3362 positions.
+  Its fitting plays it while the flag is up (`documentation/simulation/fittings.md`).
+- OAE deck crew (the crew library `Ani _Crew`): figures `COD_OF_01…03` and `COD_CR_01…06`,
+  each a `Body02` (1302 positions, a `MeshAnimation` node), a head and headgear, and a
+  state graph `CoD_OF_n` / `CoD_CR_n` (`StateMachineCtl`). Their clips (`cod_idle_01…04`,
+  `cod_wi_01…05` in the crew clip file) are crew clips: a dense `Body02` morph (3906 values)
+  plus tracks of the head and headgear dummies. The graphs (strings of the graph file):
+  Start → `Stalker_Idle`; there `random 0.25` (the `CR` graphs 0.5) plays a pause and a
+  wave, else `true` loops `cod_idle_01`; the orders ahead slow / one third go to waving,
+  collisions, hits, depth orders, manning guns, silent running, faster telegraphs and the
+  officer's manoeuvre end to finishing. GWX's deck crew (`CREW_TYPE…`) have only up/down
+  position jumps on static figures: no morph, nothing idle.
 
 ## Open questions
 - Flag bits in the kind word; whether `qr` (the parent pivot angles) precede or follow `T(q)`.

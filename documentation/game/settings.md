@@ -37,19 +37,23 @@ Controls page.
 
 OpenSH's own options (the Graphics page, `ui/screens.md`; the renderer side
 `rendering/graphics.md`), in `[Video]`; mapped to the renderer in `graphics.rs` and applied
-by the window (`window/shell/display.rs`). Everything applies at once except the MSAA count
-(the renderer's pipelines are built for it: on restart, the page says so). Missing or
-malformed values keep the defaults; out-of-range ones are clamped.
+by the window (`window/shell/display.rs`). Everything applies at once, the MSAA count too
+(the renderer remakes its pipelines and targets). Missing or malformed values keep the
+defaults; out-of-range ones are clamped.
 
 | Key | Values (default) | Effect |
 |-----|------------------|--------|
 | `FullScreen` | 0/1 (0) | the original page's switch: a window, or full screen in `FullScreenMode` |
 | `FullScreenMode` | `Borderless`, `Exclusive` (`Borderless`) | borderless: a frameless window the monitor's size; exclusive: the monitor's mode of `Resolution` (else its own size) with the highest refresh rate |
 | `VSync`, `AdaptiveVSync` | 0/1 (0, 0) | off (present at once), on (`Fifo`), adaptive (`FifoRelaxed` where the surface offers it, else on) |
-| `FrameCap` | 0 or 10–1000 fps (0) | frames no closer than 1/cap (the event loop waits until the next is due; steady pacing); the page steps Off/30/60/120/144, other values from the file only |
+| `FrameCap` | 0 or 10–1000 fps (0) | frames no closer than 1/cap (the event loop waits until the next is due; steady pacing); the page steps Off, 10–60 by 5, 70–240 by 10 with 144 and 165, 250–500 by 50, 1000 |
 | `RenderScale` | 50–200 % (100) | the 3D image's size; the interface stays at the window's |
 | `Gamma` | 0.50–2.00 (1.00) | display gamma ("Brightness") |
-| `AntiAliasing` | `Off`, `FXAA`, `MSAA2`, `MSAA4`, `MSAA8` (`MSAA4`) | counts the GPU lacks are not offered; `--msaa` on the command line wins |
+| `AntiAliasing` | `Off`, `FXAA`, `TAA`, `MSAA2`, `MSAA4`, `MSAA8` (`MSAA4`) | TAA: temporal anti-aliasing without MSAA (`rendering/temporal.md`); counts the GPU lacks are not offered; `--msaa` on the command line wins (the page then leaves the count alone) |
+| `Upscaling` | `Off`, `Quality`, `Balanced`, `Performance` (`Off`) | temporal upscaling from 1/1.5, 1/1.7, 1/2 of the window per axis; replaces `RenderScale` while on |
+| `MotionBlur` | 0/1 (0) | blur along the camera's and objects' motion |
+| `HdrOutput` | 0/1 (0) | HDR to the display (scRGB) where the window's surface offers it; the page shows the row only then |
+| `PaperWhite` | 80–500 nits (200) | the brightness of white (the interface, paper) with HDR output; the page steps by 20 |
 | `Anisotropy` | 1, 2, 4, 8, 16 (16) | the models' texture samplers |
 | `Shadows` | `Off`, `Low`, `Medium`, `High` (`High`) | sun shadow cascades: off; 2 × 1024², 150 m; 3 × 2048², 250 m; 4 × 2048², 400 m |
 | `Reflections` | `Off`, `Low`, `High` (`High`) | hulls, buildings and the coast mirrored in the sea ("Sea reflections"); Low draws them at half size (`rendering/reflections.md`) |
@@ -60,5 +64,5 @@ malformed values keep the defaults; out-of-range ones are clamped.
 | `CrispText` | 0/1 (1) | the interface fonts magnified with sharp edges |
 | `SurfaceDetail` | 0/1 (0) | relief from the models' textures close up |
 
-There is no motion blur and no texture option (the assets always load at full quality).
+There is no texture option (the assets always load at full quality).
 Headless runs and tests never read these: they keep the renderer's fixed defaults.

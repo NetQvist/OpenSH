@@ -41,30 +41,129 @@ impl Renderer {
             return Err(RenderError::InvalidSize { width, height });
         }
         let start = Instant::now();
+        let main = view.is_none();
+        let g = self.graphics;
+        let shown = !(main && self.world_hidden);
+        // The meshes whose morphs changed since the last frame (their vertices moved). The
+        // secondary view is drawn just before the main frame: it looks without taking.
+        self.morphed = if main {
+            self.morphs.take_posed()
+        } else {
+            self.morphs.posed().clone()
+        };
+        // Motion vectors and the temporal history (`documentation/rendering/temporal.md`);
+        // each view has its own history.
+        let motion = g.motion_vectors() && shown;
+        let temporal_on = g.temporal() && shown;
+        let mut temporal = std::mem::take(if main {
+            &mut self.temporal
+        } else {
+            &mut self.secondary_temporal
+        });
+        if !shown {
+            temporal.reset();
+        }
+        // An HDR window surface (`graphics.md`, "HDR output"): the extended tone curve and
+        // linear scRGB at paper white.
+        let hdr = (main && out.format == crate::pass::HDR_OUTPUT_FORMAT).then(|| {
+            (
+                HDR_PEAK_NITS / g.paper_white,
+                g.paper_white / SCRGB_WHITE_NITS,
+            )
+        });
         // The main view draws its 3D image at the render scale into the compose pass's
         // source when the display settings need that pass; the compose pass then writes
-        // `out` (`documentation/rendering/graphics.md`).
-        let mut finish = None;
+        // `out` (`documentation/rendering/graphics.md`). A secondary view with temporal
+        // anti-aliasing tonemaps into its temporal source; the temporal pass writes its
+        // picture.
+        let mut post = Post {
+            finish: None,
+            picture: None,
+            motion,
+            temporal: temporal_on,
+            encode: false,
+        };
         let source;
         let mut out = out;
-        if view.is_none() {
+        if main {
             let ((w3, h3), compose) = self.main_view_size(width, height);
             self.ensure_targets(w3, h3);
+            if motion {
+                temporal.ensure_targets(
+                    &self.ctx.device,
+                    (w3, h3),
+                    (width, height),
+                    temporal_on,
+                    None,
+                );
+            }
             if compose {
-                source = self.prepare_compose((w3, h3), (width, height, out.format));
-                finish = Some(out);
+                let write = temporal_on
+                    .then(|| temporal.histories().map(|(_, w)| w.clone()))
+                    .flatten();
+                let motion_view = (motion && g.motion_blur > 0.0)
+                    .then(|| temporal.targets().map(|t| t.motion.clone()))
+                    .flatten();
+                source = self.prepare_compose(
+                    (w3, h3),
+                    (width, height, out.format),
+                    write.as_ref(),
+                    motion_view.as_ref(),
+                    hdr,
+                );
+                post.finish = Some(out);
                 out = FrameOutput {
                     view: &source,
-                    format: crate::pass::compose::SOURCE_FORMAT,
+                    format: if hdr.is_some() {
+                        crate::pass::compose::HDR_SOURCE_FORMAT
+                    } else {
+                        crate::pass::compose::SOURCE_FORMAT
+                    },
                     width: w3,
                     height: h3,
                 };
             }
+        } else if motion {
+            temporal.ensure_targets(
+                &self.ctx.device,
+                (width, height),
+                (width, height),
+                temporal_on,
+                temporal_on.then_some(crate::pass::compose::SOURCE_FORMAT),
+            );
+            if temporal_on && let Some(src) = temporal.targets().and_then(|t| t.source.clone()) {
+                source = src;
+                post.picture = Some(out);
+                out = FrameOutput {
+                    view: &source,
+                    format: crate::pass::compose::SOURCE_FORMAT,
+                    width,
+                    height,
+                };
+            }
         }
+        post.encode = crate::pass::tonemap::encodes(
+            out.format,
+            post.finish.is_some() || post.picture.is_some(),
+        );
+        self.hdr_frame = match hdr {
+            Some((peak, scale)) => [
+                1.0,
+                peak,
+                if post.finish.is_some() { 1.0 } else { scale },
+                0.0,
+            ],
+            None => [0.0, 1.0, 1.0, 0.0],
+        };
         // The working lists live in `self` between frames; taken out while the steps run.
         let mut scratch = std::mem::take(&mut self.scratch);
-        let result = self.encode_with(encoder, frame, out, finish, view, &mut scratch);
+        let result = self.encode_with(encoder, frame, out, post, view, &mut scratch, &mut temporal);
         self.scratch = scratch;
+        *(if main {
+            &mut self.temporal
+        } else {
+            &mut self.secondary_temporal
+        }) = temporal;
         let stats = result?;
         self.stats = FrameStats {
             cpu_micros: start.elapsed().as_micros() as u64,
@@ -74,18 +173,20 @@ impl Renderer {
     }
 
     /// [`Self::encode_frame`] after the checks: prepares the frame, then records the passes.
+    #[allow(clippy::too_many_arguments)]
     fn encode_with(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &FrameDesc<'_>,
         out: FrameOutput<'_>,
-        finish: Option<FrameOutput<'_>>,
+        post: Post<'_>,
         view: Option<ViewTargets<'_>>,
         scratch: &mut FrameScratch,
+        temporal: &mut crate::temporal::TemporalView,
     ) -> Result<FrameStats, RenderError> {
         let main = view.is_none();
         if main && self.world_hidden {
-            return Ok(self.encode_hidden(encoder, frame, (out, finish)));
+            return Ok(self.encode_hidden(encoder, frame, (out, post)));
         }
         let (width, height) = (out.width, out.height);
         let camera = frame.camera;
@@ -112,6 +213,37 @@ impl Renderer {
             Vec::new()
         };
         let shadow_instances = self.prepare_shadow_draws(&cascades, scratch);
+        // The jitter and the motion vectors' inputs (`documentation/rendering/temporal.md`).
+        let output_size = post
+            .finish
+            .or(post.picture)
+            .map_or((width, height), |f| (f.width, f.height));
+        let peak = if self.hdr_frame[0] > 0.5 {
+            crate::pass::compose::encoded(self.hdr_frame[1])
+        } else {
+            1.0
+        };
+        let mut moving = std::mem::take(&mut self.moving);
+        let temporal_frame = post.motion.then(|| {
+            temporal.begin(
+                &camera,
+                self.render_origin,
+                ((width, height), output_size),
+                post.temporal,
+                peak,
+                frame.instances,
+                &self.morphed,
+                &mut moving,
+            )
+        });
+        self.jittered = temporal_frame.filter(|_| post.temporal).map(|t| t.jittered);
+        // Upscaling: the textures sample the level the output's size would (as FSR 2
+        // advises), so the history gathers their detail.
+        self.lod_bias = if post.temporal && output_size.1 > height {
+            (height as f32 / output_size.1 as f32).log2()
+        } else {
+            0.0
+        };
         let bloom_levels = match view {
             Some(v) => v.targets.bloom.as_ref(),
             None => self.targets.as_ref().and_then(|t| t.bloom.as_ref()),
@@ -170,9 +302,33 @@ impl Renderer {
             reflection.as_ref(),
             scratch,
         );
-        let auto_exposure = self.write_post_uniforms(frame, view, bloom_levels, lighting.exposure);
+        // The sky just above the horizon (all azimuths) and how much the sun can glitter
+        // (its height, the clouds' mean transmittance): the meter's ceiling.
+        let metering = (
+            weather_uniforms.night_sky[3],
+            crate::exposure::glitter_weight(
+                lighting.direction_to_sun.normalize_or_zero().y,
+                weather_uniforms.cloud_map2[2],
+            ),
+        );
+        let auto_exposure =
+            self.write_post_uniforms(frame, view, bloom_levels, lighting.exposure, metering);
         self.upload_instances(scratch);
-        self.tonemap.prepare(&self.ctx.device, out.format);
+        self.tonemap
+            .prepare(&self.ctx.device, out.format, post.encode);
+        if let Some(t) = &temporal_frame {
+            self.velocity
+                .prepare(&self.ctx.device, &self.ctx.queue, &t.velocity, &moving);
+            if post.temporal {
+                self.taa.prepare(
+                    &self.ctx.device,
+                    &self.ctx.queue,
+                    &t.taa,
+                    post.picture.map(|p| p.format),
+                );
+            }
+        }
+        self.moving = moving;
 
         let (clear, sky) = match lighting.background {
             Background::Color(c) => (c, false),
@@ -196,11 +352,15 @@ impl Renderer {
         self.record_passes(
             encoder,
             &scratch.batches,
-            (out, finish),
+            (out, post),
             view,
             &passes,
+            temporal,
             &mut stats,
         );
+        if post.temporal {
+            temporal.finish();
+        }
         Ok(stats)
     }
 
@@ -212,12 +372,13 @@ impl Renderer {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &FrameDesc<'_>,
-        (out, finish): (FrameOutput<'_>, Option<FrameOutput<'_>>),
+        (out, post): (FrameOutput<'_>, Post<'_>),
     ) -> FrameStats {
         let mut stats = FrameStats::default();
         let exposure = frame.lighting.exposure;
-        self.write_post_uniforms(frame, None, 0, exposure);
-        self.tonemap.prepare(&self.ctx.device, out.format);
+        self.write_post_uniforms(frame, None, 0, exposure, (0.0, 0.0));
+        self.tonemap
+            .prepare(&self.ctx.device, out.format, post.encode);
         let targets = self
             .targets
             .as_ref()
@@ -245,22 +406,26 @@ impl Renderer {
             instances: &self.instance_buffer,
             frame_bind_group: &self.frame_bind_group,
         };
-        self.tonemap.record(encoder, &cx, out.view, out.format);
-        if let Some(f) = finish {
+        self.tonemap
+            .record(encoder, &cx, out.view, (out.format, post.encode));
+        if let Some(f) = post.finish {
             self.compose.record(encoder, f.view, f.format);
         }
         stats
     }
 
-    /// Records the pass sequence (the frame graph); `finish` is the output of the compose
-    /// pass when it runs (then `out` is its source).
+    /// Records the pass sequence (the frame graph); `post.finish` is the output of the
+    /// compose pass when it runs (then `out` is its source), `post.picture` the secondary
+    /// view's picture written by the temporal pass (then `out` is its source).
+    #[allow(clippy::too_many_arguments)]
     fn record_passes(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         batches: &crate::batch::Batches,
-        (out, finish): (FrameOutput<'_>, Option<FrameOutput<'_>>),
+        (out, post): (FrameOutput<'_>, Post<'_>),
         view: Option<ViewTargets<'_>>,
         passes: &Passes,
+        temporal: &crate::temporal::TemporalView,
         stats: &mut FrameStats,
     ) {
         let main = view.is_none();
@@ -318,7 +483,7 @@ impl Renderer {
             passes.sky,
             passes.terrain.then_some(&self.terrain),
             passes.ocean.then_some((&self.ocean, reflection)),
-            self.effects_pass.count() > 0 || self.precip.count() > 0,
+            self.effects_pass.count() > 0 || self.precip.count() > 0 || post.motion,
             stats,
         );
         mark(encoder, 3);
@@ -335,11 +500,46 @@ impl Renderer {
             self.ui.record(encoder, stats);
         }
         mark(encoder, 8);
-        self.tonemap.record(encoder, &cx, out.view, out.format);
-        if let Some(f) = finish {
+        self.tonemap
+            .record(encoder, &cx, out.view, (out.format, post.encode));
+        mark(encoder, 9);
+        // Motion vectors, the temporal pass, then the compose pass
+        // (`documentation/rendering/temporal.md`).
+        if post.motion
+            && let Some(t) = temporal.targets()
+        {
+            self.velocity.record(
+                device,
+                encoder,
+                &cx.targets.depth,
+                &t.motion,
+                &self.meshes,
+                &|m| {
+                    self.morphed
+                        .contains(&m)
+                        .then(|| self.morphs.previous(m))
+                        .flatten()
+                },
+                &self.moving,
+            );
+            if post.temporal
+                && let Some((read, write)) = temporal.histories()
+            {
+                let targets = crate::pass::taa::TaaTargets {
+                    current: out.view,
+                    motion: &t.motion,
+                    history: read,
+                    output: write,
+                    picture: post.picture.map(|p| (p.view, p.format)),
+                };
+                self.taa
+                    .record(device, encoder, &targets, &self.linear_clamp);
+            }
+        }
+        if let Some(f) = post.finish {
             self.compose.record(encoder, f.view, f.format);
         }
-        mark(encoder, 9);
+        mark(encoder, 10);
         if timed {
             self.gpu_timer.resolve(encoder);
         }
@@ -353,6 +553,26 @@ pub(super) struct FrameOutput<'a> {
     pub format: wgpu::TextureFormat,
     pub width: u32,
     pub height: u32,
+}
+
+/// Paper white of scRGB's 1.0 (nits).
+const SCRGB_WHITE_NITS: f32 = 80.0;
+/// The brightest an HDR output's tone curve reaches (nits; displays' peaks are not queried).
+const HDR_PEAK_NITS: f32 = 1000.0;
+
+/// The steps after the tonemap of a frame.
+#[derive(Debug, Clone, Copy)]
+struct Post<'a> {
+    /// The compose pass's output (then the tonemap writes its source).
+    finish: Option<FrameOutput<'a>>,
+    /// The secondary view's picture, written by the temporal pass.
+    picture: Option<FrameOutput<'a>>,
+    /// The motion vectors pass runs.
+    motion: bool,
+    /// The temporal pass runs (jittered frame).
+    temporal: bool,
+    /// The tonemap encodes to sRGB itself.
+    encode: bool,
 }
 
 /// What the passes of a frame draw, decided by the preparation.

@@ -48,11 +48,11 @@ impl Shell {
     }
 
     /// Applies new video settings to the window, the surface, the renderer and the running
-    /// game, against the ones in use (`self.settings`): everything at once except the MSAA
-    /// count (on restart).
+    /// game, against the ones in use (`self.settings`): everything at once, the MSAA count
+    /// too (unless `--msaa` was given).
     pub(in crate::window) fn apply_display(&mut self, new: &VideoSettings) {
         let old = self.settings.video.clone();
-        crate::graphics::apply(&mut self.renderer, &new.graphics);
+        crate::graphics::apply(&mut self.renderer, &new.graphics, !self.args.msaa_given);
         if let Some(g) = self.game.as_mut() {
             g.view.outside_fov = crate::graphics::outside_fov(&new.graphics);
         }
@@ -62,6 +62,7 @@ impl Shell {
         };
         run.surface
             .set_vsync_mode(&self.renderer, crate::graphics::vsync(new));
+        run.surface.set_hdr(&self.renderer, new.graphics.hdr);
         let w = &run.window;
         let mode_changed = new.full_screen != old.full_screen
             || (new.full_screen
@@ -101,6 +102,10 @@ impl Shell {
                 .running
                 .as_ref()
                 .is_some_and(|r| r.surface.supports_adaptive_vsync()),
+            hdr: self
+                .running
+                .as_ref()
+                .is_some_and(|r| r.surface.supports_hdr()),
         }
     }
 

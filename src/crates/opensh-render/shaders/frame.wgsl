@@ -10,7 +10,8 @@ struct Frame {
     sun_color: vec4<f32>,
     sky_color: vec4<f32>,
     ground_color: vec4<f32>,
-    // xyz: unit camera forward; view depth = dot(p - camera_pos, camera_forward).
+    // xyz: unit camera forward; view depth = dot(p - camera_pos, camera_forward); w: the
+    // material textures' LOD bias (negative when upscaling).
     camera_forward: vec4<f32>,
     shadow_matrices: array<mat4x4<f32>, 4>,
     // View depth where each cascade ends.

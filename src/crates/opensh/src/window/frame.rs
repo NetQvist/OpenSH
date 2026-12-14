@@ -133,6 +133,12 @@ impl Game {
             hydrophone: &self.hydrophone,
         };
         let desc = self.scene.compose(renderer, &input, built);
+        // The temporal history (TAA, upscaling, motion blur) follows the render origin and
+        // starts again when the station changes (`documentation/rendering/temporal.md`).
+        renderer.set_view_origin(frame.origin);
+        if self.last_view_mode.replace(frame.mode) != Some(frame.mode) {
+            renderer.reset_temporal();
+        }
         let _perf = crate::perf::scope(crate::perf::Stage::Render);
         match surface {
             Some(s) => renderer.render_to_surface(s, &desc)?,

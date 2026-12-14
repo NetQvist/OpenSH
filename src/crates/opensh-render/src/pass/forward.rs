@@ -17,6 +17,8 @@ use crate::renderer::FrameStats;
 pub(crate) struct ForwardPass {
     frame_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
+    forward_layout: wgpu::PipelineLayout,
+    forward_module: wgpu::ShaderModule,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     sky: wgpu::RenderPipeline,
 }
@@ -71,20 +73,40 @@ impl ForwardPass {
             bind_group_layouts: &[Some(&frame_layout), Some(&material_layout)],
             immediate_size: 0,
         });
-        let mut pipelines = HashMap::new();
+        let sky = sky_pipeline(device, &frame_layout, samples);
+        let mut pass = Self {
+            frame_layout,
+            material_layout,
+            forward_layout,
+            forward_module,
+            pipelines: HashMap::new(),
+            sky,
+        };
+        pass.make_pipelines(device, samples);
+        pass
+    }
+
+    /// Remakes the pipelines for an MSAA count (the layouts, and so every bind group,
+    /// stay).
+    pub fn set_samples(&mut self, device: &wgpu::Device, samples: u32) {
+        self.make_pipelines(device, samples);
+        self.sky = sky_pipeline(device, &self.frame_layout, samples);
+    }
+
+    fn make_pipelines(&mut self, device: &wgpu::Device, samples: u32) {
+        self.pipelines.clear();
         for pass in [PassKind::Opaque, PassKind::Mask, PassKind::Blend] {
             for double_sided in [false, true] {
                 let key = PipelineKey { pass, double_sided };
-                let p = forward_pipeline(device, &forward_layout, &forward_module, key, samples);
-                pipelines.insert(key, p);
+                let p = forward_pipeline(
+                    device,
+                    &self.forward_layout,
+                    &self.forward_module,
+                    key,
+                    samples,
+                );
+                self.pipelines.insert(key, p);
             }
-        }
-        let sky = sky_pipeline(device, &frame_layout, samples);
-        Self {
-            frame_layout,
-            material_layout,
-            pipelines,
-            sky,
         }
     }
 

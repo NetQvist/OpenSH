@@ -134,6 +134,7 @@ impl Game {
                 selected: None,
             },
             last_frame: None,
+            last_view_mode: None,
             board,
             patrol_end: None,
             mission: None,

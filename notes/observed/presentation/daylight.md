@@ -226,11 +226,47 @@ sea and fog; the hulls at night, 03:00, 04:00, 21:00, overcast, rain and storm (
 the 13 under-water views and the command room (identical). Moved a little the other way: the
 hulls looking into a low sun (19:00 north 34, 29, 25 against 27, 23, 20 before and the
 original's 23, 17, 13; 20:00 north 21, 12, 9 against 14, 8, 7 and 14, 8, 5). Still open:
-hulls looking into the sun by day stay dark (08:00 south 36, 40, 38 against 101, 113, 115:
-our exposure meter darkens for the glitter, the original's picture does not; at 07:00 and
-06:00 south the original shows no glitter at all); the noon hull a little bluer; the
+hulls looking into the sun by day stay dark (our exposure meter darkens for the glitter, the
+original's picture does not: settled in the fifth round below; at 07:00 and 06:00 south the
+original shows no glitter at all); the noon hull a little bluer; the
 scattered-cloud noon hull darker; the overcast hull still brighter (92, 97, 99 against
 74–82).
+
+Fifth round (2026-12-14, same missions and measuring; `tools/local/sky2/`, local only: `ex0`
+before, `ex1` after): the exposure meter's ceiling into the sun
+(`documentation/rendering/lighting.md`, "Exposure"). Tower side (median of a box on the
+tower) and the sky and sea, original / before / after:
+
+| Case | Original | Before | After |
+|---|---|---|---|
+| 08:00 south tower / hull side | 64, 79, 76 / 40, 53, 53 | 46, 54, 50 / 30, 39, 44 | 75, 85, 81 / 51, 65, 72 |
+| 16:00 north tower / hull side | 63, 78, 76 / 39, 53, 57 | 45, 51, 48 / 28, 37, 43 | 69, 77, 73 / 44, 58, 67 |
+| 18:00 north tower | 66, 70, 62 | 42, 41, 35 | 67, 67, 59 |
+| 06:00 / 07:00 south tower | 115, 119, 114 / 114, 119, 112 | 46, 43, 38 / 45, 50, 45 | 73, 69, 62 / 79, 86, 78 |
+| Fog 1 at 06:00 south tower | 115, 119, 114 | 40, 38, 33 | 74, 70, 62 |
+| 08:00 south sky 50 / 5 px above the horizon | 173, 185, 195 / 166, 176, 187 | 145, 153, 154 / 173, 172, 169 | 185, 192, 193 / 207, 206, 204 |
+| 08:00 south sea 30 / 290 px under | 203, 206, 205 / 89, 103, 109 | 152, 152, 149 / 106, 110, 111 | 191, 191, 188 / 148, 152, 154 |
+
+The cause (our reading): a view of the sea away from the sun meters 1.7–2.1 EV under the
+horizon sky; one into the sun, with its glitter and the bright sky round the sun, only 0.1–0.6
+under, so our meter darkened it by about 1.1 EV (08:00: +0.03 EV against +1.18 looking west),
+while the original's sky is as bright both ways (166, 176, 187 by the horizon). The exposure
+looking into the sun rose by 0.74–1.05 EV (19:00 north by 0.11); every other view's exposure is
+unchanged (the other 51 views within 3 levels: identical), the under-water views and interiors
+are not metered with it. The earlier "hull 36, 40, 38" at 08:00 south was the shadow under the
+hull: the 20 % of the box farthest from a bright glitter sea are the dark waterline, so the
+tower box is used here. Still open: looking into the sun our horizon sky and near glitter are
+brighter than the original's (above); at 06:00 and 07:00 looking east the original shows no
+glitter at all and a lit pale hull, though it shows glitter at 05:00 (sun 6°) and at 18:00 and
+19:00 (19° and 9.5°) looking west: no rule by the sun's height explains it, and the tables'
+`SunReflectColor` is keyed by the sun's height alone, the same morning and evening (our note:
+the original's sun may stand further north in the morning than ours, or its glitter depends
+on something else); ours is left as it is. Overcast without rain (clouds 2, noon): our tower
+65, 64, 67 against 46, 49, 49 and the sky 130, 141, 150 against 84, 97, 107, while the sea
+matches (38, 56, 67 against 46, 58, 64 far) and the rain cases' hulls match (rain 1 tower
+57, 60, 65 against 59, 65, 68): one exposure or fill change for cloud cover 2 would darken
+the rain hulls and the sea too, so it is left open (the registered hull, `tools/local/hullbright/reg.py`,
+even reads the overcast hull as matching: 98, 102, 102 against 85–106).
 
 The clear day now has a crisp horizon over a dark teal sea; sunrise, sunset and the glitter's
 side by hour match; the glitter is a soft sheen, no longer a clipped column. Open: our 21:00

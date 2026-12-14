@@ -369,6 +369,15 @@ impl Scene3d {
             },
             &mut self.instances,
         );
+        // The flags, pennants and figures that wave (`world::morphs`).
+        self.world.pose_morphs(
+            renderer,
+            &snap.units,
+            poses,
+            frame,
+            crate::world::fittings::FittingsPose::of(snap).as_ref(),
+            time,
+        );
         self.draw_more(renderer, vfs, input);
         // The event camera also sees the own boat hidden in a first-person view.
         let hidden_world = (frame.hidden.is_some() && self.event_cam.is_open()).then(|| {

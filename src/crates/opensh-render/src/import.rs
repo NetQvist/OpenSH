@@ -195,6 +195,12 @@ impl SceneImporter {
             .collect()
     }
 
+    /// The scene mesh that submesh `index` of `mesh` became (shared meshes only, as
+    /// [`Self::add_model`] adds them); `None` when it was not added.
+    pub fn scene_mesh(&self, mesh: &Arc<MeshAsset>, index: usize) -> Option<usize> {
+        self.meshes.get(&(Arc::as_ptr(mesh), index)).copied()
+    }
+
     fn submesh(&mut self, mesh: &Arc<MeshAsset>, index: usize, label: &str) -> Option<usize> {
         let key = (Arc::as_ptr(mesh), index);
         if let Some(&i) = self.meshes.get(&key) {
@@ -266,6 +272,51 @@ pub fn submesh_data(mesh: &MeshAsset, index: usize, label: &str) -> Option<MeshD
         return None;
     }
     Some(out)
+}
+
+/// The GPU frames of a vertex morph ([`crate::Renderer::add_morph`]): per frame the
+/// quantisation and per stored position the packed position and octahedron normal.
+pub fn morph_desc(data: &opensh_assets::morph::MorphData) -> crate::MorphDesc {
+    let positions = data.frames.first().map_or(0, |f| f.positions.len());
+    let mut words = Vec::with_capacity(data.frames.len() * positions * 2);
+    let mut headers = Vec::with_capacity(data.frames.len());
+    for f in &data.frames {
+        let (o, st) = (f.offset, f.step);
+        headers.push([o.x, o.y, o.z, 0.0, st.x, st.y, st.z, 0.0]);
+        for (p, n) in f.positions.iter().zip(&f.normals) {
+            words.push(u32::from(p[0]) | (u32::from(p[1]) << 16));
+            let code = u32::from(n[0] as u8) | (u32::from(n[1] as u8) << 8);
+            words.push(u32::from(p[2]) | (code << 16));
+        }
+    }
+    crate::MorphDesc {
+        positions: positions as u32,
+        headers,
+        words,
+        bounds: crate::bounds::Aabb::new(data.bounds.0, data.bounds.1),
+    }
+}
+
+/// The vertex map of submesh `index` of a morphing mesh: per vertex of its scene mesh (the
+/// order [`submesh_data`] gives) the stored position, through `remap` (built vertex →
+/// stored position, `opensh_assets::morph::MeshMorph::remap`). `None` without triangles or
+/// when `remap` does not fit the mesh.
+pub fn morph_vertex_map(mesh: &MeshAsset, index: usize, remap: &[u32]) -> Option<Vec<u32>> {
+    if remap.len() != mesh.positions.len() {
+        return None;
+    }
+    // Compact a copy whose positions are the built vertex indices and read them back.
+    let tagged = MeshAsset {
+        positions: (0..mesh.positions.len())
+            .map(|i| Vec3::new(i as f32, 0.0, 0.0))
+            .collect(),
+        ..mesh.clone()
+    };
+    let data = submesh_data(&tagged, index, "morph")?;
+    data.positions
+        .iter()
+        .map(|p| remap.get(p.x as usize).copied())
+        .collect()
 }
 
 /// Crew figures in an uploaded scene: per figure its parts' instances (scene order) and its

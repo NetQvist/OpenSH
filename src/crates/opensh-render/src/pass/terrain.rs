@@ -85,6 +85,8 @@ struct Layers {
 #[derive(Debug)]
 pub(crate) struct TerrainPass {
     layout: wgpu::BindGroupLayout,
+    pipeline_layout: wgpu::PipelineLayout,
+    module: wgpu::ShaderModule,
     pipeline: wgpu::RenderPipeline,
     /// The reflection pass's variant (`pass::reflection`): one sample, cut at the sea, no
     /// aerial perspective or fog.
@@ -103,6 +105,18 @@ pub(crate) struct TerrainPass {
 }
 
 impl TerrainPass {
+    /// Remakes the main view's pipeline for an MSAA count (the reflection's has one sample).
+    pub fn set_samples(&mut self, device: &wgpu::Device, samples: u32) {
+        self.pipeline = terrain_pipeline(
+            device,
+            &self.pipeline_layout,
+            &self.module,
+            "terrain",
+            samples,
+            0.0,
+        );
+    }
+
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -136,64 +150,15 @@ impl TerrainPass {
             bind_group_layouts: &[Some(frame_layout), Some(&layout)],
             immediate_size: 0,
         });
-        let make = |label, samples, reflection: f64| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[
-                        Some(wgpu::VertexBufferLayout {
-                            array_stride: std::mem::size_of::<TerrainVertex>() as u64,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &wgpu::vertex_attr_array![
-                                0 => Float32x4, 1 => Float32x4, 2 => Unorm8x4
-                            ],
-                        }),
-                        Some(wgpu::VertexBufferLayout {
-                            array_stride: std::mem::size_of::<TileInstance>() as u64,
-                            step_mode: wgpu::VertexStepMode::Instance,
-                            attributes: &wgpu::vertex_attr_array![
-                                3 => Float32x4, 4 => Float32x4, 5 => Float32x4
-                            ],
-                        }),
-                    ],
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    front_face: wgpu::FrontFace::Ccw,
-                    // Skirts and the underside (seen from under water) need both sides.
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::Greater),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: samples,
-                    ..Default::default()
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some("fs_main"),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &[("REFLECTION", reflection)],
-                        ..Default::default()
-                    },
-                    targets: &[Some(HDR_FORMAT.into())],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let pipeline = make("terrain", samples, 0.0);
-        let reflection_pipeline = make("terrain reflection", 1, 1.0);
+        let pipeline = terrain_pipeline(device, &pipeline_layout, &module, "terrain", samples, 0.0);
+        let reflection_pipeline = terrain_pipeline(
+            device,
+            &pipeline_layout,
+            &module,
+            "terrain reflection",
+            1,
+            1.0,
+        );
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("terrain uniforms"),
             size: std::mem::size_of::<TerrainUniforms>() as u64,
@@ -216,6 +181,8 @@ impl TerrainPass {
                 .expect("the default terrain look is valid");
         let mut pass = TerrainPass {
             layout,
+            pipeline_layout,
+            module,
             pipeline,
             reflection_pipeline,
             uniforms,
@@ -619,4 +586,69 @@ fn box_visible(view_proj: &Mat4, lo: Vec3, hi: Vec3) -> bool {
         || outside(&|c| c.y < -c.w)
         || outside(&|c| c.y > c.w)
         || outside(&|c| c.z > c.w))
+}
+
+/// A terrain pipeline: `samples` MSAA, `reflection` 1 for the reflection pass's variant.
+fn terrain_pipeline(
+    device: &wgpu::Device,
+    pipeline_layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    label: &str,
+    samples: u32,
+    reflection: f64,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<TerrainVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x4, 1 => Float32x4, 2 => Unorm8x4
+                    ],
+                }),
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<TileInstance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![
+                        3 => Float32x4, 4 => Float32x4, 5 => Float32x4
+                    ],
+                }),
+            ],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            front_face: wgpu::FrontFace::Ccw,
+            // Skirts and the underside (seen from under water) need both sides.
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Greater),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: samples,
+            ..Default::default()
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &[("REFLECTION", reflection)],
+                ..Default::default()
+            },
+            targets: &[Some(HDR_FORMAT.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }

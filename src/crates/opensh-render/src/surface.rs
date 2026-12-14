@@ -12,6 +12,10 @@ pub struct WindowSurface {
     config: wgpu::SurfaceConfiguration,
     /// The present modes the adapter offers for this surface.
     modes: Vec<wgpu::PresentMode>,
+    /// The formats the surface offers.
+    formats: Vec<wgpu::TextureFormat>,
+    /// The standard-range format (sRGB where offered).
+    sdr_format: wgpu::TextureFormat,
 }
 
 impl WindowSurface {
@@ -52,7 +56,39 @@ impl WindowSurface {
             surface,
             config,
             modes: caps.present_modes,
+            formats: caps.formats,
+            sdr_format: format,
         })
+    }
+
+    /// `true` when the surface offers an HDR format (linear scRGB, `Rgba16Float`; the
+    /// backend presents it in the extended sRGB colour space).
+    pub fn supports_hdr(&self) -> bool {
+        self.formats.contains(&crate::pass::HDR_OUTPUT_FORMAT)
+    }
+
+    /// `true` while the surface presents HDR.
+    pub fn hdr(&self) -> bool {
+        self.config.format == crate::pass::HDR_OUTPUT_FORMAT
+    }
+
+    /// Switches HDR output on or off (`documentation/rendering/graphics.md`, "HDR
+    /// output"): the surface is reconfigured to linear scRGB, which the renderer writes at
+    /// [`crate::GraphicsSettings::paper_white`] with an extended tone curve. Where the
+    /// surface offers no HDR format nothing changes. Returns whether HDR is on.
+    pub fn set_hdr(&mut self, renderer: &crate::Renderer, on: bool) -> bool {
+        let format = if on && self.supports_hdr() {
+            crate::pass::HDR_OUTPUT_FORMAT
+        } else {
+            self.sdr_format
+        };
+        if self.config.format != format {
+            self.config.format = format;
+            self.surface
+                .configure(&renderer.context().device, &self.config);
+            tracing::info!("window surface: {format:?}");
+        }
+        self.hdr()
     }
 
     /// The present modes the adapter offers for this surface (`Fifo` always; `FifoRelaxed`

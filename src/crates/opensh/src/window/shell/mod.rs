@@ -365,7 +365,12 @@ impl Shell {
         window.request_redraw();
         let mut surface = surface;
         surface.set_vsync_mode(&self.renderer, crate::graphics::vsync(&self.settings.video));
-        crate::graphics::apply(&mut self.renderer, &self.settings.video.graphics);
+        surface.set_hdr(&self.renderer, self.settings.video.graphics.hdr);
+        crate::graphics::apply(
+            &mut self.renderer,
+            &self.settings.video.graphics,
+            !self.args.msaa_given,
+        );
         self.frame_interval = crate::graphics::frame_interval(&self.settings.video.graphics);
         self.apply_effects_quality(&self.settings.clone());
         let highlight = crate::bridge_pick::highlight_cursor(&self.vfs)
@@ -789,8 +794,8 @@ pub fn run(args: &Args) -> Result<()> {
         }
         let render_tag = crate::memory::scope(crate::memory::Tag::RENDER);
         let mut options = renderer_options(args);
-        // The Graphics page's anti-aliasing, unless `--msaa` is given (the MSAA count is
-        // fixed for the renderer's life).
+        // The Graphics page's anti-aliasing, unless `--msaa` is given (the page changes the
+        // count live later, `display.rs`).
         if !args.msaa_given {
             options.msaa_samples = settings.video.graphics.anti_aliasing.samples();
         }

@@ -64,6 +64,7 @@ mod frame;
 mod graphics;
 mod inputs;
 mod layers;
+mod morph;
 mod output;
 mod prepare;
 mod resources;
@@ -73,6 +74,7 @@ mod settings;
 use frame::FrameOutput;
 use prepare::{FrameScratch, FrameView};
 
+pub use morph::{MorphDesc, MorphHandle, MorphKind, MorphPoseDesc, MorphTarget, MorphTargetKind};
 pub use secondary::{MAX_SECONDARY_SIZE, SecondaryView, SecondaryWorld};
 
 /// The targets of a secondary view's frame ([`Renderer::set_secondary_view`]).
@@ -109,8 +111,8 @@ pub struct RendererOptions {
     /// Adapter/backend selection.
     pub context: ContextOptions,
     /// MSAA sample count: 1, 2, 4 or 8 (used only if the adapter supports it for the HDR
-    /// and depth formats; otherwise the next lower supported count with a warning). Fixed
-    /// for the renderer's life: the 3D pipelines are built for it.
+    /// and depth formats; otherwise the next lower supported count with a warning). Change
+    /// it later with [`Renderer::set_msaa_samples`].
     pub msaa_samples: u32,
     /// Sun shadow quality (change later with [`Renderer::set_shadow_settings`]).
     pub shadows: ShadowSettings,
@@ -321,6 +323,8 @@ pub struct Renderer {
     /// Interior mode of the following frames ([`Self::set_interior`]).
     interior: Option<InteriorMode>,
     meshes: Slots<MeshKind, GpuMesh>,
+    /// Vertex morphs and their targets ([`Self::add_morph`]).
+    morphs: morph::Morphs,
     textures: crate::resources::TextureTable,
     materials: Slots<MaterialKind, GpuMaterial>,
     sampler_repeat: wgpu::Sampler,
@@ -358,6 +362,26 @@ pub struct Renderer {
     scratch: FrameScratch,
     /// Instance culling ([`Self::set_cull_settings`]).
     cull: crate::cull::CullSettings,
+    /// Motion vectors (temporal anti-aliasing, upscaling, motion blur).
+    velocity: crate::pass::velocity::VelocityPass,
+    /// Temporal anti-aliasing and upscaling.
+    taa: crate::pass::taa::TaaPass,
+    /// The main view's temporal history.
+    temporal: crate::temporal::TemporalView,
+    /// The secondary view's temporal history.
+    secondary_temporal: crate::temporal::TemporalView,
+    /// The render origin of the following frames ([`Self::set_view_origin`]).
+    render_origin: glam::DVec3,
+    /// The moved instances of the frame being prepared.
+    moving: Vec<(MeshHandle, crate::temporal::MovingRaw)>,
+    /// The meshes whose morphs changed since the previous main frame (`morph.rs`).
+    morphed: std::collections::HashSet<MeshHandle>,
+    /// The jittered view-projection for the frame uniforms of the frame being prepared.
+    jittered: Option<Mat4>,
+    /// The material textures' LOD bias of the frame being prepared (upscaling).
+    lod_bias: f32,
+    /// The tonemap's HDR block of the frame being prepared (`TonemapUniforms::hdr`).
+    hdr_frame: [f32; 4],
 }
 
 fn supports_samples(adapter: &wgpu::Adapter, format: wgpu::TextureFormat, n: u32) -> bool {
@@ -390,15 +414,7 @@ impl Renderer {
     pub fn new(options: RendererOptions) -> Result<Self, RenderError> {
         let ctx = GpuContext::new(options.context)?;
         let device = &ctx.device;
-        let wanted = options.msaa_samples.clamp(1, 8).next_power_of_two();
-        let samples = Self::supported_msaa(&ctx.adapter)
-            .into_iter()
-            .rev()
-            .find(|&n| n <= wanted)
-            .unwrap_or(1);
-        if samples != wanted {
-            tracing::warn!("MSAA {wanted}x not supported for the HDR target; using {samples}x");
-        }
+        let samples = Self::usable_msaa(&ctx.adapter, options.msaa_samples);
         let graphics = options.graphics.sanitized();
         let forward = ForwardPass::new(device, samples);
         let shadow = ShadowPass::new(device, forward.material_layout(), options.shadows);
@@ -493,6 +509,7 @@ impl Renderer {
             launches: LaunchState::default(),
             hull_water: HullWaterState::default(),
             meshes: Slots::default(),
+            morphs: morph::Morphs::default(),
             textures: Default::default(),
             materials: Slots::default(),
             sampler_repeat,
@@ -530,6 +547,25 @@ impl Renderer {
             scratch: FrameScratch::default(),
             cull: crate::cull::CullSettings::default(),
             interior: None,
+            velocity: crate::pass::velocity::VelocityPass::new(
+                device,
+                samples,
+                morph::supported(&ctx.adapter, device)
+                    && ctx
+                        .adapter
+                        .get_downlevel_capabilities()
+                        .flags
+                        .contains(wgpu::DownlevelFlags::VERTEX_STORAGE),
+            ),
+            taa: crate::pass::taa::TaaPass::new(device),
+            temporal: Default::default(),
+            secondary_temporal: Default::default(),
+            render_origin: glam::DVec3::ZERO,
+            moving: Vec::new(),
+            morphed: Default::default(),
+            jittered: None,
+            lod_bias: 0.0,
+            hdr_frame: [0.0, 1.0, 1.0, 0.0],
             ctx,
         })
     }
@@ -574,6 +610,21 @@ impl Renderer {
     /// (ascending, always starting with 1).
     pub fn msaa_supported(&self) -> Vec<u32> {
         Self::supported_msaa(&self.ctx.adapter)
+    }
+
+    /// The supported count for a wanted one (the next lower supported; a warning when it
+    /// differs).
+    fn usable_msaa(adapter: &wgpu::Adapter, wanted: u32) -> u32 {
+        let wanted = wanted.clamp(1, 8).next_power_of_two();
+        let samples = Self::supported_msaa(adapter)
+            .into_iter()
+            .rev()
+            .find(|&n| n <= wanted)
+            .unwrap_or(1);
+        if samples != wanted {
+            tracing::warn!("MSAA {wanted}x not supported for the HDR target; using {samples}x");
+        }
+        samples
     }
 
     fn supported_msaa(adapter: &wgpu::Adapter) -> Vec<u32> {

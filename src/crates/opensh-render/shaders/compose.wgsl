@@ -1,8 +1,11 @@
-// Compose pass: the tonemapped 3D image (display-encoded, at the render scale) → the
-// output (documentation/rendering/graphics.md): post anti-aliasing (FXAA), the scale to the
-// output size, sharpening (documentation/rendering/ui-scaling.md), display gamma, then the 2D interface layer and the overlay at the output's
-// own resolution, and the sRGB encode for non-sRGB outputs. Runs only when one of these is
-// in use; otherwise the tonemap pass writes the output itself.
+// Compose pass: the tonemapped 3D image (display-encoded, at the render scale, or the
+// temporal pass's output at the output size) → the output
+// (documentation/rendering/graphics.md): post anti-aliasing (FXAA), the scale to the
+// output size, motion blur (documentation/rendering/temporal.md), sharpening
+// (documentation/rendering/ui-scaling.md), display gamma, then the 2D interface layer and
+// the overlay at the output's own resolution, and the sRGB encode for non-sRGB outputs or
+// the scRGB scale of an HDR output. Runs only when one of these is in use; otherwise the
+// tonemap pass writes the output itself.
 
 override ENCODE_SRGB: bool = false;
 
@@ -14,6 +17,12 @@ struct Params {
     mode: vec4<f32>,
     // xy: overlay size in pixels (0 = none); zw: 2D interface layer size (0 = none).
     layers: vec4<f32>,
+    // x: motion blur strength (0 = off; 1 = a half-frame shutter); y: longest streak in
+    // parts of the image.
+    motion: vec4<f32>,
+    // x: 1 = HDR output (linear scRGB, no encode); y: paper white / 80 nits; z: the largest
+    // encoded value (the HDR peak; 1 for standard range).
+    hdr: vec4<f32>,
 };
 // The tonemapped image, sRGB-encoded values in a linear (UNORM) texture.
 @group(0) @binding(0) var src: texture_2d<f32>;
@@ -23,6 +32,8 @@ struct Params {
 @group(0) @binding(3) var ui_layer: texture_2d<f32>;
 // 2D overlay (sRGB RGBA8, straight alpha, top-left aligned).
 @group(0) @binding(4) var overlay: texture_2d<f32>;
+// Motion vectors (velocity.wgsl; rg: this frame's uv minus the previous frame's).
+@group(0) @binding(5) var motion_tex: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -116,11 +127,29 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     } else {
         e = tap(uv);
     }
-    if params.mode.w > 0.0 {
+    var blurred = false;
+    if params.motion.x > 0.0 {
+        // Motion blur: eight taps along the pixel's motion over the shutter, centred on it
+        // (camera and objects alike; a moving object's streak stays within its outline).
+        var m = textureSampleLevel(motion_tex, samp, uv, 0.0).rg * params.motion.x;
+        let len = length(m);
+        if len > params.motion.y {
+            m *= params.motion.y / len;
+        }
+        if length(m * params.size.zw) > 0.5 {
+            var sum = vec3<f32>(0.0);
+            for (var k = 0; k < 8; k++) {
+                sum += tap(uv - m * ((f32(k) + 0.5) / 8.0 - 0.5));
+            }
+            e = sum / 8.0;
+            blurred = true;
+        }
+    }
+    if params.mode.w > 0.0 && !blurred {
         // Neighbours a source texel or an output pixel apart, whichever is wider.
         e = sharpen(uv, e, max(texel, 1.0 / params.size.zw), params.mode.w);
     }
-    e = pow(clamp(e, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(params.mode.y));
+    e = pow(clamp(e, vec3<f32>(0.0), vec3<f32>(params.hdr.z)), vec3<f32>(params.mode.y));
     var c = srgb_to_linear(e);
     if pos.x < params.layers.z && pos.y < params.layers.w {
         let u = textureLoad(ui_layer, vec2<i32>(pos.xy), 0);
@@ -133,5 +162,5 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if ENCODE_SRGB {
         c = linear_to_srgb(c);
     }
-    return vec4<f32>(c, 1.0);
+    return vec4<f32>(c * params.hdr.y, 1.0);
 }

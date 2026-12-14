@@ -236,8 +236,12 @@ hatches open, as the simulation has them (`simulation/fittings.md`; data:
   pose; stock none; GWX's 1944 VII/IX towers have an aerial node without a mesh; both packs'
   VII and IX command rooms have hatches); headless stills of the OAE and GWX VIIC with the
   aerial, flag and crew up and down (`--script "fitting aerial up; ..."`).
-- **Not built**: the flag's waving (a vertex morph, `MeshAnimation`) and the deck crew's own
-  waving graphs (`CoD_…`): the figures stand in their modelled pose.
+- **Waving**: once up, the flag waves by its hold clip's vertex morph and OAE's deck crew
+  play their own graphs (`CoD_…`: idle, pauses and waves) from the time they came up
+  (`rendering/animation.md`, "Vertex morphs"). GWX's deck crew stand in their modelled
+  pose (the data gives them no animation).
+- **Not built**: the deck-crew graphs' cues (orders ahead slow and one third start a wave,
+  hits and orders end it); the figures play their idle branches only.
 
 ## Pennants
 

@@ -8,9 +8,10 @@ instance map), `opensh-viewer/src/anim.rs` (playback). Frame conversion only in
 `opensh-assets::frame` (ADR 0011); time and determinism per ADR 0013.
 
 Status: **v1** — node transform clips play (gun traverse and elevation). Crew figures
-(below) play their station's idle loop, including the body's vertex morph (decoded and baked;
-other morph tracks are parsed and kept but not played). Gun crews follow their gun's lay
-through `Driver::time_for`.
+(below) play their station's idle loop, including the body's vertex morph (decoded and baked).
+Gun crews follow their gun's lay through `Driver::time_for`. Meshes with their own morph
+(flags, pennants, sails, harbour figures), the boat's raised flag and OAE's crew on deck
+morph on the GPU ("Vertex morphs").
 
 ## Data model (`opensh_assets::anim`)
 
@@ -18,7 +19,7 @@ through `Driver::time_for`.
 |------|---------|
 | `Clip { name, source, tracks, morphs, unresolved }` | One `AnimationObject` of a `.anm` or `.dat` file. `duration()` = last key time over all tracks (keys start at 0 in all data). Immutable, shared as `Arc<Clip>`. |
 | `NodeTrack { node, flags, pre, post, rest_translation, rest_rotation, positions, rotations }` | One driven node. Keys `Key<Vec3>` / `Key<Quat>` sorted by time (`f32` seconds as stored), already in the engine frame. `pre`/`post` are the pivot terms from the transform track. |
-| `MorphClipTrack { node, keys, frame_count, vertex_count }` | Vertex-morph track; kept for later playback. |
+| `MorphClipTrack { node, keys, frame_count, vertex_count }` | Vertex-morph track of a clip; the crew decode it (`crew`), the fittings and deck crew through `morph` below. |
 | `ClipBinding { clip, root, targets, adjust, driver }` | A clip bound to a `Model`: per track the model node it drives (`None` if not found), a left correction that keeps the model's stored rest transform exact (identity where the pivot rule holds), and the `ExtAnimCtl` value range. |
 | `Driver { min, max }` | `ExtAnimCtl` `MinValue..MaxValue`: `time_for(value, clip)` maps the controlling value (elevation, bearing) linearly onto the clip (Likely). |
 | `Pose` | Local and model-space transforms of every model node: `new`/`reset` (rest), `apply(binding, t)`, `compose`, `world()`, `part_transforms(model)`. |
@@ -91,6 +92,40 @@ Headless example (Type VIIC 1941, deck gun turned a quarter of the way round):
 ```
 cargo run --release -p opensh-viewer -- --data ../assets/stock --unit data/Submarine/NSS_Uboat7c/NSS_Uboat7c.dat --date 19410601 --anim 88mm_UDeck_Gun_High_oriz --anim-time 0.5 --screenshot ../tools/local/render/anim.png
 ```
+
+## Vertex morphs (`opensh_assets::morph`, `opensh_render` morph pass)
+
+Meshes whose node carries a `MeshAnimation` controller morph (`notes/formats/anm.md`, "Mesh
+morphs in `.dat` files"). Three drivers:
+
+- **Own loop**: the morph track of the mesh's own file (target = the mesh record), looped
+  on game time from a phase by the node (*ours*: a ship's flags do not wave in step):
+  nation flags, pennants, sails, harbour figures, oarsmen and gun crews of ship libraries.
+- **Fitting**: the boat's raised flag plays the hold clip's morph (`FLG_Play`) while the
+  flag is up and past its up clip (`FittingRig::wave_time`); the rest shape otherwise.
+- **Deck crew** (`opensh_assets::deck_crew`, OAE): each figure's graph (`CoD_…`) runs on the
+  crew's `GraphRunner` without cues; `DeckFigure::advance` replays its choices (clip ends,
+  seeded draws) from the seconds since the crew came up, so a figure drawn always or only
+  now shows the same. The clip's body morph goes to the GPU, its head and headgear tracks
+  move their instances (bound without the rest correction, as the crew kit). GWX's deck
+  crew has no animation in the data.
+
+| Item | Purpose |
+|------|---------|
+| `MorphBase` | A morphing part's stored mesh and the remap built vertex → stored position (the built mesh splits positions by UV). |
+| `MorphData`, `MorphFrame` | Decoded frames: positions quantised to 16 bits per axis over each frame's bounds, normals octahedron-encoded (2 × i8), the stored mesh appended as the rest frame. Keys thinned to `MAX_MORPH_RATE` 30/s (*ours*; GWX flags store 50–125/s). Cached in `AssetCache` by source (64 MB LRU), so a mesh shared by many nodes decodes once. |
+| `MeshMorph`, `MorphPose` | A morph with its remap; `pose_at`, `looped`, `rest`; `sample` is the CPU reference. |
+| `PartMorph` | Per `Model::morphs` entry: node, mesh, base, own morph. |
+| `Renderer::share_morph`, `bind_morph`, `pose_morph`, `apply_morphs` | The GPU side: the frames are uploaded once per `MorphData` (reference counted), bound to scene meshes with a vertex map; `apply_morphs` runs one compute pass (`morph.wgsl`) that blends two frames into each posed mesh's own vertex buffer, before the frame. A pose already written dispatches nothing. Without compute shaders the meshes keep the stored shape. |
+| `opensh::world::morphs::MorphRigs`, `World::pose_morphs` | Per loaded model its rigs; each frame the drawn units within `MORPH_RANGE` 2500 m (*ours*) are posed from game time (the player's boat last, so its flag and crew win on shared meshes). |
+
+Camera rule: a pose is a function of game time and the player's fitting state; the camera
+only chooses which models are posed, and a model seen again is posed from the time then.
+Units of a class share scene meshes, so they wave in step. Every pass (forward, shadow,
+reflection) sees the morphed vertices. For the motion vectors, a mesh's first blend since
+the last frame keeps the positions it replaces in a buffer of the mesh's own, which the
+motion-vector pass reads (`temporal.md`, "Motion vectors"); the morph pass therefore needs
+five storage buffers per stage.
 
 ## Crew figures (`opensh_assets::crew`)
 
@@ -261,6 +296,15 @@ order|speak|fire|surface|hit|tired` (`surface`: shaken surfaced; `hit`: the boat
   sets, blinks and mouths of millimetres to centimetres; the scared face and the tired lids
   move it, the lids less than a blink) and the lip-sync tables load (stock 12 tables, 12784
   phrases; OAE 12766), with keys for the newly voiced equipment and rough-sea lines.
+- Unit: morph remap, octahedron normals, poses blending with the rest last, key thinning
+  (`morph`); deck-figure replay drawn always or only now, head tracks (`deck_crew`);
+  `opensh-render` `gpu_morph_matches_the_cpu_reference` (compute pass vs `sample`, repeated
+  pose dispatches nothing, rest, removal).
+- Real data (`real_morph`, `#[ignore]`): every `MeshAnimation` part of the model folders
+  builds a base and its own morph decodes, moves and stays finite (stock 73 parts, 58 own;
+  OAE 367 / 284; GWX 268 / 215); OAE's 9 deck figures play idle and wave clips with moving
+  bodies. `real_fittings_flag_waves`: every OAE/GWX boat's flag waves (frames stored/kept
+  100/100, 419/210), only once up.
 - Real data (`real_anim`, `#[ignore]`): every clip of stock/OAE/GWX loads and samples finite
   (427 / 576 / 504 clips), pivot rule and first keys vs rest, every unit's bindings pose
   finitely and start at rest, the VIIC deck gun turns 180° about the vertical at half its
@@ -269,6 +313,8 @@ order|speak|fire|surface|hit|tired` (`surface`: shaken surfaced; `hit`: the boat
 ## Not yet
 
 - Kind-0 scalar tracks on lights (bound by no `AnimationObject`).
+- Morph motion vectors (TAA); morphs on the CPU without compute shaders; the deck crew's
+  graph cues (orders, hits) and the tower gun crews' clip morphs.
 - `MngExtAnim` semantics; crews of other boats; the graphs' `IsWatchActive` and timer
   conditions.
 - Decorations on the rank patches (the rosters give none).

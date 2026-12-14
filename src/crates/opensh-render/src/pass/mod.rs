@@ -23,10 +23,12 @@ pub(crate) mod ocean;
 pub(crate) mod precip;
 pub(crate) mod reflection;
 pub(crate) mod shadow;
+pub(crate) mod taa;
 pub(crate) mod terrain;
 pub(crate) mod tonemap;
 pub(crate) mod ui2d;
 pub(crate) mod ui2d_mips;
+pub(crate) mod velocity;
 
 use crate::batch::Batch;
 use crate::handle::Slots;
@@ -36,6 +38,8 @@ use crate::targets::FrameTargets;
 
 /// HDR scene colour format.
 pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// An HDR window surface's format: linear scRGB (1 = 80 nits; `WindowSurface::set_hdr`).
+pub(crate) const HDR_OUTPUT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Depth format (reverse-Z, `Greater`).
 pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Shadow map format (orthographic, standard depth: 0 nearest the sun, `Less`).

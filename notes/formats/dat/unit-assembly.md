@@ -294,13 +294,15 @@ fitting graph or clip (its towers' aerial meshes are static).
   raised by OAE `Weapons_officer`, GWX `Watch_officer`; lowered on the depth orders and the
   end order. `FLG_GE.anm`: `FLG_Up` holds 2 s (GWX 5.5 s), then the flag jumps up 5.79 m
   out of the tower; `FLG_Dn` back at once; `FLG_Play` has no node tracks (the flag mesh
-  waves by a `MeshAnimation` vertex morph and a 2 × 2 animated texture).
+  waves by a `MeshAnimation` vertex morph and a 2 × 2 animated texture; `FLG_Play`'s morph
+  track names the flag node: [../anm.md](../anm.md), "Mesh morphs in `.dat` files").
 - **Crew on deck**: OAE `UCS_COD` (node `<a_cod>` with `Deckstau`, `Crew_Bug`, `Crew_Mitte`,
   `Crew_Heck` in the boat file) raised by `Navigation_officer` (`UCS_CRW_Up`, at once),
   lowered on collisions, hits, depth orders, manning the guns, silent running, flank and
   full speed and the end order (`UCS_CRW_Dn`, 4 s); the figures are the boat file's
   placements (record type 11) of the crew library's `COD_OF_01..03`, `COD_CR_01..06` (and
-  ropes), each with its own waving graph `CoD_…`; their materials name `_B` bump maps as
+  ropes), each with its own waving graph `CoD_…` (its clips morph the figure's `Body02`
+  and move the head: [../anm.md](../anm.md), "Mesh morphs in `.dat` files"); their materials name `_B` bump maps as
   `selfillu` maps (as the crew folders' do). GWX `CREW_TYPE2`, `2D`, `7`, `7C`, `9`, `9D` on
   `DMY_Crew` (XXI `DMY_Crew_on_deck`) over static `<Crew_On_Deck_TypeN>` meshes: up on
   `Maneuver_officer` (`CREW_TYPE2D` `Navigation_officer`), down on the depth orders and the

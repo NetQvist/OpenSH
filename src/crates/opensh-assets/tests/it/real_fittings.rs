@@ -164,6 +164,71 @@ fn real_fittings_every_playable_boat() {
     });
 }
 
+/// The packs' flag waves: on every playable boat the flag rig's hold loop (`FLG_Play`)
+/// decodes as a vertex morph of the flag mesh (OAE 100 frames, GWX 419, kept 210), a waving frame
+/// differs from the stored flag by centimetres to decimetres, and it waves only once raised.
+#[test]
+#[ignore = "real data (OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX)"]
+fn real_fittings_flag_waves() {
+    par_sets(|set, vfs| {
+        let mut cache = AssetCache::new();
+        let options = UnitOptions {
+            date: Some(DATES[1]),
+            geometry_only: true,
+            ..UnitOptions::default()
+        };
+        let mut frames = std::collections::BTreeSet::new();
+        let mut boats = 0;
+        for path in playable_boats(vfs) {
+            let model = load_unit(vfs, &mut cache, &path, &options).expect("model");
+            let rigs = fitting_rigs(vfs, &mut cache, &model);
+            let Some(flag) = rigs.iter().find(|r| r.part == FittingPart::Flag) else {
+                continue;
+            };
+            assert_eq!(flag.waves.len(), 1, "{set} {path}: one waving flag mesh");
+            let wave = &flag.waves[0];
+            let morph = &wave.morph;
+            frames.insert((morph.data.stored_frames, morph.frame_count()));
+            assert!(morph.duration() > 1.0, "{set} {path}");
+            let (rest, _) = morph.sample(morph.rest());
+            let (posed, normals) = morph.sample(morph.looped(1.3));
+            let moved = rest
+                .iter()
+                .zip(&posed)
+                .map(|(a, b)| a.distance(*b))
+                .fold(0.0, f32::max);
+            assert!(
+                (0.02..2.0).contains(&moved),
+                "{set} {path}: the waving flag moves {moved} m"
+            );
+            assert!(normals.iter().all(|n| (n.length() - 1.0).abs() < 1e-3));
+            let (lo, hi) = morph.bounds();
+            assert!((hi - lo).max_element() < 3.0, "{set} {path}: flag-sized");
+            assert_eq!(
+                wave.morph.remap.len(),
+                model.morphs[wave.part].mesh.positions.len()
+            );
+            assert!(flag.wave_time(false, 100.0).is_none());
+            assert!(flag.wave_time(true, 0.0).is_none());
+            assert!(flag.wave_time(true, flag.up_seconds() + 1.0).is_some());
+            boats += 1;
+        }
+        println!("{set}: {boats} boats with a waving flag, frame counts {frames:?}");
+        match set {
+            "stock" => assert_eq!(boats, 0),
+            // (stored, kept at most 30 a second): OAE 16 a second, GWX 50 a second.
+            "oae" => assert!(
+                boats > 0 && frames.iter().eq([(100, 100)].iter()),
+                "{frames:?}"
+            ),
+            _ => assert!(
+                boats > 0 && frames.iter().eq([(419, 210)].iter()),
+                "{frames:?}"
+            ),
+        }
+    });
+}
+
 /// OAE's playable boats have the twelve pennant points (the Type XXI none) and its flag
 /// library a pennant model for every kill type; stock and GWX have no pennant models.
 #[test]

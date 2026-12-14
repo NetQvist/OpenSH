@@ -46,11 +46,21 @@ impl Renderer {
         bounds: Aabb,
     ) -> MeshHandle {
         let device = &self.ctx.device;
+        let storage = if morph::supported(&self.ctx.adapter, device) {
+            wgpu::BufferUsages::STORAGE
+        } else {
+            wgpu::BufferUsages::empty()
+        };
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some(label),
             contents: bytemuck::cast_slice(vertices),
-            // COPY_DST: animated meshes are rewritten in place (`write_mesh`).
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            // COPY_DST: animated meshes are rewritten in place (`write_mesh`); STORAGE:
+            // morphing meshes are blended into by the morph pass (`morph.rs`); COPY_SRC:
+            // read back by tests (`Renderer::read_mesh_vertices`).
+            usage: wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC
+                | storage,
         });
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some(label),

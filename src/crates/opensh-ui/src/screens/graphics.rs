@@ -2,12 +2,13 @@
 //! and the assets always load at full quality, so there is no texture option): display
 //! (window mode, resolution, vertical sync, frame cap, render scale, gamma) and quality
 //! (anti-aliasing, anisotropic filtering, shadows, reflections, bloom, field of view,
-//! sharpening, the interface's filter, crisp text, surface detail). Built on the
+//! sharpening, the interface's filter, crisp text, surface detail, upscaling, motion blur,
+//! HDR output and its paper white). Built on the
 //! options page like the controls page ([`super::controls`]): a copy of the saved careers
 //! list holds one row per setting ("label:  value"), copies of the page's buttons step the
 //! selected row's value (Previous, Next), restore the defaults and apply. The labels are
 //! English (the data has no strings for them). Apply emits `SettingsChanged`; the game
-//! applies everything at once except the MSAA count (on restart; the status line says so).
+//! applies everything at once, the MSAA count included.
 
 use opensh_formats::menu::ItemId;
 
@@ -18,7 +19,8 @@ use super::frontend::{strings, text_of};
 use super::{Action, Nav, Screen, ScreenCtx};
 use crate::settings::{
     AntiAliasing, FOV_MAX, FOV_MIN, FullScreenMode, GAMMA_RANGE, GraphicsOptions,
-    RENDER_SCALE_RANGE, Reflections, SHARPEN_MAX, ShadowQuality, UiFilter, VideoSettings,
+    PAPER_WHITE_RANGE, RENDER_SCALE_RANGE, Reflections, SHARPEN_MAX, ShadowQuality, UPSCALING,
+    UiFilter, Upscaling, VideoSettings,
 };
 use crate::state::UiEvent;
 
@@ -29,10 +31,12 @@ pub struct DisplayCaps {
     pub resolutions: Vec<(u32, u32)>,
     /// The MSAA counts the GPU offers (empty: all).
     pub msaa: Vec<u32>,
-    /// The MSAA count the renderer runs with (0: unknown); another count needs a restart.
+    /// The MSAA count the renderer runs with (0: unknown).
     pub msaa_running: u32,
     /// Adaptive vertical sync is offered.
     pub adaptive_vsync: bool,
+    /// The display offers HDR output.
+    pub hdr: bool,
 }
 
 /// Resolutions offered when the monitor's are unknown.
@@ -118,16 +122,25 @@ pub enum Row {
     CrispText,
     /// Relief from the models' textures close up.
     SurfaceDetail,
+    /// Temporal upscaling.
+    Upscaling,
+    /// Motion blur.
+    MotionBlur,
+    /// HDR output.
+    Hdr,
+    /// HDR paper white.
+    PaperWhite,
 }
 
 impl Row {
     /// The rows, top to bottom.
-    pub const ALL: [Row; 16] = [
+    pub const ALL: [Row; 20] = [
         Row::WindowMode,
         Row::Resolution,
         Row::VSync,
         Row::FrameCap,
         Row::RenderScale,
+        Row::Upscaling,
         Row::Gamma,
         Row::AntiAliasing,
         Row::Anisotropy,
@@ -139,6 +152,9 @@ impl Row {
         Row::UiFilter,
         Row::CrispText,
         Row::SurfaceDetail,
+        Row::MotionBlur,
+        Row::Hdr,
+        Row::PaperWhite,
     ];
 
     fn label(self) -> &'static str {
@@ -159,6 +175,10 @@ impl Row {
             Row::UiFilter => "Interface scaling",
             Row::CrispText => "Crisp text",
             Row::SurfaceDetail => "Surface detail",
+            Row::Upscaling => "Upscaling",
+            Row::MotionBlur => "Motion blur",
+            Row::Hdr => "HDR output",
+            Row::PaperWhite => "HDR paper white",
         }
     }
 
@@ -167,7 +187,12 @@ impl Row {
         match self {
             Row::Resolution => "Window size; in exclusive full screen the display mode",
             Row::RenderScale => "Size of the 3D image; the interface stays sharp",
-            Row::AntiAliasing => "MSAA changes apply on restart; FXAA and Off at once",
+            Row::AntiAliasing => "TAA: smoothest, slight softness; MSAA: geometry edges only",
+            Row::FrameCap => "Frames per second at most; Off: no limit",
+            Row::Upscaling => "Draws fewer pixels and rebuilds the picture over time",
+            Row::MotionBlur => "Blur along the motion of the camera and of objects",
+            Row::Hdr => "Brighter highlights on an HDR display (when it offers HDR)",
+            Row::PaperWhite => "Brightness of white and the interface in HDR (nits)",
             Row::Anisotropy => "Sharper textures at grazing angles",
             Row::FieldOfView => "Outside cameras (vertical); optics and rooms keep theirs",
             Row::Sharpen => "Sharper 3D image (the interface is not sharpened)",
@@ -251,7 +276,7 @@ fn value_text(row: Row, v: &VideoSettings) -> String {
         Row::VSync => ["Off", "On", "Adaptive"][vsync(v) as usize].into(),
         Row::FrameCap => match g.frame_cap {
             0 => "Off".into(),
-            n if FRAME_CAPS.contains(&n) => format!("{n} fps"),
+            n if frame_caps().contains(&n) => format!("{n} fps"),
             n => format!("{n} fps (custom)"),
         },
         Row::RenderScale => format!("{} %", g.render_scale),
@@ -259,6 +284,7 @@ fn value_text(row: Row, v: &VideoSettings) -> String {
         Row::AntiAliasing => match g.anti_aliasing {
             AntiAliasing::Off => "Off".into(),
             AntiAliasing::Fxaa => "FXAA".into(),
+            AntiAliasing::Taa => "TAA".into(),
             a => format!("MSAA {}x", a.samples()),
         },
         Row::Anisotropy => match g.anisotropy {
@@ -281,11 +307,33 @@ fn value_text(row: Row, v: &VideoSettings) -> String {
         .into(),
         Row::CrispText => on(g.crisp_text),
         Row::SurfaceDetail => on(g.surface_detail),
+        Row::Upscaling => match g.upscaling {
+            Upscaling::Off => "Off".into(),
+            u => format!(
+                "{} ({} %)",
+                crate::settings::upscaling_key(u),
+                (100.0 / u.ratio()).round()
+            ),
+        },
+        Row::MotionBlur => on(g.motion_blur),
+        Row::Hdr => on(g.hdr),
+        Row::PaperWhite => format!("{} nits", g.paper_white),
     }
 }
 
-/// The frame caps the page steps through (besides a custom one from the file).
-const FRAME_CAPS: [u32; 5] = [0, 30, 60, 120, 144];
+/// The frame caps the page steps through: off, 10–60 in fives, 70–240 in tens with the
+/// common refresh rates 144 and 165, 250–500 in fifties, 1000 (a value from the file
+/// between them is kept and stepped from).
+fn frame_caps() -> Vec<u32> {
+    let mut caps = vec![0];
+    caps.extend((10..=60).step_by(5));
+    caps.extend((70..=240).step_by(10));
+    caps.extend([144, 165]);
+    caps.extend((250..=500).step_by(50));
+    caps.push(1000);
+    caps.sort_unstable();
+    caps
+}
 
 /// `v` with `row` stepped by `dir` (−1 previous, +1 next) within what `caps` offers.
 pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> VideoSettings {
@@ -331,7 +379,7 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
             v.graphics.adaptive_vsync = m == 2;
         }
         Row::FrameCap => {
-            let mut caps_list = FRAME_CAPS.to_vec();
+            let mut caps_list = frame_caps();
             if !caps_list.contains(&g.frame_cap) {
                 caps_list.push(g.frame_cap);
                 caps_list.sort_unstable();
@@ -384,6 +432,16 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
         }
         Row::CrispText => g.crisp_text = dir > 0,
         Row::SurfaceDetail => g.surface_detail = dir > 0,
+        Row::Upscaling => {
+            g.upscaling = step(&UPSCALING, g.upscaling, dir, |u| u as u8 as f64);
+        }
+        Row::MotionBlur => g.motion_blur = dir > 0,
+        Row::Hdr => g.hdr = dir > 0 && caps.hdr,
+        Row::PaperWhite => {
+            let (lo, hi) = PAPER_WHITE_RANGE;
+            let list: Vec<u32> = (lo..=hi).step_by(20).collect();
+            g.paper_white = step(&list, g.paper_white, dir, f64::from);
+        }
     }
     v.graphics = v.graphics.clone().sanitized();
     v
@@ -480,12 +538,10 @@ impl Screen for Graphics {
             {
                 cx.data.settings.video = self.edit.clone();
                 cx.emit(Action::SettingsChanged(cx.data.settings.clone()));
-                let running = cx.data.display.msaa_running;
-                let wanted = self.edit.graphics.anti_aliasing.samples();
                 Self::status(
                     cx,
-                    if running != 0 && running != wanted {
-                        "Applied; the MSAA change takes effect on restart"
+                    if self.edit.graphics.hdr && !cx.data.display.hdr {
+                        "Applied; this display offers no HDR output"
                     } else {
                         "Applied"
                     },
@@ -508,6 +564,7 @@ mod tests {
             msaa: vec![1, 4],
             msaa_running: 4,
             adaptive_vsync: false,
+            hdr: false,
         };
         let v = VideoSettings {
             full_screen: false,
@@ -533,10 +590,10 @@ mod tests {
         // Vertical sync without adaptive: off, on.
         let on = next(&next(&v, Row::VSync), Row::VSync);
         assert!(on.vsync && !on.graphics.adaptive_vsync);
-        // Anti-aliasing only the offered MSAA counts: MSAA 4 → back to FXAA, not 2x.
+        // Anti-aliasing only the offered MSAA counts: MSAA 4 → back to TAA, not 2x.
         assert_eq!(
             prev(&v, Row::AntiAliasing).graphics.anti_aliasing,
-            AntiAliasing::Fxaa
+            AntiAliasing::Taa
         );
         assert_eq!(
             next(&v, Row::AntiAliasing).graphics.anti_aliasing,
@@ -547,7 +604,12 @@ mod tests {
         assert!((next(&v, Row::Gamma).graphics.gamma - 1.05).abs() < 1e-4);
         let mut custom = v.clone();
         custom.graphics.frame_cap = 75;
-        assert_eq!(next(&custom, Row::FrameCap).graphics.frame_cap, 120);
+        assert_eq!(next(&custom, Row::FrameCap).graphics.frame_cap, 80);
+        assert_eq!(prev(&custom, Row::FrameCap).graphics.frame_cap, 70);
+        let mut capped = v.clone();
+        capped.graphics.frame_cap = 140;
+        assert_eq!(next(&capped, Row::FrameCap).graphics.frame_cap, 144);
+        assert_eq!(next(&v, Row::FrameCap).graphics.frame_cap, 10);
         assert_eq!(prev(&v, Row::FieldOfView).graphics.fov, 45);
         assert!(!prev(&v, Row::Bloom).graphics.bloom);
         assert_eq!(
@@ -571,5 +633,19 @@ mod tests {
             Reflections::High
         );
         assert!(!prev(&v, Row::CrispText).graphics.crisp_text);
+        // Upscaling in order; motion blur on and off; HDR only where offered; paper white
+        // in twenties.
+        assert_eq!(
+            next(&v, Row::Upscaling).graphics.upscaling,
+            Upscaling::Quality
+        );
+        assert!(next(&v, Row::MotionBlur).graphics.motion_blur);
+        assert!(!next(&v, Row::Hdr).graphics.hdr);
+        let hdr_caps = DisplayCaps {
+            hdr: true,
+            ..caps.clone()
+        };
+        assert!(step_row(Row::Hdr, &v, 1, &hdr_caps).graphics.hdr);
+        assert_eq!(next(&v, Row::PaperWhite).graphics.paper_white, 220);
     }
 }

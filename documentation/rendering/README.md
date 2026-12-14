@@ -7,7 +7,7 @@ Design of `opensh-render` (library) and `opensh-viewer` (thin executable). Rules
 Status: **v2** — forward HDR renderer with one sun, cascaded sun shadow maps, a physically
 based sky (atmosphere) as background with matching daylight, a spectral ocean surface with
 wakes, effect particles (explosions, water columns, smoke, fire), hemispheric ambient, MSAA,
-bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compose pass for FXAA, render scale and gamma, offscreen readback and window output sharing one drawing path.
+bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compose pass for FXAA, render scale and gamma, motion vectors with TAA, temporal upscaling and motion blur, HDR output, offscreen readback and window output sharing one drawing path.
 
 ## Files
 
@@ -29,7 +29,8 @@ bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compos
 | `periscope.md` | Periscope masts and the eyepiece. | changing periscope raise/lower or the optic overlay. |
 | `gunfire.md` | Gunfire and air combat visuals. | changing muzzle flashes, tracers, shells, aircraft fire. |
 | `lighting.md` | Shadows, bloom, exposure, the fill light on outdoor models. | changing lighting or tonemapping. |
-| `graphics.md` | Display quality: MSAA and FXAA, render scale, gamma, anisotropy, vertical sync; the compose pass; their cost. | changing anti-aliasing, the render scale or the frame's last pass. |
+| `graphics.md` | Display quality: MSAA, FXAA and TAA, render scale, gamma, anisotropy, vertical sync, HDR output; the compose pass; their cost. | changing anti-aliasing, the render scale, HDR output or the frame's last pass. |
+| `temporal.md` | Motion vectors, temporal anti-aliasing, the temporal upscaler, motion blur; quality, cost, credits. | changing anything that uses the previous frame. |
 | `sky.md` | Sky: physically based clear-sky atmosphere. | changing the sky. |
 | `weather.md` | Weather and night: API, mission keys, shading, values, cost, viewer. | changing rain, fog, clouds or night. |
 | `gpu.md` | Backends and adapters, GPU memory, GPU timing. | choosing backends or measuring GPU cost. |

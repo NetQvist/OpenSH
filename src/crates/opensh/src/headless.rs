@@ -603,6 +603,16 @@ fn screenshot(
         },
         &mut instances,
     );
+    // The flags, pennants and figures that wave (`world::morphs`).
+    let morphed = world.pose_morphs(
+        &mut renderer,
+        &snap.units,
+        &poses,
+        &frame,
+        fitting_pose.as_ref(),
+        snap.tick.seconds(),
+    );
+    tracing::info!("morphs: {morphed} meshes blended");
     // Mines, nets and survivors (`hazards`).
     world.prepare_hazards(&mut renderer, vfs, &snap.hazards);
     world.draw_hazards(&snap.hazards, &frame, Some(sea), &mut instances);
