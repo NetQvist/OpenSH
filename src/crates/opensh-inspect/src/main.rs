@@ -65,6 +65,15 @@ enum Command {
         #[arg(long)]
         dir: Option<String>,
     },
+    /// Dump a scene file's mesh as CSV: per face corner the position and UV (channel 1),
+    /// for reading a mesh's mapping (e.g. a sky dome's).
+    Mesh {
+        /// Virtual path.
+        path: String,
+        /// Mesh index in file order.
+        #[arg(long, default_value_t = 0)]
+        index: usize,
+    },
     /// Show a TGA header and check that it decodes.
     Tga {
         /// Virtual path.
@@ -123,6 +132,7 @@ fn main() -> Result<()> {
             keys,
         } => scene(&vfs, &path, full, values, keys),
         Command::Morphs { dir } => morphs(&vfs, dir.as_deref()),
+        Command::Mesh { path, index } => mesh_csv(&vfs, &path, index),
         Command::Tga { path, png } => tga_info(&vfs, &path, png.as_deref()),
         Command::Crop { .. } => unreachable!("handled before the data root"),
     }
@@ -465,6 +475,26 @@ fn print_node(s: &Scene, id: ObjectId, depth: usize) {
     for child in s.children(id) {
         print_node(s, child.id, depth + 1);
     }
+}
+
+fn mesh_csv(vfs: &Vfs, path: &str, index: usize) -> Result<()> {
+    let data = vfs.read(path)?;
+    let scene = Scene::parse(&data)?;
+    let Some(mesh) = scene.meshes.get(index) else {
+        bail!("{path}: no mesh {index} ({} meshes)", scene.meshes.len());
+    };
+    println!("face,corner,vertex,x,y,z,u,v");
+    for (f, face) in mesh.faces.iter().enumerate() {
+        for k in 0..3 {
+            let p = mesh.positions[usize::from(face.positions[k])];
+            let uv = mesh.uvs[usize::from(face.uvs[k])];
+            println!(
+                "{f},{k},{},{},{},{},{},{}",
+                face.positions[k], p[0], p[1], p[2], uv[0], uv[1]
+            );
+        }
+    }
+    Ok(())
 }
 
 fn tga_info(vfs: &Vfs, path: &str, png: Option<&std::path::Path>) -> Result<()> {

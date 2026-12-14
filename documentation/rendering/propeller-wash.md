@@ -4,17 +4,23 @@
 
 Code: `src/screws.rs` (input types, derivation, unit tests), the particle groups join the
 effects pass (`renderer.rs`), the surface boil is a sea patch of `shaders/ocean.wgsl`
-(the same `Boil` patch "Sinking ships" uses). Observations: bubbles and turbulence behind
-the screw seen from under water (`notes/observed/presentation/environment.md`, `notes/observed/presentation/exterior-rendering.md`; observed screenshots of the original);
-the particle library's bubble generators (`notes/formats/controllers/README.md`, 10 s lives) name
-no propeller effect, so the numbers are ours (*guess*) with the physical trend of
-cavitation (strong at the surface and at high tip speed, faint at depth).
+(the same `Boil` patch "Sinking ships" uses); the data's generator is read by
+`opensh_app::prop_wash`. Observations: the cloud of fine bubbles round the screws of a dived
+boat (`notes/observed/presentation/underwater.md`, "Propeller wash of the dived boat"),
+bubbles and turbulence behind the screw (`notes/observed/presentation/environment.md`,
+`notes/observed/presentation/exterior-rendering.md`). The bubbles under water come from the
+particle library's propeller wash generator (`#Propeller_wake`,
+`notes/formats/controllers/dat-effects.md`, "Propeller wash"); the surface's churn, boil and
+spray, and the bubbles of a data set without the generator, are ours (*guess*) with the
+physical trend of cavitation (strong at the surface and at high tip speed, faint at depth).
 
 ```rust
 renderer.set_screws(Some(&ScrewsFrame {
     time,                    // f64 s, the same clock as set_effects / set_ships
-    screws: &[ScrewVisual { hub, axis, radius, velocity, rpm, load, seed }],
+    screws: &[ScrewVisual { hub, axis, radius, velocity, rpm, load, throttle, seed }],
 }));
+renderer.set_propeller_wash(Some(wash));    // once: the data's generator (PropWash)
+renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::Alpha)));
 ```
 
 - `hub` render-frame metres (waves included if the hull rides them); `axis` unit vector of
@@ -22,13 +28,29 @@ renderer.set_screws(Some(&ScrewsFrame {
   velocity (m/s) in the render frame, so the trail stays where the water was left (a frame
   that moves with the ship passes the ship's velocity relative to the water); `rpm` signed
   (negative = backing: the wash goes forward along the axis); `load` 0 to 1 (about 0.3
-  steady, towards 1 when accelerating, backing or crash-stopping); `seed` fixed per screw.
+  steady, towards 1 when accelerating, backing or crash-stopping); `throttle` the share of
+  the plant's rated revolutions, 0 to 1 (`UnitView::shaft_share`); `seed` fixed per screw.
   The depth is not an input: the renderer takes the sea's height at the hub (waves
   included, `ocean.surface_height`; level 0 without a sea) so the two cannot disagree.
 - Strength (`screws::strength`): cavitation = `smoothstep(3, 12 m/s, tip speed)` × pressure
   `(0.12 + 0.88 e^(−(depth − r)/8r))` × `(0.35 + 0.65 load)`; churn of the surface likewise
   with `e^(−(depth − r)/1.5r)` and tip speed 2 to 7 m/s. Nothing below 0.15 rev/s.
-- Bubbles: a spiral of 26/s from three tip strands (radius `0.85 r + 0.3 r √a`, swirl
+- Data bubbles (`PropWash`, with the generator handed over; all three sets have it): each
+  bitmap (at most three, sprites `EffectSprite::Wash(0 … 2)` = the bitmaps' textures, alpha
+  blended) emits at its rate (`Rate × DensityScale`: 10, 17.5 and 5 a second) at every depth,
+  each birth kept with the probability `throttle × particle_density` (the lattice of births
+  stays put while the throttle changes; none at all stop or below 0.15 rev/s), and in the
+  packs × the camera-distance fall (full within `GlobalScale.Distance` 10 m, linearly to the
+  far `DensityScale` 0 at `GlobalScaleFar.Distance` 35 m). A particle lives `Life × LifeScale`
+  (2.1 s ± its variation), is born anywhere on the disc (radius from the node's mesh) and
+  left in the water (`hub − velocity·a`, the data's `InertiaCoef` 0), pushed aft by the
+  wash and swirled (the jet's widening `0.3 r √a`, the push and swirl of the procedural
+  bubbles below: ours), rising by its `Velocity` (0.2 m/s up) and `Weight` (−0.1 × 9.81 m/s²);
+  its width is 2 × `Size × SizeScale` (± variation) × the size curve (0.54 m growing to
+  1.35 m), its opacity `Opacity` (± variation) × the opacity curve, its albedo the first
+  `Color` key (linear) × `GlobalColorScale`, its rotation ± `Spin.Variation`; gone within
+  0.15 m of the surface. About 68 particles a screw at full throttle.
+- Procedural bubbles (no generator in the data): a spiral of 26/s from three tip strands (radius `0.85 r + 0.3 r √a`, swirl
   `0.35 ω` relaxing over 1 s), pushed aft by the wash (speed `1 + 0.3 v_tip`, at most 7 m/s,
   relaxing over 1.5 s), rising 0.25 m/s, clipped at the surface, 3.5 to 6.5 s life, bigger
   and brighter while young (the cloud at the tips); 12/s milky haze puffs; with churn over
@@ -44,13 +66,17 @@ renderer.set_screws(Some(&ScrewsFrame {
   (`gpu_screws_off_leaves_frames_unchanged`). `particles` gates bubbles and spray, `wakes`
   the boil, `particle_density` scales the counts. At most 16 screws (nearest).
 - Seen from below the bubbles use the under-water fog and light of "Under water".
+- Not drawn: the boats' own hull bubbles (`@Secondary_bubbles_…` generators of the model,
+  the few bubbles rising off the casing in the observed view).
 
 **Game call** (`opensh` crate): each frame, for every screw of every visible ship or
 submarine (the model's propeller nodes posed with the hull; the player's and AI units),
 `hub` = node position in the render frame, `axis` = hull forward, `radius` from the node's
 mesh, `velocity` = the unit's velocity, `rpm` = engine order scaled by the shaft speed
 (signed), `load` = `|d(order)/dt|`-style demand (high for the first seconds after an order
-change), then `set_screws(Some(..))` with the effects' `time`. Clear with `None` when no unit
+change), `throttle` = the unit's `shaft_share`, then `set_screws(Some(..))` with the
+effects' `time`. At start-up `opensh_app::prop_wash::apply` hands over the generator and the
+data sprites (`opensh_app::sinking::SPRITES`) its three textures. Clear with `None` when no unit
 is in view.
 
 **Viewer**: `--screws` (two screws at the stern, speed from `--speed`), `--screws-depth <m>`

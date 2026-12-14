@@ -192,24 +192,54 @@ well as the crest.
     1.0 m under the calm surface, level at periscope depth 28-33 s after P at 5-10 s, 22-27 s
     at 20 s, 49-63 s at 40 s (from about 25 m, or off the floor at 25 m); the test's limit
     80 s (*our limit*; the recorded P from 58 m was at 13-14 m about 70 s later).
-  - *Diesels to motors*: a dive from the surface, ordinary or crash, keeps the diesels for
-    10 s after the order (`DIESEL_CHANGEOVER`, *observed*: the recorded dives stop gaining
-    way about 10 s after D or C), then the motors take over; while the deck is still out
-    they drive at `physics::surfaced_motor_speed` (the surfaced hull), under water at the
-    submerged speed. A crash dive rung at flank holds the way she has on the diesels
-    instead of gathering more. The engine sound, the battery's drain and the diesels'
-    charging all follow the same switch (`PhysicsState::diesels_running`). Surfacing, the
-    motors drive the surfaced hull until 8 s after she is up, then the diesels
-    (`DIESEL_RESTART`, *observed*; test `diesels_through_a_crash_dive_and_surfacing`). The
-    observer's account (diesels until about 13 s after passing the surfaced depth) gives a
-    standard dive 12-13 kn on the diesels where the recording shows 9-10: the recording is
-    followed (`notes/observed/handling/dive-sequence.md`).
+  - *Diesels and motors* (`dive::step_changeover`; every time an *estimate*,
+    `notes/observed/handling/dive-sequence.md`): a clock runs while she is past her
+    `SurfaceDepth` and back while she is above it, 0 (fully surfaced) to 8 s (fully
+    submerged, `SUBMERGE_TIME`; `PhysicsState::counts_submerged`). The original's gauge
+    reads about `SurfaceDepth` surfaced, ours the model's draught, so in a dive she passes
+    it leaving her surfaced trim (more than 0.5 m down, `SubmarineParams::surfaced`, the
+    same test the crews going below use); otherwise she counts as above it within 1.5 m of
+    the trim (`dive::RESTART_DIP`, *guess*: riding low while the last ballast is blown). Diving, the diesels' power fades evenly to none
+    over the first 4 s (`DIESEL_FADE`); they stay engaged without power to 8 s; then
+    nothing drives her for 5 s (`MOTOR_WAIT`) and the motors are engaged at once at the
+    telegraph's setting (a crash dive's flank already rung). So full drive about 4 s,
+    coasting from about 5 to 13 s, power again from about 13 s. While the diesels are
+    engaged in a crash dive she holds the way she has instead of gathering more. Back
+    above `SurfaceDepth` during the first 8 s the clock runs back and the diesels push again
+    once it is under 4 s; back above during the wait, the wait starts over and the motors
+    are not engaged. Surfacing has no wait: the motors drive at normal power until the
+    clock is back at 0, then the diesels at full power at once. The thrust is the plant's
+    power share × the screws' immersion; the shafts follow the throttle × power × the
+    plant's `eng_rpm` (VIIC 480 / 290) about a second behind (`SHAFT_TAU`: almost still by
+    7-8 s, at the motors' revolutions about 3 s after they engage); the battery drains only
+    with the motors engaged, the diesels burn by the power they give. In the wait she
+    coasts on a drag blended from the surfaced hull's (deck out) to the submerged hull's
+    (tower under) (*our choice*). Off the diesels with
+    the deck still out the motors drive against the surfaced hull's drag
+    (`physics::surfaced_motor_speed`), under water at the submerged speed. Tests
+    `changeover_diving_fades_waits_and_engages_the_motors`, `changeover_surfacing_has_no_pause`
+    (`tests/physics.rs`), the odd cases in `dive.rs`; the recorded crash dive from 10 kn
+    keeps within 1 kn of its 7, 6, 6, 6 kn at 20-36 s (`observed_crash_dive_and_periscope_depth`).
+  - *Screws out of the water* give no push: the thrust (and the screws' wash over the
+    rudder and stern planes) is scaled by the share of the blade disc under the water at
+    the stern (the model's hub and blade reach, the wave surface and its slope;
+    `step::screw_immersion`; test `screws_out_of_the_water_give_no_push`).
   - *The planes' drag*: under water the planes put over take way off, `v_d² = v² −
     deflection·u²` with `u` = 3.25 kn, no lower than 0.83 of `v` (`dive::PLANE_DRAG`,
     `PLANE_DRAG_FLOOR`, *tuning*): standard 6 kn level, 5.2 diving (0.89 m/s); flank 7.5
     level, 6.8 diving (1.2 m/s); slow 3, 2.5.
-  - *Gun crews* leave the deck at the order (`guns::defer_dives`): an ordinary dive does
-    not wait for them; a crash dive still waits ("Guns").
+  - *Gun crews* never hold a dive: a dive or crash dive starts on the key whatever guns
+    are manned (`OrderAcknowledged` in the tick of the key: the log line, the alarm call,
+    the dive sequence and bell; the vents after the crew's delay, `ACK_CRASH` for a crash
+    dive). The men at the guns and on the bridge stay at their posts until she leaves the
+    surface (`SubmarineParams::surfaced`, the switch the crew's diving moves use), then go
+    below to the quarters with no loss and their places empty; the engine crew moves from
+    the diesel to the electric room likewise (`crew::model` `on_dive`). While she is down
+    nobody may be sent to the bridge or the guns (`CrewRefusal::Submerged`, the data's
+    line 715). Tests `a_crash_dive_with_gun_crews_on_deck_starts_at_once`,
+    `a_crash_dive_takes_the_deck_crews_below_as_she_goes_under`,
+    `the_recorded_crash_dive_with_and_without_guns_manned` (the recorded 6, 6, 7, 8, 13 m
+    within 3.5 m, the same with guns manned).
   - *The packs* (`Tuning::dive_waits_for_transfer`, profile `[TORPEDOES]
     DiveWaitsForTransfer`: OAE and GWX on, stock off; *observed*): a surfaced boat moving
     torpedoes in from the deck canisters refuses a dive or crash dive
@@ -319,8 +349,8 @@ well as the crest.
   after a surfacing began on a 6 m gauge (a fresh boat reads 5 m): the tests that use it
   start with the tanks 75 % full, the least water at which she reads 6 m
   (`PhysicsState::set_main_flooded`; `notes/observed/handling/diving.md`), and the model
-  follows that dive within 2.2 m (tolerance 3.5). Settling back a little just after she is up (less than 1 m below
-  the surfaced depth, `dive::RESTART_DIP`, *guess*) does not restart the diesels' 8 s wait.
+  follows that dive within 2.2 m (tolerance 3.5). The diesels take over once she counts as
+  fully surfaced, 8 s after the keel rises past `SurfaceDepth` ("Diesels and motors").
   *Open:* a blow from deep, the emergency blow and surfacing with flooding are not
   recorded; the record's quick recovery stands for all of them.
   A heavy boat deep down may not have the air to come up.

@@ -206,6 +206,19 @@ for the facts, the meanings Unknown):
   `Page gui replay`, the entry 1921 "Save Replay" and the messages 1972 "Delete replay?", 2047
   "Overwrite replay?", 3024 / 3025 (saved / failed). Nothing says what a replay records.
 
+## Commands the dials and pages carry
+Read 2026-12-14 (Confirmed for the facts): the value commands without a key in any set are
+the `Cmd` of `data/Menu/cfg/Dials.cfg` dials (all sets): `Set_course,Crew` (the gyrocompass
+dial), `Set_depth,Crew` (both depth dials), `Set_rudder,Crew`, `Set_speed,Crew`,
+`Set_telegraph_by_off,Crew` (the telegraph), `Set_tgt_sel_value` (the notepads' angle on
+bow); `Set_telegraph`, `Set_throttle` and `Depth_changing` are on no dial. `Console` has
+the layout's `Page Console` (`notes/content/presentation/menu-assets.md`); `Final_page`
+names `Page final` (`Page=0x20000000`); `Radio_room_free_camera` and
+`Conning_tower_free_camera` have the camera library's `_Dummy_Cam_FreeRadioRoom` /
+`_Dummy_Cam_FreeConningTower`; `Watch_view` the page title 3725 "WATCH" and
+`_Dummy_Cam_WatchView`; `Camera_on_unit`, `Cam_tight_toggle` and `Choose_destination_point`
+nothing beyond their names.
+
 ## Open questions
 - Which commands are shown in the in-game help pages beyond the navigation page (only that page was
   observed, in the observer's screenshots of 2026-12-11); the use of `Key1..5` secondary bindings; precedence between the arrow-key look and move

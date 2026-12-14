@@ -23,6 +23,16 @@ Area names are the test-name prefix after `real_` (`tdc`, `map`, `breakup`, `she
 `ui_hud`, …); `area` builds only the test binaries that define such a test (the crate's
 `it` binary, or an opensh-sim file).
 
+## No visible windows, no sound
+- Every run by an agent is **headless** by default (`--seconds`, `--ticks`, `--screenshot`:
+  no window and no sound device, quiet or not). A windowed run (the game, the viewer, the
+  examples, `--bench`, `--perf-log`, `--exit-after-frames`) sets `OPENSH_QUIET=1` (or
+  `--quiet`): invisible, unfocused, no full screen or cursor grab, sound to the null output
+  with the mixer still running (`documentation/game/running.md`, "Quiet mode").
+- Never launch the game visibly unless the observer asks, or a specific test genuinely
+  needs a visible window or real sound output (say why in the report). Scripts in `tools/`
+  that launch the game set `OPENSH_QUIET=1` themselves.
+
 ## When to run what
 - **While writing new code:** keep tests minimal — enough to exercise the function you are
   building (a unit test or two, or the one relevant real-data group). Don't build out full

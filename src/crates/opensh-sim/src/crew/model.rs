@@ -511,6 +511,21 @@ impl Crew {
             }
         }
         if self.status(Compartment::Bridge).men == 0 && self.layout.has(Compartment::Bridge) {
+            // The watch officer goes back up to his post first (the dive sent him below
+            // with the watch; without this the watch the quarters send up could leave him
+            // there and his portrait dark).
+            let post = super::Post::Watch.index();
+            let officer = self.members.iter().position(|m| {
+                m.crew_type == super::CrewType::Officer
+                    && Some(m.post) == post
+                    && m.health == Health::Healthy
+                    && m.compartment.is_some_and(Compartment::is_quarters)
+            });
+            if let Some(i) = officer.map(|i| i as u16)
+                && self.free(Compartment::Bridge) > 0
+            {
+                self.put(i, Compartment::Bridge);
+            }
             self.fill(Compartment::Bridge, Compartment::is_quarters);
         }
     }

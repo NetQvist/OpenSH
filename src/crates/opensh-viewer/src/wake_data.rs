@@ -3,11 +3,7 @@
 //! foam frames (`Renderer::set_wake_foam_frames`).
 
 use opensh_assets::AssetCache;
-use opensh_render::scene::TextureData;
 use opensh_vfs::Vfs;
-
-/// Folder of the wake and foam textures.
-const MISC: &str = "data/Misc";
 
 pub use opensh_app::wake_strip::WakeData;
 
@@ -24,13 +20,12 @@ pub fn load(vfs: &Vfs, cache: &mut AssetCache, dat_path: &str) -> Option<WakeDat
     Some(data)
 }
 
-/// The foam frames the data names (`LayerAnimation`, else `foam01..12.tga`), for the
-/// renderer's animated wake foam ([`opensh_render::Renderer::set_wake_foam_frames`]); the
-/// frames up to the first missing one, or one of another size than the first.
-pub fn foam_frames(vfs: &Vfs, data: Option<&WakeData>) -> Vec<TextureData> {
-    let names = data
-        .map(|d| d.foam.clone())
-        .filter(|f| !f.is_empty())
-        .unwrap_or_else(|| (1..=12).map(|i| format!("foam{i:02}.tga")).collect());
-    opensh_app::foam::load_frames(vfs, names.iter().map(|n| format!("{MISC}/{n}")))
+/// The foam the unit's strip names (`LayerAnimation`) and its layers, else the data's
+/// first hull strip's (`opensh_app::foam::load`), for the renderer's animated wake foam
+/// ([`opensh_app::foam::WakeFoam::apply`]).
+pub fn foam(vfs: &Vfs, data: Option<&WakeData>) -> opensh_app::foam::WakeFoam {
+    match data.filter(|d| !d.foam.is_empty()) {
+        Some(d) => opensh_app::foam::of_strip(vfs, d),
+        None => opensh_app::foam::load(vfs),
+    }
 }

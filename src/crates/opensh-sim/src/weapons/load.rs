@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use opensh_core::units::WAKE_DATA_UNIT;
 use opensh_formats::controllers::{self, PropertyTree, Value};
 use opensh_formats::ini::{Comments, Ini, Section};
 use opensh_formats::scene::Scene;
@@ -168,6 +169,12 @@ fn surface_wakes(dat: &Scene) -> BTreeMap<String, SurfaceWake> {
             .get("StartParameters.RightVertex.StartPosition")
             .and_then(Value::as_vec2)
             .map(|v| v[0]);
+        let pair = |a: &str, b: &str| {
+            Some([
+                tree.number(a)? * WAKE_DATA_UNIT,
+                tree.number(b)? * WAKE_DATA_UNIT,
+            ])
+        };
         if let (Some(time), Some(half)) = (time, half)
             && time > 0.0
             && half > 0.0
@@ -175,8 +182,13 @@ fn surface_wakes(dat: &Scene) -> BTreeMap<String, SurfaceWake> {
             out.insert(
                 torpedo_designation(name).to_ascii_lowercase(),
                 SurfaceWake {
-                    half_width: f64::from(half),
+                    half_width: f64::from(half) * WAKE_DATA_UNIT,
                     time,
+                    opacity: pair(
+                        "GlobalTransparency.MinOpacitySpeed",
+                        "GlobalTransparency.FullOpacitySpeed",
+                    ),
+                    depths: pair("Height.MinHeight", "Height.MaxHeight"),
                 },
             );
         }

@@ -9,6 +9,7 @@
 //! |--------|---------|
 //! | [`scene`] | GPU-agnostic scene description: meshes, textures, materials, lighting, instances |
 //! | [`sky`] | Atmosphere model: sky radiance, [`Lighting::daylight`], sun direction |
+//! | [`data_sky`] | The data's sky: picture tiles by sun height, haze band, sun and halo ([`SkyImages`], [`SkyLook`]) |
 //! | [`bloom`] | Bloom settings |
 //! | [`ocean`] | Sea surface input ([`OceanFrame`]) and quality settings |
 //! | [`terrain`] | Terrain height tiles ([`TerrainTileDesc`]), ground textures ([`TerrainLook`]), draw list ([`TerrainFrame`]) |
@@ -61,6 +62,7 @@ pub mod bounds;
 pub mod camera;
 pub mod combat;
 pub mod cull;
+pub mod data_sky;
 pub mod demo;
 pub mod effects;
 pub mod exposure;
@@ -92,10 +94,11 @@ pub use combat::{
 };
 pub use context::{AdapterSummary, BackendChoice, ContextOptions};
 pub use cull::CullSettings;
+pub use data_sky::{SkyImages, SkyLook};
 pub use effects::{
     BowSpray, EffectSprite, EffectsFrame, EffectsSettings, FUNNEL_CURVE_KEYS, FunnelSmokeLook,
     HullStrip, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind, SplashLook, SpriteAlpha,
-    TrailPoint, Wake, WakeKind, WakeStrip,
+    TrailPoint, Wake, WakeFoamLayers, WakeKind, WakeStrip,
 };
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
@@ -126,7 +129,7 @@ pub use scene::{
     AddressMode, AlphaMode, Background, ColorSpace, InstanceDesc, Lighting, MaterialDesc, MeshData,
     SceneDesc, SceneError, TextureData, TextureRef,
 };
-pub use screws::{ScrewVisual, ScrewsFrame};
+pub use screws::{PropWash, ScrewVisual, ScrewsFrame, WASH_BITMAPS, WashBitmap, WashFade};
 pub use shadow::ShadowSettings;
 pub use sinking::{
     DebrisPiece, FireSpot, HalfPoses, HullBox, HullHalf, ShipLoss, ShipVisual, ShipsFrame,

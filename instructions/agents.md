@@ -37,11 +37,23 @@ disk clean-up: `build-folders.md`.
 - Agents never write to the data (`assets.md`), test only what they change
   (`test-runs.md`), clean up their build folders (`build-folders.md`) and don't commit.
 
+## No visible windows, no sound (standard for every agent)
+- Agents run the game, the viewer and the examples **headless** by default (`--seconds`,
+  `--ticks`, `--screenshot`: no window, no sound device). Any windowed run sets
+  `OPENSH_QUIET=1` (or `--quiet`): an invisible, unfocused window, never full screen, no
+  cursor grab, sound to the null output (`documentation/game/running.md`, "Quiet mode").
+- Exceptions only: the observer asks for a window to be opened for them, or a specific test
+  genuinely needs a visible window or real sound output; the agent then says why in its
+  report.
+
 ## Briefs
 - Briefs must be self-contained: goal, exact input paths, the files the agent owns, and the
   project's hard rules that apply (naming, clean-room, read-only `assets/`, no verbatim
   copying of copyrighted text, provenance header, images saved as JPG). Agents don't read
   `CLAUDE.md` reliably on their own: repeat what matters.
+- Every brief carries the line: "Run the game, viewer and examples headless; any windowed
+  run sets `OPENSH_QUIET=1` (no visible window, no sound) unless the observer asked for a
+  window; say why if a test truly needs one."
 - Common briefs (local, gitignored, in `tools/local/analysis/`): `brief-code.md` for coding
   agents, `brief-common.md` for data-analysis agents. They may repeat the critical rules as
   one-liners and point to the instruction files for the rest; keep them in step with the

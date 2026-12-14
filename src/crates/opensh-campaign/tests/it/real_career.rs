@@ -667,3 +667,32 @@ fn real_career_transfer_waiting() {
         );
     }
 }
+
+/// The stay in base after a patrol is `[TIME] NbDaysInBase` (stock 28, the packs 21 and
+/// 20: the stock readme's minimum and the packs' changed value), plus a day per percent of
+/// hull lost; a new boat adds its type's days.
+#[test]
+#[ignore]
+fn real_career_time_in_base() {
+    for (label, vfs) in data_sets() {
+        let data = CareerData::load(&vfs);
+        let expected = match label {
+            "stock" => 28,
+            "oae" => 21,
+            "gwx" => 20,
+            _ => continue,
+        };
+        assert_eq!(data.rules.base_days(), expected, "{label}");
+        let mut c = data
+            .new_career("Test", 0, 0, Vec::new(), 1)
+            .expect("a career");
+        assert!(data.rules.new_boat_days(c.boat.0) > 0, "{label}");
+        let o = c.orders.clone().unwrap();
+        let t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+        let end = o.start.plus_minutes(10.0 * 1440.0);
+        data.finish_patrol(&mut c, &t, end, 0.75, false);
+        let next = c.orders.as_ref().expect("next orders").start;
+        let days = next.0.div_euclid(1440) - end.0.div_euclid(1440);
+        assert_eq!(days, i64::from(expected) + 25, "{label}");
+    }
+}

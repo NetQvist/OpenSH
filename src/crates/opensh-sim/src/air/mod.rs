@@ -22,7 +22,7 @@ use glam::DVec3;
 use opensh_core::angle::{heading_vector, horizontal};
 use opensh_vfs::Vfs;
 
-pub use data::{AirLibrary, AircraftParams, Loadout, RadarSet, StoreParams};
+pub use data::{AirLibrary, AirRole, AircraftParams, Loadout, RadarSet, StoreParams};
 use flight::{ATTACK_BANK, Goal, PATROL_BANK};
 
 use crate::ai::Jump;
@@ -95,6 +95,16 @@ pub const PERISCOPE_ECHO: f64 = 0.1;
 const BOAT_HEIGHT: f64 = 2.5;
 /// Range out to which an aircraft's guns strafe the target during the run (m). *Guess.*
 pub const STRAFE_RANGE: f64 = 1200.0;
+/// Height of a ship's radar echo above the water (m): its echo area is length × this.
+/// *Guess* (hull and superstructure of a merchant or escort; a surfaced boat is
+/// [`BOAT_HEIGHT`]).
+const SHIP_ECHO_HEIGHT: f64 = 8.0;
+/// An aircraft holding a hostile submarine calls its side's escorts within this range to
+/// the sighting (m). *Our choice* (voice radio between aircraft and ships of a group).
+pub const SPOT_CALL_RANGE: f64 = 30_000.0;
+/// A carrier's aircraft on patrol flies to the datum of an escort of its side hunting
+/// within this range of the carrier (m). *Our choice* (the hunter-killer group's screen).
+pub const GROUP_RANGE: f64 = 30_000.0;
 
 /// A patrol waypoint.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -315,7 +325,8 @@ impl AirState {
         &self.stores
     }
 
-    /// The boat an aircraft is strafing now (attacking, within [`STRAFE_RANGE`]).
+    /// The unit an aircraft is attacking now with its guns (a boat or ship in its run, an
+    /// aircraft a fighter chases; fired at within [`STRAFE_RANGE`], `guns`).
     pub fn strafing(&self, id: UnitId) -> Option<UnitId> {
         let r = self.rows.get(id.index())?;
         (r.aircraft && r.mode == AirMode::Attack && r.phase != AttackPhase::Breakaway)
@@ -519,8 +530,104 @@ fn attackable(state: &SimState, target: UnitId, last_shallow: Option<Tick>) -> b
             .is_some_and(|t| state.tick.0.saturating_sub(t.0) as f64 * DT <= DIVED_WINDOW)
 }
 
-/// Echo area of a boat for the radar (m²), `None` if it shows nothing above the water.
+/// What an aircraft attacks, by the target's kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Prey {
+    /// A submarine (depth charges or bombs).
+    Boat,
+    /// A surface ship (bombs: contact-fused stores).
+    Ship,
+    /// An aircraft (a fighter's guns).
+    Aircraft,
+}
+
+fn prey_of(state: &SimState, t: UnitId) -> Option<Prey> {
+    match state.units[t.index()].kind {
+        UnitKind::Submarine => Some(Prey::Boat),
+        UnitKind::Ship => Some(Prey::Ship),
+        UnitKind::Aircraft => Some(Prey::Aircraft),
+        UnitKind::Torpedo => None,
+    }
+}
+
+/// Whether the unit's guns can fire: a mount with a shell link and rounds left.
+fn has_guns(state: &SimState, id: UnitId) -> bool {
+    state
+        .guns
+        .mounts(id)
+        .iter()
+        .any(|m| m.gun.fires() && m.ammo.iter().any(|&n| n > 0))
+}
+
+/// Whether the aircraft can attack prey of this kind with what it carries: a submarine
+/// with any store, a ship with a bomb (a contact-fused store; depth charges only go
+/// deep), an aircraft only as a fighter with its guns (*our choice*: the data gives the
+/// roles, `UnitType`, not the rules of engagement; bombers' gunners only defend, `guns`).
+fn can_attack(stores: &[StoreParams], role: AirRole, guns: bool, prey: Prey) -> bool {
+    match prey {
+        Prey::Boat => !stores.is_empty(),
+        Prey::Ship => stores.iter().any(|s| s.contact_fuse),
+        Prey::Aircraft => role == AirRole::Fighter && guns,
+    }
+}
+
+/// Stores usable against prey of this kind.
+fn usable_stores(stores: &[StoreParams], prey: Prey) -> usize {
+    match prey {
+        Prey::Boat => stores.len(),
+        Prey::Ship => stores.iter().filter(|s| s.contact_fuse).count(),
+        Prey::Aircraft => 0,
+    }
+}
+
+/// Order of preference of the prey by the aircraft's role (lower first; *our choice*
+/// after the roles the data names): fighters hostile aircraft (bombers and patrol aircraft
+/// before fighters), then ships, then boats; bombers ships, then boats; patrol aircraft
+/// boats, then ships.
+fn preference(role: AirRole, prey: Prey, prey_role: Option<AirRole>) -> u8 {
+    match (role, prey) {
+        (AirRole::Fighter, Prey::Aircraft) => u8::from(prey_role == Some(AirRole::Fighter)),
+        (AirRole::Fighter, Prey::Ship) => 2,
+        (AirRole::Fighter, Prey::Boat) => 3,
+        (AirRole::Bomber, Prey::Ship) => 0,
+        (AirRole::Bomber, Prey::Boat) => 1,
+        (AirRole::Patrol, Prey::Boat) => 0,
+        (AirRole::Patrol, Prey::Ship) => 1,
+        (_, Prey::Aircraft) => 9,
+    }
+}
+
+/// The role of an aircraft unit, `None` for other units.
+fn role_of(state: &SimState, id: UnitId) -> Option<AirRole> {
+    match &state.class_of(id).params {
+        ClassParams::Aircraft(p) => Some(p.role()),
+        _ => None,
+    }
+}
+
+/// Whether `target` is still worth attacking as `prey`: a boat by [`attackable`], a ship
+/// afloat, an aircraft flying (not landed, not going down).
+fn prey_alive(state: &SimState, target: UnitId, prey: Prey, last_shallow: Option<Tick>) -> bool {
+    let info = &state.units[target.index()];
+    if !info.alive || info.removed {
+        return false;
+    }
+    match prey {
+        Prey::Boat => attackable(state, target, last_shallow),
+        Prey::Ship => true,
+        Prey::Aircraft => state.air.rows.get(target.index()).is_some_and(|r| {
+            r.aircraft && matches!(r.mode, AirMode::Patrol | AirMode::Attack | AirMode::Return)
+        }),
+    }
+}
+
+/// Echo area of a boat or ship for the radar (m²), `None` if it shows nothing above the
+/// water.
 fn echo_area(state: &SimState, id: UnitId) -> Option<f64> {
+    if state.units[id.index()].kind == UnitKind::Ship {
+        let (l, _) = state.class_of(id).length_beam();
+        return Some(l * SHIP_ECHO_HEIGHT);
+    }
     let body = &state.bodies[id.index()];
     let (keel, periscope, snorkel) = boat_depth(state, id)?;
     if SubmarineParams::surfaced(body) {
@@ -652,7 +759,10 @@ fn radar_sweep(state: &mut SimState, id: UnitId) {
     seen.clear();
     for t in state.ids() {
         let info = &state.units[t.index()];
-        if !info.alive || info.kind != UnitKind::Submarine || !hostile(side, info.side) {
+        if !info.alive
+            || !matches!(info.kind, UnitKind::Submarine | UnitKind::Ship)
+            || !hostile(side, info.side)
+        {
             continue;
         }
         let Some(area) = echo_area(state, t) else {
@@ -660,7 +770,13 @@ fn radar_sweep(state: &mut SimState, id: UnitId) {
         };
         let tp = state.bodies[t.index()].position;
         let range = horizontal(tp - me);
-        let target_height = if area > 1.0 { BOAT_HEIGHT } else { 1.0 };
+        let target_height = if info.kind == UnitKind::Ship {
+            SHIP_ECHO_HEIGHT
+        } else if area > 1.0 {
+            BOAT_HEIGHT
+        } else {
+            1.0
+        };
         let horizon = RADAR_HORIZON * (me.y.max(0.0).sqrt() + target_height.sqrt());
         let r_eff = radar_range(&set, area).min(horizon);
         if range <= r_eff && r_eff > 0.0 {
@@ -708,9 +824,12 @@ fn think(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let side = state.units[i].side;
     let row = &state.air.rows[i];
     let p = row.params.clone().expect("aircraft row");
-    // Guns alone do not make an attack: an aircraft without stores goes home (*guess*:
-    // patrol aircraft out of depth charges shadowed or left; strafing went with the run).
-    let armed = !row.stores.is_empty();
+    let role = p.role();
+    let guns = has_guns(state, id);
+    // Guns alone do not make an attack, but for a fighter's on aircraft: an aircraft
+    // without stores goes home (*guess*: patrol aircraft out of depth charges shadowed or
+    // left; strafing went with the run).
+    let armed = !row.stores.is_empty() || (role == AirRole::Fighter && guns);
     // Keep the datum of the target fresh.
     if let Some(t) = row.target {
         let shallow = boat_depth(state, t).is_some_and(|(k, per, _)| k <= per);
@@ -726,21 +845,36 @@ fn think(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
             r.datum_at = tick;
         }
     }
+    report_boats(state, id);
     let row = &state.air.rows[i];
     match row.mode {
         AirMode::Patrol if armed => {
+            let stores = &row.stores;
             let best = state
                 .ids()
-                .filter(|t| {
+                .filter_map(|t| {
                     let u = &state.units[t.index()];
-                    u.alive && u.kind == UnitKind::Submarine && hostile(side, u.side)
+                    if t == id || !u.alive || u.removed || !hostile(side, u.side) {
+                        return None;
+                    }
+                    let prey = prey_of(state, t)?;
+                    if !can_attack(stores, role, guns, prey)
+                        || !prey_alive(state, t, prey, None)
+                        || !holds(state, id, t)
+                    {
+                        return None;
+                    }
+                    let to = state.bodies[t.index()].position - me;
+                    let d = if prey == Prey::Aircraft {
+                        to.length()
+                    } else {
+                        horizontal(to)
+                    };
+                    let rank = preference(role, prey, role_of(state, t));
+                    (d <= ENGAGE_RANGE).then_some((t, rank, d))
                 })
-                .filter(|t| holds(state, id, *t))
-                .filter(|t| attackable(state, *t, None))
-                .map(|t| (t, horizontal(state.bodies[t.index()].position - me)))
-                .filter(|(_, d)| *d <= ENGAGE_RANGE)
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            if let Some((t, _)) = best {
+                .min_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)));
+            if let Some((t, _, _)) = best {
                 let tb = state.bodies[t.index()];
                 let r = &mut state.air.rows[i];
                 r.mode = AirMode::Attack;
@@ -760,18 +894,20 @@ fn think(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
                 announce(state, id, t, false, events);
             }
             let row = &state.air.rows[i];
-            let lost = t.is_none_or(|t| {
-                !attackable(state, t, Some(row.shallow_at))
+            let prey = t.and_then(|t| prey_of(state, t));
+            let lost = t.zip(prey).is_none_or(|(t, prey)| {
+                !prey_alive(state, t, prey, Some(row.shallow_at))
                     || (!holds(state, id, t) && (tick.0 - row.datum_at.0) as f64 * DT > LOST_TIME)
             });
-            let spent = row.stores.is_empty();
+            let spent = prey.is_none_or(|prey| !can_attack(&row.stores, role, guns, prey));
             if lost || spent {
                 let r = &mut state.air.rows[i];
                 r.target = None;
-                r.mode = if r.stores.is_empty() {
-                    AirMode::Return
-                } else {
+                r.phase = AttackPhase::Approach;
+                r.mode = if armed {
                     AirMode::Patrol
+                } else {
+                    AirMode::Return
                 };
             }
         }
@@ -788,6 +924,32 @@ fn think(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
             r.mode = AirMode::Return;
             r.target = None;
         }
+    }
+}
+
+/// An aircraft holding hostile submarines (surfaced or at periscope depth: what it can
+/// see) passes the nearest to its side's escorts within [`SPOT_CALL_RANGE`]: those on
+/// patrol run to it (`asw::escort::report_sighting`). Its own attack goes on as before.
+fn report_boats(state: &mut SimState, id: UnitId) {
+    let i = id.index();
+    let me = state.bodies[i].position;
+    let side = state.units[i].side;
+    let nearest = state
+        .ids()
+        .filter(|&t| {
+            let u = &state.units[t.index()];
+            u.alive && u.kind == UnitKind::Submarine && hostile(side, u.side)
+        })
+        .filter(|&t| holds(state, id, t))
+        .map(|t| {
+            (
+                state.bodies[t.index()].position,
+                horizontal(state.bodies[t.index()].position - me),
+            )
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((at, _)) = nearest {
+        crate::asw::escort::report_sighting(state, side, at, SPOT_CALL_RANGE);
     }
 }
 
@@ -857,6 +1019,16 @@ fn goal(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) -> Goal {
             let dist = horizontal(to);
             let lead = tp + tv * (dist / body.speed.max(1.0));
             let heading_to = flight::bearing(body.position, lead);
+            if t.is_some_and(|t| state.units[t.index()].kind == UnitKind::Aircraft) {
+                // A fighter on an aircraft: lead pursuit at its height, flat out; its guns
+                // fire within reach (`guns`). No run, no stores.
+                return Goal {
+                    heading: heading_to,
+                    height: tp.y.max(p.min_height),
+                    speed: p.max_speed,
+                    bank: ATTACK_BANK,
+                };
+            }
             let error = flight::angle_to(body.heading, heading_to).abs();
             let phase = r.phase;
             let attack = Goal {
@@ -867,8 +1039,11 @@ fn goal(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) -> Goal {
             };
             match phase {
                 AttackPhase::Approach => {
+                    let usable = t
+                        .and_then(|t| prey_of(state, t))
+                        .is_some_and(|prey| usable_stores(&r.stores, prey) > 0);
                     if dist <= RUN_IN {
-                        if error <= 30f64.to_radians() && !r.stores.is_empty() {
+                        if error <= 30f64.to_radians() && usable {
                             start_run(state, id);
                         } else if error > 60f64.to_radians() {
                             state.air.rows[i].phase = AttackPhase::Breakaway;
@@ -904,8 +1079,14 @@ fn patrol_goal(state: &mut SimState, id: UnitId) -> Goal {
     let body = state.bodies[i];
     let seed = state.seed;
     let tick = state.tick;
-    // A boat's radar heard (`sensors::intercept`): fly to it.
-    if let Some(p) = state.sensors.intercept.heading_point(id) {
+    // A boat's radar heard (`sensors::intercept`), else, for a carrier's aircraft, the
+    // datum its group's escorts hunt: fly to it.
+    if let Some(p) = state
+        .sensors
+        .intercept
+        .heading_point(id)
+        .or_else(|| group_datum(state, id))
+    {
         let r = &state.air.rows[i];
         return Goal {
             heading: flight::bearing(body.position, p),
@@ -979,10 +1160,36 @@ fn patrol_goal(state: &mut SimState, id: UnitId) -> Goal {
     }
 }
 
+/// A carrier's aircraft (its carrier afloat): the datum of the nearest escort of its side
+/// hunting (not on patrol) within [`GROUP_RANGE`] of the carrier, so the aircraft searches
+/// where the escorts hunt (it attacks what it then finds as on any patrol).
+fn group_datum(state: &SimState, id: UnitId) -> Option<DVec3> {
+    let c = state.air.carrier(id)?;
+    let carrier = state.units.get(c.index())?;
+    if !carrier.alive || carrier.removed {
+        return None;
+    }
+    let side = state.units[id.index()].side;
+    let at = state.bodies[c.index()].position;
+    state
+        .ids()
+        .filter(|&e| state.units[e.index()].side == side && e != c)
+        .filter_map(|e| state.asw.escort(e))
+        .filter(|v| v.mode != crate::asw::EscortMode::Patrol)
+        .map(|v| (v.datum, horizontal(v.datum - at)))
+        .filter(|(_, d)| *d <= GROUP_RANGE)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(p, _)| p)
+}
+
 /// Starts a run: the stick size and this run's aiming errors.
 fn start_run(state: &mut SimState, id: UnitId) {
     let i = id.index();
     let h = state.bodies[i].position.y.max(1.0);
+    let usable = state.air.rows[i]
+        .target
+        .and_then(|t| prey_of(state, t))
+        .map_or(0, |prey| usable_stores(&state.air.rows[i].stores, prey));
     let seed = state.seed;
     let tick = state.tick;
     let u = |salt: u64| unit_random(seed, tick, id, Stream::BombRun.salt() + salt);
@@ -992,7 +1199,7 @@ fn start_run(state: &mut SimState, id: UnitId) {
     r.phase = AttackPhase::Run;
     r.run = Run {
         released: 0,
-        stick: r.stores.len().min(STICK),
+        stick: usable.min(STICK),
         along_error: along,
         cross_error: cross,
         next: 0.0,
@@ -1044,8 +1251,15 @@ fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     if !released_now {
         return;
     }
+    // A ship takes bombs only (depth charges stay aboard for a boat).
+    let on_ship = state.units[t.index()].kind == UnitKind::Ship;
     let r = &mut state.air.rows[i];
-    let Some(store) = r.stores.pop() else {
+    let pick = if on_ship {
+        r.stores.iter().rposition(|s| s.contact_fuse)
+    } else {
+        r.stores.len().checked_sub(1)
+    };
+    let Some(store) = pick.map(|k| r.stores.remove(k)) else {
         r.phase = AttackPhase::Breakaway;
         return;
     };

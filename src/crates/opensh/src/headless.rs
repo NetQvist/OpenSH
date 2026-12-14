@@ -264,6 +264,11 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         {
             view.look_towards(t.tdc.bearing, boat.heading);
         }
+        // A gun the player lays (`gun … lay` in the script): the view shows where it points.
+        if let Some(p) = snap.player.as_ref() {
+            let stations = opensh_sim::guns::station_views(&session.state, p.id);
+            crate::gun_hand::look_at_hand(&mut view, &stations);
+        }
         session.attack.book.prepare(&vfs);
         // Wake strips of classes whose first unit spawned during the run.
         session.effects.stream_hull_strips(&vfs, &snap.units);
@@ -447,6 +452,7 @@ fn screenshot(
     opensh_app::foam::apply(vfs, &mut renderer)?;
     opensh_app::funnel_smoke::apply(vfs, &mut renderer);
     opensh_app::splash::apply(vfs, &mut renderer);
+    opensh_app::prop_wash::apply(vfs, &mut renderer);
     let snap = Snapshot::capture(&session.state);
     let mut world = World::new(&mut renderer, session.info.date_yyyymmdd())?;
     world.set_player_fit(crate::world::fitted::PlayerFit::of(vfs, &session.state));

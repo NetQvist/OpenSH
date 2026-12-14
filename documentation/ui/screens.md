@@ -129,7 +129,8 @@ profile's name). `CareerOffice` (`career menu`: calendar date and weekday, the c
 panel with the data's labels (strings 200, 14, 49, 51, 15), rank (strings 170+), renown,
 boat, flotilla; Mission → the next orders' `PatrolStartPage`, Logs → `LogsDesk` (`Page
 logs`: Patrol → `PatrolHistory` (`Page_patrolHist`: patrols list and the report from
-strings 140/141/143); Career, Transfer, PersonalFiles, UboatAcces, Awards → the career
+strings 140/141/143; every set's page has only these, its backdrop and the back
+button: no chart, markers or routes); Career, Transfer, PersonalFiles, UboatAcces, Awards → the career
 pages below), Options → `SettingsMenu` (`Page settings menu`: Video, Sound), Return →
 the main menu (`Nav::Root`), UBoat → `Dockyard`, Crew → `BarracksPage`; without a save
 path or a desk the pages are shown as laid out).
@@ -190,7 +191,12 @@ text) and carries out BUY, the barracks orders and TRANSFER, writing the save. S
   it; a click on a row chooses the man. The chosen man's file at the right (name, rank,
   experience, patrols, value, qualifications, the line "Was wounded on last patrol" (1766,
   `ManView::wounded_last_patrol`); empty with nobody chosen,
-  observed); Enlist works on a chosen recruit, Dismiss on a chosen man, both greyed
+  observed) with his picture from the page's own items: an officer's photograph
+  (`0x2707_0001`, the top 64 × 80 of his `Off0<a><b>` face), a petty officer's or a
+  sailor's large figure (`0x2750_0001`, `petsea00`: cell 0 the brown jacket, 1 the grey
+  leathers; no set has faces for them) with his rank board (`0x2708_0001` for the first three
+  grades, `0x2755_0001` from the fourth, as the list rows split them; the boards lie under
+  the photograph's place, so an officer's file shows none; *ours*, not observed); Enlist works on a chosen recruit, Dismiss on a chosen man, both greyed
   otherwise. Awards opens the awards mode (Escape or Awards again closes it): the tabs
   Promotions / Medals / Qualifications (radios 1750..1752) with their pictures; the medal
   choices (strings 330..338, the desk's `MedalView::choice`, the wound badge 338 for a man
@@ -200,12 +206,16 @@ text) and carries out BUY, the barracks orders and TRANSFER, writing the save. S
   refusals with the data's strings, 1761 when no medal is chosen).
 - `LogPageScreen`: career history (`Page_CareerHist` `History`: the captain's log as
   `LogLine`s: the date in the data's style and `Word`s, menu strings with their
-  arguments), awards (`Page_Awards` `M1..M6` shown for the decorations held), aces
+  arguments), awards (`Page_Awards`: by the pictures the layout crops from `insigne.tga`,
+  `M4` the Iron Cross second class, `M5` first class, `M6` the Knight's Cross with the
+  highest of its five grades held as its picture; `M1..M3`, the U-boat war badge, the front
+  clasp and the German Cross, are no decorations of the captain's and stay hidden), aces
   (`Page_UboatAces` `FirstScroll` names, `Values(Tones)` tonnage, the captain among them),
   personnel files (`Page_PersFiles` `Files`, one man of the boat per page, Prev/Next:
   CREWMAN DESCRIPTION 1977, NAME & RANK 1978, experience, patrols, Qualifications 230,
   Medals 1751, Resilience / Morale / Endurance 1982 / 1980 / 1981 with his medals'
-  bonuses; an officer's photograph, `Off0<a><b>`'s face, at the file's top right on the
+  bonuses; an officer's photograph, `Off0<a><b>`'s face, a petty officer's or a sailor's
+  large figure (the barracks file's `0x2750_0001` materials), at the file's top right on the
   page's `Sel` item, the page having no picture item; *ours*) and transfer
   (`Page_Transfer`: the current and the active flotillas on `FT1..FT8`, the refusal in
   `Status<n>`, Transfer asks, the answer in `Scroll`).

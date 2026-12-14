@@ -428,3 +428,130 @@ fn real_world_environment_colours() {
         }
     }
 }
+
+/// The data's sky in every set: `EnvSim.Sky[]` (sun size and picture tile by sun height),
+/// the sun quad and texture, the haze band, the cloud layers and each region's sky dome
+/// (`notes/formats/env.md`, "Sky scene", "Sky dome"; `documentation/rendering/sky.md`).
+#[test]
+#[ignore]
+fn real_world_sky_data() {
+    use opensh_world::{SkyDome, SkyScene};
+    for (label, vfs) in data_sets() {
+        let s = SkyScene::load(&vfs).expect("sky scene");
+        assert!(s.keys.len() >= 10, "[{label}] {} sky keys", s.keys.len());
+        assert!(
+            s.keys
+                .windows(2)
+                .all(|w| w[0].sun_altitude_deg <= w[1].sun_altitude_deg),
+            "[{label}] keys sorted"
+        );
+        let max_tile = s
+            .keys
+            .iter()
+            .filter_map(|k| k.texture)
+            .max()
+            .expect("tiles");
+        assert!((5..8).contains(&max_tile), "[{label}] max tile {max_tile}");
+        assert!(
+            s.sun_radius > 900.0,
+            "[{label}] sun radius {}",
+            s.sun_radius
+        );
+        assert!(
+            s.sun_quad_half > 30.0,
+            "[{label}] sun quad {}",
+            s.sun_quad_half
+        );
+        let sun = s.sun_texture.as_ref().expect("sun texture");
+        assert!(sun.width >= 16, "[{label}] sun texture");
+        assert!(s.camera[1] >= 1000.0, "[{label}] far {:?}", s.camera);
+        assert_eq!(s.halo_fade_deg, (0.0, -1.0), "[{label}] halo fade");
+        // The haze band: opaque at the horizon, gone a few degrees up.
+        assert!(
+            s.band_alpha(0.0) > 0.95,
+            "[{label}] band {:?}",
+            s.horizon_band
+        );
+        assert!(
+            (1.0..8.0).contains(&s.band_top_deg()),
+            "[{label}] band top {:?}",
+            s.horizon_band
+        );
+        assert_eq!(s.band_alpha(s.band_top_deg() + 0.1), 0.0);
+        let c = &s.clouds;
+        assert_eq!(
+            c.textures.len(),
+            3,
+            "[{label}] cloud textures {:?}",
+            c.textures
+        );
+        assert_eq!(c.scene_parameters.len(), 3, "[{label}]");
+        assert!(!c.transition_texture.is_empty(), "[{label}]");
+        let repeat = c.repeat_units().expect("cloud repeat");
+        assert!(
+            (300.0..10_000.0).contains(&repeat),
+            "[{label}] cloud repeat {repeat}"
+        );
+        println!(
+            "[{label}] sun radius {} quad ±{} far {:?} halo fade {:?}/{:?}; band {:?}",
+            s.sun_radius,
+            s.sun_quad_half,
+            s.camera,
+            s.halo_fade_deg,
+            s.halo_reflection_fade_deg,
+            s.horizon_band
+        );
+        for alt in [
+            90.0, 45.0, 20.0, 10.0, 4.0, 1.0, 0.0, -2.0, -6.0, -9.0, -15.0, -30.0,
+        ] {
+            let size = s.sun_relative_size(alt);
+            let half = s.sun_half_angle(alt).expect("sun angle").to_degrees();
+            println!(
+                "[{label}] sun {alt:6.1}°: size {size:.3} (half {half:.2}°), tiles {:?}, halo {:.2}",
+                s.sky_tiles(alt),
+                s.halo_strength(alt)
+            );
+        }
+        println!(
+            "[{label}] clouds: textures {:?} transition {} tiling {} repeat {repeat:.0} units, \
+             sun light scale {}, weather {} -> {}, scene parameters {:?}",
+            c.textures,
+            c.transition_texture,
+            c.tiling,
+            c.sun_light_scale,
+            c.current,
+            c.change_to,
+            c.scene_parameters
+        );
+        for region in [
+            SeaRegion::Atlantic,
+            SeaRegion::Mediterranean,
+            SeaRegion::Arctic,
+        ] {
+            let d = SkyDome::load(&vfs, region, max_tile).expect("sky dome");
+            assert_eq!((d.columns, d.rows), (4, 2), "[{label}] {region:?} grid");
+            assert!(d.rings.len() >= 10, "[{label}] {region:?} rings");
+            // Zenith in the tile's middle, the horizon near its rim.
+            assert!(d.ring_radius(90.0) < 0.01, "[{label}] {region:?}");
+            let rim = d.ring_radius(0.0);
+            assert!((0.4..0.5).contains(&rim), "[{label}] {region:?} rim {rim}");
+            // The day tile is brighter towards the sun than away from it at 10° up.
+            let toward = d.sample(4, 10.0, 0.0);
+            let away = d.sample(4, 10.0, std::f32::consts::PI);
+            let lum = |c: [f32; 4]| c[0] + c[1] + c[2];
+            assert!(lum(toward) > lum(away), "[{label}] {region:?} sun side");
+            println!(
+                "[{label}] {region:?} dome {}x{} tiles {}x{}, rings {}, azimuth sign {}, rim {rim:.3}; \
+                 tile 4 at 10° toward/away {:?} / {:?}",
+                d.picture.width,
+                d.picture.height,
+                d.columns,
+                d.rows,
+                d.rings.len(),
+                d.azimuth_sign,
+                toward.map(|c| (c * 255.0).round()),
+                away.map(|c| (c * 255.0).round())
+            );
+        }
+    }
+}

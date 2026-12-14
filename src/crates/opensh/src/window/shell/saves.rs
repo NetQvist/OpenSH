@@ -47,6 +47,7 @@ impl Shell {
             .game
             .as_ref()
             .ok_or_else(|| "no game running".to_string())?;
+        let t = Instant::now();
         let (tx, rx) = mpsc::channel();
         game.link.sim.send(SimControl::Capture {
             anywhere: self.args.save_anywhere,
@@ -56,11 +57,15 @@ impl Shell {
             .recv_timeout(Duration::from_secs(10))
             .map_err(|_| "the simulation did not answer".to_string())?
             .map_err(|e| e.to_string())?;
+        crate::bench::time("save capture", t.elapsed());
+        let t = Instant::now();
         game.save_parts(&mut body);
         let profile = crate::campaign::career::save_profile(&self.vfs);
         let text = crate::saves::compose(&source, "", &body, &profile);
+        crate::bench::time("save compose", t.elapsed());
         let path = crate::saves::save_path(&dir, name);
-        crate::saves::write(&path, &text).map_err(|e| format!("{e:#}"))?;
+        crate::bench::timed("save write", || crate::saves::write(&path, &text))
+            .map_err(|e| format!("{e:#}"))?;
         Ok(path)
     }
 
@@ -78,20 +83,21 @@ impl Shell {
         /// The load error (menu string).
         const LOAD_ERROR: u32 = 3026;
         let profile = crate::campaign::career::save_profile(&self.vfs);
-        let file = match crate::saves::read(path, &profile) {
-            Ok(f) => f,
-            Err(e) => {
-                tracing::warn!("{e:#}");
-                let text = format!("{} {e:#}", self.menu_string(LOAD_ERROR));
-                if let Some(g) = self.game.as_mut()
-                    && let Some(tick) = g.link.latest().map(|s| s.tick)
-                {
-                    g.log.push(tick, text);
-                    g.hud.dirty = true;
+        let file =
+            match crate::bench::timed("save file read", || crate::saves::read(path, &profile)) {
+                Ok(f) => f,
+                Err(e) => {
+                    tracing::warn!("{e:#}");
+                    let text = format!("{} {e:#}", self.menu_string(LOAD_ERROR));
+                    if let Some(g) = self.game.as_mut()
+                        && let Some(tick) = g.link.latest().map(|s| s.tick)
+                    {
+                        g.log.push(tick, text);
+                        g.hud.dirty = true;
+                    }
+                    return;
                 }
-                return;
-            }
-        };
+            };
         let mut parts = opensh_save::SaveDoc::new();
         for s in file.doc.sections() {
             if s.name.starts_with("game ") {

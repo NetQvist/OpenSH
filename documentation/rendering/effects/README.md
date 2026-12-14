@@ -30,12 +30,15 @@ renderer.set_effects(Some(&EffectsFrame {
   zero between 58 and 90 s, points older than 90 s dropped (`BUBBLE_LIFETIME`,
   `BUBBLE_DECAY`, *open values*; were 180 s and 45 s: the track stood for minutes in play);
   the game gives every torpedo 0.2 (the data's bubble emitter is the same for all types),
-  plus `strip: Option<WakeStrip { half_width, time }>`: the thin white surface strip of a
-  steam torpedo, from its model's wake strip in the data (stock 5 s, OAE 7 s, GWX 30 s,
-  half width 0.15 m; electric types have none, `notes/content/units/weapon-models.md`). The strip
-  is packed as its own wake entry (kind 3) along the young part of the same curve, half
-  width constant, intensity `laid·(1 − a/time)^1.3` (`laid` fading in between 0.2 and 5 m/s,
-  the data's `GlobalTransparency` read as m/s, so a spent, stopped torpedo lays none); the
+  plus `strip: Option<WakeStrip { half_width, time, opacity }>`: the white surface strip
+  of a steam torpedo, from its model's wake strip in the data (stock 5 s, OAE 7 s, GWX
+  30 s, half width 0.15 in the data's 10 m units, 1.5 m; laid while the torpedo runs
+  within the strip's height band, 0 to 100 m deep, so at any running depth; electric
+  types have none, `notes/content/units/weapon-models.md`). The strip is packed as its own
+  wake entry (kind 3) along the young part of the same curve, half width constant,
+  intensity `laid·(1 − a/time)^1.3` (`laid` fading in between the data's opacity speeds,
+  `GlobalTransparency` 0.2 and 5 in 10 m/s: a torpedo at 30–44 kn lays a third to half
+  of full white, a faint line; a spent, stopped torpedo lays none); the
   shader widens a line thinner than 0.6 pixel footprints to that and dims it by as much
   (no flicker, no gaps).
   `heading` is compass radians (0 = −Z = north, ADR 0014). `trail` = recent hull-centre

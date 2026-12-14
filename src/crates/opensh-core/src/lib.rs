@@ -11,12 +11,14 @@
 //! | [`visibility`] | Visibility at sea level from the mission's fog, precipitation and wind |
 //! | [`parallel`] | Work spread over the cores, results in a fixed order |
 //! | [`sea_scale`] | The sea's height scale by position (weather fronts), on a world lattice |
+//! | [`quiet`] | Quiet mode for automated runs (`OPENSH_QUIET`): no visible window, no sound |
 
 pub mod angle;
 pub mod astro;
 pub mod calendar;
 pub mod coords;
 pub mod parallel;
+pub mod quiet;
 pub mod rng;
 pub mod sea_scale;
 pub mod units;

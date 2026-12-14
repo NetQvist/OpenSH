@@ -117,7 +117,8 @@ pub const NEGATIVE_BLOW_TIME: f64 = 10.0;
 /// game (2026-12-12; `notes/observed/handling/diving.md`, "Crash dives from speed"): a VIIC from
 /// 16 kn at 5, 6, 8, 14, 25, 36 m every 10 s, from 13 kn 5, 5, 5, 6, 7, 9, 14 m every 5 s,
 /// a IXC from 18 kn 5 ... 10 m for 35 s then 12, 14, 17, 22 m, a IIA from 13 kn 4 ... 7 m for
-/// 30 s then 11, 15 m (with [`super::dive::DIESEL_CHANGEOVER`] and
+/// 30 s then 11, 15 m (fitted with the diesels stopping 10 s after the order, before
+/// [`super::dive::step_changeover`], and
 /// [`super::dive::PLANE_DRAG`]; 2026-12-14, was 4.29 s fitted to one crash dive 65 s after
 /// surfacing, `notes/observed/handling/diving.md`, whose tanks were not yet blown dry: the
 /// gauge read 6 m, not the 5 m of a fresh surfaced boat). Close to the observer's reading of

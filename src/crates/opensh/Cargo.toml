@@ -27,6 +27,7 @@ opensh-vfs.workspace = true
 opensh-world.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+profiling = { workspace = true, optional = true, features = ["profile-with-tracing"] }
 winit.workspace = true
 
 [dev-dependencies]
@@ -37,6 +38,9 @@ opensh-assets = { workspace = true, features = ["test-util"] }
 # Counting global allocator: live heap bytes by subsystem in the memory reports
 # (`documentation/architecture.md`, "Memory").
 memtrack = []
+# wgpu's own work per frame in the performance log (`documentation/rendering/frame-cost.md`,
+# "Measuring"): its profiling scopes become `tracing` spans, counted by `perf::spans`.
+spans = ["dep:profiling"]
 
 [lints]
 workspace = true

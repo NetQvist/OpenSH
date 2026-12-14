@@ -47,11 +47,52 @@ profile around 25 km).
   close to the v1 default. A clear sky is physically much darker than sunlit surfaces (the
   shaded side of a hull gets ≈ 5–20 % of the sunlit side); auto-exposure ("Exposure")
   brightens such views, `--exposure` in the viewer multiplies on top.
-- **Not yet**: aerial perspective on geometry in clear weather (the weather's haze stands in),
+- **Not yet**: the sea's reflection of the data's picture (the dome's `reflex_*` texture;
+  the sea still reflects the model's sky), aerial perspective on geometry in clear weather (the weather's haze stands in),
   a sky-view table for a cheaper per-pixel cost on weak GPUs (the cheap path today is
   `Background::Color`). Clouds, fog, moon and stars: "Weather and night". The sun position
   from date, time and place comes from `opensh-core::astro` (the viewer's `--clock`; the
   game from the simulation, ADR 0009).
+
+## Sky from the data
+
+With the data's pictures set (`Renderer::set_sky_images`, `opensh_render::data_sky`; the
+game: `opensh_app::sky_data`, `MissionSky` in `opensh::sky`) the sky pass draws the data
+set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
+
+- **Picture**: the sea region's sky dome picture (`SkyColors_*.dat`), two tiles blended by
+  the sun's altitude through the sky scene's `EnvSim.Sky[]` keys (keys without a tile are
+  passed over), mapped as the dome's fisheye (its ring table: elevation → distance from
+  the tile's middle) and turned so the tiles' sun-side lobe faces the sun's azimuth. Its
+  alpha lets the stars and moon through (the night tile is 0.21 opaque).
+- **Haze band**: the sky scene's `fog` mesh and texture give the band's opacity by
+  elevation (stock opaque at the horizon, 0.43 at 0.6°, gone at 2.6°), drawn in the colour
+  tables' `FogColor` by sun height and weather type.
+- **Brightness**: the data's colours are display colours; the band is drawn at the
+  luminance of the haze the sea fades into at the horizon (the fog's light, `weather.rs`
+  `sky_horizon`; with no weather the clear sky 1.5° up and the night glows) and the
+  picture in proportion
+  (`data_sky::horizon_scale`; the band colour's luminance floored at 2·10⁻³ for the night
+  tables' near-black). So exposure, fog and the sea's reflection keep their calibration.
+- **Sun**: the sky scene's `Sun` quad and texture (`sun_b.tga`'s alpha) at
+  `atan(half edge × SunRelativeSize / SunRadius)` by sun altitude (stock 1.42° half-size by
+  day, 2.37° at 4°; OAE 0.34° by day, 0.92° at the horizon; GWX 0.83°), in `SunColor` at
+  `SUN_DISC_GAIN` 12 × the horizon (*our choice*: clipped white, as observed). The model's
+  disc is not drawn.
+- **Halo and glare** (`pass/glare.rs`, `shaders/glare.wgsl`): `data/Misc/sunhalo.tga` as a
+  sprite round the sun (half-size `HALO_SIZE` 6.5 sun quads, *fit to the observation*: disc
+  about 80 px, halo 400–600 px at 1920 px) in `SunHaloColor` × `HALO_GAIN` 6 (*fit*: the data's colours are display colours added near white; at 1 the halo vanished in the bright sky) × the data's halo fade (full
+  at the sun's 0°, gone at −1°) × the deck's mean sun transmittance, added to the HDR image
+  after the particles. The vertex shader reads the scene depth at 13 points over the sun's
+  disc: the halo shows by the share nothing covers, so a hull, mast or the sea's horizon in
+  front of the sun takes it away whole; the disc itself is hidden per pixel.
+- **Clouds, fog**: the cloud deck is drawn over the picture as before (`weather.md`) and
+  fades into the fog towards the horizon by the deck's cover (the data's clouds fog ends
+  lie inside the cloud dome); the picture itself gets fog only in rain or snow (the data's sky fog ends lie beyond the far
+  distance; the original's sky is the same in fog as clear).
+- Below the horizon without an ocean the model's ground stays; under water nothing changes.
+
+Without the pictures (the viewer without data, tests) the model's sky is drawn.
 
 MSAA 4x is used when the adapter supports it for `Rgba16Float` and `Depth32Float`, else 1x
 with a warning (`RendererOptions::msaa_samples`). Samplers: trilinear, 16× anisotropic.

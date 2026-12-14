@@ -291,8 +291,9 @@ impl CareerData {
             career.orders = None;
             return record;
         }
-        // Time in base: the boat's days (the refit), from the day after the return.
-        let days = i64::from(r.base_days(career.boat).max(1));
+        // Time in base: `NbDaysInBase` plus a day per percent of hull damage, from the
+        // return day; purchases add their days later (`Career::reschedule_departure`).
+        let days = i64::from(r.base_days().max(1) + CareerRules::repair_days(hull));
         let day0 = end.0.div_euclid(MINUTES_PER_DAY) + days;
         let number = career.patrols.len() as u32 + 1;
         let next = CampaignTime(day0 * MINUTES_PER_DAY + departure_minute(career.seed, number));

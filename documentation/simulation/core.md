@@ -15,10 +15,10 @@ merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
 | Headings | Compass radians: 0 = north, π/2 = east; positive turn rate and rudder = to starboard. |
 | State | `SimState`: unit registry, `bodies` (kinematics), one table per system, dense by `UnitId`. Units are never removed (`alive = false`). |
 | Inputs | `Order { unit, command }`, applied at the start of the tick; AI emits the same orders. |
-| Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → collision avoidance → ramming → dive deferral for gun crews on deck (`guns::defer_dives`) → orders applied → physics → sea floor (`seabed`) → collisions → hazards (mines, nets, survivors: `hazards`) → aircraft (`air`) → weapons → guns → land defences (`land`) → ASW (depth charges, aircraft stores in the water) → damage → the fittings' reactions to hits and collisions (`fittings::react_to_events`) → sensors → TDC → crew → mission script (`mission::script`), then attention (`step.rs`; attention only reads the tick's events). |
+| Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → collision avoidance → ramming → orders applied → physics → sea floor (`seabed`) → collisions → hazards (mines, nets, survivors: `hazards`) → aircraft (`air`) → weapons → guns → land defences (`land`) → ASW (depth charges, aircraft stores in the water) → damage → the fittings' reactions to hits and collisions (`fittings::react_to_events`) → sensors → TDC → crew → mission script (`mission::script`), then attention (`step.rs`; attention only reads the tick's events). |
 | Outputs | `SimEvent`s per tick; `Snapshot::capture` for render, UI and audio. |
 | Realism | `SimState::realism` (`realism::Realism`, the 17 switches of `GameplaySettings.cfg`; default and mission default = the data's `[Normal]` preset: limited batteries, limited O2, realistic repair time, realistic sensors, dud torpedoes; stock 29 %, OAE 32 %, GWX 36 %). Set with `SimState::set_realism`: the TDC takes manual targeting, physics limited batteries (off: no drain); the rest (map contact updates, cameras, noise meter, officer assist) is for the game, shown as `PlayerView::realism`. `RealismSettings::load` gives the four presets and the percentage weights. |
-| Snapshot for the screens | `UnitView`: `launcher` (a torpedo's boat), `category` (`ShipCategory` merchant / warship / submarine / other from the class and cfg `UnitType`), hull `length` and `beam`, `shaft_rpm` (`snapshot::shaft_rpm`: signed shaft revolutions, engine throttle × the driving plant's rated `eng_rpm`, or flank knots × 28 / 8 without one, *our choice*; for the propellers). `PlayerView`: `salvo_pending`, `reserves` (bow, stern), `realism`, `answered_telegraph` (`PhysicsState::answered`: the answering needle) and `ordered_rudder` (`PhysicsState::ordered_rudder`); per tube (`TubeView`) `guidance` (`GuidanceKind` straight / FaT / LuT / acoustic), `pattern_legs` (FaT data legs), `torpedo_speed` at the TDC speed setting, `solution` (the tube's own gyro angle, run time, distance, `solution_valid()` = gyro and range within limits; from its own mouth and facing, without the salvo fan), `reload_stopped`. |
+| Snapshot for the screens | `UnitView`: `launcher` (a torpedo's boat), `category` (`ShipCategory` merchant / warship / submarine / other from the class and cfg `UnitType`), hull `length` and `beam`, `shaft_rpm` (`snapshot::shaft_rpm`: signed shaft revolutions, engine throttle × the driving plant's rated `eng_rpm`, or flank knots × 28 / 8 without one, *our choice*; for the propellers), `shaft_share` (`snapshot::shaft_share`: the throttle's magnitude, the share of the rated revolutions the screws turn at, 0 to 1; for the propeller wash). `PlayerView`: `salvo_pending`, `reserves` (bow, stern), `realism`, `answered_telegraph` (`PhysicsState::answered`: the answering needle) and `ordered_rudder` (`PhysicsState::ordered_rudder`); per tube (`TubeView`) `guidance` (`GuidanceKind` straight / FaT / LuT / acoustic), `pattern_legs` (FaT data legs), `torpedo_speed` at the TDC speed setting, `solution` (the tube's own gyro angle, run time, distance, `solution_valid()` = gyro and range within limits; from its own mouth and facing, without the salvo fan), `reload_stopped`. |
 | Randomness | Only from `SimState::seed`, mixed with tick and unit id (no global RNG, no call-order dependence). |
 | Units | SI inside the simulation (m, s, kg, rad, m/s). Knots, feet, degrees only at the data and UI edges. |
 
@@ -103,6 +103,28 @@ At 321 units one thread gives 1718–1772 µs (sensors 1179–1245). Physics is 
 largest system from 161 units on (≈ 1.9 µs per unit, linear). `stress_sim_tick_41_units`
 (stock): 249–273 → 212–263 µs per tick, sensors 72–80 → 47–54 µs; contacts gained and
 lost unchanged (1289/96).
+- **The mod packs' campaign patrols** (the career soak, `documentation/game/tests.md`,
+  "Soak"): leaving Brest, OAE and GWX run some 80 units against stock's 10, and a tick
+  took 0.65–0.72 ms on a loaded machine (stock 0.04–0.13), mostly hazards and physics.
+  *Hazards*: every hull was tested against every one of the 450–540 campaign minefields
+  and nets, each test taking the field's bounds anew (some 80 × 500 bounds a tick); now
+  the bounds are taken once a tick (one per field) and the broad phase pairs fields with
+  the hulls in reach (`hazards.md`, "Cost"). *Physics*: about 13 hulls within 3 km of the
+  boat in the harbour ride the detailed sea (2048 components, three passes per sample);
+  the hulls due a sample now go through the components together, eight stations to a pass
+  instead of three stations in four lanes each (`sea.md`): the same samples and
+  arithmetic, a pass per hull 125 → 79 µs in a microbenchmark on a loaded machine. On the
+  worker pool these samples were slower on a loaded machine (0.65 against 0.23 ms in the
+  same run), so they stay on the tick's thread. Soak 1942 seed 2, four simulated hours,
+  before and after interleaved one run at a time under the bench lock (two rounds): the
+  hazards' share of a tick at 2 h 0.11–0.22 → below 0.02 ms in every pair; the whole tick
+  OAE 0.43 (one disturbed run 2.63) → 0.31–0.46 ms, GWX 0.38–0.60 → 0.26–0.30 ms; wall
+  seconds per simulated hour (median) OAE 33.3 (62.3) → 27.0–35.7, GWX 37.7–48.3 →
+  21.8–30.7. Runs of one build differ by up to 1.8× even so: the physics gain lies within
+  that spread, the hazards gain does not. (Earlier side by side on a loaded machine:
+  OAE 49.7–53.4 → 33.8–36.9, GWX 38.9–51.4 → 22.3–33.5.) The traces of the pilot (every
+  10 s), the round trips and the summaries are identical to the build before, a patrol
+  lost to mines included.
 - **Per-tick allocations:** the systems' per-unit lists (visual and acoustic terms, the
   tick's orders, the warning receivers' emitters, a torpedo's targets, the shells landing,
   a convoy's members on station, the AI's evasions and runners, the alarm's ships and

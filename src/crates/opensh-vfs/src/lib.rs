@@ -106,7 +106,9 @@ impl Vfs {
         }
         let index = self.roots.len();
         let mut found = Vec::new();
+        let started = std::time::Instant::now();
         walk(&root, &root, &mut found)?;
+        stats::indexed(started.elapsed());
         // Deterministic order, so that names differing only in case (possible on
         // case-sensitive file systems) resolve the same way every time.
         found.sort_by(|a, b| a.0.cmp(&b.0));
@@ -194,10 +196,12 @@ impl Vfs {
         let entry = self
             .entry(path)
             .ok_or_else(|| VfsError::NotFound(path.to_string()))?;
-        fs::read(&entry.real).map_err(|source| VfsError::Io {
+        let bytes = fs::read(&entry.real).map_err(|source| VfsError::Io {
             path: entry.real.clone(),
             source,
-        })
+        })?;
+        stats::read(&entry.path, bytes.len());
+        Ok(bytes)
     }
 
     /// All visible files, sorted by normalised virtual path.
@@ -251,6 +255,99 @@ pub fn extension_of(path: &str) -> String {
     match name.rfind('.') {
         Some(i) if i + 1 < name.len() => name[i + 1..].to_lowercase(),
         _ => String::new(),
+    }
+}
+
+/// Counters of the process's data access, for the load benchmark (`opensh::bench`,
+/// `documentation/game/load-benchmark.md`): root indexes (each [`Vfs::new`] walks its roots'
+/// folders) and whole-file reads through [`Vfs::read`]; with [`stats::enable_per_file`]
+/// also the reads per file, to find files read more than once. Off, a read costs two
+/// relaxed atomic adds.
+pub mod stats {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::time::Duration;
+
+    static INDEXES: AtomicU64 = AtomicU64::new(0);
+    static INDEX_NS: AtomicU64 = AtomicU64::new(0);
+    static READS: AtomicU64 = AtomicU64::new(0);
+    static READ_BYTES: AtomicU64 = AtomicU64::new(0);
+    static PER_FILE: AtomicBool = AtomicBool::new(false);
+    static FILES: Mutex<Option<HashMap<String, (u32, u64)>>> = Mutex::new(None);
+
+    /// The counters at one moment.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct Stats {
+        /// Data roots indexed (folder walks) and their time.
+        pub indexes: u64,
+        pub index_time: Duration,
+        /// Whole files read and their bytes.
+        pub reads: u64,
+        pub read_bytes: u64,
+    }
+
+    /// The counters now.
+    pub fn now() -> Stats {
+        Stats {
+            indexes: INDEXES.load(Ordering::Relaxed),
+            index_time: Duration::from_nanos(INDEX_NS.load(Ordering::Relaxed)),
+            reads: READS.load(Ordering::Relaxed),
+            read_bytes: READ_BYTES.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Counts the reads per file from now on ([`repeats`]).
+    pub fn enable_per_file() {
+        PER_FILE.store(true, Ordering::Relaxed);
+    }
+
+    /// Files read more than once since [`enable_per_file`]: path, reads, bytes per read;
+    /// the most bytes read again first. The counts start again.
+    pub fn repeats() -> Vec<(String, u32, u64)> {
+        let map = FILES.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let mut v: Vec<_> = map
+            .into_iter()
+            .flatten()
+            .filter(|(_, (n, _))| *n > 1)
+            .map(|(p, (n, b))| (p, n, b))
+            .collect();
+        v.sort_by(|a, b| {
+            (u64::from(b.1 - 1) * b.2)
+                .cmp(&(u64::from(a.1 - 1) * a.2))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        v
+    }
+
+    pub(super) fn indexed(d: Duration) {
+        INDEXES.fetch_add(1, Ordering::Relaxed);
+        INDEX_NS.fetch_add(d.as_nanos() as u64, Ordering::Relaxed);
+    }
+
+    pub(super) fn read(path: &str, bytes: usize) {
+        READS.fetch_add(1, Ordering::Relaxed);
+        READ_BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+        if PER_FILE.load(Ordering::Relaxed) {
+            // `OPENSH_VFS_TRACE=<part of a path>`: who reads it (a stack per read).
+            if let Some(t) = std::env::var_os("OPENSH_VFS_TRACE")
+                && path
+                    .to_ascii_lowercase()
+                    .contains(&t.to_string_lossy().to_ascii_lowercase())
+            {
+                eprintln!(
+                    "vfs read {path}:\n{}",
+                    std::backtrace::Backtrace::force_capture()
+                );
+            }
+            let mut map = FILES.lock().unwrap_or_else(|e| e.into_inner());
+            let e = map
+                .get_or_insert_with(HashMap::new)
+                .entry(path.to_string())
+                .or_default();
+            e.0 += 1;
+            e.1 = bytes as u64;
+        }
     }
 }
 

@@ -7,8 +7,7 @@
 //! `.eqp` links into the gun library, aircraft from their own `.sim`. AI units fire at
 //! will; the player's boat holds fire until ordered ([`GunCommand`]). A boat's guns work
 //! only surfaced, manned (crew compartments deck gun / flak) and below the rough-sea limit;
-//! a dive order with gun crews on deck waits for them to clear the deck
-//! ([`defer_dives`]).
+//! nothing holds a dive: the crews go below when she goes under (`crew`).
 //!
 //! AI guns lay by the data's `Sim.cfg` `[AI Cannons]` / `[AI AA guns]` ([`AiGunnery`]):
 //! a bearing error up to `Max error angle` (scaled by the crew's `CrewRating`), a pause of
@@ -23,9 +22,9 @@
 pub mod ballistics;
 mod constants;
 pub mod data;
-mod dives;
 mod firing;
 pub mod fitted;
+mod hand;
 pub mod manning;
 mod save;
 mod shells;
@@ -43,8 +42,8 @@ pub use data::{AmmoDamage, AmmoKind, GunLibrary, GunParams, GunRole};
 pub use manning::{StormLimit, deck_too_rough, guns_too_rough, storm_limit};
 
 pub use constants::*;
-pub use dives::*;
 pub use firing::*;
+pub use hand::{GunLay, MountPose, TRIGGER_HOLD, train_towards};
 pub(crate) use shells::ShellScratch;
 use shells::*;
 use sites::*;
@@ -178,6 +177,21 @@ pub enum GunCommand {
         station: GunStation,
         /// The kind (ignored if the magazine has none).
         ammo: AmmoKind,
+    },
+    /// The player lays one of the station's mounts himself (`Some`, the gun station's hand
+    /// laying, [`hand`]): its crew stops choosing targets and firing; `None` gives it back
+    /// to the crew.
+    Lay {
+        /// Which station.
+        station: GunStation,
+        /// Where the player lays it.
+        lay: Option<GunLay>,
+    },
+    /// The player pulls the trigger of the mount he lays (held for [`TRIGGER_HOLD`]; the
+    /// data's `Fire_gun`). Nothing without [`GunCommand::Lay`].
+    Fire {
+        /// Which station.
+        station: GunStation,
     },
 }
 
@@ -380,8 +394,8 @@ struct Row {
     air: AirPriority,
     /// Manned flags of a unit without a crew model (the player's boat in tests).
     manned: [bool; 2],
-    /// A dive waiting for the gun crews to get below: when, and the orders.
-    clearing: Option<(Tick, Vec<Command>)>,
+    /// The player's hand on a mount of the station ([`hand`]; not saved).
+    hand: [Option<hand::Hand>; 2],
     player: bool,
     /// The boat's storm limit (`StormConditions`), read by [`equip`].
     storm: Option<StormLimit>,
@@ -520,12 +534,6 @@ impl GunState {
             .map_or(FireMode::Hold, |r| r.mode[station.index()])
     }
 
-    /// Whether a dive waits for the gun crews (seconds left).
-    pub fn clearing(&self, id: UnitId, now: Tick) -> Option<f64> {
-        let (until, _) = self.rows.get(id.index())?.clearing.as_ref()?;
-        Some(until.0.saturating_sub(now.0) as f64 * DT)
-    }
-
     /// Marks the player's boat (holds fire until ordered).
     fn set_player(&mut self, id: UnitId) {
         if let Some(r) = self.rows.get_mut(id.index())
@@ -546,7 +554,7 @@ pub struct StationView {
     pub guns: Vec<String>,
     /// Manned (crew efficiency above 0, or the manned flag without a crew).
     pub manned: bool,
-    /// Usable now (surfaced, manned, sea, deck not clearing).
+    /// Usable now (surfaced, manned, sea).
     pub ready: bool,
     /// Fire discipline.
     pub mode: FireMode,
@@ -571,6 +579,8 @@ pub struct StationView {
     pub clip: u32,
     /// Loading of the first mount's next round or clip, 0..1 (1 = loaded).
     pub loaded: f32,
+    /// The station's mounts: training, elevation, limits and whether the player lays it.
+    pub mounts: Vec<MountPose>,
 }
 
 impl Mount {
@@ -630,9 +640,11 @@ pub fn station_views(state: &SimState, id: UnitId) -> Vec<StationView> {
                 rounds,
                 firing: mounts
                     .iter()
-                    .any(|m| m.target.is_some() && state.tick.0 >= m.laid_at.0),
+                    .any(|m| m.target.is_some() && state.tick.0 >= m.laid_at.0)
+                    || row.hand[s.index()].is_some_and(|h| state.tick.0 < h.trigger.0),
                 clip,
                 loaded,
+                mounts: hand::poses(row, s),
             }
         })
         .collect()
@@ -768,6 +780,28 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         GunCommand::AirTargets { priority } => {
             if let Some(r) = state.guns.rows.get_mut(id.index()) {
                 r.air = priority;
+            }
+        }
+        GunCommand::Lay { station, lay } => {
+            if let Some(r) = state.guns.rows.get_mut(id.index()) {
+                let h = &mut r.hand[station.index()];
+                *h = lay.map(|lay| match *h {
+                    // The same mount keeps its present elevation and trigger.
+                    Some(was) if was.lay.mount == lay.mount => hand::Hand { lay, ..was },
+                    _ => hand::Hand {
+                        lay,
+                        elevation: 0.0,
+                        trigger: Tick(0),
+                    },
+                });
+            }
+        }
+        GunCommand::Fire { station } => {
+            let until = Tick(state.tick.0 + (TRIGGER_HOLD / DT).round() as u64);
+            if let Some(r) = state.guns.rows.get_mut(id.index())
+                && let Some(h) = r.hand[station.index()].as_mut()
+            {
+                h.trigger = until;
             }
         }
         GunCommand::Ammo { station, ammo } => {

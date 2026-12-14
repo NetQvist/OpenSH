@@ -271,8 +271,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             WakeKind::Bubbles {
                 visibility: 0.2,
                 strip: Some(WakeStrip {
-                    half_width: 0.15,
+                    half_width: 1.5,
                     time: 5.0,
+                    opacity: Some([2.0, 50.0]),
                 }),
             },
             &[],

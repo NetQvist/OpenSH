@@ -11,7 +11,9 @@ impl Shell {
         launch: Option<crate::menu::Launch>,
         ready: Option<Loaded>,
     ) -> Result<()> {
+        crate::bench::load_started();
         self.leave_game();
+        crate::bench::load_mark("previous game left");
         self.pending_game = None;
         // The mission's load has the worker threads to itself.
         self.modes.cancel_museum_preload();
@@ -83,7 +85,10 @@ impl Shell {
         crate::memory::with_tag(crate::memory::Tag::HUD, || {
             GameHud::load(self.vfs.roots(), &lang)
         })
-        .inspect(|_| tracing::info!("HUD loaded in {:.2?}", t.elapsed()))
+        .inspect(|_| {
+            tracing::info!("HUD loaded in {:.2?}", t.elapsed());
+            crate::bench::time("HUD", t.elapsed());
+        })
         .inspect_err(|e| tracing::warn!("{e:#}; using the text HUD instead"))
         .ok()
     }
@@ -93,6 +98,7 @@ impl Shell {
         let progress = match self.load.take() {
             Some(Load::Reading(rx, ahead)) => match rx.try_recv() {
                 Ok(loaded) => {
+                    crate::bench::load_mark("scenario read");
                     self.load = Some(Load::Ready(Box::new(loaded?)));
                     SCENARIO_SHARE
                 }
@@ -102,7 +108,7 @@ impl Shell {
                     let done = if ahead {
                         true
                     } else if self.land.is_none() {
-                        self.land_data();
+                        crate::bench::timed("land data", || self.land_data());
                         false
                     } else {
                         let lang = &self.settings.languages.text;
@@ -130,8 +136,10 @@ impl Shell {
                         _ => self.load_hud(),
                     }
                 };
+                crate::bench::load_mark("land data and HUD");
                 let mut loaded = *loaded;
                 loaded.scenario.state.set_tuning(self.tuning.clone());
+                let made = Instant::now();
                 let game = Game::new(
                     &mut self.renderer,
                     &self.vfs,
@@ -144,6 +152,8 @@ impl Shell {
                     self.orders.take(),
                     &self.settings.languages.text,
                 )?;
+                crate::bench::time("game made", made.elapsed());
+                crate::bench::load_mark("game made");
                 let mut game = game;
                 game.link.set_limits(self.limits);
                 game.spotting = crate::spotting::Spotting::new(self.settings.spotting);
@@ -168,7 +178,8 @@ impl Shell {
                         SCENARIO_SHARE + (1.0 - SCENARIO_SHARE) * p
                     }
                     None => {
-                        game.begin();
+                        crate::bench::load_mark("land in");
+                        crate::bench::timed("first sea", || game.begin());
                         game.size = self.size;
                         self.mode = Mode::Game;
                         if let Some(f) = self.front.as_mut() {

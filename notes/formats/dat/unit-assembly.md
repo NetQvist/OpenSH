@@ -195,6 +195,21 @@ model of the three sets (`opensh-assets` real-data group `real_surfaces`; stock 
   boats. Read as the hinge (Likely: a pivot at the leading part, as the propellers' hubs).
   Some mod ships put the origin far aft of the geometry or nowhere near the hull; the XXI's
   whole model lies 1.7 m to port of x = 0 and its rudder node origin on x = 0.
+- **Folded bow planes (XXI; Likely, 2026-12-14).** The XXI's bow-plane nodes (`…_FW_L
+  PLANE`, `…_FW_R PLANE`, the same in all three sets) are the only surface nodes of any
+  boat or ship of the three sets turned about the vertical (`real_surfaces` sweep): 80°
+  about +Y (port) and −Y (starboard), with the origin on the deck's edge near the stem
+  (stock y 2.2 m, OAE/GWX 0.65 m, 26.3 m / 25.1 m forward of the model origin). In
+  their own axes each plane is a flat plate across the hull (span 2.5 m outboard of the
+  origin, 0.8 m inboard; chord 0.24 m ahead of it to 0.9 m aft; 0.2 m thick), so the
+  turn lays it flat along the casing, tip aft: the folded pose. No controller, track,
+  state graph or `.sim`/`.val`/`.zon` entry of any set moves these nodes or names a fold;
+  the `.sim` lists them in `Front_diveplane.Objects` as any bow plane. Read as: the model
+  holds them folded, undoing the node's turn rigs them out (Likely). Agrees with the
+  original stock game as seen by the observer (screenshot of a dived XXI, 2026-12-14: the
+  plate stands out from the bow casing) and with the observer's account of the dive
+  (`notes/observed/handling/dive-sequence.md`: folded flat surfaced, unfold at about
+  10°/s in about 8 s, i.e. this 80°). No observation of a surfaced XXI.
 - **Counts.** Rudders found on every submarine but two mod midget boats (their rudder
   nodes have no geometry); planes on every stock boat type in every set; none on five mod
   boats (two midgets, two small coastal boats, one with a rudder node only). Ships: 49/56
@@ -203,7 +218,9 @@ model of the three sets (`opensh-assets` real-data group `real_surfaces`; stock 
 OpenSH (`opensh_assets::surfaces`): the `.sim` lists first, the node names for a kind the
 `.sim` lists none of; the hinge is vertical (rudder) or transverse (planes) through the node
 origin when it lies within the surface's forward half, else a quarter chord aft of the
-leading edge (*our choice*).
+leading edge (*our choice*). A diving plane whose node is turned at least 10° about the
+vertical (only the XXI's bow planes) is a folding plane (`PlaneFold`): the hinge is taken
+from the rigged-out pose.
 
 #### Torpedo-tube doors (Confirmed nodes and tracks, 2026-12-13)
 Each boat's unit `.sim` lists its tubes in `wpn_SubTorpedoSys.Tubes[]` ([../sim/weapons.md](../sim/weapons.md)):

@@ -278,7 +278,14 @@ compares every table after loading and again after running on. The window's part
 unit round trips (`saves::tests` for the map; `tdc_panel::tests` for the notepad with its
 clock and the panel's selection, and an older notepad without them;
 `world::crew::cues::tests` for the crew's reaction clocks). Saves measure 40 KB to
-2 MB (a campaign patrol with about 50 ships), written in milliseconds.
+2 MB (a campaign patrol with about 50 ships; a mod pack's first career patrol with about
+120 units 1.7–2.1 MB), written in tens of milliseconds (`game/load-benchmark.md`). The
+three track tables (visual, hydrophone, sonar: one track per observer and target) write
+only the tracks that differ from a fresh one, bit for bit (`sensors::table`); the rest
+load as fresh tracks, and saves with the full tables load the same. Written in full they
+were 330,000 lines, 10 MB of an 11 MB career save, and the INI reader's repeated-key
+check scanned the section per key: 97 s to read it (now a key set once a section has 32
+keys, `opensh_formats::ini`).
 
 **Game-side parts** (map marks, message log, notepad and TDC selection, view, crew
 reaction clocks, campaign streaming, the career run) implement `Persist` the same way and are written in the game's patrol save

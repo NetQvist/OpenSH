@@ -45,6 +45,7 @@ impl Game {
         orders: Option<OrdersModel>,
         lang: &str,
     ) -> Result<Game> {
+        let mut probe = crate::bench::Probe::new("game made");
         let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
         if let Some(h) = args.start_hour {
             crate::session::start_at_hour(&mut scenario, h);
@@ -79,6 +80,7 @@ impl Game {
             Some(s) => crate::script::parse(s)?,
             None => Vec::new(),
         };
+        probe.at("weather and view");
         let mut sea = SeaWorker::spawn(scenario.state.seed)?;
         sea.set_uploader(Some(renderer.ocean_uploader()));
         let board = loaded
@@ -87,21 +89,29 @@ impl Game {
             .and_then(|p| p.board())
             .map(crate::campaign::career::BoardReader::new);
         let orders = orders.or_else(|| board.as_ref().map(|b| b.orders()));
+        probe.at("sea worker");
         crate::seabed::install(&mut scenario.state, land.as_ref());
+        probe.at("sea floor");
         let mut effects = EffectsTracker::default();
         effects.set_torpedo_classes(crate::effects::torpedo_classes(&scenario.state));
         effects.set_hull_strips(crate::effects::hull_strips(vfs, &scenario.state));
         // The career's fitted tower and guns on the player's model (before the state goes).
+        probe.at("effects");
         let player_fit = crate::world::fitted::PlayerFit::of(vfs, &scenario.state);
+        probe.at("player fit");
         let player_course = std::mem::take(&mut scenario.state.player_course);
         let sim = SimThread::spawn(scenario.state, compression, true, loaded.patrol)?;
+        probe.at("simulation thread");
         let hud_tag = crate::memory::scope(crate::memory::Tag::HUD);
         let messages = Messages::load(vfs, lang);
+        probe.at("messages");
         let book = RecognitionBook::load(vfs, lang);
         drop(hud_tag);
+        probe.at("recognition manual");
         let mut map = crate::memory::with_tag(crate::memory::Tag::MAP, || {
             MapState::new(&info, Some(vfs), messages.clone())
         });
+        probe.at("map");
         map.seed_course(&player_course);
         map.goal = board.as_ref().and_then(|b| b.goal());
         let mut log = EventLog::new(messages);
@@ -110,7 +120,9 @@ impl Game {
             World::new(renderer, info.date_yyyymmdd())
         })?;
         world.set_player_fit(player_fit);
+        probe.at("world");
         let land = land.and_then(|data| open_land(renderer, vfs, data, &info));
+        probe.at("land");
         let scene = Scene3d::new(SceneStart {
             world,
             land,
@@ -121,6 +133,7 @@ impl Game {
             sea_state,
             markers: args.markers,
         });
+        probe.at("sky and scene");
         // The shell sets the settings' table right after (`Shell::key_map`).
         let keymap = crate::keymap::KeyMap::default();
         let attack_messages = log.messages().clone();
@@ -152,6 +165,7 @@ impl Game {
             spotting: crate::spotting::Spotting::default(),
             sonar: crate::sonar_watch::SonarWatch::default(),
             hydrophone: crate::hydrophone::HydrophoneStation::default(),
+            gun_hand: crate::gun_hand::GunHand::default(),
             memory: crate::memory::Periodic::new(MEMORY_REPORT_INTERVAL),
             debug: crate::debug_weather::DebugPanel::new(args.debug, &info),
             gramophone: (0, None),
@@ -168,7 +182,9 @@ impl Game {
                 None => anyhow::bail!("unknown station `{name}`"),
             }
         }
+        probe.at("station");
         game.wait_first_snapshot();
+        probe.at("first snapshot");
         Ok(game)
     }
 
@@ -209,10 +225,14 @@ impl Game {
         // the units' order, a budget per frame.
         let building = {
             let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
-            self.scene.world.start_batch(vfs, &snap.units);
-            self.scene
-                .world
-                .step_batch(renderer, budget.saturating_sub(start.elapsed()))
+            crate::bench::slow("models: start", || {
+                self.scene.world.start_batch(vfs, &snap.units)
+            });
+            crate::bench::slow("models: upload step", || {
+                self.scene
+                    .world
+                    .step_batch(renderer, budget.saturating_sub(start.elapsed()))
+            })
         };
         if !building {
             // Whatever the batch did not cover loads here (nothing, normally).
@@ -229,6 +249,9 @@ impl Game {
             }
         }
         let left = self.scene.world.models_to_load(&snap.units);
+        if left == 0 {
+            crate::bench::load_mark("models in");
+        }
         // The stations' pages and rooms from the workers (`crate::preload`) go on the GPU
         // as they finish, meanwhile; the crews on the boat need its model.
         let preloading = self
@@ -241,6 +264,7 @@ impl Game {
         if preloading {
             return Some(1.0 - LAND_SHARE);
         }
+        crate::bench::load_mark("stations in");
         // Then the land around the start: tiles build on the workers meanwhile.
         let since = *self.scene.land_wait.get_or_insert(start);
         let land = self.scene.land.as_mut()?;
@@ -249,7 +273,7 @@ impl Game {
             budget: budget.saturating_sub(start.elapsed()),
         };
         let land_tag = crate::memory::scope(crate::memory::Tag::LAND);
-        let updated = land.update(renderer, &frame, cap);
+        let updated = crate::bench::slow("land step", || land.update(renderer, &frame, cap));
         drop(land_tag);
         if let Err(e) = updated {
             tracing::warn!("land: {e:#}");

@@ -177,7 +177,8 @@ pub struct SoundContactView {
 /// A unit the player's hydrophone hears this tick, by the acoustic model (the sound
 /// station's headphones, `documentation/simulation/sensors.md`, "Player's hydrophone"):
 /// the target lies inside the set's arcs and depth window, in undisturbed water, within
-/// the effective range the model gives it. Not saved (made again every tick).
+/// the effective range the model gives it. Made again every tick; saved, so a restored
+/// game shows what the saved one heard until its next tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HydrophoneSignal {
     /// The unit heard.
@@ -188,6 +189,18 @@ pub struct HydrophoneSignal {
     pub range: f64,
     /// The effective hydrophone range against it now (m; > `range`).
     pub reach: f64,
+}
+
+impl Default for HydrophoneSignal {
+    /// Nothing heard (a slot to load a saved signal into).
+    fn default() -> Self {
+        Self {
+            target: UnitId(0),
+            bearing: 0.0,
+            range: 0.0,
+            reach: 0.0,
+        }
+    }
 }
 
 impl HydrophoneSignal {
@@ -350,6 +363,10 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
             }
         }
         Command::SonarPing { bearing } => manual_ping(state, order.unit, bearing, events),
+        Command::EchoSounding => {
+            let heard = echo_sounder_heard(state, order.unit);
+            betray_ping(state, order.unit, heard);
+        }
         _ => {}
     }
 }
@@ -421,13 +438,33 @@ fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut 
             });
         }
     }
-    // The ping betrays the sender to every hydrophone that can hear it.
+    betray_ping(state, pinger, set.max_range * PING_HEARD_FACTOR);
+}
+
+/// How far the echo sounder's ping is heard (m): as the boat's own sonar's ping, else as
+/// the AI sonar's (*guess*: no set in any data set describes the echo sounder).
+fn echo_sounder_heard(state: &SimState, unit: UnitId) -> f64 {
+    let range = state
+        .sensors
+        .acoustic
+        .sonar_set(unit)
+        .map_or_else(|| AcousticSet::ai_sonar().max_range, |s| s.max_range);
+    range * PING_HEARD_FACTOR
+}
+
+/// A ping betrays its sender to every hydrophone within `heard` metres.
+fn betray_ping(state: &mut SimState, pinger: UnitId, heard: f64) {
+    let i = pinger.index();
+    if !state.units.get(i).is_some_and(|u| u.alive) {
+        return;
+    }
+    let body = state.bodies[i];
     for o in 0..state.units.len() {
         if o == i || !state.units[o].alive {
             continue;
         }
         let ob = state.bodies[o];
-        if horizontal_hypot(ob.position - body.position) > set.max_range * PING_HEARD_FACTOR
+        if horizontal_hypot(ob.position - body.position) > heard
             || state.sensors.acoustic.hydrophones[o].is_none()
         {
             continue;

@@ -113,6 +113,14 @@ impl Renderer {
         self.screws.refill(frame);
     }
 
+    /// Sets (or with `None` clears) the data's propeller wash generator for the bubbles of
+    /// every following frame's screws (`documentation/rendering/propeller-wash.md`, "Propeller
+    /// wash"); its bitmaps' textures go in with [`Self::set_effect_sprite`]
+    /// (`EffectSprite::Wash`). `None`: our procedural bubbles.
+    pub fn set_propeller_wash(&mut self, wash: Option<crate::PropWash>) {
+        self.screws.wash = wash.map(crate::PropWash::sanitized);
+    }
+
     /// Sets (or with `None` clears) the torpedo launches of every following frame (call
     /// every frame; `documentation/rendering/moving-parts.md`, "Torpedo launches"): the puff and burst
     /// of bubbles at the tube mouth and the stream back to it from the leaving torpedo.

@@ -176,9 +176,19 @@ pub struct Args {
     /// `--msaa` was given on the command line ([`Args::from_command_line`]).
     #[arg(skip)]
     pub msaa_given: bool,
+    /// Quiet mode for automated runs (also `OPENSH_QUIET=1`): the window is invisible and
+    /// unfocused, never full screen, and the sound goes to a null output
+    /// (`documentation/game/running.md`, "Quiet mode").
+    #[arg(long)]
+    pub quiet: bool,
     /// Window mode: close after this many presented frames (smoke tests).
     #[arg(long)]
     pub exit_after_frames: Option<u32>,
+    /// Window: the load benchmark, steps separated by `|` (`launch:<menu script>`,
+    /// `play:<frames>`, `idle:<frames>`, `save:<name>`, `menu`, `load:<name>`, `mem`,
+    /// `exit`); results as `bench-…` lines on stdout (`documentation/game/load-benchmark.md`).
+    #[arg(long)]
+    pub bench: Option<String>,
     /// No land: no terrain tiles and no harbours (open sea everywhere; a testing aid).
     #[arg(long)]
     pub no_land: bool,
@@ -192,8 +202,9 @@ pub struct Args {
     /// Show the F1 controls list at start (window) or in the screenshot.
     #[arg(long)]
     pub show_controls: bool,
-    /// Sound output: `device` (the window's default), `off` (the headless default) or
-    /// `offline:<file.wav>` (headless: render the run's sound into a WAV file).
+    /// Sound output: `device` (the window's default), `null` (the mixer runs, nothing is
+    /// heard; quiet mode's), `off` (the headless default) or `offline:<file.wav>`
+    /// (headless: render the run's sound into a WAV file).
     #[arg(long)]
     pub audio: Option<String>,
     /// No sound (master volume 0; the sound still runs).
@@ -236,7 +247,8 @@ pub struct Args {
 }
 
 /// The sound output the flags ask for (`headless` picks the default: off headless, the
-/// device in a window).
+/// device in a window). Headless runs never open a device; quiet mode turns a device into
+/// the null output.
 pub fn audio_output(
     args: &Args,
     headless: bool,
@@ -252,7 +264,8 @@ pub fn audio_output(
             anyhow::bail!("--audio offline:<file> needs a headless run (--seconds or --ticks)")
         }
         // Headless runs have no real-time clock: a device would play nothing sensible.
-        (Output::Device, true) => Ok(Output::Off),
+        (Output::Device | Output::Null, true) => Ok(Output::Off),
+        (Output::Device, false) if args.quiet() => Ok(Output::Null),
         _ => Ok(output),
     }
 }
@@ -304,6 +317,11 @@ impl Args {
             Some(r) if !self.size_given => r,
             _ => (self.width, self.height),
         }
+    }
+
+    /// Quiet mode: `--quiet` or `OPENSH_QUIET` (`opensh_core::quiet`).
+    pub fn quiet(&self) -> bool {
+        self.quiet || opensh_core::quiet::from_env()
     }
 
     /// Headless run length in ticks, if headless.

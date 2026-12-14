@@ -41,13 +41,6 @@ pub fn mount_health(state: &SimState, id: UnitId, mi: usize) -> f64 {
         .fold(1.0, f64::min)
 }
 
-/// Time for the deck-gun crew to secure the gun and get below before a dive (s;
-/// *guess*: historical crash dives took 25–40 s, longer with men on deck).
-pub const DECK_CLEAR: f64 = 15.0;
-/// Time for the flak crews (s). *Guess.*
-pub const FLAK_CLEAR: f64 = 8.0;
-/// Both stations manned (s). *Guess.*
-pub const BOTH_CLEAR: f64 = 20.0;
 /// Rough-sea limit for manning the guns when the boat's storm limit or the wind is not
 /// known ([`guns_too_rough`]): at or above this WMO sea state (the crew rule's
 /// `crew::model::ROUGH_SEA_STATE`; manual: guns only in good weather).

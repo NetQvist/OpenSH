@@ -34,6 +34,11 @@ along the view, sideways and up at `MoveSpeed` × 15 m/s (stock 1.5 m/s, GWX 0.7
 through open doorways but not through walls. Mouse drag looks round without limits but
 ±89° up and down, the wheel and Tab zoom as at the eye points. Shift+F2 again keeps the
 spot; F2 and back starts it afresh.
+The radio room's and the conning tower's free cameras (the keyboard file's
+`Radio_room_free_camera` / `Conning_tower_free_camera`, no key in any set: the controls page
+binds them; `Place::RadioFree` / `Place::TowerFree`) fly the same way with their rooms'
+library free cameras (`_Dummy_Cam_FreeRadioRoom` / `_Dummy_Cam_FreeConningTower`), starting
+at the room's eye point (cameras 8 / 15), looking along it (*ours*: not observed).
 
 Clickable objects (`Focusable3DObj` of a `.cam`, `notes/formats/cam.md`, "Rooms"): the
 bridge's UZO and the rooms' objects.

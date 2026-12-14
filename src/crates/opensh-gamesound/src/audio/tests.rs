@@ -40,6 +40,7 @@ fn lp(name: &str) -> Loop {
     Loop {
         name: name.into(),
         kind: LoopKind::of(name),
+        lod: crate::unit_sounds::Lod::Any,
         own: sound_map::OwnLoop::of(name),
         gains: ChannelGains::default(),
         table_gain: 1.0,
@@ -92,6 +93,7 @@ fn a_missing_voice_language_is_silent() {
 #[test]
 fn output_parsing() {
     assert_eq!(Output::parse("device").unwrap(), Output::Device);
+    assert_eq!(Output::parse("null").unwrap(), Output::Null);
     assert_eq!(Output::parse("off").unwrap(), Output::Off);
     assert_eq!(
         Output::parse("offline:out/a.wav").unwrap(),

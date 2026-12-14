@@ -98,6 +98,8 @@ provided what is shown is rebuilt from the game's state when it is seen.
 - Every public item has a doc comment; confidence from the notes ("Likely") is repeated in
   docs where semantics are inferred.
 - Pure functions for logic (easy unit tests); I/O and GPU at the edges.
+- Controls are never inverted: dragging or moving left turns the view left, up turns it up
+  (use `view::drag_turn`, `Orbit::drag`, `FlyCamera::drag`; `documentation/game/controls.md`).
 - Layout names (buttons, pages, items) are matched once, when the page binds, into an enum
   (`opensh_ui::hud::MapTool::from_layout_name`); clicks and frames never match strings.
 - Delete dead code instead of commenting it out; no speculative abstractions — generalise on
@@ -151,4 +153,12 @@ provided what is shown is rebuilt from the game's state when it is seen.
   after, alternating the two builds on the same scene, and compare the CPU work
   (`cpu_ms − present_ms − gpu_wait_ms`): in a window the present may wait for the display
   (`documentation/rendering/frame-cost.md`).
+- Data read once per data set: a library, index or table derived from the data files
+  (the library index, the clip and state-graph indexes, the ASW library, the radar sets)
+  is read once and shared (`opensh_assets::model::shared_cell`, or kept in the state like
+  `AswState::library`), never per unit, group or cache: the ASW library read per
+  campaign group was 2 GB of reading in one career load. Check a change's `bench-io`
+  lines (`tools/load_bench.py`, `game/load-benchmark.md`): files read again, megabytes.
+- Lookups in data that can grow (a save's sections, the campaign layers) go through an
+  index, never a scan per item: a repeated-key scan per key took 97 s on a large save.
 - Measured costs and timing tests: `test-speed.md`.

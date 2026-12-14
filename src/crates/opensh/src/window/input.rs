@@ -427,6 +427,7 @@ impl Game {
                 self.chord_pressed(c, sound)
             }
             Resolved::Drop => GameSignal::None,
+            Resolved::Op(crate::keymap::KeyOp::FinalPage) => GameSignal::Debrief,
             Resolved::Op(op) => {
                 self.key_op(op);
                 GameSignal::None
@@ -486,6 +487,11 @@ impl Game {
     fn key_op(&mut self, op: crate::keymap::KeyOp) {
         use crate::game_hud::GameOp;
         use crate::keymap::KeyOp;
+        if let Some((officer, order)) = op.officer_order()
+            && self.officer_refused(officer, order)
+        {
+            return;
+        }
         match op {
             KeyOp::Report(ask) => self.game_op(GameOp::EngineerReport(ask)),
             KeyOp::DepthUnderKeel => self.game_op(GameOp::DepthUnderKeel),
@@ -556,6 +562,17 @@ impl Game {
             KeyOp::ActivateEventCam => self.scene.event_cam.activate(),
             KeyOp::DeactivateEventCam => self.scene.event_cam.close(),
             KeyOp::RemoteCamera => self.enter_remote_camera(),
+            KeyOp::OfficerMenu(o) => self.open_officer_menu(o),
+            KeyOp::DialEntry(command) => self.open_dial_entry(command),
+            KeyOp::NearestRadioContact => self.patrol_request(
+                crate::campaign::career::PatrolRequest::NearestContact,
+                "Report contacts",
+            ),
+            KeyOp::CameraOnUnit => self.camera_on_unit(),
+            KeyOp::TightCamera => self.toggle_tight_camera(),
+            KeyOp::Console => self.toggle_console(),
+            KeyOp::FinalPage => {}
+            KeyOp::RoomFreeCamera(room) => self.room_free_camera(room),
             KeyOp::Officer(officer, order) => {
                 self.apply_hud(vec![opensh_ui::hud::HudCommand::OfficerOrder {
                     officer,
@@ -590,8 +607,11 @@ impl Game {
     pub(super) fn window_event(
         &mut self,
         event: WindowEvent,
-        sound: Option<&mut GameAudio>,
+        mut sound: Option<&mut GameAudio>,
     ) -> GameSignal {
+        if let Some(signal) = self.console_key(&event, sound.as_deref_mut()) {
+            return signal;
+        }
         if self.hud.ghud.is_some() && self.hud_pointer(&event) {
             return GameSignal::None;
         }
@@ -659,7 +679,7 @@ impl Game {
                         self.hydrophone_drag(grip, f64::from(dx), f64::from(dy));
                     } else if self.scene.interiors.place().is_some() {
                         self.scene.interiors.drag(dx, dy);
-                    } else {
+                    } else if !self.gun_hand_drag(dx, dy) {
                         self.view.drag(dx, dy);
                     }
                     self.hud.dirty = true;

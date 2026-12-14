@@ -26,6 +26,10 @@ impl Game {
                 self.apply_map(out);
             }
             GameOp::DepthUnderKeel => {
+                // The echo sounder pings (heard by the hydrophones near; the manual, p. 31).
+                if let Some(me) = self.link.player_id() {
+                    self.link.order(me, opensh_sim::Command::EchoSounding);
+                }
                 if let Some(snap) = self.link.latest()
                     && let Some(d) = snap.player.as_ref().and_then(|p| p.depth_under_keel)
                 {
@@ -321,6 +325,41 @@ impl Game {
             _ => self.unavailable(order),
         }
         self.hud.dirty = true;
+    }
+
+    /// Refuses an officer's order the boat cannot carry out now (`crate::officer_gate`):
+    /// reports the refusal (the crew's through the report path: speaker and voice where
+    /// the data has them; a silent one says nothing) and returns true.
+    pub(super) fn officer_refused(
+        &mut self,
+        officer: opensh_ui::hud::Officer,
+        order: &str,
+    ) -> bool {
+        let Some(snap) = self.link.latest() else {
+            return false;
+        };
+        let Some(player) = snap.player.as_ref() else {
+            return false;
+        };
+        let boat = crate::officer_gate::Boat {
+            player,
+            guns: &self.scene.combat_view.stations,
+        };
+        let Some(refusal) = crate::officer_gate::refusal(officer, order, boat) else {
+            return false;
+        };
+        use crate::officer_gate::Refusal;
+        match refusal {
+            Refusal::Crew(r) => self
+                .log
+                .report_asked(snap.tick, opensh_gamesound::speech::Report::Refusal(r)),
+            Refusal::Line(line) => {
+                let text = self.log.messages().text(line).to_string();
+                self.log.push(snap.tick, text);
+            }
+            Refusal::Silent => {}
+        }
+        true
     }
 
     /// Logs an order or button OpenSH does not carry out yet.

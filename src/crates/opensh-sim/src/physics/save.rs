@@ -79,8 +79,10 @@ persist_struct!(Row {
     planes,
     bow_out,
     diesel_dive,
-    under_for,
-    restart_wait,
+    under_clock[if_saved],
+    motors[if_saved],
+    motor_wait[if_saved],
+    shaft_rpm[if_saved],
     surface_dive,
     gauge_held,
     standard_propulsion[if_saved],
@@ -218,7 +220,10 @@ mod tests {
         a.rows[1].planes = [0.25, -0.5];
         a.rows[1].bow_out = 0.375;
         a.rows[1].diesel_dive = true;
-        a.rows[1].under_for = 2.5;
+        a.rows[1].under_clock = 2.5;
+        a.rows[1].motors = true;
+        a.rows[1].motor_wait = 1.25;
+        a.rows[1].shaft_rpm = -123.5;
         a.crew_orders = false;
         a.pending.push(PendingOrder {
             unit: UnitId(1),

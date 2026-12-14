@@ -92,6 +92,14 @@ impl GameAudio {
     }
 }
 
+/// A situation director whose Victory lasts the music config's minimum play time
+/// (`MinDuration`; [`crate::music::DEFAULT_VICTORY_HOLD`] without music).
+pub(super) fn new_director(player: Option<&MusicPlayer>) -> MusicDirector {
+    MusicDirector::new(player.map_or(crate::music::DEFAULT_VICTORY_HOLD, |m| {
+        f64::from(m.config().general.min_duration)
+    }))
+}
+
 /// The music player over the data's `Music/music.cfg`; `None` (logged) without one.
 pub(super) fn load_music(bank: &SoundBank, seed: u64) -> Option<MusicPlayer> {
     let path = bank.resolve("Music/music.cfg")?;

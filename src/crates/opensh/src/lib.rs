@@ -47,11 +47,13 @@
 //! | [`map`] | Navigation map (F5) and attack map (F6); [`map::course`] the navigator, [`map::tools`] the plotting tools, [`map::view`] map geometry, [`map::terrain`] the chart, [`map::grid`] the naval grid and graticule, [`map::contacts`] the crew's contacts, [`map::style`] `Maps.cfg` and the map art, [`map::font`] the bitmap fonts, [`map::draw`] the 2D raster |
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
 //! | [`memory`] | Memory reports: private bytes, the heap by subsystem (`memtrack` feature) |
+//! | [`bench`] | Load benchmark (`--bench`): time marks of start-up and loads, scripted launches, saves and returns to the menu |
 //! | [`perf`] | Performance overlay (Ctrl+Shift+F12, `--perf-overlay`) and CSV log (`--perf-log`): stage timers, frame statistics, GPU pass times |
 //! | [`graphics`] | The Graphics page's options as renderer settings, vsync, frame cap, field of view |
 //! | [`window`] | Window mode (winit): menus, loading screen, game |
 //! | [`headless`] | Headless runs, screenshots and state dumps |
 
+pub mod bench;
 pub mod bridge_pick;
 pub mod campaign;
 pub mod cli;
@@ -65,6 +67,7 @@ pub mod event_cam;
 pub mod eyepiece;
 pub mod game_hud;
 pub mod graphics;
+pub mod gun_hand;
 pub mod guns_ui;
 pub mod hazards;
 pub mod headless;
@@ -81,6 +84,7 @@ pub mod memory;
 pub mod menu;
 pub mod modes;
 pub mod museum_world;
+pub mod officer_gate;
 pub mod perf;
 pub mod periscope;
 pub mod preload;

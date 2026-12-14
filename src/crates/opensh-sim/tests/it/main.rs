@@ -5,6 +5,7 @@
 
 mod ai;
 mod air;
+mod air_combat;
 mod asw;
 mod attention;
 mod avoid;
@@ -19,6 +20,7 @@ mod damage_control;
 mod electronics;
 mod fire;
 mod guns;
+mod guns_hand;
 mod hydrophone;
 mod mission;
 mod mission_script;

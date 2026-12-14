@@ -3,3 +3,4 @@
 
 mod real_messages;
 mod real_sound;
+mod real_sound_beds;

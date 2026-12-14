@@ -145,10 +145,32 @@ impl Game {
         if !boat.alive {
             return;
         }
-        if matches!(
-            action,
-            Action::Course(_) | Action::CourseStep(_) | Action::CourseToView | Action::Rudder(_)
-        ) {
+        // A radar order on a boat without a radar does nothing, silently (the observer,
+        // 2026-12-14).
+        if player.radar.is_none()
+            && matches!(
+                action,
+                Action::Radar(_)
+                    | Action::RadarFocus(_)
+                    | Action::RadarFocusToggle
+                    | Action::RadarTurn(_)
+            )
+        {
+            return;
+        }
+        let helm_held = player
+            .crew
+            .as_ref()
+            .is_none_or(|c| !c.away.contains(&opensh_sim::crew::Post::Helm));
+        if helm_held
+            && matches!(
+                action,
+                Action::Course(_)
+                    | Action::CourseStep(_)
+                    | Action::CourseToView
+                    | Action::Rudder(_)
+            )
+        {
             // The player takes the helm: the navigator stops following the plotted course.
             self.map.course.take_helm();
         }

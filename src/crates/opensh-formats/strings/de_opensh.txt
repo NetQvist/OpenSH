@@ -8,7 +8,6 @@
 90000=Torpedo zu früh detoniert, Herr Kaleun!
 90001=Torpedo unter dem Kiel detoniert!
 90002=Torpedo läuft im Kreis, Herr Kaleun!
-90003=Deck räumen! Geschütze unter Deck, Tauchen in %d Sekunden!
 90004=%s Signal wird stärker!
 ; Hazards and sightings (90020-90039)
 90020=Minentreffer, Herr Kaleun!
@@ -362,6 +361,9 @@
 90826=Neues Planquadrat anfordern
 90827=Lautstärke %s
 90828=Funk: %s
+90829=Konsole: help, commands, time N, clear, jeder Befehl der Tastentabelle mit seinem Namen (Crash_dive, Set_course, ...)
+90830=Unbekannter Befehl: %s
+90831=Zeitraffer x%s
 ; F1 controls list (91000-91099): key, a tab, the action; no key: a section title
 91000=	Ruder und Maschinen
 91001=` (oder ~)	Alle Maschinen stopp

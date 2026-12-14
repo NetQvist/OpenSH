@@ -257,8 +257,9 @@ pub struct SimState {
     /// Fuel, compressed air and the air aboard (`supplies`).
     pub supplies: crate::supplies::SuppliesState,
     /// The player's boat fit (`fit`): set by the game for a career patrol (the career's
-    /// purchases); `None` in other scenarios, whose readers use the data's default for the
-    /// year (`fit::BoatFit::year_default`).
+    /// purchases); in other scenarios the data's default for the year
+    /// (`fit::BoatFit::year_default`, set by `sensors::library::equip`); `None` for a boat
+    /// the equipment tables do not know (everything counts as fitted).
     pub fit: Option<crate::fit::BoatFit>,
     /// The fitted systems' speed and energy factors on the player's boat (`fit::Boost`;
     /// set by the game with the career's fit, else none).

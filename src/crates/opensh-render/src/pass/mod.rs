@@ -19,6 +19,7 @@ pub(crate) mod compose;
 pub(crate) mod effects;
 pub(crate) mod exposure;
 pub(crate) mod forward;
+pub(crate) mod glare;
 pub(crate) mod ocean;
 pub(crate) mod precip;
 pub(crate) mod reflection;

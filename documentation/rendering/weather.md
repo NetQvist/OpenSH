@@ -51,13 +51,18 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
 - `weather_lighting(&Lighting, Option<&Weather>, Option<&NightSky>) -> Lighting`: the
   lighting the renderer uses under the weather (dimmer, greyer sky and ground light under
   a deck, moonlight); for callers that need the same values on the CPU.
-- `Renderer::set_cloud_textures(broken, overcast)`: the data's cloud textures
-  (`data/Misc`, the two 1024² cloud layers, see `notes/content/world/missions-and-misc.md`);
+- `Renderer::set_cloud_textures(broken, overcast)`: the data's cloud textures for
+  weather types 1 and 2 (the sky scene's `Clouds` controller's `CloudTextures` in
+  `data/Misc`, `opensh_app::clouds::texture_paths`; `notes/formats/sky-scene.md`);
   without them a procedural 256² map is used. The map packs R = broken-cloud density from
   the first texture's alpha, equalised so that cover c leaves the densest c share of the
   sky clouded; G = overcast detail (luminance, percentile-normalised); B = macro noise;
   A = R² (mips average every channel independently, `mipmap::generate_unweighted`, so a
   mip's `A − R²` is the density's variance inside its texel).
+- `Renderer::set_cloud_tile(metres)`: one repeat of the cloud map as the data's cloud dome
+  maps its texture (`CloudsTilingFactor` over the dome's planar mapping, a model unit 10 m:
+  stock 13.1 km, OAE 62.9 km, GWX 32.5 km); the game sets it with the data sky. Without
+  it the deck kinds' own 7 / 12 km (*guess*).
 
 ### Mission keys → `Weather` (`Weather::from_mission`)
 
@@ -248,5 +253,8 @@ than the sky.
 
 Volumetric or layered clouds (one 2.5D deck; no cloud tops from above, no god rays),
 temporal reprojection, snow cover on surfaces, lens droplets (the data has a droplet normal
-map, unused), the cloud transition wipe texture (unused), lightning (not observed), the
+map, unused), the data's cloud layer as such (its dome, the clear-weather texture
+`CloudTextures[0]` with OAE's and GWX's thin clouds, the `CloudsColor` tint and the
+transition wipe through `CloudsTransition.tga`: `notes/formats/sky-scene.md`; the deck
+blends its kinds smoothly instead), lightning (not observed), the
 sea's night colour (above), rain hitting decks (splashes).

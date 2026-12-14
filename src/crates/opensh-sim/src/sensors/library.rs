@@ -726,7 +726,8 @@ impl Equipment {
 
 /// Loads the libraries and fits the player's boat for `date` (`YYYYMMDD`) from its boat
 /// fit: [`SimState::fit`] when the game set one (a career patrol: the purchases), else the
-/// boat's default for the year (`BoatFit::year_default`). Also reads the data set's radar
+/// boat's default for the year (`BoatFit::year_default`), which then becomes
+/// [`SimState::fit`]. Also reads the data set's radar
 /// and warning constants. A boat the tables do not know gets nothing. Call once after
 /// building a scenario (`mission::finish_scenario`); after the fit changes call
 /// [`refit`].
@@ -755,7 +756,15 @@ pub fn equip_with(vfs: &Vfs, state: &mut SimState, date: u32, equipment: Equipme
         };
         let fit = match &state.fit {
             Some(f) => f.clone(),
-            None => BoatFit::year_default(&basic, boat, year).unwrap_or_default(),
+            None => match BoatFit::year_default(&basic, boat, year) {
+                // The year's default becomes the boat's fit, so every reader of
+                // fitted equipment (the snorkel's orders) follows the data's dates.
+                Some(f) => {
+                    state.fit = Some(f.clone());
+                    f
+                }
+                None => BoatFit::default(),
+            },
         };
         let names = table.resolve(&fit, boat);
         fit_unit(state, id, &lib, &names);

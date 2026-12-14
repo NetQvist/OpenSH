@@ -381,7 +381,9 @@ fn burn_fuel(state: &mut SimState, id: UnitId, p: &Plant) {
     if !state.realism.limited_fuel || !state.physics.diesels_running(id) {
         return;
     }
-    let throttle = state.physics.throttle(id).abs();
+    // The diesels burn by the power they give: fading as she goes under, the least rate
+    // while engaged without power (`physics::dive`).
+    let throttle = state.physics.throttle(id).abs() * state.physics.diesel_power(id);
     let v = if state.physics.snorkelling(id) {
         let u = throttle
             * p.electric

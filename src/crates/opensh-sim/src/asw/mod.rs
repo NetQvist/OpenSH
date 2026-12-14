@@ -217,6 +217,11 @@ pub struct AswState {
     /// Pushes off the depth still to come (unit, metres left; + up), a data set's
     /// `Tuning::charge_push`.
     pushes: Vec<(UnitId, f64)>,
+    /// The libraries the fits come from, read by [`equip`] (or the first
+    /// [`equip_units`]) and kept for the groups a campaign adds later (not saved: a
+    /// restored scenario is equipped anew). Each group read them again before: 118 times
+    /// in a career patrol's first load, 2 GB.
+    pub(crate) library: Option<std::sync::Arc<AswLibrary>>,
 }
 
 /// A charge that went off this tick: where, its rolled damage effect and its record, its
@@ -396,7 +401,8 @@ pub fn set_crew_rating(state: &mut SimState, id: UnitId, rating: i64) {
 /// libraries, and the data set's visual, acoustic and ASW constants. Call once after building a
 /// scenario.
 pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
-    let lib = AswLibrary::load(vfs);
+    let lib = std::sync::Arc::new(AswLibrary::load(vfs));
+    state.asw.library = Some(lib.clone());
     state.sensors.acoustic.config = crate::sensors::acoustic::AcousticConfig::load(vfs);
     state.sensors.visual = crate::sensors::VisualConfig::load(vfs);
     state.asw.config = AswConfig::load(vfs);
@@ -413,7 +419,11 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
     if ids.is_empty() {
         return;
     }
-    let lib = AswLibrary::load(vfs);
+    let lib = state
+        .asw
+        .library
+        .get_or_insert_with(|| std::sync::Arc::new(AswLibrary::load(vfs)))
+        .clone();
     for &id in ids {
         let fit = lib.fit(vfs, state.class_of(id), date);
         set_fit(state, id, fit);
@@ -426,7 +436,9 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
 pub fn expand_orders(state: &SimState, orders: &mut Vec<Order>) {
     for k in 0..orders.len() {
         let o = orders[k];
-        if !matches!(o.command, Command::SilentRunning(true)) || o.unit.index() >= state.units.len()
+        if !matches!(o.command, Command::SilentRunning(true))
+            || o.unit.index() >= state.units.len()
+            || crate::crew::posts::refusal(state, &o).is_some()
         {
             continue;
         }

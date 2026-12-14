@@ -27,6 +27,9 @@ use opensh_render::{
     FrameStats, GPU_PASSES, GpuTimes, Renderer, UiCommand, UiRect, UiTextureHandle,
 };
 
+#[cfg(feature = "spans")]
+pub mod spans;
+
 /// A stage of the window frame (CPU time on the main thread).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -104,12 +107,19 @@ struct Lap {
     current: Stage,
     since: Instant,
     acc: [Duration; STAGES],
+    /// The thread's allocation count at `since` and the allocations per stage
+    /// (`memtrack` builds; zero otherwise).
+    made: u64,
+    allocs: [u64; STAGES],
 }
 
 impl Lap {
     fn charge(&mut self, now: Instant) {
         self.acc[self.current.index()] += now.saturating_duration_since(self.since);
         self.since = now;
+        let made = opensh_memtrack::thread_allocations().0;
+        self.allocs[self.current.index()] += made.saturating_sub(self.made);
+        self.made = made;
     }
 }
 
@@ -118,6 +128,8 @@ thread_local! {
         current: Stage::Other,
         since: Instant::now(),
         acc: [Duration::ZERO; STAGES],
+        made: 0,
+        allocs: [0; STAGES],
     });
 }
 
@@ -163,14 +175,16 @@ fn lap_reset(now: Instant) {
         l.current = Stage::Other;
         l.since = now;
         l.acc = [Duration::ZERO; STAGES];
+        l.made = opensh_memtrack::thread_allocations().0;
+        l.allocs = [0; STAGES];
     });
 }
 
-/// Ends the frame: the time per stage.
-fn lap_take(now: Instant) -> [Duration; STAGES] {
+/// Ends the frame: the time and the allocations per stage.
+fn lap_take(now: Instant) -> ([Duration; STAGES], [u64; STAGES]) {
     LAP.with_borrow_mut(|l| {
         l.charge(now);
-        l.acc
+        (l.acc, l.allocs)
     })
 }
 
@@ -308,6 +322,61 @@ pub struct Sample {
     pub present: f32,
     /// The submission alone (part of [`Self::present`]).
     pub submit: f32,
+    /// Finishing the command encoder (part of [`Self::present`], before the submission).
+    pub finish: f32,
+    /// Heap allocations on the main thread in the frame (`memtrack` builds; zero
+    /// otherwise).
+    pub allocs: u32,
+    /// Their kilobytes.
+    pub alloc_kb: f32,
+    /// The allocations per [`Stage`].
+    pub stage_allocs: [u32; STAGES],
+    /// wgpu's work in the frame (`spans` builds; zero otherwise).
+    pub wgpu: WgpuWork,
+}
+
+/// wgpu's work in a frame, counted from its profiling spans in `spans` builds
+/// ([`spans::Totals`]; all zero in other builds).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct WgpuWork {
+    /// Queued writes (each a new staging buffer).
+    pub writes: u32,
+    /// Buffers created.
+    pub buffers: u32,
+    /// Textures created.
+    pub textures: u32,
+    /// Bind groups created.
+    pub bind_groups: u32,
+    /// Pipelines created.
+    pub pipelines: u32,
+    /// Shader modules created.
+    pub shaders: u32,
+    /// Time creating them, ms.
+    pub create_ms: f32,
+    /// The device's maintenance, ms.
+    pub maintain_ms: f32,
+}
+
+impl WgpuWork {
+    /// This frame's totals so far (and starts the next frame's).
+    fn take() -> Self {
+        #[cfg(feature = "spans")]
+        {
+            let t = spans::take();
+            Self {
+                writes: t.writes,
+                buffers: t.buffers,
+                textures: t.textures,
+                bind_groups: t.bind_groups,
+                pipelines: t.pipelines,
+                shaders: t.shaders,
+                create_ms: t.create_ms,
+                maintain_ms: t.maintain_ms,
+            }
+        }
+        #[cfg(not(feature = "spans"))]
+        Self::default()
+    }
 }
 
 /// What the overlay shows besides the frame times: given by the window each frame.
@@ -374,6 +443,8 @@ pub struct Perf {
     log: Option<BufWriter<File>>,
     origin: Instant,
     frame_start: Option<Instant>,
+    /// The main thread's allocations at the frame's start (`memtrack` builds).
+    allocs_at_start: (u64, u64),
     frames: Ring<Sample>,
     /// GPU pass times, newest per frame (when the device has timestamp queries).
     gpu: Ring<GpuTimes>,
@@ -416,6 +487,7 @@ impl Perf {
             log,
             origin: now,
             frame_start: None,
+            allocs_at_start: (0, 0),
             frames: Ring::new(RING),
             gpu: Ring::new(RING),
             last: None,
@@ -484,6 +556,11 @@ impl Perf {
         }
         let now = Instant::now();
         lap_reset(now);
+        self.allocs_at_start = opensh_memtrack::thread_allocations();
+        // What wgpu did between frames (the event loop's own work) is not this frame's.
+        let _ = WgpuWork::take();
+        #[cfg(feature = "spans")]
+        spans::mark_frame_thread();
         if let Some(prev) = self.frame_start.replace(now) {
             // The previous frame's interval ends here.
             if let Some((s, _)) = self.last.as_mut() {
@@ -510,6 +587,8 @@ impl Perf {
             return;
         };
         let now = Instant::now();
+        let made = opensh_memtrack::thread_allocations();
+        let wgpu = WgpuWork::take();
         // The frame before this one is complete now (its interval was set at our start).
         if let Some((s, stats)) = self.last.take()
             && s.interval > 0.0
@@ -517,7 +596,7 @@ impl Perf {
             self.frames.push(s);
             self.write_row(&s, &stats);
         }
-        let stages = lap_take(now);
+        let (stages, stage_allocs) = lap_take(now);
         let stats = renderer.last_frame_stats();
         let mut sample = Sample {
             at: (start - self.origin).as_secs_f64(),
@@ -526,10 +605,17 @@ impl Perf {
             encode: stats.cpu_micros as f32 / 1e3,
             present: stats.present_micros as f32 / 1e3,
             submit: stats.submit_micros as f32 / 1e3,
+            finish: stats.finish_micros as f32 / 1e3,
+            allocs: made.0.saturating_sub(self.allocs_at_start.0) as u32,
+            alloc_kb: made.1.saturating_sub(self.allocs_at_start.1) as f32 / 1024.0,
+            wgpu,
             ..Sample::default()
         };
         for (d, s) in sample.stages.iter_mut().zip(stages) {
             *d = s.as_secs_f32() * 1e3;
+        }
+        for (d, n) in sample.stage_allocs.iter_mut().zip(stage_allocs) {
+            *d = n as u32;
         }
         self.last = Some((sample, stats));
         if let Some(g) = renderer.gpu_times() {
@@ -872,6 +958,26 @@ impl Perf {
             opt_mb(m.gpu.map(|g| g.1)).trim(),
             opt_mb(c.hud_texture_bytes.map(|b| b as u64)).trim(),
         ));
+        let x = &s.wgpu;
+        row.push_str(&format!(
+            ",{:.3},{},{},{},{:.1},{},{},{},{},{},{},{:.3},{:.3}",
+            s.finish,
+            st.reflection_draw_calls,
+            st.terrain_tiles,
+            s.allocs,
+            s.alloc_kb,
+            x.writes,
+            x.buffers,
+            x.textures,
+            x.bind_groups,
+            x.pipelines,
+            x.shaders,
+            x.create_ms,
+            x.maintain_ms,
+        ));
+        for stage in Stage::ALL {
+            row.push_str(&format!(",{}", s.stage_allocs[stage.index()]));
+        }
         if writeln!(w, "{row}").is_err() {
             tracing::warn!("performance log: write failed; logging stops");
             self.log = None;
@@ -902,8 +1008,14 @@ pub fn csv_header() -> String {
     h.push_str(
         ",gpu_total_ms,draw_calls,instances,triangles,shadow_draw_calls,ui_draw_calls,\
          particles,sim_tick_ms,sim_ticks_per_s,sim_snapshot_ms,compression,effective,paused,\
-         private_mb,gpu_allocated_mb,gpu_reserved_mb,hud_textures_mb",
+         private_mb,gpu_allocated_mb,gpu_reserved_mb,hud_textures_mb,finish_ms,\
+         reflection_draw_calls,terrain_tiles,allocs,alloc_kb,wgpu_writes,wgpu_buffers,\
+         wgpu_textures,wgpu_bind_groups,wgpu_pipelines,wgpu_shaders,wgpu_create_ms,\
+         wgpu_maintain_ms",
     );
+    for stage in Stage::ALL {
+        h.push_str(&format!(",{}_allocs", stage.name()));
+    }
     h
 }
 
@@ -1030,7 +1142,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(4));
             }
         }
-        let acc = lap_take(Instant::now());
+        let (acc, _) = lap_take(Instant::now());
         let ms = |s: Stage| acc[s.index()].as_secs_f64() * 1e3;
         assert!(ms(Stage::World) >= 3.5 && ms(Stage::World) < 20.0);
         assert!(ms(Stage::Land) >= 3.5);
@@ -1059,9 +1171,13 @@ mod tests {
         assert_eq!(c2.width(), 2 * c.width());
         let s = summarize(p.recent(WINDOW_S).map(|s| s.interval));
         assert_eq!(s.max, 40.0);
-        // The header's columns: 3 + stages + 3 + GPU passes + 1 + 16 + submit.
+        // The header's columns: 3 + stages + 3 + GPU passes + 1 + 16 + submit + 13 (finish,
+        // draws, allocations, wgpu's work) + allocations per stage.
         let cols = csv_header().split(',').count();
-        assert_eq!(cols, 3 + STAGES + 3 + GPU_PASSES.len() + 1 + 16 + 1);
+        assert_eq!(
+            cols,
+            3 + STAGES + 3 + GPU_PASSES.len() + 1 + 16 + 1 + 13 + STAGES
+        );
     }
 
     #[test]

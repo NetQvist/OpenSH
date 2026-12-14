@@ -10,7 +10,7 @@
 //! | 0 | No stretch | 1:1 from the crop origin, item size (Likely) |
 //! | 1 | Centered | the crop 1:1 (canvas pixels), centred in the item, cut to it (Likely) |
 //! | 2 | Linear | the crop stretched over the item |
-//! | 3 | Middle | three-slice along the long axis: both halves 1:1, the centre texel line stretched (Likely) |
+//! | 3 | Middle | three-slice along the long axis: both halves 1:1, the centre texel line stretched (Likely); a crop `u,v,1,1` from an inner origin is drawn as 0 (the sonar man's order buttons) |
 //! | 4 | All directions | nine-slice: the four quadrants 1:1, the centre row and column stretched (Likely) |
 //! | 5 | Linear&rotation | stretched, then turned about the item centre by a value (needles, knobs; Likely) |
 

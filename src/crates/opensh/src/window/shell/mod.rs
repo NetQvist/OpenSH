@@ -5,6 +5,7 @@
 use super::*;
 use opensh_ui::screens::Input;
 
+mod bench;
 mod display;
 mod loading;
 mod menu;
@@ -41,6 +42,8 @@ pub(in crate::window) enum Load {
 /// The window: menus, loading screen and the game, one renderer, one sound output.
 pub(in crate::window) struct Shell {
     pub(in crate::window) args: Args,
+    /// Quiet mode (`Args::quiet`): an invisible window, frames driven from `about_to_wait`.
+    pub(in crate::window) quiet: bool,
     pub(in crate::window) renderer: Renderer,
     pub(in crate::window) vfs: Vfs,
     pub(in crate::window) running: Option<Running>,
@@ -90,6 +93,8 @@ pub(in crate::window) struct Shell {
     pub(in crate::window) next_frame: Option<Instant>,
     /// The data set's optional mods for the mod options page.
     pub(in crate::window) mod_options: opensh_ui::screens::mod_options::ModOptionsData,
+    /// The load benchmark's steps (`--bench`, `bench.rs`).
+    pub(in crate::window) bench: Option<bench::Bench>,
 }
 
 impl Shell {
@@ -358,16 +363,23 @@ impl Shell {
         self.renderer.set_effects_settings(fx);
     }
     pub(in crate::window) fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let quiet = self.quiet;
+        // Quiet mode: invisible, unfocused, never full screen (`opensh_core::quiet`).
         let mut attrs = Window::default_attributes()
             .with_title("OpenSH")
-            .with_inner_size(self.size);
-        if self.mode == Mode::Menu && self.settings.video.full_screen {
+            .with_inner_size(self.size)
+            .with_visible(!quiet)
+            .with_active(!quiet);
+        if quiet {
+            tracing::info!("quiet mode: the window is invisible");
+        } else if self.mode == Mode::Menu && self.settings.video.full_screen {
             attrs = attrs.with_fullscreen(Self::fullscreen_for(
                 &self.settings.video,
                 event_loop.primary_monitor(),
             ));
         }
         let window = Arc::new(event_loop.create_window(attrs)?);
+        crate::bench::mark("window open");
         let size = window.inner_size();
         let surface = self
             .renderer
@@ -558,6 +570,7 @@ impl Shell {
             (self.size.width, self.size.height),
         );
         self.frames += 1;
+        self.bench_tick(event_loop);
         if self.exit_after.is_some_and(|n| self.frames >= n) {
             println!("presented {} frames", self.frames);
             if let Some(game) = &self.game {
@@ -734,6 +747,14 @@ impl ApplicationHandler for Shell {
                         let _ = self.save_game(crate::saves::QUICK_SAVE);
                     }
                     GameSignal::QuickLoad => self.quick_load(),
+                    GameSignal::Debrief => {
+                        let summary = self.game.as_ref().and_then(Game::mission_summary);
+                        if let Some(model) = summary
+                            && let Err(e) = self.open_debrief(model)
+                        {
+                            tracing::error!("opening the debriefing: {e:#}");
+                        }
+                    }
                     GameSignal::None => {}
                 }
             }
@@ -764,7 +785,15 @@ fn set_pointer(game: &mut Game, run: &Running) {
 /// `--menu`), else the scenario the flags ask for; until the window is closed or the
 /// menu's EXIT is confirmed.
 pub fn run(args: &Args) -> Result<()> {
+    let bench = match &args.bench {
+        Some(s) => {
+            crate::bench::enable();
+            Some(bench::Bench::new(crate::bench::parse(s)?))
+        }
+        None => None,
+    };
     let (vfs, profile) = crate::session::open_data(args)?;
+    crate::bench::mark("data open");
     let limits = crate::profile::CompressionLimits::load(&vfs, &profile.settings);
     let tuning = crate::profile::load_tuning(&vfs, &profile.settings, &limits);
     println!("data profile: {}", profile.profile.name);
@@ -777,6 +806,7 @@ pub fn run(args: &Args) -> Result<()> {
     );
     opensh_ui::screens::saves::set_saves_dir(crate::saves::saves_dir(config.as_deref()));
     let settings = crate::config::load_for(config.as_deref(), &realism, &profile.settings, &vfs);
+    crate::bench::mark("settings read");
     let in_menu = args.starts_in_menu();
     // Read on worker threads while the sound and the GPU start: the data's cloud map and
     // foam frames, and a direct start's scenario (its errors end the run before the
@@ -784,14 +814,19 @@ pub fn run(args: &Args) -> Result<()> {
     let (ready, sound, renderer) = std::thread::scope(|s| -> Result<_> {
         let looks = s.spawn(|| {
             let _tag = crate::memory::scope(crate::memory::Tag::RENDER);
-            (
-                opensh_app::clouds::load_map(&vfs),
-                opensh_app::foam::load(&vfs),
-            )
+            let looks = (
+                crate::bench::timed("cloud map", || opensh_app::clouds::load_map(&vfs)),
+                crate::bench::timed("wake foam", || opensh_app::foam::load(&vfs)),
+            );
+            crate::bench::mark("looks read");
+            looks
         });
         let ready = (!in_menu).then(|| {
             s.spawn(|| {
-                crate::memory::with_tag(crate::memory::Tag::SIM, || load_from_args(&vfs, args))
+                let r =
+                    crate::memory::with_tag(crate::memory::Tag::SIM, || load_from_args(&vfs, args));
+                crate::bench::mark("scenario read");
+                r
             })
         });
         let options = audio_options_over(args, crate::config::audio_options(&settings));
@@ -802,6 +837,7 @@ pub fn run(args: &Args) -> Result<()> {
         if let Some(s) = sound.as_mut() {
             s.set_voice_language(german_voice(&settings));
         }
+        crate::bench::mark("sound open");
         let render_tag = crate::memory::scope(crate::memory::Tag::RENDER);
         let mut options = renderer_options(args);
         // The Graphics page's anti-aliasing, unless `--msaa` is given (the page changes the
@@ -811,6 +847,7 @@ pub fn run(args: &Args) -> Result<()> {
         }
         options.graphics = crate::graphics::renderer_graphics(&settings.video.graphics);
         let mut renderer = Renderer::new(options)?;
+        crate::bench::mark("renderer made");
         println!("adapter: {}", renderer.adapter_summary());
         let (clouds, foam) = looks
             .join()
@@ -818,12 +855,12 @@ pub fn run(args: &Args) -> Result<()> {
         if let Some(map) = clouds {
             renderer.set_cloud_map(&map)?;
         }
-        if !foam.is_empty() {
-            renderer.set_wake_foam_frames(&foam)?;
-        }
+        foam.apply(&mut renderer)?;
         opensh_app::funnel_smoke::apply(&vfs, &mut renderer);
         opensh_app::splash::apply(&vfs, &mut renderer);
+        opensh_app::prop_wash::apply(&vfs, &mut renderer);
         drop(render_tag);
+        crate::bench::mark("renderer ready");
         let ready = match ready {
             Some(job) => Some(
                 job.join()
@@ -834,10 +871,12 @@ pub fn run(args: &Args) -> Result<()> {
         Ok((ready, sound, renderer))
     })?;
     crate::memory::log_report("with the renderer", renderer.gpu_memory());
+    crate::bench::memory("with the renderer", renderer.gpu_memory());
     let event_loop = EventLoop::new()?;
     let (width, height) = args.window_size(settings.video.resolution);
     let mut shell = Shell {
         args: args.clone(),
+        quiet: args.quiet(),
         renderer,
         vfs,
         running: None,
@@ -870,6 +909,7 @@ pub fn run(args: &Args) -> Result<()> {
         frame_interval: None,
         next_frame: None,
         mod_options: profile.mod_options_page(),
+        bench,
     };
     if let Some(loaded) = ready {
         shell.start_loading(None, Some(loaded))?;

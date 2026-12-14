@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed (observed) for what is visible; interpretation marked "(our note)" |
-| **Provenance** | Observed by an agent playing the original stock game (2026-12-12; hard turns and the 16–17 kn views 2026-12-13). Screenshots local only (not in git). |
+| **Provenance** | Observed by an agent playing the original stock game (2026-12-12; hard turns and the 16–17 kn views 2026-12-13). Screenshots local only (not in git). The observer's account of the wake rules, 2026-12-14 (estimates marked). |
 
 Stock data, default realism, 1024×768, time compression 1×. A Type VIIC surfaced in a calm to
 moderate sea in the afternoon, overcast light; the free external camera beside the boat, then
@@ -190,6 +190,58 @@ From the daylight series (`notes/observed/presentation/daylight.md`: two Type VI
 stopped; our reading of its 10 m/s wind and storm pictures, 2026-12-14): at the waterline a
 faint rim of disturbed, speckled water along the hull at 10 m/s; in the storm some white
 water round the hull. No band like the one under way.
+
+## The observer's account of the wake rules (2026-12-14)
+
+The observer, 2026-12-14, gave this as guidance for the wake system (in our words; the
+data values checked against the files, `notes/formats/val.md`, `ShipWake`; what the observer
+gave as *estimates from the game's behaviour* is marked so):
+
+- The trail is a ribbon of foam per `ShipWake` of the unit's `.val`; the Type VIIC has
+  three in its conning tower files (a main strip 10 s, 20 quads, ±0.6 at 0.5, height
+  0.19 … 0.56, fade 0.9 / 0.1, opacity 0.01 → 0.5, all four layers; two narrow ones 5 s,
+  ±0.1 at 0.38, 0.1 … 0.5, 0.9 / 0.8, layers 1 and 2), all `siaj.tga` with the animated
+  foam `foam01`–`foam12`; a medium merchant one (120 s, 30 quads, ±2.8 at 10,
+  `siaj_nave.tga`, full opacity 0.27). Data: confirmed; the boat's hull file has a fourth
+  (30 s, ±0.9, −0.45 … 0.15, `siaj_submarin.tga`), and the two narrow ones sit on the
+  periscopes.
+- *Estimates*: a new strip every `TotalWakeTime / MaxWakeQuads` s, each living
+  `TotalWakeTime`, so the length is speed × lifetime (the boat at 17 kn about 90 m for the
+  main strip, a merchant at 8 kn about 500 m); widths and positions in 10 m units (the
+  boat's main strip about 12 m wide); the newest strips attached to the hull, so the trail
+  bends smoothly in turns and rides the waves; brightness from nothing at
+  `MinOpacitySpeed` to full at `FullOpacitySpeed`, in 10 m/s (the boat's full white at
+  about 10 kn, a merchant's at about 5 kn); the foam flickers through its 12 frames at about
+  10 frames a second on layer 1 and 7 on layer 2, each layer scrolling faster with speed;
+  the trail forms only while the boat's reference point is inside `MinHeight … MaxHeight`
+  (a band just below the waterline), outside it no new foam and the old fades at
+  `FadeOutSpeed`, so a submerged boat leaves no trail, even at periscope depth.
+- Bow and side spray: the tower's particle generator with `UseShipWakeColor` 1, its speed
+  window 0.18 → 0.5 (*estimate*: about 3.5–10 kn, the weak `MinParameters` below the top:
+  opacity 0.2, life 0.5, size 0.8), its height window −0.58 … −0.18 (*estimate*: only
+  surfaced). Spray and ribbon take the environment's `ShipWakeAboveWaterColor` /
+  `ShipWakeUnderWaterColor`, so they darken at night and in bad weather (*estimate*).
+- Torpedo trails (`data/Library/Torpedo.dat`, three models): ±0.15 at −2 (about 20 m behind),
+  5 s, height 0 … 10, opacity 0.2 → 5 (*estimate*: shown at any running depth, at normal
+  speeds a third to half as bright: a faint bubble line).
+- The wake's sound loop follows the speed like the engine sound; the drawn trail is
+  visual only, spotting uses `Sensors.cfg` (`Visual enemy speed` 0.2, `Visual speed
+  factor` 0: faster targets are easier to see).
+
+Where the data or the observations differ from the estimates (our reading, 2026-12-14):
+
+- *Which strip is the surfaced trail.* Read as the depth of the strip's node (the only
+  reading under which the torpedo's 0 … 10 and the periscopes' bands work), the tower's
+  main band 0.19 … 0.56 holds the boat awash, not surfaced; the surfaced trail is the hull's
+  30 s strip. The observations agree: the white trail at 16–17 kn reaches 100–140 m and
+  "several hull lengths" (above), longer than the main strip's 10 s (about 90 m at 17 kn).
+- *The tower's generator* (height −0.58 … −0.18 above the sea) is likewise the awash spray;
+  the surfaced bow spray is the hull's bow generators'.
+- *The wake colour by weather*: the stock tables give the same 240, 244, 243 by day in
+  every weather; only dusk and night differ (202, 172, 159 at sunset, 50, 75, 101 at night),
+  which the night observation (a pale blue-white wake, `environment.md`) confirms.
+- *Each layer scrolling faster with speed*: in the data, yes (`Speed[]`); OpenSH draws one
+  world-anchored foam field for all wakes and keeps its drift at the full-speed value.
 
 ## What it means for OpenSH (our note)
 

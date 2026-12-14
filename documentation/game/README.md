@@ -30,6 +30,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `patrols.md` | Campaign patrol, career patrols, debriefing. | changing a patrol's start, end or debriefing. |
 | `debug-panel.md` | Debug panel of weather and time (`--debug`, Ctrl+F9). | testing the renderer, sensors or sound at a chosen weather or hour. |
 | `performance-overlay.md` | Performance overlay. | measuring frame cost in the game. |
+| `load-benchmark.md` | The load benchmark (`--bench`, `tools/load_bench.py`): start-up, loads, saves, return to the menu; baseline, findings, proposals. | measuring or changing start-up, loading, saving or what the data costs to read. |
 | `tests.md` | Game tests. | adding or running game tests. |
 | `interiors.md` | Interiors in the game. | changing interior stations. |
 | `data-profile.md` | Data profile (stock/OAE/GWX detection). | behaviour differs per data set. |

@@ -68,6 +68,66 @@ pub(crate) struct WakeUniforms {
     /// Per wake, four per vec4: a surface hull's band of foam along its sides, metres out
     /// from the waterline at full width ([`skirt_width`]).
     pub skirt: [[f32; 4]; MAX_WAKES / 4],
+    /// The foam layers ([`WakeFoamLayers::uniform`]): sizes relative to the first, frame
+    /// rates, drifts of layers 1–2 and 3–4; then the foam's hue (rgb,
+    /// `ocean::WaterLook::wake_chroma`) and its brightness over the water body's
+    /// (`ocean::WaterLook::wake_over_body`).
+    pub foam: [[f32; 4]; 5],
+}
+
+/// The four layers of the animated wake foam from the data's wake strip
+/// (`notes/formats/val.md`, `ShipWake`: `LayerNTextureSize`, `LayerNSpeed`, the
+/// `Speed[]` table's texture scroll at its highest ship speed), shared by every wake: the
+/// foam is one world-anchored field (`ocean.wgsl`, "Cut foam").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WakeFoamLayers {
+    /// Tile sizes (data units; only their ratios to the first are used).
+    pub size: [f32; 4],
+    /// Frames a second.
+    pub rate: [f32; 4],
+    /// Texture scroll (tiles a second) at full speed.
+    pub scroll: [[f32; 2]; 4],
+}
+
+/// Share of the data's texture scroll the world-anchored layers drift at (*our choice*:
+/// the strip's own frame is not known; the whole scroll read as tiles a second in world
+/// axes slid the foam visibly over the sea).
+const FOAM_DRIFT_SHARE: f32 = 0.35;
+
+impl Default for WakeFoamLayers {
+    /// The stock data's hull strips (the Type VIIC's and the warships' alike).
+    fn default() -> Self {
+        Self {
+            size: [2.0, 2.5, 1.5, 3.0],
+            rate: [12.0, 9.0, 10.0, 11.0],
+            scroll: [[-0.07, -0.15], [0.1, -0.18], [0.07, -0.16], [-0.1, -0.13]],
+        }
+    }
+}
+
+impl WakeFoamLayers {
+    /// Whether every value is finite and the sizes and rates positive.
+    pub fn is_valid(&self) -> bool {
+        self.size.iter().all(|v| v.is_finite() && *v > 0.0)
+            && self.rate.iter().all(|v| v.is_finite() && *v >= 0.0)
+            && self.scroll.iter().flatten().all(|v| v.is_finite())
+    }
+
+    /// The shader's rows: sizes relative to the first layer, rates, drifts. Rates and
+    /// drifts are rounded to whole frames and tiles an hour, so the hour-long foam clock
+    /// ([`foam_clock`]) wraps without a jump.
+    pub(crate) fn uniform(&self) -> [[f32; 4]; 4] {
+        let whole = |v: f32| (v * 3600.0).round() / 3600.0;
+        let s0 = self.size[0];
+        let d = |i: usize| self.scroll[i].map(|v| whole(FOAM_DRIFT_SHARE * v));
+        let (d1, d2, d3, d4) = (d(0), d(1), d(2), d(3));
+        [
+            self.size.map(|s| s / s0),
+            self.rate.map(whole),
+            [d1[0], d1[1], d2[0], d2[1]],
+            [d3[0], d3[1], d4[0], d4[1]],
+        ]
+    }
 }
 
 /// Period (m, along and across the heading) of the noise breaking up a hull's foam in its
@@ -113,15 +173,15 @@ pub(crate) fn hull_strip_time(w: &OwnedWake) -> f32 {
 }
 
 /// Start half width (m) of a surface hull's wake strip: its data's
-/// (`StartParameters.RightVertex.StartPosition[0]`), else `0.182 beam^0.877`, the power law
-/// through the stock Type VIIC (6.2 m beam, 0.9 m) and the battleships (36–37 m, 4.2 m);
-/// the destroyers' 1.7–2.1 m at 9–11 m and the merchants' 2.5 m at 18–20 m lie within
-/// 0.6 m of it.
+/// (`StartParameters.RightVertex.StartPosition[0]` in 10 m units), else `1.82 beam^0.877`,
+/// the power law through the stock Type VIIC (6.2 m beam, 9 m) and the battleships
+/// (36–37 m, 42 m); the destroyers' 17–21 m at 9–11 m and the merchants' 25–28 m at
+/// 18–20 m lie within 6 m of it.
 pub(crate) fn strip_start(w: &OwnedWake) -> f32 {
     w.hull_strip
         .map(|s| s.half_width)
         .filter(|h| *h > 0.0)
-        .unwrap_or_else(|| 0.182 * w.beam.max(0.1).powf(0.877))
+        .unwrap_or_else(|| 1.82 * w.beam.max(0.1).powf(0.877))
 }
 
 /// Width of a surface hull's foam band per [`strip_start`] at full opacity: *our fit* to
@@ -129,8 +189,8 @@ pub(crate) fn strip_start(w: &OwnedWake) -> f32 {
 /// 2026-12-13, `notes/observed/presentation/wake.md`; measured beside our renders from the
 /// same angles): the white band beside the hull about 0.8–0.9 beam wide each side for the
 /// boat at 17 kn, 0.7–0.8 beam for the merchant at 8 kn, about a beam for the destroyer at
-/// 25 kn (6 × 0.9 m = 0.87 × 6.2 m; 6 × 2.5 m = 0.77 × 19.5 m; 6 × 2.1 m = 1.1 × 11.3 m).
-const SKIRT_PER_START: f32 = 6.0;
+/// 25 kn (0.6 × 9 m = 0.87 × 6.2 m; 0.6 × 25 m = 0.77 × 19.5 m; 0.6 × 21 m = 1.1 × 11.3 m).
+const SKIRT_PER_START: f32 = 0.6;
 
 /// The band of foam along a surface hull's sides (m out from the waterline, where it is
 /// full: from about a third of the length aft) at `speed` (m/s): [`SKIRT_PER_START`] start
@@ -152,20 +212,19 @@ pub(crate) fn trail_spread(speed: f32) -> f32 {
 }
 
 /// Opacity of a surface hull's foam at `speed` (m/s). With the data's opacity speeds
-/// (`GlobalTransparency`, read as shares of the class's flank speed: merchants full from
-/// 0.27, warships from 0.6, boats from 0.5, which for the Type VIIC is 4.4 m/s, our
-/// [`foam_opacity`] fit to the observed wakes at 5, 11 and 15 kn) it rises linearly between
-/// them and a quarter more towards flank; else [`foam_opacity`].
+/// (`GlobalTransparency` in 10 m/s units: the Type VIIC from 0.1 to 5 m/s, full from
+/// about 10 kn as observed at 5, 11 and 15 kn; a merchant full from 2.7 m/s, a destroyer
+/// from 6 m/s) it rises linearly between them and up to a quarter more at twice the full
+/// speed; else [`foam_opacity`].
 pub(crate) fn hull_opacity(w: &OwnedWake, speed: f32) -> f32 {
     match w.hull_strip {
         Some(HullStrip {
             opacity: Some([lo, full]),
-            max_speed,
             ..
-        }) if max_speed > 0.5 && full > lo => {
-            let f = speed.max(0.0) / max_speed;
-            let r = ((f - lo) / (full - lo)).clamp(0.0, 1.0);
-            r * (1.0 + 0.25 * ((f - full) / full.max(0.05)).clamp(0.0, 1.0))
+        }) if full > lo && full > 0.05 => {
+            let u = speed.max(0.0);
+            let r = ((u - lo) / (full - lo)).clamp(0.0, 1.0);
+            r * (1.0 + 0.25 * ((u - full) / full).clamp(0.0, 1.0))
         }
         _ => foam_opacity(speed),
     }
@@ -577,11 +636,16 @@ fn sweep_width(w: &OwnedWake, sweep: f32) -> f32 {
 
 /// Intensity of a torpedo's surface strip at age `a` (s) where the torpedo ran at `speed`
 /// (m/s): white at the tail, fading like a hull's white strip ([`trail_intensity`]) to
-/// nothing at the strip's time; faded in with speed as the data's `GlobalTransparency`
-/// (Min 0.2, Full 5.0 in every set; read as m/s, a guess: a torpedo runs far faster), so
-/// a spent torpedo, stopped, lays none.
+/// nothing at the strip's time; faded in with speed between the data's opacity speeds
+/// (`GlobalTransparency` Min 0.2, Full 5.0 in 10 m/s units in every set: a torpedo at 30
+/// to 44 kn lays a third to half of full white, a faint line), so a spent torpedo, stopped,
+/// lays none. Without them full from 5 m/s.
 fn strip_intensity(strip: &WakeStrip, a: f32, speed: f32) -> f32 {
-    let laid = ((speed - 0.2) / (5.0 - 0.2)).clamp(0.0, 1.0);
+    let [lo, full] = strip
+        .opacity
+        .filter(|[lo, full]| full > lo)
+        .unwrap_or([0.0, 5.0]);
+    let laid = ((speed - lo) / (full - lo)).clamp(0.0, 1.0);
     laid * (1.0 - a.max(0.0) / strip.time.max(0.1)).max(0.0).powf(1.3)
 }
 
@@ -769,11 +833,14 @@ pub(crate) struct WashScratch {
 }
 
 /// The spray at the stems of the surface hulls under way as particle groups added to `out`,
-/// one per hull (the nearest [`MAX_WASH_HULLS`] within [`WASH_RANGE`]; see [`hull_wash`]).
+/// one per hull (the nearest [`MAX_WASH_HULLS`] within [`WASH_RANGE`]; see [`hull_wash`]),
+/// tinted `tint` (the wake's colour, at most white).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn wash(
     wakes: &[OwnedWake],
     time: f64,
     density: f32,
+    tint: Vec3,
     camera: Vec3,
     surface: &dyn Fn(f32, f32) -> f32,
     out: &mut ParticleGroups,
@@ -805,6 +872,7 @@ pub(crate) fn wash(
             i as u32,
             time,
             density,
+            tint,
             surface,
             group,
             &mut scratch.track,
@@ -828,6 +896,7 @@ fn wash_groups(
         wakes,
         time,
         density,
+        Vec3::ONE,
         camera,
         surface,
         &mut out,
@@ -862,6 +931,7 @@ fn hull_wash(
     index: u32,
     time: f64,
     density: f32,
+    tint: Vec3,
     surface: &dyn Fn(f32, f32) -> f32,
     out: &mut Vec<Particle>,
     track: &mut SeaTrack,
@@ -916,14 +986,16 @@ fn hull_wash(
             let o = side * (sign * (1.5 * up));
             Vec3::new(o.x, 0.0, o.y) * 0.05
         };
-        p.albedo = Vec3::splat(0.95);
+        p.albedo = 0.95 * tint;
         p.opacity = 0.6 * strength * smoothstep(0.0, 0.08, a) * (1.0 - smoothstep(0.4, 1.0, a));
         p.forward = 0.6;
         p.extinction = 0.1;
         p.rotation = TAU * r(5);
         emit(5 << 32 | u64::from(k), p);
     }
-    bow_bursts(w, seed, time, rate, strength, surface, track, &mut emit);
+    bow_bursts(
+        w, seed, time, rate, strength, tint, surface, track, &mut emit,
+    );
 }
 
 /// Seconds a bow burst's droplets live at most for a hull without bow spray generators in
@@ -1017,20 +1089,35 @@ fn bow_bursts(
     time: f64,
     rate: f32,
     strength: f32,
+    tint: Vec3,
     surface: &dyn Fn(f32, f32) -> f32,
     track: &mut SeaTrack,
     emit: &mut dyn FnMut(u64, Particle),
 ) {
     let v = w.speed;
     let l = w.length;
-    if v < 2.0 {
+    if v < 0.5 {
         return;
     }
     let fwd = heading_forward(w.heading);
     let side = Vec2::new(-fwd.y, fwd.x);
     let centre = Vec2::new(w.position.x, w.position.z);
     let bow = centre + fwd * stem_ahead(w);
-    let life = w.bow_spray.map_or(BURST_LIFE, |b| b.life);
+    // The data's speed window: none below it, the low end's scales of opacity, life and
+    // size growing to full at its top (`FastGenSpeedControl`); without it our ramp.
+    let (drive, [life_scale, size_scale]) =
+        match w.bow_spray.and_then(|b| b.speeds.map(|s| (s, b.low))) {
+            Some(([lo, hi], low)) => {
+                if v < lo {
+                    return;
+                }
+                let f = ((v - lo) / (hi - lo).max(0.01)).clamp(0.0, 1.0);
+                let at = |k: f32| k + (1.0 - k) * f;
+                (at(low[0]), [at(low[1]), at(low[2])])
+            }
+            None => (smoothstep(2.0, 7.0, v), [1.0, 1.0]),
+        };
+    let life = w.bow_spray.map_or(BURST_LIFE, |b| b.life) * life_scale.max(0.05);
     let rate = rate
         * w.bow_spray
             .map_or(1.0, |b| (b.rate / BURST_RATE_REF).clamp(0.1, 4.0));
@@ -1044,10 +1131,10 @@ fn bow_bursts(
         .sum::<f32>()
         / 3.0;
     // The faster the hull, the harder it meets the crest.
-    let drive = smoothstep(2.0, 7.0, v) * strength;
+    let drive = drive * strength;
     let (interval, count) = (0.002 / rate, (life * rate / 0.002).ceil() as u32 + 1);
     let width = w.beam.min(9.0);
-    let scale = (width / 6.0).clamp(0.6, 1.5);
+    let scale = (width / 6.0).clamp(0.6, 1.5) * size_scale;
     // The sea along the stem's track, from the slope's base ahead of the stem to behind
     // where the oldest particle was thrown.
     track.fill(
@@ -1084,7 +1171,7 @@ fn bow_bursts(
                 (0.8 + 0.8 * r(3)) * (1.0 + a) * scale,
                 SpriteLayer::Puff,
             );
-            p.albedo = Vec3::splat(0.95);
+            p.albedo = 0.95 * tint;
             p.opacity = 0.12 * gate * smoothstep(0.0, 0.1, a) * (1.0 - smoothstep(0.3, 0.9, a));
             p.forward = 0.6;
             p.extinction = 0.02;
@@ -1129,7 +1216,7 @@ fn bow_bursts(
             p
         };
         p.opacity *= smoothstep(0.0, 0.04, a) * land;
-        p.albedo = Vec3::ONE;
+        p.albedo = tint;
         p.forward = 0.3;
         // White water scatters light on rather than absorbing it: hardly any shadow on
         // the rest of the burst.
@@ -1197,21 +1284,21 @@ mod tests {
     }
 
     /// A hull of `beam` and `length` at `knots` with the stock data's wake strip
-    /// (`time` s, start half width `half` m, opacity shares `opacity` of `flank` kn).
+    /// (`time` s, start half width `half` and opacity speeds `opacity` in the data's 10 m
+    /// units).
     fn data_hull(
         beam: f32,
         length: f32,
         knots: f32,
-        strip: Option<(f32, f32, [f32; 2], f32)>,
+        strip: Option<(f32, f32, [f32; 2])>,
     ) -> OwnedWake {
         OwnedWake {
             beam,
             length,
-            hull_strip: strip.map(|(time, half, opacity, flank)| HullStrip {
+            hull_strip: strip.map(|(time, half, opacity)| HullStrip {
                 time,
-                half_width: half,
-                opacity: Some(opacity),
-                max_speed: flank * 0.5144,
+                half_width: 10.0 * half,
+                opacity: Some(opacity.map(|o| 10.0 * o)),
             }),
             ..hull(knots * 0.5144)
         }
@@ -1223,9 +1310,9 @@ mod tests {
         // The stock data's strips: the Type VIIC at flank, a medium merchant at 8 kn, a
         // destroyer at 25 kn (observed in the original: about 0.8–0.9, 0.7–0.8 and 1 beam
         // each side of the hull).
-        let boat = data_hull(6.2, 67.0, 17.0, Some((30.0, 0.9, [0.01, 0.5], 17.0)));
-        let merchant = data_hull(19.5, 140.5, 8.0, Some((120.0, 2.5, [0.1, 0.27], 15.5)));
-        let destroyer = data_hull(11.3, 119.0, 25.0, Some((60.0, 2.1, [0.01, 0.6], 36.5)));
+        let boat = data_hull(6.2, 67.0, 17.0, Some((30.0, 0.9, [0.01, 0.5])));
+        let merchant = data_hull(19.5, 140.5, 8.0, Some((120.0, 2.5, [0.1, 0.27])));
+        let destroyer = data_hull(11.3, 119.0, 25.0, Some((60.0, 2.1, [0.01, 0.6])));
         for (w, lo, hi) in [
             (&boat, 0.75, 1.0),
             (&merchant, 0.65, 0.9),
@@ -1245,10 +1332,12 @@ mod tests {
         // The strip's time is the data's: its white length is speed times that.
         assert_eq!(hull_strip_time(&merchant), 120.0);
         assert_eq!(hull_strip_time(&destroyer), 60.0);
-        // Full opacity from the data's share of flank speed: the merchant at 8 kn (0.52 of
-        // flank) and the boat at 9 kn; the boat at 5 kn about half; at rest none.
+        // Full opacity from the data's speed in 10 m/s: the merchant from 2.7 m/s (5.2 kn),
+        // the boat from 5 m/s (9.7 kn); the boat at 5 kn about half; at rest none.
         assert!(hull_opacity(&merchant, merchant.speed) >= 1.0);
-        assert!(hull_opacity(&boat, 9.0 * 0.5144) >= 1.0);
+        assert!(hull_opacity(&merchant, 2.6) < 1.0);
+        assert!(hull_opacity(&boat, 10.0 * 0.5144) >= 1.0);
+        assert!(hull_opacity(&boat, 9.0 * 0.5144) < 1.0);
         let slow = hull_opacity(&boat, 5.0 * 0.5144);
         assert!(slow > 0.45 && slow < 0.65, "{slow}");
         assert_eq!(hull_opacity(&boat, 0.0), 0.0);
@@ -1270,6 +1359,28 @@ mod tests {
         }
         let battleship = data_hull(37.0, 250.0, 25.0, None);
         assert!(band(&battleship) < 0.85 * band(&data_hull(6.2, 67.0, 17.0, None)));
+    }
+
+    #[test]
+    fn the_white_trail_is_speed_times_the_strip_time() {
+        // The data's strips (the boat 30 s, a destroyer 60 s, a merchant 120 s) at 8 and
+        // 17 kn on a straight run: the white (intensity over half) reaches back about half
+        // the strip time, so its length is the speed times the data's time.
+        for time in [30.0, 60.0, 120.0] {
+            for knots in [8.0, 17.0] {
+                let w = data_hull(6.2, 67.0, knots, Some((time, 0.9, [0.01, 0.5])));
+                let v = w.speed;
+                let half = (0..=4000)
+                    .map(|i| i as f32 * 0.001 * time)
+                    .find(|a| trail_intensity(&w, *a, v, 0.0) < 0.5)
+                    .expect("fades");
+                let length = v * half;
+                assert!(
+                    length > 0.4 * v * time && length < 0.6 * v * time,
+                    "{time} s at {knots} kn: {length} m"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1741,8 +1852,9 @@ mod tests {
     fn a_steam_torpedo_lays_a_thin_surface_strip() {
         // A torpedo running north at 20 m/s for 40 s, a trail point every second.
         let strip = WakeStrip {
-            half_width: 0.15,
+            half_width: 1.5,
             time: 5.0,
+            opacity: Some([2.0, 50.0]),
         };
         let torpedo = |strip| OwnedWake {
             position: Vec3::new(0.0, -4.0, -800.0),
@@ -1772,16 +1884,27 @@ mod tests {
         let first = u.wakes[7][0] as usize;
         let count = u.wakes[6][3] as usize;
         let pts = &u.points[first..first + count];
-        // Thin, white at the tail, gone by the strip time (about 100 m behind).
-        assert!(pts.iter().all(|p| p[2] == 0.15));
-        assert!((pts[0][3] - 1.0).abs() < 1e-6);
+        // 1.5 m each side (the data's ±0.15 in 10 m), at 20 m/s (39 kn) laid at
+        // (20 − 2) / (50 − 2) = 0.375 of full white at the tail (a faint line), gone by the
+        // strip time (about 100 m behind).
+        assert!(pts.iter().all(|p| p[2] == 1.5));
+        assert!((pts[0][3] - 0.375).abs() < 1e-5, "{}", pts[0][3]);
         assert!(pts.windows(2).all(|p| p[1][3] <= p[0][3]));
         assert_eq!(pts[count - 1][3], 0.0);
         let tail = Vec2::new(pts[0][0], pts[0][1]);
         let end = Vec2::new(pts[count - 1][0], pts[count - 1][1]);
         let reach = tail.distance(end);
         assert!((95.0..=125.0).contains(&reach), "{reach} m");
-        assert!((strip_intensity(&strip, 2.5, 20.0) - 0.5f32.powf(1.3)).abs() < 1e-5);
+        assert!((strip_intensity(&strip, 2.5, 20.0) - 0.375 * 0.5f32.powf(1.3)).abs() < 1e-5);
+        // A third to half of full white at 30 to 44 kn.
+        let (slow, fast) = (
+            strip_intensity(&strip, 0.0, 15.4),
+            strip_intensity(&strip, 0.0, 22.6),
+        );
+        assert!(
+            slow > 0.25 && slow < 0.34 && fast > 0.4 && fast < 0.5,
+            "{slow} {fast}"
+        );
         // A stopped (spent) torpedo lays none.
         assert_eq!(strip_intensity(&strip, 0.0, 0.0), 0.0);
         // Electric: the bubble track only.
@@ -1808,6 +1931,7 @@ mod tests {
                 0,
                 100.0,
                 1.0,
+                Vec3::ONE,
                 surface,
                 &mut ps,
                 &mut track,
@@ -1876,6 +2000,7 @@ mod tests {
                 0,
                 100.0,
                 1.0,
+                Vec3::ONE,
                 &crest,
                 &mut ps,
                 &mut track,
@@ -1892,6 +2017,8 @@ mod tests {
                 forward,
                 life,
                 rate,
+                speeds: None,
+                low: [1.0; 3],
             }),
             ..plain.clone()
         };

@@ -276,21 +276,33 @@ fn a_carriers_aircraft_follows_her_and_lands_on_her() {
 }
 
 #[test]
-fn diving_with_gun_crews_on_deck_waits_for_them() {
+fn a_crash_dive_with_gun_crews_on_deck_starts_at_once() {
+    // Nothing holds the dive for the deck (the observer, 2026-12-14): the crew answers in
+    // the tick of the key and the vents open after the answer's delay, as without guns.
     let mut w = World::new(5, 60_000.0, 300.0, 1_000_000.0);
     w.give_flak();
+    let first = w.events.len();
+    let ordered = w.state.tick;
     w.order(Command::CrashDive);
-    let clearing = w.events.iter().find_map(|e| match e.kind {
-        SimEventKind::DeckClearing { seconds, .. } => Some(seconds),
-        _ => None,
-    });
-    assert_eq!(clearing, Some(opensh_sim::guns::FLAK_CLEAR));
     let boat = w.boat;
-    // Still on the surface just before the crews are below, then diving.
-    w.run_until(opensh_sim::guns::FLAK_CLEAR - 1.0, |_| false);
-    assert!(w.state.bodies[boat.index()].depth() < 1.0);
+    let answers = |w: &World| -> Vec<opensh_sim::Tick> {
+        w.events[first..]
+            .iter()
+            .filter(|e| {
+                matches!(e.kind, SimEventKind::OrderAcknowledged { unit, command: Command::CrashDive } if unit == boat)
+            })
+            .map(|e| e.tick)
+            .collect()
+    };
+    assert_eq!(answers(&w), [ordered]);
+    let t = w.run_until(10.0, |w| w.state.physics.crash_diving(w.boat));
+    assert!(
+        t.is_some_and(|t| t <= opensh_sim::physics::orders::ACK_CRASH + 0.1),
+        "the vents open with the answer's delay: {t:?}"
+    );
     w.run_until(60.0, |_| false);
     assert!(w.state.bodies[boat.index()].depth() > 5.0);
+    assert_eq!(answers(&w), [ordered], "answered once");
 }
 
 #[test]

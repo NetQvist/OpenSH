@@ -1,7 +1,8 @@
 # Game: loading a mission
 
 What happens between the start (or a menu launch) and the first playable frame, which
-thread does what, and how long it takes. The loading screen itself (picture, bar) is in
+thread does what, and how long it takes. The benchmark of start-up, loads, saves and the
+return to the menu, with the data each reads: `load-benchmark.md`. The loading screen itself (picture, bar) is in
 `front-end.md`; what the stations preload in `ui/gpu-backend.md`, "Preloading the stations".
 
 ## Start-up (`window/shell/mod.rs`, `run`)

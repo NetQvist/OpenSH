@@ -706,6 +706,16 @@ impl Ui {
                 });
             }
         };
+        // A sliced mode whose crop runs past the texture from an inner origin (`u,v,1,1`)
+        // names a cell by its corner as `No stretch` does: the sonar man's order buttons
+        // (stock and OAE `&>SO Report`, `&>SO Hydrophone`, `&>SO Sonar`, `Display=3` on the
+        // order-icon sheet) are the only such items in the three sets, and the original
+        // draws them as 1:1 cells like every other order button (observed).
+        let overruns = (u > 0.0 || v > 0.0) && (u + w > 1.0 + 1e-4 || v + h > 1.0 + 1e-4);
+        let display = match display {
+            Display::Middle | Display::AllDirections if overruns => Display::NoStretch,
+            d => d,
+        };
         match display {
             Display::NoStretch | Display::Linear if swatch => {
                 image(tex, Rect::new(0.0, 0.0, tw, th), dst, out);

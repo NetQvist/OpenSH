@@ -119,6 +119,9 @@ pub struct UnitView {
     /// stop, for a lost unit, a torpedo or an aircraft): [`shaft_rpm`]. Every screw of the
     /// unit turns at it (the data gives one plant per unit, no per-shaft figures).
     pub shaft_rpm: f64,
+    /// The share of the driving plant's rated revolutions the screws turn at now, 0 ..= 1
+    /// (ahead and astern alike; [`shaft_share`]): the propeller wash's density follows it.
+    pub shaft_share: f64,
     /// Where the unit's turning radar aerial points (relative bearing, radians clockwise
     /// from the bow; `sensors::radar::RadarState::aerial`): the model's aerial turns with
     /// the beam. `None` without a revolving set.
@@ -133,28 +136,54 @@ pub const SUB_RPM_PER_KNOT: f64 = 28.0;
 /// about 75 rpm at 9 kn).
 pub const SHIP_RPM_PER_KNOT: f64 = 8.0;
 
-/// A unit's shaft revolutions per minute now (signed, negative = astern): the engine
-/// throttle (`PhysicsState::throttle`, the signed share of flank that follows the
+/// A unit's shaft revolutions per minute now (signed, negative = astern). A ship: the
+/// engine throttle (`PhysicsState::throttle`, the signed share of flank that follows the
 /// telegraph or ordered speed at the machinery's rate, so the screws spin up and down
-/// with the engines, not with the hull's speed) × the rated revolutions of the plant
-/// driving now (`.sim` `Propulsion.eng_rpm` for a ship or a boat on its diesels,
-/// `E_propulsion.eng_rpm` on the motors). Rpm ∝ throttle as the physics' propeller law
-/// (`documentation/simulation/physics.md`). Without an `eng_rpm` in the data: the plant's
-/// flank speed in knots × [`SUB_RPM_PER_KNOT`] / [`SHIP_RPM_PER_KNOT`] (*our choice*).
+/// with the engines, not with the hull's speed) × the rated revolutions (`.sim`
+/// `Propulsion.eng_rpm`; without one the flank speed in knots × [`SHIP_RPM_PER_KNOT`],
+/// *our choice*). A submarine: `PhysicsState::shaft_rpm`, the throttle × the plant's power
+/// share × its rated revolutions (`SubmarineParams::rated_rpm`), a second behind, so the
+/// shafts wind down and stand still through the change from the diesels to the motors.
+/// Rpm ∝ throttle as the physics' propeller law (`documentation/simulation/physics.md`).
 /// 0 for a lost unit, a torpedo or an aircraft.
 pub fn shaft_rpm(state: &SimState, id: UnitId) -> f64 {
     if !state.units[id.index()].alive {
         return 0.0;
     }
-    let (rated, flank, per_knot) = match &state.class_of(id).params {
-        ClassParams::Submarine(p) if state.physics.diesels_running(id) => {
-            (p.ship.propulsion.rpm, p.ship.max_speed(), SUB_RPM_PER_KNOT)
+    match &state.class_of(id).params {
+        // A boat's shafts follow her plant's power a second behind (`physics::dive`).
+        ClassParams::Submarine(_) => state.physics.shaft_rpm(id),
+        ClassParams::Ship(p) => {
+            rated_or_derived(p.propulsion.rpm, p.max_speed(), SHIP_RPM_PER_KNOT)
+                * state.physics.throttle(id).clamp(-1.0, 1.0)
         }
-        ClassParams::Submarine(p) => (p.electric.rpm, p.electric.max_speed, SUB_RPM_PER_KNOT),
-        ClassParams::Ship(p) => (p.propulsion.rpm, p.max_speed(), SHIP_RPM_PER_KNOT),
-        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => return 0.0,
-    };
-    rated_or_derived(rated, flank, per_knot) * state.physics.throttle(id).clamp(-1.0, 1.0)
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => 0.0,
+    }
+}
+
+/// A unit's throttle magnitude now, 0 ..= 1 (the share of its plant's rated revolutions
+/// its screws turn at: `|shaft_rpm|` over the rated rpm); 0 for a lost unit, a torpedo or an
+/// aircraft.
+pub fn shaft_share(state: &SimState, id: UnitId) -> f64 {
+    if !state.units[id.index()].alive {
+        return 0.0;
+    }
+    match &state.class_of(id).params {
+        ClassParams::Submarine(p) => submarine_shaft_share(state, id, p).min(1.0),
+        ClassParams::Ship(_) => state.physics.throttle(id).abs().min(1.0),
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => 0.0,
+    }
+}
+
+/// A boat's shaft revolutions as a share of the rated revolutions of the plant driving now
+/// (the diesels while they run, else the motors).
+fn submarine_shaft_share(state: &SimState, id: UnitId, p: &crate::physics::SubmarineParams) -> f64 {
+    let rated = p.rated_rpm(state.physics.diesels_running(id));
+    if rated > 0.0 {
+        state.physics.shaft_rpm(id).abs() / rated
+    } else {
+        0.0
+    }
 }
 
 /// The data's rated rpm, else flank speed (m/s) in knots × `per_knot` (*our choice*).
@@ -200,6 +229,7 @@ impl Default for UnitView {
             bow_planes_out: 0.0,
             tube_doors: Vec::new(),
             shaft_rpm: 0.0,
+            shaft_share: 0.0,
             radar_aerial: None,
         }
     }
@@ -361,6 +391,10 @@ pub struct PlayerView {
     /// The realism switches in effect (map contact updates, manual targeting, view
     /// options, noise meter...).
     pub realism: Realism,
+    /// The boat has an active sonar (the sound man's "Sonar" orders; its dated set).
+    pub sonar_fitted: bool,
+    /// The boat has a snorkel (`SimState::snorkel_fitted`: the fit's, by the data's dates).
+    pub snorkel_fitted: bool,
 }
 
 impl Default for PlayerView {
@@ -416,6 +450,8 @@ impl Default for PlayerView {
             salvo_pending: 0,
             reserves: (0, 0),
             realism: Realism::default(),
+            sonar_fitted: false,
+            snorkel_fitted: false,
         }
     }
 }
@@ -487,6 +523,7 @@ impl Snapshot {
                     bow_planes_out: state.physics.bow_planes_out(id),
                     tube_doors: state.weapons.doors(id),
                     shaft_rpm: shaft_rpm(state, id),
+                    shaft_share: shaft_share(state, id),
                     radar_aerial: state.sensors.radar.aerial(id),
                 }
             })
@@ -545,7 +582,10 @@ impl Snapshot {
                 snorkelling: state.physics.snorkelling(id),
                 on_diesels,
                 standard_propulsion: state.physics.standard_propulsion(id),
-                shaft_share: state.physics.throttle(id).abs(),
+                shaft_share: match &state.class_of(id).params {
+                    ClassParams::Submarine(p) => submarine_shaft_share(state, id, p),
+                    _ => state.physics.throttle(id).abs(),
+                },
                 rated_rpm: rated_rpm.max(0.0),
                 hull_under_depth,
                 pumping: state.physics.pumping(id) || state.damage.pumping(id),
@@ -564,6 +604,8 @@ impl Snapshot {
                 salvo_pending: state.tdc.salvo_pending(id),
                 reserves: state.weapons.reserves(id),
                 realism: state.effective_realism(),
+                sonar_fitted: state.sensors.acoustic.sonar_set(id).is_some(),
+                snorkel_fitted: state.snorkel_fitted(id),
             }
         });
         let contacts = match state.player() {
@@ -696,6 +738,12 @@ mod tests {
         assert_eq!(stop, 0.0, "stopped at all stop");
         let astern = rpm_after(&mut st, id, EngineOrder::FullAstern, 60.0);
         assert!(astern < 0.0, "astern turns the other way: {astern}");
+        // The throttle's share of the rated revolutions, ahead and astern alike.
+        let share = Snapshot::capture(&st).units[0].shaft_share;
+        assert!(
+            (share - astern.abs() / 100.0).abs() < 1e-9,
+            "{share} {astern}"
+        );
         // Without an `eng_rpm` the rated revolutions come from the flank speed.
         let (mut st, id) = steamer(0.0);
         let derived = rpm_after(&mut st, id, EngineOrder::Flank, 120.0);

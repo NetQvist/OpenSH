@@ -134,6 +134,7 @@ where
         .build_output_stream::<T, _, _>(
             config,
             move |data: &mut [T], _info| {
+                let started = std::time::Instant::now();
                 for chunk in data.chunks_mut(SCRATCH_FRAMES * channels) {
                     let tmp = &mut scratch[..chunk.len()];
                     mixer.render(tmp, channels);
@@ -141,9 +142,34 @@ where
                         *o = T::from_sample(*s);
                     }
                 }
+                cost::add(started.elapsed(), data.len() / channels.max(1));
             },
             |e| tracing::warn!(error = %e, "audio output error"),
             None,
         )
         .map_err(|e| AudioError::Device(e.to_string()))
+}
+
+/// The device callback's cost (mixing and conversion), for the load benchmark
+/// (`opensh::bench`): time spent and frames rendered since the start; two relaxed atomic adds
+/// per callback.
+pub mod cost {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    static NS: AtomicU64 = AtomicU64::new(0);
+    static FRAMES: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn add(d: Duration, frames: usize) {
+        NS.fetch_add(d.as_nanos() as u64, Ordering::Relaxed);
+        FRAMES.fetch_add(frames as u64, Ordering::Relaxed);
+    }
+
+    /// Time in the device callback and frames it rendered, since the start.
+    pub fn total() -> (Duration, u64) {
+        (
+            Duration::from_nanos(NS.load(Ordering::Relaxed)),
+            FRAMES.load(Ordering::Relaxed),
+        )
+    }
 }

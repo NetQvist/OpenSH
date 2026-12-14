@@ -318,34 +318,121 @@ fn real_keys_last_keyed_commands() {
         // GWX's weapons officer identifies the target on Shift+L.
         let l = m.resolve(K::KeyL, true, false, false);
         assert_eq!(l == op(KeyOp::IdentifyTarget), gwx, "{var}: {l:?}");
-        // What is left keyed: the console and the observation periscope's Insert /
-        // Delete (OpenSH's own there), and Space / the wheel done by OpenSH's handling.
+        // What is left keyed: the observation periscope's Insert / Delete (OpenSH's own
+        // there), and Space / the wheel done by OpenSH's handling.
         let mut rest = keyed_unimplemented(&vfs, &a);
         rest.sort();
         eprintln!("{var}: keyed, not implemented: {rest:?}");
         for n in &rest {
             assert!(
-                [
-                    "console",
-                    "rise_obs_periscope",
-                    "lower_obs_periscope",
-                    "fire_gun",
-                    "cam_wheel_zoom",
-                    "sonar_rotate",
-                    "change_hydrophone_volume",
-                    // OAE's sonar man's root menu, on the keys the whole observation
-                    // periscope also has (Shift+O / Ctrl+O), which win.
-                    "sonar_operator",
-                    "sonar_operator_end",
-                    // GWX's navigator's root menu (the officers' root menus are open).
-                    "navigation_officer",
-                    "navigation_officer_end",
-                ]
-                .contains(&n.as_str()),
+                opensh::keymap::UNHANDLED.iter().any(|(u, _)| u == n),
                 "{var}: {n} has a key but no function"
             );
         }
-        assert!(rest.contains(&"console".to_string()), "{var}");
+        assert!(!rest.contains(&"console".to_string()), "{var}");
+    }
+}
+
+/// Every command of every keyboard file of every set (all languages) maps to a handler:
+/// implemented, reached through the profile's aliases, or in the documented list of
+/// commands left without a function (`keymap::UNHANDLED`, each with its reason).
+#[test]
+#[ignore]
+fn real_keys_every_command_handled() {
+    use opensh::keymap::{UNHANDLED, file_commands, implemented};
+    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
+        let Some((vfs, a)) = vfs(var) else {
+            continue;
+        };
+        let mut files = 0;
+        for lang in ["en", "de", "fr"] {
+            let Ok(bytes) = vfs.read(&format!("data/Cfg/Commands_{lang}.cfg")) else {
+                continue;
+            };
+            files += 1;
+            let text = opensh_formats::text::decode_cp1252(&bytes);
+            let commands = file_commands(&text);
+            assert!(commands.len() > 250, "{var} {lang}: {}", commands.len());
+            let aliased = |n: &str| {
+                a.aliases
+                    .iter()
+                    .any(|(from, _)| from.eq_ignore_ascii_case(n))
+            };
+            let missing: Vec<&str> = commands
+                .iter()
+                .map(|c| c.name.as_str())
+                .filter(|n| !implemented(n) && !aliased(n))
+                .filter(|n| !UNHANDLED.iter().any(|(u, _)| u == n))
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "{var} {lang}: no handler for {missing:?}"
+            );
+        }
+        assert!(files > 0, "{var}: no keyboard file");
+        // The skip list holds only commands some set has, each with a reason.
+        for (name, why) in UNHANDLED {
+            assert!(!why.is_empty() && !implemented(name), "{name}");
+        }
+        // The officers' root menus: OAE's Shift+O stays the observation periscope's, GWX's
+        // Shift+U the UZO's.
+        let m = KeyMap::load(&vfs, "en", &a, None);
+        let menu = |o| Resolved::Op(KeyOp::OfficerMenu(o));
+        assert!(
+            ![K::KeyO, K::KeyU].into_iter().any(|k| matches!(
+                m.resolve(k, true, false, false),
+                Resolved::Op(KeyOp::OfficerMenu(_))
+            )),
+            "{var}"
+        );
+        // Stock binds none of the new commands: Scroll Lock is the console everywhere.
+        assert_eq!(
+            m.resolve(K::ScrollLock, false, false, false),
+            Resolved::Op(KeyOp::Console),
+            "{var}"
+        );
+        // The commands without a key reach their operations.
+        for (name, want) in [
+            (
+                "Maneuver_officer",
+                menu(Some(opensh_ui::hud::Officer::ChiefEngineer)),
+            ),
+            ("Sonar_operator_end", menu(None)),
+            ("Set_course", Resolved::Op(KeyOp::DialEntry("set_course"))),
+            (
+                "Depth_changing",
+                Resolved::Op(KeyOp::DialEntry("set_depth")),
+            ),
+            (
+                "Report_nearest_radio_contact",
+                Resolved::Op(KeyOp::NearestRadioContact),
+            ),
+            ("Camera_on_unit", Resolved::Op(KeyOp::CameraOnUnit)),
+            ("Cam_tight_toggle", Resolved::Op(KeyOp::TightCamera)),
+            ("Final_page", Resolved::Op(KeyOp::FinalPage)),
+        ] {
+            assert_eq!(
+                opensh::keymap::command_resolved(name),
+                Some(want),
+                "{var} {name}"
+            );
+        }
+        // Every value command has a dial in the set's dial file that sends it.
+        let dials = String::from_utf8_lossy(&vfs.read("data/Menu/cfg/Dials.cfg").expect("dials"))
+            .to_ascii_lowercase();
+        for cmd in [
+            "set_course",
+            "set_depth",
+            "set_rudder",
+            "set_speed",
+            "set_telegraph_by_off",
+            "set_tgt_sel_value",
+        ] {
+            assert!(
+                dials.contains(&format!("cmd={cmd}")),
+                "{var}: no dial sends {cmd}"
+            );
+        }
     }
 }
 

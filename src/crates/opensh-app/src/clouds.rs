@@ -1,5 +1,6 @@
 //! The data's cloud textures for the renderer's cloud deck (`documentation/rendering/weather.md`,
-//! "Weather and night"): partial cloud (density in alpha) and overcast, from `data/Misc`.
+//! "Weather and night"): partial cloud (density in alpha) and overcast, the sky scene's
+//! `Clouds` controller's `CloudTextures` for weather types 1 and 2, in `data/Misc`.
 //! Without them the renderer keeps its procedural map.
 
 use anyhow::Result;
@@ -9,10 +10,20 @@ use opensh_vfs::Vfs;
 
 use crate::textures::load_tga;
 
-/// Partial (broken) cloud layer.
-pub const BROKEN_CLOUDS: &str = "data/Misc/Nori00.tga";
-/// Overcast layer.
-pub const OVERCAST_CLOUDS: &str = "data/Misc/Nori01.tga";
+/// The data's cloud texture paths for weather types 1 (broken) and 2 (overcast): the sky
+/// scene's `CloudTextures` in [`crate::sky_data::MISC_FOLDER`]; `None` each (logged) when
+/// the scene or the entry is missing.
+pub fn texture_paths(vfs: &Vfs) -> [Option<String>; 2] {
+    let scene = opensh_world::SkyScene::load(vfs)
+        .inspect_err(|e| tracing::warn!("cloud textures: {e}"))
+        .ok();
+    let path = |w: usize| {
+        let c = &scene.as_ref()?.clouds;
+        (c.textures.len() > w)
+            .then(|| format!("{}/{}", crate::sky_data::MISC_FOLDER, c.textures[w]))
+    };
+    [path(1), path(2)]
+}
 
 /// Loads both layers and hands them to `renderer` (nothing when both are missing).
 /// Returns whether any was set.
@@ -28,8 +39,7 @@ pub fn apply(vfs: &Vfs, renderer: &mut Renderer) -> Result<bool> {
 /// renderer so a worker thread can do it while the renderer starts
 /// (`Renderer::set_cloud_map` takes it); `None` when both are missing.
 pub fn load_map(vfs: &Vfs) -> Option<TextureData> {
-    let broken = load_texture(vfs, BROKEN_CLOUDS);
-    let overcast = load_texture(vfs, OVERCAST_CLOUDS);
+    let [broken, overcast] = texture_paths(vfs).map(|p| load_texture(vfs, p.as_deref()?));
     if broken.is_none() && overcast.is_none() {
         return None;
     }

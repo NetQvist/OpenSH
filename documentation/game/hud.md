@@ -191,7 +191,8 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   starts in it (headless: from the external orbit given by `--yaw/--pitch/--distance`).
 - **Ship camera** (F12 then `,`, label SHIP CAMERA; `ViewMode::Ship`): orbits the own boat
   and rides with it (azimuth counted from the heading); a left drag swings it round and
-  over (about 150 px up for 45 deg), Home moves it away (30 m/s; End back is *our choice*);
+  over, never inverted (a drag down lifts it to look down, about 150 px for 45 deg; up
+  lowers it to look up; `game/controls.md`, "Mouse look"), Home moves it away (30 m/s; End back is *our choice*);
   the wheel, PgUp/PgDn, Ins/Del do nothing in it. Its title is menu string 3714.
 - **Pages** (`ui/hud/pages.md` follow-ups): log lines without a role pass an empty role; the crew
   page (`Page barracks`) shows the crew model (`HudModel::crew`: compartments by the menu

@@ -371,9 +371,13 @@ impl CareerRun {
         }
         let t = start.plus_minutes(state.tick.seconds() / 60.0);
         let player = state.player().filter(|p| state.units[p.index()].alive);
-        // The radio sends on the surface.
+        // The radio sends surfaced or about periscope or snorkel depth (`Depths::radio_depth`).
         let surfaced = player.is_some_and(|p| {
-            opensh_sim::physics::SubmarineParams::surfaced(&state.bodies[p.index()])
+            let body = &state.bodies[p.index()];
+            match &state.class_of(p).params {
+                ClassParams::Submarine(s) => s.depths.radio_depth(s.keel_depth(body)),
+                _ => opensh_sim::physics::SubmarineParams::surfaced(body),
+            }
         });
         let hull = player.map_or(0.0, |p| state.damage.integrity(p));
         let no = || self.texts.text(world_ids::OWN_NO_REQUEST);
@@ -414,7 +418,7 @@ impl CareerRun {
             }
             PatrolRequest::StatusReport => {
                 use opensh_campaign::world::text_ids::{REPORT_FAILED, REPORT_SENT};
-                // Sent on the surface only (*ours*, as the grid request).
+                // Sent at radio depth only (*ours*, as the grid request).
                 if !surfaced {
                     let line = self.texts.text(REPORT_FAILED);
                     self.radio(t, line);
@@ -443,7 +447,7 @@ impl CareerRun {
             }
             PatrolRequest::WeatherReport => {
                 use opensh_campaign::world::text_ids::{REPORT_FAILED, REPORT_SENT};
-                // Sent on the surface only (*ours*, as the status report).
+                // Sent at radio depth only (*ours*, as the status report).
                 if !surfaced {
                     let line = self.texts.text(REPORT_FAILED);
                     self.radio(t, line);

@@ -775,20 +775,15 @@ pub enum HudOp {
 }
 
 /// The officers off their posts (the bottom bar's portraits disabled; the observer,
-/// 2026-12-13, screenshot: CE, NO and WP moved off the command room).
-fn officers_away(player: Option<&PlayerView>) -> Vec<Officer> {
-    use opensh_sim::crew::Post;
+/// 2026-12-13, screenshot: CE, NO and WP moved off the command room; 2026-12-14: an empty
+/// post or its man out of action, the sound man's and radioman's places included).
+pub fn officers_away(player: Option<&PlayerView>) -> Vec<Officer> {
     let Some(crew) = player.and_then(|p| p.crew.as_ref()) else {
         return Vec::new();
     };
     crew.away
         .iter()
-        .map(|p| match p {
-            Post::Watch => Officer::Watch,
-            Post::Helm => Officer::ChiefEngineer,
-            Post::Navigation => Officer::Navigator,
-            Post::Weapons => Officer::Weapons,
-        })
+        .map(|p| crate::officer_gate::officer(*p))
         .collect()
 }
 

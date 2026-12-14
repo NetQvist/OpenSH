@@ -15,7 +15,7 @@ use opensh_render::{
     ColorSpace, Renderer, TerrainFrame, TerrainLook, TerrainTileDesc, TerrainTypeLook, TextureData,
 };
 use opensh_vfs::Vfs;
-use opensh_world::tiles::{LodSettings, TileKey, TileMesh};
+use opensh_world::tiles::{LodSettings, TileKey, TileMesh, drop_covered};
 use opensh_world::{LandCover, StreamEvents, StreamStats, TerrainDatabase, TerrainStreamer};
 
 /// Tiles that stay this far below sea level are not uploaded while the eye is above the
@@ -377,8 +377,8 @@ pub fn draw_ids(
     }
     chosen.sort();
     chosen.dedup();
-    let all = chosen.clone();
-    chosen.retain(|k| !all.iter().any(|o| o != k && k.within(o)));
+    let all: HashSet<TileKey> = chosen.iter().copied().collect();
+    drop_covered(&mut chosen, &all);
     chosen.iter().map(TileKey::id).collect()
 }
 

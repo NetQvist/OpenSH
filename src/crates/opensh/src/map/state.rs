@@ -276,7 +276,14 @@ impl MapState {
         if let Some(own) = self.own {
             self.contacts.update(snap, own.pos, self.time, plane);
         }
-        if let Some((p, u)) = player.filter(|(_, u)| u.alive) {
+        // The navigator steers through the helm: with the chief's post empty he holds
+        // his course orders (they would be refused, `opensh_sim::crew::posts`).
+        let helm_held = |p: &opensh_sim::snapshot::PlayerView| {
+            p.crew
+                .as_ref()
+                .is_none_or(|c| !c.away.contains(&opensh_sim::crew::Post::Helm))
+        };
+        if let Some((p, u)) = player.filter(|(p, u)| u.alive && helm_held(p)) {
             let (command, report) =
                 self.course
                     .update(plane(u.position), u.heading, p.ordered_course);

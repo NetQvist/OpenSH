@@ -12,7 +12,6 @@
 90000=Torpedo went off early, sir!
 90001=Torpedo exploded under the keel!
 90002=Torpedo is circling, sir!
-90003=Clear the deck! Guns below, diving in %d seconds!
 90004=%s Signal getting stronger!
 ; Hazards and sightings (90020-90039)
 90020=Mine hit, sir!
@@ -367,6 +366,9 @@
 90826=Request new grid
 90827=Volume %s
 90828=Radio: %s
+90829=Console: help, commands, time N, clear, any command of the keyboard table by its name (Crash_dive, Set_course, ...)
+90830=Unknown command: %s
+90831=Time compression x%s
 ; F1 controls list (91000-91099): key, a tab, the action; no key: a section title
 91000=	Helm and engines
 91001=` (or ~)	all stop

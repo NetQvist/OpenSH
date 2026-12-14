@@ -10,12 +10,15 @@
 //! was (`hub − velocity·a`, the water does not move with the ship), pushed aft by the wash,
 //! swirled around the axis, risen by its buoyancy and clipped at the sea surface.
 //!
-//! The original's particle library has bubble generators (`notes/formats/controllers/README.md`,
-//! lives of about 10 s); no data names a propeller effect, so the strengths below are our
-//! choices tuned by eye (*guess*) with the physical trend of cavitation: it needs a fast
-//! blade tip and a low ambient pressure, so it is strongest at the surface and when the
-//! screw works hard (accelerating, backing), and faint at depth (Brennen, *Cavitation and
-//! Bubble Dynamics*, 1995: the cavitation number grows with the pressure `p₀ + ρ g h`).
+//! The bubbles under water follow the particle library's propeller wash generator when the
+//! game hands it over ([`PropWash`], `crate::Renderer::set_propeller_wash`): its bitmaps'
+//! textures, rates, lives, sizes, opacities, colours and rise, at every depth, thinned by
+//! the throttle. Without it, and for the surface's churn, boil and spray (no data), the
+//! strengths below are our choices tuned by eye (*guess*) with the physical trend of
+//! cavitation: it needs a fast blade tip and a low ambient pressure, so it is strongest at
+//! the surface and when the screw works hard (accelerating, backing), and faint at depth
+//! (Brennen, *Cavitation and Bubble Dynamics*, 1995: the cavitation number grows with the
+//! pressure `p₀ + ρ g h`).
 
 use std::f32::consts::TAU;
 
@@ -41,6 +44,130 @@ const WASH_TAU: f32 = 1.5;
 const SWIRL_TAU: f32 = 1.0;
 /// Rise speed of the small bubbles (m/s, *guess*; a 1 mm bubble rises at ≈ 0.1–0.2 m/s).
 const RISE: f32 = 0.25;
+/// Most bitmaps of the data's propeller wash drawn (sprites `EffectSprite::Wash(0 … 2)`).
+pub const WASH_BITMAPS: usize = 3;
+/// Most particles of one bitmap of one screw.
+const WASH_MAX_PARTICLES: u32 = 400;
+/// Gravity (m/s²): a bitmap's `Weight` is read as a share of it (negative: buoyant).
+const GRAVITY: f32 = 9.81;
+
+/// The propeller wash generator of the data (the particle library's `#Propeller_wake`,
+/// `notes/formats/controllers/dat-effects.md`, "Propeller wash"), handed over once with
+/// `crate::Renderer::set_propeller_wash`. Every turning screw emits each bitmap at its hub.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PropWash {
+    /// The bitmaps, at most [`WASH_BITMAPS`]; bitmap `i` draws with the sprite
+    /// `EffectSprite::Wash(i)`.
+    pub bitmaps: Vec<WashBitmap>,
+    /// The fall of the density with the camera's distance (the packs' `GlobalScaleFar`);
+    /// `None`: the same at every distance.
+    pub fade: Option<WashFade>,
+}
+
+/// The density of the wash falling with the camera's distance to the screw: full within
+/// `near` m, linearly to `far_share` of it at `far` m and beyond.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WashFade {
+    pub near: f32,
+    pub far: f32,
+    pub far_share: f32,
+}
+
+/// One bitmap particle of the propeller wash (values with the generator's `GlobalScale`
+/// applied).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WashBitmap {
+    /// Particles a second at full throttle (`Creation.Rate × DensityScale`).
+    pub rate: f32,
+    /// Life (s) and its ± variation (`Life × LifeScale`).
+    pub life: f32,
+    pub life_variation: f32,
+    /// Size (m) and its ± variation (`Size.Size`, `Size.Variation`, `× SizeScale`), and the
+    /// factor over the life (`Size.OverLife` keys: share of the life, factor).
+    pub size: f32,
+    pub size_variation: f32,
+    pub size_curve: Vec<Vec2>,
+    /// Opacity and its ± variation (`Opacity`), and the factor over the life.
+    pub opacity: f32,
+    pub opacity_variation: f32,
+    pub opacity_curve: Vec<Vec2>,
+    /// Linear colour (the first `Color` key × `GlobalColorScale`).
+    pub colour: Vec3,
+    /// Start velocity (m/s; `Velocity.SpeedDirection × Velocity × VelocityScale`, +y up).
+    pub velocity: Vec3,
+    /// `Weight × WeightScale`: the share of gravity pulling it down (negative: it rises).
+    pub weight: f32,
+    /// ± spread of the start rotation (radians; `Spin.Variation`).
+    pub spin_variation: f32,
+}
+
+impl PropWash {
+    /// Keeps the usable bitmaps (finite, a positive rate, life and size), at most
+    /// [`WASH_BITMAPS`].
+    pub fn sanitized(mut self) -> Self {
+        let ok = |b: &WashBitmap| {
+            [
+                b.rate,
+                b.life,
+                b.life_variation,
+                b.size,
+                b.size_variation,
+                b.opacity,
+                b.opacity_variation,
+                b.weight,
+                b.spin_variation,
+            ]
+            .iter()
+            .all(|v| v.is_finite())
+                && b.colour.is_finite()
+                && b.velocity.is_finite()
+                && b.size_curve
+                    .iter()
+                    .chain(&b.opacity_curve)
+                    .all(|k| k.is_finite())
+                && b.rate > 0.0
+                && b.life > 0.0
+                && b.size > 0.0
+        };
+        self.bitmaps.retain(ok);
+        self.bitmaps.truncate(WASH_BITMAPS);
+        self.fade = self.fade.filter(|f| {
+            f.near.is_finite() && f.far.is_finite() && f.far_share.is_finite() && f.far > f.near
+        });
+        self
+    }
+
+    /// The density share at a camera distance `d` (m).
+    fn fade_at(&self, d: f32) -> f32 {
+        self.fade.map_or(1.0, |f| {
+            let t = ((d - f.near) / (f.far - f.near)).clamp(0.0, 1.0);
+            1.0 + (f.far_share.clamp(0.0, 1.0) - 1.0) * t
+        })
+    }
+}
+
+/// A curve of (share of the life, factor) keys at `t`: linear between keys, the end keys'
+/// values outside them; 1 without keys.
+pub(crate) fn curve_at(keys: &[Vec2], t: f32) -> f32 {
+    let (Some(first), Some(last)) = (keys.first(), keys.last()) else {
+        return 1.0;
+    };
+    if t <= first.x {
+        return first.y;
+    }
+    for w in keys.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if t <= b.x {
+            let span = b.x - a.x;
+            return if span > 1e-6 {
+                a.y + (b.y - a.y) * (t - a.x) / span
+            } else {
+                b.y
+            };
+        }
+    }
+    last.y
+}
 
 /// One propeller (screw) of a ship or submarine.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,6 +186,9 @@ pub struct ScrewVisual {
     /// How hard the screw works, 0 … 1: about 0.3 steady, towards 1 when accelerating, backing
     /// or crash-stopping (more cavitation).
     pub load: f32,
+    /// Share of the plant's rated revolutions the screw turns at, 0 … 1 (the throttle's
+    /// magnitude): the data's wash is this dense ([`PropWash`]).
+    pub throttle: f32,
     /// Picks the random variation; keep it fixed for the screw.
     pub seed: u32,
 }
@@ -77,6 +207,8 @@ pub struct ScrewsFrame<'a> {
 pub(crate) struct ScrewsState {
     pub time: f64,
     pub screws: Vec<ScrewVisual>,
+    /// The data's propeller wash (kept across frames; `None`: our procedural bubbles).
+    pub wash: Option<PropWash>,
 }
 
 impl ScrewsState {
@@ -100,6 +232,7 @@ impl ScrewsState {
                 && s.velocity.is_finite()
                 && s.rpm.is_finite()
                 && s.load.is_finite()
+                && s.throttle.is_finite()
                 && s.radius.is_finite()
                 && s.radius > 0.0
         });
@@ -175,11 +308,18 @@ pub(crate) fn derive(
         let level = surface(s.hub.x, s.hub.z);
         let depth = level - s.hub.y;
         let k = strength(s, depth);
-        if k.cavitation < 0.01 && k.churn < 0.01 {
+        let data_wash = state.wash.is_some() && turning(s) && depth > 0.0;
+        if k.cavitation < 0.01 && k.churn < 0.01 && !data_wash {
             continue;
         }
         let mut group = Vec::new();
-        bubbles(s, &k, state.time, density, level, &mut group);
+        match &state.wash {
+            Some(wash) => {
+                let fade = wash.fade_at(s.hub.distance(camera));
+                data_bubbles(s, wash, state.time, density * fade, level, &mut group);
+            }
+            None => bubbles(s, &k, state.time, density, level, &mut group),
+        }
         if k.churn > 0.03 {
             spray(s, &k, state.time, density, level, &mut group);
             d.patches.push(boil(s, &k));
@@ -189,6 +329,94 @@ pub(crate) fn derive(
         }
     }
     d
+}
+
+/// The screw turns fast enough to make a wash.
+fn turning(s: &ScrewVisual) -> bool {
+    s.rpm.abs() / 60.0 >= MIN_RPS
+}
+
+/// How far (m) and how fast the wash pushes a bubble `a` s old from the disc, and how far
+/// it has swirled round the axis (radians): the jet's speed relative to the water relaxing
+/// over [`WASH_TAU`], the tip vortices' swirl over [`SWIRL_TAU`] (*guess*).
+fn wash_motion(s: &ScrewVisual, a: f32) -> (f32, f32) {
+    let rps = s.rpm.abs() / 60.0;
+    let tip = TAU * s.radius * rps;
+    let u0 = (1.0 + 0.3 * tip).min(7.0) * (0.5 + 0.5 * s.load.clamp(0.0, 1.0));
+    let sense = if s.rpm < 0.0 { -1.0 } else { 1.0 };
+    let swirl = sense * TAU * 0.35 * rps;
+    (
+        u0 * WASH_TAU * (1.0 - (-a / WASH_TAU).exp()),
+        swirl * SWIRL_TAU * (1.0 - (-a / SWIRL_TAU).exp()),
+    )
+}
+
+/// The data's propeller wash ([`PropWash`]) of one screw: each bitmap's particles born on
+/// the disc at its rate × the throttle (each kept by its own random number, so the lattice
+/// of births stays put while the throttle changes), left in the water where they were born
+/// (the data's `InertiaCoef` 0), pushed aft and swirled by the wash (ours), rising by the
+/// bitmap's velocity and buoyancy, sized, faded and tinted over their life as the data
+/// says, gone at the surface.
+fn data_bubbles(
+    s: &ScrewVisual,
+    wash: &PropWash,
+    time: f64,
+    density: f32,
+    level: f32,
+    out: &mut Vec<Particle>,
+) {
+    let keep = s.throttle.clamp(0.0, 1.0) * density.clamp(0.0, 1.0);
+    if keep <= 0.0 || !turning(s) {
+        return;
+    }
+    let w = wash_dir(s);
+    let (e1, e2) = w.any_orthonormal_pair();
+    for (i, b) in wash.bitmaps.iter().enumerate().take(WASH_BITMAPS) {
+        let seed = s.seed ^ (0x7761_7300 + i as u32);
+        let interval = 1.0 / b.rate;
+        let longest = b.life + b.life_variation.abs();
+        let count = ((longest / interval).ceil() as u32).min(WASH_MAX_PARTICLES);
+        let accel = -b.weight * GRAVITY;
+        for (n, a) in emitted(time, interval, longest, count) {
+            let r = |j| rand3(seed, n, j);
+            if r(0) >= keep {
+                continue;
+            }
+            let life = b.life + b.life_variation * (2.0 * r(1) - 1.0);
+            if life <= 0.0 || a > life {
+                continue;
+            }
+            let t = a / life;
+            let (push, phi) = wash_motion(s, a);
+            let theta = TAU * r(2) + phi;
+            // Born anywhere on the disc; the jet widens as it slows (ours).
+            let rho = s.radius * (r(3).sqrt() + 0.3 * a.sqrt());
+            let rise = b.velocity * a + Vec3::Y * 0.5 * accel * a * a;
+            let pos = s.hub - s.velocity * a
+                + w * push
+                + (e1 * theta.cos() + e2 * theta.sin()) * rho
+                + rise;
+            if pos.y > level - 0.15 {
+                continue;
+            }
+            let size =
+                (b.size + b.size_variation * (2.0 * r(4) - 1.0)) * curve_at(&b.size_curve, t);
+            let opacity = (b.opacity + b.opacity_variation * (2.0 * r(5) - 1.0))
+                * curve_at(&b.opacity_curve, t);
+            if size <= 0.0 || opacity <= 0.0 {
+                continue;
+            }
+            // The data's size read as half the sprite's width (*our reading*: the texture's
+            // bubbles then come out as fine as observed).
+            let mut p = Particle::new(pos, 2.0 * size, SpriteLayer::wash(i));
+            p.albedo = b.colour;
+            p.opacity = opacity.min(1.0);
+            p.forward = 0.5;
+            p.extinction = 0.05;
+            p.rotation = b.spin_variation * (2.0 * r(6) - 1.0);
+            out.push(p);
+        }
+    }
 }
 
 /// Unit direction the wash leaves in (opposite the thrust, or along it when backing).
@@ -340,6 +568,7 @@ mod tests {
             velocity: Vec3::new(0.0, 0.0, -5.0),
             rpm,
             load: 0.3,
+            throttle: 0.5,
             seed: 7,
         }
     }
@@ -348,7 +577,170 @@ mod tests {
         ScrewsState {
             time,
             screws: vec![s],
+            wash: None,
         }
+    }
+
+    /// A wash like the data's (two bitmaps: 20/s and 10/s, 2 s lives, growing, rising).
+    fn wash() -> PropWash {
+        let bitmap = |rate: f32| WashBitmap {
+            rate,
+            life: 2.0,
+            life_variation: 0.01,
+            size: 0.27,
+            size_variation: 0.05,
+            size_curve: vec![
+                Vec2::new(0.0, 1.0),
+                Vec2::new(0.7, 2.5),
+                Vec2::new(1.0, 1.5),
+            ],
+            opacity: 0.4,
+            opacity_variation: 0.1,
+            opacity_curve: vec![Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0)],
+            colour: Vec3::new(0.4, 0.6, 0.7),
+            velocity: Vec3::new(0.0, 0.2, 0.0),
+            weight: -0.1,
+            spin_variation: 1.0,
+        };
+        PropWash {
+            bitmaps: vec![bitmap(20.0), bitmap(10.0)],
+            fade: None,
+        }
+        .sanitized()
+    }
+
+    fn data_state(screws: Vec<ScrewVisual>, time: f64) -> ScrewsState {
+        ScrewsState {
+            time,
+            screws,
+            wash: Some(wash()),
+        }
+    }
+
+    fn count(d: &Derived) -> usize {
+        d.groups.iter().map(Vec::len).sum()
+    }
+
+    #[test]
+    fn curves_interpolate_between_keys() {
+        let k = [
+            Vec2::new(0.0, 1.0),
+            Vec2::new(0.5, 3.0),
+            Vec2::new(1.0, 2.0),
+        ];
+        assert_eq!(curve_at(&k, 0.25), 2.0);
+        assert_eq!(curve_at(&k, 0.75), 2.5);
+        assert_eq!(curve_at(&k, 2.0), 2.0);
+        assert_eq!(curve_at(&k, -1.0), 1.0);
+        assert_eq!(curve_at(&[], 0.5), 1.0);
+    }
+
+    #[test]
+    fn data_wash_comes_from_each_propeller_with_the_data_look() {
+        // Two screws 2.4 m apart at 12 m, the ship going to −z at 2.5 m/s.
+        let port = ScrewVisual {
+            hub: Vec3::new(-1.2, -12.0, 0.0),
+            velocity: Vec3::new(0.0, 0.0, -2.5),
+            throttle: 1.0,
+            ..screw(12.0, 200.0)
+        };
+        let starboard = ScrewVisual {
+            hub: Vec3::new(1.2, -12.0, 0.0),
+            seed: 8,
+            ..port
+        };
+        let d = derive(
+            &data_state(vec![port, starboard], 50.0),
+            1.0,
+            Vec3::ZERO,
+            &flat,
+        );
+        assert_eq!(d.groups.len(), 2, "one group per propeller");
+        for (g, hub) in d.groups.iter().zip([port.hub, starboard.hub]) {
+            // At 12 m the data's wash is as dense as at the surface: about rate × life.
+            assert!(g.len() > 45 && g.len() <= 62, "{}", g.len());
+            let mean = g.iter().map(|p| p.pos).sum::<Vec3>() / g.len() as f32;
+            assert!((mean.x - hub.x).abs() < 1.0, "around its own hub: {mean}");
+            assert!(mean.z > hub.z + 1.0, "left behind the screw: {mean}");
+            assert!(
+                g.iter().all(|p| p.pos.z > hub.z - 1.5),
+                "none ahead of the disc"
+            );
+            assert!(mean.y > hub.y, "rising: {mean}");
+            assert!(g.iter().all(|p| p.albedo == Vec3::new(0.4, 0.6, 0.7)));
+            assert!(g.iter().all(|p| p.opacity <= 0.5 && p.size <= 1.61));
+            let layers: Vec<SpriteLayer> = g.iter().map(|p| p.layer).collect();
+            assert!(layers.contains(&SpriteLayer::WashA) && layers.contains(&SpriteLayer::WashB));
+        }
+    }
+
+    #[test]
+    fn data_wash_follows_the_throttle_and_stops_with_the_screw() {
+        let at = |throttle: f32, rpm: f32| {
+            let s = ScrewVisual {
+                throttle,
+                ..screw(12.0, rpm)
+            };
+            count(&derive(&data_state(vec![s], 40.0), 1.0, Vec3::ZERO, &flat))
+        };
+        let (full, quarter) = (at(1.0, 200.0), at(0.25, 50.0));
+        assert!(quarter > 0 && 3 * quarter < 2 * full, "{quarter} {full}");
+        assert_eq!(at(0.0, 0.0), 0, "stopped: no wash");
+        assert_eq!(at(1.0, 0.0), 0, "a screw not turning makes none");
+        // The births stay put while the throttle changes: a thinner wash is a subset.
+        let s = |throttle| ScrewVisual {
+            throttle,
+            ..screw(12.0, 200.0)
+        };
+        let thin = derive(&data_state(vec![s(0.3)], 40.0), 1.0, Vec3::ZERO, &flat);
+        let thick = derive(&data_state(vec![s(0.6)], 40.0), 1.0, Vec3::ZERO, &flat);
+        assert!(
+            thin.groups[0]
+                .iter()
+                .all(|p| thick.groups[0].iter().any(|q| q.pos == p.pos))
+        );
+    }
+
+    #[test]
+    fn data_wash_fades_with_the_camera_distance_and_bad_bitmaps_go() {
+        let mut st = data_state(
+            vec![ScrewVisual {
+                throttle: 1.0,
+                ..screw(12.0, 200.0)
+            }],
+            40.0,
+        );
+        if let Some(w) = st.wash.as_mut() {
+            w.fade = Some(WashFade {
+                near: 10.0,
+                far: 35.0,
+                far_share: 0.0,
+            });
+        }
+        let near = count(&derive(&st, 1.0, Vec3::new(0.0, -12.0, 5.0), &flat));
+        let far = count(&derive(&st, 1.0, Vec3::new(0.0, -12.0, 60.0), &flat));
+        assert!(near > 40 && far == 0, "{near} {far}");
+        let bad = PropWash {
+            bitmaps: vec![
+                WashBitmap {
+                    rate: f32::NAN,
+                    ..wash().bitmaps[0].clone()
+                },
+                WashBitmap {
+                    life: 0.0,
+                    ..wash().bitmaps[0].clone()
+                },
+                wash().bitmaps[0].clone(),
+            ],
+            fade: Some(WashFade {
+                near: 5.0,
+                far: 5.0,
+                far_share: 0.0,
+            }),
+        }
+        .sanitized();
+        assert_eq!(bad.bitmaps.len(), 1);
+        assert!(bad.fade.is_none());
     }
 
     fn flat(_: f32, _: f32) -> f32 {

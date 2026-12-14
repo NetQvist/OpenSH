@@ -49,7 +49,12 @@ fn rules_parse() {
     assert_eq!(r.side_multiplier, [-1.0, 1.0, -10.0]);
     assert_eq!(r.rank_levels, vec![0.0, 5000.0]);
     assert_eq!(r.boat_name((1, 1)), "VIIC");
-    assert_eq!(r.base_days((0, 0)), 28);
+    assert_eq!(r.base_days(), 28);
+    // A boat type without its own days takes the base time.
+    assert_eq!((r.new_boat_days(0), r.new_boat_days(1)), (28, 28));
+    assert_eq!(CareerRules::repair_days(1.0), 0);
+    assert_eq!(CareerRules::repair_days(0.9), 10);
+    assert_eq!(CareerRules::repair_days(0.674), 33);
     assert_eq!(
         r.boats[0].crew_max,
         CrewCount {
@@ -134,12 +139,12 @@ fn a_patrol_cycle() {
         rec.report()
             .contains(&format!("Reach grid {grid}: Complete"))
     );
-    // 28 days in base; then the second patrol's orders.
+    // 28 days in base and 10 for the 10 % of hull lost; then the second patrol's orders.
     let next = c.orders.clone().unwrap();
     assert_eq!(next.number, 2);
     assert_eq!(
         next.start.0.div_euclid(MINUTES_PER_DAY) - now.0.div_euclid(MINUTES_PER_DAY),
-        28
+        38
     );
     assert_eq!(c.totals(), (1, 1, 5000.0));
 }

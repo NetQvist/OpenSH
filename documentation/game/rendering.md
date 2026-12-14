@@ -83,12 +83,19 @@
     point is that of the displaced surface drawn there (the horizontal displacement
     inverted, as the renderer draws it), at the frame's shown time like the poses. The
     wake's width is the exposed part's breadth (the beam with the casing out, 0.4 beam with
-    only the tower) times how far it stands out (full at 1 m), smoothed in time (rising
-    over 1.5 s, falling over 3 s, per boat in the tracker), and its trail starts when the
+    only the tower) times how far it stands out (full at 1 m), smoothed in time (per boat in the
+    tracker, with time constants of a third of the data's fade times of the boat's hull
+    strip, `1 / FadeInSpeed` and `1 / FadeOutSpeed`: the Type VIIC rising over 0.5 s,
+    falling over 3.3 s; without data 1.5 s and 3 s), and its trail starts when the
     exposure began: a trough baring the tower at periscope depth gives a brief wash of
     the tower's size, never the whole hull's with its old trail lit up
-    (`a_trough_baring_the_tower_gives_a_brief_tower_sized_wash`); with nothing out a
-    submerged wake down to 25 m (fading with depth), none deeper; a feather for every
+    (`a_trough_baring_the_tower_gives_a_brief_tower_sized_wash`); each wake takes the
+    class's strip for its role (`effects::ClassStrips`, read with the unit's mounted
+    parts, `opensh_app::wake_strip::read_unit`): the whole hull the hull's strip, the
+    tower alone the tower's awash strip, a feather a mast's strip; with nothing out no
+    foam trail when the class has wake strips in the data (their height bands end above
+    periscope depth: `the_data_strips_leave_no_trail_once_the_boat_is_under`), else (no
+    data) a submerged wake down to 25 m (fading with depth), none deeper; a feather for every
     mast whose head is above the surface while the hull is under (a narrow hull wake 2 m
     long, as wide as the mast's own geometry but at least 0.4 m; its stem 0.1 m behind the
     head, nothing ahead of it; `no_foam_ahead_of_the_periscope`,
@@ -96,7 +103,8 @@
     raised by its own share, and any other mast of the model (`documentation/rendering/effects/wakes.md`,
     "Mast feathers"); a model without masts (a placeholder) leaves one at the player's
     periscope height over the watch point; torpedo bubble tracks (steam
-    torpedoes, class `G7a…`: visible; electric: 0.05, nearly invisible), all with trails
+    torpedoes, class `G7a…`: visible, with the data's surface strip while the torpedo runs
+    within its height band, 0 to 100 m; electric: 0.05, nearly invisible), all with trails
     sampled every 5 s of simulation time, and while the unit turns whenever its heading
     has changed by 6° (at most every 0.25 s, `TRAIL_TURN_STEP`: the renderer's trail curve
     keeps the arc of a hard turn or a torpedo's gyro turn); the samples fall on whole
@@ -113,8 +121,12 @@
     joins an old place to a new one; a stopped unit, a removed one or one no longer
     reported frees its trail; a spent torpedo's trail (hit, ran out, sank) stays as a
     bubble wake with speed 0 at its end point, fading from its oldest end, and is freed
-    90 s after the end, `TORPEDO_TRAIL_LIFETIME`, *open value*); the wake foam pattern is the data's
-    `Misc/foam01.tga` (`opensh_app::foam::apply`, once per data set, window and headless);
+    90 s after the end, `TORPEDO_TRAIL_LIFETIME`, *open value*); the wake foam is the frames a hull wake strip of the data names
+    (`LayerAnimation`: `foam01` … `foam12` in `data/Misc`) played in that strip's four
+    layers (sizes, frame rates, scroll; `opensh_app::foam::load`, the first hull strip
+    among the boats' and then the ships' `.val` files, once per data set, window and
+    headless), tinted with the environment's wake colour (`ShipWakeAboveWaterColor`,
+    `WaterLook::wake`);
     effects particles stay on (the hull wash of surface hulls is particles);
   - hits: `TorpedoHit` → a big water column at the hit (strength 2.5) and two more 14 m
     fore and aft along the hull (1.5; the ship's last heading), no fireball (the data's

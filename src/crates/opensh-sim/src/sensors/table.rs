@@ -8,7 +8,11 @@
 //! [`TrackTable::track_mut`], which marks the track as not idle (always safe: the next pass
 //! clears the mark if it is).
 
+use glam::DVec3;
+use opensh_save::persist::{join, parse_key};
 use opensh_save::{DocSection, Persist, SaveError};
+
+use crate::Tick;
 
 use super::Track;
 use crate::broad::IdSet;
@@ -107,13 +111,58 @@ impl TrackTable {
     }
 }
 
+/// True when every field of `t` has the bits of [`Track::default`] (so `-0.0` progress,
+/// which [`Track::idle`] tells apart, is not).
+fn untouched(t: &Track) -> bool {
+    let zero = |v: DVec3| v.to_array().iter().all(|c| c.to_bits() == 0);
+    t.progress.to_bits() == 0
+        && !t.held
+        && t.last_seen == Tick::default()
+        && zero(t.last_position)
+        && zero(t.last_velocity)
+        && t.lost_at.is_none()
+        && !t.in_view
+        && t.eta.is_none()
+}
+
+/// The field whose key tells a saved track from an untouched one left out.
+const PRESENT: &str = "progress";
+
+/// The table's text: `key.n` rows, each `key.<row>.n` tracks and only the tracks that are
+/// not untouched (`key.<row>.<target>.…`); the rest load as [`Track::default`]. With a
+/// track per observer and target, a patrol's three tables were 330,000 lines (10 MB) of a
+/// 11 MB save, nearly all of them untouched. Saves with every track (the full table) load
+/// the same.
 impl Persist for TrackTable {
     fn save(&self, s: &mut DocSection, key: &str) {
-        self.rows.save(s, key);
+        s.set(&join(key, "n"), self.rows.len());
+        for (r, row) in self.rows.iter().enumerate() {
+            let rk = join(key, &r.to_string());
+            s.set(&join(&rk, "n"), row.len());
+            for (i, t) in row.iter().enumerate() {
+                if !untouched(t) {
+                    t.save(s, &join(&rk, &i.to_string()));
+                }
+            }
+        }
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        self.rows.load(s, key)?;
+        let n: usize = parse_key(s, &join(key, "n"))?;
+        self.rows.truncate(n);
+        self.rows.resize_with(n, Vec::new);
+        for (r, row) in self.rows.iter_mut().enumerate() {
+            let rk = join(key, &r.to_string());
+            let m: usize = parse_key(s, &join(&rk, "n"))?;
+            row.clear();
+            row.resize(m, Track::default());
+            for (i, t) in row.iter_mut().enumerate() {
+                let ik = join(&rk, &i.to_string());
+                if s.get(&join(&ik, PRESENT)).is_some() {
+                    t.load(s, &ik)?;
+                }
+            }
+        }
         self.rebuild();
         Ok(())
     }
@@ -136,5 +185,42 @@ mod tests {
         assert_eq!(rebuilt.busy[1].iter().collect::<Vec<_>>(), vec![3]);
         assert!(rebuilt.busy[0].iter().next().is_none());
         assert!(Track::default().idle());
+    }
+
+    #[test]
+    fn saves_only_touched_tracks_and_loads_full_tables_the_same() {
+        let mut table = TrackTable::default();
+        for _ in 0..3 {
+            table.push_row();
+        }
+        table.ensure(2, 4);
+        table.track_mut(1, 2).progress = 0.25;
+        table.track_mut(2, 0).lost_at = Some(Tick(7));
+        // Not untouched: idle() tells -0.0 apart.
+        table.track_mut(0, 1).progress = -0.0;
+        let mut sparse = DocSection::new("t");
+        table.save(&mut sparse, "tracks");
+        let mut full = DocSection::new("t");
+        table.rows.save(&mut full, "tracks");
+        assert!(
+            sparse.len() < full.len(),
+            "{} vs {}",
+            sparse.len(),
+            full.len()
+        );
+        for doc in [&sparse, &full] {
+            let mut back = TrackTable::default();
+            back.push_row();
+            back.ensure(0, 9);
+            back.track_mut(0, 5).held = true;
+            back.load(doc, "tracks").unwrap();
+            assert_eq!(format!("{back:?}"), format!("{table:?}"));
+            assert_eq!(back.rows[0][1].progress.to_bits(), (-0.0f64).to_bits());
+            // The non-idle sets as a restore always rebuilds them.
+            let rebuilt = TrackTable::from(table.rows.clone());
+            for (a, b) in back.busy.iter().zip(&rebuilt.busy) {
+                assert_eq!(a.iter().collect::<Vec<_>>(), b.iter().collect::<Vec<_>>());
+            }
+        }
     }
 }

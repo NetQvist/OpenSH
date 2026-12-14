@@ -256,6 +256,14 @@ impl Depths {
     pub fn surfaces(&self, ordered: f64) -> bool {
         ordered <= self.surface
     }
+
+    /// True at keel depth `keel` while the radio works: surfaced or about periscope or
+    /// snorkel depth, the keel at most [`super::vertical::SNORKEL_DEPTH_MARGIN`] below
+    /// the deeper of the two (the observer, 2026-12-14, *estimate*: the radio at surface,
+    /// periscope or snorkel depth; the margin *ours*, as the snorkel's).
+    pub fn radio_depth(&self, keel: f64) -> bool {
+        keel <= self.periscope.max(self.snorkel) + super::vertical::SNORKEL_DEPTH_MARGIN
+    }
 }
 
 /// Endurance at an economical speed (`Ranges`).
@@ -312,8 +320,12 @@ pub struct SubmarineParams {
     /// The screws' hub from the boat's model (`data::load_unit_class`): metres aft of the
     /// model's origin (midships at the surfaced waterline) and height above the surfaced
     /// waterline (negative: below), the mean of the screws; `None` without propeller nodes.
-    /// For checks of the hull's attitude (whether the screws leave the water in a dive).
+    /// For checks of the hull's attitude (whether the screws leave the water in a dive) and
+    /// the thrust of screws out of the water.
     pub screws: Option<[f64; 2]>,
+    /// The screws' blade reach (m) from the boat's model (`data::load_unit_class`: half the
+    /// propeller nodes' mean height); `None` without propeller nodes.
+    pub screw_radius: Option<f64>,
     /// What raises and lowers the boat's fittings besides their own orders, from the
     /// model's state graphs (`data::load_unit_class`; `fittings`).
     pub fittings: crate::fittings::FittingRules,

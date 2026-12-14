@@ -335,6 +335,10 @@ pub(super) fn refusal_phrase(r: CrewRefusal) -> Option<(Role, &'static str)> {
         CrewRefusal::TooDeepToLaunch => {
             Some((Role::WeaponsOfficer, "We_are_too_deep_to_launch_sir"))
         }
+        // The chief's line of the same words (4408).
+        CrewRefusal::RechargeSubmerged => Some((Role::ChiefEngineer, "We_have_to_surface_sir")),
+        // The sound man's clip of the line (4909).
+        CrewRefusal::SonarOff => Some((Role::SoundMan, "Sonar_is_off")),
         _ => None,
     }
 }
@@ -344,7 +348,15 @@ pub(super) fn refusal_phrase(r: CrewRefusal) -> Option<(Role, &'static str)> {
 /// refusal has no speaker (observed: string 4970 without a prefix).
 pub(super) fn refusal_role(r: CrewRefusal) -> Option<Role> {
     match r {
-        CrewRefusal::DeckGunNotCrewed | CrewRefusal::FlakNotActive => Some(Role::WeaponsOfficer),
+        // The gun lines of the weapons officer's blocks (645–661, 4500–4527; *ours*:
+        // 4522, 4523 and 661 are not observed in the log).
+        CrewRefusal::DeckGunNotCrewed
+        | CrewRefusal::FlakNotActive
+        | CrewRefusal::FlakCrewShort
+        | CrewRefusal::NoDeckGun
+        | CrewRefusal::NoFlakGun => Some(Role::WeaponsOfficer),
+        // The chief's line without a voice clip (4417, his block of the strings).
+        CrewRefusal::SnorkelNotAvailable => Some(Role::ChiefEngineer),
         _ => refusal_phrase(r).map(|(role, _)| role),
     }
 }

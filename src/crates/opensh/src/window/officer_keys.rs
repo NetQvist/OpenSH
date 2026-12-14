@@ -67,9 +67,9 @@ impl Game {
     /// station taken (the flak commands their seat), as the deck stations' keys allow
     /// (not dived); `Deactivate_gun`: the crew of the gun shown below, at no gun every
     /// manned gun's, none manned: the gun's "not active" report; `Gun_manual_mode`: the gun
-    /// shown from the crew's fire at will to holding fire for the player's Space (OpenSH's
-    /// gunners always lay the gun; the player's Space targets and fires) and back (*ours*:
-    /// the data names the modes, "%s not auto / not manual, sir!", strings 656, 657).
+    /// shown between the player's hand (he lays and fires it, `crate::gun_hand`; taken on
+    /// entering a gun station) and its crew's (fire at will) (*ours*: the data names the
+    /// modes, "%s not auto / not manual, sir!", strings 656, 657).
     pub(super) fn gun_command(&mut self, key: GunKey) {
         let stations = self.scene.combat_view.stations.clone();
         let shown = match self.station() {
@@ -131,14 +131,13 @@ impl Game {
                     tracing::info!("Gun_manual_mode: no gun shown");
                     return;
                 };
-                let holding = stations
-                    .iter()
-                    .find(|v| v.station == s)
-                    .is_none_or(|v| v.mode == FireMode::Hold);
-                let mode = if holding {
-                    FireMode::FireAtWill
-                } else {
+                // To the crew: they fire at will; to the player: the crew holds while he
+                // lays (the frame hands the gun over, `Game::gun_hand_frame`).
+                self.gun_hand.manual = !self.gun_hand.manual;
+                let mode = if self.gun_hand.manual {
                     FireMode::Hold
+                } else {
+                    FireMode::FireAtWill
                 };
                 self.order(Action::Gun(G::Mode(s, mode)));
             }

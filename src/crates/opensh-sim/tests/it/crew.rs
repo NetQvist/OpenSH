@@ -663,17 +663,17 @@ fn order(w: &mut World, command: Command) -> Vec<CrewRefusal> {
 }
 
 #[test]
-fn helm_orders_need_the_chief_engineer_at_his_post() {
+fn orders_need_their_officer_at_his_post() {
     use opensh_sim::command::EngineOrder;
     use opensh_sim::crew::Post;
-    // The observer, 2026-12-13, screenshots: CE, NO and WP moved off their command-room
-    // posts; a speed order is answered with the no-helmsman refusal and the telegraph
-    // stays at stop.
+    // The observer's screenshot of 2026-12-13 and statement of 2026-12-14: with the chief
+    // away, speed, course, rudder and depth orders are refused with the helm's line (from
+    // any control), as are his other orders; another officer's orders still work.
     let r = rules();
     let mut roster = Vec::new();
     for post in [Post::Helm, Post::Navigation, Post::Weapons] {
         let mut member = CrewMember::new("o", CrewType::Officer, 2, &r.rank(2));
-        member.post = post.index();
+        member.post = post.index().unwrap();
         roster.push(RosterEntry {
             member,
             compartment: Compartment::CommandRoom.id() as i64,
@@ -683,25 +683,73 @@ fn helm_orders_need_the_chief_engineer_at_his_post() {
     w.state.crew.assign(w.boat, Crew::new(r, layout(), roster));
     run(&mut w, 1);
     let ce = (0..3u16)
-        .find(|&i| c(&w).members[usize::from(i)].post == Post::Helm.index())
+        .find(|&i| Some(c(&w).members[usize::from(i)].post) == Post::Helm.index())
         .unwrap();
     assert!(c(&w).at_post(Post::Helm));
     drag(&mut w, ce, Compartment::DieselEngines).unwrap();
     assert!(!c(&w).at_post(Post::Helm) && c(&w).at_post(Post::Navigation));
     let telegraph = |w: &World| w.state.physics.helm(w.boat).telegraph;
     let before = telegraph(&w);
+    // Every order of the chief: refused with the helm's line, nothing changes.
     for command in [
         Command::Telegraph(EngineOrder::Full),
+        Command::Speed(3.0),
+        Command::Course(1.0),
         Command::Rudder(0.3),
         Command::Depth(20.0),
+        Command::CrashDive,
+        Command::SilentRunning(true),
     ] {
-        assert_eq!(order(&mut w, command), [CrewRefusal::NoHelmsman]);
+        assert_eq!(order(&mut w, command), [CrewRefusal::PostEmpty(Post::Helm)]);
     }
-    assert_eq!(telegraph(&w), before, "a refused order changes nothing");
+    assert!(!w.state.sensors.acoustic.silent_running(w.boat));
+    assert_eq!(telegraph(&w), before);
+    // The navigator's echo sounder works: his post is held.
+    assert!(order(&mut w, Command::EchoSounding).is_empty());
     // Back at his post: obeyed.
     drag(&mut w, ce, Compartment::CommandRoom).unwrap();
     assert!(order(&mut w, Command::Telegraph(EngineOrder::Full)).is_empty());
     assert_eq!(telegraph(&w), EngineOrder::Full);
+    assert!(order(&mut w, Command::SilentRunning(true)).is_empty());
+    assert!(w.state.sensors.acoustic.silent_running(w.boat));
+}
+
+#[test]
+fn the_radio_room_holds_the_radioman_and_the_sound_man() {
+    use opensh_sim::crew::Post;
+    // The data's radio room (compartment 1, two places, two radiomen in every roster):
+    // its first man the radioman, the second the sound man; each post empty without its
+    // man or with him dead, and his orders refused with his own line.
+    let r = rules();
+    let roster = (0..2)
+        .map(|_| RosterEntry {
+            member: CrewMember::new("r", CrewType::PettyOfficer, 4, &r.rank(4)),
+            compartment: Compartment::RadioRoom.id() as i64,
+        })
+        .collect();
+    let mut w = world();
+    w.state.crew.assign(w.boat, Crew::new(r, layout(), roster));
+    run(&mut w, 1);
+    assert!(c(&w).at_post(Post::Radio) && c(&w).at_post(Post::Sonar));
+    let men = c(&w).members_in(Compartment::RadioRoom);
+    drag(&mut w, men[1], Compartment::BowQuarters).unwrap();
+    assert!(c(&w).at_post(Post::Radio) && !c(&w).at_post(Post::Sonar));
+    let view = opensh_sim::crew::view(&w.state, w.boat).unwrap();
+    assert_eq!(view.away, [Post::Sonar]);
+    assert_eq!(
+        order(&mut w, Command::SonarPing { bearing: 0.0 }),
+        [CrewRefusal::PostEmpty(Post::Sonar)]
+    );
+    // The radioman killed: his post empty too.
+    w.state.crew.get_mut(w.boat).unwrap().kill(men[0]);
+    assert!(!c(&w).at_post(Post::Radio));
+    assert_eq!(
+        order(
+            &mut w,
+            Command::Report(opensh_sim::command::RadioReport::Weather)
+        ),
+        [CrewRefusal::PostEmpty(Post::Radio)]
+    );
 }
 
 #[test]
@@ -733,6 +781,17 @@ fn guns_fire_only_when_crewed() {
     assert_eq!(station(&w, GunStation::Flak).mode, FireMode::Hold);
     let men = c(&w).members_in(Compartment::BowQuarters);
     drag(&mut w, men[0], Compartment::Flak).unwrap();
+    // A man there but too few to work it (a flak needing more than one man's share):
+    // "Not enough crew for managing this flak, sir!" (661; the observer, 2026-12-14).
+    let one = w.state.crew.get(w.boat).unwrap().rules.efficiency[0].intervals;
+    w.state.crew.get_mut(w.boat).unwrap().rules.efficiency[0].intervals = [5.0, 6.0, 7.0];
+    run(&mut w, 1);
+    assert_eq!(
+        order(&mut w, fire(GunStation::Flak)),
+        [CrewRefusal::FlakCrewShort]
+    );
+    w.state.crew.get_mut(w.boat).unwrap().rules.efficiency[0].intervals = one;
+    run(&mut w, 1);
     assert!(order(&mut w, fire(GunStation::Flak)).is_empty());
     assert_eq!(station(&w, GunStation::Flak).mode, FireMode::FireAtWill);
 }
@@ -803,4 +862,139 @@ fn a_double_click_mans_a_deck_station_from_the_quarters() {
         ),
         Err(CrewRefusal::Submerged)
     );
+}
+
+#[test]
+fn the_watch_officer_holds_his_post_below_and_goes_back_up() {
+    use opensh_sim::crew::Post;
+    // The watch officer goes below with the watch on a dive and keeps his post (his
+    // portrait stays lit in the original, the observer, 2026-12-14); surfaced he goes
+    // back up first.
+    let r = rules();
+    let mut member = CrewMember::new("wo", CrewType::Officer, 2, &r.rank(2));
+    member.post = Post::Watch.index().unwrap();
+    let mut roster = vec![RosterEntry {
+        member,
+        compartment: Compartment::Bridge.id() as i64,
+    }];
+    for _ in 0..8 {
+        roster.push(RosterEntry {
+            member: CrewMember::new("s", CrewType::Sailor, 0, &r.rank(0)),
+            compartment: Compartment::BowQuarters.id() as i64,
+        });
+    }
+    let mut w = world();
+    w.state.crew.assign(w.boat, Crew::new(r, layout(), roster));
+    run(&mut w, 1);
+    let wo = c(&w)
+        .members
+        .iter()
+        .position(|m| Some(m.post) == Post::Watch.index())
+        .unwrap();
+    assert!(c(&w).at_post(Post::Watch));
+    set_depth(&mut w, 30.0);
+    assert_ne!(c(&w).members[wo].compartment, Some(Compartment::Bridge));
+    assert!(c(&w).at_post(Post::Watch), "below, still at his post");
+    set_depth(&mut w, 0.0);
+    assert_eq!(c(&w).members[wo].compartment, Some(Compartment::Bridge));
+    assert!(c(&w).at_post(Post::Watch));
+}
+
+#[test]
+fn silent_running_caps_at_ahead_slow_and_stops_reloads() {
+    use opensh_sim::command::EngineOrder;
+    // The stock manual, p. 29: rigging for silent running sets Ahead Slow, which stays the
+    // maximum; torpedo loading stops (repairs: `damage` tests).
+    let mut w = world();
+    let telegraph = |w: &World| w.state.physics.helm(w.boat).telegraph;
+    assert!(order(&mut w, Command::Telegraph(EngineOrder::Flank)).is_empty());
+    assert_eq!(telegraph(&w), EngineOrder::Flank);
+    assert!(opensh_sim::weapons::reload_rates(&w.state, w.boat)[0] > 0.0);
+    assert!(order(&mut w, Command::SilentRunning(true)).is_empty());
+    assert_eq!(telegraph(&w), EngineOrder::Slow, "rigging rings Ahead Slow");
+    assert!(order(&mut w, Command::Telegraph(EngineOrder::Full)).is_empty());
+    assert_eq!(telegraph(&w), EngineOrder::Slow, "nothing above Ahead Slow");
+    assert!(order(&mut w, Command::Telegraph(EngineOrder::FullAstern)).is_empty());
+    assert_eq!(telegraph(&w), EngineOrder::SlowAstern);
+    assert_eq!(
+        opensh_sim::weapons::reload_rates(&w.state, w.boat),
+        [0.0; 2]
+    );
+    // Secured: the telegraph free again, the reloads going.
+    assert!(order(&mut w, Command::SilentRunning(false)).is_empty());
+    assert!(order(&mut w, Command::Telegraph(EngineOrder::Full)).is_empty());
+    assert_eq!(telegraph(&w), EngineOrder::Full);
+    assert!(opensh_sim::weapons::reload_rates(&w.state, w.boat)[0] > 0.0);
+}
+
+#[test]
+fn recharge_and_the_snorkel_need_their_depth() {
+    // The stock manual, p. 28: recharge mode only surfaced or snorkelling, the snorkel at
+    // its depth or shallower (the class's `SnorkelDepth`, here 10 m; the keel 1 m below it
+    // still counts).
+    let mut w = world();
+    assert!(order(&mut w, Command::Propulsion { recharge: true }).is_empty());
+    set_depth(&mut w, 30.0);
+    assert_eq!(
+        order(&mut w, Command::Propulsion { recharge: true }),
+        [CrewRefusal::RechargeSubmerged]
+    );
+    assert!(order(&mut w, Command::Propulsion { recharge: false }).is_empty());
+    assert_eq!(
+        order(&mut w, Command::Snorkel(true)),
+        [CrewRefusal::SnorkelNotAvailable]
+    );
+    assert!(
+        order(&mut w, Command::Snorkel(false)).is_empty(),
+        "lowering"
+    );
+    // At snorkel depth (keel 10.5 m): raised.
+    let datum = SubmarineParams::default().depths.keel;
+    set_depth(&mut w, 10.5 - datum);
+    assert!(order(&mut w, Command::Snorkel(true)).is_empty());
+    // A fit without a snorkel: not available at any depth.
+    w.state.fit = Some(opensh_sim::fit::BoatFit::default());
+    assert_eq!(
+        order(&mut w, Command::Snorkel(true)),
+        [CrewRefusal::SnorkelNotAvailable]
+    );
+}
+
+/// A crash dive with men at the guns and on the bridge is not held (the dive itself and
+/// its timing: `air::a_crash_dive_with_gun_crews_on_deck_starts_at_once`,
+/// `physics::the_recorded_crash_dive_with_and_without_guns_manned`); as she goes under
+/// they all go below with no loss, their places empty, and nobody may be sent up again
+/// while she is down (the data's line 715; the observer, 2026-12-14).
+#[test]
+fn a_crash_dive_takes_the_deck_crews_below_as_she_goes_under() {
+    let mut w = top_world(true);
+    let men = c(&w).members_in(Compartment::BowQuarters);
+    drag(&mut w, men[0], Compartment::DeckGun).unwrap();
+    drag(&mut w, men[1], Compartment::DeckGun).unwrap();
+    drag(&mut w, men[2], Compartment::Flak).unwrap();
+    let alive = |w: &World| c(w).members.iter().filter(|m| m.alive()).count();
+    let before = alive(&w);
+    let below = c(&w).status(Compartment::BowQuarters).men;
+    let on_deck = |w: &World| {
+        [Compartment::Bridge, Compartment::DeckGun, Compartment::Flak].map(|at| c(w).status(at).men)
+    };
+    assert_eq!(on_deck(&w), [1, 2, 1]);
+    assert!(order(&mut w, Command::CrashDive).is_empty(), "not held");
+    // Still up: the men stay at their posts until she goes under.
+    run(&mut w, 20);
+    assert!(SubmarineParams::surfaced(&w.state.bodies[w.boat.index()]));
+    assert_eq!(on_deck(&w), [1, 2, 1]);
+    // Under: everyone below at once.
+    w.state.bodies[w.boat.index()].position.y = -3.0;
+    run(&mut w, 1);
+    assert_eq!(on_deck(&w), [0, 0, 0], "everyone below");
+    assert_eq!(alive(&w), before, "no loss");
+    assert_eq!(c(&w).status(Compartment::BowQuarters).men, below + 4);
+    for at in [Compartment::DeckGun, Compartment::Flak, Compartment::Bridge] {
+        assert_eq!(
+            crew::apply_command(&mut w.state, w.boat, CrewCommand::Station(at)),
+            Err(CrewRefusal::Submerged),
+            "{at:?}"
+        );
+    }
 }

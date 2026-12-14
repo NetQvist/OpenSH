@@ -106,6 +106,11 @@ mod text {
 const ORDER_PRIORITY: u8 = 3;
 /// Seconds an order echo may wait (our choice: a late echo is confusing).
 const ORDER_TIMEOUT: f32 = 6.0;
+/// Priority of the alarm orders' echoes, crash dive and blow ballast (our choice; the
+/// message files do not list them): the most urgent, so the alarm call cuts chatter short
+/// and goes before anything waiting (`opensh_audio::speaker`, urgent up to 2). The observer,
+/// 2026-12-14: the alarm call was heard very late.
+const ALARM_PRIORITY: u8 = 1;
 /// Priority and timeout of other reports without a message entry (our choice).
 const OTHER_PRIORITY: u8 = 5;
 const OTHER_TIMEOUT: f32 = 20.0;
@@ -458,8 +463,6 @@ pub enum Report {
     AircraftAttacking,
     /// An aircraft shot down (no data string).
     AircraftShotDown,
-    /// The deck cleared before a dive in N seconds (no data string).
-    DeckClearing(u32),
     /// The packs' deck-container lines (no voice); only said where the data has the string.
     DeckWork(DeckWork),
     /// An aircraft dropped a homing torpedo (no data string; ours, watch officer).

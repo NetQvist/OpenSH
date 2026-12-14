@@ -154,6 +154,14 @@ impl Orbit {
         self.pitch = (self.pitch + d_pitch).clamp(-MAX_PITCH, MAX_PITCH);
     }
 
+    /// A mouse drag of `dx`, `dy` pixels (screen: right and down positive) at `rad_per_px`.
+    /// Never inverted: the view turns the way the mouse moves. Dragging right swings the
+    /// eye so the view pans right (the view's bearing is `-yaw`); dragging up lowers the eye
+    /// so the view tilts up.
+    pub fn drag(&mut self, dx: f32, dy: f32, rad_per_px: f32) {
+        self.rotate(-dx * rad_per_px, dy * rad_per_px);
+    }
+
     /// Multiplies the distance by `factor` (clamped to a small positive minimum).
     pub fn zoom(&mut self, factor: f32) {
         self.distance = (self.distance * factor).max(0.05);
@@ -238,6 +246,12 @@ impl FlyCamera {
     pub fn look(&mut self, d_yaw: f32, d_pitch: f32) {
         self.yaw = (self.yaw + d_yaw).rem_euclid(std::f32::consts::TAU);
         self.pitch = (self.pitch + d_pitch).clamp(-MAX_PITCH, MAX_PITCH);
+    }
+
+    /// Mouse look by `dx`, `dy` pixels (screen: right and down positive) at `rad_per_px`.
+    /// Never inverted: dragging left turns the view left, up turns it up.
+    pub fn drag(&mut self, dx: f32, dy: f32, rad_per_px: f32) {
+        self.look(-dx * rad_per_px, -dy * rad_per_px);
     }
 
     /// Moves `forward` metres along the view direction, `right` metres along the
@@ -400,6 +414,41 @@ mod tests {
         assert!(o.yaw > 0.0 && o.pitch == MAX_PITCH);
         o.zoom(0.0);
         assert_eq!(o.distance, 0.05);
+    }
+
+    #[test]
+    fn orbit_drag_pans_the_view_with_the_mouse() {
+        let o = Orbit {
+            target: Vec3::ZERO,
+            yaw: 0.3,
+            pitch: 0.2,
+            distance: 10.0,
+            fov_y: DEFAULT_FOV_Y,
+        };
+        let forward = |o: &Orbit| (o.target - o.eye()).normalize();
+        // Looking from above: a turn to the left is anticlockwise (right × forward up).
+        let f0 = forward(&o);
+        let mut left = o;
+        left.drag(-20.0, 0.0, 0.01);
+        assert!(f0.cross(forward(&left)).y > 0.0, "left drag pans left");
+        let mut right = o;
+        right.drag(20.0, 0.0, 0.01);
+        assert!(f0.cross(forward(&right)).y < 0.0, "right drag pans right");
+        let mut up = o;
+        up.drag(0.0, -20.0, 0.01);
+        assert!(forward(&up).y > f0.y, "up drag looks up");
+        // The fly camera alike.
+        let fly = FlyCamera::from_orbit(&o);
+        let f0 = fly.forward();
+        let mut left = fly;
+        left.drag(-20.0, 0.0, 0.01);
+        assert!(
+            f0.cross(left.forward()).y > 0.0,
+            "fly: left drag turns left"
+        );
+        let mut up = fly;
+        up.drag(0.0, -20.0, 0.01);
+        assert!(up.forward().y > f0.y, "fly: up drag looks up");
     }
 
     #[test]

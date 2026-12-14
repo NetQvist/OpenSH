@@ -446,3 +446,46 @@ fn real_handling_observed_classes() {
         );
     }
 }
+
+/// The XXI's bow planes (modelled folded along the casing, `opensh_assets::PlaneFold`) as
+/// the simulation rigs them: folded surfaced, out within [`dive::BOW_UNFOLD_TIME`] of a
+/// dive order and while dived, folded again once surfaced (every set).
+#[test]
+#[ignore]
+fn real_handling_type_xxi_bow_planes_rig_out_dived() {
+    use opensh_sim::physics::dive;
+    for (label, vfs) in data_sets() {
+        let (_, class, p) = boats(&vfs)
+            .into_iter()
+            .find(|(name, _, _)| name == "SSTypeXXI")
+            .expect("the XXI");
+        let (mut s, id) = spawn(
+            &class,
+            Body {
+                speed: 4.0 * KNOT,
+                ..Body::default()
+            },
+        );
+        let out = |s: &SimState| s.physics.bow_planes_out(id);
+        run(&mut s, &[], 5.0);
+        assert_eq!(out(&s), 0.0, "{label}: folded surfaced");
+        let dive_order = Order {
+            unit: id,
+            command: Command::Depth(p.depths.periscope),
+        };
+        run(&mut s, &[dive_order], dive::BOW_UNFOLD_TIME + 0.5);
+        assert_eq!(out(&s), 1.0, "{label}: out after the dive order");
+        run(&mut s, &[], 120.0);
+        let b = s.bodies[id.index()];
+        assert!(!SubmarineParams::surfaced(&b), "{label}: dived");
+        assert_eq!(out(&s), 1.0, "{label}: out dived");
+        let surface = Order {
+            unit: id,
+            command: Command::Depth(0.0),
+        };
+        run(&mut s, &[surface], 180.0);
+        let b = s.bodies[id.index()];
+        assert!(SubmarineParams::surfaced(&b), "{label}: surfaced");
+        assert_eq!(out(&s), 0.0, "{label}: folded surfaced again");
+    }
+}

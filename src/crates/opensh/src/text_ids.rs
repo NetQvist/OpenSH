@@ -449,6 +449,12 @@ pub const OWN_REQUEST_GRID: u32 = 90826;
 pub const VOLUME: u32 = 90827;
 /// A radio message in the log (the message).
 pub const RADIO_LINE: u32 = 90828;
+/// The console's help line (the data has a console page, no commands).
+pub const CONSOLE_HELP: u32 = 90829;
+/// The console: an unknown command (the line).
+pub const CONSOLE_UNKNOWN: u32 = 90830;
+/// The console: time compression set (the value).
+pub const CONSOLE_COMPRESSION: u32 = 90831;
 /// The F1 list (from 91000, [`CONTROLS_LINES`] lines): `key<TAB>action`; no key: a
 /// section title.
 pub const CONTROLS: u32 = 91000;

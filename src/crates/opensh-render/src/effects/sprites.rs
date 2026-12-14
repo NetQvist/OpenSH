@@ -10,7 +10,7 @@ use super::hash_triple;
 /// Edge of each particle sprite (texels).
 pub(crate) const SPRITE_SIZE: u32 = 128;
 /// Sprite layers, in the order of [`SpriteLayer`].
-pub(crate) const SPRITE_LAYERS: u32 = 6;
+pub(crate) const SPRITE_LAYERS: u32 = 9;
 /// Edge of the procedural foam pattern (texels; tiles seamlessly).
 pub(crate) const FOAM_SIZE: u32 = 256;
 
@@ -31,11 +31,25 @@ pub(crate) enum SpriteLayer {
     /// A streak of water droplets (opaque white filaments with fine drops round them,
     /// tapering at both ends): bow spray, drawn stretched along its flight.
     Droplets = 5,
+    /// The propeller wash's bitmaps from the data (`crate::screws::PropWash`, sprites
+    /// `EffectSprite::Wash(0 … 2)`); procedurally a bubble cluster like [`Self::Bubble`].
+    WashA = 6,
+    WashB = 7,
+    WashC = 8,
 }
 
 impl SpriteLayer {
     pub fn index(self) -> f32 {
         self as u32 as f32
+    }
+
+    /// The layer of the propeller wash's bitmap `i` (the last for `i` past it).
+    pub fn wash(i: usize) -> Self {
+        match i {
+            0 => Self::WashA,
+            1 => Self::WashB,
+            _ => Self::WashC,
+        }
     }
 }
 
@@ -132,7 +146,7 @@ pub(crate) fn particle_sprites() -> Vec<u8> {
                         let a = fall.powf(0.8) * (0.3 + 0.7 * clumps + 0.4 * drops);
                         (0.75 + 0.35 * (f - 0.5), a.min(1.0))
                     }
-                    3 => {
+                    3 | 6..=8 => {
                         // Bubbles: a cluster of small bright rings (cell walls of a
                         // fine Worley pattern), thinning out towards the rim.
                         let (d1, _) = worley(u, v, 7, 53);
@@ -316,7 +330,7 @@ mod tests {
                 .sum();
             let mean = body / ((hi - lo) * (hi - lo)) as u32;
             // Bubbles are a sparse cluster; the others are solid.
-            let least = if layer == 3 { 20 } else { 60 };
+            let least = if matches!(layer, 3 | 6..=8) { 20 } else { 60 };
             assert!(mean > least, "layer {layer} has a body: {mean}");
         }
         assert_eq!(s, particle_sprites(), "deterministic");

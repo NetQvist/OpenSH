@@ -55,6 +55,7 @@ fn screw(depth: f32, rpm: f32) -> ScrewVisual {
         velocity: Vec3::new(0.0, 0.0, -6.0),
         rpm,
         load: 0.6,
+        throttle: 0.6,
         seed: 5,
     }
 }

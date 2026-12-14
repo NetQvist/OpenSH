@@ -60,8 +60,10 @@ use opensh_gamesound::audio::{AudioFrame, GameAudio, VOLUME_STEP};
 use opensh_gamesound::events::EventLog;
 use opensh_gamesound::messages::Messages;
 
+mod command_keys;
 mod debug_weather;
 mod frame;
+mod gun_hand;
 mod hud_layer;
 mod hud_ops;
 mod hydrophone;
@@ -120,6 +122,8 @@ enum GameSignal {
     QuickSave,
     /// Quick load (Shift+F9).
     QuickLoad,
+    /// The mission's debriefing page over the paused game (the key table's `Final_page`).
+    Debrief,
 }
 
 /// One mission being played: the simulation thread, its view and the 3D world.
@@ -169,6 +173,8 @@ struct Game {
     sonar: crate::sonar_watch::SonarWatch,
     /// The sound station: the dial, the knob and the notepad (`crate::hydrophone`).
     hydrophone: crate::hydrophone::HydrophoneStation,
+    /// The player's hand on a gun at the gun stations (`crate::gun_hand`).
+    gun_hand: crate::gun_hand::GunHand,
     /// Memory reports while the game runs (`crate::memory`).
     memory: crate::memory::Periodic,
     /// The debug panel of weather and time (`--debug`, Ctrl+F9; `crate::debug_weather`).

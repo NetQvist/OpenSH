@@ -107,7 +107,6 @@ impl Report {
             Self::DecoysNotAvailable
             | Self::Fitting { .. }
             | Self::FittingRefused(_)
-            | Self::DeckClearing(_)
             | Self::DeckWork(_)
             | Self::TransferNotPossible
             | Self::DiveWait { .. }
@@ -279,13 +278,17 @@ impl Report {
     }
 
     /// Priority (1 = most urgent) and timeout (seconds): from the officer's message file
-    /// entry offering the utterance's first phrase, else our defaults.
+    /// entry offering the utterance's first phrase, else our defaults (the alarm orders,
+    /// crash dive and blow, the most urgent: they cut through chatter and go first).
     pub fn priority(&self, table: &MessageTable) -> (u8, f32) {
         let found = self
             .utterance()
             .and_then(|u| table.find(u.role.message_file(), u.first_phrase()?));
         match found {
             Some(m) => (m.priority, m.timeout),
+            None if matches!(self, Self::CrashDive | Self::BlowBallast) => {
+                (ALARM_PRIORITY, ORDER_TIMEOUT)
+            }
             None if self.is_order() => (ORDER_PRIORITY, ORDER_TIMEOUT),
             None => (OTHER_PRIORITY, OTHER_TIMEOUT),
         }

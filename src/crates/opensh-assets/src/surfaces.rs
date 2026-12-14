@@ -10,6 +10,10 @@
 //! and model X for a plane, through the node's origin when the modellers put it on the
 //! surface's forward part (where the stock and gwx surfaces are pivoted), else through the
 //! leading part of the geometry.
+//!
+//! A diving plane whose node is turned about the vertical (the XXI's bow planes, about 80°,
+//! lying flat along the casing) is modelled folded ([`PlaneFold`]): its node's turn undone
+//! rigs it out across the hull, and the hinge is taken from that rigged-out pose.
 
 use glam::{Mat4, Vec3};
 use opensh_formats::controllers::{self, Value};
@@ -69,8 +73,60 @@ pub struct ControlSurface {
     /// The hinge axis (unit): +Y for a rudder, +X for a plane, so that a positive turn
     /// about it swings the trailing edge (aft, +Z) to starboard (rudder) or down (plane).
     pub axis: Vec3,
-    /// The surface's extent aft of the hinge (m; its chord behind the hinge).
+    /// The surface's extent aft of the hinge (m; its chord behind the hinge), rigged out.
     pub chord_aft: f32,
+    /// How a plane modelled folded rigs out (`None`: modelled out, the usual case).
+    pub fold: Option<PlaneFold>,
+}
+
+/// A diving plane modelled folded against the hull: the node's own turn about the vertical
+/// lays it along the casing, so turning the model's pose by `angle` about `axis` through
+/// `pivot` (the node's origin) undoes it and rigs the plane out across the hull
+/// (`notes/formats/dat/unit-assembly.md`, "Control surfaces"). Model space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlaneFold {
+    /// The node's origin, the point the plane swings about.
+    pub pivot: Vec3,
+    /// The swing axis (unit; about model Y).
+    pub axis: Vec3,
+    /// The swing from the modelled (folded) pose to rigged out (radians).
+    pub angle: f32,
+}
+
+impl PlaneFold {
+    /// The least turn of a plane node about the vertical read as a fold (radians, 10°;
+    /// *ours*: the XXI's are 80°, every other plane node of the three sets is unturned).
+    pub const MIN_ANGLE: f32 = 10.0 * std::f32::consts::PI / 180.0;
+
+    /// The fold of a plane node with the model-space transform `world` and node-local
+    /// transform `local`: `Some` when the node is turned about the vertical (axis within
+    /// about 25° of Y) by at least [`Self::MIN_ANGLE`].
+    pub fn of_node(world: Mat4, local: Mat4) -> Option<PlaneFold> {
+        let (_, own, _) = local.to_scale_rotation_translation();
+        let (_, parent, _) = (world * local.inverse()).to_scale_rotation_translation();
+        // The node's own turn seen in model axes, undone.
+        let undo = parent * own.inverse() * parent.inverse();
+        let (axis, angle) = undo.to_axis_angle();
+        // The short way round.
+        let angle = if angle > std::f32::consts::PI {
+            angle - std::f32::consts::TAU
+        } else {
+            angle
+        };
+        (angle.abs() >= Self::MIN_ANGLE && axis.y.abs() > 0.9).then_some(PlaneFold {
+            pivot: world.w_axis.truncate(),
+            axis,
+            angle,
+        })
+    }
+
+    /// The model-space turn rigging the plane `out` of the way (0 as modelled, folded ..=
+    /// 1 out).
+    pub fn transform(&self, out: f32) -> Mat4 {
+        Mat4::from_translation(self.pivot)
+            * Mat4::from_axis_angle(self.axis, self.angle * out.clamp(0.0, 1.0))
+            * Mat4::from_translation(-self.pivot)
+    }
 }
 
 /// Reads the control surfaces' node names from the same-stem `.sim` of `dat_path` (empty
@@ -287,10 +343,25 @@ pub fn control_surfaces(model: &Model, names: &SurfaceNames) -> Vec<ControlSurfa
                     .map(|&v| p.transform.transform_point3(v))
             })
             .collect();
-        let Some(world) = worlds.get(node) else {
+        let Some(&world) = worlds.get(node) else {
             continue;
         };
-        let Some((hinge, chord_aft)) = hinge_of(kind, *world, &points) else {
+        // A plane modelled folded: its hinge from the rigged-out pose.
+        let fold = match kind {
+            SurfaceKind::Rudder => None,
+            SurfaceKind::BowPlanes | SurfaceKind::SternPlanes => {
+                PlaneFold::of_node(world, model.nodes[node].local)
+            }
+        };
+        let (world, points) = match fold {
+            Some(f) => {
+                let out = f.transform(1.0);
+                let points = points.iter().map(|&p| out.transform_point3(p)).collect();
+                (out * world, points)
+            }
+            None => (world, points),
+        };
+        let Some((hinge, chord_aft)) = hinge_of(kind, world, &points) else {
             continue;
         };
         // A node placed far from its own hull (some mod ships) is not turned.
@@ -312,6 +383,7 @@ pub fn control_surfaces(model: &Model, names: &SurfaceNames) -> Vec<ControlSurfa
                 SurfaceKind::BowPlanes | SurfaceKind::SternPlanes => Vec3::X,
             },
             chord_aft,
+            fold,
         });
     }
     out

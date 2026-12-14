@@ -11,7 +11,7 @@ use crate::text_ids as tx;
 use opensh_gamesound::messages::Messages;
 use opensh_sim::guns::{
     AimPoint, AirPriority, AmmoKind, DECK_ENGAGE_RANGES, FLAK_ENGAGE_RANGES, FireMode, GunCommand,
-    GunStation, StationView,
+    GunLay, GunStation, StationView,
 };
 use opensh_sim::{Command, Snapshot, UnitId};
 use opensh_ui::hud::GunPanel;
@@ -43,6 +43,11 @@ pub enum GunAction {
     Aim(GunStation, AimPoint),
     /// Which aircraft the flak takes first (the watch officer's flak orders).
     AirTargets(AirPriority),
+    /// The player lays a mount of the station himself (`crate::gun_hand`), or gives it back
+    /// to the crew (`None`).
+    Lay(GunStation, Option<GunLay>),
+    /// The player pulls the trigger of the mount he lays (the data's `Fire_gun`).
+    Fire(GunStation),
 }
 
 impl GunAction {
@@ -58,7 +63,9 @@ impl GunAction {
             | Self::Target(s)
             | Self::ClearTarget(s)
             | Self::Engage(s, _)
-            | Self::Aim(s, _) => s,
+            | Self::Aim(s, _)
+            | Self::Lay(s, _)
+            | Self::Fire(s) => s,
             Self::AirTargets(_) => GunStation::Flak,
         }
     }
@@ -198,6 +205,8 @@ pub fn command(
         GunAction::Engage(s, range) => GunCommand::Engage { station: s, range },
         GunAction::Aim(s, aim) => GunCommand::Aim { station: s, aim },
         GunAction::AirTargets(priority) => GunCommand::AirTargets { priority },
+        GunAction::Lay(station, lay) => GunCommand::Lay { station, lay },
+        GunAction::Fire(station) => GunCommand::Fire { station },
     };
     view?;
     Some(Command::Guns(cmd))
@@ -453,6 +462,7 @@ mod tests {
             firing: false,
             clip: 1,
             loaded: 1.0,
+            mounts: Vec::new(),
         }
     }
 

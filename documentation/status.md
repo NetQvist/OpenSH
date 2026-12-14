@@ -83,8 +83,11 @@ Details live in the linked docs; this page is the overview.
   between compartments on the crew page, the dead stay marked until buried (a click on one asks "Bury dead crew?"); a double click on the bridge, deck casing or flak title mans it from the quarters,
   the title lights under the pointer and the panel shows its description; the bridge
   officer's bonus counts at the guns (officer + one man work the deck gun); officers moved
-  off their posts grey out their portraits and their orders are refused ("No officer at
-  helms station!"), as are fire orders to uncrewed guns.
+  off their posts (the radioman and sound man included) grey out their portraits and their
+  extra orders are refused with each post's own line (speed, heading and depth still
+  work), as are fire orders to uncrewed guns; orders check what they need (recharge and
+  snorkel depth, the radio's depth, the sonar, radar and guns fitted, rounds, silent
+  running's Ahead Slow and stopped reloads).
 - Mod-pack behaviour (ADR 0020 documents): surveys `notes/content/mods/oae-behaviour.md` and
   `notes/content/mods/gwx-behaviour.md`; simulation tuning per data set (`opensh_sim::tuning`, profile keys in
   ADR 0019): attention caps, depth-charge disturbance (OAE from its data), equipment repair

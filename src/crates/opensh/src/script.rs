@@ -294,7 +294,8 @@ fn parse_aob(word: Option<&str>) -> Result<f64> {
 
 /// The `gun <deck|flak> <order>` gun orders: `man`, `rest` (crew below), `fire` (fire at
 /// will), `hold`, `target` (the locked contact or the one nearest the view), `clear`,
-/// `ammo <ap|he|aa|ss>`.
+/// `ammo <ap|he|aa|ss>`; the player's hand (`crate::gun_hand`): `lay <bearing°> <elevation°>
+/// [mount]` (relative to the bow), `free` (back to the crew), `trigger` (one pull).
 fn parse_gun<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<GunAction> {
     let name = words
         .next()
@@ -309,6 +310,34 @@ fn parse_gun<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<GunAction>
         "hold" => GunAction::Mode(station, FireMode::Hold),
         "target" => GunAction::Target(station),
         "clear" => GunAction::ClearTarget(station),
+        "lay" => {
+            let mut deg = |what: &str| -> Result<f64> {
+                let w = words
+                    .next()
+                    .ok_or_else(|| anyhow!("gun lay: missing {what}"))?;
+                Ok(w.parse::<f64>()
+                    .map_err(|_| anyhow!("gun lay: bad {what} `{w}`"))?
+                    .to_radians())
+            };
+            let bearing = deg("bearing")?;
+            let elevation = deg("elevation")?;
+            let mount = match words.next() {
+                Some(w) => w
+                    .parse::<u8>()
+                    .map_err(|_| anyhow!("gun lay: bad mount `{w}`"))?,
+                None => 0,
+            };
+            GunAction::Lay(
+                station,
+                Some(opensh_sim::guns::GunLay {
+                    mount,
+                    bearing,
+                    elevation,
+                }),
+            )
+        }
+        "free" => GunAction::Lay(station, None),
+        "trigger" => GunAction::Fire(station),
         "ammo" => {
             let w = words
                 .next()

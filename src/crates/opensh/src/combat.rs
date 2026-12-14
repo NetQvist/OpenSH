@@ -128,8 +128,6 @@ pub struct StoreView {
 pub struct CombatView {
     /// The player's gun stations.
     pub stations: Vec<StationView>,
-    /// Seconds until the player's dive, while gun crews clear the deck.
-    pub clearing: Option<f64>,
     /// The sea is too rough for the player's crew to man the guns
     /// (`opensh_sim::guns::guns_too_rough`; the contact dialog does not open then).
     pub guns_too_rough: bool,
@@ -319,7 +317,6 @@ impl CombatView {
         }
         Self {
             stations: player.map_or_else(Vec::new, |p| guns::station_views(state, p)),
-            clearing: player.and_then(|p| state.guns.clearing(p, state.tick)),
             guns_too_rough: player.is_some_and(|p| guns::guns_too_rough(state, p)),
             shells,
             stores,

@@ -132,11 +132,18 @@ instances.
   their trailing edge up. A ship broken in two keeps them at rest.
 - **Checked**: headless stills of the stock VIIC and the OAE XXI at full port, centre and
   full starboard, seen from below against the surface (the trailing edges swing to
-  starboard at a starboard rudder), and a VIIC hard dive from the side (the dive model's
-  −30° planes).
-- **Not yet**: the bow planes' fold (`UnitView::bow_planes_out`): the VII, IX and II bow
-  planes are one node across both sides with no fold hinge in the data; only the XXI's are
-  split per side. Boats without plane nodes (two midget boats, the XXIII, one coastal boat
+  starboard at a starboard rudder), a VIIC hard dive from the side (the dive model's
+  −30° planes), and the stock XXI's bow from forward and above, surfaced (planes folded)
+  and dived (out across the hull, as the original's dived XXI shows them).
+- **Folding planes**: a plane whose node the model turns about the vertical lies folded
+  along the casing (only the XXI's bow planes, one node a side, 80°;
+  `opensh_assets::PlaneFold`, hinge taken rigged out). It swings out about the vertical
+  through its node origin by `UnitView::bow_planes_out` (0 folded ..= 1 out: the
+  simulation rigs the bow planes out in 8 s for any dive, keeps them out dived and folds
+  them once surfaced and level, `physics::dive::rig_bow_planes`), then turns with the
+  planes; folded and level it is left as modelled (`SurfaceRig::pose`). The VII, IX and
+  II bow planes are one fixed node across both sides with no fold in the data and do not
+  fold. Boats without plane nodes (two midget boats, the XXIII, one coastal boat
   and one model with a rudder only) show none; two midget boats' rudder nodes have no
   geometry.
 

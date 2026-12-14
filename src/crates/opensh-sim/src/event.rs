@@ -465,14 +465,6 @@ pub enum SimEventKind {
         /// Air burst (time fuse) rather than a splash.
         air: bool,
     },
-    /// A dive was ordered with gun crews on deck: the boat dives after `seconds`, when
-    /// they are below.
-    DeckClearing {
-        /// The boat.
-        unit: UnitId,
-        /// Delay of the dive (s).
-        seconds: f64,
-    },
     /// A dive was refused: torpedoes are coming in from the deck containers
     /// (`Tuning::dive_waits_for_transfer`, the packs), or the crew is securing the deck
     /// after an alarm broke the work off (`Tuning::external_reload`); the order is dropped.

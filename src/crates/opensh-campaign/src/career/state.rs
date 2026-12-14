@@ -191,7 +191,7 @@ impl Career {
     /// Moves the next departure after this stay's refits ([`departure_after_refits`]):
     /// the orders' start and the career date.
     pub fn reschedule_departure(&mut self) {
-        let next = departure_after_refits(self.planned, self.arrived, self.refit_days);
+        let next = departure_after_refits(self.planned, self.refit_days);
         if let Some(o) = self.orders.as_mut() {
             o.start = next;
         }

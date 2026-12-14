@@ -8,6 +8,7 @@
 //! | [`coast`] | coastline polylines from a land mask (marching squares) |
 //! | [`regions`] | sea-region map (Atlantic / Mediterranean / Arctic) |
 //! | [`environment`] | environment colours by sun altitude and weather, sea constants |
+//! | [`sky`] | the sky picture, sun size and texture, haze band and cloud layers |
 //! | [`overview`] | low-resolution whole-world relief rasters (`Map1`/`Map2`) |
 //! | [`tiles`] | terrain tiles for rendering: LOD quadtree selection, tile meshes with the waterline |
 //! | [`streamer`] | [`TerrainStreamer`]: tiles built on worker threads, draw list with fallbacks |
@@ -24,6 +25,7 @@ pub mod locations;
 pub mod overview;
 pub mod regions;
 pub mod relief;
+pub mod sky;
 pub mod streamer;
 pub mod terrain;
 pub mod tiles;
@@ -42,6 +44,7 @@ pub use locations::{Location, Locations};
 pub use opensh_formats::bfd::CellId;
 pub use overview::{LandBits, ReliefOverview};
 pub use regions::{SeaRegion, SeaRegions};
+pub use sky::{CloudLayers, RgbaImage, SkyDome, SkyKey, SkyScene};
 pub use streamer::{StreamEvents, StreamStats, TerrainStreamer};
 pub use terrain::{CellCache, TerrainCell, TerrainDatabase};
 pub use tiles::{LodSettings, TileKey, TileMesh};

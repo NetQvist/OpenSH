@@ -45,7 +45,8 @@
   repeats. Messages are received only while the boat can listen (surfaced or within 1 m of
   periscope depth) with her radio aerial up (`simulation/fittings.md`).
 - `career::CareerRules` reads `Basic.cfg`: `[RENOWN]`, `[PLAYER_RENOWN]`, `[TIME]
-  NbDaysInBase`, `[SUBMARINE<n>]` and `[SUBMARINE_AMMO<n>]` (the torpedo load by year).
+  NbDaysInBase` (the stay in base, `base_days`), `[SUBMARINE<n>]` (with `DaysSpentInBase`,
+  `new_boat_days`) and `[SUBMARINE_AMMO<n>]` (the torpedo load by year).
 - `career::PatrolTracker` runs the objectives: "Reach grid X", then "Patrol grid X for 24
   hours" (time inside the square), then the return to base. It also records the kills.
 - **Kills** (`CareerRun::count_kills`, every check): a ship or boat that died is the
@@ -90,7 +91,8 @@
 - `CareerData::finish_patrol` runs at the end of a patrol. Renown is the account's total
   (above); the captain's rank follows the renown earned, the crew's promotions and medals
   the patrol's renown and tonnage ("Between patrols"). It sets the rank by `RankLevel`. The
-  next date is the return day plus `NbDaysInBase`, at a random hour and minute (below). The boat follows the
+  next date is the return day plus the stay (below, "Time in base"), at a random hour and
+  minute (below). The boat follows the
   flotilla's dated entry when that boat is newer; the torpedo load is the year's default
   load. The next orders are set. The career ends when the boat is lost, when renown falls to
   `EndCampaign`, after 8 May 1945, or at sea by capture after abandoning ship in the packs
@@ -125,8 +127,8 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   at the next surfaced check the charges are set ("Prepare to abandon U-boat!", 4809; the
   packs' 566 "Scuttling charges set! 10 minutes ..."), 10 minutes later the boat is gone:
   up to half the men are lost (rolled; marked dead for `Career::crew_returned`), and with a
-  chance equal to the hull integrity when the charges were set (*ours*: the description ties
-  it to the hull without saying how) a U-boat picks up the rest: the patrol ends (hull 0,
+  chance equal to the hull integrity when the charges were set (the GWX manual: the chance
+  "depends directly" on it; the straight proportion and the up-to-half losses are *ours*) a U-boat picks up the rest: the patrol ends (hull 0,
   not lost), the career ends (`Rescued`, saved as `Ended=rescued`) and a new one starts
   from the loss date (the packs' rule, S): `CareerData::new_career_from`, the same
   captain, flotilla and realism, the flotilla's dated entry in effect (its boat and
@@ -174,6 +176,16 @@ qualifications are earned in port; boats are offered by date and flotilla, a new
 restarts the fits; fits are bought for renown with the data's date windows. Rules marked
 *ours* are guesses (`open-values.md`, "Career between patrols").
 
+- **Time in base** (the data's readme at the root of the stock and OAE sets, §3.4.4; the
+  packs change `NbDaysInBase` for their shorter stays): the stay after a patrol is
+  `[TIME] NbDaysInBase` (stock 28, OAE 21, GWX 20) plus one day per whole percent of hull
+  integrity lost on the patrol (`CareerRules::repair_days`, rounded), set as the planned
+  departure (`Career::planned`); every purchase then adds its days in the yard on top
+  (`Career::refit_days`, `refit::departure_after_refits`): systems their category's
+  `DaysSpent` (1 to 3), guns their position's (2), a conning tower `[Z01] DaysSpent` (21),
+  torpedoes none, a new boat its type's `DaysSpentInBase` (28 in all sets; *ours*: the data
+  names no key for it, the readme says "up to 2 months"). Whether the extras add to the
+  base stay, as here, or only lengthen it past it is open (`open-values.md`).
 - **Boat fit** (`opensh_sim::fit::BoatFit`, re-exported as `refit::BoatFit`): the one
   description of the player's boat that the career buys and the simulation reads: the
   conning tower (`[CONING_TYPE]` index), the gun on each position (`M01`, `A01`, `A02`,
@@ -213,8 +225,8 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   does not fit, already fitted 1780, downgrade 1967, not enough renown 48, no room, not a
   boat of the flotilla). The page draws the fitted tower and guns over the boat from the
   tower's `conning_barracks_<tower>.cfg` (`ui/screens.md`, "Career pages"). `CareerData::buy(career, item)` changes the fit, the load or the
-  boat, takes the renown, adds the item's days in the yard to the stay (the departure moves,
-  *ours*) and writes the captain's log. A new boat takes its year's standard fit, its
+  boat, takes the renown, adds the item's days in the yard to the stay (the departure
+  moves by them, "Time in base") and writes the captain's log. A new boat takes its year's standard fit, its
   default load and a full crew (a new boat restarts the fits). A conning tower
   resets the guns to its defaults. A torpedo type replaces one torpedo of the most numerous
   other type (*ours*). Boats are offered only of the types the flotilla sails by the date

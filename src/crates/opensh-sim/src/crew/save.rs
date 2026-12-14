@@ -46,7 +46,7 @@ persist_enum!(EfficiencyLevel {
     High,
 });
 /// The refusals without a value, saved by name.
-const UNIT_REFUSALS: [CrewRefusal; 16] = [
+const UNIT_REFUSALS: [CrewRefusal; 21] = [
     CrewRefusal::CompartmentFull,
     CrewRefusal::QuartersFull,
     CrewRefusal::NoCrewAvailable,
@@ -59,9 +59,14 @@ const UNIT_REFUSALS: [CrewRefusal; 16] = [
     CrewRefusal::WatchAndGuns,
     CrewRefusal::BuryWhileSubmerged,
     CrewRefusal::NotAccessible,
-    CrewRefusal::NoHelmsman,
+    CrewRefusal::RechargeSubmerged,
+    CrewRefusal::SnorkelNotAvailable,
     CrewRefusal::DeckGunNotCrewed,
     CrewRefusal::FlakNotActive,
+    CrewRefusal::FlakCrewShort,
+    CrewRefusal::NoDeckGun,
+    CrewRefusal::NoFlakGun,
+    CrewRefusal::SonarOff,
     CrewRefusal::TooDeepToLaunch,
 ];
 /// Name prefix of [`CrewRefusal::ShallowCrashDive`] (`ShallowCrashDive:<metres>`).
@@ -82,12 +87,32 @@ fn refusal_name(r: CrewRefusal) -> Option<&'static str> {
         CrewRefusal::WatchAndGuns => "WatchAndGuns",
         CrewRefusal::BuryWhileSubmerged => "BuryWhileSubmerged",
         CrewRefusal::NotAccessible => "NotAccessible",
-        CrewRefusal::NoHelmsman => "NoHelmsman",
+        CrewRefusal::RechargeSubmerged => "RechargeSubmerged",
+        CrewRefusal::SnorkelNotAvailable => "SnorkelNotAvailable",
         CrewRefusal::DeckGunNotCrewed => "DeckGunNotCrewed",
         CrewRefusal::FlakNotActive => "FlakNotActive",
+        CrewRefusal::FlakCrewShort => "FlakCrewShort",
+        CrewRefusal::NoDeckGun => "NoDeckGun",
+        CrewRefusal::NoFlakGun => "NoFlakGun",
+        CrewRefusal::SonarOff => "SonarOff",
         CrewRefusal::TooDeepToLaunch => "TooDeepToLaunch",
-        CrewRefusal::ShallowCrashDive { .. } => return None,
+        CrewRefusal::ShallowCrashDive { .. } | CrewRefusal::PostEmpty(_) => return None,
     })
+}
+
+/// Name prefix of [`CrewRefusal::PostEmpty`] (`PostEmpty:<post>`).
+const POST_EMPTY: &str = "PostEmpty:";
+
+/// The saved name of a post.
+fn post_name(p: Post) -> &'static str {
+    match p {
+        Post::Watch => "Watch",
+        Post::Helm => "Helm",
+        Post::Navigation => "Navigation",
+        Post::Weapons => "Weapons",
+        Post::Radio => "Radio",
+        Post::Sonar => "Sonar",
+    }
 }
 
 impl Persist for CrewRefusal {
@@ -96,6 +121,9 @@ impl Persist for CrewRefusal {
         match *self {
             CrewRefusal::ShallowCrashDive { under_keel } => {
                 s.set(key, format!("{SHALLOW_CRASH_DIVE}{under_keel}"));
+            }
+            CrewRefusal::PostEmpty(p) => {
+                s.set(key, format!("{POST_EMPTY}{}", post_name(p)));
             }
             r => {
                 s.set(key, refusal_name(r).unwrap_or_default());
@@ -108,6 +136,16 @@ impl Persist for CrewRefusal {
         if let Some(n) = v.strip_prefix(SHALLOW_CRASH_DIVE) {
             let under_keel = n.parse().map_err(|_| s.bad(key, v))?;
             *self = CrewRefusal::ShallowCrashDive { under_keel };
+            return Ok(());
+        }
+        if let Some(n) = v.strip_prefix(POST_EMPTY) {
+            let post = Post::ALL.into_iter().find(|p| post_name(*p) == n);
+            *self = CrewRefusal::PostEmpty(post.ok_or_else(|| s.bad(key, v))?);
+            return Ok(());
+        }
+        // Saves before the six posts: the helm's refusal.
+        if v == "NoHelmsman" {
+            *self = CrewRefusal::PostEmpty(Post::Helm);
             return Ok(());
         }
         *self = UNIT_REFUSALS
@@ -282,6 +320,7 @@ mod tests {
         for (i, r) in UNIT_REFUSALS
             .into_iter()
             .chain([CrewRefusal::ShallowCrashDive { under_keel: 12 }])
+            .chain(Post::ALL.map(CrewRefusal::PostEmpty))
             .enumerate()
         {
             let key = i.to_string();
@@ -291,7 +330,13 @@ mod tests {
             assert_eq!(back, r);
         }
         assert_eq!(s.get("5"), Some("Submerged"));
-        assert_eq!(s.get("16"), Some("ShallowCrashDive:12"));
+        assert_eq!(s.get("21"), Some("ShallowCrashDive:12"));
+        assert_eq!(s.get("23"), Some("PostEmpty:Helm"));
+        // Saves before the six posts.
+        s.set("old", "NoHelmsman");
+        let mut back = CrewRefusal::CompartmentFull;
+        back.load(&s, "old").unwrap();
+        assert_eq!(back, CrewRefusal::PostEmpty(Post::Helm));
     }
 
     #[test]

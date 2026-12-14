@@ -4,20 +4,22 @@
 //! An utterance is a list of voice-line files said back to back by one speaker (an officer).
 //! The queue follows the data's crew message table (`Message_*.cfg`,
 //! `notes/content/rules/misc.md`): every message has a priority (1 = most urgent) and a
-//! timeout after which it is no longer said. On top of that (our rules, the data gives
-//! none):
+//! timeout after which it is no longer said. On top of that:
 //! - one utterance per speaker at a time, and at most [`QueueSettings::max_speakers`]
-//!   speakers at once (default 1: reports are said one after the other);
-//! - an urgent utterance (priority up to [`QueueSettings::urgent_priority`]) interrupts
-//!   chatter (an utterance less urgent than that) when it would otherwise wait; the
-//!   interrupted utterance is dropped;
+//!   speakers at once (default 2: two officers may talk over each other, the observer,
+//!   2026-12-14);
+//! - only the most urgent lines (priority up to [`QueueSettings::urgent_priority`], default
+//!   1: the alarm calls) cut a less urgent utterance short when no voice is free or their
+//!   speaker is talking; the interrupted utterance is dropped (*ours*: keeps the crash
+//!   dive's call immediate);
 //! - the same files from the same speaker are not queued twice; at most
 //!   [`QueueSettings::max_pending`] wait (the least urgent, then the oldest, goes);
 //! - a short pause ([`QueueSettings::gap`]) follows every utterance.
 //!
-//! Voices heard from another compartment (over the intercom or a voice pipe) are band
-//! limited and slightly saturated ([`intercom_filter`]). The queue ([`SpeechQueue`]) is pure
-//! and runs on a caller-given clock; [`SpeechPlayer`] plays its decisions on an [`Audio`].
+//! Voices heard from another compartment are played as recorded by default (the observer:
+//! no intercom sound in the original); [`SpeechSettings::filter_intercom`] band-limits them
+//! ([`intercom_filter`]). The queue ([`SpeechQueue`]) is pure and runs on a caller-given
+//! clock; [`SpeechPlayer`] plays its decisions on an [`Audio`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -52,7 +54,8 @@ pub struct SpeechRequest {
     pub files: Vec<String>,
 }
 
-/// Queue rules (see the module documentation; all values are our choices).
+/// Queue rules (see the module documentation; two speakers the observer's, the rest our
+/// choices).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct QueueSettings {
     /// Speakers talking at the same time.
@@ -68,8 +71,8 @@ pub struct QueueSettings {
 impl Default for QueueSettings {
     fn default() -> Self {
         Self {
-            max_speakers: 1,
-            urgent_priority: 2,
+            max_speakers: 2,
+            urgent_priority: 1,
             max_pending: 8,
             gap: 0.4,
         }
@@ -276,7 +279,10 @@ pub struct SpeechSettings {
     pub queue: QueueSettings,
     /// Volume of every utterance (linear; the Speech bus has its own volume on top).
     pub volume: f32,
-    /// Extra gain of intercom voices (a small speaker is quieter; our choice).
+    /// Band-limit voices from another compartment ([`intercom_filter`]; default off: the
+    /// observer heard no intercom sound in the original).
+    pub filter_intercom: bool,
+    /// Extra gain of intercom voices (1: as recorded; our choice).
     pub intercom_gain: f32,
     /// Fade when an utterance is interrupted (seconds).
     pub interrupt_fade: f32,
@@ -287,7 +293,8 @@ impl Default for SpeechSettings {
         Self {
             queue: QueueSettings::default(),
             volume: 1.0,
-            intercom_gain: 0.85,
+            filter_intercom: false,
+            intercom_gain: 1.0,
             interrupt_fade: 0.12,
         }
     }
@@ -407,6 +414,13 @@ impl SpeechPlayer {
                 }
                 Action::Start { token, request } => {
                     let (ids, seconds, parts) = self.start(audio, &request);
+                    tracing::debug!(
+                        clock = now,
+                        priority = request.priority,
+                        seconds,
+                        "speech start {:?}",
+                        request.files
+                    );
                     if ids.is_empty() {
                         self.queue.finish(token);
                     } else {
@@ -454,8 +468,8 @@ impl SpeechPlayer {
                 }
             };
             let buffer = match request.channel {
-                Channel::Direct => buffer,
-                Channel::Intercom => self.filtered(f, &buffer),
+                Channel::Intercom if self.settings.filter_intercom => self.filtered(f, &buffer),
+                _ => buffer,
             };
             let seconds = buffer.duration();
             parts.push((f.clone(), offset, seconds, buffer.clone()));
@@ -598,6 +612,14 @@ pub fn intercom_filter(input: &PcmBuffer) -> PcmBuffer {
 mod tests {
     use super::*;
 
+    /// The queue with a single voice (the rules apart from the voice count).
+    const ONE_VOICE: QueueSettings = QueueSettings {
+        max_speakers: 1,
+        urgent_priority: 2,
+        max_pending: 8,
+        gap: 0.4,
+    };
+
     fn req(speaker: u32, priority: u8, file: &str) -> SpeechRequest {
         SpeechRequest {
             speaker,
@@ -630,7 +652,7 @@ mod tests {
 
     #[test]
     fn one_at_a_time_by_priority_then_age() {
-        let mut q = SpeechQueue::new(QueueSettings::default());
+        let mut q = SpeechQueue::new(ONE_VOICE);
         q.push(req(1, 6, "a"), 0.0);
         q.push(req(2, 4, "b"), 0.0);
         q.push(req(3, 6, "c"), 0.0);
@@ -647,7 +669,10 @@ mod tests {
 
     #[test]
     fn urgent_interrupts_chatter_not_urgent() {
-        let mut q = SpeechQueue::new(QueueSettings::default());
+        let mut q = SpeechQueue::new(QueueSettings {
+            urgent_priority: 2,
+            ..ONE_VOICE
+        });
         q.push(req(1, 6, "chatter"), 0.0);
         let a = q.poll(0.0);
         q.set_duration(start_token(&a), 5.0, 0.0);
@@ -686,7 +711,7 @@ mod tests {
     fn timeouts_and_capacity() {
         let mut q = SpeechQueue::new(QueueSettings {
             max_pending: 2,
-            ..QueueSettings::default()
+            ..ONE_VOICE
         });
         q.push(req(1, 5, "speaking"), 0.0);
         let a = q.poll(0.0);
@@ -701,6 +726,37 @@ mod tests {
         assert_eq!(q.pending_len(), 1, "the 5 s one timed out");
         q.clear();
         assert!(q.is_idle());
+    }
+
+    #[test]
+    fn two_voices_at_once_and_only_the_alarm_cuts_in() {
+        let mut q = SpeechQueue::new(QueueSettings::default());
+        q.push(req(1, 4, "contact"), 0.0);
+        q.push(req(2, 2, "impact"), 0.0);
+        q.push(req(3, 3, "pinging"), 0.0);
+        let a = q.poll(0.0);
+        assert_eq!(
+            started(&a),
+            ["impact", "pinging"],
+            "two officers talk at once"
+        );
+        for t in a.iter().filter_map(|a| match a {
+            Action::Start { token, .. } => Some(*token),
+            Action::Interrupt { .. } => None,
+        }) {
+            q.set_duration(t, 4.0, 0.0);
+        }
+        assert!(
+            q.poll(1.0).is_empty(),
+            "a third waits, priority 2 cuts nobody short"
+        );
+        q.push(req(4, 2, "urgent"), 1.0);
+        assert!(q.poll(1.0).is_empty());
+        q.push(req(5, 1, "crash dive"), 1.5);
+        let a = q.poll(1.5);
+        assert!(matches!(a[0], Action::Interrupt { .. }), "{a:?}");
+        assert_eq!(started(&a), ["crash dive"]);
+        assert_eq!(q.active().len(), 2);
     }
 
     #[test]

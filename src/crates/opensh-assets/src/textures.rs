@@ -428,7 +428,7 @@ struct LiveMap {
 }
 
 /// The data set's key in [`LIVE`].
-fn data_key(vfs: &Vfs) -> String {
+pub(crate) fn data_key(vfs: &Vfs) -> String {
     let mut key = String::new();
     for r in vfs.roots() {
         key.push_str(&r.to_string_lossy());

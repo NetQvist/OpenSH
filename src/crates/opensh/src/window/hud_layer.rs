@@ -233,8 +233,25 @@ impl Game {
     pub(super) fn apply_hud(&mut self, commands: Vec<HudCommand>) {
         for c in commands {
             tracing::debug!("hud: {c:?}");
+            if let HudCommand::OfficerOrder { officer, order } = &c
+                && self.officer_refused(*officer, order)
+            {
+                self.hud.dirty = true;
+                continue;
+            }
+            let officer = matches!(c, HudCommand::OfficerOrder { .. });
             for op in crate::game_hud::ops(&c) {
                 match op {
+                    // An officer's order to both guns goes to the one fitted
+                    // (`crate::officer_gate` refuses it when neither is).
+                    HudOp::Order(Action::Gun(g))
+                        if officer
+                            && !self
+                                .scene
+                                .combat_view
+                                .stations
+                                .iter()
+                                .any(|v| v.station == g.station()) => {}
                     HudOp::Order(Action::Attack(a)) => self.attack_action(a),
                     HudOp::Order(a) => self.order(a),
                     HudOp::Game(g) => self.game_op(g),

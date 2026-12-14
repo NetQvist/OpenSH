@@ -17,9 +17,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             continue;
         }
         let id = UnitId(i as u32);
-        // A dived boat has no men at the guns, however she went under (a dive order waits
-        // for the deck to clear, [`defer_dives`]; flooding or a forced dive does not): the
-        // guns must be manned again after surfacing.
+        // A dived boat has no men at the guns, however she went under (nothing holds a
+        // dive; the crews go below as she goes under, `crew`): the guns must be manned
+        // again after surfacing.
         if state.units[i].kind == UnitKind::Submarine
             && !SubmarineParams::surfaced(&state.bodies[i])
         {
@@ -29,6 +29,14 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             let station = state.guns.rows[i].mounts[mi].station;
             if !usable(state, id, station) {
                 state.guns.rows[i].mounts[mi].target = None;
+                continue;
+            }
+            // The player lays this mount himself: no target of the crew's (`hand`).
+            if hand::is_hand(state, i, mi) {
+                let crew = crate::crew::efficiency(state, id, station.system()).max(0.0);
+                if hand::update(state, id, mi, sea, crew, events) && Some(id) == player {
+                    firing_player[station.index()] = true;
+                }
                 continue;
             }
             let target = choose_target(state, id, &state.guns.rows[i].mounts[mi]);
@@ -366,7 +374,7 @@ pub(super) fn fire_round(
 
 /// A round's random draws from the seed (`salt`: the mount's rounds fired and its index):
 /// eight for its flight, two for the AI gunnery's bearing error and pause.
-fn round_draws(seed: u64, tick: Tick, id: UnitId, salt: u64) -> ([f64; 8], [f64; 2]) {
+pub(super) fn round_draws(seed: u64, tick: Tick, id: UnitId, salt: u64) -> ([f64; 8], [f64; 2]) {
     let draws: [f64; 8] = std::array::from_fn(|k| {
         unit_random(seed, tick, id, Stream::GunShot.salt() + salt * 8 + k as u64)
     });

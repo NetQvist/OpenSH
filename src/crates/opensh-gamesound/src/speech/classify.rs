@@ -80,7 +80,6 @@ impl Report {
             Self::Spotted { .. }
             | Self::AircraftAttacking
             | Self::AircraftShotDown
-            | Self::DeckClearing(_)
             | Self::DeckWork(_)
             | Self::HomingTorpedoDropped
             | Self::DiveWait { .. }
@@ -221,7 +220,6 @@ impl Report {
             | Self::Solution(_)
             | Self::GunMode { .. }
             | Self::GunOrder(_)
-            | Self::DeckClearing(..)
             | Self::DeckWork(..)
             | Self::TransferNotPossible
             | Self::DiveWait { .. }

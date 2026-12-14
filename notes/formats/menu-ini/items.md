@@ -121,7 +121,13 @@ Split by topic from the menu layout note; status, provenance, file counts and op
     rect (e.g. the single-mission Start button).
   - **3 Middle**: three-slice along the long axis: both end halves 1:1, the middle texel
     stretched (32x32 `back` on a 359x32 bar, the 32x16 slider track on 300x16, the
-    selector pills of horizontal list boxes).
+    selector pills of horizontal list boxes). Exception: a crop from an inner origin
+    whose size runs past the texture (`u,v,1,1`, the `No stretch` way of naming a cell by
+    its corner) is drawn as `No stretch`: the only such items in the three sets are the
+    sonar man's three order buttons in stock and OAE (`&>SO Report`, `&>SO Hydrophone`,
+    `&>SO Sonar`, `Display=3` on the 256x128 order-icon sheet, 26x26 rect); the original
+    draws them as 1:1 icon cells (notepad, dotted circles, sound arcs; the observer,
+    2026-12-14, screenshot). Sliced, the whole sheet was squeezed into each button.
   - **4 All directions**: nine-slice: four corners 1:1, edges and centre stretched; 132 of
     the 137 sources are smaller than the rect (4x4 orange selection frame, 8x8 tooltip
     border, list and scroll-text backs, message-box paper).

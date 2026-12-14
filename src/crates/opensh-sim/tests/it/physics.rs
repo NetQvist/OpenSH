@@ -1153,6 +1153,74 @@ fn crew_carries_out_orders_after_a_delay() {
 // from the key press, so the crew's delays count. The gauges show whole knots, metres and
 // degrees, hence the tolerances.
 
+/// The recorded crash dive from 10 kt (`notes/observed/handling/diving.md`: gauge 6, 6, 7, 8,
+/// 13 m at about 5 s steps) is the same with the deck gun and flak manned: nothing holds
+/// the dive for the deck (the observer, 2026-12-14: "same with or without guns manned").
+#[test]
+fn the_recorded_crash_dive_with_and_without_guns_manned() {
+    use opensh_sim::guns::{GunCommand, GunParams, GunStation};
+    let times = [0.1, 5.2, 10.3, 15.3, 20.6];
+    let observed = [6.0, 6.0, 7.0, 8.0, 13.0];
+    let mut runs = Vec::new();
+    for guns in [false, true] {
+        let (mut s, id) = sub_world(Body {
+            speed: 10.0 * KNOT,
+            ..Body::default()
+        });
+        s.physics.set_crew_orders(true);
+        if guns {
+            s.guns.set_mounts(
+                id,
+                vec![
+                    std::sync::Arc::new(GunParams::stand_in_deck_gun()),
+                    std::sync::Arc::new(GunParams::stand_in_flak()),
+                ],
+            );
+        }
+        let man: Vec<Order> = [GunStation::Deck, GunStation::Flak]
+            .into_iter()
+            .filter(|_| guns)
+            .map(|station| {
+                order(
+                    id,
+                    Command::Guns(GunCommand::Man {
+                        station,
+                        manned: true,
+                    }),
+                )
+            })
+            .chain([order(id, Command::Speed(10.0 * KNOT))])
+            .collect();
+        run(&mut s, &man, 2.0);
+        assert_eq!(
+            opensh_sim::guns::station_views(&s, id)
+                .iter()
+                .filter(|v| v.manned)
+                .count(),
+            if guns { 2 } else { 0 }
+        );
+        s.bodies[id.index()].speed = 10.0 * KNOT;
+        barham_residual_water(&mut s, id);
+        let keel = |s: &SimState| viic_at(5.8, 4.53).keel_depth(&s.bodies[id.index()]);
+        let crash = sample_at(&mut s, &[order(id, Command::CrashDive)], &times, keel);
+        check_series(
+            if guns {
+                "crash dive from 10 kt, guns manned, m"
+            } else {
+                "crash dive from 10 kt, m"
+            },
+            &times,
+            &observed,
+            &crash,
+            3.5,
+        );
+        runs.push(crash);
+    }
+    for (a, b) in runs[0].iter().zip(&runs[1]) {
+        assert!((a - b).abs() < 0.05, "guns change the dive: {a:.2} {b:.2}");
+    }
+}
+
 /// Runs `s` with the crew's delays on, sampling `f` at each of `times` (s after the
 /// orders, which go in at t = 0).
 fn sample_at<T>(
@@ -1485,13 +1553,18 @@ fn observed_crash_dive_and_periscope_depth() {
     let obs_speed = [
         10.0, 10.0, 10.0, 9.0, 7.0, 6.0, 6.0, 6.0, 7.0, 7.0, 7.0, 7.0, 7.0,
     ];
-    // The observed boat loses way faster as she goes under (6 kt at 25-36 s, open in
-    // `notes/observed/handling/diving.md`); the model only checks that she slows to the submerged flank.
+    // The model starts on the diesels at the telegraph's Ahead Full, so she gains about a
+    // knot until the crash dive is answered (the recording's boat, riding low, held 10).
     for (t, (o, m)) in times.iter().zip(obs_speed.iter().zip(&speeds)) {
         println!("crash dive from 10 kt: t {t:5.1} s observed {o:4.1} kt model {m:5.2} kt");
     }
     let last = *speeds.last().unwrap();
     assert!(speeds[0] >= 9.5 && (7.0..8.2).contains(&last), "{last}");
+    // Coasting through the change to the motors she bleeds way as the recording (7, 6, 6,
+    // 6 kn at 20-36 s; whole knots on the gauge).
+    for (o, m) in obs_speed[4..8].iter().zip(&speeds[4..8]) {
+        assert!((m - o).abs() <= 1.0, "observed {o} kn, model {m:.2} kn");
+    }
     println!("crash dive: hull {:.1}°", pitch.to_degrees());
     assert!(pitch >= -vertical::CRASH_PITCH_CAP - 1e-9);
 
@@ -1748,42 +1821,172 @@ fn stern_planes_answer_the_screws() {
     assert!(turning > 3.0 && stopped < 0.5, "{turning} {stopped}");
 }
 
-/// The diesels in a crash dive and after surfacing (the observer, 2026-12-13, engine sound):
-/// a crash dive keeps them until `dive::DIESEL_CHANGEOVER` after the order (the recorded
-/// dives);
-/// surfacing, they take over only `dive::DIESEL_RESTART` after the hull is up.
+/// What the plant does at one moment ([`changeover_series`]).
+#[derive(Debug, Clone, Copy)]
+struct Plant {
+    diesels: bool,
+    motors: bool,
+    diesel_power: f64,
+    shaft_rpm: f64,
+    kn: f64,
+}
+
+fn plant(s: &SimState, id: UnitId) -> Plant {
+    Plant {
+        diesels: s.physics.diesels_running(id),
+        motors: s.physics.motors_engaged(id),
+        diesel_power: s.physics.diesel_power(id),
+        shaft_rpm: s.physics.shaft_rpm(id),
+        kn: s.bodies[id.index()].speed / KNOT,
+    }
+}
+
+/// Runs `s` until she passes `SurfaceDepth` (down when `down`; ours: leaving the surfaced
+/// trim, `physics::step`), then samples the plant at `times` after the crossing.
+fn changeover_series(s: &mut SimState, id: UnitId, down: bool, times: &[f64]) -> Vec<Plant> {
+    let mut events = Vec::new();
+    // Going down she passes it leaving her surfaced trim; coming up within
+    // `dive::RESTART_DIP` of it (`physics::step`).
+    let below = |s: &SimState| {
+        let depth = s.bodies[id.index()].depth();
+        if down {
+            !SubmarineParams::surfaced(&s.bodies[id.index()])
+        } else {
+            depth > model::SURFACED_TOLERANCE + dive::RESTART_DIP
+        }
+    };
+    let mut t = 0.0;
+    while below(s) != down {
+        step(s, &[], &mut events);
+        t += 1.0 / TICKS_PER_SECOND as f64;
+        assert!(t < 120.0, "never crossed SurfaceDepth");
+    }
+    let mut out = Vec::new();
+    let mut t = 0.0;
+    for &at in times {
+        while t + 1e-9 < at {
+            step(s, &[], &mut events);
+            t += 1.0 / TICKS_PER_SECOND as f64;
+        }
+        out.push(plant(s, id));
+    }
+    out
+}
+
+/// Diving from the surface (the observer, 2026-12-14, `notes/observed/handling/dive-sequence.md`;
+/// the times *estimates*), the clock from the keel passing `SurfaceDepth` (data, 5.8 m):
+/// the diesels at full power, fading to none by 4 s, the shafts a second behind and almost
+/// still by 8 s; nothing engaged from 8 to 13 s; the motors at 13 s at the telegraph's
+/// setting and the shafts at the motors' revolutions by 16 s (`eng_rpm` 480 / 290).
 #[test]
-fn diesels_through_a_crash_dive_and_surfacing() {
+fn changeover_diving_fades_waits_and_engages_the_motors() {
     let (mut s, id) = sub_world(Body::default());
     run(
         &mut s,
-        &[order(id, Command::Telegraph(EngineOrder::Flank))],
-        60.0,
+        &[order(id, Command::Telegraph(EngineOrder::Standard))],
+        90.0,
     );
-    run(&mut s, &[order(id, Command::CrashDive)], 5.0);
-    assert!(s.physics.diesels_running(id), "diesels at the crash order");
-    run(&mut s, &[], 120.0);
-    assert!(!s.physics.diesels_running(id), "motors once under");
-    let mut events = Vec::new();
-    step(&mut s, &[order(id, Command::Depth(0.0))], &mut events);
-    let mut up = None;
-    let mut restart = None;
-    for i in 0..400 * TICKS_PER_SECOND as usize {
-        step(&mut s, &[], &mut events);
-        let t = i as f64 / TICKS_PER_SECOND as f64;
-        if up.is_none() && SubmarineParams::surfaced(&s.bodies[id.index()]) {
-            up = Some(t);
-        }
-        if restart.is_none() && s.physics.diesels_running(id) {
-            restart = Some(t);
-            break;
+    let flank = plant(&s, id);
+    run(&mut s, &[order(id, Command::Depth(40.0))], 0.05);
+    let times = [0.05, 4.0, 7.5, 8.1, 12.9, 13.1, 16.0];
+    let tl = changeover_series(&mut s, id, true, &times);
+    for (t, p) in times.iter().zip(&tl) {
+        println!("dive at standard, {t:4.1} s after SurfaceDepth: {p:?}");
+    }
+    let share = s.physics.throttle(id);
+    let [at0, at4, at7, at8, at12, at13, at16] = tl[..] else {
+        unreachable!()
+    };
+    assert!(at0.diesels && at0.diesel_power > 0.98, "{at0:?}");
+    assert!((at0.shaft_rpm - flank.shaft_rpm).abs() < 0.05 * flank.shaft_rpm);
+    assert!(flank.shaft_rpm > 0.7 * 480.0);
+    assert!(at4.diesels && at4.diesel_power < 1e-9 && at4.shaft_rpm < 0.4 * at0.shaft_rpm);
+    assert!(
+        at7.diesels && at7.shaft_rpm < 0.03 * at0.shaft_rpm,
+        "{at7:?}"
+    );
+    for p in [at8, at12] {
+        assert!(!p.diesels && !p.motors && p.shaft_rpm < 3.0, "{p:?}");
+    }
+    assert!(at13.motors && !at13.diesels);
+    assert!(
+        at16.shaft_rpm > 0.9 * share * 290.0 && at16.shaft_rpm < 1.01 * 290.0,
+        "{at16:?}"
+    );
+    // She coasts and bleeds speed while nothing drives her.
+    assert!(at12.kn < at0.kn - 1.0, "{at0:?} {at12:?}");
+}
+
+/// Surfacing (the observer, 2026-12-14): no wait; the motors drive until she counts as
+/// fully surfaced 8 s after the keel rises past `SurfaceDepth`, then the diesels at once at
+/// full power, the shafts at the diesels' revolutions about 3 s later.
+#[test]
+fn changeover_surfacing_has_no_pause() {
+    let p = viic_at(5.8, 4.53);
+    let (mut s, id) = sub_world(Body {
+        position: DVec3::new(0.0, -p.depths.reference_depth(20.0), 0.0),
+        speed: 7.0 * KNOT,
+        ..Body::default()
+    });
+    run(
+        &mut s,
+        &[order(id, Command::Telegraph(EngineOrder::Flank))],
+        30.0,
+    );
+    assert!(s.physics.motors_engaged(id));
+    run(&mut s, &[order(id, Command::Depth(0.0))], 0.05);
+    let times: Vec<f64> = (0..=240).map(|i| 0.05 * f64::from(i)).collect();
+    let tl = changeover_series(&mut s, id, false, &times);
+    for (t, p) in times.iter().zip(&tl) {
+        // Always one plant engaged, never a pause.
+        assert!(p.diesels != p.motors, "{t:.2} s: {p:?}");
+        if *t < 7.9 {
+            assert!(p.motors, "{t:.2} s: motors until fully surfaced");
         }
     }
-    let (up, restart) = (up.expect("surfaced"), restart.expect("diesels again"));
+    let up = times
+        .iter()
+        .zip(&tl)
+        .find(|(_, p)| p.diesels)
+        .map(|(t, _)| *t)
+        .expect("diesels");
     assert!(
-        (restart - up - dive::DIESEL_RESTART).abs() < 0.5,
-        "up {up:.1} s, diesels {restart:.1} s"
+        (up - 8.0).abs() < 0.15,
+        "diesels {up:.2} s after SurfaceDepth"
     );
+    let i = times.iter().position(|t| *t >= up).unwrap();
+    assert!(tl[i].diesel_power == 1.0);
+    let three = times.iter().position(|t| *t >= up + 3.0).unwrap();
+    assert!(tl[three].shaft_rpm > 0.9 * 480.0, "{:?}", tl[three]);
+}
+
+/// A screw out of the water gives no push (the observer, 2026-12-14): a boat whose screws
+/// sit above the water loses her way at flank.
+#[test]
+fn screws_out_of_the_water_give_no_push() {
+    let speed_after = |screws: [f64; 2]| {
+        let mut params = viic_at(5.8, 4.53);
+        params.screws = Some(screws);
+        params.screw_radius = Some(0.8);
+        let (mut s, id) = world(
+            ClassParams::Submarine(params),
+            UnitKind::Submarine,
+            Body {
+                speed: 15.0 * KNOT,
+                ..Body::default()
+            },
+        );
+        run(
+            &mut s,
+            &[order(id, Command::Telegraph(EngineOrder::Flank))],
+            60.0,
+        );
+        s.bodies[id.index()].speed / KNOT
+    };
+    let under = speed_after([28.0, -2.0]);
+    let out = speed_after([28.0, 2.0]);
+    println!("flank 60 s: screws under {under:.1} kn, out of the water {out:.1} kn");
+    assert!(under > 16.0 && out < 8.0, "{under} {out}");
 }
 
 /// Speed lost in a hard turn at flank. Observed (`OpenSHData` wake/turn_flank, an agent

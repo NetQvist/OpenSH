@@ -25,6 +25,7 @@ impl Renderer {
             &self.shadow,
             &self.sky_luts,
             (&self.cloud_map, &self.cloud_sampler),
+            &self.sky_textures,
         );
         self.reflection_frame_bind_group = Self::frame_bind_group(
             &self.ctx.device,
@@ -33,6 +34,7 @@ impl Renderer {
             &self.shadow,
             &self.sky_luts,
             (&self.cloud_map, &self.cloud_sampler),
+            &self.sky_textures,
         );
     }
 
@@ -43,6 +45,7 @@ impl Renderer {
         shadow: &ShadowPass,
         sky: &SkyLuts,
         (clouds, cloud_sampler): (&wgpu::TextureView, &wgpu::Sampler),
+        data_sky: &SkyTextures,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("frame"),
@@ -79,6 +82,18 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 7,
                     resource: wgpu::BindingResource::Sampler(cloud_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&data_sky.picture),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(&data_sky.sun),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::Sampler(&data_sky.sampler),
                 },
             ],
         })
@@ -254,6 +269,13 @@ impl Renderer {
             .map_err(RenderError::from)
     }
 
+    /// Sets the layers the wake foam's frames play in: the data's wake strip's sizes,
+    /// frame rates and texture scroll (`documentation/rendering/effects/wakes.md`, "Cut
+    /// foam"); invalid values are ignored. Default: the stock hull strips'.
+    pub fn set_wake_foam_layers(&mut self, layers: crate::effects::WakeFoamLayers) {
+        self.ocean.set_foam_layers(layers);
+    }
+
     /// Weather quality in use.
     pub fn weather_settings(&self) -> WeatherSettings {
         self.weather.settings
@@ -288,6 +310,44 @@ impl Renderer {
         self.cloud_map = Self::upload_data_texture_view(&self.ctx, &cloud_map(broken, overcast));
         self.rebuild_frame_bind_group();
         Ok(())
+    }
+
+    /// Sets the data's sky pictures (`data_sky`, `documentation/rendering/sky.md`, "Sky from
+    /// the data"), kept until changed; `None` returns to the atmosphere model's sky. The
+    /// look by sun height comes with [`Self::set_sky_look`].
+    pub fn set_sky_images(
+        &mut self,
+        images: Option<&crate::data_sky::SkyImages>,
+    ) -> Result<(), RenderError> {
+        if let Some(i) = images {
+            i.picture.validate()?;
+            for t in [i.sun.as_ref(), i.halo.as_ref()].into_iter().flatten() {
+                t.validate()?;
+            }
+        }
+        self.sky_textures = SkyTextures::new(&self.ctx, images);
+        self.glare.set_halo(
+            &self.ctx.device,
+            &self.ctx.queue,
+            images.and_then(|i| i.halo.as_ref()),
+        );
+        self.data_sky.set_images(images);
+        self.rebuild_frame_bind_group();
+        Ok(())
+    }
+
+    /// Sets the data sky's look for this frame (tiles, sun size, colours by sun height and
+    /// weather; `None`: the atmosphere model's sky). Without [`Self::set_sky_images`] it has
+    /// no effect.
+    pub fn set_sky_look(&mut self, look: Option<crate::data_sky::SkyLook>) {
+        self.data_sky.look = look;
+    }
+
+    /// Sets the length (m) one repeat of the cloud map covers (the data's cloud dome:
+    /// `documentation/rendering/weather.md`, "Clouds"); `None` returns to the deck kinds'
+    /// own (7 / 12 km). Non-finite or non-positive values count as `None`.
+    pub fn set_cloud_tile(&mut self, metres: Option<f32>) {
+        self.weather.cloud_tile_m = metres.filter(|m| m.is_finite() && *m > 0.0);
     }
 
     /// Bloom chain levels for an output size under the current settings (0 = off).

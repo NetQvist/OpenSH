@@ -611,6 +611,7 @@ mod tests {
             firing: false,
             clip: 0,
             loaded: 0.0,
+            mounts: Vec::new(),
         };
         let combat = CombatView {
             stations: vec![station(GunStation::Deck), station(GunStation::Flak)],

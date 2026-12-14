@@ -166,8 +166,8 @@ The options screen's General / Music / FX / Speech dials map to master / Music /
 From the table's names and folders (stock; OAE/GWX add more classes) and the files in
 `data/Sound`. "Likely" marks inferences from names. Suffixes: `_hyd` = heard through the
 hydrophone (non-3D, large radii; the game positions it itself by bearing at the sound
-station), `_int` = heard inside the hull, `_ext` = outside, `_mix` = Unknown (non-3D,
-looping, one per ship class; Likely the distant/combined noise of the ship).
+station), `_int` = heard inside the hull, `_ext` = outside, `_mix` = the ship's combined distant sound (3D,
+looping, one per ship class; played beyond the model's `ShipSound.LodDistance`, `documentation/game/sound.md`).
 
 | Game event | Table names (and how to drive them) |
 |------------|-------------------------------------|
@@ -182,7 +182,7 @@ looping, one per ship class; Likely the distant/combined noise of the ship).
 | Depth charges | Near: `Particles.P05_DepthCharge_Explosion_int` inside the hull (plus a shake), far / outside: `Particles.P05_@Depthcharge_explosion` (3D, 300-3000 m), deep: `Particles.P14_@Depthcharge_deepwater`; hydrophone: the `_hyd` versions. Choose by distance to the boat and listener inside/outside; then interior damage sounds. |
 | Interior damage | `Interior.PipeBreak`, `PipeSteamBreak`, `SteamBurst`, `WaterBurst`, `ElectricSparkPanou`, `ElectricSparkCutie`, `GlassBreak1..4` (3D, 2-30 m: place them in the compartment). |
 | Sonar pings | Escort ASDIC: `Sonar.Ping` (2D); ping hitting the hull: `Sonar.Ping_Coat` / `Sonar.Ping_Coat_imp` (Likely: the hull "coat"; `imp` an impulse variant). Own echo sounder: `Menu.Echolot_ping`. |
-| Hull creaks by depth | Not in the table (`Interior.Playlist.DepthCranks` is a placeholder with `WaveName` "none"); the data has four unreferenced files `Creaks_Level1..4`. `HullCreaks` maps the keel depth as a share of the class's `MaxDepth` (*data*; the game shrinks it with the hull as the crush depth shrinks: crush depth / 0.8) to level 0 (silent) / 1..4 from 10 / 100 / 150 / 200 m of a 300 m `MaxDepth` (observed, stock VIIC: faint creaks below about 10 m about every 30 s, louder past 100 m, again past 150 m, worst past 200 m, heard only from inside the boat). Average interval 30 s at the first level falling to 12 s at 0.8 of `MaxDepth` *(guess)*, random factor 0.5-1.5, one creak in five a level lower; volume by level 0.3 / 0.55 / 0.8 / 1.0 *(guess)*; dive rate and damage weights 0. Played only while listening inside the hull, submerged, at 1× (`opensh_gamesound::audio::creak_state`). `CreakSounds::play` plays the file as an interior one-shot (not low-passed). |
+| Hull creaks by depth | Not in the table (`Interior.Playlist.DepthCranks` is a placeholder with `WaveName` "none"); the four files `Creaks_Level1..4` are named by the interiors' command-room `.dsd` playlist of that name (`notes/formats/dsd.md`: `PlayMode` 0, `RandomDelay` 0, OAE's VIIC 10; no depths or pacing). `HullCreaks` maps the keel depth as a share of the class's `MaxDepth` (*data*; the game shrinks it with the hull as the crush depth shrinks: crush depth / 0.8) to level 0 (silent) / 1..4 from 10 / 100 / 150 / 200 m of a 300 m `MaxDepth` (observed, stock VIIC: faint creaks below about 10 m about every 30 s, louder past 100 m, again past 150 m, worst past 200 m, heard only from inside the boat). Average interval 30 s at the first level falling to 12 s at 0.8 of `MaxDepth` *(guess)*, random factor 0.5-1.5, one creak in five a level lower; volume by level 0.3 / 0.55 / 0.8 / 1.0 *(guess)*; dive rate and damage weights 0. Played only while listening inside the hull, submerged, at 1× (`opensh_gamesound::audio::creak_state`). `CreakSounds::play` plays the file as an interior one-shot (not low-passed). |
 | Gunfire and shells | `Particles.P02_$MGun_muzzle_flash`, `P03_$Big_muzzle_flash`, `P09_$Gun_muzzle_flash` (guns firing), `Weapons.ShellNoise` / `BigShellNoise` (incoming shell, 3D loop), `P01`/`P08` shell water explosions, `P06` splinter, `P10` shell fire explosion, `P04_@Bulet_spark` (+ unreferenced numbered variants). |
 | Aircraft | `Air.<type>.Engine` (3D loop), `.EngineDmg` when damaged, `Air.JU87Stuka.Siren`; bombs: `Particles.P17_@ref_bomb_explosion`, crash: `P12`/`P13`; hedgehog `P20`. |
 | Collisions | `Collisions.ShipImpact`, `Collisions.AntiSubmarineNet_ext` / `_int`. |
@@ -209,12 +209,13 @@ player.stop_all(&mut audio, 0.2);                      // pause, new mission
 | Rule | Value | Source |
 |------|-------|--------|
 | Priority, timeout | per message: `Priority` 1 (most urgent) .. 10, `Timeout` seconds (stock 20, tube messages 5) | data (`Message_*.cfg`); meaning Likely |
+| Lines no message lists | the alarm orders' echoes (crash dive, blow ballast) 1 / 6 s; other order echoes 3 / 6 s; other reports 5 / 20 s (`opensh_gamesound::speech`) | ours |
 | Order | the most urgent waiting utterance first, then the oldest | ours |
-| Speakers at once | 1 (`QueueSettings::max_speakers`); never two utterances of one speaker | ours |
-| Interrupt | an utterance of priority ≤ 2 (`urgent_priority`) stops a running one of priority > 2 (fade 0.12 s); the interrupted one is dropped | ours |
+| Speakers at once | 2 (`QueueSettings::max_speakers`); never two utterances of one speaker | the observer, 2026-12-14 (the original allows two voices at once) |
+| Interrupt | an utterance of priority 1 (`urgent_priority`) stops a running less urgent one when no voice is free or its speaker talks (fade 0.12 s); the interrupted one is dropped | ours (keeps the crash dive's call immediate; the observer heard no interrupts otherwise) |
 | Waiting | at most 8 (the least urgent, then the oldest, goes); duplicates (same speaker, same files) dropped; expired after the timeout | ours |
 | Pause after an utterance | 0.4 s | ours |
-| Intercom | 2 × second-order high-pass at 350 Hz and low-pass at 3.2 kHz, `tanh` saturation (drive 2.5), input peak kept, gain 0.85; filtered buffers cached (64) and played with `Audio::play_buffer` | ours |
+| Intercom | off by default (`SpeechSettings::filter_intercom`; the observer: no intercom filter in the original). When on: 2 × second-order high-pass at 350 Hz and low-pass at 3.2 kHz, `tanh` saturation (drive 2.5), input peak kept; filtered buffers cached (64) and played with `Audio::play_buffer` | ours |
 | Volume | `SpeechSettings::volume` per utterance × the Speech bus × master | ours |
 
 The parts of an utterance are scheduled back to back with start delays (no gap); the queue
@@ -254,15 +255,16 @@ deterministic.
 ## Open items
 
 - Whether the original shuffles and cross-fades the way `MusicPlayer` does (the config only gives
-  three timing values); how the game picks the situation.
-- Exact meaning of `Play`, `Priority`, `Category` 1/5/6, `_mix`, mood letters.
+  three timing values); the situation rules beyond the observer's account
+  (`documentation/game/sound.md`, "Music").
+- Exact meaning of `Play`, `Priority`, `Category` 1/5/6, mood letters.
 - Hull-creak intervals deeper than the first level and the volumes are guesses (see above), engine pitch curve and hydrophone bearing model
   are game-side choices still to make.
 - Game wiring: the game must call `MusicPlayer::update` after `Audio::update`, feed the
   situation, and add the long ambience beds as streams if memory matters (short loops stay
   buffers).
-- Crew speech: how the original orders, interrupts and drops reports (the queue rules above
-  are ours); a real intercom/voice-pipe sound reference.
+- Crew speech: whether a third report waits (the data's timeouts) or is dropped; the
+  interrupt rule is ours.
 
 ## Vorbis decoder fallback
 

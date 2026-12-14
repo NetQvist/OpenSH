@@ -88,6 +88,9 @@ const MUSIC_MAX_COMPRESSION: u32 = 8;
 pub enum Output {
     /// The default output device (null if none opens).
     Device,
+    /// Quiet mode (`OPENSH_QUIET`, `--quiet`): the mixer runs in real time as with a device
+    /// but its output is discarded; no device is opened.
+    Null,
     /// No sound.
     Off,
     /// Rendered offline at the simulation's pace (headless): into a WAV file, or only kept
@@ -101,17 +104,18 @@ pub enum Output {
 }
 
 impl Output {
-    /// Parses `device`, `off` or `offline:<file.wav>`.
+    /// Parses `device`, `null`, `off` or `offline:<file.wav>`.
     pub fn parse(s: &str) -> Result<Self> {
         Ok(match s {
             "device" => Self::Device,
+            "null" => Self::Null,
             "off" | "none" => Self::Off,
             _ => match s.strip_prefix("offline:") {
                 Some(p) if !p.is_empty() => Self::Offline {
                     path: Some(PathBuf::from(p)),
                     sample_rate: MixerSettings::default().sample_rate,
                 },
-                _ => bail!("unknown --audio `{s}` (device, off or offline:<file.wav>)"),
+                _ => bail!("unknown --audio `{s}` (device, null, off or offline:<file.wav>)"),
             },
         })
     }
@@ -332,6 +336,14 @@ impl GameAudio {
                     Audio::open_device_or_null(bank.clone(), MixerSettings::default(), Some(512));
                 (a, d, None)
             }
+            Output::Null => {
+                tracing::info!("audio output: null (quiet mode; no sound device opened)");
+                (
+                    Audio::null(bank.clone(), MixerSettings::default()),
+                    None,
+                    None,
+                )
+            }
             Output::Offline { path, sample_rate } => {
                 let settings = MixerSettings {
                     sample_rate: *sample_rate,
@@ -355,7 +367,7 @@ impl GameAudio {
         // Music volume 0: no music at all (its streams decode on threads, so an offline
         // mix with music is not sample-exact between runs). A device keeps the player:
         // the options page can turn the music up later.
-        let music = (options.music > 0.0 || *output == Output::Device)
+        let music = (options.music > 0.0 || matches!(output, Output::Device | Output::Null))
             .then(|| load_music(&bank, seed))
             .flatten();
         tracing::info!(
@@ -388,6 +400,7 @@ impl GameAudio {
                 ),
                 last_alarm: None,
                 last_damage: None,
+                ringing: Vec::new(),
             },
             crew: CrewVoices {
                 speech,
@@ -395,11 +408,7 @@ impl GameAudio {
                 cast: VoiceCast::default(),
                 speaker: SpeechPlayer::new(SpeechSettings::default()),
             },
-            ambience: Ambience {
-                beds: Vec::new(),
-                weather: (5.0, 0),
-                layer_quiet: 0.0,
-            },
+            ambience: Ambience::new(seed),
             boat: BoatSounds {
                 dive: None,
                 surface_change: None,
@@ -416,8 +425,8 @@ impl GameAudio {
                 creak_last: None,
             },
             music: MusicState {
+                director: music::new_director(music.as_ref()),
                 player: music,
-                director: MusicDirector::default(),
             },
             headphones: HeadphoneVoices::default(),
             gramophone: crate::gramophone::Gramophone::default(),
@@ -514,7 +523,7 @@ impl GameAudio {
         self.boat.dive = None;
         self.boat.surface_change = None;
         self.boat.creak_last = None;
-        self.music.director = MusicDirector::default();
+        self.music.director = music::new_director(self.music.player.as_ref());
         self.loops.sinking.clear();
         self.cues.gun_reports.clear();
         self.cues.last_alarm = None;
@@ -600,8 +609,9 @@ impl GameAudio {
             .player
             .as_ref()
             .map_or(0.0, |p| p.layer_quiet);
-        self.update_beds(ears.listening);
+        self.update_beds(ears.listening, dt.max(0.0));
         self.update_boat_state(frame);
+        self.stop_rung();
         self.crew
             .speaker
             .update(&mut self.audio, f64::from(dt.max(0.0)));
@@ -633,6 +643,7 @@ impl GameAudio {
             }
         }
         self.ambience.beds.clear();
+        self.cues.ringing.clear();
         for s in &mut self.loops.sinking {
             s.voice = None;
         }
@@ -682,6 +693,16 @@ impl GameAudio {
             .iter()
             .filter_map(|l| Some((l.name.clone(), sink.mixer.voice_pitch(l.voice?)?)))
             .collect()
+    }
+
+    /// The sounds ringing on now (`sound_map::Cue::ring`: the dive alarm's bell), not yet
+    /// cut. Tests and traces.
+    pub fn ringing(&self) -> usize {
+        self.cues
+            .ringing
+            .iter()
+            .filter(|(v, _)| self.audio.is_playing(*v))
+            .count()
     }
 
     /// Offline output: renders the mix up to simulation time `seconds`.

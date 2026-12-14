@@ -59,6 +59,7 @@ use crate::upload::{SceneUpload, UploadStep};
 use crate::weather::{
     NightSky, Weather, WeatherSettings, WeatherState, WeatherUniforms, cloud_map,
 };
+use resources::SkyTextures;
 
 mod frame;
 mod graphics;
@@ -262,8 +263,12 @@ pub struct FrameStats {
     pub acquire_micros: u64,
     /// Window frames: time to submit the commands and present (µs).
     pub present_micros: u64,
-    /// Window frames: the `queue.submit` part of [`Self::present_micros`] (µs): the
-    /// device's work behind the frame's queued writes and commands.
+    /// Window frames: the `encoder.finish` part of [`Self::present_micros`] (µs): wgpu
+    /// validates the frame's recorded passes and encodes them into the device's command
+    /// buffer here (`documentation/rendering/frame-cost.md`).
+    pub finish_micros: u64,
+    /// Window frames: the `queue.submit` part of [`Self::present_micros`] (µs): the queued
+    /// writes, the resource barriers, the submission and the device's maintenance.
     pub submit_micros: u64,
 }
 
@@ -310,6 +315,12 @@ pub struct Renderer {
     /// The cloud map (`weather::cloud_map`) and its repeat sampler, in the frame group.
     cloud_map: wgpu::TextureView,
     cloud_sampler: wgpu::Sampler,
+    /// The data sky's textures in the frame group ([`Self::set_sky_images`]).
+    sky_textures: SkyTextures,
+    /// The data sky's tables and look ([`Self::set_sky_look`]).
+    data_sky: crate::data_sky::DataSkyState,
+    /// The sun halo, hidden by what stands in front of the sun.
+    glare: crate::pass::glare::GlarePass,
     /// The effects of the following frames ([`Self::set_effects`]).
     effects: EffectsState,
     effects_settings: EffectsSettings,
@@ -460,6 +471,8 @@ impl Renderer {
         );
         let cloud_view = Self::upload_data_texture_view(&ctx, &cloud_map(None, None));
         let cloud_sampler = create_sampler(device, wgpu::AddressMode::Repeat, 16);
+        let sky_textures = SkyTextures::new(&ctx, None);
+        let glare = crate::pass::glare::GlarePass::new(device, forward.frame_layout(), samples);
 
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame uniforms"),
@@ -475,6 +488,7 @@ impl Renderer {
             &shadow,
             &sky_luts,
             (&cloud_view, &cloud_sampler),
+            &sky_textures,
         );
         let reflection_frame_bind_group = Self::frame_bind_group(
             device,
@@ -483,6 +497,7 @@ impl Renderer {
             &shadow,
             &sky_luts,
             (&cloud_view, &cloud_sampler),
+            &sky_textures,
         );
         let instance_buffer = Self::create_instance_buffer(device, 256);
         let sampler_repeat = create_sampler(device, wgpu::AddressMode::Repeat, graphics.anisotropy);
@@ -515,6 +530,9 @@ impl Renderer {
             weather: WeatherState::default(),
             cloud_map: cloud_view,
             cloud_sampler,
+            sky_textures,
+            data_sky: crate::data_sky::DataSkyState::default(),
+            glare,
             effects: EffectsState::default(),
             effects_settings: EffectsSettings::default(),
             ships: ShipsState::default(),

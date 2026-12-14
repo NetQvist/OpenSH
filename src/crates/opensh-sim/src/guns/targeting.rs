@@ -24,16 +24,12 @@ pub(super) fn sea_state(state: &SimState) -> f64 {
         .unwrap_or(state.sensors.environment.sea_state)
 }
 
-/// Whether a station can fire now: alive, a boat surfaced, manned, no dive waiting. The
+/// Whether a station can fire now: alive, a boat surfaced, manned. The
 /// sea limit applies when the guns are manned ([`guns_too_rough`]): a crew at the guns
 /// stays and fires (the observer, 2026-12-12, from play: crews are not washed off).
 pub(super) fn usable(state: &SimState, id: UnitId, station: GunStation) -> bool {
     let info = &state.units[id.index()];
     if !info.alive {
-        return false;
-    }
-    let row = &state.guns.rows[id.index()];
-    if row.clearing.is_some() {
         return false;
     }
     match info.kind {
@@ -73,11 +69,36 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
     let side = state.units[id.index()].side;
     let kind = state.units[id.index()].kind;
     if kind == UnitKind::Aircraft {
-        // Strafe the boat under attack.
-        let t = state.air.strafing(id)?;
-        let d = (state.bodies[t.index()].position - me).length();
-        return (surfaced_boat(state, t) && d <= crate::air::STRAFE_RANGE.min(m.gun.max_range))
-            .then_some(t);
+        let reach = crate::air::STRAFE_RANGE.min(m.gun.max_range);
+        let within = |t: UnitId| (state.bodies[t.index()].position - me).length() <= reach;
+        // Strafe the boat or ship under attack, or shoot at the aircraft a fighter chases.
+        if let Some(t) = state.air.strafing(id) {
+            let u = &state.units[t.index()];
+            let fit = u.alive
+                && match u.kind {
+                    UnitKind::Submarine => surfaced_boat(state, t),
+                    UnitKind::Ship | UnitKind::Aircraft => true,
+                    UnitKind::Torpedo => false,
+                };
+            if fit && within(t) {
+                return Some(t);
+            }
+        }
+        // Otherwise the gunners defend: the nearest hostile aircraft held within reach
+        // (*our choice*: bombers' and patrol aircraft's turrets against fighters).
+        return nearest(
+            state,
+            me,
+            state.ids().filter(|&t| {
+                let u = &state.units[t.index()];
+                t != id
+                    && u.alive
+                    && u.kind == UnitKind::Aircraft
+                    && hostile(side, u.side)
+                    && state.sensors.holds(id, t)
+                    && within(t)
+            }),
+        );
     }
     let player_side = row.player || state.units[id.index()].player;
     if let Some(t) = row.ordered[s] {

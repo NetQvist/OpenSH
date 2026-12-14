@@ -12,12 +12,11 @@
 //! the other subsystems that keep them).
 
 use glam::DVec3;
-use opensh_save::persist::{join, load_option_with, load_slice, raw, save_option, save_slice};
+use opensh_save::persist::{join, load_option_with, load_slice, save_option, save_slice};
 use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct, persist_variants};
 
 use super::data::{AmmoDamage, AmmoKind};
 use super::{FireMode, GunState, GunStation, Mount, Row, Shell, ShellOutcome};
-use crate::command::Command;
 use crate::state::UnitId;
 use crate::time::Tick;
 
@@ -97,62 +96,6 @@ persist_struct!(Shell {
     effect,
 });
 
-/// Saves the dive orders waiting for the gun crews (only dive orders are ever held: a
-/// depth order or a crash dive).
-fn save_clearing(s: &mut DocSection, key: &str, clearing: &Option<(Tick, Vec<Command>)>) {
-    let Some((until, cmds)) = clearing else {
-        s.set(key, "");
-        return;
-    };
-    s.set(key, "1");
-    until.save(s, &join(key, "until"));
-    s.set(&join(key, "n"), cmds.len());
-    for (i, c) in cmds.iter().enumerate() {
-        let at = join(key, &i.to_string());
-        match *c {
-            Command::Depth(d) => {
-                s.set(&at, "depth");
-                d.save(s, &join(&at, "value"));
-            }
-            Command::CrashDive => {
-                s.set(&at, "crash_dive");
-            }
-            _ => {
-                s.set(&at, "other");
-            }
-        }
-    }
-}
-
-fn load_clearing(
-    s: &DocSection,
-    key: &str,
-    clearing: &mut Option<(Tick, Vec<Command>)>,
-) -> Result<(), SaveError> {
-    if raw(s, key)?.is_empty() {
-        *clearing = None;
-        return Ok(());
-    }
-    let mut until = Tick(0);
-    until.load(s, &join(key, "until"))?;
-    let n: usize = opensh_save::persist::parse_key(s, &join(key, "n"))?;
-    let mut cmds = Vec::with_capacity(n);
-    for i in 0..n {
-        let at = join(key, &i.to_string());
-        cmds.push(match raw(s, &at)? {
-            "depth" => {
-                let mut d = 0.0f64;
-                d.load(s, &join(&at, "value"))?;
-                Command::Depth(d)
-            }
-            "crash_dive" => Command::CrashDive,
-            other => return Err(s.bad(&at, other)),
-        });
-    }
-    *clearing = Some((until, cmds));
-    Ok(())
-}
-
 impl Persist for Row {
     fn save(&self, s: &mut DocSection, key: &str) {
         let k = |f: &str| join(key, f);
@@ -165,7 +108,6 @@ impl Persist for Row {
             save_option(s, &join(&k("ammo"), &i_s), &self.ammo[i]);
             self.manned[i].save(s, &join(&k("manned"), &i_s));
         }
-        save_clearing(s, &k("clearing"), &self.clearing);
         self.player.save(s, &k("player"));
     }
 
@@ -182,7 +124,6 @@ impl Persist for Row {
             load_option_with(s, &join(&k("ammo"), &i_s), &mut self.ammo[i], || ANY_KIND)?;
             self.manned[i].load(s, &join(&k("manned"), &i_s))?;
         }
-        load_clearing(s, &k("clearing"), &mut self.clearing)?;
         self.player.load(s, &k("player"))
     }
 }
@@ -205,7 +146,7 @@ mod tests {
     use crate::save::round_trip;
 
     #[test]
-    fn shells_and_clearing_round_trip() {
+    fn shells_and_rows_round_trip() {
         let mut a = GunState {
             rows: vec![Row::default(), Row::default()],
             ..GunState::default()
@@ -215,7 +156,6 @@ mod tests {
         a.rows[1].site = [None, Some(4)];
         a.rows[1].ammo = [None, Some(AmmoKind::Star)];
         a.rows[1].manned = [true, false];
-        a.rows[1].clearing = Some((Tick(40), vec![Command::Depth(30.5), Command::CrashDive]));
         a.rows[1].player = true;
         a.shells = vec![
             Shell {

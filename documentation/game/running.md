@@ -29,6 +29,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--debug` | window: allow the debug panel of weather and time (Ctrl+F9; `debug-panel.md`) |
 | `--markers` | show the debug marker poles over torpedoes and dived boats (window: Shift+F12) |
 | `--perf-overlay` | show the performance overlay (window: Ctrl+Shift+F12 toggles it; headless: drawn over the `--screenshot` after 30 timed frames of it); see "Performance overlay" |
+| `--bench "<steps>"` | window: the load benchmark, steps separated by `\|` (`launch:<menu script>`, `play:<n>`, `idle:<n>`, `save:<name>`, `menu`, `load:<name>`, `mem`, `exit`); `bench-…` lines on stdout (`load-benchmark.md`) |
 | `--perf-log <file.csv>` | window: write one CSV row of timings per frame (a path outside the repository); see "Performance overlay" |
 | `--crew` | headless: open the crew and damage screen (F7) for the screenshot |
 | `--spotting <kind>[:hover\|:ticked]` | headless: show the contact dialog (warship, merchant, submarine, aircraft) in the screenshot, with the pointer on its first line or its tick box ticked |
@@ -51,8 +52,36 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--star-shell <bearing>,<range>` | headless: a star shell fired over the boat at the start, at a true bearing (degrees) and range (m) from it (a testing aid for the night effects) |
 | `--searchlight <unit>` | headless: give that ship a searchlight at the start; it burns by the simulation's rule (dark, a held contact within reach; a testing aid for its look) |
 | `--time-frames N` | headless, with `--screenshot`: render N more frames and print the mean frame time (with readback) with the land and without it |
-| `--audio device\|off\|offline:<file.wav>` | sound output: the device (window default), none (headless default), or headless: the run's sound rendered at simulation pace into a WAV file (48 kHz stereo, never into a data root) |
+| `--audio device\|null\|off\|offline:<file.wav>` | sound output: the device (window default), the null output (quiet mode's: the mixer runs in real time, nothing is heard), none (headless default), or headless: the run's sound rendered at simulation pace into a WAV file (48 kHz stereo, never into a data root); headless runs never open a device |
+| `--quiet` | quiet mode, as `OPENSH_QUIET=1` (see "Quiet mode") |
 | `--mute`, `--volume`, `--sfx-volume`, `--ambience-volume`, `--speech-volume`, `--music-volume` | master off; master, effects, ambience, voice and music volumes 0..1 (default 1; in a window the settings file's, the flags given on top) |
+
+## Quiet mode
+
+For automated runs (agents, `tools/` scripts): `OPENSH_QUIET=1` (any value but empty, `0`,
+`false`, `no`, `off`; `opensh_core::quiet`) or `--quiet` on the game, the viewer
+(`opensh-viewer`) and the window examples (`opensh-ui --example frontend`, and
+`opensh-audio --example play` for its sound).
+
+- The window is created invisible and unfocused (`with_visible(false)`, `with_active(false)`):
+  it never comes to the front. It still has its swap chain and presents every frame (Vulkan
+  on Windows presents to an invisible window; vertical sync still paces it), so the frame
+  path, the frame cap and the perf log are those of a visible window. An invisible window
+  gets no redraw events (Windows sends it no paint message), so in quiet mode the frames
+  are drawn from the event loop's idle step instead (`about_to_wait`).
+- Never full screen (the settings' full screen and the Graphics page's switch are ignored),
+  and the viewer never grabs or hides the cursor.
+- Sound goes to the null output: the mixer runs in real time on the game thread and its
+  output is discarded, so the sound code paths and their costs are exercised; no sound
+  device is opened (logged: `audio output: null (quiet mode; no sound device opened)`). An
+  explicit `--audio off` or `--audio offline:...` still wins.
+- Headless runs (`--seconds`, `--ticks`, `--screenshot`, `--menu-script`, `--debrief`)
+  never open a window or a sound device, quiet or not.
+- There is no hidden desktop: putting the window on a separate desktop would need raw
+  platform calls (`unsafe`), which only `opensh-memtrack` may contain.
+
+Agents run headless by default and set `OPENSH_QUIET=1` for any windowed run; the game is
+launched visibly only when the observer asks (`instructions/test-runs.md`).
 
 The state dump (stdout; logs go to stderr) lists the tick and the mission clock (`UTC`, or a mission file's zone such as `UTC-1`), every unit
 (position, heading, speed in knots, reference-point depth, integrity), the player's helm

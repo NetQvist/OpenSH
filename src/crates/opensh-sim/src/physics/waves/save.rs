@@ -1,6 +1,6 @@
 //! Save of a unit's wave motion row: the last sample tick, the two excitation samples
-//! being interpolated, the response states and the surface height. Left out: `response`
-//! (the hull's natural periods, set from the class at spawn).
+//! being interpolated, the response states and the surface height and slope. Left out:
+//! `response` (the hull's natural periods, set from the class at spawn).
 
 use opensh_save::persist_struct;
 
@@ -16,6 +16,7 @@ persist_struct!(WaveRow {
     next,
     motion,
     surface,
+    slope[if_saved],
 });
 
 #[cfg(test)]

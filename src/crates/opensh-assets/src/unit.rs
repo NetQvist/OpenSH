@@ -25,7 +25,7 @@
 //! "Periscope masts").
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use glam::{Mat4, Vec3};
 use opensh_formats::container::ObjectId;
@@ -35,7 +35,10 @@ use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
 use crate::AssetError;
-use crate::model::{AssetCache, Extensible, Focusable, Funnel, Model, ModelBuilder, Turret};
+use crate::model::{
+    AssetCache, Extensible, Focusable, Funnel, Model, ModelBuilder, SharedIndexes, Turret,
+    shared_cell,
+};
 
 /// The controller class of a gun mount (`notes/formats/sim/weapons.md`, `wpn_Cannon`).
 const CANNON_CLASS: &str = "wpn_Cannon";
@@ -284,16 +287,23 @@ pub fn warm_library(vfs: &Vfs, cache: &mut AssetCache) {
     library(&mut b);
 }
 
+/// The library index per data set (the roots): built once per process by the first cache
+/// that needs it, shared by every cache after (the world's, the loader's, the rooms', the
+/// simulation's catalog). Each cache built its own before: eight scans of the library in
+/// a mod pack's career load, each parsing every library file.
+static LIBRARIES: SharedIndexes<LibraryIndex> = Mutex::new(None);
+
 /// The library index, built on first use.
 fn library(b: &mut ModelBuilder<'_>) -> Arc<LibraryIndex> {
-    match b.cache().library.clone() {
-        Some(index) => index,
-        None => {
-            let index = Arc::new(LibraryIndex::build(b));
-            b.cache().library = Some(index.clone());
-            index
-        }
+    if let Some(index) = b.cache().library.clone() {
+        return index;
     }
+    let cell = shared_cell(&LIBRARIES, b.vfs());
+    let index = cell
+        .get_or_init(|| Arc::new(LibraryIndex::build(b)))
+        .clone();
+    b.cache().library = Some(index.clone());
+    index
 }
 
 /// Adds the library nodes the unit file places (record type 11) under a fitting's node:

@@ -50,6 +50,17 @@ impl HeadphoneVoices {
     pub(super) fn clear(&mut self) {
         self.voices.clear();
     }
+
+    /// The loudest contact's gain as a share of the volume knob `knob` (0..1; 0 with
+    /// nothing heard).
+    pub(super) fn loudest_share(&self, knob: f32) -> f32 {
+        let loudest = self.voices.values().map(|v| v.mix.gain).fold(0.0, f32::max);
+        if knob > 1e-4 {
+            (loudest / knob).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 impl GameAudio {

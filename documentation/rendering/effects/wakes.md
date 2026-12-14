@@ -28,28 +28,39 @@ has none:
   a smoothstep of its own strength (wake foam also gets fainter, not only lacier, as it
   thins), so no straight patch edge and no stray white cracks where the foam strength is
   about zero (`gpu_wake_leaves_the_sea_ahead_of_the_stem_untouched`).
-- *The hull's wake strip from the data* (`Wake::hull_strip`, `HullStrip`; the game reads
-  it per ship and boat class from the model's `.val`, `ShipWake`, `opensh_app::wake_strip`,
+- *The wake strips from the data* (`Wake::hull_strip`, `HullStrip`; the game reads every
+  `ShipWake` of a ship or boat class from its model's `.val` and the `.val` of the parts its
+  `.eqp` mounts from `data/Objects`, a boat's conning tower, `opensh_app::wake_strip::read_unit`,
   `opensh::effects::HullStrips`: the classes with units at the start while loading, any
-  other class once, when its first unit is seen (`EffectsTracker::stream_hull_strips`
-  each frame; a class added later in a campaign takes the flank speed of its `.cfg`,
-  `MaxSpeed`); `None`: the size rules below): its strip time (`TotalWakeTime`: stock merchants 120 s, destroyers
-  60 s, the boats 30 s), its start half width (`StartParameters`: 0.9 m for the Type VIIC,
-  1.7–2.1 m for destroyers, 2.5 m for a medium merchant, 4.2 m for battleships) and its
-  opacity speeds (`GlobalTransparency`) with the class's flank speed. A tower alone or a
-  mast's feather does not take the boat's strip. The viewer (`--wake`) passes the
-  model's strip with the flank speed of its `.cfg` (`wake_strip::cfg_flank_speed`).
+  other class once, when its first unit is seen, `EffectsTracker::stream_hull_strips`;
+  `None`: the size rules below). The data's widths and speeds are in units of 10 m and
+  10 m/s (`opensh_core::units::WAKE_DATA_UNIT`; our reading, `notes/formats/val.md`,
+  "Units"); `HullStrip` holds metres and m/s. Each strip has a role by its height band
+  (`Height`, the depth of its node below the sea; `effects::ClassStrips`):
+  - the *hull's* (laid with its waterline node at the sea): the surfaced trail. Its strip
+    time (`TotalWakeTime`: stock merchants 120 s, destroyers 60 s, the boats 30 s), start
+    half width (`StartParameters`: 9 m for the Type VIIC, 17–21 m for destroyers, 25–28 m
+    for merchants, 42 m for battleships) and opacity speeds (`GlobalTransparency`);
+  - the tower's *awash* strip (a boat's, laid only 1.9–5.6 m down: the hull under, the
+    tower cutting the water; stock Type VIIC 10 s, ±6 m): the wake of the tower alone;
+  - a *mast's* (on a periscope or snorkel node, laid 1–5 m down: a raised mast at depth;
+    5 s, ±1 m): each feather's.
+
+  With strips in the data a boat whose hull and tower are under lays no foam trail (the
+  bands end above periscope depth); the fade times of the hull's strip
+  (`1 / FadeInSpeed`, `1 / FadeOutSpeed`) set how fast the boat's exposure wake grows and
+  goes (`documentation/game/rendering.md`). The viewer (`--wake`) passes the model's first
+  strip.
 - *Foam opacity vs speed* (`wake::hull_opacity`): with the data, linear between the
-  strip's `MinOpacitySpeed` and `FullOpacitySpeed` read as shares of the class's flank
-  speed (merchants full from 0.27, warships from 0.6, the boats from 0.5; our reading,
-  Likely: for the Type VIIC that is 4.4 m/s, where our fit to the observed wakes had put
-  full opacity), a quarter more towards flank; else `wake::foam_opacity`: linear from rest
-  to full at 4.6 m/s (9 kn), up to 1.25 at 7.6 m/s (fitted to the 5/11/15 kn wakes
-  observed in play: faint and short, white, brighter).
+  strip's `MinOpacitySpeed` and `FullOpacitySpeed` (10 m/s units: the Type VIIC full from
+  5 m/s, 9.7 kn, where the observed wakes at 5, 11 and 15 kn put it; a merchant from
+  2.7 m/s, a destroyer from 6 m/s), up to a quarter more at twice the full speed; else
+  `wake::foam_opacity`: linear from rest to full at 4.6 m/s (9 kn), up to 1.25 at 7.6 m/s
+  (fitted to the 5/11/15 kn wakes observed in play: faint and short, white, brighter).
 - *The band's width per ship* (`wake::skirt_width`, `WakeUniforms::skirt`): metres out
-  from the waterline at full width, `6 · s₀ · (0.2 + 0.8 r²)` with `s₀` the strip's start
-  half width (without data `0.182 beam^0.877`, the power law through the Type VIIC and the
-  battleships) and `r` the opacity (at most 1): 5.4 m (0.87 beam) for the boat at flank,
+  from the waterline at full width, `0.6 · s₀ · (0.2 + 0.8 r²)` with `s₀` the strip's start
+  half width in metres (without data `1.82 beam^0.877`, the power law through the Type VIIC
+  and the battleships) and `r` the opacity (at most 1): 5.4 m (0.87 beam) for the boat at flank,
   15 m (0.77 beam) for the merchant at 8 kn, 12.6 m (1.1 beam) for the destroyer at 25 kn,
   a smaller share of the beam on big ships, a thin rim at 5 kn (*our fit*, `SKIRT_PER_START`:
   observed in the original stock game in a calm sea at noon, the boat at 17 kn, a merchant
@@ -105,8 +116,12 @@ has none:
   `ocean.wgsl`): the data's animated foam (`Renderer::set_wake_foam_frames`: the twelve
   frames `foam01..12` the wake strips name, one array texture; else one procedural frame)
   in four world-anchored layers as the data's wake strip has them (`notes/formats/val.md`,
-  `ShipWake`): tiles of 9, 11.25, 6.75 and 13.5 m (the layer sizes 2.0, 2.5, 1.5, 3.0),
-  each playing its frames at the data's 12, 9, 10 and 11 frames a second, crossfaded from
+  `ShipWake`; `WakeFoamLayers`, `Renderer::set_wake_foam_layers`, from the strip whose
+  frames the game loads, `opensh_app::foam`; one set for every wake, the foam being one
+  field): tiles of 9 m for the first layer and the others in the ratio of the layer sizes
+  (stock 2.0, 2.5, 1.5, 3.0: 9, 11.25, 6.75 and 13.5 m),
+  each playing its frames at the data's rates (stock hull strips 12, 9, 10 and 11 frames
+  a second), crossfaded from
   one frame into the next (neighbouring frames correlate at 0.95), each drifting slowly
   (0.35 of the data's texture scroll at full speed, read as tiles a second in world axes,
   *our choice*; rounded so the hour-long clock `WakeUniforms::params.w` wraps without a
@@ -133,7 +148,19 @@ has none:
   neutral white, about 210–220 at its brightest in the noon sun and grey-white under a grey
   sky, where ours was a stark 220 beside the hull at noon and blue-white (124, 130, 144)
   under overcast; now 211 and neutral (*our fit*, `notes/observed/presentation/wake.md`,
-  "Foam colour").
+  "Foam colour"). *Foam colour from the data*: the lit foam's luminance takes the hue of
+  the environment's `ShipWakeAboveWaterColor` for the sun's height and weather
+  (`WaterLook::wake`, `wake_chroma`: the colour in linear light over its luminance;
+  stock: neutral white by day, warm at sunset, blue at night), as observed in the original
+  at night: a pale blue-white wake, about 0.6 of the table's night colour
+  (`notes/observed/presentation/environment.md`). Its brightness is the light on it, but at
+  least the lit water body's times the data's wake colour over its water colour
+  (`wake_over_body`: the luminances of `ShipWakeAboveWaterColor` and `WaterLightColor` in
+  linear light, stock about 23 by day and 10 at night) times the foam texture there: the
+  original draws its foam in the table's colour, so at night its wake stays brighter than
+  the sea (observed 29, 46, 62 on a 9, 17, 24 sea, about 0.6 of the table's 50, 75, 101,
+  the foam frames' mean grey being 0.62), where our lit foam went darker than the water. The hull wash's spray takes the
+  same hue (the generators' `UseShipWakeColor`), never brighter than white.
 - *Calm water beside the hull* (`slick`): out to about a beam and a half past the band
   (`1 − smoothstep(w_s + 0.5 beam, w_s + 1.5 beam + 4 m, off)`, from the stem to 1.3 L,
   from 0.5 to 3 m/s) and along the trail (`min(4 × intensity, 1)`) the short ripples are
@@ -188,12 +215,13 @@ has none:
   length): a turn's band is broad and plain, a straight run's faint (*guess*). No round
   cap past the strip's old end: beyond its last point it ends within a third of its half
   width (a distance to a polyline is a capsule there; the cap at the stern stays, under
-  the hull and its band). Submerged hulls keep the older model: a pale turquoise aerated band (albedo (0.025,
+  the hull and its band). Submerged hulls without wake strips in their data keep the older model (with strips
+  none is laid, above): a pale turquoise aerated band (albedo (0.025,
   0.075, 0.08)) for minutes, white only where strong. Edges and foam are broken up by a
   world-anchored foam pattern (procedural bubble cells and streaks, tiling ≈ 9 m with the
   smallest wave patch; replaced by the data's foam frames with `set_wake_foam_frames`,
-  which the game does with `foam01..12` and the viewer with the frames the unit's wake
-  strip names; `set_wake_foam_texture` sets one still frame) and by large ≈ 25 m
+  which the game and the viewer do with the frames a wake strip names (the viewer the
+  unit's own strip's; `set_wake_foam_texture` sets one still frame) and by large ≈ 25 m
   patches. Foam is lit like the whitecaps.
 - *Trail curve* (`wake::curve_trail`, every wake kind: ships, the boat, submerged hulls,
   torpedo tracks). The game samples each unit's position every 5 s of simulation time and,
@@ -237,7 +265,8 @@ has none:
   its own feather while its head is above the sea and the hull (tower included) is under:
   a narrow hull wake 2 m long whose stem is 0.1 m behind the head, as wide as the mast's own
   geometry (its node's parts across the beam) but at least 0.4 m (`FEATHER_BEAM`; the
-  periscopes' tubes are 0.15–0.2 m). The masts are the model's `obj_Extensible` /
+  periscopes' tubes are 0.15–0.2 m), with the data's mast strip of its class where there
+  is one (the stock Type VIIC's periscopes: 5 s, ±1 m, full white from 5 m/s). The masts are the model's `obj_Extensible` /
   `obj_Snorkel` parts: the attack and observation periscopes, each at its drawn head
   raised by its own share (`UnitView::periscopes`, the share the world draws the mast
   with), and the other masts (aerial and radar masts, a snorkel) where the model draws
@@ -267,11 +296,15 @@ has none:
   a height window of the sea, `FastGenHeightControl`). Each particle flies ballistically:
   thrown up at `(5 + 4 r)·h` m/s and out to its side at `(1.5 + 3 r)·h` m/s (`h = 0.6 +
   0.5 slam`), a little forward with the bow, slowed by air drag (0.6/s), gone where it
-  meets the sea. It is gated where the stem was when it was thrown, from the sea now:
+  meets the sea. The bow generators' speed window sets when they throw
+  (`FastGenSpeedControl` `Min`, `Max` in 10 m/s: the Type VIIC's 2–5 m/s, destroyers'
+  2.5–10, merchants' 1.5–4): none below `Min`, at `Min` the opacity, life and size scaled
+  by its `MinParameters` (the VIIC's opacity 0.2), growing linearly to full at `Max`
+  (`BowSpray::speeds`, `low`); without data `smoothstep(2, 7 m/s, U)` (*guess*). It is gated where the stem was when it was thrown, from the sea now:
   the slam, `smoothstep(0.25, 1.2 m/s, U × slope)` with `slope` the sea's slope along the
   heading there (the water climbing the stem as the bow drives into a front face; none on
   a back face), × the sea's rise there above the hull's mean waterline (the sea at −L/4,
-  0, L/4), `smoothstep(0, 0.4 m)`, × `smoothstep(2, 7 m/s, U)` (*guesses*): bursts
+  0, L/4), `smoothstep(0, 0.4 m)` (*guesses*), × the speed window above: bursts
   come with the sea, not on a timer. Each class's bow spray generators set the burst
   (`opensh_app::ship_spray::bow_spray`, read at load with the wake strip, the game's
   `effects::HullStrips` and the viewer's `--wake`; `Wake::bow_spray`; the rule and the

@@ -48,6 +48,39 @@ It plays on the music bus (the music volume sets it), and the situation music is
 while a record plays (*ours*; the original's gramophone is not observed). The log notes
 each order ("Gramophone: play", *ours*: the data has no line). The order is not saved.
 
+## When an order is refused
+
+`opensh::officer_gate` checks each officer's order before it is carried out, from the
+menus and from the data's keyed commands alike (`KeyOp::officer_order`); the orders that
+become simulation commands are checked again there (`opensh_sim::crew::posts`,
+`simulation/crew.md`). Provenance: `notes/observed/ui/officers-bar.md`, the stock manual
+(`notes/manual/officer-orders.md`).
+
+| Rule | What OpenSH does |
+|---|---|
+| Posts | Six posts, one per portrait (`crew::Post`): the CE, NO, WP and watch officer by the roster's officer `Index`; the radioman and the sound man the radio room's first and second man (the data's compartment 1, two places; *our reading*). A post is empty while nobody holds it or its man is dead; wounds and fatigue only change his performance. An empty post's portrait is dark and opens nothing. |
+| Orders | Every officer's order is refused while his post is empty, with his post's line: 4970 helm (GWX "The required station is unmanned!"), 4971 charts, 4972 weapon officer, 4973 radioman, 4974 sound station, 4975 watch officer (`messages::post_refusal`, no speaker); nothing is done. Only the captain's own screens need nobody (plot course, solution on map, the pages, the bunk view, the periscopes). |
+| Helm | Telegraph, speed, course, rudder and depth are the chief engineer's orders, from every control: the officers' rows (the CE's periscope depth, the packs' rudder, heading-to-view, dive, surface, maintain-depth and snorkel-depth entries), the HUD's dials and typed values, and the keys; with his post empty each is refused with 4970 (the simulation's `post_of`). The dials and keys are checked too (*our reading*: the stock layout gives speed orders only on the dials and keys, and the original refused one, `notes/observed/ui/officers-bar.md`). The navigator's plotted course is not steered meanwhile. |
+| In the simulation | Besides the helm: the CE's crash dive, blow ballast, snorkel, silent running, propulsion mode and decoys; the sound man's ping; the radioman's radar, warning receiver and reports; the watch officer's gun orders; the navigator's echo sounding (`CrewRefusal::PostEmpty`). |
+| Missing equipment | The rows show in full whatever is fitted; an order for what the boat lacks is refused with the data's line and nothing happens: decoys "Decoys not available!" (4414), snorkel "Snorkel not available!" (4417), deck gun "No deck gun available!" (4522, `CrewRefusal::NoDeckGun`), flak "No flak gun available!" (4523, `NoFlakGun`), active sonar "Sonar is off!" (4909, `SonarOff`, the sound man's voice line); a radar order without a radar does nothing and says nothing. An order to both guns goes to the one fitted. Every set's text table has these lines. |
+| Recharge | Only surfaced or snorkelling (manual): else "We have to surface, sir!" (4408, the chief's voice line; `CrewRefusal::RechargeSubmerged`). |
+| Snorkel | Only with a snorkel fitted (the fit, by the data's dates per set: `SimState::fit`, the year's default fit when no career set one) and raised with the keel at most 1 m below the class's `SnorkelDepth`; else "Snorkel not available!" (4417). Lowering always works. |
+| Decoys | Only with the launcher fitted: "Decoys not available!" (4414; `DecoyRefusal`). |
+| Silent running | Rigging rings a faster telegraph down to Ahead Slow (Slow Astern astern, *ours*), a faster telegraph order is taken as Ahead Slow, a speed order is answered at most at Ahead Slow (a crash dive excepted, *ours*); reloads stop (`weapons::reload_rates` 0) as do repairs and the pumps (`simulation/damage.md`). |
+| Navigator | Course reports and return to course without a plotted course: "No course plotted, sir!" (4713). "Depth under keel" sounds with the echo sounder (`Command::EchoSounding`): the ping betrays the boat to hydrophones within 1.5 × the boat's sonar range (the AI sonar's without one; *guess*). |
+| Weapons officer | The realism switch "No Weapon Officer assistance" (2326) refuses identify, solution and his targets with the switch's line. |
+| Sound man | His hydrophone hears only with the keel in the set's sensor heights (the data: submerged). |
+| Radioman | Reports and requests (contact, patrol, weather report, nearest contact, new grid, abandon) only at radio depth: surfaced or the keel at most 1 m below the deeper of periscope and snorkel depth (`Depths::radio_depth`; the career's requests too); else "Could not send report!" (4812). The gramophone always works. |
+| Watch officer | Deck work (targets, crew on deck, the gun rows) only surfaced: else 715 (*ours*: the crew page's line); fire at will with no rounds left at the gun: "No more ammunition!" (654); fire at will at a flak with men but too few to work it: "Not enough crew for managing this flak, sir!" (661, `CrewRefusal::FlakCrewShort`; the flak empty: 655). |
+
+**The "or" slots.** Each layout puts a second, transparent button on five category slots
+(CE Maneuvers / Dive modes 2802; RA Radar / Request 2901; RA Gramophone / Radio 2903; WO
+Crew on deck / Torpedo attack 2931; WO Nearest visual contact / Reports 2936) and on the
+radioman's patrol report (Send weather report 2907). In none of the three sets does the
+layout give the hidden twins an order row or an order, and no equipment or date in the data
+names them: OpenSH shows the visible button of each slot only (the twins stay hidden). The
+rows are full whatever the boat has; missing equipment is refused when ordered (above).
+
 ## The TDC and torpedo setters
 
 The data's `Set_TDC_*`, `Set_torpedo_*`, `Set_salvo_mode`, `Set_spread_angle` and

@@ -186,12 +186,7 @@ pub fn apply_order(state: &mut SimState, order: Order) {
     let Some(station) = orders::Station::of(&order.command) else {
         return;
     };
-    let crewed = state.physics.crew_orders
-        && state
-            .units
-            .get(order.unit.index())
-            .is_some_and(|u| u.player && matches!(u.kind, UnitKind::Submarine | UnitKind::Ship));
-    if !crewed {
+    if !crew_answers(state, order.unit) {
         execute_order(state, order);
         return;
     }
@@ -217,6 +212,16 @@ pub fn apply_order(state: &mut SimState, order: Order) {
             logged: false,
         });
     }
+}
+
+/// Whether `unit`'s orders go to a crew who answer them ([`apply_order`]): the player's
+/// boat or ship while crew orders are on; everyone else acts at once, unanswered.
+pub fn crew_answers(state: &SimState, unit: UnitId) -> bool {
+    state.physics.crew_orders
+        && state
+            .units
+            .get(unit.index())
+            .is_some_and(|u| u.player && matches!(u.kind, UnitKind::Submarine | UnitKind::Ship))
 }
 
 /// The order indicators' reading for `order` (as [`execute_order`] will set the helm,
@@ -455,6 +460,7 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         | Command::Tdc(_)
         | Command::SilentRunning(_)
         | Command::SonarPing { .. }
+        | Command::EchoSounding
         | Command::Crew(_)
         | Command::Guns(_)
         | Command::Weapons(_)
@@ -466,6 +472,47 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         | Command::Report(_)
         | Command::Debug(_) => {}
     }
+}
+
+/// Rigged for silent running Ahead Slow is the most (the stock manual, p. 29: rigging sets
+/// Ahead Slow, which stays the maximum; ahead, `asw::expand_orders` rings it): rigging
+/// rings a faster astern telegraph down to Slow Astern (*ours*), and a faster telegraph
+/// order while rigged is taken as Ahead Slow or Slow Astern. A speed order is capped in the step (`step_submarine`). Runs before the orders
+/// are applied.
+pub fn silent_orders(state: &SimState, orders: &mut Vec<Order>) {
+    let slow = |t: EngineOrder| match t {
+        EngineOrder::OneThird | EngineOrder::Standard | EngineOrder::Full | EngineOrder::Flank => {
+            Some(EngineOrder::Slow)
+        }
+        EngineOrder::EmergencyAstern | EngineOrder::FullAstern | EngineOrder::HalfAstern => {
+            Some(EngineOrder::SlowAstern)
+        }
+        _ => None,
+    };
+    let mut rung = Vec::new();
+    for o in orders.iter_mut() {
+        if o.unit.index() >= state.physics.rows.len() {
+            continue;
+        }
+        match o.command {
+            Command::SilentRunning(true) => {
+                let now = state.physics.helm(o.unit).telegraph;
+                if let Some(t) = slow(now).filter(|t| *t == EngineOrder::SlowAstern) {
+                    rung.push(Order {
+                        unit: o.unit,
+                        command: Command::Telegraph(t),
+                    });
+                }
+            }
+            Command::Telegraph(t) if state.sensors.acoustic.silent_running(o.unit) => {
+                if let Some(t) = slow(t) {
+                    o.command = Command::Telegraph(t);
+                }
+            }
+            _ => {}
+        }
+    }
+    orders.extend(rung);
 }
 
 /// Drops the dive orders (a depth below the surface, a crash dive) of surfaced boats whose

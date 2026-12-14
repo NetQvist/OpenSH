@@ -1828,6 +1828,7 @@ impl World {
                     velocity,
                     rpm,
                     load: phases.load(u.id),
+                    throttle: u.shaft_share as f32,
                     seed: u.id.0.wrapping_mul(16).wrapping_add(k as u32),
                 });
             }

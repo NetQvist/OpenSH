@@ -177,8 +177,10 @@ impl Preload {
         {
             let decoded = job.join().unwrap_or_else(|_| Vec::new());
             if let Some(h) = p.hud {
-                let n = crate::memory::with_tag(crate::memory::Tag::HUD, || {
-                    h.finish_preload(p.renderer, keys, decoded)
+                let n = crate::bench::slow("preload: HUD upload", || {
+                    crate::memory::with_tag(crate::memory::Tag::HUD, || {
+                        h.finish_preload(p.renderer, keys, decoded)
+                    })
                 });
                 tracing::info!(
                     "preload: {n} HUD textures in {:.0?} ({:.1} MB on the GPU)",
@@ -192,8 +194,10 @@ impl Preload {
         {
             match job.join() {
                 Ok(prepared) => {
-                    let n = crate::memory::with_tag(crate::memory::Tag::MODELS, || {
-                        p.interiors.add_prepared(p.renderer, prepared)
+                    let n = crate::bench::slow("preload: rooms upload", || {
+                        crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+                            p.interiors.add_prepared(p.renderer, prepared)
+                        })
                     });
                     tracing::info!(
                         "preload: {n} interior rooms in {:.0?}",
@@ -208,12 +212,16 @@ impl Preload {
         } else if !*crews {
             // The bridge watch and gun crews (seen from the deck stations and outside), as
             // soon as the boat's model is in (the workers may still be busy).
-            crate::memory::with_tag(crate::memory::Tag::MODELS, || {
-                p.crews.prepare(p.renderer, p.vfs, p.world, p.boat)
+            crate::bench::slow("preload: deck crews", || {
+                crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+                    p.crews.prepare(p.renderer, p.vfs, p.world, p.boat)
+                })
             });
             *crews = true;
         } else if hud.is_none() && rooms.is_none() {
-            p.renderer.prepare_secondary_view();
+            crate::bench::slow("preload: secondary view", || {
+                p.renderer.prepare_secondary_view()
+            });
             self.stage = Stage::Done;
             tracing::info!(
                 "preload: stations ready {:.0?} after the start ({:.0?} on the main thread)",
@@ -252,6 +260,7 @@ mod tests {
             firing: false,
             clip: 0,
             loaded: 1.0,
+            mounts: Vec::new(),
         }
     }
 

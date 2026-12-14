@@ -85,6 +85,10 @@ pub struct Args {
     /// Window mode: close after this many presented frames (smoke tests).
     #[arg(long)]
     exit_after_frames: Option<u32>,
+    /// Quiet mode for automated runs (also `OPENSH_QUIET=1`): the window is invisible and
+    /// unfocused, and the cursor is never grabbed.
+    #[arg(long)]
+    quiet: bool,
     /// Draw the F1 controls list (window: open at start; screenshot: into the image).
     #[arg(long)]
     show_controls: bool,

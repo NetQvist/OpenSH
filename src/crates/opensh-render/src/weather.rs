@@ -704,6 +704,13 @@ pub(crate) struct WeatherState {
     /// The last [`horizon_radiance`] by its sun direction and sky (the game changes its
     /// lighting every few simulated seconds, not every frame).
     horizon_cache: Option<(Vec3, SkyDesc, Vec3)>,
+    /// Luminance of the haze at the horizon (the fog's light, which the sea fades into; with
+    /// no weather the sky just above the horizon with the night glows): the data sky's
+    /// brightness reference (`data_sky`). Set by [`Self::prepare`].
+    pub sky_horizon: f32,
+    /// The length (m) one repeat of the cloud map covers, from the data's cloud dome
+    /// (`Renderer::set_cloud_tile`); `None`: the deck kind's own ([`CloudKind::tile_m`]).
+    pub cloud_tile_m: Option<f32>,
 }
 
 impl WeatherState {
@@ -739,10 +746,20 @@ impl WeatherState {
             moon_sky_per_unit,
             self.haze,
             horizon_clear,
+            self.cloud_tile_m,
         );
         if let Some(hue) = self.ambient.and_then(fill_hue) {
             u.fill_tint = hue.extend(1.0).to_array();
         }
+        let haze = luma(Vec3::new(u.fog_light[0], u.fog_light[1], u.fog_light[2]));
+        self.sky_horizon = if haze > 0.0 {
+            haze
+        } else if u.night_sky[3] > 0.0 {
+            let glow = luma(Vec3::new(u.night_sky[0], u.night_sky[1], u.night_sky[2]));
+            u.night_sky[3] + glow * u.cloud_map2[3].max(0.0)
+        } else {
+            luma(horizon_clear)
+        };
         let s = self.settings;
         if !s.clouds {
             u.cloud_map[3] = 0.0;
@@ -1213,6 +1230,7 @@ fn prepare(
     moon_sky_per_unit: Vec3,
     haze: Option<Vec3>,
     horizon_clear: Vec3,
+    cloud_tile_m: Option<f32>,
 ) -> (Lighting, WeatherUniforms) {
     let mut u = WeatherUniforms::off();
     let mut l = *lighting;
@@ -1302,7 +1320,7 @@ fn prepare(
         let night_deck = glow.lerp(Vec3::splat(luma(glow)) * OVERCAST_TINT, cover);
         sky_color = sky_color.lerp(night_deck, night_share(sun.y));
         let drift = w.wind * CLOUD_DRIFT_FACTOR as f32;
-        let tile = f64::from(w.cloud_kind.tile_m());
+        let tile = f64::from(cloud_tile_m.unwrap_or_else(|| w.cloud_kind.tile_m()));
         let t = w.time_s;
         let wrap = |v: f64, period: f64| v.rem_euclid(period) as f32;
         let ox = w.origin.x + f64::from(drift.x) * -t;
@@ -1692,7 +1710,7 @@ mod tests {
     #[test]
     fn no_weather_changes_nothing() {
         let l = Lighting::daylight(sun_direction(30.0, 40.0), SkyDesc::default());
-        let (out, u) = prepare(&l, None, None, Vec3::ZERO, None, Vec3::ZERO);
+        let (out, u) = prepare(&l, None, None, Vec3::ZERO, None, Vec3::ZERO, None);
         assert_eq!(out, l);
         assert_eq!(u, WeatherUniforms::off());
     }

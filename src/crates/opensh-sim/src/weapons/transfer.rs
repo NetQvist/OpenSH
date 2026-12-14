@@ -118,10 +118,15 @@ pub(crate) fn interrupt_transfer(state: &mut SimState, unit: UnitId) -> Option<f
 
 /// Reload rate of a unit's bow and stern room: crew efficiency of the room
 /// (`crew::System::BowReload` / `SternReload`, 1.0 without a crew; 0 = no reload) × the
-/// tubes' health (`damage::BoatSystem::BowTubes` / `SternTubes`).
+/// tubes' health (`damage::BoatSystem::BowTubes` / `SternTubes`); 0 while rigged for
+/// silent running.
 pub fn reload_rates(state: &SimState, unit: UnitId) -> [f64; 2] {
     use crate::crew::{self, System};
     use crate::damage::BoatSystem;
+    // Rigged for silent running the noisy work stops: no reloads (the stock manual, p. 29).
+    if state.sensors.acoustic.silent_running(unit) {
+        return [0.0; 2];
+    }
     // A data set may stop reloads near the surface in a storm (`tuning::StormReload`).
     if let Some(storm) = state.tuning.storm_reload {
         let wind = state.sea.sea_state().map_or(0.0, |s| s.wind.speed);

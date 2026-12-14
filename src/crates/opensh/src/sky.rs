@@ -378,6 +378,7 @@ fn blend_look(a: WaterLook, b: WaterLook, t: f32) -> WaterLook {
         reflect_min: l(a.reflect_min, b.reflect_min),
         reflect_max: l(a.reflect_max, b.reflect_max),
         fresnel_power: l(a.fresnel_power, b.fresnel_power),
+        wake: a.wake.lerp(b.wake, t),
         underwater: opensh_render::UnderwaterLook {
             extinction: a.underwater.extinction.lerp(b.underwater.extinction, t),
             albedo: a.underwater.albedo.lerp(b.underwater.albedo, t),
@@ -420,6 +421,9 @@ pub struct MissionSky {
     weather: Weather,
     world_origin: DVec3,
     water: Option<WaterTables>,
+    /// The data's sky (picture, sun, halo, band; `documentation/rendering/sky.md`, "Sky from
+    /// the data"); without it the atmosphere model's sky.
+    data_sky: Option<opensh_app::sky_data::DataSky>,
     /// The drawn moonlight's multiple (`WeatherView::night`; 1 normally).
     moon_light: f32,
 }
@@ -432,6 +436,7 @@ impl MissionSky {
             weather,
             world_origin: world_origin(&info),
             water: None,
+            data_sky: None,
             moon_light: 1.0,
         }
     }
@@ -445,6 +450,9 @@ impl MissionSky {
         );
         self.water = WaterTables::load(vfs, region)
             .inspect_err(|e| tracing::warn!("water colours: {e:#}"))
+            .ok();
+        self.data_sky = opensh_app::sky_data::DataSky::load(vfs, region)
+            .inspect_err(|e| tracing::warn!("sky from the data: {e:#}"))
             .ok();
         self
     }
@@ -498,6 +506,23 @@ impl MissionSky {
                 look
             };
             renderer.set_water_look(look);
+            if let Some(sky) = self.data_sky.as_mut() {
+                if let Some(images) = sky.take_images() {
+                    if let Err(e) = renderer.set_sky_images(Some(&images)) {
+                        tracing::warn!("sky from the data: {e}");
+                    }
+                    // The cloud map repeats as the data's cloud dome maps its texture.
+                    renderer.set_cloud_tile(sky.cloud_tile_m());
+                }
+                let colors = water.colors();
+                let set = colors.sample(lo, elevation);
+                let set = if t > 0.0 {
+                    set.lerp(&colors.sample(lo + 1, elevation), t)
+                } else {
+                    set
+                };
+                renderer.set_sky_look(sky.look(elevation, &set));
+            }
         }
         lighting
     }

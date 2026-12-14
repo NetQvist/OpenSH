@@ -29,11 +29,15 @@ pub struct SprayGenerator {
     pub direction: Vec3,
     /// The particle's material (`BitmapParticles[0].Material`), naming its texture.
     pub material: Option<ObjectId>,
-    /// The share of flank speed from which it emits and where it is full
-    /// (`FastGenSpeedControl.Min`, `Max`).
+    /// The speeds from which it emits and where it is full (`FastGenSpeedControl.Min`,
+    /// `Max`; data units of 10 m/s, `opensh_core::units::WAKE_DATA_UNIT`).
     pub speed_window: Option<[f32; 2]>,
-    /// The height window (`FastGenHeightControl.Min`, `Max`).
+    /// The height window (`FastGenHeightControl.Min`, `Max`; data units: the node's
+    /// height above the sea, our reading, `notes/formats/val.md`, "Units").
     pub height_window: Option<[f32; 2]>,
+    /// Scales of opacity, life and size at the speed window's low end
+    /// (`FastGenSpeedControl.MinParameters`: `OpacityScale`, `LifeScale`, `SizeScale`).
+    pub low_scale: Option<[f32; 3]>,
 }
 
 /// Generators within this distance (m) of the foremost one belong to the bow's group (the
@@ -53,9 +57,27 @@ pub struct BowSpray {
     pub rate: f32,
     /// The material of the first of them (the spray's texture).
     pub material: Option<ObjectId>,
+    /// The first's speed window (data units, [`SprayGenerator::speed_window`]).
+    pub speed_window: Option<[f32; 2]>,
+    /// The first's scales at the window's low end ([`SprayGenerator::low_scale`]).
+    pub low_scale: Option<[f32; 3]>,
 }
 
 impl BowSpray {
+    /// The renderer's bow spray, the stem `forward` metres ahead of the wake's point
+    /// (speeds in m/s).
+    pub fn to_render(&self, forward: f32) -> opensh_render::BowSpray {
+        opensh_render::BowSpray {
+            forward,
+            life: self.life,
+            rate: self.rate,
+            speeds: self
+                .speed_window
+                .map(|w| w.map(|v| v * opensh_core::units::WAKE_DATA_UNIT_F32)),
+            low: self.low_scale.unwrap_or([1.0; 3]),
+        }
+    }
+
     /// How far (m) the stem's generators lie ahead of the model-frame point `centre` (the
     /// bow is towards −z).
     pub fn forward_of(&self, centre: Vec3) -> f32 {
@@ -93,6 +115,8 @@ pub fn bow_spray(gens: &[SprayGenerator]) -> Option<BowSpray> {
         life: spray.iter().map(|g| g.life).fold(0.0, f32::max),
         rate: spray.iter().map(|g| g.rate).sum(),
         material: spray.first().and_then(|g| g.material),
+        speed_window: spray.first().and_then(|g| g.speed_window),
+        low_scale: spray.first().and_then(|g| g.low_scale),
     })
 }
 
@@ -156,6 +180,15 @@ pub fn from_scenes(val: &Scene, dat: &Scene) -> Vec<SprayGenerator> {
             material: item.get("Material").and_then(|v| v.as_id()),
             speed_window: window("FastGenSpeedControl"),
             height_window: window("FastGenHeightControl"),
+            low_scale: val
+                .controllers_of(c.target)
+                .find(|w| w.class == "FastGenSpeedControl")
+                .and_then(|w| controllers::decode(w).ok())
+                .and_then(|b| {
+                    let t = b.tree()?;
+                    let k = |n: &str| t.get(&format!("MinParameters.{n}"))?.as_f32();
+                    Some([k("OpacityScale")?, k("LifeScale")?, k("SizeScale")?])
+                }),
         });
     }
     gens
@@ -167,7 +200,7 @@ fn f32x3(v: Option<&controllers::Value>) -> [f32; 3] {
 
 /// The rest transform of node `id` (engine frame) through its parents in either scene (a
 /// mod `.val`'s own nodes hang under the `.dat`'s).
-fn node_world(val: &Scene, dat: &Scene, id: ObjectId) -> Option<Mat4> {
+pub(crate) fn node_world(val: &Scene, dat: &Scene, id: ObjectId) -> Option<Mat4> {
     let mut node = dat.node(id).or_else(|| val.node(id))?;
     let mut m = frame::local_transform(node.translation, node.rotation);
     for _ in 0..64 {
@@ -216,6 +249,7 @@ mod tests {
             material: None,
             speed_window: None,
             height_window: None,
+            low_scale: None,
         }
     }
 

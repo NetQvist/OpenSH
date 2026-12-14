@@ -5,6 +5,8 @@
 //! ```text
 //! cargo run --release -p opensh-ui --example frontend -- --data ../assets/stock
 //! ```
+//!
+//! Quiet mode (`OPENSH_QUIET=1` or `--quiet`): the window is invisible and unfocused.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -45,6 +47,9 @@ struct Args {
     /// Window height.
     #[arg(long, default_value_t = 900)]
     height: u32,
+    /// Quiet mode (also `OPENSH_QUIET=1`): an invisible, unfocused window.
+    #[arg(long)]
+    quiet: bool,
 }
 
 struct Running {
@@ -58,6 +63,8 @@ struct App {
     stack: ScreenStack,
     gpu: GpuUi,
     size: PhysicalSize<u32>,
+    /// Quiet mode (`opensh_core::quiet`): an invisible, unfocused window.
+    quiet: bool,
     running: Option<Running>,
     start: std::time::Instant,
     last: f32,
@@ -113,7 +120,9 @@ impl ApplicationHandler for App {
             .create_window(
                 Window::default_attributes()
                     .with_title("OpenSH front end")
-                    .with_inner_size(self.size),
+                    .with_inner_size(self.size)
+                    .with_visible(!self.quiet)
+                    .with_active(!self.quiet),
             )
             .map_err(anyhow::Error::from)
             .and_then(|window| {
@@ -202,6 +211,19 @@ impl ApplicationHandler for App {
             _ => {}
         }
     }
+
+    /// Quiet mode: an invisible window gets no redraw events (Windows sends no paint
+    /// message to it), so the frames are drawn here.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.quiet || self.running.is_none() {
+            return;
+        }
+        event_loop.set_control_flow(ControlFlow::Poll);
+        if let Err(e) = self.redraw() {
+            self.error = Some(e);
+            event_loop.exit();
+        }
+    }
 }
 
 fn main() -> Result<()> {
@@ -228,6 +250,7 @@ fn main() -> Result<()> {
         stack,
         gpu: GpuUi::default(),
         size: PhysicalSize::new(args.width, args.height),
+        quiet: args.quiet || opensh_core::quiet::from_env(),
         running: None,
         start: std::time::Instant::now(),
         last: 0.0,

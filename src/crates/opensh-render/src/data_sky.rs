@@ -1,0 +1,307 @@
+//! The sky from the data (`documentation/rendering/sky.md`, "Sky from the data"): the data
+//! set's sky picture by sun height over the dome, the haze band over the horizon in the
+//! tables' fog colour, the sun disc from its texture at the data's size by sun height, and
+//! the sun halo, hidden when something stands in front of the sun (the glare pass).
+//!
+//! The game hands the pictures once ([`crate::Renderer::set_sky_images`]) and the look by
+//! sun height and weather every frame ([`crate::Renderer::set_sky_look`]); without them the
+//! atmosphere model draws the sky (`sky.md`, "Sky").
+//!
+//! Brightness: the data's colours are display colours. The picture is drawn relative to the
+//! horizon: the band's colour (the tables' `FogColor`) at the brightness the frame's horizon
+//! has (the clear sky just above it and the night and twilight glows, `weather.rs`), every
+//! other colour of the picture in proportion. So the auto-exposure meters it like the sky
+//! it replaces, and the picture keeps the data's colours relative to its horizon.
+
+use bytemuck::{Pod, Zeroable};
+use glam::Vec3;
+
+use crate::scene::TextureData;
+
+/// The disc's radiance over the horizon's for the data's sun colour (white): the original's
+/// disc is clipped white with a glow (observed in screenshots of the original,
+/// `notes/observed/presentation/environment.md`, "Time of day and sun"). *Our choice*: bright
+/// enough to clip and to feed the bloom.
+pub const SUN_DISC_GAIN: f32 = 12.0;
+
+/// The halo sprite's half-size in sun quads (the data's halo texture has no size).
+/// *Fit to the observation*: in the original the disc is about 80 px across and the halo
+/// 400–600 px at 1920 px (`notes/observed/presentation/environment.md`); the disc fills
+/// 0.84 of the sun texture and the halo fades out at 0.81 of its texture's half-size.
+pub const HALO_SIZE: f32 = 6.5;
+
+/// The halo's radiance over the horizon's for the data's halo colour at the texture's
+/// brightest. *Fit* to the observed halo (400–600 px across at 1920 px round an 80 px
+/// disc): at 1 the halo was lost in the bright sky beside the sun.
+pub const HALO_GAIN: f32 = 6.0;
+
+/// Elevation range (degrees) of the dome's ring table in the uniforms.
+pub const RING_RANGE_DEG: (f32, f32) = (-10.0, 90.0);
+/// Samples of the ring table.
+pub const RING_SAMPLES: usize = 32;
+/// Samples of the haze band's curve (over 0 … its top).
+pub const BAND_SAMPLES: usize = 8;
+
+/// The data's sky pictures, uploaded once.
+#[derive(Debug, Clone)]
+pub struct SkyImages {
+    /// The sky picture atlas (sRGB; alpha = the picture's opacity over the stars).
+    pub picture: TextureData,
+    /// Tile columns and rows of the atlas.
+    pub columns: u32,
+    /// Tile rows.
+    pub rows: u32,
+    /// The dome's mapping (elevation in degrees, distance from a tile's middle in tile
+    /// units), ascending elevation.
+    pub rings: Vec<(f32, f32)>,
+    /// +1 if the picture's angle grows with the azimuth from the sun, −1 if it falls.
+    pub azimuth_sign: f32,
+    /// The haze band over the horizon: (elevation in degrees, opacity), ascending.
+    pub band: Vec<(f32, f32)>,
+    /// The sun texture (its alpha is the disc).
+    pub sun: Option<TextureData>,
+    /// The sun halo texture (additive brightness).
+    pub halo: Option<TextureData>,
+}
+
+/// The data's sky look for this frame (by sun height and weather).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkyLook {
+    /// The two picture tiles and the blend between them (0 = the first).
+    pub tiles: (u32, u32, f32),
+    /// The sun quad's angular half-size (radians).
+    pub sun_half_angle: f32,
+    /// The sun's colour (sRGB `0..1`, the tables' `SunColor`).
+    pub sun_color: Vec3,
+    /// The halo's colour (sRGB, the tables' `SunHaloColor`).
+    pub halo_color: Vec3,
+    /// The halo's strength 0..1 by sun height (the data's halo fade).
+    pub halo: f32,
+    /// The haze band's colour (sRGB, the tables' `FogColor`).
+    pub band_color: Vec3,
+}
+
+/// The data sky block of the frame uniforms (`frame.wgsl` `DataSky`), 16 × vec4.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub(crate) struct DataSkyUniforms {
+    /// Tile a, tile b, blend, 1 = the data sky is drawn.
+    pub tiles: [f32; 4],
+    /// Columns, rows, azimuth sign, the band's top (degrees).
+    pub grid: [f32; 4],
+    /// x: tan of the sun quad's half-angle (0 = no sun texture), y: halo strength × the
+    /// deck's sun transmittance, z: radiance per linear unit of the data's colours, w: the
+    /// halo's half-size (tan).
+    pub sun: [f32; 4],
+    /// rgb: the sun disc's radiance (linear); w unused.
+    pub sun_color: [f32; 4],
+    /// rgb: the band's radiance (linear); w unused.
+    pub band_color: [f32; 4],
+    /// rgb: the halo's radiance at the texture's full white (linear); w unused.
+    pub halo_color: [f32; 4],
+    /// The ring table: distance from a tile's middle at [`RING_SAMPLES`] elevations evenly
+    /// over [`RING_RANGE_DEG`].
+    pub rings: [[f32; 4]; RING_SAMPLES / 4],
+    /// The band's opacity at [`BAND_SAMPLES`] elevations evenly over 0 … the band's top.
+    pub band: [[f32; 4]; BAND_SAMPLES / 4],
+}
+
+/// The pictures' CPU side the uniforms need.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DataSkyState {
+    /// Columns, rows, azimuth sign.
+    pub grid: Option<(u32, u32, f32)>,
+    pub rings: [f32; RING_SAMPLES],
+    pub band: [f32; BAND_SAMPLES],
+    pub band_top: f32,
+    pub has_sun: bool,
+    pub has_halo: bool,
+    pub look: Option<SkyLook>,
+}
+
+impl DataSkyState {
+    /// Keeps the tables of `images` (the textures are uploaded by the renderer).
+    pub fn set_images(&mut self, images: Option<&SkyImages>) {
+        let Some(i) = images else {
+            *self = Self {
+                look: self.look,
+                ..Self::default()
+            };
+            return;
+        };
+        self.grid = Some((i.columns.max(1), i.rows.max(1), i.azimuth_sign.signum()));
+        let (lo, hi) = RING_RANGE_DEG;
+        for (k, r) in self.rings.iter_mut().enumerate() {
+            let el = lo + (hi - lo) * k as f32 / (RING_SAMPLES - 1) as f32;
+            *r = piecewise(&i.rings, el);
+        }
+        self.band_top = i.band.last().map_or(0.0, |p| p.0.max(0.0));
+        for (k, a) in self.band.iter_mut().enumerate() {
+            let el = self.band_top * k as f32 / (BAND_SAMPLES - 1) as f32;
+            *a = piecewise(&i.band, el).clamp(0.0, 1.0);
+        }
+        self.has_sun = i.sun.is_some();
+        self.has_halo = i.halo.is_some();
+    }
+
+    /// The uniform block for a horizon luminance `horizon` (linear radiance) and the
+    /// deck's mean sun transmittance; all zero (off) without pictures or look.
+    pub fn uniforms(&self, horizon: f32, sun_through_deck: f32) -> DataSkyUniforms {
+        let mut u = DataSkyUniforms::zeroed();
+        let (Some((columns, rows, sign)), Some(look)) = (self.grid, self.look) else {
+            return u;
+        };
+        let k = horizon_scale(horizon, look.band_color);
+        let (a, b, t) = look.tiles;
+        u.tiles = [a as f32, b as f32, t.clamp(0.0, 1.0), 1.0];
+        u.grid = [columns as f32, rows as f32, sign, self.band_top];
+        let tan_half = look.sun_half_angle.clamp(0.0, 0.5).tan();
+        u.sun = [
+            if self.has_sun { tan_half } else { 0.0 },
+            if self.has_halo {
+                look.halo.clamp(0.0, 1.0) * sun_through_deck.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            k,
+            (look.sun_half_angle * HALO_SIZE).clamp(0.0, 1.2).tan(),
+        ];
+        u.sun_color = (srgb_to_linear(look.sun_color) * k * SUN_DISC_GAIN)
+            .extend(0.0)
+            .to_array();
+        u.band_color = (srgb_to_linear(look.band_color) * k).extend(0.0).to_array();
+        u.halo_color = (srgb_to_linear(look.halo_color) * k * HALO_GAIN)
+            .extend(0.0)
+            .to_array();
+        for (i, c) in self.rings.chunks(4).enumerate() {
+            u.rings[i] = [c[0], c[1], c[2], c[3]];
+        }
+        for (i, c) in self.band.chunks(4).enumerate() {
+            u.band[i] = [c[0], c[1], c[2], c[3]];
+        }
+        u
+    }
+}
+
+/// Radiance per linear unit of the data's colours: the band colour drawn at the horizon's
+/// luminance `horizon` (the band colour's luminance floored so a near-black night colour
+/// does not blow the scale up).
+pub fn horizon_scale(horizon: f32, band_srgb: Vec3) -> f32 {
+    let l = luma(srgb_to_linear(band_srgb)).max(BAND_LUMA_FLOOR);
+    (horizon.max(0.0) / l).min(1.0e6)
+}
+
+/// Least luminance (linear) of the band colour in [`horizon_scale`]. *Fit*: the night
+/// tables' fog colour (0, 2, 9, about 6·10⁻⁴) drawn at the night haze's brightness made the
+/// night sky blue and three times the original's (observed 4, 5, 6 above the horizon and
+/// 0, 2, 9 at it); the twilight colours (from about 0.03) are not touched.
+const BAND_LUMA_FLOOR: f32 = 2.0e-3;
+
+fn luma(c: Vec3) -> f32 {
+    c.dot(Vec3::new(0.2126, 0.7152, 0.0722))
+}
+
+/// sRGB `0..1` to linear, per channel.
+pub fn srgb_to_linear(c: Vec3) -> Vec3 {
+    let f = |c: f32| {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Vec3::new(f(c.x), f(c.y), f(c.z))
+}
+
+/// Linear interpolation through `(x, y)` points sorted by `x`, clamped at the ends.
+fn piecewise(pts: &[(f32, f32)], x: f32) -> f32 {
+    let Some(first) = pts.first() else {
+        return 0.0;
+    };
+    let last = pts[pts.len() - 1];
+    if x <= first.0 {
+        return first.1;
+    }
+    if x >= last.0 {
+        return last.1;
+    }
+    pts.windows(2)
+        .find(|w| x >= w[0].0 && x <= w[1].0)
+        .map_or(last.1, |w| {
+            let t = (x - w[0].0) / (w[1].0 - w[0].0).max(1e-9);
+            w[0].1 + (w[1].1 - w[0].1) * t
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::ColorSpace;
+
+    fn images() -> SkyImages {
+        SkyImages {
+            picture: TextureData {
+                label: "sky".into(),
+                width: 8,
+                height: 4,
+                pixels: vec![255; 8 * 4 * 4],
+                color_space: ColorSpace::Srgb,
+            },
+            columns: 4,
+            rows: 2,
+            rings: vec![(-6.0, 0.48), (0.0, 0.467), (90.0, 0.0)],
+            azimuth_sign: -1.0,
+            band: vec![(0.06, 1.0), (0.64, 0.43), (2.6, 0.0)],
+            sun: None,
+            halo: None,
+        }
+    }
+
+    fn look() -> SkyLook {
+        SkyLook {
+            tiles: (4, 5, 0.25),
+            sun_half_angle: 0.02,
+            sun_color: Vec3::ONE,
+            halo_color: Vec3::splat(0.8),
+            halo: 1.0,
+            band_color: Vec3::new(0.65, 0.69, 0.73),
+        }
+    }
+
+    #[test]
+    fn band_shows_at_the_horizon_brightness() {
+        let mut s = DataSkyState::default();
+        s.set_images(Some(&images()));
+        s.look = Some(look());
+        let u = s.uniforms(2.0, 1.0);
+        assert_eq!(u.tiles, [4.0, 5.0, 0.25, 1.0]);
+        let band = Vec3::from_slice(&u.band_color[..3]);
+        assert!((luma(band) - 2.0).abs() < 1e-3);
+        // Rings: the zenith in the middle, the horizon near the rim.
+        assert!(u.rings[RING_SAMPLES / 4 - 1][3] < 1e-6);
+        assert!(u.rings[0][0] > 0.46);
+        assert_eq!(u.band[0][0], 1.0);
+        assert_eq!(u.band[1][3], 0.0);
+        // No sun or halo texture: neither is drawn.
+        assert_eq!((u.sun[0], u.sun[1]), (0.0, 0.0));
+    }
+
+    #[test]
+    fn off_without_look_or_pictures() {
+        let mut s = DataSkyState::default();
+        assert_eq!(s.uniforms(1.0, 1.0).tiles[3], 0.0);
+        s.look = Some(look());
+        assert_eq!(s.uniforms(1.0, 1.0).tiles[3], 0.0);
+        s.set_images(Some(&images()));
+        assert_eq!(s.uniforms(1.0, 1.0).tiles[3], 1.0);
+        s.set_images(None);
+        assert_eq!(s.uniforms(1.0, 1.0).tiles[3], 0.0);
+    }
+
+    #[test]
+    fn night_band_colour_does_not_blow_up_the_scale() {
+        let k = horizon_scale(1e-3, Vec3::new(0.0, 2.0 / 255.0, 9.0 / 255.0));
+        assert!(k <= 1e-3 / BAND_LUMA_FLOOR + 1e-6);
+    }
+}

@@ -380,8 +380,7 @@ impl MuseumView {
             }
             Input::PointerMoved { x, y } => match self.drag {
                 Some((px, py)) => {
-                    self.orbit
-                        .rotate(-(x - px) * DRAG_SPEED, (y - py) * DRAG_SPEED);
+                    self.orbit.drag(x - px, y - py, DRAG_SPEED);
                     self.drag = Some((x, y));
                     self.idle = 0.0;
                     true

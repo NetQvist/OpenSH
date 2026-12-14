@@ -29,9 +29,6 @@ pub const TOWER_NAME_STRING: u32 = 1220;
 pub const GUN_NAME_STRING: u32 = 1200;
 /// Menu strings of the gun position categories: deck gun, heavy flak, light flak.
 pub const GUN_CATEGORY_STRINGS: [u32; 3] = [1211, 1212, 1213];
-/// Days in the yard for a new boat (*ours*: the data has none; the conning tower refit's
-/// `[Z01] DaysSpent`, the largest refit, is used).
-pub const NEW_BOAT_DAYS_KEY: &str = "Z01";
 /// The snorkel's string id (`[EQUIP0]`, string 1262 "Snorkel" in every set).
 pub const SNORKEL_STRING: u32 = 1262;
 
@@ -620,7 +617,7 @@ impl Catalogue {
                     o.boat = b;
                     o.boat_name = career.boat_name.clone();
                 }
-                self.days_of(NEW_BOAT_DAYS_KEY)
+                rules.new_boat_days(b.0)
             }
             Item::Tower(t) => {
                 career.fit.tower = Some(t);
@@ -782,21 +779,12 @@ fn slots_of(section: &str, string: u32, models: &[(Option<usize>, String)]) -> V
     }
 }
 
-/// The departure after a stay: the planned departure, or later when the refits of the stay
-/// take longer (*ours*): no earlier than `arrived` plus the refit days, at the planned
-/// time of day.
-pub fn departure_after_refits(
-    planned: CampaignTime,
-    arrived: CampaignTime,
-    days: u32,
-) -> CampaignTime {
-    let ready_day = arrived.0.div_euclid(MINUTES_PER_DAY) + i64::from(days);
-    let planned_day = planned.0.div_euclid(MINUTES_PER_DAY);
-    if ready_day <= planned_day {
-        planned
-    } else {
-        CampaignTime(planned.0 + (ready_day - planned_day) * MINUTES_PER_DAY)
-    }
+/// The departure after a stay: the planned departure (`NbDaysInBase` and the hull repairs)
+/// moved on by the days of this stay's purchases, at the planned time of day (the stock
+/// patch readme: each change or purchase costs its days, the stay is at least the base
+/// time "even with no damage or changes").
+pub fn departure_after_refits(planned: CampaignTime, days: u32) -> CampaignTime {
+    CampaignTime(planned.0 + i64::from(days) * MINUTES_PER_DAY)
 }
 
 #[cfg(test)]
@@ -935,9 +923,12 @@ pub(crate) mod tests {
             cat.check(&c, &rules, Item::Gun(GunPos::S01, 2)),
             Err(Refusal::Unknown)
         );
-        // 21 days for the tower: the departure moves when the stay is shorter.
+        // 21 days for the tower, on top of the radar's day: the departure moves by both.
         assert_eq!(c.refit_days, 22);
-        assert!(c.orders.as_ref().unwrap().start >= planned);
+        assert_eq!(
+            c.orders.as_ref().unwrap().start,
+            CampaignTime(planned.0 + 22 * MINUTES_PER_DAY)
+        );
         // Boats: no downgrade; a newer one only from its date.
         assert_eq!(
             cat.check(&c, &rules, Item::Boat((0, 1))),
@@ -1004,14 +995,26 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn refits_delay_a_short_stay() {
+    fn refits_add_to_the_stay() {
         let t = |s| CampaignTime::parse(s).unwrap();
         let planned = t("1940-03-29T03:10");
-        let arrived = t("1940-03-01T12:00");
-        assert_eq!(departure_after_refits(planned, arrived, 3), planned);
-        assert_eq!(
-            departure_after_refits(planned, arrived, 30),
-            t("1940-03-31T03:10")
-        );
+        assert_eq!(departure_after_refits(planned, 0), planned);
+        assert_eq!(departure_after_refits(planned, 3), t("1940-04-01T03:10"));
+    }
+
+    #[test]
+    fn a_new_boat_takes_its_types_days_in_the_yard() {
+        let (cat, ini) = yard();
+        let d = data();
+        let mut rules = CareerRules::parse(&ini);
+        rules.boats[1].days_in_base = Some(28);
+        let mut c = d.new_career("K", 0, 0, Vec::new(), 3).unwrap();
+        c.date = CampaignTime::parse("1940-06-01T08:00").unwrap();
+        c.planned = c.date;
+        c.renown = 3500.0;
+        cat.buy(&mut c, &rules, Some(&ini), Item::Boat((1, 1)))
+            .unwrap();
+        assert_eq!(c.refit_days, 28);
+        assert_eq!(c.date, CampaignTime::parse("1940-06-29T08:00").unwrap());
     }
 }

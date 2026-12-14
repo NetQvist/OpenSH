@@ -484,7 +484,10 @@ impl Renderer {
             passes.sky,
             passes.terrain.then_some(&self.terrain),
             passes.ocean.then_some((&self.ocean, reflection)),
-            self.effects_pass.count() > 0 || self.precip.count() > 0 || post.motion,
+            self.effects_pass.count() > 0
+                || self.precip.count() > 0
+                || self.glare.active()
+                || post.motion,
             stats,
         );
         mark(encoder, 3);
@@ -519,6 +522,7 @@ impl Renderer {
             .record(device, encoder, &cx, reactive, stats);
         mark(encoder, 4);
         self.precip.record(device, encoder, &cx, reactive, stats);
+        self.glare.record(device, encoder, &cx, stats);
         mark(encoder, 5);
         self.exposure_pass
             .record(encoder, &cx, passes.auto_exposure, stats);

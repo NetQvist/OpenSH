@@ -43,7 +43,7 @@ use model::SpeedDynamics;
 pub use waves::{HullResponse, WavePose, WaveView};
 
 use engine::*;
-pub use orders::{apply_order, refuse_creep_orders, refuse_dives};
+pub use orders::{apply_order, crew_answers, refuse_creep_orders, refuse_dives, silent_orders};
 use orders::{carry_out_orders, indicate};
 pub use step::surfaced_motor_speed;
 use step::*;
@@ -160,13 +160,19 @@ struct Row {
     /// Bow planes rigged out, 0 (folded) ..= 1 ([`dive::rig_bow_planes`]).
     bow_out: f64,
     /// A dive from the surface (ordinary or crash) still on the diesels
-    /// ([`dive::DIESEL_CHANGEOVER`]).
+    /// ([`dive::step_changeover`]).
     diesel_dive: bool,
-    /// Seconds since the order of a dive from the surface (0 when not in one).
-    under_for: f64,
-    /// Seconds until the diesels take over again after surfacing
-    /// ([`dive::DIESEL_RESTART`]); the motors drive meanwhile.
-    restart_wait: f64,
+    /// The changeover clock (s): 0 fully surfaced ..= [`dive::SUBMERGE_TIME`] fully
+    /// submerged, running while the keel is below `SurfaceDepth` and back above it
+    /// ([`dive::step_changeover`]); negative until set from the boat's depth.
+    under_clock: f64,
+    /// The motors are engaged (else the diesels, or nothing during the wait).
+    motors: bool,
+    /// Seconds waited fully submerged before the motors are engaged ([`dive::MOTOR_WAIT`]).
+    motor_wait: f64,
+    /// Shaft revolutions per minute now (signed; submarines), following the plant's power at
+    /// the throttle [`dive::SHAFT_TAU`] behind.
+    shaft_rpm: f64,
     /// The last depth order was given on the surface: the dive tank may push her down
     /// all the way to the depth ([`dive::dive_tank_target`]).
     surface_dive: bool,
@@ -224,8 +230,10 @@ impl Default for Row {
             planes: [0.0; 2],
             bow_out: 0.0,
             diesel_dive: false,
-            under_for: 0.0,
-            restart_wait: 0.0,
+            under_clock: -1.0,
+            motors: false,
+            motor_wait: 0.0,
+            shaft_rpm: 0.0,
             surface_dive: false,
             gauge_held: None,
             standard_propulsion: false,
@@ -421,6 +429,40 @@ impl PhysicsState {
         self.rows.get(id.index()).is_some_and(|r| r.diesels)
     }
 
+    /// Share of the diesels' power available while they run (0..1): full surfaced and on the
+    /// snorkel, fading as she passes her `SurfaceDepth` ([`dive::diesel_power`]); 0 when
+    /// they do not run.
+    pub fn diesel_power(&self, id: UnitId) -> f64 {
+        self.rows.get(id.index()).map_or(0.0, |r| {
+            if !r.diesels {
+                0.0
+            } else if r.snorkelling || r.under_clock <= 0.0 {
+                1.0
+            } else {
+                dive::diesel_power(r.under_clock)
+            }
+        })
+    }
+
+    /// The changeover counts the boat fully submerged: [`dive::SUBMERGE_TIME`] after she
+    /// left her surfaced trim ([`SubmarineParams::surfaced`]) and stayed off it.
+    pub fn counts_submerged(&self, id: UnitId) -> bool {
+        self.rows
+            .get(id.index())
+            .is_some_and(|r| r.under_clock >= dive::SUBMERGE_TIME)
+    }
+
+    /// The motors are engaged (a submarine; the battery drains with them).
+    pub fn motors_engaged(&self, id: UnitId) -> bool {
+        self.rows.get(id.index()).is_some_and(|r| r.motors)
+    }
+
+    /// A submarine's shaft revolutions per minute now (signed, negative = astern): the
+    /// plant's power at the throttle, [`dive::SHAFT_TAU`] behind (0 for other units).
+    pub fn shaft_rpm(&self, id: UnitId) -> f64 {
+        self.rows.get(id.index()).map_or(0.0, |r| r.shaft_rpm)
+    }
+
     /// The boat is on standard propulsion ([`Command::Propulsion`]; false: recharge mode).
     pub fn standard_propulsion(&self, id: UnitId) -> bool {
         self.rows
@@ -479,6 +521,22 @@ impl SubmarineParams {
     /// `body` ([`Depths::keel_depth`]).
     pub fn keel_depth(&self, body: &Body) -> f64 {
         self.depths.keel_depth(body.depth())
+    }
+
+    /// Rated shaft revolutions per minute of the diesels (`diesels`) or the motors: the
+    /// `.sim` `Propulsion.eng_rpm` or `E_propulsion.eng_rpm`, else the plant's flank speed
+    /// in knots × [`SUB_RPM_PER_KNOT`](crate::snapshot::SUB_RPM_PER_KNOT) (*our choice*).
+    pub fn rated_rpm(&self, diesels: bool) -> f64 {
+        let (rated, flank) = if diesels {
+            (self.ship.propulsion.rpm, self.ship.max_speed())
+        } else {
+            (self.electric.rpm, self.electric.max_speed)
+        };
+        if rated > 0.0 {
+            rated
+        } else {
+            (flank / KNOT).max(0.0) * crate::snapshot::SUB_RPM_PER_KNOT
+        }
     }
 
     /// True if the boat at `body` is on the surface (diesel propulsion).

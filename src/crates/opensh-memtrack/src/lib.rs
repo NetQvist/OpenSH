@@ -114,6 +114,22 @@ static INSTALLED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static CURRENT: Cell<u8> = const { Cell::new(0) };
+    /// Allocations (and growing reallocations) made by this thread and their bytes.
+    static MADE: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+}
+
+/// The allocations the calling thread has made so far and their bytes (reallocations
+/// count as one, with the bytes they grew by); `(0, 0)` when [`Tracking`] is not
+/// installed. Per frame: the difference of two readings (`opensh::perf`).
+pub fn thread_allocations() -> (u64, u64) {
+    MADE.try_with(Cell::get).unwrap_or((0, 0))
+}
+
+fn count_made(bytes: usize) {
+    let _ = MADE.try_with(|m| {
+        let (n, b) = m.get();
+        m.set((n + 1, b + bytes as u64));
+    });
 }
 
 /// The tag of the calling thread.
@@ -206,6 +222,14 @@ pub fn report() -> Report {
     }
 }
 
+/// Starts the peak again from the live heap now (peaks per phase, `opensh::bench`).
+pub fn reset_peak() {
+    PEAK.store(
+        TOTAL.load(Ordering::Relaxed).max(0) as usize,
+        Ordering::Relaxed,
+    );
+}
+
 /// A counting allocator over the system's: every block carries its tag in a small header
 /// so its bytes leave the same tag's counter when it is freed. Overhead: one header of at
 /// least 8 bytes per block (the block's alignment when larger), not counted in reports.
@@ -249,6 +273,7 @@ unsafe impl GlobalAlloc for Tracking {
         unsafe { user.sub(1).write(tag) };
         INSTALLED.store(true, Ordering::Relaxed);
         charge(tag, layout.size() as isize);
+        count_made(layout.size());
         user
     }
 
@@ -283,6 +308,7 @@ unsafe impl GlobalAlloc for Tracking {
             return base;
         }
         charge(tag, new_size as isize - layout.size() as isize);
+        count_made(new_size.saturating_sub(layout.size()));
         // SAFETY: `base` is valid for `new_size + head` bytes.
         unsafe { base.add(head) }
     }

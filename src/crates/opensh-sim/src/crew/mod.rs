@@ -457,14 +457,31 @@ pub enum CrewRefusal {
     BuryWhileSubmerged,
     /// The place cannot be reached (399; the boat has no such compartment, or no such man).
     NotAccessible,
-    /// No officer at the helm (4970): a helm order while the chief engineer is off his
-    /// post ([`posts`]).
-    NoHelmsman,
+    /// An extra order while its man is off his post ([`posts`]): the post's own line,
+    /// 4970–4975 (helm, charts, weapon officer, radioman, sound station, watch officer).
+    PostEmpty(Post),
+    /// Recharge mode ordered submerged without the snorkel ("We have to surface, sir!",
+    /// 4408; [`posts`]).
+    RechargeSubmerged,
+    /// The snorkel ordered on a boat without one, or raised too deep ("Snorkel not
+    /// available!", 4417; [`posts`]).
+    SnorkelNotAvailable,
     /// Too few men at the deck gun (647): fire at will with the deck gun not
     /// crewed ([`posts`]).
     DeckGunNotCrewed,
     /// The flak not manned (655): fire at will with the flak not crewed ([`posts`]).
     FlakNotActive,
+    /// Too few men at the flak to work it (661): fire at will with men at the flak but
+    /// not enough ([`posts`]; the observer, 2026-12-14).
+    FlakCrewShort,
+    /// A deck-gun order on a boat without a deck gun ("No deck gun available!", 4522; the
+    /// observer, 2026-12-14).
+    NoDeckGun,
+    /// A flak order on a boat without flak ("No flak gun available!", 4523).
+    NoFlakGun,
+    /// An active-sonar order on a boat without one ("Sonar is off!", 4909; the observer,
+    /// 2026-12-14: his best match).
+    SonarOff,
     /// Too deep to launch (4527): a shot or a tube door opened with the keel
     /// below the boat's `TorpLaunchMaxDepth` (`weapons`; the observer, 2026-12-13,
     /// screenshot).

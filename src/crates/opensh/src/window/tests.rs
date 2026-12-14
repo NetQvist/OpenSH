@@ -109,6 +109,7 @@ pub(in crate::window) mod mission_reset_tests {
         };
         Some(Shell {
             size: PhysicalSize::new(args.width, args.height),
+            quiet: true,
             args,
             renderer,
             vfs,
@@ -141,6 +142,7 @@ pub(in crate::window) mod mission_reset_tests {
             frame_interval: None,
             next_frame: None,
             mod_options: profile.mod_options_page(),
+            bench: None,
         })
     }
 

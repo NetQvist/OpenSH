@@ -175,13 +175,20 @@ pub struct TorpedoParams {
     pub surface_wake: Option<SurfaceWake>,
 }
 
-/// A torpedo's surface wake strip from the data (`ShipWake` of its library model).
+/// A torpedo's surface wake strip from the data (`ShipWake` of its library model; the
+/// data's lengths and speeds in units of `opensh_core::units::WAKE_DATA_UNIT`, here
+/// metres and metres a second).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SurfaceWake {
     /// Half width at its start (m; `StartParameters.RightVertex.StartPosition[0]`).
     pub half_width: f64,
     /// Seconds the strip lasts (`TotalWakeTime`).
     pub time: f64,
+    /// Speeds (m/s) of no and of full opacity (`GlobalTransparency`), if given.
+    pub opacity: Option<[f64; 2]>,
+    /// The running depths (m) at which it is laid (`Height.MinHeight` … `MaxHeight`, read
+    /// as the depth of the strip's node), if given.
+    pub depths: Option<[f64; 2]>,
 }
 
 impl Default for TorpedoParams {

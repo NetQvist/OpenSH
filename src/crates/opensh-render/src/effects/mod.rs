@@ -20,6 +20,8 @@ pub(crate) mod spray;
 pub(crate) mod sprites;
 pub(crate) mod wake;
 
+pub use wake::WakeFoamLayers;
+
 use glam::{Vec2, Vec3};
 
 use crate::refill;
@@ -39,6 +41,8 @@ pub enum EffectSprite {
     Bubbles,
     /// Hot glow of muzzle flashes, tracers and sparks ("Gunfire and air combat").
     Glow,
+    /// Bitmap `i` (0 … 2) of the data's propeller wash ([`crate::PropWash`]).
+    Wash(u8),
 }
 
 impl EffectSprite {
@@ -49,6 +53,7 @@ impl EffectSprite {
             Self::Flame => sprites::SpriteLayer::Flame as u32,
             Self::Bubbles => sprites::SpriteLayer::Bubble as u32,
             Self::Glow => sprites::SpriteLayer::Glow as u32,
+            Self::Wash(i) => sprites::SpriteLayer::wash(usize::from(i)) as u32,
         }
     }
 }
@@ -132,7 +137,7 @@ pub enum WakeKind {
     },
 }
 
-/// A torpedo's thin white surface strip (the data's wake strip of its model): a line of
+/// A torpedo's white surface strip (the data's wake strip of its model): a line of
 /// `half_width` metres each side from its tail, gone after `time` seconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WakeStrip {
@@ -140,23 +145,24 @@ pub struct WakeStrip {
     pub half_width: f32,
     /// Seconds the strip lasts.
     pub time: f32,
+    /// Speeds (m/s) of no and of full opacity (`GlobalTransparency`), if the data has them.
+    pub opacity: Option<[f32; 2]>,
 }
 
 /// A surface hull's wake strip from its class's data (`ShipWake` of the unit's `.val`,
 /// `notes/formats/val.md`): what sizes and times its foam band and trail
-/// (`documentation/rendering/effects/wakes.md`, "Wakes").
+/// (`documentation/rendering/effects/wakes.md`, "Wakes"). The data's lengths and speeds
+/// are in units of 10 m and 10 m/s (`opensh_app::wake_strip::DATA_UNIT`); these are
+/// metres and metres a second.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HullStrip {
     /// Seconds the white strip lasts (`TotalWakeTime`).
     pub time: f32,
     /// Half width at the strip's start (m; `StartParameters.RightVertex.StartPosition[0]`).
     pub half_width: f32,
-    /// Speeds of no and of full opacity as shares of `max_speed`
-    /// (`GlobalTransparency.MinOpacitySpeed`, `FullOpacitySpeed`; our reading of their
-    /// unit), if the data has them.
+    /// Speeds (m/s) of no and of full opacity (`GlobalTransparency.MinOpacitySpeed`,
+    /// `FullOpacitySpeed`), if the data has them.
     pub opacity: Option<[f32; 2]>,
-    /// The class's flank speed (m/s); 0 = unknown (the opacity then follows the speed alone).
-    pub max_speed: f32,
 }
 
 /// A surface hull's bow spray from its class's data: the spray generators at its stem (the
@@ -171,6 +177,12 @@ pub struct BowSpray {
     pub life: f32,
     /// Particles a second they throw together (their `Creation.Rate`).
     pub rate: f32,
+    /// Speeds (m/s) from which they throw and where they are full
+    /// (`FastGenSpeedControl.Min`, `Max`); `None`: the renderer's own ramp.
+    pub speeds: Option<[f32; 2]>,
+    /// Scales of opacity, life and size at the low speed, growing to 1 at the full one
+    /// (`FastGenSpeedControl.MinParameters`).
+    pub low: [f32; 3],
 }
 
 /// A short-lived event at a point.
@@ -565,7 +577,6 @@ impl EffectsState {
                 && w.hull_strip.is_none_or(|s| {
                     s.time.is_finite()
                         && s.half_width.is_finite()
-                        && s.max_speed.is_finite()
                         && s.opacity
                             .is_none_or(|o| o[0].is_finite() && o[1].is_finite())
                 })

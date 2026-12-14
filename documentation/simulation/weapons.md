@@ -46,7 +46,7 @@ reload takes
 slower the more men are short (`crew::under_manned_reload_speed`, *our choice*: the data
 gives no minimum crew for a reload, and the stock Type IIA starts its careers with 5 men,
 effect 6.0, in its 11-place bow room against `Interval1` 6.1, so it reloads at 0.33); an
-empty room does not reload. So the stock medium boat reloads a tube in 120 s at a Normal crew with the
+empty room does not reload, nor does any room while rigged for silent running (stock manual; `weapons::reload_rates`). So the stock medium boat reloads a tube in 120 s at a Normal crew with the
 switch off (*observation*, `notes/observed/combat/sinking.md`: two tubes fired together reported
 ready after about 2 and 4 min; the anchor) and in about 8 min fresh, 12 min Normal, 24 min
 Minimal with it on (observed in play: fresh about 8 min, a tired room about

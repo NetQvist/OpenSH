@@ -10,6 +10,8 @@
 //! ```
 //!
 //! `--render` writes the mix to a WAV file instead of the device (never into a data root).
+//! Quiet mode (`OPENSH_QUIET=1` or `--quiet`) plays to the null output: the mixer runs in
+//! real time, nothing reaches the speakers.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,6 +53,9 @@ struct Args {
     /// Decode every table sound once and report timings and memory.
     #[arg(long)]
     decode_all: bool,
+    /// Quiet mode (also `OPENSH_QUIET=1`): play to the null output, no device.
+    #[arg(long)]
+    quiet: bool,
 }
 
 fn main() -> Result<()> {
@@ -283,6 +288,18 @@ fn play(bank: &Arc<SoundBank>, args: &Args) -> Result<()> {
         std::fs::write(out, encode_wav(&pcm))
             .with_context(|| format!("write {}", out.display()))?;
         println!("wrote {}", out.display());
+        return Ok(());
+    }
+
+    if args.quiet || opensh_core::quiet::from_env() {
+        eprintln!("audio output: null (quiet mode; no sound device opened)");
+        let mut audio = Audio::null(bank.clone(), MixerSettings::default());
+        let id = start(&mut audio, args, &label, params)?;
+        let t0 = Instant::now();
+        while t0.elapsed().as_secs_f32() < seconds && audio.is_playing(id) {
+            std::thread::sleep(Duration::from_millis(20));
+            audio.update(0.02);
+        }
         return Ok(());
     }
 

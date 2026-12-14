@@ -19,7 +19,7 @@
 //! therefore the mask's coastline (OpenSH choice for the shape across the coast; the data
 //! says only where the coast is).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3};
@@ -233,6 +233,25 @@ pub fn select_tiles(eye: DVec3, s: &LodSettings) -> Vec<TileKey> {
             .then(a.cmp(b))
     });
     out
+}
+
+/// Keeps the tiles none of whose ancestors is in `covers` (a tile is not its own
+/// ancestor); the order is kept. A walk up each tile's ancestors (a few levels) instead of
+/// testing every pair.
+pub fn drop_covered(keys: &mut Vec<TileKey>, covers: &HashSet<TileKey>) {
+    let Some(top) = covers.iter().map(|c| c.level).max() else {
+        return;
+    };
+    keys.retain(|k| {
+        let mut a = *k;
+        while a.level < top {
+            a = a.parent();
+            if covers.contains(&a) {
+                return false;
+            }
+        }
+        true
+    });
 }
 
 /// Where cells come from: the database through a cache, or (tests) a fixed set.
@@ -610,6 +629,39 @@ mod tests {
         // Neighbours differ by at most one level along the eye's row.
         let high = select_tiles(DVec3::new(eye.x, 30_000.0, eye.z), &s);
         assert!(high.iter().map(|t| t.level).min() > Some(0));
+        // Finest first, then nearest.
+        let p = DVec2::new(eye.x, eye.z);
+        assert!(
+            tiles
+                .windows(2)
+                .all(|w| (w[0].level, w[0].distance(&s, p)) <= (w[1].level, w[1].distance(&s, p)))
+        );
+    }
+
+    #[test]
+    fn dropping_covered_tiles_matches_the_pairwise_test() {
+        // Tiles of several levels round the origin, negative coordinates included, and
+        // covers among them (ancestors of some, unrelated others).
+        let mut keys = Vec::new();
+        for level in 0..4u8 {
+            for x in -5..5 {
+                for z in -4..4 {
+                    if (x * 7 + z * 3 + i32::from(level)) % 3 == 0 {
+                        keys.push(TileKey { level, x, z });
+                    }
+                }
+            }
+        }
+        let covers: HashSet<TileKey> = keys.iter().copied().filter(|k| k.x % 2 == 0).collect();
+        let pairwise: Vec<TileKey> = keys
+            .iter()
+            .copied()
+            .filter(|k| !covers.iter().any(|c| c != k && k.within(c)))
+            .collect();
+        let mut fast = keys.clone();
+        drop_covered(&mut fast, &covers);
+        assert_eq!(fast, pairwise);
+        assert!(fast.len() < keys.len() && !fast.is_empty());
     }
 
     /// A cell with land west of the middle column and relief rising eastwards inland.

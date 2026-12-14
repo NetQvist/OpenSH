@@ -87,6 +87,10 @@ pub enum Command {
         /// Direction of the beam.
         bearing: f64,
     },
+    /// One sounding of the echo sounder (the navigator's "Depth under keel"): it pings,
+    /// and the ping betrays the boat to the hydrophones in hearing range (the stock manual,
+    /// p. 31); every boat has one.
+    EchoSounding,
     /// A crew order on the crew page (man a compartment, send men to rest, move men);
     /// a refusal is kept in the crew's `last_refusal()` (`crew`).
     Crew(crate::crew::CrewCommand),

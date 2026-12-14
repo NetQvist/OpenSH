@@ -40,6 +40,8 @@ pub use audio::{Audio, PlayParams, StreamInfo, StreamParams};
 pub use bank::{Bus, MemoryFiles, SoundBank, SoundDef, SoundFiles, SoundId};
 #[cfg(feature = "device")]
 pub use device::DeviceOutput;
+#[cfg(feature = "device")]
+pub use device::cost as device_cost;
 pub use error::AudioError;
 pub use mixer::{Environment, Mixer, MixerSettings, VoiceId};
 pub use pcm::PcmBuffer;

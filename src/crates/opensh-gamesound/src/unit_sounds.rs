@@ -100,6 +100,11 @@ pub struct UnitSounds {
     pub sources: Vec<SoundSource>,
     /// `ShipSound.StdByMaxRpm` (Likely the engine's idle share of full revolutions).
     pub standby_rpm: Option<f32>,
+    /// `ShipSound.LodDistance` (metres; stock ships 30): nearer the ship's separate engine,
+    /// propeller and wake sources play, farther its combined `_mix` source (the observer,
+    /// 2026-12-14: ship engines switch from the close-up to the distant sound at about
+    /// 30 m).
+    pub lod_distance: Option<f32>,
 }
 
 fn f(v: Option<&Value>) -> Option<f32> {
@@ -112,6 +117,7 @@ pub fn parse_dsd(bytes: &[u8]) -> Result<UnitSounds, opensh_formats::FormatError
     let mut sources: Vec<(String, String, ObjectId)> = Vec::new();
     let mut gains: Vec<(String, ChannelGains)> = Vec::new();
     let mut standby_rpm = None;
+    let mut lod_distance = None;
     for c in &scene.controllers {
         let Ok(body) = controllers::decode(c) else {
             continue;
@@ -149,7 +155,10 @@ pub fn parse_dsd(bytes: &[u8]) -> Result<UnitSounds, opensh_formats::FormatError
                     ));
                 }
             }
-            "ShipSound" => standby_rpm = f(tree.get("StdByMaxRpm")).filter(|v| *v > 0.0),
+            "ShipSound" => {
+                standby_rpm = f(tree.get("StdByMaxRpm")).filter(|v| *v > 0.0);
+                lod_distance = f(tree.get("LodDistance")).filter(|v| *v > 0.0);
+            }
             _ => {}
         }
     }
@@ -172,6 +181,7 @@ pub fn parse_dsd(bytes: &[u8]) -> Result<UnitSounds, opensh_formats::FormatError
     Ok(UnitSounds {
         sources,
         standby_rpm,
+        lod_distance,
     })
 }
 
@@ -229,6 +239,45 @@ pub fn fallback_class(category: ShipCategory, length: f64) -> &'static str {
     }
 }
 
+/// Which distance band a ship's loop sounds in ([`UnitSounds::lod_distance`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lod {
+    /// At any distance (no band: the own boat, torpedoes, a model without `_mix` or
+    /// `LodDistance`).
+    Any,
+    /// Nearer than the distance: the separate sources.
+    Near,
+    /// At the distance and farther: the combined `_mix` source.
+    Far,
+}
+
+/// Share of the LOD distance by which a sounding loop may stray into the other band before
+/// it hands over (*ours*: no flapping at the line).
+pub const LOD_HYSTERESIS: f32 = 0.1;
+
+impl Lod {
+    /// The band of a source `name` of a model with LOD distance `lod` and a `_mix` source
+    /// (`has_mix`).
+    pub fn of(name: &str, lod: Option<f32>, has_mix: bool) -> Self {
+        match (lod, has_mix) {
+            (Some(_), true) if LoopKind::of(name) == LoopKind::Mix => Self::Far,
+            (Some(_), true) => Self::Near,
+            _ => Self::Any,
+        }
+    }
+
+    /// Whether a loop of this band sounds at `distance` from a model with LOD distance
+    /// `lod`; `sounding`: it sounds now (it keeps sounding a little past the line).
+    pub fn sounds(self, distance: f32, lod: f32, sounding: bool) -> bool {
+        let slack = if sounding { LOD_HYSTERESIS * lod } else { 0.0 };
+        match self {
+            Self::Any => true,
+            Self::Near => distance < lod + slack,
+            Self::Far => distance >= lod - slack,
+        }
+    }
+}
+
 /// What a looping unit channel follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoopKind {
@@ -238,6 +287,9 @@ pub enum LoopKind {
     Propeller,
     /// Wake: volume follows the speed (surface only).
     Wake,
+    /// A ship's combined distant sound (`_mix`): pitch and volume follow the revolutions
+    /// like the engine's.
+    Mix,
     /// Anything else: constant.
     Other,
 }
@@ -246,7 +298,12 @@ impl LoopKind {
     /// From a sound-table record name.
     pub fn of(name: &str) -> Self {
         let last = name.rsplit('.').next().unwrap_or(name).to_ascii_lowercase();
-        if last.contains("engine") || last.starts_with("diesel") || last.starts_with("electric") {
+        if last.contains("_mix") {
+            Self::Mix
+        } else if last.contains("engine")
+            || last.starts_with("diesel")
+            || last.starts_with("electric")
+        {
             Self::Engine
         } else if last.contains("propeller") {
             Self::Propeller
@@ -294,6 +351,22 @@ mod tests {
         assert_eq!(LoopKind::of("Ship.Cargo.Propeller"), LoopKind::Propeller);
         assert_eq!(LoopKind::of("Submarine.Shipwake"), LoopKind::Wake);
         assert_eq!(LoopKind::of("Submarine.WaveLap"), LoopKind::Other);
+        assert_eq!(LoopKind::of("Ship.Cargo._mix"), LoopKind::Mix);
+    }
+
+    #[test]
+    fn near_sources_inside_the_lod_distance_the_mix_beyond() {
+        let lod = Some(30.0);
+        assert_eq!(Lod::of("Ship.Cargo._mix", lod, true), Lod::Far);
+        assert_eq!(Lod::of("Ship.Cargo.Engine", lod, true), Lod::Near);
+        assert_eq!(Lod::of("Ship.Cargo.Engine", None, true), Lod::Any);
+        assert_eq!(Lod::of("Ship.Cargo.Engine", lod, false), Lod::Any);
+        assert!(Lod::Near.sounds(29.0, 30.0, false) && !Lod::Near.sounds(31.0, 30.0, false));
+        assert!(!Lod::Far.sounds(29.0, 30.0, false) && Lod::Far.sounds(30.0, 30.0, false));
+        // A sounding loop keeps going a little past the line.
+        assert!(Lod::Near.sounds(32.0, 30.0, true) && !Lod::Near.sounds(34.0, 30.0, true));
+        assert!(Lod::Far.sounds(28.0, 30.0, true) && !Lod::Far.sounds(26.0, 30.0, true));
+        assert!(Lod::Any.sounds(1.0e4, 30.0, false));
     }
 
     #[test]

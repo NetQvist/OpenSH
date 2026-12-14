@@ -193,8 +193,14 @@ pub mod id {
     pub const WATCH_AND_GUNS: u32 = 507;
     /// Crew refusal: bridge or guns manned while submerged.
     pub const OUTSIDE_SUBMERGED: u32 = 715;
-    /// Crew refusal: no officer at the helm (GWX words it as an unmanned station).
+    /// Crew refusal: no officer at the helm (GWX words it as an unmanned station); the
+    /// next five the other posts' (charts, weapon officer, radioman, sound station, watch
+    /// officer), [`post_refusal`](super::post_refusal).
     pub const NO_HELMSMAN: u32 = 4970;
+    /// The chief engineer: recharge mode ordered submerged ("We have to surface, sir!").
+    pub const MUST_SURFACE: u32 = 4408;
+    /// The chief engineer: the snorkel ordered without one or too deep.
+    pub const SNORKEL_NOT_AVAILABLE: u32 = 4417;
     /// Too deep to launch (4510 is the voiced line's text, not shown).
     pub const TOO_DEEP_TO_LAUNCH: u32 = 4527;
     /// A tube's door opening (tube number; all sets).
@@ -203,6 +209,12 @@ pub mod id {
     pub const CLOSING_TUBE: u32 = 4529;
     /// Too few men in a named gun room.
     pub const NOT_ENOUGH_CREW_ON: u32 = 647;
+    /// Too few men at the flak to work it.
+    pub const FLAK_CREW_SHORT: u32 = 661;
+    /// A deck-gun order without a deck gun (+1: a flak order without flak).
+    pub const NO_DECK_GUN: u32 = 4522;
+    /// The sound man: an active-sonar order without one.
+    pub const SONAR_OFF: u32 = 4909;
     /// A named gun not manned.
     pub const NOT_ACTIVE: u32 = 655;
     /// The gun rooms' names in the reports, deck gun and flak (+0, +1).
@@ -260,8 +272,6 @@ pub mod own {
     pub const TORPEDO_UNDER_KEEL: u32 = 90001;
     /// A torpedo runs in circles.
     pub const TORPEDO_CIRCLING: u32 = 90002;
-    /// The deck cleared before a dive (seconds).
-    pub const DECK_CLEARING: u32 = 90003;
     /// The radar warning line (4817's text) growing stronger.
     pub const RADAR_STRONGER: u32 = 90004;
     /// The boat touched a mine.
@@ -551,8 +561,14 @@ impl Messages {
             CrewRefusal::WatchAndGuns => id::WATCH_AND_GUNS,
             CrewRefusal::BuryWhileSubmerged => id::BURY_SUBMERGED,
             CrewRefusal::NotAccessible => id::NOT_ACCESSIBLE,
-            CrewRefusal::NoHelmsman => id::NO_HELMSMAN,
+            CrewRefusal::PostEmpty(p) => post_refusal(p),
+            CrewRefusal::RechargeSubmerged => id::MUST_SURFACE,
+            CrewRefusal::SnorkelNotAvailable => id::SNORKEL_NOT_AVAILABLE,
             CrewRefusal::TooDeepToLaunch => id::TOO_DEEP_TO_LAUNCH,
+            CrewRefusal::FlakCrewShort => id::FLAK_CREW_SHORT,
+            CrewRefusal::NoDeckGun => id::NO_DECK_GUN,
+            CrewRefusal::NoFlakGun => id::NO_DECK_GUN + 1,
+            CrewRefusal::SonarOff => id::SONAR_OFF,
             CrewRefusal::ShallowCrashDive { under_keel } => {
                 return self.line(id::DEPTH_UNDER_KEEL, &[&under_keel.to_string()]);
             }
@@ -573,6 +589,22 @@ impl Messages {
     pub fn flooding_state(&self, level: FloodLevel) -> &str {
         self.text(id::FLOODING_STATES + level as u32)
     }
+}
+
+/// The line of a post's man missing (strings 4970–4975, one per post: helm, charts,
+/// weapon officer, radioman, sound station, watch officer; the observer, 2026-12-14: each
+/// post its matching line).
+pub fn post_refusal(post: opensh_sim::crew::Post) -> u32 {
+    use opensh_sim::crew::Post;
+    id::NO_HELMSMAN
+        + match post {
+            Post::Helm => 0,
+            Post::Navigation => 1,
+            Post::Weapons => 2,
+            Post::Radio => 3,
+            Post::Sonar => 4,
+            Post::Watch => 5,
+        }
 }
 
 /// The slot of a range class in the data's three-word lists.

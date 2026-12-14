@@ -149,13 +149,15 @@ view are left out before they are lit, see "Lighting"):
   across the quad, `v` along it. An optional edge-on fade (`Particle::edge_fade`, the
   instance's `streak.w`) lowers the opacity as θ falls below about 35° (not used by
   tracers).
-- Sprites: six procedural 128² layers (puff, spray, flame, bubbles, glow, droplet streak: thin opaque filaments and fine drops in a slim ellipse, drawn stretched along a velocity) with mips,
+- Sprites: nine procedural 128² layers (puff, spray, flame, bubbles, glow, droplet streak: thin opaque filaments and fine drops in a slim ellipse, drawn stretched along a velocity; three propeller wash layers, bubbles until the data's textures replace them) with mips,
   made at start-up; each can be replaced by data textures
   (`set_effect_sprite`, e.g. the data's shell splash for spray), each drawn by its
   generator's `Blending` (`opensh_app::sinking::data_sprites`: 0 → `SpriteAlpha::Alpha`,
   the texture's alpha is the coverage; 1 → `SpriteAlpha::Luminance`, additive, brightness
-  is the coverage; `notes/formats/controllers/README.md`). The bubble sprite (propeller wash,
-  blasts, torpedo and sinking bubbles) is the particle library's bubble texture; a 32-bit
+  is the coverage; `notes/formats/controllers/README.md`). The bubble sprite (blasts,
+  torpedo and sinking bubbles, the propeller wash without its generator) is the particle
+  library's bubble texture, the propeller wash's three layers its generator's bitmaps
+  (`documentation/rendering/propeller-wash.md`); a 32-bit
   TGA keeps its fourth byte as alpha even when its header declares none
   (`notes/formats/tga.md`, "Alpha bits"; one mod pack's bubble texture is such a file and
   drew as squares before).

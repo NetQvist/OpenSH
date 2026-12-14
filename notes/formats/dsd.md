@@ -71,7 +71,7 @@ No properties (3 bodies).
 
 #### `ShipSound`
 
-`StdByMaxRpm` (0.5..0.8), `LodDistance` (25..100). Ship engine-sound parameters (names, Likely).
+`StdByMaxRpm` (0.5..0.8), `LodDistance` (25..100; stock ship models 30). Ship engine-sound parameters (names, Likely). `LodDistance`: nearer than it the ship's separate engine, propeller and wake sources, farther its `_mix` source (Likely; agrees with the observer's account, `notes/observed/presentation/ambience-music-speech.md`).
 
 406 bodies.
 
@@ -92,7 +92,7 @@ No properties (3 bodies).
 
 #### `SoundPlaylist`
 
-Older playlist: `Name`, `Identifier`, `PlayMode` (0/2), `Preload`, `Delay`, `RandomDelay` (0/10), `Sounds` list. 12 of 16 bodies target room boxes.
+Older playlist: `Name`, `Identifier`, `PlayMode` (0/2), `Preload`, `Delay`, `RandomDelay` (0/10), `Sounds` list. 12 of 16 bodies target room boxes. The four interiors' command-room files (`Interior/NSS_Uboat<n>/…_CR.dsd`) hold `Interior.Playlist.DepthCranks` with `Creaks_Level1..4`, `PlayMode` 0, `RandomDelay` 0 (OAE's VIIC 10): the creak files are referenced here, not in the sound table.
 
 16 bodies.
 

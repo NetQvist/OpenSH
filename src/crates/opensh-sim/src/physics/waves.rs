@@ -228,6 +228,8 @@ pub struct WaveView {
     pub pose: WavePose,
     /// Surface height above mean sea level at midship (m; 0 when not sampled).
     pub surface: f64,
+    /// Bow-up slope angle of the surface along the hull (rad; 0 when not sampled).
+    pub slope: f64,
 }
 
 /// What the three hull stations give.
@@ -315,6 +317,8 @@ pub(crate) struct WaveRow {
     /// Response states (value, rate): heave, pitch, roll.
     motion: [(f64, f64); 3],
     surface: f64,
+    /// Bow-up slope of the surface along the hull (rad), as [`WaveView::slope`].
+    slope: f64,
 }
 
 /// How a unit is treated this tick.
@@ -338,6 +342,7 @@ impl WaveRow {
                 roll: r.0.clamp(-MAX_ANGLE[1], MAX_ANGLE[1]),
             },
             surface: self.surface,
+            slope: self.slope,
         }
     }
 
@@ -406,6 +411,7 @@ impl WaveRow {
             Excitation::default()
         };
         self.surface = input.surface;
+        self.slope = input.surface_motion[1];
         let u = input.surface_motion.map(|x| x * ride.gain);
         let mut still = true;
         for (i, (x, v)) in self.motion.iter_mut().enumerate() {

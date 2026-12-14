@@ -27,10 +27,13 @@ roles Likely): every `…_trail` node (11 per set) carries the same `ParticleGen
 bubble sprites `$bubble01`, `$bubble01_alpha`, `$bubble02_alpha`, particle sizes 0.04-0.06,
 opacity 0.5, the same for steam and electric types): the underwater bubble stream. Only the
 three steam (`G7a`) models (straight, FaT, LuT) carry a `ShipWake` strip, the white line on
-the surface: start half width 0.15 m 2 m behind the origin (`StartParameters`), full opacity
-from `FullOpacitySpeed` 5, `TotalWakeTime` 5 s (stock), 7 s (OAE), 30 s (GWX), the foam
-frames `foam01..12`. The electric types have no surface strip. OpenSH reads the strip's
-half width and time per class (`opensh_sim::weapons::load_torpedo_classes`,
+the surface: start half width 0.15 at −2 along (`StartParameters`), opacity 0.2 → 5
+(`MinOpacitySpeed`, `FullOpacitySpeed`), `Height` 0 … 10, `TotalWakeTime` 5 s (stock), 7 s
+(OAE), 30 s (GWX), the foam frames `foam01..12`. In 10 m units (`notes/formats/val.md`,
+`ShipWake`, "Units and height bands", Likely): ±1.5 m, 20 m behind the origin, faint from
+2 m/s and full only at 50 m/s (a third to half as bright at the running speeds), laid with
+the torpedo 0–100 m deep, so at any running depth. The electric types have no surface
+strip. OpenSH reads the strip's half width, time, opacity speeds and depth band per class (`opensh_sim::weapons::load_torpedo_classes`,
 `TorpedoParams::surface_wake`; real-data test `real_torpedoes_classes`: on the three steam
 models only, in every set) and draws it as a thin white line over the bubble track
 (`WakeKind::Bubbles { strip }`, `documentation/rendering/effects/README.md`); the bubble track's own width

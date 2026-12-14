@@ -45,13 +45,20 @@ fn real_torpedoes_classes() {
             );
             let again = load_torpedo_class(&vfs, &c.name).expect("by name");
             assert_eq!(again.name, c.name);
-            // The surface strip: on the steam (`G7a`) models only, 0.15 m half width, the
-            // set's strip time (stock 5 s, OAE 7 s, GWX 30 s).
+            // The surface strip: on the steam (`G7a`) models only, 0.15 (1.5 m) half
+            // width, the set's strip time (stock 5 s, OAE 7 s, GWX 30 s), opacity from
+            // 0.2 to 5 (2 to 50 m/s) and laid at any depth 0 … 10 (0 to 100 m).
             let steam = c.name.to_ascii_lowercase().contains("g7a");
             match p.surface_wake {
                 Some(w) => {
                     assert!(steam, "{label} {}: a strip on a non-steam model", c.name);
-                    assert!((w.half_width - 0.15).abs() < 1e-6, "{label} {w:?}");
+                    assert!((w.half_width - 1.5).abs() < 1e-5, "{label} {w:?}");
+                    let o = w.opacity.expect("opacity speeds");
+                    assert!(
+                        (o[0] - 2.0).abs() < 1e-5 && (o[1] - 50.0).abs() < 1e-4,
+                        "{o:?}"
+                    );
+                    assert_eq!(w.depths, Some([0.0, 100.0]), "{label} {w:?}");
                     let time = match label {
                         "stock" => 5.0,
                         "oae" => 7.0,

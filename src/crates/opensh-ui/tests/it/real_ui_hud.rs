@@ -1315,3 +1315,153 @@ fn real_ui_hud_title_box_fits_its_text() {
         assert!(crew > nav, "[{label}] {crew} vs {nav}");
     });
 }
+
+/// The officers' bar with each officer selected and the pointer on his first order:
+/// crops of the bar in `tools/local/portraits/<set>-<officer>.png` (repository root).
+#[test]
+#[ignore]
+fn real_ui_hud_officer_bar_shots() {
+    let tag = std::env::var("OPENSH_SHOT_TAG").unwrap_or_default();
+    par_runs(|mut run| {
+        let m = cruising();
+        for o in [
+            Officer::ChiefEngineer,
+            Officer::Navigator,
+            Officer::Weapons,
+            Officer::Sonar,
+            Officer::Radio,
+            Officer::Watch,
+        ] {
+            run.hud.update(&run.ui, m.clone());
+            run.draw();
+            run.hud.select_officer(Some(o));
+            run.hud.update(&run.ui, m.clone());
+            run.draw();
+            // Hover the row's first visible order (the left-most).
+            let first = run
+                .hud
+                .officer_orders(&run.ui)
+                .into_iter()
+                .filter_map(|id| run.hud.item_rect(&run.ui, id))
+                .min_by(|a, b| a.x.total_cmp(&b.x));
+            if let Some(r) = first {
+                run.input(Input::PointerMoved {
+                    x: r.x + r.w * 0.5,
+                    y: r.y + r.h * 0.5,
+                });
+            }
+            run.hud.update(&run.ui, m.clone());
+            let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
+            let img = raster::rasterize(&list, &run.ui.textures, W, H, [40, 60, 72, 255]);
+            let b = run.hud.officer_button(o).expect("officer");
+            let r = run.hud.item_rect(&run.ui, b).expect("drawn");
+            // The bar: from the screen's left edge to past the portraits, 2.5 portraits up.
+            let (x0, y0) = (0u32, (r.y - r.h * 1.6).max(0.0) as u32);
+            let (x1, y1) = (((r.x + r.w * 7.0) as u32).min(W), H);
+            let (w, h) = (x1 - x0, y1 - y0);
+            let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+            for y in y0..y1 {
+                let s = ((y * W + x0) * 4) as usize;
+                pixels.extend_from_slice(&img.pixels[s..s + (w * 4) as usize]);
+            }
+            let crop = opensh_render::RgbaImage {
+                width: w,
+                height: h,
+                pixels,
+            };
+            let dir = data::repo_root().join("tools/local/portraits");
+            std::fs::create_dir_all(&dir).expect("output folder");
+            let name = format!("{}-{:?}{tag}.png", run.label, o).to_ascii_lowercase();
+            opensh_app::image_io::save_image(&dir.join(name), &crop).expect("shot");
+        }
+    });
+}
+
+/// Each officer's portrait is a cell of the data's portrait sheet (the button's lit
+/// materials, `Crop` per officer, one cell per role), and the selected officer's order
+/// buttons draw one icon cell each, unsquashed: the sonar man's three buttons (stock/OAE
+/// `Display=3` with `Crop u,v,1,1`) drew the whole order sheet into each button.
+#[test]
+#[ignore]
+fn real_ui_hud_officer_portraits_and_orders_from_the_data() {
+    use opensh_ui::draw::DrawCmd;
+    const OFFICERS: [Officer; 6] = [
+        Officer::ChiefEngineer,
+        Officer::Navigator,
+        Officer::Weapons,
+        Officer::Sonar,
+        Officer::Radio,
+        Officer::Watch,
+    ];
+    par_runs(|mut run| {
+        let label = run.label;
+        // The portrait cells from the data: one sheet, a different cell per officer.
+        let mut cells = Vec::new();
+        for o in OFFICERS {
+            let b = run.hud.officer_button(o).expect("portrait button");
+            let n = run.ui.tree.node(b).unwrap();
+            let item = &run.ui.tree.layout.items[n];
+            let lit = item.materials.get(1).and_then(Option::as_ref).expect("lit");
+            let crop = lit.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+            eprintln!("[{label}] {o:?}: {} cell u {:.3}", lit.path, crop[0]);
+            cells.push((lit.path.to_ascii_lowercase(), (crop[0] * 1000.0) as i32));
+        }
+        assert!(
+            cells.iter().all(|c| c.0 == cells[0].0),
+            "[{label}] one sheet"
+        );
+        let mut us: Vec<i32> = cells.iter().map(|c| c.1).collect();
+        us.sort_unstable();
+        us.dedup();
+        assert_eq!(us.len(), 6, "[{label}] a cell per officer {cells:?}");
+        // Drawn: each icon of the open row (and each portrait) keeps its aspect.
+        let m = cruising();
+        for o in OFFICERS {
+            run.hud.select_officer(Some(o));
+            run.hud.update(&run.ui, m.clone());
+            let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
+            let orders = run.hud.officer_orders(&run.ui);
+            let mut rects: Vec<_> = orders
+                .iter()
+                .filter_map(|&id| run.hud.item_rect(&run.ui, id).map(|r| (id, r)))
+                .collect();
+            assert!(!rects.is_empty(), "[{label}] {o:?}: no order buttons drawn");
+            let b = run.hud.officer_button(o).unwrap();
+            rects.push((b, run.hud.item_rect(&run.ui, b).unwrap()));
+            let mut pictures = 0;
+            for (id, r) in rects {
+                let inside = |d: &opensh_ui::tree::Rect| {
+                    d.x >= r.x - 0.5
+                        && d.y >= r.y - 0.5
+                        && d.x + d.w <= r.x + r.w + 0.5
+                        && d.y + d.h <= r.y + r.h + 0.5
+                        && d.w > r.w * 0.5
+                        && d.h > r.h * 0.5
+                };
+                let images: Vec<_> = list
+                    .cmds
+                    .iter()
+                    .filter_map(|c| match c {
+                        // Pictures, not the frames' and swatches' few texels.
+                        DrawCmd::Image { src, dst, .. }
+                            if inside(dst) && src.w.abs() > 8.0 && src.h.abs() > 8.0 =>
+                        {
+                            Some((*src, *dst))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                // (Hidden spare entries of a row are placed without a picture.)
+                pictures += usize::from(!images.is_empty());
+                for (src, dst) in images {
+                    let (sx, sy) = (dst.w / src.w.abs(), dst.h / src.h.abs());
+                    assert!(
+                        (sx / sy - 1.0).abs() < 0.15,
+                        "[{label}] {o:?} {id:?}: squashed {src:?} -> {dst:?}"
+                    );
+                }
+            }
+            assert!(pictures >= 3, "[{label}] {o:?}: {pictures} pictures");
+        }
+    });
+}

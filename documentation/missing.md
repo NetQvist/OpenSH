@@ -20,32 +20,20 @@ never from how the packs patch the original program.
   lengths are kept).
 - **Career between patrols, partial** (`campaign/careers.md` "Between patrols"): the dockyard,
   barracks with its awards mode, aces, transfer and captain's log work from the data with
-  guessed rules (`open-values.md`); missing: portraits of petty officers and seamen (all three
-  sets have the twelve officer faces only); not compared with the original by rendering:
+  guessed rules (`open-values.md`); petty officers and seamen have no faces in any set
+  (the twelve officer faces only): their files show the data's large figures; the
+  patrol history page has no chart in any set's layout (the patrols list, the report text
+  and the backdrop only); not compared with the original by rendering:
   the barracks of the other observed starts (VIIB 1939, IXC 1943, XXI; their crews, recruits
   and figure badges follow those pages by rule, `notes/observed/crew/crew-screen.md`), the dockyard's
   other tabs, the awards mode and the personnel files (no observations of them).
-- **Keys:** only commands OpenSH implements follow the data's table. Keyed commands
-  still without a function (all sets): `Console` (Scroll Lock: the data names only a
-  console context, nothing of what it shows), `Rise_obs_periscope` / `Lower_obs_periscope`
-  (Insert / Delete: OpenSH keeps its torpedo speed and periscope stop there); `Fire_gun`
-  (Space) and `Cam_wheel_zoom` (wheel) are done by OpenSH's own Space and wheel handling. Unkeyed ones
-  without a function: `Camera_on_unit`,
-  the replay camera and its recording (the data has the replay menus, not what a replay
-  records; `game/event-camera.md`, "Replay camera"), the museum's `Museum_camera` and the
-  network cameras and pages, the conning tower's and radio room's free cameras, `To_*`
-  (menu movement), `Cam_tight_toggle` and `Watch_view` (the data names them only); the
-  dials' value commands `Set_telegraph`, `Set_telegraph_by_off`, `Set_speed`,
-  `Set_throttle`, `Set_course`, `Set_rudder`, `Set_depth`, `Depth_changing`,
-  `Set_tgt_sel_value` and `Choose_destination_point` (they carry a value a key has not);
-  the officers' root menus `Maneuver_officer`, `Navigation_officer`, `Weapons_officer`,
-  `Watch_officer`, `Radio_operator`, `Sonar_operator` (opening a menu by key; GWX's
-  Shift+U / Ctrl+U and the packs' Shift+O / Ctrl+O give them keys the observation periscope
-  keeps) and `Report_nearest_radio_contact` (stock's string 4809 gives a
-  range in km but nothing of what counts as a radio contact, and both packs use the
-  string for another line). The officers' commands without a menu entry are done
-  (`ui/officer-orders.md`, "Commands without a menu entry"); OpenSH has no player-laid gun
-  fire, so `Gun_manual_mode` switches the crew's fire.
+- **Keys:** every command of the data's keyboard files has a function except the ones
+  `keymap::UNHANDLED` lists with their reasons (`game/controls.md`, "The rest of the key
+  table"): the multiplayer pages, the museum's and the replay camera, `Watch_view` (the data
+  names it only), the observation periscope's Insert / Delete (OpenSH's own there),
+  `Fire_gun` and `Cam_wheel_zoom` (OpenSH's Space and wheel). The console's commands are
+  OpenSH's own (the data gives its page and key only); OpenSH has no player-laid gun fire,
+  so `Gun_manual_mode` switches the crew's fire.
 - **Settings:** the particles have no motion vectors of their own (TAA counts them by a
   reactive mask instead, and motion blur does not streak them), and the sea's motion
   vectors follow the water, not its crests and glints, which TAA therefore smooths less

@@ -201,7 +201,7 @@ fn no_gunnery_in_rough_seas_or_submerged() {
     w.events.clear();
     w.run_until(60.0, |_| false);
     assert_eq!(w.count(|k| matches!(k, SimEventKind::GunFired { .. })), 0);
-    eprintln!("rounds while the deck cleared: {after_dive}");
+    eprintln!("rounds while she went under: {after_dive}");
 }
 
 #[test]

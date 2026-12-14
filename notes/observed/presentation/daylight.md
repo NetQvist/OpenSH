@@ -326,6 +326,28 @@ far sea more than fog 1. The moon: on 15 January 1941 at 22:00 our moon is 17.5 
 (waning gibbous) and above the horizon, astronomically right; the original draws no moon in
 any observed night picture (`environment.md`).
 
+### The data's sky (our renderer against the same pictures)
+
+With the sky drawn from the data (`../../formats/sky-scene.md`; renders 2026-12-14 at the
+fitted position, the model's sky before → the data's sky; original first):
+
+| Case, view north | Sky 50 px up | Sky 5 px up |
+|---|---|---|
+| Clear 00:00 | 4, 5, 6 · 8, 11, 14 → 3, 5, 8 | 0, 2, 9 · 4, 8, 12 → 1, 3, 8 |
+| Clear 03:00 | 37, 50, 63 · 40, 52, 65 → 22, 39, 57 | 35, 49, 62 · 28, 38, 47 → 18, 34, 49 |
+| Clear 12:00 | 152, 171, 189 · 182, 195, 202 → 189, 199, 207 | 185, 199, 211 · 206, 210, 213 → 201, 208, 213 |
+| Clear 21:00 | 86, 108, 120 · 84, 101, 121 → 76, 85, 90 | 40, 56, 69 · 47, 59, 74 → 43, 52, 61 |
+| Clear 22:00 | 4, 5, 6 · 8, 9, 12 → 17, 27, 34 | 0, 2, 9 · 6, 7, 10 → 8, 14, 21 |
+| Fog 1 06:00 | 145, 160, 172 · 174, 177, 181 → 154, 166, 176 | 166, 176, 187 · 173, 177, 181 → 169, 177, 184 |
+| Fog 2 noon | 153, 172, 189 · 186, 190, 193 → 160, 172, 184 | 185, 199, 211 · 186, 189, 193 → 173, 182, 191 |
+
+Closer: the clear night, fog (the sky blue above the band, not fog grey), the 21:00 sky's
+blue. Unchanged: overcast, rain and storm (the deck covers the sky). Further: 03:00 and
+04:00 darker, 22:00 still the dusk picture (tile 1) where the original is night; the
+original seems to reach its night picture sooner than our sun clock (the twilight against
+the clock above). A step to the lower key's picture instead of the blend fits 22:00 and
+19:00 but makes 03:00 black (2, 3, 4): not taken.
+
 ## Open questions
 - The mission's exact position (to settle zone time against local mean time).
 - Fog seen over a longer distance; moonlit nights; winter light; the bridge view by hour.

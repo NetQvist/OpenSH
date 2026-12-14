@@ -155,6 +155,49 @@ pub const OPTIC_FAST: f64 = 4.0;
 /// Ctrl's turn (the `_slow` commands) as a share of the plain one (*ours*).
 pub const OPTIC_SLOW: f64 = 0.2;
 
+/// The key table's commands OpenSH leaves without a function, with the reason
+/// (`documentation/game/controls.md`, "The rest of the key table"; every other command of
+/// every set's keyboard files is [`implemented`] or reaches an implemented one through the
+/// profile's aliases).
+pub const UNHANDLED: [(&str, &str); 9] = [
+    ("net_final_page", "a multiplayer page (out of scope)"),
+    ("net_spectator_page", "a multiplayer page (out of scope)"),
+    (
+        "museum_camera",
+        "the museum's own camera (context 5, Museum): the museum screen has it",
+    ),
+    (
+        "replay_camera",
+        "the replay context (9): the data has replay menus, not what a replay records",
+    ),
+    (
+        "watch_view",
+        "the data names a WATCH page (3725) and a camera dummy, nothing of what it shows",
+    ),
+    (
+        "rise_obs_periscope",
+        "Insert keeps OpenSH's torpedo speed (the observer's decision)",
+    ),
+    (
+        "lower_obs_periscope",
+        "Delete keeps OpenSH's periscope stop (the observer's decision)",
+    ),
+    (
+        "fire_gun",
+        "Space at a gun in the player's hand is OpenSH's Fire (`window/keys.rs`, the gun keys)",
+    ),
+    (
+        "cam_wheel_zoom",
+        "the wheel is OpenSH's zoom handling (`View::zoom_step`, `KeyMap::wheel_bound`)",
+    ),
+];
+
+/// The commands of a keyboard command file's text (names lower case, comments cut), as
+/// the table reads them.
+pub fn file_commands(text: &str) -> Vec<Command> {
+    parse_commands(text)
+}
+
 /// Whether OpenSH implements a command (the remapping page lists these).
 pub fn implemented(name: &str) -> bool {
     canonical(name).is_some()
@@ -286,6 +329,67 @@ pub enum KeyOp {
     /// The remote camera on the newest of the player's weapons in flight (the data's
     /// `Remote_camera`; no key in any set; `crate::remote_cam`).
     RemoteCamera,
+    /// An officer's category row opened as a click on his portrait does (`Some`: the
+    /// data's `Maneuver_officer`, `Navigation_officer`, `Weapons_officer`,
+    /// `Watch_officer`, `Radio_operator`, `Sonar_operator`) or closed (`None`: their
+    /// `_end` commands). No key in stock; the packs' keys on them go to the fittings
+    /// (the profile's aliases), and on a chord another command of the set also has they
+    /// yield to it (OAE's Shift+O, GWX's Shift+U).
+    OfficerMenu(Option<opensh_ui::hud::Officer>),
+    /// A typed value on the HUD dial whose data command (`Menu/cfg/Dials.cfg` `Cmd`) is
+    /// this one (lower case): the dials' value commands `Set_course`, `Set_depth` (and
+    /// `Depth_changing`), `Set_rudder`, `Set_speed`, `Set_telegraph_by_off` (and
+    /// `Set_telegraph`, `Set_throttle`), `Set_tgt_sel_value` (no key in any set).
+    DialEntry(&'static str),
+    /// The radio man names the nearest radio contact heard (the data's
+    /// `Report_nearest_radio_contact`, stock's "Report contacts"; no key in any set).
+    NearestRadioContact,
+    /// The ship camera on a unit: the TDC's locked target, else the external camera's
+    /// unit, else the player's boat (the data's `Camera_on_unit`; no key in any set).
+    CameraOnUnit,
+    /// The ship camera between riding with its unit's heading and holding its compass
+    /// bearing (the data's `Cam_tight_toggle`; no key in any set; *our reading*).
+    TightCamera,
+    /// The console page opened or closed (the data's `Console`, Scroll Lock).
+    Console,
+    /// The mission's debriefing page over the paused game (the data's `Final_page`, the
+    /// layout's `Page final`; no key in any set).
+    FinalPage,
+    /// A room's free camera (the data's `Radio_room_free_camera`,
+    /// `Conning_tower_free_camera`; no key in any set; Shift+F2's for the command room).
+    RoomFreeCamera(opensh_assets::interior::Room),
+}
+
+impl KeyOp {
+    /// The officer and the menu entry a keyed order stands for, where it is an officer's
+    /// order (`crate::officer_gate` refuses it as the menu's; [`KeyOp::Officer`] goes
+    /// through the menu's path itself).
+    pub fn officer_order(&self) -> Option<(opensh_ui::hud::Officer, &'static str)> {
+        use opensh_gamesound::events::StatusReport;
+        use opensh_ui::hud::Officer as O;
+        Some(match self {
+            KeyOp::Report(_) => (O::ChiefEngineer, "Fuel level"),
+            KeyOp::Propulsion(true) => (O::ChiefEngineer, "Recharge"),
+            KeyOp::Propulsion(false) => (O::ChiefEngineer, "Standard"),
+            KeyOp::DepthUnderKeel => (O::Navigator, "Depth under keel"),
+            KeyOp::ReturnToCourse => (O::Navigator, "Return to course"),
+            KeyOp::ReportWeather => (O::Navigator, "Weather"),
+            KeyOp::WeatherReport => (O::Radio, "Send weather report"),
+            KeyOp::NewGrid => (O::Radio, "Request new grid"),
+            KeyOp::NearestRadioContact => (O::Radio, "Report contacts"),
+            KeyOp::OfficerSolution | KeyOp::ComputeSolution => (O::Weapons, "Solution to target"),
+            KeyOp::IdentifyTarget => (O::Weapons, "Identify target"),
+            KeyOp::Status(StatusReport::Tubes | StatusReport::WeaponsDamage) => {
+                (O::Weapons, "Report")
+            }
+            KeyOp::Status(StatusReport::Damage) | KeyOp::NearestVisual => {
+                (O::Watch, "Nearest visual contact")
+            }
+            KeyOp::Sonar(_) => (O::Sonar, "Report"),
+            KeyOp::SonarRange(_) => (O::Sonar, "Estimate range to contact"),
+            _ => return None,
+        })
+    }
 }
 
 /// The data's gun commands `Activate_deckgun`, `Activate_flakgun`, `Activate_A01gun`,
@@ -406,6 +510,40 @@ fn op(name: &str) -> Option<KeyOp> {
         "activate_event_cam" => KeyOp::ActivateEventCam,
         "deactivate_event_cam" | "try_deactivate_event_cam" => KeyOp::DeactivateEventCam,
         "remote_camera" => KeyOp::RemoteCamera,
+        // The officers' root menus and their `_end` commands.
+        "maneuver_officer" => KeyOp::OfficerMenu(Some(Officer::ChiefEngineer)),
+        "navigation_officer" => KeyOp::OfficerMenu(Some(Officer::Navigator)),
+        "weapons_officer" => KeyOp::OfficerMenu(Some(Officer::Weapons)),
+        "watch_officer" => KeyOp::OfficerMenu(Some(Officer::Watch)),
+        "radio_operator" => KeyOp::OfficerMenu(Some(Officer::Radio)),
+        "sonar_operator" => KeyOp::OfficerMenu(Some(Officer::Sonar)),
+        "maneuver_officer_end"
+        | "navigation_officer_end"
+        | "weapons_officer_end"
+        | "watch_officer_end"
+        | "radio_operator_end"
+        | "sonar_operator_end" => KeyOp::OfficerMenu(None),
+        // The dials' value commands: a typed value on the dial that sends them.
+        "set_course" => KeyOp::DialEntry("set_course"),
+        "set_depth" | "depth_changing" => KeyOp::DialEntry("set_depth"),
+        "set_rudder" => KeyOp::DialEntry("set_rudder"),
+        "set_speed" => KeyOp::DialEntry("set_speed"),
+        "set_telegraph" | "set_throttle" | "set_telegraph_by_off" => {
+            KeyOp::DialEntry("set_telegraph_by_off")
+        }
+        "set_tgt_sel_value" => KeyOp::DialEntry("set_tgt_sel_value"),
+        "report_nearest_radio_contact" => KeyOp::NearestRadioContact,
+        "camera_on_unit" => KeyOp::CameraOnUnit,
+        "cam_tight_toggle" => KeyOp::TightCamera,
+        "console" => KeyOp::Console,
+        "final_page" => KeyOp::FinalPage,
+        "radio_room_free_camera" => KeyOp::RoomFreeCamera(opensh_assets::interior::Room::Radio),
+        "conning_tower_free_camera" => {
+            KeyOp::RoomFreeCamera(opensh_assets::interior::Room::ConningTower)
+        }
+        // The navigator's destination: the chart's course tool, as his "Plot course"
+        // (*ours*: the data names the command only).
+        "choose_destination_point" => KeyOp::Officer(Officer::Navigator, "Plot course"),
         "sonar_rotate_left" => {
             KeyOp::Hydrophone(HydrophoneTurn::Bearing(-crate::hydrophone::TURN_STEP_DEG))
         }
@@ -1250,8 +1388,12 @@ impl KeyMap {
                 moved.push(k);
             }
             for &b in &c.keys {
-                // The set's own commands win over OpenSH's on the same chord.
-                let own = matches!(resolved, Resolved::Op(KeyOp::Report(_)));
+                // The set's own commands win over OpenSH's on the same chord, and over
+                // the officers' root menus (the packs give them chords of other commands).
+                let own = matches!(
+                    resolved,
+                    Resolved::Op(KeyOp::Report(_) | KeyOp::OfficerMenu(_))
+                );
                 match b.mouse {
                     Some(m) => {
                         let old = map.mouse_bound.get(&(b.chord, m));

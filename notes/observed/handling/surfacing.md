@@ -34,7 +34,8 @@ gauge read 12, 11, 8, 7, 6, 6, 6 m at 0, 10, 20, 30, 40, 50 and 60 s.
 ## OpenSH use
 `src/crates/opensh-sim/src/physics/vertical.rs` (`EXHAUST_FLOAT`, `EXHAUST_RISE`,
 `EXHAUST_EASE`, `exhaust_rate`), `physics/vertical_step.rs` (the exhaust alongside the HP
-air once the deck is out), `physics/dive.rs` (`RESTART_DIP`); test
+air once the deck is out), `physics/dive.rs` (`step_changeover`: the diesels back once she
+counts as fully surfaced); test
 `surfacing_back_at_trim_within_forty_seconds`
 (`src/crates/opensh-sim/tests/it/physics.rs`); `documentation/simulation/depth.md`,
 "Ballast".

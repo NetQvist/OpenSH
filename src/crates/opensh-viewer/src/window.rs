@@ -31,7 +31,7 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{
     DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent,
 };
-use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
@@ -240,6 +240,11 @@ struct App {
     last_view: Option<(Camera, Lighting, ExposureSettings)>,
     frames: u32,
     exit_after: Option<u32>,
+    /// Quiet mode (`opensh_core::quiet`): invisible window, no cursor grab.
+    quiet: bool,
+    /// Quiet mode: another frame is wanted. An invisible window gets no redraw events
+    /// (Windows sends no paint message to it), so `about_to_wait` draws instead.
+    quiet_more: bool,
     error: Option<anyhow::Error>,
 }
 
@@ -254,7 +259,9 @@ impl App {
             event_loop.create_window(
                 Window::default_attributes()
                     .with_title("OpenSH viewer")
-                    .with_inner_size(self.initial_size),
+                    .with_inner_size(self.initial_size)
+                    .with_visible(!self.quiet)
+                    .with_active(!self.quiet),
             )?,
         );
         let size = window.inner_size();
@@ -284,7 +291,11 @@ impl App {
         self.ui.anim = self.anim.as_ref().map(Animator::describe);
         self.ui.exposure = describe_exposure(&self.renderer.exposure_settings());
         self.ui.dirty = true;
-        eprintln!("press F1 in the window for the list of controls");
+        if self.quiet {
+            eprintln!("quiet mode: the window is invisible");
+        } else {
+            eprintln!("press F1 in the window for the list of controls");
+        }
         Ok(())
     }
 
@@ -296,6 +307,9 @@ impl App {
             return;
         }
         self.input.looking = on;
+        if self.quiet {
+            return;
+        }
         let w = &run.window;
         if on {
             // Locked is best (raw deltas, cursor stays put); Confined is the fallback.
@@ -845,6 +859,19 @@ impl ApplicationHandler<Loaded> for App {
 
     fn user_event(&mut self, _: &ActiveEventLoop, done: Loaded) {
         self.loaded(done);
+        self.quiet_more = true;
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.quiet {
+            return;
+        }
+        if std::mem::take(&mut self.quiet_more) {
+            event_loop.set_control_flow(ControlFlow::Poll);
+            self.redraw_requested(event_loop);
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+        }
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
@@ -854,8 +881,7 @@ impl ApplicationHandler<Loaded> for App {
             && let Some(run) = self.running.as_mut()
             && run.mode == Mode::Fly
         {
-            run.fly
-                .look(-dx as f32 * LOOK_SPEED, -dy as f32 * LOOK_SPEED);
+            run.fly.drag(dx as f32, dy as f32, LOOK_SPEED);
             run.window.request_redraw();
         }
     }
@@ -896,7 +922,7 @@ impl ApplicationHandler<Loaded> for App {
                 {
                     let dx = (position.x - last.x) as f32;
                     let dy = (position.y - last.y) as f32;
-                    run.orbit.rotate(-dx * DRAG_SPEED, dy * DRAG_SPEED);
+                    run.orbit.drag(dx, dy, DRAG_SPEED);
                     run.window.request_redraw();
                 }
                 self.input.last_cursor = Some(position);
@@ -1002,6 +1028,7 @@ impl App {
         };
         if more {
             run.window.request_redraw();
+            self.quiet_more = true;
         } else {
             self.input.last_step = None;
         }
@@ -1078,6 +1105,8 @@ pub fn run(
         last_view: None,
         frames: 0,
         exit_after: args.exit_after_frames,
+        quiet: args.quiet || opensh_core::quiet::from_env(),
+        quiet_more: true,
         error: None,
     };
     event_loop.run_app(&mut app)?;

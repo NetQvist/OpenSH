@@ -99,8 +99,6 @@ impl Report {
                     SolutionLine::Cannot { aft } => text::CANNOT_COMPUTE + u32::from(aft),
                 })
                 .into(),
-            // OpenSH's own line: the data has no report for clearing the deck before a dive.
-            Self::DeckClearing(s) => m.line(own::DECK_CLEARING, &[&s.to_string()]),
             Self::DeckWork(w) => m
                 .text(match w {
                     DeckWork::Reloading => id::DECK_RELOADING,

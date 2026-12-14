@@ -408,6 +408,33 @@ fn call_help(
     });
 }
 
+/// A sighting of a hostile submarine at `position` by another unit of side `side` (an
+/// aircraft, `air`): the side's escorts on patrol within `range` of it, with no alarm
+/// waiting, get it as a datum and investigate it as they do a torpedoed ship's
+/// (`Investigate`). Returns how many were told.
+pub(crate) fn report_sighting(
+    state: &mut SimState,
+    side: crate::state::Side,
+    position: DVec3,
+    range: f64,
+) -> usize {
+    let mut told = 0;
+    for i in 0..state.units.len() {
+        if state.units[i].side != side || !is_escort(state, i) {
+            continue;
+        }
+        let r = &state.asw.rows[i];
+        if r.mode != EscortMode::Patrol || r.alarm.is_some() {
+            continue;
+        }
+        if horizontal_hypot(state.bodies[i].position - position) <= range {
+            state.asw.rows[i].alarm = Some(flat(position));
+            told += 1;
+        }
+    }
+    told
+}
+
 /// Escorts near a torpedoed ship of their side get a datum (this tick's hits); at night
 /// under the Raspberry doctrine the torpedoed ship's convoy escorts fire star shells
 /// outward.

@@ -1,10 +1,12 @@
 //! The game's visual effects (`documentation/game/README.md`, "Effects"): what the simulation
 //! reports becomes `opensh_render::effects` input every frame.
 //!
-//! - Wakes: ships, a surfaced boat (Kelvin waves, bow wave, foam trail), a boat at shallow
-//!   depth (a fainter submerged wake, none below [`SUBMERGED_WAKE_DEPTH`]), each boat's
-//!   masts while their heads are above the water (a narrow feather each), torpedoes (a bubble
-//!   track: steam types visible, electric faint). Each unit's trail is its position sampled
+//! - Wakes: ships, a surfaced boat (Kelvin waves, bow wave, foam trail: the hull's strip of
+//!   the data), a boat awash (its tower's strip), none once hull and tower are under for a
+//!   boat with strips in the data (one without: a fainter submerged wake, none below
+//!   [`SUBMERGED_WAKE_DEPTH`]), each boat's masts while their heads are above the water (a
+//!   narrow feather each), torpedoes (a bubble track inside the data's depth band: steam
+//!   types visible, electric faint). Each unit's trail is its position sampled
 //!   every [`TRAIL_INTERVAL`] seconds of simulation time.
 //! - Bursts from events: a torpedo hit (water column plus explosion), a bomb striking a hull
 //!   (an explosion), a depth charge (water column when shallow, a low boil of white water
@@ -236,9 +238,10 @@ pub struct EffectsTracker {
     /// How much of each boat stands out of the sea, smoothed in time ([`Exposure`]; behind
     /// a lock: [`EffectsTracker::build`] takes `&self`).
     exposure: ExposureMemory,
-    /// Surface strips of the torpedo classes that leave one, by lower-case class name
+    /// Surface strips of the torpedo classes that leave one, with the running depths (m)
+    /// at which they are laid, by lower-case class name
     /// ([`EffectsTracker::set_torpedo_classes`]).
-    strips: HashMap<String, WakeStrip>,
+    strips: HashMap<String, (WakeStrip, Option<[f32; 2]>)>,
     /// Wake strips of the ship and boat classes from their data, read when a class's first
     /// unit is seen ([`EffectsTracker::set_hull_strips`], [`EffectsTracker::stream_hull_strips`]).
     hull_strips: HullStrips,
@@ -401,46 +404,88 @@ impl EffectsBuffers {
     }
 }
 
+/// A class's wake strips from the data by role (`opensh_app::wake_strip::read_unit`; the
+/// roles by each strip's height band, `notes/formats/val.md`, "Units"): the hull's (laid
+/// with its waterline point at the sea, the surfaced trail), the awash one (a boat's
+/// tower strip, laid while the hull is under and the tower cuts the water) and the masts'
+/// feathers (a raised periscope's or snorkel's).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ClassStrips {
+    /// The hull's strip.
+    pub hull: Option<StripRule>,
+    /// The tower's, while awash.
+    pub awash: Option<StripRule>,
+    /// A mast's feather.
+    pub mast: Option<StripRule>,
+}
+
+/// One wake strip of a class: the renderer's strip and when it is laid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StripRule {
+    /// Size, time and opacity speeds (m, s, m/s).
+    pub strip: HullStrip,
+    /// Depths (m) of the strip's node below the sea between which it is laid (`Height`).
+    pub depths: Option<[f32; 2]>,
+    /// Seconds over which it fades in and out (`1 / FadeInSpeed`, `1 / FadeOutSpeed`).
+    pub fade: Option<[f32; 2]>,
+}
+
+impl StripRule {
+    fn of(w: &opensh_app::wake_strip::WakeData) -> Option<Self> {
+        Some(Self {
+            strip: w.hull_strip()?,
+            depths: w
+                .height
+                .map(|h| h.map(|v| v * opensh_core::units::WAKE_DATA_UNIT_F32)),
+            fade: w.fade_times(),
+        })
+    }
+
+    /// Whether the strip is laid with its node `depth` metres below the sea.
+    pub fn lays_at(&self, depth: f32) -> bool {
+        self.depths
+            .is_none_or(|[lo, hi]| depth >= lo && depth <= hi)
+    }
+}
+
+impl ClassStrips {
+    /// The roles of a unit's strips: the hull's is laid with its node at the sea (the
+    /// widest such), the awash one only below it, the masts' are on masts.
+    pub fn of(strips: &[opensh_app::wake_strip::WakeData]) -> Self {
+        let widest = |f: &dyn Fn(&opensh_app::wake_strip::WakeData) -> bool| {
+            strips
+                .iter()
+                .filter(|w| f(w))
+                .filter_map(StripRule::of)
+                .max_by(|a, b| a.strip.half_width.total_cmp(&b.strip.half_width))
+        };
+        Self {
+            hull: widest(&|w| !w.on_mast() && w.lays_at(0.0)),
+            awash: widest(&|w| !w.on_mast() && !w.lays_at(0.0)),
+            mast: widest(&|w| w.on_mast()),
+        }
+    }
+
+    /// Whether the data has any strip for the class.
+    pub fn any(&self) -> bool {
+        self.hull.is_some() || self.awash.is_some() || self.mast.is_some()
+    }
+}
+
 /// The ship and boat classes' wake strips from the data, by class name: their model's
-/// `.val` `ShipWake` (`notes/formats/val.md`) with the class's flank speed
-/// (`documentation/rendering/effects/wakes.md`), each read once, when the class's first
+/// `.val` and its mounted parts' (`opensh_app::wake_strip::read_unit`; a boat's conning
+/// tower carries its awash and periscope strips), each read once, when the class's first
 /// unit is seen (a class first met later in a campaign included).
 #[derive(Debug, Clone, Default)]
 pub struct HullStrips {
-    /// The flank speed (m/s) of each ship and boat class of the state at the start, by
-    /// lower-case class name; a class added later takes its `.cfg`'s
-    /// (`opensh_app::wake_strip::cfg_flank_speed`).
-    flank: HashMap<String, f32>,
-    /// The classes looked at so far: their strip, `None` without one (the renderer's size
-    /// rule).
-    read: HashMap<String, Option<HullStrip>>,
+    /// The classes looked at so far: their strips by role.
+    read: HashMap<String, ClassStrips>,
     /// The classes looked at so far: their bow spray generators
     /// (`opensh_app::ship_spray`), `None` without any (the renderer's defaults).
     bows: HashMap<String, Option<BowSpray>>,
 }
 
 impl HullStrips {
-    /// The flank speeds of every ship and boat class of `state`; nothing read yet.
-    pub fn of(state: &SimState) -> Self {
-        let flank = state
-            .classes
-            .iter()
-            .filter_map(|c| {
-                let max_speed = match &c.params {
-                    ClassParams::Ship(p) => p.propulsion.max_speed,
-                    ClassParams::Submarine(p) => p.ship.propulsion.max_speed,
-                    _ => return None,
-                };
-                Some((c.name.to_ascii_lowercase(), max_speed as f32))
-            })
-            .collect();
-        Self {
-            flank,
-            read: HashMap::new(),
-            bows: HashMap::new(),
-        }
-    }
-
     /// Reads the strips of the ship and boat classes in `units` (class name, kind, model
     /// path) not looked at yet.
     pub fn read<'a>(
@@ -452,20 +497,15 @@ impl HullStrips {
             if self.read.contains_key(class) {
                 continue;
             }
-            let strip = matches!(kind, UnitKind::Ship | UnitKind::Submarine)
-                .then(|| {
-                    let flank = self
-                        .flank
-                        .get(&class.to_ascii_lowercase())
-                        .copied()
-                        .or_else(|| opensh_app::wake_strip::cfg_flank_speed(vfs, model))?;
-                    let strip = opensh_app::wake_strip::read(vfs, model)?.hull_strip(flank);
-                    tracing::debug!("wake strip of {class} from the data: {strip:?}");
-                    strip
-                })
-                .flatten();
-            self.read.insert(class.to_owned(), strip);
-            let bow = matches!(kind, UnitKind::Ship | UnitKind::Submarine)
+            let hull = matches!(kind, UnitKind::Ship | UnitKind::Submarine);
+            let strips = if hull {
+                ClassStrips::of(&opensh_app::wake_strip::read_unit(vfs, model))
+            } else {
+                ClassStrips::default()
+            };
+            tracing::debug!("wake strips of {class} from the data: {strips:?}");
+            self.read.insert(class.to_owned(), strips);
+            let bow = hull
                 .then(|| {
                     opensh_app::ship_spray::bow_spray(&opensh_app::ship_spray::read(vfs, model))
                 })
@@ -475,9 +515,19 @@ impl HullStrips {
         }
     }
 
-    /// The strip of `class` (its name as in the units), if read and in the data.
+    /// Sets the strips of `class` (a scenario's own, tests).
+    pub fn insert(&mut self, class: &str, strips: ClassStrips) {
+        self.read.insert(class.to_owned(), strips);
+    }
+
+    /// The hull strip of `class` (its name as in the units), if read and in the data.
     pub fn get(&self, class: &str) -> Option<HullStrip> {
-        self.read.get(class).copied().flatten()
+        self.read.get(class).and_then(|c| c.hull).map(|r| r.strip)
+    }
+
+    /// Every strip of `class` by role (empty if not read or not in the data).
+    pub fn strips(&self, class: &str) -> ClassStrips {
+        self.read.get(class).copied().unwrap_or_default()
     }
 
     /// The bow spray generators of `class` (model frame), if read and in the data.
@@ -489,7 +539,7 @@ impl HullStrips {
 /// The wake strips of the ship and boat classes of `state`, read for the classes that have
 /// units in it (the rest when their first unit is seen, [`EffectsTracker::stream_hull_strips`]).
 pub fn hull_strips(vfs: &opensh_vfs::Vfs, state: &SimState) -> HullStrips {
-    let mut strips = HullStrips::of(state);
+    let mut strips = HullStrips::default();
     strips.read(
         vfs,
         state.units.iter().map(|u| {
@@ -717,6 +767,7 @@ fn smooth_exposure(
     pose: &UnitPose,
     shape: &HullShape,
     casing_out: bool,
+    [rise, fall]: [f64; 2],
 ) -> (Exposure, Option<Pierce>) {
     let target = pierce.map_or(0.0, |p| p.width);
     let next = match memory.filter(|m| now >= m.t && now - m.t < 10.0) {
@@ -728,11 +779,7 @@ fn smooth_exposure(
         },
         Some(m) => {
             let dt = now - m.t;
-            let tau = if target > m.width {
-                EXPOSURE_RISE
-            } else {
-                EXPOSURE_FALL
-            };
+            let tau = if target > m.width { rise } else { fall };
             let width = m.width + (target - m.width) * (1.0 - (-dt / tau).exp()) as f32;
             Exposure {
                 t: now,
@@ -767,10 +814,14 @@ impl EffectsTracker {
                 ClassParams::Torpedo(p) => p.surface_wake.map(|w| {
                     (
                         c.name.to_ascii_lowercase(),
-                        WakeStrip {
-                            half_width: w.half_width as f32,
-                            time: w.time as f32,
-                        },
+                        (
+                            WakeStrip {
+                                half_width: w.half_width as f32,
+                                time: w.time as f32,
+                                opacity: w.opacity.map(|o| o.map(|v| v as f32)),
+                            },
+                            w.depths.map(|d| d.map(|v| v as f32)),
+                        ),
                     )
                 }),
                 _ => None,
@@ -793,10 +844,15 @@ impl EffectsTracker {
 
     /// The wake of a torpedo of class `class`: the bubble track, with the class's surface
     /// strip if it has one.
-    fn torpedo_wake(&self, class: &str) -> WakeKind {
+    /// The strip only while the torpedo runs within its data's depths.
+    fn torpedo_wake(&self, class: &str, depth: f32) -> WakeKind {
         WakeKind::Bubbles {
             visibility: BUBBLE_TRACK,
-            strip: self.strips.get(&class.to_ascii_lowercase()).copied(),
+            strip: self
+                .strips
+                .get(&class.to_ascii_lowercase())
+                .filter(|(_, depths)| depths.is_none_or(|[lo, hi]| depth >= lo && depth <= hi))
+                .map(|(s, _)| *s),
         }
     }
 
@@ -872,7 +928,7 @@ impl EffectsTracker {
         for u in &snap.units {
             let spent = u.kind == UnitKind::Torpedo && (!u.alive || u.removed);
             if spent && let Some(samples) = self.trails.remove(&u.id).filter(|t| !t.is_empty()) {
-                let kind = self.torpedo_wake(&u.class);
+                let kind = self.torpedo_wake(&u.class, u.position.y.min(0.0).abs() as f32);
                 self.spent.entry(u.id).or_insert(SpentTrail {
                     end: now,
                     position: u.position,
@@ -1121,24 +1177,33 @@ impl EffectsTracker {
                         .collect()
                 })
             };
-            // The class's wake strip from the data, for a surface wake of (nearly) the whole
-            // hull: not for a boat's tower alone or a periscope's feather.
-            let class_strip = self.hull_strips.get(&u.class);
+            // The class's wake strips from the data: the hull's for a surface wake of
+            // (nearly) the whole hull, the awash one for a boat's tower alone, a mast's for
+            // a feather (`FEATHER_LENGTH` long).
+            let class_strips = self.hull_strips.strips(&u.class);
             let unit_beam = beam;
-            let strip_of = |kind: WakeKind, beam: f32| {
-                class_strip.filter(|_| kind == WakeKind::Hull && beam >= 0.8 * unit_beam)
+            let strip_of = |kind: WakeKind, beam: f32, length: f32| {
+                if kind != WakeKind::Hull {
+                    None
+                } else if beam >= 0.8 * unit_beam {
+                    class_strips.hull
+                } else if length <= FEATHER_LENGTH {
+                    class_strips.mast
+                } else {
+                    class_strips.awash
+                }
+                .map(|r| r.strip)
             };
             // Its bow spray generators likewise, placed ahead of the wake's point `at`.
             let class_bow = self.hull_strips.bow(&u.class);
             let bow_of = |kind: WakeKind, at: DVec3, beam: f32| {
                 class_bow
                     .filter(|_| kind == WakeKind::Hull && beam >= 0.8 * unit_beam)
-                    .map(|b| opensh_render::BowSpray {
-                        forward: (pose_point(pose, b.position) - at)
-                            .dot(heading_vector(pose.heading))
-                            as f32,
-                        life: b.life,
-                        rate: b.rate,
+                    .map(|b| {
+                        b.to_render(
+                            (pose_point(pose, b.position) - at).dot(heading_vector(pose.heading))
+                                as f32,
+                        )
                     })
             };
             // A wake whose trail starts at `since` (simulation seconds).
@@ -1157,7 +1222,7 @@ impl EffectsTracker {
                         beam,
                         length,
                         kind,
-                        hull_strip: strip_of(kind, beam),
+                        hull_strip: strip_of(kind, beam, length),
                         bow_spray: bow_of(kind, at, beam),
                     },
                     out.trails.len() - 1,
@@ -1174,7 +1239,7 @@ impl EffectsTracker {
                             beam,
                             length,
                             kind,
-                            hull_strip: strip_of(kind, beam),
+                            hull_strip: strip_of(kind, beam, length),
                             bow_spray: bow_of(kind, at, beam),
                         },
                         out.trails.len() - 1,
@@ -1190,6 +1255,19 @@ impl EffectsTracker {
             // out and as far as it is out.
             let (shown, since) = if u.kind == UnitKind::Submarine && u.alive {
                 let casing_out = pierce.is_some_and(|p| p.width > TOWER_BEAM * beam);
+                // The data's fade times of the strip laid (the hull's, else the tower's):
+                // three time constants of the smoothing.
+                let fade = class_strips
+                    .hull
+                    .or(class_strips.awash)
+                    .and_then(|r| r.fade)
+                    .map(|[up, down]| {
+                        [
+                            f64::from(up / 3.0).clamp(0.05, 30.0),
+                            f64::from(down / 3.0).clamp(0.05, 30.0),
+                        ]
+                    })
+                    .unwrap_or([EXPOSURE_RISE, EXPOSURE_FALL]);
                 let (next, shown) = smooth_exposure(
                     memory.get(&u.id).copied(),
                     input.time,
@@ -1197,6 +1275,7 @@ impl EffectsTracker {
                     pose,
                     shape,
                     casing_out,
+                    fade,
                 );
                 memory.insert(u.id, next);
                 (shown, next.since)
@@ -1206,7 +1285,7 @@ impl EffectsTracker {
             match u.kind {
                 UnitKind::Torpedo if u.alive => {
                     wake(
-                        self.torpedo_wake(&u.class),
+                        self.torpedo_wake(&u.class, depth as f32),
                         pose.position,
                         2.0 * TORPEDO_HALF.x,
                         2.0 * TORPEDO_HALF.z,
@@ -1230,7 +1309,10 @@ impl EffectsTracker {
                             since,
                             &mut out,
                         ),
-                        None if depth <= SUBMERGED_WAKE_DEPTH => wake(
+                        // With the data's strips: none is laid once the hull and tower
+                        // are under (their height bands end above periscope depth; only
+                        // the masts' feathers below). Without: the older pale band.
+                        None if !class_strips.any() && depth <= SUBMERGED_WAKE_DEPTH => wake(
                             WakeKind::Submerged {
                                 depth: depth as f32,
                             },
@@ -1565,8 +1647,10 @@ mod tests {
             class(
                 "G7a_TI",
                 Some(SurfaceWake {
-                    half_width: 0.15,
+                    half_width: 1.5,
                     time: 5.0,
+                    opacity: Some([2.0, 50.0]),
+                    depths: Some([0.0, 100.0]),
                 }),
             ),
             class("G7e_TII", None),
@@ -1579,8 +1663,9 @@ mod tests {
         let steam = WakeKind::Bubbles {
             visibility: BUBBLE_TRACK,
             strip: Some(WakeStrip {
-                half_width: 0.15,
+                half_width: 1.5,
                 time: 5.0,
+                opacity: Some([2.0, 50.0]),
             }),
         };
         let plain = WakeKind::Bubbles {
@@ -1588,10 +1673,13 @@ mod tests {
             strip: None,
         };
         // Before the classes are known: bubbles only.
-        assert_eq!(t.torpedo_wake("G7a_TI"), plain);
+        assert_eq!(t.torpedo_wake("G7a_TI", 3.0), plain);
         t.set_torpedo_classes(&steam_and_electric());
-        assert_eq!(t.torpedo_wake("g7a_ti"), steam);
-        assert_eq!(t.torpedo_wake("G7e_TII"), plain);
+        assert_eq!(t.torpedo_wake("g7a_ti", 3.0), steam);
+        assert_eq!(t.torpedo_wake("G7e_TII", 3.0), plain);
+        // The data's depths 0 … 10 (0 to 100 m): laid at any running depth.
+        assert_eq!(t.torpedo_wake("G7a_TI", 12.0), steam);
+        assert_eq!(t.torpedo_wake("G7a_TI", 101.0), plain);
         // A running steam torpedo's wake carries it.
         let mut u = unit(0, UnitKind::Torpedo, 15.0, -3.0);
         u.class = "G7a_TI".into();
@@ -1953,6 +2041,69 @@ mod tests {
         assert!(steam_torpedo("G7a_TI"));
     }
 
+    /// The stock Type VIIC's strips in metres: the hull's (30 s, ±9 m, laid from 4.5 m
+    /// above to 1.5 m below the sea, fading out over 10 s), the tower's awash one (10 s,
+    /// ±6 m, 1.9–5.6 m down) and a periscope's (5 s, ±1 m, 1–5 m down).
+    fn boat_strips() -> ClassStrips {
+        let rule = |time, half_width, depths, fade| StripRule {
+            strip: HullStrip {
+                time,
+                half_width,
+                opacity: Some([0.1, 5.0]),
+            },
+            depths: Some(depths),
+            fade: Some(fade),
+        };
+        ClassStrips {
+            hull: Some(rule(30.0, 9.0, [-4.5, 1.5], [1.0 / 0.7, 10.0])),
+            awash: Some(rule(10.0, 6.0, [1.9, 5.6], [1.0 / 0.9, 10.0])),
+            mast: Some(rule(5.0, 1.0, [1.0, 5.0], [1.0 / 0.9, 1.25])),
+        }
+    }
+
+    #[test]
+    fn the_data_strips_leave_no_trail_once_the_boat_is_under() {
+        let mut t = EffectsTracker::default();
+        let mut strips = HullStrips::default();
+        strips.insert("G7e_TII", boat_strips());
+        t.set_hull_strips(strips);
+        // The roles by height band; the hull's laid at the surface only.
+        let s = boat_strips();
+        assert!(s.hull.unwrap().lays_at(0.0) && !s.hull.unwrap().lays_at(7.5));
+        assert!(!s.awash.unwrap().lays_at(0.0) && s.awash.unwrap().lays_at(4.0));
+        // At periscope depth (the reference 8 m down): no foam trail, only the
+        // periscope's feather (its head 1 m out), which takes the mast's strip.
+        // (Unit 1, the player, at index 1: a ship lying still at index 0.)
+        let still = unit(0, UnitKind::Ship, 0.0, 0.0);
+        let units = vec![still.clone(), unit(1, UnitKind::Submarine, 3.0, -8.0)];
+        let b = build(&t, &units, 0.0);
+        assert!(
+            b.wakes
+                .iter()
+                .all(|(w, _)| !matches!(w.kind, WakeKind::Submerged { .. })),
+            "{:?}",
+            b.wakes
+        );
+        let feathers: Vec<_> = b.wakes.iter().map(|(w, _)| w).collect();
+        assert_eq!(feathers.len(), 1, "{:?}", b.wakes);
+        assert_eq!(feathers[0].hull_strip, s.mast.map(|r| r.strip));
+        // Surfaced (first seen so; the same tracker would still be rising from the dive):
+        // the hull's strip.
+        let mut t = EffectsTracker::default();
+        let mut strips = HullStrips::default();
+        strips.insert("G7e_TII", boat_strips());
+        t.set_hull_strips(strips);
+        let b = build(&t, &[still, unit(1, UnitKind::Submarine, 8.0, 0.0)], 0.0);
+        assert_eq!(b.wakes[0].0.hull_strip, s.hull.map(|r| r.strip));
+        // Without data: the older pale band.
+        let b = build(&EffectsTracker::default(), &units, 0.0);
+        assert!(
+            b.wakes
+                .iter()
+                .any(|(w, _)| matches!(w.kind, WakeKind::Submerged { .. }))
+        );
+    }
+
     #[test]
     fn hulls_in_the_water_time_the_deck_crossing() {
         // A boat (beam 8 m: deck 2.4 m above its reference point) rising from 10 m at
@@ -2302,8 +2453,9 @@ mod tests {
             WakeKind::Bubbles {
                 visibility: BUBBLE_TRACK,
                 strip: Some(WakeStrip {
-                    half_width: 0.15,
-                    time: 5.0
+                    half_width: 1.5,
+                    time: 5.0,
+                    opacity: Some([2.0, 50.0]),
                 }),
             }
         );

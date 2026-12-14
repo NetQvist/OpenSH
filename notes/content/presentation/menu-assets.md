@@ -186,6 +186,35 @@ gun items are named `M1`, `A01`, `A01_1`, `37`, `37_1`, `37_2` with silhouette i
 (no materials of their own; which item is which position is read from the names). Observed
 (the 1939 IIA's dockyard): the twin 2 cm right of the tower, where `[A01]` places it.
 
+## Career pages' pictures and the console page
+
+Read 2026-12-14 from every set's `data/Menu/menu_1024_768.ini` and the pictures in
+`data/Menu/Data/` (Confirmed for the items and files; the meanings Likely, from the
+pictures):
+- `Page_patrolHist` (all three sets): the `Patrols` list box, the `Hist` scroll text, the
+  page name, `Info`, the back button, `Sel` and the backdrop `patrool hist.tga` only; no
+  chart, marker, ribbon or route item, and no such picture among the menu art (the
+  `harta01` / `harta02` charts belong to `Page career main`).
+- Crew faces: `ofaces/Off0<a><b>` (twelve officer faces, each a 64 × 128 photograph and a
+  `_0` seat strip) and `Off_sh` (an empty seat's shadow); no face set for petty officers or
+  sailors in any set. Their pictures are figures: `PetSea00` (two 32 × 128 figures: the
+  brown jacket and cap, the grey leathers), `PetSea01` (the 16 × 40 figure sheet),
+  `PetSea02` / `PetSea03` (single small figures, GWX's layout uses `PetSea03`).
+- `Page barracks`, the chosen man's file: `0x2707_0001` (64 × 80, 77 materials, none
+  written: filled by the engine, the photograph's size), `0x2750_0001` (`petsea00`, the
+  two large figures), `0x2708_0001` (`grade.tga` cells 0..4) and `0x2755_0001` (cells
+  3..8), rank boards; `grade.tga` holds nine cells: three light boards, three dark
+  gold-edged boards, three chevrons.
+- `Page_Awards` (all sets): `M1..M5` one picture each from `insigne.tga` (M1 the U-boat
+  war badge, M2 the front clasp, M3 the German Cross, M4 the Iron Cross second class with
+  its ribbon, M5 the Iron Cross first class), `M6` five pictures (the Knight's Cross; with
+  oak leaves; oak leaves and swords; with diamonds; golden oak leaves): the five grades of
+  `Basic.cfg [PLAYER_RENOWN] MedalScore2..6` (file comments knight, oak leaves, swords,
+  diamonds, all).
+- `Page Console` (`0x21`, all sets alike): a static text over the top half (`TextFlags`
+  0x18: wrapped, held to the bottom), a one-line edit box (`TextMaxLen=63`) and the
+  backdrop `gui/ConsoleBgnd.tga`; nothing in the data says which commands it takes.
+
 ## Open questions
 - Which pages show which background at runtime (some backgrounds are referenced only through
   `Mat` entries), and the exact crop-to-sprite order of multi-state images.

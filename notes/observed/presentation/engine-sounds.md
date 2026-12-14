@@ -43,12 +43,19 @@ The stock VIIC's sound file gives every channel gain 1 in every place.
   the hull clears, switching back equally at once.
 
 ## OpenSH's reading (our note)
-- Relative revolutions = |throttle| of the plant driving (the simulation's engine state,
-  `diesels_running`); Ahead Slow is the telegraph's 0.40. Pitch = 0.45 + 0.55 × share (a line
-  through 0.67 at 0.40 and 1 at 1), past 1 rising 0.45 per rating to 1.45 at 2 and held
-  beyond (*our choice* of shape). The share is the throttle's magnitude, so astern equals
-  ahead and the note follows the machinery's spin-up, not the hull's speed. Volume 0.90 + 0.08 × share, 0 under
-  3 rpm (*our choice* for "a few").
+- Relative revolutions = the shafts' revolutions (the simulation's `shaft_rpm`: throttle ×
+  the plant's power share × its `eng_rpm`, a second behind) over the `eng_rpm` of the plant
+  driving (`diesels_running`); Ahead Slow is the telegraph's 0.40. Pitch = 0.45 + 0.55 ×
+  share (a line through 0.67 at 0.40 and 1 at 1), held at 0.67 below it (the idle floor),
+  past 1 rising 0.45 per rating to 1.45 at 2 and held beyond (*our choice* of shape).
+  Astern equals ahead and the note follows the shafts' spin-up, not the hull's speed.
+  Volume 0.90 + 0.08 × share, 0 under 3 rpm (*our choice* for "a few").
+- Through the change from the diesels to the motors (the observer, 2026-12-14,
+  `notes/observed/handling/dive-sequence.md`, "the changeover") the note falls with the
+  shafts to the idle floor of about 2/3, is silent as they nearly stop (under 3 rpm), and
+  rises with the motors' revolutions; surfacing it slides from the motors' revolutions to
+  the diesels' as the shafts spin up. This replaces the earlier account's pitch jump at the
+  switch: the loops still switch at once, but at near-still shafts.
 - Depths are the keel gauge: the engine's outside fade runs from the surfaced keel to the keel
   depth with the tower under; the wake fades from the surfaced keel to 6 m (at least 1 m below
   the surfaced keel); the lap under 5 rpm and above 7 m (at least 2 m below it), 1 surfaced → 0

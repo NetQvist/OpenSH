@@ -24,7 +24,9 @@ use glam::DVec3;
 use crate::CellId;
 use crate::landcover::LandCover;
 use crate::terrain::{CellCache, TerrainCell, TerrainDatabase};
-use crate::tiles::{CellSource, LodSettings, TileKey, TileMesh, build_tile, select_tiles};
+use crate::tiles::{
+    CellSource, LodSettings, TileKey, TileMesh, build_tile, drop_covered, select_tiles,
+};
 
 /// Cells the workers keep decoded together (about 0.45 MB each, so about 22 MB). A tile
 /// needs the few cells under it; the cache saves decoding them again for its neighbours,
@@ -336,15 +338,13 @@ impl TerrainStreamer {
             }
         }
         // A fallback ancestor hides every tile below it.
-        let mut out: Vec<TileKey> = chosen
-            .into_iter()
-            .filter(|k| !covering.iter().any(|c| c != k && k.within(c)))
-            .collect();
+        let mut out = chosen;
+        drop_covered(&mut out, &covering);
         out.sort();
         out.dedup();
         // Nested fallbacks: keep only the outermost.
-        let snapshot = out.clone();
-        out.retain(|k| !snapshot.iter().any(|o| o != k && k.within(o)));
+        let all: HashSet<TileKey> = out.iter().copied().collect();
+        drop_covered(&mut out, &all);
         self.draw = out;
     }
 

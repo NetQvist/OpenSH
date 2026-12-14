@@ -37,7 +37,8 @@ TEST = "stress_soak_career_patrol"
 
 
 def data_env() -> dict[str, str]:
-    env = dict(os.environ)
+    # Quiet mode in case anything opens a window or sound (the soak itself is headless).
+    env = dict(os.environ, OPENSH_QUIET="1")
     for name, var in SETS.items():
         if not env.get(var):
             default = REPO / "assets" / name

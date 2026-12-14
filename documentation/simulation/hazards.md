@@ -88,8 +88,8 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   pushed a hull, every later field). `SimState::set_brute_force_pairs` pairs every hull
   with every field: test `the_fields_near_each_hull_are_those_a_test_of_every_field_finds`
   compares the two tick by tick. Hazards in the packs' soak leaving Brest (about 80
-  units): 0.21–0.29 → 0.02–0.03 ms a tick (`documentation/simulation/core.md`,
-  "Performance").
+  units): 0.11–0.22 → below 0.02 ms a tick under the bench lock (0.21–0.29 → 0.02–0.03
+  ms on a loaded machine; `documentation/simulation/core.md`, "Performance").
 - *Survivors* (`survivors()`; `hazards::data`): only when the data has the lifeboat models
   (`HazardConfig::survivors`, OAE and GWX; stock has none, observed). A ship that sinks
   puts out the lifeboats its `.val` names (*data*: one `Lifeboat<size>` node creating a

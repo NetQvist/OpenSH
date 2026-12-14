@@ -9,7 +9,7 @@
 //! uses.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use opensh_formats::container::ObjectId;
@@ -347,6 +347,24 @@ pub struct AssetCache {
     morphs: ByteLru<String, Arc<crate::morph::MorphData>>,
 }
 
+/// Indexes derived from a data set's files, one per data set (the roots, keyed as
+/// `textures::data_key`) for the process: built once by the first cache that needs one and
+/// shared by every cache after (each cache built its own before: the world's, the model
+/// loader's, every worker's, the rooms', the crews', the simulation's catalog, each
+/// reading and parsing the same files again).
+pub(crate) type SharedIndexes<T> = Mutex<Option<HashMap<String, Arc<OnceLock<Arc<T>>>>>>;
+
+/// The cell of `vfs`'s data set in `indexes` (filled by the first `get_or_init`).
+pub(crate) fn shared_cell<T>(indexes: &SharedIndexes<T>, vfs: &Vfs) -> Arc<OnceLock<Arc<T>>> {
+    indexes
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_or_insert_with(HashMap::new)
+        .entry(crate::textures::data_key(vfs))
+        .or_default()
+        .clone()
+}
+
 /// Cap of the decoded vertex morphs kept in an [`AssetCache`] (bytes).
 pub const MORPH_CACHE_BYTES: usize = 64 << 20;
 
@@ -452,6 +470,16 @@ impl AssetCache {
     /// order wins. Files that fail to parse are skipped.
     pub fn anm_clip(&mut self, vfs: &Vfs, name: &str) -> Option<Arc<Clip>> {
         if self.anm_index.is_none() {
+            static CLIPS: SharedIndexes<HashMap<String, Arc<Clip>>> = Mutex::new(None);
+            let cell = shared_cell(&CLIPS, vfs);
+            self.anm_index = Some(cell.get_or_init(|| self.build_anm_index(vfs)).clone());
+        }
+        self.anm_index.as_ref()?.get(&name.to_lowercase()).cloned()
+    }
+
+    /// The clip index over every `.anm` file ([`Self::anm_clip`]).
+    fn build_anm_index(&mut self, vfs: &Vfs) -> Arc<HashMap<String, Arc<Clip>>> {
+        {
             let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::ANIM);
             let mut index = HashMap::new();
             let paths: Vec<String> = vfs
@@ -471,15 +499,27 @@ impl AssetCache {
                     Err(e) => tracing::debug!("{path}: {e}"),
                 }
             }
-            self.anm_index = Some(Arc::new(index));
+            Arc::new(index)
         }
-        self.anm_index.as_ref()?.get(&name.to_lowercase()).cloned()
     }
 
     /// The state graph `name` (case-insensitive; `StateMachineClass` bodies of the small
     /// `data/Library` `.dat`/`.sim` files), if the set has it.
     pub fn state_graph(&mut self, vfs: &Vfs, name: &str) -> Option<Arc<StateGraph>> {
         if self.graph_index.is_none() {
+            static GRAPHS: SharedIndexes<HashMap<String, Arc<StateGraph>>> = Mutex::new(None);
+            let cell = shared_cell(&GRAPHS, vfs);
+            self.graph_index = Some(cell.get_or_init(|| self.build_graph_index(vfs)).clone());
+        }
+        self.graph_index
+            .as_ref()?
+            .get(&name.to_ascii_lowercase())
+            .cloned()
+    }
+
+    /// The state graph index over the small library files ([`Self::state_graph`]).
+    fn build_graph_index(&mut self, vfs: &Vfs) -> Arc<HashMap<String, Arc<StateGraph>>> {
+        {
             let mut index = HashMap::new();
             let paths: Vec<String> = vfs
                 .files_in("data/Library")
@@ -513,12 +553,8 @@ impl AssetCache {
                     }
                 }
             }
-            self.graph_index = Some(Arc::new(index));
+            Arc::new(index)
         }
-        self.graph_index
-            .as_ref()?
-            .get(&name.to_ascii_lowercase())
-            .cloned()
     }
 
     /// Number of parsed scene files held.

@@ -249,6 +249,9 @@ pub struct AirType {
     pub radius_m: f64,
     /// Carries depth charges or bombs (has an anti-submarine loadout with stores).
     pub anti_submarine: bool,
+    /// The loadout it takes against ships (the one with the most bombs,
+    /// `AircraftParams::anti_ship_loadout`), if any carries bombs.
+    pub anti_ship_loadout: Option<String>,
 }
 
 /// Ship types that are carriers: the cfg `UnitType` of escort carriers (8) and carriers
@@ -386,6 +389,7 @@ impl AirCover {
                                 anti_submarine: p
                                     .asw_loadout()
                                     .is_some_and(|l| !l.stores.is_empty()),
+                                anti_ship_loadout: p.anti_ship_loadout().map(|l| l.name.clone()),
                             },
                         );
                     }
@@ -529,6 +533,9 @@ pub struct AirLaunch {
     /// The carrier it flies from (the simulation's unit number), if a carrier's: it lands
     /// on her again (`opensh_sim::air::AirState::set_carrier`).
     pub carrier: Option<u32>,
+    /// The loadout it carries (the mission's `Loadout`): the anti-ship one for friendly
+    /// aircraft sent at reported ships; `None`, the class's anti-submarine loadout.
+    pub loadout: Option<String>,
 }
 
 impl AirLaunch {
@@ -555,6 +562,7 @@ impl AirLaunch {
             height: PATROL_HEIGHT,
             heading_deg: heading.rem_euclid(360.0),
             crew_rating: self.base.rating,
+            loadout: self.loadout.clone(),
             waypoints: vec![MisWaypoint {
                 long: slong,
                 lat: slat,
@@ -643,6 +651,7 @@ impl opensh_save::Persist for AirLaunch {
         self.search_at.0.save(s, &join(key, "search_at"));
         self.chance.save(s, &join(key, "chance"));
         self.carrier.save(s, &join(key, "carrier"));
+        self.loadout.save(s, &join(key, "loadout"));
     }
 
     fn load(
@@ -664,7 +673,8 @@ impl opensh_save::Persist for AirLaunch {
         self.unit_type.load(s, &join(key, "unit_type"))?;
         self.search_at.0.load(s, &join(key, "search_at"))?;
         self.chance.load(s, &join(key, "chance"))?;
-        self.carrier.load(s, &join(key, "carrier"))
+        self.carrier.load(s, &join(key, "carrier"))?;
+        self.loadout.load(s, &join(key, "loadout"))
     }
 }
 
@@ -692,6 +702,7 @@ impl Default for AirLaunch {
             search_at: WorldPos(glam::DVec3::ZERO),
             chance: 0.0,
             carrier: None,
+            loadout: None,
         }
     }
 }
@@ -798,7 +809,19 @@ impl AirPatrols {
             if self.increase[player_side.clamp(0, 2) as usize] > 0.0
                 && let Some(at) = self.friendly_target
             {
-                new.extend(self.session(cover, session, ts, at, enemy_of(player_side), &[]));
+                // Sent at reported ships: bombs, not depth charges (the class's anti-ship
+                // loadout, *our choice*; `opensh_sim::air` keeps depth charges for boats).
+                let friendly = self
+                    .session(cover, session, ts, at, enemy_of(player_side), &[])
+                    .into_iter()
+                    .map(|mut l| {
+                        l.loadout = cover
+                            .types
+                            .get(&l.class.to_ascii_lowercase())
+                            .and_then(|ty| ty.anti_ship_loadout.clone());
+                        l
+                    });
+                new.extend(friendly);
             }
             self.pending.extend(new);
             for v in &mut self.increase {
@@ -880,6 +903,7 @@ impl AirPatrols {
                 search_at: WorldPos::from_mission(e + de, n + dn, 0.0),
                 chance,
                 carrier,
+                loadout: None,
             });
         }
         out
@@ -903,6 +927,7 @@ mod tests {
             search_at: WorldPos(glam::DVec3::new(5.0, 0.0, -9.5)),
             chance: 0.25,
             carrier: Some(40),
+            loadout: Some("4x500Kg Bombs".into()),
             ..AirLaunch::default()
         };
         l.base.name = "Base".into();
@@ -977,6 +1002,7 @@ mod tests {
                 unit_type: 304,
                 radius_m: 1_700_000.0,
                 anti_submarine: true,
+                anti_ship_loadout: Some("8x250Kg Bombs".into()),
             },
         );
         AirCover {
@@ -1155,5 +1181,26 @@ mod tests {
         assert!(sent.iter().all(
             |l| l.side == 2 && l.search_at.horizontal_distance(ships) <= DETECTION_RADIUS + 1.0
         ));
+        // Sent at ships: bombs, which the mission group hands to the simulation.
+        assert!(
+            sent.iter()
+                .all(|l| l.loadout.as_deref() == Some("8x250Kg Bombs"))
+        );
+        let group = sent[0].to_mis_group();
+        assert_eq!(group.units[0].loadout.as_deref(), Some("8x250Kg Bombs"));
+    }
+
+    #[test]
+    fn aircraft_sent_at_the_boat_carry_the_anti_submarine_loadout() {
+        let c = cover();
+        let target = WorldPos::from_geo(GeoPos::new(-7.0, 47.0, 0.0));
+        let t0 = CampaignTime::from_ymd_hm(1943, 6, 1, 0, 0).unwrap();
+        let mut p = AirPatrols::new(3);
+        p.update(&c, t0, target, 2);
+        let all: Vec<AirLaunch> = (1..=192)
+            .flat_map(|q| p.update(&c, t0.plus_minutes(15.0 * f64::from(q)), target, 2))
+            .collect();
+        assert!(!all.is_empty());
+        assert!(all.iter().all(|l| l.loadout.is_none()));
     }
 }

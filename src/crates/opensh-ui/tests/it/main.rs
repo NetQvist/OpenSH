@@ -12,6 +12,7 @@ mod real_ui_dockyard;
 mod real_ui_flow;
 mod real_ui_gpu;
 mod real_ui_hud;
+mod real_ui_keys;
 mod real_ui_language;
 mod real_ui_modes;
 mod real_ui_weapons;

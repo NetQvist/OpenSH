@@ -54,7 +54,10 @@ pub struct BoatType {
     pub versions: Vec<String>,
     /// Maximum crew.
     pub crew_max: CrewCount,
-    /// Days in base between patrols.
+    /// `DaysSpentInBase`: days in the yard when the career takes this boat type (*ours*:
+    /// the packs changed `[TIME] NbDaysInBase`, not this key, to change the stay between
+    /// patrols, so this is read as the new boat's commissioning time;
+    /// `documentation/campaign/careers.md`, "Between patrols").
     pub days_in_base: Option<u32>,
 }
 
@@ -83,7 +86,9 @@ pub struct CareerRules {
     pub wrong_ship: f64,
     /// `[RENOWN] EndCampaign`: the career ends at or below this renown.
     pub end_campaign: f64,
-    /// `[TIME] NbDaysInBase`.
+    /// `[TIME] NbDaysInBase`: the stay in base between patrols before repairs and refits
+    /// (the stock patch readme: at least 28 days, stock's value; the packs changed this
+    /// key to change the time in base: OAE 21, GWX 20).
     pub days_in_base: u32,
     /// `[TIME] NbPatrolsInFlotilla`: patrols in the flotilla after which a transfer may be
     /// asked (`office`; the observer, 2026-12-14).
@@ -202,13 +207,25 @@ impl CareerRules {
             .unwrap_or_else(|| "?".into())
     }
 
-    /// Days in base between patrols for a boat: the boat's `DaysSpentInBase`, else
-    /// `[TIME] NbDaysInBase`.
-    pub fn base_days(&self, boat: (usize, usize)) -> u32 {
+    /// Days in base between patrols before repairs and refits: `[TIME] NbDaysInBase`.
+    pub fn base_days(&self) -> u32 {
+        self.days_in_base
+    }
+
+    /// Days in the yard when the career takes boat type `t`: its `DaysSpentInBase`, else
+    /// `[TIME] NbDaysInBase` (*ours*, `BoatType::days_in_base`).
+    pub fn new_boat_days(&self, t: usize) -> u32 {
         self.boats
-            .get(boat.0)
+            .get(t)
             .and_then(|b| b.days_in_base)
             .unwrap_or(self.days_in_base)
+    }
+
+    /// Days in the yard to repair the hull after a patrol: one per whole percent of hull
+    /// integrity lost (the stock patch readme: "1 day per percent of damage"), rounded to
+    /// the nearest percent. `hull` is the integrity at the end, 0..1.
+    pub fn repair_days(hull: f64) -> u32 {
+        ((1.0 - hull.clamp(0.0, 1.0)) * 100.0).round() as u32
     }
 
     /// The rank level (0 = the first) for renown earned over the career.

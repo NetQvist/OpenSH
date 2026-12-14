@@ -52,10 +52,29 @@ pub fn typeable(kind: DialKind) -> bool {
     )
 }
 
+/// Whether a dial of this kind takes a typed value opened by its data command's key (the
+/// key table's value commands, `crate::hud::Hud::open_dial_entry_for`): the TDC's dials
+/// and the boat's own: depth (metres), speed (knots), rudder (degrees, `15P` / `15S` or a
+/// sign, positive = starboard), course (degrees), the telegraph (the dial's 0..10 scale).
+pub fn typeable_by_command(kind: DialKind) -> bool {
+    typeable(kind)
+        || matches!(
+            kind,
+            DialKind::Depth
+                | DialKind::Speed
+                | DialKind::Rudder
+                | DialKind::Compass
+                | DialKind::Throttle
+        )
+}
+
 /// The value typed for a dial of `kind` (its units); `None` when it is no number.
 pub fn parse(kind: DialKind, text: &str) -> Option<f32> {
     let t = text.trim().replace(',', ".").to_ascii_uppercase();
-    let aob = matches!(kind, DialKind::AngleOnBow | DialKind::NotepadAob);
+    let aob = matches!(
+        kind,
+        DialKind::AngleOnBow | DialKind::NotepadAob | DialKind::Rudder
+    );
     let (side, number) = match (aob, t.strip_prefix(['S', 'P']), t.strip_suffix(['S', 'P'])) {
         (true, Some(rest), _) => (Some(t.starts_with('P')), rest.trim()),
         (true, None, Some(rest)) => (Some(t.ends_with('P')), rest.trim()),
@@ -73,6 +92,9 @@ pub fn parse(kind: DialKind, text: &str) -> Option<f32> {
 /// to a tenth).
 fn shown(kind: DialKind, v: f32) -> String {
     match kind {
+        DialKind::Speed => shown(DialKind::TargetSpeed, v / opensh_core::units::KNOT_F32),
+        DialKind::Rudder => format!("{}", (-v).round() as i64),
+        DialKind::Compass => format!("{}", v.rem_euclid(360.0).round() as i64 % 360),
         DialKind::TargetSpeed | DialKind::Spread => {
             let s = format!("{v:.1}");
             s.strip_suffix(".0").map_or(s.clone(), str::to_string)
@@ -162,12 +184,46 @@ impl Hud {
             d.def.values.0.min(d.def.values.1),
             d.def.values.0.max(d.def.values.1),
         );
-        let v = if d.kind == DialKind::Bearing {
-            v.rem_euclid(360.0)
-        } else {
-            v.clamp(lo, hi)
+        let v = match d.kind {
+            DialKind::Bearing | DialKind::Compass => v.rem_euclid(360.0),
+            // Knots typed, the dial's metres per second.
+            DialKind::Speed => (v * opensh_core::units::KNOT_F32).clamp(lo, hi),
+            // Starboard typed positive, the dial's port.
+            DialKind::Rudder => (-v).clamp(lo, hi),
+            // Any depth the boat's depth dials reach (the shallow dial's range is 25 m).
+            DialKind::Depth => {
+                let deepest = self
+                    .dials
+                    .iter()
+                    .filter(|d| d.kind == DialKind::Depth)
+                    .map(|d| d.def.values.0.max(d.def.values.1))
+                    .fold(hi, f32::max);
+                v.clamp(0.0, deepest)
+            }
+            _ => v.clamp(lo, hi),
         };
         self.dial_command(e.dial, v);
+    }
+
+    /// Opens the typed entry on the dial drawn now whose data command (`Dials.cfg` `Cmd`,
+    /// its first word) is `command` (any case), as the key table's value commands
+    /// (`Set_course`, `Set_depth`, ...) ask; false when no such dial is shown.
+    pub fn open_dial_entry_for(&mut self, ui: &Ui, command: &str) -> bool {
+        let found = (0..self.dials.len()).find(|&i| {
+            let d = &self.dials[i];
+            let cmd = d.def.command.split(',').next().unwrap_or("").trim();
+            cmd.eq_ignore_ascii_case(command)
+                && typeable_by_command(d.kind)
+                && (self.item_rect(ui, d.def.needle).is_some()
+                    || self.item_rect(ui, d.def.dial).is_some())
+        });
+        match found {
+            Some(i) => {
+                self.open_dial_entry(i);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Draws the open entry over its dial: the edit-box backing and the text with a caret.
@@ -296,6 +352,59 @@ mod tests {
         hud.handle(&ui, &Input::Key(Key::Escape));
         assert!(!hud.dial_entry_open());
         assert!(hud.take_commands().is_empty());
+    }
+
+    /// The boat's dials take a typed value in the player's units: knots for the speed
+    /// dial (its values are m/s), starboard-positive rudder (its values are port-positive),
+    /// a course past 180°.
+    #[test]
+    fn the_boats_dials_take_typed_values() {
+        let ui = Ui {
+            vfs: Vfs::default(),
+            tree: UiTree::new(MenuLayout::parse(b""), CanvasPolicy::Auto),
+            strings: StringTable::parse(b""),
+            own: StringTable::default(),
+            textures: TextureStore::default(),
+            fonts: FontStore::default(),
+        };
+        let mut hud = Hud::new(&ui);
+        let dial = |kind: i64, command: &str, values: (f32, f32)| crate::dials::DialDef {
+            name: command.into(),
+            kind,
+            command: format!("{command},Crew"),
+            values,
+            ..range_dial()
+        };
+        for d in [
+            dial(1, "Set_speed", (0.0, 10.3)),
+            dial(5, "Set_rudder", (35.0, -35.0)),
+            dial(12, "Set_course", (-180.0, 180.0)),
+        ] {
+            hud.dials.push(super::super::dials::BoundDial::bare(d));
+        }
+        let n = hud.dials.len();
+        for (dial, typed, want) in [
+            (n - 3, "10", HudCommand::Speed(10.0)),
+            (n - 2, "15S", HudCommand::Rudder(15.0)),
+            (n - 2, "p10", HudCommand::Rudder(-10.0)),
+            (n - 1, "270", HudCommand::Course(270.0)),
+        ] {
+            assert!(typeable_by_command(hud.dials[dial].kind));
+            hud.open_dial_entry(dial);
+            hud.handle(&ui, &Input::Text(typed.into()));
+            hud.handle(&ui, &Input::Key(Key::Enter));
+            let got = hud.take_commands();
+            match (&got[..], &want) {
+                ([HudCommand::Speed(a)], HudCommand::Speed(b))
+                | ([HudCommand::Rudder(a)], HudCommand::Rudder(b))
+                | ([HudCommand::Course(a)], HudCommand::Course(b)) => {
+                    assert!((a - b).abs() < 1e-3, "{typed}: {got:?}")
+                }
+                _ => panic!("{typed}: {got:?}"),
+            }
+        }
+        // Not drawn: no dial to open by its command.
+        assert!(!hud.open_dial_entry_for(&ui, "set_course"));
     }
 
     #[test]

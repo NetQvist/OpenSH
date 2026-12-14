@@ -7,6 +7,9 @@
 //! limits their rate, so nothing is smoothed here): a rudder at + (starboard) swings its
 //! trailing edge to starboard; bow planes at + (rise) put their leading edge up, stern
 //! planes at + their trailing edge up. Everything under the node turns with it.
+//! A plane the model holds folded along the casing (the XXI's bow planes,
+//! [`opensh_assets::PlaneFold`]) swings out with `UnitView::bow_planes_out` (the simulation
+//! rigs them out for a dive and folds them surfaced) before it turns.
 //! A surface the damage model destroyed keeps the angle the simulation holds it at (the
 //! rudder stops when its system is gone). [`World::draw_list`] turns the scene instances
 //! (the per-node draw path of the propellers, gun mounts and masts).
@@ -14,7 +17,7 @@
 use std::ops::Range;
 
 use glam::{Mat4, Vec3};
-use opensh_assets::{Model, SurfaceKind, SurfaceNames, control_surfaces};
+use opensh_assets::{Model, PlaneFold, SurfaceKind, SurfaceNames, control_surfaces};
 use opensh_render::DrawInstance;
 use opensh_sim::snapshot::UnitView;
 
@@ -27,6 +30,8 @@ pub struct SurfaceRig {
     pub hinge: Vec3,
     /// The hinge axis (model space, unit; [`opensh_assets::ControlSurface::axis`]).
     pub axis: Vec3,
+    /// How a plane modelled folded rigs out (`None`: modelled out).
+    pub fold: Option<PlaneFold>,
     /// Scene instances that turn with it.
     instances: Vec<usize>,
 }
@@ -50,6 +55,7 @@ impl SurfaceRig {
                     kind: s.kind,
                     hinge: s.hinge,
                     axis: s.axis,
+                    fold: s.fold,
                     instances,
                 })
             })
@@ -68,17 +74,42 @@ impl SurfaceRig {
         if a.is_finite() { a as f32 } else { 0.0 }
     }
 
-    /// The model-space turn of the surface by `angle` about its hinge.
+    /// How far a folding plane is rigged out for the unit, 0 folded ..= 1 out: the bow
+    /// planes' `UnitView::bow_planes_out`; the simulation rigs no other plane, so a folding
+    /// stern plane (none in the data) shows out.
+    pub fn out(&self, unit: &UnitView) -> f32 {
+        let out = match self.kind {
+            SurfaceKind::BowPlanes => unit.bow_planes_out,
+            SurfaceKind::Rudder | SurfaceKind::SternPlanes => 1.0,
+        };
+        if out.is_finite() {
+            out.clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        }
+    }
+
+    /// The model-space turn of the surface by `angle` about its hinge (the hinge of the
+    /// rigged-out pose for a folding plane).
     pub fn transform(&self, angle: f32) -> Mat4 {
         Mat4::from_translation(self.hinge)
             * Mat4::from_axis_angle(self.axis, angle)
             * Mat4::from_translation(-self.hinge)
     }
+
+    /// The model-space pose of the surface turned by `angle`, a folding plane rigged `out`
+    /// (0 folded ..= 1 out) first; `None` when it stays as modelled.
+    pub fn pose(&self, angle: f32, out: f32) -> Option<Mat4> {
+        match self.fold {
+            Some(f) if out > 0.0 => Some(self.transform(angle) * f.transform(out)),
+            _ => (angle != 0.0).then(|| self.transform(angle)),
+        }
+    }
 }
 
 /// Turns the instances of a unit's control surfaces drawn from `first` on (its model's
-/// instances in order) by the unit's angles; `transform` is the unit's pose. Surfaces at
-/// rest are left as drawn.
+/// instances in order) by the unit's angles, folding planes rigged out as far as the unit's;
+/// `transform` is the unit's pose. Surfaces at rest as modelled are left as drawn.
 pub(super) fn pose_instances(
     out: &mut [DrawInstance],
     first: usize,
@@ -88,11 +119,10 @@ pub(super) fn pose_instances(
     transform: Mat4,
 ) {
     for rig in rigs {
-        let angle = rig.angle(unit);
-        if angle == 0.0 {
+        let Some(pose) = rig.pose(rig.angle(unit), rig.out(unit)) else {
             continue;
-        }
-        let turn = transform * rig.transform(angle);
+        };
+        let turn = transform * pose;
         for &i in &rig.instances {
             if let (Some(d), Some(r)) = (out.get_mut(first + i), rest.get(i)) {
                 d.transform = turn * r.transform;
@@ -110,6 +140,7 @@ mod tests {
             kind,
             hinge: Vec3::new(0.5, -2.0, 30.0),
             axis,
+            fold: None,
             instances: vec![0],
         }
     }
@@ -145,5 +176,53 @@ mod tests {
         // At rest nothing moves.
         let still = UnitView::default();
         assert_eq!(rudder.angle(&still), 0.0);
+    }
+
+    #[test]
+    fn a_folded_plane_swings_out_with_the_rig_then_turns() {
+        // A port bow plane modelled folded along the casing (tip aft), swinging 80° about
+        // the vertical through its root to lie across the hull, tip to port.
+        let pivot = Vec3::new(-0.8, 2.0, -26.0);
+        let fold = PlaneFold {
+            pivot,
+            axis: Vec3::Y,
+            angle: -80f32.to_radians(),
+        };
+        let r = SurfaceRig {
+            fold: Some(fold),
+            ..rig(SurfaceKind::BowPlanes, Vec3::X)
+        };
+        let tip = pivot
+            + Mat4::from_axis_angle(Vec3::Y, 80f32.to_radians())
+                .transform_vector3(Vec3::new(-2.5, 0.0, 0.0));
+        let folded = UnitView::default();
+        assert_eq!(r.out(&folded), 0.0);
+        assert!(
+            r.pose(r.angle(&folded), r.out(&folded)).is_none(),
+            "folded stays as modelled"
+        );
+        let out = UnitView {
+            bow_planes_out: 1.0,
+            ..UnitView::default()
+        };
+        let p = r
+            .pose(r.angle(&out), r.out(&out))
+            .unwrap()
+            .transform_point3(tip)
+            - pivot;
+        assert!(p.x < -2.4 && p.z.abs() < 0.05, "out: tip to port {p}");
+        let half = UnitView {
+            bow_planes_out: 0.5,
+            ..UnitView::default()
+        };
+        let p = r.pose(0.0, r.out(&half)).unwrap().transform_point3(tip) - pivot;
+        assert!(p.x < -1.0 && p.z > 1.0, "half out: {p}");
+        // Out and set to rise: the hinge's turn after the swing.
+        let rising = UnitView {
+            bow_planes_out: 1.0,
+            planes: [0.3, 0.0],
+            ..UnitView::default()
+        };
+        assert!(r.pose(r.angle(&rising), 1.0) != r.pose(0.0, 1.0));
     }
 }

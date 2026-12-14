@@ -511,6 +511,37 @@ fn real_ui_crew_officers_away() {
     });
 }
 
+/// An order row shows its full entries whatever the boat has fitted (the observer,
+/// 2026-12-14: the officer refuses the order aloud, no empty rows; `crate::hud` has no
+/// equipment in its model).
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_ui_crew_officer_row_full_without_its_gun() {
+    data::par_data_sets(|label, vfs| {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let mut hud = Hud::new(&ui);
+        let m = full_model(&ui);
+        hud.update(&ui, m.clone());
+        hud.select_officer(Some(Officer::Watch));
+        hud.update(&ui, m.clone());
+        hud.draw(&mut ui, Viewport::new(W, H));
+        let category = hud.item_named(&ui, "&>WA Deck guns").expect("category");
+        let rect = hud.item_rect(&ui, category).expect("category drawn");
+        let (x, y) = centre(rect);
+        for i in [Input::PointerDown { x, y }, Input::PointerUp { x, y }] {
+            hud.handle(&ui, &i);
+        }
+        hud.update(&ui, m.clone());
+        hud.draw(&mut ui, Viewport::new(W, H));
+        assert!(hud.popup().is_some(), "[{label}] the row opens");
+        let fire = hud.item_named(&ui, "&DGuns Fire at will").expect("entry");
+        assert!(
+            hud.item_rect(&ui, fire).is_some(),
+            "[{label}] its entries shown"
+        );
+    });
+}
+
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_ui_crew_drag_and_bury() {

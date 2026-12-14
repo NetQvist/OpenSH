@@ -263,6 +263,9 @@ pub struct SpeedDynamics {
     /// Exponent of the thrust law below the ordered speed (1 = constant power; see
     /// [`thrust_at`](Self::thrust_at) and [`SURFACED_THRUST_EXPONENT`]).
     pub thrust_exponent: f64,
+    /// Share of the thrust the screws give (0..1; 1 by default): a submarine's plant at part
+    /// power in the changeover, or screws out of the water.
+    pub thrust_share: f64,
 }
 
 impl SpeedDynamics {
@@ -287,6 +290,7 @@ impl SpeedDynamics {
             bollard: 0.0,
             bollard_follows_order: false,
             thrust_exponent: 1.0,
+            thrust_share: 1.0,
         }
     }
 
@@ -370,7 +374,7 @@ impl SpeedDynamics {
     /// Like [`step`](Self::step) while turning at `rate` (rad/s) with hull length `length`:
     /// adds the turn drag `κ·c·(r·L)²` against the motion ([`TURN_SPEED_LOSS`]).
     pub fn step_turning(&self, v: f64, throttle: f64, rate: f64, length: f64, dt: f64) -> f64 {
-        let thrust = self.thrust_at(throttle, v);
+        let thrust = self.thrust_at(throttle, v) * self.thrust_share.clamp(0.0, 1.0);
         let target = if throttle < 0.0 && self.astern_speed > 0.0 {
             self.ordered(throttle)
         } else if throttle < 0.0 && self.astern != 1.0 {

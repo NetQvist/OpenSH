@@ -464,3 +464,39 @@ impl Renderer {
         }
     }
 }
+
+/// The data sky's textures in the frame group (`data_sky`): the picture atlas and the sun
+/// texture (1×1 placeholders without data) and their linear clamp sampler.
+#[derive(Debug)]
+pub(crate) struct SkyTextures {
+    pub picture: wgpu::TextureView,
+    pub sun: wgpu::TextureView,
+    pub sampler: wgpu::Sampler,
+}
+
+impl SkyTextures {
+    pub fn new(ctx: &GpuContext, images: Option<&crate::data_sky::SkyImages>) -> Self {
+        let blank = TextureData {
+            label: "no sky picture".into(),
+            width: 1,
+            height: 1,
+            pixels: vec![0, 0, 0, 0],
+            color_space: ColorSpace::Srgb,
+        };
+        let picture = images.map_or(&blank, |i| &i.picture);
+        let sun = images.and_then(|i| i.sun.as_ref()).unwrap_or(&blank);
+        let up =
+            |t: &TextureData| Renderer::upload_texture_view(ctx, t, mipmap::AlphaUse::Independent);
+        Self {
+            picture: up(picture),
+            sun: up(sun),
+            sampler: ctx.device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("data sky sampler"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                ..Default::default()
+            }),
+        }
+    }
+}

@@ -34,10 +34,22 @@
   box most buttons use, the strip above the officers, shows the tooltip of the 3D object
   under the mouse: `set_object_tooltip`, `documentation/game/interiors.md`); the selected officer gets the
   `Selection` frame; officer → category → order rows open as in the original. An officer
-  off his post (`HudModel.officers_away`, from the crew view's posts not held) has his
-  portrait disabled, the button's disabled picture (`OfficerB`, a silhouette), and it opens
-  nothing (observed screenshot; his orders are refused by the simulation,
-  "No officer at helms station!" for the helm).
+  off his post (`HudModel.officers_away`, from the crew view's posts not held, all six
+  portraits) has his portrait disabled, the button's disabled picture (`OfficerB`, a
+  silhouette), and it opens nothing (observed screenshot; his orders are refused with his
+  post's line, `ui/officer-orders.md`). Every order row opens with all its entries whatever
+  the boat has fitted; an order for missing equipment is refused when given.
+- Portraits and order rows come from the layout: each portrait button's lit materials
+  (1..3) are one cell of the portrait sheet (`OfficerA`, a `Crop` per officer: stock/OAE
+  42-px cells CE 0, WP 1, NO 2, sonar 3, radio 4, watch 5; GWX its own 366-px sheet), its
+  disabled material (0) the silhouette `OfficerB`. The selected officer's category row
+  is his `<officer> orders` group: icon cells of the order sheet (`MainOrders`), the
+  hovered one with the orange `Highlight` frame and its `ToolTipText` in the strip above
+  (`Tip text`). The sonar man's stock/OAE buttons are `Display=3` with a corner crop,
+  drawn as 1:1 cells (`notes/formats/menu-ini/items.md`). Real-data tests
+  `real_ui_hud_officer_portraits_and_orders_from_the_data` (a cell per officer, every
+  icon unsquashed, all three sets) and `real_ui_hud_officer_bar_shots` (crops in
+  `tools/local/portraits/`).
 - Tube lamps: the lamp sheet's cells are grey (slot 0), red (1) and green (2): loaded
   green, reloading red, nothing to load grey; the "sel" twin is the selected tube's ring.
 - Instrument pairs: telegraph/speed, compass/rudder, fine/coarse depth switch with the

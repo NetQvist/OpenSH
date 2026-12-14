@@ -192,6 +192,8 @@ impl Game {
                 .free_move(&input.held, input.shift, input.ctrl, input.dragging);
             self.scene.interiors.fly(m, dt.unwrap_or(0.0));
         }
+        // At a gun laid by hand: its keys, the view on the gun, the lay and the trigger.
+        self.gun_hand_frame(f64::from(dt.unwrap_or(0.0)));
     }
 
     /// The periscope camera's height, and the optic's eye at its scope's drawn head
@@ -264,10 +266,10 @@ impl Game {
         dt: Option<f32>,
     ) {
         let _perf = crate::perf::scope(crate::perf::Stage::Audio);
-        let station = heard_inside(
-            self.map.is_open() || self.crew.open || self.attack.book.open,
-            self.hud.page,
-            self.scene.interiors.place(),
+        let screen = self.map.is_open() || self.crew.open || self.attack.book.open;
+        let station = heard_inside(screen, self.hud.page, self.scene.interiors.place());
+        sound.set_radio_room(
+            !screen && self.hud.page.is_none() && in_radio_room(self.scene.interiors.place()),
         );
         sound.set_headphones(
             self.hydrophone_manned()
@@ -297,6 +299,17 @@ impl Game {
 /// the beds are the data's interior ambience only: no outside wind, rain or sea.
 fn heard_inside(screen: bool, page: Option<Station>, room: Option<crate::interior::Place>) -> bool {
     screen || page.is_some() || room.is_some()
+}
+
+/// Whether the boat's room shown is the radio room (its main view or one of its eye
+/// points: `crate::room_pick::RADIO_ROOM_CAMERAS`), where its own bed plays.
+fn in_radio_room(room: Option<crate::interior::Place>) -> bool {
+    use crate::interior::Place;
+    match room {
+        Some(Place::RadioRoom | Place::RadioFree) => true,
+        Some(Place::Camera(c)) => crate::room_pick::RADIO_ROOM_CAMERAS.contains(&c),
+        _ => false,
+    }
 }
 
 /// The frame `desc` again, offscreen (one extra render), written as a PNG (the Print
@@ -368,6 +381,15 @@ mod tests {
             sound_map::listening(ViewMode::Bridge.vantage(false), 5.0),
             Listening::Deck
         );
+    }
+
+    #[test]
+    fn the_radio_room_and_its_eye_points_are_the_radio_room() {
+        assert!(in_radio_room(Some(Place::RadioRoom)));
+        assert!(in_radio_room(Some(Place::Camera(22))));
+        assert!(!in_radio_room(Some(Place::CommandRoom)));
+        assert!(!in_radio_room(Some(Place::Camera(4))));
+        assert!(!in_radio_room(None));
     }
 
     #[test]

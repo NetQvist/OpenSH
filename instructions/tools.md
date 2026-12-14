@@ -6,6 +6,8 @@
   and reusable inspection code, become Rust binaries in the workspace (`opensh-inspect`,
   ADR 0006) that reuse `opensh-formats`, not ad-hoc scripts in the repo.
 - Tools never write into the data or the original install (`assets.md`).
+- Scripts that launch the game, the viewer or a window example set `OPENSH_QUIET=1` in the
+  child's environment (no visible window, no sound; `test-runs.md`).
 - `tools/local/` is gitignored for local-only files. Prefer environment variables for
   private values so tools themselves can be committed.
 

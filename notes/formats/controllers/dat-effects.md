@@ -85,6 +85,49 @@ colour keys tint the (dark) texture, inertia 0 leaves the puffs where they were 
 rather than a colour: every value surveyed is a round float (0.7, 0.2, 0.3, 0.05, −0.3, 0), as
 are `GlobalColorFactor`'s (−1, −3); meaning a colour multiplier (*Likely*).
 
+**Propeller wash** (`#Propeller_wake` in the particle library; read with `controllers::decode`
+and `opensh_app::prop_wash`, the app's `real_prop_wash` test, 2026-12-14). No unit file names
+it (byte search over all three sets: only the particle library holds the name); the screws
+carry it (Likely: the boats' and ships' models have no generator at the propellers, and the
+observed wash, `notes/observed/presentation/underwater.md`, matches it). A
+`ParticleGenerator`, `LifeTime` 0, `RunMode` 2, `IsDensityModifierActive` true,
+`EmissionArea` (0, 0) (a point), `GlobalScale` LifeScale 1.4, DensityScale 0.5, SizeScale 4.5,
+Velocity/Weight/Spin scales 1; the packs add `GlobalScale.Distance` 10 and `GlobalScaleFar`
+(Distance 35, DensityScale 0, OpacityScale 1). Three bitmaps, the same in all three sets:
+
+| Bitmap | Texture (material) | `Creation.Rate` | `MaxParticles` | `Size.Variation` | `Spin.Variation` | `Color` key | `Dispersion` |
+|---|---|---|---|---|---|---|---|
+| 0 | `cloud_w_small_spots` (swirls with fine specks) | 20 | 22 | 0.01 | 90° | `a6d0d7` | 0.005, 0.01 |
+| 1 | `bubble01_alpha` (`bubbles_01`, a dense ring of tiny bubbles) | 35 | 37 | 0.02 | 60° | `a6d0d7` | 0.01, 0.03 |
+| 2 | `bubble02_alpha` (`bubbles_02`, scattered bubbles; the sinking bubbles' texture) | 10 | 11 | 0.03 | 60° | `e4f1f3` | 0.005, 0.01 |
+
+Every bitmap: `Blending` 0, `Life` (1.5, 0.01), `Size.Size` 0.06 with `OverLife` (0, 1),
+(0.3, 1.5), (0.7, 2.5), (1, 1.5) (bitmap 2: flat to 0.2, then to 1.5 at the end), `Velocity`
+0.2 along `SpeedDirection` (0, 1, 0), `Weight` −0.1, `Opacity` 0.4 (± 0.1) with `OverLife`
+(0, 1), (0.3, 0.4), (0.5, 0.2), (1, 0), `InertiaCoef` 0, `WindCoef` 1; `GlobalColorScale`
+0 (stock, OAE) or `3f800000` = 1.0 (GWX); the other five `Color` keys `ffffff00` at 1.0.
+Readings (OpenSH, `opensh_app::prop_wash`):
+
+- `MaxParticles` = `Rate × DensityScale × Life × LifeScale` rounded up (21 → 22, 36.75 → 37,
+  10.5 → 11): the global scales multiply the rate and the life as read (Confirmed by the
+  arithmetic).
+- `OverLife` lists are (share of the life, factor) keys; the six slots end at the first key
+  at 1, the rest (1, 1) padding (Likely). A `Color` entry here is (f32, rgba) of 8 bytes; the
+  first key carries the colour, the rest white padding (Likely). `GlobalColorScale` 0 read as
+  unset (1).
+- `Weight` a share of gravity, negative rising (Likely: −0.1 × 9.81 m/s² with the 0.2 m/s
+  start lifts a bubble about 2.6 m in its 2.1 s, about the observed rise from the screws
+  over the after casing).
+- `Size` half the sprite's width (*our reading*, fitted to the observed screenshot: at that
+  size the textures' bubbles come out at the observed one or two pixels; at the full width
+  they read twice too coarse and the cloud too sparse).
+- `IsDensityModifierActive`: the rate follows the throttle (the share of the plant's rated
+  revolutions), none at all stop (*our reading*; `MaxParticles` caps it at the data's rate).
+- The packs' far scale: the density falls from `DensityScale` at 10 m from the camera to 0
+  at 35 m (Likely; linear between them is ours).
+- Unknown: `RunMode` 2, `Dispersion` and `RandomInterval` (not used), the emitter's frame
+  (`SpeedDirection` read as world up).
+
 `LifeTime` and `RunMode` of the fire and oil generators in the particle library (read with
 `controllers::decode`, the viewer's `real_sink_particle_survey`, all three sets): the ship
 fires (`#Fire_big`, `#Fire_small`, their smoke) and the funnel smoke have `LifeTime` 10 s with

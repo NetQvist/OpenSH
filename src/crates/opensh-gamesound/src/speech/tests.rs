@@ -133,6 +133,28 @@ fn repaired_lines_follow_the_voice_word() {
     assert!(Report::CompartmentRepaired(2).text(&m).ends_with(" fixed"));
 }
 
+/// A refused order reads as the data's line of its post or of the missing equipment (the
+/// observer, 2026-12-14): the posts' lines without a speaker, the guns' by the weapons
+/// officer, the sonar's spoken by the sound man.
+#[test]
+fn refused_orders_read_the_data_lines() {
+    use opensh_sim::crew::Post;
+    let m = Messages::from_table(opensh_formats::menu::StringTable::parse(
+        b"[STRINGS]\n4970=helm\n4974=sound\n4522=no deck gun\n4523=no flak\n\
+          4909=sonar off\n661=flak short\n",
+    ));
+    let text = |r| Report::Refusal(r).text(&m);
+    assert_eq!(text(CrewRefusal::PostEmpty(Post::Helm)), "helm");
+    assert_eq!(text(CrewRefusal::PostEmpty(Post::Sonar)), "sound");
+    assert_eq!(text(CrewRefusal::NoDeckGun), "WE: no deck gun");
+    assert_eq!(text(CrewRefusal::NoFlakGun), "WE: no flak");
+    assert_eq!(text(CrewRefusal::FlakCrewShort), "WE: flak short");
+    assert_eq!(text(CrewRefusal::SonarOff), "SO: sonar off");
+    let u = Report::Refusal(CrewRefusal::SonarOff).utterance().unwrap();
+    assert_eq!(u.role, Role::SoundMan);
+    assert_eq!(u.first_phrase(), Some("Sonar_is_off"));
+}
+
 #[test]
 fn text_and_voice_name_the_same_officer() {
     let m = Messages::showing_ids();
@@ -283,5 +305,81 @@ fn intercom_when_in_another_compartment() {
     assert_eq!(
         channel(Role::ChiefEngineer, AboveWater, true),
         Channel::Intercom
+    );
+}
+
+#[test]
+fn the_crash_dive_alarm_call_cuts_through_the_queue() {
+    use opensh_audio::speaker::{Action, QueueSettings, SpeechQueue};
+    let idx = index();
+    let cast = VoiceCast::default();
+    let table = MessageTable::default();
+    let request = |r: Report| {
+        r.request(&idx, &table, &cast, Mood::Pressed, Channel::Direct)
+            .unwrap()
+    };
+    // The alarm orders are the most urgent; other order echoes wait their turn.
+    assert_eq!(
+        Report::CrashDive.priority(&table),
+        (ALARM_PRIORITY, ORDER_TIMEOUT)
+    );
+    assert_eq!(Report::BlowBallast.priority(&table).0, ALARM_PRIORITY);
+    assert_eq!(Report::NewCourse(90).priority(&table).0, ORDER_PRIORITY);
+    let mut q = SpeechQueue::new(QueueSettings::default());
+    // The watch officer reports a ship (5 s); the chief's course echo is said beside him
+    // (two voices at once).
+    q.push(
+        request(Report::Spotted {
+            kind: Sighting::Ship,
+            bearing: 5,
+            range: RangeClass::Long,
+        }),
+        0.0,
+    );
+    let Action::Start { token, .. } = q.poll(0.0).remove(0) else {
+        panic!("the report starts");
+    };
+    q.set_duration(token, 5.0, 0.0);
+    q.push(request(Report::NewCourse(90)), 0.5);
+    let Action::Start { token, .. } = q.poll(0.5).remove(0) else {
+        panic!("the echo starts beside the report");
+    };
+    q.set_duration(token, 5.0, 0.5);
+    // The crash dive answered at 1.0 s: the alarm call starts in the same poll and the
+    // chief's echo is cut short; the watch officer talks on.
+    q.push(request(Report::CrashDive), 1.0);
+    let actions = q.poll(1.0);
+    assert!(matches!(actions[0], Action::Interrupt { token: t } if t == token));
+    match &actions[1] {
+        Action::Start { request, .. } => {
+            assert_eq!(
+                request.files,
+                ["data/Sound/Speech_En/1/ChE_P_Crash_dive.ogg"]
+            );
+        }
+        a => panic!("{a:?}"),
+    }
+    assert_eq!(actions.len(), 2);
+    assert_eq!(q.pending_len(), 0);
+    assert_eq!(q.active().len(), 2);
+}
+
+/// A dive refused while reserve torpedoes come in from the deck (the packs): the alarm's
+/// line 4822 for a crash dive, 4823 for a dive, with the minutes left (the packs'
+/// `en_menu.txt` lines; stock has neither).
+#[test]
+fn a_dive_refused_for_the_deck_transfer_reads_the_packs_lines() {
+    let m = Messages::from_table(opensh_formats::menu::StringTable::parse(
+        b"[STRINGS]\n4822=Alarm! Wait %2.0f minutes to dive.\n4823=Wait %2.0f minutes to dive.\n",
+    ));
+    let text = |minutes, alarm| Report::DiveWait { minutes, alarm }.text(&m);
+    let (crash, dive) = (text(12, true), text(3, false));
+    assert!(
+        crash.ends_with("Alarm! Wait 12 minutes to dive."),
+        "{crash}"
+    );
+    assert!(
+        dive.contains("Wait") && dive.contains("3 minutes to dive."),
+        "{dive}"
     );
 }

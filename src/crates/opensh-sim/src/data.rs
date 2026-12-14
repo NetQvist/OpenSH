@@ -303,7 +303,10 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                     params.depths.keel = keel;
                 }
                 params.tower_top = model_tower_top(&m, params.ship.hull.length);
-                params.screws = model_screws(&m);
+                if let Some((hub, reach)) = model_screws(&m) {
+                    params.screws = Some(hub);
+                    params.screw_radius = Some(reach);
+                }
                 params.fittings = fitting_rules(vfs, &m);
             }
             // The packs' "Environmental" submarines (wreck, sea life) are no contacts.
@@ -444,23 +447,25 @@ fn model_keel(m: &opensh_assets::Model, length: f64) -> Option<f64> {
 /// The screws' hub of a boat's model: metres aft of the origin and height above the
 /// surfaced waterline, the mean over its propeller nodes (names containing `propeller`;
 /// `aud_…` sound anchors and shaft brackets holding a propeller node left out), aft being
-/// the side of the origin the screws lie on.
-fn model_screws(m: &opensh_assets::Model) -> Option<[f64; 2]> {
+/// the side of the origin the screws lie on; and the blades' reach, half the nodes' mean
+/// height.
+fn model_screws(m: &opensh_assets::Model) -> Option<([f64; 2], f64)> {
     let name = |i: usize| m.nodes[i].name.trim().to_ascii_lowercase();
     let screw = |i: usize| name(i).contains("propeller") && !name(i).starts_with("aud_");
     let hubs: Vec<_> = (0..m.nodes.len())
         .filter(|&i| screw(i))
         .filter(|&i| !(0..m.nodes.len()).any(|j| j != i && screw(j) && m.is_descendant(j, i)))
         .filter_map(|i| m.subtree_bounds(i))
-        .map(|(lo, hi)| 0.5 * (lo + hi))
+        .map(|(lo, hi)| (0.5 * (lo + hi), 0.5 * (hi.y - lo.y)))
         .collect();
     if hubs.is_empty() {
         return None;
     }
     let n = hubs.len() as f64;
-    let along = hubs.iter().map(|h| f64::from(h.z)).sum::<f64>() / n;
-    let height = hubs.iter().map(|h| f64::from(h.y)).sum::<f64>() / n;
-    Some([along.abs(), height])
+    let along = hubs.iter().map(|(h, _)| f64::from(h.z)).sum::<f64>() / n;
+    let height = hubs.iter().map(|(h, _)| f64::from(h.y)).sum::<f64>() / n;
+    let reach = hubs.iter().map(|(_, r)| f64::from(*r)).sum::<f64>() / n;
+    Some(([along.abs(), height], reach))
 }
 
 /// Tower heights above the waterline as a share of the boat's length that are believed
@@ -680,6 +685,7 @@ fn submarine_params(
         masts: Box::default(),
         tower_top: None,
         screws: None,
+        screw_radius: None,
         fittings: Default::default(),
     };
     params.handling = Box::new(SubmarineHandling::derive(&params));

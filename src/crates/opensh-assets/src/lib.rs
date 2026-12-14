@@ -39,7 +39,9 @@ pub use model::{
     AlphaMode, AssetCache, Extensible, FEW_MODELS_CACHE_BYTES, Focusable, Funnel, MaterialAsset,
     MeshAsset, Model, ModelBuilder, ModelNode, MountPoint, Part, Submesh, Turret,
 };
-pub use surfaces::{ControlSurface, SurfaceKind, SurfaceNames, control_surfaces, surface_names};
+pub use surfaces::{
+    ControlSurface, PlaneFold, SurfaceKind, SurfaceNames, control_surfaces, surface_names,
+};
 pub use textures::{TextureAsset, TextureLibrary};
 pub use unit::{UnitOptions, load_unit};
 

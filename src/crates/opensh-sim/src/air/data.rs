@@ -89,10 +89,54 @@ pub struct AircraftParams {
     pub radars: Vec<DatedLink>,
 }
 
+/// An aircraft's role, from the cfg `UnitType` (*data*: 300 fighter, 301 bomber, 302 dive
+/// bomber, 303 torpedo bomber, 304 patrol; the mods' other codes count as patrol).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AirRole {
+    /// 300: goes for hostile aircraft first.
+    Fighter,
+    /// 301..=303: goes for ships first.
+    Bomber,
+    /// 304 and the rest: goes for submarines first.
+    Patrol,
+}
+
+impl AirRole {
+    /// The role of a cfg `UnitType`.
+    pub fn of(unit_type: i32) -> Self {
+        match unit_type {
+            300 => Self::Fighter,
+            301..=303 => Self::Bomber,
+            _ => Self::Patrol,
+        }
+    }
+}
+
+/// Whether a store link names a depth charge (the data's `AirDepthCharge`...), not a bomb.
+pub fn is_depth_charge_link(link: &str) -> bool {
+    link.to_ascii_lowercase().contains("depthcharge")
+}
+
 impl AircraftParams {
     /// Presented area for sighting and flak (m²).
     pub fn presented_area(&self) -> f64 {
         AREA_SHARE * self.length * self.span
+    }
+
+    /// The aircraft's role ([`AirRole::of`] its `UnitType`).
+    pub fn role(&self) -> AirRole {
+        AirRole::of(self.unit_type)
+    }
+
+    /// The loadout against ships: the one with the most bombs (stores that are not depth
+    /// charges; the first of equals), none if no loadout carries a bomb.
+    pub fn anti_ship_loadout(&self) -> Option<&Loadout> {
+        let bombs = |l: &Loadout| l.stores.iter().filter(|s| !is_depth_charge_link(s)).count();
+        self.loadouts
+            .iter()
+            .rev()
+            .filter(|l| bombs(l) > 0)
+            .max_by_key(|l| bombs(l))
     }
 
     /// The loadout against submarines: the first with depth charges, else the one with
@@ -100,11 +144,7 @@ impl AircraftParams {
     pub fn asw_loadout(&self) -> Option<&Loadout> {
         self.loadouts
             .iter()
-            .find(|l| {
-                l.stores
-                    .iter()
-                    .any(|s| s.to_ascii_lowercase().contains("depthcharge"))
-            })
+            .find(|l| l.stores.iter().any(|s| is_depth_charge_link(s)))
             .or_else(|| self.loadouts.iter().max_by_key(|l| l.stores.len()))
     }
 

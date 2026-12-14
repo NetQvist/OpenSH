@@ -8,6 +8,8 @@ use super::*;
 pub(super) struct Loop {
     pub(super) name: String,
     pub(super) kind: LoopKind,
+    /// The distance band it sounds in (near sources or the distant `_mix`).
+    pub(super) lod: unit_sounds::Lod,
     /// What it is on the own boat (`sound_map::OwnBoat::mix`).
     pub(super) own: sound_map::OwnLoop,
     pub(super) gains: ChannelGains,
@@ -26,6 +28,8 @@ pub(super) struct Loop {
 pub(super) struct UnitLoops {
     pub(super) loops: Vec<Loop>,
     pub(super) standby: f32,
+    /// The model's `ShipSound.LodDistance` (metres) when its loops have bands.
+    pub(super) lod_distance: f32,
     /// The own boat's voices were started as heard inside the hull.
     pub(super) interior: bool,
 }
@@ -86,12 +90,14 @@ impl GameAudio {
         sounds
     }
 
-    /// The looping channels of a unit: its model's looping sources (not the hydrophone and
-    /// `_mix` channels), else the fallback class's engine, propeller and wake.
+    /// The looping channels of a unit: its model's looping sources (not the hydrophone
+    /// channels; a ship's `_mix` beyond its `LodDistance`, the separate sources nearer),
+    /// else the fallback class's engine, propeller and wake.
     pub(super) fn unit_loops(&mut self, u: &opensh_sim::snapshot::UnitView) -> UnitLoops {
-        let (sources, standby) = match u.kind {
+        let (sources, standby, lod) = match u.kind {
             UnitKind::Torpedo => (
                 vec![("Torpedo.Cruise".to_string(), ChannelGains::default(), None)],
+                None,
                 None,
             ),
             _ => {
@@ -108,20 +114,28 @@ impl GameAudio {
                         .map(|c| (format!("Ship.{class}.{c}"), ChannelGains::default(), None))
                         .collect();
                 }
-                (v, s.standby_rpm)
+                // Only ships switch to their distant sound.
+                let lod = s.lod_distance.filter(|_| u.kind == UnitKind::Ship);
+                (v, s.standby_rpm, lod)
             }
         };
         let bank = self.audio.bank();
+        let playable = |n: &str| bank.get(n).is_some_and(|d| d.looping && d.path.is_some());
+        let has_mix = lod.is_some()
+            && sources
+                .iter()
+                .any(|(n, ..)| LoopKind::of(n) == LoopKind::Mix && playable(n));
         let loops = sources
             .into_iter()
             .filter(|(n, ..)| {
                 let l = n.to_ascii_lowercase();
-                !l.contains("_hyd") && !l.contains("_mix")
+                !l.contains("_hyd") && (has_mix || !l.contains("_mix"))
             })
             .filter_map(|(name, gains, offset)| {
                 let def = bank.get(&name)?;
                 (def.looping && def.path.is_some()).then(|| Loop {
                     kind: LoopKind::of(&name),
+                    lod: unit_sounds::Lod::of(&name, lod, has_mix),
                     own: sound_map::OwnLoop::of(&name),
                     gains,
                     table_gain: def.gain,
@@ -138,6 +152,7 @@ impl GameAudio {
         UnitLoops {
             loops,
             standby: standby.unwrap_or(DEFAULT_STANDBY),
+            lod_distance: lod.unwrap_or(0.0),
             interior: false,
         }
     }
@@ -180,6 +195,7 @@ impl GameAudio {
                 entry.interior = inside;
             }
             let standby = entry.standby;
+            let lod_distance = entry.lod_distance;
             for l in &mut entry.loops {
                 let (vol, pitch) = if !u.alive {
                     (0.0, 1.0)
@@ -197,6 +213,7 @@ impl GameAudio {
                 };
                 let radius = l.radius.max(1.0);
                 let audible = vol > 0.005
+                    && l.lod.sounds(distance, lod_distance, l.voice.is_some())
                     && distance
                         < radius
                             * if l.voice.is_some() {
@@ -414,7 +431,7 @@ pub(super) fn unit_loop(
     }
     let share = (speed.abs() / SHIP_REFERENCE_SPEED).min(1.2) as f32;
     match l.kind {
-        LoopKind::Engine => {
+        LoopKind::Engine | LoopKind::Mix => {
             let rpm = standby + (1.0 - standby) * share.min(1.0);
             let (pitch, vol) = sound_map::engine_curve(rpm);
             (vol, pitch)

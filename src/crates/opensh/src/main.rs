@@ -12,13 +12,29 @@ static ALLOC: opensh_memtrack::Tracking = opensh_memtrack::Tracking;
 
 fn main() -> Result<()> {
     // Logs go to stderr: stdout carries the headless state dump.
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "info,wgpu_core=warn,wgpu_hal=warn,naga=warn".into());
+    #[cfg(not(feature = "spans"))]
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,wgpu_core=warn,wgpu_hal=warn,naga=warn".into()),
-        )
+        .with_env_filter(filter)
         .init();
+    // wgpu's spans reach the frame log's counter whatever the log filter says.
+    #[cfg(feature = "spans")]
+    {
+        use tracing_subscriber::prelude::*;
+        tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_writer(std::io::stderr)
+                    .with_filter(filter),
+            )
+            .with(
+                opensh::perf::spans::Layer
+                    .with_filter(tracing_subscriber::filter::filter_fn(|m| m.is_span())),
+            )
+            .init();
+    }
     let args = Args::from_command_line();
     if args.width == 0 || args.height == 0 {
         bail!("--width and --height must be positive");

@@ -173,8 +173,11 @@ impl Renderer {
         };
         self.encode_frame(&mut encoder, frame, out, None)?;
         let present = Instant::now();
-        self.ctx.queue.submit([encoder.finish()]);
-        self.stats.submit_micros = present.elapsed().as_micros() as u64;
+        let commands = encoder.finish();
+        let submit = Instant::now();
+        self.ctx.queue.submit([commands]);
+        self.stats.finish_micros = (submit - present).as_micros() as u64;
+        self.stats.submit_micros = submit.elapsed().as_micros() as u64;
         self.gpu_timer.after_submit();
         self.ocean.after_submit();
         self.ctx.queue.present(texture);

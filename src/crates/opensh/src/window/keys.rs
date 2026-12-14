@@ -4,16 +4,18 @@
 use super::*;
 use opensh_sim::orders::HARD_RUDDER_DEG;
 
-/// The gun orders of a key at a gun station (F10 deck gun, F11 flak): Space engages the
-/// locked contact (else the one in view) and fires at will, again holds fire (the
-/// original's Space locks the guns' target and fires; OpenSH's crews aim and fire
-/// themselves); Shift+G man the gun / crew below; V next ammunition. `holding`: the
-/// station holds fire now.
+/// The gun orders of a key at a gun station (F10 deck gun, F11 flak): with the player's
+/// hand on the gun (`manual`, `crate::gun_hand`) Space fires it (the data's `Fire_gun`;
+/// held, it repeats from the frame, `Game::gun_hand_frame`); with the crew laying it Space
+/// engages the locked contact (else the one in view) and fires at will, again holds fire
+/// (the data's `Lock_guns_target`); Shift+G man the gun / crew below; V next ammunition.
+/// `holding`: the station holds fire now.
 pub(super) fn gun_keys(
     station: Station,
     code: KeyCode,
     shift: bool,
     holding: bool,
+    manual: bool,
 ) -> Vec<crate::guns_ui::GunAction> {
     use crate::guns_ui::GunAction as G;
     use opensh_sim::guns::{FireMode, GunStation};
@@ -23,6 +25,7 @@ pub(super) fn gun_keys(
         _ => return Vec::new(),
     };
     match code {
+        KeyCode::Space if manual => vec![G::Fire(s)],
         KeyCode::Space if holding => vec![G::Target(s), G::Mode(s, FireMode::FireAtWill)],
         KeyCode::Space => vec![G::Mode(s, FireMode::Hold)],
         KeyCode::KeyG if shift => vec![G::Man(s, None)],
@@ -61,7 +64,8 @@ pub(super) fn gun_refusal(
     use crate::guns_ui::GunAction as G;
     use crate::text_ids as tx;
     if !stations.iter().any(|v| v.station == g.station()) {
-        return m.text(tx::NO_SUCH_GUN).into();
+        // The data's "No deck gun available!" / "No flak gun available!" (4522, 4523).
+        return m.refusal(crate::officer_gate::no_gun(g.station()));
     }
     match g {
         G::Target(_) => m.text(tx::NO_TARGET_IN_VIEW).into(),
@@ -345,7 +349,19 @@ impl Game {
                 .is_none_or(|v| v.mode == opensh_sim::guns::FireMode::Hold)
         };
         let station = self.station();
-        let guns = gun_keys(station, code, self.input.shift, holding(station));
+        let guns = gun_keys(
+            station,
+            code,
+            self.input.shift,
+            holding(station),
+            self.gun_hand.manual,
+        );
+        // The player's shot needs the gun's crew (the data's refusal line).
+        if let [crate::guns_ui::GunAction::Fire(s)] = guns[..]
+            && self.gun_hand_refused(s)
+        {
+            return Some(GameSignal::None);
+        }
         if !guns.is_empty() {
             for g in guns {
                 self.order(Action::Gun(g));

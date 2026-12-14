@@ -29,6 +29,18 @@ running its independent parts at once and doing no work the assertions do not us
   in `src/.config/nextest.toml` so that it starts first instead of running alone at the
   end of a run.
 
+## Timing on a shared machine
+
+Several agents and builds share this machine, so wall-clock timings drift with the load.
+- Before a timed run, take the bench lock: create the directory `tools/local/bench.lock`
+  (atomic; if it exists, wait), write your name in it, remove it when the timed run ends.
+  Never hold it while building, and start no build or heavy run while someone holds it.
+- Decide on load-independent measures where they exist: work counts, allocations, bytes
+  read, draw calls, GPU timestamps.
+- Compare timings as interleaved A/B runs (ABAB…) under the lock and give the spread.
+- Numbers taken without the lock are marked as from a loaded machine.
+- Tests never assert on wall-clock time.
+
 ## What costs time (measured 2026-12-12/13, machine shared with other builds)
 - **Building**: a release build of all ~140 test binaries took 52 min at 4 jobs, because the
   release profile's thin LTO runs again for every test binary; never build

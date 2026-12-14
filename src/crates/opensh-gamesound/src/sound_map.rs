@@ -10,7 +10,7 @@
 use glam::DVec3;
 use opensh_audio::Environment;
 use opensh_audio::spatial::{SPEED_OF_SOUND_AIR, SPEED_OF_SOUND_WATER};
-use opensh_sim::{EngineOrder, SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
+use opensh_sim::{Command, EngineOrder, SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 
 use crate::unit_sounds::Listening;
 
@@ -48,6 +48,9 @@ pub struct Cue {
     /// What makes the sound, for the one-shot limits (`opensh_audio::limit`): a gun mount
     /// ([`mount_source`]); `None` for sounds without a repeating source.
     pub source: Option<u64>,
+    /// Rings on: loops for this long (seconds from its start) and is then stopped; `None`
+    /// plays as the table has it.
+    pub ring: Option<f32>,
 }
 
 impl Cue {
@@ -58,6 +61,7 @@ impl Cue {
             interior: false,
             delay: 0.0,
             source: None,
+            ring: None,
         }
     }
 
@@ -68,11 +72,19 @@ impl Cue {
             interior: true,
             delay: 0.0,
             source: None,
+            ring: None,
         }
     }
 
     fn after(self, delay: f32) -> Self {
         Self { delay, ..self }
+    }
+
+    fn ringing(self, seconds: f32) -> Self {
+        Self {
+            ring: Some(seconds),
+            ..self
+        }
     }
 }
 
@@ -445,10 +457,12 @@ pub const DOUBLE_RATED_PITCH: f32 = 1.45;
 pub const PITCH_MAX_SHARE: f32 = 2.0;
 
 /// Relative engine pitch for revolutions as a share of the engine's rated revolutions
-/// (ahead and astern alike): [`DEAD_SLOW_PITCH`] at Ahead Slow (0.40), exactly 1 at full
-/// rated revolutions, [`DOUBLE_RATED_PITCH`] at twice them. The shape is *our choice*:
-/// straight lines through those points (0.45 + 0.55 × share up to the rating, then
-/// 0.45 more per rating), held past twice rated.
+/// (ahead and astern alike): [`DEAD_SLOW_PITCH`] at Ahead Slow (0.40) and below (the idle
+/// floor: winding down the note falls to about 2/3 and holds there until the engine cuts
+/// out, the observer, 2026-12-14), exactly 1 at full rated revolutions,
+/// [`DOUBLE_RATED_PITCH`] at twice them. The shape is *our choice*: straight lines through
+/// those points (0.45 + 0.55 × share up to the rating, then 0.45 more per rating), held past
+/// twice rated.
 pub fn engine_pitch(share: f32) -> f32 {
     let slow = opensh_sim::physics::Telegraph::STOCK.fraction(EngineOrder::Slow) as f32;
     let share = share.abs().min(PITCH_MAX_SHARE);
@@ -456,7 +470,7 @@ pub fn engine_pitch(share: f32) -> f32 {
         return 1.0 + (DOUBLE_RATED_PITCH - 1.0) * (share - 1.0);
     }
     let slope = (1.0 - DEAD_SLOW_PITCH) / (1.0 - slow);
-    1.0 - slope * (1.0 - share)
+    (1.0 - slope * (1.0 - share)).max(DEAD_SLOW_PITCH)
 }
 
 /// Engine (and screws) volume factor for revolutions `share` of rated, `rpm` per minute
@@ -717,7 +731,7 @@ pub fn compression_mix(compression: u32) -> (f32, f32) {
 /// The ambience beds for a place and the weather: (table name, volume factor). Wind in m/s,
 /// precipitation 0..2 (mission weather).
 pub fn beds(l: Listening, wind: f64, precip: i64) -> Vec<(&'static str, f32)> {
-    let windy = (wind / 15.0).clamp(0.0, 1.0) as f32;
+    let wind_level = crate::ambience::wind_level(wind);
     let mut v = Vec::new();
     match l {
         Listening::AboveWater | Listening::Deck => {
@@ -726,7 +740,10 @@ pub fn beds(l: Listening, wind: f64, precip: i64) -> Vec<(&'static str, f32)> {
             } else {
                 ("Ambient.OceanSkylineLight", 1.0)
             });
-            v.push(("Ambient.Wind", 0.15 + 0.85 * windy));
+            // In steps from 5 m/s; the gusts move it (`crate::ambience`).
+            if wind_level > 0.0 {
+                v.push((crate::ambience::WIND_BED, wind_level));
+            }
             if precip > 0 {
                 let rain = if l == Listening::Deck {
                     "Ambient.RainLocal"
@@ -759,15 +776,57 @@ impl DiveState {
     fn dive_ordered(&self) -> bool {
         self.ordered_depth > self.surface_depth + 1.0
     }
+
+    /// The tanks take water: a dive ordered on the surface, or a crash dive carried out.
+    fn flooding(&self) -> bool {
+        (self.surfaced && self.dive_ordered()) || self.crash
+    }
 }
 
+/// The dive sounds for the crew's answer to the player's order `command`
+/// (`SimEventKind::OrderAcknowledged`, given in the tick of the key; nothing holds a dive,
+/// so the vents open [`opensh_sim::physics::orders::ACK_CRASH`] later). The data's
+/// `Submarine.DiveSiren` is the bell (`Submarine Bell.wav`); there is no klaxon. A crash
+/// dive (the alarm), surfaced or not: the dive sequence (`Submarine.DiveSequence`) once
+/// from the top and the bell together, the bell rung on for [`BELL_RING`] and then cut, the
+/// sequence ending by itself. A dive ordered on the surface: the sequence alone (the
+/// observer, 2026-12-14, estimated; the normal dive less sure). Each starts after the
+/// table's `Delay` (bell 2 s, sequence 3.2 s). `before`: the player's diving state (its
+/// surface depth and whether she is surfaced); `at` and `aboard` as for [`dive_cues`].
+pub fn order_cues(command: &Command, before: &DiveState, at: DVec3, aboard: bool) -> Vec<Cue> {
+    let sound = |name| {
+        if aboard {
+            Cue::inside(name, None)
+        } else {
+            Cue::at(name, at)
+        }
+    };
+    match *command {
+        Command::CrashDive => vec![
+            sound("Submarine.DiveSequence"),
+            sound("Submarine.DiveSiren").ringing(BELL_RING),
+        ],
+        Command::Depth(d) if before.surfaced && d > before.surface_depth + 1.0 => {
+            vec![sound("Submarine.DiveSequence")]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// How long the dive alarm's bell rings on a crash dive before it is cut (s; the observer,
+/// 2026-12-14, estimated: about 10 s, the 11 s dive sequence running about 1 s longer). The
+/// table does not loop the bell (`Loop` 0; one ring of 2.9 s in stock and GWX, 0.7 s in
+/// OAE): it is looped for this long.
+pub const BELL_RING: f32 = 10.0;
+
 /// The diving and surfacing sounds for a change of state (`before` → `now`) of the boat at
-/// `at`: the alarm and flooding tanks when a dive is ordered on the surface (or a crash
-/// dive), the dive itself when the boat leaves the surface, blowing tanks when surfacing is
-/// ordered submerged, the breaking surface when it arrives. `aboard`: the listener is in
-/// the boat or on its bridge (the alarm and tank sounds play there; outside they come from
-/// the boat). `settled`: the last leaving/reaching of the surface was long enough ago (the
-/// boat at the surface line would repeat them).
+/// `at`: the flooding tanks when the tanks start to take water (a dive ordered on the
+/// surface, a crash dive carried out; the dive sequence and the bell before them come with
+/// the crew's answer, [`order_cues`]), the dive itself when the boat leaves the surface, blowing tanks
+/// when surfacing is ordered submerged, the breaking surface when it arrives. `aboard`: the
+/// listener is in the boat or on its bridge (the tank sounds play there; outside they come
+/// from the boat). `settled`: the last leaving/reaching of the surface was long enough ago
+/// (the boat at the surface line would repeat them).
 pub fn dive_cues(
     before: DiveState,
     now: DiveState,
@@ -787,10 +846,8 @@ pub fn dive_cues(
             Cue::at(sound, at)
         }
     };
-    let dive_ordered = now.dive_ordered() && !before.dive_ordered() && now.surfaced;
-    if dive_ordered || (now.crash && !before.crash) {
-        cues.push(alarm("Submarine.DiveSiren"));
-        cues.push(alarm("Submarine.TanksFlood").after(1.5));
+    if now.flooding() && !before.flooding() {
+        cues.push(alarm("Submarine.TanksFlood").after(TANKS_AFTER_ALARM));
     }
     if before.surfaced && !now.surfaced && settled {
         cues.push(on_board("Submarine.DiveIn"));
@@ -803,6 +860,10 @@ pub fn dive_cues(
     }
     cues
 }
+
+/// The flooding tanks are heard this long after the tanks start to take water (s; *ours*,
+/// the bell first).
+const TANKS_AFTER_ALARM: f32 = 1.5;
 
 #[cfg(test)]
 mod tests {
@@ -1069,17 +1130,21 @@ mod tests {
             ..ordered
         };
         let at = DVec3::ZERO;
+        // The bell comes with the crew's answer (`order_cues`), the tanks as they flood.
         let cues = dive_cues(surfaced, ordered, at, true, true);
-        assert_eq!(
-            names(&cues),
-            ["Submarine.DiveSiren", "Submarine.TanksFlood"]
-        );
+        assert_eq!(names(&cues), ["Submarine.TanksFlood"]);
         assert!(cues[0].at.is_none() && cues[0].interior);
         // Heard from outside: from the boat.
         assert_eq!(
             dive_cues(surfaced, ordered, at, false, true)[0].at,
             Some(at)
         );
+        // A crash dive ordered on the surface: the vents opening later floods nothing anew.
+        let crashing = DiveState {
+            crash: true,
+            ..ordered
+        };
+        assert!(dive_cues(ordered, crashing, at, true, true).is_empty());
         assert_eq!(
             names(&dive_cues(ordered, under, at, true, true)),
             ["Submarine.DiveIn"]
@@ -1100,6 +1165,52 @@ mod tests {
         assert!(dive_cues(under, under, at, true, true).is_empty());
     }
 
+    #[test]
+    fn a_crash_dive_rings_the_bell_with_the_dive_sequence() {
+        let surfaced = DiveState {
+            surfaced: true,
+            ordered_depth: 4.5,
+            surface_depth: 4.5,
+            crash: false,
+        };
+        let under = DiveState {
+            surfaced: false,
+            ordered_depth: 40.0,
+            ..surfaced
+        };
+        let at = DVec3::new(1.0, 2.0, 3.0);
+        // A crash dive, surfaced or not: the sequence once and the bell together, with the
+        // crew's answer; the bell rings on for 10 s and is cut, the sequence plays as the
+        // table has it.
+        for before in [surfaced, under] {
+            let cues = order_cues(&Command::CrashDive, &before, at, true);
+            assert_eq!(
+                names(&cues),
+                ["Submarine.DiveSequence", "Submarine.DiveSiren"]
+            );
+            assert!(cues.iter().all(|c| c.delay == 0.0));
+            assert!(cues.iter().all(|c| c.interior && c.at.is_none()));
+            assert_eq!(cues[0].ring, None);
+            assert_eq!(cues[1].ring, Some(10.0));
+        }
+        // Outside: from the boat.
+        assert!(
+            order_cues(&Command::CrashDive, &surfaced, at, false)
+                .iter()
+                .all(|c| c.at == Some(at))
+        );
+        // A dive ordered on the surface: the sequence alone, no bell. A depth order dived,
+        // or the surface depth, plays nothing; nor does any other order.
+        let normal = order_cues(&Command::Depth(12.0), &surfaced, at, true);
+        assert_eq!(names(&normal), ["Submarine.DiveSequence"]);
+        assert_eq!(normal[0].ring, None);
+        assert!(order_cues(&Command::Depth(5.0), &surfaced, at, true).is_empty());
+        assert!(order_cues(&Command::Depth(60.0), &under, at, true).is_empty());
+        assert!(
+            order_cues(&Command::Telegraph(EngineOrder::Flank), &surfaced, at, true).is_empty()
+        );
+    }
+
     /// A stock Type VIIC-like boat: draught 4.8 m, tower top 5.7 m above the waterline,
     /// diesels 480 rpm, motors 290 rpm.
     fn boat(on_diesels: bool, share: f32, keel: f64) -> OwnBoat {
@@ -1114,6 +1225,32 @@ mod tests {
             hull_under: 10.5,
             speed_share: share,
         }
+    }
+
+    /// Through the change from the diesels to the motors (the observer, 2026-12-14) the
+    /// note follows the shafts: falling with them to the idle floor, silent once they
+    /// nearly stop, rising again with the motors' revolutions.
+    #[test]
+    fn engine_note_follows_the_shafts_through_the_changeover() {
+        // Shaft revolutions as the simulation gives them: 0.8 of 480 fading to nothing, then
+        // the motors at 0.8 of 290.
+        let diesel = [384.0f32, 250.0, 120.0, 40.0, 6.0, 2.0];
+        let motors = [2.0f32, 100.0, 200.0, 232.0];
+        let mix = |rpm: f32, rated: f32, on_diesels: bool| {
+            let b = boat(on_diesels, rpm / rated, 0.0);
+            b.mix(b.engine_loop(Listening::Interior), Listening::Interior)
+        };
+        let fade: Vec<_> = diesel.iter().map(|r| mix(*r, 480.0, true)).collect();
+        assert!(fade.windows(2).all(|w| w[1].1 <= w[0].1), "{fade:?}");
+        assert!((fade[3].1 - DEAD_SLOW_PITCH).abs() < 1e-6, "idle floor");
+        assert_eq!(fade[5].0, 0.0, "silent as the shafts nearly stop");
+        let rise: Vec<_> = motors.iter().map(|r| mix(*r, 290.0, false)).collect();
+        assert_eq!(rise[0].0, 0.0);
+        assert!(
+            rise.windows(2)
+                .all(|w| w[1].1 >= w[0].1 && w[1].0 >= w[0].0)
+        );
+        assert!((rise[3].1 - engine_pitch(0.8)).abs() < 1e-3);
     }
 
     #[test]

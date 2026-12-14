@@ -163,12 +163,13 @@ steady rate `r_s = min(K′·u/L·δ, r_cap·δ/δ_max)`.
   `stern_planes_answer_the_screws`; `handling.rs` `rudder_flow_follows_the_screws`,
   `planes_flow_by_position`. Ships keep no wash term: their `prop_fact` (0.05 on most
   stock ships, 0, 0.02, 0.9 and -10 in some mod bodies) is read but unused.
-- *Going down from the surface* (all boats): from the crash-dive order or the vents open
-  with a depth below the surface ordered, the diesels stop and the motors drive the still
-  surfaced hull at `v_diesel × ∛(P_electric / P_diesel)` (VIIC 10.5 kt, IXC 11.2 kt, IIA
-  10.4 kt: the surfaced hull's drag the diesels' power and speed imply) until she is under;
-  the battery drains meanwhile. Observed in the original stock game: crash-diving from flank, a IXC slows from 18 to 10 kt and a IIA from 13 to
-  8 kt before the deck goes under.
+- *Going down from the surface* (all boats): the diesels fade out as the keel passes the
+  boat's `SurfaceDepth`, nothing drives her for a few seconds, then the motors take over
+  (`simulation/depth.md`, "Diesels and motors"); off the diesels with the deck still out the
+  motors drive the surfaced hull at `v_diesel × ∛(P_electric / P_diesel)` (VIIC 10.5 kt,
+  IXC 11.2 kt, IIA 10.4 kt: the surfaced hull's drag the diesels' power and speed imply).
+  Observed in the original stock game: crash-diving from flank, a IXC slows from 18 to
+  10 kt and a IIA from 13 to 8 kt before the deck goes under.
 - *Ships*: per type `K′₀ = 2/((D_min/L)·δ_max)`, β = 0, δ_max 35°:
 
 | Type | D_min/L | r_cap °/s | Rudder °/s | T′ | Basis |

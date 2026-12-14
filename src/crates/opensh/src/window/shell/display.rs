@@ -69,7 +69,8 @@ impl Shell {
                 && (new.graphics.full_screen_mode != old.graphics.full_screen_mode
                     || (new.graphics.full_screen_mode == FullScreenMode::Exclusive
                         && new.resolution != old.resolution)));
-        if mode_changed {
+        // Quiet mode never goes full screen (`opensh_core::quiet`).
+        if mode_changed && !self.quiet {
             w.set_fullscreen(Self::fullscreen_for(new, w.current_monitor()));
         }
         if !new.full_screen
@@ -118,6 +119,17 @@ impl Shell {
             && Instant::now() < due
         {
             event_loop.set_control_flow(ControlFlow::WaitUntil(due));
+            return;
+        }
+        if self.quiet {
+            // An invisible window gets no redraw events (Windows sends no paint message to
+            // it): draw here, then come straight back. The swap chain still presents, so
+            // vertical sync paces the frames as in a visible window.
+            event_loop.set_control_flow(ControlFlow::Poll);
+            if let Err(e) = self.redraw(event_loop) {
+                self.error = Some(e);
+                event_loop.exit();
+            }
             return;
         }
         event_loop.set_control_flow(ControlFlow::Wait);

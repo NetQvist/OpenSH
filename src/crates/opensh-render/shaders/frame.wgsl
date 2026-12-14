@@ -53,6 +53,27 @@ struct Frame {
     // World anchoring of procedural patterns (gpu.rs `pattern_anchor`): the render origin's
     // world (x, z) modulo the caustics' period (xy) and the rain rings' period (zw).
     anchor: vec4<f32>,
+    // The sky from the data (src/data_sky.rs `DataSkyUniforms`; tiles.w 0 = off).
+    data_sky: DataSky,
+};
+
+// The data's sky picture, sun and haze band (src/data_sky.rs, documentation/rendering/sky.md,
+// "Sky from the data").
+struct DataSky {
+    // Tile a, tile b, blend, 1 = drawn.
+    tiles: vec4<f32>,
+    // Columns, rows, azimuth sign, the band's top (degrees).
+    grid: vec4<f32>,
+    // x: tan of the sun quad's half-angle (0 = no sun), y: halo strength, z: radiance per
+    // linear unit of the data's colours, w: tan of the halo's half-size.
+    sun: vec4<f32>,
+    sun_color: vec4<f32>,
+    band_color: vec4<f32>,
+    halo_color: vec4<f32>,
+    // Distance from a tile's middle at 32 elevations from -10 to 90 degrees.
+    rings: array<vec4<f32>, 8>,
+    // The band's opacity at 8 elevations from 0 to grid.w degrees.
+    band: array<vec4<f32>, 2>,
 };
 
 // Weather block of the frame (src/weather.rs `WeatherUniforms`, field by field).
@@ -103,6 +124,10 @@ struct Weather {
 @group(0) @binding(3) var transmittance_lut: texture_2d<f32>;
 @group(0) @binding(4) var multi_scattering_lut: texture_2d<f32>;
 @group(0) @binding(5) var lut_samp: sampler;
+// The data's sky picture atlas and sun texture (sRGB), linear clamp sampler.
+@group(0) @binding(8) var sky_picture: texture_2d<f32>;
+@group(0) @binding(9) var sky_sun: texture_2d<f32>;
+@group(0) @binding(10) var sky_samp: sampler;
 
 // Sun visibility in [0, 1] at `world_pos` with geometric normal `n` (towards the sun side
 // when lit). The receiver is offset along the normal by about a texel, more at grazing

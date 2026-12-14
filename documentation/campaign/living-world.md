@@ -114,8 +114,8 @@ raises the enemy's strike probability by `Enemy Air Strike Probability Increase 
 Messages Sent` (a status, weather or grid request sent surfaced, a contact report); a
 contact report also raises the friendly side's by `Friendly ... on Contact Report Sent`, and
 while that increase lasts the friendly bases' sessions send their aircraft to the reported
-ships (the observer, 2026-12-14: a contact report brings friendly aircraft; the simulation's
-aircraft attack submarines only, so they search and go home); the enemy detecting the boat
+ships (the observer, 2026-12-14: a contact report brings friendly aircraft), with bombs, and
+attack the ships they find there (`campaign/air-patrols.md`); the enemy detecting the boat
 (`opensh_sim::attention::player_detected` turning true) raises it by `... on Player
 Detection`, once per detection; each session takes `Atenuation Factor` off again
 (`campaign/air-patrols.md`).

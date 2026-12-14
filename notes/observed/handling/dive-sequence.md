@@ -175,24 +175,78 @@ after `;` is a comment).
   out; what the dive tank does in a dive from periscope depth to a deeper depth.
 - Whether the refusal while torpedoes come in from the canisters also stops a crash dive.
 
-## Diesels and motors (the observer, 2026-12-14)
+## Diesels and motors: the changeover (the observer, 2026-12-14)
 
-- Automatic both ways, triggered by the boat's depth passing her surfaced depth (the stock
-  VIIC's `SurfaceDepth` 5.8 m, why the gauge reads about 6 m surfaced).
-- Diving: past about 6 m she counts as submerged over about 8 s; the diesels run through
-  those 8 s and about 5 s more (about 13 s after passing 5.8 m), then the motors take over
-  at once (the sound changes without a crossfade, the battery drains from then). The
-  ordered speed stays; the top speed falls to the motors' limit, so at flank she slows over
-  several seconds. Back above 5.8 m before the motors take over, she stays on the diesels.
-- Surfacing: back above about 6 m she counts as surfaced over about 8 s; the diesels take
-  over the moment she is fully surfaced, the sound changes at once, full surfaced speed
-  again; their exhaust blows the rest of the main ballast and they charge the battery.
-- (our note) The recorded dives contradict the 13 s: at ahead standard with D 3 s after
-  the order the recorded speed is 10, 10 kn at 10-16 s, 9, 9 at 21-26 s and 8 at 31 s with
-  the gauge still on 6 m, where diesels running until about 13 s after 5.8 m would carry
-  her to 12-13 kn; the P run at ahead one third never shows more than 4 kn. OpenSH follows
-  the recordings: the motors take over 10 s after the order (`dive::DIESEL_CHANGEOVER`), the
-  sound and the battery with them; surfacing follows the observer (8 s, `DIESEL_RESTART`).
+Two accounts the same day; the second (in detail, with the observer's engine guidance)
+replaces the first's "diesels until about 13 s after 5.8 m". Every time is the observer's
+*estimate* from the game's behaviour, not a timing.
+
+Diving, the clock from the depth passing the boat's `SurfaceDepth` (stock VIIC `.cfg`
+5.8 m; OAE 8, GWX 5.8):
+
+| Time | What happens |
+|---|---|
+| 0 s | Diesels at full power for the telegraph; the shafts at diesel speed; the diesel sound at normal pitch. |
+| 0-4 s | The diesels' thrust fades evenly to zero (like a governor closing; the exhaust going under); the shafts follow the power about a second behind; the pitch drops. |
+| 4-8 s | Diesels still engaged, no power, burning fuel at the least rate; the shafts wind down to almost stopped by 7-8 s; the pitch falls towards the idle floor (about 2/3 of normal), then silence as the shafts nearly stop. |
+| 8 s | She counts as fully submerged. |
+| 8-13 s | The crew waits 5 s more; nothing drives her; only the water is heard. |
+| about 13 s | The motors are engaged at once, the telegraph carried over (Ahead Full stays Ahead Full); the shafts spin up to the motors' revolutions in about 3 s; the electric hum rises with them. |
+| from about 16 s | On the motors; the shafts steadier and slower (VIIC `.sim` `eng_rpm` 480 diesels, 290 motors). |
+
+So full drive about 4 s, coasting about 5-14 s, power again about 16 s; she bleeds speed
+(the recorded crash dive from 10 kn dropped to 6-7 kn, `diving.md`). A screw out of the
+water (the stern lifting in a heavy sea) gives no push.
+
+- Surfacing, motors to diesels: no wait. Above `SurfaceDepth` she counts as fully surfaced
+  after about 8 s, the motors driving at normal power throughout; fully up, the diesels at
+  once at full power for the telegraph; the shafts from the motors' to the diesels' speed
+  in about 3 s; the hum turns to the diesels, rising with the shafts.
+- Back above `SurfaceDepth` within the first 8 s: the diesels' power comes back (still
+  engaged), pushing again once she is more than halfway back to surfaced. Back above it
+  during the 5 s wait: the wait starts over at 5 s and the change is cancelled.
+- A crash dive: the same timeline, only she reaches `SurfaceDepth` sooner; the flank is
+  already rung when the motors engage.
+- The observer's engine guidance: fade the diesels' thrust from full to zero over the
+  first half of the 8 s change; no drive to its end, then wait 5 s more; switch to the
+  motors keeping the telegraph; the shafts follow their target about a second behind; the
+  sound's pitch and volume tied to the shafts (fades, silent, rises); surfacing, straight
+  to the diesels when fully up.
+- The data has no time for any of this: `SurfaceDepth` (`.cfg`), `eng_rpm` per plant
+  (`.sim` `Propulsion`, `E_propulsion`) and the fuel range (`Ranges`) only; no idle or
+  least fuel rate.
+
+### Against the recordings (our note)
+- The recordings (`diving.md`, `sea-floor.md`, the classes' crash dives) time the speed, so
+  they rank first; they fit this timeline: a VIIC crash dive from flank 16, 15, 11, 6 kn at
+  0, 10, 20, 31 s (gauge 5, 6, 8, 14), a IXC 18, 17, 14, 12, 11, 10, 7, 5 kn while the
+  gauge goes 5 to 12 m, then 5, 6, 7 kn as the motors come; a IIA holding 8 kn at 20-30 s,
+  4 kn at 35-45 s with the hull under (the coast), then 5, 6, 6. The account of the first
+  version (the diesels' full power to about 13 s) did not fit: a standard dive would have
+  made 12-13 kn where the record shows 9-10.
+- The datum: in the original the gauge reads about `SurfaceDepth` surfaced (6 m on a
+  VIIC; 5 m with way on), so "passing `SurfaceDepth`" going down is leaving the surfaced
+  trim. Ours reads the model's draught surfaced (4.53 m on the VIIC), and the keel only
+  reaches 5.8 m about 10 s after the original's boat passes it: tried first, the crash
+  dives from flank kept their way 10 s too long (VIIC 14.8 kn at 20 s against 11; IXC and
+  IIA 4 kn off). OpenSH starts the clock when she leaves her surfaced trim (more than
+  0.5 m down, `SubmarineParams::surfaced`), and, unless a dive is ordered, counts her as
+  above it within 1.5 m of the trim (`dive::RESTART_DIP`, *guess*), so riding low while
+  the exhaust blows the last ballast does not run it.
+- The recorded crash dive from 10 kn (`diving.md`): the model 10.1, 11.2, 9.9, 7.5, 6.5,
+  6.7, 6.8, 6.8 kn at 0-36 s against 10, 10, 10, 9, 7, 6, 6, 6 (the 11.2: our boat starts
+  at the record's Ahead Full on the diesels and gathers way until the crash is answered); the crash dive from flank
+  15.7, 15.9, 11.9, 7.3, 6.8 kn at 0, 10, 20, 31, 41 s against 16, 15, 11, 6, 6 (was 15.7,
+  16.0, 10.6, 7.1, 6.8 with the old 10 s changeover after the order); IXC within 2.7 kn and 6.1 m (was 4.4 m; limit 7), the IIA within 2.0 kn.
+- In the coast OpenSH blends the hull's drag from the surfaced hull's (deck out) to the
+  submerged hull's (tower under): with the submerged drag at once a IIA fell from 11 to
+  3 kn in 5 s (*our choice*).
+- The pitch's idle floor: the 2026-12-13 account gave about 2/3 at Ahead Slow; OpenSH now
+  holds the pitch there below Ahead Slow (`presentation/engine-sounds.md`). The first
+  account's "the sound changes without a crossfade" still holds for the loops, now at
+  near-still shafts.
+- "Burning fuel at the least rate": our burn law gives nothing at no power (the data has
+  no idle rate); the diesels burn by the power they give.
 
 ## Tanks and planes in a dive (the observer, 2026-12-14)
 
@@ -218,11 +272,67 @@ after `;` is a comment).
   at 30 / 78 / 156 s against 6 / 16 / 32 (`dive::descent_fill`,
   `documentation/simulation/depth.md`).
 
+## The alarm call (the observer, 2026-12-14)
+- In OpenSH the crash dive's line showed in the log at once, but the crew's alarm call was
+  heard "very, very late". In the original the order is repeated back at once (above, 0 s;
+  `handling-response.md`: every order logged at once); the call and the alarm bell belong
+  to that answer. No recording times the sound itself.
+- (our note) The cause: with men at the deck gun or flak a crash dive waits for them to get
+  below (`guns::DECK_CLEAR` 15 s, `FLAK_CLEAR` 8 s, `BOTH_CLEAR` 20 s, *guesses*), and the
+  crew's answer waited with it: "Clear the deck! … diving in N seconds!" at the key, the
+  chief's "Crash dive" line, its call and the bell only on release. Measured in a window
+  run of the slice (stock, guns manned, release build, tracing timestamps): key at 20.0 s,
+  call queued at 35.0 s and started at 35.06 s; the bell rang at 35.0 s and again at
+  37.1 s when the vents opened (`ACK_CRASH`). Since 2026-12-14 the crew answers the held
+  order at once: call queued at 19.98 s, started at 20.05 s (the next frame), bell at
+  19.98 s, once; the recording's first sound within 0.07 s of its start (all stock
+  `ChE_*_Crash_dive` files); the device adds its period. Without gun crews the call was
+  already at once (queued in the key's tick, started 0.07-0.1 s later); only the second
+  bell was wrong. (Since the observer's statement below the hold itself is gone.) The crash dive's call now has speech priority 1 (it cuts chatter short
+  and goes before waiting lines; the message files do not list it, *ours*). The voice
+  lines are decoded when first said (a few ms each in a release build): not a cause.
+
+## Dive sounds, the deck crews and the dive holds (the observer, 2026-12-14)
+Statements; the estimates are the observer's, marked.
+- **Sound.** The stock sound table names `Submarine.DiveSequence` → "Dive sequence.wav"
+  (about 11 s) and `Submarine.DiveSiren` → "Submarine Bell.wav": the data's "siren" is the
+  bell; there is no separate klaxon. *Estimated:* on the dive alarm (crash dive) the
+  sequence starts once from the top and in the same instant the bell starts looping; the
+  bell is cut after about 10 s; the sequence runs about 1 s longer and ends by itself.
+  Neither replaces the other. *Less sure:* a normal dive may play the sequence alone, no
+  bell; both seem to play only in one game state, which looks tied to being on patrol.
+- (our note, from the sound tables' bytes, `notes/formats/sdl.md`) In all three sets both
+  records have `Loop` 0 and `Play` 0, `Is3D` 0, `Delay` 2.0 s (bell) and 3.2 s (sequence);
+  the table has no field for a game state. File lengths: the bell 2.9 s (stock, GWX), 0.7 s
+  (OAE); the sequence 10.9 s (stock), 17.8 s (OAE), 20.8 s (GWX).
+- **No deck-clearing wait in stock.** Pressing crash dive starts the dive at once (tanks
+  flood, flank speed) whatever guns are manned; the stock menu text has no "clearing the
+  bridge" line. *Estimated:* nobody holds the dive; when she goes under the gun crews and
+  the watch are taken off the deck (nobody may be on deck or at the guns submerged: the
+  data's line 715, "Cannot assign crew to tower deck or guns compartments when
+  submerged."); their slots on the crew page empty and they go below with no loss; the
+  engine crew moves from the diesel room to the electric room likewise. The recorded stock
+  crash dive from 10 kn (`diving.md`: 6, 6, 7, 8, 13 m at about 5 s steps) shows the depth
+  change 10–15 s after the key and dropping fast after about 20 s, the same with or
+  without guns manned.
+- **The packs' only hold.** OAE and GWX hold a dive for one reason, unrelated to guns:
+  while men move reserve torpedoes from the deck storage into the boat, diving is refused
+  with a countdown in minutes (their menu texts: 4822 "Alaaaarm! We must wait %2.0f
+  minutes to dive." for the alarm, 4823 "We must wait %2.0f minutes to dive."; stock has
+  neither line).
+- Recommendation: no waits; start the dive on the press; clear the deck crews as she goes
+  under; a gun-crew delay at most as an option, off by default.
+- (our note) OpenSH follows it: the 15 / 8 / 20 s waits and our own "Clear the deck …"
+  line are gone; no delay option was added (the realism options are the data's).
+
 ## OpenSH use
 `src/crates/opensh-sim/src/physics/dive.rs` (plane rates, bow planes' unfolding, dive tank,
-flooding law, diesel changeover), `physics/vertical_step.rs` (`step_vertical`),
-`physics/step.rs` (`step_submarine`), `physics/vertical.rs` (`MAX_DEPTH_RATE`),
-`guns/dives.rs` (`defer_dives`); tests
+flooding law, the changeover `step_changeover`, `SUBMERGE_TIME`, `DIESEL_FADE`,
+`MOTOR_WAIT`, `SHAFT_TAU`), `physics/step.rs` (`drive_mode`, `screw_immersion`, the
+shafts), the changeover tests `changeover_diving_fades_waits_and_engages_the_motors`,
+`changeover_surfacing_has_no_pause`, `screws_out_of_the_water_give_no_push`
+(`tests/it/physics.rs`), `physics/vertical_step.rs` (`step_vertical`),
+`physics/step.rs` (`step_submarine`), `physics/vertical.rs` (`MAX_DEPTH_RATE`); tests
 `real_handling_response_dive_sequence`, `real_handling_response_depth` (P at slow),
 `real_handling_response_dive_attitude` (pitch and screws, all sets),
 `real_handling_response_crash_then_periscope` (P ordered during a crash dive, deep and
@@ -231,4 +341,11 @@ over a 25 m floor),
 `Command::BlowBallast`, the original's "Emergency Surface" key `E`, "Blow ballast")
 (`src/crates/opensh-sim/tests/it/real_handling_response.rs`),
 `dive_is_refused_during_a_deck_transfer_in_the_packs` (`tests/weapons.rs`);
-`documentation/simulation/README.md`, "The dive sequence".
+the alarm call and dive sounds: `opensh_gamesound::sound_map::order_cues` (`BELL_RING`),
+`speech::ALARM_PRIORITY`; tests `a_crash_dive_with_gun_crews_on_deck_starts_at_once`
+(`tests/it/air.rs`), `a_crash_dive_takes_the_deck_crews_below_as_she_goes_under`
+(`tests/it/crew.rs`), `the_recorded_crash_dive_with_and_without_guns_manned`
+(`tests/it/physics.rs`), `a_crash_dive_rings_the_bell_with_the_dive_sequence`,
+`a_dive_refused_for_the_deck_transfer_reads_the_packs_lines`,
+`the_crash_dive_alarm_call_cuts_through_the_queue` (opensh-gamesound),
+`real_sound_crash_dive_rings_the_bell_for_ten_seconds` (real data); `documentation/simulation/README.md`, "The dive sequence".

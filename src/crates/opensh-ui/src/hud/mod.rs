@@ -28,6 +28,7 @@
 //! sheets and torpedoes), `crew_page` (the crew page's men and titles), `log` (message
 //! log and captain's log) and `modal` (the contact dialog and the burial question).
 
+mod console;
 mod crew_page;
 pub mod damage;
 mod dial_entry;
@@ -208,6 +209,8 @@ pub struct Hud {
     weapons_view: weapons::WeaponsPage,
     /// The sound station's notepad (`Page interior`).
     hydrophone_view: hydrophone::HydrophonePage,
+    /// The console (`Page Console`).
+    console: console::ConsolePage,
     /// A torpedo being dragged on it.
     weapon_drag: Option<WeaponDrag>,
     /// A chart sheet or map tool being dragged (moved, its disc turned, its index slid).
@@ -274,6 +277,7 @@ impl Hud {
         let manual_view = manual.map(|m| pages::Manual::bind(tree, m, &mut hot));
         let weapons_view = weapons::WeaponsPage::bind(tree, &mut hot);
         let hydrophone_view = hydrophone::HydrophonePage::bind(tree, &mut hot);
+        let console = console::ConsolePage::bind(tree);
         layout::bind_supply_gauges(tree, &mut hot);
         let spotting = layout
             .map(|p| spotting::SpottingDialog::bind(tree, p))
@@ -336,6 +340,7 @@ impl Hud {
             manual_view,
             weapons_view,
             hydrophone_view,
+            console,
             captains_first: None,
             captains_lines: (0, 0),
             spotting,
@@ -417,6 +422,11 @@ impl Hud {
             pages.push(h);
         }
         pages.extend(self.layout);
+        if self.console.open
+            && let Some(c) = self.console.page
+        {
+            pages.push(c);
+        }
         pages
     }
 
@@ -433,7 +443,8 @@ impl Hud {
             .into_iter()
             .chain(self.manual)
             .chain(self.weapons_view.page)
-            .chain(self.hydrophone_view.page);
+            .chain(self.hydrophone_view.page)
+            .chain(self.console.page);
         for p in station_pages.chain(rest) {
             if !out.contains(&p) {
                 out.push(p);
@@ -670,6 +681,25 @@ impl Hud {
             .iter()
             .find(|e| e.0 == officer)
             .map(|e| e.1)
+    }
+
+    /// The buttons of the selected officer's category row (the layout's children of his
+    /// `<officer> orders` group), empty with none selected.
+    pub fn officer_orders(&self, ui: &Ui) -> Vec<ItemId> {
+        let Some(menu) = self
+            .officer
+            .and_then(|o| self.items.officers.iter().find(|e| e.0 == o))
+            .and_then(|e| e.2)
+        else {
+            return Vec::new();
+        };
+        let Some(n) = ui.tree.node(menu) else {
+            return Vec::new();
+        };
+        find::children(&ui.tree, n)
+            .into_iter()
+            .map(|(_, id, _)| id)
+            .collect()
     }
 
     /// The screen rectangle of an item from the last draw (scripted input, tests).

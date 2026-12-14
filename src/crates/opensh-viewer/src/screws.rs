@@ -59,6 +59,8 @@ impl ScrewsDemo {
                 velocity,
                 rpm,
                 load: self.load,
+                // The viewer's screws have no plant: flank taken as 18 kn.
+                throttle: (rpm.abs() / (15.0 + 11.0 * 18.0)).min(1.0),
                 seed: 101 + i as u32,
             })
             .collect()

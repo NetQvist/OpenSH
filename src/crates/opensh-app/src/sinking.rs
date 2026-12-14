@@ -395,8 +395,9 @@ pub fn particle_alpha(
 
 /// The sprites from the data: (sprite, generator, bitmap index, alpha mode when the data
 /// does not say). Smoke from the big ship fire's smoke, flames from burning oil, bubbles
-/// (the propeller wash and sinking ships) from the sinking bubbles.
-pub const SPRITES: [(EffectSprite, &str, usize, SpriteAlpha); 3] = [
+/// (blasts, torpedoes and sinking ships) from the sinking bubbles, the propeller wash's three
+/// bitmaps from its generator (`crate::prop_wash`).
+pub const SPRITES: [(EffectSprite, &str, usize, SpriteAlpha); 6] = [
     (EffectSprite::Smoke, "#Smoke_big", 0, SpriteAlpha::Alpha),
     (
         EffectSprite::Flame,
@@ -408,6 +409,24 @@ pub const SPRITES: [(EffectSprite, &str, usize, SpriteAlpha); 3] = [
         EffectSprite::Bubbles,
         "#sink_bubbles",
         0,
+        SpriteAlpha::Alpha,
+    ),
+    (
+        EffectSprite::Wash(0),
+        crate::prop_wash::PROPELLER_WAKE,
+        0,
+        SpriteAlpha::Alpha,
+    ),
+    (
+        EffectSprite::Wash(1),
+        crate::prop_wash::PROPELLER_WAKE,
+        1,
+        SpriteAlpha::Alpha,
+    ),
+    (
+        EffectSprite::Wash(2),
+        crate::prop_wash::PROPELLER_WAKE,
+        2,
         SpriteAlpha::Alpha,
     ),
 ];

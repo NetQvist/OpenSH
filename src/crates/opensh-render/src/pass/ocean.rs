@@ -14,7 +14,7 @@ use wgpu::util::DeviceExt;
 use super::{DEPTH_FORMAT, HDR_FORMAT, uniform_entry};
 use crate::camera::Camera;
 use crate::effects::sprites::{FOAM_SIZE, foam_pattern};
-use crate::effects::wake::WakeUniforms;
+use crate::effects::wake::{WakeFoamLayers, WakeUniforms};
 use crate::gpu::OceanUniforms;
 use crate::mipmap;
 use crate::ocean::{
@@ -115,6 +115,8 @@ pub(crate) struct OceanPass {
     wakes_written: bool,
     /// Foam pattern of wakes: the procedural one or one set by the caller.
     foam: wgpu::TextureView,
+    /// The layers the foam pattern plays in (sizes, rates, drifts; the data's).
+    foam_layers: WakeFoamLayers,
     /// Water colours and reflectance.
     look: WaterLook,
     /// Hulls in the water (`crate::hullwater`): height, foam and aerated water round the
@@ -274,6 +276,7 @@ impl OceanPass {
             wake_buffer,
             wakes_written: false,
             foam,
+            foam_layers: WakeFoamLayers::default(),
             look: WaterLook::default(),
             body_scale: None,
             sea_scale: std::sync::Arc::default(),
@@ -348,7 +351,28 @@ impl OceanPass {
         self.sea_scale.at(p) as f32
     }
 
-    /// Writes this frame's wakes (`count` = 0: none; written once after wakes were shown).
+    /// The wake uniforms' foam rows: the layers and the foam's hue.
+    fn foam_uniform(&self) -> [[f32; 4]; 5] {
+        let [a, b, c, d] = self.foam_layers.uniform();
+        let hue = self.look.wake_chroma();
+        [
+            a,
+            b,
+            c,
+            d,
+            [hue.x, hue.y, hue.z, self.look.wake_over_body()],
+        ]
+    }
+
+    /// Sets the layers the wake foam plays in (invalid values keep the current ones).
+    pub fn set_foam_layers(&mut self, layers: WakeFoamLayers) {
+        if layers.is_valid() {
+            self.foam_layers = layers;
+        }
+    }
+
+    /// Writes this frame's wakes (`count` = 0: none; written once after wakes were shown)
+    /// with the foam layers.
     pub fn write_wakes(&mut self, queue: &wgpu::Queue, wakes: &WakeUniforms, count: u32) {
         if count == 0 && !self.wakes_written {
             return;
@@ -357,6 +381,11 @@ impl OceanPass {
             queue.write_buffer(&self.wake_buffer, 0, bytemuck::bytes_of(&[0.0f32; 4]));
         } else {
             queue.write_buffer(&self.wake_buffer, 0, bytemuck::bytes_of(wakes));
+            queue.write_buffer(
+                &self.wake_buffer,
+                std::mem::offset_of!(WakeUniforms, foam) as u64,
+                bytemuck::bytes_of(&self.foam_uniform()),
+            );
         }
         self.wakes_written = count > 0;
     }

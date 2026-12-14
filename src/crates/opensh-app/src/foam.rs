@@ -1,38 +1,89 @@
-//! The data's foam frames for the renderer's animated wake foam
-//! (`documentation/rendering/effects/wakes.md`, "Effects", "Cut foam"): `data/Misc/foam01..12.tga`,
-//! the frames the wake strips name (`notes/formats/val.md`, `ShipWake.LayerAnimation`).
-//! Without them the renderer keeps its procedural foam.
+//! The data's foam for the renderer's animated wake foam
+//! (`documentation/rendering/effects/wakes.md`, "Effects", "Cut foam"): the frames a wake
+//! strip names (`notes/formats/val.md`, `ShipWake.LayerAnimation`, in `data/Misc`) and the
+//! layers it plays them in (`LayerNTextureSize`, `LayerNSpeed`, the `Speed[]` scroll).
+//! The foam is one field for every wake, so the game takes one strip's: the first that
+//! names frames among the boats' and then the ships' `.val` files. Without one the renderer
+//! keeps its procedural foam.
 
 use anyhow::Result;
 use opensh_render::Renderer;
+use opensh_render::WakeFoamLayers;
 use opensh_render::scene::{ColorSpace, TextureData};
 use opensh_vfs::Vfs;
 
 use crate::textures::load_tga;
+use crate::wake_strip::{self, WakeData};
 
-/// The first foam frame (the others follow as `foam02` … `foam12`).
-pub const FOAM_TEXTURE: &str = "data/Misc/foam01.tga";
+/// Folder of the foam frames the wake strips name.
+pub const FOAM_FOLDER: &str = "data/Misc";
 
-/// Frames of the foam animation the data's wake strips name.
-pub const FOAM_FRAMES: usize = 12;
+/// Folders whose units' `.val` files are searched for a wake strip, in order.
+const STRIP_FOLDERS: [&str; 2] = ["data/submarine/", "data/sea/"];
 
-/// Loads the foam frames and hands them to `renderer` (once per data set). Returns whether
-/// any were set.
-pub fn apply(vfs: &Vfs, renderer: &mut Renderer) -> Result<bool> {
-    let frames = load(vfs);
-    if frames.is_empty() {
-        return Ok(false);
-    }
-    renderer.set_wake_foam_frames(&frames)?;
-    Ok(true)
+/// The wake foam of the data: its frames and layers.
+#[derive(Debug, Clone, Default)]
+pub struct WakeFoam {
+    /// The frames, in the strip's order (empty: none found).
+    pub frames: Vec<TextureData>,
+    /// The layers they play in (`None`: the renderer's default).
+    pub layers: Option<WakeFoamLayers>,
 }
 
-/// The data's foam frames (empty without them; [`load_frames`]), without the renderer.
-pub fn load(vfs: &Vfs) -> Vec<TextureData> {
-    load_frames(
-        vfs,
-        (1..=FOAM_FRAMES).map(|i| format!("data/Misc/foam{i:02}.tga")),
-    )
+impl WakeFoam {
+    /// Hands the foam to `renderer` (nothing without frames). Returns whether it did.
+    pub fn apply(&self, renderer: &mut Renderer) -> Result<bool> {
+        if self.frames.is_empty() {
+            return Ok(false);
+        }
+        renderer.set_wake_foam_frames(&self.frames)?;
+        if let Some(layers) = self.layers {
+            renderer.set_wake_foam_layers(layers);
+        }
+        Ok(true)
+    }
+}
+
+/// Loads the data's foam and hands it to `renderer` (once per data set). Returns whether
+/// any frames were set.
+pub fn apply(vfs: &Vfs, renderer: &mut Renderer) -> Result<bool> {
+    load(vfs).apply(renderer)
+}
+
+/// The data's wake foam ([`strip`]'s frames and layers), without the renderer.
+pub fn load(vfs: &Vfs) -> WakeFoam {
+    let Some(strip) = strip(vfs) else {
+        tracing::debug!("no wake strip naming foam frames in the data");
+        return WakeFoam::default();
+    };
+    of_strip(vfs, &strip)
+}
+
+/// The foam of one wake strip: the frames it names (`LayerAnimation`) and its layers.
+pub fn of_strip(vfs: &Vfs, strip: &WakeData) -> WakeFoam {
+    WakeFoam {
+        frames: load_frames(vfs, strip.foam.iter().map(|n| format!("{FOAM_FOLDER}/{n}"))),
+        layers: strip.foam_layers(),
+    }
+}
+
+/// The first hull wake strip that names foam frames among the `.val` files of the boats
+/// and then the ships (each folder in path order).
+pub fn strip(vfs: &Vfs) -> Option<WakeData> {
+    let mut vals = vfs.files_with_extension("val");
+    vals.sort_by(|a, b| a.path.cmp(&b.path));
+    STRIP_FOLDERS.iter().find_map(|folder| {
+        vals.iter()
+            .filter(|e| e.path.to_ascii_lowercase().starts_with(folder))
+            .find_map(|e| {
+                let bytes = vfs.read(&e.path).ok()?;
+                let scene = opensh_formats::scene::Scene::parse(&bytes).ok()?;
+                // A hull's strip (laid at the waterline), not a tower's or a mast's.
+                wake_strip::all_from_scenes(&scene, None, None)
+                    .into_iter()
+                    .find(|s| !s.foam.is_empty() && s.lays_at(0.0))
+            })
+    })
 }
 
 /// The frames at `paths` in order, up to the first missing or bad one or one of another

@@ -382,7 +382,7 @@ pub struct SeaView {
     /// The sink's data sprites were handed to the renderer.
     pub sprites_applied: bool,
     /// The data's wake foam frames, handed to the renderer at the first prepare.
-    pub wake_foam: Option<Vec<opensh_render::scene::TextureData>>,
+    pub wake_foam: Option<opensh_app::foam::WakeFoam>,
     /// The data's wake strip of the model (`None`: the renderer's size rule).
     pub wake_strip: Option<opensh_render::HullStrip>,
     /// The data's bow spray generators of the model (`None`: the renderer's defaults).
@@ -479,8 +479,8 @@ impl SeaView {
         grids: Option<&SeaGrids>,
     ) -> Result<Prepared> {
         let mut done = Prepared::default();
-        if let Some(foam) = self.wake_foam.take().filter(|f| !f.is_empty())
-            && let Err(e) = renderer.set_wake_foam_frames(&foam)
+        if let Some(foam) = self.wake_foam.take()
+            && let Err(e) = foam.apply(renderer)
         {
             tracing::warn!("wake foam texture: {e}");
         }
@@ -521,11 +521,9 @@ impl SeaView {
         // The hull's wake takes the data's strip.
         for w in fx.wakes.iter_mut().filter(|w| w.kind == WakeKind::Hull) {
             w.hull_strip = self.wake_strip;
-            w.bow_spray = self.bow_spray.map(|b| opensh_render::BowSpray {
-                forward: b.forward_of(self.hull.centre),
-                life: b.life,
-                rate: b.rate,
-            });
+            w.bow_spray = self
+                .bow_spray
+                .map(|b| b.to_render(b.forward_of(self.hull.centre)));
         }
         if let Some(s) = self.screws.filter(|s| s.depth > 0.5) {
             // A submerged boat leaves no bow wave.

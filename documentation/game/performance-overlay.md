@@ -37,7 +37,15 @@ part of `present_ms`), `gpu_<pass>_ms` per pass and `gpu_total_ms`
 (empty without timestamp queries), `draw_calls, instances, triangles, shadow_draw_calls,
 ui_draw_calls, particles`, `sim_tick_ms, sim_ticks_per_s, sim_snapshot_ms` (per panel
 interval), `compression, effective, paused`, `private_mb, gpu_allocated_mb,
-gpu_reserved_mb, hud_textures_mb` (per second). Example:
+gpu_reserved_mb, hud_textures_mb` (per second), then `finish_ms` (the `encoder.finish`
+part of `present_ms`, before the submission: wgpu encodes the recorded passes there),
+`reflection_draw_calls, terrain_tiles`, `allocs, alloc_kb` (heap allocations on the main
+thread in the frame; a `memtrack` build, else 0), `wgpu_writes, wgpu_buffers,
+wgpu_textures, wgpu_bind_groups, wgpu_pipelines, wgpu_shaders, wgpu_create_ms,
+wgpu_maintain_ms` (wgpu's queued writes, resources created and the time creating them, its
+maintenance; a `spans` build, else 0: `perf::spans` counts wgpu's profiling spans) and one
+`<stage>_allocs` column per stage (`memtrack`). `tools/frame_bench.py` runs scenes with the
+log and summarises it (`rendering/frame-cost.md`, "Benchmark"). Example:
 
 ```
 cargo run --release -p opensh -- --data ../assets/oae --campaign --perf-overlay --perf-log ../../opensh-perf.csv

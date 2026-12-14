@@ -114,7 +114,8 @@ for inside/outside the hull.
   which the table names one file (e.g. a seagull sound `_0` in the table, `_1`..`_6` not;
   `ShipSiren_01` vs `_02`..`_05`; nine numbered bullet-spark files), plus four
   `Creaks_Level1`..`Creaks_Level4` files (Likely hull creaks by depth: the table's
-  `Interior.Playlist.DepthCranks` record points to `none`), door-closing sounds, a
+  `Interior.Playlist.DepthCranks` record points to `none`; the interiors' `.dsd` playlist of
+  that name lists the four files, `dsd.md`), door-closing sounds, a
   bad-weather wave loop and a few one-offs. Whether the original picks random variants
   of a series is Unknown.
 - Voice lines: `data/Sound/Speech/<n>/` (stock: folders 1-9, 1101-1103 files each) and

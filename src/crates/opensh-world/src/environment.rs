@@ -394,7 +394,7 @@ impl SeaConstants {
 }
 
 /// The first controller of class `class` in a scene file, decoded as a property tree.
-fn find_tree(vfs: &Vfs, path: &str, class: &str) -> Result<PropertyTree, WorldError> {
+pub(crate) fn find_tree(vfs: &Vfs, path: &str, class: &str) -> Result<PropertyTree, WorldError> {
     let bytes = vfs.read(path)?;
     let scene = Scene::parse(&bytes).map_err(|e| WorldError::format(path, e))?;
     let c = scene

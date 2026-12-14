@@ -7,7 +7,7 @@
 //! [`Warning`]: duplicate keys (last wins), duplicate sections (merged), keys before the
 //! first section (section `""`), unparseable lines (ignored) and headers with trailing text.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::text::decode_cp1252;
 
@@ -125,6 +125,9 @@ impl Section {
     }
 }
 
+/// Entries from which a section's repeated-key check uses a set of its keys.
+const KEY_SET_FROM: usize = 32;
+
 /// Kinds of deviation from the strict grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WarningKind {
@@ -175,6 +178,10 @@ impl Ini {
         // Section index by lowercase name: keeps parsing linear in the number of sections
         // (the campaign layers have tens of thousands).
         let mut by_name: HashMap<String, usize> = HashMap::new();
+        // Lower-cased keys of the large sections (built once one has `KEY_SET_FROM`
+        // entries): the repeated-key check stays linear in the number of keys (a patrol
+        // save's sensor section has hundreds of thousands; a scan per key took 97 s).
+        let mut key_sets: Vec<Option<HashSet<String>>> = Vec::new();
         let mut current: Option<usize> = None;
         for (i, raw) in text.split('\n').enumerate() {
             let line_no = i + 1;
@@ -220,11 +227,27 @@ impl Ini {
                 }
             };
             let section = &mut ini.sections[index];
-            if section
-                .entries
-                .iter()
-                .any(|e| e.key.eq_ignore_ascii_case(key))
-            {
+            if key_sets.len() <= index {
+                key_sets.resize_with(index + 1, || None);
+            }
+            let set = &mut key_sets[index];
+            if set.is_none() && section.entries.len() >= KEY_SET_FROM {
+                *set = Some(
+                    section
+                        .entries
+                        .iter()
+                        .map(|e| e.key.to_ascii_lowercase())
+                        .collect(),
+                );
+            }
+            let repeated = match set {
+                Some(set) => !set.insert(key.to_ascii_lowercase()),
+                None => section
+                    .entries
+                    .iter()
+                    .any(|e| e.key.eq_ignore_ascii_case(key)),
+            };
+            if repeated {
                 let kind = WarningKind::DuplicateKey {
                     section: section.name.clone(),
                     key: key.to_string(),
@@ -353,6 +376,26 @@ pub fn split_list(s: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_keys_of_large_sections_are_found_as_in_small_ones() {
+        let mut text = String::from("[Big]\n");
+        for i in 0..100 {
+            text += &format!("K{i}=v{i}\n");
+        }
+        text += "k7=again\nK99=last\n[Big]\nk0=merged\n";
+        let ini = Ini::parse_str(&text, Comments::LineOnly);
+        let repeated: Vec<_> = ini
+            .warnings
+            .iter()
+            .filter_map(|w| match &w.kind {
+                WarningKind::DuplicateKey { key, .. } => Some((w.line, key.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(repeated, vec![(102, "k7"), (103, "K99"), (105, "k0")]);
+        assert_eq!(ini.sections[0].entries.len(), 103);
+    }
 
     const SAMPLE: &str = "; header comment\r\n\
         [Unit] ;the unit\r\n\

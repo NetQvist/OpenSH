@@ -292,6 +292,10 @@ pub struct View {
     /// Ship camera azimuth relative to the ship's heading (radians, 0 = astern,
     /// [`SHIP_START_YAW`] the starboard beam).
     pub ship_yaw: f32,
+    /// The ship camera holds its compass bearing instead of riding with the ship's heading
+    /// (the data's `Cam_tight_toggle`; then [`Self::ship_yaw`] is a bearing in the orbit's
+    /// convention).
+    pub ship_loose: bool,
     /// The ship the ship camera rides (`,` steps through the ships); `None`: the player's
     /// boat.
     pub ship_focus: Option<UnitId>,
@@ -358,6 +362,7 @@ impl Default for View {
             free_fwd: (0.0, 0.0),
             free_rise: (0.0, 0.0, 0),
             ship_yaw: SHIP_START_YAW,
+            ship_loose: false,
             ship_focus: None,
             ship_pitch: SHIP_START_PITCH,
             ship_distance: SHIP_DISTANCE,
@@ -572,6 +577,7 @@ impl View {
     /// external and free cameras along `heading` (compass, radians).
     pub fn look_ahead(&mut self, heading: f64) {
         match self.mode {
+            ViewMode::Ship if self.ship_loose => self.ship_yaw = -(heading as f32),
             ViewMode::Ship => self.ship_yaw = 0.0,
             // The orbit's yaw 0 stands south of the target looking north; positive moves
             // the camera east (see [`View::yaw`]): it looks along `heading` at `-heading`.
@@ -678,9 +684,23 @@ impl View {
     /// Puts the ship camera on `ship` (`None`: the player's boat) at the start view.
     pub fn ship_on(&mut self, ship: Option<UnitId>) {
         self.ship_focus = ship;
+        self.ship_loose = false;
         self.ship_yaw = SHIP_START_YAW;
         self.ship_pitch = SHIP_START_PITCH;
         self.ship_distance = SHIP_DISTANCE;
+    }
+
+    /// The ship camera between riding with the ship (tight) and holding its compass
+    /// bearing (the data's `Cam_tight_toggle`, *our reading*); `heading`: the ridden ship's
+    /// (radians), so the picture stays where it is at the switch.
+    pub fn toggle_ship_tight(&mut self, heading: f64) {
+        let h = heading as f32;
+        self.ship_yaw = if self.ship_loose {
+            self.ship_yaw + h
+        } else {
+            self.ship_yaw - h
+        };
+        self.ship_loose = !self.ship_loose;
     }
 
     /// Moves the free camera by `m` over `seconds` (wall time). The forward / back key
@@ -797,7 +817,11 @@ impl View {
                 // bearing (0 south of the target, a quarter turn east of it).
                 let orbit = Orbit {
                     target: Vec3::ZERO,
-                    yaw: self.ship_yaw - boat.heading as f32,
+                    yaw: if self.ship_loose {
+                        self.ship_yaw
+                    } else {
+                        self.ship_yaw - boat.heading as f32
+                    },
                     pitch: self.ship_pitch,
                     distance: self.ship_distance,
                     fov_y: self.ship_fov(),
@@ -941,12 +965,13 @@ impl View {
                     distance: self.distance,
                     fov_y: DEFAULT_FOV_Y,
                 };
-                o.rotate(-dx * DRAG_SPEED, dy * DRAG_SPEED);
+                o.drag(dx, dy, DRAG_SPEED);
                 self.yaw = o.yaw;
                 self.pitch = o.pitch;
             }
             ViewMode::Ship => {
-                // Up swings it over the boat (an upward drag is a negative `dy`).
+                // As the external orbit, never inverted: up lowers the eye so the view
+                // tilts up, down swings it over the boat looking down.
                 let mut o = Orbit {
                     target: Vec3::ZERO,
                     yaw: self.ship_yaw,
@@ -954,7 +979,7 @@ impl View {
                     distance: self.ship_distance,
                     fov_y: DEFAULT_FOV_Y,
                 };
-                o.rotate(-dx * DRAG_SPEED, -dy * DRAG_SPEED);
+                o.drag(dx, dy, DRAG_SPEED);
                 self.ship_yaw = o.yaw;
                 self.ship_pitch = o.pitch;
             }
@@ -962,14 +987,16 @@ impl View {
             ViewMode::Remote => {}
             ViewMode::Free => {
                 // Held left button: the view follows the mouse, not inverted (the observer,
-                // 2026-12-13): left turns left, up looks up (screen `dy` grows downward).
-                self.free_yaw = (self.free_yaw + f64::from(dx) * LOOK_SPEED).rem_euclid(TAU);
-                self.free_pitch = (self.free_pitch - f64::from(dy) * LOOK_SPEED).clamp(-1.5, 1.5);
+                // 2026-12-13): left turns left, up looks up.
+                let (yaw, pitch) = drag_turn(dx, dy, LOOK_SPEED);
+                self.free_yaw = (self.free_yaw + yaw).rem_euclid(TAU);
+                self.free_pitch = (self.free_pitch + pitch).clamp(-1.5, 1.5);
             }
             _ => {
                 let k = LOOK_SPEED / f64::from(self.magnification());
-                self.look = (self.look - f64::from(dx) * k).rem_euclid(TAU);
-                let pitch = self.look_pitch + f64::from(dy) * k;
+                let (yaw, pitch) = drag_turn(dx, dy, k);
+                self.look = (self.look + yaw).rem_euclid(TAU);
+                let pitch = self.look_pitch + pitch;
                 // The data's elevation limits at the bridge and the guns.
                 self.look_pitch = match self.gun_camera().or(self.bridge_camera()) {
                     Some(c) => c.clamp_pitch(pitch),
@@ -1025,6 +1052,14 @@ impl View {
         self.look = (bearing - heading - rest).rem_euclid(TAU);
         self.look_pitch = 0.0;
     }
+}
+
+/// A mouse drag of `dx`, `dy` pixels (screen: right and down positive) as a turn of a
+/// first-person view or a laid gun: yaw (+ right) and pitch (+ up) at `k` radians per
+/// pixel. Never inverted: dragging left turns the view left, up turns it up (the
+/// observer's rule, 2026-12-14; `instructions/code-conventions.md`).
+pub fn drag_turn(dx: f32, dy: f32, k: f64) -> (f64, f64) {
+    (f64::from(dx) * k, -f64::from(dy) * k)
 }
 
 /// The unit after (`forward`) or before `current` among `ids`, wrapping.
@@ -1516,12 +1551,67 @@ mod tests {
         let (d, y) = (ship.ship_distance, ship.ship_yaw);
         ship.wheel(5.0);
         assert_eq!(ship.ship_distance, d);
-        // A short upward drag gives a high view looking down about 45 degrees.
-        ship.drag(0.0, -150.0);
+        // A short downward drag gives a high view looking down about 45 degrees.
+        ship.drag(0.0, 150.0);
         assert!((ship.ship_pitch.to_degrees() - 45.0).abs() < 15.0 && ship.ship_yaw == y);
         // Home moves it away.
         ship.ship_move(1.0, 1.0);
         assert!(ship.ship_distance > d);
+    }
+
+    /// The compass bearing and the elevation the view looks along.
+    fn look_of(v: &View) -> (f64, f64) {
+        let f = v.frame(&[boat(0.0)], Some(UnitId(0)));
+        let fwd = f.camera.forward();
+        (bearing_of(fwd), f64::from(fwd.y.clamp(-1.0, 1.0)).asin())
+    }
+
+    #[test]
+    fn every_drag_turns_the_view_the_way_the_mouse_moves() {
+        let (mut free, _) = free_at_start(0.0);
+        free.free_yaw = 1.0;
+        let mut views = vec![free];
+        for mode in [
+            ViewMode::External,
+            ViewMode::Ship,
+            ViewMode::Bridge,
+            ViewMode::Periscope,
+            ViewMode::ObsPeriscope,
+            ViewMode::Uzo,
+            ViewMode::DeckGun,
+            ViewMode::Flak,
+        ] {
+            let mut v = View::default();
+            match mode {
+                ViewMode::Ship => v.enter_ship(),
+                ViewMode::DeckGun | ViewMode::Flak => v.enter_gun(mode, Some(0)),
+                _ => v.set_mode(mode),
+            }
+            views.push(v);
+        }
+        // The binoculars and a zoomed periscope too.
+        let mut zoomed = views[4];
+        zoomed.zoomed = true;
+        views.push(zoomed);
+        for v in views {
+            let (b0, p0) = look_of(&v);
+            let turn = |dx: f32, dy: f32| {
+                let mut w = v;
+                w.drag(dx, dy);
+                let (b, p) = look_of(&w);
+                // Signed bearing change in (−π, π].
+                let db = (b - b0 + std::f64::consts::PI).rem_euclid(TAU) - std::f64::consts::PI;
+                (db, p - p0)
+            };
+            let mode = v.mode;
+            assert!(turn(-10.0, 0.0).0 < 0.0, "{mode:?}: left drag turns left");
+            assert!(turn(10.0, 0.0).0 > 0.0, "{mode:?}: right drag turns right");
+            assert!(turn(0.0, -10.0).1 > 0.0, "{mode:?}: up drag looks up");
+            assert!(turn(0.0, 10.0).1 < 0.0, "{mode:?}: down drag looks down");
+        }
+        // The mouse turns an optic the same way as the arrow keys (+ right, + up).
+        let (yaw, pitch) = drag_turn(-5.0, -5.0, 0.01);
+        assert!(yaw < 0.0 && pitch > 0.0);
     }
 
     #[test]

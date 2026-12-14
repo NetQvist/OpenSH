@@ -121,8 +121,9 @@ sun-side lobe), bottom row: night (near black), dusk blue-grey, and two twilight
 orange/pink horizon glow and a bright sun streak. Alpha varies per tile (night tile alpha ~54 =
 transparent so stars/other layers show, a second tile a horizontal gradient 229..0).
 The `reflex_*` texture has the same 6-tile layout with darker, bluer glint patterns.
-Which tile (and blend of two tiles) is chosen by sun altitude / weather: Unknown (6 tiles vs 7
-altitude keys vs 3 weather types do not map 1:1). OAE's textures are fully populated (8 tiles).
+Which tile is chosen: the sky scene's `EnvSim.Sky[]` keys name a tile per sun altitude (tile
+i at column i mod 4, row i div 4), the same picture in every weather type
+(`sky-scene.md`). OAE's textures are fully populated (8 tiles).
 
 ## Stock vs OAE vs GWX
 - `Env.cfg`, `SeaInf.raw`, `SeaInf.bmp`: identical in all three (md5).
@@ -212,7 +213,8 @@ overcast weather alike: so the academy's darker water is Likely another region's
 deeper camera (Unknown).
 
 ## Open questions
-- Selection logic: which of the 3 weather sets, the altitude bracket and the sky tile.
+- Selection logic: which of the 3 weather sets and the altitude bracket (the sky tile:
+  `sky-scene.md`).
 - Meaning of `Underwater.Fog` (start, end, density?) and of `Underwater.Up/DownLight`.
 - Meaning of the f32 factors in `UnderwaterUp/DownColor` and of `SunLightMultiplication`
   (values > 1 at high sun in stock).

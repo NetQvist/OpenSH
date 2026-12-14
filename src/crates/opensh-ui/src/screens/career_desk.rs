@@ -913,6 +913,12 @@ const FILE_QUALS: [(u32, u32); 3] = [
     (0x2706_0002, 0x6700_000D),
     (0x2706_0003, 0x6700_000E),
 ];
+/// The file's pictures ([`BarracksPage::show_file_pictures`]): the officer's photograph,
+/// the large figure, the rank boards of the first and of the higher grades.
+const FILE_PHOTO: u32 = 0x2707_0001;
+const FILE_FIGURE: u32 = 0x2750_0001;
+const FILE_BOARD_LOW: u32 = 0x2708_0001;
+const FILE_BOARD_HIGH: u32 = 0x2755_0001;
 /// The file's labels (Qualifications, Skills, Patrols, Renown, Experience, CREWMAN
 /// DESCRIPTION): shown with a chosen man.
 const FILE_LABELS: [u32; 6] = [
@@ -923,8 +929,9 @@ const FILE_LABELS: [u32; 6] = [
     0x6700_AAAF,
     0x6700_0023,
 ];
-/// The file's items OpenSH does not fill (decorations, skill bars and stars, the large
-/// figure and boards): hidden.
+/// The file's items OpenSH does not fill (decorations, skill bars and stars), hidden; the
+/// pictures among them ([`FILE_PHOTO`], [`FILE_FIGURE`], the boards) are shown again for a
+/// chosen man.
 const FILE_UNFILLED: [u32; 23] = [
     0x6700_0008,
     0x6700_0012,
@@ -1461,6 +1468,7 @@ impl BarracksPage {
             m.as_ref()
                 .is_some_and(|m| m.wounded || m.wounded_last_patrol),
         );
+        self.show_file_pictures(cx, m.as_ref());
         for (k, (icon, label)) in FILE_QUALS.into_iter().enumerate() {
             let q = m.as_ref().and_then(|m| m.qualifications.get(k).copied());
             let (icon, label) = (cx.item(icon), cx.item(label));
@@ -1472,6 +1480,49 @@ impl BarracksPage {
                         .set_value(i, q.saturating_sub(QUALIFICATION_STRING) as usize);
                 }
                 cx.set_text(label, cx.string(q));
+            }
+        }
+    }
+
+    /// The file's pictures of the chosen man (all hidden with nobody chosen): an
+    /// officer's photograph (`0x2707_0001`, 64 × 80, its materials left to the engine: the
+    /// top of his `Off0<a><b>` face), a petty officer's or a sailor's large figure
+    /// (`0x2750_0001`, `petsea00`: cell 0 the brown jacket, 1 the grey leathers, as the
+    /// small figures), and the latter's rank board: grades below [`GRADE_HIGH_FIRST`] on the board
+    /// array of the first cells (`0x2708_0001`), the others on the one from the fourth
+    /// (`0x2755_0001`), the list rows' split (*ours*: the pictures are not observed on a
+    /// chosen man).
+    fn show_file_pictures(&self, cx: &mut ScreenCtx<'_>, m: Option<&ManView>) {
+        let (photo, figure, low, high) = (
+            cx.item(FILE_PHOTO),
+            cx.item(FILE_FIGURE),
+            cx.item(FILE_BOARD_LOW),
+            cx.item(FILE_BOARD_HIGH),
+        );
+        let portrait = m.and_then(|m| m.portrait);
+        cx.show(photo, portrait.is_some());
+        if let (Some(id), Some(k)) = (photo, portrait) {
+            cx.state.set_image(id, Some(portrait_photo(k)));
+            cx.state
+                .set_image_crop(id, Some([0.0, 0.0, 1.0, PHOTO.1 / 128.0]));
+        }
+        cx.show(figure, m.is_some() && portrait.is_none());
+        if let (Some(id), Some(m)) = (figure, m) {
+            cx.state.set_value(id, usize::from(m.group == 0));
+        }
+        // The boards lie where the photograph goes: an officer's file shows his photograph.
+        let grade = m
+            .filter(|_| portrait.is_none())
+            .map(|m| m.rank_string.saturating_sub(RANK_STRING) as usize);
+        cx.show(low, grade.is_some_and(|g| g < GRADE_HIGH_FIRST));
+        cx.show(high, grade.is_some_and(|g| g >= GRADE_HIGH_FIRST));
+        if let Some(g) = grade {
+            if let Some(id) = low {
+                cx.state.set_value(id, g.min(GRADE_HIGH_FIRST - 1));
+            }
+            if let Some(id) = high {
+                cx.state
+                    .set_value(id, g.saturating_sub(GRADE_HIGH_FIRST).min(5));
             }
         }
     }
@@ -1854,11 +1905,56 @@ mod file_strings {
 /// portrait) at the file's top right, inside the `Files` text's rectangle (*ours*: the page
 /// has no picture item; the selection marker `Sel`, unused on this page, carries it).
 const PHOTO: (f32, f32) = (64.0, 80.0);
+/// A petty officer's or a sailor's figure on his personnel file (canvas px: the barracks
+/// file's large figure, 32 × 128), where an officer's photograph goes (*ours*).
+const FIGURE: (f32, f32) = (32.0, 128.0);
 /// The photo's inset from the file's top right corner (canvas px, *ours*).
 const PHOTO_INSET: f32 = 12.0;
 
-/// The award pictures, one per decoration (`Page_Awards`).
+/// The award pictures (`Page_Awards`).
 const AWARD_ITEMS: [&str; 6] = ["M1", "M2", "M3", "M4", "M5", "M6"];
+
+/// What an award picture shows of the captain's decorations ([`LogsView::decorations`],
+/// `Basic.cfg [PLAYER_RENOWN] MedalScore0..6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AwardPicture {
+    /// One decoration (its index).
+    Decoration(usize),
+    /// The Knight's Cross: its pictures are the grades from [`KNIGHT_FIRST`] on.
+    Knight,
+}
+
+/// The first of the Knight's Cross grades among the decorations (`MedalScore2`, "knight";
+/// then oak leaves, swords, diamonds, the top grade: `M6`'s five pictures).
+const KNIGHT_FIRST: usize = 2;
+
+/// The decoration of each award picture, read from the pictures the layout crops from
+/// `insigne.tga` (Likely): `M1` the U-boat war badge, `M2` the front clasp, `M3` the
+/// German Cross (none of the captain's decorations: never shown), `M4` the Iron Cross
+/// second class, `M5` first class, `M6` the Knight's Cross and its grades.
+const AWARD_OF_ITEM: [Option<AwardPicture>; 6] = [
+    None,
+    None,
+    None,
+    Some(AwardPicture::Decoration(0)),
+    Some(AwardPicture::Decoration(1)),
+    Some(AwardPicture::Knight),
+];
+
+/// Per award picture ([`AWARD_ITEMS`]): shown with which of its pictures (`None`: hidden),
+/// for the captain's decorations held (`decorations[k]`: `MedalScore<k>` reached).
+fn award_pictures(decorations: &[bool]) -> [Option<usize>; 6] {
+    let held = |k: usize| decorations.get(k).copied().unwrap_or(false);
+    // The Knight's Cross grades: the highest held picks `M6`'s picture.
+    let knight = (KNIGHT_FIRST..decorations.len().max(KNIGHT_FIRST))
+        .rev()
+        .find(|&k| held(k));
+    AWARD_OF_ITEM.map(|p| match p {
+        Some(AwardPicture::Decoration(k)) => held(k).then_some(0),
+        Some(AwardPicture::Knight) => knight.map(|k| k - KNIGHT_FIRST),
+        None => None,
+    })
+}
 
 impl LogPageScreen {
     /// Log page `which` of a career save.
@@ -1884,10 +1980,13 @@ impl LogPageScreen {
                 set_named(cx, "History", lines.join("|"));
             }
             LogPage::Awards => {
-                for (k, n) in AWARD_ITEMS.iter().enumerate() {
-                    let on = self.view.decorations.get(k).copied().unwrap_or(false);
-                    let id = cx.item_named(n);
-                    cx.show(id, on);
+                let shown = award_pictures(&self.view.decorations);
+                for (item, picture) in AWARD_ITEMS.iter().zip(shown) {
+                    let id = cx.item_named(item);
+                    cx.show(id, picture.is_some());
+                    if let (Some(id), Some(v)) = (id, picture) {
+                        cx.state.set_value(id, v);
+                    }
                 }
             }
             LogPage::Aces => {
@@ -1994,6 +2093,33 @@ impl LogPageScreen {
                 );
                 cx.state.set_visible(p, true);
             }
+            // A petty officer or a sailor: his large figure as the barracks' file shows
+            // it (the layout's `petsea00` cells, `FILE_FIGURE`).
+            (None, Some(r)) if man.is_some() => {
+                let cell = man.map_or(0, |m| usize::from(m.group == 0));
+                let mat = cx
+                    .ui
+                    .tree
+                    .node(ItemId(FILE_FIGURE))
+                    .and_then(|n| cx.ui.tree.layout.items[n].materials.get(cell).cloned())
+                    .flatten();
+                let Some(mat) = mat else {
+                    cx.state.set_visible(p, false);
+                    return;
+                };
+                cx.state.set_image(p, Some(mat.path.clone()));
+                cx.state.set_image_crop(p, mat.crop);
+                cx.state.set_canvas_rect(
+                    p,
+                    Some(crate::tree::Rect::new(
+                        r.right() - FIGURE.0 - PHOTO_INSET,
+                        r.y + PHOTO_INSET,
+                        FIGURE.0,
+                        FIGURE.1,
+                    )),
+                );
+                cx.state.set_visible(p, true);
+            }
             _ => cx.state.set_visible(p, false),
         }
     }
@@ -2062,5 +2188,29 @@ impl Screen for LogPageScreen {
             _ => {}
         }
         Nav::Stay
+    }
+}
+
+#[cfg(test)]
+mod award_tests {
+    use super::award_pictures;
+
+    /// The Iron Cross second class is `M4` (not `M1`, the war badge); the Knight's Cross
+    /// shows its highest grade held on `M6`.
+    #[test]
+    fn decorations_pick_their_pictures() {
+        assert_eq!(award_pictures(&[]), [None; 6]);
+        assert_eq!(
+            award_pictures(&[true, false, false]),
+            [None, None, None, Some(0), None, None]
+        );
+        assert_eq!(
+            award_pictures(&[true, true, true, true, false, false, false]),
+            [None, None, None, Some(0), Some(0), Some(1)]
+        );
+        assert_eq!(
+            award_pictures(&[true; 7]),
+            [None, None, None, Some(0), Some(0), Some(4)]
+        );
     }
 }

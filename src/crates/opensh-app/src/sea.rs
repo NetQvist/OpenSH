@@ -217,6 +217,11 @@ impl WaterTables {
         Self { colors, sea }
     }
 
+    /// The region's colour table.
+    pub fn colors(&self) -> &EnvColors {
+        &self.colors
+    }
+
     /// The renderer's water look for weather type `weather` (0..2; the mission's `Clouds`)
     /// at a sun elevation (degrees) and wind speed (m/s):
     /// - colours: `WaterLightColor`, `WaterDarkColor` and `FogColor` of the colour sets
@@ -236,6 +241,7 @@ impl WaterTables {
             haze: set.fog,
             ambient: set.ambient_light,
             sun: set.sun_light,
+            wake: set.wake_above,
             ..WaterLook::default()
         };
         // Under water: the fog colour of the set, the extinction from the sky scene's

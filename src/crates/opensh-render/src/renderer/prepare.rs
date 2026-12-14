@@ -297,10 +297,13 @@ impl Renderer {
         }
         // White water heaped along surface hulls and spray at their stems ("Wakes").
         if v.ocean && fx.wakes && fx.particles && !v.indoor && !self.effects.wakes.is_empty() {
+            // The spray takes the wake's colour (`UseShipWakeColor`), never brighter.
+            let hue = self.ocean.look().wake_chroma();
             wake::wash(
                 &self.effects.wakes,
                 self.effects.time,
                 fx.particle_density,
+                hue / hue.max_element().max(1.0),
                 camera.position,
                 &sea_surface,
                 groups,
@@ -429,6 +432,18 @@ impl Renderer {
             self.shadow.settings().resolution,
         );
         frame_uniforms.weather = weather;
+        // The data's sky (`data_sky`): its brightness from the horizon the sky pass draws.
+        frame_uniforms.data_sky = if v.indoor {
+            bytemuck::Zeroable::zeroed()
+        } else {
+            self.data_sky
+                .uniforms(self.weather.sky_horizon, weather.cloud_map2[2])
+        };
+        self.glare.prepare(
+            queue,
+            frame_uniforms.data_sky.tiles[3] > 0.5 && frame_uniforms.data_sky.sun[1] > 0.0,
+            (v.width, v.height),
+        );
         frame_uniforms.shadow_params[3] = self.graphics.surface_detail;
         // Temporal anti-aliasing: the 3D passes draw through the jittered projection.
         if let Some(vp) = self.jittered.take() {

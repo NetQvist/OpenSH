@@ -1,8 +1,9 @@
 //! Patrol-save of the hydrophone and sonar tables (ADR 0021; `crate::save`).
 //!
 //! Saved: whether each sonar is pinging and each boat running silent, the hydrophone and
-//! sonar tracks, the water disturbances, the last ping ticks, the sound reports and the
-//! manual pings.
+//! sonar tracks, the water disturbances, the last ping ticks, the sound reports, the
+//! manual pings and what the player's hydrophone hears this tick (`heard`; a save without
+//! it loads as nothing heard).
 //!
 //! Left out: the constants (`config`: from the data) and the sets (`hydrophones`,
 //! `sonars`: made at spawn and fitted again by the scenario's equipping).
@@ -23,6 +24,13 @@ persist_enum!(RangeClass {
     Short,
     Medium,
     Long,
+});
+
+opensh_save::persist_struct!(HydrophoneSignal {
+    target,
+    bearing,
+    range,
+    reach,
 });
 
 impl Persist for AcousticState {
@@ -46,6 +54,7 @@ impl Persist for AcousticState {
             at.save(s, &join(&at_key, "at"));
         }
         self.pings.save(s, &k("pings"));
+        self.heard.save(s, &k("heard"));
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
@@ -72,7 +81,13 @@ impl Persist for AcousticState {
             at.load(s, &join(&at_key, "at"))?;
             self.reports.insert((a, b), (speed, closing, range, at));
         }
-        self.pings.load(s, &k("pings"))
+        self.pings.load(s, &k("pings"))?;
+        // Saves before `heard` was kept: nothing heard until the next tick.
+        self.heard.clear();
+        if s.get(&join(&k("heard"), "n")).is_some() {
+            self.heard.load(s, &k("heard"))?;
+        }
+        Ok(())
     }
 }
 
@@ -104,6 +119,12 @@ mod tests {
             (SpeedClass::Slow, false, RangeClass::Short, Tick(9)),
         );
         a.pings.insert((0, 1), 3);
+        a.heard = vec![HydrophoneSignal {
+            target: UnitId(2),
+            bearing: 1.5,
+            range: 4000.0,
+            reach: 6000.0,
+        }];
         let mut b = AcousticState::default();
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
     }

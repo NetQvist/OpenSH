@@ -186,7 +186,6 @@ impl Report {
         v.extend([
             Self::AircraftAttacking,
             Self::AircraftShotDown,
-            Self::DeckClearing(25),
             Self::DeckWork(DeckWork::Reloading),
             Self::DeckWork(DeckWork::CanDive),
             Self::HomingTorpedoDropped,

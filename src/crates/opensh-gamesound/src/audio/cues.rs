@@ -3,6 +3,9 @@
 use super::loops::Sinking;
 use super::*;
 
+/// Fade when a ringing sound is cut (s; *ours*: a bell stopped, not clipped).
+const RING_FADE: f32 = 0.1;
+
 /// The one-shot gate and what the cues of events need.
 #[derive(Debug)]
 pub(super) struct CueRouter {
@@ -18,6 +21,9 @@ pub(super) struct CueRouter {
     pub(super) last_alarm: Option<f64>,
     /// Simulation time of the last interior damage sound.
     pub(super) last_damage: Option<f64>,
+    /// Sounds ringing on ([`sound_map::Cue::ring`]) and the audio clock at which each is
+    /// cut.
+    pub(super) ringing: Vec<(VoiceId, f64)>,
 }
 
 impl GameAudio {
@@ -31,7 +37,10 @@ impl GameAudio {
             return;
         };
         let Some(def) = bank.def(id) else { return };
-        let length = bank.buffer(id).map_or(1.0, |b| b.duration() as f32);
+        let length = match cue.ring {
+            Some(ring) => ring * def.pitch.max(0.1),
+            None => bank.buffer(id).map_or(1.0, |b| b.duration() as f32),
+        };
         let distance = match (cue.at, self.cues.ear) {
             (Some(at), Some(ear)) => Some((at - ear).length() as f32),
             _ => None,
@@ -58,12 +67,37 @@ impl GameAudio {
             force_3d: cue.at.is_some(),
             exterior: cue.interior.then_some(false),
             delay: (cue.delay > 0.0).then_some(cue.delay),
+            looping: cue.ring.map(|_| true),
             ..PlayParams::default()
         };
         match self.play(name, params) {
-            Some(v) => self.cues.limiter.bind(v),
+            Some(v) => {
+                self.cues.limiter.bind(v);
+                if let Some(ring) = cue.ring {
+                    let start = if cue.delay > 0.0 {
+                        cue.delay
+                    } else {
+                        def.delay
+                    };
+                    let until = self.run.clock + f64::from(start.max(0.0) + ring);
+                    self.cues.ringing.push((v, until));
+                }
+            }
             None => self.cues.limiter.unbind(),
         }
+    }
+
+    /// Cuts the sounds that have rung their time ([`sound_map::Cue::ring`]).
+    pub(super) fn stop_rung(&mut self) {
+        let now = self.run.clock;
+        let audio = &mut self.audio;
+        self.cues.ringing.retain(|&(v, until)| {
+            if now < until {
+                return true;
+            }
+            audio.stop(v, RING_FADE);
+            false
+        });
     }
 
     pub(super) fn cue_context(&mut self, snap: &Snapshot) -> CueContext {
@@ -108,6 +142,19 @@ impl GameAudio {
                             volume: 1.0,
                         },
                     );
+                }
+                // The dive sequence and the bell with the crew's answer to a dive order.
+                SimEventKind::OrderAcknowledged { unit, command } if Some(*unit) == player => {
+                    if let (Some(state), Some(at)) = (
+                        self.boat.dive,
+                        snap.units.get(unit.index()).map(|u| u.position),
+                    ) {
+                        let aboard =
+                            matches!(self.listening, Some(Listening::Interior | Listening::Deck));
+                        for cue in sound_map::order_cues(command, &state, at, aboard) {
+                            self.play_cue(&cue, None);
+                        }
+                    }
                 }
                 SimEventKind::CrushDepth { unit, .. }
                     if Some(*unit) == player && self.listening == Some(Listening::Interior) =>

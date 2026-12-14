@@ -18,8 +18,13 @@ TAA (a settings file with `[Video] AntiAliasing=TAA`), `VSync=0`, `--exit-after-
 1500`; the mean of the last 600 frames. Two builds are compared by running them
 alternately on the same scene (the machine is shared, so a single run varies by ±0.3 ms).
 
-- **`submit_ms`** is the `queue.submit` part of `present_ms` (the device's work behind
-  the frame's queued writes and commands).
+- **`submit_ms`** is the `queue.submit` part of `present_ms` and **`finish_ms`** the
+  `encoder.finish` before it (wgpu encodes the recorded passes there). Until the survey
+  (`frame-survey.md`) `submit_ms` included the finish: the `submit` column below does.
+- **The benchmark** `tools/frame_bench.py` runs a scene list per set under the machine's
+  benchmark lock and summarises the logs (`frame-survey.md`, "Benchmark"). A build with
+  `--features spans,memtrack` adds allocations per frame and per stage, and wgpu's queued
+  writes, resources created and maintenance per frame (`perf::spans`).
 - **CPU work** = `cpu_ms − present_ms − gpu_wait_ms`: the main thread's own work. In a
   window on the measuring machine (RTX 4090, Vulkan, a 143 Hz display) every frame took
   about 8.4 ms whatever the scene, size or work: `queue.present` waited 3.5–5 ms (the
@@ -138,13 +143,14 @@ whose red channel is now worked out from the data's hue (0.868 for the stock 0.8
 
 ## Where the time goes now (open)
 
-- **`queue.submit`** (0.55–0.85 ms) and **command recording** (`encoder.finish`
-  0.35–0.55 ms): not the sea any more (see above); wgpu's validation and tracking of
-  about 300 draws and the frame's other queued writes (instances, particles, uniforms).
-  Next: time the queued writes per frame by source.
+- **`encoder.finish`** (0.5–0.9 ms): what was read as a 0.55–0.85 ms `queue.submit` above
+  (`submit_ms` then included `encoder.finish`); wgpu encodes the recorded passes there
+  (about 300 forward and 190 reflection draws in the convoy). `queue.submit` itself is
+  about 0.1 ms. Ranked with the other costs, and the proposals: `frame-survey.md`.
 - **Particles** in view are still built every frame (about 2,400 in the storm): the
   generation itself runs for every source, in view or not (only lighting, packing and
   sorting are skipped for groups out of view).
-- **Land** (0.22 ms at open sea): the terrain streamer chooses its tiles and rebuilds its
-  draw list every frame.
+- **Land** (0.22–0.26 ms at open sea): the terrain streamer chooses its tiles and rebuilds
+  its draw list every frame; the draw list's quadratic overlap tests are gone
+  (`frame-survey.md`, "Fixed").
 - **The crew's normals** (about 0.1 ms a body pose, angle-weighted, exact).

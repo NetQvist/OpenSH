@@ -65,9 +65,6 @@ impl EventLog {
                 // Surfaced or reloading: the order is not taken, nothing said.
                 DecoyRefusal::Surfaced | DecoyRefusal::Reloading => Vec::new(),
             },
-            SimEventKind::DeckClearing { unit, seconds } if player(*unit) => {
-                one(Report::DeckClearing(seconds.max(0.0).round() as u32))
-            }
             SimEventKind::DiveRefused {
                 unit,
                 seconds,

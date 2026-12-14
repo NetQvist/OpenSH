@@ -43,6 +43,12 @@ pub enum Place {
     CommandFree,
     /// F9: the radio room (camera 8).
     RadioRoom,
+    /// The radio room's free camera (the data's `Radio_room_free_camera`), starting at the
+    /// radio room's eye (camera 8).
+    RadioFree,
+    /// The conning tower's free camera (the data's `Conning_tower_free_camera`), starting
+    /// at the conning tower's eye (camera 15).
+    TowerFree,
     /// A fixed eye point of the boat's rooms by its library camera index, reached by
     /// clicking an object of a room (`crate::room_pick`): the command room's aft spot (4),
     /// the conning tower (15) and its attack periscope (16), the captain's bunk (24).
@@ -115,10 +121,17 @@ fn room_for(place: Place, rooms: &[Room]) -> Vec<(Room, Option<i32>)> {
         ],
         // In type 2 and in the mods' types 7 and 9 the radio room's eyes are in the
         // command room model.
-        Place::RadioRoom => vec![
+        Place::RadioRoom | Place::RadioFree => vec![
             (Room::Radio, Some(CAMERA_RADIO)),
             (Room::Command, Some(CAMERA_RADIO)),
             (Room::Radio, None),
+        ],
+        Place::TowerFree => vec![
+            (
+                Room::ConningTower,
+                Some(crate::room_pick::CAMERA_CONNING_TOWER),
+            ),
+            (Room::ConningTower, None),
         ],
         Place::Camera(c) => vec![
             (Room::Command, Some(c)),
@@ -361,7 +374,17 @@ impl Interiors {
             let l = &mut self.rooms[i];
             if let Some(eye) = eye_of(&l.view, camera) {
                 if self.shown != Some(i) || l.camera.eye != eye || self.place != Some(place) {
-                    l.camera = if place == Place::CommandFree {
+                    l.camera = if matches!(place, Place::RadioFree | Place::TowerFree) {
+                        // From the room's eye point, looking along it.
+                        let room = l.view.interior();
+                        let start = room
+                            .free_camera
+                            .as_ref()
+                            .unwrap_or(&STOCK_FREE_MOVE)
+                            .start(&room.eyes[eye]);
+                        let (_, r, t) = start.to_scale_rotation_translation();
+                        InteriorCamera::free(eye, t, r * glam::Vec3::NEG_Z)
+                    } else if place == Place::CommandFree {
                         let room = l.view.interior();
                         let start = room
                             .free_camera
@@ -569,6 +592,7 @@ impl Interiors {
     pub fn drag(&mut self, dx: f32, dy: f32) {
         if let Some(l) = self.shown_mut() {
             let eye = &l.view.interior().eyes[l.camera.eye];
+            // Never inverted: the camera's yaw is + left, so left turns left, up looks up.
             l.camera
                 .look(-dx * LOOK_PER_PIXEL, -dy * LOOK_PER_PIXEL, eye);
         }

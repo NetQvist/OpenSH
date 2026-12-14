@@ -1,16 +1,15 @@
 //! The make-depth sequence of a submarine (`documentation/simulation/physics.md`, "Physics", the
 //! dive sequence): the diving planes and their rates, the bow planes rigged out and folded,
 //! the dive (negative) tank flooded to go down and pumped back to its trim level at the
-//! depth, the main ballast flooding faster as the tanks go deeper, and the diesels' change
-//! to the motors once the boat is under.
+//! depth, the main ballast flooding faster as the tanks go deeper, and the change between
+//! the diesels and the motors as she passes her `SurfaceDepth` ([`step_changeover`]).
 //!
 //! The order of events follows the observer's account of the original (the observer,
 //! 2026-12-13, `notes/observed/handling/dive-sequence.md`): a periscope-depth order from the surface
 //! opens the vents and floods the dive tank at once, the stern planes swing to full dive at
 //! about 3°/s, the bow planes (folded flat against the hull surfaced) unfold at about 10°/s
 //! and come into play after about 8 s; flooding is slow at first and quickens as she
-//! settles; the diesels stop about 10 s after the order (observed, [`DIESEL_CHANGEOVER`]); at the depth the planes
-//! ease off and the dive tank is pumped back to half. From deeper, the order brings her up
+//! settles; at the depth the planes ease off and the dive tank is pumped back to half. From deeper, the order brings her up
 //! on the planes and by emptying the dive tank, the main ballast not blown. The data has no
 //! plane rate, plane stop, unfolding time or dive-tank value (`notes/formats/sim/README.md`: the
 //! planes' `drag` and `prop_fact` only): those are the observer's figures.
@@ -56,28 +55,62 @@ pub fn plane_drag_speed(v: f64, deflection: f64) -> f64 {
 pub const BOW_UNFOLD_TIME: f64 = 8.0;
 /// The bow planes fold only once within this angle of level (rad). *Guess.*
 pub const BOW_FOLD_ANGLE: f64 = 1.0 * DEG;
-/// In a dive from the surface, ordinary or crash, the diesels stop and the motors take
-/// over this long after the order (s); the hull still on the surface, the motors turn at
-/// their submerged revolutions ([`super::step`]), so the way falls off towards the
-/// submerged speed before she is under. Observed by an agent playing the original stock
-/// game (2026-12-12, `notes/observed/handling/diving.md`): a VIIC stopped, ahead standard
-/// and dive 3 s later makes 1, 7, 10, 10 kn at 0, 5, 10, 16 s, then 9, 9, 8, 9, 7, 6, 5;
-/// crash dives from flank hold the start speed for about 10 s (a IXC 18, 18, 17 kn at 0,
-/// 5, 10 s), then lose it at about a knot every 3-5 s. Replaces the observer's account of
-/// 2026-12-13 ("diesels stop about 5 s after she is fully submerged", engine sound): with
-/// it a VIIC gathered 13 kn in the dive and reached the bottom 20 s early. The observer's
-/// account of 2026-12-14 (about 13 s after she passes her surfaced depth) gives 12-13 kn
-/// at ahead standard where the record shows 9-10: the record is followed
-/// (`notes/observed/handling/dive-sequence.md`).
-pub const DIESEL_CHANGEOVER: f64 = 10.0;
-/// Surfacing, the diesels take over again this long after the hull is up (s); the motors
-/// drive until then. The observer, 2026-12-13 (engine sound): "only once she's fully up,
-/// about 8 s after the hull clears".
-pub const DIESEL_RESTART: f64 = 8.0;
-/// A freshly surfaced boat that settles back below the surfaced depth by less than this
-/// (m) while her tanks are still being blown keeps counting down to [`DIESEL_RESTART`].
-/// *Guess.*
+/// Changing between the diesels and the motors (the observer, 2026-12-14,
+/// `notes/observed/handling/dive-sequence.md`, "Diesels and motors: the changeover"; every
+/// time an *estimate*): the clock runs while the keel is deeper than the boat's
+/// `SurfaceDepth` (data, `Depths::surface`) and back while she is shallower, between 0
+/// (fully surfaced) and this (fully submerged, s).
+pub const SUBMERGE_TIME: f64 = 8.0;
+/// The diesels' power fades evenly from full to none over this much of the clock (s): the
+/// exhaust going under, like a governor closing. Back above `SurfaceDepth` the clock runs
+/// back and the power returns below it (more than halfway back to surfaced). *Estimate.*
+pub const DIESEL_FADE: f64 = 4.0;
+/// Fully submerged, the crew waits this long with nothing driving her before the motors
+/// are engaged (s); back above `SurfaceDepth` meanwhile the wait starts over. *Estimate.*
+pub const MOTOR_WAIT: f64 = 5.0;
+/// The shafts follow their target revolutions (the plant's power at the throttle) about
+/// this far behind (s; a first-order lag: about 3 s to spin up or wind down). *Estimate.*
+pub const SHAFT_TAU: f64 = 1.0;
+
+/// Unless a dive is ordered, a boat within this (m) of her surfaced trim counts as above
+/// `SurfaceDepth`, so riding low while her tanks are still being blown does not run the
+/// changeover clock. *Guess.*
 pub const RESTART_DIP: f64 = 1.0;
+
+/// The diesels' share of their power at changeover clock `clock` (s): full surfaced,
+/// fading evenly to none over [`DIESEL_FADE`].
+pub fn diesel_power(clock: f64) -> f64 {
+    (1.0 - clock / DIESEL_FADE).clamp(0.0, 1.0)
+}
+
+/// The plant's changeover after `dt` with the keel `below` the boat's `SurfaceDepth`:
+/// `clock` towards [`SUBMERGE_TIME`] below, towards 0 above; on the diesels, once fully
+/// submerged the crew waits [`MOTOR_WAIT`] (`wait`, s) and then engages the motors
+/// (`motors`); on the motors, the diesels take over the moment she is fully surfaced.
+/// Surfacing has no wait. Back above `SurfaceDepth` during the wait the wait starts over
+/// and the diesels stay.
+pub fn step_changeover(clock: &mut f64, motors: &mut bool, wait: &mut f64, below: bool, dt: f64) {
+    *clock = if below {
+        (*clock + dt).min(SUBMERGE_TIME)
+    } else {
+        (*clock - dt).max(0.0)
+    };
+    if *motors {
+        *wait = 0.0;
+        if *clock <= 0.0 {
+            *motors = false;
+        }
+    } else if below && *clock >= SUBMERGE_TIME {
+        *wait += dt;
+        if *wait + 1e-9 >= MOTOR_WAIT {
+            *motors = true;
+            *wait = 0.0;
+        }
+    } else {
+        *wait = 0.0;
+    }
+}
+
 /// The dive tank's trim level: half full the boat is neutral; full she is heavy by the
 /// tank's weight ([`super::vertical::Vertical::negative_weight`]), empty light by as much.
 /// The observer, 2026-12-13: the dive tank "floods fully to push her down", at the depth "is
@@ -218,6 +251,68 @@ pub fn rig_bow_planes(out: f64, wanted: bool, bow_angle: f64, dt: f64) -> f64 {
 mod tests {
     use super::super::MAX_PLANE_ANGLE;
     use super::*;
+
+    /// The changeover driven `seconds` with the keel `below` `SurfaceDepth`: the clock,
+    /// motors and wait after it.
+    fn changeover(state: (f64, bool, f64), below: bool, seconds: f64) -> (f64, bool, f64) {
+        let (mut clock, mut motors, mut wait) = state;
+        let dt = 0.05;
+        for _ in 0..(seconds / dt).round() as usize {
+            step_changeover(&mut clock, &mut motors, &mut wait, below, dt);
+        }
+        (clock, motors, wait)
+    }
+
+    #[test]
+    fn diving_the_diesels_fade_then_the_wait_then_the_motors() {
+        // The observer's timeline after passing `SurfaceDepth` (2026-12-14, estimates).
+        let surfaced = (0.0, false, 0.0);
+        let at = |t: f64| changeover(surfaced, true, t);
+        assert_eq!(diesel_power(at(0.0).0), 1.0);
+        assert!((diesel_power(at(2.0).0) - 0.5).abs() < 1e-9);
+        assert!(diesel_power(at(4.0).0) < 1e-9);
+        // Fully submerged at 8 s, nothing engaged until 13 s.
+        assert!(!at(7.9).1 && !at(12.9).1);
+        assert!((at(8.0).0 - SUBMERGE_TIME).abs() < 1e-9);
+        assert!(at(13.0).1, "motors at 13 s");
+    }
+
+    #[test]
+    fn surfacing_has_no_wait() {
+        let dived = (SUBMERGE_TIME, true, 0.0);
+        let (clock, motors, _) = changeover(dived, false, 7.9);
+        assert!(motors && clock > 0.0, "motors until fully surfaced");
+        let (clock, motors, _) = changeover(dived, false, 8.05);
+        assert!(!motors && clock == 0.0);
+        assert_eq!(diesel_power(clock), 1.0, "diesels at full power at once");
+    }
+
+    #[test]
+    fn back_above_surface_depth_early_the_diesels_push_again() {
+        // 6 s below (no power left), then back up: power again once more than halfway back
+        // to surfaced (clock under 4 s), never a change to the motors.
+        let down = changeover((0.0, false, 0.0), true, 6.0);
+        assert_eq!(diesel_power(down.0), 0.0);
+        let up = changeover(down, false, 1.9);
+        assert!(diesel_power(up.0) < 1e-9);
+        let up = changeover(down, false, 3.0);
+        assert!(diesel_power(up.0) > 0.2 && !up.1);
+        assert_eq!(diesel_power(changeover(down, false, 6.0).0), 1.0);
+    }
+
+    #[test]
+    fn back_above_surface_depth_during_the_wait_starts_it_over() {
+        // Fully submerged and 3 s into the wait, then above for a moment: the wait restarts
+        // at its full 5 s once she is fully submerged again.
+        let waiting = changeover((0.0, false, 0.0), true, 11.0);
+        assert!(!waiting.1 && (waiting.2 - 3.0).abs() < 1e-6);
+        let up = changeover(waiting, false, 0.5);
+        assert!(!up.1 && up.2 == 0.0);
+        let down = changeover(up, true, 0.5);
+        assert!((down.0 - SUBMERGE_TIME).abs() < 1e-9);
+        assert!(!changeover(down, true, 4.9).1);
+        assert!(changeover(down, true, 5.05).1);
+    }
 
     #[test]
     fn stern_planes_reach_their_stop_in_ten_seconds() {

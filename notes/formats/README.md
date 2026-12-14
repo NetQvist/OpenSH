@@ -81,6 +81,7 @@ Per-set details are in each note; the counts above agree with them (recount 2026
 | `rl.md` | `.RL/.RL2` run-length grids and world-map tiles. | you draw the world map. |
 | `raw.md` | `.raw` world rasters (relief, terrain types). | you need relief or terrain-type rasters. |
 | `env.md` | `Env/`: sea regions, colour tables, sky dome. | you work on sea regions, light colours or the sky. |
+| `sky-scene.md` | The sky in the data: sky scene keys (sun size, picture tile by sun height), sky dome pictures and mapping, sun and halo textures, haze band, cloud layers. | you work on the sky, sun, halo or clouds. |
 | `locations.md` | Ports and settlements on the globe. | you place ports or harbour content. |
 | `forests.md` | Vegetation scatter patches. | you place vegetation on land. |
 | `_template.md` | Template for a new format note. | you start a note for a new extension. |

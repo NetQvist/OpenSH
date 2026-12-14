@@ -15,6 +15,10 @@ impl Hud {
     /// Feeds one pointer input (screen pixels of the last draw). Returns true when the
     /// HUD used it (the game then does not pass it to the 3D view).
     pub fn handle(&mut self, ui: &Ui, input: &Input) -> bool {
+        // The console takes the keys while it is open.
+        if self.console.open && matches!(input, Input::Text(_) | Input::Key(_)) {
+            return self.console_input(ui, input);
+        }
         if self.bury_question {
             return self.handle_bury_question(ui, input);
         }

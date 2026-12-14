@@ -215,6 +215,10 @@ pub struct WaterLook {
     pub reflect_max: f32,
     /// Exponent of `(1 − cos θ)` between the two (Schlick: 5).
     pub fresnel_power: f32,
+    /// The wake foam's colour (sRGB `0..1`; the tables' `ShipWakeAboveWaterColor`): the
+    /// foam takes its hue, its brightness stays the frame's light on it
+    /// ([`Self::wake_chroma`]; `documentation/rendering/effects/wakes.md`, "Foam colour").
+    pub wake: glam::Vec3,
     /// The water volume seen from below the surface (`frame.wgsl`, "Water").
     pub underwater: UnderwaterLook,
 }
@@ -382,6 +386,7 @@ impl Default for WaterLook {
             reflect_min: 0.02,
             reflect_max: 0.9,
             fresnel_power: 10.0,
+            wake: c(240, 244, 243),
             underwater: UnderwaterLook::default(),
         }
     }
@@ -412,7 +417,43 @@ impl WaterLook {
             reflect_min: num(self.reflect_min, d.reflect_min, 0.0, reflect_max),
             reflect_max,
             fresnel_power: num(self.fresnel_power, d.fresnel_power, 1.0, 16.0),
+            wake: col(self.wake, d.wake),
             underwater: self.underwater.sanitized(),
+        }
+    }
+
+    /// How much brighter the wake foam is than the lit water body in the data: the
+    /// luminance of [`Self::wake`] over that of [`Self::light`] in linear light (stock: about
+    /// 23 by day, 10 at night). 0 without a water colour.
+    pub fn wake_over_body(&self) -> f32 {
+        let lum = |c: glam::Vec3| {
+            0.2126 * srgb_to_linear(c.x)
+                + 0.7152 * srgb_to_linear(c.y)
+                + 0.0722 * srgb_to_linear(c.z)
+        };
+        let (w, b) = (lum(self.wake), lum(self.light));
+        if b > 1e-5 && w.is_finite() {
+            (w / b).min(200.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// The wake foam's hue: [`Self::wake`] in linear light over its luminance (Rec. 709),
+    /// each channel at most 2.5 (white: about 1 in each; the stock table's night blue
+    /// 50, 75, 101 about 0.5, 1.05, 2.0, the dusk 202, 172, 159 about 1.35, 0.94, 0.82).
+    /// Black or invalid: white.
+    pub fn wake_chroma(&self) -> glam::Vec3 {
+        let lin = glam::Vec3::new(
+            srgb_to_linear(self.wake.x),
+            srgb_to_linear(self.wake.y),
+            srgb_to_linear(self.wake.z),
+        );
+        let lum = lin.dot(glam::Vec3::new(0.2126, 0.7152, 0.0722));
+        if lum.is_finite() && lum > 1e-4 {
+            (lin / lum).min(glam::Vec3::splat(2.5))
+        } else {
+            glam::Vec3::ONE
         }
     }
 
@@ -1036,6 +1077,27 @@ mod tests {
             "{light}"
         );
         assert!(dark.max_element() < 0.1, "{dark}");
+        // The wake foam's hue from the data's colour: white by day, blue at night.
+        let c = |r: f32, g: f32, b: f32| glam::Vec3::new(r, g, b) / 255.0;
+        let day = WaterLook::default().wake_chroma();
+        assert!((day - glam::Vec3::ONE).abs().max_element() < 0.06, "{day}");
+        let night_look = WaterLook {
+            wake: c(50.0, 75.0, 101.0),
+            light: c(11.0, 20.0, 21.0),
+            ..WaterLook::default()
+        };
+        let night = night_look.wake_chroma();
+        // About ten times the water body's brightness at night, twenty by day.
+        let ratio = night_look.wake_over_body();
+        assert!(ratio > 8.0 && ratio < 13.0, "{ratio}");
+        let day = WaterLook::default().wake_over_body();
+        assert!(day > 18.0 && day < 30.0, "{day}");
+        assert!(night.z > 1.8 && night.x < 0.6, "{night}");
+        let black = WaterLook {
+            wake: glam::Vec3::ZERO,
+            ..WaterLook::default()
+        };
+        assert_eq!(black.wake_chroma(), glam::Vec3::ONE);
     }
 
     #[test]

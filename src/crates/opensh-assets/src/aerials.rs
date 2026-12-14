@@ -14,6 +14,9 @@
 //!   revolution back to its start: the packs' carriers' and cruisers' radar aerials (GWX 4
 //!   ship models, OAE 3; 6 or 12 s a turn). Stock ships have none.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use glam::Mat4;
 use opensh_formats::controllers::{self, Value};
 use opensh_formats::scene::Scene;
@@ -103,11 +106,36 @@ pub fn radar_aerials(
             Vec::new()
         }
     };
-    let sets = match cache.scene(vfs, SENSORS_LIBRARY) {
+    let sets = library_sets(vfs, cache);
+    aerials_of(model, loops, &sets)
+}
+
+/// The sensor library's revolving sets per data set (the roots), read once per process:
+/// the library file is larger than a cache's scene cap once parsed, so every model
+/// loaded parsed it again (14 MB read and parsed per ship model on the mod packs).
+fn library_sets(vfs: &Vfs, cache: &mut AssetCache) -> Arc<Vec<(String, String)>> {
+    /// The revolving sets (model, sensor) of one data set.
+    type Sets = Arc<Vec<(String, String)>>;
+    static SETS: Mutex<Option<HashMap<String, Sets>>> = Mutex::new(None);
+    let key = crate::textures::data_key(vfs);
+    if let Some(sets) = SETS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_or_insert_with(HashMap::new)
+        .get(&key)
+    {
+        return sets.clone();
+    }
+    let sets = Arc::new(match cache.scene(vfs, SENSORS_LIBRARY) {
         Ok(scene) => revolving_sets(&scene),
         Err(_) => Vec::new(),
-    };
-    aerials_of(model, loops, &sets)
+    });
+    SETS.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_or_insert_with(HashMap::new)
+        .entry(key)
+        .or_insert(sets)
+        .clone()
 }
 
 /// [`radar_aerials`] from the model's looping tracks (with their periods) and the library's

@@ -101,6 +101,13 @@ struct Wakes {
     // Per wake (four per vec4): a surface hull's band of foam along its sides, metres out
     // from the waterline at full width (wake::skirt_width: from the data's wake strip).
     skirt: array<vec4<f32>, 8>,
+    // The foam layers from the data's wake strip (wake::WakeFoamLayers): [0] tile sizes
+    // relative to the first layer's WAKE_FOAM_TILE, [1] frame rates (frames a second),
+    // [2] drifts of layers 1 and 2, [3] of layers 3 and 4 (tiles a second), [4] the foam's
+    // hue (rgb over its luminance: the data's ShipWakeAboveWaterColor, ocean::WaterLook)
+    // and w its brightness over the lit water body's in the data (ocean::WaterLook
+    // wake_over_body).
+    foam: array<vec4<f32>, 5>,
 };
 @group(1) @binding(4) var<uniform> wakes: Wakes;
 // Foam pattern for wakes: the frames of the data's foam animation (or one procedural
@@ -546,17 +553,11 @@ fn kelvin_slope(x: f32, y: f32, k0: f32, amp: f32, hull_len: f32, range: f32, fo
 }
 
 // Wake foam layers (documentation/rendering/effects/wakes.md "Cut foam"; the data's wake strips,
-// notes/formats/val.md `ShipWake`): tile sizes relative to the first layer's
-// WAKE_FOAM_TILE (the data's layer sizes 2.0, 2.5, 1.5, 3.0), frame rates (frames a
-// second, `Layer1..4Speed`) and slow world drifts (tiles a second: the data's texture
-// scroll at full speed times 0.35, rounded so an hour holds whole tiles and the wrap of
-// the clock is seamless; our choice of direction, the strip's frame is not known).
-const FOAM_LAYER_SIZE: vec4<f32> = vec4<f32>(1.0, 1.25, 0.75, 1.5);
-const FOAM_LAYER_RATE: vec4<f32> = vec4<f32>(12.0, 9.0, 10.0, 11.0);
-const FOAM_DRIFT_1: vec2<f32> = vec2<f32>(-0.025, -0.0525);
-const FOAM_DRIFT_2: vec2<f32> = vec2<f32>(0.035, -0.0625);
-const FOAM_DRIFT_3: vec2<f32> = vec2<f32>(0.025, -0.055);
-const FOAM_DRIFT_4: vec2<f32> = vec2<f32>(-0.035, -0.045);
+// notes/formats/val.md `ShipWake`), in `wakes.foam`: tile sizes relative to the first
+// layer's WAKE_FOAM_TILE (`LayerNTextureSize`), frame rates (frames a second,
+// `LayerNSpeed`) and slow world drifts (tiles a second: the data's texture scroll at full
+// speed times 0.35, rounded so an hour holds whole tiles and the wrap of the clock is
+// seamless; our choice of direction, the strip's frame is not known).
 
 // One layer of the animated foam at texture coordinate `uv` (tiles; `ddx`, `ddy` its
 // screen derivatives): the frame `rate` frames a second into the loop, crossfaded into the
@@ -579,13 +580,13 @@ fn foam_layer(uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>, rate: f32) -> f32 {
 // layers do not line up.
 fn foam_layers_234(base: vec2<f32>, dbx: vec2<f32>, dby: vec2<f32>, patch_tiles: f32) -> vec3<f32> {
     let t = wakes.params.w;
-    let r = max(vec3<f32>(1.0), round(vec3<f32>(patch_tiles) / FOAM_LAYER_SIZE.yzw));
+    let r = max(vec3<f32>(1.0), round(vec3<f32>(patch_tiles) / max(wakes.foam[0].yzw, vec3<f32>(0.01))));
     let q2 = vec2<f32>(base.y, -base.x) * r.x;
     let q3 = vec2<f32>(-base.x, base.y) * r.y;
     let q4 = vec2<f32>(-base.y, -base.x) * r.z;
-    let l2 = foam_layer(q2 + vec2<f32>(0.37, 0.61) + fract(FOAM_DRIFT_2 * t), vec2<f32>(dbx.y, -dbx.x) * r.x, vec2<f32>(dby.y, -dby.x) * r.x, FOAM_LAYER_RATE.y);
-    let l3 = foam_layer(q3 + vec2<f32>(0.71, 0.13) + fract(FOAM_DRIFT_3 * t), vec2<f32>(-dbx.x, dbx.y) * r.y, vec2<f32>(-dby.x, dby.y) * r.y, FOAM_LAYER_RATE.z);
-    let l4 = foam_layer(q4 + vec2<f32>(0.19, 0.83) + fract(FOAM_DRIFT_4 * t), vec2<f32>(-dbx.y, -dbx.x) * r.z, vec2<f32>(-dby.y, -dby.x) * r.z, FOAM_LAYER_RATE.w);
+    let l2 = foam_layer(q2 + vec2<f32>(0.37, 0.61) + fract(wakes.foam[2].zw * t), vec2<f32>(dbx.y, -dbx.x) * r.x, vec2<f32>(dby.y, -dby.x) * r.x, wakes.foam[1].y);
+    let l3 = foam_layer(q3 + vec2<f32>(0.71, 0.13) + fract(wakes.foam[3].xy * t), vec2<f32>(-dbx.x, dbx.y) * r.y, vec2<f32>(-dby.x, dby.y) * r.y, wakes.foam[1].z);
+    let l4 = foam_layer(q4 + vec2<f32>(0.19, 0.83) + fract(wakes.foam[3].zw * t), vec2<f32>(-dbx.y, -dbx.x) * r.z, vec2<f32>(-dby.y, -dby.x) * r.z, wakes.foam[1].w);
     return vec3<f32>(l2, l3, l4);
 }
 
@@ -1162,10 +1163,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     var wake = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0);
     let footprint_max = max(length(dpdx(in.ref_xz)), length(dpdy(in.ref_xz)));
     let wake_pattern = foam_layer(
-        foam_base * foam_repeats + fract(FOAM_DRIFT_1 * wakes.params.w),
+        foam_base * foam_repeats + fract(wakes.foam[2].xy * wakes.params.w),
         foam_dbx * foam_repeats,
         foam_dby * foam_repeats,
-        FOAM_LAYER_RATE.x,
+        wakes.foam[1].x,
     );
     // (The cut's smoothing from the first layer's screen derivatives, in uniform flow.)
     let wake_aa = 0.04 + 0.75 * fwidth(wake_pattern);
@@ -1443,6 +1444,16 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let sky_r_grey = vec3<f32>(dot(sky_r, vec3<f32>(0.2126, 0.7152, 0.0722)));
         wake_light = max(wake_light, WAKE_FOAM_OVER_SKY * mix(sky_r, sky_r_grey, WAKE_FOAM_NEUTRAL)
             * smoothstep(0.0, 0.6, 1.0 - n_dot_v));
+        // The data's wake colour gives the foam its hue (white by day, warm at dusk, blue
+        // at night); its brightness stays the light on it.
+        wake_light = dot(wake_light, vec3<f32>(0.2126, 0.7152, 0.0722)) * wakes.foam[4].xyz;
+        // At least the data's wake colour against its water colour, times the foam
+        // texture (the original draws the foam in that colour, about as bright against the
+        // water as the tables give: at night a pale blue-white wake brighter than the sea,
+        // observed in the original stock game, notes/observed/presentation/environment.md).
+        let body_lum = BODY_GAIN / PI * dot(ocean.look[0].rgb, vec3<f32>(0.2126, 0.7152, 0.0722))
+            * dot(body_light, vec3<f32>(0.2126, 0.7152, 0.0722));
+        wake_light = max(wake_light, body_lum * wakes.foam[4].w * pattern * wakes.foam[4].xyz);
         color = mix(color, wake_light, cover * 0.95);
     }
 

@@ -888,7 +888,9 @@ struct Timeline {
     deck_under: f64,
     /// Fully submerged: the tower top under (s).
     submerged: f64,
-    /// The diesels stopped, the motors driving (s).
+    /// The keel past `SurfaceDepth` (s).
+    below: f64,
+    /// The motors engaged (s).
     motors: f64,
     /// First within 0.5 m of the ordered depth (s).
     reached: f64,
@@ -915,11 +917,13 @@ impl std::fmt::Display for Timeline {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "deck under {:.1} s, submerged {:.1} s, motors {:.1} s, reached {:.1} s at {:.1} \
+            "deck under {:.1} s, submerged {:.1} s, below SurfaceDepth {:.1} s, motors {:.1} s, \
+             reached {:.1} s at {:.1} \
              kn, overshoot {:.2} m, settled {:.0} s; stern planes at 10 s {:.0}°, bow planes \
              out at 4/8.5 s {:.2}/{:.2}; dive tank at 10 s / end {:.2}/{:.2}",
             self.deck_under,
             self.submerged,
+            self.below,
             self.motors,
             self.reached,
             self.kt_at_depth,
@@ -942,6 +946,7 @@ fn timeline(r: &mut Run, to: f64, limit: f64) -> Timeline {
     let mut tl = Timeline {
         deck_under: f64::NAN,
         submerged: f64::NAN,
+        below: f64::NAN,
         motors: f64::NAN,
         reached: f64::NAN,
         settled: f64::NAN,
@@ -962,7 +967,10 @@ fn timeline(r: &mut Run, to: f64, limit: f64) -> Timeline {
         if tl.submerged.is_nan() && k >= tower {
             tl.submerged = t;
         }
-        if tl.motors.is_nan() && !ph.diesels_running(id) {
+        if tl.below.is_nan() && !SubmarineParams::surfaced(&r.body()) {
+            tl.below = t;
+        }
+        if tl.motors.is_nan() && ph.motors_engaged(id) {
             tl.motors = t;
         }
         if tl.reached.is_nan() && (k - to).abs() < 0.5 {
@@ -1014,9 +1022,8 @@ fn periscope_from_surface(class: &UnitClass, p: &SubmarineParams, order: EngineO
 /// reaches periscope depth in 40-60 s, faster at flank, much slower stopped; IID, IIA,
 /// VIIC and IXC in that order; overshoot at most 1.5 m; the stern planes at
 /// their 30° stop by about 10 s and the bow planes rigged out in about 8 s; the dive tank
-/// full early and back at half at the depth; the diesels stop `dive::DIESEL_CHANGEOVER`
-/// after the order (observed, replacing the observer's "about 5 s after she is fully
-/// submerged"); from 50 m up in 1-2 min without blowing; the exact `PeriscopeDepth` of each
+/// full early and back at half at the depth; the motors engaged 13 s after the keel passes
+/// `SurfaceDepth` (the observer's estimate, 2026-12-14, `dive::step_changeover`); from 50 m up in 1-2 min without blowing; the exact `PeriscopeDepth` of each
 /// boat's data.
 #[test]
 #[ignore]
@@ -1050,10 +1057,12 @@ fn real_handling_response_dive_sequence() {
                 tl.overshoot
             );
             assert!((tl.end_keel - depth).abs() < 0.3, "{label} {name}: {tl}");
+            // The motors 13 s after the keel passes `SurfaceDepth` (the observer's estimate).
             assert!(
-                (tl.motors - dive::DIESEL_CHANGEOVER).abs() < 0.2,
-                "{label} {name}: motors {:.1} s after the order",
+                (tl.motors - tl.below - dive::SUBMERGE_TIME - dive::MOTOR_WAIT).abs() < 0.2,
+                "{label} {name}: motors {:.1} s after the order, {:.1} s past SurfaceDepth",
                 tl.motors,
+                tl.below,
             );
             // The observer's "full dive by about 10 s": within 5° (the recorded ordinary dives,
             // `notes/observed/handling/diving.md`, rank first: a quicker flooding than the
@@ -1093,8 +1102,7 @@ fn real_handling_response_dive_sequence() {
                 let stop = periscope_from_surface(&class, &p, EngineOrder::Stop);
                 println!("{label} VIIC P from the surface at Flank: {flank}");
                 println!("{label} VIIC P from the surface stopped: {stop}");
-                // Faster at flank (the observer's account), if only a little: the diesels stop
-                // `dive::DIESEL_CHANGEOVER` after the order whatever the telegraph (observed).
+                // Faster at flank (the observer's account).
                 assert!(flank.reached < tl.reached && flank.overshoot <= 1.5);
                 assert!(stop.reached > 1.3 * tl.reached && stop.overshoot <= 1.5);
                 // From 50 m at standard: up on the planes and the dive tank, no blow.

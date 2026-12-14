@@ -60,3 +60,29 @@ with a hard ragged rim over black ("sun below water causes a weird circle"; bett
 the water); a view from astern 60-100 m off along the water, the hull veiled blue-grey
 under a soft streaked surface, was liked ("this image looks great"). Fits:
 `documentation/rendering/under-water.md`, sheets in `tools/local/uwhull/` (local).
+
+## Propeller wash of the dived boat (the observer, 2026-12-14)
+
+The observer's screenshot of the original stock game (local, not tracked): a Type VIIC dived
+and under way (depth and speed not given; the surface's underside close above the tower),
+seen under water from close astern, a little to port and below the deck, overcast. A cloud
+of fine light-blue to white bubbles (single bubbles one to two pixels at 1741 px wide, the
+hull's beam about 250 px) surrounds both propellers and the rudder and wraps the stern: it
+reaches about one beam out to port of the rudder, down past the keel and up over the after
+casing, densest at the propellers, thinning outward; no long trail behind the boat. A few
+separate bubbles rise off the after casing's top and beside the tower. Sampled (sRGB, the
+cloud over the hull): mean 51,67,76, the brightest 5 % 76,99,110 (the bubbles about 1.5 ×
+the hull behind them), the tint a pale grey-blue. Reading (Likely): the particle library's
+propeller wash generator (`notes/formats/controllers/dat-effects.md`, "Propeller wash"):
+short-lived (about 2 s) sprites of many tiny bubbles left in the water at the screws and
+rising; the separate bubbles over the casing the boat's own hull bubble generators
+(`@Secondary_bubbles_…` nodes of its model, `ParticleGenerator`s of 0.01-size white
+specks, 20 a second, `Weight` −0.2; not drawn by OpenSH yet).
+
+OpenSH before and after (`tools/local/propwash/`, local; headless slice, the boat at 12 m,
+stop / slow / standard / flank, overcast): before, a 15–25 m trail of large, distinct, grey
+bubble rings streaming aft and down, faint at depth; after (the data's generator), a compact
+cloud of fine bubbles round each propeller wrapping the stern and rising over the casing,
+none when stopped, thinner at slow. Remaining differences: ours a little more teal and
+clumpier (the textures' mips average the fine bubbles into patches at 15–20 m), the water
+round it bluer and brighter (the water colour, `documentation/open-values.md`).

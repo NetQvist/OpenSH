@@ -18,6 +18,25 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-14 — a build started while another agent held the bench lock
+- What happened: a profiling agent checked for `tools/local/bench.lock` with `ls`, read
+  the holder's file in the output as "no lock" and built anyway, during another agent's
+  timed run; its own A/B runs were later overlapped by its own build between two runs.
+- Cause: a manual look instead of a wait on the folder; the build loop waited only until
+  the lock was free once, not for its own runs to end.
+- Fix: every build and run starts after `until [ ! -d tools/local/bench.lock ]; do sleep
+  5; done`; builds wait for the agent's own benchmark to finish.
+- Prevention / migrated to: `instructions/test-speed.md` (the lock) — wait on the folder,
+  never glance at it; don't build during your own benchmark.
+
+### 2026-12-14 — identifiers ending in "sh" and a digit tripped the name check
+- What happened: sprite layers named "Wash" plus a number were flagged by
+  `tools/name_check.py` as the forbidden abbreviation.
+- Cause: a word ending in "sh" followed by a digit reads as the abbreviation.
+- Fix: renamed to `WashA`/`WashB`/`WashC`.
+- Prevention: no digit straight after a word ending in "sh" in identifiers or text; run the
+  checker before handing over.
+
 ### 2026-12-14 — every ship lost in a career patrol was the player's kill
 - What happened: the soak found renown at −17 470 in a GWX career: groundings, mine losses,
   ships rammed by escorts and own-side ships lost to mines were all counted as the player's.
@@ -121,3 +140,12 @@ has the history. With no open entries, the section just says _None._
   has no size.
 - Prevention / migrated to: `instructions/shared-code.md` (fork a warmed cache per worker);
   `documentation/game/loading.md`.
+
+### 2026-12-14 — a "submit" time that was mostly `encoder.finish`
+- What happened: `submit_ms` (0.55–0.85 ms) was read as the cost of `queue.submit` and
+  its cause was looked for in the queued writes; it was wgpu encoding the recorded passes.
+- Cause: the timer started before `encoder.finish()`, and since wgpu 25 passes are only
+  recorded until `finish`, which does the encoding.
+- Fix: `finish_ms` and `submit_ms` timed apart (`documentation/rendering/frame-survey.md`).
+- Prevention / migrated to: time one call per column; check a column's start and end before
+  ranking by it.
