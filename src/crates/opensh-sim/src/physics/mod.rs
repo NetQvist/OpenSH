@@ -15,6 +15,7 @@ pub mod dive;
 mod engine;
 pub mod handling;
 pub mod heavy_weather;
+pub mod kinematic;
 pub mod model;
 pub mod orders;
 pub mod params;
@@ -43,6 +44,7 @@ use model::SpeedDynamics;
 pub use waves::{HullResponse, WavePose, WaveView};
 
 use engine::*;
+pub(crate) use kinematic::settle;
 pub use orders::{apply_order, crew_answers, refuse_creep_orders, refuse_dives, silent_orders};
 use orders::{carry_out_orders, indicate};
 pub use step::surfaced_motor_speed;
@@ -563,6 +565,22 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let class = &state.classes[info.class.0 as usize];
         let player = info.player;
         let id = UnitId(i as u32);
+        // Out of play (`detail`): a convoy's group places its members; a ship alone runs
+        // kinematically, without the sea's motion.
+        match state.detail.level(id) {
+            crate::detail::Detail::Full => {}
+            crate::detail::Detail::Group => continue,
+            crate::detail::Detail::Kinematic => {
+                if let ClassParams::Ship(p) = &class.params {
+                    let body = &mut state.bodies[i];
+                    let row = &mut state.physics.rows[i];
+                    let factor = state.damage.speed_factor(id).clamp(0.0, 1.0)
+                        * sea.speed_factor(p, body, row.sea_scale);
+                    kinematic::step_ship_kinematic(p, row, body, factor);
+                    continue;
+                }
+            }
+        }
         let hurt = Hurt {
             speed_factor: state.damage.speed_factor(id).clamp(0.0, 1.0),
             sinking: state.damage.is_sinking(id),

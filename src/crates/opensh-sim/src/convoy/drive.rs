@@ -57,6 +57,16 @@ pub(super) fn drive(
     let c = &mut state.convoy.convoys[ci];
     follow_route(c, seed, tick);
     let offset = advance_guide(c, &cfg, &state.bodies, any_merchant, storm, tick);
+    // Out of play the formation runs as a group: the members ride their stations
+    // (`detail`).
+    if state.detail.grouped(c.id) {
+        let (course, speed) = formation_motion(c, tick);
+        for &(k, unit, _) in live.iter() {
+            let at = c.station_point(c.members[k].station);
+            place(&mut state.bodies[unit.index()], at, course, speed);
+        }
+        return;
+    }
 
     // Members.
     let formation = Formation {

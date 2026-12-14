@@ -80,7 +80,7 @@ pub fn try_open_layers(data: &[PathBuf], mods: &[PathBuf]) -> Result<Option<Vfs>
         }
         return Ok(None);
     }
-    let vfs = Vfs::new(roots).context("opening data roots")?;
+    let vfs = Vfs::shared(roots).context("opening data roots")?;
     log_layers(&vfs);
     Ok(Some(vfs))
 }

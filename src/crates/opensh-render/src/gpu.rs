@@ -87,7 +87,7 @@ impl InstanceRaw {
     }
 }
 
-/// `Frame` uniform shared by every scene pass (`frame.wgsl`, 2176 bytes).
+/// `Frame` uniform shared by every scene pass (`frame.wgsl`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct FrameUniforms {
@@ -146,6 +146,8 @@ pub(crate) struct FrameUniforms {
     pub anchor: [f32; 4],
     /// The sky from the data (`data_sky`; all zero: the atmosphere model's sky).
     pub data_sky: crate::data_sky::DataSkyUniforms,
+    /// Hull damage marks (`hull_marks`; all zero: none).
+    pub marks: crate::hull_marks::HullMarkUniforms,
 }
 
 /// Period (m) of the caustic network (`forward.wgsl`, `caustics`): 50 × 256 cells of
@@ -238,6 +240,7 @@ impl FrameUniforms {
             water_optics: water_optics(&crate::UnderwaterLook::default()),
             anchor: [0.0; 4],
             data_sky: bytemuck::Zeroable::zeroed(),
+            marks: bytemuck::Zeroable::zeroed(),
         }
     }
 
@@ -470,7 +473,10 @@ mod tests {
     fn sizes_match_wgsl() {
         assert_eq!(std::mem::size_of::<Vertex>(), 40);
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
-        assert_eq!(std::mem::size_of::<FrameUniforms>(), 2176);
+        assert_eq!(
+            std::mem::size_of::<FrameUniforms>(),
+            2176 + std::mem::size_of::<crate::hull_marks::HullMarkUniforms>()
+        );
         assert_eq!(
             std::mem::size_of::<CascadeUniforms>() as u64,
             CASCADE_STRIDE
@@ -492,6 +498,8 @@ mod tests {
                 + 32 * crate::sinking::MAX_PATCHES
                 + 8 * crate::effects::wake::MAX_WAKES
                 + 4 * crate::effects::wake::MAX_WAKES
+                + 16 * crate::effects::wake::MAX_WAKES
+                + 16 * crate::effects::wake::MAX_WAKE_CHUNKS
                 + 16 * 5
         );
     }

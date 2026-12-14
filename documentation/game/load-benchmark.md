@@ -148,6 +148,73 @@ map and TDC per-frame cost is in `rendering/frame-cost.md` and `performance-over
 (per-stage CSV); in these loads the play frames held 8.3 ms (vsync) with a p99 of
 8.6–11.6 ms.
 
+### Shared library work and split loading steps
+
+A = the code before (the per-user library scans, a folder walk per `Vfs::new`, the rooms
+one after another, the HUD upload, the deck crews and most of `Game::new` in one
+main-thread step each), B = after (`loading.md`: `Vfs::shared`, `opensh_assets::shared`,
+`LibraryIndex::nodes_named`, the prelude, the budgeted preload steps, the rooms side by
+side). Interleaved A B A B under the lock, warm cache; median ± half the range of 3 runs
+(mission), 2 (career), 1 (cycles, menu).
+
+The first single mission from the menus (ms from the launch; MB):
+
+| | stock A → B | OAE A → B | GWX A → B |
+|---|---|---|---|
+| scenario read | 211 (±261) → 97 | 625 (±968) → 380 | 694 → 405 |
+| game made | 439 → 276 | 899 (±1450) → 618 | 992 → 622 |
+| `Game::new` on the main thread | 142 → 38 | 179 → 49 | 230 → 54 |
+| models in | 629 (±402) → 361 | 1740 (±2062) → 1331 | 2192 → 1777 |
+| stations in − models in | 426 → 152 | 374 → 171 | 197 → 145 |
+| playable | 1144 (±684) → 603 | 2204 (±2456) → 1602 | 2470 → 2023 |
+| save loaded: playable | 1058 → 620 | 3665 (±2727) → 1463 | 2412 (±644) → 1853 |
+| longest loading-screen frame | 222 → 59 | 272 → 110 | 291 → 130 |
+| loading frames over 100 ms | 3 → 0 | 6 → 2 | 5 → 1 |
+| longest main-thread step | deck crews 96 | deck crews 162 | deck crews 125 |
+| ↳ after | rooms upload step 33 | HUD upload step 44 | HUD upload step 44 |
+| folder walks in the load | 8 → 0 | 7 → 0 | 6 → 0 |
+| data read, menu and load | 651 → 565 | 4807 → 3292 | 2941 → 2029 |
+| of it read again (load) | 353 → 188 | 2929 → 1203 | 2066 → 934 |
+| heap after the load | 314 → 270 | 356 → 322 | 361 → 321 |
+| heap peak in the load | 421 → 549 | 1290 → 1400 | 912 → 1412 |
+
+The museum's preload, which runs in the menu, now finishes before the launch: 0.56–0.79 s →
+0.45–0.50 s in OAE (1.2–2.8 s when a load started beside it), 0.56–0.64 → 0.51–0.56 s
+in GWX, about 0.2 s either way in stock. For that reason the table counts the menu's
+reads together with the load's. The longest loading frame left in the mod packs is the
+original HUD's load (78–123 ms, once per run), not a mission step. Every
+mission step stays at or under its budget: `Game::new` 38–54 ms, the upload steps
+31–45 ms.
+
+A career's first patrol (ms; MB):
+
+| | stock A → B | OAE A → B | GWX A → B |
+|---|---|---|---|
+| scenario read | 863 → 741 | 4019 (±1690) → 2118 | 2130 → 2078 |
+| playable | 2133 → 1490 | 6840 (±2018) → 3978 | 4672 → 4343 (±394) |
+| save loaded: playable | 2225 → 1394 | 4672 → 3055 | 4925 → 4299 |
+| longest loading-screen frame | 295 → 60 | 361 → 100 | 303 → 160 |
+| folder walks | 13 → 0 | 10–11 → 0 | 12 → 0 |
+| data read / of it again | 801 / 477 → 657 / 337 | 5636 / 3732 → 4367 / 2462 | 6887 / 4299 → 5624 / 3036 |
+| heap after / peak | 368 / 437 → 317 / 484 | 427 / 1198 → 385 / 1334 | 506 / 1636 → 438 / 1836 |
+| save: capture + compose + write | 18 → 17 ms | 115 → 116 ms | 130 → 121 ms |
+
+Memory by subsystem after the load (MB, mission; the same after 300 frames of play):
+models 115 → 108 / 133 → 126 / 119 → 119 (stock / OAE / GWX), hud 13.8 → 6.4 / 13.6 →
+7.3 / 15.4 → 7.1, sound 11.7 → 4.3 / 8.7 → 2.5 / 12.5 → 4.3, harbours 7.4 → 0 / 6.3 → 0
+/ 8.2 → 0, other 34.6 → 20.3 / 34.3 → 22.7 / 42.3 → 25.3; textures, land tiles, map,
+terrain, sea, anim and render are unchanged. Most of the drop is the data folders' index,
+which several subsystems each built (about 7 MB each) and which is now one. The higher
+peak during the load is the price of sharing. The libraries and large scenes stay for
+the whole load (`opensh_assets::shared::hold`), and the rooms build side by side, each
+with its textures decoded at once.
+
+Five load → menu cycles (`cycles`, B): the heap after each load is 270.0 / 273.2–273.6 MB
+(stock), 321.7 / 355.5–356.1 (OAE), 320.3 / 321.8–322.5 (GWX), and the menu's heap
+68–75 / 84–136 / 204–232 MB. It moves with the museum's preload in the menu, which now
+finishes there (scenes 0–24 MB), and does not grow: nothing leaks from load to load. The
+GPU in the menu stays at 292 / 624–632 / 608 MB.
+
 ## Ranked findings
 
 Cost × how often, largest first. "Loaded machine" marks numbers taken before the
@@ -158,12 +225,12 @@ magnitude only).
 |---|---|---|---|---|
 | 1 | Loading a career save: the repeated-key check of an INI section was quadratic, and the sensor track tables wrote every cell (331 000 keys in one section) | 74 s (OAE) / 106 s (GWX) on the main thread, the loading screen frozen; 11–15 MB files; saving 1.0–1.3 s | every career save and load in the mod packs | fixed: 0.18 / 0.27 s, 1.7 / 2.0 MB, save 85 / 179 ms |
 | 2 | Library files parsed again per unit or model: the ASW library per group spawned (118 times in a career load), the sensor library's radar sets per model, the unit library index per model cache, the clip and state-graph indexes per cache | career load reads 13.6 GB (OAE), 11.7 GB of it again | every load | fixed: career 6.5 GB; single mission −22–37 % |
-| 3 | Library files still scanned per user: the gun, ASW, air and electronics libraries, the harbour kit, the debris men each read the whole library `.dat` set (315 MB OAE, 295 MB GWX, 64 MB stock per scan); scenes over the 24 MB scene-cache cap parsed again per model | 3.3 GB read again per OAE single mission, 1.6–2.0 GB GWX, 0.3 GB stock | every load | proposal 1, 2 |
-| 4 | Station rooms built one after another on one worker (Command 319, Radio 117, Conning 94 ms; loaded machine) then uploaded | stations in − models in: 240–400 ms per load | every load | proposal 4 |
-| 5 | The data folders walked again per `Vfs::new` (sim, sound, campaign, workers) | 5–7 walks per mission load, 12 per career; ~45 ms each on the mod packs | every load | proposal 3 |
-| 6 | Main-thread steps of the loading screen: the HUD upload 125–200 ms, the deck crews 93–193 ms, `Game::new` 140–230 ms (land 66–92, map 20–50, recognition 9–30, weather 25) | longest loading frame 140 / 190–250 / 210–245 ms | every load | proposal 5 |
+| 3 | Library files still scanned per user: the gun, ASW, air and electronics libraries, the harbour kit, the debris men each read the whole library `.dat` set (315 MB OAE, 295 MB GWX, 64 MB stock per scan); scenes over the 24 MB scene-cache cap parsed again per model | 3.3 GB read again per OAE single mission, 1.6–2.0 GB GWX, 0.3 GB stock | every load | fixed: one library index and one of each library per data set, large scenes shared; read again 2.9 → 1.2 GB (OAE), 2.1 → 0.9 GB (GWX), 0.35 → 0.19 GB (stock) |
+| 4 | Station rooms built one after another on one worker (Command 319, Radio 117, Conning 94 ms; loaded machine) then uploaded | stations in − models in: 240–400 ms per load | every load | fixed: rooms side by side, started with the prelude; 145–171 ms |
+| 5 | The data folders walked again per `Vfs::new` (sim, sound, campaign, workers) | 5–7 walks per mission load, 12 per career; ~45 ms each on the mod packs | every load | fixed: `Vfs::shared`, 0 walks in a load |
+| 6 | Main-thread steps of the loading screen: the HUD upload 125–200 ms, the deck crews 93–193 ms, `Game::new` 140–230 ms (land 66–92, map 20–50, recognition 9–30, weather 25) | longest loading frame 140 / 190–250 / 210–245 ms | every load | fixed: steps of at most the budget (31–54 ms); longest frame 59 / 110 / 130 ms, the rest the original HUD's load (once per run) |
 | 7 | Start-up: renderer ready 0.55–0.75 s; the cloud map 0.53–0.58 s on a worker in GWX; the first renderer of a boot 2.8 s once (driver cache; loaded machine) | menu at 0.94–1.26 s | every start | measured; nothing to fix cheaply |
-| 8 | The menu's museum preload | about 0.9 GB read (OAE) | each visit to the museum | proposal 6 |
+| 8 | The menu's museum preload | about 0.9 GB read (OAE) | each visit to the museum | shares the library work: 0.56–0.79 → 0.45–0.50 s (OAE) |
 | 9 | Sound | 0.2–0.4 % of a core | always | nothing to do |
 | 10 | Exit To Menu | 40–165 ms | each return | nothing to do |
 
@@ -172,25 +239,16 @@ the GPU's spare HUD pages and the decoded sounds stay by design (`loading.md`).
 
 ## Proposals (not done)
 
-1. **One library pass per data set.** Read the units' library `.dat` set once per data
-   set into a shared index (name → node and its parsed scene), used by the gun, ASW,
-   air and electronics libraries, the harbour kit and the debris men. Saves the
-   remaining 1.6–3.3 GB of rereads per mod-pack mission (about 0.3–0.6 s of parsing
-   across the workers).
-2. **Share parsed library scenes across caches.** The forked and worker `AssetCache`s
-   each parse the large library scenes again (the materials sequence, 62 MB, 5–15 times
-   per load; an engine animation file, 34 MB, 9–13 times) because they exceed the
-   24 MB scene cap; an `Arc` cache of parsed scenes per data set keyed by path would end
-   it.
-3. **Clone the data index instead of walking again.** `Vfs::new` walks the folders on
-   every call (5–7 per mission, 12 per career: 0.25–0.6 s of CPU on the mod packs); an
-   `Arc` of the built index per root list makes the later ones free.
-4. **Build the station rooms in parallel.** The rooms are independent; building them on
-   the worker pool would cut the stations step from about 730 ms to about the longest
-   room (Command, about 320 ms; loaded machine).
-5. **Split the main-thread loading steps.** The HUD upload and the deck crews in steps
-   of at most ~30 ms, and the recognition manual, the map and the land open of
-   `Game::new` on workers: the longest loading frame from 190–250 ms to about 50 ms in
-   the mod packs (no change in the total).
-6. **The museum's preload** reads about 0.9 GB in OAE on entering; it could share the
-   mission's unit library pass (proposal 1).
+1. **The original HUD's load** (78–123 ms on the mod packs, once per run, in the land-data
+   step) is now the longest loading frame; decoding its pages on a worker would bring the
+   frame under 60 ms.
+2. **The load's heap peak** rose by 110–500 MB with the shared libraries kept for the
+   whole load and the rooms built side by side; ending the hold when the models are in
+   (not at land in) and capping the rooms' threads would bring part of it back.
+3. **The remaining library rereads** (a career: 2.5 GB OAE, 3.0 GB GWX read again; the
+   sensor library 9 times in GWX, a guns library 8). Traced (`OPENSH_VFS_TRACE`), they
+   come from readers that parse one library file themselves: the visual sensors'
+   config, the ASW fit's defaults, the decoys, the aerials. Each reads the file once per
+   scenario. The museum's preload in the menu repeats them at every menu entry, outside
+   a load's hold. Routing them through the shared large-scene cache and holding the
+   museum's preload would end them.

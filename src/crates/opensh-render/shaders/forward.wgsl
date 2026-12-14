@@ -269,6 +269,86 @@ fn fire_soot(p: vec3<f32>) -> f32 {
     return soot;
 }
 
+// Hull damage marks (src/hull_marks.rs, documentation/rendering/hull-marks.md): the
+// scorch and dirt splotches over the surface at `p` (render frame) with normal `n`, as
+// (colour times coverage, coverage); `dpx`, `dpy` are the screen derivatives of `p`, for
+// the textures' gradients (the loops are not in uniform control flow). A mark struck on a
+// side is projected across the hull onto that side's surfaces facing sideways (its square
+// in the hull's length and height); one on the centre line from below. The mask gives the
+// splotch's shape and colour, the dirt (tiled and turned as the data says) its grain: the
+// colour is mask times dirt, the coverage the mark's opacity times both alphas.
+fn hull_marks(p: vec3<f32>, n: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> vec4<f32> {
+    var rgb = vec3<f32>(0.0);
+    var keep = 1.0;
+    // (Bounded by the arrays: 8 sets, 64 marks. A fragment of an unmarked unit leaves each
+    // set at its box test: three dot products a set.)
+    let sets = min(u32(frame.marks.params.x), 8u);
+    let p4 = vec4<f32>(p, 1.0);
+    for (var s = 0u; s < sets; s++) {
+        let r0 = frame.marks.sets[6u * s];
+        let r1 = frame.marks.sets[6u * s + 1u];
+        let r2 = frame.marks.sets[6u * s + 2u];
+        let m = vec3<f32>(dot(r0, p4), dot(r1, p4), dot(r2, p4));
+        let lo = frame.marks.sets[6u * s + 3u];
+        let hi = frame.marks.sets[6u * s + 4u];
+        if any(m < lo.xyz) || any(m > hi.xyz) {
+            continue;
+        }
+        let nm = vec3<f32>(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n));
+        let mx = vec3<f32>(dot(r0.xyz, dpx), dot(r1.xyz, dpx), dot(r2.xyz, dpx));
+        let my = vec3<f32>(dot(r0.xyz, dpy), dot(r1.xyz, dpy), dot(r2.xyz, dpy));
+        let style = frame.marks.sets[6u * s + 5u];
+        let dirt_turn = mat2x2<f32>(cos(style.w), sin(style.w), -sin(style.w), cos(style.w));
+        let first = u32(lo.w);
+        let last = min(first + u32(hi.w), 64u);
+        for (var k = first; k < last; k++) {
+            let c = frame.marks.marks[2u * k];
+            let q = frame.marks.marks[2u * k + 1u];
+            let d = m - c.xyz;
+            var plane: vec2<f32>;
+            var gx: vec2<f32>;
+            var gy: vec2<f32>;
+            var facing: f32;
+            if q.x != 0.0 {
+                if m.x * q.x < 0.0 {
+                    continue;
+                }
+                plane = d.zy;
+                gx = mx.zy;
+                gy = my.zy;
+                facing = abs(nm.x);
+            } else {
+                plane = d.xz;
+                gx = mx.xz;
+                gy = my.xz;
+                facing = abs(nm.y);
+            }
+            let inv_r = 1.0 / c.w;
+            let turn = mat2x2<f32>(cos(q.z), sin(q.z), -sin(q.z), cos(q.z));
+            let a = turn * (plane * inv_r);
+            let reach = max(abs(a.x), abs(a.y));
+            let weight = smoothstep(0.2, 0.7, facing);
+            if reach >= 1.0 || weight <= 0.0 {
+                continue;
+            }
+            let mask = textureSampleGrad(
+                mark_masks, mark_samp, a * 0.5 + 0.5, i32(style.x),
+                turn * gx * (0.5 * inv_r), turn * gy * (0.5 * inv_r),
+            );
+            let tile = 0.5 * style.z * inv_r;
+            let dirt = textureSampleGrad(
+                mark_dirt, mark_samp, dirt_turn * plane * tile + 0.5, i32(style.y),
+                dirt_turn * gx * tile, dirt_turn * gy * tile,
+            );
+            let edge = 1.0 - smoothstep(0.85, 1.0, reach);
+            let alpha = clamp(mask.a * dirt.a * q.y * weight * edge, 0.0, 1.0);
+            rgb = rgb * (1.0 - alpha) + mask.rgb * dirt.rgb * alpha;
+            keep *= 1.0 - alpha;
+        }
+    }
+    return vec4<f32>(rgb, 1.0 - keep);
+}
+
 fn fire_light(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, diffuse_color: vec3<f32>, f0: vec3<f32>, a2: f32) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
     let count = u32(frame.lights_params.x);
@@ -421,16 +501,18 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 
     // Rain wets surfaces: darker (water fills the pores) and glossier.
     let wet = max(wx_wetness(n), ship_wetness(in.world_pos));
-    let roughness = mix(clamp(material.params.x, 0.045, 1.0), 0.12, 0.7 * wet);
-    let metallic = clamp(material.params.y, 0.0, 1.0);
+    // Damage marks are matte soot over the paint.
+    let marks = hull_marks(in.world_pos, n, detail.dpx, detail.dpy);
+    let roughness = mix(mix(clamp(material.params.x, 0.045, 1.0), 0.12, 0.7 * wet), 1.0, marks.a);
+    let metallic = clamp(material.params.y, 0.0, 1.0) * (1.0 - marks.a);
     let a = roughness * roughness;
     let a2 = a * a;
     // Under water a painted surface meets water (IOR 1.34), not air: its reflectance at
     // normal incidence drops from 4 % to about 0.3 % ((1.5 − 1.34)² / (1.5 + 1.34)²).
     let f0 = mix(vec3<f32>(mix(0.04, 0.003, under)), base.rgb, metallic);
     let soot = fire_soot(in.world_pos);
-    let diffuse_color = base.rgb * (1.0 - metallic) * light_map * (1.0 - 0.45 * wet)
-        * (1.0 - 0.75 * soot);
+    let diffuse_color = (base.rgb * (1.0 - metallic) * (1.0 - marks.a) + marks.rgb) * light_map
+        * (1.0 - 0.45 * wet) * (1.0 - 0.75 * soot);
 
     // Indoors the light maps already hold the lamps' diffuse light: the lamps add only
     // their highlights (on gauge glass, pipes, the crew).

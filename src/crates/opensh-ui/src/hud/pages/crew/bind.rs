@@ -61,7 +61,28 @@ impl Crew {
             .iter()
             .filter_map(|c| c.frame.filter(|f| f.1.w >= 1.0).map(|f| f.1.bottom()))
             .fold(0.0f32, f32::max);
+        let grid = grid(&compartments);
+        // The pictures of the fitted tower and its guns over the cutaway: the arrays
+        // without a picture the layout parks after it (the engine fills them; read from
+        // the layout, Likely).
+        let mut tower_items: Vec<ItemId> = arrays
+            .iter()
+            .filter(|&&(n, _)| {
+                parked(tree, n)
+                    && tree.layout.items[n]
+                        .materials
+                        .iter()
+                        .all(|m| m.as_ref().is_none_or(|m| m.path.is_empty()))
+            })
+            .map(|a| a.1)
+            .collect();
+        tower_items.sort_by_key(|i| i.0);
+        // OAE's layout lists some of them twice (the same ids).
+        tower_items.dedup();
         Crew {
+            grid,
+            tower_items,
+            tower_cache: Default::default(),
             description: description_panel(tree, page, row_bottom),
             base_only: base_only(ui, page, &compartments, row_bottom),
             compartments,
@@ -174,7 +195,49 @@ fn compartment(
                 .collect()
         })
         .unwrap_or_default();
+    // The layout's second, shifted arrangement in a box (the electric engines' 8 places
+    // a few px beside its 10) overlaps the first: the first by id stays.
+    places.sort_by_key(|p| p.1.0);
+    let mut kept: Vec<(Rect, ItemId)> = Vec::with_capacity(places.len());
+    for p in places {
+        let overlaps = kept
+            .iter()
+            .any(|k| (k.0.y - p.0.y).abs() < 1.0 && (k.0.x - p.0.x).abs() < p.0.w * 0.5);
+        if !overlaps {
+            kept.push(p);
+        }
+    }
+    let mut places = kept;
     places.sort_by(|a, b| a.0.y.total_cmp(&b.0.y).then(a.0.x.total_cmp(&b.0.x)));
+    let place_rects: Vec<Rect> = places.iter().map(|p| p.0).collect();
+    // The box's other items (the command room's CE / NO / WP labels, the radio room's
+    // SONAR / RADIO labels and icons): they move with the box.
+    let inner: Vec<(ItemId, Rect)> = frame
+        .filter(|f| f.1.w >= 1.0)
+        .map(|(fid, fr)| {
+            tree.subtree(page)
+                .into_iter()
+                .filter_map(|k| {
+                    let item = &tree.layout.items[k];
+                    let r = rect(k)?;
+                    let m = mat(tree, k);
+                    let kind_ok = matches!(
+                        item.kind,
+                        ItemKind::StaticText | ItemKind::StaticBitmap | ItemKind::BitmapArray
+                    );
+                    let skip = item.id == fid
+                        || seats.iter().any(|s| s.0 == item.id)
+                        || places.iter().any(|p| p.1 == item.id)
+                        || m.contains("petsea")
+                        || m.contains("crew_sign")
+                        || m.contains("qsmall")
+                        || r.w < 1.0;
+                    (kind_ok && !skip && fr.contains(r.x + r.w * 0.5, r.y + r.h * 0.5))
+                        .then_some((item.id, r))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let mut own = vec![id];
     own.extend(icon.map(|i| i.0));
     own.extend(frame.map(|f| f.0));
@@ -190,8 +253,59 @@ fn compartment(
         frame_image,
         leader,
         seats: seats.iter().map(|s| s.0).collect(),
+        seat_rects: seats.iter().map(|s| s.1).collect(),
         places: places.into_iter().map(|p| p.1).collect(),
+        place_rects,
+        inner,
     })
+}
+
+/// The figure grid of the lower row's boxes, from the layout's own places in the box with
+/// a leader seat and the most rows (the bow torpedo room): the first row's first place
+/// right of the seat, the later rows' first place, the step between places and the rows'
+/// tops, all from the box's frame (stock: 47, 7, 19 and 8 / 56.3 / 107.7 px).
+fn grid(compartments: &[Compartment]) -> Option<super::Grid> {
+    let c = compartments
+        .iter()
+        .filter(|c| c.leader.is_some() && c.frame.is_some_and(|f| f.1.w >= 1.0))
+        .max_by_key(|c| rows_of(&c.place_rects).len())?;
+    let fr = c.frame?.1;
+    let rows = rows_of(&c.place_rects);
+    if rows.len() < 2 {
+        return None;
+    }
+    let first_x = |y: f32| {
+        c.place_rects
+            .iter()
+            .filter(|r| (r.y - y).abs() < 1.0)
+            .map(|r| r.x)
+            .fold(f32::MAX, f32::min)
+    };
+    let row0: Vec<f32> = c
+        .place_rects
+        .iter()
+        .filter(|r| (r.y - rows[0]).abs() < 1.0)
+        .map(|r| r.x)
+        .collect();
+    let step = row0
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .filter(|d| *d >= 1.0)
+        .fold(f32::MAX, f32::min);
+    (step < f32::MAX).then(|| super::Grid {
+        first: first_x(rows[0]) - fr.x,
+        rest: first_x(rows[1]) - fr.x,
+        step,
+        rows: rows.iter().map(|y| y - fr.y).collect(),
+    })
+}
+
+/// The distinct tops of places (rows), top to bottom.
+fn rows_of(places: &[Rect]) -> Vec<f32> {
+    let mut ys: Vec<f32> = places.iter().map(|r| r.y).collect();
+    ys.sort_by(f32::total_cmp);
+    ys.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+    ys
 }
 
 /// A lower-row box the engine places (the stern torpedo room) takes the leader seat the
@@ -228,6 +342,7 @@ fn give_parked_seats(
             c.leader = parked_seats.pop();
             c.items.extend(c.leader.map(|l| l.0));
             c.seats.extend(c.leader.map(|l| l.0));
+            c.seat_rects.extend(c.leader.map(|l| l.1));
         }
     }
 }

@@ -72,6 +72,10 @@
   script (realism carried into the simulation) and it runs 5 s; the in-game main menu
   resumes and EXIT quits; a video setting changed on its page survives the settings file.
   Screenshots by `--menu-script … shot:` in `tools/local/game/menu-*.png`.
+  `tests/it/real_mission_boats.rs` (`#[ignore]`, all sets): the single missions' boat list
+  and each mission's first row; the XXI mission loaded with every row; the page's list and
+  a start with another row (`simulation/missions.md`, "The player's boat"). Screenshots
+  of the page in `tools/local/misboats/`.
 - `tests/it/real_campaign.rs` (`#[ignore]`, stock): a 10-minute patrol off Brest streams
   traffic in (11 updates, 2 groups) and is identical for the same seed; a 20 km patrol
   next to a fast boat sees it leave and removed. `campaign::tests`: `--at`/`--date`
@@ -110,7 +114,10 @@ patrol: the history and office pages drawn and the next patrol loaded from the o
 Checks: no panic, the clock advances, depth and course orders carried out, the patrol ends
 within `OPENSH_SOAK_MAX_DAYS`; save → load → continue at up to five points (left harbour,
 on station, attacking, dived, returning) compared table by table after 10 minutes of both;
-the heap per unit in play (first against last quarter); the wall time per simulated hour;
+the heap per unit in play (first against last quarter); the wall time per simulated hour
+and, every 12 simulated hours, a tick's systems and the units at each detail level
+(`simulation/core.md`, "Detail levels"; `OPENSH_FULL_DETAIL=1` runs every unit at full
+detail for a comparison);
 every `warn!`/`error!` grouped and classified (missing text, missing data, failed load,
 other); each ship sunk with the last events that named it (for the causes of kills the
 career credits). `tools/soak.py` builds it and runs the matrix in parallel with a summary table

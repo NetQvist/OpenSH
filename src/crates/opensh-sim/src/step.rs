@@ -1,5 +1,5 @@
 //! One simulation tick in the fixed system order of ADR 0016:
-//! weather → daylight → orders → AI (helmsmen, convoys, then escorts) → physics → sea floor → collisions → hazards (mines, nets, survivors) → aircraft → weapons → guns → land → searchlights → ASW (depth
+//! weather → daylight → detail levels → orders → AI (helmsmen, convoys, then escorts) → physics → sea floor → collisions → hazards (mines, nets, survivors) → aircraft → weapons → guns → land → searchlights → ASW (depth
 //! charges, aircraft stores in the water) → convoys' reactions → damage → AI alarm → fire → sensors → TDC → supplies (fuel,
 //! air) → crew → mission
 //! script (objectives, triggers, events), then attention (reads the tick's events, changes no state).
@@ -29,7 +29,7 @@ impl StepProbe for () {
 }
 
 /// [`step`] with a probe called after each system (in the order of the module docs; names:
-/// `weather`, `daylight`, `orders`, `physics`, `seabed`, `collision`, `hazards`, `air`, `weapons`, `guns`, `land`, `searchlights`, `asw`,
+/// `weather`, `daylight`, `detail`, `orders`, `physics`, `seabed`, `collision`, `hazards`, `air`, `weapons`, `guns`, `land`, `searchlights`, `asw`,
 /// `convoy`, `damage`, `alarm`, `fire`, `sensors`, `tdc`, `supplies`, `crew`, `mission`,
 /// `attention`). Same results as [`step`].
 pub fn step_probed<P: StepProbe>(
@@ -47,6 +47,9 @@ pub fn step_probed<P: StepProbe>(
     // The light of the hour first: the escorts' night tactics read it as well as the sensors.
     sensors::daylight::update(state);
     probe.after("daylight");
+    // Who is in play (by the light and the weather of the tick): the detail levels.
+    crate::detail::update(state);
+    probe.after("detail");
     let mut all = std::mem::take(&mut state.scratch.orders);
     crate::scratch::refill(&mut all, orders.iter().copied());
     ai::update(state, &mut all, events);

@@ -329,6 +329,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         return;
     }
     for id in state.ids() {
+        // Out of play (`detail`): no floor checks (a ship under way over shallow water is
+        // in play).
+        if !state.detail.full(id) {
+            continue;
+        }
         let Some(h) = hull(state, id).filter(|_| !state.damage.is_sinking(id)) else {
             if let Some(r) = state.seabed.rows.get_mut(id.index()) {
                 r.contact = false;

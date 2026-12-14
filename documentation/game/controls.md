@@ -28,7 +28,21 @@ held-button drag turns the view the way the mouse moves: left turns the view lef
 turns it right, up looks up, down looks down. An orbit camera swings its eye so the view pans
 that way (a drag down lifts the eye over the target to look down at it). The arrow keys at an
 optic turn it the same way. There is no invert option. One place does the sign: `view::drag_turn` (first-person views and the laid
-gun), `Orbit::drag` and `FlyCamera::drag` (`opensh-render::camera`). **Pack keys bound to what OpenSH does:** the radar page on `Radar_view` /
+gun), `Orbit::drag` and `FlyCamera::drag` (`opensh-render::camera`). **The cursor during a
+drag (the observer):** once the mouse moves with the button down the cursor disappears and
+stays where the drag started (locked where the platform has a lock, else confined and put
+back at the start after each move, as on Windows); the view turns by the mouse's raw motion,
+so a drag is not stopped by the screen edge. Letting the button go, losing the focus,
+Escape (which then does nothing else), the cursor leaving the window, a menu or the end of
+the mission show the cursor again exactly where the drag started. A press and release
+within 4 px of travel stays a click (HUD buttons, the bridge's and rooms' clickable
+objects); a click without movement never hides the cursor. Raw motion counts match pixels
+at the system's normal pointer speed, so the turn per inch is the cursor's at that speed,
+without the system's pointer acceleration. A mouse that gives no raw motion (a pen tablet, a
+remote desktop) turns the view by the cursor's moves, uncaptured; the sound station's dial
+keeps the visible cursor; quiet mode (`OPENSH_QUIET`) never hides or holds the cursor. One
+place does it: `opensh_app::drag_look::DragLook` (the game's `window/input.rs`, the viewer's
+`window.rs`). **Pack keys bound to what OpenSH does:** the radar page on `Radar_view` /
 `Toggle_radar_view` (the packs' R, which also starts a sweep), `Radar_one_sweep`,
 `Radar_continuous_sweep`, `Radar_turn_off`, `Rise_snorkel`, `Lower_snorkel`, `Deploy_decoys`,
 GWX's `Rise_UZO` / `Lower_whole_UZO` (Shift+U the UZO view, Ctrl+U back to the bridge; *ours*),

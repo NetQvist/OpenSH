@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed (observed) for the counts below; interpretation marked "(our note)" |
-| **Provenance** | User screenshots of the running original game (stock), 2026-12-12, 1024×768, one per boat: Type IIA (1 Sep 1939), Type VIIB (1 Sep 1939), Type IXC (1 Jan 1943), Type XXI (career start, a Sep 1939 date). Kept locally outside the repo, not in git. Counted 2026-12-12 from enlarged crops (`opensh-inspect crop`). |
+| **Provenance** | User screenshots of the running original game (stock), 2026-12-12, 1024×768, one per boat: Type IIA (1 Sep 1939), Type VIIB (1 Sep 1939), Type IXC (1 Jan 1943), Type XXI (career start, a Sep 1939 date). Kept locally outside the repo, not in git. Counted 2026-12-12 from enlarged crops (`opensh-inspect crop`). The last section: the observer's crew screens of all eight stock boats at sea, 2026-12-15. |
 
 ## Layout of the screen
 Header (boat name and type, and bars for officers, petty officers and sailors as `crew/slots`), the
@@ -165,3 +165,34 @@ taken seconds apart, the observer double-clicking the top titles:
   sir!" (647 with 645 "Forward Deck"; the casing empty) and "WE: Flak Gun not active, sir!"
   (655 with 646 "Flak Gun"; the flak empty). **Confirmed in play** (the observer, 2026-12-13):
   fire orders to a gun without its crew are refused with these lines and nothing fires.
+
+## The eight stock boats at sea (the observer, 2026-12-15, screenshots)
+One crew screen (F7) per class at 1024 × 768 in single missions: IIA, IID, VIIB, VIIC, IXB,
+IXC (1941), IXD2 (1943), XXI (1945). Kept locally outside the repo. Measured from the pictures
+(px, top-down).
+- **Tower and guns.** Every boat shows its conning tower and its guns drawn over the
+  cutaway, the XXI included (its cutaway picture has no tower). They match the pictures the
+  towers' `data/Menu/cfg/game/conning_barracks_<i>.cfg` place for the boat's fit (tower and
+  gun positions of the year's `[SUBMARINE_AMMO<n>]` row in `Basic.cfg`; *our reading*: the
+  layout's empty bitmap arrays `0x67000417`.. after the cutaway carry them, Likely).
+- **Flak places** (boxes of small places beside the bridge): IIA 0 (the flak title alone,
+  no box), IID 1, VIIB 1, VIIC 1, IXB 3, IXC 2, IXD2 4, XXI 2. *Our reading* (a guess that
+  fits all eight): an `A01`/`A02` gun position of the fit counts one place, an `S0<k>` (twin
+  or quad) two. The deck casing has 3 places with a deck gun (`M01`), none without.
+- **Lower row** (title string, left x, width; all boxes top 343, the short ones 103 px high,
+  the tall 154):
+
+| Type | stern torp. 253 | electric 249 | diesel 248 | stern qrs. 252 | command 247 | sonar 246 | bow qrs. 251 | bow torp. 250 |
+|---|---|---|---|---|---|---|---|---|
+| II | – | 181/97 | 280/97 | 379/97 | 478/124 | 604/80 | 686/169 | 857/133 |
+| VII | 56/113 | 171/111 | 284/113 | 399/113 | 514/124 | 640/80 | 722/133 | 857/133 |
+| IX | 55/113 | 170/109 | 281/111 | 394/147 | 543/114 | 659/61 | 722/133 | 857/133 |
+| XXI | – | 58/133 | 193/133 | 328/184 | 514/124 | 640/80 | 722/133 | 857/133 |
+
+  The XXI row is the layout's own; the Type II boxes are all short (two rows of places).
+  Small places sit in a grid: the first row from 47 px right of the box's left edge (after
+  the leader seat), later rows from 7 px, 19 px apart, rows at 8, 56 and 108 px below the
+  top; a row that reaches the box's right edge wraps.
+- **Looks.** The boxes' dark fill reads (96, 98, 104) over a (190) background; the damage
+  team's silhouette panel is a white, opaque picture. Six item squares sit at the bottom
+  right of the page.

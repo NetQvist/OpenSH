@@ -68,6 +68,7 @@ pub mod effects;
 pub mod exposure;
 pub mod graphics;
 pub mod handle;
+pub mod hull_marks;
 pub mod hullwater;
 pub mod import;
 pub mod interior;
@@ -107,6 +108,7 @@ pub use graphics::{
     DEFAULT_PAPER_WHITE, GraphicsSettings, PAPER_WHITE_RANGE, PostAa, Reflections, UiFilter,
     Upscaling, VSync,
 };
+pub use hull_marks::{HullMark, HullMarkSet, HullMarksFrame, MarkStyle};
 pub use hullwater::{HullWater, HullWaterFrame};
 pub use interior::{
     InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,

@@ -17,6 +17,7 @@ mod convoy;
 mod crew;
 mod damage;
 mod damage_control;
+mod detail;
 mod electronics;
 mod fire;
 mod guns;

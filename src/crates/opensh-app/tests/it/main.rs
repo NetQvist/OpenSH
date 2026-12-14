@@ -3,6 +3,7 @@
 //! name keeps the file's prefix (`real_<area>`, `gpu_<area>`, `stress_<area>`), which the
 //! nextest filters and `tools/test.py area` rely on.
 
+mod real_hull_marks;
 mod real_mod_options;
 mod real_profile;
 mod real_prop_wash;

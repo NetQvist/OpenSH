@@ -82,14 +82,21 @@ pub const FREE_STEP_HEIGHT: f64 = 1.5;
 /// Free camera: seconds of End / Home held per step (the first step comes after one interval).
 /// Fitted to the account ("about one per 0.1 s of key").
 pub const FREE_STEP_SECONDS: f64 = 0.1;
-/// Ship camera: distance from the boat at the start (metres). *Our choice*.
+/// Ship camera: distance from the boat at the start (metres) before the ship's length is
+/// known ([`View::fit_ship_distance`]). *Our choice*.
 pub const SHIP_DISTANCE: f32 = 90.0;
+/// Ship camera: distance at the start in lengths of the ridden ship: every stock boat
+/// fills about 63 % of the picture's width, the Type IIA as the Type XXI (the ship camera
+/// screenshots of the eight stock boats, the observer, 2026-12-15; fitted at our field of
+/// view: a Type VIIC 644 of 1024 px at 86 m).
+pub const SHIP_DISTANCE_LENGTHS: f32 = 1.28;
 /// The ship camera's start azimuth from astern: the starboard beam, so the ship shows its
 /// starboard side with the bow to the right (observed, `camera/notes.md`).
 pub const SHIP_START_YAW: f32 = std::f32::consts::FRAC_PI_2;
-/// The ship camera's start elevation (radians): a little above the water (observed;
-/// the angle *ours*).
-pub const SHIP_START_PITCH: f32 = 0.15;
+/// The ship camera's start elevation (radians): looking down on the boat, the horizon
+/// about 70 px below the top of a 1024 × 768 picture (observed 57-76 px on the eight stock
+/// boats, the observer, 2026-12-15; fitted at our field of view).
+pub const SHIP_START_PITCH: f32 = 0.37;
 /// Ship camera: Home / End speed (metres per second, away / closer). Home is the observer's
 /// account; End as the way back is *our choice*.
 const SHIP_ZOOM_SPEED: f32 = 30.0;
@@ -303,6 +310,9 @@ pub struct View {
     pub ship_pitch: f32,
     /// Ship camera distance from the boat (metres).
     pub ship_distance: f32,
+    /// The ship camera's start distance waits for the ridden ship's length
+    /// ([`Self::fit_ship_distance`]).
+    pub ship_fit_pending: bool,
     /// Ship camera zoom step (index into its library camera's zoom levels,
     /// `station_eye::StationCameras::ship`).
     pub ship_zoom: usize,
@@ -366,6 +376,7 @@ impl Default for View {
             ship_focus: None,
             ship_pitch: SHIP_START_PITCH,
             ship_distance: SHIP_DISTANCE,
+            ship_fit_pending: true,
             ship_zoom: 0,
             outside_fov: DEFAULT_FOV_Y,
             stabilize: true,
@@ -422,6 +433,9 @@ impl View {
     pub fn set_mode(&mut self, mode: ViewMode) {
         if mode == self.mode {
             return;
+        }
+        if mode == ViewMode::Ship {
+            self.ship_fit_pending = true;
         }
         if let Some(s) = self.mode.scope() {
             self.scope_aims[s.index()] = self.aim();
@@ -688,6 +702,25 @@ impl View {
         self.ship_yaw = SHIP_START_YAW;
         self.ship_pitch = SHIP_START_PITCH;
         self.ship_distance = SHIP_DISTANCE;
+        self.ship_fit_pending = true;
+    }
+
+    /// Sets the ship camera's start distance from the ridden ship's length
+    /// ([`SHIP_DISTANCE_LENGTHS`]) once after [`Self::ship_on`]; call before
+    /// [`Self::frame`] with the latest snapshot.
+    pub fn fit_ship_distance(&mut self, snap: &opensh_sim::Snapshot) {
+        if !self.ship_fit_pending || self.mode != ViewMode::Ship {
+            return;
+        }
+        let id = self.ship_focus.or(snap.player.as_ref().map(|p| p.id));
+        let length = id
+            .and_then(|id| snap.units.get(id.index()))
+            .map_or(0.0, |u| u.length as f32);
+        if length > 0.0 {
+            self.ship_distance =
+                (length * SHIP_DISTANCE_LENGTHS).clamp(ORBIT_DISTANCE.0, ORBIT_DISTANCE.1);
+        }
+        self.ship_fit_pending = false;
     }
 
     /// The ship camera between riding with the ship (tight) and holding its compass
@@ -1551,8 +1584,9 @@ mod tests {
         let (d, y) = (ship.ship_distance, ship.ship_yaw);
         ship.wheel(5.0);
         assert_eq!(ship.ship_distance, d);
-        // A short downward drag gives a high view looking down about 45 degrees.
-        ship.drag(0.0, 150.0);
+        // A short downward drag gives a high view looking down about 45 degrees (from the
+        // start's 21).
+        ship.drag(0.0, 100.0);
         assert!((ship.ship_pitch.to_degrees() - 45.0).abs() < 15.0 && ship.ship_yaw == y);
         // Home moves it away.
         ship.ship_move(1.0, 1.0);

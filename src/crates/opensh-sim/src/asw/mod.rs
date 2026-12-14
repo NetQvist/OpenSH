@@ -361,6 +361,11 @@ impl AswState {
         self.rows.get(id.index()).map(escort::Escort::view)
     }
 
+    /// True while an escort has an alarm (a datum) waiting.
+    pub fn alarmed(&self, id: UnitId) -> bool {
+        self.rows.get(id.index()).is_some_and(|r| r.alarm.is_some())
+    }
+
     /// True while the ASW AI, not the helmsman, steers the unit.
     pub fn controls(&self, id: UnitId) -> bool {
         self.rows
@@ -401,7 +406,7 @@ pub fn set_crew_rating(state: &mut SimState, id: UnitId, rating: i64) {
 /// libraries, and the data set's visual, acoustic and ASW constants. Call once after building a
 /// scenario.
 pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
-    let lib = std::sync::Arc::new(AswLibrary::load(vfs));
+    let lib = AswLibrary::shared(vfs);
     state.asw.library = Some(lib.clone());
     state.sensors.acoustic.config = crate::sensors::acoustic::AcousticConfig::load(vfs);
     state.sensors.visual = crate::sensors::VisualConfig::load(vfs);
@@ -422,7 +427,7 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
     let lib = state
         .asw
         .library
-        .get_or_insert_with(|| std::sync::Arc::new(AswLibrary::load(vfs)))
+        .get_or_insert_with(|| AswLibrary::shared(vfs))
         .clone();
     for &id in ids {
         let fit = lib.fit(vfs, state.class_of(id), date);

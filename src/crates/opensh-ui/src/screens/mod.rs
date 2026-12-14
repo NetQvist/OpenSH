@@ -83,8 +83,9 @@ pub enum Input {
 pub struct MissionLaunch {
     /// The mission.
     pub mission: MissionEntry,
-    /// The chosen boat: class name and configuration year, if the list offered one.
-    pub boat: Option<(String, i32)>,
+    /// The chosen boat of the boat list (`None`: the mission's own, e.g. an academy
+    /// course, which has no list).
+    pub boat: Option<crate::missions::BoatChoice>,
     /// Realism switches in effect.
     pub realism: [bool; crate::settings::REALISM_OPTIONS],
     /// An academy exam of this course (menu order; `academy::COURSES`): the game scores
@@ -139,6 +140,8 @@ pub struct FrontEndData {
     pub realism: RealismModel,
     /// The single missions.
     pub missions: Vec<MissionEntry>,
+    /// The single-missions page's boat list ([`crate::missions::list_boats`]).
+    pub boats: Vec<crate::missions::BoatChoice>,
     /// A mission is in progress (the main menu shows GO TO GAME).
     pub game_running: bool,
     /// The running mission's debriefing as it stands (missions with a script): EXIT GAME

@@ -26,6 +26,7 @@ mod real_loading;
 mod real_map;
 mod real_masts;
 mod real_menu;
+mod real_mission_boats;
 mod real_muzzles;
 mod real_officer_reports;
 mod real_officers;

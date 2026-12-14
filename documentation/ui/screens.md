@@ -39,8 +39,14 @@ Scripted input: `item_by_text`, `item_named`, `item_rect`, `click_item`, `click_
 `screens::frontend` builds the flow on the original pages, finding items by string id
 (the mods renumber items but keep strings): `MainMenu` (GO TO GAME only while a mission
 runs, EXIT asks "Quit game?"), `SingleMissionMenu` → `SingleMissions` (mission list from
-`data/SingleMissions/<language>/*/*.mis` with title and briefing, boat list = the player
-class from its configuration year to the mission year (ours), "Realism N%", Start) →
+`data/SingleMissions/<language>/*/*.mis` with title and briefing, boat list
+`SubmarineList` = `missions::list_boats`: every `Basic.cfg` `[SUBMARINE_AMMOn]` in file
+order, one row per `Year<y>`, labelled "`Name<k>` (`year`)" from its `[SUBMARINE<Type>]`
+(stock 60 rows, OAE and GWX 59; the layout's `NumItems=60`); the mission's boat in the
+mission year chosen (`missions::default_boat`: the version the player class ends with, its
+year at or before the mission's, else its first) and scrolled to the window's last row; no
+rows for a mission without a player boat; Start sends the row as `MissionLaunch::boat`
+(`simulation/missions.md`, "The player's boat"), "Realism N%", Start) →
 `Realism` (17 switches, presets applied at once, percentage, descriptions on hover,
 Accept after "Are you sure?" (Yes keeps the switches and leaves); observed; ticked labels
 keep the normal colour, only the tick shows the check), `Options` (three language selectors listing the languages the set has, `game/languages.md`) → `Video` (check boxes, particle
@@ -241,11 +247,11 @@ page observed on leaving a mission); without a summary EXIT GAME asks to quit as
 title line "Dock at: <port>" (string 151), Continue shown, the 576 button keeps its label
 "Return to base" and emits `Action::EndPatrolAtPort` and `Pop`.
 
-`Action`s: `StartMission(MissionLaunch{mission, boat, realism})`,
+`Action`s: `StartMission(MissionLaunch{mission, boat: Option<BoatChoice>, realism})`,
 `StartCareer(CareerLaunch)`, `ResumeGame`, `SettingsChanged(Settings)`, `Quit`,
 `Entered(name)`, `EndPatrolAtPort`, `NotAvailable(name)`.
 
-The game creates `FrontEndData { settings, realism, missions, game_running }`
+The game creates `FrontEndData { settings, realism, missions, boats, game_running }`
 (`settings::RealismModel` from `opensh_sim::realism::RealismSettings` presets and
 weights, `missions::list_single_missions(vfs, lang)`), then
 `ScreenStack::new(&mut ui, data, Box::new(MainMenu))`, feeds window input and draws with

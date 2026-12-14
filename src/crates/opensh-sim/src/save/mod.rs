@@ -142,6 +142,10 @@ subsystems! {
     "asw" => asw,
 }
 
+/// The section of the detail levels (`detail`): optional, so that saves made before it
+/// load (every unit at full detail until the first check).
+const DETAIL_SECTION: &str = "sim detail";
+
 /// Writes the simulation into `doc` (the `[sim …]` sections; header and end marker are
 /// the caller's, `opensh_save::compose`).
 pub fn save(state: &SimState, doc: &mut SaveDoc) {
@@ -183,6 +187,7 @@ pub fn save(state: &SimState, doc: &mut SaveDoc) {
     }
     state.realism.save(doc.section_mut(REALISM_SECTION), "");
     save_subsystems(state, doc);
+    state.detail.save(doc.section_mut(DETAIL_SECTION), "");
 }
 
 /// The kind of units a class makes.
@@ -248,6 +253,9 @@ pub fn restore(
     state.tick = Tick(tick);
     state.realism.load(doc.require(REALISM_SECTION)?, "")?;
     load_subsystems(state, doc)?;
+    if let Some(s) = doc.section(DETAIL_SECTION) {
+        state.detail.load(s, "")?;
+    }
     Ok(())
 }
 
@@ -587,6 +595,9 @@ pub fn differences(a: &SimState, b: &SimState) -> Vec<String> {
         out.push(format!("realism: {d}"));
     }
     subsystem_differences(a, b, &mut out);
+    if let Some(d) = debug_diff(&a.detail, &b.detail) {
+        out.push(format!("detail: {d}"));
+    }
     out
 }
 

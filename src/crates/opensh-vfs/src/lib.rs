@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 
 /// Errors from building or reading the VFS.
 #[derive(Debug, thiserror::Error)]
@@ -73,16 +74,28 @@ pub struct Provenance<'a> {
     pub shadowed: &'a [usize],
 }
 
-/// Case-insensitive, overlay-capable view of one or more data roots.
-#[derive(Debug, Default)]
+/// Case-insensitive, overlay-capable view of one or more data roots. Cloning is cheap
+/// (the index is shared).
+#[derive(Debug, Default, Clone)]
 pub struct Vfs {
     roots: Vec<PathBuf>,
+    index: Arc<Index>,
+}
+
+/// The files of a root list (shared between the [`Vfs`]es of the same roots).
+#[derive(Debug, Default, Clone)]
+struct Index {
     /// Key: normalised (lower-case, `/`-separated) virtual path.
     entries: HashMap<String, Entry>,
     /// Key as in `entries`: the lower layers a file of a higher layer hides, bottom to top.
     /// Only files that some layer overrides are listed.
     shadowed: HashMap<String, Vec<usize>>,
 }
+
+/// The indexes of [`Vfs::shared`] by root list, held weakly: an index lives while some
+/// `Vfs` uses it (the game's own keeps its data set's for the process), so nothing stays
+/// once the last one is dropped.
+static SHARED: Mutex<Vec<(Vec<PathBuf>, Weak<Index>)>> = Mutex::new(Vec::new());
 
 impl Vfs {
     /// Builds a VFS from data roots in overlay order (later roots win) and indexes all
@@ -96,6 +109,31 @@ impl Vfs {
         for root in roots {
             vfs.add_root(root.into())?;
         }
+        Ok(vfs)
+    }
+
+    /// Like [`Self::new`], but shares the index of a `Vfs` of the same roots that is still
+    /// alive instead of walking the folders again (the data is read-only, so the index
+    /// cannot go stale): the game's workers, loaders and subsystems each open the data
+    /// set, which walked it 5–12 times per mission load before.
+    pub fn shared<I, P>(roots: I) -> Result<Self, VfsError>
+    where
+        I: IntoIterator<Item = P>,
+        P: Into<PathBuf>,
+    {
+        let roots: Vec<PathBuf> = roots.into_iter().map(Into::into).collect();
+        let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        shared.retain(|(_, w)| w.strong_count() > 0);
+        if let Some(index) = shared
+            .iter()
+            .find(|(r, _)| *r == roots)
+            .and_then(|(_, w)| w.upgrade())
+        {
+            return Ok(Self { roots, index });
+        }
+        // Walked under the lock: a second caller of the same roots waits for this walk.
+        let vfs = Self::new(roots.iter().cloned())?;
+        shared.push((roots, Arc::downgrade(&vfs.index)));
         Ok(vfs)
     }
 
@@ -113,6 +151,8 @@ impl Vfs {
         // case-sensitive file systems) resolve the same way every time.
         found.sort_by(|a, b| a.0.cmp(&b.0));
         let count = found.len();
+        // A shared index is copied first (the other users keep theirs).
+        let Index { entries, shadowed } = Arc::make_mut(&mut self.index);
         for (path, real, size) in found {
             let key = normalise(&path);
             let entry = Entry {
@@ -121,10 +161,10 @@ impl Vfs {
                 root: index,
                 size,
             };
-            if let Some(old) = self.entries.insert(key.clone(), entry)
+            if let Some(old) = entries.insert(key.clone(), entry)
                 && old.root != index
             {
-                self.shadowed.entry(key).or_default().push(old.root);
+                shadowed.entry(key).or_default().push(old.root);
             }
         }
         tracing::debug!("indexed {count} files in data root {}", root.display());
@@ -146,12 +186,12 @@ impl Vfs {
     /// layers it hides; `None` if no layer has the file.
     pub fn provenance(&self, path: &str) -> Option<Provenance<'_>> {
         let key = normalise(path);
-        let entry = self.entries.get(&key)?;
+        let entry = self.index.entries.get(&key)?;
         Some(Provenance {
             layer: entry.root,
             root: &self.roots[entry.root],
             real: &entry.real,
-            shadowed: self.shadowed.get(&key).map_or(&[], Vec::as_slice),
+            shadowed: self.index.shadowed.get(&key).map_or(&[], Vec::as_slice),
         })
     }
 
@@ -167,23 +207,23 @@ impl Vfs {
     pub fn overrides_of_layer(&self, layer: usize) -> Vec<&Entry> {
         self.files_from_layer(layer)
             .into_iter()
-            .filter(|e| self.shadowed.contains_key(&normalise(&e.path)))
+            .filter(|e| self.index.shadowed.contains_key(&normalise(&e.path)))
             .collect()
     }
 
     /// Number of distinct files visible.
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.index.entries.len()
     }
 
     /// True if no files are visible.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.index.entries.is_empty()
     }
 
     /// Looks up a virtual path (any case, `/` or `\`).
     pub fn entry(&self, path: &str) -> Option<&Entry> {
-        self.entries.get(&normalise(path))
+        self.index.entries.get(&normalise(path))
     }
 
     /// True if the virtual path exists.
@@ -207,7 +247,7 @@ impl Vfs {
     /// All visible files, sorted by normalised virtual path.
     pub fn files(&self) -> Vec<&Entry> {
         // Keys are already normalised: sort by them instead of normalising per comparison.
-        let mut all: Vec<(&String, &Entry)> = self.entries.iter().collect();
+        let mut all: Vec<(&String, &Entry)> = self.index.entries.iter().collect();
         all.sort_unstable_by(|a, b| a.0.cmp(b.0));
         all.into_iter().map(|(_, e)| e).collect()
     }
@@ -229,6 +269,7 @@ impl Vfs {
             prefix.push('/');
         }
         let mut found: Vec<(&String, &Entry)> = self
+            .index
             .entries
             .iter()
             .filter(|(key, _)| key.starts_with(&prefix))
@@ -513,6 +554,29 @@ mod tests {
         assert_eq!(vfs.files_in("DATA/X").len(), 2);
         assert_eq!(vfs.files_in("data/x/one").len(), 0);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn shared_index_while_one_lives() {
+        let root = temp_root("shared");
+        put(&root, "data/a.txt", "a");
+        let first = Vfs::shared([&root]).unwrap();
+        let second = Vfs::shared([&root]).unwrap();
+        assert!(Arc::ptr_eq(&first.index, &second.index), "one walk");
+        assert_eq!(second.read("data/A.TXT").unwrap(), b"a");
+        // A root added to one leaves the other as it was.
+        let over = temp_root("shared-over");
+        put(&over, "data/b.txt", "b");
+        let mut third = second.clone();
+        third.add_root(over.clone()).unwrap();
+        assert!(third.exists("data/b.txt") && !first.exists("data/b.txt"));
+        // Once every user is gone the index goes too: a new open walks again.
+        let weak = Arc::downgrade(&first.index);
+        drop((first, second));
+        assert!(weak.upgrade().is_none(), "nothing kept");
+        assert_eq!(Vfs::shared([&root]).unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(over).unwrap();
     }
 
     #[test]

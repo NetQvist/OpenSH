@@ -21,9 +21,11 @@ opensh.exe; build with `--features spans,memtrack` for the allocation and wgpu c
 (measured frames, default 900), --warmup N (frames after loading not measured, default
 300), --timeout S (a run's limit, default 600), --settings NAME (the scenes' settings,
 default high), --matrix (the settings matrix on the matrix scene instead of the scene
-list), --width/--height, --out DIR (default tools/local/frame_bench), --list. Data sets
-come from OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX, else assets/<set>. A scene a set
-cannot play (no such mission) is skipped.
+list), --width/--height, --out DIR (default tools/local/frame_bench), --list, --no-budget
+(skip the GPU forward-pass budget: a run over FORWARD_BUDGET_MS, scaled by the pixel
+count, is reported and the script exits 3). Data sets come from OPENSH_DATA,
+OPENSH_DATA_OAE, OPENSH_DATA_GWX, else assets/<set>. A scene a set cannot play (no such
+mission) is skipped.
 """
 
 from __future__ import annotations
@@ -42,6 +44,11 @@ REPO = Path(__file__).resolve().parent.parent
 LOCK = REPO / "tools" / "local" / "bench.lock"
 
 CONVOY = "data/SingleMissions/English/Happy Times/happy times.mis"
+FLEET = "data/SingleMissions/English/XXI/XXI.mis"
+# The fleet mission's boat fires a spread at the leading carrier (its course at 440 s);
+# the torpedoes run from 445 s and reach the screen about three minutes later.
+FLEET_SPREAD = ("t=440:fire 1 bearing=167; t=441:fire 0 bearing=164; t=442:fire 3 bearing=170; "
+                "t=443:fire 4 bearing=166; t=444:fire 5 bearing=168")
 HARBOUR = "data/SingleMissions/English/Gibraltar/Gibraltar.mis"
 # The convoy, 2 km off: a surfaced boat at the attack periscope, the TDC locked on the
 # nearest ship (orders: documentation/game/script.md).
@@ -61,6 +68,10 @@ SCENES: dict[str, tuple[str, list[str]]] = {
     "convoy-dusk": ("convoy in view, dusk, bridge",
                     ["--mission", CONVOY, "--station", "bridge", "--start-hour", "19",
                      "--weather-at", "t=0:clear"]),
+    "convoy-wakes": ("convoy in view, day, bridge, at x32 time compression: the wakes grow to "
+                     "their full length and width (run with --warmup 3000 or more)",
+                     ["--mission", CONVOY, "--station", "bridge", "--start-hour", "12",
+                      "--weather-at", "t=0:clear", "--compression", "32"]),
     "convoy-night": ("convoy, night, storm, bridge (the heavy scene)",
                      ["--mission", CONVOY, "--station", "bridge", "--start-hour", "23",
                       "--weather-at", "t=0:storm"]),
@@ -78,6 +89,13 @@ SCENES: dict[str, tuple[str, list[str]]] = {
                  "--weather-at", "t=0:clear", "--compression", "8", "--script",
                  "t=0:tdc lock; t=1:fire 0; t=3:tdc unlock; t=4:tdc lock; t=5:fire 1; "
                  "t=7:fire 2; t=9:fire 3"]),
+    "fleet-wakes": ("the fleet mission (a carrier group and its screen), outside 300 m from the "
+                    "leading carrier, x8 time compression: the trails grow over the first minutes "
+                    "and the boat's torpedoes run in (run with --warmup 6000 or more)",
+                    # (`--view` spelled other than the default: the mission starts outside,
+                    # not in the command room.)
+                    ["--mission", FLEET, "--view", "External", "--focus", "0", "--distance",
+                     "300", "--pitch", "10", "--compression", "8", "--script", FLEET_SPREAD]),
     "harbour": ("harbour with land and many buildings, many ships, bridge",
                 ["--mission", HARBOUR, "--station", "bridge", "--start-hour", "12",
                  "--weather-at", "t=0:clear"]),
@@ -97,12 +115,25 @@ SCENES: dict[str, tuple[str, list[str]]] = {
     "fog": ("convoy, fog, bridge",
             ["--mission", CONVOY, "--station", "bridge", "--start-hour", "12",
              "--weather-at", "t=0:fog"]),
+    "base": ("a campaign patrol's start off the flotilla's base (1941, France): harbour, "
+             "land and buildings round an open roadstead, bridge",
+             ["--campaign", "--date", "1941-03-01T08:34", "--at", "48.35N,4.52W",
+              "--station", "bridge", "--weather-at", "t=0:clear", "--radius-km", "20"]),
     "snow": ("open sea, Arctic winter, precipitation as snow, bridge",
              ["--campaign", "--date", "1942-01-15T12:00", "--at", "71N,20E", "--station",
               "bridge", "--weather-at", "t=0:rain", "--radius-km", "20"]),
 }
 
 MATRIX_SCENE = "convoy-night"
+
+# GPU budget of the forward pass (ms, mean over the measured frames) at 1920x1080 with the
+# `high` settings, scaled by the pixel count for other sizes: about twice the surveyed
+# baseline's worst scene (documentation/rendering/frame-survey.md: 0.2-3.1 ms on the
+# reference RTX 4090). A run over it is reported and the script exits 3, so a shader
+# change that multiplies the forward pass's cost (a per-fragment loop over wakes grown
+# with the trails' widths once made it ten times heavier) is caught. `--no-budget` skips
+# the check (another machine, another GPU).
+FORWARD_BUDGET_MS = 6.0
 
 # Graphics settings (`[Video]`, documentation/game/settings.md). The game has no presets;
 # these are the benchmark's: low, medium, high (the defaults), TAA, TAA with upscaling.
@@ -171,9 +202,12 @@ def mission_exists(data: Path, args: list[str]) -> bool:
     return (data / args[args.index("--mission") + 1]).exists()
 
 
-def write_settings(path: Path, settings: str) -> None:
-    lines = ["[Video]", "VSync=0", "FrameCap=0"]
-    lines += [f"{k}={v}" for k, v in SETTINGS[settings].items()]
+def write_settings(path: Path, settings: str, extra: list[str] | None = None) -> None:
+    video = {"VSync": "0", "FrameCap": "0", **SETTINGS[settings]}
+    for kv in extra or []:
+        k, _, v = kv.partition("=")
+        video[k.strip()] = v.strip()
+    lines = ["[Video]"] + [f"{k}={v}" for k, v in video.items()]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -187,7 +221,7 @@ def run_one(exe: Path, set_name: str, scene: str, settings: str, size: tuple[int
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     cfg = out / f"{tag}.ini"
-    write_settings(cfg, settings)
+    write_settings(cfg, settings, a.video)
     log = out / f"{tag}.csv"
     cmd = [str(exe), "--data", str(data), "--config", str(cfg), "--width", str(size[0]),
            "--height", str(size[1]), "--audio", "off", "--perf-log", str(log), "--bench",
@@ -277,6 +311,24 @@ def summarise(log: Path, frames: int) -> dict:
     return s
 
 
+def forward_budget(size: str) -> float:
+    """The forward pass's GPU budget (ms) at `size` ("WxH"): FORWARD_BUDGET_MS per
+    1920x1080 pixel count."""
+    w, h = (int(v) for v in size.split("x"))
+    return FORWARD_BUDGET_MS * max(1.0, (w * h) / (1920 * 1080))
+
+
+def over_budget(results: list[dict]) -> list[tuple[dict, float]]:
+    """The runs whose mean GPU forward time is over the budget (no GPU times: no check)."""
+    over = []
+    for r in results:
+        v = r.get("gpu_forward")
+        limit = forward_budget(r["size"])
+        if isinstance(v, float) and v == v and v > limit:
+            over.append((r, limit))
+    return over
+
+
 def fmt(v: object) -> str:
     if isinstance(v, float):
         if v != v:
@@ -315,6 +367,10 @@ def main() -> int:
     p.add_argument("--out", default=str(REPO / "tools" / "local" / "frame_bench"))
     p.add_argument("--timeout", type=int, default=600, help="seconds a run may take")
     p.add_argument("--list", action="store_true")
+    p.add_argument("--video", action="append", default=[], metavar="KEY=VALUE",
+                   help="a [Video] setting over the settings' (repeatable), e.g. RenderScale=200")
+    p.add_argument("--no-budget", action="store_true",
+                   help="skip the GPU forward-pass budget check")
     a = p.parse_args()
     if a.list:
         for k, (what, _) in SCENES.items():
@@ -362,6 +418,10 @@ def main() -> int:
         w.writerows(results)
     print()
     print_table(results)
+    over = [] if a.no_budget else over_budget(results)
+    for r, limit in over:
+        print(f"OVER BUDGET: {r['set']} {r['scene']} ({r['settings']}, {r['size']}, build "
+              f"{r['build']}): GPU forward {r['gpu_forward']:.2f} ms > {limit:.2f} ms")
     if a.ab:
         print("\nA/B (b - a), mean over runs, with the runs' spread:")
         for set_name, scene, st, size in jobs:
@@ -376,7 +436,7 @@ def main() -> int:
                     print(f"  {set_name} {scene} {k}: {statistics.fmean(va):.3f} -> "
                           f"{statistics.fmean(vb):.3f} (a {min(va):.3f}..{max(va):.3f}, "
                           f"b {min(vb):.3f}..{max(vb):.3f})")
-    return 0
+    return 3 if over else 0
 
 
 if __name__ == "__main__":

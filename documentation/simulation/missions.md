@@ -14,6 +14,29 @@ Module `mission` (`src/crates/opensh-sim/src/mission/`; format: `notes/formats/m
 | AI | Every other unit gets a `Route`: its waypoints (map metres → frame), speeds per waypoint (knots → m/s; `Speed=0` keeps the current speed *(guess; 10 of 500 stock ship waypoints)*), `Loop` = 0-based waypoint index jumped to with `LoopProbability` % (stock: every `Loop` is 0, 42/42; GWX 81/98), hold course at the end. A group member without waypoints follows the command unit's path shifted by its start offset (keeps station). Submarines below the surface get a depth order (`-Height`). |
 | Time | `Year`..`Minute` are the local clock of the origin's nautical time zone (UTC + longitude / 15° rounded, `mission::clock_zone_hours`); `load_mission` converts them to UTC (`Scenario::start_utc`) and keeps the zone in `Scenario::clock_offset_h`. Built-in scenarios and patrols give UTC (offset 0). Fitted to the original's sunrise, sunset and sun bearings by the game clock (`notes/observed/presentation/daylight.md`). |
 
+### The player's boat
+
+The single-missions page offers a boat list (`documentation/ui/screens.md`); the chosen row
+replaces the mission's boat at load (`mission::load_mission_as` with a `PlayerBoat`; the
+game's `session::load_scenario_as`). A row is a boat version of `Basic.cfg` in one of the
+years its `[SUBMARINE_AMMOn]` has a row for (`notes/content/rules/boats.md`, "The single
+missions' boat list"); the unit class is the version's name up to a `/` (`VIIC/41` sails a
+`SSTypeVIIC`, the career's rule, `career::class_of`).
+
+| Part | Rule |
+|------|------|
+| Class | Every `Commander=1` submarine of the file takes the chosen class (`mission::choose_player_boat`); its name, place, heading, speed, depth order, dates and `CrewRating` stay the mission's. |
+| Tubes and load | The version's `[SUBMARINE_AMMOn]` (by `Type`/`Version`, not by class name) in the chosen year's row (`weapons::load_submarine_fit_of`); boats of the same class in the mission carry it too (fits are per class). |
+| Fit | `BoatFit::year_default(basic, boat, year)` becomes `SimState::fit` before the finish, so the sensors fit radar, warning receiver, decoys and snorkel from it; then the version's electronics names, the tower's guns (`guns::fitted::fit_player`) and an active sonar when the fit holds one (`mission::fit_chosen_boat`, as a career's boat); the game adds the fit's diesel and battery factors (`campaign::outfit::mission_boost`, the dockyard catalogue). |
+| Crew | The class's layout and roster with the mission's `CrewRating` (`crew::load_player_crew`). |
+| Saves | `[patrol] Boat`, `BoatType`, `BoatVersion`, `BoatYear` (`saves.md`); the rebuild takes the same boat. |
+
+Without a choice (`--mission`, academy courses, saves without the keys) the mission's own
+class sails, fitted for the mission year. Tests: `opensh/tests/it/real_mission_boats.rs`
+(the list and every mission's starting row per set; the XXI mission loaded with every row
+of each set's list: class, place, tubes, fit; the page's list and a start with another
+row), `real_saves::real_saves_chosen_boat_resumes_identically`.
+
 **Finish** (`mission::finish_scenario(vfs, state, date, crew_rating)`, every scenario: missions,
 the slice, the escort slice): the realism switches of the data's `[Normal]` preset
 (`realism::RealismSettings`), `asw::equip` for the mission date (sensor sets, depth charges,
@@ -49,7 +72,8 @@ loadout the class lacks (GWX `DBJU87Stuka` / `3x500Kg Bombs` 12, `TBAvenger` /
 `2x100Kg Bombs` 4; OAE `LBJU88` / `5x250Kg Bombs` 5 ...): they carry the fallback.
 
 Not applied yet: `RandStartRadius` and waypoint `Radius` (units unknown), `DeleteOnLastWaypoint`
-(units are never removed; they hold course), `CfgDate` versions, deck cargo (`CargoExt`), report
+(units are never removed; they hold course), `CfgDate` (the player's fit year comes from
+the boat list, "The player's boat"), deck cargo (`CargoExt`), report
 intervals, formations of random groups.
 
 Real data (`tests/real_missions.rs`, release): every single mission loads. Stock 20 missions,

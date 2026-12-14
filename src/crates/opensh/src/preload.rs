@@ -25,7 +25,7 @@ use opensh_vfs::Vfs;
 use crate::game_hud::GameHud;
 use crate::interior::{Interiors, PreparedRooms};
 use crate::world::World;
-use crate::world::crew::Crews;
+use crate::world::crew::{Crews, PreparedCrew};
 
 /// The stations of the boat whose gun stations are `guns`: every station, without the
 /// deck gun or the flak page when the boat has no such gun.
@@ -72,6 +72,26 @@ impl Parts<'_> {
 /// The HUD textures decoding on a worker: their keys and the job.
 type HudJob = (Vec<String>, JoinHandle<Vec<Result<Texture, String>>>);
 
+/// Where a part of the preload is.
+#[derive(Debug, Default)]
+enum Part<J> {
+    /// Not started (the crews wait for the boat's model).
+    #[default]
+    Waiting,
+    /// On a worker.
+    Building(J),
+    /// Its results go onto the GPU a step at a time.
+    Uploading,
+    /// On the GPU (or failed, logged).
+    Done,
+}
+
+impl<J> Part<J> {
+    fn done(&self) -> bool {
+        matches!(self, Part::Done)
+    }
+}
+
 /// The stages of the preload, in order.
 #[derive(Debug, Default)]
 enum Stage {
@@ -79,11 +99,11 @@ enum Stage {
     #[default]
     Idle,
     /// The workers decode the HUD's textures and build the rooms; the crews on the boat
-    /// come once its model is in (`crews` true when done).
+    /// build once its model is in; each part's results then go onto the GPU in steps.
     Working {
-        hud: Option<HudJob>,
-        rooms: Option<JoinHandle<PreparedRooms>>,
-        crews: bool,
+        hud: Part<HudJob>,
+        rooms: Part<JoinHandle<PreparedRooms>>,
+        crews: Part<JoinHandle<PreparedCrew>>,
     },
     /// All done.
     Done,
@@ -94,9 +114,33 @@ enum Stage {
 #[derive(Debug, Default)]
 pub struct Preload {
     stage: Stage,
+    /// The rooms' job when it started before the game ([`Preload::set_rooms`]).
+    early_rooms: Option<JoinHandle<PreparedRooms>>,
     started: Option<Instant>,
     /// Main-thread time spent (GPU uploads).
     spent: Duration,
+}
+
+/// The shortest main-thread step of the preload (its GPU uploads) in a loading frame, when
+/// the models' uploads took the frame's budget already. *Our choice*: a loading frame stays
+/// near 50 ms.
+pub const MIN_STEP: Duration = Duration::from_millis(8);
+
+/// Starts building the rooms of the boat of class `class` (`None` without a boat or
+/// thread) on a worker, from fresh caches: what [`Preload::start`] does with the game's
+/// (still empty) ones, started before the game is made ([`Preload::set_rooms`]).
+pub fn spawn_rooms(
+    roots: Vec<std::path::PathBuf>,
+    class: &str,
+) -> Option<JoinHandle<PreparedRooms>> {
+    if class.is_empty() {
+        return None;
+    }
+    let job = Interiors::default().prepare(roots, class);
+    spawn("preload rooms", move || {
+        let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
+        job()
+    })
 }
 
 /// Spawns `job` on a named worker thread (`None`, logged, if the thread cannot start).
@@ -112,6 +156,11 @@ fn spawn<T: Send + 'static>(
 }
 
 impl Preload {
+    /// The rooms' job started before the game ([`spawn_rooms`]), for [`Self::start`].
+    pub fn set_rooms(&mut self, job: Option<JoinHandle<PreparedRooms>>) {
+        self.early_rooms = job;
+    }
+
     /// Starts the workers (once): the HUD textures of the boat's stations decode and the
     /// boat's rooms build while the main thread loads the unit models.
     pub fn start(&mut self, p: Parts<'_>) {
@@ -128,33 +177,36 @@ impl Preload {
             let roots = roots.clone();
             let job = spawn("preload hud", move || {
                 let _tag = crate::memory::scope(crate::memory::Tag::HUD);
-                match Vfs::new(roots) {
+                match Vfs::shared(roots) {
                     Ok(vfs) => opensh_ui::assets::decode_textures(&vfs, &job_keys),
                     Err(e) => job_keys.iter().map(|_| Err(e.to_string())).collect(),
                 }
             })?;
             Some((keys, job))
         });
-        let rooms = (!class.is_empty())
-            .then(|| p.interiors.prepare(roots, &class))
-            .and_then(|job| {
-                spawn("preload rooms", move || {
-                    let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
-                    job()
+        let rooms = self.early_rooms.take().or_else(|| {
+            (!class.is_empty())
+                .then(|| p.interiors.prepare(roots, &class))
+                .and_then(|job| {
+                    spawn("preload rooms", move || {
+                        let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
+                        job()
+                    })
                 })
-            });
+        });
         self.stage = Stage::Working {
-            hud,
-            rooms,
-            crews: false,
+            hud: hud.map_or(Part::Done, Part::Building),
+            rooms: rooms.map_or(Part::Done, Part::Building),
+            crews: Part::Waiting,
         };
     }
 
-    /// Puts what the workers made on the GPU once they are done, a part per call;
-    /// `false` once everything is in (then it does nothing). Starts the workers first if
-    /// [`Self::start`] was not called. The last part (the crews on the boat) waits for
-    /// `models_ready` (the unit models in); until then a call only takes what is finished.
-    pub fn step(&mut self, mut p: Parts<'_>, models_ready: bool) -> bool {
+    /// Puts what the workers made on the GPU once they are done, a part of about
+    /// `budget` per call (at least one upload step); `false` once everything is in (then
+    /// it does nothing). Starts the workers first if [`Self::start`] was not called. The
+    /// last part (the crews on the boat) waits for `models_ready` (the unit models in);
+    /// until then a call only takes what is finished.
+    pub fn step(&mut self, mut p: Parts<'_>, models_ready: bool, budget: Duration) -> bool {
         if matches!(self.stage, Stage::Idle) {
             self.start(Parts {
                 renderer: p.renderer,
@@ -171,54 +223,112 @@ impl Preload {
         let Stage::Working { hud, rooms, crews } = &mut self.stage else {
             return false;
         };
-        if let Some((_, job)) = hud
+        if let Part::Building((_, job)) = hud
             && job.is_finished()
-            && let Some((keys, job)) = hud.take()
+            && let Part::Building((keys, job)) = std::mem::replace(hud, Part::Uploading)
         {
             let decoded = job.join().unwrap_or_else(|_| Vec::new());
-            if let Some(h) = p.hud {
-                let n = crate::bench::slow("preload: HUD upload", || {
-                    crate::memory::with_tag(crate::memory::Tag::HUD, || {
-                        h.finish_preload(p.renderer, keys, decoded)
-                    })
-                });
-                tracing::info!(
-                    "preload: {n} HUD textures in {:.0?} ({:.1} MB on the GPU)",
-                    self.started.map(|s| s.elapsed()).unwrap_or_default(),
-                    h.texture_bytes() as f64 / 1e6
-                );
-            }
-        } else if let Some(job) = rooms
-            && job.is_finished()
-            && let Some(job) = rooms.take()
-        {
-            match job.join() {
-                Ok(prepared) => {
-                    let n = crate::bench::slow("preload: rooms upload", || {
-                        crate::memory::with_tag(crate::memory::Tag::MODELS, || {
-                            p.interiors.add_prepared(p.renderer, prepared)
+            match p.hud {
+                Some(h) => {
+                    crate::bench::slow("preload: HUD textures and fonts", || {
+                        crate::memory::with_tag(crate::memory::Tag::HUD, || {
+                            h.add_preloaded(keys, decoded)
                         })
                     });
+                }
+                None => *hud = Part::Done,
+            }
+        } else if let Part::Uploading = hud {
+            let done = p.hud.as_deref_mut().is_none_or(|h| {
+                crate::bench::slow("preload: HUD upload step", || {
+                    crate::memory::with_tag(crate::memory::Tag::HUD, || {
+                        h.upload_step(p.renderer, budget)
+                    })
+                })
+            });
+            if done {
+                *hud = Part::Done;
+                if let Some(h) = p.hud {
                     tracing::info!(
-                        "preload: {n} interior rooms in {:.0?}",
-                        self.started.map(|s| s.elapsed()).unwrap_or_default()
+                        "preload: HUD textures in {:.0?} ({:.1} MB on the GPU)",
+                        self.started.map(|s| s.elapsed()).unwrap_or_default(),
+                        h.texture_bytes() as f64 / 1e6
                     );
                 }
-                Err(_) => tracing::warn!("preload: the room worker failed"),
+            }
+        } else if let Part::Building(job) = rooms
+            && job.is_finished()
+            && let Part::Building(job) = std::mem::replace(rooms, Part::Uploading)
+        {
+            match job.join() {
+                Ok(prepared) => p.interiors.begin_prepared(prepared),
+                Err(_) => {
+                    tracing::warn!("preload: the room worker failed");
+                    *rooms = Part::Done;
+                }
+            }
+        } else if let Part::Uploading = rooms {
+            let done = crate::bench::slow("preload: rooms upload step", || {
+                crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+                    p.interiors.upload_step(p.renderer, budget)
+                })
+            });
+            if done {
+                *rooms = Part::Done;
+                tracing::info!(
+                    "preload: {} interior rooms in {:.0?}",
+                    p.interiors.room_count(),
+                    self.started.map(|s| s.elapsed()).unwrap_or_default()
+                );
             }
         } else if !models_ready {
             // Nothing finished yet; the models' uploads go on meanwhile.
             return true;
-        } else if !*crews {
+        } else if let Part::Waiting = crews {
             // The bridge watch and gun crews (seen from the deck stations and outside), as
-            // soon as the boat's model is in (the workers may still be busy).
-            crate::bench::slow("preload: deck crews", || {
+            // soon as the boat's model is in (the workers may still be busy): built on a
+            // worker, then uploaded in steps.
+            let job = p
+                .boat
+                .and_then(|boat| p.crews.prepare_job(p.vfs.roots().to_vec(), p.world, boat));
+            *crews = match job.and_then(|job| {
+                spawn("preload crews", move || {
+                    let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
+                    job()
+                })
+            }) {
+                Some(job) => Part::Building(job),
+                None => {
+                    // No boat (or nothing to build): as before, on the spot.
+                    crate::bench::slow("preload: deck crews", || {
+                        crate::memory::with_tag(crate::memory::Tag::MODELS, || {
+                            p.crews.prepare(p.renderer, p.vfs, p.world, p.boat)
+                        })
+                    });
+                    Part::Done
+                }
+            };
+        } else if let Part::Building(job) = crews
+            && job.is_finished()
+            && let Part::Building(job) = std::mem::replace(crews, Part::Uploading)
+        {
+            match job.join() {
+                Ok(prepared) => p.crews.begin_prepared(prepared),
+                Err(_) => {
+                    tracing::warn!("preload: the crew worker failed");
+                    *crews = Part::Done;
+                }
+            }
+        } else if let Part::Uploading = crews {
+            let done = crate::bench::slow("preload: deck crews upload step", || {
                 crate::memory::with_tag(crate::memory::Tag::MODELS, || {
-                    p.crews.prepare(p.renderer, p.vfs, p.world, p.boat)
+                    p.crews.upload_step(p.renderer, budget)
                 })
             });
-            *crews = true;
-        } else if hud.is_none() && rooms.is_none() {
+            if done {
+                *crews = Part::Done;
+            }
+        } else if hud.done() && rooms.done() && crews.done() {
             crate::bench::slow("preload: secondary view", || {
                 p.renderer.prepare_secondary_view()
             });

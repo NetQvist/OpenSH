@@ -440,12 +440,19 @@ impl AssetCache {
         if let Some(s) = self.scenes.get(&key) {
             return Ok(s);
         }
-        let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::SCENES);
-        let data = vfs.read(path)?;
-        let scene = Arc::new(Scene::parse(&data).map_err(|source| AssetError::Format {
-            path: path.to_string(),
-            source,
-        })?);
+        // A file too large for this cache is shared between the caches (the workers',
+        // the rooms', the crews') instead of being parsed again by each.
+        let large = vfs
+            .entry(path)
+            .is_some_and(|e| e.size as usize > self.scenes.capacity() / LARGE_SCENE_SHARE);
+        if large {
+            static LARGE: crate::shared::Shared<Scene> = crate::shared::Shared::new();
+            let shared_key = format!("{}{key}", crate::textures::data_key(vfs));
+            let scene = LARGE.get_or_try(&shared_key, || parse_scene(vfs, path))?;
+            self.scenes.insert(key, scene.clone(), scene.heap_bytes());
+            return Ok(scene);
+        }
+        let scene = Arc::new(parse_scene(vfs, path)?);
         let bytes = scene.heap_bytes();
         self.scenes.insert(key, scene.clone(), bytes);
         Ok(scene)
@@ -562,6 +569,22 @@ impl AssetCache {
         self.scenes.len()
     }
 }
+
+/// Reads and parses the scene file at `path`.
+fn parse_scene(vfs: &Vfs, path: &str) -> Result<Scene, AssetError> {
+    let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::SCENES);
+    let data = vfs.read(path)?;
+    Scene::parse(&data).map_err(|source| AssetError::Format {
+        path: path.to_string(),
+        source,
+    })
+}
+
+/// A scene file over this share of a cache's scene cap (by file size; parsed it is about
+/// twice that) is shared between caches ([`crate::shared`]): such a file soon falls out of
+/// the cache, and every cache parsed it again (the materials sequence, 62 MB, 5–15 times a
+/// mission load). *Our choice.*
+const LARGE_SCENE_SHARE: usize = 4;
 
 /// State graphs are small files; bigger library files are not scanned for them.
 const GRAPH_FILE_MAX_BYTES: u64 = 256 << 10;

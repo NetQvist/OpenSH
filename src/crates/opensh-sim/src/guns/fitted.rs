@@ -81,10 +81,80 @@ pub fn fit_player(state: &mut SimState, id: UnitId, basic: &Ini, fit: &BoatFit) 
     n
 }
 
+/// Flak crew places of a fitted flak gun on position `pos`: one on a light flak position
+/// (`A01`, `A02`), two on a heavy one (`S01`..`S03`). *(guess, fitted to the crew screens of
+/// the eight stock boats in the observer's screenshots, 2026-12-15: IID, VIIB, VIIC 1941 with
+/// one `A` gun 1 place; IXC 1941 and XXI 1945 with two `A` guns 2; IXB 1941 with one `A` gun
+/// and a 3.7 cm on `S01` 3; IXD2 1943 with two `A` guns and a quadruple 2 cm on `S01` 4; the
+/// IIA without flak none. No data file gives a gun's crew.)*
+pub fn flak_places(pos: GunPos) -> u32 {
+    match pos {
+        GunPos::M01 => 0,
+        GunPos::A01 | GunPos::A02 => 1,
+        _ => 2,
+    }
+}
+
+/// The deck casing's and the flak's crew places of the boat's fit `fit` (`None` for a fit
+/// without guns: the class's places stay): the casing keeps the boat type's places
+/// (`deck_places`) when a deck gun is fitted, else none; the flak the sum of
+/// [`flak_places`] over the fitted flak guns (observed: the IIA without flak shows no flak
+/// places, the XXI's two twin guns two, a boat without a deck gun no casing box).
+pub fn gun_places(fit: &BoatFit, deck_places: u32) -> Option<(u32, u32)> {
+    if fit.guns.is_empty() {
+        return None;
+    }
+    let deck = if fit.guns.contains_key(&GunPos::M01) {
+        deck_places
+    } else {
+        0
+    };
+    let flak = fit.guns.keys().map(|&p| flak_places(p)).sum();
+    Some((deck, flak))
+}
+
+/// Sets the player's crew places at the guns (`id`'s crew) from the state's fit
+/// ([`gun_places`]; the casing's places from the boat type's crew layout).
+pub fn fit_crew_places(state: &mut SimState, id: UnitId) {
+    let Some(fit) = state.fit.clone() else {
+        return;
+    };
+    let Some(crew) = state.crew.get_mut(id) else {
+        return;
+    };
+    let full = crate::crew::data::BoatLayout::full(crew.layout.type_index);
+    let deck = full.capacity(crate::crew::Compartment::DeckGun);
+    if let Some((deck, flak)) = gun_places(&fit, deck) {
+        crew.set_gun_places(deck, flak);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use opensh_formats::ini::Comments;
+
+    #[test]
+    fn gun_places_follow_the_fit() {
+        let fit = |guns: &[(GunPos, u32)]| BoatFit {
+            guns: guns.iter().copied().collect(),
+            ..BoatFit::default()
+        };
+        // IXD2 1943: deck gun, two light flak and a quadruple on S01.
+        let ixd2 = fit(&[
+            (GunPos::M01, 0),
+            (GunPos::A01, 10),
+            (GunPos::A02, 10),
+            (GunPos::S01, 5),
+        ]);
+        assert_eq!(gun_places(&ixd2, 3), Some((3, 4)));
+        // XXI: two twins, no deck gun.
+        assert_eq!(
+            gun_places(&fit(&[(GunPos::A01, 9), (GunPos::A02, 9)]), 0),
+            Some((0, 2))
+        );
+        assert_eq!(gun_places(&BoatFit::default(), 3), None);
+    }
 
     #[test]
     fn mounts_by_position_and_index() {

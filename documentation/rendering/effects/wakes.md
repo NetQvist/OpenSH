@@ -186,13 +186,16 @@ has none:
   for a 190 m battleship; the data's own time where the hull has its strip,
   `wake::hull_strip_time`), so its length is speed × T: about one hull length at 5 kn,
   three at 15 kn for the boat, four for a merchant at 8 kn. Half width `(0.5 beam +
-  w_s·k(U))·(1 + 0.3 (1 − e^(−a/0.5T))) + 3 s₀ max(a/T − 1, 0) + w_sweep`
+  w_s·k(U))·(1 + 0.3 (1 − e^(−a/0.5T))) + 0.3 s₀ max(a/T − 1, 0) + w_sweep`
   (`wake::trail_half_width`; `w_s` the band's width at the speed there, `k(U) = (U / 4.1
   m/s)^0.45` within 0.7 … 1.8, `wake::trail_spread`: as wide as the band at the stern at
   8 kn, about 1.4 times as wide for the boat at 17 kn and 1.7 for the destroyer at 25 kn,
   *our fit* to the calm-sea views of the original measured beside our renders; widening by
-  30 % over its white life; the pale band spreading three start widths each side per strip
-  time; `w_sweep` below);
+  30 % over its white life; the pale band spreading 0.3 start widths (`s₀` in the data's
+  10 m units, `wake::PALE_SPREAD_PER_START`) each side per strip time, so the trail stays
+  within five beams each side over its life (`the_pale_band_stays_a_few_beams_wide`: the
+  wakes' bounds grow with it and every sea pixel inside them runs the trail loops);
+  `w_sweep` below);
   history samples not astern of the hull's centre now (a frame between two simulation steps
   given the newer position) are skipped, so the strip never starts beside the hull or ahead
   of the bow (`trail_never_starts_ahead_of_the_stern`); the turbulent wake, densest along
@@ -336,6 +339,20 @@ has none:
   beside the foam on the sea). Stateless (emission slots): a few hundred particles for the
   boat during a slam at 16 kn, none between. Not yet: the spray landing as foam on the
   deck and the sea (no state between frames).
+- *Cost per sea pixel* (`sample_wakes`; `WakeUniforms::reach`, `WakeUniforms::chunks`):
+  a wake's bounding circle spans its whole trail, so it can be hundreds of metres to
+  kilometres across, and round a convoy every sea pixel lies inside many of them. Inside
+  that circle the hull's own terms (the Kelvin waves, the hull foam and its flow noise)
+  run only within the circle round the bow that holds them (`reach.x`; none for a
+  torpedo's strip). The trail is cut into chunks of `wake::CHUNK_SEGMENTS` (8) segments,
+  each with the bounding circle of its points and their largest half width. The trail is
+  skipped when no chunk is within the foam's reach: past 1.1 (a hull's trail) or 2 (the
+  other kinds) of distance × ragged / half width there is nothing to draw, and `ragged` is
+  bounded below before the trail's noises are known. The nearest-segment search skips any
+  chunk no nearer than the best so far, and the foam loop skips chunks out of reach at
+  the pixel's own `ragged`. The picture is the same to the bit
+  (`trail_chunks_bound_their_segments`; headless stills of the fleet mission before and
+  after), at a fraction of the cost (`../frame-cost.md`, "Wake trails").
 - *Real data* (`opensh-viewer` `tests/it/real_wake.rs`, `real_wake_strips`, `#[ignore]`):
   wake strips in stock 97 (70 `.val`, strip times 5–120 s, median 30 s), OAE 304 (2–400 s,
   median 60 s), GWX 270 (2–120 s, median 60 s); every strip names foam frames; `foam01`

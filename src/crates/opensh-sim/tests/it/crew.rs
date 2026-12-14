@@ -99,6 +99,7 @@ fn layout() -> BoatLayout {
         type_index: 1,
         label: "VII".into(),
         capacity: [6, 2, 6, 10, 10, 15, 14, 7, 6, 3, 4, 9],
+        labels: Vec::new(),
     }
 }
 

@@ -123,6 +123,7 @@ pub(in crate::window) mod mission_reset_tests {
             game: None,
             mode: Mode::Menu,
             load: None,
+            load_hold: None,
             cursor: (0.0, 0.0),
             last_frame: None,
             frames: 0,

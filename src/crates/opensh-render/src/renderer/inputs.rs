@@ -94,6 +94,14 @@ impl Renderer {
         self.ships.refill(frame);
     }
 
+    /// Sets (or with `None` clears) the hull damage marks of every following frame (call
+    /// every frame; `documentation/rendering/hull-marks.md`): scorch and dirt splotches
+    /// on the hulls where they were hit, lit like the hull. A broken hull's halves are two
+    /// sets, each with its own pose and box.
+    pub fn set_hull_marks(&mut self, frame: Option<&crate::hull_marks::HullMarksFrame<'_>>) {
+        self.hull_marks.refill(frame);
+    }
+
     /// Sets (or with `None` clears) the gunfire and air combat of every following frame
     /// (call every frame; `documentation/rendering/gunfire.md`, "Gunfire and air combat"): muzzle
     /// flashes, tracers, splashes, flak bursts, falling stores, propeller discs, smoking

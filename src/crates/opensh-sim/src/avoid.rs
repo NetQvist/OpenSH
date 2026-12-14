@@ -418,7 +418,11 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
     for me in hulls.iter() {
         let i = me.id.index();
         let info = &state.units[i];
-        if info.player || info.docked || (me.submarine && info.kind != UnitKind::Submarine) {
+        if info.player
+            || info.docked
+            || (me.submarine && info.kind != UnitKind::Submarine)
+            || !state.detail.full(me.id)
+        {
             continue;
         }
         if state.ai.helmsman(me.id).is_none() && !state.asw.controls(me.id) {

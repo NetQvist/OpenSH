@@ -320,7 +320,7 @@ impl GameAudio {
             return Ok(None);
         }
         let start = std::time::Instant::now();
-        let files = Arc::new(Vfs::new(roots.iter().cloned()).context("opening data roots")?);
+        let files = Arc::new(Vfs::shared(roots.iter().cloned()).context("opening data roots")?);
         let dyn_files: Arc<dyn SoundFiles> = files.clone();
         let bank = match SoundBank::open(dyn_files) {
             Ok(b) => Arc::new(b),

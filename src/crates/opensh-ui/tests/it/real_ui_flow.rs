@@ -174,7 +174,7 @@ fn real_ui_flow_front_end() {
         assert!(launch.mission.path.to_ascii_lowercase().ends_with(".mis"));
         println!(
             "[{label}] {missions} missions; start: 1 mission, boat {:?}; realism Normal {realism_normal} %",
-            launch.boat.as_ref().map(|(c, y)| format!("{c} {y}"))
+            launch.boat.as_ref().map(|b| b.label())
         );
         r.back();
         r.back();

@@ -280,6 +280,9 @@ fn crew() -> CrewModel {
         boat: "U-2 TypeIIA".into(),
         hull_integrity: 1.0,
         boat_type: 0,
+        tower: None,
+        guns: Vec::new(),
+        labels: Vec::new(),
         compartments: vec![
             c("electric engines", 0.4, &[1, 1, 2]),
             c("diesel engines", 0.05, &[1, 1, 1, 2]),
@@ -1265,6 +1268,155 @@ fn real_ui_hud_periscope_lever() {
                 "[{label}] open"
             );
         }
+    });
+}
+
+/// The fire buttons (attack and observation periscopes, UZO, TDC) go down only while
+/// pressed (the observer, 2026-12-14: the attack periscope's went down under the mere
+/// pointer): hover draws the data's hover slot (2), not the pressed slot (3); a release
+/// on the button fires; dragged off it springs up and the release fires nothing.
+/// Close-ups of each look in `tools/local/firebtn/`.
+#[test]
+#[ignore]
+fn real_ui_hud_fire_button_down_only_when_pressed() {
+    use opensh_formats::menu::ItemKind;
+    par_runs(|mut run| {
+        let label = run.label;
+        let dir = data::repo_root().join("tools/local/firebtn");
+        std::fs::create_dir_all(&dir).expect("output folder");
+        let mut checked = 0;
+        for station in [
+            Station::AttackPeriscope,
+            Station::ObsPeriscope,
+            Station::Uzo,
+            Station::AttackMap,
+        ] {
+            let mut m = attack();
+            m.station = station;
+            run.hud.update(&run.ui, m.clone());
+            run.draw();
+            // The fire buttons drawn: `Torp launch` and the TDC `Fire` group's button.
+            let tree = &run.ui.tree;
+            let fire: Vec<_> = tree
+                .layout
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(n, it)| {
+                    let parent = tree.nodes[*n]
+                        .parent
+                        .and_then(|p| tree.layout.items[p].name.as_deref());
+                    // Buttons with a pressed cell (GWX's group also holds bare ones).
+                    it.kind == ItemKind::Button
+                        && it.materials.get(3).is_some_and(Option::is_some)
+                        && (it.name.as_deref() == Some("Torp launch") || parent == Some("Fire"))
+                })
+                .filter_map(|(_, it)| {
+                    let r = run.hud.item_rect(&run.ui, it.id)?;
+                    // On screen (GWX's TDC panel keeps its lever beyond the right edge
+                    // until slid in).
+                    let on_screen = r.w > 0.0
+                        && r.h > 0.0
+                        && r.x >= 0.0
+                        && r.y >= 0.0
+                        && r.right() <= W as f32
+                        && r.bottom() <= H as f32;
+                    on_screen.then(|| (it.clone(), r))
+                })
+                .collect();
+            for (item, r) in fire {
+                let mat = |i: usize| item.materials.get(i).cloned().flatten();
+                assert_ne!(
+                    mat(2),
+                    mat(3),
+                    "[{label}] {station:?}: hover cell = pressed cell"
+                );
+                // The source cell drawn at the button's rectangle.
+                let drawn = |run: &mut Run| {
+                    let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
+                    let src = list.cmds.iter().rev().find_map(|c| match c {
+                        opensh_ui::draw::DrawCmd::Image { src, dst, .. }
+                            if (dst.x - r.x).abs() < 1.0
+                                && (dst.y - r.y).abs() < 1.0
+                                && (dst.w - r.w).abs() < 1.0 =>
+                        {
+                            Some((src.x, src.y))
+                        }
+                        _ => None,
+                    });
+                    let img = raster::rasterize(&list, &run.ui.textures, W, H, [40, 60, 72, 255]);
+                    (src.expect("fire button drawn"), img)
+                };
+                let save = |img: &opensh_render::RgbaImage, look: &str| {
+                    let (x, y) = (r.x.max(0.0) as u32, r.y.max(0.0) as u32);
+                    let (w, h) = ((r.w as u32).min(W - x), (r.h as u32).min(H - y));
+                    let name = format!("{label}-{station:?}-{look}.png").to_ascii_lowercase();
+                    opensh_app::image_io::save_image(&dir.join(name), &crop(img, x, y, w, h))
+                        .expect("close-up");
+                };
+                let (cx, cy) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+                // Beside the button, three widths towards the screen's middle.
+                let side = if cx > W as f32 * 0.5 { -3.0 } else { 3.0 };
+                let away = (cx + side * r.w, cy);
+                run.input(Input::PointerMoved {
+                    x: away.0,
+                    y: away.1,
+                });
+                let (normal, img) = drawn(&mut run);
+                save(&img, "normal");
+                run.input(Input::PointerMoved { x: cx, y: cy });
+                let (hover, img) = drawn(&mut run);
+                save(&img, "hover");
+                run.input(Input::PointerDown { x: cx, y: cy });
+                let (down, img) = drawn(&mut run);
+                save(&img, "pressed");
+                assert_ne!(
+                    hover, down,
+                    "[{label}] {station:?}: hover draws the pressed cell"
+                );
+                assert_ne!(
+                    normal, down,
+                    "[{label}] {station:?}: pressed shows no change"
+                );
+                assert_eq!(
+                    hover == normal,
+                    mat(2) == mat(1),
+                    "[{label}] {station:?}: hover is the data's slot 2"
+                );
+                assert!(
+                    !run.take().contains(&HudCommand::Fire),
+                    "[{label}] {station:?}: a press alone fires"
+                );
+                run.input(Input::PointerUp { x: cx, y: cy });
+                assert!(
+                    run.take().contains(&HudCommand::Fire),
+                    "[{label}] {station:?}: release on the button fires"
+                );
+                assert_eq!(drawn(&mut run).0, hover, "[{label}] {station:?}: up again");
+                // Pressed, dragged off: up, and the release fires nothing.
+                run.input(Input::PointerDown { x: cx, y: cy });
+                run.input(Input::PointerMoved {
+                    x: away.0,
+                    y: away.1,
+                });
+                assert_eq!(
+                    drawn(&mut run).0,
+                    normal,
+                    "[{label}] {station:?}: dragged off"
+                );
+                run.input(Input::PointerUp {
+                    x: away.0,
+                    y: away.1,
+                });
+                assert!(
+                    !run.take().contains(&HudCommand::Fire),
+                    "[{label}] {station:?}: released off the button"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 2, "[{label}] fire buttons checked: {checked}");
+        println!("[{label}] {checked} fire buttons");
     });
 }
 

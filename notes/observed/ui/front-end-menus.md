@@ -157,6 +157,14 @@ Crew"), a realism percentage and a "Change Realism" action (the manual says it d
 how difficulty is set outside a career; this shows it). The boat list here shows three VIIC
 years (list contents presumably depend on the mission, our note).
 
+Later observations of the same page: an agent playing the original stock game (2026-12-12,
+test missions of July 1941 with a VIIC) saw the same window "VIIC (1939)", "VIIC (1940)",
+"VIIC (1941)" with the last chosen, and up and down arrows beside it; the observer (2026-12-15)
+reports that the XXI mission offers at least two XXI versions and some other boat. Our reading
+(`notes/content/rules/boats.md`, "The single missions' boat list"): the list is the same for
+every mission, the data's boat versions in each year they have a fit for, scrolled to the
+mission's boat in the mission year.
+
 ## Profiles, `19-23-36`
 - Porthole scene, profile text top left, orange "PROFILES" top right.
 - Left panel: "Profiles list" heading (y ~0.28) over a dark list box (x 0.09-0.36, y 0.30-0.56)

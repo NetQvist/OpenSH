@@ -464,10 +464,13 @@ impl Hud {
             .filter_map(|s| self.stations.get(s))
             .filter_map(|v| v.damage.as_ref())
             .collect();
+        // The crew page's seat portraits and the fitted tower's and guns' pictures.
         let portraits = if damage.is_empty() {
             Vec::new()
         } else {
-            pages::seat_portrait_paths()
+            let mut p = pages::seat_portrait_paths();
+            p.extend(crate::screens::career_desk::tower_picture_paths(&ui.vfs));
+            p
         };
         let extra = damage
             .into_iter()

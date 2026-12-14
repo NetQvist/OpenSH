@@ -41,8 +41,15 @@ pointer events to `UiState::pointer_moved/pressed/released` with `DrawList::plac
   state, is the lit `_1` picture). Squeezed into a square box they showed as thin ellipses.
 - Colours are plain `0xRRGGBBAA` numbers (`0xFF` = opaque black). Bitmaps are multiplied
   by `Color`; text by `Color` × the state colour (`StatesColors`, or `CmdStatesColors`
-  for interactive items). Buttons pick the material slot of their state (fallback slot 1,
-  then 0); bitmap arrays show slot `UiState::value`; check boxes/radios slot 0/1.
+  for interactive items). Buttons pick the material slot of their look
+  (`state::ButtonLook`): disabled 0, normal 1, selected 2, hovered 2 (else 3, the only
+  highlight of slot-3-only message-box bars), down 3 — down only while the pointer that
+  pressed the button is still on it, or while the game lights it (`set_lit`); dragged off
+  it springs up and the release clicks nothing; fallback slot 1, then 0. The push buttons
+  (periscope, UZO and TDC fire buttons, card tick/cross, cover and gramophone buttons)
+  repeat the normal cell in slot 2 and keep the pressed cell in slot 3; GWX's firing lever
+  has a hover cell of its own (safety tag lifted). Text keeps the state colours (hovered
+  text in the highlighted colour). Bitmap arrays show slot `UiState::value`; check boxes/radios slot 0/1.
 - Text: `Text` id → string; `|` breaks lines (markup after `|` not decoded); trailing
   blanks count; of `;`-separated alternatives (`Kts;knots`) the first is shown (our
   choice, open). `TextFlags`: bit 0 centre, bit 1 right, bit 2 vertical centre (Likely).

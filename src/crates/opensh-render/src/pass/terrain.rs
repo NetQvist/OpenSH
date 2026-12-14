@@ -21,8 +21,8 @@ use crate::ocean::MAP_RADIUS;
 use crate::renderer::FrameStats;
 use crate::scene::{ColorSpace, SceneError};
 use crate::terrain::{
-    MAX_LAYER_SIZE, MAX_TERRAIN_TYPES, TerrainFrame, TerrainLook, TerrainSettings, TerrainTileDesc,
-    grid_indices, skirt_vertices, texture_phase,
+    MAX_LAYER_SIZE, MAX_TERRAIN_TYPES, PreparedTerrainLook, TerrainFrame, TerrainLook,
+    TerrainSettings, TerrainTileDesc, grid_indices, skirt_vertices, texture_phase,
 };
 
 #[repr(C)]
@@ -175,10 +175,11 @@ impl TerrainPass {
             anisotropy_clamp: 16,
             ..Default::default()
         });
-        let look = TerrainLook::default();
+        let look = TerrainLook::default()
+            .prepare()
+            .expect("the default terrain look is valid");
         let (layers, uniforms_data) =
-            Self::build_look(device, queue, &layout, &uniforms, &sampler, &look)
-                .expect("the default terrain look is valid");
+            Self::build_look(device, queue, &layout, &uniforms, &sampler, &look);
         let mut pass = TerrainPass {
             layout,
             pipeline_layout,
@@ -237,20 +238,30 @@ impl TerrainPass {
         queue: &wgpu::Queue,
         look: &TerrainLook,
     ) -> Result<(), SceneError> {
+        self.set_prepared_look(device, queue, &look.prepare()?);
+        Ok(())
+    }
+
+    /// [`Self::set_look`] with the layers prepared already ([`TerrainLook::prepare`]).
+    pub fn set_prepared_look(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        prepared: &PreparedTerrainLook,
+    ) {
         let (layers, data) = Self::build_look(
             device,
             queue,
             &self.layout,
             &self.uniforms,
             &self.sampler,
-            look,
-        )?;
+            prepared,
+        );
         self.layers = layers;
         let params = self.look.params;
         self.look = data;
         self.look.params[..3].copy_from_slice(&params[..3]);
         self.write_uniforms(queue);
-        Ok(())
     }
 
     fn build_look(
@@ -259,24 +270,16 @@ impl TerrainPass {
         layout: &wgpu::BindGroupLayout,
         uniforms: &wgpu::Buffer,
         sampler: &wgpu::Sampler,
-        look: &TerrainLook,
-    ) -> Result<(Layers, TerrainUniforms), SceneError> {
-        look.validate()?;
-        let size = look
-            .layers
-            .iter()
-            .map(|t| t.width.max(t.height))
-            .max()
-            .unwrap_or(1)
-            .next_power_of_two()
-            .min(MAX_LAYER_SIZE);
+        prepared: &PreparedTerrainLook,
+    ) -> (Layers, TerrainUniforms) {
+        let (look, size) = (&prepared.look, prepared.size);
         let levels = mipmap::mip_count(size, size);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("terrain layers"),
             size: wgpu::Extent3d {
                 width: size,
                 height: size,
-                depth_or_array_layers: look.layers.len() as u32,
+                depth_or_array_layers: prepared.levels.len() as u32,
             },
             mip_level_count: levels,
             sample_count: 1,
@@ -286,23 +289,13 @@ impl TerrainPass {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        let mut detail_mean = 0.5f32;
-        for (layer, t) in look.layers.iter().enumerate() {
-            let pixels = crate::terrain::resample(t, size, size);
-            if Some(layer as u32) == look.detail {
-                // Mean of the detail texture in linear light: the shader divides by it, so
-                // the detail modulates the ground around its own brightness.
-                let sum: f32 = pixels
-                    .chunks_exact(4)
-                    .map(|p| (srgb(p[0]) + srgb(p[1]) + srgb(p[2])) / 3.0)
-                    .sum();
-                detail_mean = (sum / (size * size) as f32).max(1e-3);
-            }
-            let write = |level: u32, w: u32, h: u32, data: &[u8]| {
+        let detail_mean = prepared.detail_mean;
+        for (layer, chain) in prepared.levels.iter().enumerate() {
+            for (level, m) in chain.iter().enumerate() {
                 queue.write_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture: &texture,
-                        mip_level: level,
+                        mip_level: level as u32,
                         origin: wgpu::Origin3d {
                             x: 0,
                             y: 0,
@@ -310,25 +303,18 @@ impl TerrainPass {
                         },
                         aspect: wgpu::TextureAspect::All,
                     },
-                    data,
+                    &m.pixels,
                     wgpu::TexelCopyBufferLayout {
                         offset: 0,
-                        bytes_per_row: Some(w * 4),
-                        rows_per_image: Some(h),
+                        bytes_per_row: Some(m.width * 4),
+                        rows_per_image: Some(m.height),
                     },
                     wgpu::Extent3d {
-                        width: w,
-                        height: h,
+                        width: m.width,
+                        height: m.height,
                         depth_or_array_layers: 1,
                     },
                 );
-            };
-            write(0, size, size, &pixels);
-            for (i, m) in mipmap::generate(size, size, &pixels, ColorSpace::Srgb)
-                .iter()
-                .enumerate()
-            {
-                write(i as u32 + 1, m.width, m.height, &m.pixels);
             }
         }
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
@@ -375,7 +361,7 @@ impl TerrainPass {
             1.0 / detail_mean,
         ];
         u.params[3] = count as f32;
-        Ok((Layers { bind_group }, u))
+        (Layers { bind_group }, u)
     }
 
     /// Uploads (or replaces) a tile.
@@ -651,4 +637,52 @@ fn terrain_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+impl TerrainLook {
+    /// Validates the look, resamples its layers to their common size and makes their mip
+    /// chains: the CPU half of [`TerrainPass::set_look`], for any thread.
+    pub fn prepare(&self) -> Result<PreparedTerrainLook, SceneError> {
+        self.validate()?;
+        let size = self
+            .layers
+            .iter()
+            .map(|t| t.width.max(t.height))
+            .max()
+            .unwrap_or(1)
+            .next_power_of_two()
+            .min(MAX_LAYER_SIZE);
+        let mut detail_mean = 0.5f32;
+        let mut levels = Vec::with_capacity(self.layers.len());
+        for (layer, t) in self.layers.iter().enumerate() {
+            let pixels = crate::terrain::resample(t, size, size);
+            if Some(layer as u32) == self.detail {
+                // Mean of the detail texture in linear light: the shader divides by it, so
+                // the detail modulates the ground around its own brightness.
+                let sum: f32 = pixels
+                    .chunks_exact(4)
+                    .map(|p| (srgb(p[0]) + srgb(p[1]) + srgb(p[2])) / 3.0)
+                    .sum();
+                detail_mean = (sum / (size * size) as f32).max(1e-3);
+            }
+            let mips = mipmap::generate(size, size, &pixels, ColorSpace::Srgb);
+            let mut chain = vec![mipmap::MipLevel {
+                width: size,
+                height: size,
+                pixels,
+            }];
+            chain.extend(mips);
+            levels.push(chain);
+        }
+        Ok(PreparedTerrainLook {
+            look: TerrainLook {
+                layers: Vec::new(),
+                types: self.types.clone(),
+                ..*self
+            },
+            size,
+            levels,
+            detail_mean,
+        })
+    }
 }

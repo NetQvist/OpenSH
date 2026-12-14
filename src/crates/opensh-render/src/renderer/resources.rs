@@ -500,3 +500,89 @@ impl SkyTextures {
         }
     }
 }
+
+/// The hull damage marks' textures in the frame group (`hull_marks`): the mask and dirt
+/// arrays (one transparent layer each without data) and their repeat sampler.
+#[derive(Debug)]
+pub(crate) struct MarkTextures {
+    pub masks: wgpu::TextureView,
+    pub dirt: wgpu::TextureView,
+    pub sampler: wgpu::Sampler,
+}
+
+impl MarkTextures {
+    pub fn new(ctx: &GpuContext, masks: &[TextureData], dirt: &[TextureData]) -> Self {
+        Self {
+            masks: upload_mark_array(ctx, "hull mark masks", masks),
+            dirt: upload_mark_array(ctx, "hull mark dirt", dirt),
+            sampler: create_sampler(&ctx.device, wgpu::AddressMode::Repeat, 4),
+        }
+    }
+}
+
+/// One mark texture array with its mips (colour averaged in linear light, alpha on its
+/// own: the alpha is the mark's strength, not a cut-out).
+fn upload_mark_array(ctx: &GpuContext, label: &str, textures: &[TextureData]) -> wgpu::TextureView {
+    let (edge, layers, color_space) = crate::hull_marks::array_layers(textures);
+    let format = match color_space {
+        ColorSpace::Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
+        ColorSpace::Linear => wgpu::TextureFormat::Rgba8Unorm,
+    };
+    let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: edge,
+            height: edge,
+            depth_or_array_layers: layers.len() as u32,
+        },
+        mip_level_count: mipmap::mip_count(edge, edge),
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    for (layer, pixels) in layers.iter().enumerate() {
+        let mips = mipmap::generate_with(
+            edge,
+            edge,
+            pixels,
+            color_space,
+            mipmap::AlphaUse::Independent,
+        );
+        let levels = std::iter::once((edge, edge, pixels.as_slice())).chain(
+            mips.iter()
+                .map(|m| (m.width, m.height, m.pixels.as_slice())),
+        );
+        for (level, (w, h, data)) in levels.enumerate() {
+            ctx.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer as u32,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * 4),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    })
+}

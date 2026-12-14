@@ -166,6 +166,21 @@ impl Default for TerrainLook {
     }
 }
 
+/// A [`TerrainLook`] with its layers resampled to their common size and their mip chains
+/// made ([`TerrainLook::prepare`], any thread): the CPU half of
+/// [`crate::Renderer::set_terrain_look`], which made the loading screen wait.
+#[derive(Debug, Clone)]
+pub struct PreparedTerrainLook {
+    /// The look without its layers' pixels.
+    pub(crate) look: TerrainLook,
+    /// The layers' common size (square).
+    pub(crate) size: u32,
+    /// Per layer: level 0 and its mips (width, height, RGBA8 pixels).
+    pub(crate) levels: Vec<Vec<crate::mipmap::MipLevel>>,
+    /// Mean of the detail layer in linear light (0.5 without one).
+    pub(crate) detail_mean: f32,
+}
+
 impl TerrainLook {
     /// Checks the layer references and textures.
     pub fn validate(&self) -> Result<(), SceneError> {

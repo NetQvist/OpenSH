@@ -86,6 +86,7 @@ pub fn front_end_data(vfs: &Vfs, lang: &str) -> FrontEndData {
         settings,
         realism,
         missions: list_single_missions(vfs, lang),
+        boats: opensh_ui::missions::list_boats(vfs),
         game_running: false,
         mission_summary: None,
         detected: false,

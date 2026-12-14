@@ -279,6 +279,7 @@ mod tests {
             type_index: 0,
             label: "test".into(),
             capacity: [4; COMPARTMENTS],
+            labels: Vec::new(),
         };
         let mut c = Crew::new(CrewRules::default(), layout, Vec::new());
         for i in 0..men {

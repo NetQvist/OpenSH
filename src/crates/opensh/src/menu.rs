@@ -28,7 +28,7 @@ use opensh_ui::state::Key;
 use opensh_ui::tree::CanvasPolicy;
 use opensh_vfs::Vfs;
 
-use crate::session::{Loaded, load_scenario};
+use crate::session::{Loaded, load_scenario_as};
 
 /// The realism presets and weights of the data (`GameplaySettings.cfg`; stock values when
 /// the file is missing) for the menus.
@@ -47,23 +47,22 @@ pub fn realism_model(vfs: &Vfs) -> RealismModel {
     }
 }
 
-/// The scenario a menu launch starts: the mission file with the chosen realism switches.
-/// The boat list offers the mission's own class (in configuration years); the year is
-/// not applied yet (the simulation fits the boat for the mission year), so a different
-/// year is only logged.
+/// The scenario a menu launch starts: the mission file with the chosen boat in place of
+/// the mission's (`session::load_scenario_as`) and the chosen realism switches.
 pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loaded> {
-    let mut scenario = load_scenario(vfs, Some(&launch.mission.path), "slice", seed)?;
+    if let Some(b) = &launch.boat {
+        tracing::info!("mission {}: boat {} chosen", launch.mission.name, b.label());
+    }
+    let mut scenario = load_scenario_as(
+        vfs,
+        Some(&launch.mission.path),
+        "slice",
+        seed,
+        launch.boat.as_ref(),
+    )?;
     scenario
         .state
         .set_realism(Realism::from_flags(launch.realism));
-    if let Some((class, year)) = &launch.boat
-        && *year != launch.mission.date.0
-    {
-        tracing::info!(
-            "boat {class} ({year}) chosen; fitted for the mission year {} (boat years not applied yet)",
-            launch.mission.date.0
-        );
-    }
     Ok(Loaded {
         scenario,
         own_weather: true,
@@ -270,7 +269,7 @@ impl Launch {
     pub fn mission_path(&self) -> Option<&str> {
         match self {
             Launch::Mission(l) => Some(&l.mission.path),
-            Launch::Saved(_, crate::saves::Source::Mission(p)) => Some(p),
+            Launch::Saved(_, crate::saves::Source::Mission(p, _)) => Some(p),
             Launch::Career(_) | Launch::Saved(..) => None,
         }
     }
@@ -307,7 +306,7 @@ impl Launch {
     pub fn picture(&self, vfs: &Vfs) -> Option<String> {
         match self {
             Launch::Mission(l) => crate::loading::picture_for(vfs, Some(&l.mission.path)),
-            Launch::Saved(_, crate::saves::Source::Mission(p)) => {
+            Launch::Saved(_, crate::saves::Source::Mission(p, _)) => {
                 crate::loading::picture_for(vfs, Some(p))
             }
             Launch::Career(_) | Launch::Saved(..) => {
@@ -369,7 +368,7 @@ impl FrontEnd {
         realism: RealismModel,
         game_running: bool,
     ) -> Result<FrontEnd> {
-        let vfs = Vfs::new(roots.iter().cloned()).context("opening data roots")?;
+        let vfs = Vfs::shared(roots.iter().cloned()).context("opening data roots")?;
         // The window sets the careers folder from its settings path; scripted runs and
         // tests get one only from `OPENSH_CONFIG` (never the user's own folder by default).
         if careers_dir().is_none() && std::env::var_os("OPENSH_CONFIG").is_some() {
@@ -381,6 +380,7 @@ impl FrontEnd {
         }
         let lang = settings.languages.text.clone();
         let missions = list_single_missions(&vfs, &lang);
+        let boats = opensh_ui::missions::list_boats(&vfs);
         tracing::info!(
             "front end: {} single missions, realism {} %",
             missions.len(),
@@ -390,6 +390,7 @@ impl FrontEnd {
         let data = FrontEndData {
             settings,
             realism,
+            boats,
             missions,
             game_running,
             mission_summary: None,

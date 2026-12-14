@@ -171,8 +171,8 @@ impl UnitCatalog {
     pub fn combat_libraries(&self, vfs: &Vfs) -> CombatLibraries {
         self.combat
             .get_or_init(|| {
-                let guns = std::sync::Arc::new(crate::guns::GunLibrary::load(vfs));
-                let air = std::sync::Arc::new(crate::air::AirLibrary::load(vfs, &guns));
+                let guns = crate::guns::GunLibrary::shared(vfs);
+                let air = crate::air::AirLibrary::shared(vfs, &guns);
                 (guns, air)
             })
             .clone()

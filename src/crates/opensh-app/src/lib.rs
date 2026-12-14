@@ -2,6 +2,7 @@
 //! game and the viewer do not each carry a copy.
 //!
 //! - [`logging`]: `tracing` subscriber setup.
+//! - [`drag_look`]: mouse-look drags with the cursor hidden and held at the drag's start.
 //! - [`data`]: opening the data roots and mod layers (`--data`/`OPENSH_DATA`,
 //!   `--mod`/`OPENSH_MODS`).
 //! - [`profile`]: which data set it is (stock, OAE, GWX, unknown), and OpenSH's per-profile
@@ -24,6 +25,7 @@ pub mod clouds;
 pub mod coast;
 pub mod combat_sprites;
 pub mod data;
+pub mod drag_look;
 pub mod foam;
 pub mod funnel_smoke;
 pub mod harbour;
@@ -42,5 +44,6 @@ pub mod sinking;
 pub mod sky_data;
 pub mod splash;
 pub mod textures;
+pub mod visual_damage;
 pub mod wake_strip;
 pub mod worker;

@@ -7,6 +7,7 @@ mod gpu_combat;
 mod gpu_cull;
 mod gpu_effects;
 mod gpu_graphics;
+mod gpu_hull_marks;
 mod gpu_hull_water;
 mod gpu_ocean_blend;
 mod gpu_ocean_scale;

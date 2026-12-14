@@ -77,6 +77,7 @@ fn crew() -> Crew {
         type_index: 1,
         label: "VII".into(),
         capacity: SLOTS,
+        labels: Vec::new(),
     };
     Crew::new(r, layout, roster)
 }

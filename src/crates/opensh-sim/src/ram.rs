@@ -296,7 +296,12 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             _ => continue,
         };
         let max_speed = rammer.max_speed;
-        if !info.alive || info.player || info.docked || state.ai.helmsman(me).is_none() {
+        if !info.alive
+            || info.player
+            || info.docked
+            || state.ai.helmsman(me).is_none()
+            || !state.detail.full(me)
+        {
             state.ram.targets[i] = None;
             state.ram.opening[i] = false;
             continue;

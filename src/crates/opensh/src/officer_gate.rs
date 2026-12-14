@@ -221,6 +221,7 @@ mod tests {
             ashore: 0,
             refusal: None,
             away: away.to_vec(),
+            labels: Vec::new(),
         })
     }
 

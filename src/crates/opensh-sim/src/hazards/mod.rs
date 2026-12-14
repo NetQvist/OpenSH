@@ -350,6 +350,14 @@ impl HazardState {
         &self.fields
     }
 
+    /// True when `c` (mission frame x, z) lies within `reach` metres of the bounds of a
+    /// field in place at `seconds` (`detail`).
+    pub fn near_field(&self, c: DVec2, seconds: f64, reach: f64) -> bool {
+        self.fields.iter().any(|f| {
+            f.active_at(seconds) && !f.points.is_empty() && bounds_near(Some(f.bounds()), c, reach)
+        })
+    }
+
     /// The lifeboats and men in the water.
     pub fn survivors(&self) -> &[Survivor] {
         &self.survivors
@@ -622,6 +630,8 @@ fn pair_fields(state: &SimState, s: &mut HazardScratch) {
     s.hulls.extend(
         state
             .ids()
+            // Out of play (`detail`) a ship is stopped or clear of every field.
+            .filter(|&id| state.detail.full(id))
             .filter_map(|id| unit_hull(state, id).map(|h| (id, h))),
     );
     s.index.rebuild(

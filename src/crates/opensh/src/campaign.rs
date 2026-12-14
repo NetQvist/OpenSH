@@ -745,6 +745,11 @@ pub fn patrol_scenario_with(
     crate::hazards::add_campaign_fields(&mut scenario.state, &campaign, start.time);
     if let Some((data, o)) = career {
         outfit::equip_player(vfs, data, &mut scenario.state, o);
+    } else if let Ok(bytes) = vfs.read("data/Cfg/Basic.cfg") {
+        // Without a career the class's fit of the year (tower, guns, the crew screen's
+        // tower and gun places), as a single mission's chosen boat.
+        let basic = opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline);
+        opensh_sim::mission::fit_class_boat(&mut scenario.state, &basic, year);
     }
     scenario.state.weather = Some(
         opensh_sim::weather::DynamicWeather::new(
@@ -760,7 +765,7 @@ pub fn patrol_scenario_with(
     let mut streamer = PatrolStreamer {
         campaign: Arc::clone(&campaign_arc),
         streamer: Streamer::new(start.radius_m, seed),
-        vfs: Vfs::new(vfs.roots().iter().cloned()).context("opening data roots")?,
+        vfs: Vfs::shared(vfs.roots().iter().cloned()).context("opening data roots")?,
         catalog,
         start: start.clone(),
         next_update: 0.0,

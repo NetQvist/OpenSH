@@ -35,6 +35,9 @@ pub(in crate::window) enum Load {
     Reading(mpsc::Receiver<Result<Loaded>>, bool),
     /// The scenario is ready (direct starts).
     Ready(Box<Loaded>),
+    /// What the game needs besides the scenario is made on workers
+    /// (`super::lifecycle::Prelude`).
+    Making(Box<Loaded>, Box<super::lifecycle::Prelude>),
     /// `Shell::game` loads its models.
     Models,
 }
@@ -58,6 +61,9 @@ pub(in crate::window) struct Shell {
     pub(in crate::window) game: Option<Game>,
     pub(in crate::window) mode: Mode,
     pub(in crate::window) load: Option<Load>,
+    /// Keeps the data shared between the load's workers until the load ends
+    /// (`opensh_assets::shared`).
+    pub(in crate::window) load_hold: Option<opensh_assets::shared::Hold>,
     pub(in crate::window) cursor: (f32, f32),
     pub(in crate::window) last_frame: Option<Instant>,
     pub(in crate::window) frames: u32,
@@ -149,11 +155,16 @@ impl Shell {
 
     /// Shows the main menu (with GO TO GAME over a running game) and plays the menu track.
     pub(in crate::window) fn open_menu(&mut self) -> Result<()> {
+        // A load abandoned for the menus keeps no shared data.
+        self.load_hold = None;
         let running = self.game.is_some();
         let summary = self.game.as_ref().and_then(Game::mission_summary);
         let detected = self.game.as_ref().is_some_and(|g| g.detected);
         if let Some(g) = self.game.as_mut() {
             g.pause_for_menu();
+            if let Some(r) = self.running.as_ref() {
+                g.input.look.apply(&r.window);
+            }
         }
         if running && self.source.is_some() {
             // The original's pause page over a game that can be saved; its Exit Patrol
@@ -182,6 +193,9 @@ impl Shell {
     ) -> Result<()> {
         if let Some(g) = self.game.as_mut() {
             g.pause_for_menu();
+            if let Some(r) = self.running.as_ref() {
+                g.input.look.apply(&r.window);
+            }
         }
         self.front()?.debrief(model);
         if let Some(s) = self.sound.as_mut() {
@@ -217,9 +231,14 @@ impl Shell {
     /// of a mission comes through here (Exit To Menu, the boat lost, another mission
     /// started, the career patrol over, a failed load).
     pub(in crate::window) fn leave_game(&mut self) {
-        let Some(g) = self.game.take() else {
+        let Some(mut g) = self.game.take() else {
             return;
         };
+        // A drag held to the end gives the cursor back.
+        g.input.end_drag();
+        if let Some(r) = self.running.as_ref() {
+            g.input.look.apply(&r.window);
+        }
         self.spare_hud = g.release(&mut self.renderer).or(self.spare_hud.take());
         if let Some(s) = self.sound.as_mut() {
             s.stop_mission();
@@ -234,7 +253,7 @@ impl Shell {
                 .ok()
                 .map(crate::saves::Source::Campaign)
         } else if let Some(m) = &a.mission {
-            Some(crate::saves::Source::Mission(m.clone()))
+            Some(crate::saves::Source::Mission(m.clone(), None))
         } else {
             Some(crate::saves::Source::Builtin(a.builtin().to_string()))
         }
@@ -542,6 +561,7 @@ impl Shell {
                 if let Some(port) = game.board.as_mut().and_then(|b| b.take_dock_prompt()) {
                     let model = game.mission_summary().unwrap_or_default();
                     game.pause_for_menu();
+                    game.input.look.apply(&run.window);
                     self.front()?.dock_prompt(model, &port);
                     if let Some(s) = self.sound.as_mut() {
                         s.enter_menu();
@@ -707,6 +727,9 @@ impl ApplicationHandler for Shell {
                 e @ (WindowEvent::ModifiersChanged(_) | WindowEvent::Focused(_)) => {
                     if let Some(g) = self.game.as_mut() {
                         g.window_event(e, None);
+                        if let Some(r) = self.running.as_ref() {
+                            g.input.look.apply(&r.window);
+                        }
                     }
                 }
                 _ => {}
@@ -716,6 +739,13 @@ impl ApplicationHandler for Shell {
                     return;
                 };
                 let signal = game.window_event(event, self.sound.as_mut());
+                // The menu, a load or the debriefing ends a drag (the cursor shown again).
+                if signal != GameSignal::None {
+                    game.input.end_drag();
+                }
+                if let Some(r) = self.running.as_ref() {
+                    game.input.look.apply(&r.window);
+                }
                 // A map tool's picture stands in for the cursor (back for the menu).
                 let cursor = if signal == GameSignal::Menu {
                     game.map.reset_cursor();
@@ -759,6 +789,22 @@ impl ApplicationHandler for Shell {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn device_event(
+        &mut self,
+        _: &ActiveEventLoop,
+        _: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        // Raw mouse motion turns the view of a held drag (`opensh_app::drag_look`).
+        if let winit::event::DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+            && self.mode == Mode::Game
+            && let (Some(game), Some(r)) = (self.game.as_mut(), self.running.as_ref())
+        {
+            game.raw_motion(dx, dy);
+            game.input.look.apply(&r.window);
         }
     }
 
@@ -890,6 +936,7 @@ pub fn run(args: &Args) -> Result<()> {
         game: None,
         mode: if in_menu { Mode::Menu } else { Mode::Loading },
         load: None,
+        load_hold: None,
         cursor: (0.0, 0.0),
         last_frame: None,
         frames: 0,

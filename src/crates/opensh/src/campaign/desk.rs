@@ -64,7 +64,7 @@ impl GameDesk {
     pub fn new(vfs: &Vfs) -> anyhow::Result<GameDesk> {
         let profile = super::career::save_profile(vfs);
         Ok(GameDesk {
-            vfs: Vfs::new(vfs.roots().iter().cloned())?,
+            vfs: Vfs::shared(vfs.roots().iter().cloned())?,
             profile,
             data: Mutex::new(None),
         })

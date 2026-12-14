@@ -354,7 +354,7 @@ fn wash_motion(s: &ScrewVisual, a: f32) -> (f32, f32) {
 /// The data's propeller wash ([`PropWash`]) of one screw: each bitmap's particles born on
 /// the disc at its rate × the throttle (each kept by its own random number, so the lattice
 /// of births stays put while the throttle changes), left in the water where they were born
-/// (the data's `InertiaCoef` 0), pushed aft and swirled by the wash (ours), rising by the
+/// (the data's `InertiaCoef` 0), swirled by the wash but not pushed aft (ours), rising by the
 /// bitmap's velocity and buoyancy, sized, faded and tinted over their life as the data
 /// says, gone at the surface.
 fn data_bubbles(
@@ -387,15 +387,16 @@ fn data_bubbles(
                 continue;
             }
             let t = a / life;
-            let (push, phi) = wash_motion(s, a);
+            // Only the swirl of the procedural wash: no push aft, the data's bitmaps move by
+            // their velocity and weight alone (pushed by the jet they streamed out into a
+            // long, sparse cone of single sprites, the original's cloud stays close behind
+            // the screw).
+            let (_, phi) = wash_motion(s, a);
             let theta = TAU * r(2) + phi;
             // Born anywhere on the disc; the jet widens as it slows (ours).
             let rho = s.radius * (r(3).sqrt() + 0.3 * a.sqrt());
             let rise = b.velocity * a + Vec3::Y * 0.5 * accel * a * a;
-            let pos = s.hub - s.velocity * a
-                + w * push
-                + (e1 * theta.cos() + e2 * theta.sin()) * rho
-                + rise;
+            let pos = s.hub - s.velocity * a + (e1 * theta.cos() + e2 * theta.sin()) * rho + rise;
             if pos.y > level - 0.15 {
                 continue;
             }
@@ -672,6 +673,34 @@ mod tests {
             let layers: Vec<SpriteLayer> = g.iter().map(|p| p.layer).collect();
             assert!(layers.contains(&SpriteLayer::WashA) && layers.contains(&SpriteLayer::WashB));
         }
+    }
+
+    #[test]
+    fn data_wash_stays_close_behind_the_screw() {
+        // A screw turning hard on a boat at rest: no jet push, so the cloud is the disc,
+        // its widening and the bubbles' rise (the data's bitmaps carry no aft velocity).
+        let s = ScrewVisual {
+            velocity: Vec3::ZERO,
+            throttle: 1.0,
+            load: 1.0,
+            ..screw(12.0, 400.0)
+        };
+        let d = derive(&data_state(vec![s], 30.0), 1.0, Vec3::ZERO, &flat);
+        let g = &d.groups[0];
+        assert!(g.len() > 40, "{}", g.len());
+        for p in g {
+            let off = p.pos - s.hub;
+            assert!(off.z.abs() < 1e-3, "not pushed aft: {off}");
+            assert!(Vec2::new(off.x, off.z).length() < 1.5 * s.radius, "{off}");
+        }
+        // Under way the cloud trails by the boat's speed over the life only.
+        let moving = ScrewVisual {
+            velocity: Vec3::new(0.0, 0.0, -3.5),
+            ..s
+        };
+        let d = derive(&data_state(vec![moving], 30.0), 1.0, Vec3::ZERO, &flat);
+        let far = d.groups[0].iter().map(|p| p.pos.z).fold(f32::MIN, f32::max);
+        assert!(far < 3.5 * 2.02 + 0.1, "{far}");
     }
 
     #[test]

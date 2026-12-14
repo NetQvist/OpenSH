@@ -41,8 +41,28 @@ struct Compartment {
     /// Every portrait seat of the box, left to right (the leader's; the command room's
     /// CE, NO and WP posts).
     seats: Vec<ItemId>,
+    /// The seats' layout rects (canvas), as [`Compartment::seats`].
+    seat_rects: Vec<Rect>,
     /// The places the layout lays out in the box (crew figures), in reading order.
     places: Vec<ItemId>,
+    /// The places' layout rects (canvas), as [`Compartment::places`].
+    place_rects: Vec<Rect>,
+    /// The box's other items with their layout rects (labels, icons).
+    inner: Vec<(ItemId, Rect)>,
+}
+
+/// The figure grid of a lower-row box the engine sizes (canvas px from the box's top left,
+/// read from the layout's places: `bind::grid`).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Grid {
+    /// The first row's first place (right of the leader seat).
+    first: f32,
+    /// The later rows' first place.
+    rest: f32,
+    /// Step between places in a row.
+    step: f32,
+    /// The rows' tops.
+    rows: Vec<f32>,
 }
 
 /// Where a compartment box goes for a crew model (canvas).
@@ -53,7 +73,56 @@ struct BoxPlace {
     /// Placed by the engine (the layout's own places do not fit): its items move with
     /// it and its figures flow in rows.
     moved: bool,
+    /// Moved with the layout's own places kept, moved with the box (the command room's
+    /// posts, the radio room's operators).
+    shift: bool,
 }
+
+/// The lower row's boxes per boat type (0 Type II, 1 VII, 2 IX; by title string: canvas x
+/// and width), as on the original's crew screens of the eight stock boats (the observer,
+/// 2026-12-15: IIA and IID alike, VIIB and VIIC, IXB, IXC and IXD2). Not in the data: the
+/// layout holds one arrangement, the Type XXI's (type 3 keeps it). The boxes' heights
+/// follow the rows their places need ([`Crew::boxes`]).
+const ROW_SPANS: [&[(u32, f32, f32)]; 3] = [
+    &[
+        (249, 181.0, 97.0),
+        (248, 280.0, 97.0),
+        (252, 379.0, 97.0),
+        (247, 478.0, 124.0),
+        (246, 604.0, 80.0),
+        (251, 686.0, 169.0),
+        (250, 857.0, 133.0),
+    ],
+    &[
+        (253, 56.0, 113.0),
+        (249, 171.0, 111.0),
+        (248, 284.0, 113.0),
+        (252, 399.0, 113.0),
+        (247, 514.0, 124.0),
+        (246, 640.0, 80.0),
+        (251, 722.0, 133.0),
+        (250, 857.0, 133.0),
+    ],
+    &[
+        (253, 55.0, 113.0),
+        (249, 170.0, 109.0),
+        (248, 281.0, 111.0),
+        (252, 394.0, 147.0),
+        (247, 543.0, 114.0),
+        (246, 659.0, 61.0),
+        (251, 722.0, 133.0),
+        (250, 857.0, 133.0),
+    ],
+];
+/// The fit (tower, guns) and its pictures (`Crew::show_tower`).
+type TowerCache = (
+    (Option<u32>, Vec<(String, u32)>),
+    Vec<Option<crate::screens::career_desk::TowerPicture>>,
+);
+
+/// Margin kept between a moved item and its box's right edge (canvas px; the layout's
+/// command-room posts end 6 px inside).
+const BOX_INNER_MARGIN: f32 = 6.0;
 
 /// Title strings of the stern compartments sharing the lower row's left part with the
 /// stern torpedo room (diesel, electric, stern quarters), of the stern torpedo room and of
@@ -118,6 +187,21 @@ fn is_officer(look: usize) -> bool {
     look < LOOK_EMPTY && look & 2 == 0
 }
 
+/// Item rect `r` of a box laid out at `from`, moved into the box at `to`: the same offset
+/// from the top left, the horizontal offset shrunk with a narrower box and kept
+/// [`BOX_INNER_MARGIN`] inside its right edge.
+fn map_into(r: Rect, from: Rect, to: Rect) -> Rect {
+    let scale = if to.w < from.w && from.w > 0.0 {
+        to.w / from.w
+    } else {
+        1.0
+    };
+    let x = (to.x + (r.x - from.x) * scale)
+        .min(to.right() - BOX_INNER_MARGIN - r.w)
+        .max(to.x + 1.0);
+    Rect::new(x, to.y + r.y - from.y, r.w, r.h)
+}
+
 /// Height of a progress bar the layout parks at zero size (the other bars' 8 px).
 const BAR_HEIGHT: f32 = 8.0;
 
@@ -166,6 +250,13 @@ pub(crate) struct Crew {
     /// ([`hull_ring_colour`]).
     ring: Option<ItemId>,
     cutaway: Option<ItemId>,
+    /// The figure grid of the boxes the engine sizes (`None`: the fixed steps).
+    grid: Option<Grid>,
+    /// The pictures of the fitted tower and its guns (the tower first, then the gun
+    /// positions in `career_desk::gun_pictures` order).
+    tower_items: Vec<ItemId>,
+    /// The pictures of the last fit shown (tower, guns) for [`Crew::show_tower`].
+    tower_cache: std::cell::RefCell<Option<TowerCache>>,
     /// The page's dark panels (`bb00` swatches: boxes, the team's panel, the panels
     /// below the row) with their picture, stretched over the item.
     swatches: Vec<(ItemId, String)>,
@@ -215,6 +306,7 @@ impl Crew {
                     return Some(BoxPlace {
                         frame: fr,
                         moved: false,
+                        shift: false,
                     });
                 }
                 if fr.h >= 100.0 {
@@ -225,9 +317,14 @@ impl Crew {
                 Some(BoxPlace {
                     frame: Rect::new(fr.x, fr.y, GUN_BOX_MARGIN + FIGURE_STEP * n as f32, fr.h),
                     moved: true,
+                    shift: false,
                 })
             })
             .collect();
+        if let Some(spans) = ROW_SPANS.get(crew.boat_type) {
+            self.row_spans(crew, spans, &mut out);
+            return out;
+        }
         let find = |text: u32| self.compartments.iter().position(|c| c.text == text);
         let (Some(st), Some(cmd)) = (find(STERN_TORPEDO), find(COMMAND_ROOM)) else {
             return out;
@@ -258,7 +355,97 @@ impl Crew {
             out[i] = Some(BoxPlace {
                 frame: Rect::new(fr.x + j as f32 * (w + BOX_GAP), row.y, w, row.h),
                 moved: true,
+                shift: false,
             });
+        }
+        out
+    }
+
+    /// Lays the lower row out as `spans` gives (title string, x, width) for the boat's
+    /// type: a box with a leader seat and its figures in rows is as tall as its rows need
+    /// (the layout's short or tall box), the command room and the radio room keep their
+    /// height and move their own places with them.
+    fn row_spans(&self, crew: &CrewModel, spans: &[(u32, f32, f32)], out: &mut [Option<BoxPlace>]) {
+        let row: Vec<Rect> = self
+            .compartments
+            .iter()
+            .filter_map(|c| c.frame.map(|f| f.1))
+            .filter(|f| f.w >= 1.0 && f.h >= 100.0)
+            .collect();
+        let Some(top) = row.iter().map(|f| f.y).min_by(f32::total_cmp) else {
+            return;
+        };
+        let short = row.iter().map(|f| f.h).fold(f32::MAX, f32::min);
+        let tall = row.iter().map(|f| f.h).fold(0.0, f32::max);
+        for (i, c) in self.compartments.iter().enumerate() {
+            let Some(&(_, x, w)) = spans.iter().find(|s| s.0 == c.text) else {
+                // A lower-row box the type does not show.
+                if c.frame.is_some_and(|f| f.1.h >= 100.0) {
+                    out[i] = None;
+                }
+                continue;
+            };
+            let Some(m) = Self::model_of(crew, c).map(|k| &crew.compartments[k]) else {
+                continue;
+            };
+            let Some((_, fr)) = c.frame else { continue };
+            let shift = c.leader.is_none() || c.seats.len() > 1;
+            let h = if shift && fr.w >= 1.0 {
+                fr.h
+            } else {
+                let places = m.crew.len().max(m.capacity).saturating_sub(c.seats.len());
+                let flow = self.flow_positions(w, places, c.leader.is_some());
+                let needed = flow.iter().map(|p| p.1).fold(0.0, f32::max);
+                if flow.is_empty() || needed + FIGURE.1 <= short {
+                    short
+                } else {
+                    tall
+                }
+            };
+            let frame = Rect::new(x, top, w, h);
+            let same = fr.w >= 1.0
+                && (frame.x - fr.x).abs() < 0.5
+                && (frame.w - fr.w).abs() < 0.5
+                && (frame.h - fr.h).abs() < 0.5;
+            out[i] = Some(BoxPlace {
+                frame,
+                moved: !same,
+                shift: shift && !same,
+            });
+        }
+    }
+
+    /// Where `n` figures go in a box `w` wide (offsets from its top left): in rows, the
+    /// first right of the leader seat (`leader`), wrapping at the box's right edge, by the
+    /// layout's grid ([`Grid`]; without one the fixed steps).
+    fn flow_positions(&self, w: f32, n: usize, leader: bool) -> Vec<(f32, f32)> {
+        let (first, rest, step, rows) = match (&self.grid, leader) {
+            (Some(g), true) => (g.first, g.rest, g.step, g.rows.clone()),
+            _ if leader => (9.0 + 34.0, 9.0, FIGURE_STEP, vec![8.0]),
+            _ => (GUN_BOX_INSET, GUN_BOX_INSET, FIGURE_STEP, vec![8.0]),
+        };
+        let pitch = rows
+            .windows(2)
+            .last()
+            .map_or(FIGURE.1 + 4.0, |p| p[1] - p[0]);
+        let row_top = |k: usize| {
+            rows.get(k)
+                .copied()
+                .unwrap_or_else(|| rows[rows.len() - 1] + pitch * (k + 1 - rows.len()) as f32)
+        };
+        let mut out = Vec::with_capacity(n);
+        let (mut x, mut k) = (first, 0);
+        while out.len() < n {
+            if x + FIGURE.0 > w {
+                if x <= rest {
+                    break;
+                }
+                k += 1;
+                x = rest;
+                continue;
+            }
+            out.push((x, row_top(k)));
+            x += step;
         }
         out
     }
@@ -310,14 +497,15 @@ impl Crew {
             let places = m.capacity.saturating_sub(c.seats.len());
             let count = rest.len().max(places);
             let men: Vec<Option<usize>> = (0..count).map(|j| rest.get(j).copied()).collect();
-            if !c.places.is_empty() && !b.moved {
-                for (&p, &man) in c.places.iter().zip(&men) {
+            if !c.places.is_empty() && (!b.moved || b.shift) {
+                let from = c.frame.map(|f| f.1);
+                for ((&p, &man), &r) in c.places.iter().zip(&men).zip(&c.place_rects) {
                     used.push(p);
                     out.push(Slot {
                         item: p,
                         compartment: mi,
                         man,
-                        rect: None,
+                        rect: from.filter(|_| b.shift).map(|f| map_into(r, f, b.frame)),
                         seat: false,
                     });
                 }
@@ -339,19 +527,8 @@ impl Crew {
         for (c, mi, fr, men) in flow {
             // Figures in rows from the leader's seat on, inside the box (the engine
             // places them at run time).
-            let x0 = fr.x
-                + if c.leader.is_some() {
-                    9.0 + 34.0
-                } else {
-                    GUN_BOX_INSET
-                };
-            let first = if c.leader.is_some() {
-                9.0
-            } else {
-                GUN_BOX_INSET
-            };
-            let (mut x, mut y) = (x0, fr.y + 8.0);
-            for man in men {
+            let at = self.flow_positions(fr.w, men.len(), c.leader.is_some());
+            for (man, (dx, dy)) in men.into_iter().zip(at) {
                 let own = c.places.iter().position(|p| spare.contains(p));
                 let Some(f) = own
                     .map(|i| c.places[i])
@@ -360,18 +537,13 @@ impl Crew {
                     break;
                 };
                 spare.retain(|&s| s != f);
-                if x + FIGURE.0 > fr.right() - 4.0 {
-                    x = fr.x + first;
-                    y += FIGURE.1 + 4.0;
-                }
                 out.push(Slot {
                     item: f,
                     compartment: mi,
                     man,
-                    rect: Some(Rect::new(x, y, FIGURE.0, FIGURE.1)),
+                    rect: Some(Rect::new(fr.x + dx, fr.y + dy, FIGURE.0, FIGURE.1)),
                     seat: false,
                 });
-                x += FIGURE_STEP;
             }
         }
         out
@@ -383,6 +555,11 @@ impl Crew {
             .into_iter()
             .find(|s| s.item == item)
             .and_then(|s| Some((s.compartment, s.man?)))
+    }
+
+    /// The items of the fitted tower's and guns' pictures.
+    pub fn tower_items(&self) -> &[ItemId] {
+        &self.tower_items
     }
 
     /// The figure item whose qualification badge is item `badge`.
@@ -433,6 +610,8 @@ impl Crew {
         items.extend(c.bar.map(|i| i.0));
         items.extend(c.frame.map(|i| i.0));
         items.extend(c.leader.map(|i| i.0));
+        items.extend(c.seats.iter().copied());
+        items.extend(c.inner.iter().map(|i| i.0));
         for i in items {
             state.set_canvas_rect(i, None);
         }
@@ -517,6 +696,56 @@ impl Crew {
             }
             None => {}
         }
+        // A laid-out box's seats and other items move into the new box.
+        if fr.w >= 1.0 && fr.h >= 100.0 {
+            for (&seat, &r) in c.seats.iter().zip(&c.seat_rects) {
+                state.set_canvas_rect(seat, Some(map_into(r, fr, to)));
+            }
+            for &(id, r) in &c.inner {
+                state.set_canvas_rect(id, Some(map_into(r, fr, to)));
+            }
+        }
+    }
+
+    /// The fitted tower and its guns over the cutaway (observed on the eight stock boats'
+    /// crew screens: the tower and the guns of the boat's fit): the pictures of the tower's
+    /// `conning_barracks_<i>.cfg` (`[CT]`, the guns' positions), as the dockyard draws them.
+    fn show_tower(&self, ui: &Ui, state: &mut UiState, crew: &CrewModel) {
+        use crate::screens::career_desk::{gun_pictures, tower_picture_in};
+        let key = (crew.tower, crew.guns.clone());
+        let mut cache = self.tower_cache.borrow_mut();
+        if cache.as_ref().is_none_or(|c| c.0 != key) {
+            // Read once per fit (the files are not read every frame).
+            let tower = crew.tower.and_then(|t| tower_picture_in(&ui.vfs, t));
+            let guns = gun_pictures(&ui.vfs, crew.tower, &crew.guns);
+            let pictures = std::iter::once(tower)
+                .chain(guns.into_iter().map(|g| g.1))
+                .collect();
+            *cache = Some((key, pictures));
+        }
+        let pictures = cache.as_ref().map_or(&[][..], |c| &c.1[..]);
+        // The files' positions are y-up on the 768-high canvas; a mod's page on a taller
+        // canvas keeps them y-up (as `Tree::set_canvas` moves its items).
+        let dy = self
+            .tower_items
+            .first()
+            .and_then(|&id| ui.tree.node(id))
+            .map_or(0.0, |n| {
+                ui.tree.canvas(n).height - crate::tree::Canvas::STOCK.height
+            });
+        let mut items = self.tower_items.iter();
+        for (pic, &id) in pictures.iter().cloned().zip(items.by_ref()) {
+            state.set_visible(id, pic.is_some());
+            if let Some((path, crop, mut rect)) = pic {
+                rect.y += dy;
+                state.set_image(id, Some(path));
+                state.set_image_crop(id, Some(crop));
+                state.set_canvas_rect(id, Some(rect));
+            }
+        }
+        for &id in items {
+            state.set_visible(id, false);
+        }
     }
 
     /// Shows the crew at sea; `highlight` is the man under the pointer or being dragged
@@ -559,6 +788,7 @@ impl Crew {
         for &h in &self.hidden {
             state.set_visible(h, false);
         }
+        self.show_tower(ui, state, crew);
         let lit = seat_highlight(ui);
         if at_sea {
             for &h in &self.base_only {
@@ -594,6 +824,18 @@ impl Crew {
             let shown = m.is_some() && b.is_some();
             for &i in &c.items {
                 state.set_visible(i, shown);
+            }
+            // A compartment the boat lists without places: its title and icon alone.
+            if !shown
+                && crew
+                    .labels
+                    .iter()
+                    .any(|l| l.trim().eq_ignore_ascii_case(&c.name))
+            {
+                state.set_visible(c.title.0, true);
+                if let Some((icon, _)) = c.icon {
+                    state.set_visible(icon, true);
+                }
             }
             if let Some((bar, _)) = c.bar {
                 state.set_visible(bar, shown);

@@ -474,6 +474,15 @@ pub struct CrewModel {
     pub hull_integrity: f32,
     /// Cutaway picture index of the boat type (0 Type II, 1 VII, 2 IX, 3 XXI in stock).
     pub boat_type: usize,
+    /// The fitted conning tower (`[CONING_TYPE<i>]`; its picture over the cutaway from
+    /// `conning_barracks_<i>.cfg`), `None`: none drawn.
+    pub tower: Option<u32>,
+    /// The fitted guns: (mount position key `M01`.., `[AMMO_TYPE]` index), drawn over the
+    /// cutaway from the tower's file.
+    pub guns: Vec<(String, u32)>,
+    /// Compartments shown by their title alone (names as [`CompartmentModel::name`]: the
+    /// boat lists them without places, e.g. the Type II's flak without a gun).
+    pub labels: Vec<String>,
     /// Compartments.
     pub compartments: Vec<CompartmentModel>,
 }

@@ -73,7 +73,7 @@ pub(crate) fn sweep(state: &mut SimState) {
         };
         let me = UnitId(i as u32);
         let info = &state.units[i];
-        if !info.alive || info.player {
+        if !info.alive || info.player || !state.detail.full(me) {
             continue;
         }
         let aerial = match &state.class_of(me).params {

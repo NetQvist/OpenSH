@@ -39,6 +39,12 @@
   the **comma** key steps it to the next ship of the mission and it stays the ship camera
   (with four boats it stepped through only three) (observed by an agent playing the original
   stock game, 2026-12-13, `camera/notes.md`, `daylight/notes.md`).
+- Its start framing on the eight stock boats (Types IIA, IID, VIIB, VIIC, IXB, IXC, IXD2,
+  XXI at 1024 × 768; the observer, 2026-12-15, one screenshot per class): the boat seen
+  side-on from above, filling about 645-670 px of the 1024 px width whatever its length (the
+  IIA as large as the XXI), the horizon about 60-75 px below the top of the picture. So the
+  start distance scales with the boat's length; the view looks down about 22 degrees at
+  our 50 degree vertical field (the angle depends on the field, which is not observed).
 - A left-button drag swings it round and over the boat (a short upward drag gives a high view
   looking down about 45 degrees). **Home** moves it away from the boat.
 - The wheel, PgUp / PgDn, Ins / Del and right or middle drags do nothing.
@@ -51,8 +57,10 @@ about 5 m, the tower), capped at 150 m/s (*our choice*); turn 55 deg/s (0.96 rad
 rate of 1.5 m per 0.1 s held (the observer's request, 2026-12-13; the original steps through
 3, 1.5, 0 and -1.5 m); a held left drag turns and tilts the free camera, not inverted (the observer's request,
 2026-12-13); ship camera
-45 deg in about 150 px of drag, Home 30 m/s (*our choice* of speed), 90 m off the starboard
-beam and 0.15 rad up at the start (observed side; distance and angle *our choice*), comma
+45 deg in about 150 px of drag, Home 30 m/s (*our choice* of speed), off the starboard
+beam at 1.28 boat lengths (90 m until the length is known) and 0.37 rad up at the start
+(fitted at our field of view to the 2026-12-15 screenshots above: the VIIC 644 of 1024 px,
+the horizon 67 px below the top against 57-76 observed), comma
 stepping through the live ships and boats (the own boat included) and starting again on
 the next one's beam.
 The arrows move along the view direction (observed, above). *Our choices* (the account is

@@ -30,6 +30,11 @@ pub(crate) const MAX_WAKE_POINTS: usize = 1024;
 /// Points of the smoothed trail packed per wake (the curve through the stern's track,
 /// resampled; [`curve_trail`]).
 pub(crate) const MAX_POINTS_PER_WAKE: usize = 64;
+/// Trail segments per chunk: the shader skips a chunk whose bounding circle is out of
+/// reach of the pixel ([`WakeUniforms::chunks`]).
+pub(crate) const CHUNK_SEGMENTS: usize = 8;
+/// Chunks of all wakes together: each wake's trail starts a chunk of its own.
+pub(crate) const MAX_WAKE_CHUNKS: usize = MAX_WAKE_POINTS / CHUNK_SEGMENTS + MAX_WAKES;
 /// Track samples read per wake (the stern now, the history points and an interpolated end).
 pub(crate) const MAX_TRACK_POINTS: usize = 130;
 /// Largest change of direction between two packed trail points (rad, 6°): a turn keeps
@@ -68,6 +73,15 @@ pub(crate) struct WakeUniforms {
     /// Per wake, four per vec4: a surface hull's band of foam along its sides, metres out
     /// from the waterline at full width ([`skirt_width`]).
     pub skirt: [[f32; 4]; MAX_WAKES / 4],
+    /// Per wake: the radius round the bow within which its Kelvin waves and hull foam
+    /// reach, its first trail chunk and its number of chunks ([`chunks`](Self::chunks)).
+    pub reach: [[f32; 4]; MAX_WAKES],
+    /// Per trail chunk ([`CHUNK_SEGMENTS`] segments): the bounding circle of its points
+    /// (centre x, z relative to the camera, radius) and their largest half width. A pixel
+    /// farther from the circle than the trail's foam can reach skips the chunk's segments,
+    /// and the whole trail when no chunk is in reach (the trails' bounds span kilometres
+    /// round a convoy, and every sea pixel inside them ran both loops over all the points).
+    pub chunks: [[f32; 4]; MAX_WAKE_CHUNKS],
     /// The foam layers ([`WakeFoamLayers::uniform`]): sizes relative to the first, frame
     /// rates, drifts of layers 1–2 and 3–4; then the foam's hue (rgb,
     /// `ocean::WaterLook::wake_chroma`) and its brightness over the water body's
@@ -184,6 +198,15 @@ pub(crate) fn strip_start(w: &OwnedWake) -> f32 {
         .unwrap_or_else(|| 1.82 * w.beam.max(0.1).powf(0.877))
 }
 
+/// How fast a surface hull's pale band spreads once the white has gone: start widths
+/// ([`strip_start`], data units of 10 m) each side per strip time. *Our fit*: 0.3 data
+/// start widths, i.e. 2.7 m for the Type VIIC and 7.5 m for a merchant per strip time, as
+/// wide faint bands beside the new trail. (At 3, the start width's old 1 m units, a
+/// merchant's old trail spread 375 m each side over its life: the pale bands covered the
+/// sea round a convoy and every sea pixel inside the wakes' bounds ran the trail loops,
+/// ten times the forward pass's GPU time.)
+const PALE_SPREAD_PER_START: f32 = 0.3;
+
 /// Width of a surface hull's foam band per [`strip_start`] at full opacity: *our fit* to
 /// the original's calm-sea views at speed (observed in the original stock game,
 /// 2026-12-13, `notes/observed/presentation/wake.md`; measured beside our renders from the
@@ -291,8 +314,8 @@ fn speed_factor(speed: f32) -> f32 {
 /// stern into a trail as wide, which widens slowly to two or three beams;
 /// `notes/observed/presentation/wake.md`); in a turn it is wider where the after body
 /// sweeps across ([`sweep_width`]). Once the white has gone the pale band goes on
-/// spreading, three start widths (each side) per strip time: the old arcs of a turn lie as
-/// wide faint bands (observed 2026-12-13).
+/// spreading, [`PALE_SPREAD_PER_START`] start widths (each side) per strip time: the old
+/// arcs of a turn lie as wide faint bands (observed 2026-12-13).
 pub(crate) fn trail_half_width(w: &OwnedWake, a: f32, d: f32, speed: f32) -> f32 {
     let d = d.max(0.0);
     match w.kind {
@@ -300,7 +323,7 @@ pub(crate) fn trail_half_width(w: &OwnedWake, a: f32, d: f32, speed: f32) -> f32
             let f = a.max(0.0) / hull_strip_time(w);
             (0.5 * w.beam + skirt_width(w, speed) * trail_spread(speed))
                 * (1.0 + 0.3 * (1.0 - (-f / 0.5).exp()))
-                + 3.0 * strip_start(w) * (f - 1.0).max(0.0)
+                + PALE_SPREAD_PER_START * strip_start(w) * (f - 1.0).max(0.0)
         }
         WakeKind::Submerged { .. } => 0.5 * w.beam * (1.5 + 1.2 * (d / w.length).powf(0.4)),
         WakeKind::Bubbles { .. } => 0.4 + 0.12 * d.sqrt(),
@@ -693,6 +716,7 @@ pub(crate) fn pack(
     order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut count = 0usize;
     let mut used = 0usize;
+    let mut chunks = 0usize;
     for &(_, i) in &order {
         if count == MAX_WAKES {
             break;
@@ -709,13 +733,16 @@ pub(crate) fn pack(
         } else {
             (0.0, 0.0)
         };
-        // Bounding circle of everything the wake draws (pattern, bow wave, trail).
-        let mut lo = bow - Vec2::splat(range.max(w.length * 1.5));
-        let mut hi = bow + Vec2::splat(range.max(w.length * 1.5));
-        if amp <= 0.0 {
-            lo = bow - Vec2::splat(w.length * 1.5 + w.beam * 3.0);
-            hi = bow + Vec2::splat(w.length * 1.5 + w.beam * 3.0);
-        }
+        // Bounding circle of everything the wake draws (pattern, bow wave, trail); the
+        // hull's own terms (Kelvin waves, hull foam) within the circle round its square
+        // about the bow.
+        let hull_half = if amp > 0.0 {
+            range.max(w.length * 1.5)
+        } else {
+            w.length * 1.5 + w.beam * 3.0
+        };
+        let mut lo = bow - Vec2::splat(hull_half);
+        let mut hi = bow + Vec2::splat(hull_half);
         for (k, c) in trail.iter().enumerate() {
             let rel = c.pos - cam;
             let hw = trail_half_width(w, c.age, c.dist, c.speed) + sweep_width(w, c.sweep);
@@ -742,6 +769,14 @@ pub(crate) fn pack(
         u.wakes[base + 1] = [w.speed, w.length, w.beam, kind];
         u.wakes[base + 2] = [amp, range, bow_strength(w), trail.len() as f32];
         u.wakes[base + 3] = [used as f32, centre.x, centre.y, radius];
+        let n = write_chunks(&mut u, used, trail.len(), chunks);
+        u.reach[count] = [
+            hull_half * std::f32::consts::SQRT_2,
+            chunks as f32,
+            n as f32,
+            0.0,
+        ];
+        chunks += n;
         used += trail.len();
         count += 1;
         // A torpedo's surface strip: its own entry (kind 3) along the young part of the
@@ -778,6 +813,10 @@ pub(crate) fn pack(
             u.wakes[base + 1] = [w.speed, w.length, w.beam, 3.0];
             u.wakes[base + 2] = [0.0, 0.0, 0.0, n as f32];
             u.wakes[base + 3] = [used as f32, centre.x, centre.y, radius];
+            // (No hull terms: the strip is only its trail.)
+            let k = write_chunks(&mut u, used, n, chunks);
+            u.reach[count] = [0.0, chunks as f32, k as f32, 0.0];
+            chunks += k;
             used += n;
             count += 1;
         }
@@ -789,6 +828,34 @@ pub(crate) fn pack(
         foam_clock(time),
     ];
     (u, count as u32)
+}
+
+/// Writes the chunks of the trail points `first..first + n` from chunk `at` on: per
+/// [`CHUNK_SEGMENTS`] segments the bounding circle of their points (a little slack for the
+/// shader's rounding) and their largest half width. Returns the number of chunks.
+fn write_chunks(u: &mut WakeUniforms, first: usize, n: usize, at: usize) -> usize {
+    let segments = n.saturating_sub(1);
+    let count = segments.div_ceil(CHUNK_SEGMENTS);
+    for k in 0..count {
+        let a = first + k * CHUNK_SEGMENTS;
+        let b = (a + CHUNK_SEGMENTS).min(first + n - 1);
+        let pts = &u.points[a..=b];
+        let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+        let mut hw = 0.0f32;
+        for p in pts {
+            let q = Vec2::new(p[0], p[1]);
+            lo = lo.min(q);
+            hi = hi.max(q);
+            hw = hw.max(p[2]);
+        }
+        let centre = 0.5 * (lo + hi);
+        let radius = pts
+            .iter()
+            .map(|p| Vec2::new(p[0], p[1]).distance(centre))
+            .fold(0.0f32, f32::max);
+        u.chunks[at + k] = [centre.x, centre.y, radius * 1.001 + 0.01, hw];
+    }
+    count
 }
 
 /// Stores wake `index`'s [`flow_offset`].
@@ -1362,6 +1429,28 @@ mod tests {
     }
 
     #[test]
+    fn the_pale_band_stays_a_few_beams_wide() {
+        // The stock data's strips (the boat at 17 kn, a merchant at 8 kn, a destroyer at
+        // 25 kn): over the whole lifetime the pale band stays within eight beams each side
+        // (its faint outer edge; the white widens slowly to two or three beams, the old arcs
+        // as broad faint bands). The wakes' bounds grow with it and every sea pixel inside
+        // them runs the shader's trail loops: a spread in the wrong units once made the
+        // bands about thirty beams wide and the forward pass ten times slower.
+        for (beam, length, knots, time, half) in [
+            (6.2, 67.0, 17.0, 30.0, 0.9),
+            (19.5, 140.5, 8.0, 120.0, 2.5),
+            (11.3, 119.0, 25.0, 60.0, 2.1),
+        ] {
+            let w = data_hull(beam, length, knots, Some((time, half, [0.01, 0.5])));
+            let life = lifetime(&w);
+            let widest = (0..=100)
+                .map(|i| trail_half_width(&w, life * i as f32 / 100.0, 0.0, w.speed))
+                .fold(0.0f32, f32::max);
+            assert!(widest < 8.0 * beam, "{beam} m beam: {widest} m");
+        }
+    }
+
+    #[test]
     fn the_white_trail_is_speed_times_the_strip_time() {
         // The data's strips (the boat 30 s, a destroyer 60 s, a merchant 120 s) at 8 and
         // 17 kn on a straight run: the white (intensity over half) reaches back about half
@@ -1647,6 +1736,104 @@ mod tests {
                 "point {i}: {p:?} {q:?}"
             );
             assert!((a.along[i / 4][i % 4] - b.along[i / 4][i % 4]).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn trail_chunks_bound_their_segments() {
+        // Hulls with long, turning trails and a torpedo with its surface strip: every
+        // wake's chunks follow one another, cover its segments CHUNK_SEGMENTS at a time,
+        // and each chunk's circle holds its points (so the shader's distance to the circle
+        // is no more than the distance to any of its segments) and its half width is the
+        // largest of theirs.
+        let mut wakes: Vec<OwnedWake> = (0..6)
+            .map(|i| {
+                let mut w = OwnedWake {
+                    position: Vec3::new(200.0 * i as f32, 0.0, 0.0),
+                    ..hull(7.0)
+                };
+                w.trail = (1..120)
+                    .map(|k| TrailPoint {
+                        position: Vec2::new(
+                            200.0 * i as f32 + 300.0 * (k as f32 * 0.05).sin(),
+                            7.0 * k as f32,
+                        ),
+                        age: k as f32,
+                    })
+                    .collect();
+                w
+            })
+            .collect();
+        wakes.push(OwnedWake {
+            position: Vec3::new(50.0, -4.0, -300.0),
+            speed: 20.0,
+            beam: 0.53,
+            length: 7.2,
+            kind: WakeKind::Bubbles {
+                visibility: 0.2,
+                strip: Some(WakeStrip {
+                    half_width: 1.5,
+                    time: 5.0,
+                    opacity: Some([2.0, 50.0]),
+                }),
+            },
+            trail: (1..=40)
+                .map(|k| TrailPoint {
+                    position: Vec2::new(50.0, -300.0 + 20.0 * k as f32),
+                    age: k as f32,
+                })
+                .collect(),
+            ..hull(20.0)
+        });
+        let cam = Vec3::new(300.0, 20.0, 100.0);
+        let (u, n) = pack(&wakes, cam, DVec2::ZERO, 0.0, true);
+        assert_eq!(n, 8, "six hulls, the bubbles and the strip");
+        let mut next = 0;
+        for w in 0..n as usize {
+            let first = u.wakes[4 * w + 3][0] as usize;
+            let points = u.wakes[4 * w + 2][3] as usize;
+            let [_, ch0, chn, _] = u.reach[w];
+            assert_eq!(
+                ch0 as usize, next,
+                "wake {w}: its chunks follow the last wake's"
+            );
+            assert_eq!(
+                chn as usize,
+                (points - 1).div_ceil(CHUNK_SEGMENTS),
+                "wake {w}"
+            );
+            for k in 0..chn as usize {
+                let [x, z, r, hw] = u.chunks[ch0 as usize + k];
+                let a = first + k * CHUNK_SEGMENTS;
+                let b = (a + CHUNK_SEGMENTS).min(first + points - 1);
+                for p in &u.points[a..=b] {
+                    assert!(Vec2::new(p[0], p[1]).distance(Vec2::new(x, z)) <= r);
+                    assert!(p[2] <= hw);
+                }
+            }
+            next += chn as usize;
+        }
+        assert!(next <= MAX_WAKE_CHUNKS);
+        // The hull terms: round the bow for the hulls, none for the strip.
+        let strip = (0..n as usize)
+            .find(|&w| u.wakes[4 * w + 1][3] == 3.0)
+            .expect("the strip's entry");
+        assert_eq!(u.reach[strip][0], 0.0);
+        let hull0 = (0..n as usize)
+            .find(|&w| u.wakes[4 * w + 1][3] == 0.0)
+            .expect("a hull");
+        assert!(u.reach[hull0][0] >= 1.5 * 70.0 * std::f32::consts::SQRT_2 * 0.999);
+    }
+
+    #[test]
+    fn the_shader_agrees_on_the_trail_chunks() {
+        let src = include_str!("../../shaders/ocean.wgsl");
+        for line in [
+            format!("const WAKE_CHUNK_SEGMENTS: u32 = {CHUNK_SEGMENTS}u;"),
+            format!("reach: array<vec4<f32>, {MAX_WAKES}>,"),
+            format!("chunks: array<vec4<f32>, {MAX_WAKE_CHUNKS}>,"),
+        ] {
+            assert!(src.contains(&line), "ocean.wgsl lacks `{line}`");
         }
     }
 

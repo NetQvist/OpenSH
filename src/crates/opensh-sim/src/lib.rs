@@ -60,6 +60,7 @@ pub mod crew;
 pub mod damage;
 pub mod data;
 pub mod debug;
+pub mod detail;
 pub mod event;
 pub mod fire;
 pub mod fit;

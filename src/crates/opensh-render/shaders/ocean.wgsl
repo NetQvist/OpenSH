@@ -101,6 +101,12 @@ struct Wakes {
     // Per wake (four per vec4): a surface hull's band of foam along its sides, metres out
     // from the waterline at full width (wake::skirt_width: from the data's wake strip).
     skirt: array<vec4<f32>, 8>,
+    // Per wake: x the radius round the bow within which its Kelvin waves and hull foam
+    // reach (0: none), y its first trail chunk, z its number of chunks.
+    reach: array<vec4<f32>, 32>,
+    // Per trail chunk (wake::CHUNK_SEGMENTS segments): the bounding circle of its points
+    // (centre x, z, radius) and their largest half width.
+    chunks: array<vec4<f32>, 160>,
     // The foam layers from the data's wake strip (wake::WakeFoamLayers): [0] tile sizes
     // relative to the first layer's WAKE_FOAM_TILE, [1] frame rates (frames a second),
     // [2] drifts of layers 1 and 2, [3] of layers 3 and 4 (tiles a second), [4] the foam's
@@ -636,6 +642,9 @@ fn wake_along(i: u32) -> f32 {
     return wakes.along[i / 4u][i % 4u];
 }
 
+// Trail segments per chunk (wake::CHUNK_SEGMENTS).
+const WAKE_CHUNK_SEGMENTS: u32 = 8u;
+
 // Every wake at the surface point `p` (camera-relative x, z; undisplaced, so trail foam
 // moves with the water). `hp` is the same point where the waves moved it (the displaced
 // surface): the bow wave and the wash along the hull are laid out on it, so they stay on
@@ -654,6 +663,11 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         if min(distance(p, d.yz), distance(hp, d.yz)) > d.w {
             continue;
         }
+        let e = wakes.reach[w];
+        let speed = b.x;
+        let hull_len = b.y;
+        let beam = b.z;
+        let kind = u32(b.w + 0.5);
         let fwd = a.zw;
         let side = vec2<f32>(-fwd.y, fwd.x);
         let q = p - a.xy;
@@ -663,12 +677,10 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         let qh = hp - a.xy;
         let xh = -dot(qh, fwd);
         let yh = dot(qh, side);
-        let speed = b.x;
-        let hull_len = b.y;
-        let beam = b.z;
-        let kind = u32(b.w + 0.5);
+        // The hull's own terms only round the bow (the wake's bounds span its trail).
+        let at_hull = min(distance(p, a.xy), distance(hp, a.xy)) <= e.x;
         // Kelvin waves behind the bow.
-        if c.x > 0.0 && wakes.params.y > 0.5 {
+        if at_hull && c.x > 0.0 && wakes.params.y > 0.5 {
             let k0 = GRAVITY / max(speed * speed, 0.25);
             let s = kelvin_slope(x, y, k0, c.x, hull_len, c.y, footprint);
             out.slope += s.x * (-fwd) + s.y * side;
@@ -683,11 +695,11 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         // the stem.
         // (The flow frame: along the heading and across from the bow, plus the bow's world
         // coordinates in it reduced by the pattern's period on the CPU, wake::flow_offset.)
-        let fo = wakes.flow[w / 2u];
-        let flow = vec2<f32>(-x, y) + select(fo.xy, fo.zw, (w & 1u) == 1u);
-        let streak = wake_flow_streaks(flow);
-        let large = wake_tiled_noise(flow * vec2<f32>(1.0 / 26.0, 1.0 / 7.0) + vec2<f32>(3.7, 11.2), vec2<i32>(35, 24));
-        if c.z > 0.0 && xh > -0.02 * hull_len && xh < 1.3 * hull_len {
+        if at_hull && c.z > 0.0 && xh > -0.02 * hull_len && xh < 1.3 * hull_len {
+            let fo = wakes.flow[w / 2u];
+            let flow = vec2<f32>(-x, y) + select(fo.xy, fo.zw, (w & 1u) == 1u);
+            let streak = wake_flow_streaks(flow);
+            let large = wake_tiled_noise(flow * vec2<f32>(1.0 / 26.0, 1.0 / 7.0) + vec2<f32>(3.7, 11.2), vec2<i32>(35, 24));
             let ay = abs(yh);
             let xp = max(xh, 0.0);
             let along = clamp(xp / hull_len, 0.0, 1.0);
@@ -761,27 +773,65 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         // Foam trail along the stern positions.
         let first = u32(d.x);
         let n = u32(c.w);
+        // The trail's chunks (wake::CHUNK_SEGMENTS segments each, their bounding circles
+        // and largest half widths): a chunk out of the foam's reach is skipped, and the
+        // whole trail when none is in reach (it adds nothing there). The foam ends where
+        // `rel` = distance × ragged / half width passes `cut` (1.1 for a hull's trail, 2
+        // for the others); `ragged` (below) is at least `r_lo` (the trail's noises are
+        // 0 … 1).
+        let ch0 = u32(e.y);
+        let chn = u32(e.z);
+        var r_lo = 1.0 + 0.4 * (pattern - 0.5) + 0.7 * (patches - 0.5);
+        var cut = 2.0;
+        if kind == 0u {
+            r_lo = 0.3 + 0.1 * (pattern - 0.5) + 0.3 * (patches - 0.5);
+            cut = 1.1;
+        } else if kind == 3u {
+            r_lo = 1.0;
+        }
+        var in_reach = false;
+        for (var k = 0u; k < chn; k++) {
+            let ch = wakes.chunks[ch0 + k];
+            let hw = select(ch.w, max(ch.w, 0.6 * footprint), kind == 3u);
+            if r_lo <= 0.0 || (distance(p, ch.xy) - ch.z) * r_lo < 1.01 * cut * hw {
+                in_reach = true;
+                break;
+            }
+        }
+        if !in_reach {
+            continue;
+        }
         var best = 0.0;
         var core = 0.0;
         // The trail's own frame at this point: the nearest segment's world-fixed coordinate
         // along the curve and the signed distance across it, so the streaks follow the
         // curve (laid along the hull's heading they ran across an arc, and swam as the
         // hull turned) and stay with the water as the hull runs on.
+        // (A chunk whose circle is no nearer than the nearest segment so far cannot hold a
+        // nearer one.)
         var near = 1e9;
         var uv = vec2<f32>(0.0);
-        for (var i = first; i + 1u < first + n; i++) {
-            let p0 = wakes.points[i];
-            let p1 = wakes.points[i + 1u];
-            let ab = p1.xy - p0.xy;
-            let t = clamp(dot(p - p0.xy, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
-            let off = p - (p0.xy + ab * t);
-            let dist = length(off);
-            if dist < near {
-                near = dist;
-                uv = vec2<f32>(
-                    mix(wake_along(i), wake_along(i + 1u), t),
-                    sign(ab.x * off.y - ab.y * off.x) * dist,
-                );
+        for (var k = 0u; k < chn; k++) {
+            let ch = wakes.chunks[ch0 + k];
+            if distance(p, ch.xy) - ch.z >= near {
+                continue;
+            }
+            let s0 = first + k * WAKE_CHUNK_SEGMENTS;
+            let s1 = min(s0 + WAKE_CHUNK_SEGMENTS, first + n - 1u);
+            for (var i = s0; i < s1; i++) {
+                let p0 = wakes.points[i];
+                let p1 = wakes.points[i + 1u];
+                let ab = p1.xy - p0.xy;
+                let t = clamp(dot(p - p0.xy, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+                let off = p - (p0.xy + ab * t);
+                let dist = length(off);
+                if dist < near {
+                    near = dist;
+                    uv = vec2<f32>(
+                        mix(wake_along(i), wake_along(i + 1u), t),
+                        sign(ab.x * off.y - ab.y * off.x) * dist,
+                    );
+                }
             }
         }
         // (Stretched along the trail: long streaks, as observed behind a hull at speed.)
@@ -803,48 +853,59 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             smoothstep(-0.1 * hull_len, 0.1 * hull_len, xh),
             smoothstep(1.5 * beam, 4.0 * beam, abs(yh)),
         );
-        for (var i = first; i + 1u < first + n; i++) {
-            let p0 = wakes.points[i];
-            let p1 = wakes.points[i + 1u];
-            let ab = p1.xy - p0.xy;
-            let t_raw = dot(p - p0.xy, ab) / max(dot(ab, ab), 1e-6);
-            let t = clamp(t_raw, 0.0, 1.0);
-            let dist = distance(p, p0.xy + ab * t);
-            var hw = mix(p0.z, p1.z, t);
-            // No round cap past the old end of the strip (the distance to a polyline is a
-            // capsule there): beyond its last point it ends within a third of its half
-            // width. (The cap at the stern lies under the hull and its band of foam, and
-            // carries the white over the stern quarter.)
-            var over = 0.0;
-            if i + 2u == first + n {
-                over = max(t_raw - 1.0, 0.0);
+        // (Chunks out of reach at this pixel's `ragged` are skipped.)
+        let r_cull = select(ragged, 1.0, kind == 3u);
+        for (var k = 0u; k < chn; k++) {
+            let ch = wakes.chunks[ch0 + k];
+            let ch_hw = select(ch.w, max(ch.w, 0.6 * footprint), kind == 3u);
+            if r_cull > 0.0 && (distance(p, ch.xy) - ch.z) * r_cull >= 1.01 * cut * ch_hw {
+                continue;
             }
-            let end_cap = 1.0 - smoothstep(0.0, 0.33 * hw, over * length(ab));
-            var cover = 1.0;
-            if kind == 3u {
-                // A torpedo's surface strip: a line thinner than a pixel is widened to
-                // about a pixel and dimmed by as much (no flicker, no gaps).
-                let wide = max(hw, 0.6 * footprint);
-                cover = hw / wide;
-                hw = wide;
-                ragged = 1.0;
-            }
-            let rel = dist * ragged / hw;
-            if rel < 2.0 {
-                let intensity = mix(p0.w, p1.w, t) * gate * end_cap;
+            let s0 = first + k * WAKE_CHUNK_SEGMENTS;
+            let s1 = min(s0 + WAKE_CHUNK_SEGMENTS, first + n - 1u);
+            for (var i = s0; i < s1; i++) {
+                let p0 = wakes.points[i];
+                let p1 = wakes.points[i + 1u];
+                let ab = p1.xy - p0.xy;
+                let t_raw = dot(p - p0.xy, ab) / max(dot(ab, ab), 1e-6);
+                let t = clamp(t_raw, 0.0, 1.0);
+                let dist = distance(p, p0.xy + ab * t);
+                var hw = mix(p0.z, p1.z, t);
+                // No round cap past the old end of the strip (the distance to a polyline is a
+                // capsule there): beyond its last point it ends within a third of its half
+                // width. (The cap at the stern lies under the hull and its band of foam, and
+                // carries the white over the stern quarter.)
+                var over = 0.0;
+                if i + 2u == first + n {
+                    over = max(t_raw - 1.0, 0.0);
+                }
+                let end_cap = 1.0 - smoothstep(0.0, 0.33 * hw, over * length(ab));
+                var cover = 1.0;
                 if kind == 3u {
-                    best = max(best, intensity * cover * (1.0 - smoothstep(0.5, 1.0, rel)));
-                } else if kind == 0u {
-                    // The turbulent wake: densest along its middle (the screws' churn),
-                    // thinning towards soft, ragged edges.
-                    best = max(
-                        best,
-                        intensity * (1.0 - smoothstep(0.2, 1.1, rel))
-                            * mix(1.0, trail_holes, smoothstep(0.15, 0.75, rel)),
-                    );
-                } else {
-                    best = max(best, intensity * exp(-2.5 * rel * rel));
-                    core = max(core, intensity * exp(-14.0 * rel * rel));
+                    // A torpedo's surface strip: a line thinner than a pixel is widened to
+                    // about a pixel and dimmed by as much (no flicker, no gaps).
+                    let wide = max(hw, 0.6 * footprint);
+                    cover = hw / wide;
+                    hw = wide;
+                    ragged = 1.0;
+                }
+                let rel = dist * ragged / hw;
+                if rel < 2.0 {
+                    let intensity = mix(p0.w, p1.w, t) * gate * end_cap;
+                    if kind == 3u {
+                        best = max(best, intensity * cover * (1.0 - smoothstep(0.5, 1.0, rel)));
+                    } else if kind == 0u {
+                        // The turbulent wake: densest along its middle (the screws' churn),
+                        // thinning towards soft, ragged edges.
+                        best = max(
+                            best,
+                            intensity * (1.0 - smoothstep(0.2, 1.1, rel))
+                                * mix(1.0, trail_holes, smoothstep(0.15, 0.75, rel)),
+                        );
+                    } else {
+                        best = max(best, intensity * exp(-2.5 * rel * rel));
+                        core = max(core, intensity * exp(-14.0 * rel * rel));
+                    }
                 }
             }
         }

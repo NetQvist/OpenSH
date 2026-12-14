@@ -25,7 +25,7 @@ impl Renderer {
             &self.shadow,
             &self.sky_luts,
             (&self.cloud_map, &self.cloud_sampler),
-            &self.sky_textures,
+            (&self.sky_textures, &self.mark_textures),
         );
         self.reflection_frame_bind_group = Self::frame_bind_group(
             &self.ctx.device,
@@ -34,7 +34,7 @@ impl Renderer {
             &self.shadow,
             &self.sky_luts,
             (&self.cloud_map, &self.cloud_sampler),
-            &self.sky_textures,
+            (&self.sky_textures, &self.mark_textures),
         );
     }
 
@@ -45,7 +45,7 @@ impl Renderer {
         shadow: &ShadowPass,
         sky: &SkyLuts,
         (clouds, cloud_sampler): (&wgpu::TextureView, &wgpu::Sampler),
-        data_sky: &SkyTextures,
+        (data_sky, marks): (&SkyTextures, &MarkTextures),
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("frame"),
@@ -94,6 +94,18 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 10,
                     resource: wgpu::BindingResource::Sampler(&data_sky.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&marks.masks),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: wgpu::BindingResource::TextureView(&marks.dirt),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::Sampler(&marks.sampler),
                 },
             ],
         })
@@ -308,6 +320,24 @@ impl Renderer {
             t.validate()?;
         }
         self.cloud_map = Self::upload_data_texture_view(&self.ctx, &cloud_map(broken, overcast));
+        self.rebuild_frame_bind_group();
+        Ok(())
+    }
+
+    /// Sets the hull damage marks' textures (`documentation/rendering/hull-marks.md`): the
+    /// data's masks and dirt textures, each list one texture array (at most
+    /// [`crate::hull_marks::MAX_MARK_TEXTURES`], resampled to one square size); a
+    /// [`crate::MarkStyle`] names its layers by their index here. Kept until changed;
+    /// empty lists draw no marks.
+    pub fn set_hull_mark_textures(
+        &mut self,
+        masks: &[TextureData],
+        dirt: &[TextureData],
+    ) -> Result<(), RenderError> {
+        for t in masks.iter().chain(dirt) {
+            t.validate()?;
+        }
+        self.mark_textures = MarkTextures::new(&self.ctx, masks, dirt);
         self.rebuild_frame_bind_group();
         Ok(())
     }

@@ -10,7 +10,7 @@
 
 use opensh_campaign::barracks::{Crewman, Group, Medal};
 use opensh_campaign::career::{Career, CareerData};
-use opensh_campaign::refit::{BoatFit, Slot};
+use opensh_campaign::refit::{BoatFit, Catalogue, Slot};
 use opensh_sim::crew::Crew;
 use opensh_sim::crew::data::{BoatLayout, CrewRules};
 use opensh_sim::sensors::acoustic::AcousticSet;
@@ -176,8 +176,8 @@ pub fn career_crew(
 /// The fit's speed and energy factors: the supercharger slot's `SpeedBoost` and the mean
 /// `Energy` of the fitted battery slots (fore and aft; *ours*: the data gives each battery
 /// item one factor and does not say how two combine), from the dockyard catalogue.
-pub fn boost(data: &CareerData, fit: &BoatFit) -> opensh_sim::fit::Boost {
-    let item = |s: Slot| fit.get(s).and_then(|id| data.catalogue.equip(id));
+pub fn boost(catalogue: &Catalogue, fit: &BoatFit) -> opensh_sim::fit::Boost {
+    let item = |s: Slot| fit.get(s).and_then(|id| catalogue.equip(id));
     let speed = item(Slot::SuperCharger)
         .and_then(|o| o.speed_boost)
         .unwrap_or(1.0);
@@ -236,7 +236,7 @@ pub fn equip_player(vfs: &Vfs, data: &CareerData, state: &mut SimState, outfit: 
     // The career's tower and guns replace the class's (`guns::fitted`); the diesel and
     // battery upgrades' factors go on the boat.
     let mounts = opensh_sim::guns::fitted::fit_player(state, player, &data.basic, &outfit.fit);
-    state.boost = boost(data, &outfit.fit);
+    state.boost = boost(&data.catalogue, &outfit.fit);
     tracing::info!(
         "career: {mounts} gun mounts from the fit, boost {:?}",
         state.boost
@@ -246,7 +246,33 @@ pub fn equip_player(vfs: &Vfs, data: &CareerData, state: &mut SimState, outfit: 
         let crew = career_crew(&data.basic, &class, &outfit.men, state.tuning.crew);
         state.crew.assign(player, crew);
     }
+    // The places at the guns follow the fitted guns.
+    opensh_sim::guns::fitted::fit_crew_places(state, player);
     let _ = vfs;
+}
+
+/// The single mission's chosen boat ([`opensh_sim::mission::PlayerBoat`]) of a menu
+/// choice: the version's unit class (the career's rule, [`opensh_campaign::career::class_of`]),
+/// type and version, and year.
+pub fn player_boat(choice: &opensh_ui::missions::BoatChoice) -> opensh_sim::mission::PlayerBoat {
+    opensh_sim::mission::PlayerBoat {
+        class: opensh_campaign::career::class_of(&choice.name),
+        boat: choice.boat,
+        year: choice.year,
+    }
+}
+
+/// The speed and energy factors of a mission's chosen boat (its fit, as the simulation set
+/// it: [`boost`] with the dockyard catalogue of `Basic.cfg`), as a career's boat sails with.
+pub fn mission_boost(vfs: &Vfs, state: &mut SimState) {
+    let Some(fit) = state.fit.clone() else {
+        return;
+    };
+    let Ok(bytes) = vfs.read("data/Cfg/Basic.cfg") else {
+        return;
+    };
+    let basic = opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline);
+    state.boost = boost(&Catalogue::parse(&basic), &fit);
 }
 
 /// How the men came back from a patrol: (career id, health) for every man of the boat's

@@ -234,49 +234,130 @@ impl std::fmt::Debug for PreparedRooms {
 
 /// Builds every room the stations of boat type `boat` show (the first choice of each
 /// place that has its eye point), reusing rooms built for an earlier place, then the
-/// boat's other rooms (whose eye points a click in a room reaches).
+/// boat's other rooms (whose eye points a click in a room reaches). The rooms' models load side by side (a fork of `cache` each), the crews
+/// then one room after another with the one kit (rooms share figures and clips), the
+/// views and uploads side by side again; the result is what building them in turn gave.
 fn build_station_rooms(
     vfs: &Vfs,
     cache: &mut AssetCache,
     kit: &mut CrewKit,
     boat: &str,
 ) -> Vec<Built> {
-    let mut built: Vec<Built> = Vec::new();
     if !interior::boat_types(vfs).iter().any(|b| b == boat) {
-        return built;
+        return Vec::new();
     }
     let rooms = interior::rooms_of(vfs, boat);
+    let t = std::time::Instant::now();
+    let seed: &AssetCache = cache;
+    let mut loaded: Vec<Option<Result<Interior>>> = std::thread::scope(|s| {
+        let jobs: Vec<_> = rooms
+            .iter()
+            .map(|&room| {
+                s.spawn(move || {
+                    let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
+                    let mut cache = seed.fork();
+                    cache.set_capacity(FEW_MODELS_CACHE_BYTES, FEW_MODELS_CACHE_BYTES);
+                    let t = std::time::Instant::now();
+                    let data = Interior::load(vfs, &mut cache, boat, room)
+                        .with_context(|| format!("loading the type {boat} {room:?} room"));
+                    tracing::info!(
+                        "interior: type {boat} {room:?} room read in {:.2?}",
+                        t.elapsed()
+                    );
+                    data
+                })
+            })
+            .collect();
+        jobs.into_iter()
+            .map(|j| {
+                Some(
+                    j.join()
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("the room worker failed"))),
+                )
+            })
+            .collect()
+    });
+    let read = t.elapsed();
+    // The rooms in the order of building them in turn: each place's first choice with
+    // its eye point, then the others.
+    let eye = |data: &Interior, camera: Option<i32>| match camera {
+        Some(c) => data.eye_by_camera(c),
+        None => data.default_eye(),
+    };
+    let mut order: Vec<usize> = Vec::new();
+    let take = |i: usize, order: &mut Vec<usize>| -> bool {
+        if order.contains(&i) {
+            return true;
+        }
+        match &loaded[i] {
+            Some(Ok(_)) => {
+                order.push(i);
+                true
+            }
+            _ => false,
+        }
+    };
     for place in PLACES {
         for (room, camera) in room_for(place, &rooms) {
-            let i = match built.iter().position(|b| b.room == room) {
-                Some(i) => i,
-                None => match build_room(vfs, cache, kit, boat, room) {
-                    Ok(b) => {
-                        built.push(b);
-                        built.len() - 1
-                    }
-                    Err(e) => {
-                        tracing::warn!("interior: {e:#}");
-                        break;
-                    }
-                },
+            let Some(i) = rooms.iter().position(|&r| r == room) else {
+                break;
             };
-            if eye_of(&built[i].view, camera).is_some() {
+            if !take(i, &mut order) {
+                break;
+            }
+            if loaded[i]
+                .as_ref()
+                .and_then(|d| d.as_ref().ok())
+                .is_some_and(|d| eye(d, camera).is_some())
+            {
                 break;
             }
         }
     }
-    // Every other room of the boat too (the conning tower): a click in a room can take the
-    // eye to any fixed eye point (`crate::room_pick`), which must not load on the spot.
-    for room in rooms {
-        if built.iter().any(|b| b.room == room) {
-            continue;
-        }
-        match build_room(vfs, cache, kit, boat, room) {
-            Ok(b) => built.push(b),
-            Err(e) => tracing::warn!("interior: {e:#}"),
+    for i in 0..rooms.len() {
+        take(i, &mut order);
+    }
+    for slot in &loaded {
+        if let Some(Err(e)) = slot {
+            tracing::warn!("interior: {e:#}");
         }
     }
+    // The crews in turn with the one kit.
+    let t_crew = std::time::Instant::now();
+    let manned: Vec<(Room, Interior, CrewSet)> = order
+        .iter()
+        .filter_map(|&i| {
+            let data = loaded[i].take()?.ok()?;
+            let crew = crew_of(vfs, cache, kit, boat, &data);
+            Some((rooms[i], data, crew))
+        })
+        .collect();
+    let crews = t_crew.elapsed();
+    let t_view = std::time::Instant::now();
+    let built: Vec<Built> = std::thread::scope(|s| {
+        let jobs: Vec<_> = manned
+            .into_iter()
+            .map(|(room, data, crew)| {
+                s.spawn(move || {
+                    let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
+                    let (view, scene) = InteriorView::with_crew(data, crew);
+                    Built {
+                        boat: boat.to_string(),
+                        room,
+                        view,
+                        scene,
+                    }
+                })
+            })
+            .collect();
+        jobs.into_iter().filter_map(|j| j.join().ok()).collect()
+    });
+    tracing::info!(
+        "interior: type {boat}: {} rooms built in {:.2?} (rooms {read:.2?}, crews {crews:.2?}, views {:.2?})",
+        built.len(),
+        t.elapsed(),
+        t_view.elapsed()
+    );
     built
 }
 
@@ -309,6 +390,9 @@ pub struct Interiors {
     place: Option<Place>,
     /// The hull's attitude of the last frame shown: the mouse picks in the room as drawn.
     hull: HullAttitude,
+    /// Rooms built behind the loading screen, waiting for their upload (last first;
+    /// [`Interiors::upload_step`]).
+    pending: Vec<(Built, Option<SceneUpload>)>,
 }
 
 /// The places of the stations, for [`Interiors::prepare`].
@@ -425,26 +509,33 @@ impl Interiors {
         let mut kit = std::mem::take(&mut self.kit);
         let boat = boat_folder(class);
         move || {
-            let rooms = match Vfs::new(roots) {
+            let rooms = match Vfs::shared(roots) {
                 Ok(vfs) => build_station_rooms(&vfs, &mut cache, &mut kit, boat),
                 Err(e) => {
                     tracing::warn!("interior: opening the data: {e}");
                     Vec::new()
                 }
             };
+            // The uploads' CPU half (mip chains, vertices), the rooms side by side.
             let t = std::time::Instant::now();
-            let rooms: Vec<_> = rooms
-                .into_iter()
-                .map(
-                    |mut b| match SceneUpload::prepare(std::mem::take(&mut b.scene)) {
-                        Ok(up) => (b, Some(up)),
-                        Err(e) => {
-                            tracing::warn!("interior: preparing the upload: {e}");
-                            (b, None)
-                        }
-                    },
-                )
-                .collect();
+            let rooms: Vec<_> = std::thread::scope(|s| {
+                let jobs: Vec<_> = rooms
+                    .into_iter()
+                    .map(|mut b| {
+                        s.spawn(move || {
+                            let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
+                            match SceneUpload::prepare(std::mem::take(&mut b.scene)) {
+                                Ok(up) => (b, Some(up)),
+                                Err(e) => {
+                                    tracing::warn!("interior: preparing the upload: {e}");
+                                    (b, None)
+                                }
+                            }
+                        })
+                    })
+                    .collect();
+                jobs.into_iter().filter_map(|j| j.join().ok()).collect()
+            });
             tracing::info!("interior: uploads prepared in {:.2?}", t.elapsed());
             PreparedRooms { cache, kit, rooms }
         }
@@ -454,28 +545,62 @@ impl Interiors {
     /// the asset caches back; the first switch to one of them then loads nothing. Returns
     /// the number of rooms loaded.
     pub fn add_prepared(&mut self, renderer: &mut Renderer, prepared: PreparedRooms) -> usize {
+        self.begin_prepared(prepared);
+        while !self.upload_step(renderer, std::time::Duration::MAX) {}
+        self.rooms.len()
+    }
+
+    /// The first half of [`Self::add_prepared`]: takes the asset caches back and keeps
+    /// the rooms for [`Self::upload_step`].
+    pub fn begin_prepared(&mut self, prepared: PreparedRooms) {
         // The parsed files and decoded textures go (the rooms are built; a later room
         // load reads what it needs again); the indexes stay.
         self.cache = prepared.cache.fork();
         self.cache
             .set_capacity(FEW_MODELS_CACHE_BYTES, FEW_MODELS_CACHE_BYTES);
         self.kit = prepared.kit;
-        for (b, up) in prepared.rooms {
+        self.pending.extend(prepared.rooms);
+        self.pending.reverse();
+    }
+
+    /// Uploads the rooms of [`Self::begin_prepared`] for about `budget` (at least one
+    /// step), so the loading screen keeps drawing. True once all are in; the number of
+    /// rooms loaded is then [`Self::room_count`].
+    pub fn upload_step(&mut self, renderer: &mut Renderer, budget: std::time::Duration) -> bool {
+        let start = std::time::Instant::now();
+        while let Some((b, up)) = self.pending.pop() {
             let done = match up {
-                Some(mut up) if self.index_of(&b.boat, b.room).is_none() => renderer
-                    .step_scene_upload(&mut up, std::time::Duration::MAX)
-                    .map_err(anyhow::Error::from)
-                    .and_then(|(s, _)| s.context("the room's upload did not finish"))
-                    .map(|uploaded| {
-                        self.push_room(b, uploaded);
-                    }),
+                Some(mut up) if self.index_of(&b.boat, b.room).is_none() => {
+                    match renderer
+                        .step_scene_upload(&mut up, budget.saturating_sub(start.elapsed()))
+                    {
+                        Ok((Some(uploaded), _)) => {
+                            self.push_room(b, uploaded);
+                            Ok(())
+                        }
+                        Ok((None, _)) => {
+                            // Not finished: the rest in the next step.
+                            self.pending.push((b, Some(up)));
+                            return false;
+                        }
+                        Err(e) => Err(anyhow::Error::from(e)),
+                    }
+                }
                 Some(_) => Ok(()),
                 None => self.upload(renderer, b).map(|_| ()),
             };
             if let Err(e) = done {
                 tracing::warn!("interior: {e:#}");
             }
+            if start.elapsed() >= budget {
+                break;
+            }
         }
+        self.pending.is_empty()
+    }
+
+    /// The number of rooms loaded.
+    pub fn room_count(&self) -> usize {
         self.rooms.len()
     }
 
@@ -840,6 +965,71 @@ pub fn hull_of(boat: Option<&UnitView>) -> HullAttitude {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The rooms built one after another (before [`build_station_rooms`] built them side
+    /// by side): each place's first choice with its eye point, then the others.
+    fn build_station_rooms_in_turn(
+        vfs: &Vfs,
+        cache: &mut AssetCache,
+        kit: &mut CrewKit,
+        boat: &str,
+    ) -> Vec<Built> {
+        let mut built: Vec<Built> = Vec::new();
+        let rooms = interior::rooms_of(vfs, boat);
+        for place in PLACES {
+            for (room, camera) in room_for(place, &rooms) {
+                let i = match built.iter().position(|b| b.room == room) {
+                    Some(i) => i,
+                    None => match build_room(vfs, cache, kit, boat, room) {
+                        Ok(b) => {
+                            built.push(b);
+                            built.len() - 1
+                        }
+                        Err(_) => break,
+                    },
+                };
+                if eye_of(&built[i].view, camera).is_some() {
+                    break;
+                }
+            }
+        }
+        for room in rooms {
+            if built.iter().any(|b| b.room == room) {
+                continue;
+            }
+            if let Ok(b) = build_room(vfs, cache, kit, boat, room) {
+                built.push(b);
+            }
+        }
+        built
+    }
+
+    /// The station rooms built side by side are the rooms built one after another: the
+    /// same rooms in the same order with the same scenes (models, crews, textures).
+    #[test]
+    #[ignore = "needs OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)"]
+    fn real_loading_station_rooms_match_building_in_turn() {
+        opensh_testkit::par_sets(|set, vfs| {
+            for boat in ["7", "9"] {
+                if !interior::boat_types(vfs).iter().any(|b| b == boat) {
+                    continue;
+                }
+                let new = |f: fn(&Vfs, &mut AssetCache, &mut CrewKit, &str) -> Vec<Built>| {
+                    let mut cache = AssetCache::new();
+                    cache.set_capacity(FEW_MODELS_CACHE_BYTES, FEW_MODELS_CACHE_BYTES);
+                    f(vfs, &mut cache, &mut CrewKit::new(), boat)
+                };
+                let side = new(build_station_rooms);
+                let turn = new(build_station_rooms_in_turn);
+                let rooms = |b: &[Built]| b.iter().map(|b| b.room).collect::<Vec<_>>();
+                assert_eq!(rooms(&side), rooms(&turn), "{set} type {boat}: rooms");
+                for (a, b) in side.iter().zip(&turn) {
+                    assert!(a.scene == b.scene, "{set} type {boat} {:?}: scene", a.room);
+                }
+                println!("{set} type {boat}: {:?} as built in turn", rooms(&side));
+            }
+        });
+    }
 
     #[test]
     fn places_pick_their_rooms() {

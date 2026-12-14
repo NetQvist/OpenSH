@@ -203,11 +203,13 @@ fn shade(in: VsOut) -> Shaded {
     var rgb = radiance * in.through_layer.rgb + in.inscatter_soft.rgb;
     if frame.water.y > 0.5 && in.world.y < frame.water.z {
         // Under the sea (bubbles, a blast's flash): daylight dimmed by the water above
-        // (its own glow is not daylight), the water's fog towards an eye below the
-        // surface (frame.wgsl, "Water").
+        // (its own glow is not daylight), the water's fog and near veil towards an eye below
+        // the surface, as on the hulls and the sea bed (frame.wgsl, "Water"): with the fog
+        // alone close bubbles kept their full daylight and stood out white against the
+        // veiled hull behind them.
         rgb = lit * water_light(water_depth(in.world.y)) + glow;
         if eye_underwater(view_dir) {
-            rgb = water_fog(rgb, view_dir, d_part);
+            rgb = water_veil(rgb, view_dir, d_part);
         }
     }
     if eye_underwater(view_dir) {

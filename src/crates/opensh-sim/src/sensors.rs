@@ -22,6 +22,7 @@ pub mod intercept;
 pub mod library;
 pub mod periscope;
 pub mod radar;
+mod reach;
 mod save;
 mod table;
 pub mod warning;
@@ -38,6 +39,7 @@ use crate::scratch::refill;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 use crate::weather::local_sea;
+pub(crate) use reach::{Reach, ReachLook};
 use table::TrackTable;
 
 /// Geometric horizon distance per square root of height (m per √m, standard refraction).
@@ -884,25 +886,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     refill(glow, state.ids().map(|id| state.fire.glow(id)));
     // The periscopes move first; then what each boat sees through them and shows of them.
     periscope::update(state, events);
-    let mut env = state.sensors.environment;
-    if let Some(s) = state.sea.douglas_sea_state() {
-        env.sea_state = s;
-    }
-    let mut cfg = state.sensors.visual;
-    // Moonlight (the data set's factor, `factors::Moonlight`; stock: the sky's own light),
-    // the night's visual fog factor by fog level and moon (`factors::NightFog`) and the
-    // night's fog distance (`factors::NightFogDistance`, the drawn fog's too:
-    // `factors::night_look`).
-    let night = factors::night_look(state);
-    if let Some(m) = state.tuning.sensor_factors.moonlight
-        && state.sensors.sky.is_some_and(|c| c.light.is_some())
-    {
-        if let Some(fog) = state.tuning.sensor_factors.night_fog.as_ref() {
-            cfg.family_fog = fog.factor(night.fog_level, night.moon, env.daylight, cfg.family_fog);
-        }
-        env.daylight = m.lit(env.daylight, night.moon);
-    }
-    env.visibility *= night.visibility_scale;
+    let (env, cfg, visibility_scale) = light(state);
     // Weather by position: the visibility at each unit (`weather::visibility_at`).
     local_visibility.clear();
     if state
@@ -915,7 +899,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             if u.removed {
                 env.visibility
             } else {
-                crate::weather::visibility_at(state, b.position) * night.visibility_scale
+                crate::weather::visibility_at(state, b.position) * visibility_scale
             }
         }));
     }
@@ -960,69 +944,19 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     refill(
         shown,
         (0..n).map(|t| {
-            let info = &state.units[t];
-            if info.removed {
-                return None;
-            }
-            let tb = &state.bodies[t];
-            let (shape, top, masking) = if info.kind == UnitKind::Aircraft {
-                // An aircraft: its presented area at its height, never hidden by crests.
-                let ClassParams::Aircraft(p) = &state.classes[info.class.0 as usize].params else {
-                    return None;
-                };
-                if !info.alive {
-                    return None;
-                }
-                (
-                    Shape::Fixed(p.presented_area()),
-                    tb.position.y.max(1.0),
-                    1.0,
-                )
-            } else {
-                // Props without a recognition page (buoys, icebergs, wrecks) are no contacts.
-                if !is_contact(&state.classes[info.class.0 as usize].params) {
-                    return None;
-                }
-                let target = UnitId(t as u32);
-                let dims = state.damage.hull(target)?;
-                let wave = state.physics.waves(target);
-                let (shape, top, visible) = silhouette(info.kind, tb, &dims, &wave, scopes[t])?;
-                // The crests where the target is.
-                let hs = local_sea::unit_significant_height(state, target);
-                (shape, top, wave_masking(&cfg, hs, visible))
-            };
-            let lit = glow.get(t).copied().unwrap_or(0.0);
-            let flared = flare.get(t).copied().unwrap_or(0.0);
-            let mut env = env;
-            if let Some(v) = local_visibility.get(t) {
-                env.visibility = *v;
-            }
-            let env = if lit > 0.0 || flared > 0.0 {
-                let mut e = env;
-                e.daylight += (1.0 - e.daylight.clamp(0.0, 1.0))
-                    * (crate::fire::FIRE_NIGHT_LIGHT * lit).max(flared);
-                e
-            } else {
-                env
-            };
-            let shown = Shown {
-                shape,
-                top,
-                top_root: top.max(0.0).sqrt(),
-                masking,
+            shown_target(
+                state,
+                &cfg,
                 env,
-                // A hull above the water stands out against the night sky's horizon (a
-                // periscope head does not).
-                outline: info.kind == UnitKind::Ship
-                    || (info.kind == UnitKind::Submarine && tb.depth() <= SURFACED_MAX_DEPTH),
-                periscope: info.kind == UnitKind::Submarine
-                    && tb.depth() > SURFACED_MAX_DEPTH
-                    && scopes[t].is_some(),
-                reach: f64::INFINITY,
-                post: f64::INFINITY,
-                night_max: f64::INFINITY,
-            };
-            Some(shown.with_bounds(&cfg, tb.speed, night_visibility))
+                t,
+                Lit {
+                    scope: scopes[t],
+                    glow: glow.get(t).copied().unwrap_or(0.0),
+                    flare: flare.get(t).copied().unwrap_or(0.0),
+                    visibility: local_visibility.get(t).copied(),
+                },
+                night_visibility,
+            )
         }),
     );
     refill(
@@ -1113,6 +1047,116 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     intercept::update(state, events);
 }
 
+/// The sensors' light and visual constants this tick (as the visual pass uses them): the
+/// environment with the sea's state and the night's moonlight and fog distance, the visual
+/// constants with the night's fog factor, and the night's visibility scale.
+fn light(state: &SimState) -> (SensorEnvironment, VisualConfig, f64) {
+    let mut env = state.sensors.environment;
+    if let Some(s) = state.sea.douglas_sea_state() {
+        env.sea_state = s;
+    }
+    let mut cfg = state.sensors.visual;
+    // Moonlight (the data set's factor, `factors::Moonlight`; stock: the sky's own light),
+    // the night's visual fog factor by fog level and moon (`factors::NightFog`) and the
+    // night's fog distance (`factors::NightFogDistance`, the drawn fog's too:
+    // `factors::night_look`).
+    let night = factors::night_look(state);
+    if let Some(m) = state.tuning.sensor_factors.moonlight
+        && state.sensors.sky.is_some_and(|c| c.light.is_some())
+    {
+        if let Some(fog) = state.tuning.sensor_factors.night_fog.as_ref() {
+            cfg.family_fog = fog.factor(night.fog_level, night.moon, env.daylight, cfg.family_fog);
+        }
+        env.daylight = m.lit(env.daylight, night.moon);
+    }
+    env.visibility *= night.visibility_scale;
+    (env, cfg, night.visibility_scale)
+}
+
+/// What lights a target and where it stands in the weather (`shown_target`): its raised
+/// periscopes (`periscope::exposure`), its own fire's glow, star shells over it and the
+/// visibility where it is (`None`: the environment's).
+#[derive(Debug, Clone, Copy)]
+struct Lit {
+    scope: Option<(f64, f64)>,
+    glow: f64,
+    flare: f64,
+    visibility: Option<f64>,
+}
+
+/// What target `t` shows this tick, whoever looks (`None`: nothing to see).
+fn shown_target(
+    state: &SimState,
+    cfg: &VisualConfig,
+    env: SensorEnvironment,
+    t: usize,
+    lit: Lit,
+    night_visibility: f64,
+) -> Option<Shown> {
+    let info = &state.units[t];
+    if info.removed {
+        return None;
+    }
+    let tb = &state.bodies[t];
+    let (shape, top, masking) = if info.kind == UnitKind::Aircraft {
+        // An aircraft: its presented area at its height, never hidden by crests.
+        let ClassParams::Aircraft(p) = &state.classes[info.class.0 as usize].params else {
+            return None;
+        };
+        if !info.alive {
+            return None;
+        }
+        (
+            Shape::Fixed(p.presented_area()),
+            tb.position.y.max(1.0),
+            1.0,
+        )
+    } else {
+        // Props without a recognition page (buoys, icebergs, wrecks) are no contacts.
+        if !is_contact(&state.classes[info.class.0 as usize].params) {
+            return None;
+        }
+        let target = UnitId(t as u32);
+        let dims = state.damage.hull(target)?;
+        let wave = state.physics.waves(target);
+        let (shape, top, visible) = silhouette(info.kind, tb, &dims, &wave, lit.scope)?;
+        // The crests where the target is.
+        let hs = local_sea::unit_significant_height(state, target);
+        (shape, top, wave_masking(cfg, hs, visible))
+    };
+    let (lit_by, flared) = (lit.glow, lit.flare);
+    let mut env = env;
+    if let Some(v) = lit.visibility {
+        env.visibility = v;
+    }
+    let env = if lit_by > 0.0 || flared > 0.0 {
+        let mut e = env;
+        e.daylight += (1.0 - e.daylight.clamp(0.0, 1.0))
+            * (crate::fire::FIRE_NIGHT_LIGHT * lit_by).max(flared);
+        e
+    } else {
+        env
+    };
+    let shown = Shown {
+        shape,
+        top,
+        top_root: top.max(0.0).sqrt(),
+        masking,
+        env,
+        // A hull above the water stands out against the night sky's horizon (a
+        // periscope head does not).
+        outline: info.kind == UnitKind::Ship
+            || (info.kind == UnitKind::Submarine && tb.depth() <= SURFACED_MAX_DEPTH),
+        periscope: info.kind == UnitKind::Submarine
+            && tb.depth() > SURFACED_MAX_DEPTH
+            && lit.scope.is_some(),
+        reach: f64::INFINITY,
+        post: f64::INFINITY,
+        night_max: f64::INFINITY,
+    };
+    Some(shown.with_bounds(cfg, tb.speed, night_visibility))
+}
+
 /// What every observer's visual pass reads ([`update`], [`observe`]).
 #[derive(Clone, Copy)]
 struct Look<'a> {
@@ -1184,6 +1228,9 @@ fn observe(
         ClassParams::Ship(p) if p.is_merchant()
     );
     let eye = match state.damage.hull(observer) {
+        // A unit out of play looks at nothing: its contacts fade as out of sight
+        // (`detail`).
+        _ if !state.detail.observes(observer) => None,
         _ if aircraft_observer && info.alive => Some(body.position.y.max(1.0)),
         Some(dims) if info.alive => eye_height(info.kind, body, dims.height, scope_eye),
         _ => None,

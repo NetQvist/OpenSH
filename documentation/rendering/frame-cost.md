@@ -25,6 +25,9 @@ alternately on the same scene (the machine is shared, so a single run varies by 
   benchmark lock and summarises the logs (`frame-survey.md`, "Benchmark"). A build with
   `--features spans,memtrack` adds allocations per frame and per stage, and wgpu's queued
   writes, resources created and maintenance per frame (`perf::spans`).
+  It checks the forward pass's GPU time against a budget (`FORWARD_BUDGET_MS`: 6 ms at
+  1920×1080, about twice the survey's worst scene, scaled by the pixel count): a run over
+  it is reported and the script exits 3 (`--no-budget` for another GPU).
 - **CPU work** = `cpu_ms − present_ms − gpu_wait_ms`: the main thread's own work. In a
   window on the measuring machine (RTX 4090, Vulkan, a 143 Hz display) every frame took
   about 8.4 ms whatever the scene, size or work: `queue.present` waited 3.5–5 ms (the
@@ -140,6 +143,43 @@ of the last 600 frames (ms; GPU total unchanged within the noise; particles draw
 Headless stills (bridge and attack periscope in the night storm, the bridge by day) are
 byte for byte the same before and after. Not covered by them: a torpedo column's spray,
 whose red channel is now worked out from the data's hue (0.868 for the stock 0.87).
+
+## Wake trails at a high render scale (fixed)
+
+The observer's overlay in the stock fleet mission (a carrier group and its screen; the
+free camera near a ship the boat's torpedoes hit) showed a 33 ms forward pass at
+`RenderScale=200` with MSAA 4. Reproduced in `frame_bench.py`'s `fleet-wakes` scene
+(outside, 300 m from the leading carrier, ×8 time compression; 3440×1392 window, the
+observer's `[Video]` values, so a 6880×2784 picture with 4 samples). The forward pass grew
+with time, not with the hits: about 9 ms at the start, 22–44 ms once the trails had grown
+(two runs; the escorts' manoeuvres differ from run to run), with the draws steady at about
+320. With the wakes off it stayed at 7.5–8 ms: the sea shader's wakes were the rest.
+
+The cause: each wake's bounding circle spans its whole trail (hundreds of metres to
+kilometres), and every sea pixel inside it ran the hull's Kelvin and foam terms and two
+loops over all of the trail's points (up to 64). Round a convoy most of the sea is inside
+many of these circles. The pale band's spread in the wrong units (`effects/wakes.md`,
+`PALE_SPREAD_PER_START`) widened the circles further. The fix gives the hull terms their own
+circle round the bow and cuts the trails into chunks with bounding circles that the shader
+tests first (`effects/wakes.md`, "Cost per sea pixel"). Headless stills are byte for byte
+the same.
+
+GPU forward pass (ms; means over windows of the run's wall time; the boat fires at about
+55 s and the carrier is hit at about 80 s):
+
+| Build | 0–15 s | 30–45 s | 60–75 s | 90–120 s | 120–150 s |
+|---|---|---|---|---|---|
+| before (no pale-band fix, no chunks), two runs | 8.9 / 10.5 | 26.2 / 18.6 | 33.4 / 22.5 | 37.3 / 25.5 | 43.9 / 29.1 |
+| pale-band fix only, two runs | 10.6 / 11.1 | 15.6 / 15.8 | 20.6 / 18.6 | 22.6 / 22.3 | 25.2 / 25.5 |
+| both (the chunks), two runs | 9.8 / 9.6 | 9.3 / 10.0 | 12.4 / 12.9 | 12.9 / 13.1 | 12.9 / 13.2 |
+
+What is left is mostly the setting's pixel cost: with the wakes off, the same runs take
+7–11 ms (up to 14 ms when the screen comes close). Same scene, with the chunks: the
+forward pass at `RenderScale=100` takes 2.5–4.9 ms, at 200 9–13 ms, about four times as
+many pixels. At 200 with the anti-aliasing off it read 14–22 ms. That is higher, not
+lower: every pass, bloom and effects included, read 2–3 times its MSAA run's figures, so
+the GPU ran at lower clocks under the lighter load. GPU times from runs with different
+loads compare only roughly.
 
 ## Where the time goes now (open)
 

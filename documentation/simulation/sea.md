@@ -229,9 +229,10 @@ depends on the state only:
   when there is no player); the detailed sea for the boat and the units within 3 km
   (`FINE_RANGE`; all units when there is no player). Beyond 15 km the motion dies out with
   the hull damping (cosmetic, out of sight).
-- Not sampled: dived boats below `sensing_depth` (their hulls do not move with the waves
-  and their masts cannot reach them), hulls whose gain × `H_s` < 1 cm, calm or unmodelled
-  seas, torpedoes. A dived boat above `sensing_depth` costs the same station query (only
+- Not sampled: ships out of play (`simulation/core.md`, "Detail levels": they run
+  kinematically or ride a convoy's group, with no wave motion at all); dived boats below
+  `sensing_depth` (their hulls do not move with the waves and their masts cannot reach
+  them), hulls whose gain × `H_s` < 1 cm, calm or unmodelled seas, torpedoes. A dived boat above `sensing_depth` costs the same station query (only
   the midship water is used).
 - At ×1024 (20 480 ticks/s) the player alone costs about 0.2 s of CPU per wall second. 50
   units within 15 km cost about 2–5 s/s on top of the rest of the tick, 50 within 3 km

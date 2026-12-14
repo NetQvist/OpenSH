@@ -74,6 +74,21 @@ fn propeller_wash_from_the_particle_library() {
                 "{var}: bitmap {i}: {} {}x{} {mode:?}",
                 t.name, t.width, t.height
             );
+            // White textures whose alpha is the coverage: fine bubbles, mostly clear (the
+            // colour carries nothing; read as coverage they would be opaque squares).
+            let n = (t.width * t.height).max(1) as usize;
+            let alpha = t.rgba.iter().skip(3).step_by(4);
+            let mean = alpha.clone().map(|&a| f64::from(a)).sum::<f64>() / n as f64;
+            let clear = alpha.filter(|&&a| a < 16).count();
+            let grey = t.rgba.chunks(4).map(|p| f64::from(p[0])).sum::<f64>() / n as f64;
+            println!(
+                "{var}: bitmap {i}: alpha mean {mean:.1}, {clear} of {n} clear, grey {grey:.0}"
+            );
+            assert!(
+                mean < 64.0 && clear * 2 > n,
+                "{var}: bitmap {i} coverage in its alpha"
+            );
+            assert!(grey > 200.0, "{var}: bitmap {i} a white texture");
             assert_eq!(mode, Some(SpriteAlpha::Alpha), "{var}: bitmap {i}");
         }
     }

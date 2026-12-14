@@ -534,6 +534,7 @@ fn screenshot(
                 .clone()
                 .shot(snap.tick.seconds(), &poses, &combat_view, player, &height);
     }
+    view.fit_ship_distance(&snap);
     let view = &view;
     let mut frame = view.frame(&poses, snap.player.as_ref().map(|p| p.id));
     if let Some(a) = &optic
@@ -562,6 +563,26 @@ fn screenshot(
         debris.len()
     );
     ships.with_frame(|f| renderer.set_ships(Some(f)));
+    // The hulls' damage marks (a copy: the session stays as it is).
+    let mut marks = session.marks.clone();
+    marks.prepare(&mut renderer, vfs, &snap.units);
+    let shape = |u: &opensh_sim::snapshot::UnitView| world.sink_model(u).map(|m| m.0);
+    let marked = marks.build(&crate::hull_marks::MarksInput {
+        units: &snap.units,
+        poses: &poses,
+        origin: frame.origin,
+        ships: Some(&ships),
+        shape: &shape,
+    });
+    tracing::info!(
+        "hull marks: {} parts, {} marks",
+        marked.sets.len(),
+        marked.sets.iter().map(|s| s.marks.len()).sum::<usize>()
+    );
+    for s in &marked.sets {
+        tracing::debug!("hull mark part: {:?}", s.marks);
+    }
+    marked.apply(&mut renderer);
     let screws = world.screws(&snap.units, &poses, frame.origin, &propellers, Some(&ships));
     tracing::info!("screws: {} with wash", screws.len());
     renderer.set_screws((!screws.is_empty()).then_some(&opensh_render::ScrewsFrame {

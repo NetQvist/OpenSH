@@ -235,6 +235,14 @@ fn crew_model(c: &HudContext<'_>, p: &opensh_sim::snapshot::PlayerView) -> Optio
         boat: boat.map_or_else(String::new, |b| boat_line(&b.name, &b.class)),
         hull_integrity: boat.map_or(1.0, |b| b.integrity as f32),
         boat_type: boat.map_or(1, |b| boat_type(&b.class)),
+        tower: p.fit.as_ref().and_then(|f| f.tower),
+        guns: p.fit.as_ref().map_or_else(Vec::new, |f| {
+            f.guns
+                .iter()
+                .map(|(pos, &gun)| (pos.key().to_string(), gun))
+                .collect()
+        }),
+        labels: crew.labels.iter().map(|&c| compartment_key(m, c)).collect(),
         compartments: crew
             .compartments
             .iter()
@@ -1445,7 +1453,7 @@ pub struct EventCamHud {
 impl GameHud {
     /// Loads the interface of `roots` in the text language `lang` and binds the HUD.
     pub fn load(roots: &[PathBuf], lang: &str) -> Result<GameHud> {
-        let vfs = Vfs::new(roots.to_vec()).context("opening data roots for the HUD")?;
+        let vfs = Vfs::shared(roots.to_vec()).context("opening data roots for the HUD")?;
         let book = opensh_ui::recognition::load_book(&vfs, lang);
         let ui = Ui::load(vfs, lang, CanvasPolicy::Auto).context("loading the interface")?;
         let hud = Hud::new(&ui);
@@ -1491,8 +1499,45 @@ impl GameHud {
         keys: Vec<String>,
         decoded: Vec<Result<opensh_ui::assets::Texture, String>>,
     ) -> usize {
-        let added = self.ui.add_preloaded(keys, decoded);
-        self.gpu.upload(renderer, &self.ui.textures);
+        let added = self.add_preloaded(keys, decoded);
+        while !self.upload_step(renderer, std::time::Duration::MAX) {}
+        added
+    }
+
+    /// The first half of [`Self::finish_preload`]: adds the decoded textures and loads the
+    /// fonts; [`Self::upload_step`] then puts them on the GPU. Returns the number added.
+    pub fn add_preloaded(
+        &mut self,
+        keys: Vec<String>,
+        decoded: Vec<Result<opensh_ui::assets::Texture, String>>,
+    ) -> usize {
+        self.ui.add_preloaded(keys, decoded)
+    }
+
+    /// Uploads the interface's textures not on the GPU yet for about `budget` (at least
+    /// one), so the loading screen keeps drawing; once all were tried, frees their pixels
+    /// and adds the optics' mask. True when done.
+    pub fn upload_step(&mut self, renderer: &mut Renderer, budget: std::time::Duration) -> bool {
+        let start = std::time::Instant::now();
+        let gpu = &self.gpu;
+        let ids: Vec<opensh_ui::assets::TextureId> = (0..self.ui.textures.len())
+            .map(|i| opensh_ui::assets::TextureId(i as u32))
+            .filter(|&id| !gpu.is_uploaded(id))
+            .collect();
+        let (count, mut tried) = (ids.len(), 0);
+        self.gpu.upload_ids(
+            renderer,
+            &self.ui.textures,
+            ids.into_iter().take_while(|_| {
+                let go = tried == 0 || start.elapsed() < budget;
+                tried += usize::from(go);
+                go
+            }),
+        );
+        // Every texture tried (one that fails stays off the GPU, as in a whole upload).
+        if tried < count {
+            return false;
+        }
         let gpu = &self.gpu;
         self.ui.textures.release_pixels(|id| gpu.is_uploaded(id));
         if self.mask.is_none() {
@@ -1501,7 +1546,7 @@ impl GameHud {
                 .inspect_err(|e| tracing::warn!("hud: optic mask: {e}"))
                 .ok();
         }
-        added
+        true
     }
 
     /// Whether every texture of the HUD's interface is on the GPU (after [`Self::finish_preload`]

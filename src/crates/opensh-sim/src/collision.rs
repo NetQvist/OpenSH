@@ -187,6 +187,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     index.pairs(reach, near);
     for &(i, j) in near.iter() {
         let (a, b) = (&shapes[i as usize], &shapes[j as usize]);
+        // Two ships out of play pass through each other (`detail`; neither avoids).
+        if !state.detail.full(a.id) && !state.detail.full(b.id) {
+            continue;
+        }
         let reach = a.half.length() + b.half.length();
         if a.centre.distance_squared(b.centre) > reach * reach {
             continue;

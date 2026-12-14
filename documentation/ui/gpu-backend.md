@@ -61,30 +61,35 @@ mission's loading screen (`opensh/src/preload.rs`, `Game::load_step`):
 - **When.** `Preload::start` runs at the first loading step that has the first snapshot:
   the boat's stations are known (`preload::boat_stations`: every `Station` but the deck gun
   and flak pages on a boat without such guns), and two worker threads start while the unit
-  models build on others (`game/loading.md`). `Preload::step` puts each part on the GPU as
-  it finishes, one part per loading step between the models' uploads, so the loading
-  screen keeps redrawing.
+  models build on others (`game/loading.md`; the rooms' worker starts earlier, with the
+  game's prelude). `Preload::step` puts each part on the GPU as it finishes, a part of the
+  step's budget at a time between the models' uploads (at least `preload::MIN_STEP`), so
+  no loading frame waits for a whole part.
 - **HUD.** `GameHud::preload_paths` lists the textures not loaded yet that the boat's
   station pages, the HUD page, the recognition manual, the weapons page and the event
   camera's window can show: every material slot of every item under those pages (all
   button states, check marks, needles; videos are not decoded), the damage page's sprites
   for the boat type and every font atlas (`Hud::preload_paths`, `Ui::preload_paths`). The
   worker decodes them on all cores (`assets::decode_textures`, each thread takes the next
-  file; ids in path order, independent of the thread count); `GameHud::finish_preload`
-  adds them (`TextureStore::add_decoded`), loads the fonts, uploads every texture
-  (`GpuUi::upload`, level 0; chains come when a texture is first drawn minified, above),
-  frees their CPU pixels and makes the optics' mask. A HUD kept from an
+  file; ids in path order, independent of the thread count); `GameHud::add_preloaded`
+  adds them (`TextureStore::add_decoded`) and loads the fonts, then `GameHud::upload_step`
+  uploads the textures a budget at a time (`GpuUi::upload_ids`, level 0; chains come when
+  a texture is first drawn minified, above) and, once every one was tried, frees their
+  CPU pixels and makes the optics' mask (`GameHud::finish_preload` does both at once). A HUD kept from an
   earlier mission has them already. Run-time pictures outside the layout (the recognition
   manual's silhouettes) still load when shown.
 - **Rooms.** `Interiors::prepare` hands the room cache and crew kit to the other worker,
   which reads and builds every room the boat's stations show and prepares their upload
   (mip chains) (command room, its second
-  spot, radio room; `game/interiors.md`, "Interiors"); `Interiors::add_prepared` uploads them. They
+  spot, radio room; `game/interiors.md`, "Interiors"; the rooms side by side,
+  `game/loading.md`); `Interiors::begin_prepared` takes them and
+  `Interiors::upload_step` uploads them in steps. They
   stay loaded for the mission, so a switch between rooms loads nothing either (before, the
   command room was read again after every visit to the radio room).
 - **Deck crew and pipelines.** As soon as the unit models are in (the crews need the
-  boat's), a step builds the bridge watch and gun crews (`world::crew::Crews::prepare`); the
-  last one the tonemap variant of the event camera's picture format
+  boat's), a worker builds the bridge watch and gun crews (`Crews::prepare_job`, the
+  crew kit and cache go with it) and the steps upload them (`Crews::upload_step`); the
+  last step the tonemap variant of the event camera's picture format
   (`Renderer::prepare_secondary_view`). The other render pipelines are made when the
   renderer starts.
 - **Tests.** `real_stations_preloaded` (`opensh/src/window/station_tests.rs`): after the

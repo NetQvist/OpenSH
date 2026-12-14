@@ -116,6 +116,9 @@ from named fields, one section per subsystem, never from memory (ADR 0021 point 
                   .removed / .loadout / .cargo / .body.*: every unit ever spawned
 [sim realism]     the realism switches
 [sim <name>]      one section per simulation subsystem (physics, weapons, sensors, crew, ...)
+[sim detail]      the detail levels (`simulation/core.md`, "Detail levels"): each unit's
+                  level and last check in play, the convoys run as a group, the switch;
+                  optional (a save without it starts at full detail)
 [game <name>]     one section per game-side part (map, log, notepad, view, campaign
                   streaming, career run)
 [career <name>]   a career patrol: the career save's own sections, renamed
@@ -130,8 +133,9 @@ sunk ones included); classes are referred to by their data names.
 
 ### Restoring
 
-The game rebuilds the scenario from its source (`[patrol] Source`: the mission file, the
-built-in scenario, the campaign patrol start, or `career`: the patrol of the saved
+The game rebuilds the scenario from its source (`[patrol] Source`: the mission file with
+the boat chosen on the single-missions page (`Boat`, `BoatType`, `BoatVersion`, `BoatYear`;
+absent: the mission's own boat), the built-in scenario, the campaign patrol start, or `career`: the patrol of the saved
 career's orders with its outfit; with the save's seed), then
 `opensh_sim::save::restore` reads the save into it: classes that came later are loaded by
 name (ships, boats and aircraft through the unit catalogue; torpedoes from the boats' loads
@@ -250,10 +254,12 @@ focus; the model's eyes and the optic size are set again) and `[game crew]` (the
 figures' reaction clocks, `cues.*`: the running time, the last alarm, depth charge,
 damage, torpedo and shock, the boat's torpedoes still running, the mounts' last shots,
 the contact the bridge watch looks at; a frame's events and the harbour, set again each
-frame, are not; the men's fatigue, morale and places are the simulation's and saved). A
+frame, are not; the men's fatigue, morale and places are the simulation's and saved) and
+`[game marks]` (the hits on the hulls, `unit.<id>=x y z side damage;…` in the unit's model
+frame, from which the damage marks follow, `rendering/hull-marks.md`). A
 part that does not read is logged and left as at a mission start. Older saves load: one
 without `notepad.clock` has the clock stopped, one without `fire` keeps the panel's
-selection, one without `[game crew]` starts the crew calm.
+selection, one without `[game crew]` starts the crew calm, one without `[game marks]` has clean hulls.
 
 Groups that joined a campaign patrol later are fitted again with the patrol's start
 date.
@@ -273,7 +279,8 @@ mid-run, restored, run on: identical) and every subsystem's own round trip;
 `opensh-sim/tests/it/real_save.rs` over the three sets (the escort scenario saved at 360 s with
 the boat at 55-70 m and the escort hunting it; the first single mission with every group
 joined), and `opensh/tests/it/real_saves.rs` through the game's own files (a campaign
-patrol with its traffic, 20 min then 10 min; a single mission; the danger rule). Each
+patrol with its traffic, 20 min then 10 min; a single mission; the XXI mission with a
+VIIC/41 of 1943 chosen; the danger rule). Each
 compares every table after loading and again after running on. The window's parts have
 unit round trips (`saves::tests` for the map; `tdc_panel::tests` for the notepad with its
 clock and the panel's selection, and an older notepad without them;

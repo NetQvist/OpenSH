@@ -17,6 +17,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             continue;
         }
         let id = UnitId(i as u32);
+        // Out of play (`detail`) nothing hostile is in reach: no target.
+        if !state.detail.full(id) {
+            for m in &mut state.guns.rows[i].mounts {
+                m.target = None;
+            }
+            continue;
+        }
         // A dived boat has no men at the guns, however she went under (nothing holds a
         // dive; the crews go below as she goes under, `crew`): the guns must be manned
         // again after surfacing.

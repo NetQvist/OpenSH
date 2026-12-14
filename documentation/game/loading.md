@@ -35,9 +35,15 @@ Each step runs in a redraw of the loading screen with a budget of about 40 ms
 
 1. A menu launch reads the mission on a worker (`Load::Reading`); meanwhile the main
    thread opens the land data and loads the original HUD (once per run), one per step.
-2. The original HUD (once per run, if not loaded yet), the game (`Game::new`: weather, sea worker, simulation
-   thread paused, maps, log, an empty `World`, the land) and the first snapshot.
-3. At the first model step three kinds of work start, all on worker threads:
+2. When the scenario is in, what the game needs from the data alone starts on workers
+   (`lifecycle::Prelude`): the log's messages, the recognition manual and the map; the
+   ground textures of the season, resampled and mipmapped (`TerrainLook::prepare`); the
+   hull washes' strips; the boat's rooms (`preload::spawn_rooms`). The loading screen
+   draws while they run.
+3. The original HUD (once per run, if not loaded yet), the game (`Game::new`: weather, sea worker, simulation
+   thread paused, the prelude's parts, an empty `World`, the land with the ground
+   textures' GPU writes only) and the first snapshot.
+4. At the first model step three kinds of work start, all on worker threads:
    - **Unit models** (`World::start_batch`, `world/batch.rs`): every model of a unit within
      `MODEL_LOAD_RANGE` of the camera. The slots are assigned in the snapshot's unit order
      (the same order the serial load used), then one thread per core but one builds them
@@ -50,8 +56,11 @@ Each step runs in a redraw of the loading screen with a budget of about 40 ms
      is shared and built by whichever needs it first): without that each worker scanned
      the whole library again and the build was no faster than the serial one.
    - **Stations** (`crate::preload`): the HUD textures of the boat's stations decode on all
-     cores, the boat's rooms build with their crews on another worker, the room scene's
-     upload prepared there too. A room's textures (dozens, many 2048²) are read and
+     cores; the boat's rooms (started with the prelude) build on another worker: their
+     models side by side (a fork of the cache each), their crews one room after another
+     with the one crew kit (rooms share figures and clips), their views and the CPU half
+     of their uploads side by side again, in the order building them in turn gave (test
+     `real_loading_station_rooms_match_building_in_turn`). A room's textures (dozens, many 2048²) are read and
      decoded on all cores before the room is built (`ModelBuilder::prefetch_textures`,
      `TextureLibrary::prefetch`: in request order, the same textures with any thread
      count); on one thread they were most of the room's time.
@@ -62,13 +71,15 @@ Each step runs in a redraw of the loading screen with a budget of about 40 ms
      in the background; it is uploaded when it arrives (on the loading screen or in play) and
      is needed only when a ship sinks. Headless stills still load it with the first ship
      (`World::prepare`).
-4. The main thread uploads what is finished: the models strictly in job order
+5. The main thread uploads what is finished: the models strictly in job order
    (`Batch::step`; a model that finishes early waits for the ones before it, so the
    renderer's handles come out in the same order whatever the thread timing; a large
    model's upload is split over several steps by the budget), the HUD textures and the
-   rooms as they come (`Preload::step`), the crews on the bridge and guns as soon as the
-   boat's model is in.
-5. The land around the start (`land.md`, tiles on their own workers), then the first sea;
+   rooms as they come (`Preload::step`, each a part of the step's budget the models
+   left, at least `preload::MIN_STEP`: `GameHud::upload_step`, `Interiors::upload_step`),
+   the crews on the bridge and guns as soon as the boat's model is in (built on a
+   worker, `Crews::prepare_job`, then uploaded in steps).
+6. The land around the start (`land.md`, tiles on their own workers), then the first sea;
    time runs.
 
 The world does not depend on the threads: the same mission gives the same slots, models and
@@ -76,6 +87,12 @@ upload order with any number of threads. Test: `real_loading_parallel_models_mat
 (`opensh/src/world/batch.rs`, stock): the convoy mission's models built on eight threads
 with forked caches equal the models built one after another on one cache (scenes, hull
 shapes, rigs, in order).
+
+The workers share what they derive from the data (`load-benchmark.md`): one index of the
+data folders per root list (`Vfs::shared`), the library index and its lookups by node
+name and id, the gun, ASW, air and electronics libraries and the scene files too large
+for a cache (`opensh_assets::shared`; the shell holds them from the load's start until
+the land is in, so nothing stays for the menus).
 
 The model loader (`world::loader`, one thread with its own cache) builds the models first
 seen during play the same way, upload prepared, so the main thread only copies bytes.

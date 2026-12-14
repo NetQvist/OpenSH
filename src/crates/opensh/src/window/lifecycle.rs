@@ -27,11 +27,121 @@ macro_rules! preload_parts {
     };
 }
 
+/// What [`Game::new`] needs that depends only on the data, the text language and the
+/// mission's place and date, made on workers from the moment the scenario is read: the
+/// log's messages, the recognition manual and the map; the ground textures of the season;
+/// the boat's rooms (`crate::preload`). Its parts made the loading screen's longest frame
+/// (`documentation/game/load-benchmark.md`).
+pub(super) struct Prelude {
+    texts: std::thread::JoinHandle<(Messages, RecognitionBook, MapState)>,
+    ground: Option<
+        std::thread::JoinHandle<Result<Option<opensh_render::terrain::PreparedTerrainLook>>>,
+    >,
+    rooms: Option<std::thread::JoinHandle<crate::interior::PreparedRooms>>,
+    strips: std::thread::JoinHandle<crate::effects::HullStrips>,
+}
+
+impl std::fmt::Debug for Prelude {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Prelude").finish_non_exhaustive()
+    }
+}
+
+impl Prelude {
+    /// Sets the start hour of `scenario` (`--start-hour`; before anything reads its
+    /// date) and starts the workers.
+    pub(super) fn start(
+        vfs: &Vfs,
+        args: &Args,
+        scenario: &mut opensh_sim::mission::Scenario,
+        land: Option<&Arc<LandData>>,
+        lang: &str,
+    ) -> Result<Self> {
+        if let Some(h) = args.start_hour {
+            crate::session::start_at_hour(scenario, h);
+        }
+        let info = MissionInfo::of(scenario)?;
+        let texts = {
+            let (vfs, lang) = (vfs.clone(), lang.to_string());
+            std::thread::Builder::new()
+                .name("game texts".into())
+                .spawn(move || {
+                    let messages = crate::memory::with_tag(crate::memory::Tag::HUD, || {
+                        Messages::load(&vfs, &lang)
+                    });
+                    let book = crate::memory::with_tag(crate::memory::Tag::HUD, || {
+                        RecognitionBook::load(&vfs, &lang)
+                    });
+                    let map = crate::memory::with_tag(crate::memory::Tag::MAP, || {
+                        MapState::new(&info, Some(&vfs), messages.clone())
+                    });
+                    (messages, book, map)
+                })
+                .context("starting the game's texts")?
+        };
+        let ground = land.cloned().and_then(|data| {
+            let vfs = vfs.clone();
+            std::thread::Builder::new()
+                .name("ground textures".into())
+                .spawn(move || {
+                    crate::memory::with_tag(crate::memory::Tag::LAND, || {
+                        Land::look(&vfs, &data, &info)
+                    })
+                })
+                .inspect_err(|e| tracing::warn!("ground textures: {e}"))
+                .ok()
+        });
+        // The hull washes' strips of the units' classes (`crate::effects::hull_strips`).
+        let strips = {
+            let state = &scenario.state;
+            let units: Vec<(String, opensh_sim::UnitKind, String)> = state
+                .units
+                .iter()
+                .map(|u| {
+                    let c = &state.classes[u.class.0 as usize];
+                    (c.name.clone(), u.kind, c.model.clone())
+                })
+                .collect();
+            let vfs = vfs.clone();
+            std::thread::Builder::new()
+                .name("hull strips".into())
+                .spawn(move || {
+                    let mut strips = crate::effects::HullStrips::default();
+                    strips.read(
+                        &vfs,
+                        units.iter().map(|(c, k, m)| (c.as_str(), *k, m.as_str())),
+                    );
+                    strips
+                })
+                .context("starting the hull strips")?
+        };
+        let state = &scenario.state;
+        let class = state
+            .player()
+            .map(|id| state.class_of(id).name.clone())
+            .unwrap_or_default();
+        let rooms = crate::preload::spawn_rooms(vfs.roots().to_vec(), &class);
+        Ok(Self {
+            texts,
+            ground,
+            rooms,
+            strips,
+        })
+    }
+
+    /// Whether [`Game::new`] can take it without waiting (the rooms come later).
+    pub(super) fn is_ready(&self) -> bool {
+        self.texts.is_finished()
+            && self.strips.is_finished()
+            && self.ground.as_ref().is_none_or(|g| g.is_finished())
+    }
+}
+
 impl Game {
     /// Starts a mission: weather and sea, the simulation thread (paused until
     /// [`Game::begin`]), maps, log and an empty world; waits for the first snapshot.
     /// Models load with [`Game::load_step`]. The log's lines and the recognition manual's
-    /// names are in the text language `lang`.
+    /// names are in the text language of `prelude` ([`Prelude::start`]).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         renderer: &mut Renderer,
@@ -43,13 +153,17 @@ impl Game {
         size: PhysicalSize<u32>,
         ghud: Option<GameHud>,
         orders: Option<OrdersModel>,
-        lang: &str,
+        prelude: Prelude,
     ) -> Result<Game> {
         let mut probe = crate::bench::Probe::new("game made");
+        // The start hour is set already (`Prelude::start`).
         let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
-        if let Some(h) = args.start_hour {
-            crate::session::start_at_hour(&mut scenario, h);
-        }
+        let Prelude {
+            texts,
+            ground,
+            rooms,
+            strips,
+        } = prelude;
         // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
         let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
         if let Some(s) = sound {
@@ -94,7 +208,11 @@ impl Game {
         probe.at("sea floor");
         let mut effects = EffectsTracker::default();
         effects.set_torpedo_classes(crate::effects::torpedo_classes(&scenario.state));
-        effects.set_hull_strips(crate::effects::hull_strips(vfs, &scenario.state));
+        effects.set_hull_strips(
+            strips
+                .join()
+                .map_err(|_| anyhow::anyhow!("the hull strips failed"))?,
+        );
         // The career's fitted tower and guns on the player's model (before the state goes).
         probe.at("effects");
         let player_fit = crate::world::fitted::PlayerFit::of(vfs, &scenario.state);
@@ -102,16 +220,10 @@ impl Game {
         let player_course = std::mem::take(&mut scenario.state.player_course);
         let sim = SimThread::spawn(scenario.state, compression, true, loaded.patrol)?;
         probe.at("simulation thread");
-        let hud_tag = crate::memory::scope(crate::memory::Tag::HUD);
-        let messages = Messages::load(vfs, lang);
-        probe.at("messages");
-        let book = RecognitionBook::load(vfs, lang);
-        drop(hud_tag);
-        probe.at("recognition manual");
-        let mut map = crate::memory::with_tag(crate::memory::Tag::MAP, || {
-            MapState::new(&info, Some(vfs), messages.clone())
-        });
-        probe.at("map");
+        let (messages, book, mut map) = texts
+            .join()
+            .map_err(|_| anyhow::anyhow!("the game's texts failed"))?;
+        probe.at("messages, recognition manual and map");
         map.seed_course(&player_course);
         map.goal = board.as_ref().and_then(|b| b.goal());
         let mut log = EventLog::new(messages);
@@ -121,7 +233,14 @@ impl Game {
         })?;
         world.set_player_fit(player_fit);
         probe.at("world");
-        let land = land.and_then(|data| open_land(renderer, vfs, data, &info));
+        let look = match (ground, &land) {
+            (Some(job), _) => job
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("the ground textures failed"))),
+            (None, Some(data)) => Land::look(vfs, data, &info),
+            (None, None) => Ok(None),
+        };
+        let land = land.and_then(|data| open_land(renderer, data, &info, look));
         probe.at("land");
         let scene = Scene3d::new(SceneStart {
             world,
@@ -143,7 +262,7 @@ impl Game {
             link: SimLink::new(sim, compression, script),
             scene,
             hud: HudLayer::new(ghud, orders, args.show_controls),
-            input: Input::new(keymap),
+            input: Input::new(keymap, !args.quiet()),
             frame_stats: FrameStats::default(),
             log,
             fire: FireControl::default(),
@@ -182,6 +301,7 @@ impl Game {
                 None => anyhow::bail!("unknown station `{name}`"),
             }
         }
+        game.scene.preload.set_rooms(rooms);
         probe.at("station");
         game.wait_first_snapshot();
         probe.at("first snapshot");
@@ -254,10 +374,13 @@ impl Game {
         }
         // The stations' pages and rooms from the workers (`crate::preload`) go on the GPU
         // as they finish, meanwhile; the crews on the boat need its model.
-        let preloading = self
-            .scene
-            .preload
-            .step(preload_parts!(self, renderer, vfs, snap), left == 0);
+        let preloading = self.scene.preload.step(
+            preload_parts!(self, renderer, vfs, snap),
+            left == 0,
+            budget
+                .saturating_sub(start.elapsed())
+                .max(crate::preload::MIN_STEP),
+        );
         if left > 0 {
             return Some((1.0 - left as f32 / total.max(1) as f32) * (1.0 - LAND_SHARE));
         }
@@ -319,7 +442,7 @@ impl Game {
     /// The menu opens over the game: time stops.
     pub(super) fn pause_for_menu(&mut self) {
         self.link.paused_before_menu = self.link.paused;
-        self.input.dragging = false;
+        self.input.end_drag();
         if !self.link.paused {
             self.link.sim.send(SimControl::Pause(true));
         }
@@ -381,6 +504,7 @@ impl Game {
         let view = doc.section_mut(saves::VIEW_SECTION);
         saves::save_view(self.station(), &self.view, view);
         saves::save_crew(&self.scene.crews, doc.section_mut(saves::CREW_SECTION));
+        self.scene.marks.save(doc.section_mut(saves::MARKS_SECTION));
     }
 
     /// Restores what [`Self::save_parts`] wrote into the game just made from a save (a
@@ -412,6 +536,12 @@ impl Game {
             && let Err(e) = saves::load_notepad(&mut self.attack.notepad, &mut self.fire, s)
         {
             tracing::warn!("notepad of the save not restored: {e}");
+        }
+        // Saves from before the hull marks lack the section: the hulls start clean.
+        if let Some(s) = doc.section(saves::MARKS_SECTION)
+            && let Err(e) = self.scene.marks.load(s)
+        {
+            tracing::warn!("hull marks of the save not restored: {e}");
         }
         // Saves from before the crew's clocks lack the section: the crew starts calm.
         if let Some(s) = doc.section(saves::CREW_SECTION)
@@ -458,12 +588,12 @@ impl Game {
 /// opened).
 fn open_land(
     renderer: &mut Renderer,
-    vfs: &Vfs,
     data: Arc<LandData>,
     info: &MissionInfo,
+    look: Result<Option<opensh_render::terrain::PreparedTerrainLook>>,
 ) -> Option<Land> {
     crate::memory::with_tag(crate::memory::Tag::LAND, || {
-        Land::new(renderer, vfs, data, info)
+        Land::with_look(renderer, data, info, look)
     })
     .inspect_err(|e| tracing::warn!("land: {e:#}"))
     .ok()

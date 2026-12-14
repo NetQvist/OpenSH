@@ -165,6 +165,34 @@ impl Crew {
         self.status = status;
     }
 
+    /// Sets the places of the deck casing and the flak from the boat's fit
+    /// (`guns::fitted::gun_places`); men beyond a station's new places go to the quarters.
+    pub fn set_gun_places(&mut self, deck: u32, flak: u32) {
+        for (c, n) in [(Compartment::DeckGun, deck), (Compartment::Flak, flak)] {
+            let listed = self.layout.capacity[c.id()] > 0 || self.layout.labels.contains(&c);
+            self.layout.capacity[c.id()] = n;
+            self.layout.labels.retain(|&l| l != c);
+            if listed && n == 0 {
+                self.layout.labels.push(c);
+            }
+            let mut over = self.members_in(c).len().saturating_sub(n as usize);
+            for k in (0..self.members.len()).rev() {
+                if over == 0 {
+                    break;
+                }
+                if self.members[k].compartment == Some(c) {
+                    self.members[k].compartment = None;
+                    self.recount();
+                    let to = self.free_quarters().unwrap_or(Compartment::BowQuarters);
+                    self.members[k].compartment = Some(to);
+                    over -= 1;
+                }
+            }
+        }
+        self.recount();
+        self.recompute();
+    }
+
     /// A quarters with a free slot (bow first).
     pub(super) fn free_quarters(&self) -> Option<Compartment> {
         [Compartment::BowQuarters, Compartment::SternQuarters]

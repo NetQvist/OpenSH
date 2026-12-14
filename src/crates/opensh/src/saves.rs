@@ -22,6 +22,7 @@ use opensh_save::{Kind, SaveDoc, SaveError, SaveProfile, Schema};
 use opensh_sim::SimState;
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::save::{RestoreData, SaveBlock};
+use opensh_ui::missions::BoatChoice;
 use opensh_vfs::Vfs;
 
 use crate::campaign::{PatrolStart, PatrolStreamer};
@@ -65,12 +66,15 @@ pub const NOTEPAD_SECTION: &str = "game notepad";
 pub const VIEW_SECTION: &str = "game view";
 /// Section of the crew's reaction clocks.
 pub const CREW_SECTION: &str = "game crew";
+/// The hits on the hulls, from which their damage marks follow (`crate::hull_marks`).
+pub const MARKS_SECTION: &str = "game marks";
 
 /// What the scenario of a save is rebuilt from.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
-    /// A mission file (single mission, academy course) by virtual path.
-    Mission(String),
+    /// A mission file (single mission, academy course) by virtual path, with the boat
+    /// chosen on the single-missions page (`None`: the mission's own).
+    Mission(String, Option<BoatChoice>),
     /// A built-in scenario (`slice`, `escort`, `air`).
     Builtin(String),
     /// A free campaign patrol (`--campaign`) from its start.
@@ -84,7 +88,8 @@ impl Source {
     /// One line for logs and the save list.
     pub fn describe(&self) -> String {
         match self {
-            Source::Mission(p) => p.clone(),
+            Source::Mission(p, None) => p.clone(),
+            Source::Mission(p, Some(b)) => format!("{p}, {}", b.label()),
             Source::Builtin(n) => format!("{n} scenario"),
             Source::Campaign(s) => format!("campaign patrol from {}", s.time),
             Source::Career => "career patrol".to_string(),
@@ -93,8 +98,14 @@ impl Source {
 
     fn write(&self, s: &mut opensh_save::DocSection) {
         match self {
-            Source::Mission(path) => {
+            Source::Mission(path, boat) => {
                 s.set("Source", "mission").set("Mission", path);
+                if let Some(b) = boat {
+                    s.set("Boat", &b.name)
+                        .set("BoatType", b.boat.0)
+                        .set("BoatVersion", b.boat.1)
+                        .set("BoatYear", b.year);
+                }
             }
             Source::Builtin(name) => {
                 s.set("Source", "builtin").set("Scenario", name);
@@ -117,7 +128,18 @@ impl Source {
     fn read(s: &opensh_save::DocSection) -> Result<Source, SaveError> {
         let kind = s.require("Source")?;
         Ok(match kind {
-            "mission" => Source::Mission(s.require("Mission")?.to_string()),
+            // Saves from before the boat choice: the mission's own boat.
+            "mission" => Source::Mission(
+                s.require("Mission")?.to_string(),
+                match s.get("Boat") {
+                    Some(name) => Some(BoatChoice {
+                        name: name.to_string(),
+                        boat: (s.parse("BoatType")?, s.parse("BoatVersion")?),
+                        year: s.parse("BoatYear")?,
+                    }),
+                    None => None,
+                },
+            ),
             "builtin" => Source::Builtin(s.require("Scenario")?.to_string()),
             "campaign" => {
                 let t = s.require("Start")?;
@@ -318,8 +340,8 @@ pub fn write(path: &Path, text: &str) -> Result<()> {
 /// freshly loaded scenario.
 pub fn rebuild(vfs: &Vfs, file: &PatrolFile) -> Result<Loaded> {
     let (mut scenario, mut patrol, own_weather) = match &file.source {
-        Source::Mission(path) => (
-            crate::session::load_scenario(vfs, Some(path), "slice", file.seed)?,
+        Source::Mission(path, boat) => (
+            crate::session::load_scenario_as(vfs, Some(path), "slice", file.seed, boat.as_ref())?,
             None,
             true,
         ),
@@ -655,6 +677,8 @@ pub fn load_view(
 ) -> Result<(), SaveError> {
     use opensh_save::Persist;
     view.load(s, "view")?;
+    // The saved ship camera distance stays (not fitted anew to the ship's length).
+    view.ship_fit_pending = false;
     // A save from before the periscopes kept their own aims: both where the one was.
     if s.get("view.scope_aims.0.look").is_none() {
         view.scope_aims = [view.aim(); 2];
@@ -673,7 +697,15 @@ mod tests {
     fn sources_round_trip() {
         let start = PatrolStart::parse("1941-06-01T12:00", "47.5N,5W", "VIIC", 40.0).unwrap();
         for src in [
-            Source::Mission("data/SingleMissions/x.mis".into()),
+            Source::Mission("data/SingleMissions/x.mis".into(), None),
+            Source::Mission(
+                "data/SingleMissions/x.mis".into(),
+                Some(BoatChoice {
+                    name: "VIIC/41".into(),
+                    boat: (1, 2),
+                    year: 1943,
+                }),
+            ),
             Source::Builtin("escort".into()),
             Source::Campaign(start),
             Source::Career,

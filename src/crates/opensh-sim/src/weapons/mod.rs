@@ -39,7 +39,10 @@ use crate::event::{SimEvent, SimEventKind};
 use crate::state::{Body, ClassId, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, TICKS_PER_SECOND};
 
-pub use load::{SalvoPreset, StoreSlots, SubmarineFit, load_submarine_fit, load_torpedo_classes};
+pub use load::{
+    SalvoPreset, StoreSlots, SubmarineFit, load_submarine_fit, load_submarine_fit_of,
+    load_torpedo_classes,
+};
 pub use pattern::{Program, Steering};
 pub use reliability::{Faults, Pistol, Propulsion, Reliability};
 pub use run::{Hull, TorpedoRun};

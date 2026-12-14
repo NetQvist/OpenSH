@@ -394,6 +394,14 @@ pub struct GunLibrary {
 }
 
 impl GunLibrary {
+    /// [`Self::load`], shared by the users of one data set ([`opensh_assets::shared`]): the
+    /// catalogue, the guns', the land's and the air's fits each read it before.
+    pub fn shared(vfs: &Vfs) -> Arc<Self> {
+        static SHARED: opensh_assets::shared::Shared<GunLibrary> =
+            opensh_assets::shared::Shared::new();
+        SHARED.get_or_build(vfs, || Self::load(vfs))
+    }
+
     /// Reads every library file that holds guns, shells or damage records; a broken file is
     /// logged and skipped.
     pub fn load(vfs: &Vfs) -> Self {

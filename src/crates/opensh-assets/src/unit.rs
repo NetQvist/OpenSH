@@ -137,6 +137,13 @@ fn select_pass(ini: &Ini, options: &UnitOptions, labelled: bool, chosen: &mut Ve
 pub struct LibraryIndex {
     roots: HashMap<String, (String, ObjectId)>,
     names: HashMap<ObjectId, String>,
+    /// The library files in path order (the scan's).
+    files: Vec<Arc<str>>,
+    /// ASCII-lower-case node name → (file index, node id, is a root) of every named node, in
+    /// file and node order.
+    by_name: HashMap<String, Vec<(u32, ObjectId, bool)>>,
+    /// Node id → the first file (in path order) that has the node.
+    file_of: HashMap<ObjectId, u32>,
 }
 
 impl LibraryIndex {
@@ -144,6 +151,9 @@ impl LibraryIndex {
     pub fn build(builder: &mut ModelBuilder<'_>) -> LibraryIndex {
         let mut roots = HashMap::new();
         let mut names = HashMap::new();
+        let mut kept: Vec<Arc<str>> = Vec::new();
+        let mut by_name: HashMap<String, Vec<(u32, ObjectId, bool)>> = HashMap::new();
+        let mut file_of = HashMap::new();
         let files: Vec<String> = builder
             .vfs()
             .files_in("data/Library")
@@ -155,9 +165,17 @@ impl LibraryIndex {
             let Ok(scene) = builder.scene(&path) else {
                 continue;
             };
+            let file = kept.len() as u32;
+            kept.push(Arc::from(path.as_str()));
             for node in &scene.nodes {
+                file_of.entry(node.id).or_insert(file);
                 if let Some(name) = scene.name(node.id) {
                     names.entry(node.id).or_insert_with(|| name.to_string());
+                    let root = node.parent.is_none() || scene.node(node.parent).is_none();
+                    by_name
+                        .entry(name.to_ascii_lowercase())
+                        .or_default()
+                        .push((file, node.id, root));
                 }
             }
             for root in scene.roots() {
@@ -168,7 +186,28 @@ impl LibraryIndex {
                 }
             }
         }
-        LibraryIndex { roots, names }
+        LibraryIndex {
+            roots,
+            names,
+            files: kept,
+            by_name,
+            file_of,
+        }
+    }
+
+    /// Every library node named `name` (case-insensitive; ASCII case, as the node names
+    /// are compared): its file, id and whether it is a root, in file and node order.
+    pub fn nodes_named(&self, name: &str) -> impl Iterator<Item = (&str, ObjectId, bool)> {
+        self.by_name
+            .get(&name.to_ascii_lowercase())
+            .into_iter()
+            .flatten()
+            .map(|&(f, id, root)| (&*self.files[f as usize], id, root))
+    }
+
+    /// The first library file (in path order) that has node `id`.
+    pub fn file_of(&self, id: ObjectId) -> Option<&str> {
+        self.file_of.get(&id).map(|&f| &*self.files[f as usize])
     }
 
     /// The name of library node `id` (controller links into the library, e.g. smoke).
@@ -285,6 +324,14 @@ pub fn waterline_lift(scene: &Scene) -> f32 {
 pub fn warm_library(vfs: &Vfs, cache: &mut AssetCache) {
     let mut b = ModelBuilder::new(vfs, cache);
     library(&mut b);
+}
+
+/// The library index of `vfs`'s data set (built on first use, then shared by every cache):
+/// the one pass over the library's `.dat` files that its users share instead of reading
+/// the set again each.
+pub fn library_index(vfs: &Vfs, cache: &mut AssetCache) -> Arc<LibraryIndex> {
+    let mut b = ModelBuilder::new(vfs, cache);
+    library(&mut b)
 }
 
 /// The library index per data set (the roots): built once per process by the first cache

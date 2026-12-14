@@ -42,11 +42,14 @@ base (`campaign/careers.md`, "Getting home").
 
 **Between patrols** (`campaign/outfit.rs`, `campaign/desk.rs`; `campaign/careers.md` "Between
 patrols"): a career patrol's boat carries the career's outfit. `menu::load_career` builds
-the scenario with `campaign::patrol_scenario_with`: the career's torpedo load replaces the
+the scenario with `campaign::patrol_scenario_with` (a patrol without a career, `--campaign`
+alone, gets the year's default fit of its class: `mission::fit_class_boat`, with
+`fit::class_boat` finding the class's `[SUBMARINE<t>]` version): the career's torpedo load replaces the
 year's default in the boat's torpedo fit before the boat is built (`outfit::apply_load`:
 tubes first, then the internal reserves; the deck containers keep theirs), then
 `outfit::equip_player` puts the fit on `SimState::fit` (a boat without a snorkel cannot
-snorkel: `SimState::snorkel_fitted`), sets the active sonar when the `Sonar` slot holds
+snorkel: `SimState::snorkel_fitted`) and sizes the crew's flak and casing places to it
+(`guns::fitted::fit_crew_places`), sets the active sonar when the `Sonar` slot holds
 one, converts the radar, warning-receiver and decoy ids through the sensors' equipment
 table and applies them (`library::fit_unit`), and makes the career's men the crew
 (`career_crew`: the data's rank rules and the class's layout, every man rested; the

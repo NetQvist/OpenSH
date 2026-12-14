@@ -7,6 +7,9 @@ use super::*;
 pub(super) struct Input {
     /// The left button drags the view.
     pub(super) dragging: bool,
+    /// The cursor of a mouse-look drag: hidden and held at the drag's start, the view
+    /// turned by raw motion (`opensh_app::drag_look`).
+    pub(super) look: opensh_app::drag_look::DragLook,
     pub(super) last_cursor: Option<PhysicalPosition<f64>>,
     pub(super) shift: bool,
     pub(super) ctrl: bool,
@@ -32,10 +35,12 @@ pub(super) struct Input {
 }
 
 impl Input {
-    /// No key held, with the key bindings `keymap`.
-    pub(super) fn new(keymap: crate::keymap::KeyMap) -> Self {
+    /// No key held, with the key bindings `keymap`; `hold_cursor` false (quiet mode): a
+    /// drag never hides or holds the cursor.
+    pub(super) fn new(keymap: crate::keymap::KeyMap, hold_cursor: bool) -> Self {
         Self {
             dragging: false,
+            look: opensh_app::drag_look::DragLook::new(hold_cursor),
             last_cursor: None,
             shift: false,
             ctrl: false,
@@ -52,9 +57,7 @@ impl Input {
 
     /// The window lost the focus: no drag, no modifier, no key held.
     fn lose_focus(&mut self) {
-        self.dragging = false;
-        self.press_at = None;
-        self.grip = None;
+        self.end_drag();
         self.shift = false;
         self.ctrl = false;
         self.held.clear();
@@ -72,6 +75,15 @@ impl Input {
         }
         event.state == ElementState::Pressed && !event.repeat
     }
+
+    /// The view's drag stops (focus lost, Escape, the cursor left, a menu opened): the
+    /// cursor shows again where the drag started.
+    pub(super) fn end_drag(&mut self) {
+        self.dragging = false;
+        self.press_at = None;
+        self.grip = None;
+        self.look.cancel();
+    }
 }
 impl Game {
     /// Left click: a panel button, the stadimeter's reading, else start dragging the view.
@@ -79,6 +91,7 @@ impl Game {
         self.input.press_at = None;
         let Some(at) = self.input.last_cursor else {
             self.input.dragging = true;
+            self.input.look.press(None);
             return;
         };
         if self.crew.open {
@@ -111,6 +124,7 @@ impl Game {
                     return;
                 }
                 self.input.press_at = Some(at);
+                self.input.look.press(Some((at.x, at.y)));
             }
         }
     }
@@ -120,12 +134,17 @@ impl Game {
     fn left_release(&mut self) {
         self.input.dragging = false;
         self.input.grip = None;
+        // The mouse's travel while the cursor was held (else the cursor's own way).
+        let travel = self.input.look.release().map(|r| r.travel);
         let (Some(from), Some(at)) = (self.input.press_at.take(), self.input.last_cursor) else {
             return;
         };
-        if (at.x - from.x).hypot(at.y - from.y) > crate::bridge_pick::CLICK_SLOP {
+        let travel = travel.unwrap_or_else(|| (at.x - from.x).hypot(at.y - from.y));
+        if travel > crate::bridge_pick::CLICK_SLOP {
             return;
         }
+        // The click is where the button went down (the cursor is back there).
+        let at = from;
         let poses = self.link.interp.poses();
         if let Some(t) = self.pick_at(&poses, None, at).and_then(|h| h.target) {
             self.click_target(t);
@@ -603,6 +622,27 @@ impl Game {
         }
     }
 
+    /// Raw mouse motion (`DeviceEvent::MouseMotion`): turns the view of a held drag.
+    pub(super) fn raw_motion(&mut self, dx: f64, dy: f64) {
+        if !self.input.dragging || self.input.grip.is_some() {
+            return;
+        }
+        if let Some((dx, dy)) = self.input.look.raw_motion(dx, dy) {
+            self.look_drag(dx, dy);
+        }
+    }
+
+    /// A mouse-look drag by pixels (+x right, +y down; never inverted): the room's eye, a
+    /// gun laid by hand, else the view.
+    fn look_drag(&mut self, dx: f32, dy: f32) {
+        if self.scene.interiors.place().is_some() {
+            self.scene.interiors.drag(dx, dy);
+        } else if !self.gun_hand_drag(dx, dy) {
+            self.view.drag(dx, dy);
+        }
+        self.hud.dirty = true;
+    }
+
     /// A window event while the game shows (the shell handles close, resize and redraw).
     pub(super) fn window_event(
         &mut self,
@@ -617,6 +657,15 @@ impl Game {
         }
         match event {
             WindowEvent::Focused(false) => self.input.lose_focus(),
+            WindowEvent::CursorLeft { .. } if self.input.look.active() => self.input.end_drag(),
+            WindowEvent::KeyboardInput { event, .. }
+                if self.input.look.active()
+                    && event.state == ElementState::Pressed
+                    && event.physical_key == PhysicalKey::Code(KeyCode::Escape) =>
+            {
+                // Escape ends a drag (the cursor back at its start) and does nothing else.
+                self.input.end_drag();
+            }
             WindowEvent::ModifiersChanged(m) => {
                 self.input.shift = m.state().shift_key();
                 self.input.ctrl = m.state().control_key();
@@ -633,7 +682,7 @@ impl Game {
                 };
                 self.apply_map(out);
                 self.limit_compression_off_map();
-                self.input.dragging = false;
+                self.input.end_drag();
                 self.hud.dirty = true;
             }
             WindowEvent::MouseInput {
@@ -671,18 +720,18 @@ impl Game {
                 if self.attack.stadimeter.is_some() {
                     self.stadimeter_to(position.y);
                 }
-                if self.input.dragging
+                if let Some(grip) = self.input.grip
                     && let Some(last) = self.input.last_cursor
                 {
-                    let (dx, dy) = ((position.x - last.x) as f32, (position.y - last.y) as f32);
-                    if let Some(grip) = self.input.grip {
-                        self.hydrophone_drag(grip, f64::from(dx), f64::from(dy));
-                    } else if self.scene.interiors.place().is_some() {
-                        self.scene.interiors.drag(dx, dy);
-                    } else if !self.gun_hand_drag(dx, dy) {
-                        self.view.drag(dx, dy);
-                    }
+                    // The sound station's dial follows the cursor (no held cursor).
+                    let (dx, dy) = (position.x - last.x, position.y - last.y);
+                    self.hydrophone_drag(grip, dx, dy);
                     self.hud.dirty = true;
+                } else if let Some((dx, dy)) =
+                    self.input.look.cursor_moved((position.x, position.y))
+                {
+                    // No raw motion (quiet mode, a tablet): the cursor's own moves.
+                    self.look_drag(dx, dy);
                 }
                 self.input.last_cursor = Some(position);
             }

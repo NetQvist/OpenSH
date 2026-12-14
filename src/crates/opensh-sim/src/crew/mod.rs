@@ -895,6 +895,9 @@ pub struct CrewView {
     pub refusal: Option<CrewRefusal>,
     /// Officers' posts not held (the officer moved elsewhere or dead; [`Crew::at_post`]).
     pub away: Vec<Post>,
+    /// Compartments the boat lists without places (shown by their title alone;
+    /// [`data::BoatLayout::labels`]).
+    pub labels: Vec<Compartment>,
 }
 
 /// One compartment on the F7 screen.
@@ -1001,5 +1004,6 @@ pub fn view(state: &SimState, unit: UnitId) -> Option<CrewView> {
             .into_iter()
             .filter(|p| !crew.at_post(*p))
             .collect(),
+        labels: crew.layout.labels.clone(),
     })
 }

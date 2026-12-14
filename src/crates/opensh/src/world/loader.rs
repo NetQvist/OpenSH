@@ -79,7 +79,7 @@ impl Loader {
             .name("model loader".into())
             .spawn(move || {
                 let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
-                let vfs = Vfs::new(roots).map_err(|e| e.to_string());
+                let vfs = Vfs::shared(roots).map_err(|e| e.to_string());
                 let mut cache = AssetCache::new();
                 while let Ok(job) = inbox.recv() {
                     let done = match &vfs {

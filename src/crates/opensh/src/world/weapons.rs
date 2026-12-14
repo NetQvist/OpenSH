@@ -26,9 +26,6 @@ use crate::combat::StoreView;
 /// the rack library of all three data sets.
 pub const DRUM_NODE: &str = "DCRack_BarrelFall";
 
-/// The library folder.
-const LIBRARY: &str = "data/Library";
-
 /// What a weapon outside the unit table is (decides the pose and the fallback).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WeaponKind {
@@ -199,29 +196,13 @@ fn library_nodes(
     name: &str,
     roots_only: bool,
 ) -> Vec<(String, ObjectId)> {
-    let files: Vec<String> = vfs
-        .files_in(LIBRARY)
-        .into_iter()
-        .filter(|e| e.extension() == "dat")
-        .map(|e| e.path.clone())
+    // The shared library index (one pass over the library for every user).
+    let index = opensh_assets::unit::library_index(vfs, cache);
+    let mut found: Vec<(bool, String, ObjectId)> = index
+        .nodes_named(name)
+        .filter(|&(_, _, root)| root || !roots_only)
+        .map(|(path, id, root)| (!root, path.to_string(), id))
         .collect();
-    let mut found: Vec<(bool, String, ObjectId)> = Vec::new();
-    for path in files {
-        let Ok(scene) = cache.scene(vfs, &path) else {
-            continue;
-        };
-        for n in &scene.nodes {
-            if scene
-                .name(n.id)
-                .is_some_and(|s| s.eq_ignore_ascii_case(name))
-            {
-                let root = n.parent.is_none() || scene.node(n.parent).is_none();
-                if root || !roots_only {
-                    found.push((!root, path.clone(), n.id));
-                }
-            }
-        }
-    }
     found.sort_by_key(|f| f.0);
     found.into_iter().map(|(_, p, id)| (p, id)).collect()
 }

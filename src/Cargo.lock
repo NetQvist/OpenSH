@@ -1668,6 +1668,7 @@ dependencies = [
  "opensh-world",
  "tracing",
  "tracing-subscriber",
+ "winit",
 ]
 
 [[package]]

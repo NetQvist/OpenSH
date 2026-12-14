@@ -270,6 +270,9 @@ pub struct SimState {
     pub weather: Option<crate::weather::DynamicWeather>,
     /// Minefields, nets and the survivors of sinkings (`hazards`).
     pub hazards: crate::hazards::HazardState,
+    /// The units' detail levels: full, or out of play alone or in a convoy's group
+    /// (`detail`).
+    pub detail: crate::detail::DetailState,
     /// The player's boat as last found ([`SimState::player`]): the first unit flagged
     /// `player`, kept by [`SimState::spawn`] and refreshed at the start of every tick. A
     /// cache, not saved.
@@ -434,6 +437,7 @@ impl SimState {
         self.fire.on_spawn(id, &class);
         self.seabed.on_spawn(id);
         self.fittings.on_spawn(id, &class);
+        self.detail.on_spawn(id);
         id
     }
 

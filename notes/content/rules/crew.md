@@ -213,6 +213,12 @@ per compartment at career start"; every room of the four boats agrees with this 
   aboard** (the header counts 6/9 and 13/14 leave them out). Our reading: the quarters pool
   67-98 splits 67-82 bow, 83-98 stern (16 + 16, the layout template's two quarters).
 - Everything else as `NrComp` (the IIA's slot-20 man, filed under 0, stands on the bridge).
+
+**Gun places from the fit** (a guess that fits the eight stock boats' crew screens, the
+observer, 2026-12-15, `notes/observed/crew/crew-screen.md`): the flak box has one place per
+`A01`/`A02` gun position of the boat's fit and two per `S0<k>` position; the deck casing
+keeps its `[SUBMARINEn]` places only with a deck gun (`M01`). A compartment listed in
+`Comp<k>` with no places shows its title alone (the Type II's flak).
 OpenSH: `RosterEntry::start_compartment` (the sim's crew loading and the career's start crew). The `[CREW_MEMBER_n]` slot number is a fixed pool
 position (0-12 officers, 13-16 bridge, 17-19 deck gun, 20-23 flak, 28-29 radio, 30-32 command, 33-52
 diesel, 53-66 bow torpedo/electric, 67-98 quarters, 99-120 stern torpedo; Likely), not a

@@ -21,14 +21,28 @@
   "No repair team available" only once something is damaged (observed: only "assigned
   to" at the start). The layout lays the boxes out for
   a boat without a stern torpedo room and parks the boxes the engine sizes at zero width
-  (`Crew::boxes`, `place_box`): with a stern torpedo room it opens the lower row and the
-  stern torpedo, electric, diesel and stern quarters boxes share the row up to the command
-  room in equal widths (its leader seat is the one the layout parks off the page); the
+  (`Crew::boxes`, `place_box`): Types II, VII and IX (`CrewModel::boat_type` 0-2) put the
+  lower row's boxes where the original's crew screens put them (`ROW_SPANS`, measured on the
+  eight stock boats, `notes/observed/crew/crew-screen.md`; a box keeps the layout's top, short
+  when its men fit two rows, the Type II's always), the XXI and unknown types keep the
+  layout's row (a stern torpedo room then opens the row with the stern boxes in equal
+  widths); the seats and texts of a moved box move with it, its own places map into it
+  (`map_into`), places that overlap an earlier one are dropped (the XXI electric room's
+  second arrangement); the
   flak and deck casing boxes are 20 + 20 px per place wide with their bar over the box (as
   observed in the original stock game, Type VIIC: flak 40 px, casing
-  80 px, `notes/observed/crew/crew-screen.md`); boxes moved so get their figures in rows (step
-  20 px) from their own places, then the parked pool, then places other boxes leave
-  unused. The page's dark `bb00` swatches (2x2 texels, `No stretch`) are stretched over
+  80 px, `notes/observed/crew/crew-screen.md`); boxes moved so get their figures in the
+  layout's place grid (`Grid`, read from the bow torpedo room's places: first row after the
+  leader seat, later rows from the left edge, wrapping at the right edge) from their own
+  places, then the parked pool, then places other boxes leave unused. The flak and casing
+  places follow the boat's fit (`opensh_sim::guns::fitted::fit_crew_places`); a compartment
+  listed without places shows its title alone (`CrewModel::labels`, the Type II's flak).
+  The fitted conning tower and guns are drawn over the cutaway (`CrewModel::tower` and
+  `guns`, `Crew::show_tower`): the pictures of the tower's `conning_barracks_<i>.cfg`
+  (`[CT]` and the gun positions, `career_desk::tower_picture_in` / `gun_pictures`, as the
+  dockyard), on the layout's empty bitmap arrays after the cutaway (`0x67000417`.., ids
+  listed twice taken once), y-up on the page's canvas; the pictures are read once per fit
+  and preloaded with the page (`tower_picture_paths`). The page's dark `bb00` swatches (2x2 texels, `No stretch`) are stretched over
   their items (`UiState::set_image`): the boxes, the team's panel and the panels below the
   row show dark as observed. Each figure shows the man's qualification badge at his feet
   (`CompartmentModel::badges`, a `QSmall` cell: the figure's partner item `0x276…` for
@@ -89,7 +103,10 @@ the sets' own compartment names: 12 boxes, flak half the casing's width below th
 the stern torpedo room opening the lower row with the stern boxes in equal widths, all 44
 men placed (seats included), a man dragged to the flak, casing, bridge, team and an empty
 casing place, and the gunner back below (stills in `tools/local/game/crewlife/`, with
-`stock-crew-page-vs-observed.jpg`). `opensh-sim` `tests/it/crew.rs`
+`stock-crew-page-vs-observed.jpg`). `tests/it/real_ui_crew_classes.rs` (ignored, all three
+sets): per boat type the lower row's boxes at the observed places and heights, and for every
+tower file the tower picture at its `[CT]` place plus one picture per fitted gun, none
+without a fit. `opensh-sim` `tests/it/crew.rs`
 `a_man_moved_to_the_casing_crews_the_deck_gun`: one man no crew, two man the deck gun,
 back below unmanned, refused dived.
 
@@ -100,4 +117,10 @@ cfg places for Types VII–XXI (hidden); the icons beside the clocks (`[ICON_DAM
 bound; hover states of the big overlays follow the small icons only. The damage control
 team panel's texts (`Min Max Crt`, `TOTAL CREW`)
 show their layout defaults, the lower info panel and six-slot grid draw empty; per-type
-leader seats are the layout's template.
+leader seats are the layout's template. Against the eight stock boats' crew screens (the
+observer, 2026-12-15): the boxes' dark fill is lighter (ours blends in linear light, the
+original's reads as gamma-space 50 %), the damage team's silhouette panel is drawn
+translucent (its `MatFlags` 0 picture shows opaque white in the original; not changed, as
+other pages' full-screen pictures carry the same flags), the six item squares at the bottom
+right are not bound, and a campaign start places the men differently from the observed
+single missions.

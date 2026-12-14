@@ -190,7 +190,9 @@ Convoy attacked in grid <grid>. N ships sunk, T tons." (ours). The ships sunk st
 into the bubble later comes without them (`BoatAttacks::strip`); ships the player sinks are
 recorded the same way, so a group that leaves and comes back no longer brings them back.
 `BoatAttacks::tally` is the patrol's table of the other boats' ships and tonnage. Groups in
-the bubble are left to the simulation.
+the bubble are left to the simulation, which runs the ships nobody can perceive at a lower
+detail: kinematically, and convoys as one group along their route
+(`simulation/core.md`, "Detail levels").
 
 **In the bubble** (the simulation): the AI U-boats on routes dive from escorts and
 aircraft, shadow a convoy by day and close in at night (`simulation/ai.md`, "AI U-boats");

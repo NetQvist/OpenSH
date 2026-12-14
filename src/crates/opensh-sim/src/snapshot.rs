@@ -395,6 +395,9 @@ pub struct PlayerView {
     pub sonar_fitted: bool,
     /// The boat has a snorkel (`SimState::snorkel_fitted`: the fit's, by the data's dates).
     pub snorkel_fitted: bool,
+    /// The boat's fit (tower, guns, equipment; `SimState::fit`), `None` when the mission
+    /// gave the class's own (the crew screen draws the fitted tower and guns).
+    pub fit: Option<crate::fit::BoatFit>,
 }
 
 impl Default for PlayerView {
@@ -452,6 +455,7 @@ impl Default for PlayerView {
             realism: Realism::default(),
             sonar_fitted: false,
             snorkel_fitted: false,
+            fit: None,
         }
     }
 }
@@ -606,6 +610,7 @@ impl Snapshot {
                 realism: state.effective_realism(),
                 sonar_fitted: state.sensors.acoustic.sonar_set(id).is_some(),
                 snorkel_fitted: state.snorkel_fitted(id),
+                fit: state.fit.clone(),
             }
         });
         let contacts = match state.player() {

@@ -239,6 +239,9 @@ pub struct BoatLayout {
     pub label: String,
     /// Slots per compartment id; 0 = the boat has no such compartment.
     pub capacity: [u32; COMPARTMENTS],
+    /// Compartments the boat's `[SUBMARINEn]` lists that have no places (the crew screen
+    /// shows their title alone: the Type II's flak without a flak gun, observed).
+    pub labels: Vec<Compartment>,
 }
 
 impl BoatLayout {
@@ -249,6 +252,7 @@ impl BoatLayout {
             type_index: t,
             label: LABELS[t].to_string(),
             capacity: CAPACITY[t],
+            labels: Vec::new(),
         }
     }
 
@@ -332,6 +336,10 @@ impl BoatLayout {
                     }
                 }
             }
+            layout.labels = Compartment::ALL
+                .into_iter()
+                .filter(|c| ids.contains(&c.id()) && layout.capacity[c.id()] == 0)
+                .collect();
         }
         layout
     }

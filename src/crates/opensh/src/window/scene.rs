@@ -44,6 +44,8 @@ pub(super) struct Scene3d {
     pub(super) effects: EffectsTracker,
     /// Damaged and sinking ships.
     pub(super) ships: crate::sinking::SinkTracker,
+    /// Hits on the hulls, for their damage marks.
+    pub(super) marks: crate::hull_marks::MarkTracker,
     /// Gunfire and aircraft effects.
     pub(super) combat: crate::combat::CombatTracker,
     /// The newest guns and aircraft tables.
@@ -130,6 +132,7 @@ impl Scene3d {
             sky: start.sky,
             effects: start.effects,
             ships: crate::sinking::SinkTracker::default(),
+            marks: crate::hull_marks::MarkTracker::default(),
             combat: crate::combat::CombatTracker::default(),
             combat_view: Arc::default(),
             propellers: PropellerPhases::default(),
@@ -326,6 +329,19 @@ impl Scene3d {
         self.world.stream_weapons(vfs, &weapons);
         let wind = self.sea_state.wind.direction * self.sea_state.wind.speed;
         let (ships, debris) = self.build_ships(renderer, input, wind);
+        // Damage marks where the hulls were hit (their classes' looks read once).
+        self.marks.prepare(renderer, vfs, &snap.units);
+        let world_ref = &self.world;
+        let shape = |u: &opensh_sim::snapshot::UnitView| world_ref.sink_model(u).map(|m| m.0);
+        self.marks
+            .build(&crate::hull_marks::MarksInput {
+                units: &snap.units,
+                poses,
+                origin: frame.origin,
+                ships: Some(&ships),
+                shape: &shape,
+            })
+            .apply(renderer);
         let world = &self.world;
         let props = self.world.prop_discs(&snap.units, poses, frame.origin);
         // Flashes of new shots at the muzzles of the posed guns (`lay_guns` laid them).

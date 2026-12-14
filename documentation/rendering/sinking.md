@@ -89,7 +89,7 @@ fire, a tanker's slick from above, a plunge from below).
 
 **Not yet**: wetness that stays after a part rises again (no per-instance history), steam
 where fire meets water, the oil slick from the data texture (`splash_donut`), the slick's
-own fire texture, smoke shadows, hull damage decals and holes, the camera following a
+own fire texture, smoke shadows, holes through the hull (the hits' scorch marks: `hull-marks.md`), the camera following a
 sinking ship under water (the game's external camera stays at the surface over another
 unit, `game/rendering.md`), and the debris library's pieces sorted by ship type.
 

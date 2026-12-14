@@ -368,6 +368,7 @@ mod tests {
             ashore: 0,
             refusal: None,
             away: Vec::new(),
+            labels: Vec::new(),
         }
     }
 

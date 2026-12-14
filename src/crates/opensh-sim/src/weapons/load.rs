@@ -269,6 +269,18 @@ fn torpedo_params(tree: &PropertyTree, class: &str, wrapped: bool) -> Option<Tor
 /// (case-insensitive). Boats that `Basic.cfg` does not list (mod-only units) get the
 /// `.sim` tube count as bow tubes and no load.
 pub fn load_submarine_fit(vfs: &Vfs, name: &str, year: i32) -> Result<SubmarineFit, DataError> {
+    load_submarine_fit_of(vfs, name, None, year)
+}
+
+/// [`load_submarine_fit`] for boat version `boat` (`[SUBMARINE<t>]` type and version,
+/// e.g. `VIIC/41` on the VIIC hull): the tubes and load of that version's
+/// `[SUBMARINE_AMMOn]`; `None` = the version the class name ends with.
+pub fn load_submarine_fit_of(
+    vfs: &Vfs,
+    name: &str,
+    boat: Option<(usize, usize)>,
+    year: i32,
+) -> Result<SubmarineFit, DataError> {
     let (unit, cfg_path, cfg) = find_submarine(vfs, name)?;
     let class_name = cfg.get("Unit", "ClassName").unwrap_or(&unit).to_string();
     let sim_path = format!("{}.sim", &cfg_path[..cfg_path.len() - 4]);
@@ -294,7 +306,11 @@ pub fn load_submarine_fit(vfs: &Vfs, name: &str, year: i32) -> Result<SubmarineF
         salvos: salvo_presets(&cfg),
     };
     let basic = read_basic(vfs)?;
-    let Some(ammo) = ammo_section(&basic, &class_name) else {
+    let ammo = match boat {
+        Some(b) => crate::fit::ammo_section(&basic, b),
+        None => ammo_section(&basic, &class_name),
+    };
+    let Some(ammo) = ammo else {
         tracing::debug!(%class_name, "no [SUBMARINE_AMMOn] for this class: tubes empty");
         return Ok(fit);
     };

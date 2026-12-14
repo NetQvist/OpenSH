@@ -43,9 +43,11 @@ renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::A
   packs × the camera-distance fall (full within `GlobalScale.Distance` 10 m, linearly to the
   far `DensityScale` 0 at `GlobalScaleFar.Distance` 35 m). A particle lives `Life × LifeScale`
   (2.1 s ± its variation), is born anywhere on the disc (radius from the node's mesh) and
-  left in the water (`hub − velocity·a`, the data's `InertiaCoef` 0), pushed aft by the
-  wash and swirled (the jet's widening `0.3 r √a`, the push and swirl of the procedural
-  bubbles below: ours), rising by its `Velocity` (0.2 m/s up) and `Weight` (−0.1 × 9.81 m/s²);
+  left in the water (`hub − velocity·a`, the data's `InertiaCoef` 0), swirled round the axis
+  (the jet's widening `0.3 r √a` and the swirl of the procedural bubbles below: ours) but not
+  pushed aft (the data gives no aft velocity; with the procedural jet's push the sprites
+  streamed out into a long, sparse cone of single "snowflakes" where the original's cloud is
+  compact round the stern), rising by its `Velocity` (0.2 m/s up) and `Weight` (−0.1 × 9.81 m/s²);
   its width is 2 × `Size × SizeScale` (± variation) × the size curve (0.54 m growing to
   1.35 m), its opacity `Opacity` (± variation) × the opacity curve, its albedo the first
   `Color` key (linear) × `GlobalColorScale`, its rotation ± `Spin.Variation`; gone within
@@ -65,7 +67,16 @@ renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::A
   empty frame, a stopped screw or `EffectsSettings::OFF` leave frames byte-identical
   (`gpu_screws_off_leaves_frames_unchanged`). `particles` gates bubbles and spray, `wakes`
   the boil, `particle_density` scales the counts. At most 16 screws (nearest).
-- Seen from below the bubbles use the under-water fog and light of "Under water".
+- Sprites: the bitmaps' textures are white with the coverage in their alpha (stock means
+  21, 22 and 13 of 255, most texels clear; the packs' first 53 at 256²), read as alpha
+  sprites (`Blending` 0): the texture's colour is never coverage, a clear texel draws
+  nothing (premultiplied, discarded at zero), so no quad shows over the hull
+  (`gpu_wash_sprite_never_darkens_a_bright_hull_outside_its_alpha`, the real-data
+  `real_prop_wash` checks the alpha). The dark rectangle at the stern in close side views
+  is the rudder, not a sprite (the original's view shows the same slab).
+- Seen from below the bubbles use the under-water light, fog and near veil of "Under water"
+  (`water_veil`, as the hulls and the sea bed: with the fog alone near bubbles kept their
+  full daylight and read white against the veiled hull).
 - Not drawn: the boats' own hull bubbles (`@Secondary_bubbles_…` generators of the model,
   the few bubbles rising off the casing in the observed view).
 

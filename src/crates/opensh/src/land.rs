@@ -26,6 +26,7 @@ use opensh_app::coast::{StreamFrame, TerrainStream, UploadCap, terrain_look};
 use opensh_app::harbour::{BuildingRules, HarbourKit, TerrainGround};
 use opensh_assets::AssetCache;
 use opensh_render::import::SceneImporter;
+use opensh_render::terrain::PreparedTerrainLook;
 use opensh_render::{DrawInstance, Renderer, SceneUpload, UploadedScene};
 use opensh_vfs::Vfs;
 use opensh_world::tiles::LodSettings;
@@ -187,7 +188,7 @@ impl HarbourWorker {
             .name("harbours".into())
             .spawn(move || {
                 let _tag = crate::memory::scope(crate::memory::Tag::HARBOURS);
-                let vfs = match Vfs::new(data.roots.clone()) {
+                let vfs = match Vfs::shared(data.roots.clone()) {
                     Ok(v) => v,
                     Err(e) => {
                         tracing::warn!("harbours: opening the data roots: {e}");
@@ -344,10 +345,35 @@ impl Land {
         data: Arc<LandData>,
         info: &MissionInfo,
     ) -> Result<Land> {
+        let look = Self::look(vfs, &data, info);
+        Self::with_look(renderer, data, info, look)
+    }
+
+    /// The ground textures of the mission's season, resampled and mipmapped (the CPU half
+    /// of [`Self::new`]; any thread).
+    pub fn look(
+        vfs: &Vfs,
+        data: &LandData,
+        info: &MissionInfo,
+    ) -> Result<Option<PreparedTerrainLook>> {
+        let mmdd = u16::from(info.start.month) * 100 + u16::from(info.start.day);
+        let Some(cover) = &data.cover else {
+            return Ok(None);
+        };
+        Ok(Some(terrain_look(vfs, cover, mmdd).prepare()?))
+    }
+
+    /// [`Self::new`] with the ground textures made already ([`Self::look`]).
+    pub fn with_look(
+        renderer: &mut Renderer,
+        data: Arc<LandData>,
+        info: &MissionInfo,
+        look: Result<Option<PreparedTerrainLook>>,
+    ) -> Result<Land> {
         let start = Instant::now();
         let mmdd = u16::from(info.start.month) * 100 + u16::from(info.start.day);
-        if let Some(cover) = &data.cover {
-            renderer.set_terrain_look(&terrain_look(vfs, cover, mmdd))?;
+        if let Some(look) = &look? {
+            renderer.set_prepared_terrain_look(look);
         }
         let look = start.elapsed();
         let origin = crate::sky::world_origin(info);

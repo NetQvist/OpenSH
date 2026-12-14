@@ -134,12 +134,47 @@ fn real_saves_single_mission_resumes_identically() {
         check(
             &format!("{set} {path}"),
             vfs,
-            Source::Mission(path.clone()),
+            Source::Mission(path.clone(), None),
             &mut state,
             None,
             180,
         );
     });
+}
+
+/// The XXI mission with another boat chosen (a VIIC/41 of 1943): 2 minutes, save, the
+/// rebuild takes the same boat, 1 minute more.
+#[test]
+#[ignore]
+fn real_saves_chosen_boat_resumes_identically() {
+    let Some((set, vfs)) = opensh_testkit::first_set() else {
+        return;
+    };
+    let boats = opensh_ui::missions::list_boats(&vfs);
+    let choice = boats
+        .iter()
+        .find(|b| b.name == "VIIC/41" && b.year == 1943)
+        .cloned()
+        .expect("a VIIC/41 of 1943");
+    let mission = opensh_ui::missions::list_single_missions(&vfs, "en")
+        .into_iter()
+        .find(|m| m.name == "XXI")
+        .expect("the XXI mission");
+    let scenario =
+        opensh::session::load_scenario_as(&vfs, Some(&mission.path), "slice", 4, Some(&choice))
+            .unwrap();
+    let mut state = scenario.state;
+    let player = state.player().unwrap();
+    assert_eq!(state.class_of(player).name, "SSTypeVIIC");
+    run(&mut state, None, 120);
+    check(
+        &format!("{set} XXI as {}", choice.label()),
+        &vfs,
+        Source::Mission(mission.path.clone(), Some(choice)),
+        &mut state,
+        None,
+        60,
+    );
 }
 
 /// Saving waits for the opening and refuses a running torpedo; with `anywhere` it saves.

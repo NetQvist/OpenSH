@@ -125,6 +125,10 @@ Readings (OpenSH, `opensh_app::prop_wash`):
   revolutions), none at all stop (*our reading*; `MaxParticles` caps it at the data's rate).
 - The packs' far scale: the density falls from `DensityScale` at 10 m from the camera to 0
   at 35 m (Likely; linear between them is ours).
+- The three textures are white (RGB 255, 248 in the packs) with the coverage in the alpha
+  channel: stock alpha means 21, 22 and 13 of 255, 57 to 82 % of the texels below 16 (the
+  packs' first texture 256², mean 53); the materials are white, opacity 255 (Confirmed, read
+  by the app's `real_prop_wash` test, 2026-12-15).
 - Unknown: `RunMode` 2, `Dispersion` and `RandomInterval` (not used), the emitter's frame
   (`SpeedDirection` read as world up).
 

@@ -722,6 +722,19 @@ impl Equipment {
         lib.resolve_missing(vfs, &table.names());
         Self { basic, table, lib }
     }
+
+    /// `Basic.cfg` as read.
+    pub fn basic(&self) -> &Ini {
+        &self.basic
+    }
+
+    /// [`Self::read`], shared by the users of one data set ([`opensh_assets::shared`]):
+    /// the mission's loader and the scenario's finish each read it before.
+    pub fn shared(vfs: &Vfs) -> Self {
+        static SHARED: opensh_assets::shared::Shared<Equipment> =
+            opensh_assets::shared::Shared::new();
+        (*SHARED.get_or_build(vfs, || Self::read(vfs))).clone()
+    }
 }
 
 /// Loads the libraries and fits the player's boat for `date` (`YYYYMMDD`) from its boat
@@ -732,7 +745,7 @@ impl Equipment {
 /// building a scenario (`mission::finish_scenario`); after the fit changes call
 /// [`refit`].
 pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
-    equip_with(vfs, state, date, Equipment::read(vfs));
+    equip_with(vfs, state, date, Equipment::shared(vfs));
 }
 
 /// [`equip`] with the tables and library read already.

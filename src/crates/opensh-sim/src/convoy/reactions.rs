@@ -115,6 +115,8 @@ pub(super) fn should_scatter(state: &SimState, ci: usize, cfg: &ConvoyConfig) ->
 /// Scatters a convoy: merchants fan out from the base course (−80° .. +80° by their
 /// column, a guess) at full speed; escorts go on along the route.
 pub(super) fn scatter(state: &mut SimState, ci: usize, events: &mut Vec<SimEvent>) {
+    // Every ship on its own from here: a group comes back to full detail first.
+    crate::detail::ungroup(state, ConvoyId(ci as u32));
     let tick = state.tick;
     let c = &mut state.convoy.convoys[ci];
     c.reaction = Reaction::Scattered;

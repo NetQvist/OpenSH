@@ -467,6 +467,7 @@ impl Renderer {
             frame_uniforms.set_interior(room.glow, room.fog.as_ref(), room.fill);
         } else {
             frame_uniforms.set_ships(&ships.lights, &ships.wet);
+            frame_uniforms.marks = self.hull_marks.uniforms(camera.position);
         }
         let mut precip_uniforms = EffectsUniforms::new(camera, v.width, v.height);
         precip_uniforms.viewport[3] = 0.5 * v.height as f32 / (0.5 * camera.fov_y).tan();

@@ -83,6 +83,7 @@ impl Game {
         };
         self.scene.lay_guns(&mut self.view, &snap, &poses, time, dt);
         self.update_remote_camera(&poses, time);
+        self.view.fit_ship_distance(&snap);
         let mut frame = self.view.frame(&poses, player);
         if let Some(a) = &optic_area
             && frame.mode.first_person()

@@ -93,6 +93,9 @@ fn model() -> HudModel {
             boat: "U-99 TypeVIIB".into(),
             hull_integrity: 0.8,
             boat_type: 1,
+            tower: None,
+            guns: Vec::new(),
+            labels: Vec::new(),
             compartments: vec![
                 c("command room"),
                 c("diesel engines"),

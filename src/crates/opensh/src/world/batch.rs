@@ -122,7 +122,7 @@ impl Batch {
             .name("model batch".into())
             .spawn(move || {
                 let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
-                let vfs = match Vfs::new(roots) {
+                let vfs = match Vfs::shared(roots) {
                     Ok(v) => v,
                     Err(e) => {
                         let e = e.to_string();

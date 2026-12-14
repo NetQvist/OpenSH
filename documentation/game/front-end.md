@@ -29,9 +29,9 @@ game, all on one renderer and one sound output.
   menu track (`GameAudio::stop_mission`). The next mission starts as from a fresh
   program start: compression ×1, the command room, its own music (Begin).
 - **Actions**: `StartMission(MissionLaunch)` ends a running mission and loads the chosen
-  one: the mission file with the launch's realism switches (`SimState::set_realism`;
-  the boat list's configuration year is logged, not applied: the simulation fits the boat
-  for the mission year). `ResumeGame` (GO TO GAME) returns to the paused mission.
+  one: the mission file with the chosen boat in place of the mission's
+  (`menu::load_launch` → `session::load_scenario_as`; `simulation/missions.md`, "The
+  player's boat") and the launch's realism switches (`SimState::set_realism`). `ResumeGame` (GO TO GAME) returns to the paused mission.
   `SettingsChanged` applies the sound volumes (General → master, Music → music, FX →
   effects and ambience, Speech → speech, music off → 0), full screen (borderless) and the
   menu text language (strings, OpenSH's own lines and mission list reload; `languages.md`), and saves the settings file;

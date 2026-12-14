@@ -18,6 +18,16 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-15 — a patch applied to a private copy inside the repository did nothing
+- What happened: a private copy under `tools/local/` (HEAD plus one agent's hunks) was
+  patched with `git apply` from inside it; the command printed nothing and changed
+  nothing, and the "after" binary was built from HEAD alone.
+- Cause: run in a subfolder of a repository, `git apply` treats the patch's paths as
+  outside the current folder and skips them without an error.
+- Fix: `patch -p1` in the copy; check a changed line in the copy before building.
+- Prevention: after preparing a private copy, grep it for one of the changes before a
+  build or a measurement.
+
 ### 2026-12-14 — a build started while another agent held the bench lock
 - What happened: a profiling agent checked for `tools/local/bench.lock` with `ls`, read
   the holder's file in the output as "no lock" and built anyway, during another agent's
@@ -149,3 +159,14 @@ has the history. With no open entries, the section just says _None._
 - Fix: `finish_ms` and `submit_ms` timed apart (`documentation/rendering/frame-survey.md`).
 - Prevention / migrated to: time one call per column; check a column's start and end before
   ranking by it.
+
+### 2026-12-15 — y-up positions flipped with the stock height on a wide page
+- What happened: the crew screen's tower pictures sat 312 canvas px too high on GWX, whose
+  barracks page is on the 1920 × 1080 canvas.
+- Cause: the towers' `Pos` (y-up) was turned top-down with 768, the stock canvas height,
+  not the page's (`Tree::canvas`).
+- Fix: the crew page adds the page canvas' extra height (`Crew::show_tower`); the real-data
+  test measures the tower against a layout box on all three sets.
+- Prevention / migrated to: flip y-up positions with the page's own canvas height; test
+  placements on every set, never stock alone. (The dockyard's `section_picture` still uses
+  768: check its page's canvas.)

@@ -26,6 +26,40 @@ pub enum Interaction {
     Highlighted = 3,
 }
 
+/// The look of a button's bitmap: which of its material slots shows. The text keeps
+/// following [`Interaction`] (hovered text lights in the highlighted colour).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ButtonLook {
+    /// Not selectable.
+    Disabled,
+    /// Selectable, the pointer elsewhere.
+    Normal,
+    /// Selected by the game.
+    Selected,
+    /// Under the pointer, not held.
+    Hovered,
+    /// Held down with the pointer on it, or lit by the game ([`UiState::set_lit`]).
+    Down,
+}
+
+impl ButtonLook {
+    /// Material slots to try in order (the first the item has shows). Slot 2 is the hover
+    /// look: the three-look buttons have a distinct slot 2 and 3 (GWX's firing lever: the
+    /// safety tag lifts in slot 2, the lever is down in slot 3) and the push buttons repeat
+    /// the normal cell in slot 2 with the pressed cell in slot 3 (the periscope and TDC
+    /// fire buttons), so they go down only while pressed. Buttons with nothing but slot 3
+    /// (message-box bars) show it as their hover look.
+    pub fn slots(self) -> &'static [usize] {
+        match self {
+            ButtonLook::Disabled => &[0, 1],
+            ButtonLook::Normal => &[1, 0],
+            ButtonLook::Selected => &[2, 1, 0],
+            ButtonLook::Hovered => &[2, 3, 1, 0],
+            ButtonLook::Down => &[3, 1, 0],
+        }
+    }
+}
+
 /// True for kinds the pointer can interact with. Bitmap arrays only when `NeedFocus` is
 /// set and they show a bitmap (they are also used as plain multi-state images, and
 /// full-screen empty ones would swallow every hover).
@@ -183,6 +217,22 @@ impl UiState {
             Interaction::Selected
         } else {
             Interaction::Normal
+        }
+    }
+
+    /// The bitmap look of a button: down only while the pointer that pressed it is still
+    /// on it (dragged off it springs up), hovered without a press shows the hover look.
+    pub fn button_look(&self, id: ItemId) -> ButtonLook {
+        if self.disabled.contains(&id) {
+            ButtonLook::Disabled
+        } else if self.lit.contains(&id) || (self.pressed == Some(id) && self.hovered == Some(id)) {
+            ButtonLook::Down
+        } else if self.hovered == Some(id) && self.pressed.is_none() {
+            ButtonLook::Hovered
+        } else if self.selected.contains(&id) {
+            ButtonLook::Selected
+        } else {
+            ButtonLook::Normal
         }
     }
 
@@ -771,7 +821,43 @@ mod tests {
         [G0A I8]\r\nType=1037\r\nItemID=0xA000007\r\nParentID=0xA000000\r\nPos=0,600,300,100\r\nMaterials=12\r\nMat 8=u.tga\r\nMat 10=d.tga\r\nVisibleItems=4\r\n\
         [G0A I9]\r\nType=1041\r\nItemID=0xA000008\r\nParentID=0xA000000\r\nPos=400,600,200,32\r\nMaterials=12\r\nMat 8=l.tga\r\nMat 10=r.tga\r\n\
         [G0A I10]\r\nType=1034\r\nItemID=0xA000009\r\nParentID=0xA000000\r\nPos=0,400,200,16\r\nSliderNumSteps=10\r\n\
-        [G0A I11]\r\nType=1035\r\nItemID=0xA00000A\r\nParentID=0xA000000\r\nPos=0,300,200,30\r\nTextMaxLen=3\r\n";
+        [G0A I11]\r\nType=1035\r\nItemID=0xA00000A\r\nParentID=0xA000000\r\nPos=0,300,200,30\r\nTextMaxLen=3\r\n\
+        [G0A I12]\r\nType=1032\r\nItemID=0xA00000B\r\nParentID=0xA000000\r\nPos=700,768,100,50\r\n";
+
+    /// A push button: hover is not down; a press is; dragged off it springs up and the
+    /// release clicks nothing; a release on it clicks.
+    #[test]
+    fn button_down_only_while_pressed_on_it() {
+        let (t, p) = setup();
+        let b = ItemId(0x0A00_000B);
+        let mut s = UiState::default();
+        assert_eq!(s.button_look(b), ButtonLook::Normal);
+        s.pointer_moved(&t, &p, 750.0, 10.0);
+        assert_eq!(s.button_look(b), ButtonLook::Hovered);
+        s.pointer_pressed(&t, &p, 750.0, 10.0);
+        assert_eq!(s.button_look(b), ButtonLook::Down);
+        assert_eq!(
+            s.pointer_released(&t, &p, 750.0, 10.0),
+            Some(UiEvent::Clicked(b))
+        );
+        assert_eq!(s.button_look(b), ButtonLook::Hovered);
+        s.pointer_pressed(&t, &p, 750.0, 10.0);
+        s.pointer_moved(&t, &p, 950.0, 10.0);
+        assert_eq!(s.button_look(b), ButtonLook::Normal);
+        s.pointer_moved(&t, &p, 750.0, 10.0);
+        assert_eq!(s.button_look(b), ButtonLook::Down);
+        s.pointer_moved(&t, &p, 950.0, 10.0);
+        assert_eq!(s.pointer_released(&t, &p, 950.0, 10.0), None);
+        assert_eq!(s.button_look(b), ButtonLook::Normal);
+        // Lit by the game: down without the pointer; disabled wins.
+        s.set_lit(b, true);
+        assert_eq!(s.button_look(b), ButtonLook::Down);
+        s.set_enabled(b, false);
+        assert_eq!(s.button_look(b), ButtonLook::Disabled);
+        // Hover slots: the data's slot 2, else the only highlight (slot 3).
+        assert_eq!(ButtonLook::Hovered.slots()[..2], [2, 3]);
+        assert_eq!(ButtonLook::Down.slots()[0], 3);
+    }
 
     fn setup() -> (UiTree, Vec<Placed>) {
         let t = UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto);

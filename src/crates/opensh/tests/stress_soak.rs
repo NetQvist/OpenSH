@@ -1454,7 +1454,9 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     }
     let mut pilot = Pilot::new();
     let mut hours: Vec<Hour> = Vec::new();
-    let mut profiles: Vec<(f64, Vec<(&'static str, f64)>)> = Vec::new();
+    // (hour, the systems' costs, the ships at each detail level)
+    type Profile = (f64, Vec<(&'static str, f64)>, (usize, usize, usize));
+    let mut profiles: Vec<Profile> = Vec::new();
     let mut hour_wall = Instant::now();
     let mut checks: Vec<Check> = Vec::new();
     let mut checked: Vec<&'static str> = Vec::new();
@@ -1560,7 +1562,11 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
             });
             // Where a tick's time goes, every 12 hours (on a copy; not in the hour's time).
             if hours.len() % 12 == 2 {
-                profiles.push((now / 3600.0, profile_systems(&session.state)));
+                profiles.push((
+                    now / 3600.0,
+                    profile_systems(&session.state),
+                    opensh_sim::detail::DetailState::counts(&session.state),
+                ));
             }
             hour_wall = Instant::now();
         }
@@ -1737,7 +1743,9 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
             / (q.max(2) - 1) as f64;
         let units_last =
             hours[n - q.max(1)..].iter().map(|h| h.units).sum::<usize>() as f64 / q.max(1) as f64;
-        for (at, p) in [profiles.first(), profiles.last()].into_iter().flatten() {
+        for (at, p, (full, kinematic, group)) in
+            [profiles.first(), profiles.last()].into_iter().flatten()
+        {
             let total: f64 = p.iter().map(|(_, ms)| ms).sum();
             let top: Vec<String> = p
                 .iter()
@@ -1745,7 +1753,7 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                 .map(|(name, ms)| format!("{name} {ms:.2}"))
                 .collect();
             sum.lines.push(format!(
-                "a tick at {at:.0} h: {total:.2} ms; {}",
+                "a tick at {at:.0} h: {total:.2} ms; {}; detail {full} full, {kinematic} kinematic, {group} in groups",
                 top.join(", ")
             ));
         }

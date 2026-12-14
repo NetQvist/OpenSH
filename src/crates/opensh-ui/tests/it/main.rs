@@ -7,6 +7,7 @@ mod common;
 mod gpu_ui;
 mod real_ui;
 mod real_ui_crew;
+mod real_ui_crew_classes;
 mod real_ui_damage;
 mod real_ui_dockyard;
 mod real_ui_flow;

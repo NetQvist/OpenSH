@@ -497,7 +497,34 @@ fn section_picture(s: &opensh_formats::ini::Section, k: &str) -> Option<TowerPic
 
 /// The conning tower picture over the boat (`[CT]` of the tower's file).
 fn tower_picture(cx: &ScreenCtx<'_>, tower: u32) -> Option<TowerPicture> {
-    section_picture(tower_file(&cx.ui.vfs, tower)?.section("CT")?, "")
+    tower_picture_in(&cx.ui.vfs, tower)
+}
+
+/// The conning tower picture of tower `tower` (`[CT]` of its file; the dockyard and the
+/// crew screen draw it over the boat).
+pub fn tower_picture_in(vfs: &opensh_vfs::Vfs, tower: u32) -> Option<TowerPicture> {
+    section_picture(tower_file(vfs, tower)?.section("CT")?, "")
+}
+
+/// Every picture the towers' files name (`conning_barracks_<i>.cfg` from 0 up to the
+/// first missing), for preloading the pages that draw them.
+pub fn tower_picture_paths(vfs: &opensh_vfs::Vfs) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tower in 0.. {
+        let Some(ini) = tower_file(vfs, tower) else {
+            break;
+        };
+        for e in ini.sections.iter().flat_map(|s| &s.entries) {
+            let v = e.value.trim();
+            if e.key.to_ascii_lowercase().starts_with("mat")
+                && v.contains('.')
+                && !out.iter().any(|p| p.eq_ignore_ascii_case(v))
+            {
+                out.push(v.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// The pictures of the fitted guns over the boat in the dockyard: per gun item of
@@ -1108,6 +1135,9 @@ impl BarracksPage {
             boat: v.boat.clone(),
             hull_integrity: 1.0,
             boat_type: v.boat_type,
+            tower: None,
+            guns: Vec::new(),
+            labels: Vec::new(),
             compartments: berths
                 .iter()
                 .map(|b| {

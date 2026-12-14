@@ -232,6 +232,13 @@ pub struct AswLibrary {
 }
 
 impl AswLibrary {
+    /// [`Self::load`], shared by the users of one data set ([`opensh_assets::shared`]).
+    pub fn shared(vfs: &Vfs) -> std::sync::Arc<Self> {
+        static SHARED: opensh_assets::shared::Shared<AswLibrary> =
+            opensh_assets::shared::Shared::new();
+        SHARED.get_or_build(vfs, || Self::load(vfs))
+    }
+
     /// Reads the libraries; a missing or broken file is logged and leaves its part empty.
     pub fn load(vfs: &Vfs) -> Self {
         let mut lib = Self::default();

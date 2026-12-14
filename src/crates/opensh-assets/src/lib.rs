@@ -20,6 +20,7 @@ pub mod masts;
 pub mod model;
 pub mod morph;
 pub mod pennants;
+pub mod shared;
 pub mod surfaces;
 pub mod textures;
 pub mod tower_crew;

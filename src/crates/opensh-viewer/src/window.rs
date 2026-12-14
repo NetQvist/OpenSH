@@ -33,7 +33,7 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{CursorGrabMode, Window, WindowId};
+use winit::window::{Window, WindowId};
 
 use crate::Args;
 use crate::anim::Animator;
@@ -187,10 +187,9 @@ impl Running {
 /// Mouse and keyboard state.
 #[derive(Debug, Default)]
 struct Input {
-    /// Orbit drag with the left button.
-    dragging: bool,
-    /// Fly mouse look (cursor captured).
-    looking: bool,
+    /// The orbit drag (left button) or fly look (left or right button): the cursor hidden
+    /// and held at the drag's start, the view turned by raw motion.
+    look: opensh_app::drag_look::DragLook,
     last_cursor: Option<PhysicalPosition<f64>>,
     keys: HashSet<KeyCode>,
     ctrl: bool,
@@ -299,28 +298,33 @@ impl App {
         Ok(())
     }
 
+    /// Starts (the cursor at its last point) or ends a mouse drag of the view
+    /// (`opensh_app::drag_look`; quiet mode never touches the cursor).
     fn set_looking(&mut self, on: bool) {
-        let Some(run) = self.running.as_ref() else {
+        if on == self.input.look.active() {
+            return;
+        }
+        if on {
+            let at = self.input.last_cursor.map(|p| (p.x, p.y));
+            self.input.look.press(at);
+        } else {
+            self.input.look.cancel();
+        }
+        if let Some(run) = self.running.as_ref() {
+            self.input.look.apply(&run.window);
+        }
+    }
+
+    /// A drag by pixels (+x right, +y down; never inverted) turns the orbit or fly view.
+    fn look_drag(&mut self, dx: f32, dy: f32) {
+        let Some(run) = self.running.as_mut() else {
             return;
         };
-        if on == self.input.looking {
-            return;
+        match run.mode {
+            Mode::Orbit => run.orbit.drag(dx, dy, DRAG_SPEED),
+            Mode::Fly => run.fly.drag(dx, dy, LOOK_SPEED),
         }
-        self.input.looking = on;
-        if self.quiet {
-            return;
-        }
-        let w = &run.window;
-        if on {
-            // Locked is best (raw deltas, cursor stays put); Confined is the fallback.
-            if w.set_cursor_grab(CursorGrabMode::Locked).is_err() {
-                let _ = w.set_cursor_grab(CursorGrabMode::Confined);
-            }
-            w.set_cursor_visible(false);
-        } else {
-            let _ = w.set_cursor_grab(CursorGrabMode::None);
-            w.set_cursor_visible(true);
-        }
+        run.window.request_redraw();
     }
 
     /// Applies held movement keys for the time since the last step. Returns true if the
@@ -491,9 +495,7 @@ impl App {
             KeyCode::Tab | KeyCode::KeyF => {
                 run.toggle_mode();
                 run.window.request_redraw();
-                if run.mode == Mode::Orbit {
-                    self.set_looking(false);
-                }
+                self.set_looking(false);
             }
             KeyCode::BracketLeft | KeyCode::BracketRight => {
                 let step = if code == KeyCode::BracketLeft {
@@ -602,7 +604,7 @@ impl App {
                 run.window.request_redraw();
             }
             KeyCode::Escape => {
-                if self.input.looking {
+                if self.input.look.active() {
                     self.set_looking(false);
                 } else if self.ui.help {
                     self.ui.help = false;
@@ -875,14 +877,14 @@ impl ApplicationHandler<Loaded> for App {
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
-        // Raw mouse motion drives fly look (works with a locked cursor).
+        // Raw mouse motion turns the view of a held drag (not stopped by the screen edge).
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
-            && self.input.looking
-            && let Some(run) = self.running.as_mut()
-            && run.mode == Mode::Fly
+            && let Some((dx, dy)) = self.input.look.raw_motion(dx, dy)
         {
-            run.fly.drag(dx as f32, dy as f32, LOOK_SPEED);
-            run.window.request_redraw();
+            self.look_drag(dx, dy);
+            if let Some(run) = self.running.as_ref() {
+                self.input.look.apply(&run.window);
+            }
         }
     }
 
@@ -899,31 +901,26 @@ impl ApplicationHandler<Loaded> for App {
             }
             WindowEvent::Focused(false) => {
                 self.input.keys.clear();
-                self.input.dragging = false;
                 self.input.ctrl = false;
                 self.set_looking(false);
             }
+            WindowEvent::CursorLeft { .. } => self.set_looking(false),
             WindowEvent::ModifiersChanged(m) => self.input.ctrl = m.state().control_key(),
             WindowEvent::KeyboardInput { event, .. } => self.key(event_loop, event),
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
                 match (run.mode, button) {
-                    (Mode::Orbit, MouseButton::Left) => self.input.dragging = pressed,
-                    (Mode::Fly, MouseButton::Left | MouseButton::Right) => {
+                    (Mode::Orbit, MouseButton::Left)
+                    | (Mode::Fly, MouseButton::Left | MouseButton::Right) => {
                         self.set_looking(pressed)
                     }
                     _ => {}
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if self.input.dragging
-                    && run.mode == Mode::Orbit
-                    && let Some(last) = self.input.last_cursor
-                {
-                    let dx = (position.x - last.x) as f32;
-                    let dy = (position.y - last.y) as f32;
-                    run.orbit.drag(dx, dy, DRAG_SPEED);
-                    run.window.request_redraw();
+                // Without raw motion (quiet mode, a tablet) the cursor's own moves turn it.
+                if let Some((dx, dy)) = self.input.look.cursor_moved((position.x, position.y)) {
+                    self.look_drag(dx, dy);
                 }
                 self.input.last_cursor = Some(position);
             }
@@ -1069,6 +1066,7 @@ pub fn run(
             ..Search::default()
         });
     }
+    let quiet = args.quiet || opensh_core::quiet::from_env();
     let mut app = App {
         renderer,
         desc: Some(loaded.scene),
@@ -1083,7 +1081,10 @@ pub fn run(
         },
         start_fly: args.fly,
         running: None,
-        input: Input::default(),
+        input: Input {
+            look: opensh_app::drag_look::DragLook::new(!quiet),
+            ..Input::default()
+        },
         ui,
         sun: args.sun_at(clock_sun),
         shadow_cascades: args.shadows.clamp(1, 4),
@@ -1105,7 +1106,7 @@ pub fn run(
         last_view: None,
         frames: 0,
         exit_after: args.exit_after_frames,
-        quiet: args.quiet || opensh_core::quiet::from_env(),
+        quiet,
         quiet_more: true,
         error: None,
     };

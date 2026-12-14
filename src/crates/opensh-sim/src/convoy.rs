@@ -282,6 +282,25 @@ impl ConvoyState {
         })
     }
 
+    /// How many convoys there are (formed so far; ids `0..count`).
+    pub fn count(&self) -> usize {
+        self.convoys.len()
+    }
+
+    /// True when every member keeping station is within `tolerance` metres of its
+    /// station (horizontally).
+    pub fn settled(&self, id: ConvoyId, tolerance: f64, bodies: &[crate::state::Body]) -> bool {
+        self.convoys.get(id.0 as usize).is_some_and(|c| {
+            c.members
+                .iter()
+                .filter(|m| m.state == MemberState::OnStation)
+                .all(|m| {
+                    let p = flat(bodies[m.unit.index()].position);
+                    (c.station_point(m.station) - p).length() <= tolerance
+                })
+        })
+    }
+
     /// Every convoy.
     pub fn views(&self) -> Vec<ConvoyView> {
         self.convoys.iter().map(Convoy::view).collect()
@@ -514,4 +533,111 @@ pub fn form(state: &mut SimState, ids: &[UnitId], leader: UnitId, date: u32) -> 
     });
     tracing::debug!(convoy = id.0, ships = ships.len(), "formation formed");
     Some(id)
+}
+
+/// Whether convoy `id` is alerted (an escort hunts, or a torpedo hit within the alarm
+/// window; [`drive::alerted`]).
+pub fn is_alerted(state: &SimState, id: ConvoyId) -> bool {
+    let ci = id.0 as usize;
+    let Some(c) = state.convoy.convoys.get(ci) else {
+        return false;
+    };
+    let live: Vec<(usize, UnitId, bool)> = c
+        .members
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.state == MemberState::OnStation)
+        .map(|(k, m)| (k, m.unit, m.merchant))
+        .collect();
+    alerted(state, ci, &live)
+}
+
+/// Whether convoy `id` may run as a group (`detail`): on its route (not scattered), not
+/// alerted, no escort away hunting.
+pub fn may_group(state: &SimState, id: ConvoyId) -> bool {
+    state
+        .convoy
+        .convoys
+        .get(id.0 as usize)
+        .is_some_and(|c| c.reaction != Reaction::Scattered && !c.members.iter().any(|m| m.hunted))
+        && !is_alerted(state, id)
+}
+
+/// The course the formation steers now and its speed: the guide's velocity, or the axis
+/// with the zig-zag's or turn's offset when it stands still.
+fn formation_motion(c: &Convoy, tick: Tick) -> (f64, f64) {
+    let speed = c.velocity.length();
+    let course = if speed > 0.05 {
+        bearing_of(c.velocity)
+    } else {
+        (c.axis + c.offset(tick)).rem_euclid(std::f64::consts::TAU)
+    };
+    (course, speed)
+}
+
+/// Starts running convoy `id` as a group (`detail`): every member on station is placed
+/// on its station at the formation's course and speed; the members' last orders and
+/// straggling records are cleared and the screen stops pinging.
+pub fn enter_group(state: &mut SimState, id: ConvoyId) {
+    let ci = id.0 as usize;
+    if ci >= state.convoy.convoys.len() {
+        return;
+    }
+    let tick = state.tick;
+    let mut quiet = Vec::new();
+    {
+        let c = &mut state.convoy.convoys[ci];
+        let (course, speed) = formation_motion(c, tick);
+        let points: Vec<(usize, DVec3)> = c
+            .members
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.state == MemberState::OnStation)
+            .map(|(k, m)| (k, c.station_point(m.station)))
+            .collect();
+        for (k, at) in points {
+            let m = &mut c.members[k];
+            m.behind = None;
+            m.last_course = None;
+            m.last_speed = None;
+            if m.sonar_on {
+                m.sonar_on = false;
+                quiet.push(m.unit);
+            }
+            place(&mut state.bodies[m.unit.index()], at, course, speed);
+        }
+    }
+    for u in quiet {
+        state.sensors.acoustic.set_sonar_active(u, false);
+    }
+}
+
+/// Hands convoy `id`'s group back (`detail`): every member on station gets the engines
+/// and helm for the formation's course and speed (`physics::settle`) where it stands, on
+/// its station; returns them.
+pub fn leave_group(state: &mut SimState, id: ConvoyId) -> Vec<UnitId> {
+    let Some(c) = state.convoy.convoys.get(id.0 as usize) else {
+        return Vec::new();
+    };
+    let (course, speed) = formation_motion(c, state.tick);
+    let units: Vec<UnitId> = c
+        .members
+        .iter()
+        .filter(|m| m.state == MemberState::OnStation)
+        .map(|m| m.unit)
+        .collect();
+    for &u in &units {
+        if state.units[u.index()].alive {
+            crate::physics::settle(state, u, course, speed);
+        }
+    }
+    units
+}
+
+fn place(body: &mut crate::state::Body, at: DVec3, course: f64, speed: f64) {
+    body.position.x = at.x;
+    body.position.z = at.z;
+    body.heading = course;
+    body.speed = speed;
+    body.turn_rate = 0.0;
 }

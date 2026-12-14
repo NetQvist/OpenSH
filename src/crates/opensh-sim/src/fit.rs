@@ -273,6 +273,41 @@ impl Default for Boost {
     }
 }
 
+/// The `[SUBMARINE<t>]` type and version of a unit class (`SSTypeVIIC` → `(1, 1)`): the
+/// version whose name (`Name<k>`) ends the class name, the longest that does; `None` when
+/// none does.
+pub fn class_boat(basic: &Ini, class: &str) -> Option<(usize, usize)> {
+    let lower = class.to_ascii_lowercase();
+    let mut best: Option<(usize, (usize, usize))> = None;
+    for s in &basic.sections {
+        let Some(t) = s
+            .name
+            .strip_prefix("SUBMARINE")
+            .and_then(|n| n.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        let n = s.get_i64("NbVersion").unwrap_or(0).clamp(0, 32);
+        for k in 0..n {
+            let Some(name) = s.get(&format!("Name{k}")) else {
+                continue;
+            };
+            let name = name.trim().to_ascii_lowercase();
+            let version = s
+                .get_i64(&format!("Version{k}"))
+                .and_then(|v| usize::try_from(v).ok())
+                .unwrap_or(k as usize);
+            if !name.is_empty()
+                && lower.ends_with(&name)
+                && best.is_none_or(|(l, _)| name.len() > l)
+            {
+                best = Some((name.len(), (t, version)));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
 /// The `[SUBMARINE_AMMO<n>]` section of boat `(type, version)` (its `Type` and `Version`).
 pub fn ammo_section(basic: &Ini, boat: (usize, usize)) -> Option<&Section> {
     basic.sections.iter().find(|s| {
@@ -308,6 +343,19 @@ mod tests {
         Hydrophone_00=1270\nRadar_00=-1\nDecoy_Launcher_00=-1\n\
         Year1=1942\nZ01_10=6\nM01_10=1\nA01_10=7\nA02_10=7\nRadar_10=1275\nHydrophone_10=1271\n\
         Decoy_Launcher_10=1284\n";
+
+    #[test]
+    fn class_boat_by_the_longest_name() {
+        let basic = Ini::parse(
+            b"[SUBMARINE1]\nNbVersion=3\nName0=VIIB\nName1=VIIC\nVersion1=1\nName2=VIIC41\nVersion2=2\n\
+              [SUBMARINE3]\nNbVersion=1\nName0=XXI\n",
+            Comments::Inline,
+        );
+        assert_eq!(class_boat(&basic, "SSTypeVIIC"), Some((1, 1)));
+        assert_eq!(class_boat(&basic, "SSTypeVIIC41"), Some((1, 2)));
+        assert_eq!(class_boat(&basic, "SSTypeXXI"), Some((3, 0)));
+        assert_eq!(class_boat(&basic, "SSTypeIX"), None);
+    }
 
     #[test]
     fn year_rows_of_the_data() {

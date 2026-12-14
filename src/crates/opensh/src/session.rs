@@ -196,8 +196,33 @@ pub fn load_scenario(
     builtin: &str,
     seed: u64,
 ) -> Result<Scenario> {
+    load_scenario_as(vfs, mission, builtin, seed, None)
+}
+
+/// [`load_scenario`] with the player's boat chosen on the single-missions page in place of
+/// the mission's (`boat`; ignored by the built-in scenarios): the mission's player unit
+/// takes the boat's class and its year's fit (`opensh_sim::mission::PlayerBoat`), and the
+/// fit's speed and energy factors as a career's boat.
+pub fn load_scenario_as(
+    vfs: &Vfs,
+    mission: Option<&str>,
+    builtin: &str,
+    seed: u64,
+    boat: Option<&opensh_ui::missions::BoatChoice>,
+) -> Result<Scenario> {
+    let player = boat.map(crate::campaign::outfit::player_boat);
     let scenario: Result<Scenario> = match (mission, builtin) {
-        (Some(path), _) => mission::load_mission(vfs, path, seed).map_err(Into::into),
+        (Some(path), _) => {
+            let catalog = opensh_sim::data::UnitCatalog::build(vfs);
+            mission::load_mission_as(vfs, &catalog, path, seed, player.as_ref())
+                .map(|mut s| {
+                    if player.is_some() {
+                        crate::campaign::outfit::mission_boost(vfs, &mut s.state);
+                    }
+                    s
+                })
+                .map_err(Into::into)
+        }
         (None, "slice") => mission::slice_scenario(vfs, seed).map_err(Into::into),
         (None, "escort") => opensh_sim::asw::slice_escort_scenario(vfs, seed).map_err(Into::into),
         (None, "air") => air_scenario(vfs, seed),
@@ -294,6 +319,8 @@ pub struct Session {
     pub combat: CombatTracker,
     /// Damaged and sinking ships (`crate::sinking`).
     pub ships: SinkTracker,
+    /// Hits on the hulls, for their damage marks (`crate::hull_marks`).
+    pub marks: crate::hull_marks::MarkTracker,
     /// Campaign traffic streaming (a patrol), run after every tick.
     pub patrol: Option<crate::campaign::PatrolStreamer>,
     /// The periscope a headless run's start station looks through, kept up
@@ -310,8 +337,14 @@ impl Session {
         let info = MissionInfo::of(&scenario)?;
         let mut effects = EffectsTracker::default();
         effects.set_torpedo_classes(crate::effects::torpedo_classes(&scenario.state));
+        let mut state = scenario.state;
+        // `OPENSH_FULL_DETAIL=1`: every unit at full detail, out of play or not
+        // (`documentation/simulation/core.md`, "Detail levels"; tests and debugging).
+        if std::env::var("OPENSH_FULL_DETAIL").is_ok_and(|v| !v.is_empty() && v != "0") {
+            state.detail.set_force_full(true);
+        }
         Ok(Self {
-            state: scenario.state,
+            state,
             info,
             fire: FireControl::default(),
             log: EventLog::default(),
@@ -321,6 +354,7 @@ impl Session {
             effects,
             combat: CombatTracker::default(),
             ships: SinkTracker::default(),
+            marks: Default::default(),
             patrol: None,
             station_scope: None,
         })
@@ -437,6 +471,8 @@ impl Session {
                     self.effects.observe(&snap);
                     self.ships.on_events(&tick_events);
                     self.ships.observe(&snap);
+                    self.marks.on_events(&tick_events, &snap);
+                    self.marks.observe(&snap);
                     if tick_events
                         .iter()
                         .any(|e| matches!(e.kind, opensh_sim::SimEventKind::GunFired { .. }))

@@ -55,6 +55,19 @@ struct Frame {
     anchor: vec4<f32>,
     // The sky from the data (src/data_sky.rs `DataSkyUniforms`; tiles.w 0 = off).
     data_sky: DataSky,
+    // Hull damage marks (src/hull_marks.rs `HullMarkUniforms`; forward.wgsl `hull_marks`).
+    marks: HullMarks,
+};
+
+// Hull damage marks: up to 8 marked hull parts and 64 marks.
+struct HullMarks {
+    // x: set count, y: mark count.
+    params: vec4<f32>,
+    // Per set: three rows of world -> model, (min, first mark), (max, mark count),
+    // (mask layer, dirt layer, dirt tiles, dirt turn).
+    sets: array<vec4<f32>, 48>,
+    // Per mark: (centre, radius), (side, alpha, turn, 0).
+    marks: array<vec4<f32>, 128>,
 };
 
 // The data's sky picture, sun and haze band (src/data_sky.rs, documentation/rendering/sky.md,
@@ -128,6 +141,11 @@ struct Weather {
 @group(0) @binding(8) var sky_picture: texture_2d<f32>;
 @group(0) @binding(9) var sky_sun: texture_2d<f32>;
 @group(0) @binding(10) var sky_samp: sampler;
+// Hull damage marks' textures (src/hull_marks.rs): mask and dirt layers (sRGB), repeat
+// sampler.
+@group(0) @binding(11) var mark_masks: texture_2d_array<f32>;
+@group(0) @binding(12) var mark_dirt: texture_2d_array<f32>;
+@group(0) @binding(13) var mark_samp: sampler;
 
 // Sun visibility in [0, 1] at `world_pos` with geometric normal `n` (towards the sun side
 // when lit). The receiver is offset along the normal by about a texel, more at grazing

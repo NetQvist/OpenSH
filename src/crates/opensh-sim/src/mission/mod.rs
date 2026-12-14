@@ -155,6 +155,22 @@ pub fn weather_visibility(weather: &Weather, sea_type: Option<i64>, month: Optio
     )
 }
 
+/// The player's boat chosen for a mission (the single-mission menu's boat list;
+/// `documentation/simulation/missions.md`, "The player's boat"): it replaces the class of
+/// the mission's player submarine, which keeps its name, place, orders and crew rating,
+/// and is fitted as boat version `boat` was in `year`: the year row of the version's
+/// `Basic.cfg` `[SUBMARINE_AMMOn]` gives the tubes, the torpedo load, the tower, the guns
+/// and the electronics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerBoat {
+    /// The unit class (`SSTypeVIIC`).
+    pub class: String,
+    /// `[SUBMARINE<t>]` type and version (`(1, 2)`: VIIC/41).
+    pub boat: (usize, usize),
+    /// The fitting year (a `Year<y>` of the version's `[SUBMARINE_AMMOn]`).
+    pub year: i32,
+}
+
 /// Loads a single mission by virtual path.
 pub fn load_mission(vfs: &Vfs, path: &str, seed: u64) -> Result<Scenario, MissionError> {
     load_mission_with(vfs, &UnitCatalog::build(vfs), path, seed)
@@ -167,11 +183,51 @@ pub fn load_mission_with(
     path: &str,
     seed: u64,
 ) -> Result<Scenario, MissionError> {
+    load_mission_as(vfs, catalog, path, seed, None)
+}
+
+/// Gives the mission's player submarine (`Commander=1`) the class of `boat`; the number of
+/// units changed.
+pub fn choose_player_boat(file: &mut MisFile, boat: &PlayerBoat) -> usize {
+    let mut n = 0;
+    let units = file
+        .groups
+        .iter_mut()
+        .flat_map(|g| g.units.iter_mut())
+        .chain(file.units.iter_mut());
+    for u in units.filter(|u| u.commander && kind_of_type(u.type_code) == Some(UnitKind::Submarine))
+    {
+        if !u.class.eq_ignore_ascii_case(&boat.class) {
+            tracing::info!(
+                unit = u.name,
+                from = u.class,
+                to = boat.class,
+                "mission: the chosen boat"
+            );
+        }
+        u.class.clone_from(&boat.class);
+        n += 1;
+    }
+    n
+}
+
+/// [`load_mission_with`] with the player's boat `player` in place of the mission's
+/// ([`PlayerBoat`]; `None`: the mission's own, fitted for the mission year).
+pub fn load_mission_as(
+    vfs: &Vfs,
+    catalog: &UnitCatalog,
+    path: &str,
+    seed: u64,
+    player: Option<&PlayerBoat>,
+) -> Result<Scenario, MissionError> {
     let bytes = vfs.read(path).map_err(|e| match e {
         VfsError::NotFound(_) => MissionError::NotFound(path.to_string()),
         other => MissionError::Invalid(other.to_string()),
     })?;
-    let file = mis::parse(&bytes).map_err(|e| MissionError::Invalid(format!("{path}: {e}")))?;
+    let mut file = mis::parse(&bytes).map_err(|e| MissionError::Invalid(format!("{path}: {e}")))?;
+    if let Some(p) = player {
+        choose_player_boat(&mut file, p);
+    }
     let year = file.header.year;
     // The combat libraries (guns, aircraft; kept by the catalogue) and the sensors'
     // equipment tables and electronics library read on two other threads while the units
@@ -187,14 +243,25 @@ pub fn load_mission_with(
         }
         let equipment = std::thread::Builder::new()
             .name("electronics".into())
-            .spawn_scoped(s, || Equipment::read(vfs))
+            .spawn_scoped(s, || Equipment::shared(vfs))
             .inspect_err(|e| tracing::debug!("electronics read in turn: {e}"))
             .ok();
         let scenario = build_scenario(
             &file,
             seed,
             |name| catalog.load(vfs, name),
-            |name| submarine_fit(vfs, name, year),
+            |name| {
+                match player {
+                Some(p) if name.eq_ignore_ascii_case(&p.class) => {
+                    weapons::load_submarine_fit_of(vfs, name, Some(p.boat), p.year)
+                        .inspect_err(|e| {
+                            tracing::warn!(class = name, error = %e, "chosen boat's fit not loaded; no tubes");
+                        })
+                        .ok()
+                }
+                _ => submarine_fit(vfs, name, year),
+            }
+            },
         );
         (scenario, equipment.and_then(|h| h.join().ok()))
     });
@@ -222,8 +289,18 @@ pub fn load_mission_with(
     let (guns, air) = catalog.combat_libraries(vfs);
     scenario.state.guns.library = Some(guns);
     scenario.state.air.library = Some(air);
-    let equipment = equipment.unwrap_or_else(|| Equipment::read(vfs));
+    let equipment = equipment.unwrap_or_else(|| Equipment::shared(vfs));
+    // The chosen boat's fit of its year: the sensors fit the boat from it.
+    let chosen = player.map(|p| {
+        let basic = equipment.basic().clone();
+        let fit = crate::fit::BoatFit::year_default(&basic, p.boat, p.year);
+        scenario.state.fit.clone_from(&fit);
+        (p, basic, fit)
+    });
     finish_scenario_with(vfs, &mut scenario.state, date, crew_rating, equipment);
+    if let Some((p, basic, Some(fit))) = chosen {
+        fit_chosen_boat(&mut scenario.state, p, &basic, &fit);
+    }
     crate::hazards::add_mission_fields(&mut scenario.state, &bytes, i64::from(date));
     let r = &scenario.report;
     tracing::info!(
@@ -321,7 +398,7 @@ pub fn class_cfg_number(vfs: &Vfs, catalog: &UnitCatalog, class: &str, key: &str
 /// player's crew for `crew_rating` (`crew::load_player_crew`; a boat whose roster does
 /// not load sails without a crew, with a warning).
 pub fn finish_scenario(vfs: &Vfs, state: &mut SimState, date: u32, crew_rating: i64) {
-    finish_scenario_with(vfs, state, date, crew_rating, Equipment::read(vfs));
+    finish_scenario_with(vfs, state, date, crew_rating, Equipment::shared(vfs));
 }
 
 /// [`finish_scenario`] with the sensors' equipment tables and library read already.
@@ -347,6 +424,65 @@ pub fn finish_scenario_with(
     if let Err(e) = crate::crew::load_player_crew(vfs, state, crew_rating) {
         tracing::warn!(error = %e, "player crew not loaded; the boat sails without a crew");
     }
+}
+
+/// Puts the rest of the chosen boat's fit on the player (after [`finish_scenario`]): the
+/// electronics of its version, its tower's guns (`guns::fitted`) and an active sonar when
+/// the fit holds one (as a career's boat, `documentation/campaign/README.md`, "Boat fit").
+/// Fits the player's boat of a scenario built without a chosen boat (a campaign patrol
+/// without a career) as a chosen one: its class's version ([`crate::fit::class_boat`]) with
+/// the fit of `year` (tower, guns, electronics, the places at the guns). Nothing when the
+/// class has no version in `Basic.cfg`.
+pub fn fit_class_boat(state: &mut SimState, basic: &opensh_formats::ini::Ini, year: i32) {
+    let Some(id) = state.player() else {
+        return;
+    };
+    let class = state.class_of(id).name.clone();
+    let Some(boat) = crate::fit::class_boat(basic, &class) else {
+        return;
+    };
+    let Some(fit) = crate::fit::BoatFit::year_default(basic, boat, year) else {
+        return;
+    };
+    state.fit = Some(fit.clone());
+    let p = PlayerBoat { class, boat, year };
+    fit_chosen_boat(state, &p, basic, &fit);
+}
+
+fn fit_chosen_boat(
+    state: &mut SimState,
+    p: &PlayerBoat,
+    basic: &opensh_formats::ini::Ini,
+    fit: &crate::fit::BoatFit,
+) {
+    let Some(id) = state.player() else {
+        return;
+    };
+    if let (Some(lib), Some(table)) = (
+        state.sensors.electronics.clone(),
+        state.sensors.equipment.clone(),
+    ) {
+        let names = table.resolve(fit, p.boat);
+        crate::sensors::library::fit_unit(state, id, &lib, &names);
+        crate::sensors::library::fit_with_tower(state, id, &lib, &table, p.boat);
+    }
+    let mounts = crate::guns::fitted::fit_player(state, id, basic, fit);
+    crate::guns::fitted::fit_crew_places(state, id);
+    if fit.has(crate::fit::Slot::Sonar) {
+        let hydrophone = state.sensors.acoustic.hydrophone(id).cloned();
+        state.sensors.acoustic.set_sets(
+            id,
+            hydrophone,
+            Some(crate::sensors::acoustic::AcousticSet::boat_sonar()),
+        );
+    }
+    tracing::info!(
+        class = p.class,
+        boat = ?p.boat,
+        year = p.year,
+        mounts,
+        "mission: the chosen boat fitted"
+    );
 }
 
 /// Mission `Type` code of an air base (land unit; `notes/formats/mis/README.md`: land groups hold

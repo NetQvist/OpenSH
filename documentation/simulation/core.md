@@ -15,7 +15,7 @@ merchant sinks or not. Played through the `opensh` executable (`crates/opensh`).
 | Headings | Compass radians: 0 = north, π/2 = east; positive turn rate and rudder = to starboard. |
 | State | `SimState`: unit registry, `bodies` (kinematics), one table per system, dense by `UnitId`. Units are never removed (`alive = false`). |
 | Inputs | `Order { unit, command }`, applied at the start of the tick; AI emits the same orders. |
-| Tick order | orders → AI (helmsmen, then escorts, which append their own orders) → collision avoidance → ramming → orders applied → physics → sea floor (`seabed`) → collisions → hazards (mines, nets, survivors: `hazards`) → aircraft (`air`) → weapons → guns → land defences (`land`) → ASW (depth charges, aircraft stores in the water) → damage → the fittings' reactions to hits and collisions (`fittings::react_to_events`) → sensors → TDC → crew → mission script (`mission::script`), then attention (`step.rs`; attention only reads the tick's events). |
+| Tick order | weather → daylight → detail levels (`detail`, "Detail levels" below) → orders → AI (helmsmen, then escorts, which append their own orders) → collision avoidance → ramming → orders applied → physics → sea floor (`seabed`) → collisions → hazards (mines, nets, survivors: `hazards`) → aircraft (`air`) → weapons → guns → land defences (`land`) → ASW (depth charges, aircraft stores in the water) → damage → the fittings' reactions to hits and collisions (`fittings::react_to_events`) → sensors → TDC → crew → mission script (`mission::script`), then attention (`step.rs`; attention only reads the tick's events). |
 | Outputs | `SimEvent`s per tick; `Snapshot::capture` for render, UI and audio. |
 | Realism | `SimState::realism` (`realism::Realism`, the 17 switches of `GameplaySettings.cfg`; default and mission default = the data's `[Normal]` preset: limited batteries, limited O2, realistic repair time, realistic sensors, dud torpedoes; stock 29 %, OAE 32 %, GWX 36 %). Set with `SimState::set_realism`: the TDC takes manual targeting, physics limited batteries (off: no drain); the rest (map contact updates, cameras, noise meter, officer assist) is for the game, shown as `PlayerView::realism`. `RealismSettings::load` gives the four presets and the percentage weights. |
 | Snapshot for the screens | `UnitView`: `launcher` (a torpedo's boat), `category` (`ShipCategory` merchant / warship / submarine / other from the class and cfg `UnitType`), hull `length` and `beam`, `shaft_rpm` (`snapshot::shaft_rpm`: signed shaft revolutions, engine throttle × the driving plant's rated `eng_rpm`, or flank knots × 28 / 8 without one, *our choice*; for the propellers), `shaft_share` (`snapshot::shaft_share`: the throttle's magnitude, the share of the rated revolutions the screws turn at, 0 to 1; for the propeller wash). `PlayerView`: `salvo_pending`, `reserves` (bow, stern), `realism`, `answered_telegraph` (`PhysicsState::answered`: the answering needle) and `ordered_rudder` (`PhysicsState::ordered_rudder`); per tube (`TubeView`) `guidance` (`GuidanceKind` straight / FaT / LuT / acoustic), `pattern_legs` (FaT data legs), `torpedo_speed` at the TDC speed setting, `solution` (the tube's own gyro angle, run time, distance, `solution_valid()` = gyro and range within limits; from its own mouth and facing, without the salvo fan), `reload_stopped`. |
@@ -150,6 +150,90 @@ lost unchanged (1289/96).
   convoy attack (18 units) 27.2 → 13.5, the night attack multiplayer mission (33 units,
   escort-heavy) 106.6 → 80.2. What remains is in damage upkeep and flooding, crew,
   fire, physics and the convoy guide.
+
+## Detail levels (`detail`)
+
+Inside the streaming bubble (`campaign/living-world.md`) every unit used to get every
+system whether or not anything could perceive it. Each unit now has a level
+(`detail::Detail`), decided by what can be perceived, never by the render camera
+(`instructions/code-conventions.md`, "Camera state never feeds world state"):
+
+| Level | Who | What it gets |
+|-------|-----|--------------|
+| `Full` | every unit in play; submarines, aircraft and torpedoes always; every unit when there is no player boat | every system |
+| `Kinematic` | a surface ship out of play | the helmsman's or the convoy's course and speed orders followed with the hull's own speed dynamics and the physics' course helmsman and turn response (`physics::kinematic`: engines answering at once, no heel, pitch or wave motion); no sensors as an observer (its contacts fade as out of sight; it stays a target for everyone else), no avoidance, ramming, escort AI or radar sweep, no guns, no floor or minefield checks, no collisions with another ship out of play |
+| `Group` | the members on station of a convoy out of play | nothing of their own: the convoy's guide runs the route with its zig-zag, wheels, emergency turns and storm limit (`convoy`), and the members ride their stations at the formation's course and speed |
+
+**In play** (checked every simulated second, `DetailConfig::check_ticks`, at the start of
+the tick after the light; `detail::update`): a ship is in play when any of these holds,
+each reach plus a margin:
+- the player's sensors reach it, or its sensors reach the player: the visual pass's own
+  culling bound for the pair (`sensors::Reach::visual_to`: the target's silhouette and
+  top, the observer's eye and lookouts, the light, night and fog by place as the pass
+  takes them; the player without realistic sensors sees through the weather), and the
+  largest range of either's hydrophone, active sonar as heard (× `PING_HEARD_FACTOR`),
+  radar (the boats', escorts' and aircraft's sets) and radar warning receiver (*data*:
+  the sets' `MaxRange`);
+- an own-side unit in play within the player's reach sees it (the same tests);
+- a hostile unit (`sensors::acoustic::hostile`) and it are within either's reach of any
+  target (the visual bound for the tallest hull and the largest silhouette, or the sets):
+  units that could fight stay in play;
+- it is engaged: damaged (any hull damage, flooding, sinking), burning, an escort hunting
+  or with an alarm waiting, alerted within `alert_hold`, a gun with a target, a member of
+  an alerted convoy, or within the longest run of a torpedo in the water plus
+  `torpedo_margin`;
+- it is under way (faster than `moving`, or ordered to be) over water shallower than
+  `shallow` or within `hazard_margin` of a minefield's or net's bounds (the floor and the
+  hazards need their checks).
+
+A unit comes into play at the reach + `enter_margin` and leaves only beyond the reach +
+`leave_margin`, and only after `hold` without any reason (all *ours*,
+`open-values.md`, "Detail levels"). A formation comes into play whole: when any member on
+station is wanted, all are.
+
+**Convoys as a group.** A convoy runs as a group when every member on station is out of
+play, it is not scattered or alerted, no escort is away hunting, and every member is within
+`group_settle` of its station (a convoy that comes out of play unsettled keeps station
+kinematically until it is). The members are placed on their stations and keep no orders;
+the screen stops pinging. When the group or any member comes into play, every member is
+handed back on its station with the formation's course and speed, its engines, telegraph
+and helm set for them (`physics::settle`), and the convoy gives its orders again; a scatter
+hands the group back first. Stations do not overlap, so no member is placed on another.
+
+**Switch, saves, determinism.** `DetailState::set_force_full` (the game:
+`OPENSH_FULL_DETAIL=1`) keeps every unit at full detail (tests, debugging, comparisons).
+The levels, the last check each unit was in play and the grouped convoys are saved
+(`[sim detail]`, `saves.md`): a loaded patrol decides and moves exactly as the saved one.
+Everything is decided from the state, in unit order, with no clock or camera.
+
+**Against full detail** (`tests/it/detail.rs`, the same synthetic scenario with full detail
+forced on; a 3 × 3 convoy with four escorts passing the stopped boat at 8 km, a lone
+merchant turning 90° out of play):
+
+| Measure | Tolerance | Measured |
+|---------|-----------|----------|
+| Convoy guide when the group comes into play (at 25.8 km) | 100 m | 35 m |
+| Merchants / escorts then | 200 m / 300 m | 79 m / 81 m |
+| Lone ship after a 90° turn out of play, when it comes into play | 120 m | 51 m |
+| The player's first sightings of each ship (same ships) | 15 s | 9.9 s |
+| The escorts' first contact with the boat (same escorts) | 10 s | 5 s |
+| Collisions (same hulls), depth-charge patterns | 10 s, equal | 5 s, equal |
+
+The speed differs from full detail only in the engines' ramp (out of play they answer at
+once) and the turn's speed loss after a hand-back; a group keeps exact station, where the
+members at full detail lag and weave about theirs.
+
+**Cost** (release, one machine, interleaved with full detail). The check itself costs
+0.7–1.9 µs per tick on average (a sweep over the units every second). A synthetic 8 × 6
+convoy with 12 escorts 45 km from the boat (`stress_sim_detail_convoy`): out of play
+22 µs per tick against 117 µs at full detail (sensors 8 against 84, physics 0.7 against
+11); in sight the same as at full detail. One simulated day of a career patrol from Brest
+(`stress_soak`, 1942, seed 1; the soak's median per simulated hour, the whole game):
+stock 2.68 → 2.31 s, OAE 13.4 → 10.5 s, GWX 13.5 → 10.9 s; the tick in harbour at 2 h
+OAE 0.35 → 0.26 ms (sensors 0.06 → 0.03), and at 14 h at sea OAE 0.18 → 0.10 ms, GWX
+0.25 → 0.11 ms. Near Brest about half the ships stay in play: the boat sees the
+roads, and harbour traffic moves over shallow water. The convoy mission with every ship
+in sight (`stress_sim_tick_41_units`) keeps its contacts exactly and its cost.
 
 ## Who moves what
 - `physics`: ships and submarines (engines, rudder, speed, turning, depth, diving, pitch/roll).

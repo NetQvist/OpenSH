@@ -67,7 +67,7 @@ impl ScenePreload {
         let spawned = std::thread::Builder::new()
             .name("museum-scene".into())
             .spawn(move || {
-                let start = Vfs::new(roots)
+                let start = Vfs::shared(roots)
                     .map_err(|e| anyhow::anyhow!("opening the data: {e}"))
                     .and_then(|vfs| SceneStart::load(&vfs, &flag));
                 let _ = out.send(start);
@@ -189,7 +189,7 @@ impl ModelLoader {
             "museum-models",
             move |request: &ModelRequest| {
                 if state.is_none() {
-                    let vfs = Vfs::new(roots.clone())
+                    let vfs = Vfs::shared(roots.clone())
                         .map_err(|e| anyhow::anyhow!("opening the data: {e}"))?;
                     state = Some((vfs, AssetCache::new()));
                 }

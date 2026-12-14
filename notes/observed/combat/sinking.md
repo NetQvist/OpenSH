@@ -202,6 +202,12 @@ lies between 33.8 and 36.0 s (taken as about 35 s).
   reproduced before) now overexposes an optic trained on the ship by up to 2.8 stops from
   5.2 s after the hit for about 7 s (the sea 78 → about 200, the hull lighter, the smoke
   dark), the bridge's view hardly at all.
+- Hull marks (our note, 2026-12-14, re-reading the stills): none of the shots shows a struck
+  side close enough to tell scorch marks; the break-up shots through the UZO (44.7 and
+  53.5 s) show the hull dark and rust-brown along its length with fire and smoke at the
+  break, no distinct blot. The marks' look comes from the data (`notes/formats/val.md`,
+  `VisualDamage`) and the observer's account (2026-12-14: dark scorch and dirt splotches
+  where shells and torpedoes struck, growing with the damage).
 - Mod packs (observer input, the observer, 2026-12-12, from play; not observed here): one
   contact hit amidships rarely breaks a medium merchant; she lists and settles over many
   minutes. OpenSH: the OAE and GWX C2 do not break on one contact hit, list 5–7° and are

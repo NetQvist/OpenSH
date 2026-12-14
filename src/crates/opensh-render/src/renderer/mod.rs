@@ -59,7 +59,7 @@ use crate::upload::{SceneUpload, UploadStep};
 use crate::weather::{
     NightSky, Weather, WeatherSettings, WeatherState, WeatherUniforms, cloud_map,
 };
-use resources::SkyTextures;
+use resources::{MarkTextures, SkyTextures};
 
 mod frame;
 mod graphics;
@@ -71,6 +71,7 @@ mod prepare;
 mod resources;
 mod secondary;
 mod settings;
+mod terrain_look;
 
 use frame::FrameOutput;
 use prepare::{FrameScratch, FrameView};
@@ -326,6 +327,10 @@ pub struct Renderer {
     effects_settings: EffectsSettings,
     /// Damaged ships of the following frames ([`Self::set_ships`]).
     ships: ShipsState,
+    /// Hull damage marks of the following frames ([`Self::set_hull_marks`]).
+    hull_marks: crate::hull_marks::HullMarksState,
+    /// Their textures in the frame group ([`Self::set_hull_mark_textures`]).
+    mark_textures: MarkTextures,
     /// Gunfire and air combat of the following frames ([`Self::set_combat`]).
     combat: CombatState,
     /// Propeller wash of the following frames ([`Self::set_screws`]).
@@ -472,6 +477,7 @@ impl Renderer {
         let cloud_view = Self::upload_data_texture_view(&ctx, &cloud_map(None, None));
         let cloud_sampler = create_sampler(device, wgpu::AddressMode::Repeat, 16);
         let sky_textures = SkyTextures::new(&ctx, None);
+        let mark_textures = MarkTextures::new(&ctx, &[], &[]);
         let glare = crate::pass::glare::GlarePass::new(device, forward.frame_layout(), samples);
 
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -488,7 +494,7 @@ impl Renderer {
             &shadow,
             &sky_luts,
             (&cloud_view, &cloud_sampler),
-            &sky_textures,
+            (&sky_textures, &mark_textures),
         );
         let reflection_frame_bind_group = Self::frame_bind_group(
             device,
@@ -497,7 +503,7 @@ impl Renderer {
             &shadow,
             &sky_luts,
             (&cloud_view, &cloud_sampler),
-            &sky_textures,
+            (&sky_textures, &mark_textures),
         );
         let instance_buffer = Self::create_instance_buffer(device, 256);
         let sampler_repeat = create_sampler(device, wgpu::AddressMode::Repeat, graphics.anisotropy);
@@ -536,6 +542,8 @@ impl Renderer {
             effects: EffectsState::default(),
             effects_settings: EffectsSettings::default(),
             ships: ShipsState::default(),
+            hull_marks: Default::default(),
+            mark_textures,
             combat: CombatState::default(),
             screws: ScrewsState::default(),
             launches: LaunchState::default(),

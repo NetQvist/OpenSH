@@ -553,7 +553,7 @@ pub fn add_sites(
     let lib = state
         .guns
         .library
-        .get_or_insert_with(|| Arc::new(GunLibrary::load(vfs)))
+        .get_or_insert_with(|| GunLibrary::shared(vfs))
         .clone();
     let mut out = Vec::new();
     let zones = crate::fire::data::ZoneTable::load(vfs);

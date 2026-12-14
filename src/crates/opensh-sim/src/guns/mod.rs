@@ -664,7 +664,7 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
     let lib = state
         .guns
         .library
-        .get_or_insert_with(|| Arc::new(GunLibrary::load(vfs)))
+        .get_or_insert_with(|| GunLibrary::shared(vfs))
         .clone();
     // One fit per class and loadout (units of a class share their files).
     type FitKey = (String, Option<String>);

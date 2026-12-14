@@ -13,6 +13,8 @@ impl Shell {
     ) -> Result<()> {
         crate::bench::load_started();
         self.leave_game();
+        // The library tables and large scenes the load's workers share stay until it ends.
+        self.load_hold = Some(opensh_assets::shared::hold());
         crate::bench::load_mark("previous game left");
         self.pending_game = None;
         // The mission's load has the worker threads to itself.
@@ -22,9 +24,10 @@ impl Shell {
             _ => None,
         };
         self.source = match &launch {
-            Some(crate::menu::Launch::Mission(l)) => {
-                Some(crate::saves::Source::Mission(l.mission.path.clone()))
-            }
+            Some(crate::menu::Launch::Mission(l)) => Some(crate::saves::Source::Mission(
+                l.mission.path.clone(),
+                l.boat.clone(),
+            )),
             Some(crate::menu::Launch::Career(_)) => Some(crate::saves::Source::Career),
             Some(crate::menu::Launch::Saved(_, source)) => Some(source.clone()),
             None => self.args_source(),
@@ -63,7 +66,7 @@ impl Shell {
                     .name("mission load".into())
                     .spawn(move || {
                         let _tag = crate::memory::scope(crate::memory::Tag::SIM);
-                        let loaded = Vfs::new(roots)
+                        let loaded = Vfs::shared(roots)
                             .context("opening data roots")
                             .and_then(|vfs| launch.load(&vfs, seed));
                         let _ = tx.send(loaded);
@@ -127,6 +130,26 @@ impl Shell {
                 }
             },
             Some(Load::Ready(loaded)) => {
+                // The data-only parts of the game start on workers; the screen draws
+                // while they run.
+                let mut loaded = *loaded;
+                let land = self.land_data();
+                let prelude = super::super::lifecycle::Prelude::start(
+                    &self.vfs,
+                    &self.args,
+                    &mut loaded.scenario,
+                    land.as_ref(),
+                    &self.settings.languages.text,
+                )?;
+                self.load = Some(Load::Making(Box::new(loaded), Box::new(prelude)));
+                SCENARIO_SHARE
+            }
+            Some(Load::Making(loaded, prelude)) if !prelude.is_ready() => {
+                self.load = Some(Load::Making(loaded, prelude));
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                SCENARIO_SHARE
+            }
+            Some(Load::Making(loaded, prelude)) => {
                 let land = self.land_data();
                 let ghud = if self.args.overlay_hud {
                     None
@@ -150,7 +173,7 @@ impl Shell {
                     self.size,
                     ghud,
                     self.orders.take(),
-                    &self.settings.languages.text,
+                    *prelude,
                 )?;
                 crate::bench::time("game made", made.elapsed());
                 crate::bench::load_mark("game made");
@@ -179,6 +202,7 @@ impl Shell {
                     }
                     None => {
                         crate::bench::load_mark("land in");
+                        self.load_hold = None;
                         crate::bench::timed("first sea", || game.begin());
                         game.size = self.size;
                         self.mode = Mode::Game;

@@ -135,7 +135,7 @@ fn spawn_builders(
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
-                let Ok(vfs) = Vfs::new(roots) else { return };
+                let Ok(vfs) = Vfs::shared(roots) else { return };
                 let mut cache = AssetCache::new();
                 let piece = match model {
                     Some(path) => Built::Model(Box::new(PreparedModel::build(

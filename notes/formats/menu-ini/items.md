@@ -157,6 +157,18 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   in colour on screen (observed HUD), so bitmaps are not tinted by them (Likely).
 - Buttons with four material slots show one per state in the same order (slot 1 =
   selectable; the officer buttons' slot 0 is a different sheet; Likely).
+- Slot 2 is the hover look and slot 3 the pressed (down) look of buttons (Likely). Button
+  slot patterns (two slots equal = same path and crop): stock 22, OAE 28, GWX 9 buttons
+  repeat slot 1 in slots 0 and 2 and differ only in slot 3, a pressed cell: the fire
+  buttons (`Torp launch` on the periscope and UZO pages, the TDC `Fire` group's button, a
+  red push button with a darker pressed cell), the card's tick and cross, the recognition
+  cover's Next/Previous/Close, the gramophone. GWX's `Torp launch` (periscopes, UZO, TDC)
+  has three looks: slots 0/1 the lever up with a "Gesichert" tag, slot 2 the tag lifted,
+  slot 3 the lever down; GWX/OAE slider arrows and some menu buttons also have distinct
+  slots 2 and 3. Map tool buttons repeat one lit cell in slots 2 and 3. Four stock/OAE
+  message-box buttons have only `Mat 3` (a highlight bar). The observer (2026-12-14): the
+  attack periscope's fire button must go down only when clicked, not under the mere
+  pointer, which fits slot 3 = pressed and slot 2 = hover.
 
 ### Text
 - `Text=<id>` is an integer string id into `<lang>_menu.txt` (771 stock items; 641 distinct

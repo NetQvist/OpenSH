@@ -378,6 +378,13 @@ pub struct AirLibrary {
 }
 
 impl AirLibrary {
+    /// [`Self::load`], shared by the users of one data set ([`opensh_assets::shared`]).
+    pub fn shared(vfs: &Vfs, guns: &GunLibrary) -> std::sync::Arc<Self> {
+        static SHARED: opensh_assets::shared::Shared<AirLibrary> =
+            opensh_assets::shared::Shared::new();
+        SHARED.get_or_build(vfs, || Self::load(vfs, guns))
+    }
+
     /// Reads the libraries (`guns` gives the damage records by node id).
     pub fn load(vfs: &Vfs, guns: &GunLibrary) -> Self {
         let mut lib = Self::default();

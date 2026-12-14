@@ -12,6 +12,20 @@ use crate::batch::{PassKind, PipelineKey};
 use crate::gpu::{InstanceRaw, Vertex};
 use crate::renderer::FrameStats;
 
+/// A filterable 2D array texture read by the fragment stage.
+fn array_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
 /// Group 0 (frame) and group 1 (material) layouts, the forward pipelines and the sky.
 #[derive(Debug)]
 pub(crate) struct ForwardPass {
@@ -55,6 +69,11 @@ impl ForwardPass {
                 texture_entry(8, true),
                 texture_entry(9, true),
                 sampler_entry(10),
+                // Hull damage marks: the mask and dirt arrays and their sampler
+                // (hull_marks.rs).
+                array_entry(11),
+                array_entry(12),
+                sampler_entry(13),
             ],
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

@@ -30,7 +30,7 @@ use opensh_assets::crew::{
 use opensh_assets::{AssetCache, FEW_MODELS_CACHE_BYTES, Model};
 use opensh_audio::speaker::SpeechPlayer;
 use opensh_render::import::{CrewInstances, SceneImporter};
-use opensh_render::{DrawInstance, Renderer, UploadedScene};
+use opensh_render::{DrawInstance, Renderer, SceneDesc, SceneUpload, UploadedScene};
 use opensh_sim::SimEvent;
 use opensh_sim::UnitId;
 use opensh_sim::crew::CrewView;
@@ -88,12 +88,42 @@ struct BoatCrew {
     posed: Vec<DrawInstance>,
 }
 
+/// Figures built on a worker ([`Crews::prepare_job`]) for [`Crews::begin_prepared`].
+pub struct PreparedCrew {
+    kit: CrewKit,
+    cache: AssetCache,
+    unit: UnitId,
+    model: String,
+    sockets: Arc<CrewSockets>,
+    built: Result<(CrewSet, CrewInstances, SceneUpload)>,
+}
+
+impl std::fmt::Debug for PreparedCrew {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedCrew")
+            .field("model", &self.model)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Figures waiting for their upload ([`Crews::upload_step`]).
+struct PendingCrew {
+    unit: UnitId,
+    model: String,
+    sockets: Arc<CrewSockets>,
+    crew: CrewSet,
+    instances: CrewInstances,
+    upload: SceneUpload,
+}
+
 /// The player's boat's outdoor crew.
 #[derive(Default)]
 pub struct Crews {
     kit: CrewKit,
     cache: AssetCache,
     boat: Option<BoatCrew>,
+    /// Figures built behind the loading screen, waiting for their upload.
+    pending: Option<PendingCrew>,
     /// The simulation's events and state for the crew.
     tracker: cues::CueTracker,
     /// The speakers' mouths.
@@ -206,6 +236,129 @@ impl Crews {
         }
     }
 
+    /// The CPU half of [`Self::prepare`] for the player's boat, as a job for a worker
+    /// thread behind the loading screen (`crate::preload`): it reads the data under
+    /// `roots`, builds the figures and prepares their upload. The kit and cache go with the
+    /// job; hand its result to [`Self::begin_prepared`]. `None` when there is nothing to
+    /// build for `boat` (no boat: call [`Self::prepare`]; the same boat; no sockets).
+    pub fn prepare_job(
+        &mut self,
+        roots: Vec<std::path::PathBuf>,
+        world: &World,
+        boat: &UnitView,
+    ) -> Option<impl FnOnce() -> PreparedCrew + Send + 'static> {
+        if self
+            .boat
+            .as_ref()
+            .is_some_and(|b| b.unit == boat.id && *b.model == *boat.model)
+        {
+            return None;
+        }
+        let sockets = world.crew_sockets(boat)?;
+        let mut kit = std::mem::take(&mut self.kit);
+        let mut cache = std::mem::take(&mut self.cache);
+        let (unit, model) = (boat.id, boat.model.to_string());
+        Some(move || {
+            let built = Vfs::shared(roots)
+                .map_err(anyhow::Error::from)
+                .and_then(|vfs| {
+                    let (crew, instances, scene) =
+                        Self::build_figures(&vfs, &mut kit, &mut cache, &model, &sockets);
+                    let upload = SceneUpload::prepare(scene)?;
+                    Ok((crew, instances, upload))
+                });
+            PreparedCrew {
+                kit,
+                cache,
+                unit,
+                model,
+                sockets,
+                built,
+            }
+        })
+    }
+
+    /// Takes back the kit and cache of a [`Self::prepare_job`] and keeps its figures for
+    /// [`Self::upload_step`] (the boat's old figures are released then).
+    pub fn begin_prepared(&mut self, prepared: PreparedCrew) {
+        self.kit = prepared.kit;
+        self.cache = prepared.cache;
+        match prepared.built {
+            Ok((crew, instances, upload)) => {
+                self.pending = Some(PendingCrew {
+                    unit: prepared.unit,
+                    model: prepared.model,
+                    sockets: prepared.sockets,
+                    crew,
+                    instances,
+                    upload,
+                });
+            }
+            Err(e) => tracing::warn!("crew of {}: {e:#}", prepared.model),
+        }
+    }
+
+    /// Uploads the figures of [`Self::begin_prepared`] for about `budget` (at least one
+    /// step); true once they are in (or nothing waits).
+    pub fn upload_step(&mut self, renderer: &mut Renderer, budget: std::time::Duration) -> bool {
+        let Some(mut p) = self.pending.take() else {
+            return true;
+        };
+        match renderer.step_scene_upload(&mut p.upload, budget) {
+            Ok((Some(scene), _)) => {
+                self.release(renderer);
+                p.instances.bind(&scene.meshes);
+                self.boat = Some(BoatCrew {
+                    unit: p.unit,
+                    model: p.model,
+                    sockets: p.sockets,
+                    posed: scene.instances.clone(),
+                    crew: p.crew,
+                    timeline: CrewTimeline::default(),
+                    instances: p.instances,
+                    scene,
+                });
+                true
+            }
+            Ok((None, _)) => {
+                self.pending = Some(p);
+                false
+            }
+            Err(e) => {
+                tracing::warn!("crew of {}: {e:#}", p.model);
+                true
+            }
+        }
+    }
+
+    /// The figures of `model` at `sockets`, their instances and scene (the CPU half of a
+    /// build; any thread).
+    fn build_figures(
+        vfs: &Vfs,
+        kit: &mut CrewKit,
+        cache: &mut AssetCache,
+        model: &str,
+        sockets: &CrewSockets,
+    ) -> (CrewSet, CrewInstances, SceneDesc) {
+        let label = crew::roster_label_of_model(model);
+        let roster = label
+            .map(|l| crew::read_roster(vfs, &crew::roster_path(l, 1)))
+            .unwrap_or_default();
+        cache.set_capacity(FEW_MODELS_CACHE_BYTES, FEW_MODELS_CACHE_BYTES);
+        let mut crew = kit.crew_on(vfs, cache, &sockets.sockets, &roster, |_| true);
+        // Built: the parsed files and decoded textures go (the figures hold theirs).
+        *cache = cache.fork();
+        crew.face_watch(&sockets.rest);
+        let mut importer = SceneImporter::new();
+        let instances = CrewInstances::add(&mut importer, &crew);
+        tracing::info!(
+            "crew of {model}: {} figures, crew assets {:.1} MB",
+            crew.figures.len(),
+            kit.bytes() as f64 / 1e6
+        );
+        (crew, instances, importer.finish())
+    }
+
     fn build(
         &mut self,
         renderer: &mut Renderer,
@@ -213,28 +366,10 @@ impl Crews {
         boat: &UnitView,
         sockets: Arc<CrewSockets>,
     ) -> Result<BoatCrew> {
-        let label = crew::roster_label_of_model(&boat.model);
-        let roster = label
-            .map(|l| crew::read_roster(vfs, &crew::roster_path(l, 1)))
-            .unwrap_or_default();
-        self.cache
-            .set_capacity(FEW_MODELS_CACHE_BYTES, FEW_MODELS_CACHE_BYTES);
-        let mut crew = self
-            .kit
-            .crew_on(vfs, &mut self.cache, &sockets.sockets, &roster, |_| true);
-        // Built: the parsed files and decoded textures go (the figures hold theirs).
-        self.cache = self.cache.fork();
-        crew.face_watch(&sockets.rest);
-        let mut importer = SceneImporter::new();
-        let mut instances = CrewInstances::add(&mut importer, &crew);
-        let scene = renderer.upload_scene(&importer.finish())?;
+        let (crew, mut instances, desc) =
+            Self::build_figures(vfs, &mut self.kit, &mut self.cache, &boat.model, &sockets);
+        let scene = renderer.upload_scene(&desc)?;
         instances.bind(&scene.meshes);
-        tracing::info!(
-            "crew of {}: {} figures, crew assets {:.1} MB",
-            boat.model,
-            crew.figures.len(),
-            self.kit.bytes() as f64 / 1e6
-        );
         Ok(BoatCrew {
             unit: boat.id,
             model: boat.model.to_string(),

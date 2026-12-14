@@ -725,6 +725,7 @@ mod tests {
             ashore: 0,
             refusal: None,
             away: Vec::new(),
+            labels: Vec::new(),
         };
         let m = moods(&crew);
         assert_eq!(men(&crew), [(2, 2), (1, 0)]);

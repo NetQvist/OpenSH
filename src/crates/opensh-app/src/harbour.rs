@@ -104,23 +104,6 @@ impl Ground for TerrainGround {
     }
 }
 
-/// Library index: node id → library file, built over every `data/Library/*.dat`.
-fn library_index(vfs: &Vfs, cache: &mut AssetCache) -> HashMap<ObjectId, String> {
-    let mut index = HashMap::new();
-    for e in vfs.files_in("data/Library") {
-        if e.extension() != "dat" {
-            continue;
-        }
-        let Ok(scene) = cache.scene(vfs, &e.path) else {
-            continue;
-        };
-        for n in &scene.nodes {
-            index.entry(n.id).or_insert_with(|| e.path.clone());
-        }
-    }
-    index
-}
-
 /// Model-space transform of a model node (walks its parents).
 fn node_world(model: &Model, mut node: usize) -> Mat4 {
     let mut m = Mat4::IDENTITY;
@@ -242,7 +225,8 @@ impl BuildingRules {
 /// data set; not shared between threads).
 #[derive(Debug, Default)]
 pub struct HarbourKit {
-    index: Option<HashMap<ObjectId, String>>,
+    /// The shared library index (node id → its library file).
+    index: Option<std::sync::Arc<opensh_assets::unit::LibraryIndex>>,
     /// Built library files (`None`: failed to build).
     kits: HashMap<String, Option<KitFile>>,
 }
@@ -275,7 +259,10 @@ impl HarbourKit {
         if near.is_empty() {
             return Ok(out);
         }
-        let index = self.index.get_or_insert_with(|| library_index(vfs, cache));
+        let index = self
+            .index
+            .get_or_insert_with(|| opensh_assets::unit::library_index(vfs, cache))
+            .clone();
         let kits = &mut self.kits;
         // Placed parts per library file.
         let mut placed: HashMap<String, Vec<Part>> = HashMap::new();
@@ -300,11 +287,11 @@ impl HarbourKit {
             let mut parents: HashMap<ObjectId, Mat4> = HashMap::new();
             let first_placed = out.placements.len();
             for inst in &scene.instances {
-                let Some(file) = index.get(&inst.target) else {
+                let Some(file) = index.file_of(inst.target) else {
                     out.unresolved += 1;
                     continue;
                 };
-                let kit = kits.entry(file.clone()).or_insert_with(|| {
+                let kit = kits.entry(file.to_string()).or_insert_with(|| {
                     KitFile::build(vfs, cache, file)
                         .inspect_err(|e| tracing::warn!("{file}: {e}"))
                         .ok()
@@ -349,7 +336,7 @@ impl HarbourKit {
                     world: DVec3::new(wx, f64::from(p.y) + lift, wz),
                     on_land: loc.on_land,
                 });
-                let list = placed.entry(file.clone()).or_default();
+                let list = placed.entry(file.to_string()).or_default();
                 for (mesh, t, name) in &piece.parts {
                     list.push(Part {
                         name: name.clone(),

@@ -209,6 +209,28 @@ impl Hud {
             .collect()
     }
 
+    /// The fitted tower's and guns' pictures drawn over the crew page's cutaway: the
+    /// picture's path and its screen rectangle (after [`Hud::draw`]).
+    pub fn crew_tower(&self, ui: &Ui) -> Vec<(String, Rect)> {
+        let Some(page) = self.crew_page() else {
+            return Vec::new();
+        };
+        let items = page.tower_items();
+        let mut seen = Vec::new();
+        self.placed
+            .iter()
+            .filter_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                // A layout listing an id twice draws the same picture twice (OAE).
+                if seen.contains(&id) || !items.contains(&id) || !self.state.is_visible(id) {
+                    return None;
+                }
+                seen.push(id);
+                Some((self.state.image(id)?.to_string(), p.rect))
+            })
+            .collect()
+    }
+
     /// The crew page's boxes: model compartment and the frame's screen rectangle (after
     /// [`Hud::draw`]).
     pub fn crew_boxes(&self, ui: &Ui) -> Vec<(usize, Rect)> {

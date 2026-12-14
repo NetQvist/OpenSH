@@ -124,6 +124,22 @@ Per year Y (`Year<y>=<year>`, `NbYears` rows, 1939..1945; later boats start late
 Agrees with the manual: getting a newer boat **early** costs a lot of renown, the price falls as the
 boat gets older (type IX) or rises with capability (XXI 30000).
 
+### The single missions' boat list (Likely)
+
+The single-missions page's boat list is these sections' rows: one entry per `[SUBMARINE_AMMOn]` year
+row, labelled with the version's `[SUBMARINE<Type>]` `Name<k>` and the year, in section order.
+Evidence: the observed labels "VIIC (1939)", "VIIC (1940)", "VIIC (1941)" (the VIIC section starts in
+1939 although the VIIC's roster class appears in 1940 and its `[SUBMARINE1]` version in April 1940;
+`notes/observed/ui/front-end-menus.md`); the manual's screenshot shows "IID (1945)" directly above
+"VIIB (1939)" (`notes/manual/game-modes-and-menus.md`): the IID section's last row, then the VIIB
+section's first, on a 1940 mission; the observer (2026-12-15) saw the XXI mission offer at least two
+XXI versions and another boat: stock's XXI section has 1943, 1944 and 1945, and the window of three
+rows ending on the mission year shows "IXD2 (1945)", "XXI (1943)", "XXI (1944)"; the menu layout's
+list declares `NumItems=60`, stock's row count (7+7+7+7+4+3+7+6+5+4+3; OAE and GWX 59, their XXI
+section starting in 1944). Every mission therefore offers the same list in a set; the mission's class
+in the mission year is the one first chosen (observed for a 1941 VIIC mission whose unit `CfgDate` is
+1940). Mission files carry no alternative boats (`notes/formats/mis/sections.md`).
+
 ## `[SUBMARINE_AMMOLIMITS1..4]` (rounds per shell slot, by gun calibre)
 1 = 105 mm: 20, 2 = 88 mm: 40, 3 = 37 mm: 400, 4 = 20 mm: 1000 (stock; OAE/GWX: 140 / 220 / 400 /
 2000). With `ShellSlots` this caps the shells carried (Likely).

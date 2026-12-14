@@ -253,7 +253,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         acoustic.sonar.ensure(o, n);
         let alive = state.units[o].alive
             && !matches!(state.units[o].kind, UnitKind::Torpedo | UnitKind::Aircraft);
-        let Some((ob, _, okeel, _)) = h.targets[o] else {
+        let Some((ob, _, okeel, _)) = h.targets[o].filter(|_| state.detail.observes(observer))
+        else {
             drop_all(&mut acoustic.hydro, o, tick, alive, cfg.hydrophone_decay);
             drop_all(&mut acoustic.sonar, o, tick, alive, cfg.sonar_decay);
             continue;

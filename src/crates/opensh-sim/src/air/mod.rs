@@ -382,6 +382,15 @@ impl AirState {
         }
     }
 
+    /// The maximum range of an aircraft's radar (m; 0 without one), for the detail levels'
+    /// reach (`detail`).
+    pub(crate) fn radar_range_of(&self, id: UnitId) -> f64 {
+        self.rows
+            .get(id.index())
+            .and_then(|r| r.radar.as_ref())
+            .map_or(0.0, |s| s.max_range)
+    }
+
     /// Whether `aircraft` holds `target` on its radar.
     pub fn radar_holds(&self, aircraft: UnitId, target: UnitId) -> bool {
         self.rows
@@ -445,8 +454,8 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
             .guns
             .library
             .clone()
-            .unwrap_or_else(|| Arc::new(crate::guns::data::GunLibrary::load(vfs)));
-        state.air.library = Some(Arc::new(AirLibrary::load(vfs, &guns)));
+            .unwrap_or_else(|| crate::guns::data::GunLibrary::shared(vfs));
+        state.air.library = Some(AirLibrary::shared(vfs, &guns));
     }
     state.air.date = date;
     let lib = state.air.library.clone();

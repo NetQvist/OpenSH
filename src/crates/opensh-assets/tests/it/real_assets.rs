@@ -114,3 +114,59 @@ fn real_assets_all_stock_units() {
     println!("missing textures: {:?}", cache.textures.missing());
     assert!(failures.is_empty());
 }
+
+/// The shared library index (`opensh_assets::unit::library_index`, the one pass over the
+/// library its users share) answers as a scan of every library `.dat` did: every named
+/// node by name (ASCII case ignored; files and nodes in order, roots marked) and the first
+/// file of every node id.
+#[test]
+#[ignore = "needs OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)"]
+fn real_assets_library_index_matches_a_scan() {
+    use opensh_formats::container::ObjectId;
+    use opensh_formats::scene::Scene;
+    use std::collections::HashMap;
+    opensh_testkit::par_sets(|set, vfs| {
+        let index = opensh_assets::unit::library_index(vfs, &mut AssetCache::new());
+        let mut by_name: HashMap<String, Vec<(String, ObjectId, bool)>> = HashMap::new();
+        let mut first: HashMap<ObjectId, String> = HashMap::new();
+        for e in vfs.files_in("data/Library") {
+            if e.extension() != "dat" {
+                continue;
+            }
+            let Ok(scene) = vfs.read(&e.path).map(|b| Scene::parse(&b)) else {
+                continue;
+            };
+            let Ok(scene) = scene else { continue };
+            for n in &scene.nodes {
+                first.entry(n.id).or_insert_with(|| e.path.clone());
+                if let Some(name) = scene.name(n.id) {
+                    let root = n.parent.is_none() || scene.node(n.parent).is_none();
+                    by_name.entry(name.to_ascii_lowercase()).or_default().push((
+                        e.path.clone(),
+                        n.id,
+                        root,
+                    ));
+                }
+            }
+        }
+        for (name, scanned) in &by_name {
+            let indexed: Vec<(String, ObjectId, bool)> = index
+                .nodes_named(&name.to_ascii_uppercase())
+                .map(|(f, id, root)| (f.to_string(), id, root))
+                .collect();
+            assert_eq!(&indexed, scanned, "{set}: nodes named {name}");
+        }
+        for (id, file) in &first {
+            assert_eq!(
+                index.file_of(*id),
+                Some(file.as_str()),
+                "{set}: node {id:?}"
+            );
+        }
+        println!(
+            "{set}: {} names, {} node ids as scanned",
+            by_name.len(),
+            first.len()
+        );
+    });
+}

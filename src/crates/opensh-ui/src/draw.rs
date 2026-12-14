@@ -12,7 +12,7 @@ use opensh_formats::text::encode_cp1252_char;
 use crate::Ui;
 use crate::assets::{BitmapFont, TextureId};
 use crate::placement::{Anchor, PageMode, PagePlacement, Viewport, backdrop};
-use crate::state::{Interaction, Placed, UiState, is_interactive};
+use crate::state::{ButtonLook, Interaction, Placed, UiState, is_interactive};
 use crate::tree::{NodeIndex, Rect};
 use crate::widgets::{self, Display};
 
@@ -874,7 +874,14 @@ impl Ui {
                 // Which material slot shows.
                 let slot = match kind {
                     ItemKind::BitmapArray => Some(state.value(id)),
-                    ItemKind::Button => [interaction as usize, 1, 0].into_iter().find(|&i| has(i)),
+                    ItemKind::Button => {
+                        let look = if interactive {
+                            state.button_look(id)
+                        } else {
+                            ButtonLook::Normal
+                        };
+                        look.slots().iter().copied().find(|&i| has(i))
+                    }
                     ItemKind::Radio => Some(usize::from(state.is_selected(id))),
                     _ => Some(0),
                 };

@@ -64,7 +64,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
     refill(
         &mut own,
         (0..n).map(|i| {
-            if escorts[i] {
+            if escorts[i] && state.detail.full(UnitId(i as u32)) {
                 best_fix(state, UnitId(i as u32))
             } else {
                 None
@@ -84,7 +84,9 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
     };
     let mut pending = Pending::default();
     for i in 0..n {
-        if !ctx.escorts[i] {
+        // Out of play (`detail`) an escort keeps its route or station; an alarm brings
+        // it into play at the next check.
+        if !ctx.escorts[i] || !state.detail.full(UnitId(i as u32)) {
             continue;
         }
         think_one(state, i, &ctx, &mut pending, orders, events);

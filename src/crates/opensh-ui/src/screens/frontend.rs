@@ -309,7 +309,6 @@ mod sm {
 #[derive(Debug, Default)]
 pub struct SingleMissions {
     mission: usize,
-    boats: Vec<(String, i32)>,
 }
 
 impl SingleMissions {
@@ -339,24 +338,24 @@ impl SingleMissions {
         if let Some(b) = cx.item(sm::BRIEFING) {
             cx.state.set_scroll(b, 0);
         }
-        // Boat choices: the mission's class from its configuration year to the mission
-        // year (ours; the original's rule is open, `notes/observed/ui/front-end-menus.md`).
-        self.boats.clear();
-        if let Some(class) = &m.player_class {
-            let to = m.date.0.max(1939);
-            let from = m.player_year.unwrap_or(to).clamp(1939, to);
-            self.boats = (from..=to).map(|y| (class.clone(), y)).collect();
-        }
+        // The boat list: every boat version of the data in every year it has a fit for
+        // (`missions::list_boats`); the mission's boat in its year chosen, scrolled to the
+        // bottom of the list's window (observed). A mission without a player boat offers
+        // none.
         if let Some(list) = Self::boats_list(cx) {
-            let rows = self
-                .boats
-                .iter()
-                .map(|(c, y)| format!("{} ({y})", boat_label(c)))
-                .collect();
+            let default = m
+                .player_class
+                .as_deref()
+                .and_then(|c| crate::missions::default_boat(&cx.data.boats, c, m.date.0));
+            let rows = if m.player_class.is_some() {
+                cx.data.boats.iter().map(|b| b.label()).collect()
+            } else {
+                Vec::new()
+            };
             cx.state.set_rows(list, rows);
             let v = Self::visible(cx, list);
-            cx.state
-                .select_row(list, self.boats.len().checked_sub(1), v);
+            cx.state.select_row(list, Some(0), v);
+            cx.state.select_row(list, default, v);
         }
     }
 
@@ -366,14 +365,6 @@ impl SingleMissions {
         let id = cx.item_named("Realism");
         cx.set_text(id, format(&template, &[Arg::from(pct)]));
     }
-}
-
-/// A boat class name for the list: `SSTypeVIIC` → `VIIC`.
-pub fn boat_label(class: &str) -> &str {
-    class
-        .strip_prefix("SSType")
-        .or_else(|| class.strip_prefix("SS"))
-        .unwrap_or(class)
 }
 
 impl Screen for SingleMissions {
@@ -420,7 +411,8 @@ impl Screen for SingleMissions {
                 };
                 let boat = Self::boats_list(cx)
                     .and_then(|l| cx.state.selected_row(l))
-                    .and_then(|r| self.boats.get(r).cloned());
+                    .and_then(|r| cx.data.boats.get(r).cloned())
+                    .filter(|_| mission.player_class.is_some());
                 cx.emit(Action::StartMission(MissionLaunch {
                     mission,
                     boat,

@@ -7,8 +7,7 @@
 - Offline mixes with music are not sample-exact (stream pumps run on threads); a
   synchronous pump for the offline backend would fix it (audio).
 - Music: Joy (back in port) and how the original picks situations.
-- Front end: the boat's configuration year is not applied (the simulation fits the boat
-  for the mission year); vertical sync, particle density, event camera and texture
+- Front end: vertical sync, particle density, event camera and texture
   quality are stored but not applied; no resolution choice (the window size); the voice
   and keyboard languages are stored only; texts already on screen change language when
   their page is entered again; the in-game menu is the main menu, whose OPTIONS opens the
