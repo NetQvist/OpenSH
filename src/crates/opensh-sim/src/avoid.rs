@@ -18,6 +18,14 @@
 //! [`BARRIER_CLEARANCE`] of one is unsafe, and a unit already that close may only open
 //! the range or run along the line. So a ship held at a net turns along it and goes round
 //! its end (or through the gap between two nets), then takes its course again.
+//!
+//! Shoals ([`Shoal`]): with a sea floor (`seabed`), a ship (or a surfaced boat) also keeps
+//! off water shallower than its keel plus [`SHOAL_MARGIN`]: a velocity whose track from the
+//! bow over [`SHOAL_LOOK_AHEAD`] meets such water is unsafe; one exempt from the floor
+//! (it started in a harbour the 1 km relief makes too shallow) avoids only water shallower
+//! than where it is. So a
+//! ship whose course leads onto a bank turns along it or stops short of it rather than run
+//! aground.
 
 mod save;
 
@@ -33,6 +41,10 @@ use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 pub const LOOK_AHEAD: f64 = 240.0;
 /// Extra clearance beyond the hulls' half lengths (m). *Guess.*
 pub const CLEARANCE: f64 = 100.0;
+/// Seconds a hull goes on at its present velocity before a new course and speed take
+/// hold, in the closest-approach check. *Guess* (a ship's helm and engines answer in
+/// tens of seconds; two escorts swinging for the same datum close fast meanwhile).
+pub const TURN_LAG: f64 = 20.0;
 /// Units are re-evaluated every this many ticks (staggered by id).
 pub const INTERVAL: u64 = 20;
 /// Submarines with the keel deeper than this (m) are not obstacles to ships.
@@ -40,6 +52,21 @@ pub const SUBMERGED_KEEL: f64 = 15.0;
 /// Clearance kept from a net or a minefield's band beyond the half length (m). *Guess*
 /// (as [`CLEARANCE`], plus room to turn along the line).
 pub const BARRIER_CLEARANCE: f64 = 150.0;
+/// Water kept under the keel (m). *Guess* (a ship's squat and the sea's swell).
+pub const SHOAL_MARGIN: f64 = 1.0;
+/// How far ahead (s at the velocity checked) the track is checked for shoals. *Guess*
+/// (a merchant's 90° turn at 10 kt advances about 500 m, a minute and a half; twice that).
+pub const SHOAL_LOOK_AHEAD: f64 = 180.0;
+/// Seconds of her present speed a ship still carries when she slows or stops: the way a
+/// stop order leaves her (s). *Guess* (a merchant at 10 kt stopped runs on some hundreds of
+/// metres).
+pub const SHOAL_BRAKE: f64 = 60.0;
+/// Rate a ship's or a surfaced boat's heading swings onto a new course, for the shoal
+/// track (°/s). *Guess* (a surfaced boat in the soak turned about 1°/s).
+pub const SHOAL_TURN_RATE: f64 = 1.0;
+/// Spacing of the floor samples along the track (m). *Guess* (the relief's coast ramp is
+/// a few hundred metres wide).
+const SHOAL_STEP: f64 = 50.0;
 /// Closing on a barrier slower than this (m/s) still counts as running along it (the
 /// tolerance of the fan's course steps).
 const ALONG_TOLERANCE: f64 = 0.05;
@@ -232,6 +259,85 @@ fn barriers(state: &SimState, me: &Hull, range: f64, out: &mut Vec<Barrier>) {
     }
 }
 
+/// The floor ahead of a ship: water shallower than `need` is a shoal.
+struct Shoal<'a> {
+    seabed: &'a crate::seabed::SeabedState,
+    /// The bow (x, z).
+    bow: DVec2,
+    /// The least water the track may cross (m).
+    need: f64,
+    /// Her speed now (m/s): she cannot stop at once ([`SHOAL_BRAKE`]).
+    speed: f64,
+    /// Her heading now (rad): she cannot turn at once ([`SHOAL_TURN_RATE`]).
+    heading: f64,
+}
+
+impl<'a> Shoal<'a> {
+    /// The shoal check for unit `id` (`None`: no floor, a submerged boat, or not a hull).
+    fn of(state: &'a SimState, me: &Hull) -> Option<Self> {
+        if !state.seabed.has_source() {
+            return None;
+        }
+        let body = &state.bodies[me.id.index()];
+        let keel = match &state.class_of(me.id).params {
+            ClassParams::Ship(p) => p.hull.draught,
+            ClassParams::Submarine(p) if crate::physics::SubmarineParams::surfaced(body) => {
+                p.keel_depth(body)
+            }
+            _ => return None,
+        };
+        let f = body.forward();
+        let bow = me.position + DVec2::new(f.x, f.z).normalize_or_zero() * me.half_length;
+        // Exempt from the floor (it started where the relief is too shallow for it): only
+        // water shallower than here is a shoal.
+        let mut need = keel + SHOAL_MARGIN;
+        if state.seabed.exempt(me.id) {
+            let here = state.seabed.depth_at(bow.x, bow.y).unwrap_or(f64::INFINITY);
+            need = need.min(here - SHOAL_MARGIN);
+        }
+        Some(Self {
+            seabed: &state.seabed,
+            bow,
+            need,
+            speed: body.speed.max(0.0),
+            heading: body.heading,
+        })
+    }
+
+    /// The clearance margin of a course and speed (as [`margin`]): the distance along the
+    /// track (an arc from her heading onto the course, [`SHOAL_TURN_RATE`]; the speed over [`SHOAL_LOOK_AHEAD`] plus the way she still
+    /// carries, her present speed over [`SHOAL_BRAKE`]) to the first shoal less the
+    /// track's length (negative: unsafe), infinite when the track stays in deep enough
+    /// water.
+    fn margin(&self, course: f64, speed: f64) -> f64 {
+        let len = speed.max(0.0) * SHOAL_LOOK_AHEAD + self.speed * SHOAL_BRAKE;
+        if len < 1e-3 {
+            return f64::INFINITY;
+        }
+        // She swings from her heading onto the course at the turn rate, at her present
+        // speed: an arc of radius speed / rate, then straight on.
+        let per_metre = SHOAL_TURN_RATE.to_radians() / self.speed.max(1.0);
+        let n = (len / SHOAL_STEP).ceil().max(1.0) as u32;
+        let step = len / f64::from(n);
+        let (mut p, mut heading) = (self.bow, self.heading);
+        for k in 1..=n {
+            let s = step * f64::from(k);
+            let turn = crate::physics::model::angle_diff(course, heading);
+            let swing = turn.clamp(-per_metre * step, per_metre * step);
+            p += velocity(heading + swing / 2.0, step);
+            heading += swing;
+            if self
+                .seabed
+                .depth_at(p.x, p.y)
+                .is_some_and(|d| d < self.need)
+            {
+                return s - len - SHOAL_STEP;
+            }
+        }
+        f64::INFINITY
+    }
+}
+
 /// Velocity (x, z) for a compass course (0 = north = −z) and speed.
 fn velocity(course: f64, speed: f64) -> DVec2 {
     DVec2::new(course.sin(), -course.cos()) * speed
@@ -247,17 +353,24 @@ fn margin(me: &Hull, v: DVec2, others: &[Hull]) -> f64 {
         let p = o.position - me.position;
         let rel = o.velocity - v;
         let now = p.length();
+        // Where the other lies once she has answered the helm: both hulls go on as they
+        // are for the lag, then she takes `v`.
+        let lagged = p + (o.velocity - me.velocity) * TURN_LAG;
+        let then = lagged.length();
         let m = if now < safe {
             // Already inside: anything that opens the range is acceptable.
             p.dot(rel) / now.max(1.0) - 0.1
+        } else if then < safe {
+            // Inside by the time she answers: only a velocity that opens the range then.
+            lagged.dot(rel) / then.max(1.0) - 0.1
         } else {
             let vv = rel.length_squared();
             let t = if vv > 1e-9 {
-                (-p.dot(rel) / vv).clamp(0.0, LOOK_AHEAD)
+                (-lagged.dot(rel) / vv).clamp(0.0, LOOK_AHEAD - TURN_LAG)
             } else {
                 0.0
             };
-            (p + rel * t).length() - safe
+            (lagged + rel * t).length() - safe
         };
         worst = worst.min(m);
     }
@@ -273,6 +386,11 @@ const COST_PER_OFFSET_DEG: f64 = 60.0;
 const SLOWDOWN_COST: f64 = 1.5;
 /// Extra cost of turning to port (the rule of the road prefers starboard).
 const PORT_TURN_COST: f64 = 0.1;
+/// Heading change from the present heading beyond the course offset (degrees) that costs
+/// one unit: a ship heading off the wanted course keeps to the side it is already turned
+/// to rather than swing across (through a shoal or a hull) to an equally cheap course on
+/// the other. *Guess.*
+const COST_PER_TURN_DEG: f64 = 180.0;
 /// A held course closer than this (rad) to the helm's ordered course is not re-ordered.
 const COURSE_EPSILON: f64 = 1e-6;
 
@@ -300,7 +418,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
     for me in hulls.iter() {
         let i = me.id.index();
         let info = &state.units[i];
-        if info.player || (me.submarine && info.kind != UnitKind::Submarine) {
+        if info.player || info.docked || (me.submarine && info.kind != UnitKind::Submarine) {
             continue;
         }
         if state.ai.helmsman(me.id).is_none() && !state.asw.controls(me.id) {
@@ -318,7 +436,16 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             let speed = want_speed.unwrap_or(state.bodies[i].speed.max(0.0));
             let reach = speed.max(me.velocity.length()) * LOOK_AHEAD + NEIGHBOUR_MARGIN;
             barriers(state, me, reach, walls);
-            let next = choose(me, others, walls, want_course, want_speed, speed);
+            let shoal = Shoal::of(state, me);
+            let floor = |c: f64, v: f64| shoal.as_ref().map_or(f64::INFINITY, |s| s.margin(c, v));
+            let heading = state.bodies[i].heading;
+            let wish = Wish {
+                heading,
+                course: want_course,
+                speed: want_speed,
+                at: speed,
+            };
+            let next = choose(me, others, walls, &floor, wish);
             let row = &mut state.avoid.rows[i];
             match next {
                 Some((c, s)) => {
@@ -441,20 +568,45 @@ fn neighbours(state: &SimState, hulls: &[Hull], me: &Hull, near: &mut Near, out:
     refill(out, near);
 }
 
-/// The avoiding (course, speed) for `me`, or `None` when the wanted velocity is safe.
-/// The cheapest safe candidate, else the one with the best margin.
+/// What a unit's helmsman wants, and where it heads now.
+#[derive(Debug, Clone, Copy)]
+struct Wish {
+    /// The present heading (rad).
+    heading: f64,
+    /// The wanted course (rad).
+    course: f64,
+    /// The wanted speed, if ordered (m/s).
+    speed: Option<f64>,
+    /// The speed the candidates are scaled from (m/s).
+    at: f64,
+}
+
+/// The avoiding (course, speed) for `me`, or `None` when the wanted velocity is safe
+/// from the `others`, the `walls` and the floor (`shoal`: a course and speed's margin, as
+/// [`Shoal::margin`]). The cheapest safe candidate, else the one with the best margin.
 fn choose(
     me: &Hull,
     others: &[Hull],
     walls: &[Barrier],
-    want_course: f64,
-    want_speed: Option<f64>,
-    speed: f64,
+    shoal: &dyn Fn(f64, f64) -> f64,
+    wish: Wish,
 ) -> Option<(f64, f64)> {
-    let margin = |me: &Hull, v: DVec2, others: &[Hull]| {
-        margin(me, v, others).min(barrier_margin(me, v, walls))
+    let Wish {
+        heading,
+        course: want_course,
+        speed: want_speed,
+        at: speed,
+    } = wish;
+    let margin = |me: &Hull, course: f64, speed: f64, others: &[Hull]| {
+        let v = velocity(course, speed);
+        let m = margin(me, v, others).min(barrier_margin(me, v, walls));
+        if m < 0.0 {
+            m
+        } else {
+            m.min(shoal(course, speed))
+        }
     };
-    let wanted = margin(me, velocity(want_course, speed), others);
+    let wanted = margin(me, want_course, speed, others);
     if wanted >= 0.0 {
         return None;
     }
@@ -468,9 +620,13 @@ fn choose(
     for &share in speeds {
         for &deg in &OFFSETS {
             let c = (want_course + deg.to_radians()).rem_euclid(std::f64::consts::TAU);
-            let m = margin(me, velocity(c, speed * share), others);
+            let m = margin(me, c, speed * share, others);
             if m >= 0.0 {
+                let turn = crate::physics::model::angle_diff(c, heading)
+                    .abs()
+                    .to_degrees();
                 let cost = deg.abs() / COST_PER_OFFSET_DEG
+                    + (turn - deg.abs()).max(0.0) / COST_PER_TURN_DEG
                     + (1.0 - share) * SLOWDOWN_COST
                     + if deg < 0.0 { PORT_TURN_COST } else { 0.0 };
                 if best.is_none_or(|b| cost < b.0) {
@@ -551,7 +707,13 @@ mod tests {
             half_width: 0.0,
         }];
         assert!(barrier_margin(&me, velocity(0.0, 5.0), &net) < 0.0);
-        let (c, s) = choose(&me, &[], &net, 0.0, Some(5.0), 5.0).unwrap();
+        let wish = Wish {
+            heading: 0.0,
+            course: 0.0,
+            speed: Some(5.0),
+            at: 5.0,
+        };
+        let (c, s) = choose(&me, &[], &net, &|_, _| f64::INFINITY, wish).unwrap();
         // It turns to starboard, towards the near (east) end, and keeps clear.
         assert!(c > 0.0 && c < std::f64::consts::PI, "{c}");
         assert!(barrier_margin(&me, velocity(c, s), &net) >= 0.0);

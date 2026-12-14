@@ -160,6 +160,7 @@ fn ai_boat(state: &SimState, id: UnitId) -> bool {
     u.alive
         && !u.removed
         && !u.player
+        && !u.docked
         && u.kind == UnitKind::Submarine
         && state.ai.helmsman(id).is_some()
 }

@@ -299,7 +299,7 @@ impl Runner {
                 let radio = self
                     .patrol
                     .as_mut()
-                    .is_some_and(|p| p.after_tick(&mut self.state));
+                    .is_some_and(|p| p.after_tick(&mut self.state, &self.events[first..]));
                 // A headquarters message slows time where the data set says so.
                 let radio_cap = self.limits.radio_message.filter(|_| radio);
                 // Something needs attention: drop to the compression it allows and end the

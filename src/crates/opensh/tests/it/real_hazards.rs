@@ -162,3 +162,82 @@ fn real_hazards_lifeboat_sound_from_its_dsd() {
         assert!(s.gains.gain(false, Listening::AboveWater) > 0.5, "{label}");
     }
 }
+
+/// Distance (m) from `p` to the line of `f` (mission frame, x and z).
+fn line_distance(f: &opensh_sim::hazards::Field, p: glam::DVec2) -> f64 {
+    f.segments()
+        .map(|(_, a, b)| {
+            let (a, b) = (
+                glam::DVec2::new(a.position.x, a.position.z),
+                glam::DVec2::new(b.position.x, b.position.z),
+            );
+            let ab = b - a;
+            let t = if ab.length_squared() > 0.0 {
+                ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            p.distance(a + ab * t)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The OAE minefields that sank boats leaving Brest in the soak (near 48.6N 5.9W and
+/// 47.3N 5.2W, April 1943) are the Allies' in the data (`Side=1`, `Origin=British`): they
+/// threaten the Axis boats and not Allied ones; the German fields in the harbour approach
+/// are the Axis' and leave Axis boats alone.
+#[test]
+#[ignore = "needs OPENSH_DATA_OAE"]
+fn real_hazards_brest_fields_by_owner() {
+    use opensh_core::coords::{GeoPos, WorldPos};
+    use opensh_sim::hazards::{FieldKind, FieldOwner};
+    use opensh_sim::{Side, SimState};
+    let Some(root) = root("OPENSH_DATA_OAE") else {
+        eprintln!("OPENSH_DATA_OAE not set; skipped");
+        return;
+    };
+    let vfs = Vfs::new([root]).expect("data root");
+    let campaign = opensh_campaign::Campaign::load(&vfs).expect("campaign");
+    let mut state = SimState::new(1);
+    let brest = GeoPos::new(-4.45, 48.38, 0.0);
+    state.mission_origin = Some(WorldPos::from_geo(brest));
+    let time = opensh_campaign::time::CampaignTime::from_ymd_hm(1943, 4, 1, 22, 26).unwrap();
+    opensh::hazards::add_campaign_fields(&mut state, &campaign, time);
+    let at = |lon: f64, lat: f64| {
+        let d = WorldPos::from_geo(brest).delta_to(WorldPos::from_geo(GeoPos::new(lon, lat, 0.0)));
+        glam::DVec2::new(d.x, d.z)
+    };
+    let near = |p: glam::DVec2, km: f64| {
+        state
+            .hazards
+            .fields()
+            .iter()
+            .filter(|f| f.kind == FieldKind::Mines && f.active_at(0.0))
+            .filter(|f| line_distance(f, p) < km * 1000.0)
+            .map(|f| {
+                (
+                    f.name.clone(),
+                    f.owner,
+                    f.density,
+                    f.depth_top,
+                    f.depth_bottom,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    for (lon, lat) in [(-5.9, 48.6), (-5.2, 47.3)] {
+        let fields = near(at(lon, lat), 5.0);
+        println!("near {lat}N {lon}E: {fields:?}");
+        assert!(!fields.is_empty());
+        for (name, owner, ..) in &fields {
+            assert_eq!(*owner, FieldOwner::Allies, "{name}");
+            assert!(owner.threatens(Side::Axis) && !owner.threatens(Side::Allies));
+        }
+    }
+    let harbour = near(at(-4.69, 48.33), 1.0);
+    println!("harbour approach: {harbour:?}");
+    assert!(harbour.iter().any(|(_, o, ..)| *o == FieldOwner::Axis));
+    for (name, owner, ..) in harbour.iter().filter(|(_, o, ..)| *o == FieldOwner::Axis) {
+        assert!(!owner.threatens(Side::Axis), "{name}");
+    }
+}

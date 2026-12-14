@@ -554,3 +554,42 @@ fn lifeboats_drift_to_leeward() {
         assert!((set.x - 30.0).abs() < 0.5 && set.z.abs() < 0.5, "{set}");
     }
 }
+
+#[test]
+fn the_fields_near_each_hull_are_those_a_test_of_every_field_finds() {
+    // Boats at several depths and courses among minefields of both sides and nets; the
+    // broad phase against every hull with every field, tick by tick.
+    let world = |brute: bool| {
+        let mut w = World::new();
+        w.state.set_brute_force_pairs(brute);
+        for k in 0..24 {
+            let id = w.boat(
+                f64::from(k) * 140.0 - 400.0,
+                3.0,
+                [20.0, 0.0, 35.0][k as usize % 3],
+            );
+            let b = &mut w.state.bodies[id.index()];
+            b.position.z = f64::from(k % 5) * 90.0 - 180.0;
+        }
+        for k in 0..40 {
+            let x = f64::from(k) * 110.0;
+            let owner = [FieldOwner::Allies, FieldOwner::Axis][k as usize % 2];
+            let mut field = if k % 4 == 3 {
+                net(x, -3.0)
+            } else {
+                minefield(x, 150.0, 90.0, [20.0, 35.0][k as usize % 2], owner)
+            };
+            for p in &mut field.points {
+                p.position.z += f64::from(k % 3) * 60.0 - 60.0;
+            }
+            w.state.hazards.add_field(field);
+        }
+        w.run(120.0);
+        w
+    };
+    let (broad, brute) = (world(false), world(true));
+    assert!(broad.count(|k| matches!(k, SimEventKind::MineDetonated { .. })) > 0);
+    assert!(broad.count(|k| matches!(k, SimEventKind::NetContact { .. })) > 0);
+    assert_eq!(format!("{:?}", broad.events), format!("{:?}", brute.events));
+    assert_eq!(broad.state.bodies, brute.state.bodies);
+}

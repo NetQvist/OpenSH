@@ -23,10 +23,9 @@
 
 mod save;
 
-use std::cell::OnceCell;
 use std::f64::consts::{PI, TAU};
 
-use glam::{DVec2, DVec3};
+use glam::{DVec2, DVec3, Vec2};
 use opensh_ocean::SurfaceAt;
 
 use super::model::G;
@@ -233,7 +232,7 @@ pub struct WaveView {
 
 /// What the three hull stations give.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-struct Excitation {
+pub(crate) struct Excitation {
     /// At the surface: mean height (m), bow-up slope angle and starboard-down slope angle
     /// (rad).
     surface_motion: [f64; 3],
@@ -342,8 +341,40 @@ impl WaveRow {
         }
     }
 
-    /// One tick; `sea` gives the surface at the time of the next sample.
-    pub fn step(&mut self, id: u32, tick: Tick, body: &Body, mode: Mode, sea: &SeaClock<'_>) {
+    /// The surface this tick's [`WaveRow::step`] samples (`Some(fine)`: the detailed one
+    /// when `fine`, the cheap one otherwise), or `None` when it takes no sample: not riding,
+    /// nothing to sample, or between two samples ([`SAMPLE_TICKS`], staggered by `id`).
+    pub(crate) fn sample_due(&self, id: u32, tick: Tick, mode: Mode) -> Option<bool> {
+        let Mode::Ride(ride) = mode else {
+            return None;
+        };
+        if self.response.is_none() || !ride.sampled() {
+            return None;
+        }
+        let due = match self.sampled {
+            None => true,
+            Some(_) => (tick.0 + u64::from(id)).is_multiple_of(SAMPLE_TICKS),
+        };
+        due.then_some(ride.fine)
+    }
+
+    /// Where the hull `body` is sampled for [`WaveRow::step`] when
+    /// [`WaveRow::sample_due`] asks for a sample ([`sample_stations`] takes it).
+    pub(crate) fn stations(&self, body: &Body, mode: Mode) -> Option<Stations> {
+        let (Some(hull), Mode::Ride(ride)) = (self.response, mode) else {
+            return None;
+        };
+        Some(Stations::of(
+            &hull,
+            body,
+            SAMPLE_TICKS as f64 * DT,
+            ride.scale,
+        ))
+    }
+
+    /// One tick; `sample`: the new sample of the sea when [`WaveRow::sample_due`] asked for
+    /// one and the sea has a surface ([`Stations::excitation`]).
+    pub(crate) fn step(&mut self, tick: Tick, mode: Mode, sample: Option<Excitation>) {
         let Some(hull) = self.response else {
             return;
         };
@@ -358,13 +389,7 @@ impl WaveRow {
             Mode::Ride(r) => r,
         };
         let input = if ride.sampled() {
-            let due = match self.sampled {
-                None => true,
-                Some(_) => (tick.0 + u64::from(id)).is_multiple_of(SAMPLE_TICKS),
-            };
-            if due && let Some(at) = sea.get(ride.fine) {
-                let ahead = SAMPLE_TICKS as f64 * DT;
-                let e = excite(at, &hull, body, ahead, ride.fine, ride.scale);
+            if let Some(e) = sample {
                 self.prev = if self.sampled.is_some() { self.next } else { e };
                 self.next = e;
                 self.sampled = Some(tick);
@@ -401,76 +426,107 @@ impl WaveRow {
     }
 }
 
-/// The sea surface at the time of this tick's samples, evaluated on first use (once per
-/// tick for all units).
+/// The sea surfaces at the time of this tick's samples (once per tick for all units).
 pub(crate) struct SeaClock<'a> {
-    sea: &'a Sea,
-    time: f64,
-    /// The cheap and the detailed surface.
-    cells: [OnceCell<Option<SurfaceAt<'a>>>; 2],
+    /// The cheap and the detailed surface, where asked for and the sea has one.
+    cells: [Option<SurfaceAt<'a>>; 2],
 }
 
 impl<'a> SeaClock<'a> {
     /// Samples taken at `tick` are for the body after the tick's step plus one sample
     /// interval: time `(tick + 1 + SAMPLE_TICKS) · DT` (the snapshot after a step carries
-    /// the next tick, whose time the renderer draws).
-    pub fn new(sea: &'a Sea, tick: Tick) -> Self {
+    /// the next tick, whose time the renderer draws). Evaluates the cheap surface if
+    /// `coarse`, the detailed one if `fine`.
+    pub fn new(sea: &'a Sea, tick: Tick, coarse: bool, fine: bool) -> Self {
+        let time = Tick(tick.0 + 1 + SAMPLE_TICKS).seconds();
         Self {
-            sea,
-            time: Tick(tick.0 + 1 + SAMPLE_TICKS).seconds(),
-            cells: [OnceCell::new(), OnceCell::new()],
+            cells: [
+                coarse.then(|| sea.surface_at(time)).flatten(),
+                fine.then(|| sea.detail_at(time)).flatten(),
+            ],
         }
     }
 
-    fn get(&self, fine: bool) -> Option<&SurfaceAt<'a>> {
-        self.cells[usize::from(fine)]
-            .get_or_init(|| {
-                if fine {
-                    self.sea.detail_at(self.time)
-                } else {
-                    self.sea.surface_at(self.time)
-                }
-            })
-            .as_ref()
+    /// The detailed surface if `fine`, else the cheap one (`None` if not asked for or the
+    /// sea has none).
+    pub fn get(&self, fine: bool) -> Option<&SurfaceAt<'a>> {
+        self.cells[usize::from(fine)].as_ref()
     }
 }
 
-/// The excitation at the hull's stations, at its position `ahead` seconds on; `fine`: at
-/// the drawn (displaced) points, else at the reference points (the cheap query).
-fn excite(
-    at: &SurfaceAt<'_>,
-    hull: &HullResponse,
-    body: &Body,
-    ahead: f64,
-    fine: bool,
+/// A hull's three stations for a sample of the sea: aft, midship and fore along its
+/// course, at its position `ahead` seconds on.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Stations {
+    /// Aft, midship and fore (mission frame, horizontal).
+    points: [DVec2; 3],
+    /// Starboard unit vector.
+    stbd: DVec2,
+    /// Distance of the bow and stern stations from midship (m).
+    half_station: f64,
+    /// The field's height scale at the hull (`Ride::scale`).
     scale: f64,
-) -> Excitation {
-    let heading = body.heading + body.turn_rate * ahead;
-    let centre = body.position + body.forward() * (body.speed * ahead);
-    let fwd = DVec2::new(heading.sin(), -heading.cos());
-    let stbd = DVec2::new(heading.cos(), heading.sin());
-    let half_station = STATION * hull.length;
-    let c = DVec2::new(centre.x, centre.z);
-    // Height and the surface's downward slope to starboard at [aft, mid, fore], the three
-    // points in one pass over the components (bit-identical to three full samples).
-    let [aft, mid, fore] = [-1.0, 0.0, 1.0].map(|s| c + fwd * (s * half_station));
-    let points = [aft, mid, fore, mid];
-    let stations = if fine {
-        at.height_slope4_drawn(points, DRAWN_ITERATIONS)
-    } else {
-        at.height_slope4(points)
-    };
-    let [aft, mid, fore, _] = stations.map(|(height, slope)| {
-        let slope = DVec2::new(f64::from(slope.x), f64::from(slope.y)) * scale;
-        (f64::from(height) * scale, -slope.dot(stbd))
-    });
-    Excitation {
-        surface_motion: [
-            (aft.0 + 2.0 * mid.0 + fore.0) / 4.0,
-            ((fore.0 - aft.0) / (2.0 * half_station)).atan(),
-            ((aft.1 + mid.1 + fore.1) / 3.0).atan(),
-        ],
-        surface: mid.0,
+}
+
+impl Stations {
+    fn of(hull: &HullResponse, body: &Body, ahead: f64, scale: f64) -> Self {
+        let heading = body.heading + body.turn_rate * ahead;
+        let centre = body.position + body.forward() * (body.speed * ahead);
+        let fwd = DVec2::new(heading.sin(), -heading.cos());
+        let stbd = DVec2::new(heading.cos(), heading.sin());
+        let half_station = STATION * hull.length;
+        let c = DVec2::new(centre.x, centre.z);
+        Self {
+            points: [-1.0, 0.0, 1.0].map(|s| c + fwd * (s * half_station)),
+            stbd,
+            half_station,
+            scale,
+        }
+    }
+
+    /// The excitation from the surface's height and slope at the three stations.
+    pub(crate) fn excitation(&self, samples: [(f32, Vec2); 3]) -> Excitation {
+        let [aft, mid, fore] = samples.map(|(height, slope)| {
+            let slope = DVec2::new(f64::from(slope.x), f64::from(slope.y)) * self.scale;
+            (f64::from(height) * self.scale, -slope.dot(self.stbd))
+        });
+        Excitation {
+            surface_motion: [
+                (aft.0 + 2.0 * mid.0 + fore.0) / 4.0,
+                ((fore.0 - aft.0) / (2.0 * self.half_station)).atan(),
+                ((aft.1 + mid.1 + fore.1) / 3.0).atan(),
+            ],
+            surface: mid.0,
+        }
+    }
+}
+
+/// The surface's height and downward slope at every station of `hulls`, three per hull in
+/// order, into `out`: from `at`, the detailed surface at the drawn (displaced) points when
+/// `fine`, else the cheap one at the reference points. The stations of several hulls go
+/// through the components together, eight to a pass (`SurfaceAt::height_slope4xg_drawn`);
+/// each lane is to the bit what a sample of that hull alone gives.
+pub(crate) fn sample_stations(
+    at: &SurfaceAt<'_>,
+    fine: bool,
+    hulls: impl Iterator<Item = Stations>,
+    points: &mut Vec<DVec2>,
+    out: &mut Vec<(f32, Vec2)>,
+) {
+    let iterations = if fine { DRAWN_ITERATIONS } else { 0 };
+    points.clear();
+    points.extend(hulls.flat_map(|h| h.points));
+    out.clear();
+    for chunk in points.chunks(8) {
+        let lane = |k: usize| chunk[k.min(chunk.len() - 1)];
+        let group = |g: usize| [0, 1, 2, 3].map(|k| lane(4 * g + k));
+        if chunk.len() <= 4 {
+            let [a] = at.height_slope4xg_drawn([group(0)], iterations);
+            out.extend(a.into_iter().take(chunk.len()));
+        } else {
+            let [a, b] = at.height_slope4xg_drawn([group(0), group(1)], iterations);
+            out.extend(a.into_iter().chain(b).take(chunk.len()));
+        }
     }
 }
 

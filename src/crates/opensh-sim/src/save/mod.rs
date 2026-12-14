@@ -178,6 +178,7 @@ pub fn save(state: &SimState, doc: &mut SaveDoc) {
         u.removed.save(units, &key("removed"));
         u.loadout.save(units, &key("loadout"));
         u.cargo.save(units, &key("cargo"));
+        u.docked.save(units, &key("docked"));
         body.save(units, &key("body"));
     }
     state.realism.save(doc.section_mut(REALISM_SECTION), "");
@@ -410,6 +411,10 @@ fn restore_units(
         u.removed.load(s, &key("removed"))?;
         u.loadout.load(s, &key("loadout"))?;
         u.cargo.load(s, &key("cargo"))?;
+        // Saves from before the docked ships have none (nothing docked then).
+        if s.get(&key("docked")).is_some() {
+            u.docked.load(s, &key("docked"))?;
+        }
         state.bodies[i].load(s, &key("body"))?;
     }
     Ok(())

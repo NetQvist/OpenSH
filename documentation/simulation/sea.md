@@ -77,7 +77,13 @@ full (semi-implicit Euler at the 1/20 s tick; a boat going under: below). The st
 sampled
 at 4 Hz (`SAMPLE_TICKS` = 5, phase spread by unit id) at the position and time of the next
 sample (dead reckoning 0.25 s ahead) and interpolated linearly in between, so the input is
-never late. Pitch ±20° and roll ±40° at most. The long hull's stations average out waves
+never late. A tick's samples are taken after the hulls have moved, from one evaluation of
+each surface, the stations of several hulls through the components together, eight SIMD
+lanes to a pass (`physics::sample_waves`, `waves::sample_stations`,
+`SurfaceAt::height_slope4xg_drawn`): each lane is to the bit a sample of its hull alone,
+and a pass costs far less than the three or four four-lane passes it replaces. On the
+worker pool the samples were slower on a loaded machine (a stalled helper holds the tick),
+so they stay on the tick's thread. Pitch ±20° and roll ±40° at most. The long hull's stations average out waves
 shorter than itself: the C2 pitches about 0.4 times as much as the VIIC.
 
 **Submerged and awash** (`WaveSea::mode_submarine`, `waves::Ride`; the observer, 2026-12-13:

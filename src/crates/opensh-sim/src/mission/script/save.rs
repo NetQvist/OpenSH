@@ -126,8 +126,8 @@ impl Persist for MissionScript {
         self.crew_start.save(s, &k("crew_start"));
         self.start.save(s, &k("start"));
         self.dead.save(s, &k("dead"));
-        self.hit_by_player.save(s, &k("hit_by_player"));
-        self.player_weapon.save(s, &k("player_weapon"));
+        self.credit.hit.save(s, &k("hit_by_player"));
+        self.credit.weapon.save(s, &k("player_weapon"));
         save_option(s, &k("player"), &self.player);
     }
 
@@ -147,8 +147,8 @@ impl Persist for MissionScript {
         self.crew_start.load(s, &k("crew_start"))?;
         self.start.load(s, &k("start"))?;
         self.dead.load(s, &k("dead"))?;
-        self.hit_by_player.load(s, &k("hit_by_player"))?;
-        self.player_weapon.load(s, &k("player_weapon"))?;
+        self.credit.hit.load(s, &k("hit_by_player"))?;
+        self.credit.weapon.load(s, &k("player_weapon"))?;
         load_option_with(s, &k("player"), &mut self.player, || UnitId(0))
     }
 }
@@ -225,8 +225,8 @@ mod tests {
         });
         a.start = Tick(2);
         a.dead = vec![false, true, false];
-        a.hit_by_player = vec![false, true, false];
-        a.player_weapon = vec![false; 3];
+        a.credit.hit = vec![false, true, false];
+        a.credit.weapon = vec![false; 3];
         a.player = Some(UnitId(1));
         let mut b = script();
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);

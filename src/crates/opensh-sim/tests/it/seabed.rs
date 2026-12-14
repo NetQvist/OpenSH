@@ -413,3 +413,53 @@ fn deterministic() {
     };
     assert_eq!(run_once(), run_once());
 }
+
+/// An AI ship whose course leads onto a bank keeps off it (`avoid`, shoals): the cargo ship
+/// at 10 kt bound for a waypoint 60 km north, the floor rising 2 cm a metre to the north
+/// (her keel would touch about 1 km ahead), turns along the bank and does not run aground
+/// in 20 minutes.
+#[test]
+fn an_ai_ship_keeps_off_a_bank_on_her_route() {
+    let body = Body {
+        speed: 10.0 * KNOT,
+        ..Body::default()
+    };
+    let bank = SlopedSeabed {
+        depth: 30.0,
+        gradient: DVec2::new(0.0, 0.02),
+    };
+    let (mut s, id) = world(ClassParams::Ship(cargo()), UnitKind::Ship, body, bank);
+    s.units[id.index()].player = false;
+    s.refresh_player();
+    s.ai.set_route(
+        id,
+        opensh_sim::ai::Route::new(
+            vec![opensh_sim::ai::Waypoint::new(
+                DVec3::new(0.0, 0.0, -60_000.0),
+                10.0 * KNOT,
+            )],
+            10.0 * KNOT,
+        ),
+    );
+    let mut events = Vec::new();
+    let mut nearest = f64::INFINITY;
+    for _ in 0..1200 {
+        run(&mut s, &[], 1.0, &mut events);
+        let b = s.bodies[id.index()];
+        nearest = nearest.min(s.seabed.depth_at(b.position.x, b.position.z).unwrap());
+    }
+    let b = s.bodies[id.index()];
+    println!(
+        "kept off the bank: shallowest water under her {nearest:.1} m (keel 8.5 m), at z {:.0} m, \
+         {:.2} m/s, heading {:.0}°, contacts {:?}",
+        b.position.z,
+        b.speed,
+        b.heading.to_degrees().rem_euclid(360.0),
+        contacts(&events, id)
+    );
+    assert!(contacts(&events, id).is_empty());
+    assert!(nearest > 9.5);
+    assert_eq!(s.damage.integrity(id), 1.0);
+    // Along the bank, still under way.
+    assert!(b.position.x.abs() > 3000.0 && b.speed > 3.0);
+}

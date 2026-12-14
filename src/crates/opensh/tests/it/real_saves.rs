@@ -34,9 +34,10 @@ fn run(state: &mut SimState, patrol: Option<&mut PatrolStreamer>, seconds: u64) 
     let end = state.tick.0 + seconds * u64::from(opensh_sim::TICKS_PER_SECOND);
     while state.tick.0 < end {
         let o = orders(state);
+        events.clear();
         step(state, &o, &mut events);
         if let Some(p) = patrol.as_deref_mut() {
-            p.after_tick(state);
+            p.after_tick(state, &events);
         }
     }
 }

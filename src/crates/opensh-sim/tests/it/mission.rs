@@ -482,3 +482,95 @@ fn mission_clock_is_the_nautical_zone_time() {
         (1941, 7, 2, 1, 0, 0)
     );
 }
+
+/// A `DockedShip` lies at its berth: it does not steam off at its `Speed` along the data's
+/// heading mark (one waypoint a few hundred metres off, here 5 kt both), and alerted by an explosion close
+/// by it neither runs nor goes to flank speed; the same ship not docked does both.
+#[test]
+fn a_docked_ship_stays_at_its_berth() {
+    let unit = |n: u32, name: &str, docked: bool, long: f64| {
+        format!(
+            "[Unit {n}]\r\nName={name}\r\nClass=Freighter\r\nType=102\r\nSide=1\r\n\
+             DockedShip={docked}\r\nLong={long:.1}\r\nLat=6000000.0\r\nHeading=0.0\r\nSpeed=5.0\r\n\r\n\
+             [Unit {n}.Waypoint 1]\r\nSpeed=5.000000\r\nRadius=0.000000\r\nLoop=-1\r\n\
+             LoopProbability=100\r\nLong={long:.1}\r\nLat=6000400.0\r\nHeight=0.0\r\n\r\n"
+        )
+    };
+    let head = SAMPLE.split("[Group 1]").next().unwrap();
+    let text = format!(
+        "{head}[Unit 1]\r\nName=Boat\r\nClass=SubClass\r\nType=200\r\nSide=2\r\nCommander=1\r\n\
+         Long=-2390000.0\r\nLat=5990000.0\r\n\r\n{}{}",
+        unit(2, "Docked#1", true, -2400000.0),
+        unit(3, "Under way#1", false, -2399000.0),
+    );
+    let f = mis::parse(text.as_bytes()).unwrap();
+    assert!(f.units[1].docked && !f.units[2].docked);
+    // A small merchant with a real hull and plant (the hand class has none).
+    let class = |name: &str| {
+        let mut c = hand_class(name)?;
+        if let ClassParams::Ship(p) = &mut c.params {
+            p.hull = opensh_sim::physics::HullDims {
+                length: 78.3,
+                beam: 10.6,
+                draught: 6.8,
+            };
+            p.mass = 2.325e6;
+            p.propulsion.power = 2500.0 * 745.7;
+            p.propulsion.rpm = 100.0;
+            p.unit_type = 102;
+        }
+        Ok(c)
+    };
+    let mut s = build_scenario(&f, 1, class, |_| None).state;
+    let id = |name: &str| {
+        let i = s.units.iter().position(|u| u.name == name).unwrap();
+        opensh_sim::UnitId(i as u32)
+    };
+    let (docked, free) = (id("Docked#1"), id("Under way#1"));
+    assert!(s.units[docked.index()].docked && !s.units[free.index()].docked);
+    let start = |s: &opensh_sim::SimState, u: opensh_sim::UnitId| s.bodies[u.index()].position;
+    let (d0, f0) = (start(&s, docked), start(&s, free));
+    let mut events = Vec::new();
+    let run = |s: &mut opensh_sim::SimState, seconds: u64, events: &mut Vec<_>| {
+        for _ in 0..seconds * u64::from(opensh_sim::TICKS_PER_SECOND) {
+            opensh_sim::step(s, &[], events);
+        }
+    };
+    run(&mut s, 120, &mut events);
+    let moved = |s: &opensh_sim::SimState, u: opensh_sim::UnitId, p0: glam::DVec3| {
+        (s.bodies[u.index()].position - p0).length()
+    };
+    assert!(
+        moved(&s, docked, d0) < 1.0,
+        "docked: {:.1} m",
+        moved(&s, docked, d0)
+    );
+    assert!(
+        moved(&s, free, f0) > 100.0,
+        "under way: {:.1} m",
+        moved(&s, free, f0)
+    );
+    // An explosion 300 m south of both alerts them: the free one runs at flank, the
+    // docked one stays.
+    let blast = opensh_sim::SimEvent {
+        tick: s.tick,
+        kind: opensh_sim::SimEventKind::Explosion {
+            position: (start(&s, docked) + start(&s, free)) / 2.0
+                + glam::DVec3::new(0.0, 0.0, 300.0),
+            strength: 200.0,
+        },
+    };
+    opensh_sim::ai::alarm(&mut s, 0, &[blast]);
+    assert!(s.ai.alerted(docked) && s.ai.alerted(free));
+    let (d1, f1) = (start(&s, docked), start(&s, free));
+    run(&mut s, 120, &mut events);
+    println!(
+        "docked moved {:.1} m, the free ship {:.0} m at {:.1} kt",
+        moved(&s, docked, d1),
+        moved(&s, free, f1),
+        s.bodies[free.index()].speed / KNOT
+    );
+    assert!(moved(&s, docked, d1) < 1.0);
+    assert_eq!(s.bodies[docked.index()].speed, 0.0);
+    assert!(s.bodies[free.index()].speed > 8.0 * KNOT);
+}

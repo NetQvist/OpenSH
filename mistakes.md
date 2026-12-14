@@ -18,6 +18,15 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-14 — every ship lost in a career patrol was the player's kill
+- What happened: the soak found renown at −17 470 in a GWX career: groundings, mine losses,
+  ships rammed by escorts and own-side ships lost to mines were all counted as the player's.
+- Cause: `CareerRun::count_kills` counted every dead ship unless another boat's torpedo
+  struck it, instead of attributing deaths from the events as the mission script did.
+- Fix: one tracker, `opensh_sim::credit::PlayerCredit`, used by both.
+- Prevention: credit, blame and attribution come from the events that caused them, through
+  the shared tracker (`instructions/shared-code.md`).
+
 ### 2026-12-14 — loading a patrol undid parts of the saved state
 - What happened: the soak's save → load → continue checks found a loaded patrol drifting
   from the saved one: the weather, sea and visibility were set up anew, `seabed::install`

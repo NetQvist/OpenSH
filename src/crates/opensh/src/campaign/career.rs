@@ -38,9 +38,10 @@ use opensh_campaign::time::CampaignTime;
 use opensh_campaign::world::{WorldTexts, fill, text_ids as world_ids};
 use opensh_core::coords::WorldPos;
 use opensh_formats::ini::{Comments, Ini};
+use opensh_sim::credit::PlayerCredit;
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::state::{ClassParams, ShipCategory, Side, UnitKind};
-use opensh_sim::{SimState, UnitId};
+use opensh_sim::{SimEvent, SimState, UnitId};
 use opensh_vfs::Vfs;
 
 /// Folder name of the career saves inside the settings folder.
@@ -236,6 +237,9 @@ pub struct CareerRun {
     board: SharedBoard,
     next_check: f64,
     counted: BTreeSet<UnitId>,
+    /// The units the player's weapons or hull hit (`opensh_sim::credit`): only their
+    /// deaths are the player's kills.
+    credit: PlayerCredit,
     figures: HashMap<String, ClassFigures>,
     /// The player's boat was seen (its loss ends the career).
     had_player: bool,
@@ -304,6 +308,7 @@ impl CareerRun {
             board,
             next_check: 0.0,
             counted: BTreeSet::new(),
+            credit: PlayerCredit::default(),
             figures: HashMap::new(),
             had_player: false,
             crew_health: Vec::new(),
@@ -323,9 +328,12 @@ impl CareerRun {
         self.switches
     }
 
-    /// Ships the player did not sink (another boat's torpedo struck them): never counted.
-    pub fn not_ours(&mut self, ids: &[UnitId]) {
-        self.counted.extend(ids.iter().copied());
+    /// Notes the player's hits among one tick's `events` (`state` after them): call after
+    /// every tick, before [`Self::after_tick`].
+    pub fn note_hits(&mut self, state: &SimState, events: &[SimEvent]) {
+        if let Some(player) = state.player() {
+            self.credit.note(state, player, events);
+        }
     }
 
     /// The port the boat is docked at now (`super::world::WorldRun::port`).
@@ -569,6 +577,8 @@ impl CareerRun {
         self.next_check.save(s, "next_check");
         let counted: Vec<u32> = self.counted.iter().map(|id| id.0).collect();
         counted.save(s, "counted");
+        self.credit.hit.save(s, "credit_hit");
+        self.credit.weapon.save(s, "credit_weapon");
         self.had_player.save(s, "had_player");
         opensh_save::persist::save_slice(s, "crew_health", &self.crew_health);
         self.world_objectives.save(s, "world_objectives");
@@ -589,6 +599,12 @@ impl CareerRun {
         let mut counted: Vec<u32> = Vec::new();
         counted.load(s, "counted")?;
         self.counted = counted.into_iter().map(UnitId).collect();
+        // Saves from before the credit was kept have none (nothing hit counts then).
+        self.credit = PlayerCredit::default();
+        if s.get("credit_hit.n").is_some() {
+            self.credit.hit.load(s, "credit_hit")?;
+            self.credit.weapon.load(s, "credit_weapon")?;
+        }
         self.had_player.load(s, "had_player")?;
         let n: usize = parse_key(s, "crew_health.n")?;
         self.crew_health = vec![(0, opensh_sim::crew::Health::Healthy); n];
@@ -620,7 +636,9 @@ impl CareerRun {
         f
     }
 
-    /// Ships and boats sunk since the last call.
+    /// Ships and boats the player sank since the last call: a death is the player's when
+    /// the player's torpedo, shell or hull hit it (`opensh_sim::credit`); groundings,
+    /// mines, collisions among others and other boats' torpedoes are not.
     fn count_kills(&mut self, state: &SimState, vfs: &Vfs, catalog: &UnitCatalog, t: CampaignTime) {
         for (i, u) in state.units.iter().enumerate() {
             let id = UnitId(i as u32);
@@ -633,6 +651,10 @@ impl CareerRun {
                 continue;
             }
             self.counted.insert(id);
+            if !self.credit.hit(id) {
+                tracing::debug!("career: {} lost, not the player's", u.name);
+                continue;
+            }
             let class = state.class_of(id);
             let kind = match class.category() {
                 ShipCategory::Merchant => KillKind::Merchant,

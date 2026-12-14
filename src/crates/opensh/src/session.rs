@@ -414,7 +414,7 @@ impl Session {
             orders.extend(raise);
             step(&mut self.state, &orders, &mut tick_events);
             if let Some(p) = self.patrol.as_mut() {
-                p.after_tick(&mut self.state);
+                p.after_tick(&mut self.state, &tick_events);
                 for line in p.take_news() {
                     self.log.push(self.state.tick, line);
                 }

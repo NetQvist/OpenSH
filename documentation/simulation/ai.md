@@ -18,6 +18,20 @@ the player and dead units.
 | Alarm | `ai::alarm`, after `damage` each tick: a live AI ship is alerted (`AiState::alerted`, `alerted_since`, `alert`) by rounds fired at it, a shell hit on it, any damage to it, or an explosion within 2000 m *(guesses)*; a torpedo launch alone alerts nobody (observed in the original stock game: a C2 steaming at 6-7 kn still made 7 kn 32 s after a torpedo was fired at it from 500 m and was hit amidships; the 5000 m launch alarm, a guess, is gone). An armed merchant (a surface gun) is also alerted when it holds a surfaced hostile boat in sight within its guns' reach (`guns::surface_reach`: the longest surface mount's range, capped at `[AI Cannons] Max fire range`); an unarmed one only by the attacks above. Observed in the original stock game: in four test missions a stopped armed C2 900 m from the surfaced boat reported "Enemy ship engaging us" at the mission start, before any shot, fired within seconds and got under way at once (stern-on, 1099 m about 85 s after the shot; OpenSH runs about 200 m in the 85 s after the alarm). An alerted merchant's helmsman orders flank speed; alerted merchants may open fire ("Guns"). Each attack also records where its threat was (`AiState::threat`: the unit that fired, an explosion unless it is the ship's own hit within 0.75 L), updated by a hostile boat the ship holds in sight. An alerted *unarmed* merchant on a helmsman's route (not a convoy member: the convoy steers those) runs: it steers straight away from the threat to 10 km (`ai::FLEE_RANGE` *(guess)*), then its route's course, always on `ZigZag::evasive` legs (phase 37 s × unit index), the observed rule of thumb (from play: unarmed merchants almost always turn away, run and zig-zag); armed merchants keep their course and fight (observed below). Unarmed merchants are still not alerted by the sight of a surfaced boat (observed, "Ramming" and `notes/observed/combat/sinking.md`: a C2 kept 7 kn and its heading with the boat surfaced 500 m off). Observed in the original stock game: a stopped C2 opened fire as the boat fired a torpedo at 900 m and made 7 kn 60 s later, its heading unchanged; OpenSH's ship physics reaches 6.9 kn on stock, 6.7 kn on the packs (the steam plants' static thrust ratio is fitted to it, "Physics"; 3.5 kn before). Tests `tests/shelling.rs`, `real_shelling`. |
 | Torpedo evasion | While any torpedo runs, a helmsman whose ship sees a wake heading for its hull (`weapons::wake::sighted_torpedoes`, `threat`; the helmsman asks `wake::nearest_threat`, the same nearest threat without building the list) steers the nearest one's `comb_course` instead of the route's course; the route's course is ordered again once no wake threatens. Units steered by `asw` or `convoy` keep their own steering. Test: `tests/weapons.rs` `ships_comb_a_torpedo_wake_they_see`. |
 
+**Docked ships.** A ship or boat the mission marks `DockedShip` (*data*: `MisUnit::docked`,
+`UnitInfo::docked`) lies stopped at its berth for good: it spawns at speed 0 whatever its
+`Speed`, gets a route with no waypoints (the data gives most one waypoint a few hundred metres
+off at speed 0, a heading mark: stock 422 of 432 docked units have exactly one, OAE 1220 of
+1238 with any, GWX all 1306; the rest of the 9468 OAE and 10 940 GWX docked units have none),
+and nothing gets it under way: an alarm gives it neither flank speed nor a run, it does not
+ram, comb a torpedo wake, avoid, hunt as an escort (`asw`) or fight as an AI U-boat
+(`ai::boats`); its guns still fire. *Ours* from the flag's name (no observation of a docked
+ship getting under way): before, the docked harbour ships of the campaign layers fled an air
+raid on the harbour at flank speed straight across the quays and sank on the floor (the soak,
+`documentation/game/tests.md`: OAE 1943 seed 2 lost 8 harbour ships at Brest and Lorient
+within 80 minutes, GWX 4, stock 1). Saved with the unit (`[units] N.docked`; older saves
+have nothing docked). Test `mission::a_docked_ship_stays_at_its_berth`.
+
 Escorts hunting a submarine are taken over by `asw` ("Escorts and depth charges"), members
 of a convoy by `convoy` ("Convoys") and AI U-boats in action by `ai::boats` ("AI U-boats"):
 the helmsman is suspended while `asw.controls(id)`, `convoy.steers(id)` or
@@ -57,11 +71,19 @@ empty tubes does not shadow.
 Module `avoid` (`src/crates/opensh-sim/src/avoid.rs`), on the tick's orders after the
 helmsmen and escorts. It remembers each AI unit's wanted course and speed; once a second per
 unit (staggered) it checks that velocity against every hull within reach by the closest
-point of approach (constant velocities, 240 s ahead *(guess)*). Safe distance: the two half
+point of approach (constant velocities, 240 s ahead *(guess)*; the unit itself goes on at
+its present velocity for the first 20 s, `TURN_LAG` *guess*, before a candidate takes hold:
+two escorts swinging for the same datum 300–400 m apart, one working up to 27 kt across the
+other's bow, collided at 12 m/s in the soak while each checked the other against its new
+course as if taken at once; test `avoid::escorts_turning_together_keep_clear`, closest
+centres 57–248 m over five gaps). Safe distance: the two half
 lengths + 2 × the larger beam + 100 m *(guess)*; a pair already closer must open the range.
 If the wanted velocity is unsafe it takes the cheapest safe one from course offsets 0, ±15 …
 ±90, 120, 180° (starboard preferred, rule of the road) × speed 100 / 60 / 30 / 0 % (cost
-`|offset|/60° + 1.5·(1 − speed share)`), else the least unsafe; it holds that until the
+`|offset|/60° + (|turn from the present heading| − |offset|)⁺/180° + 1.5·(1 − speed
+share)`, the turn term *guess*: a ship already turned off the wanted course keeps to that
+side rather than swing across, through a shoal or a hull, to an equally cheap course on the
+other), else the least unsafe; it holds that until the
 wanted velocity is safe again, then gives the wanted course and speed back. Obstacles:
 ships and submarines with the keel above 15 m; escorts that are hunting (not on patrol)
 ignore hostile submarines, so they still ram. The player is never steered.
@@ -73,9 +95,26 @@ look-ahead comes within the half length + 150 m (`BARRIER_CLEARANCE` *(guess)*) 
 unsafe; a unit already that close may only run along the line or open the range. So a ship
 held at a net turns along it to its end or the gap and then takes its course again (test
 `a_net_ahead_turns_the_ship_along_it`).
+Shoals (`avoid::Shoal`): with a sea floor ("Sea floor"), a ship or a surfaced boat also
+keeps off water shallower than its keel + 1 m (`SHOAL_MARGIN` *guess*). A candidate's track
+runs from the bow as she would steer it: an arc from her present heading onto the course at
+1°/s (`SHOAL_TURN_RATE` *guess*: a surfaced boat in the soak turned about that) at her
+present speed, then straight on, for the candidate speed over 180 s (`SHOAL_LOOK_AHEAD`
+*guess*: twice a merchant's 90° turn at 10 kt) plus her present speed over 60 s
+(`SHOAL_BRAKE` *guess*: the way she still carries; so stopping is never free), floor samples
+every 50 m. A track that meets such water is unsafe; with no safe candidate the least unsafe
+(usually the slowest) is taken. A unit exempt from the floor (it started in a harbour the
+1 km relief makes too shallow) avoids only water shallower than where it is. So a route, a
+formation station or a run that leads onto a bank turns along it in time (test
+`seabed::an_ai_ship_keeps_off_a_bank_on_her_route`: a cargo ship at 10 kt for a waypoint
+60 km beyond a bank rising 2 cm a metre turns along it, never less than 9.6 m of water under
+her 8.5 m keel). The data's routes are not planned against the floor (they are drawn on the
+same relief); the check keeps our own courses (a run from a threat, an avoiding turn, a
+formation station off the leader's track, an overshot waypoint in a narrow channel) off the
+banks.
 `state.avoid.active(id)` tells whether a unit is avoiding. Test `tests/avoid.rs`: 15
 merchants in 5 columns (900 m × 550 m) at 9 kt with a 40° turn, 4 escorts weaving ±60°
-every 5 min at 16 kt, 2 h: no collision (closest centres 203 m, 100 unit-minutes avoiding);
+every 5 min at 16 kt, 2 h: no collision (closest centres 240 m, 90 unit-minutes avoiding);
 the same run without avoidance: 11 collisions.
 
 ### Ramming

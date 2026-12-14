@@ -215,6 +215,14 @@ impl SeabedState {
         self.rows.get(id.index()).is_some_and(|r| r.contact)
     }
 
+    /// True while the unit is exempt from the floor (below it at its first sample and
+    /// never clear of it since: a harbour the 1 km relief makes too shallow).
+    pub fn exempt(&self, id: UnitId) -> bool {
+        self.rows
+            .get(id.index())
+            .is_some_and(|r| r.exempt == Some(true))
+    }
+
     /// True while the unit's way is stopped by the floor (aground).
     pub fn aground(&self, id: UnitId) -> bool {
         self.rows.get(id.index()).is_some_and(|r| r.aground)

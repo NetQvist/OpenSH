@@ -377,32 +377,43 @@ impl HazardState {
 /// The mines (not yet set off) within `radius` of horizontal point `c` (mission frame),
 /// with their field's index.
 pub fn mines_near(state: &SimState, c: DVec2, radius: f64) -> Vec<(u32, Mine)> {
-    let h = &state.hazards;
-    let floor = |x: f64, z: f64| state.seabed.depth_at(x, z);
     let mut out = Vec::new();
     let mut buf = Vec::new();
     let now = state.tick.seconds();
-    for (i, f) in h.fields.iter().enumerate() {
-        if !f.active_at(now) {
-            continue;
+    for (i, f) in state.hazards.fields.iter().enumerate() {
+        if f.active_at(now) {
+            field_mines_near(state, i as u32, (c, radius), &mut buf, &mut out);
         }
-        buf.clear();
-        field::mines_near(
-            f,
-            i as u32,
-            state.seed,
-            (c, radius),
-            h.config.mine_layout(),
-            &floor,
-            &mut buf,
-        );
-        out.extend(
-            buf.iter()
-                .filter(|m| !h.detonated(i as u32, m.key))
-                .map(|m| (i as u32, *m)),
-        );
     }
     out
+}
+
+/// Appends to `out` the mines of field `i` (not yet set off) within `radius` of `c`, with
+/// the field's index (`buf`: a working list).
+fn field_mines_near(
+    state: &SimState,
+    i: u32,
+    (c, radius): (DVec2, f64),
+    buf: &mut Vec<Mine>,
+    out: &mut Vec<(u32, Mine)>,
+) {
+    let h = &state.hazards;
+    let floor = |x: f64, z: f64| state.seabed.depth_at(x, z);
+    buf.clear();
+    field::mines_near(
+        &h.fields[i as usize],
+        i,
+        state.seed,
+        (c, radius),
+        h.config.mine_layout(),
+        &floor,
+        buf,
+    );
+    out.extend(
+        buf.iter()
+            .filter(|m| !h.detonated(i, m.key))
+            .map(|m| (i, *m)),
+    );
 }
 
 /// Loads the data's sizes ([`HazardConfig::load`]); part of every scenario's loading
@@ -548,47 +559,136 @@ impl Hull {
     }
 }
 
+/// The hazards' per-tick buffers ([`update`]; `crate::scratch`): the hulls, each field's
+/// bounds and which hull lies near which field.
+#[derive(Debug, Default)]
+pub(crate) struct HazardScratch {
+    /// The hulls of the tick, in id order.
+    hulls: Vec<(UnitId, Hull)>,
+    /// The hulls' centres (id: the place in `hulls`).
+    index: crate::broad::SweepIndex,
+    /// Each field's bounds ([`Field::bounds`]; `None` for a field not in place or without
+    /// points).
+    bounds: Vec<Option<(DVec2, DVec2)>>,
+    /// (place in `hulls`, field) of every hull within reach of a field's bounds, and
+    /// perhaps a few more; sorted.
+    near: Vec<(u32, u32)>,
+    /// Mines found near a hull: a working list.
+    mines: Vec<Mine>,
+}
+
 /// Mines and nets of this tick (after collisions, before damage), then the survivors.
+///
+/// The fields' bounds are taken once a tick, and the broad phase (`crate::broad`) pairs
+/// each field with the hulls that may reach it, so a hull is tested against the fields
+/// near it rather than every field of the campaign (hundreds in the mod packs); the exact
+/// tests are those of a test of every field.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     state.hazards.blasts.clear();
     let now = state.tick.seconds();
     if state.hazards.fields.iter().any(|f| f.active_at(now)) {
-        let hulls: Vec<(UnitId, Hull)> = state
-            .ids()
-            .filter_map(|id| unit_hull(state, id).map(|h| (id, h)))
-            .collect();
+        let mut s = std::mem::take(&mut state.scratch.hazards);
+        pair_fields(state, &mut s);
         let mut contacts = Vec::new();
-        for (id, hull) in hulls {
-            mines(state, id, &hull, events);
-            nets(state, id, hull, &mut contacts, events);
+        let mut at = 0;
+        for (k, &(id, hull)) in s.hulls.iter().enumerate() {
+            let end = at + s.near[at..].partition_point(|p| p.0 == k as u32);
+            let near = &s.near[at..end];
+            mines(state, id, &hull, near, &s.bounds, &mut s.mines, events);
+            nets(state, id, hull, near, &mut contacts, events);
+            at = end;
         }
         state.hazards.net_contacts = contacts;
+        state.scratch.hazards = s;
     } else {
         state.hazards.net_contacts.clear();
     }
     survivors::update(state, events);
 }
 
-/// Sets off the mines the hull touches.
-fn mines(state: &mut SimState, id: UnitId, hull: &Hull, events: &mut Vec<SimEvent>) {
+/// Fills `s` with the tick's hulls, the fields' bounds and the (hull, field) pairs within
+/// reach: a hull's centre within the largest reach of any hull (half its length plus the
+/// mine radius) of a field's bounds; every hull with every field in place with
+/// `SimState::set_brute_force_pairs`.
+fn pair_fields(state: &SimState, s: &mut HazardScratch) {
+    s.hulls.clear();
+    s.hulls.extend(
+        state
+            .ids()
+            .filter_map(|id| unit_hull(state, id).map(|h| (id, h))),
+    );
+    s.index.rebuild(
+        s.hulls
+            .iter()
+            .enumerate()
+            .map(|(k, (_, h))| (k as u32, h.centre.x, h.centre.y)),
+    );
+    let reach = s
+        .hulls
+        .iter()
+        .map(|(_, h)| h.half.length())
+        .fold(0.0, f64::max)
+        + state.hazards.config.mine_radius.max(0.0);
+    let now = state.tick.seconds();
+    s.bounds.clear();
+    s.near.clear();
+    for (fi, f) in state.hazards.fields.iter().enumerate() {
+        let bounds = (f.active_at(now) && !f.points.is_empty()).then(|| f.bounds());
+        s.bounds.push(bounds);
+        if bounds.is_some() && state.scratch.brute_force {
+            s.near
+                .extend((0..s.hulls.len() as u32).map(|k| (k, fi as u32)));
+        } else if let Some((lo, hi)) = bounds {
+            // The circle round the bounds' centre through their corners, widened by the
+            // reach, holds every point within the reach of the bounds.
+            let c = (lo + hi) / 2.0;
+            let r = (hi - lo).length() / 2.0 + reach;
+            s.index.query(c.x, c.y, r, |k| s.near.push((k, fi as u32)));
+        }
+    }
+    s.near.sort_unstable();
+}
+
+/// [`Field::near`] from the field's bounds of the tick (`None`: never near).
+fn bounds_near(bounds: Option<(DVec2, DVec2)>, c: DVec2, reach: f64) -> bool {
+    bounds.is_some_and(|(lo, hi)| {
+        c.x >= lo.x - reach && c.x <= hi.x + reach && c.y >= lo.y - reach && c.y <= hi.y + reach
+    })
+}
+
+/// Sets off the mines the hull touches; `near`: the fields that may be in reach of it
+/// ([`pair_fields`]), `bounds` every field's bounds.
+fn mines(
+    state: &mut SimState,
+    id: UnitId,
+    hull: &Hull,
+    near: &[(u32, u32)],
+    bounds: &[Option<(DVec2, DVec2)>],
+    buf: &mut Vec<Mine>,
+    events: &mut Vec<SimEvent>,
+) {
     let side = state.units[id.index()].side;
     let r = state.hazards.config.mine_radius;
     let reach = hull.half.length() + r;
     // Quick out: no threatening minefield near the hull.
-    let now = state.tick.seconds();
-    if !state.hazards.fields.iter().any(|f| {
-        f.kind == FieldKind::Mines
-            && f.active_at(now)
-            && hull.threatened(f.owner, side)
-            && f.near(hull.centre, reach)
-    }) {
+    let threat = |f: u32| {
+        let field = &state.hazards.fields[f as usize];
+        field.kind == FieldKind::Mines && hull.threatened(field.owner, side)
+    };
+    if !near
+        .iter()
+        .any(|&(_, f)| threat(f) && bounds_near(bounds[f as usize], hull.centre, reach))
+    {
         return;
     }
-    let mut hits = Vec::new();
-    for (f, mine) in mines_near(state, hull.centre, reach) {
-        if !hull.threatened(state.hazards.fields[f as usize].owner, side) {
-            continue;
+    let mut found = Vec::new();
+    for &(_, f) in near {
+        if threat(f) {
+            field_mines_near(state, f, (hull.centre, reach), buf, &mut found);
         }
+    }
+    let mut hits = Vec::new();
+    for (f, mine) in found {
         if hull.distance(mine.position) <= r {
             hits.push((f, mine));
         }
@@ -633,11 +733,14 @@ fn mines(state: &mut SimState, id: UnitId, hull: &Hull, events: &mut Vec<SimEven
 }
 
 /// Holds a submerged boat (or a ship whose keel reaches the net) that meets a net; damage
-/// and `NetContact` on a new contact.
+/// and `NetContact` on a new contact. `near`: the fields that may be in reach of the hull
+/// where it was at the start of the tick ([`pair_fields`]); once a net has pushed it, every
+/// later field is tested.
 fn nets(
     state: &mut SimState,
     id: UnitId,
     mut hull: Hull,
+    near: &[(u32, u32)],
     contacts: &mut Vec<(u32, u32)>,
     events: &mut Vec<SimEvent>,
 ) {
@@ -649,7 +752,25 @@ fn nets(
     let (net_top, net_drop) = (state.hazards.config.net_top, state.hazards.config.net_drop);
     let reach = hull.half.length();
     let now = state.tick.seconds();
-    for fi in 0..state.hazards.fields.len() {
+    let n = state.hazards.fields.len();
+    // The next field to test, the next pair of `near`, and whether a net moved the hull.
+    let (mut next, mut k, mut moved) = (0, 0, false);
+    loop {
+        let fi = if moved {
+            next
+        } else {
+            while near.get(k).is_some_and(|p| (p.1 as usize) < next) {
+                k += 1;
+            }
+            match near.get(k) {
+                Some(p) => p.1 as usize,
+                None => break,
+            }
+        };
+        if fi >= n {
+            break;
+        }
+        next = fi + 1;
         let field = &state.hazards.fields[fi];
         if field.kind != FieldKind::Net
             || !field.active_at(now)
@@ -720,6 +841,7 @@ fn nets(
         let Some((point, closing)) = held else {
             continue;
         };
+        moved = true;
         let key = (id.0, fi as u32);
         contacts.push(key);
         if state.hazards.net_contacts.contains(&key) {

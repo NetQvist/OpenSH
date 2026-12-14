@@ -51,7 +51,7 @@ in 1842/1842), `Category` (0/1/2 = 1395/238/209 over the 1842 groups; `RndGroup`
 | `CargoExt` `CargoInt` | -1..32 / -1..2 | cargo variants (index into a cargo table; `data/Sea/CargoDef.cfg` exists); -1 = none/default. Meaning Likely, not decoded. |
 | `CfgDate` | `YYYYMMDD` | class/refit date: selects which dated version of the class applies (manual: version varies by date). Equals the roster `AppearanceDate` in only 29 % of units, so it is a chosen version date, not always the first one. One file has a typo (7 digits). |
 | `DeleteOnLastWaypoint` | bool | remove unit when it finishes its path |
-| `DockedShip` | bool | present in most units (absent in some groups); `true` for 10 420 units, mostly harbour objects. Meaning Likely: unit is moored/docked. |
+| `DockedShip` | bool | present in most units (absent in some groups); `true` for 10 420 units, mostly harbour objects. Meaning Likely: unit is moored/docked. Docked units by set (all `.mis`, 2026-12-14): stock 432 (422 with exactly one waypoint, 10 with five; 402 first waypoints at speed 0, 20 at 5 kn), OAE 9468 (1238 with waypoints, 1220 of them one, 1142 first waypoints at speed 0; 38 units with a `Speed` > 0), GWX 10 940 (1306 with one waypoint, 1300 at speed 0); the first waypoint lies a median 360–465 m off (a heading mark, Likely). OpenSH: `MisUnit::docked` (`simulation/ai.md`, "Docked ships"). |
 | `GameEntryDate`, `GameEntryTime`, `GameExitDate`, `GameExitTime` | date, `HHMM` | active window of the unit (manual: entry/exit dates). Dates 1936..1947; defaults `19451231` / `0` and `19380101`. |
 | `EvolveFromEntryDate` | bool | Likely: whether `CfgDate` follows the entry date over time (class "evolves") |
 | `Long`, `Lat`, `Height` | float | start position (see coordinates) |
@@ -127,7 +127,12 @@ object's `SquareLength`, 20 m) that hold a mine: the observer, 2026-12-13, says 
 squares that fill with mines (`notes/observed/combat/hazards.md`). Values over all sets: stock
 mostly 75 (57 of 78) and 1 (12); OAE and GWX 3..100, with 65 and 75 the commonest; 200 in
 2 stock fields (read as two mines a square). Large waypoint radii (5-20 km) go with low
-densities (3-15), harbour approaches (0.2-0.5 km) with high ones. Nets run from the
+densities (3-15), harbour approaches (0.2-0.5 km) with high ones. Example (OAE scripted
+layer, read 2026-12-14): `Minefield#23` (1942-01-01 on) and `#26` (1943-05-01 on), `Side=1`,
+`Origin=British`, four waypoints of `Radius` 5.0 in an arc about 100 km west of Brest from
+49.05N 4.95W to 47.17N 4.97W, `Density` 10 / 15, `HeightInterval` −15..−4; Brest's own
+approach has `GE Minefield#1`/`#2` (`Side=2`, 0.3 km, 50, −8..−4) from July 1940 and Allied
+`Minefield#36`/`#37`/`#40` (1 km, 5, −3..−1) from October 1942. Nets run from the
 entity's `Long`/`Lat` through the waypoints, `Height` (-13..0) the depth of the net's top.
 
 ### [MapZone N] and [MapNote N]

@@ -125,6 +125,9 @@ pub struct MisUnit {
     pub delay_min: i64,
     /// `DeleteOnLastWaypoint`.
     pub delete_on_last_waypoint: bool,
+    /// `DockedShip`: a ship moored at its berth (it stays there, `documentation/simulation/ai.md`,
+    /// "Docked ships").
+    pub docked: bool,
     /// `CrewRating` 0..4 (crew quality; Likely), [`DEFAULT_CREW_RATING`] if absent.
     pub crew_rating: i64,
     /// `Loadout`: the name of an equipment loadout of the unit's class (aircraft: a cfg
@@ -521,6 +524,7 @@ fn parse_unit(s: &Section) -> MisUnit {
         speed_kn: s.float_or("Speed", 0.0),
         delay_min: s.int_or("DelayMin", 0),
         delete_on_last_waypoint: s.get_bool("DeleteOnLastWaypoint").unwrap_or(false),
+        docked: s.get_bool("DockedShip").unwrap_or(false),
         crew_rating: s.int_or("CrewRating", DEFAULT_CREW_RATING),
         loadout: s
             .get("Loadout")

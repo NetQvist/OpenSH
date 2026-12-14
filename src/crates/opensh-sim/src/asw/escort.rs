@@ -271,6 +271,7 @@ fn is_escort(state: &SimState, i: usize) -> bool {
     let info = &state.units[i];
     info.alive
         && !info.player
+        && !info.docked
         && info.kind == UnitKind::Ship
         && (!state.asw.rows[i].launchers.is_empty()
             || state.sensors.acoustic.sonar_set(UnitId(i as u32)).is_some())

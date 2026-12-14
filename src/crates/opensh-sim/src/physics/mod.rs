@@ -35,7 +35,7 @@ use crate::crew::{self, System};
 use crate::damage::BoatSystem;
 use crate::event::{SimEvent, SimEventKind};
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
-use crate::time::DT;
+use crate::time::{DT, Tick};
 use crate::tuning::SnorkelLimit;
 
 pub use handling::{Handling, Machinery};
@@ -493,7 +493,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     carry_out_orders(state, events);
     heavy_weather::update(state);
     let sea = WaveSea::new(state);
-    let clock = waves::SeaClock::new(&state.sea, state.tick);
+    let tick = state.tick;
+    // The hulls due a sample of the sea are sampled after the loop, side by side.
+    let mut scratch = std::mem::take(&mut state.scratch.waves);
+    scratch.due.clear();
     for i in 0..state.units.len() {
         let info = &state.units[i];
         if !info.alive || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft) {
@@ -523,7 +526,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 } else {
                     sea.mode(body, player, scale)
                 };
-                row.waves.step(i as u32, state.tick, body, mode, &clock);
+                ride_waves(row, i, tick, mode, &mut scratch.due);
             }
             ClassParams::Submarine(p) => {
                 let hurt = if SubmarineParams::surfaced(body) {
@@ -540,7 +543,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 } else {
                     sea.mode_submarine(p, body, player, scale)
                 };
-                row.waves.step(i as u32, state.tick, body, mode, &clock);
+                ride_waves(row, i, tick, mode, &mut scratch.due);
                 if row.depth_pending && depth_reached(p, row, body) {
                     row.depth_pending = false;
                     if player {
@@ -555,6 +558,85 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             }
             ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => {}
         }
+    }
+    sample_waves(state, &mut scratch);
+    state.scratch.waves = scratch;
+}
+
+/// The physics' per-tick buffers (`crate::scratch`): the hulls due a sample of the sea.
+#[derive(Debug, Default)]
+pub(crate) struct WaveScratch {
+    /// (unit index, its ride, the detailed surface) of each hull due a sample, in unit
+    /// order.
+    due: Vec<(usize, waves::Mode, bool)>,
+    /// Their samples, in the same order.
+    samples: Vec<Option<waves::Excitation>>,
+    /// The hulls sampled from one surface: (place in `due`, stations).
+    hulls: Vec<(usize, waves::Stations)>,
+    /// Their stations' points and the surface there.
+    points: Vec<glam::DVec2>,
+    heights: Vec<(f32, glam::Vec2)>,
+}
+
+/// The waves' tick of the hull of `row` (unit index `i`), or its place in `due` when it
+/// is due a sample of the sea (taken by [`sample_waves`]).
+fn ride_waves(
+    row: &mut Row,
+    i: usize,
+    tick: Tick,
+    mode: waves::Mode,
+    due: &mut Vec<(usize, waves::Mode, bool)>,
+) {
+    match row.waves.sample_due(i as u32, tick, mode) {
+        Some(fine) => due.push((i, mode, fine)),
+        None => row.waves.step(tick, mode, None),
+    }
+}
+
+/// Takes the samples of the sea the hulls in `scratch.due` are due (one evaluation of each
+/// surface for all; the stations of several hulls through the components together,
+/// [`waves::sample_stations`]) and steps their waves. Each sample is to the bit what a
+/// sample of its hull alone gives.
+fn sample_waves(state: &mut SimState, scratch: &mut WaveScratch) {
+    let WaveScratch {
+        due,
+        samples,
+        hulls,
+        points,
+        heights,
+    } = scratch;
+    if due.is_empty() {
+        return;
+    }
+    let tick = state.tick;
+    let clock = waves::SeaClock::new(
+        &state.sea,
+        tick,
+        due.iter().any(|d| !d.2),
+        due.iter().any(|d| d.2),
+    );
+    samples.clear();
+    samples.resize(due.len(), None);
+    let (rows, bodies) = (&state.physics.rows, &state.bodies);
+    for fine in [false, true] {
+        let Some(at) = clock.get(fine) else {
+            continue;
+        };
+        hulls.clear();
+        hulls.extend(due.iter().enumerate().filter_map(|(j, &(i, mode, f))| {
+            (f == fine)
+                .then(|| rows[i].waves.stations(&bodies[i], mode))
+                .flatten()
+                .map(|st| (j, st))
+        }));
+        waves::sample_stations(at, fine, hulls.iter().map(|h| h.1), points, heights);
+        for (k, (j, st)) in hulls.iter().enumerate() {
+            let h = &heights[3 * k..3 * k + 3];
+            samples[*j] = Some(st.excitation([h[0], h[1], h[2]]));
+        }
+    }
+    for (&(i, mode, _), sample) in due.iter().zip(samples.iter()) {
+        state.physics.rows[i].waves.step(tick, mode, *sample);
     }
 }
 

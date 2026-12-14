@@ -157,8 +157,6 @@ pub struct WorldRun {
     ai_torpedoes: Vec<AiTorpedo>,
     /// Ships an AI torpedo struck, and the boat (not the player's kills).
     struck: Vec<(UnitId, UnitId)>,
-    /// Struck ships not yet passed to the career.
-    struck_new: Vec<UnitId>,
     /// Each AI boat's last shot (simulation seconds).
     last_shot: HashMap<UnitId, f64>,
     /// The fog level at the boat at the last update ([`fog_level`]).
@@ -229,7 +227,6 @@ impl WorldRun {
             pack_spawned: Vec::new(),
             ai_torpedoes: Vec::new(),
             struck: Vec::new(),
-            struck_new: Vec::new(),
             last_shot: HashMap::new(),
             fog: 0,
             detected: false,
@@ -257,11 +254,6 @@ impl WorldRun {
     /// The friendly boats of the last report scan.
     pub fn friends(&self) -> &[FriendlyBoat] {
         &self.friends
-    }
-
-    /// Ships an AI torpedo struck since the last call (the career does not count them).
-    pub fn take_struck(&mut self) -> Vec<UnitId> {
-        std::mem::take(&mut self.struck_new)
     }
 
     fn class_tonnage(&mut self, vfs: &Vfs, catalog: &UnitCatalog, class: &str) -> f64 {
@@ -555,7 +547,6 @@ impl WorldRun {
                 let id = UnitId(i as u32);
                 self.struck.retain(|(s, _)| *s != id);
                 self.struck.push((id, r.boat));
-                self.struck_new.push(id);
             }
         }
     }

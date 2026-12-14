@@ -48,6 +48,16 @@
   NbDaysInBase`, `[SUBMARINE<n>]` and `[SUBMARINE_AMMO<n>]` (the torpedo load by year).
 - `career::PatrolTracker` runs the objectives: "Reach grid X", then "Patrol grid X for 24
   hours" (time inside the square), then the return to base. It also records the kills.
+- **Kills** (`CareerRun::count_kills`, every check): a ship or boat that died is the
+  player's kill only when the player's torpedo, shell (deck or anti-aircraft gun) or hull
+  hit it before (`CareerRun::note_hits` reads every tick's events into
+  `opensh_sim::credit::PlayerCredit`; saved with the run, `credit_hit`/`credit_weapon`).
+  A ship sinking later from the player's damage (fire, flooding) counts; groundings, mines,
+  collisions among other ships and other boats' torpedoes do not, own-side ships included.
+  Shared kills: any hit of the player's credits the whole sinking *(ours: the data has no
+  rule; `simulation/missions.md`, Credit)*. An own-side ship the player hit keeps the data's
+  deduction (Renown accounting). The patrol report, the patrol log and the headquarters'
+  replies list only these kills.
   It stays separate from the single missions' script (`simulation/missions.md`, "Mission script"):
   its goals are grid squares and campaign time, not a mission file's zones and triggers, and
   the campaign has no mission script.

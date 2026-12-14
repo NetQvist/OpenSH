@@ -55,6 +55,7 @@ mod broad;
 pub mod collision;
 pub mod command;
 pub mod convoy;
+pub mod credit;
 pub mod crew;
 pub mod damage;
 pub mod data;

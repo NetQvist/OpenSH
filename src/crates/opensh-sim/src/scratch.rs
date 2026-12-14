@@ -8,7 +8,10 @@
 //! them back at the end of its step, keeping their capacity.
 
 use crate::command::Order;
-use crate::{ai, air, asw, avoid, collision, convoy, damage, guns, sensors, supplies, weapons};
+use crate::{
+    ai, air, asw, avoid, collision, convoy, damage, guns, hazards, physics, sensors, supplies,
+    weapons,
+};
 
 /// The per-tick buffers of every system.
 #[derive(Default)]
@@ -35,6 +38,10 @@ pub(crate) struct Scratch {
     pub(crate) collision: collision::CollisionScratch,
     /// The tick's explosions and hits (`damage::update`).
     pub(crate) damage: damage::HitScratch,
+    /// The hulls due a sample of the sea (`physics::update`).
+    pub(crate) waves: physics::WaveScratch,
+    /// The hulls and the fields near them (`hazards::update`).
+    pub(crate) hazards: hazards::HazardScratch,
     /// The escorts' fixes, alarms, patterns, charges and radar echoes (`asw`).
     pub(crate) asw: asw::AswScratch,
     /// The aircraft's radar echoes (`air::update`).

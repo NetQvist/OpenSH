@@ -49,7 +49,15 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   nothing. A boat is threatened by any field not of its side (an unknown owner's too); a
   ship only by a field of a known other side (`FieldOwner::threatens_ship`, *guess*: a
   side's shipping keeps to the swept channels and opened gates of its and its friends'
-  fields, and the data's harbour traffic is not held at nets of unknown observer). No
+  fields, and the data's harbour traffic is not held at nets of unknown observer). The
+  owner is the data's: the OAE fields that sank boats leaving Brest in the soak (`Minefield#23`
+  from January 1942 and `#26` from May 1943: a 5 km wide arc about 100 km west of Brest from
+  49.05N to 47.17N, density 10 / 15, mines 4–15 m deep) are `Side=1`, `Origin=British`, so
+  Allied and live for Axis boats (test `real_hazards_brest_fields_by_owner`); the German
+  fields of the harbour approach (`Side=2`) leave Axis boats alone. Read as above, crossing
+  that arc surfaced meets about three mines (a 10 m swath through 5 km: 125 squares, 10 %
+  mined, a quarter of the band within the surfaced keel's reach); a boat with its tower top
+  below 17 m passes under. No
   detection: no report, no sound contact, not on the map; the crew learns of a
   mine when it goes off.
 - *Nets*: the panels (87.4 m each, from `AntiSubNet.dat`) hang from the net's `Height`
@@ -61,6 +69,15 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   and, from 50 kJ, a contact hit of `NET_DAMAGE_SHARE` (10 %) of the collision rule's charge
   for that energy (`damage::collision_hit`; *guess*: no damage record for a net in any
   set). Under the net's bottom it passes; the gap between two nets is open water.
+- *Cost*: the campaigns hold hundreds of fields (stock 122, OAE 450–470, GWX 520–540 in
+  a patrol), so a hull is not tested against each. Each tick the fields' bounds are taken
+  once and the broad phase (`crate::broad::SweepIndex` over the hulls' centres) pairs each
+  field with the hulls within the largest hull's reach of its bounds; mines and nets then
+  test only those fields, in field order, with the exact tests above (after a net has
+  pushed a hull, every later field). `SimState::set_brute_force_pairs` pairs every hull
+  with every field: test `the_fields_near_each_hull_are_those_a_test_of_every_field_finds`
+  compares the two tick by tick. Hazards in the OAE soak's harbour hour (84 units): 0.14–0.20
+  → 0.03 ms a tick (`documentation/simulation/core.md`, "Performance").
 - *Survivors* (`survivors()`; `hazards::data`): only when the data has the lifeboat models
   (`HazardConfig::survivors`, OAE and GWX; stock has none, observed). A ship that sinks
   puts out the lifeboats its `.val` names (*data*: one `Lifeboat<size>` node creating a

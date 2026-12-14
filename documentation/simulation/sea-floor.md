@@ -44,6 +44,11 @@ Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics
   `POUND_SHARE`, *tuning* to the recorded beaching at 10 kn: lost 130-140 s after the
   impact; ours 88 % after the impact, 10 % at 110 s where the record read 27 %, lost at
   141 s). Test `real_handling_response_sea_floor`.
+- *AI ships* ground and take damage by the same rule as the boat (a ship's keel on the
+  floor is a hard contact; *ours*: nothing in the data or the observations exempts them).
+  They keep off the banks instead: docked ships stay at their berths and every AI ship
+  steers clear of water shallower than its keel (`simulation/ai.md`, "Docked ships" and
+  "Collision avoidance", Shoals).
 - *Exempt*: a unit already below the floor at its first sample (a ship in a harbour the 1 km
   relief makes too shallow, units present when the source is set) ignores the floor until
   it has once been clear of it.

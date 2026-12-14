@@ -29,7 +29,7 @@ use opensh_core::coords::{GeoPos, WorldPos};
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::mission::mis::{DEFAULT_CREW_RATING, MisFile, MisHeader, MisUnit};
 use opensh_sim::mission::{self, SLICE_WEATHER, Scenario};
-use opensh_sim::{SimState, UnitId};
+use opensh_sim::{SimEvent, SimState, UnitId};
 use opensh_vfs::Vfs;
 
 /// Simulation seconds between two streaming updates (one game minute; our choice).
@@ -142,10 +142,11 @@ impl PatrolStreamer {
             .map(|(n, ids)| (n.as_str(), ids.as_slice()))
     }
 
-    /// Call after every tick: follows the other boats' torpedoes, runs a streaming update
-    /// when one is due, takes the interface's requests, then the career check. True when a
-    /// headquarters radio message came in.
-    pub fn after_tick(&mut self, state: &mut SimState) -> bool {
+    /// Call after every tick with the tick's `events`: follows the other boats'
+    /// torpedoes, runs a streaming update when one is due, takes the interface's requests,
+    /// notes the player's hits, then the career check. True when a headquarters radio
+    /// message came in.
+    pub fn after_tick(&mut self, state: &mut SimState, events: &[SimEvent]) -> bool {
         self.world.track_torpedoes(state);
         if state.tick.seconds() >= self.next_update {
             self.update(state);
@@ -175,10 +176,9 @@ impl PatrolStreamer {
                 }
             }
         }
-        let struck = self.world.take_struck();
         let mut radio = false;
         if let Some(run) = self.career.as_mut() {
-            run.not_ours(&struck);
+            run.note_hits(state, events);
             run.set_port(self.world.port(), self.world.port_foreign());
             radio = run
                 .after_tick(state, self.start.time, &self.vfs, &self.catalog)

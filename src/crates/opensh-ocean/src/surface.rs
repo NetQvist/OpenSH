@@ -335,6 +335,71 @@ impl SurfaceAt<'_> {
         self.height_slope4(reference)
     }
 
+    /// [`SurfaceAt::height_slope4`] of `G` groups of four points in one pass over the
+    /// components: every lane gives to the bit what `height_slope4` gives for its point
+    /// (the same operations per lane), while each component is read once for all groups.
+    pub fn height_slope4xg<const G: usize>(
+        &self,
+        points: [[DVec2; 4]; G],
+    ) -> [[(f32, Vec2); 4]; G] {
+        let uv = points.map(|p| self.turns4(p));
+        let (mut h, mut gx, mut gz) = ([Vec4::ZERO; G], [Vec4::ZERO; G], [Vec4::ZERO; G]);
+        for (c, a) in self.sampler.components.iter().zip(&self.amps) {
+            let ci = usize::from(c.cascade);
+            for g in 0..G {
+                let (u, v) = (&uv[g].0, &uv[g].1);
+                let (s, co) = sincos_turns4(u[ci] * c.mx + v[ci] * c.mz);
+                let wr = co * a.re - s * a.im;
+                let wi = s * a.re + co * a.im;
+                h[g] += wr;
+                gx[g] -= wi * c.kx;
+                gz[g] -= wi * c.kz;
+            }
+        }
+        std::array::from_fn(|g| {
+            let (h, gx, gz) = (h[g].to_array(), gx[g].to_array(), gz[g].to_array());
+            [0, 1, 2, 3].map(|k| (h[k], Vec2::new(gx[k], gz[k])))
+        })
+    }
+
+    /// [`SurfaceAt::displacement4`] of `G` groups of four points in one pass over the
+    /// components (to the bit, as [`SurfaceAt::height_slope4xg`]).
+    pub fn displacement4xg<const G: usize>(&self, points: [[DVec2; 4]; G]) -> [[Vec2; 4]; G] {
+        let uv = points.map(|p| self.turns4(p));
+        let (mut dx, mut dz) = ([Vec4::ZERO; G], [Vec4::ZERO; G]);
+        for (c, a) in self.sampler.components.iter().zip(&self.amps) {
+            let ci = usize::from(c.cascade);
+            for g in 0..G {
+                let (u, v) = (&uv[g].0, &uv[g].1);
+                let (s, co) = sincos_turns4(u[ci] * c.mx + v[ci] * c.mz);
+                let wi = (s * a.re + co * a.im) / c.k;
+                dx[g] -= wi * c.kx;
+                dz[g] -= wi * c.kz;
+            }
+        }
+        let lambda = self.sampler.choppiness;
+        std::array::from_fn(|g| {
+            let (dx, dz) = ((dx[g] * lambda).to_array(), (dz[g] * lambda).to_array());
+            [0, 1, 2, 3].map(|k| Vec2::new(dx[k], dz[k]))
+        })
+    }
+
+    /// [`SurfaceAt::height_slope4_drawn`] of `G` groups of four world points in one pass
+    /// over the components per step (to the bit, as [`SurfaceAt::height_slope4xg`]).
+    pub fn height_slope4xg_drawn<const G: usize>(
+        &self,
+        points: [[DVec2; 4]; G],
+        iterations: usize,
+    ) -> [[(f32, Vec2); 4]; G] {
+        let mut reference = points;
+        for _ in 0..iterations {
+            let d = self.displacement4xg(reference);
+            reference =
+                std::array::from_fn(|g| [0, 1, 2, 3].map(|k| points[g][k] - d[g][k].as_dvec2()));
+        }
+        self.height_slope4xg(reference)
+    }
+
     /// [`SurfaceAt::height_slope4`] of the wave motion `depth` metres below mean sea level:
     /// each component scaled by its orbital decay `exp(−max(k, floor)·depth)` (linear deep
     /// water waves; `floor` (1/m) is a smallest decay rate, 0 for the physical one). The
@@ -454,6 +519,25 @@ mod tests {
             assert!((drawn[k].0 - h).abs() < 1e-3, "{} {h}", drawn[k].0);
         }
         assert_eq!(at.height_slope4_drawn(points, 0), at.height_slope4(points));
+    }
+
+    #[test]
+    fn grouped_lanes_match_four_lanes_to_the_bit() {
+        let field = WaveField::new(OceanParams::new(SeaState::wind(15.0, DVec2::X)), 5).unwrap();
+        let sampler = SurfaceSampler::new(&field, SamplerBudget::default());
+        let at = sampler.at(12.25);
+        let a = [0.0, 13.0, 77.0, 300.0].map(|x| DVec2::new(x, 0.5 * x - 20.0));
+        let b = [-9.5, 1e5, 3.25, -4e4].map(|x| DVec2::new(0.3 * x + 7.0, x));
+        let bits =
+            |v: [(f32, Vec2); 4]| v.map(|(h, s)| (h.to_bits(), s.x.to_bits(), s.y.to_bits()));
+        for iterations in [0, 2] {
+            let [ga, gb] = at.height_slope4xg_drawn([a, b], iterations);
+            assert_eq!(bits(ga), bits(at.height_slope4_drawn(a, iterations)));
+            assert_eq!(bits(gb), bits(at.height_slope4_drawn(b, iterations)));
+        }
+        let [da, db] = at.displacement4xg([a, b]);
+        assert_eq!(da, at.displacement4(a));
+        assert_eq!(db, at.displacement4(b));
     }
 
     #[test]

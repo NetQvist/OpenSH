@@ -147,6 +147,9 @@ pub struct UnitInfo {
     pub loadout: Option<String>,
     /// The mission's `CargoInt` (0 freight, 1 ammunition, 2 oil), if any (`fire`).
     pub cargo: Option<i64>,
+    /// Moored at its berth (the mission's `DockedShip`, a ship or a boat): it stays there,
+    /// stopped, alerted or not (`documentation/simulation/ai.md`, "Docked ships").
+    pub docked: bool,
 }
 
 /// Kinematic state: what physics writes and everything else reads.
@@ -369,7 +372,7 @@ impl SimState {
         self.player_index = self.find_player();
     }
 
-    /// Makes every pairwise query (sensors, collisions, avoidance) test every pair
+    /// Makes every pairwise query (sensors, collisions, avoidance, hazards) test every pair
     /// instead of using the spatial broad phase (`broad`). Same results, slower: the
     /// reference the broad phase is checked against in tests. Not saved; off in a clone.
     #[doc(hidden)]
@@ -407,6 +410,7 @@ impl SimState {
             removed: false,
             loadout: None,
             cargo: None,
+            docked: false,
         });
         if player {
             self.refresh_player();

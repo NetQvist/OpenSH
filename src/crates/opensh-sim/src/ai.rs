@@ -400,9 +400,10 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
     if torpedoes {
         evasions.extend((0..state.ai.rows.len()).map(|i| {
             let id = UnitId(i as u32);
-            (state.ai.rows[i].is_some() && state.units.get(i).is_some_and(|u| !u.player))
-                .then(|| evasion(state, id))
-                .flatten()
+            (state.ai.rows[i].is_some()
+                && state.units.get(i).is_some_and(|u| !u.player && !u.docked))
+            .then(|| evasion(state, id))
+            .flatten()
         }));
     }
     // Alerted unarmed merchants run: from the nearest hostile boat they hold in sight,
@@ -466,7 +467,9 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         // An alerted merchant runs at flank speed (its course stays the route's).
         let flank = match classes.get(info.class.0 as usize).map(|c| &c.params) {
             Some(ClassParams::Ship(p))
-                if p.is_merchant() && ai.alerted.get(index).is_some_and(Option::is_some) =>
+                if p.is_merchant()
+                    && !info.docked
+                    && ai.alerted.get(index).is_some_and(Option::is_some) =>
             {
                 Some(p.max_speed())
             }
@@ -494,7 +497,10 @@ fn runs_when_alerted(state: &SimState, id: UnitId) -> bool {
     let i = id.index();
     state.ai.alerted(id)
         && state.ai.rows.get(i).is_some_and(Option::is_some)
-        && state.units.get(i).is_some_and(|u| u.alive && !u.player)
+        && state
+            .units
+            .get(i)
+            .is_some_and(|u| u.alive && !u.player && !u.docked)
         && matches!(&state.class_of(id).params, ClassParams::Ship(p) if p.is_merchant())
         && !state.convoy.steers(id)
         && !state.asw.controls(id)

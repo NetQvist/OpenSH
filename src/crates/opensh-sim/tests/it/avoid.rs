@@ -141,3 +141,85 @@ fn convoy_with_weaving_escorts_runs_two_hours_without_collision() {
     // The convoy made way along its path (about 33 km in 2 h at 9 kt).
     assert!(lead.z < -25_000.0, "{lead}");
 }
+
+/// A destroyer-sized hull (the stand-in hull at Hunt-class length and speed).
+fn destroyer() -> UnitClass {
+    let mut class = asw::stand_in_escort_class();
+    if let ClassParams::Ship(p) = &mut class.params {
+        p.hull.length = 85.3;
+        p.hull.beam = 10.2;
+        p.mass = 1050.0e3;
+        p.propulsion.max_speed = 27.0 * KNOT;
+        p.propulsion.power = 19_000.0 * HP;
+    }
+    class
+}
+
+/// Two escorts close together both turn for a new datum 2 km off (the soak's stock 1943
+/// hunt): one sprinting from 9 kt, swinging across the other's bow, the other turning the
+/// same way at listening speed. They must not collide. Returns the closest centres (m) and
+/// the collisions.
+fn two_escorts_turn(gap: DVec3, a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> (f64, usize) {
+    let mut state = SimState::new(3);
+    let class = state.add_class(destroyer());
+    let spawn =
+        |state: &mut SimState, at: DVec3, (heading, speed, course, want): (f64, f64, f64, f64)| {
+            let id = state.spawn(
+                "escort",
+                UnitKind::Ship,
+                Side::Allies,
+                class,
+                false,
+                Body {
+                    position: at,
+                    heading: heading.to_radians(),
+                    speed,
+                    ..Body::default()
+                },
+            );
+            let c = course.to_radians();
+            let far = at + DVec3::new(c.sin(), 0.0, -c.cos()) * 30_000.0;
+            state
+                .ai
+                .set_route(id, Route::new(vec![Waypoint::new(far, want)], want));
+            id
+        };
+    let first = spawn(&mut state, DVec3::ZERO, a);
+    let second = spawn(&mut state, gap, b);
+    let mut events = Vec::new();
+    let mut closest = f64::INFINITY;
+    for _ in 0..20 * 180 {
+        step(&mut state, &[], &mut events);
+        let d = state.bodies[first.index()].position - state.bodies[second.index()].position;
+        closest = closest.min(d.with_y(0.0).length());
+    }
+    let hits = events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::Collision { .. }))
+        .count();
+    (closest, hits)
+}
+
+#[test]
+fn escorts_turning_together_keep_clear() {
+    // As in the soak: 390 m apart, the sprinter heading 8° at 9 kt for 252° at 27 kt, the
+    // other heading 48° at 15 kt for 238° at 5 kt; and variations of the gap.
+    let mut worst = f64::INFINITY;
+    for (gx, gz) in [
+        (-381.0, -99.0),
+        (-300.0, 0.0),
+        (-250.0, -150.0),
+        (-450.0, 50.0),
+        (-200.0, 100.0),
+    ] {
+        let (closest, hits) = two_escorts_turn(
+            DVec3::new(gx, 0.0, gz),
+            (8.0, 4.6, 252.0, 14.0),
+            (48.0, 7.6, 238.0, 2.64),
+        );
+        println!("gap ({gx}, {gz}): closest {closest:.0} m, {hits} collisions");
+        assert_eq!(hits, 0, "gap ({gx}, {gz})");
+        worst = worst.min(closest);
+    }
+    println!("closest of all {worst:.0} m");
+}

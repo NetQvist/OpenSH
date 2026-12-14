@@ -340,8 +340,7 @@ pub struct MissionScript {
     pub report: ScriptReport,
     start: Tick,
     dead: Vec<bool>,
-    hit_by_player: Vec<bool>,
-    player_weapon: Vec<bool>,
+    credit: crate::credit::PlayerCredit,
     player: Option<UnitId>,
 }
 
@@ -686,8 +685,6 @@ fn run(s: &mut MissionScript, state: &mut SimState, events: &mut Vec<SimEvent>) 
         s.crew_start = Some(CrewCount::of(state, s.player));
     }
     s.dead.resize(n, false);
-    s.hit_by_player.resize(n, false);
-    s.player_weapon.resize(n, false);
 
     note_hits(s, state, events);
     note_deaths(s, state);
@@ -717,55 +714,15 @@ fn run(s: &mut MissionScript, state: &mut SimState, events: &mut Vec<SimEvent>) 
     settle_status(s, state, events);
 }
 
-/// The player's hits of this tick (events of the current tick, read back from the end).
+/// The player's hits of this tick (events of the current tick, read back from the end;
+/// `crate::credit`).
 fn note_hits(s: &mut MissionScript, state: &SimState, events: &[SimEvent]) {
     let Some(player) = s.player else {
         return;
     };
     let now = state.tick;
-    let mine = |s: &MissionScript, w: UnitId| {
-        w == player
-            || s.player_weapon.get(w.index()).copied().unwrap_or(false)
-            || state.weapons.run(w).is_some_and(|r| r.shooter == player)
-    };
-    let mut credit = Vec::new();
-    // Fired first (a torpedo fired and hitting in one tick is still the player's).
-    for e in events.iter().rev().take_while(|e| e.tick == now) {
-        if let SimEventKind::TorpedoFired {
-            shooter, torpedo, ..
-        } = e.kind
-            && shooter == player
-            && torpedo.index() < s.player_weapon.len()
-        {
-            s.player_weapon[torpedo.index()] = true;
-        }
-    }
-    for e in events.iter().rev().take_while(|e| e.tick == now) {
-        match e.kind {
-            SimEventKind::TorpedoHit {
-                torpedo, target, ..
-            }
-            | SimEventKind::TorpedoUnderKeel { torpedo, target }
-                if mine(s, torpedo) =>
-            {
-                credit.push(target);
-            }
-            SimEventKind::ShellHit {
-                shooter, target, ..
-            } if shooter == player => credit.push(target),
-            SimEventKind::AircraftDestroyed { unit, by: Some(by) } if by == player => {
-                credit.push(unit);
-            }
-            SimEventKind::Collision { a, b, .. } if a == player => credit.push(b),
-            SimEventKind::Collision { a, b, .. } if b == player => credit.push(a),
-            _ => {}
-        }
-    }
-    for u in credit {
-        if let Some(h) = s.hit_by_player.get_mut(u.index()) {
-            *h = true;
-        }
-    }
+    let first = events.len() - events.iter().rev().take_while(|e| e.tick == now).count();
+    s.credit.note(state, player, &events[first..]);
 }
 
 /// Every ship, boat or aircraft that is dead and was not counted yet (removed units —
@@ -799,7 +756,7 @@ fn note_deaths(s: &mut MissionScript, state: &SimState) {
             side: u.side,
             tonnage,
             tick: state.tick,
-            by_player: !u.player && s.hit_by_player[i],
+            by_player: !u.player && s.credit.hit(id),
         });
     }
 }

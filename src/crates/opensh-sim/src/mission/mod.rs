@@ -831,13 +831,15 @@ fn place_unit(
     {
         position.y = -p.depths.reference_depth(-unit.height).max(0.0);
     }
+    // A docked ship or boat lies stopped at its berth.
+    let docked = unit.docked && matches!(kind, UnitKind::Ship | UnitKind::Submarine);
     let body = Body {
         position,
         heading: unit
             .heading_deg
             .to_radians()
             .rem_euclid(std::f64::consts::TAU),
-        speed: unit.speed_kn * KNOT,
+        speed: if docked { 0.0 } else { unit.speed_kn * KNOT },
         ..Body::default()
     };
     let name = if unit.name.is_empty() {
@@ -848,6 +850,7 @@ fn place_unit(
     let id = state.spawn(name, kind, side_of(unit.side), class_id, player, body);
     state.units[id.index()].loadout = unit.loadout.clone();
     state.units[id.index()].cargo = unit.cargo_int;
+    state.units[id.index()].docked = docked;
     crate::asw::set_crew_rating(state, id, unit.crew_rating);
     id
 }
@@ -867,6 +870,12 @@ fn route_unit(
         state
             .air
             .set_route(id, air_route_from(unit, origin, unit.height));
+        return;
+    }
+    // A docked ship or boat stays at its berth: no route (the data's single waypoint a
+    // few hundred metres off at speed 0 marks its heading), stopped.
+    if state.units[id.index()].docked {
+        state.ai.set_route(id, Route::new(Vec::new(), 0.0));
         return;
     }
     let position = mission_frame_position(origin, unit.long, unit.lat, unit.height);

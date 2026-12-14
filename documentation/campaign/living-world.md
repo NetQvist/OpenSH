@@ -203,7 +203,7 @@ from a loaded tube whose gyro can bear, aimed with lead for the target's course 
 3 m (`opensh_sim::weapons::fire`; the sim has no AI torpedo attack of its own, so the game
 aims). Each AI torpedo is followed every tick; one that ends within 120 m of a ship struck it:
 that ship is the boat's kill when it sinks (radioed as "<boat>: <ship> sunk, T tons." only
-with `BoatKillReports`) and is never counted for the player (`CareerRun::not_ours`). The pack boats of an order whose attack is ordered and whose convoy is
+with `BoatKillReports`) and is the player's only if the player also hit it (`opensh_sim::credit`; careers.md, "Kills"). The pack boats of an order whose attack is ordered and whose convoy is
 in the bubble come into play 6 km from it, heading for it (`WorldRun::spawn_pack`, class from
 the last report scan). The AI torpedoes running and the ships they struck are not saved.
 
