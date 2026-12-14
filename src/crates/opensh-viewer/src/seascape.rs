@@ -265,6 +265,7 @@ impl SeaEffects {
                 beam: hull.beam,
                 length: hull.length,
                 kind: WakeKind::Hull,
+                hull_strip: None,
                 trail: &[],
             });
         }
@@ -545,6 +546,7 @@ impl SeaView {
                 tower: 0.0,
                 tower_height: (top - freeboard).clamp(0.0, 12.0),
                 seed: 3,
+                wash: 0.0,
             };
             renderer.set_hull_water(Some(&opensh_render::HullWaterFrame { hulls: &[hull] }));
             self.hull_water_set = true;

@@ -94,7 +94,7 @@ fn conditions_move_at_bounded_rates() {
     // Ten hours on: everything but the sea has arrived; the sea close behind.
     assert_eq!(c.wind_speed, 15.0);
     assert_eq!(c.cloud_cover, storm.cloud_cover);
-    assert!((c.fog_visibility_m - 500.0).abs() < 1e-6);
+    assert!((c.fog_visibility_m - visibility::fog_level_visibility(3)).abs() < 1e-6);
     assert!(c.sea_wind_speed > 12.0 && c.sea_wind_speed < 15.0, "{c:?}");
     // The wind needs (15 − 2) / 2 = 6.5 hours, the sea about three more time constants.
     let mut c = calm;

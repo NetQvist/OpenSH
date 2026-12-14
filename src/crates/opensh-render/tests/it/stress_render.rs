@@ -197,6 +197,7 @@ fn stress_render_effects_cost() {
             beam: 8.0 + (i % 3) as f32 * 3.0,
             length: 80.0 + (i % 4) as f32 * 20.0,
             kind: WakeKind::Hull,
+            hull_strip: None,
             trail: &[],
         })
         .collect();
@@ -306,6 +307,7 @@ fn stress_render_effects_cost() {
             tower: 0.0,
             tower_height: 0.0,
             seed: i as u32,
+            wash: 0.0,
         })
         .collect();
     r.set_hull_water(Some(&opensh_render::HullWaterFrame { hulls: &hulls }));

@@ -91,7 +91,8 @@ sun is the drawn sun; dusk) and `tests/it/sim_slice.rs` (a night start in the he
 `opensh_core::visibility` (Koschmieder: the distance at which a dark object keeps 2 % of
 its contrast), the one mapping the renderer draws its fog with
 (`opensh_render::Weather::effective_visibility_m` delegates to it). The fog level's
-visibility (`Fog` 0..3 = 20, 5, 1.5, 0.5 km *(guesses)*), rain or snow by `Precip` (heavy
+visibility (`Fog` 0..3 = 20, 12, 10, 2.1 km: level 0 a guess, level 1 observed in the
+original, levels 2 and 3 from the data's sea fog ends; `rendering/weather.md`), rain or snow by `Precip` (heavy
 rain 1.5 km, heavy snow 0.5 km *(guesses)*; snow in the Arctic sea type outside June to
 September) and wind spray (from 11 m/s, full at 25 m/s: 2.5 km *(guesses)*) add as
 extinctions. The mission loader sets it (`mission::weather_visibility`, the header's
@@ -105,7 +106,7 @@ the log takes the snapshot's `WeatherView::visibility_m` (`EventLog::observe`); 
 either way. The fog term of
 the range ("Sensors", Range) caps every observer by it (the data's fog weights are 1 or
 more in all three sets, so the cap is full): lookouts, AI ships and aircraft, periscopes
-both ways. Heavy fog (500 m) means a ship is sighted inside about 500 m and not at 700 m
+both ways. Heavy fog (2.1 km) means a ship is sighted at 1 km and not at 3 km
 (`tests/mission.rs::heavy_fog_limits_sighting_to_the_fog_range`). Not modelled: fog patches.
 
 ### Weather

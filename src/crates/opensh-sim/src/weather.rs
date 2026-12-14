@@ -62,8 +62,8 @@ pub const STORM_BREAK_WIND: f64 = STORM_WIND - 2.0;
 pub const WIND_RATE: f64 = 2.0 / 3600.0;
 /// How fast the wind veers or backs (degrees per second; 15° per hour). *Guess.*
 pub const HEADING_RATE: f64 = 15.0 / 3600.0;
-/// How fast fog forms or lifts: ln of the visibility per second (the whole range, 20 km to
-/// 500 m, in 30 minutes). *Guess.*
+/// How fast fog forms or lifts: ln of the visibility per second (a factor of 40 in 30
+/// minutes; the levels' whole range, 20 km to 2.1 km, in about 18). *Guess.*
 pub const FOG_RATE: f64 = 3.689 / 1800.0;
 /// How fast the cloud cover changes (share per second; half the sky per hour). *Guess.*
 pub const CLOUD_RATE: f64 = 0.5 / 3600.0;

@@ -140,9 +140,19 @@ Examples (stock, 2026-12-12): the Type VIIC's strip lasts `TotalWakeTime` 30 s (
 start half width 0.9 m), a destroyer's 60 s (30 quads, 2.1 m), a battleship's 120 s (40 quads,
 3.5 m); all three name `foam01..12.tga` as `LayerAnimation` and `GlobalTransparency` 0.01 → 0.5
 or 0.6. Reading (Likely, our note): the strip's life grows with the ship, so its length is
-speed × time; the transparency pair is a speed ramp in an unknown unit. OpenSH use: the
-renderer's strip time is fitted through these times (`documentation/rendering/effects.md`, "Wakes");
-the viewer reads the controller (`opensh-viewer` `wake_data.rs`) and passes all the foam frames it names.
+speed × time; the transparency pair is a speed ramp, Likely in shares of the class's flank
+speed (stock: merchants 0.01 or 0.1 → 0.27, warships 0.01 → 0.6, the boats and corvettes
+0.01 → 0.5; for the Type VIIC, 17 kn, full at 4.4 m/s, where the wakes observed at 5, 11 and
+15 kn put it; our reading, 2026-12-14, from 70 stock `.val`). The start half width grows with
+the beam, about `0.182 beam^0.877` (0.9 m at 6.2 m, 2.1 m at 11.3 m, 2.5 m at 19.5 m, 4.2 m at
+37 m). The wake texture `siaj_nave.tga` (128×512, alpha only): pointed at one end, full width
+(about 0.75–0.85 of the image) from about 0.2 of its length, its alpha about 0.5 on average
+to about 0.55 of the length, then fading to nothing by about 0.9 (decoded, 2026-12-14).
+OpenSH use: the game reads the strip of each ship and boat class (`opensh_app::wake_strip`,
+shared with the viewer) for its time, start width and opacity speeds; the renderer's band
+and trail widths, times and opacities follow them, and its strip time is fitted through
+these times where a hull has no strip (`documentation/rendering/effects.md`, "Wakes"); the
+viewer reads the controller (`opensh-viewer` `wake_data.rs`) and passes all the foam frames it names.
 
 The Type VIIC's strip in full (stock): `MaxWakeQuads` 20, `FollowShipDistance` −3,
 `FollowShipVTextureCoordinate` 0.3, start vertices at ±0.9 m across and 4.6 along,

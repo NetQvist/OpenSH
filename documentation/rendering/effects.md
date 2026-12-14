@@ -43,7 +43,8 @@ renderer.set_effects(Some(&EffectsFrame {
   `Bubbles` none: a torpedo's track starts at its launch). A spent torpedo's trail is given
   with `speed` 0 at the point where it ended (see the game mapping below).
 - `PointEffectKind`: `WaterColumn` (≈ 45 m × strength^(1/3)), `ShellSplash` (≈ 18 m),
-  `Explosion` (flash, fireball, black smoke); `strength` 1 = a torpedo warhead; `age` in
+  `Explosion` (flash, fireball, black smoke), `UnderwaterBlast`, `Dome`, `Flash` (no
+  particles: the white-out, below); `strength` 1 = a torpedo warhead; `age` in
   seconds; `duration()` says when it is over. Water effects start at `position.y` (the
   caller puts it on the sea surface).
 - `SmokeKind`: `Funnel` (a thin dark wisp, drifts), `Fire` (flames + black column); `velocity`
@@ -86,9 +87,31 @@ has none:
   a smoothstep of its own strength (wake foam also gets fainter, not only lacier, as it
   thins), so no straight patch edge and no stray white cracks where the foam strength is
   about zero (`gpu_wake_leaves_the_sea_ahead_of_the_stem_untouched`).
-- *Foam opacity vs speed* (`wake::foam_opacity`): linear from rest to full at 4.6 m/s (9 kn),
-  up to 1.25 at 7.6 m/s (the data's strips fade in linearly with speed, in a unit we cannot
-  tell; fitted to the 5/11/15 kn wakes observed in play: faint and short, white, brighter).
+- *The hull's wake strip from the data* (`Wake::hull_strip`, `HullStrip`; the game reads
+  it per ship and boat class from the model's `.val`, `ShipWake`, `opensh_app::wake_strip`,
+  `opensh::effects::hull_strips`, for the classes with units at the start; `None`: the
+  size rules below): its strip time (`TotalWakeTime`: stock merchants 120 s, destroyers
+  60 s, the boats 30 s), its start half width (`StartParameters`: 0.9 m for the Type VIIC,
+  1.7–2.1 m for destroyers, 2.5 m for a medium merchant, 4.2 m for battleships) and its
+  opacity speeds (`GlobalTransparency`) with the class's flank speed. A tower alone or a
+  periscope's feather does not take the boat's strip. The viewer passes none (the size
+  rules).
+- *Foam opacity vs speed* (`wake::hull_opacity`): with the data, linear between the
+  strip's `MinOpacitySpeed` and `FullOpacitySpeed` read as shares of the class's flank
+  speed (merchants full from 0.27, warships from 0.6, the boats from 0.5; our reading,
+  Likely: for the Type VIIC that is 4.4 m/s, where our fit to the observed wakes had put
+  full opacity), a quarter more towards flank; else `wake::foam_opacity`: linear from rest
+  to full at 4.6 m/s (9 kn), up to 1.25 at 7.6 m/s (fitted to the 5/11/15 kn wakes
+  observed in play: faint and short, white, brighter).
+- *The band's width per ship* (`wake::skirt_width`, `WakeUniforms::skirt`): metres out
+  from the waterline at full width, `6 · s₀ · (0.2 + 0.8 r²)` with `s₀` the strip's start
+  half width (without data `0.182 beam^0.877`, the power law through the Type VIIC and the
+  battleships) and `r` the opacity (at most 1): 5.4 m (0.87 beam) for the boat at flank,
+  15 m (0.77 beam) for the merchant at 8 kn, 12.6 m (1.1 beam) for the destroyer at 25 kn,
+  a smaller share of the beam on big ships, a thin rim at 5 kn (*our fit*, `SKIRT_PER_START`:
+  observed in the original stock game in a calm sea at noon, the boat at 17 kn, a merchant
+  at 8 kn and a destroyer at 25 kn, a dense white band beside the whole hull from the stem
+  and a broad white trail; `notes/observed/presentation/wake.md`, "Calm sea at noon").
 - *Hull foam* (bow wave, side band, stern; `sample_wakes`): a foam density in the hull's
   frame (`x` behind the stem, `y` across, `hb(x)` the waterline half breadth: a fine entry
   over 0.15 L, narrower at the stern), scaled by the foam opacity and by the speed share
@@ -103,14 +126,17 @@ has none:
     0.06 x` m), breaking into a wider tail of patches inside it, decaying over
     `(0.05 + 0.4 s) L`: a V of broken foam opening behind the bow at flank, as real ships
     show (photographs of ships under way; the arms' form after Kelvin), short at slow speed;
-  - a band hugging the sides, `(min(beam, 9 m)·(0.05 + 0.3 s)·(0.55 + 0.45 shoulder +
-    0.75 quarter) + 0.25 m)·(0.4 + 1.2 n_L)` wide (`shoulder` a bump at 0.12 L, `quarter`
-    rising from 0.55 to 0.85 L, `n_L` the large patches below): narrow amidships, thickest
-    at the bow shoulders and along the quarter (the quarter wave breaking), its width
-    wandering with the patches and its edge ragged with the streaks and the foam texture;
-    a narrow core against the hull (`r < 0.15` of its width) only modulated by the streaks,
-    farther out (and inside the waterline, where a model narrower than the given beam
-    shows the water) cut into patches;
+  - the band hugging the sides (the skirt), `(w_s·g·(1 + 0.15 shoulder + 0.1 quarter) +
+    0.3 m)·(0.75 + 0.5 n_L)` wide (`w_s` the band's width per ship above, `g = 0.15 + 0.85
+    smoothstep(0, 0.35 L, x)`: narrow at the stem, full from about a third of the length,
+    as the data's wake texture `siaj_nave` is a plume pointed at the bow; `shoulder` a bump
+    at 0.12 L, `quarter` rising from 0.55 to 0.85 L, `n_L` the large patches below), its
+    density `1 − smoothstep(0.3, 1, r)` of the relative distance `r` (0.75 at the hull, a
+    little more at the shoulders and the quarter), its width wandering with the patches and
+    its edge ragged with the streaks and the foam texture; dense against the hull (only
+    modulated by the streaks), its outer part (`r` from 0.45) and the inside of the
+    waterline (where a model narrower than the given beam shows the water) cut into
+    patches;
   - the stern's churn: the trail (below) from the stern on.
 
   The breakup is world-anchored noise in the flow's frame at three scales: large patches
@@ -159,6 +185,14 @@ has none:
   the band along a hull vanished seen from near the water (observed in the original stock
   game at 16–17 kn, the white beside the hull reads brighter than the silvery water,
   `notes/observed/presentation/wake.md`).
+- *Calm water beside the hull* (`slick`): out to about a beam and a half past the band
+  (`1 − smoothstep(w_s + 0.5 beam, w_s + 1.5 beam + 4 m, off)`, from the stem to 1.3 L,
+  from 0.5 to 3 m/s) and along the trail (`min(4 × intensity, 1)`) the short ripples are
+  damped: `WAKE_CALM_DAMP` 0.7 of the smallest cascade's slopes and slope variance (the
+  long waves unchanged) and 0.6 of the micro roughness, so the water there is smoother and
+  mirrors the sky more evenly (observed in the original stock game at 16–17 kn, overcast:
+  the water beside the hull silvery with the reflected sky; *our fit*). The hull itself is
+  not reflected (no object reflections yet, `ocean.md`).
 - *Foam in shadow*: wake foam gets at least 55 % of the sun where a hull shadows it (a thick
   scattering layer lit through the bright water round it); fully shadowed, the hull's
   shadow read as a band of dark water between hull and foam (observed in the same play: the foam along the
@@ -173,13 +207,16 @@ has none:
   (observed in the original stock game, `notes/observed/presentation/wake.md`, "Hard
   turns at flank"). A surface hull's white strip lasts `T = 30 s·(L/67 m)^1.3` (15–180 s;
   through the data's strip times 30 s for the 67 m boat, 60 s for a 115 m destroyer, 120 s
-  for a 190 m battleship), so its length is speed × T: about one hull length at 5 kn, three
-  at 15 kn. Half width `0.5 beam + min(beam, 9 m)·(0.3 + 0.4 (1 − e^(−a/0.5T)) + 0.6
-  max(a/T − 1, 0)) + w_sweep` (about 1.6 beams wide at the stern, as wide as the band of
-  foam along the hull there, barely spreading while white: observed in the original at
-  16–17 kn, the band runs on past the stern into a trail about as wide as the band, about a
-  beam wide on a straight run; it was 2.4 beams, which with the band drew a rectangle; the
-  pale band spreading by 0.6 beam each side per strip time; `w_sweep` below);
+  for a 190 m battleship; the data's own time where the hull has its strip,
+  `wake::hull_strip_time`), so its length is speed × T: about one hull length at 5 kn,
+  three at 15 kn for the boat, four for a merchant at 8 kn. Half width `(0.5 beam +
+  w_s·k(U))·(1 + 0.3 (1 − e^(−a/0.5T))) + 3 s₀ max(a/T − 1, 0) + w_sweep`
+  (`wake::trail_half_width`; `w_s` the band's width at the speed there, `k(U) = (U / 4.1
+  m/s)^0.45` within 0.7 … 1.8, `wake::trail_spread`: as wide as the band at the stern at
+  8 kn, about 1.4 times as wide for the boat at 17 kn and 1.7 for the destroyer at 25 kn,
+  *our fit* to the calm-sea views of the original measured beside our renders; widening by
+  30 % over its white life; the pale band spreading three start widths each side per strip
+  time; `w_sweep` below);
   history samples not astern of the hull's centre now (a frame between two simulation steps
   given the newer position) are skipped, so the strip never starts beside the hull or ahead
   of the bow (`trail_never_starts_ahead_of_the_stern`); the turbulent wake, densest along
@@ -188,13 +225,14 @@ has none:
   pattern and large patches along the trail, cells ≈ 32 m × 6 m), its outer part
   (`smoothstep(0.15, 0.75, r)`) dropping out in patches and between streaks (`1.4
   smoothstep(0.25, 0.7, 0.6 n_L + 0.4 s)`); foam `min(intensity·mix((0.3 + 0.8 s)(0.35 +
-  1.2 n_L), 1, smoothstep(1.1, 1.25, intensity)), 1.2)` with `s` the streak noise stretched
+  1.2 n_L), 1, smoothstep(1.0, 1.4, intensity)), 1.2)·0.85` with `s` the streak noise stretched
   along the trail (cells ≈ 16 m × 1.6 m) and `n_L` the large patches: solid only right
   behind the stern at flank, thicker and thinner in places beyond; drawn as cut foam (`WakeSample::streaky`, below); intensity
-  `opacity·max((1 − a/T)^1.5, 0.5·share(κ)·(1 − smoothstep(2T, 6T, a)))`: white and
-  brightest at the stern, half of the white gone by `T/2` and most by `3T/4` (white for
-  about two hull lengths at flank, breaking into patches beyond, the observed
-  screenshots; `^2.5` left it short and plain), then a pale band (sub-grid ripple variance × (1 − 0.6
+  `opacity·max(1 − smoothstep(0.15 T, 0.85 T, a), 0.5·share(κ)·(1 − smoothstep(2T, 6T,
+  a)))`: full over the first sixth of the strip time, half gone by `T/2`, nearly all by
+  `0.85 T` (the data's wake texture: full alpha over its first part, fading over the rest;
+  observed in a calm sea, the trail solid near the ship, grey and broken far back;
+  `(1 − a/T)^1.5` thinned it within a hull length), then a pale band (sub-grid ripple variance × (1 − 0.6
   slick), so the sun glitter shows it) that holds for about a minute and is gone by `6T`
   (3 min for the boat; *our fit* to the observed old arcs). `share(κ) = 0.2 + 0.8
   smoothstep(0.0008, 0.0033, κ)` of the path's curvature κ (rad/m, mean over a hull
@@ -294,13 +332,36 @@ has none:
 
 **Particles** (CPU-built billboards, `effects` pass after the forward pass, before exposure
 and bloom; at most 16,384, nearest kept; sorted back to front):
-- Water column: ballistic spray (heights 0.3–1 × H, slower fall for drag; opaque and the
-  white of the data's torpedo explosion spray, 226, 233, 233; 80 × strength^0.66 drops, a
-  dense sheet for a torpedo), mist from the collapsing column drifting with the wind, a
-  base-surge ring; strength ≥ 1 (a torpedo) also a white additive flash at its foot for
-  0.8 s (the data's `$Splash_water` life; brightness 30, *our fit*). Explosion: a 0.25 s additive
-  flash (radiance 400), a fireball cooling from white-yellow to dark red (radiance ≈ 80 → 0)
-  and rising black smoke lit from below while young; strength ≥ 0.5 also throws 5 × ∛strength
+- Water column (below strength 1: shells, charges, crashes): ballistic spray (heights
+  0.3–1 × H, slower fall for drag; opaque and the white of the data's torpedo explosion
+  spray, 226, 233, 233), mist from the collapsing column drifting with the wind, a
+  base-surge ring.
+- *White curtain* (a torpedo's column, strength ≥ 1; `particles::curtain`): a wall of
+  white water standing from the sea to its top as one sheet, 80 × strength^0.66 puffs, half
+  a solid white body in the lower 55 % (soft puffs) and half streaks of falling water over
+  the whole height (droplet streaks stretched along the fall line). Each puff has its place
+  in the wall (a height share and a side offset growing with the height: a fan flaring to
+  `CURTAIN_FLARE` 0.22 × H each side at the top) and rises to it as
+  `1 − e^(−t/(0.4 s·(0.5 + 0.7 u)))`; the wall stands until `CURTAIN_HOLD` 1.7 s (+0–0.4 s),
+  then sags (0.45 g) and thins out by `CURTAIN_GONE` 3.2 s (+0–0.3 s), and its mist comes
+  as it falls (from 1.7 s, low, drifting, about 10 s). Lit as a wall of white water, from
+  all round: albedo 1.55–1.6 (`CURTAIN_WHITE`), no self-shadow. A white additive flash at
+  its foot for 0.8 s (the data's `$Splash_water` life; brightness 30, 0.35 H wide). *Our
+  fit* to the hits observed in the original stock game (`notes/observed/combat/sinking.md`,
+  "White curtain"): low at the hit, a fan above the masts 2 s later, a white wall about
+  60 m wide hiding the hull's side at 560 m (233 in sRGB, about the data's spray colour),
+  gone 3–4 s after the hit with a low grey haze left. The game's hit is three curtains
+  along the hull (`IMPACT_COLUMN` 2.5, about 61 m, and two of 1.5 at ±14 m). Was a
+  ballistic column (the drops reaching 61 m in 3.5 s and falling until 8 s), which read
+  as grey cloud puffs with the hull showing through.
+- Explosion: a 0.25 s additive flash (radiance 400); the *orange ball*: 24 puffs over
+  `FIREBALL_RADIUS` 6 m × ∛strength, a white core cooling within 0.15 s, then orange
+  (heat `0.5 e^(−t/1.8 s) + 0.5 e^(−t/0.15 s)`, `particles::fireball_heat`, glow 12 ×
+  heat^1.5), dark red by 3–4 s, gone by 4–5.5 s; *our fit* to the ship broken by a torpedo
+  observed in the original stock game ("Orange balls"): orange balls a few metres to a deck
+  house across with yellow cores among grey smoke at the break and along the hull, for
+  seconds (was 9 m, glow 80 and cooling within a second: a white-yellow ball filling the
+  optic); then rising black smoke lit from below while young; strength ≥ 0.5 also throws 5 × ∛strength
   burning fragments on ballistic arcs (35–75°, 14–26 m/s × ∛strength), each a flame
   trailing black puffs, burning 4–10 s where it falls (`particles::fragments`, *our fit* to
   the observed C2 break). Underwater blast (`particles::underwater_blast`, at the given
@@ -337,6 +398,43 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   sources (burning oil on the sea) cast the same point light as a ship's fire
   (`sinking::smoke_lights`, `rendering/sinking.md`) while particles are on (with their
   flames drawn; `EffectsSettings::OFF` leaves the frame unchanged).
+- *White-out* (`PointEffectKind::Flash`, `particles::flash_overexposure`): a flash
+  overexposes the view by up to `FLASH_EV` 2.8 stops (the tonemap pass's exposure, after
+  the auto-exposure) as far as it fills it: the square of the share of the view's height a
+  disc of `FLASH_REACH` 45 m × ∛strength round it covers, fading as it leaves the view
+  (a wide screen's corner), saturating (`1 − e^(−6 Σ)`); full from 0.2 s to `FLASH_HOLD`
+  4 s, gone by `FLASH_GONE` 8 s. A camera, not the world: the binoculars or a periscope
+  trained on the flash 560 m off turn white (about 2.8 stops), the bridge's wide view
+  hardly changes (about 0.1), another camera looking away not at all; indoors none. The
+  game starts one with the last secondary blast of a break (`opensh::effects`,
+  `BREAK_FLASH`: 3.2 s after the break, about 5 s after the hit). *Our fit* to the hit
+  observed in the original stock game ("White-out"): 5 to 10 s after the impact the
+  binocular view was overexposed (the sea 96 → 228 in sRGB, the hull's paint 70 → 155, the
+  clear sky near white, the black smoke still dark: about 2.5 stops), not at the impact or
+  the break, normal again by 18 s; its cause is not known.
+- *Storm spray* (`effects::spray`; with `particles` and a sea): above `SPRAY_ONSET`
+  11 m/s (full at `SPRAY_FULL` 18 m/s; 0.63 at the original's storm, 15 m/s) the wind tears
+  white spray off the highest crests within `SPRAY_RANGE` 200 m of the camera and carries
+  it downwind: puffs of 0.8–2 m growing to about twice that, thrown up 1.5–3.5 m/s and
+  falling back (0.45 g), carried from the crest's speed to 0.55–0.8 of the wind (relaxing
+  over 0.4 s), stretched along their flight, opacity 0.6 × crest × strength, gone within
+  `SPRAY_LIFE` 1.8 s. A crest throws from 1.3 standard deviations of the sea's height up,
+  fully from 2.1 (about the highest 5 %). Stateless and anchored to the world: the sea is
+  cut into 12 m cells on a world lattice (the render origin's world position from the
+  ocean, in `f64`), each cell throwing at its own seeded slots every 0.7 s (÷ particle
+  density); a slot throws when a crest stood at the cell's point then, read from the sea
+  now where that crest has travelled since (downwind at the peak's phase speed,
+  `√(g λ/2π)` with λ = 76 σ, the observed sea's 19 `H_s`), so a puff fades in and out
+  with its crest and never pops (`a_puff_fades_in_and_out_and_flies_downwind`); the
+  camera only picks the cells near enough (`spray_is_anchored_to_the_world_not_the_camera`).
+  One read of the sea's displacement per slot (`OceanPass::displacement_at`, no height
+  search); shaded in blocks of 4 × 4 cells. *Our fit*: Beaufort 7–8 ("foam blown in
+  streaks", "edges of crests break into spindrift", 14–20 m/s, WMO sea-state code); the
+  original's storm at 15 m/s shows soft white over breaking crests, none is seen at
+  10 m/s (`notes/observed/presentation/sea-state.md`, `storm.md`). Cost: within the
+  frame-time noise (the storm mission from 40 m at 1920×1080, 3.4–3.5 ms with and
+  without). Not yet: foam lingering on the sea after a crest has passed (the sea's
+  whitecaps have no memory; ADR 0015 Deferred).
 - Lighting: sprite alpha = coverage, sprite grey = density detail; a sphere normal across
   the billboard (wrapped Lambert) for volume; forward scattering (Henyey–Greenstein,
   g = 0.6) for thin spray and mist; per-group **self-shadow**: the coverage of up to 64

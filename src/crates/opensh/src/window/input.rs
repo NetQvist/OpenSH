@@ -18,9 +18,9 @@ pub(super) struct Input {
     pub(super) screenshot: bool,
     /// Where the left button went down off the HUD (a release near it is a click).
     pub(super) press_at: Option<PhysicalPosition<f64>>,
-    /// What a click on the object under the mouse would do (`crate::bridge_pick`,
-    /// `crate::room_pick`).
-    pub(super) hover: Option<crate::room_pick::Target>,
+    /// The object under the mouse: what a click would do and its tooltip
+    /// (`crate::bridge_pick`, `crate::room_pick`).
+    pub(super) hover: Option<crate::room_pick::Hover>,
     /// Whether the window shows the hover cursor, and whether that changed unseen by the
     /// shell (`Game::take_pointer_change`).
     pub(super) hover_cursor: (bool, bool),
@@ -111,7 +111,7 @@ impl Game {
             return;
         }
         let poses = self.link.interp.poses();
-        if let Some(t) = self.pick_at(&poses, None, at) {
+        if let Some(t) = self.pick_at(&poses, None, at).and_then(|h| h.target) {
             self.click_target(t);
             self.set_hover(None);
             self.hud.dirty = true;
@@ -120,19 +120,13 @@ impl Game {
 
     /// A click on a clickable object of the bridge or a room (`crate::room_pick`): its
     /// station, another eye point of the rooms (with the command room's or radio room's
-    /// station), the officer's orders, or the command as its key gives it.
+    /// station), the officer's orders, the recognition manual, a tube's door, or the
+    /// command as its key gives it.
     fn click_target(&mut self, target: crate::room_pick::Target) {
-        use crate::room_pick::{RADIO_ROOM_CAMERAS, Target};
+        use crate::room_pick::Target;
         match target {
             Target::Station(s) => self.pick_station(s),
-            Target::Camera(c) => {
-                self.set_station(if RADIO_ROOM_CAMERAS.contains(&c) {
-                    Station::RadioRoom
-                } else {
-                    Station::CommandRoom
-                });
-                self.scene.want_interior = Some(Some(crate::interior::Place::Camera(c)));
-            }
+            Target::Camera(c) => self.go_to_eye_point(c),
             Target::Officer(o) => {
                 if let Some(h) = self.hud.ghud.as_mut() {
                     h.hud.select_officer(Some(o));
@@ -143,7 +137,20 @@ impl Game {
                     self.resolved_key(r, None);
                 }
             }
+            Target::RecognitionManual => self.attack_action(AttackAction::BookOpen(true)),
+            Target::TubeDoor(tube) => self.order(Action::TubeDoorToggle(tube)),
         }
+    }
+
+    /// Moves to a fixed eye point of the boat's rooms by its library camera, with the
+    /// command room's station (the radio room's for its eyes; `crate::room_pick`).
+    fn go_to_eye_point(&mut self, camera: i32) {
+        self.set_station(if crate::room_pick::RADIO_ROOM_CAMERAS.contains(&camera) {
+            Station::RadioRoom
+        } else {
+            Station::CommandRoom
+        });
+        self.scene.want_interior = Some(Some(crate::interior::Place::Camera(camera)));
     }
 
     /// What a click at the window point `at` would do: a clickable object of the bridge
@@ -154,7 +161,7 @@ impl Game {
         poses: &[opensh_sim::pose::UnitPose],
         frame: Option<&crate::view::ViewFrame>,
         at: PhysicalPosition<f64>,
-    ) -> Option<crate::room_pick::Target> {
+    ) -> Option<crate::room_pick::Hover> {
         if self.scene.interiors.place().is_some() {
             if self.map.is_open() || self.crew.open || self.hud.page.is_some() {
                 return None;
@@ -163,17 +170,16 @@ impl Game {
             return self.scene.interiors.pick((at.x, at.y), size);
         }
         self.bridge_pick_at(poses, frame, at)
-            .map(crate::room_pick::Target::Station)
     }
 
-    /// The station of the bridge's clickable object under the window point `at` (the
-    /// tower's UZO), in the unzoomed bridge view only; `frame` the view of `poses` if known.
+    /// The bridge's clickable object under the window point `at` (the tower's UZO), in the
+    /// unzoomed bridge view only; `frame` the view of `poses` if known.
     pub(super) fn bridge_pick_at(
         &self,
         poses: &[opensh_sim::pose::UnitPose],
         frame: Option<&crate::view::ViewFrame>,
         at: PhysicalPosition<f64>,
-    ) -> Option<Station> {
+    ) -> Option<crate::room_pick::Hover> {
         if self.view.mode != ViewMode::Bridge
             || self.view.zoomed
             || self.map.is_open()
@@ -222,8 +228,23 @@ impl Game {
         self.set_hover(None);
     }
 
-    fn set_hover(&mut self, hover: Option<crate::room_pick::Target>) {
-        let shown = hover.is_some();
+    /// The object under the mouse: the hover cursor over one a click works on, its tooltip
+    /// in the HUD's tooltip box (`opensh_ui::hud::Hud::set_object_tooltip`).
+    fn set_hover(&mut self, hover: Option<crate::room_pick::Hover>) {
+        let shown = hover.as_ref().is_some_and(|h| h.target.is_some());
+        let tip = hover.as_ref().map(|h| h.tooltip).filter(|&t| t != 0);
+        if tip
+            != self
+                .input
+                .hover
+                .as_ref()
+                .map(|h| h.tooltip)
+                .filter(|&t| t != 0)
+            && let Some(g) = self.hud.ghud.as_mut()
+        {
+            g.hud.set_object_tooltip(&g.ui, tip);
+            self.hud.dirty = true;
+        }
         self.input.hover = hover;
         if shown != self.input.hover_cursor.0 {
             self.input.hover_cursor = (shown, true);
@@ -426,6 +447,12 @@ impl Game {
                 self.hud.dirty = true;
             }
             KeyOp::Sonar(order) => self.game_op(GameOp::Sonar(order)),
+            KeyOp::RadarRange => {
+                let scale = self.hud.radar_page.map_or(0, crate::radar_page::next_scale);
+                self.hud.radar_page = Some(scale);
+                self.hud.dirty = true;
+            }
+            KeyOp::Camera(c) => self.go_to_eye_point(c),
             KeyOp::NewGrid => self.game_op(GameOp::Request {
                 request: crate::campaign::career::PatrolRequest::NewGrid,
                 order: "Request new grid".into(),

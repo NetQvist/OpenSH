@@ -229,6 +229,10 @@ pub struct Hud {
     title_age: f32,
     /// What the strip's readouts and message log show, to set their text only on change.
     shown: layout::Shown,
+    /// The tooltip of the 3D object under the mouse (a string id; [`Hud::set_object_tooltip`]).
+    object_tip: Option<u32>,
+    /// The box that shows it: the one most of the HUD's buttons use (the officers' strip).
+    object_tip_box: Option<ItemId>,
 }
 
 /// How long the station title stays up after a change of station (seconds). Observed in
@@ -333,10 +337,16 @@ impl Hud {
             title_shown: None,
             title_age: 0.0,
             shown: layout::Shown::default(),
+            object_tip: None,
+            object_tip_box: None,
         };
         hud.items.tooltip_boxes = hud.tooltip.values().map(|v| v.0).collect();
         hud.items.tooltip_boxes.sort_by_key(|i| i.0);
         hud.items.tooltip_boxes.dedup();
+        hud.object_tip_box = hud.items.tooltip_boxes.iter().copied().max_by_key(|b| {
+            let users = hud.tooltip.values().filter(|v| v.0 == *b).count();
+            (users, std::cmp::Reverse(b.0))
+        });
         hud.clear_tooltips(ui);
         hud.update(ui, HudModel::default());
         hud
@@ -360,6 +370,17 @@ impl Hud {
     /// The open order row (a group of `Group orders`).
     pub fn popup(&self) -> Option<ItemId> {
         self.popup
+    }
+
+    /// The tooltip of the 3D object under the mouse (a clickable object of a room or the
+    /// bridge; a string id of the menu text), shown in the box most of the HUD's buttons
+    /// show theirs in (the strip above the officers) while no HUD button with a tooltip is
+    /// hovered; `None`: none.
+    pub fn set_object_tooltip(&mut self, ui: &Ui, text: Option<u32>) {
+        if self.object_tip != text {
+            self.object_tip = text;
+            self.show_tooltip(ui);
+        }
     }
 
     /// Opens an officer's category row (as a click on the portrait does); `None` closes.

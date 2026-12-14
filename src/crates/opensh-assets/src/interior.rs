@@ -706,6 +706,7 @@ impl Interior {
                             .trim()
                             .to_string(),
                         tooltip: t.get("Tooltip").and_then(Value::as_i32).unwrap_or(0),
+                        param: t.get("Param").and_then(Value::as_i32).unwrap_or(0),
                         cameras: int_list(t.get("CamerasList")),
                     }),
                     _ => {}

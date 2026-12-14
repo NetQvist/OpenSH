@@ -97,6 +97,7 @@ fn gpu_wake_leaves_the_sea_ahead_of_the_stem_untouched() {
         beam: 9.0,
         length: 90.0,
         kind: WakeKind::Hull,
+        hull_strip: None,
         trail: &[],
     }];
     r.set_effects(Some(&EffectsFrame {

@@ -202,6 +202,13 @@ pub struct WaterLook {
     pub dark: glam::Vec3,
     /// The haze at the horizon the body colours are relative to (sRGB `0..1`).
     pub haze: glam::Vec3,
+    /// The ambient light's colour (sRGB `0..1`; the tables' `AmbientLightColor`): outdoor
+    /// models' fill light takes its hue (`weather::fill_hue`). Black: no tint (the fill
+    /// keeps the sky's grey-blue by day and the night's blue).
+    pub ambient: glam::Vec3,
+    /// The sunlight's colour (sRGB `0..1`; the tables' `SunLightColor`): a low sun takes its
+    /// hue (`weather::low_sun_hue`). Black: the atmosphere model's colour.
+    pub sun: glam::Vec3,
     /// Reflectance looking straight down (water: 0.02).
     pub reflect_min: f32,
     /// Reflectance at grazing angles (1 = a perfect mirror).
@@ -370,6 +377,8 @@ impl Default for WaterLook {
             light: c(36, 55, 61),
             dark: c(18, 33, 36),
             haze: c(165, 177, 187),
+            ambient: glam::Vec3::ZERO,
+            sun: glam::Vec3::ZERO,
             reflect_min: 0.02,
             reflect_max: 0.9,
             fresnel_power: 10.0,
@@ -398,6 +407,8 @@ impl WaterLook {
             light: col(self.light, d.light),
             dark: col(self.dark, d.dark),
             haze: col(self.haze, d.haze),
+            ambient: col(self.ambient, d.ambient),
+            sun: col(self.sun, d.sun),
             reflect_min: num(self.reflect_min, d.reflect_min, 0.0, reflect_max),
             reflect_max,
             fresnel_power: num(self.fresnel_power, d.fresnel_power, 1.0, 16.0),
@@ -852,7 +863,7 @@ impl HeightProbe {
 
     /// Displacement `(Dx, h, Dz)` of the surface point whose undisplaced reference point is
     /// world `(x, z)` (metres, relative to the frame's origin is fine: patches tile).
-    fn displacement(&self, world: DVec2) -> [f32; 3] {
+    pub(crate) fn displacement(&self, world: DVec2) -> [f32; 3] {
         let mut d = [0.0f32; 3];
         for (patch, n, grid) in &self.cascades {
             let cell = patch / *n as f64;

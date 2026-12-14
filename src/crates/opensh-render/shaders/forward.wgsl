@@ -466,11 +466,16 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // At night the fill (and the moonlight above) takes the night's blue
         // (NIGHT_FILL_TINT): faces and hands read blue-grey as on the hull, not in their
         // daylight colours.
-        let fill_hue = mix(
+        var fill_hue = mix(
             mix(vec3<f32>(fill_luma), sky_fill, 0.35),
             fill_luma * NIGHT_FILL_TINT,
             night_share(),
         );
+        // With the data's ambient colour (src/weather.rs `fill_hue`) the fill takes its
+        // hue: warm brown round sunrise and sunset, grey in twilight, blue at night.
+        if frame.weather.fill_tint.w > 0.5 {
+            fill_hue = fill_luma * frame.weather.fill_tint.rgb;
+        }
         sky_fill += frame.sky_color.w * (1.0 - under) * fill_hue;
     }
     var env_spec = f_env * env * (1.0 - 0.5 * roughness);

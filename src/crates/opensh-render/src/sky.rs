@@ -424,7 +424,29 @@ pub(crate) fn aerial(
 ) -> (Vec3, Vec3) {
     let r = EARTH_RADIUS + altitude.clamp(MIN_ALTITUDE, MAX_ALTITUDE);
     let (light, through) = integrate(luts(), (r, dir.y, sun.y, dir.dot(sun)), distance, 8);
-    (light * sky.sun_illuminance, through)
+    (
+        light * sky.sun_illuminance * twilight_scatter(sun.y),
+        through,
+    )
+}
+
+/// Sun elevations (degrees) over which the sky's scattered sunlight fades out once the sun
+/// has set ([`twilight_scatter`]).
+pub const TWILIGHT_SCATTER_DEG: (f32, f32) = (-3.5, 0.0);
+
+/// Share of the atmosphere model's scattered sunlight (sky, aerial perspective, the sky's
+/// ambient) kept for a sun at height `sun_y` (sine of its elevation): 1 with the sun up,
+/// fading to 0 between [`TWILIGHT_SCATTER_DEG`] below the horizon. *Art direction* after the
+/// original (observed by an agent playing the original stock game,
+/// `notes/observed/presentation/daylight.md`): once the sun is down its sky is the same
+/// blue-grey all round (04:00 and 21:00 alike looking east and west), where the model kept
+/// a pink glow over the set sun; the weather's twilight glow (`weather::twilight_glow`, in
+/// the data's fog colour) lights the sky from there on.
+pub fn twilight_scatter(sun_y: f32) -> f32 {
+    let (a, b) = TWILIGHT_SCATTER_DEG;
+    let e = sun_y.clamp(-1.0, 1.0).asin().to_degrees();
+    let t = ((e - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Radiance of the sky (or the ground below the horizon, seen through the air) towards a
@@ -443,7 +465,7 @@ pub fn radiance(altitude: f32, view: Vec3, sun: Vec3, sky: &SkyDesc) -> Vec3 {
         distance_to_top(r, mu)
     };
     let (light, through) = integrate(luts, (r, mu, mu_s, nu), length, VIEW_STEPS);
-    let mut result = light * sky.sun_illuminance;
+    let mut result = light * sky.sun_illuminance * twilight_scatter(mu_s);
     if ground {
         let (_, mu_s_g) = advance(r, mu, length, mu_s, nu);
         let sun_at_ground = sky.sun_illuminance
@@ -530,6 +552,20 @@ mod tests {
             "sunset is red: {low}"
         );
         assert_eq!(sun_at(1.0, sun_direction(0.0, -5.0), &sky), Vec3::ZERO);
+    }
+
+    #[test]
+    fn the_set_sun_leaves_no_glow_in_the_sky() {
+        let sky = SkyDesc::default();
+        assert_eq!(twilight_scatter(sun_direction(0.0, 1.0).y), 1.0);
+        assert_eq!(twilight_scatter(sun_direction(0.0, -4.0).y), 0.0);
+        let sun = sun_direction(0.0, -4.0);
+        assert_eq!(
+            radiance(1.0, sun_direction(0.0, 2.0), sun, &sky),
+            Vec3::ZERO
+        );
+        let up = sun_direction(0.0, 0.5);
+        assert!(radiance(1.0, sun_direction(0.0, 2.0), up, &sky).x > 0.0);
     }
 
     #[test]

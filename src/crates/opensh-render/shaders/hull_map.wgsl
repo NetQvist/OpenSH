@@ -19,7 +19,7 @@ struct Hull {
     size: vec4<f32>,
     // rise rate, crossing age (seconds, large: long ago), tower, tower height
     motion: vec4<f32>,
-    // x: bow wave height (m, `bow_wave_height`)
+    // x: bow wave height (m, `bow_wave_height`), y: waves washing at the waterline (0 … 1)
     extra: vec4<f32>,
     // texel box, inclusive: i0 (even), i1, j0 (even), j1
     texels: vec4<u32>,
@@ -199,6 +199,14 @@ fn hull_sample(h: Hull, x: f32, y: f32) -> vec3<f32> {
             let r = max(12.0 - 2.0 * t, 0.0);
             height -= 0.15 * exp(-t / 5.0) * gauss((outside - r) / 2.0) * shallow * fade;
         }
+    }
+    // Waves washing along the waterline, at rest or under way: broken white water against
+    // the side (`hullwater::WASH_FOAM`, `wash_width`).
+    let wash = h.extra.y;
+    if wash > 0.0 {
+        let rim = wash * step3(-1.0, 0.3, deck) * exp(-outside / (0.8 + 0.06 * b)) * (1.0 - inside);
+        foam = max(foam, 0.9 * rim);
+        aerated = max(aerated, rim);
     }
     if height > 0.0 && deck > 0.0 {
         height *= 1.0 - inside;

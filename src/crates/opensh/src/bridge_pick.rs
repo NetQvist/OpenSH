@@ -25,6 +25,8 @@ pub struct ClickBox {
     pub station: Station,
     /// The object's geometry bounds (model space, at rest).
     pub bounds: Aabb,
+    /// The tooltip's string id (`Menu/<lang>_menu.txt`, 2166 "UZO"; 0: none).
+    pub tooltip: u32,
 }
 
 /// The station a clickable object's data command switches to (the tower's `UZO camera`:
@@ -51,6 +53,7 @@ pub fn click_boxes(model: &Model) -> Vec<ClickBox> {
             Some(ClickBox {
                 station,
                 bounds: Aabb::new(min, max),
+                tooltip: u32::try_from(f.tooltip).unwrap_or(0),
             })
         })
         .collect();
@@ -60,21 +63,22 @@ pub fn click_boxes(model: &Model) -> Vec<ClickBox> {
         boxes.push(ClickBox {
             station: Station::Uzo,
             bounds: Aabb::new(min, max),
+            tooltip: 0,
         });
     }
     boxes
 }
 
-/// The station of the nearest click box under the mouse at `cursor` (window pixels) in a
-/// window of `size`, for the view `frame` and the boat's `pose` (the hull's current pose:
-/// the boxes ride the waves with it).
+/// The nearest click box under the mouse at `cursor` (window pixels) in a window of
+/// `size`, for the view `frame` and the boat's `pose` (the hull's current pose: the boxes
+/// ride the waves with it): its station and tooltip.
 pub fn pick(
     boxes: &[ClickBox],
     frame: &ViewFrame,
     pose: &UnitPose,
     cursor: (f64, f64),
     size: (u32, u32),
-) -> Option<Station> {
+) -> Option<crate::room_pick::Hover> {
     let (ndc_x, ndc_y, aspect) = cursor_ndc(cursor, size);
     let dir = frame.camera.ray(ndc_x, ndc_y, aspect);
     let to_model: Mat4 = crate::world::pose_transform(pose, frame.origin).inverse();
@@ -82,9 +86,12 @@ pub fn pick(
     let dir: Vec3 = to_model.transform_vector3(dir);
     boxes
         .iter()
-        .filter_map(|b| b.bounds.ray_hit(origin, dir).map(|t| (t, b.station)))
+        .filter_map(|b| b.bounds.ray_hit(origin, dir).map(|t| (t, b)))
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, s)| s)
+        .map(|(_, b)| crate::room_pick::Hover {
+            target: Some(crate::room_pick::Target::Station(b.station)),
+            tooltip: b.tooltip,
+        })
 }
 
 /// The mouse at `cursor` (window pixels) in a window of `size` in normalised device
@@ -148,6 +155,7 @@ mod tests {
             station: Station::Uzo,
             // Model space: bow towards −Z; the UZO 1 m forward of the eye, 5 m up.
             bounds: Aabb::new(Vec3::new(-0.2, 4.8, -2.2), Vec3::new(0.2, 5.2, -1.8)),
+            tooltip: 2166,
         }];
         let pose = UnitPose {
             id: UnitId(0),
@@ -181,7 +189,10 @@ mod tests {
         // The box straight ahead of the eye: the middle of the window.
         assert_eq!(
             pick(&boxes, &frame, &pose, (400.0, 300.0), (800, 600)),
-            Some(Station::Uzo)
+            Some(crate::room_pick::Hover {
+                target: Some(crate::room_pick::Target::Station(Station::Uzo)),
+                tooltip: 2166
+            })
         );
         // Off to the side: nothing.
         assert_eq!(pick(&boxes, &frame, &pose, (40.0, 300.0), (800, 600)), None);

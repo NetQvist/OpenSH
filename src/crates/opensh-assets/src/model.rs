@@ -225,6 +225,8 @@ pub struct Focusable {
     pub command: String,
     /// The tooltip's string id in the menu text (`Tooltip`).
     pub tooltip: i32,
+    /// The command's argument (`Param`; a tube switch's tube, 0 to 5).
+    pub param: i32,
     /// The camera indices where it is active (`CamerasList`; empty: no restriction known).
     pub cameras: Vec<i32>,
 }

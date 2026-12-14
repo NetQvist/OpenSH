@@ -186,6 +186,16 @@ Values as loaded (`real_world_environment_colours`, 2026-12-12): `Underwater.Fre
 at ±2°, 21,33,43 at −9°, 12,21,24 at −15°; weather 2 greyer (60,70,80 at noon, 67,62,50 at
 dusk). OAE: 59,93,116 at 20°; GWX nearly black at noon (1,2,3).
 
+`FogDistances[]` above water (`SeaConstants::fog_distances`, read 2026-12-14, entries in file
+order, one per fog level 0..3 Likely), objects / sea / sky, (min, max): stock (0, 0.9) /
+(0, 0.23) / (2, 2.1); (0, 0.5) / (0, 0.2) / (2, 2.1); (−0.03, 0.25) / (0, 0.15) / (2, 2.1);
+(−0.01, 0.04) / (0.005, 0.035) / (2, 2.1). OAE: objects 0.8 / 0.45 / 0.25 / 0.05, sea 0.7 /
+0.4 / 0.25 / 0.05. GWX: objects and sea 0.838 (sea 0.6) / 0.475 / 0.267 / 0.076. Our reading
+(Low): relative fog ends for objects, the sea and the sky (the sky's beyond 1: no fog drawn
+on the sky, as the original's fog pictures show), relative to a far distance not known;
+OpenSH draws its fog levels 2 and 3 with the stock sea ratios to level 1
+(`documentation/rendering/weather.md`).
+
 Our reading (Low): the three `Underwater.Fog` floats are a fog start, end and density. Read
 as model units of about 10 m (`notes/content/world/world.md`) the start/end give fog from behind
 the camera to about 180 m, and `UnderwaterObjectsRelativeZMax` 0.018 of a 10 km far

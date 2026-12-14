@@ -14,7 +14,8 @@ struct Params {
     // x: weight of the scene colour, y: weight of the bloom chain (0 = no bloom); z, w: 2D
     // interface layer width and height in pixels (0 = no layer).
     bloom: vec4<f32>,
-    // x: blur radius of the scene in pixels (0 = none); y: 1 = the neutral curve (interiors).
+    // x: blur radius of the scene in pixels (0 = none); y: 1 = the neutral curve (interiors);
+    // z: overexposure in stops (a flash filling an optic whites it out).
     post: vec4<f32>,
 };
 @group(0) @binding(0) var hdr: texture_2d<f32>;
@@ -109,6 +110,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if params.values.w > 0.5 {
         exposure *= exp2(exposure_state.x);
     }
+    exposure *= exp2(params.post.z);
     let exposed = max(hdr_color, vec3<f32>(0.0)) * exposure;
     var c: vec3<f32>;
     if params.post.y > 0.5 {

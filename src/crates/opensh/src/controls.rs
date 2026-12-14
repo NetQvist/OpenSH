@@ -9,7 +9,7 @@
 use std::f64::consts::TAU;
 
 use opensh_sim::sensors::periscope::Scope;
-use opensh_sim::sensors::radar::RadarCommand;
+use opensh_sim::sensors::radar::{RadarCommand, RadarMode};
 use opensh_sim::snapshot::PlayerView;
 use opensh_sim::{Command, EngineOrder, TdcCommand};
 
@@ -76,6 +76,15 @@ pub enum Action {
     /// Radar: rotate all round (the sweep) or rest the beam on the view bearing (focus);
     /// the data's `Radar_toggle_sweep_focus`.
     RadarFocus(bool),
+    /// Radar: sweep if resting on a bearing, else rest the beam where it points (the data's
+    /// `Radar_toggle_sweep_focus`, the radio room's switch).
+    RadarFocusToggle,
+    /// Radar: rest the beam this many radians clockwise of where it rests or points (the
+    /// radio room's `Radar_rotate_left` / `_right` buttons; one click one step).
+    RadarTurn(f64),
+    /// Open or close a tube's outer door by its present order (the close-ups' tube switches,
+    /// `Toggle_open_close_torpedo_tube` with the tube as its `Param`).
+    TubeDoorToggle(u8),
     /// Launch a sonar decoy (the data's `Deploy_decoys`, Ctrl+J).
     LaunchDecoy,
     /// A crew order (F7 screen).
@@ -115,6 +124,10 @@ pub enum Action {
     /// the crew on deck (the packs' officer keys; `opensh_sim::fittings`).
     Fitting(opensh_sim::fittings::Fitting, bool),
 }
+
+/// One click of the radio room's radar rotate buttons (radians; *ours*: the original's
+/// buttons are not observed).
+pub const RADAR_TURN_STEP: f64 = std::f64::consts::PI / 18.0;
 
 /// A fire order; unset fields come from the [`FireControl`] and the view.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -271,6 +284,32 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
             bearing: wrap_bearing(at.view_bearing - at.heading),
         }),
         Action::RadarFocus(false) => Command::Radar(RadarCommand::Sweep),
+        Action::RadarFocusToggle => {
+            let radar = at.player.radar.as_ref()?;
+            match radar.mode {
+                RadarMode::Sweep => Command::Radar(RadarCommand::Focus {
+                    bearing: wrap_bearing(radar.beam),
+                }),
+                RadarMode::Focus { .. } => Command::Radar(RadarCommand::Sweep),
+            }
+        }
+        Action::RadarTurn(step) => {
+            let radar = at.player.radar.as_ref()?;
+            let from = match radar.mode {
+                RadarMode::Focus { bearing } => bearing,
+                RadarMode::Sweep => radar.beam,
+            };
+            Command::Radar(RadarCommand::Focus {
+                bearing: wrap_bearing(from + step),
+            })
+        }
+        Action::TubeDoorToggle(tube) => {
+            let t = at.player.tubes.get(usize::from(tube))?;
+            Command::Weapons(opensh_sim::weapons::WeaponsCommand::TubeDoor {
+                tube,
+                open: !t.door_open,
+            })
+        }
         Action::LaunchDecoy => Command::LaunchDecoy,
         Action::Crew(c) => Command::Crew(c),
         Action::Speed(knots) => Command::Speed(knots / crate::session::MS_TO_KNOTS),
@@ -630,6 +669,58 @@ mod tests {
                 speed_setting: 0
             })
         );
+    }
+
+    #[test]
+    fn the_room_switches_act_on_the_radar_and_the_tubes() {
+        use opensh_sim::sensors::radar::RadarView;
+        use opensh_sim::weapons::{TubeView, WeaponsCommand};
+        let mut p = player();
+        p.tubes = vec![
+            TubeView::default(),
+            TubeView {
+                door_open: true,
+                ..TubeView::default()
+            },
+        ];
+        let fc = FireControl::default();
+        let run = |p: &PlayerView, a: Action| {
+            let at = Instruments {
+                player: p,
+                heading: 0.0,
+                depth: 0.0,
+                periscope_depth: opensh_sim::orders::PERISCOPE_DEPTH,
+                view_bearing: 1.0,
+            };
+            to_command(a, &at, &fc)
+        };
+        let door = |tube, open| Some(Command::Weapons(WeaponsCommand::TubeDoor { tube, open }));
+        assert_eq!(run(&p, Action::TubeDoorToggle(0)), door(0, true));
+        assert_eq!(run(&p, Action::TubeDoorToggle(1)), door(1, false));
+        assert_eq!(run(&p, Action::TubeDoorToggle(5)), None, "no such tube");
+        // No radar: nothing.
+        assert_eq!(run(&p, Action::RadarFocusToggle), None);
+        p.radar = Some(RadarView {
+            name: String::new(),
+            on: true,
+            working: true,
+            beam: 0.5,
+            beam_width: 0.1,
+            mode: RadarMode::Sweep,
+            max_range: 10_000.0,
+            windows: Vec::new(),
+            revolving: true,
+            contacts: Vec::new(),
+        });
+        let focus = |bearing: f64| Some(Command::Radar(RadarCommand::Focus { bearing }));
+        assert_eq!(run(&p, Action::RadarFocusToggle), focus(0.5));
+        assert_eq!(run(&p, Action::RadarTurn(0.25)), focus(0.75));
+        p.radar.as_mut().unwrap().mode = RadarMode::Focus { bearing: 2.0 };
+        assert_eq!(
+            run(&p, Action::RadarFocusToggle),
+            Some(Command::Radar(RadarCommand::Sweep))
+        );
+        assert_eq!(run(&p, Action::RadarTurn(-0.5)), focus(1.5));
     }
 
     #[test]

@@ -84,6 +84,7 @@ current**: add a row when a shared building block appears, change it when one mo
 | Write a screenshot (PNG/JPG) | `image_io::save_image` (the game's `headless::save_image` re-exports it) | `opensh-app` |
 | A TGA from the data as a renderer texture (sRGB or linear, logged when missing or bad) | `textures::load_tga` (`clouds`, `foam` and the viewer's wake frames use it) | `opensh-app` |
 | The data's cloud map and foam frames read without the renderer (a worker while it starts) | `clouds::load_map` → `Renderer::set_cloud_map`, `foam::load` → `Renderer::set_wake_foam_frames`; `clouds::apply`, `foam::apply` do both | `opensh-app` |
+| A unit's wake strip (`ShipWake` of its `.val`): time, start width, opacity speeds, foam frames; the renderer's `HullStrip` | `wake_strip::read` (from the vfs), `wake_strip::from_scene`, `WakeData::hull_strip` | `opensh-app` |
 | Wave grids for the ocean pass: worker thread (window; prepares `OceanSet`s, shows two blended; heights via `SeaGrids::sample_reference`/`height`) or synchronous (stills), handed over once per (time, origin) | `sea::{SeaWorker, evaluate, SeaGrids, SeaUpload}` (the game's `sea.rs` re-exports it and adds the mission weather → sea state mapping) | `opensh-app` |
 | Unit to render scene | `scene::load_unit_scene` | `opensh-app` |
 | F1 controls panel | `help::draw_help` | `opensh-app` |

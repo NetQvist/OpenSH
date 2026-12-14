@@ -87,7 +87,7 @@ impl InstanceRaw {
     }
 }
 
-/// `Frame` uniform shared by every scene pass (`frame.wgsl`, 1904 bytes).
+/// `Frame` uniform shared by every scene pass (`frame.wgsl`, 1920 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct FrameUniforms {
@@ -189,8 +189,10 @@ impl FrameUniforms {
         let fade_start = cascades.last().map_or(0.0, |c| c.far * 0.85);
         let rotation_only = camera.projection(aspect) * Mat4::from_quat(camera.rotation.inverse());
         let (sun_illuminance, ground_albedo, sun_radius) = match l.background {
+            // Once the sun has set the model's scattered light fades out
+            // (`sky::twilight_scatter`); the sun's disc is below the horizon by then.
             Background::Sky(sky) => (
-                sky.sun_illuminance.extend(1.0),
+                (sky.sun_illuminance * crate::sky::twilight_scatter(sun.y)).extend(1.0),
                 sky.ground_albedo,
                 sky.sun_angular_radius.clamp(1e-4, 0.2),
             ),
@@ -307,7 +309,8 @@ pub(crate) struct TonemapUniforms {
     /// z, w: 2D interface layer size in pixels (0 = none; set by the renderer).
     pub bloom: [f32; 4],
     /// x: blur radius of the scene in pixels (0 = none; the periscope in motion); y: tone
-    /// curve (0 = ACES filmic, 1 = neutral: linear with a soft shoulder, for interiors).
+    /// curve (0 = ACES filmic, 1 = neutral: linear with a soft shoulder, for interiors); z:
+    /// overexposure in stops (a flash filling an optic).
     pub post: [f32; 4],
 }
 
@@ -445,7 +448,7 @@ mod tests {
     fn sizes_match_wgsl() {
         assert_eq!(std::mem::size_of::<Vertex>(), 40);
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
-        assert_eq!(std::mem::size_of::<FrameUniforms>(), 1904);
+        assert_eq!(std::mem::size_of::<FrameUniforms>(), 1920);
         assert_eq!(
             std::mem::size_of::<CascadeUniforms>() as u64,
             CASCADE_STRIDE
@@ -466,6 +469,7 @@ mod tests {
                 + 4 * crate::effects::wake::MAX_WAKE_POINTS
                 + 32 * crate::sinking::MAX_PATCHES
                 + 8 * crate::effects::wake::MAX_WAKES
+                + 4 * crate::effects::wake::MAX_WAKES
         );
     }
 

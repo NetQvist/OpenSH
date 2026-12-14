@@ -45,7 +45,7 @@ pub const OUTDOOR_FILL: f32 = 0.35;
 pub const NIGHT_EXPOSURE: f32 = 0.8;
 /// Sun elevations (degrees) over which the exposure falls from 1 to [`NIGHT_EXPOSURE`]: twilight
 /// keeps the day's exposure (the original's 03:00 is still blue-grey).
-pub const NIGHT_EXPOSURE_RANGE: (f32, f32) = (-9.3, -11.0);
+pub const NIGHT_EXPOSURE_RANGE: (f32, f32) = (-10.5, -12.5);
 
 /// The exposure multiplier for a sun elevation (degrees): 1 by day and through twilight,
 /// falling smoothly to [`NIGHT_EXPOSURE`] at night.
@@ -330,6 +330,8 @@ fn blend_look(a: WaterLook, b: WaterLook, t: f32) -> WaterLook {
         light: a.light.lerp(b.light, t),
         dark: a.dark.lerp(b.dark, t),
         haze: a.haze.lerp(b.haze, t),
+        ambient: a.ambient.lerp(b.ambient, t),
+        sun: a.sun.lerp(b.sun, t),
         reflect_min: l(a.reflect_min, b.reflect_min),
         reflect_max: l(a.reflect_max, b.reflect_max),
         fresnel_power: l(a.fresnel_power, b.fresnel_power),
@@ -460,6 +462,13 @@ mod tests {
     }
 
     #[test]
+    fn night_exposure_falls_after_the_twilight() {
+        assert_eq!(night_exposure(-9.5), 1.0);
+        assert!((night_exposure(-13.0) - NIGHT_EXPOSURE).abs() < 1e-6);
+        assert!(night_exposure(-11.5) < 1.0 && night_exposure(-11.5) > NIGHT_EXPOSURE);
+    }
+
+    #[test]
     fn mission_keys_become_the_weather() {
         let w = opensh_sim::mission::Weather {
             fog: 0,
@@ -543,7 +552,9 @@ mod tests {
             fog: 3,
             ..Default::default()
         };
-        assert!((sensor_visibility(&heavy, &info(6), None) - 500.0).abs() < 5.0);
+        let v = sensor_visibility(&heavy, &info(6), None);
+        let want = opensh_core::visibility::FOG_LEVEL_VISIBILITY_M[3];
+        assert!((v - want).abs() < 0.01 * want, "{v}");
     }
 
     #[test]

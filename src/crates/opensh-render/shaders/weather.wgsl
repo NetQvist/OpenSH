@@ -252,7 +252,8 @@ fn wx_moon_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 // Mean radiance of the night sky (glow of the moonless sky and the moonlit sky), for
 // reflections and ambient terms that do not model it per direction.
 fn wx_night_sky_mean() -> vec3<f32> {
-    return frame.weather.night_sky.rgb + frame.weather.moon_sky.rgb;
+    return frame.weather.night_sky.rgb * (1.0 + frame.weather.cloud_map2.w)
+        + frame.weather.moon_sky.rgb;
 }
 
 // PCG-style hash of three integers to four floats in [0, 1).

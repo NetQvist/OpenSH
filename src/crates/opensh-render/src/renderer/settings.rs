@@ -157,6 +157,10 @@ impl Renderer {
     pub fn set_water_look(&mut self, look: WaterLook) {
         // The fog takes the haze colour's hue (`weather::haze_light`).
         self.weather.haze = Some(look.haze);
+        // Outdoor models' fill light takes the ambient colour's hue (`weather::fill_hue`).
+        self.weather.ambient = Some(look.ambient);
+        // A low sun takes the sunlight colour's hue (`weather::low_sun_hue`).
+        self.weather.sun_light = Some(look.sun);
         self.ocean.set_look(look);
     }
 

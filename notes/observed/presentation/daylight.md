@@ -102,11 +102,27 @@ contrast, and alike for both levels. Near the boats the two pictures do not diff
 At our sun clock for 50° N 20° W (zone time UTC−1) the sun is 9.1° below the horizon at 03:00
 and 10.3° below at 22:00. The original's 03:00 is a blue-grey twilight (sky about 37, 50, 63),
 its 22:00 is night (sky 4, 5, 6). Either the mission's position differs from ours, or its
-clock does; with the position unknown, the twilight's end is fitted steeply between 9° and
-10.6° below. The stock Atlantic tables' `FogColor` by sun height: 208, 226, 239 at 90°,
+clock does; at first the twilight's end was fitted steeply between 9° and 10.6° below;
+since the position fit below it ends between 10° and 12.5°. The stock Atlantic tables' `FogColor` by sun height: 208, 226, 239 at 90°,
 166, 176, 187 from 45° to 15°, 98, 81, 90 at 2°, 49, 62, 82 at −2°, 43, 60, 74 at −9°, 0, 2, 9 at
 −15°; weather 2: 84, 97, 107 from 90° to 15° (the overcast noon sky as observed exactly).
 `notes/formats/env.md` has the format.
+
+### The position fitted to the twilight (our reading, 2026-12-14)
+
+The asymmetry above resolves with the mission's position free: the stock Atlantic tables'
+`FogColor` (the original's horizon band, which its pictures show as `sky-5` below) matches the
+original's horizon at 00, 02, 03 and 04 h by our clock at 50° N 20° W, but at 21:00 it reads
+like the −9° row (40, 56, 69 against 43, 60, 74) and at 22:00 like the −15° row (0, 2, 9),
+where our sun is only 4.1° and 10.3° down. Fitting the sun's height (1 July, zone time
+UTC−1) to the elevations those colours and the pictures imply (03 h −9°, 04 h −2.5°, 05 h
+sun up, 20 h just above the horizon and lighting the hull, 21 h about −8°, 22 h and 02 h
+about −14°) gives **48° N, about 17° W** (residuals within 2°; 50° N 20° W is off by 4° at
+21:00 and 22:00). At that position: 03:00 −9.5°, 04:00 −2.4°, 05:00 +6.0°, 20:00 +1.0°,
+21:00 −6.9°, 22:00 −13.0°. The comparison now renders its missions there
+(`tools/local/sky2/`, local only); the hull colours then follow the tables'
+`AmbientLightColor` by sun height too (warm brown at −2.4°, grey at −9.5°, blue at night).
+Likely, not confirmed: the original's mission position was not recorded.
 
 ## OpenSH comparison
 
@@ -125,6 +141,29 @@ beside each boat at 136 m and 13.6° down; local only, `tools/local/daylight-com
 | Overcast noon sky / hull | 84, 97, 107 / 74–82 | 108, 115, 127 / 90–96 |
 | Overcast noon storm sky / far sea | 84, 97, 107 / 47, 59, 64 | 87, 97, 105 / 49, 60, 68 |
 | Fog 1 noon far sea | 47, 68, 78 | 52, 70, 83 |
+
+Second round (2026-12-14, the missions at the fitted position 48° N 17° W, our renders
+before and after the twilight, fog and hull-tone changes; `tools/local/sky2/`, local only),
+sRGB box means, original / before / after (north view where the views differ):
+
+| Case | Original | Before | After |
+|---|---|---|---|
+| 03:00 sky / hull | 37, 50, 63 / 10, 11, 12 | 28, 38, 47 / 7, 11, 14 | 40, 52, 64 / 10, 11, 11 |
+| 04:00 sky south (towards the sun) / hull | 50, 63, 81 / 31, 22, 15 | 90, 66, 67 / 9, 10, 12 | 63, 62, 73 / 32, 21, 18 |
+| 20:00 hull into the sun / lit | 14, 8, 5 / 35, 24, 16 | 10, 9, 10 / 56, 23, 16 | 14, 8, 7 / 44, 23, 16 |
+| 21:00 sky (2° up) north / south | 86, 108, 120 both | 55, 51, 59 / 36, 46, 58 | 83, 101, 121 both |
+| 21:00 horizon band / hull | 40, 56, 69 / 9, 9, 9 | 39, 40, 50 / 8, 12, 15 | 48, 61, 76 / 9, 9, 8 |
+| 22:00 sky / hull | 4, 5, 6 / 5, 8, 11 | 8, 9, 11 / 1, 2, 2 | 7, 9, 11 / 2, 2, 2 |
+| Fog 2 noon: sea 1.3 km out / horizon contrast | 112, 132, 143 / 0.40 | 181, 185, 189 / 0.98 | 132, 141, 150 / 0.52 |
+| Fog 1 noon: sea 1.3 km out / horizon contrast | 112, 131, 143 / 0.39 | 174, 180, 184 / 0.76 | 114, 125, 135 / 0.40 |
+
+The fog levels are now drawn to the shared visibility the watch uses (12 / 10 / 2.1 km,
+`documentation/rendering/weather.md`). The clear day (08–16 h, overcast, rain) is unchanged (mean difference 0.02 levels), the
+under-water views too. Still open: the 21:00 far sea (ours 28, 41, 51 against 76, 82, 89:
+the original's sea reflects its bright sky near the horizon); the night hull (ours a
+black silhouette 2, 2, 2 against 4–5, 7–8, 10–11) and the night sea's hue (ours green-black
+8, 14, 14, the original navy 7, 15, 23); the sunlit hull at 05:00 and 20:00 still warmer
+than the original's.
 
 The clear day now has a crisp horizon over a dark teal sea; sunrise, sunset and the glitter's
 side by hour match; the glitter is a soft sheen, no longer a clipped column. Open: our 21:00

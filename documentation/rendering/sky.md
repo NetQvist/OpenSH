@@ -36,6 +36,13 @@ profile around 25 km).
   (cosine-weighted integral of the sky radiance over 128 directions); `ground_color` = ground
   albedo × (sun + sky irradiance) / π. Objects and background therefore agree at any sun
   height, including twilight. ≈ 0.15 ms per call once the tables exist.
+- **After sunset** (`sky::twilight_scatter`, *art direction*): the model's scattered sunlight
+  (sky, aerial perspective, the sky's ambient; the GPU through `frame.sun_illuminance`, the
+  CPU in `radiance` and `aerial`) fades out as the sun sinks from the horizon to 3.5° below
+  it (`TWILIGHT_SCATTER_DEG`). Once the sun is down the original's sky is the same
+  blue-grey all round, where the model kept a pink glow over the set sun
+  (`notes/observed/presentation/daylight.md`); the weather's twilight glow lights the sky
+  from there on (`weather.md`).
 - **Units**: `SkyDesc::sun_illuminance` defaults to 3.4 (white), which gives a noon sun colour
   close to the v1 default. A clear sky is physically much darker than sunlit surfaces (the
   shaded side of a hull gets ≈ 5–20 % of the sunlit side); auto-exposure ("Exposure")

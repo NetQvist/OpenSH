@@ -416,6 +416,12 @@ fn real_world_environment_colours() {
             u.down_light.1,
             sea.underwater_fog_z
         );
+        for (i, d) in sea.fog_distances.iter().enumerate() {
+            println!(
+                "[{label}] FogDistances[{i}] objects {:?} sea {:?} sky {:?}",
+                d.objects, d.sea, d.sky
+            );
+        }
         assert!(!sea.wave_bands.is_empty(), "[{label}] wave bands");
         for b in &sea.wave_bands {
             println!("[{label}] band {b:?}");

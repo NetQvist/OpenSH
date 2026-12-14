@@ -280,7 +280,7 @@ struct Loaded {
     camera: InteriorCamera,
     /// The room's triangles for the free camera (built the first time it moves).
     collider: Option<RoomCollider>,
-    /// The clickable objects that lead somewhere (`crate::room_pick`).
+    /// The clickable objects that lead somewhere or have a tooltip (`crate::room_pick`).
     clicks: Vec<crate::room_pick::RoomClick>,
 }
 
@@ -549,11 +549,11 @@ impl Interiors {
         }
     }
 
-    /// What a click at `cursor` (window pixels, a window of `size`) on the room shown would
-    /// do: the target of the nearest clickable object active at the eye (all at the free
-    /// camera) under the mouse, in the room as last drawn (`crate::room_pick`). Reads the
-    /// camera only.
-    pub fn pick(&self, cursor: (f64, f64), size: (u32, u32)) -> Option<crate::room_pick::Target> {
+    /// What the mouse at `cursor` (window pixels, a window of `size`) is over in the room
+    /// shown: what a click would do and the tooltip of the nearest clickable object active
+    /// at the eye (all at the free camera), in the room as last drawn (`crate::room_pick`).
+    /// Reads the camera only.
+    pub fn pick(&self, cursor: (f64, f64), size: (u32, u32)) -> Option<crate::room_pick::Hover> {
         self.place?;
         let l = self.rooms.get(self.shown?)?;
         let camera = l.view.camera(&l.camera, self.hull);

@@ -26,8 +26,8 @@ use glam::{DVec2, DVec3, Vec2, Vec3};
 use opensh_core::angle::heading_vector;
 use opensh_render::HullWater;
 use opensh_render::effects::{
-    EffectsFrame, FIRE_SMOKE_LIFE, MAX_TRAIL_POINTS, PointEffect, PointEffectKind, SmokeEmitter,
-    SmokeKind, TrailPoint, Wake, WakeKind, WakeStrip,
+    EffectsFrame, FIRE_SMOKE_LIFE, HullStrip, MAX_TRAIL_POINTS, PointEffect, PointEffectKind,
+    SmokeEmitter, SmokeKind, TrailPoint, Wake, WakeKind, WakeStrip,
 };
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::state::{ClassParams, SimState, UnitClass};
@@ -139,6 +139,12 @@ pub const BREAK_FIRE: f32 = 1.2;
 /// out (the "third burning piece" of the observation, `notes/observed/combat/sinking.md`).
 pub const BREAK_SECONDARIES: [(f64, f64, f32); 3] =
     [(-14.0, 0.8, 0.8), (11.0, 1.7, 0.6), (-4.0, 3.2, 0.5)];
+/// The white-out after a break: a [`PointEffectKind::Flash`] with the last secondary blast
+/// (metres from the hit along the hull, seconds after the break). *Our fit* to the hit
+/// observed in the original stock game (`notes/observed/combat/sinking.md`, "White-out"):
+/// the binocular view turned white 5 to 10 s after the impact (the break about 2 s after
+/// it), not at the impact or the break; its cause is not known.
+pub const BREAK_FLASH: (f64, f64) = (-4.0, 3.2);
 /// Burning oil on the sea (`UnitView::burning_oil`) shows as fires at the sea surface,
 /// one per this many metres of the patch's radius (at most [`OIL_FIRES`]; *our choice*).
 pub const OIL_FIRE_SPACING: f64 = 15.0;
@@ -222,6 +228,9 @@ pub struct EffectsTracker {
     /// Surface strips of the torpedo classes that leave one, by lower-case class name
     /// ([`EffectsTracker::set_torpedo_classes`]).
     strips: HashMap<String, WakeStrip>,
+    /// Wake strips of the ship and boat classes from their data, by lower-case class name
+    /// ([`EffectsTracker::set_hull_strips`]).
+    hull_strips: HashMap<String, HullStrip>,
     /// Torpedo launches of the last seconds, oldest first (`crate::launch`).
     launches: Vec<crate::launch::Launch>,
     /// Patches of burning oil seen on the sea, by ship and spill time, with their index in
@@ -348,6 +357,8 @@ pub struct WakeSpec {
     pub length: f32,
     /// Kind.
     pub kind: WakeKind,
+    /// A surface hull's wake strip from its class's data (`None`: the renderer's size rule).
+    pub hull_strip: Option<HullStrip>,
 }
 
 impl EffectsBuffers {
@@ -363,6 +374,7 @@ impl EffectsBuffers {
                 beam: w.beam,
                 length: w.length,
                 kind: w.kind,
+                hull_strip: w.hull_strip,
                 trail: self.trails.get(*trail).map_or(&[], Vec::as_slice),
             })
             .collect();
@@ -374,6 +386,31 @@ impl EffectsBuffers {
             smoke: &self.smoke,
         })
     }
+}
+
+/// The wake strips of the ship and boat classes of `state` that have units in it, by
+/// lower-case class name: their model's `.val` `ShipWake` (`notes/formats/val.md`) with
+/// the class's flank speed (`documentation/rendering/effects.md`, "Wakes").
+pub fn hull_strips(vfs: &opensh_vfs::Vfs, state: &SimState) -> HashMap<String, HullStrip> {
+    let used: HashSet<u32> = state.units.iter().map(|u| u.class.0).collect();
+    let strips: HashMap<String, HullStrip> = state
+        .classes
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| u32::try_from(*i).is_ok_and(|i| used.contains(&i)))
+        .filter_map(|(_, c)| {
+            let max_speed = match &c.params {
+                ClassParams::Ship(p) => p.propulsion.max_speed,
+                ClassParams::Submarine(p) => p.ship.propulsion.max_speed,
+                _ => return None,
+            };
+            let strip =
+                opensh_app::wake_strip::read(vfs, &c.model)?.hull_strip(max_speed as f32)?;
+            Some((c.name.to_ascii_lowercase(), strip))
+        })
+        .collect();
+    tracing::debug!("wake strips from the data: {strips:?}");
+    strips
 }
 
 /// A torpedo class whose track shows: the steam types (class names with `G7a`, the T I
@@ -410,6 +447,37 @@ fn surface(sea: Option<&SeaGrids>, p: DVec3) -> f64 {
         }
         f64::from(s.sample_reference(reference).height)
     })
+}
+
+/// How much the waves wash along a hull's waterline (0 … 0.8, the hull water's `wash`):
+/// the spread of the sea's height at six points beside the hull (bow, middle and stern,
+/// each side), from none below 0.3 m to the most at 2 m (*our fit*: observed in the
+/// original stock game, two boats stopped in a 10 m/s wind show a faint rim of disturbed
+/// water at the waterline, in a storm some white water round the hull;
+/// `notes/observed/presentation/wake.md`). A function of the sea at the game's time.
+fn waterline_wash(
+    sea: Option<&SeaGrids>,
+    centre: DVec3,
+    heading: f64,
+    length: f32,
+    beam: f32,
+) -> f32 {
+    if sea.is_none() {
+        return 0.0;
+    }
+    let fwd = heading_vector(heading);
+    let side = DVec3::new(-fwd.z, 0.0, fwd.x);
+    let (half, out) = (0.45 * f64::from(length), 0.5 * f64::from(beam) + 1.0);
+    let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+    for along in [-half, 0.0, half] {
+        for across in [-out, out] {
+            let h = surface(sea, centre + fwd * along + side * across);
+            lo = lo.min(h);
+            hi = hi.max(h);
+        }
+    }
+    let t = ((hi - lo - 0.3) / (2.0 - 0.3)).clamp(0.0, 1.0);
+    (0.8 * t * t * (3.0 - 2.0 * t)) as f32
 }
 
 /// The part of a boat's hull that pierces the sea: where its casing (or its tower) stands
@@ -584,6 +652,12 @@ impl EffectsTracker {
                 _ => None,
             })
             .collect();
+    }
+
+    /// Takes the ship and boat classes' wake strips (their `.val`'s `ShipWake`:
+    /// [`hull_strips`]); a class without one gets the renderer's size rule.
+    pub fn set_hull_strips(&mut self, strips: HashMap<String, HullStrip>) {
+        self.hull_strips = strips;
     }
 
     /// The wake of a torpedo of class `class`: the bubble track, with the class's surface
@@ -815,6 +889,14 @@ impl EffectsTracker {
                             let p = at + along * d;
                             self.burst(PointEffectKind::Explosion, p, false, t + delay, strength);
                         }
+                        let (d, delay) = BREAK_FLASH;
+                        self.burst(
+                            PointEffectKind::Flash,
+                            at + along * d,
+                            false,
+                            t + delay,
+                            1.0,
+                        );
                     }
                 }
                 SimEventKind::DepthChargeDetonated { position, .. }
@@ -907,6 +989,13 @@ impl EffectsTracker {
                         .collect()
                 })
             };
+            // The class's wake strip from the data, for a surface wake of (nearly) the whole
+            // hull: not for a boat's tower alone or a periscope's feather.
+            let class_strip = self.hull_strips.get(&u.class.to_ascii_lowercase()).copied();
+            let unit_beam = beam;
+            let strip_of = |kind: WakeKind, beam: f32| {
+                class_strip.filter(|_| kind == WakeKind::Hull && beam >= 0.8 * unit_beam)
+            };
             // A wake whose trail starts at `since` (simulation seconds).
             let wake_since = |kind: WakeKind,
                               at: DVec3,
@@ -923,6 +1012,7 @@ impl EffectsTracker {
                         beam,
                         length,
                         kind,
+                        hull_strip: strip_of(kind, beam),
                     },
                     out.trails.len() - 1,
                 ));
@@ -938,6 +1028,7 @@ impl EffectsTracker {
                             beam,
                             length,
                             kind,
+                            hull_strip: strip_of(kind, beam),
                         },
                         out.trails.len() - 1,
                     ));
@@ -1063,6 +1154,7 @@ impl EffectsTracker {
                             0.0
                         },
                         seed: u.id.0.wrapping_mul(2_654_435_761),
+                        wash: waterline_wash(input.sea, wet_centre, pose.heading, wet_length, beam),
                     });
                 }
             }
@@ -1123,6 +1215,7 @@ impl EffectsTracker {
                     beam: 2.0 * TORPEDO_HALF.x,
                     length: 2.0 * TORPEDO_HALF.z,
                     kind: s.kind,
+                    hull_strip: None,
                 },
                 out.trails.len() - 1,
             ));
@@ -1850,7 +1943,8 @@ mod tests {
         t.on_events(&[hit(0, 0), hit(0, 1)]);
         assert_eq!(t.burst_count(), 2);
         t.on_events(&[sunk(40, 0)]);
-        let after_break = 3 + BREAK_SECONDARIES.len();
+        // The break burst, its secondaries and the white-out's flash.
+        let after_break = 3 + BREAK_SECONDARIES.len() + 1;
         assert_eq!(t.burst_count(), after_break);
         t.on_events(&[sunk(20 * 600, 1)]);
         assert_eq!(t.burst_count(), after_break);
@@ -1863,6 +1957,16 @@ mod tests {
             .count();
         let begun = BREAK_SECONDARIES.iter().filter(|s| s.1 <= 1.0).count();
         assert_eq!(fire, 1 + begun);
+        // The white-out: 5 to 10 s after the hit (observed), not at the hit or the break.
+        let flash = |at: f64| {
+            build(&t, &[], at)
+                .points
+                .iter()
+                .any(|p| p.kind == PointEffectKind::Flash)
+        };
+        assert!(!flash(1.0) && !flash(3.0) && !flash(5.0));
+        assert!(flash(5.5) && flash(9.5));
+        assert!(!flash(14.0));
     }
 
     #[test]

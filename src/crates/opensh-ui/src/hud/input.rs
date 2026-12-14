@@ -277,11 +277,26 @@ impl Hud {
             self.state.set_visible(h, on);
             self.state.set_follow(h, hovered.filter(|_| on));
         }
+        self.show_tooltip(ui);
+    }
+
+    /// The tooltip to show: the hovered button's, else the 3D object's under the mouse
+    /// (`Hud::set_object_tooltip`): its box and string id.
+    pub(super) fn tooltip_now(&self) -> Option<(ItemId, u32)> {
+        let button = self
+            .state
+            .hovered
+            .and_then(|h| self.tooltip.get(&h).copied());
+        button.or_else(|| Some((self.object_tip_box?, self.object_tip?)))
+    }
+
+    /// Tooltip boxes cleared, then the tooltip of [`Self::tooltip_now`] shown.
+    pub(super) fn show_tooltip(&mut self, ui: &Ui) {
         self.clear_tooltips(ui);
-        if let Some((b, text)) = hovered.and_then(|h| self.tooltip.get(&h)) {
-            let s = ui.strings.get(*text).unwrap_or("");
+        if let Some((b, text)) = self.tooltip_now() {
+            let s = ui.strings.get(text).unwrap_or("");
             self.state
-                .set_text(*b, crate::format::first_alternative(s).to_string());
+                .set_text(b, crate::format::first_alternative(s).to_string());
         }
     }
 

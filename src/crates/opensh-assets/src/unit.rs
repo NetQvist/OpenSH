@@ -489,6 +489,7 @@ fn add_focusables(b: &mut ModelBuilder<'_>, path: &str) {
                 .trim()
                 .to_string(),
             tooltip: t.get("Tooltip").and_then(Value::as_i32).unwrap_or(0),
+            param: t.get("Param").and_then(Value::as_i32).unwrap_or(0),
             cameras: t
                 .get("CamerasList")
                 .and_then(Value::as_array)

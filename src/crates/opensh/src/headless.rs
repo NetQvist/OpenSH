@@ -121,6 +121,9 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         &limits,
     ));
     let mut session = Session::new(scenario)?;
+    session
+        .effects
+        .set_hull_strips(crate::effects::hull_strips(&vfs, &session.state));
     // Dated torpedo failures follow the mission's (or the patrol's) date.
     session.state.weapons.config.date = Some(session.info.date_yyyymmdd());
     session.patrol = loaded.patrol;

@@ -177,6 +177,14 @@ pub enum KeyOp {
     /// Ask headquarters for a new patrol grid (GWX's `Request_New_grid`, no key in its
     /// file; OAE's fixed Shift+M does the same).
     NewGrid,
+    /// The radar page's next range scale, opening the page if closed (the data's
+    /// `Radar_toggle_range`, the radio room's switch; Ctrl+R on the page).
+    RadarRange,
+    /// Go to a fixed eye point of the boat's rooms by its library camera (the data's
+    /// `Interior_aft_camera`, `Conning_tower_camera`, `Conning_tower_periscope`,
+    /// `Captains_bed_view` and the station views; no set binds a key to them, the remapping
+    /// page can), as a click on the room's object that carries the command does.
+    Camera(i32),
 }
 
 /// OpenSH's own commands: name, what they do and their default chord (Ctrl+Shift with a
@@ -213,7 +221,8 @@ fn op(name: &str) -> Option<KeyOp> {
         }
         "repeat_last_report" => KeyOp::Sonar(SonarOrder::Repeat),
         "request_new_grid" => KeyOp::NewGrid,
-        _ => return None,
+        "radar_toggle_range" => KeyOp::RadarRange,
+        _ => return crate::room_pick::eye_point_of_command(name).map(KeyOp::Camera),
     })
 }
 
@@ -323,6 +332,12 @@ fn orders(name: &str) -> Option<Vec<Action>> {
             step: -1.0,
         }],
         "toggle_tdc_autoupdate" => vec![Action::TdcAutoUpdate(None)],
+        // The radio room's radar and sonar switches (no set binds a key to them).
+        "radar_toggle_on_off" => vec![Action::Radar(None)],
+        "radar_toggle_sweep_focus" => vec![Action::RadarFocusToggle],
+        "radar_rotate_left" => vec![Action::RadarTurn(-crate::controls::RADAR_TURN_STEP)],
+        "radar_rotate_right" => vec![Action::RadarTurn(crate::controls::RADAR_TURN_STEP)],
+        "sonar_ping" => vec![Action::SonarPing],
         // OpenSH's names for the packs' fitting keys, reached through the profile's
         // `[KEYS] Aliases` (OAE's file comments its officer keys "open hatches", "crew on
         // deck", "raise flags"; its layout's "DF Antenna Up").
@@ -1206,5 +1221,32 @@ mod tests {
             m.resolve(K::F5, true, false, false),
             Resolved::Key(chord(K::KeyD, false, false))
         );
+    }
+
+    #[test]
+    fn the_room_objects_commands_resolve() {
+        assert_eq!(
+            command_resolved("Radar_toggle_range"),
+            Some(Resolved::Op(KeyOp::RadarRange))
+        );
+        assert_eq!(
+            command_resolved("Interior_aft_camera"),
+            Some(Resolved::Op(KeyOp::Camera(4)))
+        );
+        assert_eq!(
+            command_resolved("Hydrophone_view"),
+            Some(Resolved::Op(KeyOp::Camera(22)))
+        );
+        // The packs' `Radar_view` key stays the radar page.
+        assert_eq!(
+            command_resolved("Radar_view"),
+            Some(Resolved::Key(chord(K::KeyR, false, false)))
+        );
+        assert_eq!(
+            command_resolved("Sonar_ping"),
+            Some(Resolved::Orders(vec![Action::SonarPing]))
+        );
+        assert!(implemented("radar_toggle_sweep_focus"));
+        assert!(!implemented("sonar_rotate_left"));
     }
 }

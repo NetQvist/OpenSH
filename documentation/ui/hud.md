@@ -242,7 +242,9 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   hours rounded up as `hh:mm` ("01:00" even for a short job; `hud::damage::estimate_text`);
   flooding clocks keep `mm:ss`.
 - `handle` returns whether the HUD consumed the input (then the camera must not see it).
-  Hover shows the `Highlight` frame and tooltips; the selected officer gets the
+  Hover shows the `Highlight` frame and tooltips (with no HUD button's tooltip hovered, the
+  box most buttons use, the strip above the officers, shows the tooltip of the 3D object
+  under the mouse: `set_object_tooltip`, `documentation/game/interiors.md`); the selected officer gets the
   `Selection` frame; officer → category → order rows open as in the original. An officer
   off his post (`HudModel.officers_away`, from the crew view's posts not held) has his
   portrait disabled, the button's disabled picture (`OfficerB`, a silhouette), and it opens

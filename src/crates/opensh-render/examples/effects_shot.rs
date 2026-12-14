@@ -55,6 +55,7 @@ impl Hull {
             beam: self.beam,
             length: self.length,
             kind,
+            hull_strip: None,
             trail,
         }
     }

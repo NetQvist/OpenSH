@@ -63,7 +63,7 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
 
 | Key (`notes/formats/mis/README.md`) | Level names (menu strings) | Mapping | Confidence |
 |---|---|---|---|
-| `Fog` 0..3 | None, Light, Medium, Heavy | visibility 20 / 5 / 1.5 / 0.5 km; level 0 haze scale height 400 m, levels 1..3 sea fog 200 m | names Likely (order of strings); distances **guess** (20 km = the simulation's default visibility; history for thick fog) |
+| `Fog` 0..3 | None, Light, Medium, Heavy | visibility 20 / 12 / 10 / 2.1 km; level 0 haze scale height 400 m, levels 1..3 sea fog 200 m | names Likely (order of strings); distances **guess** (20 km = the simulation's default visibility; history for thick fog) |
 | `Clouds` 0..2 | Clear, Partial, Overcast | cover 0 / 0.5 / 1; 2 → overcast deck | Likely |
 | `Precip` 0..2 | None, Medium, Heavy | intensity 0 / 0.5 / 1, rain; any rain raises cover to ≥ 0.85 (overcast deck; heavy → storm deck); rain visibility 12 → 1.5 km, wetness 0.5–1 | names Likely; physics of rain visibility; deck rule **guess** |
 | `SeaType` 150 + month not June–Sept. | — | snow instead of rain (visibility 4 → 0.5 km) | **guess** (no snow string or texture in the data) |
@@ -84,16 +84,28 @@ during the mission) belong to the simulation; the renderer only draws the curren
   `weather::drawn_fog_extinction`; thicker fog keeps the rest of its extinction), so the
   clear sky is blue down to a pale band about 1° high and the sea reaches the horizon (the
   full 20 km haze whitened the lowest 3° of sky and the sea within a few km); and the fog
-  layer's depth times `d / (d + R)`, `R` = 0.3 × its visibility (`FOG_NEAR_SHARE`, in
-  `fog2.w`), so the near view keeps its contrast (in the original fog 1 and 2 barely change
-  the view at 136 m) and far away the fog reaches the shared extinction (drawn visibility
-  about 1.24 × the shared one). *Our fits* to the daylight comparison
-  (`notes/observed/presentation/daylight.md`); the simulation's visibility is unchanged.
+  layer's depth times `d / (d + R)` (`R` in `fog2.w`), so the near view keeps its contrast.
+  The clear day's haze has `R` = 0.3 × its visibility (`FOG_NEAR_SHARE`); from fog level 1
+  on `R` = 3 × the visibility `V` (`FOG_NEAR_RANGE`) and the extinction is raised by
+  (1 + R / V), so a dark object keeps 2 % of its contrast at exactly `V`, the watch's range
+  (`weather::drawn_fog`; between the clear day and level 1 log-log in the visibility). One
+  table for picture and sensors: `opensh_core::visibility::FOG_LEVEL_VISIBILITY_M`, 20 /
+  12 / 10 / 2.1 km. Level 1 is observed (the original's fog 1 fades the sea to about 2 %
+  contrast at 12 km); levels 2 and 3 follow the data's sea fog ends (`EnvSim.FogDistances[]`
+  `SeaRelativeZMax`, stock 0.2 / 0.15 / 0.035, `notes/formats/env.md`), level 2 eased from
+  9 to 10 km because the original's fog 1 and 2 look alike near the boat. `FOG_NEAR_RANGE`
+  is *our fit* to the original's fog-1 profile (the sea's share of fog 0.05 at 1.2 km, 0.73
+  at 6.2 km; ours 0.05 and 0.69, a little more in between). The horizon stays a line in
+  fog 1 and 2 and the sea keeps its teal near the boat, as observed
+  (`notes/observed/presentation/daylight.md`).
 - **Haze colour from the data** (`weather::haze_light`): with a water look set
   (`Renderer::set_water_look`, the game's colour tables by sun height and weather type) the
   isotropic in-scattered light takes 60 % of the hue of the look's `haze` (the tables'
   `FogColor`, `notes/formats/env.md`) and at least the brightness of the clear sky 1.5° above
-  the horizon (mean of four azimuths) × the clouds' mean transmittance. The hue is capped at
+  the horizon (mean of four azimuths) × the clouds' mean transmittance; in fog (from level 1,
+  `weather::fog_share`, log-linear from the clear day's haze) also at most that brightness
+  (`HAZE_OVER_HORIZON` 1, *our fit*: the original's fogged sea fades to the horizon sky's
+  colour, ours had faded to a brighter white). The hue is capped at
   1.4 per channel (per unit luminance, `HAZE_HUE_MAX`): the night tables' pure blue drew a
   bright blue band on a night horizon the original shows near black. The original's horizon
   shows that colour (pale blue-grey by day, grey under a deck, blue at dusk; observed by an agent
@@ -146,10 +158,15 @@ during the mission) belong to the simulation; the renderer only draws the curren
   radiance added with the night glow (so to the sky, the sea's reflections, the water body's
   scale and the ambient), 1.5·10⁻³ of the sun's top-of-atmosphere value at 4° below the
   horizon, × 1.35 per degree higher, fading out above −2…+2° (the sky model takes over) and
-  between −9° and −10.6°, in the hue of the tables' `FogColor`. The clear-sky model gives the
-  sky almost nothing below 6°; the original's 03:00 (sun 9° down) is a blue-grey picture with
-  the sky about 36, 50, 62 (`notes/observed/presentation/daylight.md`). The end is steep
-  because its 22:00 (sun 10.3° down by our clock) is already night.
+  between −10° and −12.5°, in the hue of the tables' `FogColor`. The clear-sky model gives the
+  sky almost nothing below 6° (and, by art direction, nothing once the sun is 3.5° down:
+  `sky::twilight_scatter`, `sky.md`); the original's 03:00 (sun 9.5° down at the
+  comparison's fitted position) is a blue-grey picture with the sky about 36, 50, 62, its
+  22:00 (13° down) night (`notes/observed/presentation/daylight.md`). In the sky itself (the
+  dome and its reflection in the sea, not the ambient, the water body or the water under the
+  surface) the glow is raised up to 4 × (`twilight_sky_gain`, `TWILIGHT_SKY_GAIN`, full from
+  6.5° to 8° below, none above 3° or below 10°; packed in `cloud_map2.w`): the original's
+  21:00 (sun 6.9° down) has a bright blue-grey sky (86, 108, 120) over a dark near sea.
 - **Lightning**: not drawn. It was not seen in the original (no flash in the observed storm
   screenshots, no texture or string in the data), so it is left out until observed.
 
@@ -157,14 +174,17 @@ during the mission) belong to the simulation; the renderer only draws the curren
 
 | Constant | Value | Source |
 |---|---|---|
-| `FOG_LEVEL_VISIBILITY_M` | 20 / 5 / 1.5 / 0.5 km | guess (see table) |
+| `FOG_LEVEL_VISIBILITY_M` | 20 / 12 / 10 / 2.1 km | level 0 guess; 1 observed; 2, 3 data ratios |
 | `RAIN_VISIBILITY_M`, `SNOW_VISIBILITY_M` (light → heavy) | 12 → 1.5 km, 4 → 0.5 km | physics (typical ranges) |
 | `SPRAY_WIND`, `SPRAY_VISIBILITY_M` | 11 → 25 m/s, 2.5 km | guess |
 | Cloud optical depths, bases | 10/24/60, 1500/700/450 m | physics (typical cumulus, stratus, nimbostratus) |
 | `OVERCAST_TINT` | 0.88, 1.00, 1.32 (linear) | observed in storm screenshots of the original |
 | `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 4·10⁻⁴; (1.4, 1.6, 2.0)·10⁻⁵; 4·10⁻⁷ | art direction tuned on observed screenshots of the original below at the auto-exposure limit of the time (`max_ev` 8; now 10, `lighting.md`); moon and blue lowered after the daylight comparison and the night bridge (the original shows no moonlit scene, near-grey night skies) |
-| `TWILIGHT_AT_4`, `TWILIGHT_FALL_PER_DEG`, `TWILIGHT_END_DEG` | 1.5·10⁻³, 1.35, −10.6…−9° | art direction (daylight comparison) |
+| `TWILIGHT_AT_4`, `TWILIGHT_FALL_PER_DEG`, `TWILIGHT_END_DEG` | 1.5·10⁻³, 1.35, −12.5…−10° | art direction (daylight comparison) |
+| `TWILIGHT_SKY_GAIN` | 4 (sun 6.5–8° down) | our fit (daylight comparison, 21:00) |
 | `HAZE_DRAWN_SHARE`, `FOG_NEAR_SHARE` | 0.15, 0.3 | our fits (daylight comparison) |
+| `FOG_NEAR_RANGE` | 3 × the visibility | our fit (fog profile) |
+| `HAZE_OVER_HORIZON` | 1 | our fit (daylight comparison, fog) |
 | `OVERCAST_DECK_RADIANCE`, `OVERCAST_EXPOSURE` | 0.75, 0.75 | art direction (daylight comparison) |
 | `MOON_SUN_RATIO` | 2.1·10⁻⁶ | physics |
 

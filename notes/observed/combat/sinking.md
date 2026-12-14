@@ -109,6 +109,40 @@ clock shows only minutes). Interpretations are marked "(our note)".
   impact; "nearly gone" about 45 s after it. The card blanked with the loss, not with the
   impact.
 
+## The hit's look, read from the same shots (our note, 2026-12-14)
+Read again from the screenshots of the run above and of two torpedo-camera insets showing
+hits on a stopped C2 at 500 m (same source, same day), pixel values in sRGB at 1024×768;
+the impact
+lies between 33.8 and 36.0 s (taken as about 35 s).
+
+### White curtain
+- At the hit (an inset taken at the moment of a hit at 500 m): a low white burst at the
+  hull's side, under half the masts' height.
+- About 2 s after a hit (inset): a tall white fan about twice the masts' height, about as
+  wide as it is tall at the top.
+- At 36.0 s (binocular view, 562 m): a wall of white water hides the hull's side from the
+  waterline up and reaches above the top of the view; about 60 m across (against the
+  masts' height); a bright white base (233, 234, 233) and vertical streaks of falling
+  water higher up, the sky seen through them.
+- At 38.1 s: the wall is gone; a low grey haze stands where it was.
+- Reading: the curtain rises within 1–2 s, stands about 2 s and is gone 3–4 s after the
+  hit (Likely; shots about 2 s apart).
+
+### Orange balls
+- At 38.1 s (the break): a small orange glow at the break, a few metres across, under
+  grey smoke.
+- At 44.7 s: orange balls of fire a few metres to a deck house across, yellow at the
+  core, among grey and black smoke along the middle of the hull.
+- At 53.5 s: orange-yellow fires on the sections (the ship's fires).
+
+### White-out
+- At 44.7 s the whole binocular view is overexposed: the sea 96 → 228 (against 31.7 s),
+  the hull's dark paint 70 → 155, the clear sky near white; the black smoke still dark and
+  the fires still seen. Not at 36.0 or 38.1 s; normal again at 53.5 s. With "flash and smoke
+  fill the view" at 40–45 s: it lasts some seconds, from about 5 s after the impact.
+- Reading: an overexposure of about 2.5 stops rather than a white veil (dark things stay
+  dark); its cause is not known (Likely).
+
 ## A hit that did not break the ship
 - A stopped C2 broadside 500 m ahead: a hit about 31.6 s after the shot, the water column
   at the stern end of the hull. The ship stayed afloat and steamed on, smoking. Its slow
@@ -153,8 +187,16 @@ clock shows only minutes). Interpretations are marked "(our note)".
   half trims 40° by its broken end, standing high at 40 s after the loss and going
   under by 70 s; burnt-out oil leaves its black column drifting off for a minute; the
   debris and the thinning slick stay on the sea for about 23 min after the loss, and
-  the external camera on the sunk ship stays at the surface over them. Not reproduced:
-  the white-out of the whole optic at 40–45 s (a secondary flash, cause unknown).
+  the external camera on the sunk ship stays at the surface over them.
+- Curtain, orange balls and white-out (2026-12-14, against the readings above;
+  side-by-side shots kept locally only): the hit stood as grey cloud puffs with the hull
+  showing through and its drops fell until 8 s; now a white wall (a white base and
+  streaks of falling water, 180–185 in sRGB against the observed 233) rising within 1–2 s
+  and gone by about 3.5 s, mist after. The break's fireball was a white-yellow ball of
+  about 30 m; now orange balls of about 6–12 m cooling over 2–4 s. The white-out (not
+  reproduced before) now overexposes an optic trained on the ship by up to 2.8 stops from
+  5.2 s after the hit for about 7 s (the sea 78 → about 200, the hull lighter, the smoke
+  dark), the bridge's view hardly at all.
 - Mod packs (owner input, the owner, 2026-12-12, from play; not observed here): one
   contact hit amidships rarely breaks a medium merchant; she lists and settles over many
   minutes. OpenSH: the OAE and GWX C2 do not break on one contact hit, list 5–7° and are

@@ -66,7 +66,8 @@ struct Weather {
     clouds: vec4<f32>,
     // xy: map offset (tiles), z: 1 / tile size, w: 1 = clouds drawn.
     cloud_map: vec4<f32>,
-    // xy: macro offset, z: mean sun transmittance of the deck.
+    // xy: macro offset, z: mean sun transmittance of the deck; w: the twilight glow's gain
+    // in the sky and its reflections, minus 1 (src/weather.rs twilight_sky_gain).
     cloud_map2: vec4<f32>,
     // rgb: irradiance on the deck's top.
     cloud_light: vec4<f32>,
@@ -89,6 +90,9 @@ struct Weather {
     precip: vec4<f32>,
     // xyz: wind velocity (m/s); w: rain ripple strength.
     wind: vec4<f32>,
+    // rgb: hue of the outdoor fill light (luminance 1, from the data's ambient colour);
+    // w: 1 = set (else the sky's grey-blue by day, the night's blue).
+    fill_tint: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;

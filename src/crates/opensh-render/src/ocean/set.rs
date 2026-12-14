@@ -391,6 +391,17 @@ impl OceanBlend {
         s
     }
 
+    /// Displacement `(Dx, h, Dz)` of the blended surface's point whose undisplaced
+    /// reference point is world `(x, z)` (one read of the grids, no search).
+    pub(crate) fn displacement_at(&self, world: DVec2) -> [f32; 3] {
+        let a = self.a.probe.displacement(world);
+        if self.is_single() {
+            return a;
+        }
+        let b = self.b.probe.displacement(world);
+        std::array::from_fn(|i| a[i] + (b[i] - a[i]) * self.w)
+    }
+
     /// Height of the blended surface above the mean sea level at world `(x, z)`.
     pub(crate) fn height_at(&self, world: DVec2) -> f32 {
         if self.is_single() {

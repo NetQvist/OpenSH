@@ -89,7 +89,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // Night: the glow of the night sky, the moonlit air, stars and moon seen through it.
     let w = frame.weather;
-    color += w.night_sky.rgb;
+    color += w.night_sky.rgb * (1.0 + w.cloud_map2.w);
     if w.moon_sky.w > 0.0 && w.moon_dir.y > -0.3 {
         let moon = w.moon_dir.xyz;
         let lit = integrate_scattering(r, mu, moon.y, dot(view, moon), ray_length, MOON_STEPS);

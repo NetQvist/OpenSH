@@ -4,9 +4,12 @@
 
 use super::*;
 use crate::batch::Batches;
+use crate::effects::EffectsState;
 use crate::effects::particles::{ParticleBuffers, ParticleGroups, ParticleRaw, ParticleSources};
+use crate::effects::spray;
 use crate::effects::wake::WashScratch;
 use crate::hullwater::HullField;
+use crate::pass::ocean::OceanPass;
 use crate::shadow::Cascade;
 
 /// Per-frame working lists, kept between frames so a steady scene allocates nothing.
@@ -44,6 +47,39 @@ pub(super) struct FrameView<'a> {
     pub lighting: &'a Lighting,
     /// The effects settings, with everything off indoors.
     pub fx: EffectsSettings,
+}
+
+/// The spray off the crests round `eye` ([`spray::crest_spray`]) from the sea set on
+/// `ocean`, the effects' wind and clock.
+fn crest_spray(
+    ocean: &OceanPass,
+    effects: &EffectsState,
+    density: f32,
+    eye: glam::Vec3,
+    groups: &mut ParticleGroups,
+) {
+    let u = glam::Vec2::new(effects.wind.x, effects.wind.z).length();
+    let (Some(origin), Some(level), Some(height_std)) =
+        (ocean.origin(), ocean.sea_level(), ocean.height_std())
+    else {
+        return;
+    };
+    if spray::spray_strength(u) <= 0.0 {
+        return;
+    }
+    let displacement = |w: glam::DVec2| ocean.displacement_at(w).unwrap_or([0.0; 3]);
+    // The waves' peak phase speed `√(g λ / 2π)`, the peak wavelength about 19 H_s = 76 σ
+    // (the observed sea at 10 and 15 m/s: 65 m at 3.0 m, 95 m at 5.0 m;
+    // `documentation/ocean.md`, "Spectrum").
+    let wavelength = 76.0 * height_std;
+    let sea = spray::CrestSea {
+        displacement: &displacement,
+        origin,
+        level,
+        height_std,
+        crest_speed: (particles::G * wavelength / std::f32::consts::TAU).sqrt(),
+    };
+    spray::crest_spray(&sea, effects.wind, effects.time, density, eye, groups);
 }
 
 /// What the sea effects step hands on: the damaged ships' and screws' derived effects
@@ -269,6 +305,16 @@ impl Renderer {
                 &mut scratch.wash,
             );
         }
+        // Spray blown off the crests in a storm (`effects.md`, "Storm spray").
+        if v.ocean && fx.particles && !v.indoor {
+            crest_spray(
+                ocean,
+                &self.effects,
+                fx.particle_density,
+                camera.position,
+                groups,
+            );
+        }
         let lights = &mut sea.ships.lights;
         if !combat.lights.is_empty() {
             lights.extend(combat.lights.iter().copied());
@@ -438,6 +484,13 @@ impl Renderer {
         } else {
             0.0
         };
+        // A flash filling the view overexposes it (`effects.md`, "White-out").
+        tonemap_uniforms.post[2] =
+            if self.effects_settings.particles && !(main && self.interior.is_some()) {
+                particles::flash_overexposure(&self.effects.points, &frame.camera)
+            } else {
+                0.0
+            };
         self.tonemap.write_uniforms(queue, &tonemap_uniforms);
         auto_exposure
     }

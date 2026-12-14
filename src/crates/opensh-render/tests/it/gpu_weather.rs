@@ -26,7 +26,7 @@ fn renderer() -> Option<Renderer> {
     }
 }
 
-/// A dark 40 m block 2 km in front of a camera 5 m above y = 0, under the sky.
+/// A dark 40 m block 3 km in front of a camera 5 m above y = 0, under the sky.
 fn scene(sun_elevation: f32) -> SceneDesc {
     let mut s = SceneDesc {
         lighting: Lighting::daylight(sun_direction(160.0, sun_elevation), SkyDesc::default()),
@@ -40,7 +40,7 @@ fn scene(sun_elevation: f32) -> SceneDesc {
     s.add_instance(
         mesh,
         mat,
-        Mat4::from_translation(Vec3::new(0.0, 20.0, -2000.0)),
+        Mat4::from_translation(Vec3::new(0.0, 20.0, -3000.0)),
     );
     s
 }
@@ -48,7 +48,7 @@ fn scene(sun_elevation: f32) -> SceneDesc {
 fn camera() -> Camera {
     Camera::look_at(
         Vec3::new(0.0, 5.0, 0.0),
-        Vec3::new(0.0, 25.0, -2000.0),
+        Vec3::new(0.0, 25.0, -3000.0),
         DEFAULT_FOV_Y,
         0.5,
         10_000.0,
@@ -76,7 +76,8 @@ fn gpu_weather_fog_hides_the_far_block() {
     r.set_weather(Some(&Weather::preset(WeatherPreset::Fog)));
     let fog = render(&mut r, &s, 4.0);
     let (block, sky) = ((160, 90), (160, 20));
-    // Clear: the block stands dark against the sky; in 500 m fog it is gone.
+    // Clear: the block stands dark against the sky; in heavy fog (2.1 km to 2 % contrast,
+    // `FOG_LEVEL_VISIBILITY_M[3]`) it is gone at 3 km.
     let (b, k) = (
         luma(clear.pixel(block.0, block.1)),
         luma(clear.pixel(sky.0, sky.1)),

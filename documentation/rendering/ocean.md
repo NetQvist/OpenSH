@@ -179,7 +179,8 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     surface (albedo 0.8), at most 65 % opaque (`WHITECAP_OPACITY`: the original's whitecaps
     are translucent grey-white, not solid). Cost: twelve texture reads per sea fragment (two
     textures of two cascades, here and either side) and the streak noise above 10 m/s. No foam
-    memory over time and no spray off the crests yet (ADR 0015 Deferred);
+    memory over time (ADR 0015 Deferred); the spray off the crests in a storm is drawn
+    as particles (`effects.md`, "Storm spray");
   - sun shadows from the cascades (`sun_shadow`), on the sun glint, the body and the foam;
     the water body keeps 60 % of the sun's light under a hull's shadow (`BODY_SHADOW_LIGHT`,
     *our choice*: light entering the water round a shadow scatters under it, so a shadow on
@@ -188,7 +189,9 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   - aerial perspective: the sky model integrated along the view ray to the surface (8 steps),
     so the sea fades into the horizon haze of the same sky.
 - **Water look** (`WaterLook`, `Renderer::set_water_look`): `light`, `dark` and `haze`
-  colours (sRGB `0..1`, display colours as the data has them) and `reflect_min`,
+  colours (sRGB `0..1`, display colours as the data has them), `ambient` and `sun` (the
+  tables' `AmbientLightColor` and `SunLightColor`: the hue of the outdoor fill and of a low
+  sun, `lighting.md` "Fill light"; black for none) and `reflect_min`,
   `reflect_max`, `fresnel_power`. The renderer divides the body colours (linear) by the
   haze's luminance (at least 0.008, `HAZE_LUMINANCE_FLOOR`: the night tables' near-black haze
   then leaves the night sea brighter than its sky, as observed) and scales them by `π·L_horizon/E` of the frame's clear-sky light
@@ -235,7 +238,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   67 m box at 150 m). Checked by eye: horizon haze matches the sky, no seams or visible
   tiling at the horizon, glitter path towards a low sun with the box's shadow on the water,
   whitecaps at 15 m/s, almost none at 5 m/s.
-- **Wakes** are part of the ocean shading (see "Effects").
+- **Wakes** are part of the ocean shading (see "Effects"); a moving hull's lee and its wake damp the short ripples (`WAKE_CALM_DAMP`; `effects.md`, "Calm water beside the hull").
 - **Comparison with the original** (`tools/local/render/ocean/cmp_*.jpg`, observed shots
   of the original stock game, beside ours from similar views;
   `crop_side_before_after.jpg` the mid-distance speckle before and after): steep water,

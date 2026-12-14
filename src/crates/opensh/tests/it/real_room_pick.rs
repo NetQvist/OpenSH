@@ -2,18 +2,20 @@
 //! `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`; each set skipped if unset).
 //!
 //! Every room of every boat type (`data/Interior`): each `.cam` `Focusable3DObj` with a
-//! command, active at a fixed eye the player stands at (the command room's 3 and 4, the
-//! radio room's 8; OAE's 4 is a free camera), leads somewhere (`room_pick::target_of_command`;
-//! stock all, the packs' switches OpenSH does not work are listed); an eye point a click
-//! leads to exists in the boat's rooms; and rays from those eyes through the object's centre
-//! and eight points round it pick it or an object in front of it (most objects are picked
-//! by some ray; those wholly behind others are printed). The objects per set, room and
-//! camera are printed.
+//! command leads somewhere (`room_pick::target_of`) in all three sets, but for the commands
+//! of `room_pick::NOT_DONE` (with their reason there); every object's tooltip resolves to
+//! a non-empty string of the set's `Menu/en_menu.txt` (the packs: but four ids their texts
+//! drop); an eye point a click leads to exists in the boat's rooms; and from a fixed eye
+//! the player stands at (the command room's 3 and 4, the radio room's 8; OAE's 4 is a free
+//! camera) rays through the object's centre and eight
+//! points round it pick it or an object in front of it (most objects are picked by some
+//! ray; those wholly behind others are printed). The objects per set, room and camera are
+//! printed.
 
 use std::path::PathBuf;
 
 use glam::{Quat, Vec3};
-use opensh::room_pick::{SAME_DEPTH, Target, pick, room_click, target_of_command};
+use opensh::room_pick::{NOT_DONE, SAME_DEPTH, Target, pick, room_click, target_of};
 use opensh_assets::AssetCache;
 use opensh_assets::interior::{self, HullAttitude, Interior, Room};
 use opensh_render::Camera;
@@ -51,12 +53,16 @@ fn real_every_room_object_leads_somewhere() {
     let mut checked = 0;
     let mut hidden = Vec::new();
     let mut undone = std::collections::BTreeSet::new();
+    let mut tips = 0;
+    let mut untold = std::collections::BTreeSet::new();
     for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
         let Some(root) = root(var) else {
             eprintln!("{var} not set; skipped");
             continue;
         };
         let vfs = Vfs::new([root]).unwrap();
+        let strings =
+            opensh_formats::menu::StringTable::parse(&vfs.read("data/Menu/en_menu.txt").unwrap());
         let mut cache = AssetCache::new();
         let boats = interior::boat_types(&vfs);
         assert!(!boats.is_empty(), "{var}: no interiors");
@@ -73,14 +79,38 @@ fn real_every_room_object_leads_somewhere() {
                 let clicks: Vec<_> = room.clickables.iter().filter_map(room_click).collect();
                 for c in &room.clickables {
                     let f = &c.focusable;
+                    // Its tooltip (also of an object with no command, a gauge) is a text of
+                    // the set's menu strings (the hover shows it).
+                    if f.tooltip != 0 {
+                        let text = u32::try_from(f.tooltip)
+                            .ok()
+                            .and_then(|t| strings.get(t))
+                            .map(str::trim)
+                            .unwrap_or("");
+                        if text.is_empty() {
+                            untold.insert((var, f.tooltip));
+                        }
+                        tips += 1;
+                    }
                     if f.command.is_empty() {
                         continue;
                     }
-                    let target = target_of_command(&f.command);
+                    let target = target_of(f);
                     println!(
-                        "{var} {boat} {:?}: {:?} at {:?} on {} -> {target:?}",
-                        room.room, f.command, f.cameras, room.model.nodes[f.node].name
+                        "{var} {boat} {:?}: {:?} ({}) at {:?} on {} -> {target:?}",
+                        room.room, f.command, f.param, f.cameras, room.model.nodes[f.node].name
                     );
+                    // Every command leads somewhere but the listed ones.
+                    let name = f.command.trim().to_ascii_lowercase().replace(' ', "_");
+                    if target.is_none() {
+                        assert!(
+                            NOT_DONE.contains(&name.as_str()),
+                            "{var} {boat} {:?}: {:?} leads nowhere",
+                            room.room,
+                            f.command
+                        );
+                        undone.insert(name);
+                    }
                     let standing: Vec<i32> = STANDING_EYES
                         .into_iter()
                         .filter(|e| f.cameras.contains(e))
@@ -89,17 +119,7 @@ fn real_every_room_object_leads_somewhere() {
                     if standing.is_empty() {
                         continue;
                     }
-                    // Stock: everything leads somewhere. The packs also put switches OpenSH
-                    // does not work (a tube's door by its `Param`, the radar's range and
-                    // sweep, the sonar's ping) at these eyes: listed.
                     let Some(target) = target else {
-                        assert!(
-                            var != "OPENSH_DATA",
-                            "{var} {boat} {:?}: {:?} at {standing:?} leads nowhere",
-                            room.room,
-                            f.command
-                        );
-                        undone.insert(f.command.to_ascii_lowercase());
                         continue;
                     };
                     if let Target::Camera(cam) = &target {
@@ -114,6 +134,7 @@ fn real_every_room_object_leads_somewhere() {
                     // object in front of it (which a click there would hit first), and at
                     // least one picks it.
                     let rc = room_click(c).unwrap();
+                    assert_eq!(rc.target.as_ref(), Some(&target));
                     let (centre, half) =
                         (rc.bounds.center(), (rc.bounds.max - rc.bounds.min) * 0.5);
                     let mut seen = false;
@@ -142,11 +163,13 @@ fn real_every_room_object_leads_somewhere() {
                                 Some(*e),
                                 (400.0, 300.0),
                                 (800, 600),
-                            );
+                            )
+                            .and_then(|h| h.target);
                             // (At the same depth: a smaller one. For an officer, his box a
                             // guess: an object of the data behind him.)
                             let in_front = clicks.iter().any(|o| {
-                                Some(&o.target) == got.as_ref()
+                                o.target.is_some()
+                                    && o.target == got
                                     && o.active_at(Some(*e))
                                     && o.bounds.ray_hit(eye, dir).is_some_and(|u| {
                                         u <= t + SAME_DEPTH || (rc.figure && !o.figure)
@@ -181,7 +204,7 @@ fn real_every_room_object_leads_somewhere() {
                     .clickables
                     .iter()
                     .filter_map(room_click)
-                    .map(|c| c.target)
+                    .filter_map(|c| c.target)
                     .collect();
                 for want in [
                     Target::Station(opensh_ui::hud::Station::NavigationMap),
@@ -201,11 +224,22 @@ fn real_every_room_object_leads_somewhere() {
         }
     }
     assert!(checked > 0);
+    assert!(tips > 0);
+    // Every tooltip has its text in stock. The packs' menu texts comment out 2153 and 2154
+    // (the chart tables' NAVIGATION MAP, ATTACK MAP: no tooltip there in the packs), and
+    // their rooms name 1857 and 1858, which no set's text has: those show nothing.
+    for (var, id) in &untold {
+        assert!(
+            *var != "OPENSH_DATA" && [1857, 1858, 2153, 2154].contains(id),
+            "{var}: tooltip {id} has no text"
+        );
+    }
+    println!("tooltips with no text: {untold:?}");
     // Most objects are in sight of their eye.
     assert!(hidden.len() * 10 < checked, "hidden: {hidden:?}");
     println!(
         "{checked} objects picked from their eyes; {} wholly behind others: {hidden:?}; \
-         the packs' commands not done: {undone:?}",
+         {tips} tooltips resolved; commands not done: {undone:?}",
         hidden.len()
     );
 }

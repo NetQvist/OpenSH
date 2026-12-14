@@ -131,6 +131,10 @@ pub struct HullWater {
     pub tower_height: f32,
     /// Picks the random variation; keep it fixed for the hull.
     pub seed: u32,
+    /// Waves washing along the waterline (0 … 1, the caller's measure of the sea moving
+    /// against the hull; 0 in a calm sea): a band of broken white water against the side,
+    /// at rest or under way (`documentation/rendering/hulls-in-water.md`).
+    pub wash: f32,
 }
 
 /// The hulls of a frame ([`crate::Renderer::set_hull_water`]).
@@ -168,6 +172,7 @@ impl HullWaterState {
                     h.rise_rate,
                     h.tower,
                     h.tower_height,
+                    h.wash,
                 ]
                 .iter()
                 .all(|v| v.is_finite())
@@ -512,6 +517,19 @@ fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 3] {
             height -= 0.15 * (-t / 5.0).exp() * gauss((outside - r) / 2.0) * shallow * fade;
         }
     }
+    // Waves washing along the waterline, at rest or under way: broken white water against
+    // the side, a band about a metre and a half wide (observed in the original stock game,
+    // two boats stopped in a 10 m/s wind and in a storm: a faint rim of disturbed water at
+    // the waterline, some white water round the hull in the storm,
+    // `notes/observed/presentation/wake.md`).
+    if h.wash > 0.0 {
+        let rim = h.wash
+            * smoothstep(-1.0, 0.3, h.deck)
+            * (-outside / (0.8 + 0.06 * b)).exp()
+            * (1.0 - inside);
+        foam = foam.max(0.9 * rim);
+        aerated = aerated.max(rim);
+    }
     // The hull hides the water inside its waterline: no crest pokes through the deck.
     if height > 0.0 && h.deck > 0.0 {
         height *= 1.0 - inside;
@@ -736,7 +754,7 @@ impl MapLayout {
                     h.tower,
                     h.tower_height,
                 ],
-                extra: [p.amp, 0.0, 0.0, 0.0],
+                extra: [p.amp, h.wash.clamp(0.0, 1.0), 0.0, 0.0],
                 texels: [p.i0, p.i1, p.j0, p.j1].map(|v| v as u32),
             };
         }
@@ -963,6 +981,7 @@ mod tests {
             tower: 4.0,
             tower_height: 4.5,
             seed: 7,
+            wash: 0.0,
         }
     }
 
@@ -1025,6 +1044,27 @@ mod tests {
                 assert!(s[0].abs() < 0.01 && s[1] < 0.01, "{s:?} at {x}, {y}");
             }
         }
+    }
+
+    #[test]
+    fn waves_wash_a_white_rim_along_a_stopped_hull() {
+        let still = HullWater {
+            speed: 0.0,
+            ..boat()
+        };
+        let washed = HullWater { wash: 0.8, ..still };
+        let (calm, rough) = (map_of(&[still]), map_of(&[washed]));
+        // Abeam, just outside the waterline: white and aerated water in waves, none in a calm
+        // sea; gone some metres out; the water's height unchanged.
+        let beside = |m: &HullMap, out: f32| {
+            let p = world(&still, 0.5 * still.length, 0.5 * still.beam + out);
+            m.sample(p.x, p.y)
+        };
+        assert_eq!(beside(&calm, 0.5)[1], 0.0);
+        let near = beside(&rough, 0.5);
+        assert!(near[1] > 0.3 && near[2] > 0.4, "{near:?}");
+        assert!(beside(&rough, 8.0)[1] < 0.05);
+        assert!((near[0] - beside(&calm, 0.5)[0]).abs() < 1e-6);
     }
 
     #[test]

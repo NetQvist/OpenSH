@@ -48,10 +48,10 @@ UZO eye sits on; *ours*). `tests/it/real_bridge_pick.rs` checks every boat of th
 at three dates; the tower's `Watch officer` objects sit on mesh-less sockets and give no box.
 
 The rooms (`opensh::room_pick`): `Interior::load` keeps each room's `Focusable3DObj` as a
-`Clickable` (node, command, tooltip, cameras) with the bounds of its node's geometry, its
-invisible `pick_…` meshes included (read before the room drops them), or none for a
-mesh-less node. `room_pick::target_of_command` maps the command (stock and pack spellings,
-`_` and ` ` alike) to what a click does:
+`Clickable` (node, command, tooltip, `Param`, cameras) with the bounds of its node's
+geometry, its invisible `pick_…` meshes included (read before the room drops them), or none
+for a mesh-less node. `room_pick::target_of` maps the command (stock and pack spellings, `_`
+and ` ` alike; a tube switch with its `Param`) to what a click does:
 
 | Command | Target |
 |---------|--------|
@@ -62,13 +62,39 @@ mesh-less node. `room_pick::target_of_command` maps the command (stock and pack 
 | `Interior aft camera`, `Conning tower camera`, `Conning tower periscope`, `Captains bed view` | the eye points 4 (the command room's aft spot), 15 (the conning tower), 16 (at its attack periscope), 24 (the captain's bunk) |
 | the packs' `Navigator_view`, `Weapons_officer_view`, `Helmsman_view`, `Hydrophone_view`, `Radar_view` | the eye points 12, 13, 21, 22, 23 |
 | `Maneuver officer`, `Navigation officer`, `Weapons officer`, `Radio operator`, `Sonar operator`, `Watch officer` | that officer's orders opened (chief engineer, navigator, weapons officer, radio man, sound man, watch officer), as a click on his portrait does |
+| `Recognition_manual` (the type 2 conning tower's book) | the recognition manual opened (`N` toggles it) |
+| `Toggle_open_close_torpedo_tube` (the close-ups' tube switches, the tube its `Param` 0 to 5; tooltip "OPEN/CLOSE TUBE") | that tube's outer door opened, or closed if ordered open (`Action::TubeDoorToggle`; a tube the boat lacks: nothing) |
+| `Radar_toggle_on_off`, `Radar_toggle_sweep_focus`, `Radar_toggle_range`, `Radar_rotate_left` / `_right`, `Sonar_ping` (the radio room's switches) | the radar on or off; sweeping, or resting the beam where it points; the radar page's next range scale (the page opened if closed); the beam rested 10° (*ours*) left or right of where it rests or points; an active ping (`keymap`: commands of the key table with no key in any set) |
 | any other command the key table implements (`Fire_torpedo`, `Toggle_TDC_autoupdate`, `Get_depth_under_sub_keel`, `Rise_whole_periscope`, …) | what its key does (`keymap::command_resolved`) |
 
-Not done: a tube's door switch (`Toggle_open_close_torpedo_tube` by its `Param`), the
-radio room's radar and sound switches (`Radar_toggle_*`, `Sonar_ping`, `*_rotate_*`) and
-the objects with no command (tooltip only). An eye point is shown as `Place::Camera(c)` of
-whichever room has camera `c`, with the command room's station (the radio room's for 8,
-22, 23, 24); the conning tower is not preloaded and loads on its first visit.
+Not done (`room_pick::NOT_DONE`, the only commands the real-data test allows to lead
+nowhere): the hydrophone's turning buttons (stock `Sonar_rotate_left` / `_right`, GWX's
+`Sonar_rotate`): OpenSH has no hydrophone the player turns (the sound man listens all round,
+`sonar_watch`). An eye point is shown as `Place::Camera(c)` of whichever room has camera
+`c`, with the command room's station (the radio room's for 8, 22, 23, 24); the conning tower
+is not preloaded and loads on its first visit.
+
+Keys: every click target has a command of the key table. The stations, the recognition
+manual (`N`), the firing lever (Enter), the periscope (Ctrl+PgUp/PgDn), the tube doors (`Y`
+selects, `Q`/`W` open and close) have the data's keys; the eye points' commands
+(`Interior_aft_camera`, `Conning_tower_camera`, `Conning_tower_periscope`,
+`Captains_bed_view`, the packs' `Helmsman_view`, `Navigator_view`,
+`Weapons_officer_view`, `Hydrophone_view`; `keymap::KeyOp::Camera`) and the radio room's
+switches have no key in any set and are on the remapping page to bind; the packs'
+`Radar_view` key is the radar page (a click on its object goes to camera 23). The officers'
+objects open the orders as their HUD portraits do; no set binds a key to opening an
+officer's orders (OAE's keys on the officer commands are its fitting keys, by the
+profile's aliases).
+
+Tooltips: hovering an object with a tooltip (`Tooltip`, a string id of
+`Menu/<lang>_menu.txt`) shows its text in the HUD's tooltip box, the one most of the HUD's
+buttons show theirs in (the strip above the officers, `Tip text` of `Group officers`, in all
+three sets: `Hud::set_object_tooltip`), while no HUD button with a tooltip is hovered; the
+objects with a tooltip only (the gauges: `FUEL`, `WATER LEVEL`) show it too,
+without the hover cursor, and never hide an object a click works on. The bridge's UZO shows
+its own ("UZO"). Where the original draws its 3D objects' tooltips is not observed (the
+office's beside the cursor: `notes/observed/career/career-menus.md`); the HUD's box is
+*ours*.
 
 An object answers at the eye points its `CamerasList` names (all of them at the free
 camera, which is no one's seat). The mouse picks by a ray from the room's camera (the eye's
@@ -79,10 +105,13 @@ box is a standing man's (0.4 m square round the socket, 1.8 m high; *ours*), pic
 where no object of the data is (it would hide the type 2 command room's chart tables and log
 from the main eye). Hovering shows the data's highlight cursor and a click (press and
 release within 4 px) acts, as on the bridge (no observation of the original's room clicks:
-the bridge's behaviour; the data's tooltips, `Menu/<lang>_menu.txt`, are not shown yet).
+the bridge's behaviour).
 Picking reads the camera only; a click changes the world only by its own command.
-`tests/it/real_room_pick.rs`: every room of the three sets; every object with a command at a
-fixed eye the player stands at (3, 4, 8) leads somewhere in stock; an eye point it leads to
-exists in the boat's rooms; rays from those eyes through each object's centre and eight
-points round it pick it or an object in front of it (189 objects; 13 wholly behind others,
-stock only type 2's aft hatch behind the periscope).
+`tests/it/real_room_pick.rs`: every room of the three sets; every object with a command
+leads somewhere but `NOT_DONE`'s; every tooltip has its text in the set's `en_menu.txt`
+(1725 objects; stock all; the packs comment out 2153 and 2154, the chart tables' NAVIGATION
+MAP and ATTACK MAP, and name 1857 and 1858, which no set's text has: no text shown); an eye
+point it leads to exists in the boat's rooms; from a fixed eye the player stands at (3, 4,
+8) rays through each object's centre and eight points round it pick it or an object in
+front of it (189 objects; 13 wholly behind others, stock only type 2's aft hatch behind the
+periscope).

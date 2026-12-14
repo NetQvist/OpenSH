@@ -36,4 +36,5 @@ pub mod scene;
 pub mod sea;
 pub mod sinking;
 pub mod textures;
+pub mod wake_strip;
 pub mod worker;

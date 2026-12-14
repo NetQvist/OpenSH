@@ -16,6 +16,7 @@
 //!   the forward pass (soft against the depth buffer, lit by sun and sky, emissive in HDR).
 
 pub(crate) mod particles;
+pub(crate) mod spray;
 pub(crate) mod sprites;
 pub(crate) mod wake;
 
@@ -85,6 +86,9 @@ pub struct Wake<'a> {
     pub length: f32,
     /// What makes the wake.
     pub kind: WakeKind,
+    /// A surface hull's wake strip from its data (`None`: the size rule;
+    /// `documentation/rendering/effects.md`, "Wakes"); ignored for other kinds.
+    pub hull_strip: Option<HullStrip>,
     /// Recent track, newest first: hull-centre positions with their age. Empty = a straight
     /// track along the current heading at the current speed. Points older than the wake's
     /// lifetime are ignored; at most [`MAX_TRAIL_POINTS`] are used.
@@ -135,6 +139,23 @@ pub struct WakeStrip {
     pub time: f32,
 }
 
+/// A surface hull's wake strip from its class's data (`ShipWake` of the unit's `.val`,
+/// `notes/formats/val.md`): what sizes and times its foam band and trail
+/// (`documentation/rendering/effects.md`, "Wakes").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HullStrip {
+    /// Seconds the white strip lasts (`TotalWakeTime`).
+    pub time: f32,
+    /// Half width at the strip's start (m; `StartParameters.RightVertex.StartPosition[0]`).
+    pub half_width: f32,
+    /// Speeds of no and of full opacity as shares of `max_speed`
+    /// (`GlobalTransparency.MinOpacitySpeed`, `FullOpacitySpeed`; our reading of their
+    /// unit), if the data has them.
+    pub opacity: Option<[f32; 2]>,
+    /// The class's flank speed (m/s); 0 = unknown (the opacity then follows the speed alone).
+    pub max_speed: f32,
+}
+
 /// A short-lived event at a point.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PointEffect {
@@ -173,6 +194,11 @@ pub enum PointEffectKind {
     /// strength^(1/3) high and 1.5 × as wide that rises in half a second and slumps, then
     /// a patch of white water spreading and fading on the sea.
     Dome,
+    /// A blinding flash (a ship's magazine or boilers going up after a break): no
+    /// particles of its own; while it lasts it overexposes the view as far as it fills it
+    /// (an optic trained on it turns white, a wide view hardly changes;
+    /// [`particles::flash_overexposure`]).
+    Flash,
 }
 
 impl PointEffectKind {
@@ -185,6 +211,7 @@ impl PointEffectKind {
             Self::Explosion => 40.0,
             Self::UnderwaterBlast => 14.0,
             Self::Dome => 16.0,
+            Self::Flash => particles::FLASH_GONE,
         }
     }
 }
@@ -420,6 +447,7 @@ pub(crate) struct OwnedWake {
     pub beam: f32,
     pub length: f32,
     pub kind: WakeKind,
+    pub hull_strip: Option<HullStrip>,
     pub trail: Vec<TrailPoint>,
 }
 
@@ -448,6 +476,13 @@ impl EffectsState {
                 && w.beam > 0.0
                 && w.length.is_finite()
                 && w.length > 0.0
+                && w.hull_strip.is_none_or(|s| {
+                    s.time.is_finite()
+                        && s.half_width.is_finite()
+                        && s.max_speed.is_finite()
+                        && s.opacity
+                            .is_none_or(|o| o[0].is_finite() && o[1].is_finite())
+                })
                 && match w.kind {
                     WakeKind::Hull => true,
                     WakeKind::Submerged { depth } => depth.is_finite(),
@@ -478,6 +513,7 @@ impl EffectsState {
                 beam: w.beam,
                 length: w.length,
                 kind: w.kind,
+                hull_strip: w.hull_strip,
                 trail: refill::refilled(
                     trail,
                     w.trail
@@ -595,6 +631,7 @@ mod tests {
                 beam: 6.0,
                 length: 60.0,
                 kind: WakeKind::Hull,
+                hull_strip: None,
                 trail: &trail,
             },
             Wake {
@@ -604,6 +641,7 @@ mod tests {
                 beam: 6.0,
                 length: 60.0,
                 kind: WakeKind::Hull,
+                hull_strip: None,
                 trail: &[],
             },
         ];

@@ -427,7 +427,8 @@ fn a_night_mission_is_dark_without_setting_the_light() {
 
 #[test]
 fn heavy_fog_limits_sighting_to_the_fog_range() {
-    // `Fog=3` (Heavy): the mission's visibility is the shared mapping's 500 m, and the
+    // `Fog=3` (Heavy): the mission's visibility is the shared mapping's 2.1 km (the picture
+    // draws the same range, `opensh_render::weather::drawn_fog`), and the
     // player's watch sights a ship only inside it (by day, under the sample's overcast).
     let text = SAMPLE.replace("Fog=1", "Fog=3");
     let f = mis::parse(text.as_bytes()).unwrap();
@@ -435,7 +436,7 @@ fn heavy_fog_limits_sighting_to_the_fog_range() {
     let v = base.sensors.environment.visibility;
     let want = opensh_core::visibility::mission_visibility_m(3, 0, 7.0, Some(0), Some(6));
     assert_eq!(v, want);
-    assert!((v - 500.0).abs() < 5.0, "{v}");
+    assert!((v - 2_100.0).abs() < 20.0, "{v}");
     let player = base.player().unwrap();
     let ship = base
         .ids()
@@ -455,15 +456,14 @@ fn heavy_fog_limits_sighting_to_the_fog_range() {
         }
         s.sensors.holds(player, ship)
     };
-    // Inside the fog, clear of the sea's own loss: at the sample's 7 m/s wind the observed
-    // sea (Hs 1.8 m, sea state 3.5) takes the 500 m fog range down to about 390 m (waves and
-    // crest masking, `documentation/simulation/sensors.md`, "Range").
-    assert!(sighted(300.0), "inside the fog");
-    assert!(!sighted(700.0), "beyond the fog");
-    // The sample's light fog: 5 km.
+    // Inside the fog, clear of the sea's own loss (waves and crest masking at the sample's
+    // 7 m/s wind shorten the range, `documentation/simulation/sensors.md`, "Range").
+    assert!(sighted(1_000.0), "inside the fog");
+    assert!(!sighted(3_000.0), "beyond the fog");
+    // The sample's light fog: 12 km.
     let f = mis::parse(SAMPLE.as_bytes()).unwrap();
     let light = build_scenario(&f, 1, hand_class, |_| None).state;
-    assert!((light.sensors.environment.visibility - 5_000.0).abs() < 50.0);
+    assert!((light.sensors.environment.visibility - 12_000.0).abs() < 120.0);
 }
 
 #[test]

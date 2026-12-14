@@ -74,6 +74,9 @@ struct Wakes {
     // Per wake (two per vec4): the bow's world coordinates along and across its heading,
     // reduced modulo wake::FLOW_PERIOD (m): the hull's foam breakup is anchored to the world.
     flow: array<vec4<f32>, 16>,
+    // Per wake (four per vec4): a surface hull's band of foam along its sides, metres out
+    // from the waterline at full width (wake::skirt_width: from the data's wake strip).
+    skirt: array<vec4<f32>, 8>,
 };
 @group(1) @binding(4) var<uniform> wakes: Wakes;
 // Foam pattern for wakes: the frames of the data's foam animation (or one procedural
@@ -179,6 +182,9 @@ const BODY_GAIN: f32 = 1.6;
 // Wake foam seen towards grazing is at least this bright relative to the sky it hides
 // (*our fit* to the original's white along a hull seen from near the water).
 const WAKE_FOAM_OVER_SKY: f32 = 1.25;
+// Share of the short ripples (slopes and slope variance) a hull's lee and its wake damp at
+// full `slick` (*our fit* to the original's glossy water beside a hull at speed).
+const WAKE_CALM_DAMP: f32 = 0.7;
 // Share of the sun's light the water body keeps under a hull's shadow (*our choice*).
 const BODY_SHADOW_LIGHT: f32 = 0.6;
 const GRAVITY: f32 = 9.81;
@@ -598,25 +604,29 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             // Distance out from the waterline (the hull hides the inside: from the centre
             // line out, so no strip of open water opens between hull and foam).
             let off = max(ay - hb, 0.0);
-            let bw = min(beam, 9.0);
             // Share of the full pattern: little at 5 kn, most at 10 kn, all at flank.
             let sp = smoothstep(1.0, 8.0, speed);
             // Breakup in the flow's frame: large patches, streaks along the flow, the foam
             // texture (0 … 1, mean about 0.5).
             let br = 0.45 * large + 0.35 * streak + 0.2 * pattern;
-            // The band along the sides: narrow, thickest at the bow shoulders (≈ 0.12 L)
-            // and along the quarter (the quarter wave breaking, 0.7 … 1.0 L), thinner
-            // amidships where the water lies lower; its width wanders with the patches.
+            // The band along the sides (the skirt): from the data's wake strip, its width
+            // per ship and speed (wake::skirt_width); narrow at the stem, widening to full
+            // by about a third of the length (the data's wake texture: a plume pointed at
+            // the bow), a little wider at the bow shoulders and along the quarter; its
+            // width wanders with the patches. Observed in the original stock game in a calm
+            // sea: a dense white band beside the whole hull from the stem, 0.7 to 1 beam wide
+            // each side, running on past the stern into the trail.
             let sh = (along - 0.12) / 0.08;
             let shoulder = exp(-sh * sh);
             let quarter = smoothstep(0.55, 0.85, along);
-            let width = (bw * (0.1 + 0.35 * sp) * (0.6 + 0.4 * shoulder + 0.6 * quarter) + 0.3)
-                * (0.4 + 1.2 * large);
+            let grow = 0.15 + 0.85 * smoothstep(0.0, 0.35, along);
+            let skirt = wakes.skirt[w / 4u][w % 4u];
+            let width = (skirt * grow * (1.0 + 0.15 * shoulder + 0.1 * quarter) + 0.3)
+                * (0.75 + 0.5 * large);
             // (Its outer edge ragged at the streaks' and the texture's scales too.)
-            let ragged = 1.0 + 0.7 * (streak - 0.5) + 0.4 * (pattern - 0.5);
+            let ragged = 1.0 + 0.5 * (streak - 0.5) + 0.4 * (pattern - 0.5);
             let rel = off / max(width * ragged, 0.1);
-            var dens = (1.0 - smoothstep(0.0, 1.0, rel)) * (0.7 + 0.3 * shoulder + 0.35 * quarter)
-                * (0.35 + 0.65 * sp);
+            var dens = (1.0 - smoothstep(0.3, 1.0, rel)) * (0.75 + 0.15 * shoulder + 0.15 * quarter);
             // The wash at the stem: a thin white line round it, a little curl.
             let stem = exp(-xp / (0.04 * hull_len)) * (1.0 - smoothstep(0.2, 0.5 + 0.9 * sp, off));
             // The bow wave's arms: crests leaving the stem and opening outward at about the
@@ -634,8 +644,8 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             // farther out.
             // (Inside the waterline too, where a model narrower than the beam given shows
             // the water: broken foam there, not a solid collar.)
-            let outward = max(smoothstep(0.15, 0.7, rel), smoothstep(0.0, 1.0, hb - ay));
-            dens *= mix(0.75 + 0.5 * streak, 1.5 * smoothstep(0.28, 0.72, br) * (0.6 + 0.8 * large), outward);
+            let outward = max(smoothstep(0.45, 0.95, rel), smoothstep(0.0, 1.0, hb - ay));
+            dens *= mix(0.85 + 0.3 * streak, 1.3 * smoothstep(0.2, 0.7, br) * (0.7 + 0.6 * large), outward);
             // A thin wash line at the waterline, only with way on, itself broken a little
             // by the streaks, and the wash at the stem.
             let line = (1.0 - smoothstep(0.1, 0.3 + 0.4 * sp, abs(ay - hb))) * (0.4 + 0.6 * sp)
@@ -648,6 +658,12 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             out.foam = max(out.foam, c.z * dens);
             out.streaky = max(out.streaky, smoothstep(0.02, 0.2, dens));
             out.aerated = max(out.aerated, 0.3 * c.z * dens);
+            // Calm water beside the hull, out to about a beam and a half past its band of
+            // foam (the hull's lee and the water it pushes aside smooth the ripples): glossy.
+            let lee = (1.0 - smoothstep(skirt + 0.5 * beam, skirt + 1.5 * beam + 4.0, off))
+                * smoothstep(-0.02 * hull_len, 0.05 * hull_len, xh)
+                * (1.0 - smoothstep(1.0 * hull_len, 1.4 * hull_len, xh));
+            out.slick = max(out.slick, lee * smoothstep(0.5, 3.0, speed));
         }
         // Foam trail along the stern positions.
         let first = u32(d.x);
@@ -751,15 +767,17 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             out.slick = max(out.slick, min(best * 2.0, 1.0));
         } else if kind == 0u {
             // A surface hull's white strip, fading over its time, then a broad pale band.
-            // Long streaks along the trail and large thicker and thinner patches; solid
-            // only right behind the stern, where the churn is strongest.
+            // Long streaks along the trail and large thicker and thinner patches where it
+            // thins; solid only where strongest, behind a fast hull (observed in the original
+            // stock game in a calm sea: a broad white trail behind merchants, warships and
+            // the boat, solid near the ship, grey and broken far back).
             let streaks = smoothstep(0.25, 0.8, trail_streak);
             let laced = mix(
                 (0.3 + 0.8 * streaks) * (0.35 + 1.2 * trail_large),
                 1.0,
-                smoothstep(1.1, 1.25, best),
+                smoothstep(1.0, 1.4, best),
             );
-            out.foam = max(out.foam, min(best * laced, 1.2));
+            out.foam = max(out.foam, 0.85 * min(best * laced, 1.2));
             out.streaky = max(out.streaky, smoothstep(0.02, 0.2, best));
             out.aerated = max(out.aerated, 0.3 * min(best, 1.0));
             out.slick = max(out.slick, min(best * 4.0, 1.0));
@@ -925,6 +943,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Large-scale blend between the smallest cascade and its turned copy (world-anchored,
     // tens of metres; tiles with the largest patch).
     let turn_mix = tiled_noise(cascade_uv(0u, in.ref_xz), 40);
+    // The short ripples' slopes and slope variance (resolved and not), for the calm water a
+    // hull and its wake leave (`wake.slick`, below).
+    var short_slopes = vec2<f32>(0.0);
+    var short_variance = 0.0;
     for (var c = 0u; c < count; c++) {
         let uv = cascade_uv(c, in.ref_xz);
         let lod = log2(footprint * ocean.cascades[c].x * cells);
@@ -948,6 +970,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             g = vec4<f32>(slope * k, g.zw);
             let resolved = max(ocean.slope_variance[c * 4u + 3u].w - u_c, 0.0);
             softened += (1.0 - k * k) * resolved;
+            short_slopes = g.xy;
+            short_variance = (1.0 - k * k) * resolved + u_c;
         } else if count > 2u && c + 2u == count {
             // The middle cascade's short waves, softened less: the swells read broad.
             let k = ocean.look[2].w;
@@ -1022,6 +1046,16 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         wake.aerated *= 1.0 - sea_patch.oil;
     }
 
+    // Calm water beside a moving hull and along its wake (`wake.slick`): the hull and its
+    // turbulence damp the short ripples, so the water there is smoother and mirrors the sky
+    // more evenly (glossy), the long waves unchanged (observed in the original stock game
+    // at 16–17 kn, overcast: the water beside the hull silvery with the reflected sky,
+    // `notes/observed/presentation/wake.md`).
+    let calm = WAKE_CALM_DAMP * wake.slick;
+    der.x -= calm * short_slopes.x;
+    der.y -= calm * short_slopes.y;
+    let calm_variance = calm * short_variance;
+
     // Raindrop rings near the camera (anchored to the world, frame.anchor.zw).
     let ripples = wx_rain_ripples(frame.camera_pos.xz + in.rel.xz + frame.anchor.zw, length(in.rel));
     der.x += ripples.x;
@@ -1084,7 +1118,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // Turbulence damps the ripples: a smoother, glossier band.
         micro *= 1.0 - 0.6 * wake.slick;
     }
-    let a2 = clamp(unresolved + softened + micro + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
+    let a2 = clamp(unresolved + softened - calm_variance + micro + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
     let fresnel = fresnel_look(n_dot_v, 0.5 * a2);
     // The sky is reflected as if lower than it is (REFLECTION_FLATTEN): the sea carries the
     // pale horizon colour, not the deep blue of the upper sky. The clouds in it are

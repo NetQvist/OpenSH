@@ -27,7 +27,7 @@
 //! | [`interior`] | The boat's rooms: the station's room and eye point, mouse look, the gauges from the boat |
 //! | [`view`] | External, bridge, gun, periscope and UZO cameras (camera-relative `f64` origin) |
 //! | [`bridge_pick`] | Clicking the tower's instruments in the bridge view (the UZO): pick by ray, the data's hover cursor |
-//! | [`room_pick`] | Clicking the rooms' objects (maps, periscopes, officers, the next room): targets from the data, pick by ray |
+//! | [`room_pick`] | Clicking the rooms' objects (maps, periscopes, officers, the next room, tube and radar switches): targets and tooltips from the data, pick by ray |
 //! | [`station_eye`] | The bridge, deck gun and flak eyes from the boat model and the camera library |
 //! | [`preload`] | What the stations show, loaded behind the mission's loading screen |
 //! | [`periscope`] | Optics (zoom levels from the data), reticle, bearing scale, lock pick, stadimeter maths, optic mask |

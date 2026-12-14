@@ -7,12 +7,20 @@
 //! Each effect is an extinction coefficient (1/m) over the clear air's own; they add, and the
 //! visibility is Koschmieder's distance at which a dark object keeps 2 % of its contrast.
 
-/// Visibility in metres for the mission's `Fog` levels 0..3, which the menu text names
-/// None, Light, Medium, Heavy (data: menu strings 4100–4103, order Likely the level).
-/// The distances are *guesses*: 20 km for "none" is the simulation's default visibility;
-/// the others span mist (a few km) to thick fog (under 1 km; history: in May 1943 fog on the
-/// Grand Banks closed in to 1 nmi and then 100 yd, `notes/history/weather-and-sea.md`).
-pub const FOG_LEVEL_VISIBILITY_M: [f64; 4] = [20_000.0, 5_000.0, 1_500.0, 500.0];
+/// Visibility in metres (2 % contrast) for the mission's `Fog` levels 0..3, which the menu
+/// text names None, Light, Medium, Heavy (data: menu strings 4100–4103, order Likely the
+/// level). One table for the picture and the watch: the renderer draws each level so a dark
+/// object keeps 2 % of its contrast at exactly this range (`opensh_render::weather::drawn_fog`).
+/// - 0: 20 km, the simulation's default visibility (*guess*; the picture draws the clear
+///   day's haze thinner, `documentation/rendering/weather.md`).
+/// - 1: 12 km, *observed*: in the original's fog 1 the sea fades with distance to about 2 %
+///   contrast at 12 km (an agent playing the original stock game,
+///   `notes/observed/presentation/daylight.md`, "Fog profile").
+/// - 2, 3: level 1 scaled by the data's sea fog ends (`EnvSim.FogDistances[]`
+///   `SeaRelativeZMax`, stock 0.2 / 0.15 / 0.035 for levels 1 / 2 / 3,
+///   `notes/formats/env.md`): 9 km eased to 10 km (the original's fog 1 and 2 look alike
+///   near the boat) and 2.1 km.
+pub const FOG_LEVEL_VISIBILITY_M: [f64; 4] = [20_000.0, 12_000.0, 10_000.0, 2_100.0];
 /// Precipitation intensity for `Precip` levels 0..2, named None, Medium, Heavy (data:
 /// strings 4120–4122; the random-mission screen says "rain" and "heavy rain").
 pub const PRECIP_LEVEL_INTENSITY: [f64; 3] = [0.0, 0.5, 1.0];
@@ -150,7 +158,7 @@ mod tests {
             assert!((v - want).abs() / want < 0.01, "{level}: {v}");
         }
         // Heavy fog 500 m; out-of-range levels clamp.
-        assert_eq!(fog_level_visibility(9), 500.0);
+        assert_eq!(fog_level_visibility(9), 2_100.0);
         assert_eq!(fog_level_visibility(-1), 20_000.0);
     }
 

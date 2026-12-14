@@ -616,6 +616,17 @@ impl OceanPass {
         Some(state.sea_level + self.blend.as_ref()?.height_at(world))
     }
 
+    /// Displacement `(Dx, h, Dz)` of the surface point whose undisplaced reference point is
+    /// world `(x, z)`, if a sea is set (the crest spray, `effects::spray`).
+    pub(crate) fn displacement_at(&self, world: DVec2) -> Option<[f32; 3]> {
+        self.blend.as_ref().map(|b| b.displacement_at(world))
+    }
+
+    /// Standard deviation of the sea's height (m), if a sea is set.
+    pub(crate) fn height_std(&self) -> Option<f32> {
+        self.state.as_ref().map(|s| s.height_std)
+    }
+
     /// World `(x, z)` of the render frame's origin the sea was set with, if a sea is set.
     pub fn origin(&self) -> Option<DVec2> {
         self.state.as_ref().map(|s| s.origin)

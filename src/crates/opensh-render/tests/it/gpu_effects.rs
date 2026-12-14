@@ -68,6 +68,7 @@ const HULL: Wake<'static> = Wake {
     beam: 9.0,
     length: 90.0,
     kind: WakeKind::Hull,
+    hull_strip: None,
     trail: &[],
 };
 

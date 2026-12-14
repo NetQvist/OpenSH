@@ -168,6 +168,90 @@ const WATER_WHITE: Vec3 = Vec3::new(0.87, 0.93, 0.93);
 /// the binocular view at 560 m).
 const WATER_FLASH_LIFE: f32 = 0.8;
 const WATER_FLASH: f32 = 30.0;
+/// A torpedo's white curtain ([`curtain`]): the time constant of its rise (s), how long it
+/// stands at full height before it falls (s) and when it has fallen into mist (s). *Our
+/// fit* to the hits observed in the original stock game (`notes/observed/combat/sinking.md`,
+/// "White curtain"): low at the hit, a tall fan above the masts 2 s later, a white wall
+/// hiding the hull, gone (a low grey haze left) 3–4 s after the hit.
+pub(crate) const CURTAIN_RISE: f32 = 0.4;
+pub(crate) const CURTAIN_HOLD: f32 = 1.7;
+pub(crate) const CURTAIN_GONE: f32 = 3.2;
+/// "Albedo" of a curtain, above 1: a wall of white water is lit from all round (light
+/// scattered on through the sheet, the sea's glare below) where a puff takes the light of
+/// one sphere facing the camera. *Our fit*: the observed wall read pure white in daylight,
+/// 233 in sRGB under a clear noon sky, about the data's spray colour (226, 233, 233,
+/// `$torp_great_explosion`); lit as spray (0.87) it drew grey, 150–160.
+const CURTAIN_WHITE: Vec3 = Vec3::new(1.55, 1.6, 1.6);
+/// Share of a curtain's puffs in its solid white body low down (the rest are streaks of
+/// falling water over its whole height).
+const CURTAIN_CORE: f32 = 0.5;
+/// Half width of a curtain's top over its height (the fan flaring out as it rises; *our
+/// fit*: three columns of a hit span about 60 m at the top, observed).
+const CURTAIN_FLARE: f32 = 0.22;
+
+/// A torpedo's white curtain (strength ≥ 1): a wall of white water standing from the sea
+/// to its top as one sheet, not drops flying up one by one. Each puff has its place in the
+/// wall (a height share `u` and a side offset that grows with the height: a fan) and
+/// rises to it as `1 − e^(−t/CURTAIN_RISE)`; the wall stands until [`CURTAIN_HOLD`], then
+/// sags and thins out by [`CURTAIN_GONE`], leaving the mist of [`water_column`].
+fn curtain(e: &PointEffect, height: f32, count: u32, wind: Vec3, out: &mut Vec<Particle>) {
+    let c = e.strength.cbrt();
+    let (seed, age) = (e.seed, e.age);
+    let big = e.strength.max(1.0).sqrt();
+    for j in 0..count {
+        let r = |k| rand3(seed, j, k);
+        let t = age - 0.12 * r(1);
+        if t <= 0.0 {
+            continue;
+        }
+        // A solid white body low down (soft puffs) and streaks of falling water over the
+        // whole height (observed: a white base, vertical streaks above it).
+        let core = r(9) < CURTAIN_CORE;
+        let u = if core {
+            0.55 * r(0).powf(1.2)
+        } else {
+            r(0).powf(0.7)
+        };
+        // Lower parts reach their place sooner; the top keeps climbing a little longer.
+        let rise = 1.0 - (-t / (CURTAIN_RISE * (0.5 + 0.7 * u))).exp();
+        let hold = CURTAIN_HOLD + 0.4 * r(6);
+        let fall = (t - hold).max(0.0);
+        let y = height * u * (0.85 + 0.15 * r(8)) * rise - 0.5 * 0.45 * G * fall * fall;
+        let ang = TAU * r(2);
+        let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+        let dist = c * (2.0 + 2.5 * r(4)) + CURTAIN_FLARE * height * u.powf(1.5) * rise;
+        let mut size = c * big * (2.0 + 2.5 * r(5)) * (0.45 + 0.55 * rise) + 1.2 * t;
+        if y < -0.3 * size {
+            continue;
+        }
+        let drift = wind * (t - 1.0).max(0.0) * 0.5;
+        let layer = if core {
+            SpriteLayer::Puff
+        } else {
+            SpriteLayer::Droplets
+        };
+        let mut streak = Vec3::ZERO;
+        if !core {
+            // Long and narrow along the fall line.
+            streak = Vec3::Y * (0.9 * size);
+            size *= 0.6;
+        }
+        let mut p = Particle::new(
+            e.position + dir * dist + Vec3::Y * y.max(0.2 * size) + drift,
+            size,
+            layer,
+        );
+        p.streak = streak;
+        p.opacity =
+            smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(hold, CURTAIN_GONE + 0.3 * r(3), t));
+        p.albedo = CURTAIN_WHITE;
+        // Sunlit white water scattering on: it hardly shadows itself.
+        p.extinction = 0.0;
+        p.forward = 0.3;
+        p.rotation = TAU * r(7);
+        out.push(p);
+    }
+}
 
 /// Spray, mist and base surge of a water column (`tall` m for strength 1).
 pub(crate) fn water_column(
@@ -188,8 +272,8 @@ pub(crate) fn water_column(
     if e.strength >= 1.0 && age < WATER_FLASH_LIFE {
         let f = age / WATER_FLASH_LIFE;
         let mut p = Particle::new(
-            base + Vec3::Y * (0.25 * height),
-            0.6 * height,
+            base + Vec3::Y * (0.15 * height),
+            0.35 * height,
             SpriteLayer::Puff,
         );
         p.albedo = Vec3::ZERO;
@@ -197,8 +281,16 @@ pub(crate) fn water_column(
         p.occlusion = 0.0;
         out.push(p);
     }
+    // A torpedo's: a white curtain standing as one sheet; its mist comes as it falls.
+    let torpedo = e.strength >= 1.0;
+    let mist_start = if torpedo {
+        curtain(e, height, counts[0], wind, out);
+        CURTAIN_HOLD
+    } else {
+        0.4 * apex_time
+    };
     // Column spray, thrown up and falling back slower (drag on the drops).
-    for j in 0..counts[0] {
+    for j in 0..if torpedo { 0 } else { counts[0] } {
         let r = |k| rand3(seed, j, k);
         let h = height * (0.3 + 0.7 * r(0).powf(0.7));
         let v = (2.0 * G * h).sqrt();
@@ -241,7 +333,7 @@ pub(crate) fn water_column(
     // Mist from the collapsing column, drifting with the wind.
     for j in 0..counts[1] {
         let r = |k| rand3(seed ^ 0x6d69_7374, j, k);
-        let t = age - apex_time * (0.4 + r(0));
+        let t = age - mist_start * (1.0 + 2.5 * r(0));
         if t <= 0.0 {
             continue;
         }
@@ -287,12 +379,29 @@ pub(crate) fn water_column(
     }
 }
 
+/// Radius of an explosion's fireball at strength 1 (m), the time constant of its cooling
+/// from orange (s) and its glow (radiance at full heat). *Our fit* to the ship broken by a
+/// torpedo observed in the original stock game (`notes/observed/combat/sinking.md`,
+/// "Orange balls"): orange balls of fire a few metres to a deck house across at the
+/// break and along the hull, with yellow cores, among grey smoke, for seconds; was 9 m
+/// with a white-hot ball cooling within a second (a white-yellow ball filling the optic).
+pub(crate) const FIREBALL_RADIUS: f32 = 6.0;
+pub(crate) const FIREBALL_COOLING: f32 = 1.8;
+const FIREBALL_GLOW: f32 = 12.0;
+
+/// Heat (1 white-hot … 0 cold) of a fireball's puff `t` s old: a white core cooling within
+/// a fraction of a second, then an orange glow cooling over [`FIREBALL_COOLING`] (`slow`
+/// scales it per puff).
+pub(crate) fn fireball_heat(t: f32, slow: f32) -> f32 {
+    0.5 * (-t / (FIREBALL_COOLING * slow)).exp() + 0.5 * (-t / 0.15).exp()
+}
+
 /// Flash, fireball and the black smoke cloud of an explosion.
 pub(crate) fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Particle>) {
     let c = e.strength.cbrt();
     let base = e.position;
     let (seed, age) = (e.seed, e.age);
-    let r0 = 9.0 * c;
+    let r0 = FIREBALL_RADIUS * c;
     // Flash: a short, very bright additive glow (bloom and exposure react to it).
     if age < 0.25 {
         let mut p = Particle::new(base, 3.0 * r0, SpriteLayer::Puff);
@@ -301,23 +410,23 @@ pub(crate) fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec
         p.occlusion = 0.0;
         out.push(p);
     }
-    // Fireball: hot puffs expanding fast, cooling from white-yellow to dark red.
+    // Fireball: puffs expanding fast, a white core turning orange, cooling to dark red.
     for j in 0..scaled(24, density) {
         let r = |k| rand3(seed, j, k);
         let t = age;
-        if t > 4.0 {
+        if t > 6.0 {
             break;
         }
         let mut dir = random_dir(seed, j, 0);
         dir.y = dir.y.abs() * 0.8 + 0.2;
         let radius = r0 * (1.0 - (-t / 0.12).exp()) * (0.3 + 0.7 * r(2));
-        let pos = base + dir.normalize() * radius + Vec3::Y * (3.0 * c * t);
-        let size = r0 * (0.7 + 0.4 * r(3)) * (0.6 + 0.4 * (t / 0.2).min(1.0)) + 1.5 * t;
-        let heat = (-t / (0.45 + 0.2 * r(4))).exp();
+        let pos = base + dir.normalize() * radius + Vec3::Y * (2.0 * c * t);
+        let size = r0 * (0.7 + 0.4 * r(3)) * (0.6 + 0.4 * (t / 0.2).min(1.0)) + 1.0 * t;
+        let heat = fireball_heat(t, 0.7 + 0.6 * r(4));
         let mut p = Particle::new(pos, size, SpriteLayer::Puff);
         p.albedo = Vec3::splat(0.04);
-        p.emissive = fire_color(heat) * 80.0 * heat.powf(1.5);
-        p.opacity = 1.0 - smoothstep(1.0, 3.0 + r(5), t);
+        p.emissive = fire_color(heat) * FIREBALL_GLOW * heat.powf(1.5);
+        p.opacity = 1.0 - smoothstep(1.5, 4.0 + 1.5 * r(5), t);
         p.occlusion = 1.0 - 0.7 * heat;
         p.rotation = TAU * r(6) + t * (r(7) - 0.5);
         out.push(p);
@@ -351,6 +460,45 @@ pub(crate) fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec
     if e.strength >= FRAGMENT_STRENGTH {
         fragments(e, density, wind, out);
     }
+}
+
+/// A [`PointEffectKind::Flash`]: full from 0.2 s to [`FLASH_HOLD`], gone by [`FLASH_GONE`]
+/// (s); it overexposes the view by up to [`FLASH_EV`] stops, by the square of the share
+/// of the view's height a disc of [`FLASH_REACH`] m × strength^(1/3) round it fills. *Our
+/// fit* to the hit observed in the original stock game (`notes/observed/combat/sinking.md`,
+/// "White-out"): 5 to 10 s after the impact the whole binocular view at 560 m was
+/// overexposed (the sea 96 → 228 in sRGB, the hull's dark paint 70 → 155, the clear sky
+/// near white, the black smoke still dark: about 2.5 stops), not at the impact nor at the
+/// break 2 s after it, normal again by 18 s; from the bridge or outside, a flash 500 m off
+/// fills a small part of the view and hardly shows.
+pub(crate) const FLASH_HOLD: f32 = 4.0;
+pub(crate) const FLASH_GONE: f32 = 8.0;
+pub(crate) const FLASH_EV: f32 = 2.8;
+pub(crate) const FLASH_REACH: f32 = 45.0;
+
+/// The overexposure (stops, 0 … [`FLASH_EV`]) of the view from `camera` by the frame's
+/// flashes: each [`PointEffectKind::Flash`] adds its time profile × the share of the view's
+/// height its disc covers (squared), fading out as it leaves the view; the sum saturates.
+pub(crate) fn flash_overexposure(points: &[PointEffect], camera: &crate::camera::Camera) -> f32 {
+    let half = (0.5 * camera.fov_y).clamp(1e-3, 1.5);
+    // The view's corner (a wide screen's), where a flash leaves it.
+    let edge = (half.tan() * 1.8).atan();
+    let forward = camera.forward();
+    let mut sum = 0.0;
+    for e in points
+        .iter()
+        .filter(|e| e.kind == PointEffectKind::Flash && (0.0..FLASH_GONE).contains(&e.age))
+    {
+        let profile =
+            smoothstep(0.0, 0.2, e.age) * (1.0 - smoothstep(FLASH_HOLD, FLASH_GONE, e.age));
+        let rel = e.position - camera.position;
+        let d = rel.length().max(1.0);
+        let radius = (FLASH_REACH * e.strength.max(0.0).cbrt() / d).atan();
+        let off = forward.dot(rel / d).clamp(-1.0, 1.0).acos();
+        let seen = 1.0 - smoothstep(edge, edge + radius, off);
+        sum += profile * (radius / half).min(1.0).powi(2) * seen;
+    }
+    FLASH_EV * (1.0 - (-6.0 * sum).exp())
 }
 
 /// Radius of the gas bubble of a blast under water at strength 1 (m). *Guess* in the
@@ -1197,6 +1345,8 @@ pub(crate) fn build_into<'b>(
                 underwater_blast(e, density, sea_level, group);
             }
             PointEffectKind::Dome => dome(e, density, wind, group),
+            // No particles: it whites out the view (`flash_veil`).
+            PointEffectKind::Flash => {}
         }
         flush(group, particles);
     }
@@ -1358,6 +1508,109 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    /// The curtain's puffs of a torpedo hit (strength 2.5, the game's) at `age`.
+    fn curtain_at(age: f32) -> Vec<Particle> {
+        let e = PointEffect {
+            strength: 2.5,
+            ..column(age)
+        };
+        let mut out = Vec::new();
+        curtain(&e, 45.0 * 2.5f32.cbrt(), 147, Vec3::ZERO, &mut out);
+        out.retain(|p| p.opacity > 0.05);
+        out
+    }
+
+    #[test]
+    fn a_torpedo_curtain_stands_tall_and_wide_then_falls_within_four_seconds() {
+        // Observed: low at the hit, a fan above the masts 2 s later, a white wall hiding
+        // the hull, gone 3–4 s after the hit.
+        let height = 45.0 * 2.5f32.cbrt();
+        let top = |age| {
+            curtain_at(age)
+                .iter()
+                .map(|p| p.pos.y + 0.5 * p.size)
+                .fold(0.0f32, f32::max)
+        };
+        assert!(top(0.2) < 0.6 * height, "{} at 0.2 s", top(0.2));
+        assert!(top(1.0) > 0.75 * height, "{} at 1 s", top(1.0));
+        assert!(top(2.0) > 0.85 * height, "{} at 2 s", top(2.0));
+        // It stands as one wall from the sea up: puffs in every fifth of its height.
+        let wall = curtain_at(1.5);
+        for band in 0..5 {
+            let (lo, hi) = (band as f32 * 0.2 * height, (band + 1) as f32 * 0.2 * height);
+            assert!(
+                wall.iter().any(|p| (lo..hi).contains(&p.pos.y)),
+                "nothing between {lo} and {hi} m"
+            );
+        }
+        // About 30 m across at the top (half of the three columns' 60 m observed).
+        let spread = wall
+            .iter()
+            .map(|p| p.pos.x.abs().max((p.pos.z + 300.0).abs()))
+            .fold(0.0f32, f32::max);
+        assert!((12.0..30.0).contains(&spread), "{spread} m");
+        // White and opaque while it stands; gone by 4 s.
+        assert!(wall.iter().all(|p| p.albedo.min_element() > 0.9));
+        assert!(curtain_at(4.0).is_empty(), "{} left", curtain_at(4.0).len());
+    }
+
+    #[test]
+    fn a_fireball_burns_orange_for_seconds() {
+        // A white core within a fraction of a second, then orange, cooling over seconds.
+        assert!(fireball_heat(0.0, 1.0) > 0.99);
+        let orange = fireball_heat(1.0, 1.0);
+        assert!((0.2..0.45).contains(&orange), "{orange}");
+        let c = fire_color(orange);
+        assert!(c.y < 0.6 * c.x && c.z < 0.25, "{c:?}");
+        assert!(fireball_heat(4.0, 1.0) < 0.1);
+        let e = PointEffect {
+            kind: PointEffectKind::Explosion,
+            position: Vec3::ZERO,
+            age: 2.5,
+            strength: 1.2,
+            seed: 3,
+        };
+        let mut out = Vec::new();
+        explosion(&e, 1.0, Vec3::ZERO, &mut out);
+        let glowing: Vec<_> = out
+            .iter()
+            .filter(|p| p.emissive.x > 0.3 && p.opacity > 0.3)
+            .collect();
+        assert!(!glowing.is_empty(), "no fire at 2.5 s");
+        // A ball of a few metres to a deck house across, not one filling the optic.
+        let size = glowing.iter().map(|p| p.size).fold(0.0f32, f32::max);
+        assert!((4.0..15.0).contains(&size), "{size} m");
+    }
+
+    #[test]
+    fn a_flash_whites_out_an_optic_trained_on_it_not_a_wide_view() {
+        let flash = |age| PointEffect {
+            kind: PointEffectKind::Flash,
+            position: Vec3::new(0.0, 5.0, -560.0),
+            age,
+            strength: 1.0,
+            seed: 1,
+        };
+        let eye = Vec3::new(0.0, 5.0, 0.0);
+        let at = Vec3::new(0.0, 5.0, -560.0);
+        let optic = crate::camera::Camera::look_at(eye, at, 0.26, 1.0, 1e4);
+        let bridge = crate::camera::Camera::look_at(eye, at, 1.05, 1.0, 1e4);
+        let away = crate::camera::Camera::look_at(eye, Vec3::new(0.0, 5.0, 560.0), 0.26, 1.0, 1e4);
+        let ev = |age, cam: &crate::camera::Camera| flash_overexposure(&[flash(age)], cam);
+        // Full in the optic over its hold (observed: white at 4.5 s), then gone.
+        assert!(
+            ev(1.0, &optic) > 2.0 && ev(4.5, &optic) > 2.0,
+            "{}",
+            ev(1.0, &optic)
+        );
+        assert!(ev(0.0, &optic) < 0.01 && ev(FLASH_GONE, &optic) < 0.01);
+        assert!(ev(1.0, &bridge) < 0.5, "{}", ev(1.0, &bridge));
+        assert!(ev(1.0, &away) == 0.0);
+        // Other effects never white out the view.
+        let column = [column(1.0)];
+        assert_eq!(flash_overexposure(&column, &optic), 0.0);
     }
 
     #[test]

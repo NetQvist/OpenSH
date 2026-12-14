@@ -2,13 +2,15 @@
 //! `notes/formats/cam.md`, "Rooms"): what each object's command leads to (a station, another
 //! eye point of the rooms, an officer's orders, or the command itself as its key gives it),
 //! the objects active at the eye shown, and the pick by a ray from the room's camera through
-//! the mouse. Hovering shows the data's
-//! highlight cursor as on the bridge ([`crate::bridge_pick`]); a click acts.
+//! the mouse. Hovering shows the data's highlight cursor as on the bridge
+//! ([`crate::bridge_pick`]) and the object's tooltip (also over the objects with a tooltip
+//! only, the gauges); a click acts.
 //! `documentation/game/interiors.md`, "Clickable objects".
 //!
 //! Picking reads the camera; it changes nothing but by the click's own command.
 
 use glam::{Mat4, Vec3};
+use opensh_assets::Focusable;
 use opensh_assets::interior::{Clickable, HullAttitude, Interior};
 use opensh_render::{Aabb, Camera};
 use opensh_ui::hud::{Officer, Station};
@@ -25,9 +27,25 @@ pub enum Target {
     /// Opens an officer's orders (as a click on his portrait does).
     Officer(Officer),
     /// Gives a command of the key table as its key does (`crate::keymap::command_resolved`;
-    /// the lower-case command name): the packs' TDC auto-update switch, the echo sounder's
-    /// depth under the keel, the firing lever.
+    /// the lower-case command name): the TDC auto-update switch, the echo sounder's depth
+    /// under the keel, the firing lever, the periscope's up and down, the radio room's radar
+    /// and sonar switches.
     Command(String),
+    /// Opens the recognition manual (the type 2 conning tower's book; `N` toggles it).
+    RecognitionManual,
+    /// Opens or closes this tube's outer door (`Toggle_open_close_torpedo_tube`, the tube
+    /// its `Param`; tooltip 1845 "OPEN/CLOSE TUBE").
+    TubeDoor(u8),
+}
+
+/// What the mouse is over: what a click does (`None`: an object with a tooltip only, a
+/// gauge) and the object's tooltip (a string id of `Menu/<lang>_menu.txt`; 0: none).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Hover {
+    /// What a click does.
+    pub target: Option<Target>,
+    /// The tooltip's string id (0: none).
+    pub tooltip: u32,
 }
 
 /// The library camera of the conning tower's main eye.
@@ -42,15 +60,54 @@ pub const CAMERA_CAPTAINS_BED: i32 = 24;
 /// and the captain's bunk): a click to one is the radio room's station.
 pub const RADIO_ROOM_CAMERAS: [i32; 4] = [8, 22, 23, CAMERA_CAPTAINS_BED];
 
+/// The commands clicks lead to but OpenSH does not do, with the reason (the real-data test
+/// allows exactly these): the hydrophone's turning buttons (stock `Sonar_rotate_left` /
+/// `_right`, GWX's `Sonar_rotate`): OpenSH has no hydrophone the player turns (the sound
+/// man listens all round, `crate::sonar_watch`; there is no listening bearing to turn).
+pub const NOT_DONE: [&str; 3] = ["sonar_rotate_left", "sonar_rotate_right", "sonar_rotate"];
+
+/// What a clickable object leads to: a tube switch its tube's door (the tube its `Param`),
+/// else what its command leads to ([`target_of_command`]).
+pub fn target_of(f: &Focusable) -> Option<Target> {
+    let name = f.command.trim().to_ascii_lowercase();
+    if name.replace(' ', "_") == "toggle_open_close_torpedo_tube" {
+        return u8::try_from(f.param).ok().map(Target::TubeDoor);
+    }
+    target_of_command(&name)
+}
+
+/// The fixed eye point of the boat's rooms a command goes to, by its library camera
+/// (the command room's aft spot, the conning tower and its periscope, the captain's bunk,
+/// the packs' station views; `_` and ` ` alike, any case). The packs' `Radar_view` is not
+/// here: its key is the radar page (`crate::keymap`); a click on its object goes to the
+/// radar's eye point ([`target_of_command`]).
+pub fn eye_point_of_command(command: &str) -> Option<i32> {
+    let name = command.trim().to_ascii_lowercase().replace('_', " ");
+    Some(match name.as_str() {
+        "interior aft camera" => CAMERA_INTERIOR_AFT,
+        "conning tower camera" => CAMERA_CONNING_TOWER,
+        "conning tower periscope" => CAMERA_CONNING_PERISCOPE,
+        "captains bed view" => CAMERA_CAPTAINS_BED,
+        // The packs' station views (the library's camera names).
+        "navigator view" => 12,
+        "weapons officer view" => 13,
+        "helmsman view" => 21,
+        "hydrophone view" => 22,
+        _ => return None,
+    })
+}
+
 /// What a clickable object's data command leads to (stock and both packs, `_` and ` `
 /// alike; the tooltip text of the same object, `Menu/en_menu.txt`, names the same place:
 /// `notes/formats/cam.md`, "Rooms"), else the command as its key gives it if the key table
-/// implements it (`crate::keymap::command_resolved`). The commands OpenSH does not do (a
-/// tube's door switch by its `Param`, the packs' radar switches) and the tooltip-only
-/// objects give `None`.
+/// implements it (`crate::keymap::command_resolved`). The tube switches need their `Param`
+/// ([`target_of`]); the commands of [`NOT_DONE`] and the tooltip-only objects give `None`.
 pub fn target_of_command(command: &str) -> Option<Target> {
     use Target::{Camera, Officer as O, Station as S};
     let name = command.trim().to_ascii_lowercase();
+    if let Some(c) = eye_point_of_command(&name) {
+        return Some(Camera(c));
+    }
     Some(match name.replace('_', " ").as_str() {
         "uzo camera" => S(Station::Uzo),
         "navigation map" => S(Station::NavigationMap),
@@ -62,16 +119,8 @@ pub fn target_of_command(command: &str) -> Option<Target> {
         "conning deck camera" => S(Station::Bridge),
         "interior fore camera" => S(Station::CommandRoom),
         "interior radio camera" => S(Station::RadioRoom),
-        "interior aft camera" => Camera(CAMERA_INTERIOR_AFT),
-        "conning tower camera" => Camera(CAMERA_CONNING_TOWER),
-        "conning tower periscope" => Camera(CAMERA_CONNING_PERISCOPE),
-        "captains bed view" => Camera(CAMERA_CAPTAINS_BED),
-        // The packs' station views (the library's camera names).
-        "navigator view" => Camera(12),
-        "weapons officer view" => Camera(13),
-        "helmsman view" => Camera(21),
-        "hydrophone view" => Camera(22),
         "radar view" => Camera(23),
+        "recognition manual" => Target::RecognitionManual,
         "maneuver officer" => O(Officer::ChiefEngineer),
         "navigation officer" => O(Officer::Navigator),
         "weapons officer" => O(Officer::Weapons),
@@ -94,11 +143,13 @@ const FIGURE_HEIGHT: f32 = 1.8;
 /// is picked (metres; *ours*).
 pub const SAME_DEPTH: f32 = 0.05;
 
-/// A clickable object of a room with a target.
+/// A clickable object of a room with a target or a tooltip.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoomClick {
-    /// What a click does.
-    pub target: Target,
+    /// What a click does (`None`: a tooltip only).
+    pub target: Option<Target>,
+    /// The tooltip's string id (0: none).
+    pub tooltip: u32,
     /// Room-space bounds at rest.
     pub bounds: Aabb,
     /// The library cameras it is active in (empty: all).
@@ -119,36 +170,45 @@ impl RoomClick {
     }
 }
 
-/// The clickable object of a room's clickable data with a target, if it has one: its
-/// geometry's bounds, or a standing man's at a mesh-less socket ([`FIGURE_HEIGHT`]).
+/// The clickable object of a room's clickable data with a target or a tooltip, if it has
+/// either: its geometry's bounds, or (with a target) a standing man's at a mesh-less
+/// socket ([`FIGURE_HEIGHT`]).
 pub fn room_click(c: &Clickable) -> Option<RoomClick> {
-    let target = target_of_command(&c.focusable.command)?;
-    let bounds = match c.bounds {
-        Some((min, max)) => Aabb::new(min, max),
-        None => {
+    let target = target_of(&c.focusable);
+    let tooltip = u32::try_from(c.focusable.tooltip).unwrap_or(0);
+    let bounds = match (c.bounds, &target) {
+        (Some((min, max)), _) => Aabb::new(min, max),
+        (None, Some(_)) => {
             let h = Vec3::new(FIGURE_HALF_WIDTH, 0.0, FIGURE_HALF_WIDTH);
             Aabb::new(c.position - h, c.position + h + Vec3::Y * FIGURE_HEIGHT)
         }
+        (None, None) => return None,
     };
+    if target.is_none() && tooltip == 0 {
+        return None;
+    }
     Some(RoomClick {
         target,
+        tooltip,
         bounds,
         cameras: c.focusable.cameras.clone(),
         figure: c.bounds.is_none(),
     })
 }
 
-/// The room's clickable objects that lead somewhere.
+/// The room's clickable objects that lead somewhere or have a tooltip.
 pub fn room_clicks(room: &Interior) -> Vec<RoomClick> {
     room.clickables.iter().filter_map(room_click).collect()
 }
 
-/// The target of the nearest object active at `eye_camera` (`None`: the free camera) under
+/// The nearest object with a target active at `eye_camera` (`None`: the free camera) under
 /// the mouse, an officer only where no object of the data is (his box is a guess: in the
 /// type 2 command room the weapons officer's would hide both chart tables and the log from
-/// the main eye); a box holding the eye is not seen; of boxes met within [`SAME_DEPTH`] of
-/// the nearest, the smallest (the log book lying on the chart table) at `cursor` (window pixels) in a window of `size`, seen by `camera` (world
-/// space: the room tilted by `hull` about its origin, as the renderer draws it).
+/// the main eye), else the nearest with a tooltip only (a gauge never hides a target); a box
+/// holding the eye is not seen; of boxes met within [`SAME_DEPTH`] of the nearest, the
+/// smallest (the log book lying on the chart table); at `cursor` (window pixels) in a window
+/// of `size`, seen by `camera` (world space: the room tilted by `hull` about its origin, as
+/// the renderer draws it).
 pub fn pick(
     clicks: &[RoomClick],
     camera: &Camera,
@@ -156,16 +216,18 @@ pub fn pick(
     eye_camera: Option<i32>,
     cursor: (f64, f64),
     size: (u32, u32),
-) -> Option<Target> {
+) -> Option<Hover> {
     let (ndc_x, ndc_y, aspect) = crate::bridge_pick::cursor_ndc(cursor, size);
     let to_room = Mat4::from_quat(hull.rotation()).inverse();
     let origin = to_room.transform_point3(camera.position);
     let dir = to_room.transform_vector3(camera.ray(ndc_x, ndc_y, aspect));
     let volume = |b: &Aabb| (b.max - b.min).max(Vec3::ZERO).element_product();
-    let nearest = |figure: bool| {
+    let nearest = |figure: bool, target: bool| {
         let hits: Vec<(f32, &RoomClick)> = clicks
             .iter()
-            .filter(|c| c.figure == figure && c.active_at(eye_camera))
+            .filter(|c| {
+                c.figure == figure && c.target.is_some() == target && c.active_at(eye_camera)
+            })
             .filter_map(|c| {
                 c.bounds
                     .ray_hit(origin, dir)
@@ -177,9 +239,14 @@ pub fn pick(
         hits.into_iter()
             .filter(|h| h.0 <= first + SAME_DEPTH)
             .min_by(|a, b| volume(&a.1.bounds).total_cmp(&volume(&b.1.bounds)))
-            .map(|(_, c)| c.target.clone())
+            .map(|(_, c)| Hover {
+                target: c.target.clone(),
+                tooltip: c.tooltip,
+            })
     };
-    nearest(false).or_else(|| nearest(true))
+    nearest(false, true)
+        .or_else(|| nearest(true, true))
+        .or_else(|| nearest(false, false))
 }
 
 #[cfg(test)]
@@ -194,11 +261,16 @@ mod tests {
                 node: 0,
                 command: command.into(),
                 tooltip: 0,
+                param: 0,
                 cameras,
             },
             bounds,
             position: Vec3::new(0.0, -1.0, -3.0),
         }
+    }
+
+    fn target(h: Option<Hover>) -> Option<Target> {
+        h.and_then(|h| h.target)
     }
 
     /// The eye at the room's origin looking along −Z.
@@ -235,6 +307,22 @@ mod tests {
             Some(Target::Command("toggle_tdc_autoupdate".into()))
         );
         assert_eq!(target_of_command("Toggle_open_close_torpedo_tube"), None);
+        assert_eq!(
+            target_of_command("Recognition_manual"),
+            Some(Target::RecognitionManual)
+        );
+        assert_eq!(
+            target_of_command("Radar_toggle_sweep_focus"),
+            Some(Target::Command("radar_toggle_sweep_focus".into()))
+        );
+        let mut tube = clickable("Toggle_open_close_torpedo_tube", vec![13], None).focusable;
+        tube.param = 4;
+        assert_eq!(target_of(&tube), Some(Target::TubeDoor(4)));
+        tube.param = -1;
+        assert_eq!(target_of(&tube), None);
+        for c in NOT_DONE {
+            assert_eq!(target_of_command(c), None, "{c}");
+        }
         assert_eq!(target_of_command(""), None);
     }
 
@@ -250,7 +338,16 @@ mod tests {
         .iter()
         .filter_map(room_click)
         .collect();
-        let at = |eye| pick(&clicks, &camera(), hull, eye, (400.0, 300.0), (800, 600));
+        let at = |eye| {
+            target(pick(
+                &clicks,
+                &camera(),
+                hull,
+                eye,
+                (400.0, 300.0),
+                (800, 600),
+            ))
+        };
         assert_eq!(at(Some(3)), Some(Target::Station(Station::AttackMap)));
         // The attack map is not active at camera 12: the one behind it answers.
         assert_eq!(at(Some(12)), Some(Target::Station(Station::NavigationMap)));
@@ -268,7 +365,14 @@ mod tests {
             .unwrap(),
         );
         assert_eq!(
-            pick(&round, &camera(), hull, Some(3), (400.0, 300.0), (800, 600)),
+            target(pick(
+                &round,
+                &camera(),
+                hull,
+                Some(3),
+                (400.0, 300.0),
+                (800, 600)
+            )),
             Some(Target::Station(Station::AttackMap))
         );
         // Off to the side: nothing.
@@ -281,7 +385,7 @@ mod tests {
     #[test]
     fn an_officer_is_a_standing_man_at_his_socket() {
         let c = room_click(&clickable("Navigation officer", vec![3], None)).unwrap();
-        assert_eq!(c.target, Target::Officer(Officer::Navigator));
+        assert_eq!(c.target, Some(Target::Officer(Officer::Navigator)));
         assert!(c.figure);
         // The socket 1 m below and 3 m ahead of the eye: the man's chest is straight ahead.
         assert!(c.bounds.ray_hit(Vec3::ZERO, Vec3::NEG_Z).is_some());
@@ -289,7 +393,14 @@ mod tests {
         let hull = HullAttitude::default();
         let mut clicks = vec![c];
         let at = |clicks: &[RoomClick]| {
-            pick(clicks, &camera(), hull, Some(3), (400.0, 300.0), (800, 600))
+            target(pick(
+                clicks,
+                &camera(),
+                hull,
+                Some(3),
+                (400.0, 300.0),
+                (800, 600),
+            ))
         };
         assert_eq!(at(&clicks), Some(Target::Officer(Officer::Navigator)));
         let table = (Vec3::new(-0.5, -0.5, -4.5), Vec3::new(0.5, 0.5, -3.5));
@@ -320,15 +431,47 @@ mod tests {
         let x = (view.x / -view.z / (f * aspect) + 1.0) * 0.5 * w;
         let y = (1.0 - view.y / -view.z / f) * 0.5 * h;
         assert_eq!(
-            pick(
+            target(pick(
                 &clicks,
                 &cam,
                 hull,
                 None,
                 (f64::from(x), f64::from(y)),
                 (800, 600)
-            ),
+            )),
             Some(Target::Station(Station::Crew))
+        );
+    }
+
+    #[test]
+    fn a_gauge_shows_its_tooltip_but_hides_no_target() {
+        let hull = HullAttitude::default();
+        let near = (Vec3::new(-0.2, -0.2, -2.2), Vec3::new(0.2, 0.2, -1.8));
+        let far = (Vec3::new(-0.5, -0.5, -4.5), Vec3::new(0.5, 0.5, -3.5));
+        let mut gauge = clickable("", vec![3], Some(near));
+        gauge.focusable.tooltip = 1834;
+        let mut map = clickable("Attack_map", vec![3], Some(far));
+        map.focusable.tooltip = 2154;
+        // No command, no tooltip: nothing.
+        assert!(room_click(&clickable("", vec![3], Some(near))).is_none());
+        let at = |clicks: &[RoomClick]| {
+            pick(clicks, &camera(), hull, Some(3), (400.0, 300.0), (800, 600))
+        };
+        let gauge = room_click(&gauge).unwrap();
+        assert_eq!(
+            at(std::slice::from_ref(&gauge)),
+            Some(Hover {
+                target: None,
+                tooltip: 1834
+            })
+        );
+        let clicks = vec![gauge, room_click(&map).unwrap()];
+        assert_eq!(
+            at(&clicks),
+            Some(Hover {
+                target: Some(Target::Station(Station::AttackMap)),
+                tooltip: 2154
+            })
         );
     }
 }

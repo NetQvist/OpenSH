@@ -83,6 +83,7 @@ impl Game {
         crate::seabed::install(&mut scenario.state, land.as_ref());
         let mut effects = EffectsTracker::default();
         effects.set_torpedo_classes(crate::effects::torpedo_classes(&scenario.state));
+        effects.set_hull_strips(crate::effects::hull_strips(vfs, &scenario.state));
         // The career's fitted tower and guns on the player's model (before the state goes).
         let player_fit = crate::world::fitted::PlayerFit::of(vfs, &scenario.state);
         let player_course = std::mem::take(&mut scenario.state.player_course);

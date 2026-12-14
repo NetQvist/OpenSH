@@ -142,6 +142,33 @@ the bow).
   the hull is a broad band below the hull in the picture, brighter than the silvery water
   around it.
 
+## Calm sea at noon: the boat, a merchant and a destroyer (2026-12-12, screenshots)
+
+Observed by an agent playing the original stock game (2026-12-12): one mission, calm sea
+at noon, a Type VIIC at ahead flank (17 kn), a medium merchant at 8 kn and a destroyer at
+25 kn on parallel courses; each seen from the side, from high on the quarter ahead and
+from astern (local only). Measured on the pictures beside OpenSH renders from about the
+same angles (2026-12-14; our measurement, Likely):
+
+- **Band beside the hull**: on all three a dense white band beside the whole hull from the
+  stem, narrow at the stem and full from about a third of the length: about 0.8–0.9 of the
+  beam wide each side for the boat, 0.7–0.8 for the merchant, about a beam for the
+  destroyer. Seen from the side at about 20° it reads as a broad white band below the hull.
+- **Trail**: runs on from the band into a broad trail, solid white near the ship, greyer and
+  broken far back, out of the frame (several hull lengths). The merchant's trail starts
+  about as wide as its band; the boat's about 1.4 and the destroyer's about 1.6 times as
+  wide; the merchant's trail is much shorter than the destroyer's.
+- **Bow**: the destroyer a tall white bow wave, the merchant a small one.
+- **Brightness**: the white reads about 1.5–2.2 times the brightness of the sea beside it
+  (soft, a little translucent, the foam texture showing), not a flat white.
+
+## Stopped in a seaway (2026-12-13, screenshots)
+
+From the daylight series (`notes/observed/presentation/daylight.md`: two Type VIIC boats
+stopped; our reading of its 10 m/s wind and storm pictures, 2026-12-14): at the waterline a
+faint rim of disturbed, speckled water along the hull at 10 m/s; in the storm some white
+water round the hull. No band like the one under way.
+
 ## What it means for OpenSH (our note)
 
 - Wake strength and length grow with speed: little at 5 kn, full white from about 10 kn.

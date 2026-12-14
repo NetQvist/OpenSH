@@ -178,6 +178,8 @@ impl WaterTables {
             light: set.water_light,
             dark: set.water_dark,
             haze: set.fog,
+            ambient: set.ambient_light,
+            sun: set.sun_light,
             ..WaterLook::default()
         };
         // Under water: the fog colour of the set, the extinction from the sky scene's
@@ -753,6 +755,7 @@ mod tests {
             wave_bands: vec![band(0.0, 0.9), band(8.0, 0.7)],
             underwater: Default::default(),
             underwater_fog_z: Vec::new(),
+            fog_distances: Vec::new(),
         };
         let t = WaterTables::new(colors.clone(), Some(sea));
         let look = t.look(2, 45.0, 10.0);

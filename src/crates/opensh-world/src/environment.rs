@@ -250,6 +250,21 @@ pub struct SeaConstants {
     /// `EnvSim.FogDistances[]` `UnderwaterObjectsRelativeZMin` / `…ZMax`, in file order
     /// (meaning Unknown; `notes/formats/env.md`).
     pub underwater_fog_z: Vec<(f32, f32)>,
+    /// `EnvSim.FogDistances[]` above water, in file order (one entry per fog level, Likely;
+    /// meaning of the relative distances Unknown, `notes/formats/env.md`).
+    pub fog_distances: Vec<FogDistance>,
+}
+
+/// One `EnvSim.FogDistances[]` entry above water: the fog's start and end for objects, the
+/// sea and the sky, relative to a far distance (meaning Unknown; `notes/formats/env.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FogDistance {
+    /// `ObjectsRelativeZMin`, `ObjectsRelativeZMax`.
+    pub objects: (f32, f32),
+    /// `SeaRelativeZMin`, `SeaRelativeZMax`.
+    pub sea: (f32, f32),
+    /// `SkyRelativeZMin`, `SkyRelativeZMax`.
+    pub sky: (f32, f32),
 }
 
 /// `EnvData.Underwater`: the sky scene's under-water constants (meanings Unknown beyond the
@@ -336,6 +351,20 @@ impl SeaConstants {
                 ))
             })
             .collect();
+        let fog_distances = sim
+            .and_then(|s| s.get("FogDistances"))
+            .and_then(Value::as_array)
+            .unwrap_or_default()
+            .iter()
+            .map(|d| {
+                let g = |p: &str| d.path(p).and_then(Value::as_f32).unwrap_or(0.0);
+                FogDistance {
+                    objects: (g("ObjectsRelativeZMin"), g("ObjectsRelativeZMax")),
+                    sea: (g("SeaRelativeZMin"), g("SeaRelativeZMax")),
+                    sky: (g("SkyRelativeZMin"), g("SkyRelativeZMax")),
+                }
+            })
+            .collect();
         Some(SeaConstants {
             light_color: data.get("LightColor").and_then(srgb)?,
             dark_color: data.get("DarkColor").and_then(srgb)?,
@@ -350,6 +379,7 @@ impl SeaConstants {
             wave_bands,
             underwater,
             underwater_fog_z,
+            fog_distances,
         })
     }
 
@@ -449,6 +479,7 @@ mod tests {
             wave_bands: vec![band(0.0), band(5.0), band(10.0)],
             underwater: Default::default(),
             underwater_fog_z: Vec::new(),
+            fog_distances: Vec::new(),
         };
         assert_eq!(s.wave_band(7.0).unwrap().wind_speed, 5.0);
         assert_eq!(s.wave_band(12.0).unwrap().wind_speed, 10.0);

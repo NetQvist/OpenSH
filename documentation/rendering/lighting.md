@@ -86,9 +86,13 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   (`gpu_render_exposure_manual_is_plain_multiplier`). In auto mode `Lighting::exposure` is an extra multiplier on top
   (the viewer's `--exposure`, the weather's overcast dimming `OVERCAST_EXPOSURE`, `weather.md`,
   and the game's night exposure: `sky::night_exposure`, 1 down to 0.8 as the sun sinks from
-  9.3° to 11° below the horizon, *art direction*: the meter alone lifted the night to the
+  10.5° to 12.5° below the horizon, *art direction*: the meter alone lifted the night to the
   exposure limit, and the original's night is a dark picture, its bridge near black even
   at full moon).
+- **Flash overexposure**: a flash in the effects (`PointEffectKind::Flash`) raises the
+  tonemap's exposure by up to 2.8 stops on top of the meter, as far as it fills the view
+  (`TonemapUniforms::post` z; `effects.md`, "White-out"): an optic trained on a ship
+  blowing up turns white; none indoors or with particles off.
 - **Interiors**: while a room is set (`Renderer::set_interior`) with a fixed exposure
   (`InteriorFrame::exposure`, `InteriorLook::exposure`, 0.85) the meter does not run and
   the tonemap multiplies by that exposure: a room shows its baked light as stored, with no
@@ -149,11 +153,25 @@ a third.
   below the horizon) the fill takes the night's blue instead (`NIGHT_FILL_TINT` in
   `forward.wgsl`, linear 0.55, 1.07, 1.61 at luminance 1: the white paint of the original's
   night bridge, sRGB about 14, 23, 30), so faces, hands and paint read blue-grey by night,
-  not in their daylight colours.
+  not in their daylight colours. With a water look set (the game's colour tables) the fill
+  instead takes the hue of the tables' `AmbientLightColor` by sun height and weather
+  (`weather::fill_hue`, 0.6 of its hue, no channel above 2 per unit luminance, in
+  `fill_tint`): neutral to slightly green by day, warm brown from 2° above to 2° below the
+  horizon, grey at 9° below and blue at night (stock Atlantic 70, 85, 84 / 56, 29, 14 /
+  32, 32, 32 / 13, 19, 30), as the original's hulls are (warm brown at 04:00, grey at
+  03:00, blue-grey at night; `notes/observed/presentation/daylight.md`).
+- **Low sun** (`weather::low_sun_hue`): as the sun sinks below 12° (full from 4°) its colour
+  takes 0.7 of the hue of the tables' `SunLightColor` (warm orange at 2°: 221, 171, 130),
+  luminance kept: the atmosphere model's low sun is a deep red that lit the original's
+  cream and brown hulls at sunrise and sunset orange-red (*our fit*, daylight comparison).
 - **Floor**: `m` is at least share × 2 (`FILL_FLOOR`: an overcast hull at about twice our
   physical ambient, as observed), rising by share × 8 as the sun sinks to 12° below the
   horizon (`NIGHT_FILL_FLOOR`: the original's night hull just readable above the sea, and
-  near objects no brighter than the original's night bridge) and by share × 3 under a full cloud cover (`OVERCAST_FILL_FLOOR`),
+  near objects no brighter than the original's night bridge), by share × 8 just below the
+  horizon (`DAWN_FILL_FLOOR`, `dawn_share`: full from 3° to 1° below, none above the horizon
+  or from 5.5° below; *our fit*: the original's hull at 04:00, sun 2.4° down, is a readable
+  warm brown 31, 22, 15 where ours was near black, while at 20:00 and 21:00 ours already
+  matched) and by share × 3 under a full cloud cover (`OVERCAST_FILL_FLOOR`),
   and at least share × 0.75 × the horizon sky's radiance over the vertical ambient
   (`HORIZON_FILL`: a hull against a bright twilight or dawn horizon reads grey, not as a
   black cut-out; *our fit* to the daylight comparison, `notes/observed/presentation/daylight.md`).

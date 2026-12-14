@@ -260,12 +260,13 @@ mod tests {
             tower: 4.0,
             tower_height: 4.5,
             seed: 7,
+            wash: 0.0,
         }
     }
 
     /// The GPU's map, every level, equals the CPU's reference within the half floats'
     /// rounding: under way among other hulls, just surfaced, diving, surfacing, a fast
-    /// destroyer.
+    /// destroyer, waves washing along stopped and moving hulls.
     #[test]
     fn gpu_hull_map_matches_the_cpu_reference() {
         let ctx = match crate::context::GpuContext::new(Default::default()) {
@@ -305,6 +306,18 @@ mod tests {
                     ..b
                 },
                 boat(30.0, -20.0, 2.0),
+            ],
+            // Waves washing at the waterline: a stopped hull and one under way.
+            vec![
+                HullWater {
+                    speed: 0.0,
+                    wash: 0.8,
+                    ..b
+                },
+                HullWater {
+                    wash: 0.4,
+                    ..boat(70.0, -30.0, 1.0)
+                },
             ],
         ];
         assert!(scenes.iter().all(|s| s.len() <= MAX_HULLS));

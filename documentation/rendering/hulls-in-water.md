@@ -18,7 +18,7 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   pose (`UnitView::position.y − heave`): a surfaced boat riding a storm's waves neither
   dives nor surfaces with each crest (the heave once drove the surfacing bulge, a hump of
   water over the whole casing in very heavy seas), the tower's offset and height
-  and a seed. Stateless: the caller times the crossing, so a frame renders the same after
+  a seed and the waves' wash at the waterline (`wash`, below). Stateless: the caller times the crossing, so a frame renders the same after
   any history. Up to 16 hulls within 900 m, nearest first.
 - **The map.** 256² texels of height, foam and aerated water (`Rgba16Float`), centred on
   the hull nearest the camera, `clamp(3.2 L, 160, 420)` m across, its texels anchored to
@@ -64,6 +64,16 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   water, so the white along the fore body shows from water level (observed in the original
   stock game at 16–17 kn, `notes/observed/presentation/wake.md`); the band of foam beside the
   hull is the wake's (Effects).
+- **Waves washing along the waterline** (`HullWater::wash`, 0 … 1; at rest or under way):
+  white water `0.9 · rim` and aerated water `rim = wash · smoothstep(−1, 0.3 m, deck) ·
+  e^(−outside / (0.8 + 0.06 beam))` outside the waterline (a band about a metre and a half
+  wide; none in a calm sea, the water's height unchanged; unit test
+  `waves_wash_a_white_rim_along_a_stopped_hull`). The game measures it from the sea: the
+  spread of the sea's height at six points beside the hull (bow, middle and stern, each
+  side), `0.8 · smoothstep(0.3, 2 m)` (`opensh::effects::waterline_wash`, *our fit*:
+  observed in the original stock game, two boats stopped in a 10 m/s wind show a faint
+  rim of disturbed water at the waterline, in a storm some white water round the hull;
+  `notes/observed/presentation/wake.md`), a function of the sea at the game's time.
 - **Placement.** The model's origin is the surfaced waterline (the sim's surfaced draught is
   the model's keel, `documentation/simulation/depth.md`) and the renderer draws the hull where
   the game puts it: no draught offset of its own. Seen beside the original the boat's

@@ -63,6 +63,7 @@ fn render(r: &mut Renderer, grids: &opensh_ocean::FieldGrids, shift: DVec2) -> R
         beam: 8.0,
         length: 70.0,
         kind: WakeKind::Hull,
+        hull_strip: None,
         trail: &[],
     }];
     r.set_effects(Some(&EffectsFrame {
