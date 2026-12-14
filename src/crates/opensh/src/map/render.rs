@@ -11,7 +11,7 @@ use super::draw::Canvas;
 use super::font::{chart_text, chart_text_height, chart_text_width};
 use super::input::Button;
 use super::palette::{
-    LABEL_BACK, PANEL, PANEL_SELECTED, PANEL_TEXT, PAPER, SCALE_INK, TEXT, TITLE_SECONDS,
+    LABEL_BACK, PANEL, PANEL_SELECTED, PANEL_TEXT, PAPER_MEAN, SCALE_INK, TEXT, TITLE_SECONDS,
 };
 use super::style::Art;
 use super::symbols::blit_tinted;
@@ -20,6 +20,11 @@ use super::tools::{Tool, direction, range_bearing};
 use super::view::{MapCamera, distance_text, duration_text, scale_bar};
 use super::{MapScreen, MapState, STRIP_PAD, STRIP_SCALE, menu_id};
 use crate::session::{MS_TO_KNOTS, MissionInfo};
+
+/// Distance between the chart frame's two lines, layout pixels (observed: 3).
+const FRAME_GAP: f64 = 3.0;
+/// The chart frame's ink (observed: black).
+const FRAME_INK: [u8; 4] = [0, 0, 0, 255];
 
 impl MapState {
     /// [`Self::render`] handing over the image (stills and tests; the next render then
@@ -56,6 +61,10 @@ impl MapState {
             if (self.nav.mpp - mpp).abs() > 1e-9 * mpp {
                 self.nav.mpp = mpp;
             }
+            // Opened before the screen's size or the boat was known: centre now.
+            if self.centre_pending && self.own.is_some() {
+                self.centre_on_chart();
+            }
         }
         let cam = self.camera(screen);
         let mut c = self
@@ -65,7 +74,7 @@ impl MapState {
         let complete = match screen {
             MapScreen::Navigation => self.nav_background(&mut c, width, height, budget),
             MapScreen::Attack => {
-                c.reset(width, height, PAPER);
+                self.attack_background(&mut c, width, height);
                 true
             }
         };
@@ -74,7 +83,7 @@ impl MapState {
             size: self.size,
             scale: ui_scale(self.size),
         };
-        if screen == MapScreen::Attack {
+        if screen == MapScreen::Attack && self.attack_aids {
             self.draw_rings(&mut c, &p);
         }
         self.draw_tracks(&mut c, &p, screen);
@@ -86,19 +95,78 @@ impl MapState {
             self.draw_nav_contacts(&mut c, &p, snap);
         } else {
             self.draw_contacts(&mut c, &p, snap, screen);
-            self.draw_tdc(&mut c, &p, snap);
+            if self.attack_aids {
+                self.draw_tdc(&mut c, &p, snap);
+            }
         }
         self.draw_own(&mut c, &p, screen);
         self.draw_drawings(&mut c, &p, info);
         self.draw_pending(&mut c, &p);
         if screen == MapScreen::Navigation {
+            self.draw_border(&mut c);
             self.draw_scale(&mut c);
-            self.draw_title(&mut c);
+            // The original page's title box says it already (observed: one title).
+            if !self.original_tools {
+                self.draw_title(&mut c);
+            }
             self.draw_tool_help(&mut c);
         }
         self.draw_frame(&mut c, &p, screen, snap);
         self.draw_tool_cursor(&mut c);
         Some((self.out.insert(c).image(), complete))
+    }
+
+    /// The page's border round the chart: the plain paper outside the drawn chart (sea,
+    /// land, grid and everything on it stop there) and the chart's double black frame,
+    /// one line on its edge and one [`FRAME_GAP`] layout pixels inside (observed: lines
+    /// at x 12 and 15, 1008 and 1011, y 28 and 31, 624 and 627 at 1024 × 768).
+    pub(super) fn draw_border(&self, c: &mut Canvas) {
+        let [x, y, w, h] = self.chart_inner_now();
+        let (cw, ch) = (c.width() as usize, c.height() as usize);
+        let (x0, y0) = (x.round().max(0.0) as usize, y.round().max(0.0) as usize);
+        let (x1, y1) = (
+            ((x + w).round().max(0.0) as usize).min(cw),
+            ((y + h).round().max(0.0) as usize).min(ch),
+        );
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        if (x0, y0, x1, y1) != (0, 0, cw, ch) {
+            let paper = self
+                .paper
+                .as_ref()
+                .filter(|p| p.size == (c.width(), c.height()))
+                .map(|p| p.rgb.as_slice());
+            // Beyond the page (under the bottom bar) the paper's plain colour (observed:
+            // an even tone under the bar's panel), not its stretched edge.
+            let page = self.chart_rect_now();
+            let on_page = |col: usize, row: usize| {
+                let (x, y) = (col as f64 + 0.5, row as f64 + 0.5);
+                x >= page[0] && x < page[0] + page[2] && y >= page[1] && y < page[1] + page[3]
+            };
+            let plain = [PAPER_MEAN[0], PAPER_MEAN[1], PAPER_MEAN[2]];
+            let img = c.image_mut();
+            for row in 0..ch {
+                let inside_row = (y0..y1).contains(&row);
+                for col in 0..cw {
+                    if inside_row && (x0..x1).contains(&col) {
+                        continue;
+                    }
+                    let i = row * cw + col;
+                    let rgb = match paper {
+                        Some(p) if on_page(col, row) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]],
+                        _ => plain,
+                    };
+                    img.pixels[i * 4..i * 4 + 3].copy_from_slice(&rgb);
+                    img.pixels[i * 4 + 3] = 255;
+                }
+            }
+        }
+        let gap = (FRAME_GAP * self.layout_scale()).round().max(2.0) as i32;
+        let (x, y) = (x0 as i32, y0 as i32);
+        let (w, h) = ((x1 - x0) as i32, (y1 - y0) as i32);
+        c.rect_outline(x, y, w, h, FRAME_INK);
+        c.rect_outline(x + gap, y + gap, w - 2 * gap, h - 2 * gap, FRAME_INK);
     }
 
     /// "NAVIGATION MAP" at the chart's top left for a moment after opening (observed).

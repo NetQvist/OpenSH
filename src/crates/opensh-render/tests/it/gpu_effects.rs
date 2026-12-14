@@ -98,6 +98,7 @@ const SMOKE: [SmokeEmitter; 2] = [
         density: 0.8,
         kind: SmokeKind::Funnel,
         seed: 1,
+        out_for: 0.0,
     },
     SmokeEmitter {
         position: Vec3::new(80.0, 5.0, -500.0),
@@ -106,6 +107,7 @@ const SMOKE: [SmokeEmitter; 2] = [
         density: 1.0,
         kind: SmokeKind::Fire,
         seed: 2,
+        out_for: 0.0,
     },
 ];
 

@@ -50,6 +50,7 @@ current**: add a row when a shared building block appears, change it when one mo
 | Controller bodies → typed values; a number whether float or integer (never `as_f32` alone, which drops integers) | `controllers::decode` (`PropertyTree::get("A.B")`, `Value::as_*`); `PropertyTree::number`, `Value::as_number` | `opensh-formats` |
 | Bounding boxes | `bounds::Aabb` (still in the renderer; move to `opensh-core` when a lower crate needs it) | `opensh-render` |
 | Camera, orbit, framing a box | `camera::{Camera, Orbit}` | `opensh-render` |
+| Box against a view or shadow volume; projected size of a box | `cull::{Frustum, ViewCull}` (crate-private; `Frustum::from_matrix` for any clip volume with depth 0..w) | `opensh-render` |
 | Keeping a moving eye inside a model's triangles (grid, sphere clearance, sliding) | `interior::RoomCollider` | `opensh-assets` |
 | Renderer's per-frame copies refilled in place (flat lists, lists of entries with their own lists) | `refill::{copy_filtered, rebuild, refilled}` (crate-private); a frame's working lists in `renderer::prepare::FrameScratch` | `opensh-render` |
 | The simulation's per-tick buffers, refilled in place (not saved; a cloned state starts empty): a system `mem::take`s its buffers from the state, refills them, puts them back; one struct per system (`ai::AiScratch`, `asw::AswScratch`, `damage::HitScratch`, ...) | `scratch::{Scratch, refill}` (crate-private, `SimState::scratch`) | `opensh-sim` |
@@ -65,7 +66,7 @@ current**: add a row when a shared building block appears, change it when one mo
 | First-person camera | `camera::FlyCamera` (`from_orbit`/`to_orbit`) | `opensh-render` |
 | Engine-neutral render input, screenshot image | `scene::SceneDesc`, `RgbaImage` | `opensh-render` |
 | Sun/sky lighting, sky radiance, sun direction from degrees | `Lighting::daylight`, `sky::{radiance, sun_at, sun_direction}` (one atmosphere model; `atmosphere.wgsl` mirrors it) | `opensh-render` |
-| Sea surface on screen (wave grids in, world-anchored) | `ocean::{OceanFrame, OceanSettings}` + `Renderer::set_ocean` | `opensh-render` |
+| Sea surface on screen (wave grids in, world-anchored); grid sets prepared off the render thread and blended on the GPU | `ocean::{OceanFrame, OceanSettings}` + `Renderer::set_ocean`; `ocean::{OceanSet, OceanBlend}` + `Renderer::set_ocean_blend` | `opensh-render` |
 | Wakes, torpedo tracks, explosions, water columns, smoke and fire on screen | `effects::EffectsFrame` + `Renderer::set_effects` | `opensh-render` |
 | Sun shadow quality | `shadow::ShadowSettings` (`Renderer::set_shadow_settings`) | `opensh-render` |
 | Exposure (auto from a luminance histogram, or manual) | `exposure::ExposureSettings` (`Renderer::set_exposure_settings`, `reset_exposure`), `FrameDesc::delta_time` for adaptation | `opensh-render` |
@@ -79,7 +80,8 @@ current**: add a row when a shared building block appears, change it when one mo
 | Per-set differences (ADR 0019): data first, then detection from the data, then profile settings | `profile::{detect, choose, Profile, ProfileId, ProfileSettings, Resolved, Source}` (layering rule: `code-conventions.md`) | `opensh-app` |
 | Write a screenshot (PNG/JPG) | `image_io::save_image` (the game's `headless::save_image` re-exports it) | `opensh-app` |
 | A TGA from the data as a renderer texture (sRGB or linear, logged when missing or bad) | `textures::load_tga` (`clouds`, `foam` and the viewer's wake frames use it) | `opensh-app` |
-| Wave grids for the ocean pass: worker thread (window) or synchronous (stills), upload once per (time, origin) | `sea::{SeaWorker, evaluate, SeaGrids, SeaUpload}` (the game's `sea.rs` re-exports it and adds the mission weather → sea state mapping) | `opensh-app` |
+| The data's cloud map and foam frames read without the renderer (a worker while it starts) | `clouds::load_map` → `Renderer::set_cloud_map`, `foam::load` → `Renderer::set_wake_foam_frames`; `clouds::apply`, `foam::apply` do both | `opensh-app` |
+| Wave grids for the ocean pass: worker thread (window; prepares `OceanSet`s, shows two blended; heights via `SeaGrids::sample_reference`/`height`) or synchronous (stills), handed over once per (time, origin) | `sea::{SeaWorker, evaluate, SeaGrids, SeaUpload}` (the game's `sea.rs` re-exports it and adds the mission weather → sea state mapping) | `opensh-app` |
 | Unit to render scene | `scene::load_unit_scene` | `opensh-app` |
 | F1 controls panel | `help::draw_help` | `opensh-app` |
 | Renderer options from flags | `options::renderer_options` | `opensh-app` |
@@ -93,6 +95,8 @@ current**: add a row when a shared building block appears, change it when one mo
 | A model's rudders and diving planes with their hinges (from the `.sim` lists, else node names) | `surfaces::{control_surfaces, surface_names, ControlSurface}`; turning them in the game `world::surfaces::SurfaceRig` | `opensh-assets`, `opensh` |
 | Keyframe tracks on scene nodes (no `AnimationObject`); a boat's torpedo-tube doors, mouths and axes; the torpedo launch's bubbles | `anim::node_tracks_from_scene`; `doors::{tube_doors, torpedo_system, TubeDoor}`; posing in the game `world::doors::DoorRig`, `World::tube_mouth`; `opensh_render::launch`, the game's `launch` | `opensh-assets`, `opensh`, `opensh-render` |
 | Building models/units, texture lookup | `ModelBuilder`, `load_unit`, one shared `AssetCache` per data set | `opensh-assets` |
+| Models built on several threads at once: one cache per worker sharing the indexes (library, embedded textures, clips), the library index built once first | `AssetCache::fork`, `unit::warm_library`; the game's batch `world::batch::build_all` (jobs in a fixed order, results by index) | `opensh-assets`, `opensh` |
+| The CPU half of a scene upload on any thread (mip chains, spread over the cores for texture-heavy scenes; vertices), the GPU half in budgeted steps | `SceneUpload::prepare`, `Renderer::step_scene_upload` (`Duration::MAX`: all at once) | `opensh-render` |
 | Sound table, sound files and playback | `opensh_formats::sdl::SoundTable`, `SoundBank`, `Audio` (`play`, `set_listener`, buses), `spatial` (attenuation, pan, Doppler), `SpeechIndex` | `opensh-audio` |
 | Campaign traffic at a time and place, streaming around the player | `Campaign::load`, `spawns_in`, `Area`, `CampaignTime`, `Streamer`, `SpawnGroup::to_mis_group` | `opensh-campaign` |
 | Menu string lines by id with printf-like filling (`%s`, `%d`, `%1.0f`), fallback text | `world::{WorldTexts, fill}` | `opensh-campaign` |

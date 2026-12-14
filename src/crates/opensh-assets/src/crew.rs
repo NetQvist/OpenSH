@@ -37,15 +37,18 @@ mod morph;
 mod parts;
 pub mod ranks;
 mod roster;
+#[cfg(any(test, feature = "test-util"))]
+pub mod sample;
 mod stations;
 #[cfg(test)]
 mod tests;
+mod timeline;
 pub mod walk;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-use glam::{Mat4, Quat, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use opensh_formats::controllers::{self, ControllerBody, MorphFrames, Value};
 use opensh_formats::ini::{Ini, Section};
 use opensh_formats::scene::{Controller, Mesh};
@@ -63,6 +66,7 @@ pub use morph::*;
 pub use parts::*;
 pub use roster::*;
 pub use stations::*;
+pub use timeline::{CREW_CATCH_UP, CREW_TICK, CrewTimeline, CrewWork};
 pub use walk::{Stride, WALK_CLIP, Walk};
 
 use crate::AssetError;

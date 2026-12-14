@@ -356,8 +356,9 @@ fn shelled(
 /// armour factor with the `Penetration Threshold` share (2026-12-13; *data*: stock VIIC
 /// 25 × 4 = 100, the packs' 10 × 4 = 40). Stock (its unarmed C2 armed with the Liberty's
 /// 4.7-inch, AP 25: a quarter gets through): the observed stock run (an agent playing the
-/// original stock game) lost 7–17 % of the hull, so the bar is 0.75 at ten minutes; the
-/// penetration rule gives 0.51–0.62 (open: `documentation/open-values.md`). The packs (5-inch 38, 3-inch 50, 20 mm): the owner, 2026-12-12, from
+/// original stock game) lost 7–17 % of the hull, so the bar is 0.75 at ten minutes
+/// (OpenSH 0.82–1.00, first damage 73–232 s against the observed 3–6 min, with the AI
+/// guns' ranging, `guns::ranging_factor`). The packs (5-inch 38, 3-inch 50, 20 mm): the owner, 2026-12-12, from
 /// play, is a ceiling — hits within a minute or two, men down, badly hurt in 3–5 minutes,
 /// in mortal danger by 10. OAE is held to it by the shell-wear stopgap
 /// (`damage::SHELL_WEAR_STOPGAP`); GWX, whose 20 mm and most 5-inch rounds stay below the

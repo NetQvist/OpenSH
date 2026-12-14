@@ -19,9 +19,10 @@
 //! | [`weather`] | Fog, clouds, rain and snow ([`Weather`]), moon and stars ([`NightSky`]), mission weather mapping |
 //! | [`exposure`] | Exposure settings (manual / auto) and the auto-exposure math |
 //! | [`shadow`] | Sun shadow settings and the cascade fit |
-//! | [`graphics`] | Display quality: post anti-aliasing, render scale, gamma, anisotropy ([`GraphicsSettings`]) |
+//! | [`graphics`] | Display quality: post anti-aliasing, render scale, sharpening, gamma, anisotropy, the interface's filter and crisp text ([`GraphicsSettings`]) |
 //! | [`camera`] | Reverse-Z perspective camera, orbit helper, bounding-box framing |
 //! | [`bounds`] | Axis-aligned bounding boxes |
+//! | [`cull`] | Instance culling settings: view frustum, shadow cascades, small parts far away ([`CullSettings`]) |
 //! | [`primitives`] | Procedural quad, box and sphere meshes |
 //! | [`mipmap`] | CPU mip-chain generation (sRGB-correct) |
 //! | [`ui2d`] | 2D interface layer input ([`UiFrame`], [`UiCommand`]) drawn over the tonemapped frame |
@@ -57,6 +58,7 @@ pub mod bloom;
 pub mod bounds;
 pub mod camera;
 pub mod combat;
+pub mod cull;
 pub mod demo;
 pub mod effects;
 pub mod exposure;
@@ -84,17 +86,18 @@ pub use bounds::Aabb;
 pub use camera::{Camera, FlyCamera, Orbit};
 pub use combat::{
     Burst, BurstKind, CombatFrame, Crash, FallingStore, MuzzleFlash, PropDisc, SearchBeam,
-    ShellVisual, SmokeTrail, StoreKind,
+    ShellVisual, SmokeTrail, StarShell, StoreKind,
 };
 pub use context::{AdapterSummary, BackendChoice, ContextOptions};
+pub use cull::CullSettings;
 pub use effects::{
-    EffectSprite, EffectsFrame, EffectsSettings, PointEffect, PointEffectKind, SmokeEmitter,
-    SmokeKind, SpriteAlpha, TrailPoint, Wake, WakeKind, WakeStrip,
+    EffectSprite, EffectsFrame, EffectsSettings, FUNNEL_CURVE_KEYS, FunnelSmokeLook, PointEffect,
+    PointEffectKind, SmokeEmitter, SmokeKind, SpriteAlpha, TrailPoint, Wake, WakeKind, WakeStrip,
 };
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
 pub use gpu_timer::{GpuTimes, PASSES as GPU_PASSES};
-pub use graphics::{GraphicsSettings, PostAa, VSync};
+pub use graphics::{GraphicsSettings, PostAa, UiFilter, VSync};
 pub use hullwater::{HullWater, HullWaterFrame};
 pub use interior::{
     InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,
@@ -102,7 +105,8 @@ pub use interior::{
 };
 pub use launch::{LaunchFrame, LaunchVisual};
 pub use ocean::{
-    OceanCascade, OceanFrame, OceanInputError, OceanSettings, UnderwaterLook, WaterLook,
+    OceanBlend, OceanCascade, OceanFrame, OceanInputError, OceanSet, OceanSettings, OceanTexels,
+    OceanUploader, UnderwaterLook, WaterLook,
 };
 pub use renderer::{
     DrawInstance, FrameDesc, FrameStats, MAX_OUTPUT_SIZE, MaterialHandle, MaterialKind, MeshHandle,

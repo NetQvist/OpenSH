@@ -1,5 +1,6 @@
-//! Display quality ([`GraphicsSettings`]): post anti-aliasing, render scale, gamma and the
-//! material samplers' anisotropy, all changed live.
+//! Display quality ([`GraphicsSettings`]): post anti-aliasing, render scale, sharpening,
+//! gamma, the material samplers' anisotropy and the 2D interface's filter and crisp text,
+//! all changed live.
 
 use super::*;
 
@@ -21,6 +22,8 @@ impl Renderer {
                 create_sampler(device, wgpu::AddressMode::ClampToEdge, s.anisotropy);
             self.rebind_materials();
         }
+        self.ui
+            .set_options(&self.ctx.queue, s.ui_filter, s.crisp_text);
         self.graphics = s;
     }
 

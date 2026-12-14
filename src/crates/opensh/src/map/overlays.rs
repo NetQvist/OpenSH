@@ -8,9 +8,9 @@ use super::contacts::{KnownContact, group};
 use super::draw::Canvas;
 use super::font::{chart_text, chart_text_height, chart_text_width};
 use super::palette::{
-    AIRCRAFT, CARD, COURSE, COURSE_DONE, DEAD, DRAW, DRAW_TEXT, LABEL_BACK, MOVING, OWN, OWN_MARK,
-    PENDING, RADAR_BEAM, RADAR_BLIP, RING, SHIP, SOLUTION, SOLUTION_INVALID, SOUND_LINE, SUB,
-    TDC_TARGET, TORPEDO, TORPEDO_OLD,
+    AIRCRAFT, ATTACK_OWN, ATTACK_TORPEDO, ATTACK_TRACK, CARD, COURSE, COURSE_DONE, DEAD, DEEP_TINT,
+    DRAW, DRAW_TEXT, LABEL_BACK, MOVING, OWN, OWN_MARK, PAPER, PENDING, RADAR_BEAM, RADAR_BLIP,
+    RING, SHIP, SOLUTION, SOLUTION_INVALID, SOUND_LINE, SUB, TDC_TARGET, TORPEDO, TORPEDO_OLD,
 };
 use super::render::Plot;
 use super::style::SymbolKind;
@@ -20,6 +20,10 @@ use super::tools::direction;
 use super::view::{distance_text, duration_text};
 use super::{MapScreen, MapState, OWN_LENGTH, VECTOR_SECONDS, menu_id};
 use crate::session::MS_TO_KNOTS;
+
+/// A torpedo's dash on the attack map: length and width in layout pixels (the data's
+/// `Units/Torp.tga`, a 2 × 15 px bar in a 4 × 16 picture).
+const TORPEDO_DASH: (f64, f64) = (15.0, 2.0);
 
 impl MapState {
     /// Hydrophone bearings: a line from the boat along each sound contact's bearing, as
@@ -196,8 +200,40 @@ impl MapState {
         }
     }
 
-    /// Attack map: range rings and a bearing fan around the boat (the original's chart
-    /// shows a fan of lines and arcs, `notes/manual/attack-stations.md`).
+    /// The attack map's paper: the chart paper (`StrTactMap.tga`) over the whole page under
+    /// the deep sea's tint, as observed (plain teal paper with the paper's faint texture and
+    /// its printed header at the top left; 97..103/144..149/157..163); without the paper
+    /// art its mean colour so tinted.
+    pub(super) fn attack_background(&mut self, c: &mut Canvas, width: u32, height: u32) {
+        if let Some(img) = self
+            .attack_paper
+            .as_ref()
+            .filter(|i| (i.width, i.height) == (width, height))
+        {
+            c.copy_from(img);
+            return;
+        }
+        let rect = [0.0, 0.0, f64::from(width), f64::from(height)];
+        self.scale_paper(rect, (width, height));
+        c.reset(width, height, PAPER);
+        let Some(paper) = self.paper.as_ref().filter(|p| p.rect == rect) else {
+            return;
+        };
+        let img = c.image_mut();
+        for (px, rgb) in img
+            .pixels
+            .chunks_exact_mut(4)
+            .zip(paper.rgb.chunks_exact(3))
+        {
+            for k in 0..3 {
+                px[k] = (f64::from(rgb[k]) * DEEP_TINT[k]).min(255.0).round() as u8;
+            }
+        }
+        self.attack_paper = Some(c.image().clone());
+    }
+
+    /// Attack map (an aid, `attack_aids`): range rings and a bearing fan around the boat
+    /// (not seen in the original's attack map).
     pub(super) fn draw_rings(&self, c: &mut Canvas, p: &Plot) {
         let Some(own) = self.own else {
             return;
@@ -231,6 +267,10 @@ impl MapState {
                 c.dashed_line(w[0], w[1], 1.0, 3.0, 3.0, [15, 25, 55, 140]);
             }
         }
+        if screen == MapScreen::Attack && !self.attack_aids {
+            self.draw_attack_tracks(c, p);
+            return;
+        }
         for t in &self.torpedoes {
             let pts: Vec<DVec2> = t
                 .points
@@ -254,6 +294,38 @@ impl MapState {
                     );
                 }
             }
+        }
+    }
+
+    /// The attack map as observed: the boat's own track as a thin green line; each running
+    /// torpedo a short olive dash along its course (the map's `Torp.tga` symbol, 2 × 15
+    /// layout pixels), no track behind it.
+    fn draw_attack_tracks(&self, c: &mut Canvas, p: &Plot) {
+        if self.own_track.len() > 1 || (self.own.is_some() && !self.own_track.is_empty()) {
+            let pts: Vec<DVec2> = self
+                .own_track
+                .iter()
+                .chain(self.own.as_ref().map(|o| &o.pos))
+                .map(|q| p.cam.to_screen(*q, p.size))
+                .collect();
+            c.polyline(&pts, 1.0, ATTACK_TRACK);
+        }
+        let ls = self.attack_layout_scale();
+        for t in self.torpedoes.iter().filter(|t| t.alive) {
+            let Some(&head) = t.points.last() else {
+                continue;
+            };
+            let dir = t
+                .points
+                .iter()
+                .rev()
+                .skip(1)
+                .map(|q| head - *q)
+                .find(|d| d.length() > 1e-3)
+                .map_or(DVec2::Y, |d| d.normalize());
+            let s = p.cam.to_screen(head, p.size);
+            let d = DVec2::new(dir.x, -dir.y) * TORPEDO_DASH.0 * ls * 0.5;
+            c.line(s - d, s + d, (TORPEDO_DASH.1 * ls).max(1.0), ATTACK_TORPEDO);
         }
     }
 
@@ -302,19 +374,17 @@ impl MapState {
             if laying {
                 self.compass_card(c, s, ts);
             }
-            // The flag at the point: a short staff and a pennant to the right; the
-            // distance beside it, the time over that (observed).
+            // The flag at the point: a staff about 12 px high and a hollow pennant to the
+            // right at its top, outlined; the distance beside it, the time over that
+            // (observed, `navmap/z3_start_125km.png`, `w1_plotting_course.png`).
             let k = ts.max(1.0);
-            let top = s - DVec2::new(0.0, 7.0 * k);
-            c.line(s, top, 1.0, COURSE);
-            c.fill_convex(
-                &[
-                    top,
-                    top + DVec2::new(6.0 * k, 2.5 * k),
-                    top + DVec2::new(0.0, 5.0 * k),
-                ],
-                COURSE,
-            );
+            let top = s - DVec2::new(0.0, 12.0 * k);
+            let flag = if laying { PENDING } else { COURSE };
+            c.line(s, top, 1.0, flag);
+            let tip = top + DVec2::new(7.0 * k, 2.5 * k);
+            let foot = top + DVec2::new(0.0, 5.0 * k);
+            c.line(top, tip, 1.0, flag);
+            c.line(tip, foot, 1.0, flag);
             let time = if speed > MOVING {
                 let minutes = (dist / speed / 60.0).round() as u64;
                 format!("{:02}:{:02}", minutes / 60, minutes % 60)
@@ -337,37 +407,49 @@ impl MapState {
         }
     }
 
-    /// The compass card round the waypoint being laid: a translucent grey disc with the
-    /// points written turned about (S at the top, N at the bottom, E left, W right), as
-    /// observed.
+    /// The compass card round the waypoint being laid, as observed
+    /// (`navmap/w1_plotting_course.png`): a translucent grey disc about 45 px across the
+    /// radius with the eight points written turned about (S at the top, N at the bottom,
+    /// E left, W right, SE top left), a dash at each point, a ring of small dots inside
+    /// and a larger dot between each two points.
     pub(super) fn compass_card(&self, c: &mut Canvas, s: DVec2, ts: f64) {
-        let r = 34.0 * ts.max(1.0);
+        let k = ts.max(1.0);
+        let r = 45.0 * k;
         c.disc(s, r, CARD);
-        c.circle(s, r, 1.0, [90, 90, 90, 120]);
         let font = self.art.font.as_ref();
-        for (text, dir) in [
-            ("S", DVec2::new(0.0, -1.0)),
-            ("N", DVec2::new(0.0, 1.0)),
-            ("E", DVec2::new(-1.0, 0.0)),
-            ("W", DVec2::new(1.0, 0.0)),
-        ] {
-            let at = s + dir * (r - 7.0 * ts.max(1.0));
+        let ink = [60, 60, 60, 210];
+        // Directions on the screen: compass bearing `a` turned half round (south up).
+        let dir = |deg: f64| {
+            let a = deg.to_radians();
+            DVec2::new(-a.sin(), a.cos())
+        };
+        for (i, text) in ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+            .into_iter()
+            .enumerate()
+        {
+            let d = dir(i as f64 * 45.0);
             let w = chart_text_width(font, text, ts);
             let h = chart_text_height(font, ts);
             chart_text(
                 c,
                 font,
-                at - DVec2::new(w, h) * 0.5,
+                s + d * 37.5 * k - DVec2::new(w, h) * 0.5,
                 text,
-                [60, 60, 60, 200],
+                ink,
                 ts,
             );
+            let (inner, outer) = if i % 2 == 0 {
+                (21.0, 30.0)
+            } else {
+                (23.0, 28.0)
+            };
+            c.line(s + d * inner * k, s + d * outer * k, 1.0, ink);
+            c.disc(s + dir(i as f64 * 45.0 + 22.5) * 35.0 * k, 1.2 * k, ink);
         }
-        for k in 0..16 {
-            let a = f64::from(k) * std::f64::consts::TAU / 16.0;
-            let d = DVec2::new(a.sin(), a.cos());
-            let inner = if k % 4 == 0 { r - 4.0 } else { r - 2.5 };
-            c.line(s + d * inner, s + d * r, 1.0, [70, 70, 70, 160]);
+        for j in 0..32 {
+            if j % 4 != 0 {
+                c.disc(s + dir(f64::from(j) * 11.25) * 26.0 * k, 0.6 * k, ink);
+            }
         }
     }
 
@@ -430,7 +512,7 @@ impl MapState {
                     SOLUTION,
                 );
             }
-            if screen == MapScreen::Attack {
+            if screen == MapScreen::Attack && self.attack_aids {
                 let kind = match u.kind {
                     UnitKind::Submarine => "Sub",
                     UnitKind::Aircraft => "Aircraft",
@@ -537,6 +619,16 @@ impl MapState {
         let fwd = direction(own.heading);
         let fwd_s = DVec2::new(fwd.x, -fwd.y);
         let length_px = OWN_LENGTH / p.cam.mpp;
+        if screen == MapScreen::Attack && !self.attack_aids {
+            // As observed: a dark grey cigar to scale (a fixed small one when zoomed out).
+            let len = length_px.max(10.0);
+            let beam = (len / 6.0).max(3.0);
+            let half = fwd_s * (len - beam) * 0.5;
+            c.line(s - half, s + half, beam, ATTACK_OWN);
+            c.disc(s - half, beam * 0.5, ATTACK_OWN);
+            c.disc(s + half, beam * 0.5, ATTACK_OWN);
+            return;
+        }
         if length_px >= 14.0 && screen == MapScreen::Attack {
             // Hull outline: pointed bow, rounded-off stern, beam 1/9 of the length.
             let side = DVec2::new(-fwd_s.y, fwd_s.x);

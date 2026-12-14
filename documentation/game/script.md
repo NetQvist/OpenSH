@@ -10,7 +10,7 @@ The window carries out the same script on simulation time (`Game::run_script`): 
 is given with the first snapshot at or after its time (from the start of the mission, the
 clock that starts when loading ends), so at high time compression it can come up to one
 published snapshot late; `tdc …` orders go through the attack station as in headless runs
-and `fire` goes straight to the tube, bypassing the TDC, as headless. Example:
+and `fire` goes through the TDC as the fire key does, as headless. Example:
 `--campaign --at 54.2N,7.5E --script "t=0:telegraph flank"`.
 
 | Order | Meaning |
@@ -20,7 +20,7 @@ and `fire` goes straight to the tube, bypassing the TDC, as headless. Example:
 | `rudder <deg>` | hold the rudder (positive = starboard) |
 | `depth <m>`, `deeper`, `shallower`, `surface`, `periscope`, `crash` | depth orders |
 | `periscope up` / `periscope down` / `periscope stop` [`obs`] | raise / lower the attack (with `obs` the observation) periscope all the way, or stop it where it is (`Action::PeriscopeStop`); a headless run looking through a periscope (`--view periscope`, `--station attack-periscope`/`obs-periscope`) starts with it raised and keeps it up as a player at the station would: on a data set with a periscope speed limit (GWX 7 kn, OAE 7.5 kn) the simulation lowers it while the boat is faster, and the run orders it up again once she is slow enough (`Session::station_scope`); a scripted order for that periscope ends this |
-| `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire; tubes count from 0; the default bearing is the start view's |
+| `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire; tubes count from 0. Without `bearing=` through the TDC as the fire key does: the tube, depth and speed set on it, the view bearing as its input unless it is locked, then along its solution; with `bearing=` straight on that course, bypassing the TDC |
 | `tdc lock` / `tdc unlock` | lock on the contact nearest the view bearing / unlock |
 | `tdc range <m>`, `tdc aob <deg>[s\|p]`, `tdc speed <kn>`, `tdc mast <m>` | notepad entries (AOB: `s`/no sign starboard, `p`/negative port) |
 | `tdc book`, `tdc page <n>`, `tdc identify` | recognition manual: open/close, open page n (0-based), identify (mast to the notepad) |

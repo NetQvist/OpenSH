@@ -267,6 +267,7 @@ impl Shell {
         }
         if let Some(g) = self.game.as_mut() {
             g.scene.event_cam_option = s.video.event_camera;
+            g.map.attack_aids = s.maps.attack_aids;
             // "Reset default action" (options) reaches the running game.
             g.spotting.set_defaults(s.spotting);
         }
@@ -356,7 +357,13 @@ impl Shell {
         crate::graphics::apply(&mut self.renderer, &self.settings.video.graphics);
         self.frame_interval = crate::graphics::frame_interval(&self.settings.video.graphics);
         self.apply_effects_quality(&self.settings.clone());
-        self.running = Some(Running { window, surface });
+        let highlight = crate::bridge_pick::highlight_cursor(&self.vfs)
+            .map(|c| event_loop.create_custom_cursor(c));
+        self.running = Some(Running {
+            window,
+            surface,
+            highlight,
+        });
         if self.mode == Mode::Menu {
             self.open_menu()?;
         }
@@ -420,6 +427,34 @@ impl Shell {
         Ok(())
     }
 
+    /// One loading step and, with `draw`, the loading screen showing its progress.
+    fn loading_frame(&mut self, dt: f32, draw: bool) -> Result<()> {
+        if let Some(s) = self.sound.as_mut() {
+            s.update_menu(dt);
+        }
+        let progress = match self.load_step() {
+            Ok(p) => p,
+            Err(e) => {
+                // Back to the menus with the reason in the log.
+                tracing::error!("loading failed: {e:#}");
+                eprintln!("error: loading failed: {e:#}");
+                self.load = None;
+                self.leave_game();
+                self.open_menu()?;
+                return Ok(());
+            }
+        };
+        if self.mode == Mode::Loading {
+            if let Some(l) = self.front.as_mut().and_then(|f| f.loading.as_mut()) {
+                l.progress = l.progress.max(progress);
+            }
+            if draw {
+                self.draw_front(dt)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::window) fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         // Frame work not tagged by a subsystem counts as rendering.
         let _tag = crate::memory::scope(crate::memory::Tag::RENDER);
@@ -440,29 +475,7 @@ impl Shell {
                 }
                 self.draw_front(dt)?;
             }
-            Mode::Loading => {
-                if let Some(s) = self.sound.as_mut() {
-                    s.update_menu(dt);
-                }
-                let progress = match self.load_step() {
-                    Ok(p) => p,
-                    Err(e) => {
-                        // Back to the menus with the reason in the log.
-                        tracing::error!("loading failed: {e:#}");
-                        eprintln!("error: loading failed: {e:#}");
-                        self.load = None;
-                        self.leave_game();
-                        self.open_menu()?;
-                        return Ok(());
-                    }
-                };
-                if self.mode == Mode::Loading {
-                    if let Some(l) = self.front.as_mut().and_then(|f| f.loading.as_mut()) {
-                        l.progress = l.progress.max(progress);
-                    }
-                    self.draw_front(dt)?;
-                }
-            }
+            Mode::Loading => self.loading_frame(dt, true)?,
             Mode::Game => {
                 let (Some(game), Some(run)) = (self.game.as_mut(), self.running.as_mut()) else {
                     return Ok(());
@@ -473,6 +486,7 @@ impl Shell {
                     Some(&mut run.surface),
                     self.sound.as_mut(),
                 )?;
+                set_pointer(game, run);
                 // A mission whose boat was lost: its debriefing (Exit To Menu only).
                 if let Some(model) = game.lost_debrief() {
                     self.open_debrief(model)?;
@@ -512,6 +526,9 @@ impl Shell {
         self.frames += 1;
         if self.exit_after.is_some_and(|n| self.frames >= n) {
             println!("presented {} frames", self.frames);
+            if let Some(game) = &self.game {
+                game.log_memory(&self.renderer, "at exit");
+            }
             event_loop.exit();
         }
         Ok(())
@@ -561,6 +578,22 @@ impl ApplicationHandler for Shell {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // A minimized window gets no redraws (and has no size to draw at): the loading
+        // goes on without its screen, else it would wait until the window is restored.
+        if self.mode == Mode::Loading && (self.size.width == 0 || self.size.height == 0) {
+            let now = Instant::now();
+            let dt = self
+                .last_frame
+                .map_or(0.0, |t| (now - t).as_secs_f32().min(0.25));
+            self.last_frame = Some(now);
+            if let Err(e) = self.loading_frame(dt, false) {
+                self.error = Some(e);
+                event_loop.exit();
+                return;
+            }
+            event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
+            return;
+        }
         self.pace_frames(event_loop);
     }
 
@@ -646,6 +679,12 @@ impl ApplicationHandler for Shell {
                 if let (Some(visible), Some(r)) = (cursor, self.running.as_ref()) {
                     r.window.set_cursor_visible(visible);
                 }
+                if let Some(r) = self.running.as_ref() {
+                    if signal == GameSignal::Menu {
+                        game.clear_hover();
+                    }
+                    set_pointer(game, r);
+                }
                 if let Some(d) = game.spotting.take_changed() {
                     let mut s = self.settings.clone();
                     s.spotting = d;
@@ -672,6 +711,21 @@ impl ApplicationHandler for Shell {
         self.leave_game();
     }
 }
+/// The hover cursor over a clickable object of the game's view, else the normal one
+/// (`crate::bridge_pick`; the system's hand without the data's picture).
+fn set_pointer(game: &mut Game, run: &Running) {
+    use winit::window::{Cursor, CursorIcon};
+    let Some(hover) = game.take_pointer_change() else {
+        return;
+    };
+    let cursor: Cursor = match (hover, &run.highlight) {
+        (true, Some(c)) => c.clone().into(),
+        (true, None) => CursorIcon::Pointer.into(),
+        (false, _) => CursorIcon::Default.into(),
+    };
+    run.window.set_cursor(cursor);
+}
+
 /// Opens the window and plays: the main menu (no mission, scenario or campaign given, or
 /// `--menu`), else the scenario the flags ask for; until the window is closed or the
 /// menu's EXIT is confirmed.
@@ -695,35 +749,60 @@ pub fn run(args: &Args) -> Result<()> {
         crate::keymap::data_language(&vfs),
     );
     let in_menu = args.starts_in_menu();
-    // Direct starts read the scenario before the window opens (errors end the run).
-    let ready = if in_menu {
-        None
-    } else {
-        Some(crate::memory::with_tag(crate::memory::Tag::SIM, || {
-            load_from_args(&vfs, args)
-        })?)
-    };
-    let options = audio_options_over(args, crate::config::audio_options(&settings));
-    let output = audio_output(args, false)?;
-    let mut sound = crate::memory::with_tag(crate::memory::Tag::SOUND, || {
-        GameAudio::open(vfs.roots(), &output, options, args.seed)
+    // Read on worker threads while the sound and the GPU start: the data's cloud map and
+    // foam frames, and a direct start's scenario (its errors end the run before the
+    // window opens).
+    let (ready, sound, renderer) = std::thread::scope(|s| -> Result<_> {
+        let looks = s.spawn(|| {
+            let _tag = crate::memory::scope(crate::memory::Tag::RENDER);
+            (
+                opensh_app::clouds::load_map(&vfs),
+                opensh_app::foam::load(&vfs),
+            )
+        });
+        let ready = (!in_menu).then(|| {
+            s.spawn(|| {
+                crate::memory::with_tag(crate::memory::Tag::SIM, || load_from_args(&vfs, args))
+            })
+        });
+        let options = audio_options_over(args, crate::config::audio_options(&settings));
+        let output = audio_output(args, false)?;
+        let mut sound = crate::memory::with_tag(crate::memory::Tag::SOUND, || {
+            GameAudio::open(vfs.roots(), &output, options, args.seed)
+        })?;
+        if let Some(s) = sound.as_mut() {
+            s.set_voice_language(german_voice(&settings));
+        }
+        let render_tag = crate::memory::scope(crate::memory::Tag::RENDER);
+        let mut options = renderer_options(args);
+        // The Graphics page's anti-aliasing, unless `--msaa` is given (the MSAA count is
+        // fixed for the renderer's life).
+        if !args.msaa_given {
+            options.msaa_samples = settings.video.graphics.anti_aliasing.samples();
+        }
+        options.graphics = crate::graphics::renderer_graphics(&settings.video.graphics);
+        let mut renderer = Renderer::new(options)?;
+        println!("adapter: {}", renderer.adapter_summary());
+        let (clouds, foam) = looks
+            .join()
+            .map_err(|_| anyhow::anyhow!("reading the cloud and foam textures failed"))?;
+        if let Some(map) = clouds {
+            renderer.set_cloud_map(&map)?;
+        }
+        if !foam.is_empty() {
+            renderer.set_wake_foam_frames(&foam)?;
+        }
+        opensh_app::funnel_smoke::apply(&vfs, &mut renderer);
+        drop(render_tag);
+        let ready = match ready {
+            Some(job) => Some(
+                job.join()
+                    .map_err(|_| anyhow::anyhow!("reading the scenario failed"))??,
+            ),
+            None => None,
+        };
+        Ok((ready, sound, renderer))
     })?;
-    if let Some(s) = sound.as_mut() {
-        s.set_voice_language(german_voice(&settings));
-    }
-    let render_tag = crate::memory::scope(crate::memory::Tag::RENDER);
-    let mut options = renderer_options(args);
-    // The Graphics page's anti-aliasing, unless `--msaa` is given (the MSAA count is fixed
-    // for the renderer's life).
-    if !args.msaa_given {
-        options.msaa_samples = settings.video.graphics.anti_aliasing.samples();
-    }
-    options.graphics = crate::graphics::renderer_graphics(&settings.video.graphics);
-    let mut renderer = Renderer::new(options)?;
-    println!("adapter: {}", renderer.adapter_summary());
-    opensh_app::clouds::apply(&vfs, &mut renderer)?;
-    opensh_app::foam::apply(&vfs, &mut renderer)?;
-    drop(render_tag);
     crate::memory::log_report("with the renderer", renderer.gpu_memory());
     let event_loop = EventLoop::new()?;
     let (width, height) = args.window_size(settings.video.resolution);

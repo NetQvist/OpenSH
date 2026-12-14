@@ -511,16 +511,23 @@ impl Screen for NewCareer {
             UiEvent::Clicked(id) if text_of(cx, id) == Some(strings::START) => {
                 match self.chosen() {
                     // The office of the new career (observed after Start); its wall map
-                    // opens the orders. The career is saved when its first patrol starts.
+                    // opens the orders. The career is saved at once (with a careers folder
+                    // and the game's desk), so the office's U-boat and crew pages work on
+                    // it before the first patrol (observed).
                     Some(s) => {
                         let mut start = s.clone();
-                        start.draw_grid(fresh_seed());
+                        let seed = fresh_seed();
+                        start.draw_grid(seed);
                         start.renown += super::academy::career_bonus(cx);
                         let captain = cx.data.settings.profile.name.clone();
-                        Nav::Replace(Box::new(CareerOffice::new(
-                            SavedCareer::new_career(start, captain),
-                            false,
-                        )))
+                        let saved = careers_dir().zip(career_desk()).and_then(|(dir, desk)| {
+                            let realism = cx.data.settings.realism;
+                            let path = desk.new_career(&dir, &start, &captain, &realism, seed)?;
+                            desk.saved_career(&path)
+                        });
+                        let career =
+                            saved.unwrap_or_else(|| SavedCareer::new_career(start, captain));
+                        Nav::Replace(Box::new(CareerOffice::new(career, false)))
                     }
                     None => {
                         cx.emit(Action::NotAvailable("career without flotilla data"));
@@ -772,7 +779,7 @@ fn weekday(y: i32, m: u32, d: u32) -> u32 {
 }
 
 /// The rank name of a level (menu strings 170.. first alternative).
-fn rank_name(cx: &ScreenCtx<'_>, level: usize) -> String {
+pub(super) fn rank_name(cx: &ScreenCtx<'_>, level: usize) -> String {
     cx.string(office_strings::RANKS + level.min(4) as u32)
 }
 

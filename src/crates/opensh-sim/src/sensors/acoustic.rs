@@ -268,6 +268,15 @@ impl AcousticState {
         fix(&self.sonar, observer, target)
     }
 
+    /// Seconds until `observer` holds `target` on its hydrophone or sonar (see
+    /// `SensorState::time_to_detect`).
+    pub fn time_to_detect(&self, observer: UnitId, target: UnitId) -> Option<f64> {
+        [&self.hydro, &self.sonar]
+            .into_iter()
+            .filter_map(|t| t.get(observer.index())?.get(target.index())?.time_to_hold())
+            .min_by(f64::total_cmp)
+    }
+
     /// True if `observer` hears `target` on its hydrophone (contact held).
     pub fn hears(&self, observer: UnitId, target: UnitId) -> bool {
         self.hydrophone_fix(observer, target).is_some()

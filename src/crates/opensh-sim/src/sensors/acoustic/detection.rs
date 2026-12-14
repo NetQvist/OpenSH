@@ -115,7 +115,10 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         &mut buf.targets,
         (0..n).map(|t| {
             let info = &state.units[t];
-            if !info.alive || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft) {
+            if !info.alive
+                || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft)
+                || !super::super::is_contact(&state.classes[info.class.0 as usize].params)
+            {
                 return None;
             }
             let id = UnitId(t as u32);
@@ -504,6 +507,7 @@ pub(super) fn track_step(
                     .is_some_and(|l| (tick.0 - l.0) as f64 * DT <= f.tracking_decay);
                 let rate = if bonus { f.tracking_modifier } else { 1.0 };
                 track.progress += rate * DT / time;
+                track.note_eta(rate, time);
                 if track.progress >= 1.0 {
                     track.held = true;
                     track.progress = 0.0;
@@ -513,6 +517,7 @@ pub(super) fn track_step(
             false
         }
         None => {
+            track.eta = None;
             // A ping heard (progress 1 set by `manual_ping`) makes a contact on the
             // sender's last position.
             if !track.held && track.progress >= 1.0 {

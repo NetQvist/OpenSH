@@ -169,36 +169,62 @@ pub fn decode_with_header(bytes: &[u8]) -> Result<(Header, Image), FormatError> 
 
     let alpha = h.alpha_bits() > 0 || (kind == Kind::TrueColor && fourth_byte_used(raw, bpp));
     let mut rgba = vec![0u8; pixels * 4];
-    for (i, px) in raw.chunks_exact(bpp).enumerate() {
-        let color = match kind {
-            Kind::TrueColor => true_color(px, alpha),
-            Kind::Grey => {
-                let a = if px.len() == 2 && alpha { px[1] } else { 255 };
-                [px[0], px[0], px[0], a]
+    // Row by row: the stored rows go bottom up unless the descriptor says top down; a
+    // right-to-left image is mirrored after its row is converted.
+    for (row, src) in raw.chunks_exact(w * bpp).enumerate() {
+        let y = if h.top_to_bottom() { row } else { ht - 1 - row };
+        let dst = &mut rgba[y * w * 4..(y + 1) * w * 4];
+        let out = dst.chunks_exact_mut(4).zip(src.chunks_exact(bpp));
+        match (kind, bpp) {
+            (Kind::TrueColor, 3) => {
+                for (d, s) in out {
+                    d.copy_from_slice(&[s[2], s[1], s[0], 255]);
+                }
             }
-            Kind::Mapped => {
-                let index = if bpp == 1 {
-                    px[0] as usize
-                } else {
-                    u16::from_le_bytes([px[0], px[1]]) as usize
-                };
-                let slot = index.checked_sub(h.map_first as usize);
-                match slot.and_then(|s| map.get(s)) {
-                    Some(c) => *c,
-                    None => {
-                        return Err(FormatError::invalid(
-                            r.offset(),
-                            format!("colour index {index} outside the colour map"),
-                        ));
+            (Kind::TrueColor, 4) if alpha => {
+                for (d, s) in out {
+                    d.copy_from_slice(&[s[2], s[1], s[0], s[3]]);
+                }
+            }
+            (Kind::TrueColor, _) => {
+                for (d, s) in out {
+                    d.copy_from_slice(&true_color(s, alpha));
+                }
+            }
+            (Kind::Grey, _) => {
+                for (d, s) in out {
+                    let a = if s.len() == 2 && alpha { s[1] } else { 255 };
+                    d.copy_from_slice(&[s[0], s[0], s[0], a]);
+                }
+            }
+            (Kind::Mapped, _) => {
+                for (d, s) in out {
+                    let index = if bpp == 1 {
+                        s[0] as usize
+                    } else {
+                        u16::from_le_bytes([s[0], s[1]]) as usize
+                    };
+                    let slot = index.checked_sub(h.map_first as usize);
+                    match slot.and_then(|i| map.get(i)) {
+                        Some(c) => d.copy_from_slice(c),
+                        None => {
+                            return Err(FormatError::invalid(
+                                r.offset(),
+                                format!("colour index {index} outside the colour map"),
+                            ));
+                        }
                     }
                 }
             }
-        };
-        let (row, col) = (i / w, i % w);
-        let y = if h.top_to_bottom() { row } else { ht - 1 - row };
-        let x = if h.right_to_left() { w - 1 - col } else { col };
-        let o = (y * w + x) * 4;
-        rgba[o..o + 4].copy_from_slice(&color);
+        }
+        if h.right_to_left() {
+            for x in 0..w / 2 {
+                let (a, b) = (x * 4, (w - 1 - x) * 4);
+                for k in 0..4 {
+                    dst.swap(a + k, b + k);
+                }
+            }
+        }
     }
     Ok((
         h,
@@ -348,6 +374,29 @@ mod tests {
         let mut s = header(2, 16, 0x21, 1, 1);
         s.extend_from_slice(&0x7C00u16.to_le_bytes());
         assert_eq!(decode(&s).unwrap().rgba, [255, 0, 0, 0]);
+    }
+
+    #[test]
+    fn every_origin_and_depth_lands_where_a_per_pixel_copy_puts_it() {
+        // 3×2 images in each corner order and depth, against the plain per-pixel placement.
+        for (depth, bpp) in [(24u8, 3usize), (32, 4), (16, 2)] {
+            for origin in [0u8, 0x10, 0x20, 0x30] {
+                let mut f = header(2, depth, origin | if bpp == 4 { 8 } else { 0 }, 3, 2);
+                let stored: Vec<u8> = (0..6 * bpp as u8).map(|i| i.wrapping_mul(37) | 1).collect();
+                f.extend_from_slice(&stored);
+                let img = decode(&f).unwrap();
+                let h = Header::parse(&f).unwrap();
+                let mut want = vec![0u8; 6 * 4];
+                for (i, px) in stored.chunks_exact(bpp).enumerate() {
+                    let (row, col) = (i / 3, i % 3);
+                    let y = if h.top_to_bottom() { row } else { 1 - row };
+                    let x = if h.right_to_left() { 2 - col } else { col };
+                    let o = (y * 3 + x) * 4;
+                    want[o..o + 4].copy_from_slice(&true_color(px, h.alpha_bits() > 0));
+                }
+                assert_eq!(img.rgba, want, "depth {depth}, origin {origin:#x}");
+            }
+        }
     }
 
     #[test]

@@ -48,6 +48,22 @@ pub const MAX_PATCHES: usize = 24;
 pub const FIRE_AT_WATERLINE: f32 = 3.0;
 /// Most fire spots used per ship.
 pub const MAX_FIRES_PER_SHIP: usize = 6;
+/// Seconds afloat before a debris piece is waterlogged: from / to (seeded per piece;
+/// *guess*, the data's debris controller has no properties). It then sinks at
+/// [`DEBRIS_SINK_SPEED`] and is gone [`DEBRIS_SINK_DEPTH`] down.
+pub const DEBRIS_LIFE: (f32, f32) = (600.0, 1200.0);
+/// Sinking speed of a waterlogged piece (m/s; *guess*).
+pub const DEBRIS_SINK_SPEED: f32 = 0.05;
+/// Depth at which a sinking piece is dropped (m).
+pub const DEBRIS_SINK_DEPTH: f32 = 3.0;
+/// Seconds after the loss until the last debris piece has gone: what is left on the sea
+/// where a ship went down (debris, the thinning slick) lasts this long, whatever became
+/// of the hull (the caller keeps handing over a deep wreck until then).
+pub const AFTERMATH: f32 = 120.0 + DEBRIS_LIFE.1 + DEBRIS_SINK_DEPTH / DEBRIS_SINK_SPEED;
+/// Seconds after the loss during which the slick is fed fresh oil at full strength: the
+/// particle library's sinking oil spots (`#Oil_spot`) are emitted for 90 s and each lives
+/// 60 s (*data*); after that the slick thins out until [`AFTERMATH`] (*guess*).
+pub const OIL_FRESH: f32 = 150.0;
 
 /// How a ship is lost (the simulation's loss mode, `documentation/simulation/damage.md`, "Damage").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -242,7 +258,8 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 /// by one torpedo, times after the loss, which came about 2 s after the impact): the
 /// halves part at once; by 16 s both lie over, rolling away from each other; by 23 s one
 /// stands steep (its broken end down) while the other has turned its red underside up;
-/// from 34 s only the overturned one shows; nearly gone by 42 s. Angles and depths are
+/// from 34 s only the overturned one shows, standing high by its other end at 40 s; two
+/// burning pieces at 42 s. Angles and depths are
 /// *guesses* within those pictures.
 pub mod breakup {
     /// The halves part: each end drops this much (degrees) over [`PART_TIME`].
@@ -268,8 +285,16 @@ pub mod breakup {
     pub const STEEP_TRIM: f32 = 45.0;
     /// Seconds over which the steep half goes under, from / to.
     pub const PLUNGE: (f32, f32) = (18.0, 34.0);
-    /// Seconds over which the capsized half goes under, from / to.
-    pub const CAPSIZED_SINKS: (f32, f32) = (40.0, 60.0);
+    /// Seconds over which the capsized half settles by its broken end, from / to, and its
+    /// trim then (degrees): its other end stands high out of the water, red side up
+    /// (observed at 34 and 40 s after the loss).
+    pub const CAPSIZED_TRIM_TIME: (f32, f32) = (22.0, 34.0);
+    /// See [`CAPSIZED_TRIM_TIME`].
+    pub const CAPSIZED_TRIM: f32 = 40.0;
+    /// Seconds over which the capsized half goes under, from / to (observed: still
+    /// standing high 40 s after the loss, two burning pieces left at 42 s; was 40–60 s,
+    /// with the half lying flat and awash, which left nothing to see from 34 s on).
+    pub const CAPSIZED_SINKS: (f32, f32) = (44.0, 70.0);
     /// By then both halves are under water (seconds after the loss).
     pub const GONE_TIME: f32 = CAPSIZED_SINKS.1;
 }
@@ -337,7 +362,13 @@ impl ShipVisual<'_> {
             roll += side
                 * (CAPSIZED_ROLL - LIE_OVER).to_radians()
                 * smoothstep(CAPSIZE.0, CAPSIZE.1, t);
-            let depth = 2.0 * (h.draught + h.freeboard) + h.beam + 10.0;
+            pitch += down
+                * (CAPSIZED_TRIM - HINGE).max(0.0).to_radians()
+                * smoothstep(CAPSIZED_TRIM_TIME.0, CAPSIZED_TRIM_TIME.1, t);
+            let depth = 0.5 * len * CAPSIZED_TRIM.to_radians().sin()
+                + 2.0 * (h.draught + h.freeboard)
+                + h.beam
+                + 10.0;
             y -= depth * smoothstep(CAPSIZED_SINKS.0, CAPSIZED_SINKS.1, t);
         } else {
             pitch += down * (STEEP_TRIM - HINGE).to_radians() * smoothstep(STEEP.0, STEEP.1, t);
@@ -496,9 +527,9 @@ impl ShipVisual<'_> {
             let height = start_h + vy * flight - 0.5 * DEBRIS_G * flight * flight;
             let spread = (0.2 + 0.4 * r(5)) * 60.0 * (1.0 - (-afloat / 60.0).exp());
             // Waterlogged: it settles and sinks out of sight.
-            let life = 600.0 + 600.0 * r(12);
-            let sink = 0.05 * (afloat - life).max(0.0);
-            if sink > 3.0 {
+            let life = DEBRIS_LIFE.0 + (DEBRIS_LIFE.1 - DEBRIS_LIFE.0) * r(12);
+            let sink = DEBRIS_SINK_SPEED * (afloat - life).max(0.0);
+            if sink > DEBRIS_SINK_DEPTH {
                 continue;
             }
             let horizontal = Vec3::new(start.x, 0.0, start.z)
@@ -672,6 +703,52 @@ pub(crate) struct Patch {
     /// Foam strength (waterline, boil) or oil thickness (0 … 1).
     pub strength: f32,
     pub seed: u32,
+}
+
+/// Colour of a fire's light (*our fit*: yellow-orange, the observed fires' yellow-white
+/// cores and the long yellow streaks they cast on the sea).
+pub const FIRE_LIGHT_COLOR: Vec3 = Vec3::new(1.0, 0.62, 0.26);
+/// A fire's radiant intensity per m² of flame size at full intensity (*our fit*: the
+/// observed burning C2 by day laid a bright streak on the calm sea under each fire, as
+/// bright as the flames, at 560 m; it was 3.5 with a redder colour, a faint glint).
+pub const FIRE_LIGHT: f32 = 10.0;
+
+/// The light of a fire `size` m across burning at `intensity` (0..1), flickering on two
+/// incommensurate tones (*guess*) at `time`; `phase` spreads several fires apart.
+pub(crate) fn fire_light(size: f32, intensity: f32, time: f64, phase: f32) -> Vec3 {
+    let t = time as f32 + phase * 1.7;
+    let flicker = 0.85 + 0.1 * (7.3 * t).sin() + 0.05 * (17.9 * t + 1.3).sin();
+    FIRE_LIGHT_COLOR * FIRE_LIGHT * size * size * intensity * flicker
+}
+
+/// The lights of the fires among the effects' smoke sources (burning oil on the sea,
+/// [`SmokeKind::Fire`] while its flames burn), added to `lights` and the nearest
+/// [`MAX_SHIP_LIGHTS`] kept.
+pub(crate) fn smoke_lights(
+    smoke: &[SmokeEmitter],
+    time: f64,
+    camera: Vec3,
+    lights: &mut Vec<FireLight>,
+) {
+    let before = lights.len();
+    for (j, s) in smoke.iter().enumerate() {
+        if s.kind != SmokeKind::Fire || s.out_for > 0.0 || s.density <= 0.0 {
+            continue;
+        }
+        lights.push(FireLight {
+            position: s.position + Vec3::Y * (0.6 * s.size),
+            color: fire_light(s.size, s.density.min(1.0), time, j as f32),
+            soot_radius: 0.0,
+        });
+    }
+    if lights.len() > before {
+        lights.sort_by(|a, b| {
+            a.position
+                .distance(camera)
+                .total_cmp(&b.position.distance(camera))
+        });
+        lights.truncate(MAX_SHIP_LIGHTS);
+    }
 }
 
 /// A fire's point light and soot sphere.
@@ -919,15 +996,11 @@ pub(crate) fn derive(state: &ShipsState, sea_level: f32, camera: Vec3) -> Derive
                 density: f.intensity.clamp(0.0, 1.0),
                 kind: SmokeKind::Fire,
                 seed: ship.seed.wrapping_mul(13).wrapping_add(j as u32),
+                out_for: 0.0,
             });
-            // Flicker: two incommensurate tones (*guess*).
-            let t = state.time as f32 + j as f32 * 1.7;
-            let flicker = 0.85 + 0.1 * (7.3 * t).sin() + 0.05 * (17.9 * t + 1.3).sin();
-            // About 120 at 20 m from a 6 m fire: E ≈ 0.3 (night: bright orange), *guess*.
-            let intensity = 3.5 * size * size * f.intensity * flicker;
             d.lights.push(FireLight {
                 position: pos + Vec3::Y * (0.6 * size),
-                color: Vec3::new(1.0, 0.42, 0.12) * intensity,
+                color: fire_light(size, f.intensity, state.time, j as f32),
                 soot_radius: 1.2 * f.size,
             });
         }
@@ -947,7 +1020,15 @@ pub(crate) fn derive(state: &ShipsState, sea_level: f32, camera: Vec3) -> Derive
                 axis: wind_dir,
                 half_length: 1.4 * radius + 0.5 * drift.length(),
                 half_width: radius,
-                strength: (0.5 + 0.5 * ship.oil) * smoothstep(0.0, 20.0, t),
+                // Fresh oil while she sinks, then the slick thins out where she went down.
+                strength: (0.5 + 0.5 * ship.oil)
+                    * smoothstep(0.0, 20.0, t)
+                    * (1.0
+                        - if sinking {
+                            smoothstep(OIL_FRESH, AFTERMATH, ship.since_loss)
+                        } else {
+                            0.0
+                        }),
                 seed: ship.seed ^ 0x6f69_6c00,
             });
             // Only while a fire still burns above the water: a hull gone under feeds no
@@ -967,11 +1048,12 @@ pub(crate) fn derive(state: &ShipsState, sea_level: f32, camera: Vec3) -> Derive
                     density: burning * ship.oil,
                     kind: SmokeKind::Fire,
                     seed: ship.seed ^ 0x6f73_6d6b,
+                    out_for: 0.0,
                 });
                 let size = (0.3 * r).clamp(4.0, 25.0);
                 d.lights.push(FireLight {
                     position: Vec3::new(here.x, sea_level + 0.6 * size, here.z),
-                    color: Vec3::new(1.0, 0.42, 0.12) * 3.5 * size * size * burning * ship.oil,
+                    color: fire_light(size, burning * ship.oil, state.time, 0.0),
                     soot_radius: 0.0,
                 });
             }
@@ -1041,14 +1123,16 @@ mod tests {
             .collect()
     }
 
-    /// Roll of a half's deck normal from upright (degrees) and the tilt of its long axis
-    /// from level (degrees).
+    /// Roll of a half's deck normal from upright about its long axis (degrees, so a trim
+    /// does not count as heel) and the tilt of its long axis from level (degrees).
     fn heel_and_trim(s: &ShipVisual<'_>, half: HullHalf) -> (f32, f32) {
         let m = s.half_poses().of(half);
         let up = m.transform_vector3(Vec3::Y);
-        let fwd = m.transform_vector3(Vec3::NEG_Z);
+        let fwd = m.transform_vector3(Vec3::NEG_Z).normalize();
+        // Upright for a hull along `fwd`: world up with the trim taken out.
+        let upright = (Vec3::Y - fwd * fwd.y).normalize();
         (
-            up.angle_between(Vec3::Y).to_degrees(),
+            up.angle_between(upright).to_degrees(),
             fwd.y.clamp(-1.0, 1.0).asin().to_degrees().abs(),
         )
     }
@@ -1106,6 +1190,13 @@ mod tests {
                 half_corners(&s, cap).iter().any(|c| c.y > 2.0),
                 "seed {seed}"
             );
+            // 40 s: it still stands high, one end well out of the water.
+            let s = at(40.0);
+            let top = half_corners(&s, cap)
+                .iter()
+                .map(|c| c.y)
+                .fold(f32::MIN, f32::max);
+            assert!(top > 12.0, "seed {seed} top {top}");
             // By the end of the break-up both are under.
             let s = at(breakup::GONE_TIME);
             for h in [HullHalf::Fore, HullHalf::Aft] {

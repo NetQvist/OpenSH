@@ -9,6 +9,9 @@ use super::*;
 pub(super) struct Plant {
     pub(super) machinery: Machinery,
     pub(super) power_ramp: Option<f64>,
+    /// The telegraph's steps drive at this share of their fraction (submarines:
+    /// [`model::STEADY_SPEED_SHARE`]; an ordered speed is held exactly).
+    pub(super) step_share: f64,
 }
 
 /// Throttle follows the telegraph (or the ordered speed as a fraction of the current plant's
@@ -29,13 +32,14 @@ pub(super) fn step_engine(
             row.helm.telegraph = nearest_step(telegraph, fraction);
             fraction
         }
-        _ if row.telegraph_ordered => telegraph.fraction(row.helm.telegraph),
+        _ if row.telegraph_ordered => telegraph.fraction(row.helm.telegraph) * plant.step_share,
         _ => row.throttle,
     };
     let previous = row.throttle;
     let Plant {
         machinery,
         power_ramp,
+        ..
     } = plant;
     row.throttle = engine_step(row, wanted, machinery);
     // A plant with a power ramp raises its power (∝ rpm³) ahead at most 1/ramp per second

@@ -113,7 +113,6 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
         &crew,
     );
     let (mut view, scene) = InteriorView::with_crew(room_data, crew);
-    view.set_crew_time(0.0);
     let built = t0.elapsed();
 
     let mut renderer = Renderer::new(renderer_options(args))?;
@@ -142,29 +141,28 @@ pub fn screenshot(args: &Args, out: &Path) -> Result<()> {
     };
     let state = demo_state(args);
     let mut instances = uploaded.instances.clone();
+    // The game recorded frame by frame (two seconds at least, the crew running to
+    // `--crew-time` under its cue at the end) and the room brought up to it once.
+    let dt = 1.0 / 60.0;
+    let crew_steps = (args.crew_time.max(0.0) / dt).round() as usize;
+    let steps = crew_steps.max(120);
+    for k in 0..=steps {
+        let j = (k + crew_steps).saturating_sub(steps);
+        let cues = if k + crew_steps >= steps {
+            cue.at(j, j as f64 * dt)
+        } else {
+            crew::CrewCues::default()
+        };
+        view.record(k as f64 * dt, &cues, hull);
+    }
     let input = InteriorInput {
         state: &state,
         hull,
         camera: &camera,
         night: args.night,
-        dt: 1.0 / 60.0,
+        time: steps as f64 * dt,
         light_level: 1.0,
     };
-    // Let the hanging items settle under the hull's tilt (two simulated seconds) while
-    // the crew runs to `--crew-time` under its cue.
-    let crew_steps = (args.crew_time.max(0.0) / f64::from(input.dt)).round() as usize;
-    let steps = crew_steps.max(119);
-    for k in 0..steps {
-        if k + crew_steps >= steps {
-            let j = k + crew_steps - steps;
-            view.set_crew_time(j as f64 * f64::from(input.dt));
-            view.set_crew_cues(cue.at(j, j as f64 * f64::from(input.dt)));
-        } else {
-            view.set_crew_time(0.0);
-        }
-        view.prepare(&input, &mut instances);
-    }
-    view.set_crew_cues(cue.at(crew_steps, args.crew_time));
     let t2 = Instant::now();
     let prepared = view.prepare(&input, &mut instances);
     let prepare = t2.elapsed();

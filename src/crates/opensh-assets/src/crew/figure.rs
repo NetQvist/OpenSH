@@ -2,13 +2,14 @@
 
 use super::*;
 
-/// A cross-fade from the pose a figure had when its clip changed.
+/// A cross-fade from the clip a figure played when its clip changed. The pose it fades
+/// from is that clip at that time, sampled again when posed (logic state only, so a crew
+/// not drawn keeps no poses; a change during a fade fades from the clip, not from the
+/// blend).
 #[derive(Debug, Clone)]
 pub(super) struct Fade {
-    /// Node locals at the change.
-    from: Vec<Mat4>,
-    /// The body pose at the change: (clip, baked frame).
-    body: Option<(usize, usize)>,
+    /// The clip playing at the change and its time then.
+    from: (usize, f64),
     /// Seconds since the change.
     elapsed: f64,
 }
@@ -61,15 +62,19 @@ pub struct CrewFigure {
     pub(super) current: Option<(usize, usize)>,
     /// Between baked frames: the next frame of the clip and its weight.
     pub(super) between: Option<(usize, f32)>,
-    /// The player's eye in socket space, set by the host before each update (the eyes
-    /// follow it when the graph says `EyeballSetTarget CrtCamera`).
-    pub eye_target: Option<Vec3>,
-    /// The eyes' turn now (x: left, y: up; radians).
-    pub(super) gaze: Vec2,
     /// Voice lines the graph said since they were last taken (`PlayPhrase`).
     pub(super) said: Vec<String>,
     /// Coming to or leaving the seat ([`walk`]).
     pub walk: Walk,
+    /// The walk and the whole turn at the tick before (the shown place and turn run from
+    /// them to the current ones over a tick, [`CrewFigure::position`]).
+    pub(super) before: Option<(Walk, f32)>,
+    /// The walk at the last tick (the host walks the figure between ticks).
+    pub(super) last_walk: Walk,
+    /// Share of a tick ([`CREW_TICK`]) the last pose is past the last tick (0..1).
+    pub(super) frac: f32,
+    /// Weight of the new clip in the last pose's cross-fade.
+    pub(super) fade_w: f32,
     /// The walking clip and the turn to the way he walks ([`walk::Stride`]).
     pub stride: Stride,
 }
@@ -97,10 +102,21 @@ impl CrewFigure {
         self.fade.as_ref().map(|f| fade_weight(f.elapsed))
     }
 
-    /// Poses the figure at `time` seconds of the running clock: runs its graph on `cues`
-    /// (or loops its idle clips), or follows the controlling `value` of its driver (gun
-    /// crews: elevation or bearing in degrees; the loader: seconds since the shot).
+    /// Advances the figure to `time` ([`CrewFigure::tick`]) and poses it there
+    /// ([`CrewFigure::pose`]).
     pub fn update(&mut self, time: f64, cues: &CrewCues, value: Option<f32>) {
+        self.tick(time, cues, value);
+        self.pose(time, cues);
+    }
+
+    /// Advances the figure's state to `time` seconds of the game clock without posing it:
+    /// runs its graph on `cues` (or loops its idle clips), or follows the controlling
+    /// `value` of its driver (gun crews: elevation or bearing in degrees; the loader:
+    /// seconds since the shot); the clip timeline, the cross-fade, the sweep and the turn
+    /// to the way he walks. A crew's timeline ([`CrewTimeline`]) calls it on a fixed
+    /// lattice of game time, so the state at a time does not depend on how often, or
+    /// whether, the figure was drawn before.
+    pub fn tick(&mut self, time: f64, cues: &CrewCues, value: Option<f32>) {
         let dt = match self.clock {
             Some(c) if time.is_finite() => (time - c).clamp(0.0, 0.5),
             _ => 0.0,
@@ -109,6 +125,7 @@ impl CrewFigure {
         if time.is_finite() {
             self.clock = Some(time);
         }
+        let turn_before = self.whole_turn();
         if let Some(f) = self.fade.as_mut() {
             f.elapsed += dt;
             if f.elapsed >= FADE_SECONDS {
@@ -126,7 +143,7 @@ impl CrewFigure {
             self.queue.clear();
             self.clip_time = 0.0;
         }
-        let at = if let (true, Some(w)) = (walking, self.stride.clip) {
+        if let (true, Some(w)) = (walking, self.stride.clip) {
             // Walking: the walking clip loops (cross-faded in from the station pose).
             if !self.stride.walking {
                 self.stride.walking = true;
@@ -135,27 +152,17 @@ impl CrewFigure {
             } else {
                 self.clip_time = Wrap::Loop.apply(self.clip_time + dt, self.clips[w].0.duration());
             }
-            self.clip_time
-        } else if let Some(d) = self.driver {
-            // A gun crew follows its gun; at rest without a value.
-            self.playing = (!self.clips.is_empty()).then_some(0);
-            let clip = self.clips.first().map(|c| c.0.clone());
-            let t = match clip {
-                Some(c) if self.fire => {
-                    let d = c.duration();
-                    value.map_or(d, |s| f64::from(s).clamp(0.0, d))
-                }
-                Some(c) => d.time_for(value.unwrap_or(d.min), &c.clip),
-                None => 0.0,
-            };
-            self.clip_time = t;
-            t
+        } else if self.driver.is_some() {
+            self.drive(value);
         } else if let Some(graph) = self.graph.clone() {
             if first {
                 self.react(&graph, cues, true);
-                // Figures with the same loop are not in step.
+                // Figures with the same loop are not in step; the loop's phase comes from
+                // the game clock (a man first placed at any time stands where his loop
+                // would be).
                 if let Some(p) = self.playing {
-                    self.clip_time = Wrap::Loop.apply(self.phase, self.clips[p].0.duration());
+                    self.clip_time =
+                        Wrap::Loop.apply(time + self.phase, self.clips[p].0.duration());
                 }
             } else {
                 let fatigue = cues
@@ -163,23 +170,65 @@ impl CrewFigure {
                     .map_or(0.0, |m| f64::from(m.fatigue).clamp(0.0, 1.0));
                 self.advance(&graph, cues, dt * (1.0 - TIRED_PACE * fatigue));
             }
-            self.clip_time
         } else {
-            let cycle = self.cycle();
-            let mut t = Wrap::Loop.apply(time + self.phase, cycle);
-            let mut k = 0;
-            while k + 1 < self.idle.len() && t > self.clips[self.idle[k]].0.duration() {
-                t -= self.clips[self.idle[k]].0.duration();
-                k += 1;
-            }
-            self.playing = self.idle.get(k).copied();
-            self.clip_time = t;
-            t
-        };
+            self.idle_at(time);
+        }
         self.sweep(dt as f32);
         self.stride.turn_step(self.yaw, dt as f32);
+        self.before = Some(if first {
+            (self.walk, self.whole_turn())
+        } else {
+            (self.last_walk, turn_before)
+        });
+        self.last_walk = self.walk;
+    }
+
+    /// Puts the figure back to before its first tick (graph state kept): the next tick
+    /// places him at once, in his station's clip phased by the game clock (a crew not seen
+    /// for long, [`CREW_CATCH_UP`]).
+    pub fn reset(&mut self) {
+        self.clock = None;
+        self.fade = None;
+        self.playing = None;
+        self.queue.clear();
+        self.clip_time = 0.0;
+        self.walk = Walk::Unset;
+        self.before = None;
+        self.last_walk = Walk::Unset;
+        self.stride.walking = false;
+        self.stride.turn = 0.0;
+        self.stride.heading = None;
+        self.said.clear();
+    }
+
+    /// Poses the figure at `time` (at or a little after its last tick) from its state: the
+    /// clip at its time plus the time since the tick, the cross-fade from its source clip,
+    /// the turn and place between the tick before and the last ([`CrewFigure::turn`],
+    /// [`CrewFigure::position`]), the face from `cues` (who speaks, moods). Presentation
+    /// only: a crew not drawn is never posed.
+    pub fn pose(&mut self, time: f64, cues: &CrewCues) {
+        let since = match self.clock {
+            Some(c) if time.is_finite() => (time - c).clamp(0.0, CREW_TICK),
+            _ => 0.0,
+        };
+        self.frac = (since / CREW_TICK) as f32;
+        let at = match self.playing {
+            _ if self.driver.is_some() => self.clip_time,
+            _ if self.graph.is_none() && !self.stride.walking => {
+                self.idle_at(time);
+                self.clip_time
+            }
+            Some(p) if self.stride.walking => {
+                Wrap::Loop.apply(self.clip_time + since, self.clips[p].0.duration())
+            }
+            Some(p) => (self.clip_time + since).min(self.clips[p].0.duration()),
+            None => self.clip_time,
+        };
+        self.fade_w = self
+            .fade
+            .as_ref()
+            .map_or(1.0, |f| fade_weight(f.elapsed + since));
         self.pose_at(at);
-        self.aim_eyes(dt as f32);
         if let Some(face) = &self.figure.face {
             let speaking = cues.speaking(self.station);
             let mood = cues.mood(self.station.compartment());
@@ -193,6 +242,44 @@ impl CrewFigure {
                     .max(mood.map_or(0.0, |m| face::tired_lids(m.fatigue))),
                 mouth: speaking.map_or(MouthPose::REST, |s| s.mouth),
             });
+        }
+    }
+
+    /// A gun crew follows its gun; at rest without a value.
+    fn drive(&mut self, value: Option<f32>) {
+        let Some(d) = self.driver else { return };
+        self.playing = (!self.clips.is_empty()).then_some(0);
+        let clip = self.clips.first().map(|c| c.0.clone());
+        self.clip_time = match clip {
+            Some(c) if self.fire => {
+                let d = c.duration();
+                value.map_or(d, |s| f64::from(s).clamp(0.0, d))
+            }
+            Some(c) => d.time_for(value.unwrap_or(d.min), &c.clip),
+            None => 0.0,
+        };
+    }
+
+    /// Without a graph: the idle loop at `time` of the game clock.
+    fn idle_at(&mut self, time: f64) {
+        let cycle = self.cycle();
+        let mut t = Wrap::Loop.apply(time + self.phase, cycle);
+        let mut k = 0;
+        while k + 1 < self.idle.len() && t > self.clips[self.idle[k]].0.duration() {
+            t -= self.clips[self.idle[k]].0.duration();
+            k += 1;
+        }
+        self.playing = self.idle.get(k).copied();
+        self.clip_time = t;
+    }
+
+    /// Where the figure stands (host space) given its seat: between its place at the tick
+    /// before and at the last, by the share of a tick the last pose is past it.
+    pub fn position(&self, seat: Vec3) -> Vec3 {
+        let now = self.walk.position(seat);
+        match self.before {
+            Some((w, _)) if w.shown() && self.walk.shown() => w.position(seat).lerp(now, self.frac),
+            _ => now,
         }
     }
 
@@ -281,22 +368,32 @@ impl CrewFigure {
         self.clip_time = 0.0;
     }
 
-    /// Starts a cross-fade from the current pose.
+    /// Starts a cross-fade from the clip playing now at its time.
     fn fade_from_here(&mut self) {
-        let from = (0..self.figure.model.nodes.len())
-            .map(|n| self.pose.local(n).unwrap_or(Mat4::IDENTITY))
-            .collect();
-        self.fade = Some(Fade {
-            from,
-            body: self.current,
+        self.fade = self.playing.map(|p| Fade {
+            from: (p, self.clip_time),
             elapsed: 0.0,
         });
     }
 
-    /// The whole turn about the socket's up axis: his own (the bridge sweep, a contact)
-    /// and the turn to the way he walks.
-    pub fn turn(&self) -> f32 {
+    /// The whole turn about the socket's up axis at the last tick: his own (the bridge
+    /// sweep, a contact) and the turn to the way he walks.
+    fn whole_turn(&self) -> f32 {
         self.yaw + self.stride.turn
+    }
+
+    /// The whole turn as shown: from the tick before to the last, by the share of a tick
+    /// the last pose is past it ([`CrewFigure::whole_turn`]).
+    pub fn turn(&self) -> f32 {
+        let now = self.whole_turn();
+        match self.before {
+            Some((_, b)) => {
+                use std::f32::consts::{PI, TAU};
+                let d = (now - b + PI).rem_euclid(TAU) - PI;
+                b + d * self.frac
+            }
+            None => now,
+        }
     }
 
     /// The bridge sweep (`StartRotate`): back and forth over ±[`SWEEP_HALF_DEGREES`]
@@ -351,73 +448,18 @@ impl CrewFigure {
             self.current = self.playing.map(|p| (p, frame));
             self.between = (next != frame).then_some((next, w));
         }
-        if let Some(f) = &self.fade {
-            let w = fade_weight(f.elapsed);
-            for (n, from) in f.from.iter().enumerate() {
-                if let Some(to) = self.pose.local(n) {
-                    self.pose.set_local(n, blend(*from, to, w));
+        if let Some((baked, binding)) = self.fade.as_ref().and_then(|f| {
+            let (c, t) = f.from;
+            self.clips.get(c).map(|(b, bind)| (b, (bind, t)))
+        }) {
+            let (binding, t) = binding;
+            let mut from = Pose::new(model);
+            from.apply(binding, t.clamp(0.0, baked.duration().max(0.0)));
+            for n in 0..model.nodes.len() {
+                if let (Some(a), Some(b)) = (from.local(n), self.pose.local(n)) {
+                    self.pose.set_local(n, blend(a, b, self.fade_w));
                 }
             }
-        }
-        self.pose.compose(model);
-    }
-
-    /// Turns the eye nodes to [`CrewFigure::eye_target`] while the graph has the eyes on
-    /// the player (back to straight ahead otherwise), within the head's `EyeBall` limits
-    /// and at its speed. Straight ahead is the head's forward: from the eye's parent node
-    /// to the eye, level (*our reading*).
-    fn aim_eyes(&mut self, dt: f32) {
-        let Some((first, eye)) = self.figure.eyes.first() else {
-            return;
-        };
-        let model = &self.figure.model;
-        let world = self.pose.world();
-        let (Some(at), Some(parent)) = (
-            world.get(*first).copied(),
-            model.nodes[*first]
-                .parent
-                .and_then(|p| world.get(p).copied()),
-        ) else {
-            return;
-        };
-        // Socket space → figure model space (up is −Z in socket space).
-        let to_model = (Mat4::from_rotation_z(-self.turn()) * self.figure.base).inverse();
-        let Some(up) = to_model.transform_vector3(Vec3::NEG_Z).try_normalize() else {
-            return;
-        };
-        let p = at.w_axis.truncate();
-        let ahead = p - parent.w_axis.truncate();
-        let Some(forward) = (ahead - up * ahead.dot(up)).try_normalize() else {
-            return;
-        };
-        let want = match self.eye_target {
-            Some(t) if self.runner.eyes_on_camera => {
-                gaze_or_ahead(p, forward, up, to_model.transform_point3(t), eye)
-            }
-            _ => Vec2::ZERO,
-        };
-        let step = eye.rate() * dt.max(0.0);
-        let d = want - self.gaze;
-        self.gaze += if d.length() > step && step.is_finite() {
-            d.normalize_or_zero() * step
-        } else {
-            d
-        };
-        if self.gaze.length_squared() < 1e-8 {
-            return;
-        }
-        let eyes: Vec<usize> = self.figure.eyes.iter().map(|(n, _)| *n).collect();
-        for n in eyes {
-            let (Some(w), Some(pw)) = (
-                self.pose.world().get(n).copied(),
-                model.nodes[n]
-                    .parent
-                    .and_then(|q| self.pose.world().get(q).copied()),
-            ) else {
-                continue;
-            };
-            let turned = eyes::turned(w, forward, up, self.gaze);
-            self.pose.set_local(n, pw.inverse() * turned);
         }
         self.pose.compose(model);
     }
@@ -436,10 +478,11 @@ impl CrewFigure {
         clip.bodies.get(f)?;
         clip.rest.as_ref()?;
         let from = self.fade.as_ref().and_then(|fade| {
-            let (fc, ff) = fade.body?;
+            let (fc, ft) = fade.from;
             let from = &self.clips.get(fc)?.0;
+            let ff = from.frames_around(ft).0;
             from.bodies.get(ff)?;
-            ((fc, ff) != (c, f)).then(|| ((&**from, ff), fade_weight(fade.elapsed)))
+            ((fc, ff) != (c, f)).then(|| ((&**from, ff), self.fade_w))
         });
         let between = self.between.filter(|&(n, _)| clip.bodies.get(n).is_some());
         Some(BodyPose {
@@ -476,14 +519,6 @@ impl CrewFigure {
         self.pose
             .part_transforms(&self.figure.model)
             .map(move |m| base * m)
-    }
-}
-
-/// The gaze at a target within the eye's limits; ahead when the target is behind him.
-fn gaze_or_ahead(eye_at: Vec3, forward: Vec3, up: Vec3, target: Vec3, eye: &eyes::EyeBall) -> Vec2 {
-    match eyes::gaze_to(eye_at, forward, up, target) {
-        Some(g) if g.x.abs() < std::f32::consts::FRAC_PI_2 => eye.clamp(g),
-        _ => Vec2::ZERO,
     }
 }
 
@@ -562,9 +597,27 @@ impl CrewSet {
         cues: &CrewCues,
         values: impl Fn(&CrewFigure) -> Option<f32>,
     ) {
+        self.tick(time, cues, &values);
+        self.pose(time, cues);
+    }
+
+    /// Advances every figure to `time` ([`CrewFigure::tick`]; no posing).
+    pub fn tick(
+        &mut self,
+        time: f64,
+        cues: &CrewCues,
+        values: impl Fn(&CrewFigure) -> Option<f32>,
+    ) {
         for f in &mut self.figures {
             let v = values(f);
-            f.update(time, cues, v);
+            f.tick(time, cues, v);
+        }
+    }
+
+    /// Poses every figure at `time` ([`CrewFigure::pose`]).
+    pub fn pose(&mut self, time: f64, cues: &CrewCues) {
+        for f in &mut self.figures {
+            f.pose(time, cues);
         }
     }
 

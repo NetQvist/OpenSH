@@ -225,6 +225,7 @@ fn stress_render_effects_cost() {
                 SmokeKind::Fire
             },
             seed: 100 + i as u32,
+            out_for: 0.0,
         })
         .collect();
     r.set_effects(Some(&EffectsFrame {
@@ -596,6 +597,7 @@ fn stress_render_combat_cost() {
             trails: &trails,
             crashes: &crashes,
             beams: &[],
+            star_shells: &[],
         };
         r.set_combat(on.then_some(&combat));
         r.render_image(&frame, 1920, 1080).unwrap();

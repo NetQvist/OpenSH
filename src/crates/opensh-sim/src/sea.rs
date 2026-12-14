@@ -4,9 +4,11 @@
 //! [`Sea`] holds the sea state of the scenario (wind from the mission weather) and the seed
 //! of its wave field. The field is the same `opensh_ocean::WaveField` the renderer draws:
 //! both build it from `(OceanParams::new(sea_state), seed)`, so the hulls ride the waves the
-//! player sees. The simulation only needs point queries; it keeps a pruned
-//! [`SurfaceSampler`] ([`SIM_SAMPLER_BUDGET`]), built once on first use and shared
-//! read-only between clones of the state (`Arc`).
+//! player sees. The simulation only needs point queries; it keeps two pruned
+//! [`SurfaceSampler`]s, built once on first use and shared read-only between clones of the
+//! state (`Arc`): a cheap one ([`SIM_SAMPLER_BUDGET`]) for hulls far from the player and a
+//! detailed one ([`DETAIL_SAMPLER_BUDGET`]) for the hulls the player sees up close and for
+//! the water over his periscopes.
 //!
 //! Data: `Sim.cfg [Mech]` `Waves amplitude` (stock 0.5) and `Waves attenuation` (stock 0.03)
 //! ([`WaveConfig`], `notes/content/rules/sim.md`).
@@ -33,12 +35,22 @@ pub const SIM_SAMPLER_BUDGET: SamplerBudget = SamplerBudget {
     max_components: 512,
 };
 
+/// The detailed sampler's budget: the sampler's default, 97–99 % of the variance at
+/// 3–15 m/s (`documentation/ocean.md`), so the hulls near the player ride and his periscope
+/// meets nearly the very waves that are drawn (the cheap one's dropped 11–16 % are an RMS
+/// height error of a third of the waves').
+pub const DETAIL_SAMPLER_BUDGET: SamplerBudget = SamplerBudget {
+    variance_fraction: 0.99,
+    max_components: 2048,
+};
+
 /// `Sim.cfg [Mech]` wave keys. Defaults are the stock values.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WaveConfig {
-    /// `Waves amplitude` ([0,1]; stock 0.5, OAE 0.7, GWX 0.5): read as the gain of the hull
-    /// response to the waves (1 = the hull follows the filtered surface fully). It scales
-    /// heave, pitch and roll, not the sea itself (ADR 0015).
+    /// `Waves amplitude` ([0,1]; stock 0.5, OAE 0.7, GWX 0.5): loaded but not applied. Its
+    /// meaning is not known; read as a gain on the hull's response it halved the motion, so
+    /// that the hulls no longer rode the waves that are drawn. The hull follows the drawn
+    /// sea in full (`documentation/simulation/sea.md`, "Sea").
     pub amplitude: f64,
     /// `Waves attenuation` (>= 0; stock 0.03, OAE 0.06, GWX 0.03): read as an exponential
     /// decay of the wave motion with depth, per metre of the hull's reference-point depth
@@ -156,21 +168,25 @@ struct SeaModel {
     seed: u64,
     significant_height: f64,
     peak_period: Option<f64>,
-    sampler: OnceLock<Option<SurfaceSampler>>,
+    /// The cheap and the detailed sampler.
+    samplers: OnceLock<Option<[SurfaceSampler; 2]>>,
 }
 
 impl SeaModel {
-    fn sampler(&self) -> Option<&SurfaceSampler> {
-        self.sampler
+    fn samplers(&self) -> Option<&[SurfaceSampler; 2]> {
+        self.samplers
             .get_or_init(|| {
                 match WaveField::new(OceanParams::new(self.sea_state), self.seed) {
-                    Ok(field) => Some(SurfaceSampler::new(&field, SIM_SAMPLER_BUDGET)),
+                    Ok(field) => Some(
+                        [SIM_SAMPLER_BUDGET, DETAIL_SAMPLER_BUDGET]
+                            .map(|b| SurfaceSampler::new(&field, b)),
+                    ),
                     Err(e) => {
                         tracing::warn!("no wave field for the simulation: {e}; calm sea used");
                         None
                     }
                 }
-                .filter(|s| !s.is_empty())
+                .filter(|s| !s[0].is_empty())
             })
             .as_ref()
     }
@@ -207,7 +223,7 @@ impl Sea {
                 seed,
                 significant_height: spectrum.significant_height(),
                 peak_period: spectrum.peak_period(),
-                sampler: OnceLock::new(),
+                samplers: OnceLock::new(),
             })),
             config,
         }
@@ -287,14 +303,26 @@ impl Sea {
         let _ = self.sampler();
     }
 
-    /// The point sampler (`None` for a calm or unmodelled sea).
+    /// The cheap point sampler (`None` for a calm or unmodelled sea).
     pub fn sampler(&self) -> Option<&SurfaceSampler> {
-        self.model.as_ref()?.sampler()
+        Some(&self.model.as_ref()?.samplers()?[0])
     }
 
-    /// The surface frozen at `time` seconds (`None` for a calm or unmodelled sea).
+    /// The detailed point sampler ([`DETAIL_SAMPLER_BUDGET`]; `None` for a calm or
+    /// unmodelled sea).
+    pub fn detail_sampler(&self) -> Option<&SurfaceSampler> {
+        Some(&self.model.as_ref()?.samplers()?[1])
+    }
+
+    /// The surface frozen at `time` seconds, cheap sampler (`None` for a calm or unmodelled
+    /// sea).
     pub fn surface_at(&self, time: f64) -> Option<SurfaceAt<'_>> {
         Some(self.sampler()?.at(time))
+    }
+
+    /// [`Sea::surface_at`] of the detailed sampler.
+    pub fn detail_at(&self, time: f64) -> Option<SurfaceAt<'_>> {
+        Some(self.detail_sampler()?.at(time))
     }
 }
 

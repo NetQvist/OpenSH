@@ -106,7 +106,7 @@ impl SimLink {
 impl Game {
     /// Gives an order as a key would.
     pub(super) fn order(&mut self, action: Action) {
-        self.order_as(action, false);
+        self.order_as(action);
     }
 
     /// Gives the `--script` entries whose time the newest snapshot has reached, as the
@@ -122,13 +122,14 @@ impl Game {
             tracing::info!("script at {:.1} s: {:?}", tick.seconds(), e.action);
             match e.action {
                 Action::Attack(a) => self.attack_action(a),
-                action => self.order_as(action, true),
+                action => self.order_as(action),
             }
         }
     }
 
-    /// [`Game::order`]; `scripted` fires straight to the tube as the headless script does.
-    pub(super) fn order_as(&mut self, action: Action, scripted: bool) {
+    /// [`Game::order`] and the script's orders (a fire order goes through the TDC unless it
+    /// sets a course, [`crate::controls::fire_through_tdc`]).
+    pub(super) fn order_as(&mut self, action: Action) {
         let Some(snap) = self.link.latest() else {
             return;
         };
@@ -177,8 +178,10 @@ impl Game {
             }
             return;
         }
-        if !scripted && action == Action::Fire(FireSpec::default()) && player.tdc.is_some() {
-            for command in crate::controls::tdc_fire_commands(&at, &self.fire) {
+        if let Action::Fire(spec) = action
+            && let Some(commands) = crate::controls::fire_through_tdc(&spec, &at, &self.fire)
+        {
+            for command in commands {
                 self.link.order(player.id, command);
             }
             return;

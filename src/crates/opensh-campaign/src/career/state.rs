@@ -39,6 +39,8 @@ pub struct Career {
     pub boat: (usize, usize),
     /// The boat's version name.
     pub boat_name: String,
+    /// The boat's name (`U-2`; one of the flotilla entry's names, empty when it has none).
+    pub hull: String,
     /// Current renown.
     pub renown: f64,
     /// Renown earned over the career (the rank "score").

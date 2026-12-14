@@ -401,8 +401,16 @@ impl DamagePage {
             state.set_value(s, m.boat_type);
         }
         if let Some(t) = self.team_target {
+            // Without a team: said only once there is damage (observed: only "assigned
+            // to" on an undamaged boat at the start).
+            let damaged = m.compartments.iter().any(|c| c.level > 0 || c.destroyed)
+                || m.systems.iter().any(|s| s.status > 0);
             let text = if !m.team_available {
-                ui.menu_string(NO_TEAM_STRING)
+                if damaged {
+                    ui.menu_string(NO_TEAM_STRING)
+                } else {
+                    String::new()
+                }
             } else {
                 match m.team {
                     Some(k) => {

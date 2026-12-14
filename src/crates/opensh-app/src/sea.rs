@@ -1,9 +1,11 @@
 //! The sea for executables: a wave field (`opensh-ocean`, ADR 0015) evaluated into grids
 //! for the renderer's ocean pass (`documentation/rendering/ocean.md`, "Ocean").
 //!
-//! - **Window**: a [`SeaWorker`] thread runs the FFT (5–12 ms) off the render thread. Each
-//!   frame asks for the grids at the frame's time and draws the newest grids available, at
-//!   most one request behind.
+//! - **Window**: a [`SeaWorker`] thread runs the FFT (5–12 ms) off the render thread and
+//!   prepares each grid set for the GPU ([`OceanSet`]: mips, texels in the GPU's format,
+//!   variance tables). Each frame asks for grids ahead of the frame's time and shows the
+//!   two sets around it blended: on the GPU for the drawn sea (only frames that draw it),
+//!   per sample for the heights ([`SeaGrids::sample_reference`]).
 //! - **Headless**: [`evaluate`] runs synchronously at the exact time, so screenshots are
 //!   deterministic.
 //!
@@ -14,6 +16,7 @@
 //! [`WaterLook`] (`documentation/rendering/ocean.md`, "Ocean", "Water look").
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -21,7 +24,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use glam::{DVec2, DVec3};
 use opensh_ocean::{FieldGrids, OceanParams, SeaState, WaveField};
-use opensh_render::{OceanCascade, OceanFrame, Renderer, UnderwaterLook, WaterLook};
+use opensh_render::{
+    OceanBlend, OceanCascade, OceanFrame, OceanSet, OceanTexels, OceanUploader, Renderer,
+    UnderwaterLook, WaterLook,
+};
 use opensh_vfs::Vfs;
 use opensh_world::{EnvColors, SeaConstants, SeaRegion};
 
@@ -36,45 +42,98 @@ pub fn field_threads() -> usize {
     std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 8))
 }
 
-/// Wave grids at one time.
+/// Wave grids at one time: one evaluated set, or the blend of two sets around it (the
+/// worker's sets bracketing the shown time, [`SeaWorker::present`]).
 #[derive(Debug, Clone)]
 pub struct SeaGrids {
     /// Time (seconds on the caller's clock).
     pub time: f64,
     /// The sea state they were made for.
     pub sea: SeaState,
-    /// The grids (world `(x, z)`).
-    pub grids: FieldGrids,
     /// Wall time the evaluation took.
     pub cost: Duration,
+    /// The grids (world `(x, z)`), or the first of the two blended.
+    grids: Arc<FieldGrids>,
+    /// The second set's grids and its weight, when blended.
+    toward: Option<(Arc<FieldGrids>, f32)>,
+    /// The sets prepared for the GPU (`None`: not prepared; the second when blended).
+    sets: Option<(Arc<OceanSet>, Option<Arc<OceanSet>>)>,
 }
 
 impl SeaGrids {
+    /// One evaluated set.
+    pub fn new(time: f64, sea: SeaState, grids: FieldGrids, cost: Duration) -> Self {
+        Self {
+            time,
+            sea,
+            cost,
+            grids: Arc::new(grids),
+            toward: None,
+            sets: None,
+        }
+    }
+
     /// Surface height above mean sea level (metres) at world `(x, z)` (bilinear, at the
     /// reference point: horizontal displacement ignored, which is fine for cosmetics).
     pub fn height(&self, at: DVec2) -> f64 {
-        f64::from(self.grids.sample_reference(at).height)
+        f64::from(self.sample_reference(at).height)
     }
 
-    /// The renderer input for a render frame whose local origin is `origin` (world, engine
-    /// axes; ADR 0014).
+    /// The surface at a reference point ([`FieldGrids::sample_reference`]) of these grids,
+    /// blended when they are a blend.
+    pub fn sample_reference(&self, reference: DVec2) -> opensh_ocean::SurfaceSample {
+        match &self.toward {
+            Some((b, w)) => self.grids.sample_reference_mix(b, *w, reference),
+            None => self.grids.sample_reference(reference),
+        }
+    }
+
+    /// Whether these are two sets blended.
+    pub fn is_blend(&self) -> bool {
+        self.toward.is_some()
+    }
+
+    /// The renderer input of the (first) grids for a render frame whose local origin is
+    /// `origin` (world, engine axes; ADR 0014). For a blend use [`SeaUpload`].
     pub fn ocean_frame(&self, origin: DVec3) -> OceanFrame<'_> {
-        OceanFrame {
-            cascades: self
-                .grids
-                .cascades
-                .iter()
-                .map(|c| OceanCascade {
-                    patch_size: c.patch_size,
-                    resolution: c.resolution as u32,
-                    displacement: &c.displacement,
-                    derivatives: &c.derivatives,
-                })
-                .collect(),
+        frame_of(&self.grids, &self.sea, origin)
+    }
+
+    /// The GPU blend for a render frame at `origin`, when the sets were prepared in
+    /// `texels`.
+    fn ocean_blend(&self, origin: DVec3, texels: OceanTexels) -> Option<OceanBlend> {
+        let (a, b) = self.sets.as_ref()?;
+        let (b, w) = match (b, &self.toward) {
+            (Some(b), Some((_, w))) => (Arc::clone(b), *w),
+            (None, None) => (Arc::clone(a), 0.0),
+            _ => return None,
+        };
+        (a.texels() == texels && b.texels() == texels).then(|| OceanBlend {
+            a: Arc::clone(a),
+            b,
+            w,
             origin: DVec2::new(origin.x, origin.z),
             sea_level: (-origin.y) as f32,
-            wind_speed: self.sea.wind.speed as f32,
-        }
+        })
+    }
+}
+
+/// The renderer input of `grids` at `origin`.
+fn frame_of<'a>(grids: &'a FieldGrids, sea: &SeaState, origin: DVec3) -> OceanFrame<'a> {
+    OceanFrame {
+        cascades: grids
+            .cascades
+            .iter()
+            .map(|c| OceanCascade {
+                patch_size: c.patch_size,
+                resolution: c.resolution as u32,
+                displacement: &c.displacement,
+                derivatives: &c.derivatives,
+            })
+            .collect(),
+        origin: DVec2::new(origin.x, origin.z),
+        sea_level: (-origin.y) as f32,
+        wind_speed: sea.wind.speed as f32,
     }
 }
 
@@ -170,23 +229,21 @@ pub fn evaluate(sea: SeaState, seed: u64, time: f64) -> Result<SeaGrids> {
     let start = Instant::now();
     let field = WaveField::new(OceanParams::new(sea), seed).context("building the wave field")?;
     let grids = field.evaluate(time, field_threads());
-    Ok(SeaGrids {
-        time,
-        sea,
-        grids,
-        cost: start.elapsed(),
-    })
+    Ok(SeaGrids::new(time, sea, grids, start.elapsed()))
 }
 
 /// Uploads grids for a frame at an origin unless that exact pair is already on the GPU.
 #[derive(Debug, Default)]
 pub struct SeaUpload {
     last: Option<(f64, DVec3)>,
+    /// The grids blended here when a blend has no prepared sets (kept between frames).
+    scratch: Option<FieldGrids>,
 }
 
 impl SeaUpload {
-    /// Sets the renderer's ocean for this frame. Returns the wall time spent in
-    /// `set_ocean` (zero when skipped).
+    /// Sets the renderer's ocean for this frame: the sets prepared on the worker (cheap;
+    /// the renderer copies and blends them on the GPU when it draws the sea), else the
+    /// grids prepared here. Returns the wall time spent (zero when skipped).
     pub fn apply(
         &mut self,
         renderer: &mut Renderer,
@@ -197,7 +254,23 @@ impl SeaUpload {
             return Ok(Duration::ZERO);
         }
         let start = Instant::now();
-        renderer.set_ocean(Some(&grids.ocean_frame(origin)))?;
+        match grids.ocean_blend(origin, renderer.ocean_texels()) {
+            Some(blend) => renderer.set_ocean_blend(Some(blend))?,
+            None => match &grids.toward {
+                // A blend without prepared sets: blended here.
+                Some((b, w)) => {
+                    let out = self.scratch.get_or_insert_with(|| (*grids.grids).clone());
+                    if !blend_grids(out, &grids.grids, b, *w) {
+                        *out = (*grids.grids).clone();
+                        if !blend_grids(out, &grids.grids, b, *w) {
+                            *out = (**b).clone();
+                        }
+                    }
+                    renderer.set_ocean(Some(&frame_of(out, &grids.sea, origin)))?;
+                }
+                None => renderer.set_ocean(Some(&grids.ocean_frame(origin)))?,
+            },
+        }
         self.last = Some((grids.time, origin));
         Ok(start.elapsed())
     }
@@ -212,6 +285,8 @@ struct Request {
     time: f64,
     sea: SeaState,
     recycle: Option<FieldGrids>,
+    /// Prepare the set for this renderer's GPU.
+    uploader: Option<OceanUploader>,
 }
 
 /// Most grid sets held for blending: those after the shown time and the last one before
@@ -319,17 +394,19 @@ pub fn bracket(times: &[f64], time: f64) -> Option<(usize, usize, f32)> {
     Some((i, j, w))
 }
 
+/// Whether two grid sets have the same layout (cascades and their sizes).
+fn same_layout(x: &FieldGrids, y: &FieldGrids) -> bool {
+    x.cascades.len() == y.cascades.len()
+        && x.cascades.iter().zip(&y.cascades).all(|(p, q)| {
+            p.displacement.len() == q.displacement.len()
+                && p.derivatives.len() == q.derivatives.len()
+        })
+}
+
 /// Writes `a·(1 − w) + b·w` of every texel into `out` (same layout). Returns `false` (and
 /// writes nothing) when the layouts differ.
 pub fn blend_grids(out: &mut FieldGrids, a: &FieldGrids, b: &FieldGrids, w: f32) -> bool {
-    let same = |x: &FieldGrids, y: &FieldGrids| {
-        x.cascades.len() == y.cascades.len()
-            && x.cascades.iter().zip(&y.cascades).all(|(p, q)| {
-                p.displacement.len() == q.displacement.len()
-                    && p.derivatives.len() == q.derivatives.len()
-            })
-    };
-    if !same(out, a) || !same(a, b) {
+    if !same_layout(out, a) || !same_layout(a, b) {
         return false;
     }
     let mix = |o: &mut [[f32; 4]], x: &[[f32; 4]], y: &[[f32; 4]]| {
@@ -339,8 +416,8 @@ pub fn blend_grids(out: &mut FieldGrids, a: &FieldGrids, b: &FieldGrids, w: f32)
             }
         }
     };
-    // One thread: about 1 ms for 3 × 256² even on a loaded machine, where waking helper
-    // threads each frame cost tens of milliseconds (measured).
+    // One thread: about 1 ms for 3 × 256² (only a fallback now: the window blends on the
+    // GPU and per sample).
     for ((o, x), y) in out.cascades.iter_mut().zip(&a.cascades).zip(&b.cascades) {
         mix(&mut o.displacement, &x.displacement, &y.displacement);
         mix(&mut o.derivatives, &x.derivatives, &y.derivatives);
@@ -362,6 +439,8 @@ pub struct SeaWorker {
     /// The blend shown ([`SeaWorker::present`]).
     shown: Option<SeaGrids>,
     spare: Vec<FieldGrids>,
+    /// What the worker prepares the sets for the GPU with (`None`: no sets).
+    uploader: Option<OceanUploader>,
 }
 
 impl SeaWorker {
@@ -386,7 +465,15 @@ impl SeaWorker {
             sets: VecDeque::new(),
             shown: None,
             spare: Vec::new(),
+            uploader: None,
         })
+    }
+
+    /// Prepares the following sets for the GPU with `uploader` (the renderer's
+    /// [`Renderer::ocean_uploader`]; `None`: not at all, the render thread then prepares
+    /// the grids it shows).
+    pub fn set_uploader(&mut self, uploader: Option<OceanUploader>) {
+        self.uploader = uploader;
     }
 
     fn wall(&self) -> f64 {
@@ -401,9 +488,7 @@ impl SeaWorker {
         while self.sets.len() > 1 {
             self.retire_oldest();
         }
-        if let Some(s) = self.shown.take() {
-            self.keep_spare(s.grids);
-        }
+        self.shown = None;
         self.ask(sea, time, 0.0);
         arrived
     }
@@ -432,6 +517,7 @@ impl SeaWorker {
                     time: want,
                     sea,
                     recycle,
+                    uploader: self.uploader.clone(),
                 })
                 .is_err()
             {
@@ -440,9 +526,14 @@ impl SeaWorker {
         }
     }
 
-    /// Makes `shown` the grids at `time`.
+    /// Makes `shown` the grids at `time`: the two sets around it and the weight (nothing
+    /// is blended here: the GPU blends the drawn sea, samples blend per query).
     fn compose(&mut self, time: f64) {
-        // Keep one set at or before the shown time.
+        // Keep one set at or before the shown time (the blend shown lets go of its sets,
+        // so their buffers can be recycled).
+        if self.sets.len() > 2 && self.sets[1].time <= time {
+            self.shown = None;
+        }
         while self.sets.len() > 2 && self.sets[1].time <= time {
             self.retire_oldest();
         }
@@ -459,19 +550,24 @@ impl SeaWorker {
         {
             return;
         }
-        let mut out = match self.shown.take() {
-            Some(s) => s.grids,
-            None => self.spare.pop().unwrap_or_else(|| b.grids.clone()),
-        };
-        if !blend_grids(&mut out, &a.grids, &b.grids, w) {
-            out = b.grids.clone();
-        }
         let cost = self.sets.back().map_or(Duration::ZERO, |g| g.cost);
-        self.shown = Some(SeaGrids {
-            time: at,
-            sea: b.sea,
-            grids: out,
-            cost,
+        let set = |g: &SeaGrids| g.sets.as_ref().map(|(s, _)| Arc::clone(s));
+        self.shown = Some(if i == j || !same_layout(&a.grids, &b.grids) {
+            // One set (or sets that cannot blend: the newer one).
+            let one = if i == j { a } else { b };
+            SeaGrids {
+                time: at,
+                ..one.clone()
+            }
+        } else {
+            SeaGrids {
+                time: at,
+                sea: b.sea,
+                cost,
+                grids: Arc::clone(&a.grids),
+                toward: Some((Arc::clone(&b.grids), w)),
+                sets: set(a).zip(set(b)).map(|(x, y)| (x, Some(y))),
+            }
         });
     }
 
@@ -536,8 +632,10 @@ impl SeaWorker {
     }
 
     fn retire_oldest(&mut self) {
-        if let Some(old) = self.sets.pop_front() {
-            self.keep_spare(old.grids);
+        if let Some(old) = self.sets.pop_front()
+            && let Ok(grids) = Arc::try_unwrap(old.grids)
+        {
+            self.keep_spare(grids);
         }
     }
 
@@ -560,6 +658,8 @@ impl Drop for SeaWorker {
 fn worker(seed: u64, threads: usize, requests: &Receiver<Request>, results: &Sender<SeaGrids>) {
     let mut field: Option<WaveField> = None;
     let mut spare: Option<FieldGrids> = None;
+    // The last set prepared: the next one carries its mixed moments (exact blends).
+    let mut prev: Option<Arc<OceanSet>> = None;
     while let Ok(mut request) = requests.recv() {
         // Only the newest request matters.
         while let Ok(newer) = requests.try_recv() {
@@ -586,12 +686,18 @@ fn worker(seed: u64, threads: usize, requests: &Receiver<Request>, results: &Sen
             .or_else(|| spare.take())
             .unwrap_or_else(|| field.new_grids());
         field.evaluate_into(request.time, &mut grids, threads);
-        let out = SeaGrids {
-            time: request.time,
-            sea: request.sea,
-            grids,
-            cost: start.elapsed(),
-        };
+        // The set for the GPU (mips, texels, variance tables), here rather than on the
+        // render thread.
+        let set = request.uploader.as_ref().and_then(|u| {
+            let frame = frame_of(&grids, &request.sea, DVec3::ZERO);
+            OceanSet::build(&frame, u, prev.as_deref())
+                .inspect_err(|e| tracing::warn!("sea set: {e}"))
+                .ok()
+                .map(Arc::new)
+        });
+        prev.clone_from(&set);
+        let mut out = SeaGrids::new(request.time, request.sea, grids, start.elapsed());
+        out.sets = set.map(|s| (s, None));
         if results.send(out).is_err() {
             return;
         }
@@ -700,12 +806,12 @@ mod tests {
             c.resolution = 16;
         }
         let field = WaveField::new(params, 7).unwrap();
-        let sea = SeaGrids {
-            time: 0.0,
-            sea: SeaState::default(),
-            grids: field.evaluate(0.0, 1),
-            cost: Duration::ZERO,
-        };
+        let sea = SeaGrids::new(
+            0.0,
+            SeaState::default(),
+            field.evaluate(0.0, 1),
+            Duration::ZERO,
+        );
         let f = sea.ocean_frame(DVec3::new(1.0e6, -12.0, -3.0e5));
         assert_eq!(f.origin, DVec2::new(1.0e6, -3.0e5));
         assert_eq!(f.sea_level, 12.0);
@@ -802,5 +908,21 @@ mod tests {
             out.cascades[1].displacement[5][1],
         );
         assert!((o - (0.75 * x + 0.25 * y)).abs() < 1e-5);
+        // A blend shown without blending the grids samples like the blended grids.
+        let (sa, sb) = (
+            SeaGrids::new(1.0, SeaState::default(), a, Duration::ZERO),
+            SeaGrids::new(1.5, SeaState::default(), b, Duration::ZERO),
+        );
+        let shown = SeaGrids {
+            time: 1.125,
+            toward: Some((Arc::clone(&sb.grids), 0.25)),
+            ..sa.clone()
+        };
+        assert!(shown.is_blend() && !sa.is_blend());
+        for p in [DVec2::new(3.0, 4.0), DVec2::new(-17.5, 260.25)] {
+            let (got, want) = (shown.sample_reference(p), out.sample_reference(p));
+            assert!((got.height - want.height).abs() < 1e-5);
+            assert!((got.normal - want.normal).length() < 1e-5);
+        }
     }
 }

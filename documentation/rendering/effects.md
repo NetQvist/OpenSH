@@ -46,8 +46,10 @@ renderer.set_effects(Some(&EffectsFrame {
   `Explosion` (flash, fireball, black smoke); `strength` 1 = a torpedo warhead; `age` in
   seconds; `duration()` says when it is over. Water effects start at `position.y` (the
   caller puts it on the sea surface).
-- `SmokeKind`: `Funnel` (grey, drifts), `Fire` (flames + black column); `velocity` is the
-  ship's, so the plume trails behind a moving ship in the relative wind.
+- `SmokeKind`: `Funnel` (a thin dark wisp, drifts), `Fire` (flames + black column); `velocity`
+  is the ship's, so the plume trails behind a moving ship in the relative wind.
+  `Renderer::set_funnel_smoke(FunnelSmokeLook)` sets the funnel smoke's life, opacity, colour
+  and curves from the data (kept until changed; the game sets it at start-up).
 - `set_effects(None)` or `EffectsSettings::OFF` draw frames byte-identical to frames
   without effects (`gpu_effects_off_leaves_frames_unchanged`); the ocean shots of
   `ocean_shot` were byte-identical before and after this feature.
@@ -113,7 +115,13 @@ has none:
 
   The breakup is world-anchored noise in the flow's frame at three scales: large patches
   (value noise, cells about 26 m along × 7 m across), streaks along the flow (7 m × 1.6 m
-  and 2.5 m × 0.6 m, `wake_streaks_at`) and the data's foam texture; outward the density is
+  and 2.5 m × 0.6 m, `wake_flow_streaks`) and the data's foam texture. The noise repeats
+  every 910 m along and 168 m across (`wake::FLOW_PERIOD`, whole cells of every octave),
+  and the CPU hands the shader each bow's world coordinates in that frame reduced by the
+  period in `f64` (`wake::flow_offset`), so the pattern is a function of the world point
+  only: it neither slides with the render origin (the focused unit, the free camera) nor
+  jumps when the focus changes (`hull_foam_breakup_is_anchored_to_the_world`,
+  `gpu_sea_and_wake_do_not_move_with_the_render_origin`); outward the density is
   multiplied by `1.5 smoothstep(0.28, 0.72, b)·(0.6 + 0.8 n_L)` (`b` the mixed breakup), so
   whole patches drop out and the foam thins into streaks and islands with distance from the
   hull. Drawn as cut foam (below). The earlier band, a white collar of near-constant width
@@ -210,7 +218,9 @@ has none:
      `d` their lengths: the slope of the parabola through three points parameterised by
      chord length, so the nearer neighbour counts more), the end tangents reflected about the
      end chord, `P(t) = h00 P_i + h10 ℓ m_i + h01 P_(i+1) + h11 ℓ m_(i+1)` with `ℓ` the
-     chord; densified to about 1 m. Where a sparse straight run meets a densely sampled turn
+     chord; densified to about 1 m (worked relative to the stern, so the curve and its
+     resampling do not depend on where the render origin puts the track:
+     `packed_wakes_do_not_depend_on_the_render_origin`). Where a sparse straight run meets a densely sampled turn
      the straight stays straight (a Catmull–Rom spline, even centripetal, bulged it by
      1.4 m at a torpedo's gyro turn) and a circle sampled every 35 m stays within 0.3 m of
      it (`a_circular_stern_path_gives_a_round_arc`, `a_torpedo_gyro_turn_keeps_its_short_arc`).
@@ -280,8 +290,11 @@ has none:
 
 **Particles** (CPU-built billboards, `effects` pass after the forward pass, before exposure
 and bloom; at most 16,384, nearest kept; sorted back to front):
-- Water column: ballistic spray (heights 0.3–1 × H, slower fall for drag), mist from the
-  collapsing column drifting with the wind, a base-surge ring. Explosion: a 0.25 s additive
+- Water column: ballistic spray (heights 0.3–1 × H, slower fall for drag; opaque and the
+  white of the data's torpedo explosion spray, 226, 233, 233; 80 × strength^0.66 drops, a
+  dense sheet for a torpedo), mist from the collapsing column drifting with the wind, a
+  base-surge ring; strength ≥ 1 (a torpedo) also a white additive flash at its foot for
+  0.8 s (the data's `$Splash_water` life; brightness 30, *our fit*). Explosion: a 0.25 s additive
   flash (radiance 400), a fireball cooling from white-yellow to dark red (radiance ≈ 80 → 0)
   and rising black smoke lit from below while young; strength ≥ 0.5 also throws 5 × ∛strength
   burning fragments on ballistic arcs (35–75°, 14–26 m/s × ∛strength), each a flame
@@ -296,15 +309,30 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   25 × e^(−depth / 12 m), 0.4 s): the flash seen from above (*guesses*). Dome
   (`particles::dome`): a mound of spray 10 m × ∛strength high and 15 m wide rising in
   0.5 s and slumping by 2.8 s, then white water spreading and fading (e^(−t/5 s)).
-  Funnel: puffs every 0.35 s rising with
-  decaying buoyancy, relaxing from the ship's velocity to the wind
-  (`x = x_e + w a + (v − w) τ (1 − e^(−a/τ))`, τ = 3 s), √age spread, 45 s life. Fire:
+  Funnel smoke: a thin wisp after the data's generator (`FunnelSmokeLook`, read by
+  `opensh_app::funnel_smoke` from the particle library's `#funnel_smoke`; the default is the
+  stock generator's): puffs every 0.12 s (`FUNNEL_INTERVAL`, ours) living the data's life
+  (stock 12 s × 0.7 = 8.4 s, ±10 %), born the funnel's width and growing along the data's size
+  curve (to about 2.4 ×), their opacity the data's (rate-weighted, × its opacity scale: stock
+  0.12) × 2.5 (`FUNNEL_OPACITY_GAIN`: we draw about a tenth of the data's 90 particles a
+  second) × the data's opacity curve (peak at 40 % of the life); colour the texture's mean ×
+  the colour key at that peak × the colour scale (stock: dark brown, linear 0.042, 0.022,
+  0.016). They climb 2.5–3.5 m/s (*fit to the observed wisps*), spread with √age and relax
+  from the ship's velocity to the wind in 0.6 s (`FUNNEL_INERTIA_S`; the data's inertia 0),
+  `x = x_e + w a + (v − w) τ (1 − e^(−a/τ))`. Fire:
   additive flame tongues living 0.9 + 0.08 × size s and rising at 5 + 0.9 × size m/s (a
   big fire's about 3 × its size tall: 20 m for an 8 m hold fire, *our fit* to the observed
-  burning C2) and a black column (60 s): puffs shoot up (4–6 m/s, decaying over 8 s), then
+  burning C2), yellow-white over most of their life and orange only at the tip (glow 22,
+  `FLAME_GLOW`, *our fit* to the observed yellow-white cores), and a black column
+  (`FIRE_SMOKE_LIFE`, 60 s): puffs shoot up (4–6 m/s, decaying over 8 s), then
   keep climbing at 2 m/s (`COLUMN_CLIMB`, *guess*: a buoyant plume; it used to level off
   near 60 m and swell into one opaque ball), widen to about 7 × the fire's size, drift with
-  the wind and thin out (`e^(−a/18 s)`, gone over the last quarter of their life).
+  the wind and thin out (`e^(−a/18 s)`, gone over the last quarter of their life). A
+  source that went out (`SmokeEmitter::out_for` > 0) makes no new flames or puffs; the
+  column already in the air drifts off over its life, thinning `e^(−out/25 s)`. Fires among the effects' smoke
+  sources (burning oil on the sea) cast the same point light as a ship's fire
+  (`sinking::smoke_lights`, `rendering/sinking.md`) while particles are on (with their
+  flames drawn; `EffectsSettings::OFF` leaves the frame unchanged).
 - Lighting: sprite alpha = coverage, sprite grey = density detail; a sphere normal across
   the billboard (wrapped Lambert) for volume; forward scattering (Henyey–Greenstein,
   g = 0.6) for thin spray and mist; per-group **self-shadow**: the coverage of up to 64

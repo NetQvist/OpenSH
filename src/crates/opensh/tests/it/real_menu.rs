@@ -120,7 +120,9 @@ fn real_menu_starts_career_patrol() {
     );
     assert!(s.year >= 1939 && s.class.starts_with("SSType"));
     let data = opensh_campaign::career::CareerData::load(&vfs);
-    let patrol = opensh::menu::career_patrol(&career, &data).unwrap();
+    let profile = opensh::campaign::career::save_profile(&vfs);
+    let (c, _) = opensh::menu::career_of(&data, &career, 1, &profile).unwrap();
+    let patrol = opensh::menu::patrol_of(&c, &data).unwrap();
     // The patrol starts in harbour: at the base's naval base unit (observed at a quay).
     let berth = data.berth(&s.base_name).expect("the base's berth");
     assert!((patrol.at.lat - berth.geo().lat).abs() < 1e-9);

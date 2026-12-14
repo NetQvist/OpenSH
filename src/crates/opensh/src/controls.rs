@@ -328,6 +328,29 @@ pub fn tdc_fire_commands(at: &Instruments<'_>, fire: &FireControl) -> Vec<Comman
     commands
 }
 
+/// The TDC orders of a fire order without a set course (the fire key, the script's `fire
+/// [tube] [depth=] [speed=]`): [`tdc_fire_commands`] with the order's tube, depth and speed
+/// over the fire control's. `None` when the order sets a course (`bearing=`: fired straight
+/// on it, bypassing the TDC) or the boat has no TDC.
+pub fn fire_through_tdc(
+    spec: &FireSpec,
+    at: &Instruments<'_>,
+    fire: &FireControl,
+) -> Option<Vec<Command>> {
+    if spec.bearing_deg.is_some() || at.player.tdc.is_none() {
+        return None;
+    }
+    let fc = FireControl {
+        tube: spec.tube.unwrap_or(fire.tube),
+        depth: spec
+            .depth
+            .unwrap_or(fire.depth)
+            .clamp(TORPEDO_DEPTH_RANGE.0, TORPEDO_DEPTH_RANGE.1),
+        speed: spec.speed.unwrap_or(fire.speed),
+    };
+    Some(tdc_fire_commands(at, &fc))
+}
+
 /// Short telegraph name for the HUD.
 pub fn telegraph_name(t: EngineOrder) -> &'static str {
     match t {

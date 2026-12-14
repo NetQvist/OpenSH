@@ -118,6 +118,23 @@ fn equipment_and_refusals_speak_the_data_lines() {
     );
 }
 
+/// An item back in service reads as its voice line says (observed: "Port Diesel Engine
+/// ready, sir!", "Fuel Tank intact, sir!", "Hydrophone repaired, sir!").
+#[test]
+fn repaired_lines_follow_the_voice_word() {
+    let m = Messages::default();
+    let text = |slot| Report::EquipmentRepaired(slot).text(&m);
+    assert_eq!(text(10), "CE: Equipment ready, sir!");
+    assert_eq!(text(8), "CE: Equipment intact, sir!");
+    assert_eq!(text(4), "SO: Equipment repaired, sir!");
+    assert_eq!(text(29), "CE: Equipment repaired, sir!");
+    assert!(
+        Report::CompartmentRepaired(2)
+            .text(&m)
+            .ends_with(" repaired, sir!")
+    );
+}
+
 #[test]
 fn text_and_voice_name_the_same_officer() {
     let m = Messages::default();

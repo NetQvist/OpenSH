@@ -29,8 +29,8 @@ pub use interior::{
     Dial, DialMotion, DialRole, Eye, HullAttitude, Interior, InteriorPose, InteriorState, Room,
 };
 pub use model::{
-    AlphaMode, AssetCache, Extensible, Funnel, MaterialAsset, MeshAsset, Model, ModelBuilder,
-    ModelNode, MountPoint, Part, Submesh, Turret,
+    AlphaMode, AssetCache, Extensible, Focusable, Funnel, MaterialAsset, MeshAsset, Model,
+    ModelBuilder, ModelNode, MountPoint, Part, Submesh, Turret,
 };
 pub use surfaces::{ControlSurface, SurfaceKind, SurfaceNames, control_surfaces, surface_names};
 pub use textures::{TextureAsset, TextureLibrary};

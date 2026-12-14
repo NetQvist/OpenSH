@@ -144,6 +144,38 @@ fn a_door_order_works_every_tube_of_the_salvo() {
 }
 
 #[test]
+fn only_a_loaded_tube_opens() {
+    // The owner, 2026-12-13: an empty or reloading tube's door stays shut; the weapons
+    // officer says why (the data's texts).
+    let mut v = view();
+    v.tdc.salvo = true;
+    v.tdc.salvo_tubes = 0b0111;
+    let mut snap = snapshot(Some(v));
+    let tubes = &mut snap.player.as_mut().unwrap().tubes;
+    tubes[0].loaded = None;
+    tubes[1].loaded = None;
+    tubes[1].reload_seconds = 80.0;
+    let ctx = AttackContext {
+        snap: &snap,
+        view_bearing: 0.0,
+        pick: TargetPick::Crosshair(None),
+    };
+    let mut fire = FireControl::default();
+    let out = AttackUi::default().apply(AttackAction::TubeDoor(true), &ctx, &mut fire);
+    let orders: Vec<_> = out
+        .commands
+        .iter()
+        .filter(|c| matches!(c, Command::Weapons(_)))
+        .collect();
+    assert_eq!(orders.len(), 1, "only tube 3 is ordered open");
+    assert_eq!(out.message.as_deref(), Some("WE: Tube 1 empty, sir!"));
+    assert_eq!(
+        out.more,
+        ["WE: Tube 2 loading, sir!", "WE: Opening tube 3!"]
+    );
+}
+
+#[test]
 fn send_puts_bearing_then_notepad_data() {
     let snap = snapshot(Some(view()));
     let mut ui = AttackUi::default();

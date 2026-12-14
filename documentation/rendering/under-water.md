@@ -28,15 +28,19 @@ from the data ("From the data").
     counts the downwelling light by its luminance, so the far water shows the data's hue.
     With the exposure below the gain no longer sets the water's displayed brightness, only
     how bright lit surfaces are against it (at 0.4 the sunlit hull shone white-gold at dusk);
-  - daylight falloff `K_d = 0.1 + 0.02 · ln(max/channel)` of the fog colour in linear light
-    (`UNDERWATER_KD_BASE`, `UNDERWATER_KD_HUE`; stock noon: 0.13, 0.11, 0.10 /m): lit
-    surfaces dim and take the fog's hue with depth; the water's own glow fades by the
-    falloff's luminance;
+  - daylight falloff: with `h = ln(max/channel)` of the fog colour in linear light,
+    `K_d = 0.1 + 0.02 · lum(h) + 0.04 · (h − lum(h))` (`UNDERWATER_KD_BASE`,
+    `UNDERWATER_KD_LUMA`, `UNDERWATER_KD_HUE`; stock noon: 0.146, 0.105, 0.088 /m): its
+    luminance (0.112, as before) dims the light and the water's glow with depth, its spread
+    between the channels turns the light on surfaces blue-grey (red lost first). With the
+    spread at the luminance's 0.02 the light under water stayed nearly white and the dived
+    boat close up showed its textures' raw green algae and rust under a white top; at 0.1
+    the hull came out a saturated blue;
   - fitted by rendering the under-water views beside a surfaced Type VIIC (open Atlantic,
     1 July, seven times of day and three weathers; `notes/observed/presentation/underwater.md`,
     sheets in `tools/local/underwater-compare/`): the deep water shows about the fog colour's
     own display values by day (noon 58,91,107 against the original's 58,87,107; overcast
-    79,92,99 against 63,83,93), dusk 72,93,101 against 56,71,80, midnight 11,24,28 against
+    63,74,80 against 63,83,93; 79,92,99 before Snell's window was dimmed), dusk 72,93,101 against 56,71,80, midnight 11,24,28 against
     21,32,36 (guesses, `open-values.md`). The falloff was fitted earlier to the academy
     navigation start (`tools/local/game/seafloor/`).
 - **Exposure**: while the camera is under water (`Renderer::camera_under_water`, the camera
@@ -70,7 +74,10 @@ from the data ("From the data").
   the irradiance of a uniform cone (half-angle 48.2°) on a tilted surface
   (`window_share`, the horizon-clipped sphere-light form, Snyder 1996, history): about a
   fifth of the upward value facing sideways, none facing more than 138° from the zenith;
-  the rest of the sphere is the water's glow (`water_inscatter` looking down). Before a linear blend by the normal gave a vertical side half the sky's light,
+  the rest of the sphere is the water's glow (`water_glow`: the glow looking down mixed
+  with up to `WATER_GLOW_FLOOR` 0.6 of the glow looking level, from 20° below level, in full from 49°, so the reflection seen along the water keeps its fitted brightness; the single-scattering glow
+  straight down is a tenth of the level one, and a hull's underside seen from below and
+  the surface outside Snell's window came out black). Before a linear blend by the normal gave a vertical side half the sky's light,
   and the GWX boats' hulls (one light-grey paint texture, sRGB mean about 130, over the
   whole hull and saddle tanks) came out pale blue-white from below, brighter than
   the water around them, while the stock boats' dark-green bottoms hid it; the side now
@@ -84,6 +91,13 @@ from the data ("From the data").
   blue-white shape (observed screenshot of the stock academy navigation course, the
   destroyer's hull near the surface beside the darker, deeper boat); the hull now shows
   its red bottom paint, dark (`tools/local/game/hullmat/`).
+- **Near veil** (`frame.wgsl`, `water_veil`; forward geometry and the terrain): on top of
+  the extinction, `WATER_NEAR_VEIL` 0.4 of a surface's light is replaced by the water's
+  colour along the ray (looking down at most level: the glow looking up is cut off by the
+  surface) within the first metres (`1 − e^{−d/4 m}`, `WATER_NEAR_VEIL_RANGE`): the
+  original's dived hull a few metres away is already about a third the water's colour,
+  desaturated blue-grey, with the data's extinction alone (half the contrast at 57 m) it
+  kept its full texture contrast. A hull at 80 m is about 0.7 of what it was.
 - **Fog along the view ray**: `color·exp(−c·d) + L_in`, with `L_in` the single scattering of
   the downwelling light (sun and sky just below the surface, ≈ 3 % reflected) along the
   ray, integrated analytically because the light at depth `z − s·dir.y` is
@@ -98,30 +112,52 @@ from the data ("From the data").
   broad soft streaks, ours at full slope a fine dark ripple) turned to the water side; inside Snell's window (refraction from
   IOR 1.34) the sky along the refracted ray and the sun as a lobe of the pixel's slope
   variance, times `(1 − F)·n²` (radiance gains n² entering the denser medium); outside it
-  total internal reflection of the water below (its in-scattered light); Fresnel by Schlick
-  on the air-side angle. Then the water between camera and surface. Waves break the window's
-  edge into the familiar bright patches.
+  total internal reflection of the water below (its glow, `water_glow` as for surfaces);
+  Fresnel by Schlick on the air-side angle. The window's light is `UNDERSIDE_WINDOW_GAIN`
+  0.4 of the sky and sun (not the radiance gain n² = 1.8), fades in over `UNDERSIDE_RIM_SOFT`
+  0.35 of the refracted ray's height above the horizon (a soft, wave-broken rim) and has
+  come down through the water like all daylight (`exp(−K_d·d)` over the distance to the
+  surface point: blue-grey close under, a dim lighter patch some tens of metres down); the
+  sun's spot is widened (`UNDERSIDE_SUN_SPREAD` 0.01 slope variance) and bounded
+  (`UNDERSIDE_SUN_MAX` 4, the hue kept). Then the water between camera and surface. Waves
+  break the window's edge into soft patches. Before, looking straight up from the boat's
+  depth showed the window as a blown-out white disc with a hard ragged rim over a black
+  surround, the same size at any depth (the owner, 2026-12-13); along the water the
+  surface's streaks are as before (`tools/local/uwhull/`).
 - Particles below the surface are dimmed by the water above them and, seen from below,
   fogged by the water between them and the eye (no weather fog there).
 - **Sun under water** (`forward.wgsl`, `water_sun`): below the surface the direct sun
   shines along its refracted direction, times the surface's transmission (`1 − F`, Schlick
   on the air side: about a third at sunrise; before, the sunrise and dusk sun lit the hull
-  side gold at full strength).
+  side gold at full strength) and `WATER_SUN_DIRECT` 0.3, the share left as a beam (the
+  waves spread the rest; at full strength the dived boat's deck and upper hull close up
+  showed white, the original's a soft grey).
 - **Caustics** (`forward.wgsl`, `caustics`): the original's hull is dappled with light and
   dark patches. A procedural caustic network, the usual real-time stand-in for the light
   the waves focus (as in many games' water shaders; no texture, no extra pass): two layers
   of ridged value noise (`1 − |2n − 1|`, to the 4th power), the second turned and 1.3 times
   finer, drifting at 0.25 m/s, cells 1.6 m (`CAUSTIC_CELL`), laid along the refracted sun
   from the surface point the light came through, normalised to mean 1 (`CAUSTIC_MEAN`
-  0.604, measured over 200 000 samples). Strength 0.85 just under the surface fading over
+  0.604, measured over 200 000 samples). Strength 0.5 (was 0.85: bright white streaks where
+  the original's are soft) just under the surface fading over
   14 m (`CAUSTIC_STRENGTH`, `CAUSTIC_FADE`), times the cloud deck's sun transmittance and
   the sun's height (none at night or under overcast). They modulate the direct sun in full
   and the window's diffuse light at half (`CAUSTIC_AMBIENT`), so they also show on the
-  sides the steep refracted sun barely reaches. The pattern is anchored to the frame's
-  origin (the focused unit), not to the world.
+  sides the steep refracted sun barely reaches. The pattern is anchored to the world: its
+  noise repeats every 256 cells (20,480 m for both layers, `CAUSTIC_PERIOD_M`), and the
+  frame's `anchor` carries the render origin's world position reduced by that period
+  (`gpu::pattern_anchor`), so the network stays on the seabed and hulls when the origin
+  follows the focused unit or the free camera.
 - **Not yet**: sun shafts (god rays), wakes fogged under water, the waterline meniscus,
   the underside of whitecaps and wake foam, the original's band of dark specks along the
   waterline.
+- **The dived boat close up** (`tools/local/uwhull/`, game headless, the VIIC at periscope
+  depth at slow, the external camera 24 m out and 14° below; sheets before | after with
+  numbers; sRGB box means): at 08:00 the upper hull 114,137,141 (before 188,191,183; the
+  owner's screenshot of the original 92,101,104), the lower hull 40,67,78 (before 42,59,55
+  green; original 46,60,63), saturation 0.19 / 0.49 (before 0.04 / 0.29; original 0.12 / 0.27).
+  Rain, heavy rain, storm and overcast at noon and dusk keep the hull's texture
+  (`gpu_render_underwater_hull_keeps_texture_in_rain`).
 - **Academy start** (`tools/local/underwater-compare/academy_after.png`, game headless,
   stock navigation course, `--ticks 2 --yaw 0 --pitch -8 --distance 70`): the whole hull and
   the floor 20 m down; far water 63,87,97 against the owner's screenshot of the original,

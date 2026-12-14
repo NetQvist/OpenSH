@@ -203,8 +203,12 @@ pub struct TubeModel {
     pub stern: bool,
     /// Lamp state.
     pub lamp: TubeLamp,
-    /// Torpedo loaded (shown in the attack map's tube list), e.g. `T I (G7a)`.
+    /// Torpedo loaded: its class (the attack map's tube list shows it when the type has no
+    /// card name).
     pub torpedo: Option<String>,
+    /// The loaded torpedo's type (the weapons card's index): the tube list shows the card's
+    /// title, e.g. `T I (G7a)`.
+    pub torpedo_type: Option<u8>,
 }
 
 /// One line of the message log.
@@ -231,6 +235,8 @@ pub struct TdcModel {
     pub target_speed: f32,
     /// Gyro angle of the solution (degrees 0..360).
     pub gyro_angle: f32,
+    /// No solution (the selected tube is empty): `gyro_angle` means nothing.
+    pub unsolved: bool,
     /// Torpedo running depth (metres).
     pub torpedo_depth: f32,
     /// Torpedo speed setting (0 slow, 1 medium, 2 fast).
@@ -410,6 +416,10 @@ pub struct CompartmentModel {
     /// The crew in it, one figure each: the figure's picture index (0..12 in the stock
     /// sheet; the game's choice of look, e.g. by rank and health, [`crew_look`]).
     pub crew: Vec<usize>,
+    /// Per figure: a commissioned officer (the portrait seats take only them; petty
+    /// officers and sailors are figures, observed). Empty: the officer looks take the
+    /// seats.
+    pub officers: Vec<bool>,
     /// Per figure the man (the game's index, sent back in
     /// [`PageCommand::MoveCrewman`]); empty: the figures cannot be dragged.
     pub members: Vec<u16>,
@@ -520,8 +530,11 @@ pub struct HudModel {
     pub co2: Option<f32>,
     /// Rigged for silent running.
     pub silent_running: bool,
-    /// Radiated noise / detectability 0..1 (stealth meter; 1 = loudest).
+    /// Radiated noise / detectability 0..1 (1 = loudest).
     pub noise: f32,
+    /// Seconds until an enemy detects the boat (the stealth meter, whose levels are named
+    /// by minutes to detection): 0 detected, `None` no enemy in reach.
+    pub detection_time: Option<f32>,
     /// The noise meter is hidden (the realism switch `NoNoiseMeter`).
     pub noise_meter_hidden: bool,
     /// Visibility in metres for the mods' visibility report (`Fog_*` levels in the stealth
@@ -539,6 +552,9 @@ pub struct HudModel {
     pub selected_tube: usize,
     /// Torpedoes running (the launched-torpedo icons).
     pub torpedoes_running: usize,
+    /// The attack map's scale bar: its length in layout pixels and the metres it spans
+    /// (`None`: the layout's bar and text unchanged).
+    pub attack_scale: Option<(f32, f32)>,
     /// The TDC, for boats with one.
     pub tdc: Option<TdcModel>,
     /// The optics' target card (empty: dashes).
@@ -624,6 +640,7 @@ impl Default for HudModel {
             co2: None,
             silent_running: false,
             noise: 0.0,
+            detection_time: None,
             noise_meter_hidden: false,
             visibility: None,
             wind_speed: None,
@@ -632,6 +649,7 @@ impl Default for HudModel {
             tubes: Vec::new(),
             selected_tube: 0,
             torpedoes_running: 0,
+            attack_scale: None,
             tdc: None,
             card: TargetCard::default(),
             weapons: None,

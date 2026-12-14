@@ -451,10 +451,12 @@ impl CrewKit {
             pose,
             current: None,
             between: None,
-            eye_target: None,
-            gaze: Vec2::ZERO,
             said: Vec::new(),
             walk: Walk::Unset,
+            before: None,
+            last_walk: Walk::Unset,
+            frac: 0.0,
+            fade_w: 1.0,
             stride,
         })
     }

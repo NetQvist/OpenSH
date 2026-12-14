@@ -98,6 +98,7 @@ impl Game {
             captains_log: &self.hud.captains_log,
             radio: &self.hud.radio,
             guns: &self.scene.combat_view.stations,
+            attack_scale: Some(self.map.attack_scale_bar()),
         })
     }
 

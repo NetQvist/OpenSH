@@ -400,7 +400,7 @@ impl MapState {
             match screen {
                 MapScreen::Navigation => self.nav.drag(delta),
                 MapScreen::Attack => {
-                    self.attack_offset += DVec2::new(-delta.x, delta.y) * self.attack_mpp;
+                    self.attack_offset += DVec2::new(-delta.x, delta.y) * self.attack_mpp();
                 }
             }
             pointer || delta != DVec2::ZERO

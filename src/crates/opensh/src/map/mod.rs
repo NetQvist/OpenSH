@@ -127,8 +127,6 @@ impl MapOutput {
 pub const NAV_LIMITS: (f64, f64) = (5.0, 20_000.0);
 /// Attack map scale limits (metres per pixel).
 pub const ATTACK_LIMITS: (f64, f64) = (0.25, 200.0);
-/// Attack map zoom steps for Tab.
-const ATTACK_ZOOMS: [f64; 6] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
 /// Zoom factor of one wheel notch.
 const WHEEL_ZOOM: f64 = 1.25;
 /// Text scale of the tool strip and the info panel (kept small so the chart shows).
@@ -210,8 +208,13 @@ pub struct MapState {
     pub screen: Option<MapScreen>,
     /// Navigation map camera.
     pub nav: MapCamera,
-    /// Attack map scale (metres per pixel); it is centred on the boat plus `attack_offset`.
-    pub attack_mpp: f64,
+    /// Attack map scale in metres per layout pixel of its page (`Maps.cfg` `[Map1]`: starts
+    /// at `InitialZoom`, Tab steps through `ZoomLevels`, the wheel zooms freely); it is
+    /// centred on the boat plus `attack_offset`.
+    pub attack_zoom: f64,
+    /// Draw the attack map's plotting aids the original does not (`[Maps] AttackAids`,
+    /// `opensh_ui::settings::MapOptions`; off by default).
+    pub attack_aids: bool,
     /// Attack map pan from the boat (metres).
     pub attack_offset: DVec2,
     /// The plotted course.
@@ -246,6 +249,8 @@ pub struct MapState {
     target_site: Option<u32>,
     no_map_update: bool,
     paper: Option<ScaledPaper>,
+    /// The attack map's tinted paper for the screen size it was made for.
+    attack_paper: Option<opensh_render::RgbaImage>,
     drag_waypoint: Option<usize>,
     frame: MapFrame,
     chart: Chart,
@@ -260,6 +265,9 @@ pub struct MapState {
     time: f64,
     tdc_bearing: Option<f64>,
     centred_once: bool,
+    /// The map was opened (or its page set) before the boat or the screen size was
+    /// known: centre on the boat at the next render.
+    centre_pending: bool,
     /// Opened and not moved by the player yet: keep the boat at the chart's centre when the
     /// page's chart rectangle arrives or changes.
     fresh_open: bool,

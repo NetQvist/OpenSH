@@ -11,11 +11,16 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   button (or `/`) closes it until the next launch; the icons stay while torpedoes run.
   Switched by the `EventCamera` video option and the `NoEventCamera` realism setting
   (icons off too). Only with the original HUD; the text HUD shows nothing.
-- **Camera** (*guesses* fitted to the observed shots): cuts between three shots in the
-  torpedo's frame — 0–3.5 s behind and below looking up (7 m behind, 3.5 m below), 3.5–7 s
-  ahead and above (6 m ahead, 2 m up), then the side (11 m off) — kept 1 m under the local
-  wave height while the torpedo runs submerged; the hit from 28 m back, 14 m off and 5 m
-  above the sea, looking 6 m above the impact. Vertical field 55°.
+- **Camera** (*guesses* fitted to the observed shots): first the launch shot, 0–2.25 s,
+  fixed in the boat's frame ahead of and below the tube mouth along the torpedo's launch
+  course (`LAUNCH_EYE`: 11 m ahead, 3 m to starboard, 3 m down) looking back at a point
+  4 m behind the mouth (`LAUNCH_LOOK`), so the hull end, the puff and the torpedo coming
+  towards the camera and passing it show (bow and stern tubes alike; the mouth is taken
+  from the torpedo's first position relative to the boat, `Mouth`); then shots in the
+  torpedo's frame — 2.25–7 s ahead and above looking back along it (6 m ahead, 2.5 m to
+  port, 2 m up: warhead nearest, the bubbles and the boat behind it), then the side (11 m
+  off) — kept 1 m under the local wave height while submerged; the hit from 28 m back,
+  14 m off and 5 m above the sea, looking 6 m above the impact. Vertical field 55°.
 - **Window.** `Page event camera` drawn from the layout with OpenSH's HUD placement (group
   `Event cam`, its `Border` and `Close`, found by name once per followed torpedo:
   `EventCam::window`, `WindowNodes`) on the HUD page's canvas (`UiTree::set_canvas`:
@@ -48,7 +53,7 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
 - Not done: the manual's V key (enlarge the window; the gun station uses V), the
   `EventCamera.cfg` impact shake and blur, the trail's look under water.
 - Tests: `event_cam.rs` (open on launch, close at the end, a hit lingers, newest and
-  fallback, close button and option, others' launches ignored, shots around the torpedo
-  under water); `real_eventcam::real_eventcam_layout` (`tests/it`): the picture's rectangle
+  fallback, close button and option, others' launches ignored, the launch shot ahead of
+  the mouth looking back, shots around the torpedo under water); `real_eventcam::real_eventcam_layout` (`tests/it`): the picture's rectangle
   per set at its canvas size, on screen with the button in its top right and the frame's
   aspect at 4:3, 16:9 and an ultra-wide screen.

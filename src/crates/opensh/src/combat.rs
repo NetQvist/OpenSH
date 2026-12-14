@@ -15,7 +15,7 @@ use opensh_core::angle::heading_vector;
 use opensh_render::combat::{CRASH_LIFE, FLAK_LIFE, FLASH_LIFE, HIT_LIFE, SPLASH_LIFE};
 use opensh_render::{
     Burst, BurstKind, CombatFrame, Crash, FallingStore, MuzzleFlash, PropDisc, SearchBeam,
-    ShellVisual, SmokeTrail, StoreKind,
+    ShellVisual, SmokeTrail, StarShell, StoreKind,
 };
 use opensh_sim::air::{AirMode, AircraftView};
 use opensh_sim::guns::{self, GunParams, GunRole, StationView};
@@ -49,16 +49,19 @@ const HEDGEHOG_SPLASH: f32 = 0.18;
 const HEDGEHOG_SPREAD_TIME: f64 = 1.5;
 /// A star shell's height above the sea when it burns out (m) and its sink rate under the
 /// parachute (m/s): it burns from about 350 m down to 50 m. *Guess* (historical star
-/// shells burst some hundreds of metres up and fell slowly).
+/// shells burst some hundreds of metres up and fell slowly; observed: "slowly sinking").
 const FLARE_LOW: f64 = 50.0;
 const FLARE_SINK: f64 = 5.0;
-/// The bore the star shell's light is sized as (m; the flash light grows with it and is
-/// capped at three times an 88 mm gun's). *Our choice.*
-const FLARE_CALIBRE: f32 = 0.3;
-/// The ambient light (linear) a star shell gives the sea at full illumination, warm white.
-/// *Guess*, tuned on screenshots.
+/// The first seconds of a star shell's time: it rises as a small dot from this height (m)
+/// to where it bursts, then takes [`FLARE_BURST`] seconds to light fully. *Guess* fitted
+/// to the observed first dot rising above the horizon (64 s) and the glow by 76 s.
+const FLARE_RISE: f64 = 5.0;
+const FLARE_FROM: f64 = 20.0;
+const FLARE_BURST: f64 = 1.5;
+/// The ambient light (linear) a star shell gives the sea at full illumination, neutral
+/// white (observed: the sea under it lit grey-blue). *Guess*, tuned on screenshots.
 pub const FLARE_AMBIENT: f32 = 0.12;
-const FLARE_COLOUR: Vec3 = Vec3::new(1.0, 0.93, 0.78);
+const FLARE_COLOUR: Vec3 = Vec3::new(1.0, 1.0, 0.97);
 
 /// Aircraft below this health trail smoke (0..1). *Guess.*
 const SMOKE_HEALTH: f64 = 0.6;
@@ -462,6 +465,8 @@ pub struct CombatBuffers {
     pub crashes: Vec<Crash>,
     /// Searchlight beams.
     pub beams: Vec<SearchBeam>,
+    /// Star shells.
+    pub star_shells: Vec<StarShell>,
 }
 
 impl CombatBuffers {
@@ -478,6 +483,7 @@ impl CombatBuffers {
             trails: &self.trails,
             crashes: &self.crashes,
             beams: &self.beams,
+            star_shells: &self.star_shells,
         })
     }
 
@@ -491,6 +497,7 @@ impl CombatBuffers {
             && self.trails.is_empty()
             && self.crashes.is_empty()
             && self.beams.is_empty()
+            && self.star_shells.is_empty()
     }
 }
 
@@ -751,29 +758,19 @@ impl CombatTracker {
                 seed: f.seed,
             })
             .collect();
-        // Star shells: a bright light hanging over the sea and slowly falling, drawn as a
-        // muzzle flash kept at its first instant (the brightest light) and a burning trail.
-        for (k, f) in input.view.flares.iter().enumerate() {
-            let height = FLARE_LOW + FLARE_SINK * f.left.max(0.0);
-            let p = DVec3::new(f.position.x, height, f.position.z);
-            let seed = (mix(f.position.x.to_bits(), f.position.z.to_bits()) & 0xFFFF_FFFF) as u32;
-            out.flashes.push(MuzzleFlash {
-                position: rel(p),
-                direction: Vec3::NEG_Y,
-                fired: now,
-                calibre: FLARE_CALIBRE,
-                seed,
-            });
-            out.trails.push(SmokeTrail {
-                position: rel(p),
-                velocity: Vec3::new(0.0, -FLARE_SINK as f32, 0.0),
-                size: 1.0,
-                density: 0.3,
-                burning: true,
-                falling: false,
-                seed: seed ^ (k as u32),
-            });
-        }
+        // Star shells: a small dot rising, then a soft white glow slowly sinking (no smoke).
+        out.star_shells = input
+            .view
+            .flares
+            .iter()
+            .map(|f| {
+                let (height, burn) = flare_height(f.left);
+                StarShell {
+                    position: rel(DVec3::new(f.position.x, height, f.position.z)),
+                    burn,
+                }
+            })
+            .collect();
         out.beams = input
             .view
             .searchlights
@@ -895,6 +892,25 @@ impl CombatTracker {
             .collect();
         out
     }
+}
+
+/// A star shell's height above the sea and how far it has burst (0 rising .. 1 burning)
+/// with `left` seconds of its time to go (`opensh_sim::asw::FLARE_TIME` in all).
+fn flare_height(left: f64) -> (f64, f32) {
+    let left = left.max(0.0);
+    let age = (opensh_sim::asw::FLARE_TIME - left).max(0.0);
+    let burning = FLARE_LOW + FLARE_SINK * left;
+    if age >= FLARE_RISE {
+        let burn = ((age - FLARE_RISE) / FLARE_BURST).min(1.0);
+        return (burning, burn as f32);
+    }
+    // Rising and slowing towards the top (where it bursts).
+    let top = FLARE_LOW + FLARE_SINK * (opensh_sim::asw::FLARE_TIME - FLARE_RISE).max(0.0);
+    let u = age / FLARE_RISE;
+    (
+        FLARE_FROM + (top - FLARE_FROM) * (1.0 - (1.0 - u) * (1.0 - u)),
+        0.0,
+    )
 }
 
 /// How much the star shells light the sea at `at` (0..1; the simulation's

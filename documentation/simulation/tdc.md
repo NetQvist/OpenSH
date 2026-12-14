@@ -53,7 +53,9 @@ first `[Salvo]` preset, else the single tube; `TdcView::salvo_presets` and
 `notes/observed/ui/stations.md`)*, pattern dials (`PatternSettings`: straight run, leg,
 first-turn side, second gyro angle, pattern angle; commands `StraightRun`, `PatternLeg`,
 `PatternStarboard`, `SecondGyro`, `PatternAngle`; see Weapons, "Programmes"). `Fire`
-launches through `weapons::fire`. A salvo fires its first tube at once and each further
+launches through `weapons::fire`. Tubes whose doors are not open are ordered open together
+first and the shots wait until the last is open (5 s from shut; Weapons, "Tube doors").
+A salvo then fires its first tube at once and each further
 tube `SALVO_INTERVAL` = 2.5 s later *(historical: local firing on the captured VIIC,
 `notes/history/torpedoes.md`; the data and manual give none)*; each torpedo gets its
 tube's solution at its own launch tick plus its fan offset (n torpedoes evenly over the

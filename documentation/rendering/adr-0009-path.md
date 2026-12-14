@@ -18,7 +18,8 @@ The structure is meant to grow, not be replaced:
   (spherical harmonics or a small cubemap) replaces them next, plus clustered local lights
   for interiors.
 - **GPU-driven**: instance data is already a flat array of matrices and draws are batched by
-  (pipeline, material, mesh); moving it to a storage buffer with compute culling and indirect
+  (pipeline, material, mesh) and culled on the CPU per view and per shadow cascade
+  (`frame.md`, "Culling"); moving it to a storage buffer with compute culling and indirect
   draws keeps the same scene API. Handles are dense indices for that reason.
 - **Uploads**: mip generation is on the CPU (deterministic, simple). Block compression and
   streaming will move this to a background job (ADR 0010) or a compute pass.

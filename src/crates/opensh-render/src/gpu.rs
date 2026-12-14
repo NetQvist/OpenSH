@@ -87,7 +87,7 @@ impl InstanceRaw {
     }
 }
 
-/// `Frame` uniform shared by every scene pass (`frame.wgsl`, 1888 bytes).
+/// `Frame` uniform shared by every scene pass (`frame.wgsl`, 1904 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct FrameUniforms {
@@ -106,7 +106,8 @@ pub(crate) struct FrameUniforms {
     /// World size of a shadow texel per cascade.
     pub cascade_texel: [f32; 4],
     /// x: cascade count (0 = no shadows), y: 1 / resolution, z: view depth where the fade
-    /// out of the last cascade starts.
+    /// out of the last cascade starts; w: surface detail strength (not shadows: a free
+    /// slot; `GraphicsSettings::surface_detail`, set per frame by the renderer).
     pub shadow_params: [f32; 4],
     /// Clip → world direction (camera rotation only), for sky rays.
     pub sky_inv_view_proj: [[f32; 4]; 4],
@@ -137,6 +138,26 @@ pub(crate) struct FrameUniforms {
     /// The water volume's optics (`frame.wgsl`, "Water"; [`crate::UnderwaterLook`]):
     /// extinction `c`, scattering `b`, daylight falloff `K_d`, per metre (rgb).
     pub water_optics: [[f32; 4]; 3],
+    /// World anchoring of the procedural patterns on and under the sea (`frame.wgsl`,
+    /// `anchor`): the render origin's world `(x, z)` modulo [`CAUSTIC_PERIOD_M`] (xy) and
+    /// modulo [`RIPPLE_PERIOD_M`] (zw), so the patterns stay in the world when the origin
+    /// moves with the focused unit or the free camera.
+    pub anchor: [f32; 4],
+}
+
+/// Period (m) of the caustic network (`forward.wgsl`, `caustics`): 50 × 256 cells of
+/// 1.6 m, whole periods of both layers' 256-cell noise (the turned layer's 3-4-5 rotation
+/// and 1.3 scale map it to 52 × 39 of its own periods).
+pub const CAUSTIC_PERIOD_M: f64 = 20_480.0;
+/// Period (m) of the rain rings on the sea (`weather.wgsl`, `wx_rain_ripples`): 1850 cells
+/// of 0.55 m and 2750 of 0.37 m.
+pub const RIPPLE_PERIOD_M: f64 = 1_017.5;
+
+/// The frame's [`FrameUniforms::anchor`] for a render origin at world `(x, z)`.
+pub(crate) fn pattern_anchor(origin: glam::DVec2) -> [f32; 4] {
+    let c = origin.rem_euclid(glam::DVec2::splat(CAUSTIC_PERIOD_M));
+    let r = origin.rem_euclid(glam::DVec2::splat(RIPPLE_PERIOD_M));
+    [c.x as f32, c.y as f32, r.x as f32, r.y as f32]
 }
 
 fn water_optics(look: &crate::UnderwaterLook) -> [[f32; 4]; 3] {
@@ -210,6 +231,7 @@ impl FrameUniforms {
             wet: [[0.0; 4]; 5 * MAX_WET_BOXES],
             interior: [[1.0, 1.0, 1.0, 0.0], [0.0; 4], [0.0; 4]],
             water_optics: water_optics(&crate::UnderwaterLook::default()),
+            anchor: [0.0; 4],
         }
     }
 
@@ -420,7 +442,7 @@ mod tests {
     fn sizes_match_wgsl() {
         assert_eq!(std::mem::size_of::<Vertex>(), 40);
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
-        assert_eq!(std::mem::size_of::<FrameUniforms>(), 1888);
+        assert_eq!(std::mem::size_of::<FrameUniforms>(), 1904);
         assert_eq!(
             std::mem::size_of::<CascadeUniforms>() as u64,
             CASCADE_STRIDE
@@ -440,6 +462,7 @@ mod tests {
                 + 16 * crate::effects::wake::MAX_WAKE_POINTS
                 + 4 * crate::effects::wake::MAX_WAKE_POINTS
                 + 32 * crate::sinking::MAX_PATCHES
+                + 8 * crate::effects::wake::MAX_WAKES
         );
     }
 

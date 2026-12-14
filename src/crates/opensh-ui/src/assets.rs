@@ -73,6 +73,8 @@ impl Texture {
 pub struct TextureStore {
     textures: Vec<Texture>,
     by_path: HashMap<String, Option<TextureId>>,
+    /// Font atlases of opaque, anti-aliased glyphs ([`TextureStore::is_text`]).
+    text: std::collections::HashSet<TextureId>,
 }
 
 /// Decodes an interface TGA. A 32-bit image whose header declares no alpha bits still uses
@@ -231,6 +233,18 @@ impl TextureStore {
                 }
             }
         }
+    }
+
+    /// Marks a texture as a font atlas fit for crisp text ([`crisp_text_atlas`]); the GPU
+    /// backend tells the renderer when it uploads it.
+    pub fn mark_text(&mut self, id: TextureId) {
+        self.text.insert(id);
+    }
+
+    /// True if the texture is a font atlas fit for crisp text
+    /// (`opensh_render::GraphicsSettings::crisp_text`).
+    pub fn is_text(&self, id: TextureId) -> bool {
+        self.text.contains(&id)
     }
 
     /// True if the texture's pixels are in memory.
@@ -404,8 +418,34 @@ impl FontStore {
         };
         let tex = textures.load(vfs, &r.path)?;
         let t = textures.get(tex)?;
-        Some(BitmapFont::new(&table, tex, t.width(), t.height()))
+        let font = BitmapFont::new(&table, tex, t.width(), t.height());
+        if t.levels
+            .first()
+            .is_some_and(|l| crisp_text_atlas(&l.pixels))
+        {
+            textures.mark_text(tex);
+        }
+        Some(font)
     }
+}
+
+/// True if a font atlas (RGBA8) holds opaque glyphs with anti-aliased edges, which crisp
+/// text keeps as they are only sharper: of the texels with some coverage (alpha above
+/// 0.1), the 95th percentile is at least 0.85. Faces drawn see-through (one stock face's
+/// strokes are mostly half transparent) keep the soft filter: a cut at one half would
+/// thin them out. `documentation/rendering/ui-scaling.md`.
+pub fn crisp_text_atlas(pixels: &[u8]) -> bool {
+    let mut counts = [0u32; 256];
+    for p in pixels.chunks_exact(4) {
+        counts[usize::from(p[3])] += 1;
+    }
+    let covered: u32 = counts[26..].iter().sum();
+    if covered == 0 {
+        return false;
+    }
+    // Texels at 0.85 (217) or above must be more than 5 % of the covered ones.
+    let solid: u32 = counts[217..].iter().sum();
+    solid * 20 > covered
 }
 
 /// Loads the string table for `lang` (`data/Menu/<lang>_menu.txt`), falling back to `en`;
@@ -584,5 +624,27 @@ mod tests {
         let mut store = TextureStore::default();
         let id = store.insert(t);
         assert_eq!(store.get(id).unwrap().levels[2].width, 1);
+    }
+
+    #[test]
+    fn crisp_text_only_for_atlases_of_opaque_glyphs() {
+        // Texels by alpha: empty ones, an anti-aliased rim and opaque cores.
+        let atlas = |rim: u8, core: u8, cores: usize| {
+            let mut px = vec![[255, 255, 255, 0]; 100];
+            px.extend(std::iter::repeat_n([255, 255, 255, rim], 40));
+            px.extend(std::iter::repeat_n([255, 255, 255, core], cores));
+            px.concat()
+        };
+        assert!(crisp_text_atlas(&atlas(128, 255, 10)));
+        // See-through strokes: the cores are only half covered.
+        assert!(!crisp_text_atlas(&atlas(60, 140, 60)));
+        // Hardly any opaque texel (under 5 % of the covered ones).
+        assert!(!crisp_text_atlas(&atlas(128, 255, 2)));
+        assert!(!crisp_text_atlas(&[0; 64]));
+        let mut store = TextureStore::default();
+        let id = store.insert(Texture::from_rgba("f.tga", 1, 1, vec![255; 4]));
+        assert!(!store.is_text(id));
+        store.mark_text(id);
+        assert!(store.is_text(id));
     }
 }

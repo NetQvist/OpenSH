@@ -48,9 +48,19 @@ pub struct AswConfig {
     /// Speed of the attack run (m/s). *Historical*: about 15 kt; capped at 80 % of the
     /// escort's flank speed *(guess)*.
     pub attack_speed: f64,
-    /// Speed while running to a distant datum (m/s). *Guess* (below the sonar's deaf
-    /// speed).
-    pub search_speed: f64,
+    /// A hunting escort runs at its sprint speed (the ship's telegraph Ahead Full, *data*:
+    /// stock 0.94 of flank) while its datum is farther than this, in `Investigate` beyond
+    /// the hold-off and in an `Attack` approach (m). *Guess* (the hull needs about this
+    /// much to come down to the listening speed). Observed: a hunting warship is heard
+    /// "Moving Fast" (`Contacts.cfg [ContactSpeeds] Warship`: 19–35 kt).
+    pub run_distance: f64,
+    /// The listening speed (sweeping near a datum, searching, holding off) is the fastest
+    /// at which both the hydrophone and the sonar keep this share of their reach under
+    /// the data's own-speed terms (`Sim.cfg [Hydrophone]`/`[Sonar] Speed factor`;
+    /// [`listening_speed`]). *Guess*: 0.9 (stock 5.1 kn, OAE and GWX 6.8 kn; at 0.8, 8.1 kn
+    /// stock, a boat could trail a searching escort in its stern baffles, test
+    /// `real_academy_pinging_escort_finds_a_closing_boat`).
+    pub listening_reach: f64,
     /// Interval between two charges from the racks (s). *Guess.*
     pub drop_interval: f64,
     /// Distance past the aim point before turning for the next run (m). *Guess.*
@@ -67,8 +77,9 @@ pub struct AswConfig {
     /// Inside this distance of the datum the escort slows to the sweep speed, bow on, to
     /// keep the contact in the sonar's forward arc (m). *Guess.*
     pub standoff: f64,
-    /// Speed while sweeping close to a datum and searching (m/s). *Guess.*
-    pub sweep_speed: f64,
+    /// Speed of the partner's creeping attack, sonar off (m/s). *Historical*: about 5 kt
+    /// ([SON]).
+    pub creep_speed: f64,
     /// Search circle radius at the start (m) and its growth (m/s). *Guess.*
     pub search_radius: f64,
     /// See `search_radius`.
@@ -81,7 +92,8 @@ impl Default for AswConfig {
             lost_contact_time: 15.0 * 60.0,
             pattern_size: 10,
             attack_speed: 15.0 * KNOT,
-            search_speed: 10.0 * KNOT,
+            run_distance: 2000.0,
+            listening_reach: 0.9,
             drop_interval: 3.0,
             open_distance: 800.0,
             layer: 15.0,
@@ -89,7 +101,7 @@ impl Default for AswConfig {
             attack_fix_age: 120.0,
             datum_radius: 200.0,
             standoff: 800.0,
-            sweep_speed: 5.0 * KNOT,
+            creep_speed: 5.0 * KNOT,
             search_radius: 800.0,
             search_growth: 1.0,
         }
@@ -112,6 +124,26 @@ impl AswConfig {
         }
         c
     }
+}
+
+/// The fastest own speed (m/s) at which both acoustic sets keep `reach` (0..1) of their
+/// range under the data's own-speed terms (`sensors::acoustic::model`): the hydrophone's
+/// `1 − family speed × (v / speed factor)^1.5` and the sonar's `1 − (v / speed factor)⁴`.
+/// Stock (15 / 20 kn, family 0.5) at 0.9: 5.1 kn (hydrophone; the sonar 11.2 kn); OAE and
+/// GWX (20 / 15 kn): 6.8 kn.
+pub fn listening_speed(cfg: &crate::sensors::acoustic::AcousticConfig, reach: f64) -> f64 {
+    let loss = (1.0 - reach).clamp(0.0, 1.0);
+    let h = &cfg.hydrophone;
+    let hydrophone = if h.family_speed > 0.0 {
+        h.speed_reference
+            * (loss / h.family_speed)
+                .min(2f64.powf(crate::sensors::acoustic::OWN_SPEED_EXPONENT))
+                .powf(1.0 / crate::sensors::acoustic::OWN_SPEED_EXPONENT)
+    } else {
+        f64::INFINITY
+    };
+    let sonar = cfg.sonar.speed_reference * loss.powf(0.25);
+    hydrophone.min(sonar)
 }
 
 /// A depth charge sinking to its depth.
@@ -153,8 +185,10 @@ pub struct Flare {
     pub until: Tick,
 }
 
-/// How long a star shell lights the sea (s). *Guess.*
-pub const FLARE_TIME: f64 = 60.0;
+/// How long a star shell lights the sea (s). *Observed*: "about half a minute" in the
+/// original stock game (`notes/observed/combat/night-escorts.md`); the data gives no burn
+/// time.
+pub const FLARE_TIME: f64 = 32.0;
 /// Radius it lights (m). *Guess.*
 pub const FLARE_RADIUS: f64 = 1500.0;
 /// Share of the night's darkness it takes away at its centre (0..1; falls to 0 at the

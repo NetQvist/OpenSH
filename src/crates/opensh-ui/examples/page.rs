@@ -7,7 +7,8 @@
 //! `--page` may repeat (drawn bottom to top, e.g. `--page background --page main`);
 //! `--list` prints the pages with their canvas and mode. `--gpu` draws with the renderer
 //! instead of the CPU raster; `--bench N` then times N frames (layer redrawn each frame,
-//! layer reused, no layer).
+//! layer reused, no layer); `--ui-filter` and `--crisp-text` set the GPU's interface
+//! scaling options (`documentation/rendering/ui-scaling.md`).
 
 use std::path::PathBuf;
 
@@ -73,6 +74,15 @@ struct Args {
     /// With `--gpu`: time this many frames per case and print ms per frame.
     #[arg(long, default_value_t = 0)]
     bench: u32,
+    /// With `--gpu`: the interface filter (`smooth`, `edges`, `pixels`).
+    #[arg(long, default_value = "smooth")]
+    ui_filter: String,
+    /// With `--gpu`: crisp text.
+    #[arg(long)]
+    crisp_text: bool,
+    /// Writes only this part of the image: `x,y,w,h` in output pixels.
+    #[arg(long)]
+    crop: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -231,7 +241,13 @@ fn main() -> Result<()> {
     let t = std::time::Instant::now();
     let list = ui.draw(&pages, viewport, &state, &Default::default());
     let image = if args.gpu {
-        render_gpu(&list, &ui, (width, height), [r, g, b], args.bench)?
+        let graphics = opensh_render::GraphicsSettings {
+            ui_filter: opensh_ui::settings::ui_filter_from_key(&args.ui_filter)
+                .context("--ui-filter: smooth, edges or pixels")?,
+            crisp_text: args.crisp_text,
+            ..Default::default()
+        };
+        render_gpu(&list, &ui, (width, height), [r, g, b], args.bench, graphics)?
     } else {
         raster::rasterize(&list, &ui.textures, width, height, [r, g, b, 255])
     };
@@ -241,6 +257,10 @@ fn main() -> Result<()> {
         list.placed.len(),
         t.elapsed()
     );
+    let image = match &args.crop {
+        Some(c) => crop(&image, c)?,
+        None => image,
+    };
     let out = args.out.unwrap_or_else(|| PathBuf::from("ui-page.png"));
     opensh_app::image_io::save_image(&out, &image)?;
     println!("{}", out.display());
@@ -250,14 +270,42 @@ fn main() -> Result<()> {
 /// Draws `list` on the GPU; with `bench > 0` also times frames with the layer redrawn
 /// every frame, reused, and absent (each includes the frame's readback, so compare the
 /// differences).
+/// The part `x,y,w,h` of `image` (clamped to it).
+fn crop(image: &opensh_render::RgbaImage, spec: &str) -> Result<opensh_render::RgbaImage> {
+    let v: Vec<u32> = spec
+        .split(',')
+        .map(|s| s.trim().parse::<u32>())
+        .collect::<Result<_, _>>()
+        .context("--crop x,y,w,h")?;
+    let [x, y, w, h] = v[..] else {
+        bail!("--crop x,y,w,h");
+    };
+    let x = x.min(image.width);
+    let y = y.min(image.height);
+    let w = w.min(image.width - x);
+    let h = h.min(image.height - y);
+    let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
+    for row in y..y + h {
+        let at = (row as usize * image.width as usize + x as usize) * 4;
+        pixels.extend_from_slice(&image.pixels[at..at + w as usize * 4]);
+    }
+    Ok(opensh_render::RgbaImage {
+        width: w,
+        height: h,
+        pixels,
+    })
+}
+
 fn render_gpu(
     list: &DrawList,
     ui: &Ui,
     (width, height): (u32, u32),
     background: [u8; 3],
     bench: u32,
+    graphics: opensh_render::GraphicsSettings,
 ) -> Result<opensh_render::RgbaImage> {
     let mut renderer = opensh_render::Renderer::new(opensh_render::RendererOptions::default())?;
+    renderer.set_graphics(graphics);
     renderer.set_bloom_settings(opensh_render::BloomSettings::OFF);
     renderer.set_exposure_settings(opensh_render::ExposureSettings::MANUAL);
     eprintln!("GPU: {:?}", renderer.adapter_summary());
@@ -311,6 +359,27 @@ fn render_gpu(
                 }
                 Ok(t.elapsed().as_secs_f64() * 1000.0 / f64::from(bench))
             };
+        // GPU time of the interface pass alone, the layer redrawn every frame (the
+        // background alternates by one step so the packed frame differs).
+        if renderer.set_gpu_timing(true) {
+            let mut ui_ms = Vec::new();
+            for i in 0..bench + 4 {
+                let bg = [background[0], background[1], background[2] ^ (i & 1) as u8];
+                gpu.set_over(&mut renderer, list, &ui.textures, width, height, Some(bg))?;
+                renderer.render_image(&frame, width, height)?;
+                if let Some(t) = renderer.gpu_times().filter(|_| i >= 4) {
+                    ui_ms.push(t.passes[6]);
+                }
+            }
+            renderer.set_gpu_timing(false);
+            ui_ms.sort_by(f32::total_cmp);
+            if let Some(m) = ui_ms.get(ui_ms.len() / 2) {
+                eprintln!(
+                    "GPU interface pass (redrawn): median {m:.3} ms, min {:.3} ms",
+                    ui_ms[0]
+                );
+            }
+        }
         let redraw = time(&mut renderer, &mut gpu, 0)?;
         let reuse = time(&mut renderer, &mut gpu, 1)?;
         let none = time(&mut renderer, &mut gpu, 2)?;

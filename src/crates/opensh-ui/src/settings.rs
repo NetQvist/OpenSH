@@ -245,6 +245,27 @@ pub const FOV_MAX: u32 = 90;
 pub const RENDER_SCALE_RANGE: (u32, u32) = (50, 200);
 /// Display gamma limits.
 pub const GAMMA_RANGE: (f32, f32) = (0.5, 2.0);
+/// Sharpening of the 3D image at most, percent.
+pub const SHARPEN_MAX: u32 = 100;
+
+/// The interface images' magnifying filter (`documentation/rendering/ui-scaling.md`).
+pub use opensh_render::UiFilter;
+
+/// The settings file's word for an interface filter (`Smooth`, `Edges`, `Pixels`).
+pub fn ui_filter_key(f: UiFilter) -> &'static str {
+    match f {
+        UiFilter::Smooth => "Smooth",
+        UiFilter::Edges => "Edges",
+        UiFilter::Pixels => "Pixels",
+    }
+}
+
+/// The interface filter for a settings file word (any case).
+pub fn ui_filter_from_key(word: &str) -> Option<UiFilter> {
+    [UiFilter::Smooth, UiFilter::Edges, UiFilter::Pixels]
+        .into_iter()
+        .find(|f| ui_filter_key(*f).eq_ignore_ascii_case(word))
+}
 
 /// OpenSH's own graphics options (ours: graphics settings do not follow the original's;
 /// the assets always load at full quality, so there is no texture option). Saved in
@@ -274,6 +295,14 @@ pub struct GraphicsOptions {
     /// Field of view of the outside cameras (free, orbit, ship), degrees vertical; the
     /// optics and the rooms keep the data's.
     pub fov: u32,
+    /// Contrast-adaptive sharpening of the 3D image, percent (0 = off).
+    pub sharpen: u32,
+    /// How the interface's images are magnified.
+    pub ui_filter: UiFilter,
+    /// Crisp text: the interface fonts magnified with sharp edges.
+    pub crisp_text: bool,
+    /// Surface detail: relief from the models' textures close up.
+    pub surface_detail: bool,
 }
 
 impl Default for GraphicsOptions {
@@ -289,13 +318,19 @@ impl Default for GraphicsOptions {
             shadows: ShadowQuality::High,
             bloom: true,
             fov: FOV_DEFAULT,
+            sharpen: 0,
+            // Edges and crisp text: the same art, cleaner lines and letters on large
+            // screens, no dearer than Smooth (`documentation/rendering/ui-scaling.md`).
+            ui_filter: UiFilter::Edges,
+            crisp_text: true,
+            surface_detail: false,
         }
     }
 }
 
 impl GraphicsOptions {
     /// The options in range: scale, gamma, field of view clamped, anisotropy a power of two
-    /// in 1..=16, a frame cap of 0 or 10..=1000.
+    /// in 1..=16, a frame cap of 0 or 10..=1000, sharpening at most [`SHARPEN_MAX`].
     pub fn sanitized(mut self) -> Self {
         let (lo, hi) = RENDER_SCALE_RANGE;
         self.render_scale = self.render_scale.clamp(lo, hi);
@@ -310,6 +345,7 @@ impl GraphicsOptions {
         if self.frame_cap != 0 {
             self.frame_cap = self.frame_cap.clamp(10, 1000);
         }
+        self.sharpen = self.sharpen.min(SHARPEN_MAX);
         self
     }
 }
@@ -386,6 +422,18 @@ pub struct Settings {
     pub spotting: SpottingDefaults,
     /// The academy certificates by profile.
     pub academy: crate::screens::academy::AcademyRecords,
+    /// OpenSH's map options (`[Maps]`).
+    pub maps: MapOptions,
+}
+
+/// OpenSH's own map options (`[Maps]` of the settings file; no page edits them yet).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MapOptions {
+    /// The attack map's plotting aids, which the original does not draw: range rings and
+    /// bearing fan, the TDC's bearing line and target, the solution paths with the hit
+    /// cross and its gyro/run text, the torpedoes' run times and paths ahead, the heading
+    /// line and the contacts' labels (`AttackAids`, off by default).
+    pub attack_aids: bool,
 }
 
 /// The contact dialog's default answer per kind (`None`: ask;

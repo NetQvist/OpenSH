@@ -12,10 +12,10 @@ use opensh_sim::{Command, EngineOrder, Order, SimEventKind, SimState, UnitId, Un
 use opensh_vfs::Vfs;
 
 /// The academy's convoy course (English copy; the German copy is the same mission).
-const CONVOY_COURSE: &str =
+pub(crate) const CONVOY_COURSE: &str =
     "data/NavalAcademy/Convoy Attack/English/Convoy Attack/Convoy Attack.mis";
 
-fn stock() -> Option<Vfs> {
+pub(crate) fn stock() -> Option<Vfs> {
     let Some(root) = std::env::var_os("OPENSH_DATA") else {
         eprintln!("skipped: set OPENSH_DATA");
         return None;

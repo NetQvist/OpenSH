@@ -602,7 +602,8 @@ fn star_shells_light_the_datum_at_night() {
     };
     events.push(hit);
     asw::update(&mut state, &mut events);
-    for _ in 0..(110 * 20) {
+    // 80 s: the second shell (60 s) still burns (`asw::FLARE_TIME`, 32 s).
+    for _ in 0..(80 * 20) {
         step(&mut state, &[], &mut events);
     }
     let shells: Vec<DVec3> = events

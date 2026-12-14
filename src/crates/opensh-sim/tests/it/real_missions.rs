@@ -808,3 +808,50 @@ fn real_missions_academy_convoy_sunk() {
         }
     }
 }
+
+/// A player submarine that starts submerged starts at her `Height` on the gauge (the
+/// keel): the stock single mission with `Height=-12` starts the boat at about 12 m on the
+/// gauge (an agent playing the original stock game, 2026-12-12,
+/// `notes/observed/handling/diving.md`), and her helm holds that depth.
+#[test]
+#[ignore]
+fn real_missions_submerged_start_on_the_gauge() {
+    let Some((_, vfs)) = data_sets().into_iter().find(|(l, _)| *l == "stock") else {
+        return;
+    };
+    let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+    let mut seen = 0;
+    for path in single_missions(&vfs) {
+        let Ok(s) = mission::load_mission_with(&vfs, &catalog, &path, 1) else {
+            continue;
+        };
+        let Some(id) = s.state.player() else { continue };
+        let body = s.state.bodies[id.index()];
+        let opensh_sim::state::ClassParams::Submarine(p) =
+            &s.state.classes[s.state.units[id.index()].class.0 as usize].params
+        else {
+            continue;
+        };
+        if body.position.y > -0.5 {
+            continue;
+        }
+        let keel = p.keel_depth(&body);
+        let bytes = vfs.read(&path).expect("mission");
+        let file = mis::parse(&bytes).expect("parse");
+        let heights: Vec<f64> = file
+            .groups
+            .iter()
+            .flat_map(|g| g.units.iter())
+            .chain(file.units.iter())
+            .filter(|u| u.height < 0.0)
+            .map(|u| -u.height)
+            .collect();
+        assert!(
+            heights.iter().any(|h| (h - keel).abs() < 0.01),
+            "keel {keel:.2} m, heights {heights:?}"
+        );
+        seen += 1;
+    }
+    println!("{seen} missions start the player submerged");
+    assert!(seen > 0);
+}

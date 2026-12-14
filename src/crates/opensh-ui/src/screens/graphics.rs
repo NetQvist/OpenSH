@@ -1,7 +1,8 @@
 //! The graphics page (OpenSH's own; graphics settings do not follow the original's options,
 //! and the assets always load at full quality, so there is no texture option): display
 //! (window mode, resolution, vertical sync, frame cap, render scale, gamma) and quality
-//! (anti-aliasing, anisotropic filtering, shadows, bloom, field of view). Built on the
+//! (anti-aliasing, anisotropic filtering, shadows, bloom, field of view, sharpening, the
+//! interface's filter, crisp text, surface detail). Built on the
 //! options page like the controls page ([`super::controls`]): a copy of the saved careers
 //! list holds one row per setting ("label:  value"), copies of the page's buttons step the
 //! selected row's value (Previous, Next), restore the defaults and apply. The labels are
@@ -17,7 +18,7 @@ use super::frontend::{strings, text_of};
 use super::{Action, Nav, Screen, ScreenCtx};
 use crate::settings::{
     AntiAliasing, FOV_MAX, FOV_MIN, FullScreenMode, GAMMA_RANGE, GraphicsOptions,
-    RENDER_SCALE_RANGE, ShadowQuality, VideoSettings,
+    RENDER_SCALE_RANGE, SHARPEN_MAX, ShadowQuality, UiFilter, VideoSettings,
 };
 use crate::state::UiEvent;
 
@@ -107,11 +108,19 @@ pub enum Row {
     Bloom,
     /// Field of view of the outside cameras.
     FieldOfView,
+    /// Sharpening of the 3D image.
+    Sharpen,
+    /// The interface images' magnifying filter.
+    UiFilter,
+    /// Crisp interface text.
+    CrispText,
+    /// Relief from the models' textures close up.
+    SurfaceDetail,
 }
 
 impl Row {
     /// The rows, top to bottom.
-    pub const ALL: [Row; 11] = [
+    pub const ALL: [Row; 15] = [
         Row::WindowMode,
         Row::Resolution,
         Row::VSync,
@@ -123,6 +132,10 @@ impl Row {
         Row::Shadows,
         Row::Bloom,
         Row::FieldOfView,
+        Row::Sharpen,
+        Row::UiFilter,
+        Row::CrispText,
+        Row::SurfaceDetail,
     ];
 
     fn label(self) -> &'static str {
@@ -138,6 +151,10 @@ impl Row {
             Row::Shadows => "Shadows",
             Row::Bloom => "Bloom",
             Row::FieldOfView => "Field of view",
+            Row::Sharpen => "Sharpening",
+            Row::UiFilter => "Interface scaling",
+            Row::CrispText => "Crisp text",
+            Row::SurfaceDetail => "Surface detail",
         }
     }
 
@@ -149,6 +166,10 @@ impl Row {
             Row::AntiAliasing => "MSAA changes apply on restart; FXAA and Off at once",
             Row::Anisotropy => "Sharper textures at grazing angles",
             Row::FieldOfView => "Outside cameras (vertical); optics and rooms keep theirs",
+            Row::Sharpen => "Sharper 3D image (the interface is not sharpened)",
+            Row::UiFilter => "Smooth: as painted; Edges: cleaner lines; Pixels: blocky",
+            Row::CrispText => "Sharp letter edges on large screens",
+            Row::SurfaceDetail => "Relief from the textures close up (rivets, plates)",
             _ => "Previous / Next change the value",
         }
     }
@@ -242,6 +263,18 @@ fn value_text(row: Row, v: &VideoSettings) -> String {
         Row::Shadows => g.shadows.key().into(),
         Row::Bloom => on(g.bloom),
         Row::FieldOfView => format!("{} degrees", g.fov),
+        Row::Sharpen => match g.sharpen {
+            0 => "Off".into(),
+            n => format!("{n} %"),
+        },
+        Row::UiFilter => match g.ui_filter {
+            UiFilter::Smooth => "Smooth",
+            UiFilter::Edges => "Edges",
+            UiFilter::Pixels => "Pixels",
+        }
+        .into(),
+        Row::CrispText => on(g.crisp_text),
+        Row::SurfaceDetail => on(g.surface_detail),
     }
 }
 
@@ -331,6 +364,16 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
             let list: Vec<u32> = (FOV_MIN..=FOV_MAX).step_by(5).collect();
             g.fov = step(&list, g.fov, dir, f64::from);
         }
+        Row::Sharpen => {
+            let list: Vec<u32> = (0..=SHARPEN_MAX).step_by(10).collect();
+            g.sharpen = step(&list, g.sharpen, dir, f64::from);
+        }
+        Row::UiFilter => {
+            let list = [UiFilter::Smooth, UiFilter::Edges, UiFilter::Pixels];
+            g.ui_filter = step(&list, g.ui_filter, dir, |f| f as u8 as f64);
+        }
+        Row::CrispText => g.crisp_text = dir > 0,
+        Row::SurfaceDetail => g.surface_detail = dir > 0,
     }
     v.graphics = v.graphics.clone().sanitized();
     v
@@ -502,5 +545,12 @@ mod tests {
             ShadowQuality::Medium
         );
         assert_eq!(prev(&v, Row::Anisotropy).graphics.anisotropy, 8);
+        // Sharpening in tens from off; the interface filter in order; crisp text on/off.
+        assert_eq!(next(&v, Row::Sharpen).graphics.sharpen, 10);
+        assert_eq!(prev(&v, Row::Sharpen).graphics.sharpen, 0);
+        assert_eq!(next(&v, Row::UiFilter).graphics.ui_filter, UiFilter::Pixels);
+        assert_eq!(prev(&v, Row::UiFilter).graphics.ui_filter, UiFilter::Smooth);
+        assert!(next(&v, Row::SurfaceDetail).graphics.surface_detail);
+        assert!(!prev(&v, Row::CrispText).graphics.crisp_text);
     }
 }

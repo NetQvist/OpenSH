@@ -102,10 +102,6 @@ pub fn debrief_model(d: &Debriefing) -> DebriefModel {
 
 /// Traffic radius of a career patrol (map metres; the `--radius-km` default).
 pub const CAREER_RADIUS_M: f64 = 200_000.0;
-/// Hour of day (UTC) a career patrol leaves its base (*ours*: the observed first patrol
-/// shows only the date).
-pub const CAREER_START_HOUR: u32 = 8;
-
 /// Where a patrol starts: the boat at its base's berth (the land layer's naval base of the
 /// base's name; observed: a career patrol starts at a quay in the base), heading as the
 /// berth lies; without a berth at the base's departure point and heading (at sea).
@@ -129,29 +125,6 @@ pub fn start_point(
     }
 }
 
-/// The patrol of a career launch: the start month's first day at
-/// [`CAREER_START_HOUR`], the flotilla base's berth ([`start_point`]), the start entry's
-/// boat class.
-pub fn career_patrol(
-    launch: &CareerLaunch,
-    data: &CareerData,
-) -> Result<crate::campaign::PatrolStart> {
-    let s = &launch.start;
-    let time = opensh_campaign::CampaignTime::parse(&format!(
-        "{:04}-{:02}-01T{:02}:00",
-        s.year, s.month, CAREER_START_HOUR
-    ))
-    .ok_or_else(|| anyhow!("bad career start date {}-{}", s.year, s.month))?;
-    let (at, heading_deg) = start_point(data, &s.base_name, s.departure, s.heading);
-    Ok(crate::campaign::PatrolStart {
-        time,
-        at,
-        boat: s.class.clone(),
-        radius_m: CAREER_RADIUS_M,
-        heading_deg,
-    })
-}
-
 /// The career of a launch: the saved one it continues (made with the `profile` data, else
 /// refused), else a new one at the launch's flotilla entry (saved at once in the careers
 /// folder, so CONTINUE resumes at the start of this patrol). The realism switches of the
@@ -169,37 +142,46 @@ pub fn career_of(
         data.complete(&mut c);
         return Ok((c, Some(path.clone())));
     }
-    let captain = if launch.captain.trim().is_empty() {
-        "Captain"
-    } else {
-        launch.captain.trim()
-    };
-    let mut c = data
-        .new_career(
-            captain,
-            launch.start.flotilla,
-            launch.start.entry,
-            realism,
-            seed,
-        )
-        .ok_or_else(|| {
-            anyhow!(
-                "no career for flotilla {} entry {} (no base or patrol grid)",
-                launch.start.flotilla,
-                launch.start.entry
-            )
-        })?;
-    // The orders the player read: the grid drawn on the menus.
-    if let (Some(o), Some(g)) = (c.orders.as_mut(), launch.start.grid.as_deref())
-        && opensh_campaign::grid::GridSquare::parse(g).is_some()
-    {
-        o.grid = g.to_string();
-    }
+    let c = new_career(data, &launch.start, &launch.captain, realism, seed)?;
     let path = careers_dir().map(|d| crate::campaign::career::new_save_path(&d, &c));
     if let Some(p) = &path {
         crate::campaign::career::write_save(p, &c, profile)?;
     }
     Ok((c, path))
+}
+
+/// A new career at `start` (its flotilla entry): the captain's name (else "Captain"), the
+/// grid the menus drew, the starting renown the menus show (with the academy bonus).
+pub fn new_career(
+    data: &CareerData,
+    start: &opensh_ui::screens::career::CareerStart,
+    captain: &str,
+    realism: Vec<bool>,
+    seed: u64,
+) -> Result<Career> {
+    let captain = if captain.trim().is_empty() {
+        "Captain"
+    } else {
+        captain.trim()
+    };
+    let mut c = data
+        .new_career(captain, start.flotilla, start.entry, realism, seed)
+        .ok_or_else(|| {
+            anyhow!(
+                "no career for flotilla {} entry {} (no base or patrol grid)",
+                start.flotilla,
+                start.entry
+            )
+        })?;
+    // The orders the player read: the grid drawn on the menus.
+    if let (Some(o), Some(g)) = (c.orders.as_mut(), start.grid.as_deref())
+        && opensh_campaign::grid::GridSquare::parse(g).is_some()
+    {
+        o.grid = g.to_string();
+    }
+    // The renown the set-up page offered (the entry's, plus the academy bonus).
+    c.renown = c.renown.max(start.renown);
+    Ok(c)
 }
 
 /// The patrol start of a career's next orders: at the base's berth ([`start_point`]).

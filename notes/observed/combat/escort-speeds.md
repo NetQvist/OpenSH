@@ -1,0 +1,45 @@
+# Hunting escorts' speeds
+
+Source: the owner, 2026-12-13, from play on the stock game (reports, no screenshots or
+timings); one older third-party video's message log (weak). Confidence: Likely (reports).
+
+## The owner's reports (2026-12-13)
+
+- "I feel like destroyers don't increase their speed at all properly to hunt you." (about
+  OpenSH: a hunting destroyer should speed up.)
+- "Destroyers hunting are not locked to convoy speed." An escort that leaves the screen to
+  hunt takes its own speeds; it is not held to the convoy's speed or its station.
+- "They would hunt until satisfied and then return to the convoy." A detached escort keeps
+  at its hunt until it ends on its own terms (the contact lost long enough, or the boat
+  believed destroyed), not at a distance from the convoy; then it goes back to its station.
+
+## Supporting evidence
+
+- The third-party video's sonar reports (`../reference/video1-message-log.md`, weak) class
+  warships closing a dived boat as "Moving Fast" and "Moving Very Fast"; the data's speed
+  classes for warships (`Contacts.cfg [ContactSpeeds] Warship`, stock 0.1, 8, 19, 35 kn)
+  put "Moving Fast" at 19-35 kn. Escorts in the original run in at high speed.
+- The data's own-speed terms of the sets (`Sim.cfg [Hydrophone]` and `[Sonar] Speed factor`,
+  stock 15 and 20 kn; `Sensors.cfg` hydrophone speed factor 0.5) deafen a fast escort, so a
+  hunter must slow down near the datum to listen and ping.
+
+## What OpenSH did and does
+
+- Before: the escort AI ordered 10 kt running to a datum (the stock Hunt-class destroyer is
+  rated 29 kn), 5 kt near it and 15 kt on attack runs, all the way from any distance; the
+  ship physics was not the limit. A destroyer of the academy's convoy course sent to a
+  datum 4 km off made 8 kn after a minute and gave up after 4.5 minutes, 2.8 km short
+  of the datum; back on patrol it crept up on its station at 4 kt over the convoy's speed.
+  A convoy escort was also called back once 6 to 12 km (by date) from its station.
+- Now (`documentation/simulation/escorts.md`, "Hunting speeds"): the escort runs to a
+  distant datum and in from afar on an attack at Ahead Full of its own telegraph (27.3 kn,
+  0.9 of rated within 47 s), slows to a listening speed taken from the data's own-speed
+  terms near the datum (stock 5.1 kn), attacks at 15 kt; it hunts until its search time at
+  the datum runs out or its boat is gone, with no leash to the convoy, and goes back to its
+  station at 95 % of flank.
+
+## Still to observe
+
+- Speeds of a hunting escort in the original by phase (the speed class in the sonar
+  reports, or the map): running to a datum, searching, attacking, returning.
+- How long an escort with a lost contact searches before going back, and its speed then.

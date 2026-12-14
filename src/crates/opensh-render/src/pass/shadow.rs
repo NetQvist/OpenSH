@@ -185,7 +185,8 @@ impl ShadowPass {
         }
     }
 
-    /// Records one depth-only pass per cascade: opaque and masked casters.
+    /// Records one depth-only pass per cascade: the opaque and masked casters in its
+    /// volume (`PassContext::shadow_batches`).
     pub fn record(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -215,7 +216,10 @@ impl ShadowPass {
             pass.set_vertex_buffer(1, cx.instances.slice(..));
             let mut current: Option<PipelineKey> = None;
             let mut current_material = None;
-            for b in cx.batches {
+            let Some(batches) = cx.shadow_batches.get(i) else {
+                continue;
+            };
+            for b in batches {
                 // Blended materials cast no shadow.
                 let Some(pipeline) = self.pipelines.get(&b.key) else {
                     continue;

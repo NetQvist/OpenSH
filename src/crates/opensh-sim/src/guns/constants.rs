@@ -71,6 +71,27 @@ pub const AIM_HEIGHT: f64 = 0.5;
 /// 1.4 m at 900 m). *Guess* (a layer's error of about a mil); the range error alone gives
 /// almost none on a flat trajectory.
 pub const AI_ELEVATION_ERROR: f64 = 0.0015;
+/// AI gunners find the range on a new target by the fall of shot: the first volley's
+/// bearing and elevation errors ([`AI_ELEVATION_ERROR`], the data's `Max error angle`) are
+/// this many times the settled ones, falling linearly to them over
+/// [`AI_RANGING_VOLLEYS`] volleys ([`ranging_factor`]). *Guess*, fitted to the observation
+/// (an agent playing the original stock game; `notes/observed/crew/repair.md`) of a stock
+/// merchant shelling a surfaced boat at 900 m: the first damage only after 3–6 minutes,
+/// then bursts every minute or two. Counted in volleys, so a gun that fires faster (the
+/// data's round time and `Max fire wait`) finds the range sooner. Surface guns only: light
+/// flak walks its tracer onto the target within a burst (*our choice*).
+pub const AI_RANGING_START: f64 = 10.0;
+/// Volleys at one target after which an AI gun's errors are settled ([`AI_RANGING_START`]).
+/// *Guess* (about 3½ minutes of the stock 4.7-inch merchant gun).
+pub const AI_RANGING_VOLLEYS: u32 = 40;
+
+/// The factor on an AI gun's bearing and elevation errors after `volleys` volleys at its
+/// current target: [`AI_RANGING_START`] at the first, falling linearly to 1 at
+/// [`AI_RANGING_VOLLEYS`].
+pub fn ranging_factor(volleys: u32) -> f64 {
+    let left = 1.0 - f64::from(volleys) / f64::from(AI_RANGING_VOLLEYS.max(1));
+    1.0 + (AI_RANGING_START - 1.0) * left.max(0.0)
+}
 
 /// The skill of the default `CrewRating` 3 ([`crate::asw::Skill::from_rating`]): the crew the fitted
 /// [`AI_ELEVATION_ERROR`] is for (the rating scales it in proportion to

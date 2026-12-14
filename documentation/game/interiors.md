@@ -34,3 +34,16 @@ along the view, sideways and up at `MoveSpeed` × 15 m/s (stock 1.5 m/s, GWX 0.7
 through open doorways but not through walls. Mouse drag looks round without limits but
 ±89° up and down, the wheel and Tab zoom as at the eye points. Shift+F2 again keeps the
 spot; F2 and back starts it afresh.
+
+Clickable objects (`Focusable3DObj` of a `.cam`): only the bridge's UZO so far
+(`opensh::bridge_pick`, `documentation/game/controls.md`): the unit loader keeps the
+clickable objects of the `.cam` beside every file of the boat and its equipment
+(`opensh_assets::Model::focusables`); `bridge_pick::station_of_command` maps a command to a
+station (`UZO camera` → UZO), and the boxes ride with the hull's pose. A boat with a drawn
+UZO but no clickable one in the data (OAE's own towers have no `.cam`; OAE's `Turm7c_3`
+targets a node its file lacks) gets the UZO's own bounds (`world::uzo_bounds`, the node the
+UZO eye sits on; *ours*). `tests/it/real_bridge_pick.rs` checks every boat of the three sets
+at three dates. The rooms' clickable
+objects (navigation and attack map, crew control, log, the cameras to the next room) are
+in the same form but not picked yet; the tower's `Watch officer` objects sit on mesh-less
+sockets and give no box.

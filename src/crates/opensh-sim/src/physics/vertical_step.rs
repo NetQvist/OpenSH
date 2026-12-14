@@ -197,7 +197,11 @@ fn ballast(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) {
             row.flood = (row.flood - DT * v::exhaust_rate(row.flood)).max(0.0);
         }
     } else {
-        let share = if row.crash {
+        // The vents a crash dive opened stay open when a depth order ends it (periscope
+        // depth ordered while she is still going under): the tanks go on filling at the
+        // crash dive's rate, so she does not hang bow-down at the surface on half-full
+        // tanks with the stern and screws up (*our choice*).
+        let share = if row.crash || row.crash_vents {
             1.0
         } else {
             dive::ORDINARY_FLOOD_SHARE
@@ -205,6 +209,9 @@ fn ballast(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) {
         row.flood = (row.flood
             + diving * share * DT * dive::flood_share(depth) / p.handling.flood_time)
             .min(1.0);
+    }
+    if surfacing || row.flood >= 1.0 {
+        row.crash_vents = false;
     }
     // The dive (negative) tank: full in a crash dive down to periscope depth, then back to
     // its trim; in an ordinary depth change full to go down, empty to come up, back to the
@@ -222,15 +229,27 @@ fn ballast(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) {
         // Surfacing blows the main tanks; the dive tank stays at its trim.
         dive::DIVE_TANK_TRIM
     } else {
-        // Flooded to push her down only in a dive ordered on the surface, and only to about
-        // periscope depth: deeper she goes on the planes alone.
+        // Flooded full to push her down only in a dive ordered on the surface: to about
+        // periscope depth when that is the order, only until the deck is under in a dive
+        // deeper than that. Otherwise descending under water it holds a small extra weight
+        // where the planes fall short of the steepest path ([`dive::descent_fill`]),
+        // trimmed back as she levels off.
         let tank = dive::dive_tank_target(to - keel, body.vertical_speed);
         let reach =
             p.depths.periscope.max(p.depths.datum() + p.tower_height()) + dive::DIVE_TANK_BAND;
-        if !row.surface_dive || keel >= reach {
-            tank.min(dive::DIVE_TANK_TRIM)
-        } else {
+        let getting_under = depth < v::AWASH_DEPTH || to < reach;
+        if row.surface_dive && keel < reach && getting_under {
             tank
+        } else {
+            // The planes' shortfall by their flow alone (damaged planes are not made up
+            // for); the chief needs his control-room crew, and a depth change of more than
+            // the depth-reached band (a boat at her depth stays on her trim).
+            let fill = if to - keel > model::DEPTH_REACHED {
+                dive::descent_fill(v::path_limits(plane_flow, 1.0).0)
+            } else {
+                dive::DIVE_TANK_TRIM
+            };
+            tank.min(dive::DIVE_TANK_TRIM + (fill - dive::DIVE_TANK_TRIM) * diving.min(1.0))
         }
     };
     row.negative = if tank > row.negative {
@@ -289,8 +308,16 @@ fn trim(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) -> Trim {
     let inertia = p.handling.yaw_inertia.max(1.0);
     // Surfacing he aims to bring the deck out ([`vertical::AWASH_DEPTH`] above the
     // surfaced trim); a crash dive is levelled off harder.
-    let aim = if surfacing { -v::AWASH_DEPTH } else { target };
-    let brake = if row.crash {
+    let levelling = crash_levelling(s, row);
+    let aim = if levelling {
+        p.depths
+            .reference_depth(row.planes_target.clamp(p.depths.surface, p.depths.max))
+    } else if surfacing {
+        -v::AWASH_DEPTH
+    } else {
+        target
+    };
+    let brake = if row.crash || levelling {
         v::CRASH_BRAKE_SHARE
     } else {
         v::BRAKE_SHARE
@@ -357,6 +384,12 @@ fn trim(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) -> Trim {
     }
 }
 
+/// A depth order has ended a crash dive but not yet reached the planes: the planesmen
+/// still level her off for the crash dive's depth (`Row::planes_target`).
+fn crash_levelling(s: &Phase, row: &Row) -> bool {
+    row.crash_hold && !row.crash && s.holding
+}
+
 /// The planes, the path angle and the hull's pitch.
 fn planes(s: &Phase, t: &Trim, row: &mut Row, body: &mut Body, hurt: &Hurt) {
     use vertical as v;
@@ -391,7 +424,9 @@ fn planes(s: &Phase, t: &Trim, row: &mut Row, body: &mut Body, hurt: &Hurt) {
     }
     // The bow's reference depth: out of the water once above the awash depth.
     let bow_out = depth - body.pitch.sin() * 0.5 * ship.hull.length < v::AWASH_DEPTH;
-    let wanted_pitch = if surfacing && row.blowing {
+    let wanted_pitch = if crash_levelling(s, row) {
+        v::wanted_pitch(wanted, drift, body.speed, (down, up))
+    } else if surfacing && row.blowing {
         // Blowing ballast she comes up at the full angle, the bow breaking first, then
         // levels (the owner, 2026-12-13, screenshots: about 15° bow-up from 60 m to the
         // surface, level within about 7 s of the bow breaking).
@@ -449,11 +484,19 @@ fn planes(s: &Phase, t: &Trim, row: &mut Row, body: &mut Body, hurt: &Hurt) {
     ];
     let set = dive::deflection(row.planes, flows, row.bow_out);
     let mut path_target = if set >= 0.0 { set * up } else { set * down };
-    // A new order ends the crash dive; until it reaches the planes (`holding`) they stay
-    // where the crash dive left them and so does her path: the observed boat ordered to
-    // periscope depth at 58 m went on down 7 m and turned only after about 15 s
+    // A new order ends the crash dive; until it reaches the planes (`holding`) the
+    // planesmen go on levelling her off for the crash dive's depth: the observed boat
+    // ordered to periscope depth at 58 m (1.0 m/s, levelling off) went on down 7 m, easing
+    // (62, 64, 65 m every 5 s), and turned only after about 15 s
     // (`notes/observed/handling/diving.md`).
-    if row.crash_hold && (row.crash || !holding) {
+    if row.crash_hold && !row.crash && holding {
+        // The order that ended the crash dive has not reached the planes: she follows the
+        // crash dive's helmsman (its rate capped at `vertical::MAX_DEPTH_RATE`), not the
+        // full path her hard-over planes would give a fast boat (a XXI at 17 kn: 2.7 m/s,
+        // 15 m past a depth ordered during the dive), nor the path frozen at the order
+        // (that sank 10 m past it).
+        path_target = wanted_pitch;
+    } else if row.crash_hold && (row.crash || !holding) {
         // Hard over, she still goes down no faster than the observed crash dives (about
         // 1.2 m/s; `vertical::MAX_DEPTH_RATE`): the flooded tanks already carry her; and
         // as the planes come back she answers the helmsman, easing in to the crash depth,
@@ -469,9 +512,14 @@ fn planes(s: &Phase, t: &Trim, row: &mut Row, body: &mut Body, hurt: &Hurt) {
     }
     row.path = v::pitch_step(row.path, path_target, pitching, dive::PATH_TAU, DT);
     // Near the surface she pitches about her stern: the bow goes down no further than
-    // keeps the screws' hub in the water (the owner, 2026-12-13: the stern never rears out
+    // keeps the screws under, in a seaway under the troughs (the owner, 2026-12-13: the stern never rears out
     // while the bow is still up; from flank only the tips break the surface for a moment).
-    let stern_cap = v::stern_pitch_cap(depth, p.screws);
+    let mut stern_cap = v::stern_pitch_cap(depth, p.screws, hurt.sea.0);
+    // Hanging at the awash depth on her last reserve the waterplane keeps the hull within
+    // the afloat angle, though the path may dip under for a moment ([`v::afloat`]).
+    if v::afloat(depth, row.flood, surfacing) {
+        stern_cap = stern_cap.min(v::afloat_pitch(row.flood));
+    }
     body.pitch = v::pitch_step(
         body.pitch,
         v::hull_pitch(row.path, row.crash, surfacing && row.blowing).max(-stern_cap),

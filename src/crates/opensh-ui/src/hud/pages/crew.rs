@@ -253,13 +253,26 @@ impl Crew {
                 continue;
             };
             let m = &crew.compartments[mi];
-            // The seats take the leaders (officers first: the figure sheet's officer
-            // looks), the small places the rest up to the box's capacity less the seats
-            // (observed: a leader seat or the officers' posts and small places).
+            // The seats take the officers (without `officers`: the officer looks first,
+            // then anyone), the small places the rest up to the box's capacity less the
+            // seats (observed: a leader seat or the officers' posts and small places).
             let mut order: Vec<usize> = (0..m.crew.len()).collect();
-            order.sort_by_key(|&k| !is_officer(m.crew[k]));
-            let seated = order.len().min(c.seats.len());
-            for (&seat, &k) in c.seats.iter().zip(&order) {
+            let seats_him = |k: usize| match m.officers.get(k) {
+                Some(&o) => o,
+                None if m.officers.is_empty() => is_officer(m.crew[k]),
+                None => false,
+            };
+            order.sort_by_key(|&k| !seats_him(k));
+            // Only officers sit in the seats; a room without one shows the empty seat
+            // (observed: the working rooms' leader seats empty, the petty officers among
+            // the figures).
+            let seated = if m.officers.is_empty() {
+                order.len()
+            } else {
+                order.iter().take_while(|&&k| seats_him(k)).count()
+            }
+            .min(c.seats.len());
+            for (&seat, &k) in c.seats.iter().zip(&order[..seated]) {
                 out.push(Slot {
                     item: seat,
                     compartment: mi,
@@ -616,7 +629,13 @@ impl Crew {
             state.set_canvas_rect(slot.item, slot.rect);
         }
         if let Some(i) = self.info {
-            state.set_text(i, format!("{}|{}", crew.date, crew.boat));
+            // At sea the boat line alone (observed `U-99 TypeVIIC`, no date).
+            let text = if at_sea {
+                crew.boat.clone()
+            } else {
+                format!("{}|{}", crew.date, crew.boat)
+            };
+            state.set_text(i, text);
         }
         if let Some(h) = self.hull {
             let pct = format!("{:.0}", crew.hull_integrity.clamp(0.0, 1.0) * 100.0);

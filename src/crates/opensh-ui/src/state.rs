@@ -149,6 +149,8 @@ pub struct UiState {
     pub focus: Option<ItemId>,
     selected: HashSet<ItemId>,
     disabled: HashSet<ItemId>,
+    /// Items shown highlighted without the pointer on them ([`UiState::set_lit`]).
+    lit: HashSet<ItemId>,
     hidden: HashSet<ItemId>,
     values: HashMap<ItemId, usize>,
     texts: HashMap<ItemId, String>,
@@ -175,12 +177,22 @@ impl UiState {
     pub fn interaction(&self, id: ItemId) -> Interaction {
         if self.disabled.contains(&id) {
             Interaction::Disabled
-        } else if self.hovered == Some(id) || self.pressed == Some(id) {
+        } else if self.hovered == Some(id) || self.pressed == Some(id) || self.lit.contains(&id) {
             Interaction::Highlighted
         } else if self.selected.contains(&id) {
             Interaction::Selected
         } else {
             Interaction::Normal
+        }
+    }
+
+    /// Shows an item highlighted (a button's `Mat 3`) whether or not the pointer is on it:
+    /// a state the game lights, such as the optics card's accepted tick.
+    pub fn set_lit(&mut self, id: ItemId, on: bool) {
+        if on {
+            self.lit.insert(id);
+        } else {
+            self.lit.remove(&id);
         }
     }
 

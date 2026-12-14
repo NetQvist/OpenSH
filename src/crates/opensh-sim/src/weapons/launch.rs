@@ -136,7 +136,7 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
 
 /// The boat's keel is below its `TorpLaunchMaxDepth` (`SubmarineParams::depths`): no
 /// torpedo leaves and no tube door opens.
-pub(super) fn too_deep_to_launch(state: &SimState, unit: UnitId) -> bool {
+pub(crate) fn too_deep_to_launch(state: &SimState, unit: UnitId) -> bool {
     let body = state.bodies[unit.index()];
     matches!(
         &state.classes[state.units[unit.index()].class.0 as usize].params,
@@ -156,8 +156,9 @@ pub(super) fn refuse_too_deep(state: &SimState, unit: UnitId, events: &mut Vec<S
     });
 }
 
-/// Orders a tube's outer door open or shut ([`Door`]); a tube being reloaded stays shut,
-/// and below the launch depth an open order is refused ([`refuse_too_deep`]).
+/// Orders a tube's outer door open or shut ([`Door`]); only a loaded tube opens (an empty
+/// tube or one being reloaded or unloaded stays shut: the owner, 2026-12-13), and below
+/// the launch depth an open order is refused ([`refuse_too_deep`]).
 pub(crate) fn order_door(
     state: &mut SimState,
     unit: UnitId,
@@ -172,8 +173,26 @@ pub(crate) fn order_door(
     if let Some(Some(l)) = state.weapons.launchers.get_mut(unit.index())
         && let Some(t) = l.tubes.get_mut(usize::from(tube))
     {
-        t.door.open = open && t.reloading.is_none();
+        t.door.open = open && t.loaded.is_some() && t.reloading.is_none();
     }
+}
+
+/// Orders a loaded tube's door open for a coming shot and returns the ticks until it is
+/// fully open (0: open already, or the tube is empty: the shot will be ignored anyway).
+/// The TDC times its shots with it so each torpedo leaves along a solution of its own
+/// moment ([`Door`]).
+pub(crate) fn open_for_shot(state: &mut SimState, unit: UnitId, tube: u8) -> u64 {
+    let Some(Some(l)) = state.weapons.launchers.get_mut(unit.index()) else {
+        return 0;
+    };
+    let Some(t) = l.tubes.get_mut(usize::from(tube)) else {
+        return 0;
+    };
+    if t.loaded.is_none() || t.reloading.is_some() {
+        return 0;
+    }
+    t.door.open = true;
+    t.door.ticks_to_open()
 }
 
 /// One torpedo launch ([`fire`]).
@@ -196,9 +215,11 @@ pub struct Shot {
 }
 
 /// Launches a torpedo: if the tube is loaded and the boat is shallow enough (else the
-/// refusal "Too deep to launch torpedoes, sir!", [`refuse_too_deep`]), spawns a torpedo
-/// unit, decides its failures ([`launch_faults`]), emits
-/// [`SimEventKind::TorpedoFired`] and returns it.
+/// refusal "Too deep to launch torpedoes, sir!", [`refuse_too_deep`]) and its door is open,
+/// spawns a torpedo unit, decides its failures ([`launch_faults`]), emits
+/// [`SimEventKind::TorpedoFired`] and returns it; the door then shuts after
+/// [`EJECT_SECONDS`]. With the door not fully open the shot is kept on the tube, the door
+/// ordered open, and the torpedo leaves once it is ([`Door`]; `None` now).
 pub fn fire(
     state: &mut SimState,
     shooter: UnitId,
@@ -239,10 +260,19 @@ pub fn fire(
     };
     let (speed, range) = params.setting(speed_setting)?;
     let stern = t.stern;
-    launcher.tubes[tube as usize].loaded = None;
     let door = &mut launcher.tubes[tube as usize].door;
-    door.open = true;
+    if !door.is_open() {
+        // The door opens first; the shot waits for it (`flight::tick_launchers`).
+        tracing::debug!(?shooter, tube, "shot waits for the tube's door");
+        door.open = true;
+        door.shot = Some(*shot);
+        return None;
+    }
+    // The torpedo leaves; the door stays open while it does, then shuts.
+    door.open = false;
     door.hold = EJECT_SECONDS;
+    door.shot = None;
+    launcher.tubes[tube as usize].loaded = None;
     if launcher.auto_loading {
         launcher.start_reload(tube as usize, realistic_reload);
     }

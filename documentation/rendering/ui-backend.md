@@ -39,7 +39,11 @@ curve: the interface is neither lit nor exposed, and sits under the debug overla
   sprite cells never bleed. Footprint ≤ 1 texel per pixel: Catmull-Rom bicubic on level 0
   (16 fetches, clamped to the premultiplied range); larger: trilinear between the two
   levels around `log2(footprint)` (8 fetches). Edges get the pixel's exact area coverage of
-  the clipped destination, so fractional positions are anti-aliased.
+  the clipped destination, so fractional positions are anti-aliased. The magnifying
+  filter is a graphics option (`GraphicsSettings::ui_filter`: Catmull-Rom, edge-directed,
+  sharp bilinear; the `Screen` uniform's z) and unturned quads of a font atlas marked with
+  `Renderer::set_ui_texture_text` are mode 3, re-cut for crisp text when that option is on
+  (w): `ui-scaling.md`.
 - **Turned quads** (`UiCommand::Rotated`: HUD needles, bearing rings, knobs): drawn from
   the item's own texture, no rotated copy. The strip covers the turned destination's
   bounds (`ui2d::rotated_bounds`) cut by the screen and the clip; each pixel centre is

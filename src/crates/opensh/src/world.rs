@@ -21,7 +21,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use glam::{DVec2, DVec3, Mat4, Quat, Vec3, Vec4};
@@ -33,7 +33,9 @@ use opensh_assets::{AssetCache, Model, UnitOptions, load_unit};
 use opensh_render::import::SceneImporter;
 use opensh_render::primitives::cuboid;
 use opensh_render::sinking::{DebrisPiece, HullHalf};
-use opensh_render::{DrawInstance, MaterialDesc, PropDisc, Renderer, SceneDesc, UploadedScene};
+use opensh_render::{
+    DrawInstance, MaterialDesc, PropDisc, Renderer, SceneDesc, SceneUpload, UploadedScene,
+};
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::{UnitId, UnitKind};
 use opensh_vfs::Vfs;
@@ -44,6 +46,7 @@ use crate::view::ViewFrame;
 use opensh_sim::pose::{UnitPose, pose_point, pose_rotation};
 
 pub mod aerials;
+mod batch;
 pub mod crew;
 pub mod doors;
 pub mod fitted;
@@ -106,6 +109,9 @@ pub struct HullShape {
     pub watch: Option<Vec3>,
     /// The surfaced stations' eyes (bridge, deck gun, flak; [`crate::station_eye`]).
     pub stations: crate::station_eye::StationEyes,
+    /// Clickable objects that switch to a station (the tower's UZO;
+    /// [`crate::bridge_pick`]).
+    pub clicks: Vec<crate::bridge_pick::ClickBox>,
 }
 
 impl HullShape {
@@ -121,6 +127,7 @@ impl HullShape {
             uzo: None,
             watch: None,
             stations: Default::default(),
+            clicks: Vec::new(),
         }
     }
 
@@ -146,14 +153,21 @@ impl HullShape {
             uzo: uzo_eye(model).or_else(|| mount(&|n| n == "dmy_uzo")),
             watch: mount(&|n| n.starts_with("dmy") && n.contains("watch")),
             stations: crate::station_eye::StationEyes::of(model),
+            clicks: crate::bridge_pick::click_boxes(model),
         }
     }
 }
 
-/// Where the eye looks through the UZO: just above the top of the UZO's geometry (the
-/// drawn part of a node named `…uzo…`, not its shadow or reflection helpers) and a little
-/// aft of it, so the instrument itself stays out of view. *Our placement.*
+/// Where the eye looks through the UZO: just above the top of the UZO's geometry
+/// ([`uzo_bounds`]) and a little aft of it, so the instrument itself stays out of view.
+/// *Our placement.*
 fn uzo_eye(model: &Model) -> Option<Vec3> {
+    uzo_bounds(model).map(|(min, max)| Vec3::new(0.5 * (min.x + max.x), max.y + 0.1, max.z + 0.3))
+}
+
+/// The UZO's geometry bounds (model space): of the drawn node named `…uzo…` (not its
+/// shadow or reflection helpers) that reaches highest.
+pub fn uzo_bounds(model: &Model) -> Option<(Vec3, Vec3)> {
     model
         .nodes
         .iter()
@@ -164,7 +178,6 @@ fn uzo_eye(model: &Model) -> Option<Vec3> {
         })
         .filter_map(|(i, _)| model.subtree_bounds(i))
         .max_by(|a, b| a.1.y.total_cmp(&b.1.y))
-        .map(|(min, max)| Vec3::new(0.5 * (min.x + max.x), max.y + 0.1, max.z + 0.3))
 }
 
 /// A propeller of a model: its instances in the uploaded scene and the hub and shaft it
@@ -368,9 +381,12 @@ struct LoadedModel {
     crew: Arc<crew::CrewSockets>,
 }
 
-/// A loaded model before upload.
-struct BuiltModel {
-    scene: SceneDesc,
+/// A loaded model before upload: its scene as built (`SceneDesc`), or with the CPU half of
+/// the upload done on a worker (`SceneUpload`: mip chains, interleaved vertices;
+/// [`BuiltModel::prepared`]).
+#[derive(Debug)]
+struct BuiltModel<S = SceneDesc> {
+    scene: S,
     shape: HullShape,
     propellers: Vec<Propeller>,
     guns: Vec<guns::GunRig>,
@@ -568,6 +584,8 @@ pub struct World {
     weapon_names: HashMap<String, ModelHandle>,
     /// The model loader for models first seen during the mission (started on first use).
     loader: Option<loader::Loader>,
+    /// The loading screen's models building on workers ([`World::start_batch`]).
+    batch: Option<batch::Batch>,
     /// The debris library is on its way from the loader.
     debris_pending: bool,
     /// Scratch for [`World::release_far`]: slots with a unit near the focus.
@@ -748,21 +766,62 @@ fn build_weapon(model: &Model, label: &str, start: Instant) -> BuiltModel {
     }
 }
 
+impl<S> BuiltModel<S> {
+    /// The model with `scene` in place of its own.
+    fn with_scene<T>(self, scene: T) -> BuiltModel<T> {
+        BuiltModel {
+            scene,
+            shape: self.shape,
+            propellers: self.propellers,
+            guns: self.guns,
+            masts: self.masts,
+            surfaces: self.surfaces,
+            doors: self.doors,
+            aerials: self.aerials,
+            roles: self.roles,
+            sink: self.sink,
+            crew: self.crew,
+        }
+    }
+
+    /// The model with its uploaded scene.
+    fn into_loaded(self, scene: UploadedScene) -> LoadedModel {
+        LoadedModel {
+            scene,
+            shape: self.shape,
+            propellers: self.propellers,
+            guns: self.guns,
+            masts: self.masts,
+            surfaces: self.surfaces,
+            doors: self.doors,
+            aerials: self.aerials,
+            roles: self.roles,
+            sink: self.sink,
+            crew: self.crew,
+        }
+    }
+}
+
+impl BuiltModel {
+    /// Does the CPU half of the upload (mip chains, vertex interleaving) here, so a worker
+    /// thread can take it off the frame; [`upload_prepared`] does the GPU half.
+    fn prepared(mut self) -> Result<BuiltModel<SceneUpload>> {
+        let scene = std::mem::take(&mut self.scene);
+        Ok(self.with_scene(SceneUpload::prepare(scene)?))
+    }
+}
+
+/// Uploads a model prepared on a worker ([`BuiltModel::prepared`]) in one go.
+fn upload_prepared(renderer: &mut Renderer, mut m: BuiltModel<SceneUpload>) -> Result<LoadedModel> {
+    let (scene, _) = renderer.step_scene_upload(&mut m.scene, Duration::MAX)?;
+    let scene = scene.context("the scene upload did not finish")?;
+    Ok(m.into_loaded(scene))
+}
+
 /// Uploads a built model.
 fn upload(renderer: &mut Renderer, m: BuiltModel) -> Result<LoadedModel> {
-    Ok(LoadedModel {
-        scene: renderer.upload_scene(&m.scene)?,
-        shape: m.shape,
-        propellers: m.propellers,
-        guns: m.guns,
-        masts: m.masts,
-        surfaces: m.surfaces,
-        doors: m.doors,
-        aerials: m.aerials,
-        roles: m.roles,
-        sink: m.sink,
-        crew: m.crew,
-    })
+    let scene = renderer.upload_scene(&m.scene)?;
+    Ok(m.into_loaded(scene))
 }
 
 /// A unit model built on a worker thread, waiting for its upload ([`World::add_prepared`]).
@@ -882,6 +941,7 @@ impl World {
             units: Vec::new(),
             weapon_names: HashMap::new(),
             loader: None,
+            batch: None,
             debris_pending: false,
             keep: Vec::new(),
             torpedo_shape: HullShape::from_half_extents(TORPEDO_HALF),
@@ -1182,7 +1242,7 @@ impl World {
                 self.store(slot, &label, loaded);
                 continue;
             }
-            if u.kind == UnitKind::Ship && self.debris.is_none() {
+            if u.kind == UnitKind::Ship && self.debris.is_none() && !self.debris_pending {
                 self.load_debris(renderer, vfs);
             }
             let options = self.unit_options(u);
@@ -1211,23 +1271,101 @@ impl World {
             {
                 continue;
             }
-            let job = if u.kind == UnitKind::Torpedo {
-                loader::Job::Torpedo {
-                    slot,
-                    model: u.model.to_string(),
-                    class: u.class.to_string(),
-                }
-            } else {
-                if u.kind == UnitKind::Ship && self.debris.is_none() && !self.debris_pending {
-                    self.debris_pending = self.send(vfs, loader::Job::Debris);
-                }
-                loader::Job::Unit {
-                    slot,
-                    path: u.model.to_string(),
-                    fitted: self.fit_of(u).map(|f| f.links.clone()).unwrap_or_default(),
-                }
-            };
+            if u.kind == UnitKind::Ship {
+                self.prefetch_debris(vfs);
+            }
+            let job = self.job_for(u, slot);
             self.request(vfs, slot, job);
+        }
+    }
+
+    /// The build job of `unit`'s model in `slot`.
+    fn job_for(&self, unit: &UnitView, slot: ModelHandle) -> loader::Job {
+        if unit.kind == UnitKind::Torpedo {
+            loader::Job::Torpedo {
+                slot,
+                model: unit.model.to_string(),
+                class: unit.class.to_string(),
+            }
+        } else {
+            loader::Job::Unit {
+                slot,
+                path: unit.model.to_string(),
+                fitted: self
+                    .fit_of(unit)
+                    .map(|f| f.links.clone())
+                    .unwrap_or_default(),
+            }
+        }
+    }
+
+    /// Hands the debris library to the model loader (once): it builds in the background
+    /// and is uploaded when in (a sinking needs it, not the start).
+    fn prefetch_debris(&mut self, vfs: &Vfs) {
+        if self.debris.is_none() && !self.debris_pending {
+            self.debris_pending = self.send(vfs, loader::Job::Debris);
+        }
+    }
+
+    /// The loading screen's model build: every model of `units` not loaded yet (as
+    /// [`World::prepare`] would load them, slots assigned in the units' order) starts
+    /// building on worker threads ([`batch`]); [`World::step_batch`] uploads them. The
+    /// debris library goes to the model loader in the background. Once per world.
+    pub fn start_batch(&mut self, vfs: &Vfs, units: &[UnitView]) {
+        if self.batch.is_some() {
+            return;
+        }
+        let (mut slots, mut jobs) = (Vec::new(), Vec::new());
+        for u in units {
+            let Some(slot) = self.resolve(u) else {
+                continue;
+            };
+            if self.is_prepared(u) || !matches!(self.slots[slot.index()].state, SlotState::Unloaded)
+            {
+                continue;
+            }
+            if u.kind == UnitKind::Ship {
+                self.prefetch_debris(vfs);
+            }
+            jobs.push(self.job_for(u, slot));
+            slots.push(slot);
+            self.slots[slot.index()].state = SlotState::Pending;
+        }
+        self.batch = Some(batch::Batch::start(
+            vfs.roots().to_vec(),
+            self.options.clone(),
+            slots,
+            jobs,
+        ));
+    }
+
+    /// Uploads the models [`World::start_batch`] built, in order, for about `budget`; also
+    /// takes what the model loader finished (the debris library). `false` once every model
+    /// of the batch is in (or there is none).
+    pub fn step_batch(&mut self, renderer: &mut Renderer, budget: Duration) -> bool {
+        self.take_loaded(renderer);
+        let Some(mut b) = self.batch.take() else {
+            return false;
+        };
+        let more = b.step(self, renderer, budget);
+        // Kept (finished) so a second start does nothing.
+        self.batch = Some(b);
+        more
+    }
+
+    /// Stores a model the batch built, unless the slot was loaded meanwhile (then the
+    /// upload goes).
+    fn store_built(
+        &mut self,
+        renderer: &mut Renderer,
+        slot: ModelHandle,
+        label: &str,
+        loaded: Result<LoadedModel>,
+    ) {
+        if matches!(self.slots[slot.index()].state, SlotState::Pending) {
+            self.store(slot, label, loaded);
+        } else if let Ok(m) = loaded {
+            renderer.release_scene(m.scene);
         }
     }
 
@@ -1260,7 +1398,7 @@ impl World {
             Ok(Some(loader::Done::Model { slot, label, built })) => {
                 // Loaded meanwhile on the loading screen: keep that one.
                 if matches!(self.slots[slot.index()].state, SlotState::Pending) {
-                    let loaded = built.and_then(|m| upload(renderer, *m));
+                    let loaded = built.and_then(|m| upload_prepared(renderer, *m));
                     self.store(slot, &label, loaded);
                 }
             }
@@ -1272,12 +1410,13 @@ impl World {
                 self.debris_pending = false;
                 if self.debris.is_none() {
                     let scenes: Vec<UploadedScene> = scenes
-                        .iter()
-                        .filter_map(|s| {
+                        .into_iter()
+                        .filter_map(|mut s| {
                             renderer
-                                .upload_scene(s)
+                                .step_scene_upload(&mut s, Duration::MAX)
                                 .inspect_err(|e| tracing::warn!("debris upload failed: {e}"))
                                 .ok()
+                                .and_then(|(scene, _)| scene)
                         })
                         .collect();
                     tracing::info!(
@@ -1464,6 +1603,9 @@ impl World {
 
     /// Frees everything this world uploaded (a mission ends).
     pub fn release(self, renderer: &mut Renderer) {
+        if let Some(b) = self.batch {
+            b.cancel(renderer);
+        }
         for s in self.slots {
             if let SlotState::Ready(m) = s.state {
                 renderer.release_scene(m.scene);

@@ -29,7 +29,7 @@ impl Game {
         self.run_script();
         drop(perf);
         if self.memory.tick(|| renderer.gpu_memory()) {
-            crate::memory::log_gpu_allocations(renderer.gpu_allocations());
+            self.log_memory_details(renderer);
         }
         let now = Instant::now();
         let dt = self.last_frame.map(|t| (now - t).as_secs_f32().min(0.25));
@@ -85,6 +85,7 @@ impl Game {
         {
             crate::game_hud::aim_camera(&mut frame.camera, a.rect, w, h);
         }
+        self.update_hover(&poses, &frame);
         if let Some(sound) = sound {
             self.update_sound(sound, &snap, &poses, &frame, time, dt);
         }
@@ -116,6 +117,9 @@ impl Game {
             crate::periscope::scene_blur(&self.view, &s, size.height as f32)
         });
         renderer.set_scene_blur(blur);
+        // An open map's opaque full-screen image hides the 3D view: only the interface is
+        // drawn (the world, sea and effects still advance; `documentation/rendering/frame.md`).
+        renderer.set_world_hidden(self.hud.ghud.is_some() && self.map.covers_view(w, h));
         let input = SceneInput {
             snap: &snap,
             poses: &poses,
@@ -168,6 +172,7 @@ impl Game {
     /// (`World::mast_head`).
     fn place_periscope_eye(&mut self, snap: &Snapshot) {
         if let Some(p) = &snap.player {
+            self.view.stabilize = !p.realism.no_stabilize_view;
             self.view.periscope_height = crate::session::periscope_camera_height(p, self.view.mode);
             // The optic looks from its scope's drawn head (`World::mast_head`).
             let scope = crate::session::periscope_scope(self.view.mode);
@@ -176,6 +181,21 @@ impl Game {
                 .get(p.id.index())
                 .and_then(|u| self.scene.world.mast_head(u, scope))
                 .map(|h| h.as_dvec3());
+        }
+    }
+
+    /// Logs the memory now (`label`) with the details behind it
+    /// (`documentation/architecture.md`, "Memory").
+    pub(super) fn log_memory(&self, renderer: &Renderer, label: &str) {
+        crate::memory::log_report(label, renderer.gpu_memory());
+        self.log_memory_details(renderer);
+    }
+
+    /// The largest GPU allocations (debug) and the interface textures (trace).
+    fn log_memory_details(&self, renderer: &Renderer) {
+        crate::memory::log_gpu_allocations(renderer.gpu_allocations());
+        if let Some(g) = &self.hud.ghud {
+            crate::memory::log_hud_textures(|| g.texture_list());
         }
     }
 
@@ -206,7 +226,8 @@ impl Game {
         })
     }
 
-    /// The sound of the frame, heard from the camera (inside the hull at a station screen).
+    /// The sound of the frame, heard from the camera (inside the hull at a station screen,
+    /// a 2D page or in a room: [`heard_inside`]).
     fn update_sound(
         &self,
         sound: &mut GameAudio,
@@ -217,8 +238,11 @@ impl Game {
         dt: Option<f32>,
     ) {
         let _perf = crate::perf::scope(crate::perf::Stage::Audio);
-        // Station screens put the listener inside the hull.
-        let station = self.map.is_open() || self.crew.open || self.attack.book.open;
+        let station = heard_inside(
+            self.map.is_open() || self.crew.open || self.attack.book.open,
+            self.hud.page,
+            self.scene.interiors.place(),
+        );
         let audio = AudioFrame {
             snapshot: snap,
             poses,
@@ -233,6 +257,15 @@ impl Game {
     }
 }
 
+/// Whether the frame is heard inside the hull ([`ViewMode::vantage`]'s `station_open`):
+/// a station screen (`screen`: maps, crew screen, recognition manual), a 2D page (`page`:
+/// the mission orders, i.e. the briefing, the captain's log, the radio messages) or one of
+/// the boat's rooms (`room`: command room, radio room, the room's free camera). Inside,
+/// the beds are the data's interior ambience only: no outside wind, rain or sea.
+fn heard_inside(screen: bool, page: Option<Station>, room: Option<crate::interior::Place>) -> bool {
+    screen || page.is_some() || room.is_some()
+}
+
 /// The frame `desc` again, offscreen (one extra render), written as a PNG (the Print
 /// Screen key).
 fn save_screenshot(renderer: &mut Renderer, desc: &FrameDesc<'_>, w: u32, h: u32) {
@@ -245,5 +278,76 @@ fn save_screenshot(renderer: &mut Renderer, desc: &FrameDesc<'_>, w: u32, h: u32
             }
         }
         Err(e) => tracing::warn!("screenshot: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interior::Place;
+    use opensh_gamesound::sound_map;
+    use opensh_gamesound::unit_sounds::Listening;
+
+    const MODES: [ViewMode; 9] = [
+        ViewMode::External,
+        ViewMode::Bridge,
+        ViewMode::Periscope,
+        ViewMode::ObsPeriscope,
+        ViewMode::Uzo,
+        ViewMode::DeckGun,
+        ViewMode::Flak,
+        ViewMode::Free,
+        ViewMode::Ship,
+    ];
+
+    /// The beds heard with camera `mode` in a storm (wind 20 m/s, heavy rain).
+    fn beds(mode: ViewMode, inside: bool) -> Vec<&'static str> {
+        let listening = sound_map::listening(mode.vantage(inside), 5.0);
+        sound_map::beds(listening, 20.0, 2)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    #[test]
+    fn rooms_and_pages_are_heard_inside_the_hull() {
+        let inside = [
+            heard_inside(false, None, Some(Place::CommandRoom)),
+            heard_inside(false, None, Some(Place::CommandFree)),
+            heard_inside(false, None, Some(Place::RadioRoom)),
+            heard_inside(false, Some(Station::MissionOrders), None),
+            heard_inside(false, Some(Station::RadioMessages), None),
+            heard_inside(false, Some(Station::CaptainsLog), None),
+            heard_inside(true, None, None),
+        ];
+        assert!(inside.iter().all(|&i| i));
+        // The camera behind a room or page (whatever it was) does not matter.
+        for mode in MODES {
+            assert_eq!(
+                sound_map::listening(mode.vantage(true), 5.0),
+                Listening::Interior,
+                "{mode:?}"
+            );
+        }
+        // Nothing open: the camera's own place (the bridge is on deck).
+        assert!(!heard_inside(false, None, None));
+        assert_eq!(
+            sound_map::listening(ViewMode::Bridge.vantage(false), 5.0),
+            Listening::Deck
+        );
+    }
+
+    #[test]
+    fn the_briefing_and_the_rooms_play_no_weather_beds() {
+        for mode in MODES {
+            let briefing = heard_inside(false, Some(Station::MissionOrders), None);
+            let room = heard_inside(false, None, Some(Place::RadioRoom));
+            for inside in [briefing, room] {
+                assert_eq!(beds(mode, inside), ["Ambient.Interior"], "{mode:?}");
+            }
+        }
+        // On the bridge the storm is heard.
+        let deck = beds(ViewMode::Bridge, false);
+        assert!(deck.contains(&"Ambient.Wind") && deck.contains(&"Ambient.RainLocal"));
     }
 }

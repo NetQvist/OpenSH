@@ -15,7 +15,7 @@ use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::state::ClassParams;
 use opensh_sim::tdc::notepad::{self, Fix, reticle};
 use opensh_sim::tdc::{Pistol, TdcCommand, solve};
-use opensh_sim::weapons::{KNOT, SubmarineFit, load_torpedo_classes};
+use opensh_sim::weapons::{KNOT, SubmarineFit, WeaponsCommand, load_torpedo_classes};
 use opensh_sim::{
     Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitId, UnitKind, step,
 };
@@ -181,10 +181,23 @@ fn manual_attack(base: &SimState, seed: u64, errors: Errors) -> Attack {
             tdc(boat, TdcCommand::Depth(4.0)),
             tdc(boat, TdcCommand::Pistol(Pistol::Impact)),
             tdc(boat, TdcCommand::Tube(0)),
+            // Open the tube's door while the data goes in (`Q`), so the shot leaves on the
+            // fire order with the solution of that moment.
+            Order {
+                unit: boat,
+                command: Command::Weapons(WeaponsCommand::TubeDoor {
+                    tube: 0,
+                    open: true,
+                }),
+            },
         ],
         &mut events,
     );
     run_for(&mut state, 9.0, &mut events);
+    assert!(
+        state.weapons.tubes(boat)[0].door >= 1.0,
+        "tube 0's door is open before the shot"
+    );
     let from = events.len();
     step(&mut state, &[tdc(boat, TdcCommand::Fire)], &mut events);
     let fired = events[from..]

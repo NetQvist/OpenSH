@@ -68,6 +68,9 @@ struct Wakes {
     // Per patch: [0] centre (x, z), unit long axis (x, z); [1] half length, half width,
     // kind (0 waterline, 1 boil, 2 oil), strength.
     patches: array<vec4<f32>, 48>,
+    // Per wake (two per vec4): the bow's world coordinates along and across its heading,
+    // reduced modulo wake::FLOW_PERIOD (m): the hull's foam breakup is anchored to the world.
+    flow: array<vec4<f32>, 16>,
 };
 @group(1) @binding(4) var<uniform> wakes: Wakes;
 // Foam pattern for wakes: the frames of the data's foam animation (or one procedural
@@ -126,6 +129,19 @@ const REFLECTION_STEPS: u32 = 8u;
 const AERIAL_STEPS: u32 = 8u;
 // Cap of the glint radiance (half-float target).
 const GLINT_MAX: f32 = 30000.0;
+// The sun glint's soft upper limit, relative to the luminance of the sky just above the
+// horizon, and a broad, faint second lobe (its extra roughness alpha^2 and weight): *our fit*
+// to the daylight comparison with the original (notes/observed/presentation/daylight.md): its
+// glitter is a wide, soft silver sheen, never clipped (peak about 206, 208, 206 against a
+// 171-185 horizon), still there with the sun at 50-57 degrees; ours was a clipped white
+// column at a low sun and nothing at mid-day.
+const GLINT_OVER_HORIZON: f32 = 2.0;
+const GLINT_BROAD_A2: f32 = 0.03;
+const GLINT_BROAD_WEIGHT: f32 = 0.35;
+// Share of the capped glint's colour taken by its brightness alone: the original's glitter is
+// silver even with a warm low sun (the stock tables' `SunReflectColor` is a grey at 15
+// degrees and above).
+const GLINT_NEUTRAL: f32 = 0.5;
 // Wakes: foam pattern tile (m), white of wake foam, light scattered by bubbly (aerated)
 // water under it.
 const WAKE_FOAM_TILE: f32 = 9.0;
@@ -161,9 +177,6 @@ const REFLECTION_FLATTEN: f32 = 0.5;
 // Half-angle of the reflected rays' cone per unit of the glint roughness alpha (sqrt 2:
 // slope s.d. alpha / sqrt 2, doubled by the reflection).
 const REFLECTION_CONE: f32 = 1.41421356;
-// e-folding distance (m) of the sea's fade into the horizon colour; fitted to the
-// original's gradual blend (half way at about 5 km).
-const SEA_HAZE_DISTANCE: f32 = 15000.0;
 // tan of the Kelvin wedge half-angle, asin(1/3) = 19.47°: 1 / (2 sqrt 2).
 const KELVIN_TAN: f32 = 0.35355339;
 
@@ -268,14 +281,17 @@ fn fresnel_water(cos_theta: f32) -> f32 {
 // grazing with the look's exponent (Schlick's form; the defaults are water's), averaged
 // over the slopes the pixel does not resolve (variance `var_v` along the view): the
 // exponent of the fit of Bruneton, Neyret and Holzschuch 2010 (eq. 15, the look's
-// exponent for their 5) widens the rise towards grazing on rough water. Their overall
-// damping factor is left out: with it the sea at grazing angles (bridge views) came out
-// much darker than the original's.
+// exponent for their 5) widens the rise towards grazing on rough water, and their damping
+// 1 / (1 + 22.7 sigma^1.5) lowers it where the pixel holds many unresolved slopes (facets
+// turned away from the eye or hidden behind crests): the far sea reflects about 0.6 of the
+// sky, the near, resolved water keeps the look's full rise. Without it the far sea was the
+// horizon's colour and the horizon vanished (the original keeps the sea dark teal up to a
+// crisp horizon line: tools' daylight comparison, notes/observed/presentation/daylight.md).
 fn fresnel_look(cos_theta: f32, var_v: f32) -> f32 {
     let f = ocean.look[2];
     let sigma = sqrt(max(var_v, 0.0));
     let grazing = pow(1.0 - clamp(cos_theta, 0.0, 1.0), f.z * exp(-2.69 * sigma));
-    return f.x + (f.y - f.x) * grazing;
+    return f.x + (f.y - f.x) * grazing / (1.0 + 60.0 * sigma * sqrt(sigma));
 }
 
 // Sky radiance along `dir` (upwards) seen from the sea surface, the cloud deck averaged
@@ -419,12 +435,27 @@ fn wake_value_noise(q: vec2<f32>) -> f32 {
     return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
 }
 
-// Streaks of wake foam at world point `w` (x, z): stretched along the hull's heading `fwd`
-// (cells about 7 m long, 1.6 m across, and a finer octave), world-anchored so the foam stays
-// with the water. 0 … 1, mean 0.5.
-fn wake_streaks(w: vec2<f32>, fwd: vec2<f32>) -> f32 {
-    let side = vec2<f32>(-fwd.y, fwd.x);
-    return wake_streaks_at(vec2<f32>(dot(w, fwd), dot(w, side)));
+// Value noise repeating every `period` cells (the hull's breakup in its flow frame: whole
+// periods per wake::FLOW_PERIOD, so the CPU's reduced world offset does not move it).
+fn wake_tiled_noise(q: vec2<f32>, period: vec2<i32>) -> f32 {
+    let i = vec2<i32>(floor(q));
+    let f = fract(q);
+    let s = f * f * (3.0 - 2.0 * f);
+    let i0 = ((i % period) + period) % period;
+    let i1 = (i0 + vec2<i32>(1)) % period;
+    let a = hash(i0);
+    let b = hash(vec2<i32>(i1.x, i0.y));
+    let c = hash(vec2<i32>(i0.x, i1.y));
+    let d = hash(i1);
+    return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
+}
+
+// Streaks of wake foam at `q` = (along, across) in the hull's world-anchored flow frame
+// (metres; cells about 7 m long, 1.6 m across, and a finer octave), so the foam stays with
+// the water; repeating every wake::FLOW_PERIOD (910 m along, 168 m across). 0 … 1, mean 0.5.
+fn wake_flow_streaks(q: vec2<f32>) -> f32 {
+    return 0.65 * wake_tiled_noise(q * vec2<f32>(1.0 / 7.0, 1.0 / 1.6), vec2<i32>(130, 105))
+        + 0.35 * wake_tiled_noise(q * vec2<f32>(1.0 / 2.5, 1.0 / 0.6) + vec2<f32>(17.3, 5.1), vec2<i32>(364, 280));
 }
 
 // The streak noise at `q` = (along, across) in metres.
@@ -483,10 +514,12 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         // scales (patches, streaks along the flow, fine streaks), thinning with the distance
         // from the hull; little at slow speed, the full pattern at flank. Nothing ahead of
         // the stem.
-        let wpos = p + frame.camera_pos.xz;
-        let flow = vec2<f32>(dot(wpos, fwd), dot(wpos, side));
-        let streak = wake_streaks_at(flow);
-        let large = wake_value_noise(flow * vec2<f32>(1.0 / 26.0, 1.0 / 7.0) + vec2<f32>(3.7, 11.2));
+        // (The flow frame: along the heading and across from the bow, plus the bow's world
+        // coordinates in it reduced by the pattern's period on the CPU, wake::flow_offset.)
+        let fo = wakes.flow[w / 2u];
+        let flow = vec2<f32>(-x, y) + select(fo.xy, fo.zw, (w & 1u) == 1u);
+        let streak = wake_flow_streaks(flow);
+        let large = wake_tiled_noise(flow * vec2<f32>(1.0 / 26.0, 1.0 / 7.0) + vec2<f32>(3.7, 11.2), vec2<i32>(35, 24));
         if c.z > 0.0 && xh > -0.02 * hull_len && xh < 1.3 * hull_len {
             let ay = abs(yh);
             let xp = max(xh, 0.0);
@@ -755,10 +788,22 @@ fn fire_glint(pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, a2: f32, n_dot_v: f32)
 }
 
 // The surface seen from under water along `ray` (unit, from the camera) at `dist` metres:
-// inside Snell's window the sky and sun refracted through the waves (radiance gains n² on
-// entering the water), outside it total internal reflection of the water below; then the
-// water between the camera and the surface.
+// inside Snell's window the sky and sun refracted through the waves, outside it total
+// internal reflection of the water below; then the water between the camera and the
+// surface (documentation/rendering/under-water.md, "The surface from below").
 const UNDERSIDE_FLATTEN: f32 = 0.5;
+// Brightness of the window's sky and sun against the water (the radiance gain n² on
+// entering the water, 1.8, made the window a blown-out white disc over a black rim looking
+// up from the boat's depth; the original shows the surface overhead about as bright as the
+// deep water, brighter towards the sun; fitted).
+const UNDERSIDE_WINDOW_GAIN: f32 = 0.4;
+// Height (sine) over which the window's sky fades in from its rim: the waves and the
+// water blur the edge into a soft band (a hard ring of near-horizon sky before; fitted).
+const UNDERSIDE_RIM_SOFT: f32 = 0.35;
+// The sun's spot through the window: widened by the water's forward scattering (slope
+// variance added) and bounded (the renderer's units; the noon sun's irradiance is about 3).
+const UNDERSIDE_SUN_SPREAD: f32 = 0.01;
+const UNDERSIDE_SUN_MAX: f32 = 4.0;
 
 fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresolved: f32) -> vec3<f32> {
     let t_x = vec3<f32>(1.0 + der.z, der.x, disp.w);
@@ -774,7 +819,7 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
     }
     var r = reflect(ray, n);
     r = normalize(vec3<f32>(r.x, min(r.y, -0.02), r.z));
-    let below = water_inscatter(r, 1e5, 0.0);
+    let below = water_glow(r);
     let t = refract(ray, n, WATER_IOR);
     var color = below;
     if dot(t, t) > 1e-6 {
@@ -783,9 +828,15 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
         let a2 = clamp(unresolved + ocean.micro.x + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
         let sky = sky_radiance(normalize(vec3<f32>(tt.x, max(tt.y, 0.0), tt.z)), REFLECTION_CONE * sqrt(a2));
         let l = frame.sun_dir.xyz;
-        let lobe = exp(-max(1.0 - dot(tt, l), 0.0) / a2) / (TAU * a2);
-        let sun = min(frame.sun_color.rgb * lobe, vec3<f32>(GLINT_MAX));
-        color = (1.0 - f) * WATER_IOR * WATER_IOR * (sky + sun) + f * below;
+        let a2s = a2 + UNDERSIDE_SUN_SPREAD;
+        let lobe = exp(-max(1.0 - dot(tt, l), 0.0) / a2s) / (TAU * a2s);
+        let sun_raw = frame.sun_color.rgb * lobe;
+        let sun = sun_raw * min(1.0, UNDERSIDE_SUN_MAX / max(max(sun_raw.x, sun_raw.y), max(sun_raw.z, 1e-6)));
+        // The window's light has come down through the water like all daylight (it fades
+        // into the water's colour with the distance, blue-green first), and its rim is soft.
+        let rim = smoothstep(0.0, UNDERSIDE_RIM_SOFT, tt.y);
+        let window = (1.0 - f) * rim * UNDERSIDE_WINDOW_GAIN * (sky + sun) * water_light(dist);
+        color = window + (1.0 - (1.0 - f) * rim) * below;
     }
     return water_fog(color, ray, dist);
 }
@@ -915,8 +966,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         wake.aerated *= 1.0 - sea_patch.oil;
     }
 
-    // Raindrop rings near the camera.
-    let ripples = wx_rain_ripples(frame.camera_pos.xz + in.rel.xz, length(in.rel));
+    // Raindrop rings near the camera (anchored to the world, frame.anchor.zw).
+    let ripples = wx_rain_ripples(frame.camera_pos.xz + in.rel.xz + frame.anchor.zw, length(in.rel));
     der.x += ripples.x;
     der.y += ripples.y;
 
@@ -990,13 +1041,22 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let cone = REFLECTION_CONE * sqrt(a2) + 2.0 * normal_spread;
     let sky_r = sky_radiance(normalize(vec3<f32>(r.x, r.y * REFLECTION_FLATTEN, r.z)), cone);
     let reflected = sky_r * fresnel;
-    var glint = glint_of(n, v, l, a2, n_dot_v, e_sun);
+    var glint = glint_of(n, v, l, a2, n_dot_v, e_sun)
+        + GLINT_BROAD_WEIGHT * glint_of(n, v, l, a2 + GLINT_BROAD_A2, n_dot_v, e_sun);
     // The moon's glint (its light dimmed by the deck), and its light in the water body.
     let lm = frame.weather.moon_dir.xyz;
     var e_moon = vec3<f32>(0.0);
     if frame.weather.moon_dir.w > 0.0 && lm.y > 0.0 {
         e_moon = frame.weather.moon_light.rgb * wx_cloud_shadow(surface_pos, lm);
         glint += glint_of(n, v, lm, a2, n_dot_v, e_moon);
+    }
+    // Soft cap relative to the sky at the horizon: a broad silver sheen with the swell in it,
+    // never a clipped white column (and the meter no longer exposes for it); a low moon's
+    // path stays a faint grey sheen, not an orange column.
+    let glint_cap = GLINT_OVER_HORIZON * frame.weather.night_sky.w;
+    if glint_cap > 0.0 {
+        let glint_l = dot(glint, vec3<f32>(0.2126, 0.7152, 0.0722));
+        glint = mix(glint, vec3<f32>(glint_l), GLINT_NEUTRAL) * (glint_cap / (glint_cap + glint_l));
     }
 
     // Fires reflected in the water.
@@ -1094,10 +1154,6 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         wake_light = max(wake_light, WAKE_FOAM_OVER_SKY * sky_r * smoothstep(0.0, 0.6, 1.0 - n_dot_v));
         color = mix(color, wake_light, cover * 0.95);
     }
-
-    // Sea haze: the far water fades into the horizon colour (the reflected sky there is the
-    // horizon), so the sea meets the sky without a seam.
-    color = mix(color, sky_r, 1.0 - exp(-dist / SEA_HAZE_DISTANCE));
 
     // Aerial perspective: the sky model along the view ray from the camera.
     if frame.sun_illuminance.w > 0.5 {

@@ -813,7 +813,6 @@ impl Screen for Sound {
 #[derive(Debug, Default)]
 pub struct Realism {
     switches: [bool; REALISM_OPTIONS],
-    pending: Option<Preset>,
 }
 
 impl Realism {
@@ -866,11 +865,16 @@ impl Screen for Realism {
             }
             UiEvent::Clicked(id) => {
                 let text = text_of(cx, id);
+                // ACCEPT asks first; Yes keeps the switches and leaves (observed).
                 if text == Some(strings::ACCEPT) {
-                    cx.data.settings.realism = self.switches;
-                    cx.emit(Action::SettingsChanged(cx.data.settings.clone()));
-                    return Nav::Pop;
+                    return Nav::Ask(Dialog {
+                        tag: "accept",
+                        title: String::new(),
+                        text: cx.string(strings::SURE),
+                        buttons: vec![cx.string(strings::YES), cx.string(strings::NO)],
+                    });
                 }
+                // A preset ticks its boxes at once (observed: no question).
                 let preset = match text.and_then(|t| t.checked_sub(strings::EASY)) {
                     Some(0) => Preset::Easy,
                     Some(1) => Preset::Normal,
@@ -878,13 +882,9 @@ impl Screen for Realism {
                     Some(3) => Preset::Realistic,
                     _ => return Nav::Stay,
                 };
-                self.pending = Some(preset);
-                Nav::Ask(Dialog {
-                    tag: "preset",
-                    title: String::new(),
-                    text: cx.string(strings::SURE),
-                    buttons: vec![cx.string(strings::YES), cx.string(strings::NO)],
-                })
+                self.switches = cx.data.realism.preset(preset);
+                self.show(cx);
+                Nav::Stay
             }
             _ => Nav::Stay,
         }
@@ -898,14 +898,11 @@ impl Screen for Realism {
     }
 
     fn dialog(&mut self, cx: &mut ScreenCtx<'_>, tag: &'static str, button: usize) -> Nav {
-        if tag == "preset"
-            && button == 0
-            && let Some(p) = self.pending.take()
-        {
-            self.switches = cx.data.realism.preset(p);
-            self.show(cx);
+        if tag == "accept" && button == 0 {
+            cx.data.settings.realism = self.switches;
+            cx.emit(Action::SettingsChanged(cx.data.settings.clone()));
+            return Nav::Pop;
         }
-        self.pending = None;
         Nav::Stay
     }
 }

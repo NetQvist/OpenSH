@@ -183,7 +183,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let world_y = frame.camera_pos.y + in.rel.y;
         color *= water_light(water_depth(world_y));
         if eye_underwater(-v) {
-            return vec4<f32>(water_fog(color, -v, dist), 1.0);
+            return vec4<f32>(water_veil(color, -v, dist), 1.0);
         }
     }
     // Aerial perspective: the sky model along the view ray from the camera.

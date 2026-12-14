@@ -172,12 +172,24 @@ pub fn load_mission_with(
     })?;
     let file = mis::parse(&bytes).map_err(|e| MissionError::Invalid(format!("{path}: {e}")))?;
     let year = file.header.year;
-    let mut scenario = build_scenario(
-        &file,
-        seed,
-        |name| catalog.load(vfs, name),
-        |name| submarine_fit(vfs, name, year),
-    );
+    // The combat libraries (guns, aircraft; kept by the catalogue) read on another thread
+    // while the units are built: they do not depend on the units.
+    let mut scenario = std::thread::scope(|s| {
+        let prefetch = std::thread::Builder::new()
+            .name("combat libraries".into())
+            .spawn_scoped(s, || {
+                catalog.combat_libraries(vfs);
+            });
+        if let Err(e) = prefetch {
+            tracing::debug!("combat libraries read in turn: {e}");
+        }
+        build_scenario(
+            &file,
+            seed,
+            |name| catalog.load(vfs, name),
+            |name| submarine_fit(vfs, name, year),
+        )
+    });
     scenario.state.sea.set_config(sea::WaveConfig::load(vfs));
     localise_clock(&mut scenario);
     let crew_rating = file
@@ -636,6 +648,9 @@ impl Spawner {
                 self.named.push((unit.name.clone(), id));
             }
             if player {
+                // Not followed: the player's course, shown on the navigation map.
+                let route = route_from(&unit.waypoints, origin, DVec3::ZERO, 0.0);
+                state.player_course = route.waypoints.iter().map(|w| w.position).collect();
                 continue;
             }
             route_unit(state, unit, id, kind, leader, origin, &mut formation);
@@ -786,6 +801,16 @@ fn place_unit(
     player: bool,
     position: DVec3,
 ) -> UnitId {
+    // A submarine's negative `Height` is her depth on the gauge (the keel): the stock
+    // single mission with `Height=-12` starts the boat at about 12 m on the gauge (an agent
+    // playing the original stock game, 2026-12-12, `notes/observed/handling/diving.md`),
+    // the depth a `Depth(12)` order holds.
+    let mut position = position;
+    if unit.height < 0.0
+        && let crate::state::ClassParams::Submarine(p) = &state.classes[class_id.0 as usize].params
+    {
+        position.y = -p.depths.reference_depth(-unit.height).max(0.0);
+    }
     let body = Body {
         position,
         heading: unit

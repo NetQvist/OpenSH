@@ -209,6 +209,10 @@ pub const TEXT_BOTTOM: u32 = 0x8;
 pub const TEXT_TICKER: u32 = 0x20;
 /// Ticker speed in canvas pixels per second (ours; the observed ticker moves slowly).
 pub const TICKER_SPEED: f32 = 60.0;
+/// The largest one-colour swatch texture (texels a side): every interface texture this
+/// small in the three data sets is a plain panel colour (`bkgr`, `bb00`, `bgr00`, GWX
+/// `bg-d`), drawn over the whole item (`draw_bitmap`).
+const SWATCH_MAX: f32 = 8.0;
 
 /// Text alignment from `TextFlags` (our reading, Likely: bit 0 centre, bit 1 right, bit 2
 /// vertical centre, bit 3 bottom; see `documentation/ui/README.md`).
@@ -680,7 +684,17 @@ impl Ui {
         // panels and button bars. Repeating a swatch is stretching it over the rect
         // (Likely; cut at the image edge instead, the contact dialog's panel showed as a
         // small square in its corner).
-        let swatch = u == 0.0 && v == 0.0 && w > 1.0 && h > 1.0;
+        //
+        // A swatch drawn whole without stretching (`Display=0`, no crop) over a larger item
+        // is the same panel: the HUD strip's backings (`Bkgr` of `Group officers`, `Group
+        // messages`, `Group feedback`, `bkgr.tga` 4×4 at alpha 0x80) cover the whole bar
+        // in the original (observed: one dark translucent panel from x 0 to 1024 with light
+        // gaps between the groups), not a 4×4 corner.
+        let tiny = tw <= SWATCH_MAX && th <= SWATCH_MAX;
+        let swatch = u == 0.0
+            && v == 0.0
+            && ((w > 1.0 && h > 1.0)
+                || (display == Display::NoStretch && tiny && w >= 1.0 && h >= 1.0));
         let image = |texture, src: Rect, dst: Rect, out: &mut Vec<DrawCmd>| {
             if let Some((src, dst)) = clip_source(src, dst, tw, th) {
                 out.push(DrawCmd::Image {
@@ -774,8 +788,13 @@ impl Ui {
                 };
                 self.draw_bitmap(node, slot, layout.check, scale, 0.0, out);
                 if let (Some(text), Some(f)) = (text, font) {
-                    let tint =
-                        self.text_tint(&self.tree.layout.items[node], interaction as usize, true);
+                    // The tick shows the check; the label keeps the normal colour when
+                    // ticked and lights only under the pointer (observed difficulty page).
+                    let label = match interaction {
+                        Interaction::Selected => Interaction::Normal,
+                        i => i,
+                    };
+                    let tint = self.text_tint(&self.tree.layout.items[node], label as usize, true);
                     self.draw_text(
                         f,
                         &text,

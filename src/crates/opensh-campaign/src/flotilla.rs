@@ -61,6 +61,9 @@ pub struct DateEntry {
     pub pools: [Vec<Vec<String>>; 12],
     /// Torpedo supply: (type index, min, max).
     pub torpedoes: Vec<(usize, u32, u32)>,
+    /// The boats' names of the entry (`iNbName<f><d>`, `Name<f><d><k>`: `U-1`, `U-2`, ...;
+    /// a new career's boat is one of them).
+    pub names: Vec<String>,
 }
 
 /// A flotilla.
@@ -314,6 +317,11 @@ fn flotilla(s: &Section, f: usize) -> Flotilla {
                 renown: s.num(&format!("PlayerStartRenown{f}{d}")).unwrap_or(0.0),
                 pools,
                 torpedoes,
+                names: (0..s.num(&format!("iNbName{f}{d}")).unwrap_or(0.0).max(0.0) as usize)
+                    .filter_map(|k| s.value(&format!("Name{f}{d}{k}")))
+                    .map(|n| n.trim().to_string())
+                    .filter(|n| !n.is_empty())
+                    .collect(),
             })
         })
         .collect();

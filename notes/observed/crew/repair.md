@@ -16,6 +16,20 @@ Interpretations are marked "(our note)".
 - Dragging a crewman into the team's empty slots, or clicking the small outline, changed
   nothing visible: the team could not be filled or moved, so its effect was not seen.
 
+## Getting damage
+Observed by an agent playing the original stock game (2026-12-12), same set-up (confidence:
+Confirmed for what the screen showed; the times are game-clock minutes after the merchant
+opened fire at 12:00):
+- The merchant opens fire at once ("SO: Enemy ship engaging us, sir!", "WE: We're under
+  attack, sir!"). In one run no damage in the first 2–3 minutes; in the four runs the first
+  damage came at 12:03–12:06, then in bursts every minute or two.
+- Reports seen: Watch Tower, Hull, Forward Deck, Bow Quarters, Bow Torpedo, Stern Quarters,
+  Electric Engines, Port Electric Engine, Compressor, Fuel Tank, Hydrophone, Radio, Radio
+  Room, Command Room damaged; "CE: We're taking damage, sir!"; "CE: We have flooding, sir!"
+  (twice at 12:06, the boat stopped on the surface at 5 m).
+- Hull integrity: 93 % at 12:04, 83 % at 12:06 with the flooding, still 83 % at 12:09; in
+  another run 90 % at 12:13. The boat was never lost and stayed level.
+
 ## Repair times
 A time is from the shot where the damage line first shows to the shot where the
 "repaired" line first shows, so it is an upper bound.
@@ -36,6 +50,24 @@ A time is from the shot where the damage line first shows to the shot where the
   game minute or the next.
 - The damage came at random and could not be repeated, so the two settings were not
   compared on the same damage.
+- Log wording (confidence: Confirmed for the text, the screenshots): a room's repair reads
+  with the room's name ("CE: Diesel Engines repaired, sir!", "Radio Room repaired", "Bow
+  Torpedo repaired"); an engine back in service "CE: Port Diesel Engine ready, sir!" and
+  "CE: Stb Diesel Engine ready, sir!" (same or next game minute as the room's line, no
+  damage line for the diesels seen in that run); "Fuel Tank damaged" followed at once by
+  "Fuel Tank intact, sir!"; the hydrophone and the radio "repaired" (observed by an agent
+  playing the original stock game, 2026-12-12; the sinking runs' screenshots,
+  `notes/observed/combat/sinking.md`).
+  Which items say "ready", "intact" or "repaired" matches the word in the data's voice
+  line names for those items (`…_ready`, `…_intact`, `…_repaired`) (our note).
+
+## Who was where (the damage page, surfaced VIIC)
+Observed by an agent playing the original stock game (2026-12-12), on the damage page at the
+start and during the runs (confidence: Confirmed): nobody in the electric engine room, the
+stern quarters, the flak or on the deck casing; the stern torpedo room, diesel room,
+command room, sonar/radio, bow quarters and bow torpedo room manned; the bridge 1 + 4; the
+damage-control team one man with ten empty slots. The leader seats of the working rooms
+were empty.
 
 ## Comparison with OpenSH (our note)
 - OpenSH's pace (`documentation/simulation/damage.md`, "Damage control"; the owner, 2026-12-12):
@@ -53,18 +85,21 @@ A time is from the shot where the damage line first shows to the shot where the
   new curve the same items at 30 % take 90 s with realistic repair on, and only small damage
   goes as fast as observed.
 - OpenSH's own run of this set-up (`opensh-sim/tests/it/real_shelling.rs`, stock, default
-  realism, four seeds, after the change): the shells damage the bridge items (aerials,
-  warning receiver: 60–200 hit points) and the guns, which are repaired 34–270 s after the
-  report (one job at a time on the bridge, so a second item waits); none of the items seen
-  repaired quickly here (torpedo room, hydrophone, radio, inside the hull) was damaged. So
-  like with like cannot be compared on the same items yet: our shells hit other places, and
-  hard (tens of per cent of a small item), while the observed quick repairs need light
-  damage.
-- Not explained: the electric engines, compressor, stern quarters and forward deck staying
-  damaged for 5–9 minutes. On OpenSH's curve a single item or a compartment's
-  structure is repaired within about 5½ min with realistic repair on (whole: 2 × 159 s),
-  unless nobody works there (an unmanned compartment does not repair,
-  the owner); whether the electric room and the stern quarters were manned on the surface
-  was not seen. The hull's integrity is not repaired at sea (manual) and agrees.
+  realism, four seeds, with the AI guns' ranging and casing hits no longer reaching the
+  tower's gear): first damage 73–232 s (observed 3–6 min); hull 1.00 at 2 min, 0.90–1.00 at
+  5 min, 0.82–1.00 at 10 min (observed 83–93 %); the items damaged are mostly inside the
+  hull (fuel tank, batteries, diesels, pumps, tubes, radio, radar, hydrophone) plus the
+  compartments themselves, now reported as rooms; the tower's gear (periscopes, aerials,
+  flak) only from tower hits, which the original reported as "Watch Tower" alone. Before
+  these changes the same run had the first damage at 31–64 s and the hull 0.88–0.96 at
+  10 min, with about four in ten reports from the bridge's gear and the guns.
+- Explained by manning: the items that stayed damaged for 5–9 minutes (electric engines,
+  the port electric engine, compressor, stern quarters, forward deck) are exactly those in
+  places nobody was in on the surface (electric room, stern quarters, deck casing; see
+  "Who was where"), while the items repaired within about 10 s sat in manned rooms (bow
+  torpedo room, hydrophone and radio in the sonar/radio room, command room). This agrees
+  with OpenSH's rule that an unmanned compartment repairs nothing (`opensh-sim/src/damage/
+  repair.rs`, the owner) and with no team being sent. The hull's integrity is not repaired
+  at sea (manual) and agrees.
 - To observe: a repair of known damage (from a saved game) with the setting on and off; the
   same with the room short of men and with the team filled.

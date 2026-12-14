@@ -33,6 +33,15 @@ pub const WATCH_EYE_ABOVE: f64 = 1.6;
 /// Default periscope head height above the boat's reference point in metres, until the
 /// simulation's head is known (`session::periscope_camera_height`).
 pub const PERISCOPE_HEIGHT: f64 = 7.0;
+/// Share of the hull's wave pitch and roll that tilts a first-person view (bridge, UZO,
+/// guns, periscopes): the horizon rocks with the boat, a little less than the hull
+/// (the watch keeps his head level, in part). *Guess*; no observation of the original's
+/// bridge view in a seaway yet.
+pub const HULL_TILT_SHARE: f64 = 0.6;
+/// Lowest point (m above the sea level) the external camera orbits when it looks at
+/// another unit than the own boat: a sinking ship's camera stays over the place she went
+/// down (*our choice*; the original's camera on a sunk ship is not observed).
+pub const SUNK_FOCUS_HEIGHT: f64 = 2.0;
 /// Far plane in metres (beyond the visible horizon of any eye height used here).
 pub const FAR: f32 = 60_000.0;
 /// Orbit: radians per pixel of mouse drag.
@@ -74,6 +83,12 @@ pub const FREE_STEP_HEIGHT: f64 = 1.5;
 pub const FREE_STEP_SECONDS: f64 = 0.1;
 /// Ship camera: distance from the boat at the start (metres). *Our choice*.
 pub const SHIP_DISTANCE: f32 = 90.0;
+/// The ship camera's start azimuth from astern: the starboard beam, so the ship shows its
+/// starboard side with the bow to the right (observed, `camera/notes.md`).
+pub const SHIP_START_YAW: f32 = std::f32::consts::FRAC_PI_2;
+/// The ship camera's start elevation (radians): a little above the water (observed;
+/// the angle *ours*).
+pub const SHIP_START_PITCH: f32 = 0.15;
 /// Ship camera: Home / End speed (metres per second, away / closer). Home is the owner's
 /// account; End as the way back is *our choice*.
 const SHIP_ZOOM_SPEED: f32 = 30.0;
@@ -167,8 +182,9 @@ impl ViewMode {
     }
 
     /// Where this camera hears from: inside the hull at a periscope or when a station
-    /// screen covers the view (`station_open`: maps, crew screen, recognition manual), on
-    /// deck at the bridge, UZO and guns, else outside.
+    /// screen covers the view (`station_open`: maps, crew screen, recognition manual, the
+    /// 2D pages such as the briefing, or one of the boat's rooms), on deck at the bridge,
+    /// UZO and guns, else outside.
     pub fn vantage(self, station_open: bool) -> Vantage {
         if station_open || self.periscope() {
             Vantage::Station
@@ -231,8 +247,12 @@ pub struct View {
     pub free_fwd: (f64, f64),
     /// Free camera: direction and seconds Home / End has been held, and the steps taken.
     pub free_rise: (f64, f64, u32),
-    /// Ship camera azimuth relative to the boat's heading (radians, 0 = astern).
+    /// Ship camera azimuth relative to the ship's heading (radians, 0 = astern,
+    /// [`SHIP_START_YAW`] the starboard beam).
     pub ship_yaw: f32,
+    /// The ship the ship camera rides (`,` steps through the ships); `None`: the player's
+    /// boat.
+    pub ship_focus: Option<UnitId>,
     /// Ship camera elevation (radians, positive = above).
     pub ship_pitch: f32,
     /// Ship camera distance from the boat (metres).
@@ -240,6 +260,11 @@ pub struct View {
     /// Vertical field of view of the outside cameras (external, ship, free; radians): the
     /// Graphics page's setting. The optics and stations keep the data's.
     pub outside_fov: f32,
+    /// The aiming views (periscopes, UZO, binoculars, gun sights) hold the horizon steady
+    /// against the hull's wave motion; off with the realism option "No stabilize view"
+    /// ("Disabling camera stabilization will make aiming and observing targets difficult
+    /// in rough seas", its text, data).
+    pub stabilize: bool,
 }
 
 /// Free camera movement held this frame (each −1, 0 or 1) and the speed factor.
@@ -283,10 +308,12 @@ impl Default for View {
             free_pitch: 0.0,
             free_fwd: (0.0, 0.0),
             free_rise: (0.0, 0.0, 0),
-            ship_yaw: 0.0,
-            ship_pitch: 0.15,
+            ship_yaw: SHIP_START_YAW,
+            ship_focus: None,
+            ship_pitch: SHIP_START_PITCH,
             ship_distance: SHIP_DISTANCE,
             outside_fov: DEFAULT_FOV_Y,
+            stabilize: true,
         }
     }
 }
@@ -336,6 +363,12 @@ impl View {
     /// The optic looked through, if any.
     pub fn optic(&self) -> Option<&'static Optic> {
         periscope::optic_of(self.mode, self.zoomed)
+    }
+
+    /// An aiming view: an optic (periscope, UZO, binoculars) or a gun's sight, the views
+    /// "No stabilize view" lets rock with the hull.
+    pub fn aiming(&self) -> bool {
+        self.optic().is_some() || self.gun_camera().is_some()
     }
 
     /// Magnification of the active camera.
@@ -474,11 +507,22 @@ impl View {
         self.free_rise = (0.0, 0.0, 0);
     }
 
-    /// Switches to the ship camera (F12, then `,`): behind the player's boat, riding with
-    /// it. Without a boat the frame falls back to the external orbit.
+    /// Switches to the ship camera (F12, then `,`) on the player's boat: its starboard
+    /// side, bow to the right, a little above the water, riding with it (observed,
+    /// `notes/observed/presentation/external-cameras.md`). Without a boat the frame falls
+    /// back to the external orbit.
     pub fn enter_ship(&mut self) {
         self.mode = ViewMode::Ship;
         self.zoomed = false;
+        self.ship_on(None);
+    }
+
+    /// Puts the ship camera on `ship` (`None`: the player's boat) at the start view.
+    pub fn ship_on(&mut self, ship: Option<UnitId>) {
+        self.ship_focus = ship;
+        self.ship_yaw = SHIP_START_YAW;
+        self.ship_pitch = SHIP_START_PITCH;
+        self.ship_distance = SHIP_DISTANCE;
     }
 
     /// Moves the free camera by `m` over `seconds` (wall time). The forward / back key
@@ -572,13 +616,18 @@ impl View {
                 mode: ViewMode::Free,
             };
         }
-        match (self.mode, own) {
+        let ridden = match self.mode {
+            ViewMode::Ship => self.ship_focus.and_then(|id| pose_of(poses, id)).or(own),
+            _ => own,
+        };
+        match (self.mode, ridden) {
             (ViewMode::Ship, Some(boat)) => {
-                // Orbit round the boat, the azimuth counted from its heading: it rides
-                // with the hull.
+                // Orbit round the ship, the azimuth counted from its heading: it rides
+                // with the hull. The orbit's yaw turns the other way from a compass
+                // bearing (0 south of the target, a quarter turn east of it).
                 let orbit = Orbit {
                     target: Vec3::ZERO,
-                    yaw: boat.heading as f32 + self.ship_yaw,
+                    yaw: self.ship_yaw - boat.heading as f32,
                     pitch: self.ship_pitch,
                     distance: self.ship_distance,
                     fov_y: self.outside_fov,
@@ -645,7 +694,21 @@ impl View {
                 };
                 let near = station_cam.map_or(0.2, |c| c.near.clamp(0.05, 1.0));
                 let bearing = (boat.heading + rest + self.look).rem_euclid(TAU);
-                let rotation = Quat::from_rotation_y(-bearing as f32)
+                // The horizon rocks with the hull: the hull's tilt (its pose without the
+                // heading, a share of it) turns the whole view.
+                // Stabilised aiming views keep the horizon level (`View::stabilize`).
+                let share = if self.stabilize && self.aiming() {
+                    0.0
+                } else {
+                    HULL_TILT_SHARE
+                };
+                let tilt = opensh_sim::pose::pose_rotation(
+                    boat.heading,
+                    boat.pitch * share,
+                    boat.roll * share,
+                ) * opensh_sim::pose::pose_rotation(boat.heading, 0.0, 0.0).inverse();
+                let rotation = tilt
+                    * Quat::from_rotation_y(-bearing as f32)
                     * Quat::from_rotation_x(self.look_pitch as f32);
                 ViewFrame {
                     camera: Camera {
@@ -670,7 +733,13 @@ impl View {
                     .and_then(|f| pose_of(poses, f))
                     .or(own)
                     .or(poses.first());
-                let origin = focus.map_or(DVec3::ZERO, |p| p.position + DVec3::Y * 2.0);
+                let mut origin = focus.map_or(DVec3::ZERO, |p| p.position + DVec3::Y * 2.0);
+                // Another unit (a ship) going down: the camera stays at the surface over
+                // the place, with her debris, oil and smoke, instead of following the hull
+                // into the dark (`SUNK_FOCUS_HEIGHT`; the own boat is followed under water).
+                if self.focus.is_some_and(|f| Some(f) != player) {
+                    origin.y = origin.y.max(SUNK_FOCUS_HEIGHT);
+                }
                 let orbit = Orbit {
                     target: Vec3::ZERO,
                     yaw: self.yaw,
@@ -880,6 +949,48 @@ mod tests {
     }
 
     #[test]
+    fn the_horizon_rocks_with_the_hull() {
+        let view = View {
+            mode: ViewMode::Bridge,
+            ..View::default()
+        };
+        let mut b = boat(0.0);
+        let level = view.frame(&[b], Some(UnitId(0))).camera.rotation;
+        b.roll = 0.2;
+        let rolled = view.frame(&[b], Some(UnitId(0))).camera.rotation;
+        // Looking ahead, the view's up turns about the line of sight by the share of the
+        // roll; the bearing stays.
+        let (up0, up1) = (level * Vec3::Y, rolled * Vec3::Y);
+        let angle = up0.angle_between(up1);
+        assert!(
+            (f64::from(angle) - 0.2 * HULL_TILT_SHARE).abs() < 1e-3,
+            "{angle}"
+        );
+        let (f0, f1) = (level * Vec3::NEG_Z, rolled * Vec3::NEG_Z);
+        assert!(f0.angle_between(f1) < 1e-3);
+    }
+
+    #[test]
+    fn stabilised_aiming_views_hold_the_horizon() {
+        let mut view = View {
+            mode: ViewMode::Uzo,
+            ..View::default()
+        };
+        let mut b = boat(0.0);
+        let level = view.frame(&[b], Some(UnitId(0))).camera.rotation;
+        b.roll = 0.2;
+        let up = |v: &View| v.frame(&[b], Some(UnitId(0))).camera.rotation * Vec3::Y;
+        assert!((level * Vec3::Y).angle_between(up(&view)) < 1e-4);
+        // "No stabilize view": the optic rocks with the hull as the bridge does.
+        view.stabilize = false;
+        let angle = (level * Vec3::Y).angle_between(up(&view));
+        assert!(
+            (f64::from(angle) - 0.2 * HULL_TILT_SHARE).abs() < 1e-3,
+            "{angle}"
+        );
+    }
+
+    #[test]
     fn periscope_eye_at_the_head_height() {
         // A head 0.5 m under the water: the camera is under the sea level too.
         let view = View {
@@ -889,6 +1000,30 @@ mod tests {
         };
         let f = view.frame(&[boat(0.0)], Some(UnitId(0)));
         assert!((f.origin.y - (-0.5)).abs() < 1e-9, "{}", f.origin.y);
+    }
+
+    #[test]
+    fn the_camera_on_a_sunk_ship_stays_at_the_surface() {
+        let view = View {
+            mode: ViewMode::External,
+            focus: Some(UnitId(1)),
+            ..View::default()
+        };
+        let own = boat(0.0);
+        let wreck = UnitPose {
+            id: UnitId(1),
+            position: DVec3::new(500.0, -140.0, 0.0),
+            ..boat(0.0)
+        };
+        let f = view.frame(&[own, wreck], Some(UnitId(0)));
+        assert_eq!(f.origin, DVec3::new(500.0, SUNK_FOCUS_HEIGHT, 0.0));
+        // The own boat dived is followed down.
+        let mine = View {
+            focus: Some(UnitId(0)),
+            ..view
+        };
+        let f = mine.frame(&[own, wreck], Some(UnitId(0)));
+        assert!((f.origin.y - (own.position.y + 2.0)).abs() < 1e-9);
     }
 
     #[test]
@@ -979,6 +1114,35 @@ mod tests {
         );
         // Without a boat the ship camera falls back to the orbit.
         assert_eq!(ship.frame(&[b], None).mode, ViewMode::External);
+    }
+
+    #[test]
+    fn ship_camera_starts_on_the_starboard_beam_of_the_ship_it_rides() {
+        let (_, b) = free_at_start(0.0);
+        let east = UnitPose {
+            heading: std::f64::consts::FRAC_PI_2,
+            ..b
+        };
+        let other = UnitPose {
+            id: UnitId(1),
+            position: b.position + DVec3::new(800.0, 0.0, 0.0),
+            heading: 0.0,
+            ..b
+        };
+        let mut ship = View::default();
+        ship.enter_ship();
+        // The boat heads east: its starboard side faces south (+z); the camera looks north
+        // at it, so the bow (east) lies to the right.
+        let f = ship.frame(&[east, other], Some(UnitId(0)));
+        let eye = f.origin + f.camera.position.as_dvec3() - east.position;
+        assert!(eye.z > 80.0 && eye.x.abs() < 1.0 && eye.y > 0.0, "{eye}");
+        let right = f.camera.forward().cross(Vec3::Y);
+        assert!(right.x > 0.9, "bow to the right: {right}");
+        // `,` puts it on another ship, again on its starboard beam (heading north: east).
+        ship.ship_on(Some(UnitId(1)));
+        let f = ship.frame(&[east, other], Some(UnitId(0)));
+        let eye = f.origin + f.camera.position.as_dvec3() - other.position;
+        assert!(eye.x > 80.0 && eye.z.abs() < 1.0, "{eye}");
     }
 
     #[test]

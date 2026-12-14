@@ -31,6 +31,7 @@ winit.workspace = true
 
 [dev-dependencies]
 opensh-testkit.workspace = true
+opensh-assets = { workspace = true, features = ["test-util"] }
 
 [features]
 # Counting global allocator: live heap bytes by subsystem in the memory reports

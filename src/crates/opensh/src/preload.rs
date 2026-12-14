@@ -7,9 +7,10 @@
 //! switch between two rooms).
 //!
 //! The CPU work (reading and decoding the pages' textures on all cores, building the
-//! rooms) runs on worker threads while the main thread loads the unit models; the main
-//! thread then only puts the results on the GPU, a part per loading step, so the loading
-//! screen keeps redrawing.
+//! rooms) runs on worker threads while the unit models build on others; the main thread
+//! only puts the results on the GPU as they finish, a part per loading step between the
+//! models' uploads, so the loading screen keeps redrawing. The crews on the bridge and
+//! guns come last: they need the boat's model.
 
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -77,10 +78,12 @@ enum Stage {
     /// Nothing started.
     #[default]
     Idle,
-    /// The workers decode the HUD's textures and build the rooms.
+    /// The workers decode the HUD's textures and build the rooms; the crews on the boat
+    /// come once its model is in (`crews` true when done).
     Working {
         hud: Option<HudJob>,
         rooms: Option<JoinHandle<PreparedRooms>>,
+        crews: bool,
     },
     /// All done.
     Done,
@@ -140,13 +143,18 @@ impl Preload {
                     job()
                 })
             });
-        self.stage = Stage::Working { hud, rooms };
+        self.stage = Stage::Working {
+            hud,
+            rooms,
+            crews: false,
+        };
     }
 
     /// Puts what the workers made on the GPU once they are done, a part per call;
     /// `false` once everything is in (then it does nothing). Starts the workers first if
-    /// [`Self::start`] was not called.
-    pub fn step(&mut self, mut p: Parts<'_>) -> bool {
+    /// [`Self::start`] was not called. The last part (the crews on the boat) waits for
+    /// `models_ready` (the unit models in); until then a call only takes what is finished.
+    pub fn step(&mut self, mut p: Parts<'_>, models_ready: bool) -> bool {
         if matches!(self.stage, Stage::Idle) {
             self.start(Parts {
                 renderer: p.renderer,
@@ -160,7 +168,7 @@ impl Preload {
             });
         }
         let t = Instant::now();
-        let Stage::Working { hud, rooms } = &mut self.stage else {
+        let Stage::Working { hud, rooms, crews } = &mut self.stage else {
             return false;
         };
         if let Some((_, job)) = hud
@@ -194,11 +202,17 @@ impl Preload {
                 }
                 Err(_) => tracing::warn!("preload: the room worker failed"),
             }
-        } else if hud.is_none() && rooms.is_none() {
-            // The bridge watch and gun crews (seen from the deck stations and outside).
+        } else if !models_ready {
+            // Nothing finished yet; the models' uploads go on meanwhile.
+            return true;
+        } else if !*crews {
+            // The bridge watch and gun crews (seen from the deck stations and outside), as
+            // soon as the boat's model is in (the workers may still be busy).
             crate::memory::with_tag(crate::memory::Tag::MODELS, || {
                 p.crews.prepare(p.renderer, p.vfs, p.world, p.boat)
             });
+            *crews = true;
+        } else if hud.is_none() && rooms.is_none() {
             p.renderer.prepare_secondary_view();
             self.stage = Stage::Done;
             tracing::info!(

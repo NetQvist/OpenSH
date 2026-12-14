@@ -178,16 +178,33 @@ the gyro circle (`TURN_RADIUS`, 35 m, observed) in the programmed direction.
   orders the class's `straight_run` (LuT data: 2500 m) or 1000 m *(guess)*. Clamped to the
   speed setting's range.
 
-**Tube doors.** Each tube has an outer door (`weapons::Door { open, travel, hold }`,
+**Tube doors.** Each tube has an outer door (`weapons::Door { open, travel, hold, shot }`,
 saved with the tube): `travel` 0 shut .. 1 open moves at 1 / `DOOR_SECONDS` (5 s, *data*:
 the model's door clip, `notes/formats/dat/README.md`) towards open while the door is ordered open
-or held. `WeaponsCommand::TubeDoor { tube, open }` (the attack panel's `Q` / `W`, every tube
-of the salvo selection at once; `notes/observed/combat/torpedo-camera.md`) orders it; an open order
-for a tube being reloaded is ignored. A shot does not wait for the door (`auto_open` is true
-in every set's data; the launch is not delayed): it orders the door open and holds it for
-`EJECT_SECONDS` (1.2 s, *data* `eject_time`). A reload shuts it (`open` cleared); the
-shutting takes the same 5 s *(guess: the clip played back)*. `UnitView::tube_doors` carries
-the shares (`Launcher::doors`) for the model's doors.
+or held. The rules (`notes/observed/combat/torpedo-camera.md`, "The doors"):
+- **Opening.** `WeaponsCommand::TubeDoor { tube, open }` (the attack panel's `Q` / `W`, every
+  tube of the salvo selection at once) orders it. Only a loaded tube opens: an open order for
+  an empty tube or one being reloaded or unloaded is ignored (the panel says "Tube N empty,
+  sir!" or "Tube N loading, sir!", `en_menu.txt` 648 and 649).
+- **Firing.** A tube opened in advance fires at once. A shot from a tube whose door is not
+  fully open (`auto_open` is true in every set's data) orders it open and waits on the tube
+  (`Door::shot`, `TubeView::shot_waiting`); the torpedo leaves in the tick the door is fully
+  open (5 s from shut). The TDC's fire order (`tdc::fire`) opens every firing tube's door
+  together (`weapons::open_for_shot`) and schedules its shots from the moment the last is
+  open, a salvo's then `SALVO_INTERVAL` apart, each aimed when it leaves; a second fire order
+  while they wait is refused like one during a salvo. `W` while a shot waits drops it.
+- **After the shot.** The door is held open for `EJECT_SECONDS` (1.2 s, *data* `eject_time`)
+  and then shuts by itself over the same 5 s *(guess: the clip played back)*; the empty tube
+  cannot be opened again until it is reloaded.
+- **Reloads.** The room works on a tube (reload or unload) only with its door shut: the work
+  waits while the door is held open and shuts (6.2 s after a shot); a reload or unload also
+  orders the door shut. Real U-boats likewise shut the outer door and drained the tube into
+  the bilge before the next torpedo went in through the inner door (background: the
+  armament notes at <https://uboatarchive.net/KTB/KTBNotesArmament.htm>).
+
+`UnitView::tube_doors` carries the shares (`Launcher::doors`) for the model's doors;
+`WeaponsState::open_doors_at_once` opens every loaded tube without the door time (scenarios
+and tests).
 
 **Launch depth.** With the keel below the class's `TorpLaunchMaxDepth`
 (`depths.torpedo_launch`, *data*: II 16 m, VII and IX 20 m, XXI 50 m) a shot and an order to

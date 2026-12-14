@@ -51,11 +51,14 @@ pub(super) struct SeaEffects {
 }
 
 impl Renderer {
-    /// Resolves the instances' handles, orders the draws into instanced batches
-    /// (`scratch.batches`) and returns the shadow casters' extent.
+    /// Resolves the instances' handles, culls them for the view (`cull`; frame.md,
+    /// "Culling"), orders the draws in view into instanced batches (`scratch.batches`) and
+    /// returns the shadow casters' extent (all opaque and masked instances, culled or not,
+    /// so the cascades fit as without culling).
     pub(super) fn prepare_draws(
         &self,
         frame: &FrameDesc<'_>,
+        cull: &crate::cull::ViewCull,
         scratch: &mut FrameScratch,
     ) -> Result<Aabb, RenderError> {
         scratch.items.clear();
@@ -69,8 +72,15 @@ impl Renderer {
                 .meshes
                 .get(inst.mesh)
                 .ok_or_else(|| RenderError::StaleHandle(format!("{:?}", inst.mesh)))?;
+            let bounds = mesh.bounds.transformed(inst.transform);
             if mat.pass != PassKind::Blend {
-                casters = casters.union(mesh.bounds.transformed(inst.transform));
+                casters = casters.union(bounds);
+            }
+            let small = cull.too_small(&bounds);
+            let in_view = !small && cull.in_view(&bounds);
+            let casts = !small && mat.pass != PassKind::Blend;
+            if !in_view && !casts {
+                continue;
             }
             scratch.items.push(DrawItem {
                 key: PipelineKey {
@@ -80,10 +90,35 @@ impl Renderer {
                 material: inst.material,
                 mesh: inst.mesh,
                 transform: inst.transform,
+                bounds,
+                in_view,
+                casts,
             });
         }
         scratch.batches.build(&scratch.items, frame.camera.position);
         Ok(casters)
+    }
+
+    /// Groups each cascade's casters after the view's batches: those whose bounds meet the
+    /// cascade's volume (which reaches up to the highest caster towards the sun, so
+    /// casters out of the camera's view that shade it are kept). Returns the instances
+    /// drawn into all cascades.
+    pub(super) fn prepare_shadow_draws(
+        &self,
+        cascades: &[Cascade],
+        scratch: &mut FrameScratch,
+    ) -> u32 {
+        use crate::cull::Frustum;
+        let frustum = self.cull.frustum;
+        let volumes: Vec<Frustum> = cascades
+            .iter()
+            .map(|c| Frustum::from_matrix(c.view_proj))
+            .collect();
+        scratch
+            .batches
+            .build_shadows(&scratch.items, cascades.len(), |c, it| {
+                !frustum || volumes[c].intersects(&it.bounds)
+            })
     }
 
     /// Wakes, damaged ships' and screws' sea patches into the ocean's uniforms, and the
@@ -96,6 +131,7 @@ impl Renderer {
             wake::pack(
                 &self.effects.wakes,
                 camera.position,
+                self.ocean.origin().unwrap_or_default(),
                 self.effects.time,
                 fx.kelvin_waves,
             )
@@ -113,6 +149,16 @@ impl Renderer {
             };
             sinking::derive(&self.ships, level, camera.position)
         };
+        // Fires on the sea (burning oil among the effects' smoke sources) light it too, while
+        // their flames are drawn (particles on: effects off leave the frame unchanged).
+        if !v.indoor && fx.particles && !self.effects.smoke.is_empty() {
+            sinking::smoke_lights(
+                &self.effects.smoke,
+                self.effects.time,
+                camera.position,
+                &mut ships.lights,
+            );
+        }
         // Propeller wash: bubbles and spray as particle groups, foam boils as sea patches.
         let screws = if v.indoor || self.screws.is_empty() {
             screws::Derived::default()
@@ -264,6 +310,7 @@ impl Renderer {
             self.shadow.settings().resolution,
         );
         frame_uniforms.weather = weather;
+        frame_uniforms.shadow_params[3] = self.graphics.surface_detail;
         if let Some(room) = self.interior.as_ref().filter(|_| v.indoor) {
             scratch.lamps.clear();
             scratch
@@ -305,6 +352,9 @@ impl Renderer {
             frame_uniforms.water[2] = level;
         }
         frame_uniforms.set_water_optics(&self.ocean.look().underwater);
+        if let Some(origin) = self.ocean.origin() {
+            frame_uniforms.anchor = crate::gpu::pattern_anchor(origin);
+        }
         self.camera_under_water =
             frame_uniforms.water[1] > 0.5 && camera.position.y < frame_uniforms.water[0];
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));
@@ -327,7 +377,13 @@ impl Renderer {
             .as_ref()
             .and_then(|i| i.exposure)
             .filter(|_| main);
-        let exposure = exposure * fixed.unwrap_or(1.0);
+        let mut exposure = exposure * fixed.unwrap_or(1.0);
+        // A secondary view under water (the event camera after a torpedo) has no metering
+        // of its own and borrows the main view's, usually above water: lift it so the water
+        // shows about its fog colour as in the original's inset instead of near black.
+        if !main && self.camera_under_water {
+            exposure *= crate::ocean::SECONDARY_UNDERWATER_EV.exp2();
+        }
         let auto_exposure =
             fixed.is_none() && self.exposure.is_auto() && view.is_none_or(|v| v.metered);
         if auto_exposure && main {

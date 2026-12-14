@@ -5,16 +5,16 @@
 //! at ±0.4 L and 0) give three excitations: the mean height (heave), the bow-minus-stern
 //! slope (pitch) and the mean slope across (roll). Each drives a second-order hull response
 //! (natural period from the class's mass, dimensions and centre of gravity; damping ratio
-//! per motion), scaled by the data's `Waves amplitude`. A floating hull follows the surface
-//! through its waterplane; a dived boat has none and moves with the water's orbital motion
-//! at its depth, each wave component decayed by `exp(−k·d)` (the data's
-//! `Waves attenuation` as the smallest `k`), roll reduced and the response damped more;
-//! awash, the two blend by the share of the waterplane still out of the water
-//! (`Ride`, [`waterplane_share`]). The points are
+//! per motion): the hull follows the drawn sea in full. A floating hull follows the surface
+//! through its waterplane; a boat going under loses that grip with the share of its
+//! waterplane still out of the water (`Ride`, [`waterplane_share`]) and a dived boat does
+//! not move with the waves at all (the owner: submerged, the boat is not affected by the
+//! waves); the water over a shallow dived boat is still sampled for its periscopes and tower
+//! (sensors). The points are
 //! sampled at 4 Hz ([`SAMPLE_TICKS`]) for the time of the next sample (the three stations
 //! in one SIMD pass, `SurfaceAt::height_slope4`) and interpolated linearly between samples; the response integrates every tick. Units far from the player
-//! ([`DETAIL_RANGE`]) and boats too deep for visible motion ([`MIN_MOTION`]) are not
-//! sampled: their motion dies out with the hull's own damping. Plain `f64` in unit order,
+//! ([`DETAIL_RANGE`]) and dived boats are not sampled for motion: their motion dies out
+//! with the hull's own damping. Plain `f64` in unit order,
 //! sea queries bit-reproducible (ADR 0015): deterministic.
 //!
 //! The resulting pose is an offset on top of the unit's calm-water pose in `Body`: other
@@ -41,8 +41,15 @@ pub const SAMPLE_TICKS: u64 = 5;
 /// cosmetic and too far to see; ADR 0010 multi-rate). Every unit is sampled when there is
 /// no player.
 pub const DETAIL_RANGE: f64 = 15_000.0;
-/// A boat is not sampled once the attenuated, scaled significant wave height at its depth
-/// falls below this (m).
+/// Units within this distance of the player's boat (m), and the boat itself, ride the
+/// detailed sea (`sea::DETAIL_SAMPLER_BUDGET`, the stations at the drawn, displaced
+/// points): close enough to see their hulls against the water. *Guess.*
+pub const FINE_RANGE: f64 = 3_000.0;
+/// Fixed-point steps that find the reference points under the hull's stations on the
+/// displaced (drawn) surface. Two leave a few centimetres in a storm.
+pub const DRAWN_ITERATIONS: usize = 2;
+/// A hull is not sampled once the attenuated significant wave height at its depth falls
+/// below this (m).
 pub const MIN_MOTION: f64 = 0.01;
 /// Bow and stern stations at ± this share of the length from midship.
 pub const STATION: f64 = 0.4;
@@ -61,19 +68,22 @@ pub const ROLL_GYRADIUS: f64 = 0.4;
 /// Damping ratios (share of critical) of heave, pitch and roll. *Guess* (wave radiation
 /// damps heave and pitch strongly; roll is lightly damped).
 pub const DAMPING: [f64; 3] = [0.25, 0.25, 0.08];
+/// Growth of the roll damping ratio with the roll amplitude (per radian): the damping
+/// ratio is [`DAMPING`]'s plus this × the amplitude of the oscillation now,
+/// `√(φ² + (φ̇/ω)²)`. Eddies at the bilges and the casing damp large rolls much more than
+/// small ones (the quadratic roll damping of naval architecture, as an equivalent linear
+/// ratio). *Guess*: 20° of roll is damped about three times as much as a small roll.
+pub const ROLL_DAMPING_GROWTH: f64 = 0.5;
 /// Smallest metacentric height as a share of the beam (guards odd data). *Guess.*
 pub const MIN_GM_RATIO: f64 = 0.02;
 /// Shortest natural period (s); keeps the response stable at the tick step.
 pub const MIN_PERIOD: f64 = 1.5;
 /// Largest wave pitch and roll (rad).
 pub const MAX_ANGLE: [f64; 2] = [20.0 * PI / 180.0, 40.0 * PI / 180.0];
-/// Damping ratios of heave, pitch and roll of a dived boat. *Guess*: with no waterplane
-/// there is no wave-making to damp it, but the hull's viscous drag, the planes and the
-/// depth keeping hold it (heavily damped, no resonance).
+/// Damping ratios of heave, pitch and roll of a dived boat: the motion left from the
+/// surface dies out without overshoot. *Guess*: with no waterplane there is no wave-making
+/// to damp it, but the hull's viscous drag, the planes and the depth keeping hold it.
 pub const SUBMERGED_DAMPING: [f64; 3] = [0.7, 0.7, 0.5];
-/// Share of the orbital slope across the hull that rolls a dived boat. *Guess*: the
-/// pressure on a round hull acts through its axis; only the tower and casing take a moment.
-pub const SUBMERGED_ROLL_SHARE: f64 = 0.2;
 /// Height of a boat's deck above the surfaced waterline (m): below this reference depth
 /// most of the waterplane is under. *Historical*: Type VIIC about 1.3 m
 /// (`documentation/simulation/physics-review-submarine.md` item 1).
@@ -81,6 +91,20 @@ pub const DECK_HEIGHT: f64 = 1.3;
 /// Share of the surfaced waterplane the tower keeps once the deck is under. *Guess*
 /// (a VIIC's tower is about 3 × 8 m against a waterplane of some 250 m²).
 pub const TOWER_WATERPLANE: f64 = 0.1;
+
+/// How far above the calm water a dived boat's highest mast may reach at its periscope
+/// depth (m): the water over a boat is sampled for its sensors down to that much below
+/// periscope depth, plus the significant wave height ([`sensing_depth`]). *Guess*, with
+/// margin: the stock VIIC's raised periscope head stands about 2.8 m above calm water at
+/// periscope depth (`documentation/simulation/sensors.md`).
+pub const SENSE_REACH: f64 = 6.0;
+
+/// Deepest reference-point depth (m) at which a dived boat's periscopes, snorkel or tower
+/// can meet the waves of a sea of significant height `hs` (m): the water over it is
+/// sampled for its sensors down to here.
+pub fn sensing_depth(p: &super::SubmarineParams, hs: f64) -> f64 {
+    (p.depths.periscope - p.depths.keel).max(p.tower_height()) + SENSE_REACH + hs.max(0.0)
+}
 
 /// Share of a boat's surfaced waterplane still out of the water at reference-point depth
 /// `depth` (m): 1 surfaced (to `surfaced`, the surfaced tolerance), falling linearly to
@@ -213,8 +237,6 @@ struct Excitation {
     /// At the surface: mean height (m), bow-up slope angle and starboard-down slope angle
     /// (rad).
     surface_motion: [f64; 3],
-    /// The same of the orbital motion at the hull's depth (zero while it is not needed).
-    orbital_motion: [f64; 3],
     /// Midship surface height (m).
     surface: f64,
 }
@@ -225,42 +247,48 @@ impl Excitation {
         let g = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|i| f(a[i], b[i]));
         Self {
             surface_motion: g(self.surface_motion, other.surface_motion),
-            orbital_motion: g(self.orbital_motion, other.orbital_motion),
             surface: f(self.surface, other.surface),
         }
     }
 }
 
-/// How a sampled hull rides the waves.
+/// How a hull rides the waves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Ride {
-    /// Gain on the surface excitation: `Waves amplitude` × the depth factor × the
-    /// waterplane share.
-    pub surface_gain: f64,
-    /// Gain on the orbital excitation: `Waves amplitude` × (1 − the waterplane share).
-    pub orbital_gain: f64,
+    /// Gain on the surface excitation: the depth factor × the waterplane share (1 afloat,
+    /// 0 dived or not sampled).
+    pub gain: f64,
     /// Share of the surfaced waterplane out of the water (1 surfaced, 0 dived).
     pub waterplane: f64,
-    /// Depth of the hull's centre below mean sea level for the orbital motion (m).
-    pub depth: f64,
-    /// Smallest decay rate of a component with depth (1/m; `Waves attenuation`).
-    pub floor: f64,
+    /// Sample the water over the hull even without motion (a shallow dived boat: its
+    /// periscopes and tower).
+    pub sense: bool,
+    /// Sample the detailed sea at the drawn points ([`FINE_RANGE`]).
+    pub fine: bool,
 }
 
 impl Ride {
     /// A floating hull: the surface excitation with `gain`.
     pub fn surface(gain: f64) -> Self {
         Self {
-            surface_gain: gain,
-            orbital_gain: 0.0,
+            gain,
             waterplane: 1.0,
-            depth: 0.0,
-            floor: 0.0,
+            sense: false,
+            fine: false,
         }
     }
 
-    fn orbital(&self) -> bool {
-        self.waterplane < 1.0 && self.orbital_gain > 0.0
+    /// Not sampled: the motion dies out with this ride's damping.
+    pub fn idle(self) -> Self {
+        Self {
+            gain: 0.0,
+            sense: false,
+            ..self
+        }
+    }
+
+    fn sampled(&self) -> bool {
+        self.gain > 0.0 || self.sense
     }
 
     fn damping(&self, i: usize) -> f64 {
@@ -289,10 +317,9 @@ pub(crate) struct WaveRow {
 /// How a unit is treated this tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Mode {
-    /// Sampled, riding as given.
-    Sampled(Ride),
-    /// Not sampled: the motion dies out.
-    Free,
+    /// Riding as given (not sampled with no gain and nothing to sense: the motion dies
+    /// out).
+    Ride(Ride),
     /// Damage owns the pose (sinking, flooding ship): no wave offset.
     Off,
 }
@@ -324,21 +351,16 @@ impl WaveRow {
                 };
                 return;
             }
-            Mode::Free => {
-                self.sampled = None;
-                self.surface = 0.0;
-                Ride::surface(0.0)
-            }
-            Mode::Sampled(r) => r,
+            Mode::Ride(r) => r,
         };
-        let input = if ride.surface_gain > 0.0 || ride.orbital() {
+        let input = if ride.sampled() {
             let due = match self.sampled {
                 None => true,
                 Some(_) => (tick.0 + u64::from(id)).is_multiple_of(SAMPLE_TICKS),
             };
-            if due && let Some(at) = sea.get() {
+            if due && let Some(at) = sea.get(ride.fine) {
                 let ahead = SAMPLE_TICKS as f64 * DT;
-                let e = excite(at, &hull, body, ahead, &ride);
+                let e = excite(at, &hull, body, ahead, ride.fine);
                 self.prev = if self.sampled.is_some() { self.next } else { e };
                 self.next = e;
                 self.sampled = Some(tick);
@@ -355,17 +377,16 @@ impl WaveRow {
             Excitation::default()
         };
         self.surface = input.surface;
-        let mut u = input.surface_motion.map(|x| x * ride.surface_gain);
-        if ride.orbital() {
-            let share = [1.0, 1.0, SUBMERGED_ROLL_SHARE];
-            for (i, u) in u.iter_mut().enumerate() {
-                *u += input.orbital_motion[i] * ride.orbital_gain * share[i];
-            }
-        }
+        let u = input.surface_motion.map(|x| x * ride.gain);
         let mut still = true;
         for (i, (x, v)) in self.motion.iter_mut().enumerate() {
             let w = TAU / hull.periods[i];
-            let a = w * w * (u[i] - *x) - 2.0 * ride.damping(i) * w * *v;
+            let zeta = if i == 2 {
+                ride.damping(i) + ROLL_DAMPING_GROWTH * x.hypot(*v / w)
+            } else {
+                ride.damping(i)
+            };
+            let a = w * w * (u[i] - *x) - 2.0 * zeta * w * *v;
             *v += a * DT;
             *x += *v * DT;
             still &= x.abs() < 1.0e-6 && v.abs() < 1.0e-6 && u[i] == 0.0;
@@ -381,7 +402,8 @@ impl WaveRow {
 pub(crate) struct SeaClock<'a> {
     sea: &'a Sea,
     time: f64,
-    cell: OnceCell<Option<SurfaceAt<'a>>>,
+    /// The cheap and the detailed surface.
+    cells: [OnceCell<Option<SurfaceAt<'a>>>; 2],
 }
 
 impl<'a> SeaClock<'a> {
@@ -392,25 +414,31 @@ impl<'a> SeaClock<'a> {
         Self {
             sea,
             time: Tick(tick.0 + 1 + SAMPLE_TICKS).seconds(),
-            cell: OnceCell::new(),
+            cells: [OnceCell::new(), OnceCell::new()],
         }
     }
 
-    fn get(&self) -> Option<&SurfaceAt<'a>> {
-        self.cell
-            .get_or_init(|| self.sea.surface_at(self.time))
+    fn get(&self, fine: bool) -> Option<&SurfaceAt<'a>> {
+        self.cells[usize::from(fine)]
+            .get_or_init(|| {
+                if fine {
+                    self.sea.detail_at(self.time)
+                } else {
+                    self.sea.surface_at(self.time)
+                }
+            })
             .as_ref()
     }
 }
 
-/// The excitation at the hull's stations, at its position `ahead` seconds on: at the
-/// surface, and of the orbital motion at the ride's depth when the hull is (partly) dived.
+/// The excitation at the hull's stations, at its position `ahead` seconds on; `fine`: at
+/// the drawn (displaced) points, else at the reference points (the cheap query).
 fn excite(
     at: &SurfaceAt<'_>,
     hull: &HullResponse,
     body: &Body,
     ahead: f64,
-    ride: &Ride,
+    fine: bool,
 ) -> Excitation {
     let heading = body.heading + body.turn_rate * ahead;
     let centre = body.position + body.forward() * (body.speed * ahead);
@@ -422,28 +450,22 @@ fn excite(
     // points in one pass over the components (bit-identical to three full samples).
     let [aft, mid, fore] = [-1.0, 0.0, 1.0].map(|s| c + fwd * (s * half_station));
     let points = [aft, mid, fore, mid];
-    let motion = |stations: [(f32, glam::Vec2); 4]| {
-        let [aft, mid, fore, _] = stations.map(|(height, slope)| {
-            let slope = DVec2::new(f64::from(slope.x), f64::from(slope.y));
-            (f64::from(height), -slope.dot(stbd))
-        });
-        let m = [
+    let stations = if fine {
+        at.height_slope4_drawn(points, DRAWN_ITERATIONS)
+    } else {
+        at.height_slope4(points)
+    };
+    let [aft, mid, fore, _] = stations.map(|(height, slope)| {
+        let slope = DVec2::new(f64::from(slope.x), f64::from(slope.y));
+        (f64::from(height), -slope.dot(stbd))
+    });
+    Excitation {
+        surface_motion: [
             (aft.0 + 2.0 * mid.0 + fore.0) / 4.0,
             ((fore.0 - aft.0) / (2.0 * half_station)).atan(),
             ((aft.1 + mid.1 + fore.1) / 3.0).atan(),
-        ];
-        (m, mid.0)
-    };
-    let (surface_motion, surface) = motion(at.height_slope4(points));
-    let orbital_motion = if ride.orbital() {
-        motion(at.height_slope4_below(points, ride.depth, ride.floor)).0
-    } else {
-        [0.0; 3]
-    };
-    Excitation {
-        surface_motion,
-        orbital_motion,
-        surface,
+        ],
+        surface: mid.0,
     }
 }
 

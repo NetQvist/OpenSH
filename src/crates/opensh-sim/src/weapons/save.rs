@@ -1,8 +1,8 @@
 //! Patrol-save of the weapons table (ADR 0021; `crate::save`).
 //!
 //! Saved: the config; per boat the launcher (every tube with its load, reload under way
-//! and its work left, unloading flag and reload order, its outer door (a save without it
-//! loads the door shut); the bow and stern reserves and the
+//! and its work left, unloading flag and reload order, its outer door and a shot waiting
+//! for it (a save without the door loads it shut); the bow and stern reserves and the
 //! deck containers place by place; reload and transfer times; the transfer in progress;
 //! the next reload order; the store slots; the auto-loading and in-port switches); the
 //! reload rates of the tick; and every torpedo run in flight (course, depth, speed,
@@ -59,12 +59,39 @@ persist_struct!(Tube {
     door,
 });
 
-/// The door's fields; a save written before doors were kept has none: shut.
+persist_struct!(Shot {
+    tube,
+    course,
+    depth,
+    speed_setting,
+    pattern,
+    aim_run,
+    pistol,
+});
+
+impl Shot {
+    /// A placeholder a saved waiting shot loads into.
+    fn blank() -> Self {
+        Self {
+            tube: 0,
+            course: 0.0,
+            depth: 0.0,
+            speed_setting: 0,
+            pattern: PatternSettings::default(),
+            aim_run: None,
+            pistol: Pistol::Impact,
+        }
+    }
+}
+
+/// The door's fields; a save written before doors were kept has none: shut. One written
+/// before shots waited for the door has no waiting shot.
 impl Persist for Door {
     fn save(&self, s: &mut DocSection, key: &str) {
         self.open.save(s, &join(key, "open"));
         self.travel.save(s, &join(key, "travel"));
         self.hold.save(s, &join(key, "hold"));
+        save_option(s, &join(key, "shot"), &self.shot);
     }
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
         if s.get(&join(key, "travel")).is_none() {
@@ -73,7 +100,12 @@ impl Persist for Door {
         }
         self.open.load(s, &join(key, "open"))?;
         self.travel.load(s, &join(key, "travel"))?;
-        self.hold.load(s, &join(key, "hold"))
+        self.hold.load(s, &join(key, "hold"))?;
+        self.shot = None;
+        if s.get(&join(key, "shot")).is_some() {
+            load_option_with(s, &join(key, "shot"), &mut self.shot, Shot::blank)?;
+        }
+        Ok(())
     }
 }
 persist_struct!(Transfer {
@@ -274,5 +306,31 @@ mod tests {
             ..WeaponsState::default()
         };
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
+    }
+
+    #[test]
+    fn a_door_with_a_waiting_shot_round_trips() {
+        let a = Door {
+            open: true,
+            travel: 0.35,
+            hold: 0.0,
+            shot: Some(Shot {
+                tube: 2,
+                course: 1.25,
+                depth: 4.0,
+                speed_setting: 1,
+                pattern: PatternSettings {
+                    leg: Some(800.0),
+                    ..PatternSettings::default()
+                },
+                aim_run: Some(950.0),
+                pistol: Pistol::Magnetic,
+            }),
+        };
+        let mut b = Door::default();
+        assert_eq!(round_trip(&a, &mut b).unwrap(), None);
+        let shut = Door::default();
+        let mut c = a;
+        assert_eq!(round_trip(&shut, &mut c).unwrap(), None);
     }
 }

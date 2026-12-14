@@ -84,9 +84,13 @@ impl Renderer {
         scratch: &mut FrameScratch,
     ) -> Result<FrameStats, RenderError> {
         let main = view.is_none();
+        if main && self.world_hidden {
+            return Ok(self.encode_hidden(encoder, frame, (out, finish)));
+        }
         let (width, height) = (out.width, out.height);
-        let casters = self.prepare_draws(frame, scratch)?;
         let camera = frame.camera;
+        let cull = crate::cull::ViewCull::new(&camera, width, height, self.cull);
+        let casters = self.prepare_draws(frame, &cull, scratch)?;
         let aspect = width as f32 / height as f32;
         let indoor = main && self.interior.is_some();
         // The light under the weather and by the moon; the block for weather.wgsl.
@@ -107,6 +111,7 @@ impl Renderer {
         } else {
             Vec::new()
         };
+        let shadow_instances = self.prepare_shadow_draws(&cascades, scratch);
         let bloom_levels = match view {
             Some(v) => v.targets.bloom.as_ref(),
             None => self.targets.as_ref().and_then(|t| t.bloom.as_ref()),
@@ -116,7 +121,18 @@ impl Renderer {
         // Upload per-frame data.
         let device = &self.ctx.device;
         let queue = &self.ctx.queue;
-        let ocean = !indoor && self.ocean.prepare(device, queue, &camera, &frame.lighting);
+        // The night and twilight glow (direction-less, on top of the clear sky) for the water
+        // body's scale to the horizon.
+        let glow = glam::Vec3::from_slice(&weather_uniforms.night_sky[..3])
+            + glam::Vec3::from_slice(&weather_uniforms.moon_sky[..3]);
+        let ocean = !indoor
+            && self
+                .ocean
+                .prepare(device, queue, &camera, &frame.lighting, glow);
+        // The sea's grids of this frame's time, blended on the GPU (only when it is drawn).
+        if ocean {
+            self.ocean.record_blend(device, queue, encoder);
+        }
         let terrain = !indoor && self.terrain.prepare(device, queue, &camera, aspect);
         // Effects: wakes into the ocean's uniforms, particles into the effects pass. None
         // indoors.
@@ -147,6 +163,8 @@ impl Renderer {
         };
         let mut stats = FrameStats {
             wakes: sea.wakes,
+            culled_instances: (frame.instances.len() - scratch.batches.batches_instances()) as u32,
+            shadow_instances,
             ..Default::default()
         };
         let passes = Passes {
@@ -159,7 +177,7 @@ impl Renderer {
         };
         self.record_passes(
             encoder,
-            &scratch.batches.batches,
+            &scratch.batches,
             (out, finish),
             view,
             &passes,
@@ -168,12 +186,60 @@ impl Renderer {
         Ok(stats)
     }
 
+    /// A main frame whose 3D scene a full-screen page hides ([`Self::set_world_hidden`]):
+    /// the HDR image cleared to black, then the interface layer, the tonemap (which lays
+    /// the layer and overlay over it) and the compose pass. No 3D preparation (draw lists,
+    /// shadows, sea, effects) and no exposure metering (the adapted value is kept).
+    fn encode_hidden(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &FrameDesc<'_>,
+        (out, finish): (FrameOutput<'_>, Option<FrameOutput<'_>>),
+    ) -> FrameStats {
+        let mut stats = FrameStats::default();
+        let exposure = frame.lighting.exposure;
+        self.write_post_uniforms(frame, None, 0, exposure);
+        self.tonemap.prepare(&self.ctx.device, out.format);
+        let targets = self
+            .targets
+            .as_ref()
+            .expect("targets created by encode_frame");
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("hidden scene"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &targets.hdr,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        }));
+        self.ui.record(encoder, &mut stats);
+        let cx = PassContext {
+            targets,
+            batches: &[],
+            shadow_batches: &[],
+            meshes: &self.meshes,
+            materials: &self.materials,
+            instances: &self.instance_buffer,
+            frame_bind_group: &self.frame_bind_group,
+        };
+        self.tonemap.record(encoder, &cx, out.view, out.format);
+        if let Some(f) = finish {
+            self.compose.record(encoder, f.view, f.format);
+        }
+        stats
+    }
+
     /// Records the pass sequence (the frame graph); `finish` is the output of the compose
     /// pass when it runs (then `out` is its source).
     fn record_passes(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
-        batches: &[crate::batch::Batch],
+        batches: &crate::batch::Batches,
         (out, finish): (FrameOutput<'_>, Option<FrameOutput<'_>>),
         view: Option<ViewTargets<'_>>,
         passes: &Passes,
@@ -186,7 +252,8 @@ impl Renderer {
                 Some(v) => v.targets,
                 None => self.targets.as_ref().expect("targets created above"),
             },
-            batches,
+            batches: &batches.batches,
+            shadow_batches: &batches.shadow,
             meshes: &self.meshes,
             materials: &self.materials,
             instances: &self.instance_buffer,

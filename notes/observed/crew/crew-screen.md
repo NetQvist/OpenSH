@@ -39,6 +39,36 @@ Leader seat + small places (total in brackets). "–" = no box on the screen.
 Header slot totals: IIA officers 4, petty officers 9, sailors 14; VIIB 5 / 16 / 30; IXC 5 / 19 / 32;
 XXI 6 / 24 / 34.
 
+## Men per compartment at career start (an agent playing the original stock game)
+The same four barracks pages counted man by man (officers / petty officers / sailors; the
+petty officers in brown, the sailors in grey; leader seats count), observed by an agent
+playing the original stock game (2026-12-12; the IIA also on the career run's barracks page
+of that day); counted 2026-12-13 from enlarged crops. Empty rooms are left out.
+
+| Compartment | IIA 1939 | VIIB 1939 | IXC 1943 | XXI |
+|---|---|---|---|---|
+| bridge | 1 / 1 / 3 | 1 / 1 / 3 | 1 / 1 / 3 | 1 / 1 / 3 |
+| sonar / radio | 0 / 1 / 1 | 0 / 0 / 2 | 0 / 2 / 0 | 0 / 1 / 1 |
+| command room | 3 / 0 / 3 | 3 / 0 / 3 | 3 / 0 / 3 | 3 / 0 / 3 |
+| diesel engines | 0 / 2 / 3 | 0 / 4 / 4 | 1 / 4 / 4 (officer in the leader seat) | 0 / 4 / 4 |
+| bow torpedo | 0 / 2 / 3 | 0 / 4 / 6 | 0 / 6 / 8 | 0 / 4 / 6 |
+| bow quarters | – | 0 / 1 / 4 | 0 / 3 / 9 (two petty officers with gunner and flak badges) | 0 / 1 / 10 |
+| stern quarters | – | – | – | 0 / 3 / 0 |
+| stern torpedo | (no room) | 0 / 2 / 4 | 0 / 2 / 4 | (no room) |
+| header | 4/4, 6/9, 13/14 | 4/5, 12/16, 26/30 | 5/5, 18/19, 31/32 | 4/6, 14/24, 27/34 |
+
+Electric engines, flak and deck casing are empty on all four; the sums agree with the
+headers. Our note, against the rosters (`notes/content/rules/crew.md`, "Roster placement"):
+the 1939 boats are their types' tier-1 rosters and the 1943 IXC the tier-3 roster, man for
+man, with the tier-1 men filed under the electric room shown in the bow torpedo room, the
+gun crews in the bow quarters, the XXI's stern-torpedo men (quarters slots) in the stern
+quarters and the IIA's (stern torpedo slots) not aboard.
+
+**Crewmen in base** (the OFFICERS tab, the one shown on all four): three rows each. IIA,
+IXC, XXI: three "Lieutenant Jr." valued 400, two qualification badges each; VIIB: one
+"Lieutenant Sr." valued 500 with three badges and two "Lieutenant Jr." 400 with two. No
+radioman badge among them. The petty officers' and sailors' tabs were not opened.
+
 ## Interpretation (our note)
 - The VIIB bow torpedo room (1 + 14 = 15) matches the manual's 15 for the Type VII.
 - The layout file's crew page (`notes/content/rules/crew.md`) holds the **largest arrangement**:

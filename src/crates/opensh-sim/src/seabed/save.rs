@@ -13,6 +13,7 @@ persist_struct!(Row {
     contact,
     aground,
     exempt,
+    aground_for[if_saved],
 });
 
 impl Persist for SeabedState {
@@ -42,6 +43,7 @@ mod tests {
             contact: true,
             aground: false,
             exempt: Some(true),
+            aground_for: 2.5,
         };
         let mut b = SeabedState::default();
         b.on_spawn(UnitId(0));

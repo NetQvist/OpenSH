@@ -30,21 +30,34 @@ impl EventLog {
             depth: p.ordered_depth,
         };
         let keel = p.keel_depth;
+        let last_keel = self.last_keel.replace(keel);
         let Some(before) = self.seen.replace(now) else {
             return;
         };
         let tick = snapshot.tick;
-        // An ordered depth where the boat already is (the sim's initial "hold") is no order.
-        let depth_changed = (now.depth - before.depth).abs() > ORDER_EPSILON
-            && (keel - now.depth).abs() > DEPTH_TOLERANCE;
-        if depth_changed {
-            self.pending_depth = (now.depth > ORDER_EPSILON).then_some(now.depth);
-        }
-        if let Some(d) = self.pending_depth
-            && (keel - d).abs() <= DEPTH_TOLERANCE
+        let ordered = (now.depth - before.depth).abs() > ORDER_EPSILON;
+        // An ordered depth where the boat already is: "maintain depth" is answered with the
+        // depth (observed in the original stock game, `notes/observed/handling/diving.md`);
+        // the sim's initial "hold" (no depth ordered before) is no order.
+        if ordered
+            && (keel - now.depth).abs() <= DEPTH_TOLERANCE
+            && before.depth > ORDER_EPSILON
+            && now.depth > ORDER_EPSILON
         {
             self.pending_depth = None;
             self.report(tick, Report::CurrentDepth(keel.max(0.0).round() as u32));
+        } else if ordered && (keel - now.depth).abs() > DEPTH_TOLERANCE {
+            self.pending_depth = (now.depth > ORDER_EPSILON).then_some(now.depth);
+        }
+        if let Some(d) = self.pending_depth {
+            if (keel - d).abs() <= DEPTH_TOLERANCE {
+                self.pending_depth = None;
+                self.report(tick, Report::CurrentDepth(keel.max(0.0).round() as u32));
+            } else if let Some(mark) = last_keel.and_then(|k| depth_mark(k, keel)) {
+                // On the way down or up the depth is called every 10 m (observed:
+                // "Current depth 10 / 20 / 30 meters" as the gauge passes them).
+                self.report(tick, Report::CurrentDepth(mark));
+            }
         }
         self.observe_status(snapshot);
     }
@@ -290,3 +303,19 @@ impl EventLog {
         self.report(snapshot.tick, report);
     }
 }
+
+/// The multiple of [`DEPTH_CALL_STEP`] the keel passed between two observations (metres),
+/// if any (the deepest one passed going down, the shallowest going up; never 0).
+fn depth_mark(from: f64, to: f64) -> Option<u32> {
+    let step = DEPTH_CALL_STEP;
+    let mark = if to > from {
+        (to / step).floor() * step
+    } else {
+        (to / step).ceil() * step
+    };
+    let passed = mark > 0.0 && (mark - from) * (mark - to) <= 0.0 && mark != from;
+    passed.then_some(mark.round() as u32)
+}
+
+/// Depth calls on the way down or up come every this many metres.
+const DEPTH_CALL_STEP: f64 = 10.0;

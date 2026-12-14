@@ -82,6 +82,18 @@ pub struct Args {
     /// Wind speed in m/s (0–15), overriding the mission's (sea state; a testing aid).
     #[arg(long)]
     pub wind: Option<f64>,
+    /// Headless: start the scenario at this hour of the day (0–23, the mission's clock)
+    /// instead of its own (a testing aid: night scenes in the built-in scenarios).
+    #[arg(long)]
+    pub start_hour: Option<u32>,
+    /// Headless: an escort's star shell over the point `<bearing>,<range>` (degrees from
+    /// north, metres) from the player's boat at the start (a testing aid for its look).
+    #[arg(long)]
+    pub star_shell: Option<String>,
+    /// Headless: give ship `<unit>` a searchlight at the start (it burns by the usual rule:
+    /// in the dark, on a contact the ship holds within reach; a testing aid for its look).
+    #[arg(long)]
+    pub searchlight: Option<u32>,
     /// Weather changes forced on simulation time, e.g. "t=0:calm; t=600:fog;
     /// t=3600:storm" (presets calm, clear, partly, overcast, fog, rain, storm, or
     /// `fog,clouds,precip,wind[,heading]` levels); the conditions still follow at their

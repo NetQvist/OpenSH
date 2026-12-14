@@ -42,8 +42,11 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   depth), `crush_depth` (readout red at 90 %), `battery`,
   `fuel` (0..1), `co2` (the type-39 dial, 0..1: stock the CO₂ level, the packs the bottled
   oxygen used), `compressed_air` (share 0..1, drawn on the dial's own kg/cm² `RealVal` scale),
-  `silent_running`, `noise` (0..1, stealth
-  meter), `noise_meter_hidden` (realism `NoNoiseMeter`: the meter's levels stay hidden), `contacts`, `tubes` (`TubeModel{stern, lamp, torpedo}`), `selected_tube`,
+  `silent_running`, `noise` (0..1, own radiated noise), `detection_time` (seconds until an
+  enemy gains the boat, `opensh_sim::attention::player_detection_time`: the stealth meter
+  shows the first level whose name's minutes reach it, `3 min - highest` .. `1000 min -
+  lowest`, the quietest with no enemy in reach; observed green at flank alone),
+  `noise_meter_hidden` (realism `NoNoiseMeter`: the meter's levels stay hidden), `contacts`, `tubes` (`TubeModel{stern, lamp, torpedo}`), `selected_tube`,
   `torpedoes_running`, `tdc` (`TdcModel`: bearing, range, AOB, target speed, gyro,
   torpedo depth/speed, magnetic, salvo/spread, auto-update, lock, target name, run time),
   `periscope_raised`, `periscope_cover` (the periscope cover's share slid off the view,
@@ -95,7 +98,9 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 - `recognition::load_book(&vfs, lang)`: the manual's pages, one per sea unit with a
   silhouette (`data/Sea/<unit>/<unit>.cfg` `[Unit]` ClassName, UnitType, Length, Width,
   Displacement, MaxSpeed, Draft, Mast; `<unit>_sil.tga`; display names from
-  `data/Sea/<Language>Names.cfg`), sorted by type then name (stock 49, OAE 185, GWX 170).
+  `data/Sea/<Language>Names.cfg`), merchants first, then by type and class id, the same
+  in every language (stock 49, OAE 185, GWX 170; the units without a silhouette are the
+  props: icebergs, buoys, barriers). The game's own pages use this list and order.
   The game keeps the index and passes `book[i].entry` in `HudModel.recognition`.
 - `map_view` (after `draw`, navigation and attack map): `chart`, the screen rectangle for
   the game's chart (the page's night-filter area above the table art), and `tools`, the
@@ -153,6 +158,13 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   sticks to the top edge, in the bar above a 16:9 page on a 4:3 screen), the title is gone
   after 4 s, the strip's text cells then do not overlap, and nothing of the station page
   is drawn beside its canvas.
+- The bottom strip's backing: each group's `Bkgr` (`Group officers`, `Group messages`,
+  `Group feedback`: `bkgr.tga`, a 4 × 4 black swatch at alpha 0x80, `Display=0` without a
+  crop) is stretched over its whole item, as are all swatches of 8 × 8 texels or less
+  (`draw.rs` `SWATCH_MAX`); with the top strips (`Group msg top bar` `Bkgr`, the feedback
+  `Bar`, the officers' `Tip bkgr`) over them the bar is one dark translucent panel with a
+  darker top strip and the 1–2 px gaps between the groups as light dividers (x 282, 690),
+  observed on every screen (`notes/observed/ui/navigation-map.md`).
 - Launched-torpedo icons on the optics pages (`Launched torp`, `Torp1`..`Torp6`): one per
   torpedo running (`HudModel.torpedoes_running`), top first (`Torp1`, at stock canvas
   52,7 where the original showed the icon; the file lists `Torp6` first), each with its
@@ -163,15 +175,20 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   barracks screen, `screens.md` "Career pages"): with `HudModel.crew` the compartments the model names show with their
   green bars (`ProgressBar` items are drawn from `UiState::slider`; the game fills them
   with the simulation's `CompartmentView::bar`, the men's effect against `Interval3`), the
-  portrait seats (a box's leader seat, the command room's CE/NO/WP posts) take the
-  officers first (at sea the man's portrait: a 32 × 40 cell of the data's strips
+  portrait seats (a box's leader seat, the command room's CE/NO/WP posts) take only the
+  officers (`CompartmentModel::officers`; a room without one shows the empty seat, the
+  petty officers stand among the figures in the brown officer's figure, observed; at sea the man's portrait: a 32 × 40 cell of the data's strips
   `Menu/Data/ofaces/Off0<a><b>_0`, the face by the man's number and the peaked cap for
   officers (*our choice*: the simulation's men carry no looks), lit under the pointer, framed
   red when wounded, all red when dead; an empty seat the silhouette; in base the barracks'
   own portraits), the layout's figure places the others in reading order (`crew` = figure look
   per man: officer or sailor, wounded with a red outline, dead all red; the figure sheet's
   cells, `notes/content/rules/crew.md`), the places up to the box's `capacity` (less the
-  seats) show the empty silhouette, the rest stay hidden. The layout lays the boxes out for
+  seats) show the empty silhouette, the rest stay hidden. The top right shows the boat line
+  alone at sea (`U-99 TypeVIIC`, observed: no date); the layout's row of item squares
+  over the cutaway (`icons.tga`) is never shown (observed); the team's target text says
+  "No repair team available" only once something is damaged (observed: only "assigned
+  to" at the start). The layout lays the boxes out for
   a boat without a stern torpedo room and parks the boxes the engine sizes at zero width
   (`Crew::boxes`, `place_box`): with a stern torpedo room it opens the lower row and the
   stern torpedo, electric, diesel and stern quarters boxes share the row up to the command
@@ -240,16 +257,23 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   `draw_except`): on the stock UZO page (`Background` = `uzo.tga`) the reticle (put under
   the frame's picture so the frame cuts it), the `Compass` strip scrolled to
   `HudModel.optic_look` (relative bearing) in black fading to its ends, and the lock
-  triangle; on every other optic page (attack, observation and night periscope,
+  triangle (observed: green and pointing up under the crosshair while locked, orange and
+  pointing down over it while a torpedo runs). On every optic page
+  the card's tick (`Accept`) shows its highlighted orange material while the TDC is locked
+  and the cross (`Reject`) otherwise (`UiState::set_lit`; observed: the cross orange before
+  the lock, the tick from the lock on and after the shot), and the gyro counter holds the
+  last solved angle while the selected tube has none (after a shot: observed digits, not a
+  blank). On every optic page but the stock UZO (attack, observation and night periscope,
   binoculars, the mods' UZO) the page's `Compass` strip scrolled the same way in the
   layout's own colour (`scroll_bearing_strip`; the strips of all three sets span 0–360°
   from the texture's left edge and wrap; the stock attack periscope was observed with
   "… 340 350 0 10 20 30" across its strip, `notes/observed/ui/stations.md`). Before these strips were static art
   showing the texture's first window, 0–60°, at every bearing; on the gun pages (`HudModel.gun`, `GunPanel`) the shells' states (0 dark, 1
   aboard, 2 chosen), the loading bar and the counts in the `ShellsNr` font, and the deck
-  gun's red aim mark at 1×; the deck gun's `Range` box gets our range scale (0–5000 m,
-  ticks every 500 m) with `GunPanel.range` (the distance to the gun's target) as an
-  orange bar and the metres above it (the original's scale is not observed). Fitted to the views observed in the original stock game (`notes/observed/ui/stations.md`, the later sections).
+  gun's red aim mark at 1×; in the deck gun's sight (zoomed) its `Range` box gets our range
+  scale (0–5000 m, ticks every 500 m) with `GunPanel.range` (the distance to the gun's
+  target) as an orange bar and the metres above it, shown and set only there (the
+  original's open view at 1× shows only the aim mark; its scale is not observed). Fitted to the views observed in the original stock game (`notes/observed/ui/stations.md`, the later sections).
 - Tube lamps: the lamp sheet's cells are grey (slot 0), red (1) and green (2): loaded
   green, reloading red, nothing to load grey; the "sel" twin is the selected tube's ring.
 - Periscope lever, height scale and cover (`hud::scope`; observed in the

@@ -219,6 +219,10 @@ impl Hud {
         let Some(&Hot::GunRange(flak)) = self.hot.get(&hit) else {
             return false;
         };
+        // The deck gun's scale is shown (and set) only in its sight.
+        if !flak && !self.model.gun.as_ref().is_some_and(|g| g.sight) {
+            return false;
+        }
         let rect = self.item_rect(ui, hit);
         if let Some(r) = rect {
             let range = stations::range_at(r, y);

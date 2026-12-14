@@ -238,7 +238,10 @@ fn real_handling_table() {
             if (v.2 - 270.0).abs() > 15.0 {
                 failures.push(format!("{label} VIIC circle {:.0} m", v.2));
             }
-            if !(15.0..25.0).contains(&v.4) {
+            // The recorded clean crash dives pass 12 m about 27-28 s after the order (from
+            // 13 and 16 kn; `notes/observed/handling/diving.md`), ±6 s (5 s shots, no crew
+            // delays here).
+            if !(22.0..34.0).contains(&v.4) {
                 failures.push(format!("{label} VIIC periscope depth {:.1} s", v.4));
             }
         }
@@ -307,10 +310,8 @@ fn real_handling_ship_rudder_values() {
 /// Type IXC and Type IIA, observed by an agent playing the original stock game
 /// (2026-12-12; calm sea, default realism): ahead flank from a standstill, the speed
 /// every 5 s from the key (kt), and a crash dive straight from flank, the depth gauge (m)
-/// and the speed (kt) every 5 s for 75 s. The crash-dive series are estimates, not
-/// measurements (the owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`, "Crash
-/// dives by class"): printed only; the owner's relation between the classes is checked in
-/// `real_handling_response_crash_dive`.
+/// and the speed (kt) every 5 s for 75 s, read off the recorded readout strips
+/// (`notes/observed/handling/diving.md`, "Crash dives from speed").
 struct ClassSeries {
     class: &'static str,
     flank: &'static [f64],
@@ -357,6 +358,7 @@ fn series(class: &UnitClass, p: &SubmarineParams, crash: bool, samples: usize) -
     } else {
         Command::Telegraph(EngineOrder::Flank)
     };
+    s.physics.set_crew_orders(true);
     let mut events = Vec::new();
     let sample = |s: &SimState| {
         let b = s.bodies[id.index()];
@@ -375,12 +377,14 @@ fn series(class: &UnitClass, p: &SubmarineParams, crash: bool, samples: usize) -
     out
 }
 
-/// The observed IXC and IIA (stock) against the model: flank from a standstill within
-/// 1.5 kt. The crash dive from flank is printed against the agent's estimates (not
-/// asserted; the owner's relation is in `real_handling_response_crash_dive`). The observed
-/// boats slow gradually on the surface (18, 17, 14, 12, 11 kt over 20 s) and the model
-/// takes the submerged drag once the deck is awash, a few seconds early
-/// (`documentation/open-values.md`).
+/// The observed IXC and IIA (stock) against the model, crew delays on: flank from a
+/// standstill within 1.5 kn; the crash dive from flank, the depth within 4 m (7 m on the
+/// IXC; whole metres
+/// on the gauge, 5 s shots of a dive that changes depth up to 1.2 m/s, and our fit) and
+/// the speed within 4 kn (the surfaced boat slows over 20-30 s, ours later and then at
+/// once as she goes under; `documentation/open-values.md`). The IIA's descent is printed
+/// only: the original's speed falls to 4 kn as she goes under (ours 6) and she sinks at
+/// about 0.9 m/s (ours 1.1; open).
 #[test]
 #[ignore]
 fn real_handling_observed_classes() {
@@ -413,7 +417,7 @@ fn real_handling_observed_classes() {
             .enumerate()
         {
             println!(
-                "{} crash dive from flank, t {:3} s: estimate {d_obs:4.0} m {v_obs:4.0} kt, \
+                "{} crash dive from flank, t {:3} s: observed {d_obs:4.0} m {v_obs:4.0} kt, \
                  model {d:5.1} m {v:5.1} kt",
                 obs.class,
                 5 * i
@@ -422,13 +426,23 @@ fn real_handling_observed_classes() {
             w.2 = w.2.max((v - v_obs).abs());
         }
         println!(
-            "{}: worst flank {:.1} kt; against the estimates: dive depth {:.1} m, dive speed \
-             {:.1} kt",
+            "{}: worst flank {:.1} kt; crash dive: depth {:.1} m, speed {:.1} kt",
             obs.class, w.0, w.1, w.2
         );
-        worst.push((obs.class, w.0));
+        worst.push((obs.class, w));
     }
-    for (class, flank) in worst {
+    for (class, (flank, depth, speed)) in worst {
         assert!(flank < 1.5, "{class} flank {flank}");
+        // The IXC within 7 m: she gathers her rate down over 25 s once under (2, 2, 3, 5, 5,
+        // 6 m per 5 s), ours in 10 s, so ours runs up to 6 m ahead (open,
+        // `documentation/open-values.md`).
+        let tol = if class == "SSTypeIXC" { 7.0 } else { 4.0 };
+        if class != "SSTypeIIA" {
+            assert!(depth <= tol, "{class} crash dive depth off by {depth:.1} m");
+        }
+        assert!(
+            speed <= 4.0,
+            "{class} crash dive speed off by {speed:.1} kn"
+        );
     }
 }

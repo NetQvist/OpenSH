@@ -298,11 +298,10 @@ impl Report {
                 };
                 m.line(template, fallback, &[&equipment_name(m, slot)])
             }
-            Self::EquipmentRepaired(slot) => m.line(
-                id::NAMED_REPAIRED,
-                "%s repaired, sir!",
-                &[&equipment_name(m, slot)],
-            ),
+            Self::EquipmentRepaired(slot) => {
+                let (template, fallback) = repaired_template(slot);
+                m.line(template, fallback, &[&equipment_name(m, slot)])
+            }
             Self::FloodingUncontrolled => m
                 .text(id::FLOODING_UNCONTROLLED, "We cannot stop the flooding!!!")
                 .into(),
@@ -321,11 +320,23 @@ impl Report {
             }
             // The location's name (`636 + id`) where the hull compartment has one, so the
             // leak and the flooding level of one place read the same (and are said once).
-            Self::FloodingIn(z) => {
-                let name = opensh_sim::damage::equipment::location_of_hull(usize::from(z))
-                    .map_or_else(|| zone_name(m, z), |c| m.compartment(c).to_string());
-                m.line(id::FLOODING_IN, "Flooding in %s, sir!", &[&name])
-            }
+            Self::FloodingIn(z) => m.line(
+                id::FLOODING_IN,
+                "Flooding in %s, sir!",
+                &[&location_name(m, z)],
+            ),
+            // The location's name (`636 + id`), as the flooding lines (observed: "Diesel
+            // Engines repaired", "Bow Torpedo damaged").
+            Self::CompartmentRepaired(z) => m.line(
+                id::NAMED_REPAIRED,
+                "%s repaired, sir!",
+                &[&location_name(m, z)],
+            ),
+            Self::CompartmentDamaged(z) => m.line(
+                id::NAMED_DAMAGED,
+                "%s damaged, sir!",
+                &[&location_name(m, z)],
+            ),
             Self::CompartmentDestroyed(z) => m.line(
                 id::NAMED_DESTROYED,
                 "%s destroyed, sir!",

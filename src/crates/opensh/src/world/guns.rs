@@ -220,6 +220,11 @@ impl GunRig {
         ))
     }
 
+    /// The training pivot (model space): where the mount stands.
+    pub fn pivot(&self) -> Vec3 {
+        self.train_pivot.w_axis.truncate()
+    }
+
     /// Whether model node `node` hangs on this mount (trains with it).
     pub fn carries(&self, node: usize) -> bool {
         self.train_nodes.contains(&node)

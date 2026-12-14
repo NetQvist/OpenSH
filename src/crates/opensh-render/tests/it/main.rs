@@ -4,9 +4,11 @@
 //! nextest filters and `tools/test.py area` rely on.
 
 mod gpu_combat;
+mod gpu_cull;
 mod gpu_effects;
 mod gpu_graphics;
 mod gpu_hull_water;
+mod gpu_ocean_blend;
 mod gpu_render;
 mod gpu_screws;
 mod gpu_secondary;
@@ -15,6 +17,8 @@ mod gpu_upload;
 mod gpu_wake_edges;
 mod gpu_wake_hull;
 mod gpu_weather;
+mod gpu_world_anchor;
+mod stress_cull;
 mod stress_graphics;
 mod stress_render;
 mod stress_secondary;

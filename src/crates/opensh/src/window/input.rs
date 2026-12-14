@@ -16,6 +16,13 @@ pub(super) struct Input {
     pub(super) held: std::collections::HashSet<KeyCode>,
     /// A screenshot is wanted after this frame (the Print Screen key).
     pub(super) screenshot: bool,
+    /// Where the left button went down off the HUD (a release near it is a click).
+    pub(super) press_at: Option<PhysicalPosition<f64>>,
+    /// The station of the clickable object under the mouse (`crate::bridge_pick`).
+    pub(super) hover: Option<Station>,
+    /// Whether the window shows the hover cursor, and whether that changed unseen by the
+    /// shell (`Game::take_pointer_change`).
+    pub(super) hover_cursor: (bool, bool),
 }
 
 impl Input {
@@ -29,12 +36,16 @@ impl Input {
             keymap,
             held: std::collections::HashSet::new(),
             screenshot: false,
+            press_at: None,
+            hover: None,
+            hover_cursor: (false, false),
         }
     }
 
     /// The window lost the focus: no drag, no modifier, no key held.
     fn lose_focus(&mut self) {
         self.dragging = false;
+        self.press_at = None;
         self.shift = false;
         self.ctrl = false;
         self.held.clear();
@@ -56,6 +67,7 @@ impl Input {
 impl Game {
     /// Left click: a panel button, the stadimeter's reading, else start dragging the view.
     pub(super) fn left_press(&mut self) {
+        self.input.press_at = None;
         let Some(at) = self.input.last_cursor else {
             self.input.dragging = true;
             return;
@@ -80,8 +92,101 @@ impl Game {
                 };
                 self.attack_action(action);
             }
-            None => self.input.dragging = true,
+            None => {
+                self.input.dragging = true;
+                self.input.press_at = Some(at);
+            }
         }
+    }
+
+    /// Left button up: a press and release without a drag (`bridge_pick::CLICK_SLOP`) on
+    /// a clickable object of the bridge switches to its station.
+    fn left_release(&mut self) {
+        self.input.dragging = false;
+        let (Some(from), Some(at)) = (self.input.press_at.take(), self.input.last_cursor) else {
+            return;
+        };
+        if (at.x - from.x).hypot(at.y - from.y) > crate::bridge_pick::CLICK_SLOP {
+            return;
+        }
+        let poses = self.link.interp.poses();
+        if let Some(s) = self.bridge_pick_at(&poses, None, at) {
+            self.pick_station(s);
+            self.set_hover(None);
+            self.hud.dirty = true;
+        }
+    }
+
+    /// The station of the bridge's clickable object under the window point `at` (the
+    /// tower's UZO), in the unzoomed bridge view only; `frame` the view of `poses` if known.
+    pub(super) fn bridge_pick_at(
+        &self,
+        poses: &[opensh_sim::pose::UnitPose],
+        frame: Option<&crate::view::ViewFrame>,
+        at: PhysicalPosition<f64>,
+    ) -> Option<Station> {
+        if self.view.mode != ViewMode::Bridge
+            || self.view.zoomed
+            || self.map.is_open()
+            || self.crew.open
+            || self.hud.page.is_some()
+            || self.scene.interiors.place().is_some()
+        {
+            return None;
+        }
+        let snap = self.link.latest()?;
+        let player = snap.player.as_ref()?;
+        let boat = snap.units.get(player.id.index())?;
+        let shape = self.scene.world.shape(boat);
+        if shape.clicks.is_empty() {
+            return None;
+        }
+        let pose = poses.iter().find(|p| p.id == player.id)?;
+        let own;
+        let frame = match frame {
+            Some(f) => f,
+            None => {
+                own = self.view.frame(poses, Some(player.id));
+                &own
+            }
+        };
+        let size = (self.size.width, self.size.height);
+        crate::bridge_pick::pick(&shape.clicks, frame, pose, (at.x, at.y), size)
+    }
+
+    /// The object under the mouse, from the frame's view (it rides the waves under a
+    /// still mouse); none while dragging.
+    pub(super) fn update_hover(
+        &mut self,
+        poses: &[opensh_sim::pose::UnitPose],
+        frame: &crate::view::ViewFrame,
+    ) {
+        let hover = match self.input.last_cursor {
+            Some(at) if !self.input.dragging => self.bridge_pick_at(poses, Some(frame), at),
+            _ => None,
+        };
+        self.set_hover(hover);
+    }
+
+    /// Nothing under the mouse any more (the menu opens over the game).
+    pub(super) fn clear_hover(&mut self) {
+        self.set_hover(None);
+    }
+
+    fn set_hover(&mut self, hover: Option<Station>) {
+        self.input.hover = hover;
+        let shown = hover.is_some();
+        if shown != self.input.hover_cursor.0 {
+            self.input.hover_cursor = (shown, true);
+        }
+    }
+
+    /// Whether the window should now show the hover cursor (`true`) or the normal one, if
+    /// that changed since the last call.
+    pub(super) fn take_pointer_change(&mut self) -> Option<bool> {
+        let (shown, changed) = self.input.hover_cursor;
+        self.input.hover_cursor.1 = false;
+        changed.then_some(shown)
     }
 
     /// The stadimeter line follows the mouse.
@@ -345,7 +450,7 @@ impl Game {
                 ..
             } => match state {
                 ElementState::Pressed => self.left_press(),
-                ElementState::Released => self.input.dragging = false,
+                ElementState::Released => self.left_release(),
             },
             WindowEvent::CursorMoved { position, .. } if self.map.is_open() => {
                 if self

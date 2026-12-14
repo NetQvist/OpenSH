@@ -47,7 +47,9 @@ pub(super) struct Items {
     /// Instrument pairs sharing a place: (default, alternative) groups.
     pub pairs: [(Option<ItemId>, Option<ItemId>); 3],
     pub silent: Option<ItemId>,
-    pub stealth: Vec<ItemId>,
+    /// The stealth meter's levels, most urgent first, each with the minutes to detection
+    /// it stands for (its name's number, data).
+    pub stealth: Vec<(ItemId, f32)>,
     /// The mods' visibility report in the stealth meter's place (`Fog_*` levels): no fog,
     /// light, medium, medium with high winds, heavy.
     pub fog: [Option<ItemId>; 5],
@@ -256,10 +258,9 @@ impl Hud {
                 }
             }
         }
-        let n = it.stealth.len();
-        if n > 0 {
-            let level = ((1.0 - model.noise.clamp(0.0, 1.0)) * (n - 1) as f32).round() as usize;
-            for (i, &s) in it.stealth.iter().enumerate() {
+        if !it.stealth.is_empty() {
+            let level = stealth_level(&it.stealth, model.detection_time);
+            for (i, &(s, _)) in it.stealth.iter().enumerate() {
                 st.set_visible(s, i == level && !model.noise_meter_hidden);
             }
         }
@@ -288,14 +289,15 @@ impl Hud {
     }
 }
 
-/// One message log line: `hh:mm  RO:  text`, without the role column when the line has
-/// no role.
+/// One message log line: `hh:mm RO: text` (single spaces: the original's role and text
+/// columns start about 12 and 24 px left of where double spaces put them, observed),
+/// without the role column when the line has no role.
 fn log_line(l: &LogLine) -> String {
     let text = l.text.replace('|', " ");
     if l.role.trim().is_empty() {
-        format!("{:02}:{:02}  {}", l.time.0, l.time.1, text)
+        format!("{:02}:{:02} {}", l.time.0, l.time.1, text)
     } else {
-        format!("{:02}:{:02}  {}:  {}", l.time.0, l.time.1, l.role, text)
+        format!("{:02}:{:02} {}: {}", l.time.0, l.time.1, l.role, text)
     }
 }
 
@@ -578,11 +580,45 @@ fn bind_stealth(tree: &UiTree, page: NodeIndex, it: &mut Items) {
                 )
             })
             .collect();
-        if levels.iter().all(|l| l.0.is_some()) {
+        let numbered = levels.iter().all(|l| l.0.is_some());
+        if numbered {
             levels.sort_by_key(|l| l.0);
         }
-        it.stealth = levels.into_iter().map(|l| l.1).collect();
+        let n = levels.len();
+        it.stealth = levels
+            .into_iter()
+            .enumerate()
+            .map(|(i, (minutes, id))| {
+                let minutes = match minutes.filter(|_| numbered) {
+                    Some(m) => m as f32,
+                    None => STOCK_STEALTH_MINUTES
+                        .get(i + STOCK_STEALTH_MINUTES.len().saturating_sub(n))
+                        .copied()
+                        .unwrap_or(f32::INFINITY),
+                };
+                (id, minutes)
+            })
+            .collect();
     }
+}
+
+/// The stock stealth meter's levels in minutes to detection, most urgent first (their
+/// names, `3 min - highest` .. `1000 min - lowest`): the fallback for a meter whose levels
+/// carry no numbers (OAE renames them), by position from the quiet end.
+const STOCK_STEALTH_MINUTES: [f32; 5] = [3.0, 5.0, 15.0, 30.0, 1000.0];
+
+/// The stealth meter's level for `detection` seconds until an enemy detects the boat:
+/// the first (most urgent) level whose minutes reach it; with no enemy in reach, or a
+/// longer time, the last (quietest). Levels as [`Items::stealth`].
+pub(super) fn stealth_level(levels: &[(ItemId, f32)], detection: Option<f32>) -> usize {
+    let last = levels.len().saturating_sub(1);
+    let Some(minutes) = detection.map(|s| s.max(0.0) / 60.0) else {
+        return last;
+    };
+    levels
+        .iter()
+        .position(|&(_, m)| minutes <= m)
+        .unwrap_or(last)
 }
 
 /// True if the groups `a` and `b` overlap by more than half of the smaller one's width
@@ -759,14 +795,29 @@ mod tests {
     }
 
     #[test]
+    fn stealth_meter_reads_minutes_to_detection() {
+        let levels: Vec<(ItemId, f32)> = [3.0, 5.0, 15.0, 30.0, 1000.0]
+            .iter()
+            .enumerate()
+            .map(|(i, &m)| (ItemId(i as u32), m))
+            .collect();
+        // No enemy in reach, however loud the boat: the quietest level (green).
+        assert_eq!(stealth_level(&levels, None), 4);
+        assert_eq!(stealth_level(&levels, Some(0.0)), 0);
+        assert_eq!(stealth_level(&levels, Some(4.0 * 60.0)), 1);
+        assert_eq!(stealth_level(&levels, Some(20.0 * 60.0)), 3);
+        assert_eq!(stealth_level(&levels, Some(2000.0 * 60.0)), 4);
+    }
+
+    #[test]
     fn log_line_without_role() {
         let l = |role: &str| LogLine {
             time: (9, 5),
             role: role.into(),
             text: "Ship|spotted".into(),
         };
-        assert_eq!(log_line(&l("WO")), "09:05  WO:  Ship spotted");
-        assert_eq!(log_line(&l("")), "09:05  Ship spotted");
+        assert_eq!(log_line(&l("WO")), "09:05 WO: Ship spotted");
+        assert_eq!(log_line(&l("")), "09:05 Ship spotted");
     }
 
     #[test]

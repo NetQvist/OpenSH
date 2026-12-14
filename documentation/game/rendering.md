@@ -22,8 +22,10 @@
   on first sight: during a mission on the model loader's worker thread (`world::loader`;
   `World::stream`, `World::stream_weapons`), the main thread putting one finished model per
   frame on the GPU, the unit, torpedo or charge not drawn until then (and a store
-  without its model drawn as no streak either); on the loading screen and in headless
-  stills on the calling thread (`World::prepare`, `World::prepare_weapons`). A unit
+  without its model drawn as no streak either); on the loading screen on worker threads,
+  uploaded in the units' order (`World::start_batch`, `World::step_batch`;
+  `game/loading.md`); in headless stills on the calling thread (`World::prepare`,
+  `World::prepare_weapons`). A unit
   resolves its model slot once (`World::resolve`), so the frame builds no model keys. A
   load failure is logged once and leaves the placeholder: a 7 m grey box for a torpedo, a small dark box for a
   drum, the combat pass's streak for a bomb (`CombatInput::modelled` says which stores
@@ -94,7 +96,11 @@
     torpedoes, class `G7a…`: visible; electric: 0.05, nearly invisible), all with trails
     sampled every 5 s of simulation time, and while the unit turns whenever its heading
     has changed by 6° (at most every 0.25 s, `TRAIL_TURN_STEP`: the renderer's trail curve
-    keeps the arc of a hard turn or a torpedo's gyro turn), and kept 600 s (newest first,
+    keeps the arc of a hard turn or a torpedo's gyro turn); the samples fall on whole
+    multiples of 0.25 s of simulation time (`TRAIL_LATTICE`), the position and heading
+    interpolated between the two snapshots around each, so a trail does not depend on how
+    often snapshots arrive (frame rate, time compression, headless:
+    `trails_do_not_depend_on_the_snapshot_rate`), and kept 600 s (newest first,
     at most 128; with ages: the
     renderer derives each point's speed from them, so a speed change lags along the wake;
     each sample is
@@ -108,10 +114,12 @@
     `Misc/foam01.tga` (`opensh_app::foam::apply`, once per data set, window and headless);
     effects particles stay on (the hull wash of surface hulls is particles);
   - hits: `TorpedoHit` → a big water column at the hit (strength 2.5) and two more 14 m
-    fore and aft along the hull (1.5; the ship's last heading), plus a fire burst 3 m above
-    (strength 1.0) *(fitted to the C2 hit observed in the original stock
-    game: a white column and a fire column over about a third of the hull)*; a
-    ship lost within 10 s of its hit (a keel break) bursts again at the hit (strength 2.5)
+    fore and aft along the hull (1.5; the ship's last heading), no fireball (the data's
+    torpedo explosion, `@ref_torp_great_explosion`, is white water and a white splash with
+    no fire of its own; a fire burst at the hit was an orange ball in front of the column)
+    *(fitted to the C2 hit observed in the original stock game: a white column over about
+    a third of the hull)*; a
+    ship lost within 10 s of its hit (a keel break) bursts again at the hit (strength 1.2, `BREAK_FIRE`; was 2.5, an orange ball filling the optic where the observation shows grey smoke)
     and three times more along the hull (14 m aft at 0.8 s, 11 m forward at 1.7 s, 4 m aft
     at 3.2 s; strengths 0.8, 0.6, 0.5; `BREAK_SECONDARIES`) *(our fit to the observation's
     shots 2–10 s after the impact: flash and smoke filled the binocular view, burning
@@ -139,8 +147,11 @@
     emitters (`SmokeKind::Fire`) at the sea surface, one per 15 m of the patch's radius, at
     most three (the centre and seeded points at 0.55 of the radius), each `0.6 × radius / n`
     wide (3–8 m; *our fit* to the observed fire on the water: one tall column) × √intensity
-    (the flames shrink as it dies down), density the patch's intensity; drawn while the
-    patch burns, after the ship has gone, 110 s from the spill (`fire::OIL_LIFE`, the data's burning-oil life; `oil_fires`).
+    (the flames shrink as it dies down), density the patch's intensity; the flames burn
+    after the ship has gone until the patch begins to die down, 80 s from the spill
+    (`fire::OIL_BURN`, from the data's burning-oil life), then its black column drifts off
+    over 60 s (`oil_out_for`, the tracker remembers each patch until then); the fires light
+    the sea and hulls (the renderer's fire light).
   Window: wind from the sea state; headless: the same, built at the final tick (the log
   line "effects: N wakes, N bursts, N smoke sources").
 - **Sinking ships** (`sinking.rs`, renderer `set_ships`, `rendering/sinking.md` "Sinking ships"):
@@ -220,11 +231,12 @@
     mission-frame `(x, z)` origin in `f64` and `sea_level = −origin.y` (ADR 0013, 0014; the
     mission frame's `(x, z)` stand in for world coordinates). It is skipped when grids and
     origin are both unchanged.
-  - Wave motion of units (`ride_waves`), cosmetic only: a surface unit's pose is raised by
-    the mean wave height at its centre and 25 m ahead and astern, and pitched by the bow
-    minus stern height over 50 m, fading out over the first 4 m of depth (not torpedoes, no
-    roll). The bridge eye rides with it. The simulation does not know about the waves; true
-    hull motion is the simulation's job later (ADR 0015, Deferred).
+  - Wave motion of units: the simulation's heave, pitch and roll in the snapshot poses
+    (`simulation/sea.md`, "Sea"; the same field, seed and time as the drawn sea), none for
+    a dived boat. The first-person eyes ride with the hull and the view tilts with 0.6 of
+    its pitch and roll (`view::HULL_TILT_SHARE`, *guess*): the horizon rocks on the bridge.
+    `UnitView::heave` keeps the wave share of `position.y`, so the hull-in-water effects
+    read the calm-water deck.
   - Cost (release, RTX 4090 desktop, 16 threads, default 3 × 256² cascades; window run
     600 frames): FFT 6.8 ms average on the worker thread, `set_ocean` (mips, foam quantile,
     upload) 1.9 ms per frame on the render thread. Headless: 40–120 ms for the field plus
@@ -288,7 +300,11 @@
 
 - **Cameras** (`view.rs`):
   - external: orbit around the focused unit (default the player's boat), mouse drag and
-    wheel; `,`/`.` cycle the focus through all units;
+    wheel; `,`/`.` cycle the focus through all units; on another unit than the own boat
+    the orbit's centre stays at least 2 m above the sea (`SUNK_FOCUS_HEIGHT`, *our
+    choice*): a sinking ship's camera stays over the place she went down, with her
+    debris, slick and smoke, instead of following the hull into the dark (the own boat is
+    followed under water);
   - bridge: eye 5 m above the boat's reference point (at sea level when surfaced), looking
     along the bow plus the view offset (drag to look around), `Tab` or `B` binoculars;
   - attack (F3) and observation (`O`) periscope: at the drawn head of that periscope on the
@@ -303,7 +319,7 @@
     drawn (its deck, bow, stern and wake when looking fore or aft, as in the original); UZO (`U`): the bridge eye (below), own boat drawn (hidden
     only for a model without a UZO mount, whose eye would sit inside the tower). Optics, fields and zoom levels: "Periscope and TDC".
   - deck gun (F10) and flak (F11): first person at the gun's camera dummy (below);
-    `Tab` or the wheel step the zoom. Horizon level, the eye rides with the boat's pose
+    `Tab` or the wheel step the zoom. The eye rides with the boat's pose (the view tilts with part of it, above)
     and with the gun: the gun looked from trains and elevates to the view (at its own
     speed and limits) and its camera dummy moves with it (`rendering/moving-parts.md`, "Gun mounts").
   - eyes from the boat's model (`HullShape::of`, `station_eye.rs`, `View::set_eyes`): the

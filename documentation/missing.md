@@ -17,8 +17,10 @@ never from how the packs patch the original program.
 - **Career between patrols, partial** (`campaign/careers.md` "Between patrols"): the dockyard,
   barracks, awards, aces, transfer and captain's log work from the data with guessed rules
   (`open-values.md`); missing: portraits of petty officers and seamen (the data has officer faces only), the
-  wound badge (no rule), the barracks and personnel pages not checked against the
-  original's.
+  wound badge (no rule), the barracks' and crew page's qualification badges on the figures,
+  the dockyard's gun pictures over the boat (`conning_barracks` guns), the barracks' awards
+  mode and the personnel pages not checked against the original's (the barracks' list mode
+  and the dockyard's U-boat tab are, against one 1939 career).
 - **Keys:** only commands OpenSH implements follow the data's table (camera zoom steps have
   no function). The fittings' keys (aerial, hatches, flag, crew on deck) work by rules of
   our own and the boat's model does not show them (`simulation/fittings.md`).

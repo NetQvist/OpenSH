@@ -17,7 +17,7 @@
 //! | `silent [on\|off]` | silent running (toggle without an argument) |
 //! | `ping` | one active sonar ping along the view bearing |
 //! | `crew man\|rest <compartment>` | man a compartment / send its crew to the quarters (`bridge`, `radio`, `command`, `diesel`, `electric`, `bow-torpedo`, `bow-quarters`, `stern-quarters`, `stern-torpedo`, `deck-gun`, `flak`, `damage-control`) |
-//! | `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire (tube numbers from 0; defaults as in the window), bypassing the TDC |
+//! | `fire [tube] [bearing=<deg>] [depth=<m>] [speed=<n>]` | fire (tube numbers from 0; defaults as in the window) through the TDC as the fire key does (its lock or the view bearing, its solution); with `bearing=` straight on that course, bypassing the TDC |
 //! | `tdc <order>` | attack station: `lock`, `unlock`, `range <m>`, `aob <deg>[s\|p]`, `speed <kn>`, `mast <m>`, `stadimeter [deg]`, `clock`, `send`, `reset`, `fire`, `tube <n>`, `salvo <n,n,…>`, `single`, `spread <deg>`, `depth <m>`, `book`, `page <n>`, `identify` |
 //! | `torpedo auto on\|off` | the weapons page's "Auto Loading" switch |
 //! | `torpedo move <from> <to>` | drag a torpedo; places `tube:<n>` (tubes from 0, bow first), `fore:<n>`, `aft:<n>` (room stores, from 0; the bow room's extra places last), `fore-deck:<n>`, `aft-deck:<n>` (deck containers) |

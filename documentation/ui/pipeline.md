@@ -60,7 +60,9 @@ their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the
 ## Drawing quality
 - All blending in linear light with premultiplied alpha; output sRGB RGBA8.
 - Downscaling: trilinear over the mip chain (`opensh_render::mipmap`, alpha-weighted).
-- Upscaling: Catmull-Rom bicubic on level 0, clamped to the premultiplied range.
+- Upscaling: Catmull-Rom bicubic on level 0, clamped to the premultiplied range (the GPU
+  can use an edge-directed or a sharp-bilinear filter instead, and crisp text:
+  `documentation/rendering/ui-scaling.md`; the CPU raster always draws Catmull-Rom).
 - Sampling never reads outside the quad's crop (no bleeding between sprite cells); quad
   edges are anti-aliased by pixel coverage.
 - Bitmap fonts: the atlas glyph rectangles (clamped to the atlas) drawn like any other

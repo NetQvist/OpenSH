@@ -80,11 +80,22 @@ during the mission) belong to the simulation; the renderer only draws the curren
   forward lobe around the sun, so fog takes the horizon's colour (observed in screenshots of the original,
   `notes/observed/presentation/storm.md`). Applied to geometry, terrain, the ocean (whose reflected sky is
   already fogged), particles (premultiplied) and the sky (rays out to 200 km).
+  Drawn, not shared: only 15 % of the clear day's haze (fog level 0, `HAZE_DRAWN_SHARE`,
+  `weather::drawn_fog_extinction`; thicker fog keeps the rest of its extinction), so the
+  clear sky is blue down to a pale band about 1° high and the sea reaches the horizon (the
+  full 20 km haze whitened the lowest 3° of sky and the sea within a few km); and the fog
+  layer's depth times `d / (d + R)`, `R` = 0.3 × its visibility (`FOG_NEAR_SHARE`, in
+  `fog2.w`), so the near view keeps its contrast (in the original fog 1 and 2 barely change
+  the view at 136 m) and far away the fog reaches the shared extinction (drawn visibility
+  about 1.24 × the shared one). *Our fits* to the daylight comparison
+  (`notes/observed/presentation/daylight.md`); the simulation's visibility is unchanged.
 - **Haze colour from the data** (`weather::haze_light`): with a water look set
   (`Renderer::set_water_look`, the game's colour tables by sun height and weather type) the
   isotropic in-scattered light takes 60 % of the hue of the look's `haze` (the tables'
   `FogColor`, `notes/formats/env.md`) and at least the brightness of the clear sky 1.5° above
-  the horizon (mean of four azimuths) × the clouds' mean transmittance. The original's horizon
+  the horizon (mean of four azimuths) × the clouds' mean transmittance. The hue is capped at
+  1.4 per channel (per unit luminance, `HAZE_HUE_MAX`): the night tables' pure blue drew a
+  bright blue band on a night horizon the original shows near black. The original's horizon
   shows that colour (pale blue-grey by day, grey under a deck, blue at dusk; observed by an agent
   playing the original stock game, `notes/observed/presentation/daylight.md`); ours had been grey-white by day and
   darker than the sea at dusk. Without a water look the physical colour stays.
@@ -96,16 +107,33 @@ during the mission) belong to the simulation; the renderer only draws the curren
   edges. Far away the deck fades into the sky dimmed by its mean transmittance. Cloud
   shadows: the sun's (and moon's) ray to the deck base, e^−0.6τ, on objects, terrain, the
   sea's glint and body light, and particles. The lighting (`sky_color`, `ground_color`)
-  and the mean direct sun are dimmed and greyed by cover × deck on the CPU.
+  and the mean direct sun are dimmed and greyed by cover × deck on the CPU. At night the
+  deck takes only the moonlight away: the night's base glow (twilight and the moonless sky,
+  which stand in for the dark-adapted eye) stays, greyed, blended in with the sun's depth
+  below the horizon (full at 12°; `weather::night_share`). *Art direction*: the original's
+  storm night is as bright as its clear night; the physical deck dimmed it 10–20 ×, beyond
+  the exposure limit, and the frame went black. The overcast deck is seen at 0.75 of the
+  light it passes down (`OVERCAST_DECK_RADIANCE`, scaled by the overcast texture's share) and
+  the frame's exposure falls to 0.75 under a full overcast deck (`OVERCAST_EXPOSURE`): the
+  original's overcast noon is a darker picture, sky 84, 97, 107 over a 74–82 hull; ours was
+  133, 144, 153 over 65–83 (*art direction*, `notes/observed/presentation/daylight.md`).
 - **Rain and snow**: GPU particles (no buffers; position from a hash of the instance
   index, wrapped in a 24 m (rain) or 16 m (snow) box around the camera, falling at
-  5.5–9 m/s or 0.7–1.3 m/s plus the wind). Rain: camera-facing streaks the length of 55 ms of motion (the
-  original's slanted streaks); snow: soft flakes with a little sway. At least 1.2 px wide
-  with coverage alpha, occluded by the depth buffer, not under water. Up to 24 000 drops /
-  16 000 flakes × intensity × `precipitation_density`. Rain on the sea: animated ring
-  ripples in the normal and less glint; wet surfaces: darker diffuse, smoother (roughness
+  5.5–9 m/s or 0.7–1.3 m/s; snow drifts with 0.7 × the wind, rain with wind × |wind| / 45 m/s
+  (`RAIN_SLANT_WIND`: near vertical at 3 m/s, about 35° in a 15 m/s storm, *fit to the
+  observed streaks*). Rain: camera-facing streaks the length of 30 ms of motion
+  (`STREAK_TIME`), fading in from 1.5 to 4 m from the eye (`RAIN_NEAR`), so they stay short
+  (a few per cent of the picture's height), core opacity 0.5 (`RAIN_ALPHA`), radiance 1.6 ×
+  the sky's, rising by 16 × at night (`RAIN_NIGHT_GAIN`, full with the sun 12° down: the
+  original's night rain is clearly lit); snow: soft flakes with a little sway. At least 1.2 px
+  wide with coverage alpha, occluded by the depth buffer, not under water. Up to 80 000 drops
+  (many short streaks evenly over the picture, as observed) / 16 000 flakes × intensity ×
+  `precipitation_density`. Rain on the sea: animated ring
+  ripples in the normal and less glint (anchored to the world: the cells repeat every
+  1017.5 m, `RIPPLE_PERIOD_M`, and the frame's `anchor` carries the render origin reduced
+  by that period); wet surfaces: darker diffuse, smoother (roughness
   towards 0.12).
-- **Night**: the moon's light (art-directed: 10⁻³ of the sun's top-of-atmosphere value ×
+- **Night**: the moon's light (art-directed: 4·10⁻⁴ of the sun's top-of-atmosphere value ×
   the phase law 10^(−0.4 (0.026|α| + 4·10⁻⁹ α⁴)), warm tint) lights objects, terrain and
   the sea (moon glint) and scatters in the same atmosphere model (8 steps); the disc has
   the real radiance (2.1·10⁻⁶ of the sun), Lommel–Seeliger shading from the true sun
@@ -114,7 +142,14 @@ during the mission) belong to the simulation; the renderer only draws the curren
   limit). Stars: a procedural catalogue in a celestial cube map (192 cells per face edge,
   3.2 % filled, about 7 000 stars, magnitudes from N(<m) ∝ 10^(m/2)), splatted as one-pixel
   Gaussians, rotated with latitude and sidereal time, dimmed by the air and hidden by
-  clouds. Twilight needs nothing extra: the sky model handles the sun below the horizon.
+  clouds. Twilight glow (`weather::twilight_glow`, *art direction*): a direction-less
+  radiance added with the night glow (so to the sky, the sea's reflections, the water body's
+  scale and the ambient), 1.5·10⁻³ of the sun's top-of-atmosphere value at 4° below the
+  horizon, × 1.35 per degree higher, fading out above −2…+2° (the sky model takes over) and
+  between −9° and −10.6°, in the hue of the tables' `FogColor`. The clear-sky model gives the
+  sky almost nothing below 6°; the original's 03:00 (sun 9° down) is a blue-grey picture with
+  the sky about 36, 50, 62 (`notes/observed/presentation/daylight.md`). The end is steep
+  because its 22:00 (sun 10.3° down by our clock) is already night.
 - **Lightning**: not drawn. It was not seen in the original (no flash in the observed storm
   screenshots, no texture or string in the data), so it is left out until observed.
 
@@ -127,7 +162,10 @@ during the mission) belong to the simulation; the renderer only draws the curren
 | `SPRAY_WIND`, `SPRAY_VISIBILITY_M` | 11 → 25 m/s, 2.5 km | guess |
 | Cloud optical depths, bases | 10/24/60, 1500/700/450 m | physics (typical cumulus, stratus, nimbostratus) |
 | `OVERCAST_TINT` | 0.88, 1.00, 1.32 (linear) | observed in storm screenshots of the original |
-| `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 10⁻³; (1.4, 1.75, 2.5)·10⁻⁵; 4·10⁻⁷ | art direction tuned on observed screenshots of the original below at the auto-exposure limit of the time (`max_ev` 8; now 10, `lighting.md`) |
+| `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 4·10⁻⁴; (1.4, 1.6, 2.0)·10⁻⁵; 4·10⁻⁷ | art direction tuned on observed screenshots of the original below at the auto-exposure limit of the time (`max_ev` 8; now 10, `lighting.md`); moon and blue lowered after the daylight comparison and the night bridge (the original shows no moonlit scene, near-grey night skies) |
+| `TWILIGHT_AT_4`, `TWILIGHT_FALL_PER_DEG`, `TWILIGHT_END_DEG` | 1.5·10⁻³, 1.35, −10.6…−9° | art direction (daylight comparison) |
+| `HAZE_DRAWN_SHARE`, `FOG_NEAR_SHARE` | 0.15, 0.3 | our fits (daylight comparison) |
+| `OVERCAST_DECK_RADIANCE`, `OVERCAST_EXPOSURE` | 0.75, 0.75 | art direction (daylight comparison) |
 | `MOON_SUN_RATIO` | 2.1·10⁻⁶ | physics |
 
 ### Cost
@@ -137,7 +175,10 @@ during the mission) belong to the simulation; the renderer only draws the curren
 no weather 2.32 ms, night sky 2.31, clear 2.37, partly 2.37, overcast 2.33, fog 2.34,
 rain 2.45, storm 2.43, snow 2.46, storm on `WeatherSettings::LOW` 2.31 ms — the weather
 costs ≤ 0.15 ms on the development GPU. CPU: `weather_lighting` ≈ 0.16 ms (the renderer
-caches the moon's sky irradiance per 0.25° of moon elevation, so per frame it is less).
+caches the moon's sky irradiance per 0.25° of moon elevation, so per frame it is less), plus
+the horizon sky's four evaluations (`horizon_radiance`; 0.57 ms per fresh call in all,
+measured on a busy machine; `WeatherState` caches them by sun direction and sky, so they run
+only when the lighting changes). The sea's glint adds one GGX lobe per pixel and a soft cap.
 
 ### Viewer
 

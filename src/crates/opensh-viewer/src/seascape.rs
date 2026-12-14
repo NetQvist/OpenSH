@@ -280,6 +280,7 @@ impl SeaEffects {
                     density,
                     kind: SmokeKind::Funnel,
                     seed: 5 + i as u32,
+                    out_for: 0.0,
                 });
             }
         }
@@ -291,6 +292,7 @@ impl SeaEffects {
                 density: 1.0,
                 kind: SmokeKind::Fire,
                 seed: 41,
+                out_for: 0.0,
             });
         }
         for hit in hits {
@@ -663,12 +665,12 @@ mod tests {
             c.resolution = 32;
         }
         let field = WaveField::new(params, 3).unwrap();
-        SeaGrids {
-            time: 10.0,
-            sea: field.params().sea,
-            grids: field.evaluate(10.0, 1),
-            cost: Duration::ZERO,
-        }
+        SeaGrids::new(
+            10.0,
+            field.params().sea,
+            field.evaluate(10.0, 1),
+            Duration::ZERO,
+        )
     }
 
     #[test]

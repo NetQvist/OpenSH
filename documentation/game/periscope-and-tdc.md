@@ -61,13 +61,24 @@ sends the notepad (below); `Estimate` is refused. The gyro-angle counter shows t
 solution and so changes when the card is sent. The weapons officer's "target nearest"
 orders lock and send. No realism setting for the tick was found in the data.
 
-**Recognition manual** (`N`, "Manual"). One page per ship class of the data (stock: 56;
-`UnitCatalog`, figures from the class's `ShipParams`): class id, merchant/warship, the unit's
-`<folder>_sil.tga` page (side view on a height grid plus 0°/20°/45° views), length, beam,
-tonnage (mass), top speed, draught and mast (the cfg's `Mast`; estimated as 0.15 × length +
-8 m when missing, marked "est."). Merchants first. Buttons X, <, >, ID. Identify ("ID",
-Space) writes the page's mast height onto the notepad. Display names and nationalities are
-not shown yet (not available to the game).
+**Recognition manual** (`N`, "Manual"). One page per ship class of the data: the Sea units
+whose folder holds a silhouette `<Folder>_sil.tga` (`UnitEntry::in_recognition_manual`;
+stock 49 of 56, OAE 185 of 200, GWX 170 of 186). The units without one are exactly the props
+(icebergs, the packs' buoys, barriers, drifting mine and a seaplane;
+`notes/content/units/unit-folders.md`), so they get no page. The page list and order are
+`opensh_ui::recognition::load_book`'s: merchants (`UnitType` 100–105) first, then the rest,
+each by `UnitType` and class id. A page shows the class id, merchant/warship, the silhouette
+(side view on a height grid plus 0°/20°/45° views), length, beam, tonnage (mass), top speed,
+draught and mast (the cfg's `Mast`; estimated as 0.15 × length + 8 m when missing, marked
+"est."), from the class's `ShipParams`. Buttons X, <, >, ID. Identify ("ID", Space) writes
+the page's mast height onto the notepad and logs one "Identified as …" line per press.
+Display names and nationalities are not shown yet (not available to the game).
+
+**Props are no contacts.** A unit without a page (`ShipParams::contact` false: Sea units
+without a silhouette, and the packs' `UnitType` 203 wreck and sea life in the Submarine
+folder) is never held by any sensor (sight, hydrophone, sonar, radar): the watch does not
+report it, it cannot be locked or identified, and it counts as category `Other` (a kill of
+one is no merchant). It stays in the world for collisions and drawing.
 
 **Notepad** (top of the panel): ship and mast, range (m and hm), AOB (S/P), speed, each
 with −/+ (100 m, 5°, 0.5 kn; Shift ×10, ×3, ×4) and P/S; buttons:

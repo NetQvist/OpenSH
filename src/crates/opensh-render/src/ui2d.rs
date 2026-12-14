@@ -255,9 +255,10 @@ fn premultiplied(c: [u8; 4]) -> [f32; 4] {
 }
 
 /// Converts commands to instances and steps; consecutive quads share a draw while the
-/// texture stays the same (fills join any draw). Images whose texture `is_live` rejects
-/// are skipped, like degenerate or off-screen quads.
-pub(crate) fn pack(frame: &UiFrame<'_>, is_live: impl Fn(UiTextureHandle) -> bool) -> Packed {
+/// texture stays the same (fills join any draw). Images whose texture `kind` does not know
+/// (`None`) are skipped, like degenerate or off-screen quads; unturned images of a text
+/// atlas (`Some(true)`) get mode 3 (crisp text when the option is on).
+pub(crate) fn pack(frame: &UiFrame<'_>, kind: impl Fn(UiTextureHandle) -> Option<bool>) -> Packed {
     let screen = UiRect::new(0.0, 0.0, frame.width as f32, frame.height as f32);
     let mut out = Packed::default();
     let push = |out: &mut Packed, texture: Option<UiTextureHandle>, quad: QuadRaw| {
@@ -309,9 +310,9 @@ pub(crate) fn pack(frame: &UiFrame<'_>, is_live: impl Fn(UiTextureHandle) -> boo
                 if dst.w <= 0.0 || dst.h <= 0.0 || src.w == 0.0 || src.h == 0.0 {
                     continue;
                 }
-                if !is_live(texture) {
+                let Some(text) = kind(texture) else {
                     continue;
-                }
+                };
                 let Some(mut area) = dst.intersect(&screen) else {
                     continue;
                 };
@@ -330,7 +331,7 @@ pub(crate) fn pack(frame: &UiFrame<'_>, is_live: impl Fn(UiTextureHandle) -> boo
                         src: [src.x, src.y, src.w, src.h],
                         color: tint_of(tint),
                         rot: [1.0, 0.0, 0.0, 0.0],
-                        mode: 0,
+                        mode: if text { 3 } else { 0 },
                         _pad: [0; 3],
                     },
                 );
@@ -347,7 +348,7 @@ pub(crate) fn pack(frame: &UiFrame<'_>, is_live: impl Fn(UiTextureHandle) -> boo
                 if dst.w <= 0.0 || dst.h <= 0.0 || src.w == 0.0 || src.h == 0.0 {
                     continue;
                 }
-                if !is_live(texture) {
+                if kind(texture).is_none() {
                     continue;
                 }
                 let bounds = rotated_bounds(dst, pivot, degrees);
@@ -463,7 +464,7 @@ mod tests {
                 height: 16,
                 commands: &cmds,
             },
-            |h| slots.get(h).is_some(),
+            |h| slots.get(h).map(|_| false),
         );
         assert_eq!(p.quads.len(), 6);
         assert_eq!(
@@ -507,7 +508,7 @@ mod tests {
                 height: 16,
                 commands: &cmds,
             },
-            |_| true,
+            |_| Some(false),
         );
         assert_eq!(p.quads[0].area, [0.0, 1.0, 4.0, 9.0]);
         assert_eq!(p.quads[0].dst, [-2.0, 1.0, 8.0, 8.0]);
@@ -566,7 +567,7 @@ mod tests {
                 height: 16,
                 commands: &cmds,
             },
-            |_| true,
+            |_| Some(false),
         );
         assert_eq!(p.quads.len(), 2, "the third is clipped away");
         let q = &p.quads[0];

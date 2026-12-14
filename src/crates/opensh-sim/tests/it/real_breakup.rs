@@ -9,6 +9,7 @@ use opensh_sim::damage::LossMode;
 use opensh_sim::damage::keel::{self, KeelTable, Section};
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::state::ClassParams;
+use opensh_sim::weapons::WeaponsCommand;
 use opensh_sim::weapons::reliability::UNDER_KEEL_FACTOR;
 use opensh_sim::{
     Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitId, UnitKind, step,
@@ -120,8 +121,9 @@ fn real_breakup_merchant_sections() {
 /// The observed attack (by an agent playing the original stock game, 2026-12-12,
 /// `notes/observed/combat/sinking.md`): the boat stopped heading north, a stock C2 crossing from
 /// west to east at 7 kn about 500 m ahead, one torpedo from tube 1 straight ahead.
-/// The merchant starts at `start_x` metres east of the torpedo's track. Returns the state,
-/// the boat and the merchant.
+/// The merchant starts at `start_x` metres east of the torpedo's track once the boat has
+/// opened tube 1's door (`Q`, [`opensh_sim::weapons::DOOR_SECONDS`]), so the shot leaves on the fire order.
+/// Returns the state, the boat and the merchant.
 fn observed_attack(vfs: &Vfs, start_x: f64) -> (opensh_sim::SimState, UnitId, UnitId) {
     let mut state = opensh_sim::mission::slice_scenario(vfs, 1)
         .expect("slice scenario")
@@ -133,6 +135,21 @@ fn observed_attack(vfs: &Vfs, start_x: f64) -> (opensh_sim::SimState, UnitId, Un
         .ids()
         .find(|&id| state.units[id.index()].kind == UnitKind::Ship);
     let (boat, ship) = (boat.expect("boat"), ship.expect("merchant"));
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[Order {
+            unit: boat,
+            command: Command::Weapons(WeaponsCommand::TubeDoor {
+                tube: 0,
+                open: true,
+            }),
+        }],
+        &mut events,
+    );
+    while state.weapons.tubes(boat)[0].door < 1.0 {
+        step(&mut state, &[], &mut events);
+    }
     let speed = 7.0 * KNOT;
     let start = DVec3::new(start_x, 0.0, -RANGE);
     let b = &mut state.bodies[ship.index()];
@@ -171,6 +188,7 @@ fn real_breakup_one_torpedo_breaks_a_c2() {
     // Run 1: the torpedo's time to the merchant's track (the merchant far away).
     let (mut state, boat, ship) = observed_attack(&vfs, -1.0e6);
     let mut events = Vec::new();
+    let shot = state.tick.seconds();
     step(&mut state, &[fire(boat)], &mut events);
     let torpedo = events
         .iter()
@@ -184,7 +202,7 @@ fn real_breakup_one_torpedo_breaks_a_c2() {
         step(&mut state, &[], &mut events);
         // The near side of the merchant's hull (half its beam short of the track).
         if state.bodies[torpedo.index()].position.z <= -RANGE + 10.0 {
-            lead = Some(state.tick.seconds());
+            lead = Some(state.tick.seconds() - shot);
             break;
         }
     }
@@ -245,13 +263,14 @@ struct Outcome {
 fn attack(vfs: &Vfs, start_x: f64) -> Outcome {
     let (mut state, boat, ship) = observed_attack(vfs, start_x);
     let mut events = Vec::new();
+    let shot = state.tick.seconds();
     step(&mut state, &[fire(boat)], &mut events);
     let dims = state.damage.hull(ship).expect("hull");
     let mut o = Outcome::default();
     for _ in 0..20 * 180 {
         let n = events.len();
         step(&mut state, &[], &mut events);
-        let now = state.tick.seconds();
+        let now = state.tick.seconds() - shot;
         let b = state.bodies[ship.index()];
         for e in &events[n..] {
             match e.kind {

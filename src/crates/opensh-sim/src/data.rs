@@ -35,6 +35,10 @@ pub enum DataError {
     },
 }
 
+/// `UnitType` of the packs' environmental "submarines" (wreck, dolphin, whale; roster
+/// "Environmental"): `notes/content/units/unit-folders.md`.
+const ENVIRONMENTAL_SUBMARINE: i32 = 203;
+
 /// The unit category folders that hold ships, submarines and aircraft.
 const CATEGORIES: [(&str, UnitKind); 3] = [
     ("data/Sea", UnitKind::Ship),
@@ -63,6 +67,21 @@ impl UnitEntry {
             .rsplit_once('.')
             .map_or(self.cfg.as_str(), |(s, _)| s);
         format!("{stem}.{ext}")
+    }
+
+    /// Virtual path of the unit's recognition-manual picture, `<folder>/<Folder>_sil.tga`
+    /// (it may not exist).
+    pub fn silhouette(&self) -> String {
+        let dir = self.cfg.rsplit_once('/').map_or("", |(d, _)| d);
+        format!("{dir}/{}_sil.tga", self.folder)
+    }
+
+    /// True if the unit is a ship of the recognition manual: a Sea unit whose folder holds
+    /// its silhouette (`<Folder>_sil.tga`). In all three data sets exactly the props lack
+    /// one (stock: the 7 icebergs; the packs add buoys, barriers, a drifting mine and a
+    /// seaplane): `notes/content/units/unit-folders.md`, "Recognition manual".
+    pub fn in_recognition_manual(&self, vfs: &Vfs) -> bool {
+        self.kind == UnitKind::Ship && vfs.exists(&self.silhouette())
     }
 }
 
@@ -286,15 +305,21 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                 params.tower_top = model_tower_top(&m, params.ship.hull.length);
                 params.screws = model_screws(&m);
             }
+            // The packs' "Environmental" submarines (wreck, sea life) are no contacts.
+            params.ship.contact = params.ship.unit_type != ENVIRONMENTAL_SUBMARINE;
             ClassParams::Submarine(params)
         }
-        _ => ClassParams::Ship(ship_params(
-            unit,
-            tree.as_ref().map(|t| UnitTree {
-                tree: t,
-                prefix: "",
-            }),
-        )),
+        _ => {
+            let mut ship = ship_params(
+                unit,
+                tree.as_ref().map(|t| UnitTree {
+                    tree: t,
+                    prefix: "",
+                }),
+            );
+            ship.contact = entry.in_recognition_manual(vfs);
+            ClassParams::Ship(ship)
+        }
     };
     Ok(UnitClass {
         name: entry.class_name.clone(),

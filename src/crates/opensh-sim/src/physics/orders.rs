@@ -437,6 +437,7 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
                 row.helm.ordered_speed = None;
                 row.depth_pending = moves(depth);
                 row.crash = true;
+                row.crash_vents = true;
                 row.blowing = false;
                 row.depth_ordered = true;
                 row.telegraph_ordered = true;

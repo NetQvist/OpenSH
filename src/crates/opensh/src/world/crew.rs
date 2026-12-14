@@ -3,7 +3,10 @@
 //! crews (at the gun mounts' sockets, posed by the gun's lay), shown only while the boat is
 //! surfaced, as many as the simulation has men in the bridge, deck-gun and flak
 //! compartments, and only within [`CREW_RANGE`] of the camera. Figures whose socket is at
-//! the camera (the player's own place on the bridge) are hidden.
+//! the camera (the player's own place on the bridge) are hidden; at a gun station (F10,
+//! F11) the whole crew of the mount looked from and any figure close in front of the
+//! camera are hidden too, so the sight and the view stay clear (the observed stations show
+//! no man in view).
 //!
 //! The figures are built once per boat model from the type's first roster (the
 //! simulation's men have no looks) with every socket filled, uploaded as their own scene,
@@ -12,7 +15,8 @@
 //! loaders' firing cycle follows their gun's last shot. Men the crew page sends up or down
 //! walk between the hatch area (the middle of the bridge seats) and their seats; the bridge
 //! watch turns to a contact the boat gains, each man within his sector, and scans again
-//! when it is lost; the eyes of a man the player looks at follow him.
+//! when it is lost. The figures advance from the game alone ([`Crews::advance`]), never from
+//! the camera; the camera only decides which of them are drawn.
 
 pub mod cues;
 
@@ -20,7 +24,9 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use glam::{Mat4, Vec3};
-use opensh_assets::crew::{self, CrewCues, CrewFigure, CrewKit, CrewSet, CrewSocket, Station};
+use opensh_assets::crew::{
+    self, CrewCues, CrewFigure, CrewKit, CrewSet, CrewSocket, CrewTimeline, Station,
+};
 use opensh_assets::{AssetCache, Model};
 use opensh_audio::speaker::SpeechPlayer;
 use opensh_render::import::{CrewInstances, SceneImporter};
@@ -31,9 +37,9 @@ use opensh_sim::crew::CrewView;
 use opensh_sim::snapshot::{Snapshot, UnitView};
 use opensh_vfs::Vfs;
 
-use super::guns::GunAims;
+use super::guns::{GunAims, GunRig, Lay};
 use super::{World, pose_transform};
-use crate::view::ViewFrame;
+use crate::view::{ViewFrame, ViewMode};
 use opensh_sim::pose::UnitPose;
 
 /// Figures are drawn when the camera is within this distance of the boat (m). *Our choice*:
@@ -41,6 +47,9 @@ use opensh_sim::pose::UnitPose;
 pub const CREW_RANGE: f64 = 400.0;
 /// A figure whose socket is this close to the camera (m) is the player's own (hidden).
 const OWN_PLACE: f32 = 0.8;
+/// At a gun station, a figure whose centre is this close in front of the camera (m) is
+/// hidden (*our choice*: the next mount's crew a few metres ahead would fill the view).
+const GUN_VIEW_CLEAR: f32 = 6.0;
 
 /// The crew sockets of a model and their rest transforms (model space).
 #[derive(Debug, Clone, Default)]
@@ -72,6 +81,8 @@ struct BoatCrew {
     model: String,
     sockets: Arc<CrewSockets>,
     crew: CrewSet,
+    /// The game's cues for the figures, recorded every frame.
+    timeline: CrewTimeline,
     instances: CrewInstances,
     scene: UploadedScene,
     posed: Vec<DrawInstance>,
@@ -83,8 +94,6 @@ pub struct Crews {
     kit: CrewKit,
     cache: AssetCache,
     boat: Option<BoatCrew>,
-    /// Running time of the clips (seconds).
-    time: f64,
     /// The simulation's events and state for the crew.
     tracker: cues::CueTracker,
     /// The speakers' mouths.
@@ -115,8 +124,8 @@ pub struct CrewInput<'a> {
     pub crew: Option<&'a CrewView>,
     /// The gun mounts' lays.
     pub guns: Option<&'a GunAims>,
-    /// Seconds since the previous frame.
-    pub dt: f64,
+    /// Game time (seconds).
+    pub time: f64,
 }
 
 impl Crews {
@@ -228,6 +237,7 @@ impl Crews {
             sockets,
             posed: scene.instances.clone(),
             crew,
+            timeline: CrewTimeline::default(),
             instances,
             scene,
         })
@@ -245,7 +255,7 @@ impl Crews {
         poses: &[UnitPose],
         guns: &GunAims,
         frame: &ViewFrame,
-        dt: f64,
+        time: f64,
         out: &mut Vec<DrawInstance>,
     ) {
         let Some(p) = &snap.player else {
@@ -265,7 +275,7 @@ impl Crews {
             surfaced: p.surfaced,
             crew: p.crew.as_ref(),
             guns: Some(guns),
-            dt,
+            time,
         };
         self.draw(renderer, world, &input, frame, out);
     }
@@ -277,8 +287,37 @@ impl Crews {
         }
     }
 
-    /// Poses the figures, writes their bodies and faces and appends the visible ones to
-    /// `out`.
+    /// Records this frame's game for the figures (every frame, drawn or not): the cues and
+    /// who should be at his seat, at the input's game time. Cheap: no animation; the
+    /// figures are brought up to the game's time when they are drawn ([`Self::draw`]), so
+    /// they show what the game has them doing whatever the camera did before.
+    pub fn record(&mut self, input: &CrewInput<'_>) {
+        let Some(b) = self.boat.as_mut() else { return };
+        if b.unit != input.boat.id {
+            return;
+        }
+        // As many figures per compartment as it has men (in socket order); the bridge
+        // watch walks to and from its seats, gun crews turn with their gun and appear.
+        let manned = match input.crew {
+            Some(c) => b.crew.manned(&CrewCues {
+                men: cues::men(c),
+                ..CrewCues::default()
+            }),
+            None => b.crew.manned(&self.cues),
+        };
+        b.timeline.record(input.time, &self.cues, &manned);
+        // Events are recorded once.
+        self.cues.orders.clear();
+        self.cues.shock = None;
+        self.cues.collision = false;
+        self.cues.outcome = None;
+    }
+
+    /// Records the frame ([`Self::record`]); when the figures are seen (surfaced, the boat
+    /// not hidden, within [`CREW_RANGE`]) brings them up to the game's time, writes their
+    /// bodies and faces and appends the visible ones to `out`. Figures not seen do no
+    /// animation work. The camera decides only which figures are drawn (and the player's
+    /// own place), never a pose.
     pub fn draw(
         &mut self,
         renderer: &mut Renderer,
@@ -287,9 +326,7 @@ impl Crews {
         frame: &ViewFrame,
         out: &mut Vec<DrawInstance>,
     ) {
-        if input.dt.is_finite() {
-            self.time += input.dt.clamp(0.0, 1.0);
-        }
+        self.record(input);
         let Some(b) = self.boat.as_mut() else { return };
         if b.unit != input.boat.id || !input.surfaced || frame.hidden == Some(b.unit) {
             return;
@@ -301,77 +338,192 @@ impl Crews {
         }
         let rigs = world.gun_rigs(input.boat);
         let lays = input.guns.and_then(|g| g.of(input.boat.id));
-        // The gun turn carrying a figure's socket, and the controlling value of its clip
-        // (bearing for a clip over a full turn, else elevation; degrees).
         let tracker = &self.tracker;
-        let turn = |f: &CrewFigure| -> (Mat4, Option<f32>) {
-            let Some(lays) = lays else {
-                return (Mat4::IDENTITY, None);
-            };
-            for (mount, (rig, lay)) in rigs.iter().zip(lays).enumerate() {
-                if rig.carries(f.node) {
-                    // The loader: seconds since the mount's last shot (mount = rig order,
-                    // Likely the simulation's mount index).
-                    if f.fire {
-                        let shot = u8::try_from(mount).ok().and_then(|m| tracker.since_shot(m));
-                        return (rig.transforms(*lay).0, shot);
-                    }
-                    let value = f.driver.map(|d| {
-                        if d.max.max(d.min) > 90.0 {
-                            lay.train.to_degrees().rem_euclid(360.0) as f32
-                        } else {
-                            lay.elevation.to_degrees() as f32
-                        }
-                    });
-                    return (rig.transforms(*lay).0, value);
-                }
-            }
-            (Mat4::IDENTITY, None)
-        };
+        bring_up(
+            &mut b.crew,
+            &mut b.timeline,
+            &b.sockets.rest,
+            input.time,
+            &self.cues,
+            |f| mount_turn(rigs, lays, tracker, f).1,
+        );
         let transform = pose_transform(input.pose, frame.origin);
         let eye = frame.camera.position;
         let rest = &b.sockets.rest;
-        // As many figures per compartment as it has men (in socket order); the bridge
-        // watch walks to and from its seats, gun crews turn with their gun and appear.
-        let manned = match input.crew {
-            Some(c) => b.crew.manned(&CrewCues {
-                men: cues::men(c),
-                ..CrewCues::default()
-            }),
-            None => b.crew.manned(&self.cues),
-        };
-        let seat = |f: &CrewFigure| -> Option<Vec3> {
-            (f.driver.is_none())
-                .then(|| rest.get(f.socket).map(|m| m.w_axis.truncate()))
-                .flatten()
-        };
-        b.crew.walk(input.dt, &manned, seat, None);
         // A figure's socket now (boat → world, walking and the gun's turn).
         let socket = |f: &CrewFigure| -> Option<Mat4> {
-            let r = *rest.get(f.socket)?;
-            let p = r.w_axis.truncate();
-            Some(transform * Mat4::from_translation(f.walk.position(p) - p) * turn(f).0 * r)
+            boat_socket(rest, f, mount_turn(rigs, lays, tracker, f).0).map(|m| transform * m)
         };
-        for f in &mut b.crew.figures {
-            let Some(m) = socket(f) else { continue };
-            let at = m.transform_point3(crew::figure_centre(f));
-            f.runner.camera = f.walk.shown() && opensh_render::interior::watched(&frame.camera, at);
-            f.eye_target = Some(m.inverse().transform_point3(eye));
-        }
-        b.crew.update(self.time, &self.cues, |f| turn(f).1);
-        // Events are seen by one update only.
-        self.cues.orders.clear();
-        self.cues.shock = None;
-        self.cues.collision = false;
+        // At a gun station: the mount looked from (the rig standing nearest the camera).
+        let at_gun = matches!(frame.mode, ViewMode::DeckGun | ViewMode::Flak);
+        let own_mount = at_gun
+            .then(|| {
+                rigs.iter()
+                    .enumerate()
+                    .map(|(i, r)| (i, transform.transform_point3(r.pivot()).distance(eye)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(i, _)| i)
+            })
+            .flatten();
+        let forward = frame.camera.forward();
         let place = |f: &CrewFigure| {
             if !f.walk.shown() {
                 return None;
             }
             let world = socket(f)?;
-            (world.w_axis.truncate().distance(eye) >= OWN_PLACE).then_some(world)
+            if world.w_axis.truncate().distance(eye) < OWN_PLACE {
+                return None;
+            }
+            if at_gun {
+                if own_mount.is_some_and(|m| rigs.get(m).is_some_and(|r| r.carries(f.node))) {
+                    return None;
+                }
+                let to = world.transform_point3(crew::figure_centre(f)) - eye;
+                if to.length() < GUN_VIEW_CLEAR && to.dot(forward) > 0.0 {
+                    return None;
+                }
+            }
+            Some(world)
         };
         b.instances.update(&b.crew, place, &mut b.posed);
         b.instances.flush(&b.crew, renderer);
         out.extend_from_slice(&b.posed);
+    }
+}
+
+/// Brings outdoor figures (sockets `rest`, boat space) up to game time `time` from their
+/// recorded cues (`timeline`: walks, graphs, clips; a gun crew's clip at `value`, its gun's
+/// lay) and poses them there (`cues`: this frame's, for the faces). Takes nothing of the
+/// view: the camera never feeds the crew (`instructions/code-conventions.md`).
+fn bring_up(
+    crew: &mut CrewSet,
+    timeline: &mut CrewTimeline,
+    rest: &[Mat4],
+    time: f64,
+    cues: &CrewCues,
+    value: impl Fn(&CrewFigure) -> Option<f32>,
+) {
+    let seat = |f: &CrewFigure| -> Option<Vec3> {
+        (f.driver.is_none())
+            .then(|| rest.get(f.socket).map(|m| m.w_axis.truncate()))
+            .flatten()
+    };
+    timeline.catch_up(crew, time, seat, None, value);
+    timeline.pose(crew, time, cues);
+}
+
+/// The gun turn carrying a figure's socket, and the controlling value of its clip (bearing
+/// for a clip over a full turn, else elevation; degrees; the loader: seconds since the
+/// mount's last shot).
+fn mount_turn(
+    rigs: &[GunRig],
+    lays: Option<&[Lay]>,
+    tracker: &cues::CueTracker,
+    f: &CrewFigure,
+) -> (Mat4, Option<f32>) {
+    let Some(lays) = lays else {
+        return (Mat4::IDENTITY, None);
+    };
+    for (mount, (rig, lay)) in rigs.iter().zip(lays).enumerate() {
+        if rig.carries(f.node) {
+            // The loader: mount = rig order, Likely the simulation's mount index.
+            if f.fire {
+                let shot = u8::try_from(mount).ok().and_then(|m| tracker.since_shot(m));
+                return (rig.transforms(*lay).0, shot);
+            }
+            let value = f.driver.map(|d| {
+                if d.max.max(d.min) > 90.0 {
+                    lay.train.to_degrees().rem_euclid(360.0) as f32
+                } else {
+                    lay.elevation.to_degrees() as f32
+                }
+            });
+            return (rig.transforms(*lay).0, value);
+        }
+    }
+    (Mat4::IDENTITY, None)
+}
+
+/// A figure's socket in boat space: its rest socket turned with its gun (`turn`) and moved
+/// along its walk.
+fn boat_socket(rest: &[Mat4], f: &CrewFigure, turn: Mat4) -> Option<Mat4> {
+    let r = *rest.get(f.socket)?;
+    let p = r.w_axis.truncate();
+    Some(Mat4::from_translation(f.position(p) - p) * turn * r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_assets::crew::sample;
+
+    /// The bridge watch is a function of the game, never of the camera: crews recording
+    /// the same game, one drawn every frame, one drawn now and then (the camera far off
+    /// or the boat hidden in between) and one drawn only at the end, show every man in the
+    /// same clip and pose at the same boat-space place at the end, while men come up
+    /// through the hatch and an order interrupts. Not drawn, they do no animation work.
+    #[test]
+    fn deck_crew_state_does_not_follow_the_camera() {
+        let rest = [
+            Mat4::from_translation(Vec3::new(0.5, 0.0, 1.0)),
+            Mat4::from_translation(Vec3::new(-0.5, 0.0, 2.0)),
+        ];
+        let set = || CrewSet {
+            figures: (0..2)
+                .map(|k| {
+                    let mut f = sample::figure(None, false);
+                    (f.socket, f.node) = (k, k);
+                    f
+                })
+                .collect(),
+        };
+        let mut crews: [(CrewSet, CrewTimeline); 3] =
+            std::array::from_fn(|_| (set(), CrewTimeline::default()));
+        const FRAMES: u32 = 150;
+        for i in 0..FRAMES {
+            let time = 50.0 + f64::from(i) / 30.0;
+            let manned = if i < 30 { [true, false] } else { [true, true] };
+            let mut cues = CrewCues::default();
+            if i == 140 {
+                cues.orders.push(crew::CrewOrder {
+                    name: "CrashDive".into(),
+                    group: "AnyManeuver",
+                    value: None,
+                });
+            }
+            for (k, (c, timeline)) in crews.iter_mut().enumerate() {
+                timeline.record(time, &cues, &manned);
+                let drawn = k == 0 || (k == 1 && i % 7 == 0) || i + 1 == FRAMES;
+                if drawn {
+                    bring_up(c, timeline, &rest, time, &cues, |_| None);
+                }
+                if k == 2 && i + 2 == FRAMES {
+                    assert_eq!(timeline.work(), crew::CrewWork::default());
+                }
+            }
+        }
+        type Man = (Option<String>, bool, Vec<Mat4>, Option<Mat4>);
+        let state = |c: &CrewSet| -> Vec<Man> {
+            c.figures
+                .iter()
+                .map(|f| {
+                    (
+                        f.playing().map(str::to_string),
+                        f.walk.shown(),
+                        f.part_transforms().collect(),
+                        boat_socket(&rest, f, Mat4::IDENTITY),
+                    )
+                })
+                .collect()
+        };
+        let seen = state(&crews[0].0);
+        assert_eq!(
+            seen[0].0.as_deref(),
+            Some("dive"),
+            "the order reached the men"
+        );
+        assert!(seen[1].1, "the second man came up");
+        assert_eq!(state(&crews[1].0), seen);
+        assert_eq!(state(&crews[2].0), seen);
     }
 }

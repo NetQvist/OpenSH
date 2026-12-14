@@ -687,7 +687,14 @@ pub fn patrol_scenario_with(
     });
     let file = MisFile {
         header: patrol_header,
-        units: vec![player_unit(start)],
+        units: vec![{
+            // A career's boat carries its name (the crew page's `U-2 TypeIIA`).
+            let mut u = player_unit(start);
+            if let Some((_, o)) = career.filter(|(_, o)| !o.name.is_empty()) {
+                u.name = o.name.clone();
+            }
+            u
+        }],
         ..MisFile::default()
     };
     let catalog = UnitCatalog::build(vfs);

@@ -16,8 +16,8 @@ use super::terrain::Chart;
 use super::tools::{Tool, ToolState};
 use super::view::{MapCamera, MapFrame};
 use super::{
-    ATTACK_LIMITS, ATTACK_ZOOMS, MapOutput, MapRealism, MapScreen, MapState, OWN_TORPEDO_RADIUS,
-    OWN_TRACK, OwnBoat, TORPEDO_TRACK, TorpedoTrack, id, plane,
+    ATTACK_LIMITS, MapOutput, MapRealism, MapScreen, MapState, OWN_TORPEDO_RADIUS, OWN_TRACK,
+    OwnBoat, TORPEDO_TRACK, TorpedoTrack, id, plane,
 };
 use crate::session::MissionInfo;
 use opensh_gamesound::messages::Messages;
@@ -27,6 +27,7 @@ impl MapState {
     /// of `vfs` (`None`: no terrain, open sea) and the navigator's message text.
     pub fn new(info: &MissionInfo, vfs: Option<&Vfs>, messages: Messages) -> Self {
         let settings = vfs.map(MapSettings::load).unwrap_or_default();
+        let attack_zoom = settings.attack.initial_zoom;
         let nav_level = settings.nav.nearest_level(settings.nav.initial_zoom);
         let bases = vfs.map(|v| naval_bases(v, info.start)).unwrap_or_default();
         let places = if bases.is_empty() {
@@ -61,8 +62,10 @@ impl MapState {
             contacts: ContactBook::default(),
             no_map_update: false,
             paper: None,
+            attack_paper: None,
             drag_waypoint: None,
-            attack_mpp: ATTACK_ZOOMS[2],
+            attack_zoom,
+            attack_aids: false,
             attack_offset: DVec2::ZERO,
             course: PlottedCourse::default(),
             tools: ToolState::default(),
@@ -85,6 +88,7 @@ impl MapState {
             time: 0.0,
             tdc_bearing: None,
             centred_once: false,
+            centre_pending: false,
             fresh_open: false,
             opened_at: None,
             cursor_hidden: false,
@@ -99,6 +103,18 @@ impl MapState {
     /// True while a map is shown.
     pub fn is_open(&self) -> bool {
         self.screen.is_some()
+    }
+
+    /// Whether the open map hides the whole 3D view at `width` × `height`: both maps draw
+    /// an opaque full-screen image (the chart, or the attack map's paper over the whole
+    /// page) under the original's page, so nothing of the 3D view shows (once drawn at
+    /// that size by [`Self::render`]).
+    pub fn covers_view(&self, width: u32, height: u32) -> bool {
+        self.screen.is_some()
+            && self
+                .out
+                .as_ref()
+                .is_some_and(|c| (c.width(), c.image().height) == (width, height))
     }
 
     /// Opens a map. As observed, the navigation map opens centred on the boat in the
@@ -126,6 +142,20 @@ impl MapState {
         self.screen = Some(screen);
     }
 
+    /// Lays the mission's course for the player's boat (world positions,
+    /// `SimState::player_course`) as the plotted course, not followed until ordered
+    /// (observed: the mission opens with the course drawn to a flag reading `N/A`; new
+    /// waypoints go after its end). Ignored once a course is laid.
+    pub fn seed_course(&mut self, waypoints: &[glam::DVec3]) {
+        if !self.course.waypoints.is_empty() || waypoints.is_empty() {
+            return;
+        }
+        self.course.waypoints = waypoints.iter().map(|&p| super::plane(p)).collect();
+        self.course.next = 0;
+        self.course.following = false;
+        self.course.plotting = false;
+    }
+
     /// Closes the map (ending a plot in progress: the navigator then follows it).
     pub fn close(&mut self) -> MapOutput {
         let out = self.finish_plot();
@@ -138,15 +168,19 @@ impl MapState {
         out
     }
 
-    /// Puts the boat at the chart's centre (the page's chart rectangle, not the screen's).
+    /// Puts the boat at the chart's centre (the drawn chart inside the page's chart
+    /// rectangle, not the screen's). Without the boat or the screen's size yet it is done
+    /// at the next render.
     pub(super) fn centre_on_chart(&mut self) {
-        let Some(own) = self.own else {
+        let Some(own) = self.own.filter(|_| self.size.x > 0.0 && self.size.y > 0.0) else {
+            self.centre_pending = true;
             return;
         };
-        let r = self.chart_rect_now();
+        let r = self.chart_inner_now();
         let off = DVec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5) - self.size * 0.5;
         self.nav.centre = own.pos - DVec2::new(off.x, -off.y) * self.nav.mpp;
         self.centred_once = true;
+        self.centre_pending = false;
     }
 
     /// Takes the tool `tool` in hand; laying a course ends when another tool is taken.
@@ -305,9 +339,29 @@ impl MapState {
             MapScreen::Navigation => self.nav,
             MapScreen::Attack => MapCamera {
                 centre: self.own.map_or(DVec2::ZERO, |o| o.pos) + self.attack_offset,
-                mpp: self.attack_mpp,
+                mpp: self.attack_mpp(),
             },
         }
+    }
+
+    /// Screen pixels per layout pixel of the attack map's page (`Maps.cfg` `[Map1]`
+    /// `Resolution`, placed uniformly as the HUD's screen pages are).
+    pub(super) fn attack_layout_scale(&self) -> f64 {
+        let (w, h) = self.settings.attack.resolution;
+        let s = (self.size.x / w).min(self.size.y / h);
+        if s.is_finite() && s > 1e-3 { s } else { 1.0 }
+    }
+
+    /// The attack map's scale in metres per screen pixel.
+    pub fn attack_mpp(&self) -> f64 {
+        self.attack_zoom / self.attack_layout_scale()
+    }
+
+    /// The attack map's scale bar: its length in layout pixels (one map unit,
+    /// `PixPerUnit`) and the metres it spans (observed "100 m" at the start).
+    pub fn attack_scale_bar(&self) -> (f64, f64) {
+        let px = self.settings.attack.pix_per_unit;
+        (px, px * self.attack_zoom)
     }
 
     /// The chart rectangle (x, y, w, h) on the current screen.
@@ -315,6 +369,22 @@ impl MapState {
         self.chart_rect
             .filter(|r| r[2] > 1.0 && r[3] > 1.0)
             .unwrap_or([0.0, 0.0, self.size.x, self.size.y])
+    }
+
+    /// The drawn chart (x, y, w, h) on the current screen: the chart rectangle less the
+    /// page's border (`Maps.cfg`, [`super::style::MapConfig::chart_area`]).
+    pub(super) fn chart_inner_now(&self) -> [f64; 4] {
+        let r = self.chart_rect_now();
+        let nav = &self.settings.nav;
+        let ls = self.layout_scale();
+        let bx = ((nav.resolution.0 - nav.chart_area.0) * 0.5 * ls).max(0.0);
+        let by = ((nav.resolution.1 - nav.chart_area.1) * 0.5 * ls).max(0.0);
+        [
+            r[0] + bx,
+            r[1] + by,
+            (r[2] - 2.0 * bx).max(1.0),
+            (r[3] - 2.0 * by).max(1.0),
+        ]
     }
 
     /// Screen pixels per layout pixel of the navigation map (`Maps.cfg` `Resolution`).
@@ -385,7 +455,7 @@ impl MapState {
             MapScreen::Attack => {
                 let mut cam = self.camera(screen);
                 cam.zoom_at(factor, at, size, ATTACK_LIMITS);
-                self.attack_mpp = cam.mpp;
+                self.attack_zoom = cam.mpp * self.attack_layout_scale();
                 self.attack_offset = cam.centre - self.own.map_or(DVec2::ZERO, |o| o.pos);
             }
         }
@@ -406,9 +476,12 @@ impl MapState {
                 self.set_nav_level(level, None);
                 return;
             }
-            Some(MapScreen::Attack) => (&ATTACK_ZOOMS, self.attack_mpp),
+            Some(MapScreen::Attack) => (self.settings.attack.zoom_levels.clone(), self.attack_zoom),
             None => return,
         };
+        if steps.is_empty() {
+            return;
+        }
         let next = if out {
             steps.iter().copied().find(|&s| s > current * 1.01)
         } else {

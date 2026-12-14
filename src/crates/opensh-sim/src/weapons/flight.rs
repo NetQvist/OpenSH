@@ -22,9 +22,11 @@ pub(crate) struct FlightScratch {
 }
 
 /// Per launcher: reload rates, the deck transfer (broken off with an enemy near), the
-/// doors and the reloads.
+/// doors (a shot waiting for its door leaves once it is open) and the reloads.
 fn tick_launchers(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
+    // Shots whose door has just opened (fired after the loop: a launch spawns a unit).
+    let mut ready: Vec<(UnitId, Shot)> = Vec::new();
     for i in 0..state.weapons.launchers.len() {
         if state.weapons.launchers[i].is_none() {
             continue;
@@ -63,12 +65,22 @@ fn tick_launchers(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
         for t in &mut l.tubes {
             t.door.tick(t.reloading.is_some());
+            if t.door.is_open()
+                && let Some(shot) = t.door.shot.take()
+            {
+                ready.push((unit, shot));
+            }
         }
         for tube in l.tick_reloads(rates) {
             events.push(SimEvent {
                 tick,
                 kind: SimEventKind::TubeReloaded { unit, tube },
             });
+        }
+    }
+    for (unit, shot) in ready {
+        if state.units[unit.index()].alive {
+            fire(state, unit, &shot, events);
         }
     }
 }

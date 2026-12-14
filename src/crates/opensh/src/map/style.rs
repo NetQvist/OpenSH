@@ -37,6 +37,14 @@ pub const PAPER: &str = "data/Menu/Gui/StrTactMap.tga";
 pub struct MapConfig {
     /// Chart size in layout pixels.
     pub resolution: (f64, f64),
+    /// The drawn chart inside it, in layout pixels: `MajorSqrs × MinorSqrs × PixPerUnit`
+    /// on each axis, centred; "the rest is considered map border" (the file's own comment;
+    /// stock 1000 × 600 in 1024 × 656, observed: the chart's frame at x 12..1011,
+    /// y 28..627).
+    pub chart_area: (f64, f64),
+    /// Layout pixels per map unit (`PixPerUnit`; a minor square is one unit): the attack
+    /// map's scale bar is one unit long (observed "100 m" over 50 px at zoom 2).
+    pub pix_per_unit: f64,
     /// Zoom levels, ascending.
     pub zoom_levels: Vec<f64>,
     /// Starting zoom.
@@ -58,6 +66,8 @@ impl MapConfig {
     pub fn stock_navigation() -> MapConfig {
         MapConfig {
             resolution: (1024.0, 656.0),
+            chart_area: (1000.0, 600.0),
+            pix_per_unit: 50.0,
             zoom_levels: vec![
                 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 4000.0,
                 10000.0, 20000.0, 40000.0,
@@ -75,6 +85,7 @@ impl MapConfig {
     pub fn stock_attack() -> MapConfig {
         MapConfig {
             resolution: (1024.0, 768.0),
+            chart_area: (1024.0, 768.0),
             zoom_levels: vec![1.0, 2.0, 5.0, 10.0, 20.0],
             initial_zoom: 2.0,
             symbol_zoom: 10.0,
@@ -111,8 +122,32 @@ impl MapConfig {
         }
         zoom_levels.sort_by(f64::total_cmp);
         zoom_levels.dedup();
+        let pair = |key: &str| {
+            s.get(key)
+                .map(split_list)
+                .and_then(|v| Some((parse_f64(v.first()?)?, parse_f64(v.get(1)?)?)))
+        };
+        let pix_per_unit = Some(num("PixPerUnit", 0.0))
+            .filter(|p| *p > 0.0)
+            .unwrap_or(fallback.pix_per_unit);
+        let chart_area = match (pair("MajorSqrs"), pair("MinorSqrs"), num("PixPerUnit", 0.0)) {
+            (Some(major), Some(minor), px) if px > 0.0 => {
+                (major.0 * minor.0 * px, major.1 * minor.1 * px)
+            }
+            _ => fallback.chart_area,
+        };
+        let chart_area = if chart_area.0 > 0.0 && chart_area.1 > 0.0 {
+            (
+                chart_area.0.min(resolution.0),
+                chart_area.1.min(resolution.1),
+            )
+        } else {
+            resolution
+        };
         MapConfig {
             resolution,
+            chart_area,
+            pix_per_unit,
             zoom_levels,
             initial_zoom: num("InitialZoom", fallback.initial_zoom),
             symbol_zoom: num("SymbolZoom", fallback.symbol_zoom),

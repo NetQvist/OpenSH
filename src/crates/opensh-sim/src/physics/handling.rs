@@ -101,24 +101,26 @@ pub fn power_ramp(p: &ShipParams) -> Option<f64> {
 
 impl Machinery {
     /// Astern thrust as a share of the ahead thrust at the same rpm fraction. *Guess*
-    /// (turbines weak astern: history); the submarine's is [`SUBMARINE_ASTERN`].
+    /// (turbines weak astern: history); the submarine's astern is set by speed instead
+    /// ([`SUBMARINE_ASTERN_SPEED`]).
     pub fn astern_factor(self) -> f64 {
         match self {
             Machinery::TripleExpansion => 0.8,
             Machinery::Turbine => 0.5,
             Machinery::TurboElectric | Machinery::Diesel => 0.7,
-            Machinery::Submarine => SUBMARINE_ASTERN,
+            Machinery::Submarine => 1.0,
         }
     }
 }
 
-/// A submarine's astern thrust as a share of the ahead thrust at the same telegraph
-/// fraction. *Tuning* to the owner's runs on the stock game at 1×, default realism, Type
-/// VIIC, 2026-12-12 (`notes/observed/handling/handling-response.md`): Back full (data −0.53 of
-/// 17 kn) makes 7 kn and Back emergency (−0.66) 9 kn, both about 0.8 of the data's
-/// fraction; with the surfaced drag and thrust laws that is 0.54 of the thrust (model 7.1
-/// and 8.9 kn). Was 1.0 (*guess*).
-pub const SUBMARINE_ASTERN: f64 = 0.54;
+/// A submarine's steady astern speed as a share of the data's speed at the telegraph
+/// fraction (`SpeedDynamics::astern_speed`). *Tuning* to the recorded runs on the stock
+/// Type VIIC (the owner and an agent playing the original stock game, 2026-12-12,
+/// `notes/observed/handling/orders.md`): Back slow about 4 kn (data −0.26 of 17 kn, still
+/// rising), Back standard 6 (−0.40), Back full 7 (−0.53), Back emergency 9 (−0.66); whole
+/// knots on the gauge, so the four shares overlap at 0.81-0.84 of the data's speed. Was
+/// 0.54 of the thrust, fitted to full and emergency only (Back slow 2.9 kn).
+pub const SUBMARINE_ASTERN_SPEED: f64 = 0.82;
 
 /// The stock Type VIIC's data values that anchor [`SubmarineHandling`]: with them every
 /// derived term equals the constant it replaces, so the VIIC keeps its observed and

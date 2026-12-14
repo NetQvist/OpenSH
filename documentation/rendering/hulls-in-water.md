@@ -13,12 +13,17 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
 
 - **Input.** Per hull: centre at the waterline, heading, speed, length, beam, the deck's
   height above the sea level (negative: under water), the vertical speed, seconds since
-  the deck last crossed the sea level (infinite: long ago), the tower's offset and height
+  the deck last crossed the sea level (infinite: long ago) — all three of the calm-water
+  pose (`UnitView::position.y − heave`): a surfaced boat riding a storm's waves neither
+  dives nor surfaces with each crest (the heave once drove the surfacing bulge, a hump of
+  water over the whole casing in very heavy seas), the tower's offset and height
   and a seed. Stateless: the caller times the crossing, so a frame renders the same after
   any history. Up to 16 hulls within 900 m, nearest first.
 - **The map.** 256² texels of height, foam and aerated water (`Rgba16Float`), centred on
-  the hull nearest the camera, `clamp(3.2 L, 160, 420)` m across, snapped to whole texels
-  so it does not swim, faded to zero over its outer eighth. Built on the CPU each frame
+  the hull nearest the camera, `clamp(3.2 L, 160, 420)` m across, its texels anchored to
+  that hull (centred on it, not snapped to the render frame: a steady hull rasterises the
+  same wherever the camera and the render origin are, `map_texels_follow_the_hull_not_the_camera_or_origin`),
+  faded to zero over its outer eighth. Built on the CPU each frame
   (only the hulls' bounding boxes are rasterised) and uploaded once; no hulls, or no sea,
   or `EffectsSettings::wakes` off: the shader skips it (frames are byte-identical to frames
   without the call, `tests/it/gpu_hull_water.rs`).

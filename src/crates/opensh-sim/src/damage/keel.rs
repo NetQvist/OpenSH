@@ -223,9 +223,15 @@ impl KeelData {
 pub const BREAK_LOSS_DELAY: f64 = 2.0;
 
 /// Seconds after the loss within which the sections of a ship broken in two have gone
-/// under (the wreck's reference point then goes down; observed 2026-12-12: the parts of the
-/// C2 were nearly gone 45 s after the impact, two small burning pieces left).
-pub const SECTIONS_GONE: f64 = 60.0;
+/// under (the wreck's reference point then goes down; observed 2026-12-12: the overturned
+/// part of the C2 still stood high 40 s after the loss, two small burning pieces left at
+/// 42 s; the renderer's last half goes under between 44 and 70 s,
+/// `opensh_render::sinking::breakup::CAPSIZED_SINKS`).
+pub const SECTIONS_GONE: f64 = 70.0;
+/// Time constant (s) in which the sections of a broken hull lose their way (*guess*;
+/// the observed C2, under way at 7 kn when she broke, left her overturned part beside the
+/// oil burning where she broke; a whole wreck keeps it for `WRECK_SPEED_DECAY`, 30 s).
+pub const SECTIONS_SPEED_DECAY: f64 = 6.0;
 
 /// Burn zones within this distance of the hit that breaks a keel catch fire at once as big
 /// fires (m; *guess* fitted to the observation of 2026-12-12: fire and smoke on the break

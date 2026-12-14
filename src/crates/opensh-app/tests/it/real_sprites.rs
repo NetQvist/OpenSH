@@ -74,3 +74,46 @@ fn data_sprites_follow_blending_and_alpha() {
         eprintln!("skipped: set OPENSH_DATA (and optionally OPENSH_DATA_OAE/_GWX)");
     }
 }
+
+/// The funnel smoke look read from the data (`opensh_app::funnel_smoke`): the stock
+/// generator's life (12 s × 0.7), opacity (rate-weighted 0.24 × 0.5) and curves, and a dark
+/// albedo (a thin brown-black wisp, as observed); sets without the generator keep the
+/// renderer's default.
+#[test]
+#[ignore]
+fn funnel_smoke_look_from_data() {
+    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
+        let Some(root) = root(var) else {
+            eprintln!("skipped: {var} not set");
+            continue;
+        };
+        let vfs = Vfs::new([root]).expect("data root readable");
+        let mut cache = AssetCache::new();
+        let Some(look) = opensh_app::funnel_smoke::look(&vfs, &mut cache) else {
+            eprintln!("{var}: no funnel smoke generator");
+            continue;
+        };
+        eprintln!("{var}: {look:?}");
+        assert!(
+            (5.0..=10.0).contains(&look.life),
+            "{var}: life {}",
+            look.life
+        );
+        assert!(
+            (0.05..=0.3).contains(&look.opacity),
+            "{var}: opacity {}",
+            look.opacity
+        );
+        assert!(
+            look.albedo.max_element() < 0.2,
+            "{var}: albedo {}",
+            look.albedo
+        );
+        assert!(look.alpha_keys >= 2 && look.size_keys >= 2);
+        assert!(look.size_at(1.0) > 1.5, "{var}: the puffs grow");
+        if var == "OPENSH_DATA" {
+            assert!((look.life - 8.4).abs() < 1e-3);
+            assert!((look.opacity - 0.1194).abs() < 1e-3);
+        }
+    }
+}

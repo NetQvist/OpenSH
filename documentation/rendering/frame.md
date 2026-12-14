@@ -74,7 +74,8 @@ GPU side (`Renderer`):
 | `set_interior(Option<&InteriorFrame>)` | Interior mode for the following frames: only the instances, lit by the room's lamps, with glow tint and room fog; no sky, sea, terrain, weather, shadows or outdoor effects ("Interiors"). |
 | `set_effect_sprite(EffectSprite, Option<(&TextureData, SpriteAlpha)>)` | Replaces a particle sprite (smoke, spray, flame, bubbles) with a data texture, `None` restores the procedural one. |
 | `set_secondary_view(Option<SecondaryView>)` → `Option<UiTextureHandle>`; `secondary_view_texture()`, `last_secondary_stats()`, `read_secondary_view()` | A second small camera drawn before every main frame into its own persistent targets, shown by the 2D interface as a texture ("Secondary view"); stats of its last frame; blocking readback for tests and tools. |
-| `last_frame_stats()` | Draw calls, instances, triangles (ocean triangles separately too), shadow cascades and shadow draw calls, bloom levels, whether auto-exposure ran, CPU record time. |
+| `set_cull_settings(CullSettings)` / `cull_settings()` | Instance culling ("Culling"): frustum on/off, the small-part size threshold in pixels; `CullSettings::OFF` draws everything. |
+| `last_frame_stats()` | Draw calls, instances, triangles (ocean triangles separately too), instances culled from the view, shadow cascades, shadow draw calls and caster instances, bloom levels, whether auto-exposure ran, CPU record time. |
 
 `FrameDesc { camera, lighting, instances: &[DrawInstance], delta_time: Option<f32> }` is all
 that varies per frame; `UploadedScene::frame` sets `delta_time: None` (the exposure snaps to
@@ -127,6 +128,24 @@ With a secondary view ("Secondary view") the same sequence first runs for its ca
 its own targets (no shadows, exposure, bloom or ui2d) in a command buffer submitted before
 this one; the ui2d layer then samples its picture.
 
+The sea's grids of the frame's time are blended by a compute pass recorded before the
+shadow pass, in frames that draw the sea and only when the blend changed (`ocean.md`,
+"Upload").
+
+**Hidden world** (`Renderer::set_world_hidden`, set by the game every frame): while an
+opaque full-screen page hides the main view (the navigation and attack maps: their chart or
+paper is an opaque image the size of the screen under the original's page,
+`MapState::covers_view`), the main frame skips every 3D step: no draw lists, culling,
+shadows, sea, effects, particles or exposure metering (the adapted exposure is kept). It
+clears the HDR image to black and runs the ui2d layer, the tonemap (which lays the layer
+and overlay over it) and the compose pass, so the picture is the same. The game keeps the
+simulation, sound, world and sea state going; secondary views draw as usual. Pages that
+leave part of the view open are drawn over the 3D frame as before: the crew screen (the
+stations column is see-through), the recognition manual (a panel over the optics), the
+original's 2D pages with their own art (orders, log, radio messages, the bound crew page:
+their art's cover at wide aspects is not verified). On the navigation map at 1920×1080 the
+encode stage falls from ≈ 3.6 ms to 0.01 ms and the draws from 310 (192 shadow) to none.
+
 Group 0 of the forward, sky and ocean shaders is the frame (`shaders/frame.wgsl`, prepended
 to each because WGSL has no includes; it also holds the `sun_shadow` lookup; the sky and
 ocean shaders also get `shaders/atmosphere.wgsl`, the GPU copy of the atmosphere model;
@@ -138,11 +157,13 @@ hull boxes, "Sinking ships"), the shadow map
 the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
 
 1. **Batching** (`batch.rs`): instances are resolved to pipeline key (pass part, double-sided),
-   material and mesh. Opaque, then masked draws sorted by (pipeline, material, mesh), runs of
+   material and mesh, and culled ("Culling"): only those in view are sorted into the view's
+   draws, and each shadow cascade gets its own caster draws. Opaque, then masked draws sorted by (pipeline, material, mesh), runs of
    equal keys become one instanced draw; blended draws are sorted back to front by origin
    distance and drawn one by one. Per-instance model and normal matrices go to one instance
-   vertex buffer (grown to the next power of two). The world bounds of all opaque and masked
-   instances (mesh bounds kept at upload) are the shadow casters' extent.
+   vertex buffer (grown to the next power of two): the view's instances, then each
+   cascade's. The world bounds of all opaque and masked instances, culled or not (mesh bounds
+   kept at upload), are the shadow casters' extent, so the cascades fit as without culling.
 2. **Shadow cascades** (`shadow.rs`, `shaders/shadow.wgsl`): see "Shadows". One depth-only
    pass per cascade reuses the batches and the instance buffer; skipped entirely when
    shadows are off, the sun is below the horizon (`sun_color` zero) or nothing casts.
@@ -200,6 +221,62 @@ the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
    and overlay, and this pass filters it to the output size and composites those two at
    full resolution.
 
+## Culling
+
+Every drawn instance is culled on the CPU before sorting and encoding (`src/cull.rs`,
+`renderer/prepare.rs` `prepare_draws`, `prepare_shadow_draws`), so a culled instance costs
+no sort slot, instance upload or draw. Culling is pure rendering: it decides what is drawn,
+never what exists or what the simulation sees (`instructions/code-conventions.md`, "Camera
+state never feeds world state"). Settings: `CullSettings` (`Renderer::set_cull_settings`).
+
+- **Bounds.** Each instance's world box is its mesh's bounds (kept at upload, renewed by
+  `write_mesh`, so the CPU-posed crew figures' boxes follow their pose) through its
+  transform. No vertex shader moves vertices, so the boxes are exact, not padded.
+- **View frustum** (`CullSettings::frustum`, default on): a box wholly outside one of the
+  six planes of the view's clip volume (taken from its view-projection matrix, so reverse-Z,
+  the far plane and Hor+ widths are those the GPU clips with) is not drawn. Conservative
+  (a box near a corner of the volume may pass), and the GPU clips at the same planes, so the
+  picture is pixel-identical to drawing everything (`gpu_cull_is_pixel_identical_…`).
+- **Per view.** Each view culls for its own camera and keeps its own draw list: the main
+  view (whatever the player looks through: external, free, bridge, periscope and UZO
+  optics with their narrow field of view, the gun stations, the rooms) and the event
+  camera's inset ("Secondary view"), so an object behind the main camera but in the
+  inset's view is drawn there and nowhere else (`gpu_cull_secondary_view_culls_…`). The
+  recognition manual and museum draw one model (culled the same way, nothing to gain); the
+  maps draw no 3D world.
+- **Shadow casters, per cascade.** Opaque and masked instances are tested against each
+  cascade's orthographic volume (its sides round the cascade's sphere, its sun side at the
+  highest caster, its far side behind the slice), not the camera's frustum: a caster out of
+  view whose shadow falls into view (a tall structure behind the camera) is kept. Each
+  cascade draws only the casters in its volume, from its own range of the instance buffer.
+  Also pixel-identical (the cascade's depth range is fitted to all casters as before).
+- **Small parts far away** (`CullSettings::detail_pixels`, default 1 px; 0 = off): an
+  instance whose bounding sphere has a radius under `cull::SMALL_PART_RADIUS` (4 m) and
+  spans fewer than that many pixels across at its distance (from the view's vertical field
+  of view and image height, so the periscope's zoom keeps them) is dropped from the view
+  and from the shadow maps: fittings, small guns, crew figures, debris. Hulls, buildings
+  and anything larger never go, at any distance within the view range. Not
+  pixel-identical (a sub-pixel speck may lose its MSAA sample).
+- **Rooms.** An interior frame draws only the room's own instances (the game passes no
+  outside units in a room; the scopes are main-view stations of their own), so no outside
+  world is drawn there; the room's instances are frustum-culled like any others.
+- **Counters.** `FrameStats::culled_instances` (left out of the view), `instances` (drawn),
+  `shadow_instances` (all cascades).
+- **Cost** (`stress_cull_cost`, synthetic scenes at 1920×1080, 4× MSAA, 4 cascades at 2048;
+  RTX 4090): convoy 48 ships 1632 → 236 instances, shadow casters 6528 → 95 (all cascades),
+  CPU record 331 → 211 µs, GPU shadow 0.46 → 0.03 ms, forward 0.22 → 0.10 ms; periscope
+  at 6× zoom 1632 → 102 instances; harbour 848 → 180 instances, shadow 3392 → 368. In the
+  game (a stock convoy mission and a harbour mission at 1920×1080, the realtest build,
+  means over 600 frames, GPU shared with other work so times vary): convoy free camera 727
+  → 310 draw calls, 2204 → 781 instances, 713k → 569k triangles, 2900 → 192 shadow draws,
+  encode 5.2 → 4.6 ms, GPU shadow 0.15 → 0.02 ms, forward 2.5 → 1.6 ms; bridge 727 → 256
+  draws, 2204 → 843 instances, shadow draws 2900 → 446, encode 11.7 → 3.8 ms (the before
+  run had hitches), forward 1.3 → 1.0 ms; attack periscope 727 → 299 draws, 2204 → 904
+  instances, shadow draws 2900 → 434, encode 7.4 → 4.0 ms; harbour free camera 131 → 56
+  draws, 119 → 33 instances, shadow draws 476 → 56, encode 3.4 → 2.7 ms. The triangles
+  left are mostly the own boat and the nearest ships (and terrain), so the forward pass's
+  GPU time falls less than the draw counts.
+
 ## Secondary view
 
 A second camera on the same world, drawn small before every main frame: the game's event
@@ -221,7 +298,9 @@ camera following a torpedo (`documentation/game/event-camera.md`, "Event camera"
   camera (the nearest wakes and particles around it). Always outdoors (interior mode is
   ignored). Cheaper than the main frame: no sun shadows (0 cascades), no bloom, no
   exposure metering — it is tonemapped with the main view's auto-exposure state (manual
-  exposure when the world is given, as the main view's is then the room's), no overlay or
+  exposure when the world is given, as the main view's is then the room's), lifted by
+  `ocean::SECONDARY_UNDERWATER_EV` (4 EV) while its camera is under water (the main view
+  is usually above it; fitted to the original's torpedo-camera inset), no overlay or
   interface. MSAA is the renderer's (the pipelines are shared). Its picture format
   needs a tonemap pipeline variant of its own; `prepare_secondary_view()` makes it ahead
   (the game calls it behind the loading screen), so the first view builds no pipeline.

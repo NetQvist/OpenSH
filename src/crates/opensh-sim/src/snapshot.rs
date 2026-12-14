@@ -58,6 +58,9 @@ pub struct UnitView {
     pub model: Arc<str>,
     /// Position (mission frame, metres), including the wave heave.
     pub position: DVec3,
+    /// The wave heave in `position.y` (m, up; `physics::waves`): `position.y − heave` is the
+    /// calm-water height, which says whether a boat is surfaced or dived.
+    pub heave: f64,
     /// Compass heading (radians).
     pub heading: f64,
     /// Pitch (radians, bow up positive), including the wave pitch.
@@ -171,6 +174,7 @@ impl Default for UnitView {
             class: Arc::default(),
             model: Arc::default(),
             position: DVec3::ZERO,
+            heave: 0.0,
             heading: 0.0,
             pitch: 0.0,
             roll: 0.0,
@@ -318,6 +322,9 @@ pub struct PlayerView {
     /// Radiated noise for the noise meter: √(noise relative to a ship at the reference
     /// speed), 0..1 (`sensors::acoustic::radiated_noise`).
     pub noise: f64,
+    /// Seconds until an enemy detects the boat (the stealth meter;
+    /// `attention::player_detection_time`): 0 detected, `None` no enemy in reach.
+    pub detection_time: Option<f64>,
     /// Held hydrophone contacts as the sound operator reports them.
     pub sound_contacts: Vec<sensors::acoustic::SoundContactView>,
     /// The boat's radar (`None` without one).
@@ -384,6 +391,7 @@ impl Default for PlayerView {
             hull_under_depth: 0.0,
             pumping: false,
             noise: 0.0,
+            detection_time: None,
             sound_contacts: Vec::new(),
             radar: None,
             radar_warning: None,
@@ -439,6 +447,7 @@ impl Snapshot {
                     class: Arc::clone(&meta.class),
                     model: Arc::clone(&meta.model),
                     position: body.position + DVec3::Y * wave.heave,
+                    heave: wave.heave,
                     heading: body.heading,
                     pitch: body.pitch + wave.pitch,
                     roll: body.roll + wave.roll,
@@ -528,6 +537,7 @@ impl Snapshot {
                 hull_under_depth,
                 pumping: state.physics.pumping(id) || state.damage.pumping(id),
                 noise: player_noise(state, id),
+                detection_time: crate::attention::player_detection_time(state),
                 sound_contacts: sensors::acoustic::sound_contacts(state, id),
                 radar: sensors::radar::view(state, id),
                 radar_warning: sensors::warning::view(state, id),

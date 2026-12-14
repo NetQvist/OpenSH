@@ -314,6 +314,14 @@ pub enum SimEventKind {
         /// Closing speed (m/s).
         speed: f64,
     },
+    /// A boat compartment's structure took its first damage since it was last whole (the
+    /// game's "%s damaged, sir!" with the location's name; observed under shell fire).
+    CompartmentDamaged {
+        /// The boat.
+        unit: UnitId,
+        /// Compartment index (`damage::BOAT_COMPARTMENTS`, stern first).
+        compartment: u8,
+    },
     /// A compartment of a boat was destroyed and floods.
     CompartmentDestroyed {
         /// The boat.

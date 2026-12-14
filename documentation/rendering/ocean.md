@@ -21,21 +21,46 @@ let ocean = OceanFrame {
     sea_level: 0.0,    // local y of the mean surface
     wind_speed,        // U10 m/s: sub-grid ripples (Cox–Munk) and whitecap coverage
 };
-renderer.set_ocean(Some(&ocean))?;   // validates, builds mips, uploads; None = no sea
+renderer.set_ocean(Some(&ocean))?;   // validates, prepares at once (mips, tables); None = no sea
 renderer.render_to_surface(&mut surface, &frame)?;
 ```
 
-`set_ocean` keeps its state until called again, like the overlay. 1–4 cascades of equal
+The window does the preparation off the render thread instead (see "Upload"):
+`OceanSet::build(&frame, &renderer.ocean_uploader(), prev)` on the sea worker for each grid
+set, and per frame
+`renderer.set_ocean_blend(Some(OceanBlend { a, b, w, origin, sea_level }))` with the two sets
+around the shown time. Either call keeps its state until called again, like the overlay. 1–4 cascades of equal
 power-of-two resolution; texel layouts as `FieldGrids` (`documentation/ocean.md`). The
 camera's world position is `origin + camera.xz`, reduced modulo each patch size in `f64` on
 the CPU (`ocean::cascade_offset`), so the shader's `f32` texture coordinates are
 camera-relative and exact anywhere in the world (tested 2,500 km from the origin).
 
-- **Upload** (`PreparedCascade`): each grid gets a full mip chain (2×2 box, CPU) and a
-  table of the slope variance each mip level no longer resolves (mean `h_x² + h_z²` of level
-  0 minus that of the level). Two `texture_2d_array`s (layer = cascade), `Repeat` sampling,
-  trilinear + 16× anisotropic. Format `Rgba32Float` when the adapter offers
-  `FLOAT32_FILTERABLE` (requested if available), else `Rgba16Float` (converted on the CPU).
+- **Preparation** (`OceanSet`, `PreparedCascade`): each grid gets a full mip chain (2×2
+  box, CPU) and a table of the slope variance each mip level no longer resolves (mean
+  `h_x² + h_z²` of level 0 minus that of the level). Two `texture_2d_array`s (layer =
+  cascade), `Repeat` sampling, trilinear + 16× anisotropic. Format `Rgba32Float` when the
+  adapter offers `FLOAT32_FILTERABLE` (requested if available), else `Rgba16Float` (packed
+  on the CPU; `Renderer::ocean_texels` says which).
+- <a id="upload"></a>**Upload** (`ocean/set.rs`, `pass/ocean/grids.rs`,
+  `shaders/ocean_blend.wgsl`): the window's sea worker (`opensh-app/src/sea.rs`) prepares
+  every grid set it evaluates into an `OceanSet` with the renderer's `OceanUploader` (its
+  device and texel format): the mips, the texels packed in the GPU's format and written to
+  a storage buffer of the set's own from the worker thread, the variance tables, the foam
+  samples, a CPU copy of the heights, and the second moments of the slopes and heights,
+  also mixed with the set before it (`E[a·b]`). A frame hands the renderer the two sets
+  around the shown time and the weight (`set_ocean_blend`: only the statistics are worked
+  out, in microseconds; the render thread copies no texels). When a frame draws the sea, a
+  compute pass blends the two sets' buffers into the sampled textures (storage-written,
+  every mip level and cascade, one dispatch per level), unless the same blend is already
+  there. A set's buffer lives as long as the set (the worker holds up to eight sets ahead,
+  ≈ 8.4 MB each at 3 × 256² `Rgba32Float`). The box filter is linear, so the blend of
+  the mips is the mip of the blend; the blend's variances follow exactly from the moments
+  (`(1 − w)² E[a²] + 2w(1 − w) E[ab] + w² E[b²]`; sets not built one after the other: blended
+  linearly), the foam threshold from the blended samples, the heights from the blended
+  probes. Frames match the old CPU blend byte for byte (`gpu_ocean_blend_matches_the_cpu_blend`).
+  Frames that draw no sea (a room, a map over the view) upload and blend nothing; the next
+  frame that draws it shows the sets of its own time (the worker keeps evaluating for the
+  heights the effects and the world use).
   A foam threshold is set on the CPU too: the Jacobian quantile (4096 fixed points, all but
   the smallest cascade) at the whitecap coverage of Monahan & O'Muircheartaigh (1980),
   `3.84·10⁻⁶ U^3.41` (≈ 0.1 % at 5 m/s, 1 % at 10, 4 % at 15), faded in between 3 and 4 m/s
@@ -53,6 +78,15 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   plane. Then `y −= d²/2R` on the map sphere (ADR 0014, `R` = 6,875 km, setting
   `curvature`), so the sea ends at the true horizon. Vertices beyond the camera's far plane
   are clamped just in front of it (reverse-Z), so a short `far` does not cut the sea.
+  The camera changes only the level of detail, not the sea: every lookup (vertex
+  displacement, per-pixel slopes, Jacobian, foam noise, the wakes' patterns) is at a world
+  point (`cascade_offset`), and the vertices sliding over the waves with the camera move
+  the height drawn at a world point by about a tenth of the waves drawn there, under a
+  pixel (a CPU mirror of the mesh, 10 m/s, 512 segments, the camera walked round a point
+  at a fixed distance: 7 mm at 10 m, 14 mm at 30 m, 48 mm at 100 m, 45 mm at 300 m, waves
+  0.35–0.53 m s.d.; `drawn_sea_at_a_world_point_hardly_moves_with_the_camera`; a vertex
+  mip bias of 1.5 instead of 0.5 halves that but flattens the mid-distance waves by 15 %,
+  1024 segments too, at four times the triangles).
 - **Shading** (per pixel, all in the renderer's linear units, consistent with the sky):
   - normal `normalize(T_z × T_x)` and the Jacobian from the filtered grids (Tessendorf,
     "Simulating Ocean Water", 2001);
@@ -66,8 +100,12 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     pixel speckle the full-resolution slopes drew at mid distance with soft, broad waves;
   - sky reflection by the water look's Fresnel curve `min + (max − min)(1 − cos θ)^p`,
     with the exponent widened by the unresolved slopes (`p·e^{−2.69σ}`, the exponent of
-    Bruneton et al. 2010, eq. 15; their overall damping factor is left out, it made bridge
-    views far too dark), times the sky radiance along the reflected ray from the atmosphere
+    Bruneton et al. 2010, eq. 15) and the rise damped by `1 / (1 + 60 σ^1.5)` (their damping
+    has 22.7; 60 is *our fit* to the daylight comparison with the original: the far sea
+    reflects about 0.4–0.6 of the sky, so the clear sea stays dark teal up to a crisp
+    horizon, the sea 30 px under the horizon at 0.37–0.40 of the sky's linear brightness
+    against the original's 0.39–0.45, 0.91 before; σ is the slope s.d. of the unresolved
+    slopes along the view, so the near, resolved water keeps the look's full rise), times the sky radiance along the reflected ray from the atmosphere
     model (`atmosphere.wgsl`, 8 steps) with its elevation scaled by 0.5
     (`REFLECTION_FLATTEN`): the original's sea carries its pale horizon colour, not the
     deep blue of the upper sky (observed in screenshots of the original, `notes/observed/presentation/environment.md`, "Sea surface"; the flattening is our fit). No reflections of objects yet;
@@ -93,7 +131,16 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     `0.003 + 5.12·10⁻³ U` minus what the grids hold, at least 0.002) + the sun disc. Distant
     and small-scale waves therefore widen the glitter path instead of flickering (after
     Bruneton, Neyret & Holzschuch, "Real-time Realistic Ocean Lighting using Seamless
-    Transitions from Geometry to BRDF", 2010);
+    Transitions from Geometry to BRDF", 2010), plus a broad, faint lobe (`α² + 0.03`, weight
+    0.35: the sheen round the glitter). The sum, the moon's glint included, is softly capped
+    at 2 × the luminance of the sky just above the horizon (`g·C/(C + g)`,
+    `GLINT_OVER_HORIZON`; the horizon luminance comes from the CPU in
+    `frame.weather.night_sky.w`, clouds and the night and twilight glow included) and made
+    half grey (`GLINT_NEUTRAL`: the stock tables' `SunReflectColor` is grey from 15° up).
+    *Our fit* to the daylight comparison (`notes/observed/presentation/daylight.md`): the
+    original's glitter is a broad silver sheen, never clipped; ours was a clipped white
+    column at a low sun with the hull a black cut-out in it (the meter exposed for it), and
+    a low moon drew an orange column. Fires' glints are not capped;
   - water body: mostly the water look's light colour, its dark colour mixed in looking
     straight down (mixed by `1 − 0.35 (n·v)²`, `STEEP_DARK`: the original's sea right below
     the camera is grey-teal, not dark), times 0.7–1.3 by the wave faces turned to or from
@@ -119,17 +166,16 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     *our choice*: light entering the water round a shadow scatters under it, so a shadow on
     deep water only greys it; fully dark, a tower's shadow read as a black blot beside the
     hull at a low sun);
-  - sea haze: the colour fades into the reflected (flattened) sky with distance,
-    `1 − e^{−d/15 km}` (`SEA_HAZE_DISTANCE`, fitted), so the sea meets the sky without a
-    seam even without weather fog;
   - aerial perspective: the sky model integrated along the view ray to the surface (8 steps),
     so the sea fades into the horizon haze of the same sky.
 - **Water look** (`WaterLook`, `Renderer::set_water_look`): `light`, `dark` and `haze`
   colours (sRGB `0..1`, display colours as the data has them) and `reflect_min`,
   `reflect_max`, `fresnel_power`. The renderer divides the body colours (linear) by the
-  haze's luminance and scales them by `π·L_horizon/E` of the frame's clear-sky light
+  haze's luminance (at least 0.008, `HAZE_LUMINANCE_FLOOR`: the night tables' near-black haze
+  then leaves the night sea brighter than its sky, as observed) and scales them by `π·L_horizon/E` of the frame's clear-sky light
   (`ocean::body_scale`: the sky 1.5° above the horizon, 4 azimuths, over the sun and sky
-  irradiance; cached per lighting), so a body of that reflectance shows the colour's
+  irradiance, both with the weather's direction-less glow added, the night sky and the
+  twilight glow, `weather::twilight_glow`; cached per lighting and glow), so a body of that reflectance shows the colour's
   brightness relative to the horizon, as the data's colours do, at every sun height and
   exposure. Default: the original's noon sea as observed in screenshots of the original, `notes/observed/presentation/environment.md` (36,55,61 steep, horizon
   165,177,187; dark 18,33,36 a guess), reflectance 0.02 straight down, 0.9 at grazing,
@@ -158,10 +204,13 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   that noise.
 - **Cost** (RTX 4090, Vulkan, 1920×1080, MSAA 4x, 10 m/s, eye 10 m; `stress_render_ocean_cost`):
   frame + readback 1.98 ms without the sea; the sea adds 0.16 ms (256 segments, ≈ 0.09 M
-  triangles), 0.28 ms (512, ≈ 0.37 M) and 0.42 ms (1024, 1.45 M). `set_ocean` ≈ 2.3 ms on
-  the CPU per frame (mips, variance tables, foam quantile, ≈ 8.4 MB of `Rgba32Float` texels
-  incl. mips; 4.2 MB as `Rgba16Float`). The CPU FFT itself (`evaluate_into`) is 5–12 ms
-  (`documentation/ocean.md`), so the game should run it off the render thread.
+  triangles), 0.28 ms (512, ≈ 0.37 M) and 0.42 ms (1024, 1.45 M). Preparing a set
+  (`set_ocean`, or `OceanSet::build` on the worker) ≈ 2.3 ms of CPU (mips, variance
+  tables, foam quantile, ≈ 8.4 MB of `Rgba32Float` texels incl. mips; 4.2 MB as
+  `Rgba16Float`). The CPU FFT itself (`evaluate_into`) is 5–12 ms (`documentation/ocean.md`);
+  the window runs both on the sea worker; its render thread's sea stage (handing over the
+  blend) is 0.03–0.2 ms a frame, where preparing on the render thread cost 2.4–3.8 ms
+  (best of three 1500-frame runs per scene, 1920×1080).
 - **Screenshots**: `cargo run --release -p opensh-render --example ocean_shot --
   ../tools/local/ocean` writes 12 PNGs (5/10/15 m/s, noon and 8° sun, eye 10 m and 50 m, a
   67 m box at 150 m). Checked by eye: horizon haze matches the sky, no seams or visible
@@ -176,6 +225,6 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   deeper blue and the weather haze whiter, so the far sea is brighter and bluer than the
   original's; at 7 m/s our whitecaps still show where the original has none.
 - **Not yet**: reflections of boats and the coast (screen-space/planar), refraction, foam
-  persistence (wake foam is analytic, see "Effects"), GPU FFT and GPU mips, shallow water and
+  persistence (wake foam is analytic, see "Effects"), GPU FFT, shallow water and
   shorelines, aerial perspective on other geometry, ocean on the `Background::Color` path
   reflects the flat `sky_color`.

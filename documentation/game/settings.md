@@ -22,7 +22,9 @@ observed in the original stock game, `notes/observed/career/career.md`;
 an empty `Name` keeps it), `[Spotting]` (the contact dialog's default answers set
 with "Set as default action": `Warship`, `Merchant`, `Submarine`, `Aircraft`, `GroundUnit` =
 `Engage`/`Maintain`/`Dive`; a missing key asks; written only when one is set; the
-in-game options' "Reset default action" clears them all). Missing or malformed values keep the defaults: the menus' values in screenshots of the original (`notes/observed/ui/front-end-menus.md`),
+in-game options' "Reset default action" clears them all), `[Maps]` (OpenSH's own:
+`AttackAids` 0/1, default 0: the attack map's plotting aids the original does not draw,
+`game/maps.md`; written only when set). Missing or malformed values keep the defaults: the menus' values in screenshots of the original (`notes/observed/ui/front-end-menus.md`),
 the data's Normal realism, and a window rather than full screen (ours). Window mode reads
 it at start and writes it on every `SettingsChanged`, atomically (a temporary file renamed
 over the old one, `opensh_save::write_atomic`); headless runs read it only with
@@ -52,6 +54,10 @@ malformed values keep the defaults; out-of-range ones are clamped.
 | `Shadows` | `Off`, `Low`, `Medium`, `High` (`High`) | sun shadow cascades: off; 2 × 1024², 150 m; 3 × 2048², 250 m; 4 × 2048², 400 m |
 | `Bloom` | 0/1 (1) | glare around bright light |
 | `FieldOfView` | 30–90 degrees vertical (50) | the outside cameras (external orbit, ship camera, free camera); the optics, gun and bridge cameras use the data's, the rooms 75° |
+| `Sharpen` | 0–100 % (0) | contrast-adaptive sharpening of the 3D image; the page steps by 10 |
+| `UiFilter` | `Smooth`, `Edges`, `Pixels` (`Edges`) | how the interface's images are magnified ("Interface scaling") |
+| `CrispText` | 0/1 (1) | the interface fonts magnified with sharp edges |
+| `SurfaceDetail` | 0/1 (0) | relief from the models' textures close up |
 
 There is no motion blur and no texture option (the assets always load at full quality).
 Headless runs and tests never read these: they keep the renderer's fixed defaults.

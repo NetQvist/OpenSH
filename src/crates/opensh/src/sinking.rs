@@ -25,8 +25,12 @@ use crate::world::{HullShape, pose_transform};
 use opensh_sim::pose::UnitPose;
 
 /// A sunk hull deeper than this with no fire left is no longer handed to the renderer
-/// (metres; the renderer's suggestion).
+/// (metres; the renderer's suggestion) once its aftermath is over ([`AFTERMATH`]).
 pub const DROP_DEPTH: f64 = 100.0;
+/// Seconds after the loss for which a sunk ship stays with the renderer although its hull
+/// is deep: its debris floats and its oil slick thins out on the sea where it went down
+/// (`opensh_render::sinking::AFTERMATH`: the last debris piece is waterlogged and gone).
+pub const AFTERMATH: f64 = opensh_render::sinking::AFTERMATH as f64;
 /// Oil of a ship without burning oil aboard: its bunkers (0..1, the renderer's merchant
 /// value).
 pub const BUNKER_OIL: f32 = 0.3;
@@ -298,13 +302,14 @@ impl SinkTracker {
             if !hurt(u) && u.alive {
                 continue;
             }
-            if pose.position.y < -DROP_DEPTH && u.fires.is_empty() {
+            let lost = self.lost.get(&u.id).copied();
+            let over = lost.is_none_or(|t| input.time - t > AFTERMATH);
+            if pose.position.y < -DROP_DEPTH && u.fires.is_empty() && over {
                 continue;
             }
             let Some((shape, sink)) = (input.model)(u) else {
                 continue;
             };
-            let lost = self.lost.get(&u.id).copied();
             let anchor = self.anchors.get(&u.id).copied().unwrap_or_default();
             let loss = u
                 .loss
@@ -434,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn deep_wrecks_are_dropped() {
+    fn deep_wrecks_stay_for_their_aftermath_then_are_dropped() {
         let mut t = SinkTracker::default();
         let mut wreck = ship(false, 0.0, Some(LossMode::Founder));
         wreck.position.y = -150.0;
@@ -449,7 +454,11 @@ mod tests {
             land: Vec::new(),
             clock_shift_s: 0,
         });
-        assert!(build(&t, &[wreck], 10.0).ships.is_empty());
+        // Two minutes after the loss her debris and oil are still on the sea.
+        let b = build(&t, std::slice::from_ref(&wreck), 120.0);
+        assert_eq!(b.ships.len(), 1);
+        assert!(!b.debris(12).is_empty());
+        assert!(build(&t, &[wreck], AFTERMATH + 1.0).ships.is_empty());
     }
 
     #[test]

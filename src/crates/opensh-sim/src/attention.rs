@@ -283,6 +283,29 @@ pub fn player_detected(state: &SimState) -> bool {
     })
 }
 
+/// Seconds until an enemy detects the player's boat (the stealth meter's reading; its
+/// levels are named by minutes, `3 min - highest` to `1000 min - lowest`, data): 0 while
+/// [`player_detected`], else the shortest time still needed by a live enemy unit whose
+/// sensors are building up a detection of the boat; `None` with no enemy in reach (the
+/// meter's lowest level). Observed: green at flank with nothing near, orange then red
+/// about 30 s after flank with destroyers near.
+pub fn player_detection_time(state: &SimState) -> Option<f64> {
+    if player_detected(state) {
+        return Some(0.0);
+    }
+    let player = state.player()?;
+    let side = state.units[player.index()].side;
+    state
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| {
+            u.alive && !u.removed && u.side != side && u.side != crate::state::Side::Neutral
+        })
+        .filter_map(|(i, _)| state.sensors.time_to_detect(UnitId(i as u32), player))
+        .min_by(f64::total_cmp)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

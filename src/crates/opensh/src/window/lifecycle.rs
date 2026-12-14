@@ -72,7 +72,8 @@ impl Game {
             Some(s) => crate::script::parse(s)?,
             None => Vec::new(),
         };
-        let sea = SeaWorker::spawn(scenario.state.seed)?;
+        let mut sea = SeaWorker::spawn(scenario.state.seed)?;
+        sea.set_uploader(Some(renderer.ocean_uploader()));
         let board = loaded
             .patrol
             .as_ref()
@@ -84,6 +85,7 @@ impl Game {
         effects.set_torpedo_classes(crate::effects::torpedo_classes(&scenario.state));
         // The career's fitted tower and guns on the player's model (before the state goes).
         let player_fit = crate::world::fitted::PlayerFit::of(vfs, &scenario.state);
+        let player_course = std::mem::take(&mut scenario.state.player_course);
         let sim = SimThread::spawn(scenario.state, compression, true, loaded.patrol)?;
         let hud_tag = crate::memory::scope(crate::memory::Tag::HUD);
         let messages = Messages::load(vfs);
@@ -92,6 +94,7 @@ impl Game {
         let mut map = crate::memory::with_tag(crate::memory::Tag::MAP, || {
             MapState::new(&info, Some(vfs), messages.clone())
         });
+        map.seed_course(&player_course);
         map.goal = board.as_ref().and_then(|b| b.goal());
         let mut log = EventLog::new(messages);
         log.set_visibility(visibility);
@@ -189,27 +192,40 @@ impl Game {
             .scene
             .load_total
             .get_or_insert_with(|| self.scene.world.models_to_load(&snap.units));
-        for u in &snap.units {
-            if start.elapsed() >= budget {
-                break;
-            }
-            if !self.scene.world.is_prepared(u) {
-                let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
-                self.scene
-                    .world
-                    .prepare(renderer, vfs, std::slice::from_ref(u));
+        // The models build on worker threads (`crate::world` batch) and go onto the GPU in
+        // the units' order, a budget per frame.
+        let building = {
+            let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
+            self.scene.world.start_batch(vfs, &snap.units);
+            self.scene
+                .world
+                .step_batch(renderer, budget.saturating_sub(start.elapsed()))
+        };
+        if !building {
+            // Whatever the batch did not cover loads here (nothing, normally).
+            for u in &snap.units {
+                if start.elapsed() >= budget {
+                    break;
+                }
+                if !self.scene.world.is_prepared(u) {
+                    let _tag = crate::memory::scope(crate::memory::Tag::MODELS);
+                    self.scene
+                        .world
+                        .prepare(renderer, vfs, std::slice::from_ref(u));
+                }
             }
         }
         let left = self.scene.world.models_to_load(&snap.units);
+        // The stations' pages and rooms from the workers (`crate::preload`) go on the GPU
+        // as they finish, meanwhile; the crews on the boat need its model.
+        let preloading = self
+            .scene
+            .preload
+            .step(preload_parts!(self, renderer, vfs, snap), left == 0);
         if left > 0 {
             return Some((1.0 - left as f32 / total.max(1) as f32) * (1.0 - LAND_SHARE));
         }
-        // Then the stations' pages and rooms from the workers (`crate::preload`).
-        if self
-            .scene
-            .preload
-            .step(preload_parts!(self, renderer, vfs, snap))
-        {
+        if preloading {
             return Some(1.0 - LAND_SHARE);
         }
         // Then the land around the start: tiles build on the workers meanwhile.
@@ -291,6 +307,7 @@ impl Game {
         if let Err(e) = renderer.set_secondary_view(None) {
             tracing::warn!("event camera: {e}");
         }
+        renderer.set_world_hidden(false);
         if let Err(e) = renderer.set_ui(None) {
             tracing::warn!("clearing the HUD layer: {e}");
         }

@@ -35,7 +35,7 @@ use opensh_formats::scene::Scene;
 use opensh_vfs::Vfs;
 
 use crate::AssetError;
-use crate::model::{AssetCache, Extensible, Funnel, Model, ModelBuilder, Turret};
+use crate::model::{AssetCache, Extensible, Focusable, Funnel, Model, ModelBuilder, Turret};
 
 /// The controller class of a gun mount (`notes/formats/sim/weapons.md`, `wpn_Cannon`).
 const CANNON_CLASS: &str = "wpn_Cannon";
@@ -196,6 +196,7 @@ pub fn load_unit(
     add_funnels(&mut b, dat_path, &format!("{stem}.sim"));
     add_own_turrets(&mut b, dat_path, &format!("{stem}.sim"));
     add_extensibles(&mut b, dat_path);
+    add_focusables(&mut b, dat_path);
     let eqp_path = format!("{stem}.eqp");
     if !vfs.exists(&eqp_path) {
         return Ok(with_muzzles(b.finish()));
@@ -273,6 +274,13 @@ pub fn waterline_lift(scene: &Scene) -> f32 {
                 .map(|c| at.transform_point3(crate::frame::point(c.translation)).y)
         })
         .map_or(0.0, |y| y.max(0.0))
+}
+
+/// Builds the library index of `cache` now if it has none (it is otherwise built on first
+/// use), so caches forked from it ([`AssetCache::fork`]) share it.
+pub fn warm_library(vfs: &Vfs, cache: &mut AssetCache) {
+    let mut b = ModelBuilder::new(vfs, cache);
+    library(&mut b);
 }
 
 /// The library index, built on first use.
@@ -355,6 +363,7 @@ fn mount_link(b: &mut ModelBuilder<'_>, link: &str, mount: usize) -> Result<(), 
         };
         b.mount_file(&path, mount).map_err(|e| e.to_string())?;
         add_extensibles(b, &path);
+        add_focusables(b, &path);
         return Ok(());
     }
     let index = library(b);
@@ -442,6 +451,49 @@ fn add_extensibles(b: &mut ModelBuilder<'_>, path: &str) {
             max_height,
             ext_time,
             snorkel,
+        });
+    }
+}
+
+/// Adds the clickable objects of the same-stem `.cam` of `path` (if present): its
+/// `Focusable3DObj` controllers whose targets are nodes of the model (a conning tower's
+/// UZO, `notes/formats/cam.md`).
+fn add_focusables(b: &mut ModelBuilder<'_>, path: &str) {
+    let stem = path.rsplit_once('.').map_or(path, |(s, _)| s);
+    let cam = format!("{stem}.cam");
+    if b.vfs().entry(&cam).is_none_or(|e| e.size == 0) {
+        return;
+    }
+    let Ok(scene) = b.scene(&cam) else {
+        return;
+    };
+    for c in scene
+        .controllers
+        .iter()
+        .filter(|c| c.class == "Focusable3DObj")
+    {
+        let Some(node) = b.node_from(path, c.target) else {
+            continue;
+        };
+        let Ok(body) = controllers::decode(c) else {
+            tracing::debug!("{cam}: undecodable {}", c.class);
+            continue;
+        };
+        let Some(t) = body.tree() else { continue };
+        b.push_focusable(Focusable {
+            node,
+            command: t
+                .get("Command")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string(),
+            tooltip: t.get("Tooltip").and_then(Value::as_i32).unwrap_or(0),
+            cameras: t
+                .get("CamerasList")
+                .and_then(Value::as_array)
+                .map(|v| v.iter().filter_map(Value::as_i32).collect())
+                .unwrap_or_default(),
         });
     }
 }

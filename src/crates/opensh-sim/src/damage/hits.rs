@@ -262,7 +262,7 @@ pub(crate) struct SeabedBlow<'a> {
 
 /// A submarine hits the sea floor (`seabed`): structure, outside gear, leaks and breaches
 /// of one compartment (`SeabedBlow`). A hull past its hit points breaks. Emits
-/// `CompartmentDestroyed`, `SystemDamaged`, `EquipmentDamaged` and `Leak` as other hits do;
+/// `CompartmentDamaged`, `CompartmentDestroyed`, `SystemDamaged`, `EquipmentDamaged` and `Leak` as other hits do;
 /// the caller sends the one `Damaged`. Live submarines only.
 pub(crate) fn seabed_hit(
     state: &mut SimState,
@@ -284,7 +284,9 @@ pub(crate) fn seabed_hit(
         return;
     }
     row.damage += blow.structure.max(0.0);
+    let was = row.zone_damage[c];
     row.zone_damage[c] += blow.structure.max(0.0);
+    super::shells::report_compartment(row, unit, c, was, tick, events);
     let zone = *row.zone(c);
     if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
         row.destroyed[c] = true;
@@ -333,9 +335,14 @@ pub(crate) fn seabed_hit(
             });
         }
     }
+    // Reported when the compartment starts to take water (a breach that widens is not a
+    // new leak).
+    let dry = row.leak[c] <= 0.0 && row.breach[c] <= 0.0;
     if blow.leak > 0.0 || blow.breach > 0.0 {
         row.leak[c] += blow.leak.max(0.0);
         row.breach[c] += blow.breach.max(0.0);
+    }
+    if (blow.leak > 0.0 || blow.breach > 0.0) && dry {
         events.push(SimEvent {
             tick,
             kind: SimEventKind::Leak {

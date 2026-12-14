@@ -9,8 +9,19 @@ zoom series `z0`..`z6`, the tool drawer `t0`, the tools `t1`..`t4`, course plott
 from the screenshots' pixels; interpretations are marked "(our note)".
 
 ## Screen and opening
-- The chart sits in a page frame (about x 12..1010, y 28..628) above the usual bottom bar.
-  The title `NAVIGATION MAP` shows at the top left for a moment after opening.
+- The chart sits in a page frame above the usual bottom bar: two thin black lines 3 px
+  apart, the outer at x 12 and 1011, y 28 and 627, the inner at x 15 and 1008, y 31 and 624
+  (our measurement of `z3`). The chart (sea, land, grid) stops at the outer line; outside
+  it the plain paper shows. That is the `Maps.cfg` "effective map" (`MajorSqrs × MinorSqrs ×
+  PixPerUnit` = 1000 × 600 centred in the 1024 × 656 `Resolution`; the rest is "map border",
+  the file's own comment).
+  The title `NAVIGATION MAP` shows once, in the HUD's small dark box at the top left, for a
+  moment after opening.
+- The mission opens with its course for the boat already drawn: a thin dark line from the
+  boat to a flag labelled `N/A` over `102KM` (one leg due east; `z3`, `z5`, `u1`). The flag
+  is a staff about 12 px high with a hollow, outlined pennant at its top.
+- Under the bottom bar the paper's plain colour shows through the bar's dark translucent
+  panel (about 97/102/95; the bar's top strip about 48/51/47).
 - The map opens centred on the own boat (x 512, y 328) at the 125 km scale (`Maps.cfg`
   `InitialZoom` 500 m per layout pixel).
 - The wheel zooms about the cursor, one data zoom level per notch.
@@ -45,6 +56,7 @@ from the screenshots' pixels; interpretations are marked "(our note)".
 | 500 KM | 2000 | Letters once per large square (`AN`), two digits at each square's centre. |
 | 125 KM | 500 | Each square's whole name at its centre (`AN95`). |
 | 25 KM | 100 | The square's whole name, lines far apart. |
+| 50 KM (`0 10 20 30 40 50 KM`) | 200 | Squares far apart, a smooth coast (`w6_labels_after_60s.png`). |
 | 5000 M, 1250 M, 250 M | 20, 5, 1 | No squares: a fine net of thin dark lines 50 px apart (every fifth darker, about 23 % and 54 % of 30/40/45), no labels. It moves with the chart. |
 
 At 13 km (50) the squares' labels still show (the protractor shot).
@@ -58,8 +70,9 @@ the 125 km scale (240 px per degree): the rows 41 42 43 31 32 33 / 44 45 46 34 3
 The layout and what we fill in: `notes/content/world/naval-grid.md`.
 
 ## The tool drawer and tools
-- A grey tab hangs from the top of the chart a little left of centre. Clicking it lowers
-  ten grey buttons with tooltips: Zoom in, Zoom out, Plot course, Ruler, Compass, Marker,
+- A grey tab hangs from the top of the chart a little left of centre. Moving the cursor
+  onto it lowers the drawer at once (`e0_drawer_opens_on_hover.png`: a click on the tab
+  lands on the first button, Zoom in). Ten grey buttons with tooltips: Zoom in, Zoom out, Plot course, Ruler, Compass, Marker,
   Protractor, Eraser, Clear map, Tool helper. The drawer stays down while the cursor is over
   it; Zoom in zooms about the view's centre.
 - A chosen tool stays in hand, the cursor showing the tool's picture, until another is
@@ -93,8 +106,10 @@ The layout and what we fill in: `notes/content/world/naval-grid.md`.
   and times shrink as it gathers way; the pairs fit one steady speed of about 25 km/h
   (our note: time still to go = distance along the course / present speed). Barely moving,
   a label read 92:10 for 204 km (`w5`), so "N/A" means stopped, not slow.
-- The newest waypoint gets a grey translucent compass card round it, its points turned
-  about (S at the top, N at the bottom, E left, W right), and its text is red while laid.
+- The newest waypoint gets a grey translucent compass card round it (about 45 px radius),
+  its eight points written turned about (S at the top, N at the bottom, E left, W right, SE
+  top left), a dash at each point, a ring of small dots inside and a larger dot between each
+  two points; its flag and text are red while laid (`w1`).
 - A right click ends the plotting: "NA: Following plotted course!", then, the boat lying
   stopped, "CE: Ahead standard".
 - A drag starting on a waypoint with no tool pans the map; the waypoint stays.
@@ -132,7 +147,15 @@ The layout and what we fill in: `notes/content/world/naval-grid.md`.
   a mark by a click on it, not by dragging over it; Clear map removes the marks.
 - Waypoint labels: thin pencil face, black while plotting, grey once it ended.
 
+## Contacts and "No map contact update" (`c1`..`c5`)
+Observed by an agent playing the original stock game (2026-12-12): an enemy merchant about
+500 m ahead crossing at 7 kts shows as a small red square with a short red heading line
+from a corner, moving with the ship; friendly ships are blue. With "No map contact update"
+ticked (realism 29 → 41 %) no contact symbol is drawn at all, at 15 s to 3 min, though the
+messages report the ship; the boat's ring and course line stay.
+
 ## Not seen yet
 - Starting a new course at the boat (after removing the old one), moving or deleting a
   waypoint; what the Eraser removes.
-- The patrol area at a career start; contacts of other kinds; the map contacts option.
+- The patrol area at a career start; a warship contact; a contact not seen for a while;
+  marking a contact by hand with the option ticked.

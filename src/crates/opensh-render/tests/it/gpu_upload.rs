@@ -143,3 +143,55 @@ fn gpu_upload_cancel_frees_partial_resources_and_matches_one_shot() {
     assert_eq!(scene.instances.len(), whole.instances.len());
     assert_eq!(scene.bounds, whole.bounds);
 }
+
+/// One material over a cube per texture.
+fn textured_scene(images: &[(&str, u8)]) -> SceneDesc {
+    let mut s = SceneDesc::default();
+    let mesh = s.add_mesh(cuboid(Vec3::ONE));
+    for &(label, value) in images {
+        let texture = s.add_texture(TextureData {
+            label: label.into(),
+            width: 64,
+            height: 64,
+            pixels: vec![value; 64 * 64 * 4],
+            color_space: ColorSpace::Srgb,
+        });
+        let material = s.add_material(MaterialDesc {
+            label: label.into(),
+            base_color_texture: Some(TextureRef::repeat(texture)),
+            ..Default::default()
+        });
+        s.add_instance(mesh, material, Mat4::IDENTITY);
+    }
+    s
+}
+
+#[test]
+fn gpu_upload_shares_an_image_between_scenes() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut r) = renderer() else { return };
+    let before = r.texture_count();
+    let a = r
+        .upload_scene(&textured_scene(&[("hull", 10), ("deck", 20)]))
+        .unwrap();
+    assert_eq!(r.texture_count(), before + 2);
+    // The same hull image under another name, uploaded step by step.
+    let mut up = SceneUpload::prepare(textured_scene(&[("hull copy", 10)])).unwrap();
+    let b = loop {
+        if let (Some(scene), _) = r
+            .step_scene_upload(&mut up, Duration::from_secs(1))
+            .unwrap()
+        {
+            break scene;
+        }
+    };
+    assert_eq!(r.texture_count(), before + 2, "the hull image is shared");
+    r.release_scene(a);
+    assert_eq!(
+        r.texture_count(),
+        before + 1,
+        "the second scene still holds it"
+    );
+    r.release_scene(b);
+    assert_eq!(r.texture_count(), before);
+}

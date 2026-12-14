@@ -289,7 +289,9 @@ fn real_map_attack_tdc() {
         vec![Command::Tdc(TdcCommand::Tube(1))],
     );
     map.open(MapScreen::Attack);
-    map.attack_mpp = 4.0;
+    map.attack_zoom = 4.0;
+    // The plotting aids (off by default) show the TDC's solution for this picture.
+    map.attack_aids = true;
     // The tools as a player would use them: a timed speed from two fixes of the merchant
     // 60 s apart, the protractor's AOB, a line from the boat to the merchant.
     let snap = Snapshot::capture(&session.state);

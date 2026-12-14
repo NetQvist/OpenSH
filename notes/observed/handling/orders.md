@@ -85,11 +85,58 @@ the data's `SurfaceDepth` is 5.8 m).
   owner's figures, `periscope-exposure.md`): 6 m here is the boat riding about 1–1½ m low
   in the first minute after surfacing, in this mission's seaway.
 
+## Every telegraph step, surfaced, calm sea (15 s readings)
+
+Observed by an agent playing the original stock game (2026-12-12): a single mission set up
+for this, Type VIIC surfaced in a calm sea at noon, open Atlantic, command room (F2). Each
+step held 3 minutes (the back steps 2), one after the other without stopping between; the
+speed field read every 15 s from the key (the game clock kept pace with real time).
+
+| Key, order | Speed every 15 s from the key (kt) | Steady |
+|---|---|---|
+| 1 Ahead slow (from 0) | 0, 4, 6, 6, 6, 7, 7, 7, … | 7 from 75 s |
+| 2 Ahead one third | 7, 8, 9, 9, 9, 10, 10, … | 10 from 75 s |
+| 3 Ahead standard | 10, 12, 13, 13, … | 13 from 30 s |
+| 4 Ahead full | 13, 15, 16, 16, … | 16 from 30 s |
+| 5 Ahead flank | 16, 16, 17, 17, … | 17 from 30 s |
+| 6 Back slow (after 2 min of all stop from flank) | 2, 1, 2, 3, 3, 3, 3, 3, 4 | still rising at 120 s, about 4 |
+| 7 Back standard | 4, 4, 5, 5, 5, 5, 6, 6, 6 | 6 from 105 s |
+
+The field has no sign: astern reads as a plain number of knots. The 1 at 15 s after Back
+slow is the turn from 2 kt ahead to astern. A second run, same set-up:
+
+| Order | Readings (kt) | Result |
+|---|---|---|
+| All stop from 17 kt flank, every 10 s | 17, 13, 10, 8, 6, 5, 4, 4, 3, 3, 3, 2, 2, 2, 2, 2 | 8 at 30 s, 4 at 60 s, still 2 after 150 s |
+| 8 Back full (from 2 kt ahead), every 15 s | 2, 4, 6, 7, 7, 7, 7, 7, 7 | 7 astern from 45 s |
+| 9 Back emergency, every 15 s | 7, 8, 9, 9, 9, 9, 9, 7, 9 | 9 astern from 30 s (one 7 at 105 s) |
+
+- (our note) The readout rounds to whole knots, it does not cut: submerged flank reads 8
+  with the data's `MaxSpeedSubmerged` 7.6, slow 7 for 0.40 × 17 = 6.8. With rounding the
+  steady standard is below 13.5 kt, not the 0.80 × 17 = 13.6 of the data's fraction; the
+  navigation map's waypoint labels at ahead standard fit about 13.45–13.5 kt
+  (`../ui/navigation-map.md`). A steady speed about 1 % under the fraction × flank (between
+  0.74 % and 1.3 %) fits all ten steady readings surfaced and submerged.
+
+## Diving to periscope depth, and the steps submerged
+
+Observed by an agent playing the original stock game (2026-12-12), same mission: after a
+minute of all stop, ahead one third (`2`) and periscope depth (`P`), read every 10 s:
+
+| t (s) | 0 | 10 | 20 | 30 | 40 | 50 | 60 | 70 | 80 | 90 | 100 | 110 | 120 | 130 | 140 | 150 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| depth (m) | 5 | 5 | 6 | 6 | 7 | 8 | 9 | 9 | 10 | 11 | 11 | 11 | 12 | 12 | 12 | 12 |
+| speed (kt) | 3 | 3 | 2 | 1 | 1 | 1 | 1 | 2 | 3 | 4 | 4 | … | | | | |
+
+The boat leaves the surface after about 20 s, sinks about 1 m per 10 s and holds 12 m from
+about 2 minutes; the speed drops to 1 kt while it goes under, then builds up to 4 kt. Each
+ahead step then held 3 minutes at 12 m, read every 15 s: slow 4, 4, 3, 3 (3 from 30 s); one
+third 3, 4, 4 (4 from 15 s); standard 4, 6, 6 (6 from 15 s); full 6, 7, 7 (7 from 15 s);
+flank 7, 7, 8, 8 (8 from 30 s).
+
 ## Not yet observed
 - A depth order to a given depth such as 40 m (the bottom-bar depth gauge only reads 0–25 m;
   try the D key, the map or the command-room gauge).
-- Every telegraph step's steady speed and acceleration (standard, full) from rest; the
-  speed while coasting to a stop from flank (all stop).
 - Hard over at flank in a calm sea: speed in the turn and time to the reciprocal heading.
 - Telegraph and rudder timings submerged, and with a thin or tired crew.
 

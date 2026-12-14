@@ -37,6 +37,25 @@ use crate::session::MissionInfo;
 /// about a third.
 pub const OUTDOOR_FILL: f32 = 0.35;
 
+/// Exposure multiplier at night ([`night_exposure`]), on top of the auto-exposure. *Our fit*:
+/// at night the original's picture is about half as bright as ours was in sRGB everywhere
+/// near the camera (observed by an agent playing the original stock game: its bridge lit by
+/// nothing, the sea 7, 13, 17, `notes/observed/presentation/daylight.md`), where the eye-like
+/// auto-exposure lifts a dark scene by 0.75 of its darkness.
+pub const NIGHT_EXPOSURE: f32 = 0.8;
+/// Sun elevations (degrees) over which the exposure falls from 1 to [`NIGHT_EXPOSURE`]: twilight
+/// keeps the day's exposure (the original's 03:00 is still blue-grey).
+pub const NIGHT_EXPOSURE_RANGE: (f32, f32) = (-9.3, -11.0);
+
+/// The exposure multiplier for a sun elevation (degrees): 1 by day and through twilight,
+/// falling smoothly to [`NIGHT_EXPOSURE`] at night.
+pub fn night_exposure(sun_elevation_deg: f32) -> f32 {
+    let (a, b) = NIGHT_EXPOSURE_RANGE;
+    let t = ((sun_elevation_deg - a) / (b - a)).clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    1.0 + (NIGHT_EXPOSURE - 1.0) * t
+}
+
 /// Simulated seconds between lighting updates.
 pub const UPDATE_SECONDS: f64 = 10.0;
 
@@ -99,6 +118,7 @@ impl SunClock {
         self.elevation_deg = sky.sun.elevation_deg;
         self.lighting = Lighting {
             ambient_fill: OUTDOOR_FILL,
+            exposure: night_exposure(sky.sun.elevation_deg as f32),
             ..Lighting::daylight(sky.sun.direction(), SkyDesc::default())
         };
         let lst = greenwich_mean_sidereal_time_deg(t) + lon;

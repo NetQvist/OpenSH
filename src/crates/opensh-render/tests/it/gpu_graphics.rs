@@ -114,3 +114,99 @@ fn gpu_graphics_msaa_counts_are_offered_and_used() {
     let best = *offered.iter().filter(|&&n| n <= 8).max().unwrap();
     assert_eq!(r.msaa_samples(), best);
 }
+
+#[test]
+fn gpu_graphics_interface_filters_and_crisp_text() {
+    use opensh_render::mipmap::MipLevel;
+    use opensh_render::{UiCommand, UiFilter, UiFrame, UiRect, ui2d};
+    let Some(mut r) = renderer() else { return };
+    // An 8×8 white disc with an anti-aliased rim (coverage in alpha), drawn 6× magnified.
+    let n = 8u32;
+    let pixels: Vec<u8> = (0..n * n)
+        .flat_map(|i| {
+            let (x, y) = ((i % n) as f32 + 0.5 - 4.0, (i / n) as f32 + 0.5 - 4.0);
+            let a = (3.0 - (x * x + y * y).sqrt() + 0.5).clamp(0.0, 1.0);
+            [255, 255, 255, (a * 255.0).round() as u8]
+        })
+        .collect();
+    let tex = r
+        .add_ui_texture(&[MipLevel {
+            width: n,
+            height: n,
+            pixels,
+        }])
+        .unwrap();
+    let (w, h) = (64, 64);
+    let cmds = [UiCommand::Image {
+        texture: tex,
+        src: UiRect::new(0.0, 0.0, n as f32, n as f32),
+        dst: UiRect::new(8.0, 8.0, 48.0, 48.0),
+        tint: [255; 4],
+        clip: None,
+    }];
+    let draw = |r: &mut Renderer, g: GraphicsSettings| {
+        r.set_graphics(g);
+        r.set_ui(Some(&UiFrame {
+            width: w,
+            height: h,
+            commands: &cmds,
+        }))
+        .unwrap();
+        r.render_image(&ui2d::blank_frame(), w, h).unwrap()
+    };
+    // Partly covered pixels (neither black nor full white) on the rim.
+    let soft = |img: &RgbaImage| {
+        img.pixels
+            .chunks_exact(4)
+            .filter(|p| p[0] > 20 && p[0] < 235)
+            .count()
+    };
+    let d = GraphicsSettings::default();
+    let smooth = draw(&mut r, d);
+    let edges = draw(
+        &mut r,
+        GraphicsSettings {
+            ui_filter: UiFilter::Edges,
+            ..d
+        },
+    );
+    let pixels = draw(
+        &mut r,
+        GraphicsSettings {
+            ui_filter: UiFilter::Pixels,
+            ..d
+        },
+    );
+    // The filters agree on the picture, differ at the rim.
+    let (max, mean) = compare(&smooth, &edges);
+    assert!(max > 0 && mean.abs() < 2.0, "edges: max {max}, mean {mean}");
+    // Sharp bilinear squares off the small disc: a few levels darker on average.
+    let (max, mean) = compare(&smooth, &pixels);
+    assert!(
+        max > 0 && mean.abs() < 10.0,
+        "pixels: max {max}, mean {mean}"
+    );
+    // Crisp text only for a texture marked as a font atlas: then the rim is about one
+    // pixel wide instead of about the magnification.
+    let crisp = GraphicsSettings {
+        crisp_text: true,
+        ..d
+    };
+    assert_eq!(
+        soft(&draw(&mut r, crisp)),
+        soft(&smooth),
+        "unmarked: unchanged"
+    );
+    assert!(r.set_ui_texture_text(tex, true));
+    let sharp = draw(&mut r, crisp);
+    assert!(
+        soft(&sharp) * 2 < soft(&smooth),
+        "crisp rim {} vs soft {}",
+        soft(&sharp),
+        soft(&smooth)
+    );
+    // Sharpening needs the compose pass and leaves a UI-only frame's interface alone.
+    let sharpened = draw(&mut r, GraphicsSettings { sharpen: 1.0, ..d });
+    let (max, _) = compare(&smooth, &sharpened);
+    assert!(max <= 3, "the interface is not sharpened (max {max})");
+}

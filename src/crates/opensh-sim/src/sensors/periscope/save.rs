@@ -10,7 +10,11 @@ use opensh_save::{DocSection, Persist, SaveError, persist_struct};
 
 use super::*;
 
-persist_struct!(Mast { extension, ordered });
+persist_struct!(Mast {
+    extension,
+    ordered,
+    wash[if_saved],
+});
 
 impl Persist for PeriscopeState {
     fn save(&self, s: &mut DocSection, key: &str) {
@@ -37,6 +41,7 @@ mod tests {
                 Mast {
                     extension: 0.37,
                     ordered: 1.0,
+                    wash: 0.5,
                 },
                 Mast::default(),
             ]),

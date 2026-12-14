@@ -56,6 +56,18 @@ Counts of companion files over the unit folders (the three sets; `shp` and `sil`
 
 Notes: the OAE mod ships no German-language logs for ships/aircraft (49 stock `_ge.log` and 2 `_en.log` of the shared units are not carried over) and keeps `.cam` for 13 submarines; GWX adds French logs (`_fr.log`, 173 ships). The zero-length `.dat` files of the mods are not in the unit folders (0 found). Stock `.sim/.zon` are missing for the 15 air bases + naval base because those units have no simulated model, only a placeholder `.dat`.
 
+### Recognition manual: which Sea units have a silhouette
+
+The Sea units without `<Folder>_sil.tga` are exactly the props, in every set (our check of
+the folders, 2026-12-14): stock 7 of 56 (the icebergs, `UnitType` 105); OAE 15 of 200 (the
+icebergs now 16, six buoys `Buoy_*` 105, the drifting mine `Min` 14, a seaplane in the Sea folder 105);
+GWX 16 of 186 (icebergs 16, the same six buoys 105, three Churchill barrier parts 105). So
+49 / 185 / 170 units have one. Every silhouette is named after its folder (GWX `NCAC` holds
+a second, unused one). Other signals agree less well: `RenownAwarded` is missing on the
+icebergs and buoys but set on the barriers, the mine and the seaplane; the roster's
+"Environmental" nation also lists real ships in the packs (tug, fishing boat, supply ships).
+Floating docks and harbour craft (`UnitType` 12) and the lightship (105) have silhouettes.
+
 ## Unit cfg content (key coverage)
 
 Per `notes/formats/cfg.md`. What the unit cfgs actually carry, by category (stock):

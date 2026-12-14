@@ -16,8 +16,9 @@ Cascaded shadow maps for the sun (`opensh_render::shadow`, ADR 0009 "Lighting an
   Standard depth (0 nearest the sun, `Less`), `Depth32Float` array, one layer per cascade.
 - **Casters** (`shadow.wgsl`): opaque and masked batches only (blended materials cast no
   shadow); opaque pipelines have no fragment stage, masked ones alpha-test the base
-  texture. Cull mode follows the material. Slope-scaled depth bias 1.0. No per-cascade
-  culling yet (every caster is drawn into every cascade).
+  texture. Cull mode follows the material. Slope-scaled depth bias 1.0. Each cascade draws
+  only the casters whose world box meets its volume, including casters out of the camera's
+  view that shade it (`frame.md`, "Culling").
 - **Receivers** (`forward.wgsl` `sun_shadow`): cascade chosen by view depth; the position is
   offset along the normal by 0.75–2.25 shadow texels (more at grazing angles) against acne;
   3×3 PCF with a linear-filtering comparison sampler; fade to unshadowed over the last 15 %
@@ -83,7 +84,11 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
 - **Manual mode** (`ExposureSettings::MANUAL`) records no exposure passes; the tonemap uses
   `Lighting::exposure` alone, exactly as before auto-exposure
   (`gpu_render_exposure_manual_is_plain_multiplier`). In auto mode `Lighting::exposure` is an extra multiplier on top
-  (the viewer's `--exposure`).
+  (the viewer's `--exposure`, the weather's overcast dimming `OVERCAST_EXPOSURE`, `weather.md`,
+  and the game's night exposure: `sky::night_exposure`, 1 down to 0.8 as the sun sinks from
+  9.3° to 11° below the horizon, *art direction*: the meter alone lifted the night to the
+  exposure limit, and the original's night is a dark picture, its bridge near black even
+  at full moon).
 - **Interiors**: while a room is set (`Renderer::set_interior`) with a fixed exposure
   (`InteriorFrame::exposure`, `InteriorLook::exposure`, 0.85) the meter does not run and
   the tonemap multiplies by that exposure: a room shows its baked light as stored, with no
@@ -140,10 +145,18 @@ a third.
   of the direct sun's irradiance after the clouds' mean transmittance. The renderer turns the
   share into a multiplier `m` per frame (`object_fill`, after the weather's lighting) and
   packs it into `sky_color.w`; the shader adds `m` × the hemisphere ambient, 65 % of it made
-  grey (a blue sky fill would tint the paint).
+  grey (a blue sky fill would tint the paint). At night (blended in as the sun sinks to 12°
+  below the horizon) the fill takes the night's blue instead (`NIGHT_FILL_TINT` in
+  `forward.wgsl`, linear 0.55, 1.07, 1.61 at luminance 1: the white paint of the original's
+  night bridge, sRGB about 14, 23, 30), so faces, hands and paint read blue-grey by night,
+  not in their daylight colours.
 - **Floor**: `m` is at least share × 2 (`FILL_FLOOR`: an overcast hull at about twice our
-  physical ambient, as observed), rising by share × 16 as the sun sinks to 12° below the
-  horizon (`NIGHT_FILL_FLOOR`: the original's night hull just readable above the sea).
+  physical ambient, as observed), rising by share × 8 as the sun sinks to 12° below the
+  horizon (`NIGHT_FILL_FLOOR`: the original's night hull just readable above the sea, and
+  near objects no brighter than the original's night bridge) and by share × 3 under a full cloud cover (`OVERCAST_FILL_FLOOR`),
+  and at least share × 0.75 × the horizon sky's radiance over the vertical ambient
+  (`HORIZON_FILL`: a hull against a bright twilight or dawn horizon reads grey, not as a
+  black cut-out; *our fit* to the daylight comparison, `notes/observed/presentation/daylight.md`).
 - Not indoors (the room's light maps) and not under water (fades with the under-water weight).
 - Cost: one multiply-add per pixel and a few CPU operations per frame.
 

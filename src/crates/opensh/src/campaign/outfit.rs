@@ -32,6 +32,8 @@ pub struct Outfit {
     pub torpedoes: Vec<(usize, u32)>,
     /// The crew; empty = the data's roster for the boat.
     pub men: Vec<Crewman>,
+    /// The boat's name (`U-2`; empty: the default player name).
+    pub name: String,
 }
 
 impl Outfit {
@@ -42,6 +44,7 @@ impl Outfit {
             fit: career.fit.clone(),
             torpedoes: career.torpedoes.clone(),
             men: career.barracks.men.clone(),
+            name: career.hull.clone(),
         }
     }
 }

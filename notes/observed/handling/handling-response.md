@@ -26,8 +26,9 @@ seconds after the key.
 - Steady speeds surfaced: Slow 7, One third 10, Standard 13, Full 16, Flank 17 kn. At
   periscope depth: 3, 4, 6, 7 and 8 kn.
 - Type IXC: 18 kn at flank after about 45 s. Type IIA: 13 kn after about 35 s.
-- (our note) The steady speeds are the data's telegraph fractions of the flank speed, the
-  gauge rounding them (Standard surfaced 0.80 × 17 = 13.6 kn shown as 13). Astern the boat
+- (our note) The steady speeds are about the data's telegraph fractions of the flank speed,
+  the gauge rounding them; Standard surfaced (0.80 × 17 = 13.6 kn) shows 13, so the boat
+  makes a little less (the timed series in `orders.md`, "Every telegraph step"). Astern the boat
   makes about 0.8 of the data's fraction (Back full −0.53, Back emergency −0.66 of 17 kn
   would be 9 and 11 kn).
 
@@ -80,7 +81,7 @@ Every depth order starts with a delay; holding a depth overshoots.
 `ACK_DEPTH` 0 with `PLANES_DELAY` 7.2 s, `ACK_CRASH` 2.7 s; the acknowledgement event at
 once), `physics/model.rs` (`SURFACED_DRAG`, `SURFACED_LOW_SPEED_DRAG`,
 `SURFACED_BOLLARD_SPEED`, `SURFACED_THRUST_EXPONENT`, `MOTOR_POWER_RAMP`),
-`physics/handling.rs` (`SUBMARINE_ASTERN`), `physics/vertical.rs` (`FLOOD_TIME` 4.29 s,
+`physics/handling.rs` (`SUBMARINE_ASTERN_SPEED`), `physics/vertical.rs` (`FLOOD_TIME` 7.9 s,
 `crash_level`, `CRASH_BRAKE_SHARE`); test group `real_handling_response`
 (`src/crates/opensh-sim/tests/it/real_handling_response.rs`); `documentation/simulation/physics.md`,
 "Physics".

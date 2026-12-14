@@ -69,16 +69,73 @@ What follows (our note):
   is brighter than the sky (3, 4, 6).
 - No moon was seen on these nights.
 
+## Rain streaks (measured)
+
+Measured on the rain and storm pictures above (2026-12-14, box statistics of the 3D view's
+upper part, grey levels): at noon in rain 2 the streaks stand about 20–25 levels over a grey
+background of 94 (99th / 99.9th percentile 113 / 119); at 22:00 in the storm about 35–45 over a
+background of 3 (39 / 50). The streaks are thin (a pixel or two), short (a few per cent of the
+picture's height), very many and even over the picture; at noon in rain at 3 m/s of wind they
+fall near vertically, in the 22:00 storm at 15 m/s they slant about 35°; in the noon storm at
+the same wind they again look near vertical (unexplained).
+
+## Night bridge (measured)
+
+From an earlier session's pictures (observed by an agent playing the original stock game,
+2026-12-12: a single mission on 15 January 1941 at 22:00, no moon drawn, the bridge view, a
+Type VIIC surfaced; box means, sRGB, 1024×768): the officer's face 23, 28, 33, his hand 9, 9,
+12, the white paint of the bearing transmitter 14, 23, 30, the bridge rail 8, 12, 16, the sea
+12, 22, 31, the sky 4, 5, 6. Everything on the bridge reads blue-grey; skin is no warmer than
+the paint (our reading: the night light is blue, and faces and paint take it alike).
+
+## Fog profile (measured)
+
+From the fog 1 and fog 2 pictures above (same agent, same session): the sky is the same as
+on the clear day; only the sea towards the horizon is a little lighter. Fitting the sea's
+colour between the clear day's and the horizon's along the view gives the fog's share about
+0.05 at 1.2 km, 0.16 at 2.9 km, 0.40 at 4.8 km and 0.73 at 6.2 km (our reading of the camera
+geometry: eye about 32 m up, 13.6° down): faster than exponential, with about 12 km to 2 %
+contrast, and alike for both levels. Near the boats the two pictures do not differ from clear.
+
+## Twilight against the sun clock (our reading)
+
+At our sun clock for 50° N 20° W (zone time UTC−1) the sun is 9.1° below the horizon at 03:00
+and 10.3° below at 22:00. The original's 03:00 is a blue-grey twilight (sky about 37, 50, 63),
+its 22:00 is night (sky 4, 5, 6). Either the mission's position differs from ours, or its
+clock does; with the position unknown, the twilight's end is fitted steeply between 9° and
+10.6° below. The stock Atlantic tables' `FogColor` by sun height: 208, 226, 239 at 90°,
+166, 176, 187 from 45° to 15°, 98, 81, 90 at 2°, 49, 62, 82 at −2°, 43, 60, 74 at −9°, 0, 2, 9 at
+−15°; weather 2: 84, 97, 107 from 90° to 15° (the overcast noon sky as observed exactly).
+`notes/formats/env.md` has the format.
+
 ## OpenSH comparison
 
 Our renders of the same scene (headless, a zone-time mission at 50° N 20° W, the external camera
-beside each boat at 136 m and 13.6° down, a centre crop emulating a 43° horizontal field of
-view; local only, `tools/local/daylight-compare/`) after the changes of this comparison:
-sunrise, sunset and the glitter's side by hour match; hull light by sun side matches within
-about 25 %; the noon horizon is blue-grey (180, 188, 195); the overcast night sea reads 7, 12, 15.
-Open: the twilight sky at 03:00 and 21:00 is still darker than the original's; our night sea is
-brighter (about 10–19, 26–34, 31–43); our overcast sky is brighter (about 125, 144, 158); fog
-levels 1 and 2 grey the near view far more than the original's.
+beside each boat at 136 m and 13.6° down; local only, `tools/local/daylight-compare/` and
+`tools/local/sky-fix/`), sRGB box means, original against ours:
+
+| Case | Original | Ours |
+|---|---|---|
+| Clear noon, horizon contrast (sea 30 px below over sky, linear) | 0.39 | 0.37 |
+| Clear noon sea 30 px below the horizon | 111, 130, 142 | 122, 137, 148 |
+| Clear 08:00 sea 30 px below the horizon | 104, 121, 131 | 105, 122, 133 |
+| 03:00 sky / sea / hull | 37, 50, 63 / 29, 39, 45 / 10, 11, 12 | 32, 42, 52 / 21, 37, 47 / 8, 10, 10 |
+| 21:00 sky | 86, 108, 120 | 89, 65, 67 |
+| 22:00 sky / far sea | 4, 5, 6 / 10, 19, 24 | 19, 19, 24 / 11, 21, 27 |
+| Overcast noon sky / hull | 84, 97, 107 / 74–82 | 108, 115, 127 / 90–96 |
+| Overcast noon storm sky / far sea | 84, 97, 107 / 47, 59, 64 | 87, 97, 105 / 49, 60, 68 |
+| Fog 1 noon far sea | 47, 68, 78 | 52, 70, 83 |
+
+The clear day now has a crisp horizon over a dark teal sea; sunrise, sunset and the glitter's
+side by hour match; the glitter is a soft sheen, no longer a clipped column. Open: our 21:00
+sky is pinkish where the original's is blue; our 22:00 sky is still brighter (the twilight
+against the clock above); the dawn hull (04:00) is grey where the original's is warm
+(31, 22, 15); the night hull at 136 m is a black silhouette (2, 2, 2 against 4, 7, 10) and the
+clear night's far sea is greener (7, 17, 19 against 10, 18, 24); the 18:00 glitter near the camera is brighter than the original's (164 against
+104); the overcast 19:00 sky is darker (43, 46, 53 against 86, 93, 105); fog 2 still greys the
+far sea more than fog 1. The moon: on 15 January 1941 at 22:00 our moon is 17.5 days old
+(waning gibbous) and above the horizon, astronomically right; the original draws no moon in
+any observed night picture (`environment.md`).
 
 ## Open questions
 - The mission's exact position (to settle zone time against local mean time).

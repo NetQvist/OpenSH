@@ -6,10 +6,13 @@
 //! a texture embedded under the same name in any `.dat` (global index, built on first need).
 //! Decoded images are cached by their source, so shared textures are decoded once while they
 //! stay in the cache; the cache is capped by bytes ([`TEXTURE_CACHE_BYTES`], least recently
-//! used out first), so a long session does not keep every texture it ever drew.
+//! used out first), so a long session does not keep every texture it ever drew. A texture
+//! dropped from the cache but still held by a model is handed out again (one copy, not a
+//! second decode), so models built from the same library share their images and a scene
+//! uploads each one once.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 use opensh_formats::{scene, tga};
 use opensh_vfs::Vfs;
@@ -57,12 +60,18 @@ pub enum TextureSource {
 #[derive(Debug)]
 pub struct TextureLibrary {
     decoded: ByteLru<TextureSource, Arc<TextureAsset>>,
+    /// Every texture decoded, while anyone holds it (entries whose texture is gone are
+    /// pruned as the map grows).
+    live: HashMap<TextureSource, Weak<TextureAsset>>,
+    /// `live`'s length after its last pruning.
+    live_pruned: usize,
     /// Sources that did not decode (not tried again).
     failed: HashSet<TextureSource>,
     /// Textures decoded so far.
     decoded_total: usize,
-    /// Lower-case texture name → `.dat` that embeds it (first in path order).
-    embedded_index: Option<HashMap<String, String>>,
+    /// Lower-case texture name → `.dat` that embeds it (first in path order); built on
+    /// first use, shared with the libraries [`TextureLibrary::fork`] made.
+    embedded_index: Arc<OnceLock<HashMap<String, String>>>,
     /// Names that could not be resolved (lower case), for reporting.
     missing: Vec<String>,
 }
@@ -71,15 +80,26 @@ impl Default for TextureLibrary {
     fn default() -> Self {
         Self {
             decoded: ByteLru::new(TEXTURE_CACHE_BYTES),
+            live: HashMap::new(),
+            live_pruned: 0,
             failed: HashSet::new(),
             decoded_total: 0,
-            embedded_index: None,
+            embedded_index: Arc::default(),
             missing: Vec::new(),
         }
     }
 }
 
 impl TextureLibrary {
+    /// An empty library sharing this one's embedded-texture index (built once by whichever
+    /// first needs it), for a worker thread's cache ([`crate::AssetCache::fork`]).
+    pub fn fork(&self) -> Self {
+        Self {
+            embedded_index: self.embedded_index.clone(),
+            ..Self::default()
+        }
+    }
+
     /// An empty library.
     pub fn new() -> Self {
         Self::default()
@@ -212,6 +232,11 @@ impl TextureLibrary {
         if let Some(hit) = self.decoded.get(&source) {
             return Some(hit);
         }
+        if let Some(held) = self.live.get(&source).and_then(Weak::upgrade) {
+            let bytes = held.rgba.len();
+            self.decoded.insert(source, held.clone(), bytes);
+            return Some(held);
+        }
         if self.failed.contains(&source) {
             return None;
         }
@@ -231,6 +256,7 @@ impl TextureLibrary {
         match &result {
             Some(t) => {
                 self.decoded_total += 1;
+                self.remember(&source, t);
                 self.decoded.insert(source, t.clone(), t.rgba.len());
             }
             None => {
@@ -240,9 +266,19 @@ impl TextureLibrary {
         result
     }
 
+    /// Notes `t` as live under `source`; drops the entries of textures no one holds any
+    /// more whenever the map has doubled since the last time.
+    fn remember(&mut self, source: &TextureSource, t: &Arc<TextureAsset>) {
+        self.live.insert(source.clone(), Arc::downgrade(t));
+        if self.live.len() >= 2 * self.live_pruned.max(64) {
+            self.live.retain(|_, w| w.strong_count() > 0);
+            self.live_pruned = self.live.len();
+        }
+    }
+
     /// Builds (once) the index of textures embedded in any `.dat`.
-    fn embedded_index(&mut self, vfs: &Vfs) -> &HashMap<String, String> {
-        self.embedded_index.get_or_insert_with(|| {
+    fn embedded_index(&self, vfs: &Vfs) -> &HashMap<String, String> {
+        self.embedded_index.get_or_init(|| {
             let mut index = HashMap::new();
             for e in vfs.files_with_extension("dat") {
                 let Ok(data) = vfs.read(&e.path) else {
@@ -274,7 +310,40 @@ fn tidy_name(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::tidy_name;
+    use super::{TextureLibrary, tidy_name};
+    use std::sync::Arc;
+
+    /// An uncompressed 32-bit 2×2 TGA.
+    fn tga() -> Vec<u8> {
+        let mut b = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 8];
+        b.extend(std::iter::repeat_n([10, 20, 30, 255], 4).flatten());
+        b
+    }
+
+    #[test]
+    fn a_texture_still_held_is_shared_after_it_left_the_cache() {
+        let root = std::env::temp_dir().join(format!("opensh-texlib-{}", std::process::id()));
+        let dir = root.join("data/Textures/TNormal/tex");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.tga"), tga()).unwrap();
+        std::fs::write(dir.join("b.tga"), tga()).unwrap();
+        let vfs = opensh_vfs::Vfs::new([&root]).unwrap();
+        let mut lib = TextureLibrary::new();
+        lib.set_capacity(0);
+        let a = lib.resolve(&vfs, "a.tga", "data/x.dat", None).unwrap();
+        let b = lib.resolve(&vfs, "b.tga", "data/x.dat", None).unwrap();
+        // `b` pushed `a` out of the zero-byte cache; `a` is still held, so it comes back.
+        let again = lib.resolve(&vfs, "a.tga", "data/x.dat", None).unwrap();
+        assert!(Arc::ptr_eq(&a, &again));
+        assert_eq!(lib.decoded_count(), 2);
+        // Once no one holds it, it is decoded anew.
+        drop((a, again));
+        let _ = lib.resolve(&vfs, "b.tga", "data/x.dat", None);
+        let _ = lib.resolve(&vfs, "a.tga", "data/x.dat", None).unwrap();
+        assert_eq!(lib.decoded_count(), 3);
+        drop(b);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn blanks_round_the_stem_are_trimmed() {

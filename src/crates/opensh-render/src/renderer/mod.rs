@@ -239,6 +239,12 @@ pub struct FrameStats {
     pub ui_draw_calls: u32,
     /// Instances drawn.
     pub instances: u32,
+    /// Instances left out of the view by culling (outside its frustum or too small;
+    /// frame.md, "Culling").
+    pub culled_instances: u32,
+    /// Instances drawn into the shadow cascades (all cascades; each caster once per
+    /// cascade whose volume it meets).
+    pub shadow_instances: u32,
     /// Triangles submitted.
     pub triangles: u64,
     /// CPU time spent recording and submitting the frame (µs), excluding readback.
@@ -305,7 +311,7 @@ pub struct Renderer {
     /// Interior mode of the following frames ([`Self::set_interior`]).
     interior: Option<InteriorMode>,
     meshes: Slots<MeshKind, GpuMesh>,
-    textures: Slots<TextureKind, GpuTexture>,
+    textures: crate::resources::TextureTable,
     materials: Slots<MaterialKind, GpuMaterial>,
     sampler_repeat: wgpu::Sampler,
     sampler_clamp: wgpu::Sampler,
@@ -321,6 +327,8 @@ pub struct Renderer {
     bloom: BloomSettings,
     /// Blur radius of the scene in pixels (0 = none; [`Renderer::set_scene_blur`]).
     scene_blur: f32,
+    /// A full-screen page hides the main view's 3D scene ([`Renderer::set_world_hidden`]).
+    world_hidden: bool,
     /// Sanitized; `Manual` when the adapter lacks compute shaders.
     exposure: ExposureSettings,
     /// The camera of the last prepared frame is below the sea surface (its exposure takes
@@ -338,6 +346,8 @@ pub struct Renderer {
     gpu_timer: crate::gpu_timer::GpuTimer,
     /// Per-frame working lists, reused from frame to frame.
     scratch: FrameScratch,
+    /// Instance culling ([`Self::set_cull_settings`]).
+    cull: crate::cull::CullSettings,
 }
 
 fn supports_samples(adapter: &wgpu::Adapter, format: wgpu::TextureFormat, n: u32) -> bool {
@@ -390,7 +400,8 @@ impl Renderer {
             .contains(wgpu::DownlevelFlags::COMPUTE_SHADERS);
         let exposure_pass = ExposurePass::new(device, compute);
         let tonemap = TonemapPass::new(device);
-        let ui = Ui2dPass::new(device, &ctx.queue);
+        let mut ui = Ui2dPass::new(device, &ctx.queue);
+        ui.set_options(&ctx.queue, graphics.ui_filter, graphics.crisp_text);
         let ocean = OceanPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let terrain = TerrainPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let effects_pass = EffectsPass::new(device, &ctx.queue, forward.frame_layout(), samples);
@@ -450,7 +461,7 @@ impl Renderer {
             launches: LaunchState::default(),
             hull_water: HullWaterState::default(),
             meshes: Slots::default(),
-            textures: Slots::default(),
+            textures: Default::default(),
             materials: Slots::default(),
             sampler_repeat,
             sampler_clamp,
@@ -470,6 +481,7 @@ impl Renderer {
             sky_luts,
             bloom: options.bloom,
             scene_blur: 0.0,
+            world_hidden: false,
             exposure: ExposureSettings::default(),
             linear_clamp: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("linear clamp"),
@@ -484,6 +496,7 @@ impl Renderer {
             stats: FrameStats::default(),
             gpu_timer: crate::gpu_timer::GpuTimer::default(),
             scratch: FrameScratch::default(),
+            cull: crate::cull::CullSettings::default(),
             interior: None,
             ctx,
         })

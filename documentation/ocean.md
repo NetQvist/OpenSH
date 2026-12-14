@@ -108,11 +108,17 @@ Reference values, all tested:
   - `texels(x₀)` returns values in the grid layout.
   - `height_slope4([x₀; 4])` returns height and slope at four points in one pass, one SIMD
     lane per point (`trig::sincos_turns4`), bit-identical to `sample_reference` per point
-    (the simulation's hull stations).
+    (the simulation's hull stations far from the player).
+  - `displacement4([x₀; 4])`: the horizontal displacement at four points in one pass.
+  - `height_slope4_drawn([pos; 4], iterations)`: the height the drawn (displaced) surface
+    has over four world points, the reference points found by `iterations` four-lane
+    fixed-point steps (the simulation's hull stations near the player and the water at a
+    periscope, 2 steps: `simulation/sea.md` "Sea").
   - `height_slope4_below([x₀; 4], depth, floor)`: the same for the wave motion `depth`
     metres down, each component × `exp(−max(k, floor)·depth)` (linear deep-water orbital
     decay; components decayed below `DEPTH_CUTOFF` = 1e-4 skipped); `depth` ≤ 0 is exactly
-    `height_slope4` (a dived boat's motion, `simulation/sea.md` "Sea").
+    `height_slope4` (not used by the simulation: a dived boat does not move with the
+    waves).
 - `SurfaceSample` holds `reference`, `displacement`, `height`, `slope`, `normal`,
   `velocity` (surface particle `(∂Dx/∂t, ∂h/∂t, ∂Dz/∂t)`) and `jacobian`.
 - Accuracy:

@@ -177,6 +177,7 @@ impl MuseumWorld {
         } = start;
         let world = World::new(renderer, date)?;
         let mut sea = SeaWorker::spawn(state.seed)?;
+        sea.set_uploader(Some(renderer.ocean_uploader()));
         let sea_state = state
             .sea
             .sea_state()
@@ -346,7 +347,7 @@ impl MuseumWorld {
             surfaced: deck_height(boat.beam, boat.position.y) > 0.0,
             crew: None,
             guns: None,
-            dt: self.dt,
+            time: snap.tick.seconds(),
         };
         self.crews.draw(renderer, &self.world, &input, frame, out);
         self.dt = 0.0;

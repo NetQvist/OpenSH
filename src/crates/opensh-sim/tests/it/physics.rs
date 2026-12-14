@@ -56,6 +56,29 @@ fn sub_world(body: Body) -> (SimState, UnitId) {
     )
 }
 
+/// Main ballast still flooded when the Barham run's crash dive began (the agent's run,
+/// `notes/observed/handling/diving.md`; mission "Barham", VIIC): the crash dive key came
+/// 66.1 s after the surface order from 12 m (game time 152.4 s against 86.3 s), and the
+/// gauge read 6 m then and for the 20 s before (a fresh surfaced boat reads 5 m). Our
+/// keel at the surfaced trim is 4.53 m (gauge 5); she reads 6 m from keel 5.5 m on, the
+/// [`vertical::float_depth`] of 75 % of the tanks (up to awash, all of them). Our own
+/// surfacing has the tanks dry by 60 s (`surfacing_back_at_trim_within_forty_seconds`), so
+/// simulating it does not give this state: the tests set it. *Our choice*: the least water
+/// that reads 6 m.
+fn barham_flood() -> f64 {
+    viic_at(5.8, 4.53).depths.reference_depth(5.5) / vertical::AWASH_DEPTH
+}
+
+/// The Barham run's start state for its crash dive: the main tanks [`barham_flood`] full,
+/// floating where they put her (gauge 6 m). Call after the unit's first tick.
+fn barham_residual_water(s: &mut SimState, id: UnitId) {
+    let flood = barham_flood();
+    s.physics.set_main_flooded(id, flood);
+    let b = &mut s.bodies[id.index()];
+    b.position.y = -vertical::float_depth(flood);
+    b.vertical_speed = 0.0;
+}
+
 fn run(s: &mut SimState, orders: &[Order], seconds: f64) {
     let mut events = Vec::new();
     step(s, orders, &mut events);
@@ -159,9 +182,19 @@ fn speed_order_holds_an_exact_speed() {
 }
 
 /// Planes set pitch (`documentation/simulation/physics-review-submarine.md` item 1): history's 0.46 m/s at about
-/// 4 kt and 12-15°, almost nothing at 2 kt, nothing at all when stopped and trimmed.
+/// 4 kt through the water and 12-15°; little at 2 kt (history: almost nothing; the
+/// recorded slow dive, about 0.2 m/s at 2 kn, ranks above it: an agent playing the original
+/// stock game, 2026-12-12, `notes/observed/handling/sea-floor.md`). The planes' drag takes way off a
+/// boat diving (`dive::PLANE_DRAG`, fitted to the recorded dives), so the 4 kt case starts
+/// at `4 kt / dive::PLANE_DRAG_FLOOR` to dive at about 4 kt (from 4 kt she dives at
+/// 3.3 kt). Stopped, the planes give
+/// nothing and she sinks only on the dive tank's small descent weight
+/// (`dive::descent_fill`; the owner, 2026-12-14,
+/// `notes/observed/handling/dive-sequence.md`: "stopped, she sinks only as far as the extra
+/// weight carries her"; was 0 by history, a trimmed boat at rest).
 #[test]
 fn submerged_depth_rate_from_the_planes() {
+    use opensh_sim::physics::dive;
     let rate = |kt: f64| {
         let (mut s, id) = sub_world(Body {
             position: DVec3::new(0.0, -60.0, 0.0),
@@ -172,17 +205,22 @@ fn submerged_depth_rate_from_the_planes() {
         let b = &s.bodies[id.index()];
         (-b.vertical_speed, b.pitch.to_degrees(), b.speed / KNOT)
     };
-    for kt in [0.0, 2.0, 4.0, 6.0] {
+    for kt in [0.0, 2.0, 4.0, 4.0 / dive::PLANE_DRAG_FLOOR, 6.0] {
         let (w, pitch, v) = rate(kt);
-        println!("planes at {kt} kt: {w:.3} m/s down, pitch {pitch:.1}°, speed {v:.2} kt");
+        println!("planes from {kt:.2} kt: {w:.3} m/s down, pitch {pitch:.1}°, diving at {v:.2} kt");
     }
-    let (w4, p4, _) = rate(4.0);
+    let (w4, p4, v4) = rate(4.0 / dive::PLANE_DRAG_FLOOR);
+    assert!((v4 - 4.0).abs() < 0.2, "{v4}");
     assert!(
         (0.40..0.55).contains(&w4) && (-15.5..-11.5).contains(&p4),
         "{w4} {p4}"
     );
-    assert!(rate(2.0).0 < 0.1);
-    assert_eq!(rate(0.0).0, 0.0);
+    assert!(rate(2.0).0 < 0.15);
+    let stopped = rate(0.0);
+    assert!(
+        (0.0..0.12).contains(&stopped.0) && stopped.1 == 0.0,
+        "{stopped:?}"
+    );
 }
 
 #[test]
@@ -467,6 +505,10 @@ fn crash_dive() {
         speed: 12.0 * KNOT,
         ..Body::default()
     });
+    // The limits come from the Barham run's crash dive: start as she was then, surfaced
+    // with water still in the main tanks (gauge 6 m).
+    run(&mut s, &[], 0.05);
+    barham_residual_water(&mut s, id);
     // From the alarm: the crew's delay counts (the manual's 27 s is from the order).
     s.physics.set_crew_orders(true);
     let mut events = Vec::new();
@@ -888,6 +930,10 @@ fn crash_dive_and_periscope_return_angles() {
         speed: 17.0 * KNOT,
         ..Body::default()
     });
+    // Its periscope-depth time is the Barham run's: start as she was then, surfaced with
+    // water still in the main tanks (gauge 6 m).
+    run(&mut s, &[], 0.05);
+    barham_residual_water(&mut s, id);
     s.physics.set_crew_orders(true);
     let p = viic_at(5.8, 4.53);
     let mut events = Vec::new();
@@ -1383,7 +1429,8 @@ fn surfacing_back_at_trim_within_forty_seconds() {
 
 /// The agent's run (`notes/observed/handling/diving.md`): surface and ahead full from 12 m at 4 kt (12, 11, 8, 7,
 /// 6, 6, 6 m every 10 s), then a crash dive surfaced at 10 kt, then periscope depth from
-/// 58 m. The crash dive starts from the boat the surfacing left, riding low.
+/// 58 m. The crash dive starts as the recording's boat was, riding low on the water still in
+/// her tanks ([`barham_flood`]).
 #[test]
 fn observed_crash_dive_and_periscope_depth() {
     let p = viic_at(5.8, 4.53);
@@ -1412,9 +1459,12 @@ fn observed_crash_dive_and_periscope_depth() {
         &up,
         2.5,
     );
-    // The crash dive about 5 s after the last shot, at the observed 10 kt.
-    run(&mut s, &[], 5.0);
+    // The crash dive 66.1 s after the surface order (game time 152.4 s against 86.3 s,
+    // the run's `times.txt`), at the observed 10 kt, as she was then: gauge 6 m, water
+    // still in the tanks (ours are dry by now, [`BARHAM_FLOOD`]).
+    run(&mut s, &[], 66.1 - 60.7);
     s.bodies[id.index()].speed = 10.0 * KNOT;
+    barham_residual_water(&mut s, id);
     let times = [
         0.1, 5.2, 10.3, 15.3, 20.6, 25.8, 30.9, 36.0, 41.2, 46.2, 51.3, 56.3, 61.4,
     ];
@@ -1428,9 +1478,9 @@ fn observed_crash_dive_and_periscope_depth() {
         pitch = pitch.min(s.bodies[id.index()].pitch);
         keel(s)
     });
-    // The flood time is fitted to the owner's runs (2026-12-12, `notes/observed/handling/handling-response.md`:
-    // awash about 15 s, fully under about 25 s), which put this agent's run about 3 m
-    // ahead of the model from 20 s on.
+    // The flood time is fitted to the clean crash dives (`notes/observed/handling/diving.md`,
+    // "Crash dives from speed"); from the recorded start state this run is within about
+    // 2 m (ours a little deep from 15 s on).
     check_series("crash dive from 10 kt, m", &times, &observed, &crash, 3.5);
     let obs_speed = [
         10.0, 10.0, 10.0, 9.0, 7.0, 6.0, 6.0, 6.0, 7.0, 7.0, 7.0, 7.0, 7.0,
@@ -1463,10 +1513,11 @@ fn observed_crash_dive_and_periscope_depth() {
             keel(s)
         },
     );
-    // The observed boat turns about 3 m higher: her crash dive was already levelling off
-    // at 58 m (1.0 m/s against 1.2), ours still steers for the data's 70 m until the planes
-    // take the new order (open in `notes/observed/handling/diving.md`). The hold at 13 m against the data's 12 m is
-    // within the gauge's rounding of an unknown offset (also open).
+    // Her crash dive was levelling off at 58 m (1.0 m/s); until the planes take the new
+    // order the planesmen go on levelling her off for the crash depth, so she sinks on 7 m
+    // (62, 64, 65 m) and turns. Ours is 2 m deeper at the order and turns at about 67 m
+    // (within 2.7 m throughout). The hold at 13 m against the data's 12 m is within the
+    // gauge's rounding of an unknown offset (open in `notes/observed/handling/diving.md`).
     check_series(
         "crash dive, then periscope depth, m",
         &times,
@@ -1698,7 +1749,8 @@ fn stern_planes_answer_the_screws() {
 }
 
 /// The diesels in a crash dive and after surfacing (the owner, 2026-12-13, engine sound):
-/// a crash dive keeps them until `dive::DIESEL_CHANGEOVER` after she is fully under;
+/// a crash dive keeps them until `dive::DIESEL_CHANGEOVER` after the order (the recorded
+/// dives);
 /// surfacing, they take over only `dive::DIESEL_RESTART` after the hull is up.
 #[test]
 fn diesels_through_a_crash_dive_and_surfacing() {

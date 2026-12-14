@@ -437,6 +437,28 @@ impl Game {
             KeyCode::Tab => self.view.zoomed = !self.view.zoomed,
             // F12 then `,`: the ship camera, fixed on the boat (the owner, 2026-12-13).
             KeyCode::Comma if self.view.mode == ViewMode::Free => self.view.enter_ship(),
+            // "No external view": the cameras stay on the boat (`enter_free_camera`).
+            KeyCode::Comma | KeyCode::Period if self.external_view_restricted() => {}
+            // In the ship camera `,` steps it to the next ship (observed: it stays the ship
+            // camera, on the next ship's starboard side).
+            KeyCode::Comma if self.view.mode == ViewMode::Ship => {
+                if let Some(snap) = self.link.latest() {
+                    let ids: Vec<_> = snap
+                        .units
+                        .iter()
+                        .filter(|u| {
+                            !u.removed
+                                && u.alive
+                                && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
+                        })
+                        .map(|u| u.id)
+                        .collect();
+                    let current = self.view.ship_focus.or(self.link.player_id());
+                    let next = cycle(&ids, current, true);
+                    self.view
+                        .ship_on(next.filter(|&n| Some(n) != self.link.player_id()));
+                }
+            }
             KeyCode::Comma | KeyCode::Period => {
                 if let Some(snap) = self.link.latest() {
                     // Own boat and ships; torpedoes are not picked (observed: `>` cycles

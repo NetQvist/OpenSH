@@ -415,6 +415,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             density: 0.7,
             kind: SmokeKind::Funnel,
             seed: 5,
+            out_for: 0.0,
         },
         SmokeEmitter {
             position: burning.position + Vec3::Y * 8.0,
@@ -423,6 +424,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             density: 1.0,
             kind: SmokeKind::Fire,
             seed: 6,
+            out_for: 0.0,
         },
     ];
     let wakes = [
@@ -502,6 +504,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 SmokeKind::Fire
             },
             seed: 100 + i as u32,
+            out_for: 0.0,
         })
         .collect();
     let transforms: Vec<Mat4> = hulls.iter().map(|h| h.transform(12.0)).collect();

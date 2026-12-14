@@ -39,6 +39,39 @@ Existing oversized files are split by the structure refactor; do not add to them
   `sensors/acoustic/detection.rs`, `asw/escort/think.rs`); keep the evaluation order and
   the floating-point expressions unchanged.
 
+## Camera state never feeds world state
+The camera does not affect the world (the owner's rule): world state never depends on the
+camera. What the sea, waves, foam, wakes, spray, caustics, the crew and the rooms show is a
+function of game time and the game's state only; the camera chooses only perspective, level
+of detail and what is culled. Pure presentation work may be skipped while nothing is seen,
+provided what is shown is rebuilt from the game's state when it is seen.
+- Procedural patterns are anchored to the world, never to the render origin (which follows
+  the focused unit and the free camera) or the camera: hand the shader the origin's world
+  position reduced in `f64` by the pattern's period (`ocean::cascade_offset`,
+  `gpu::pattern_anchor`, `wake::flow_offset`) and make the noise repeat with that period
+  (hash of the cell modulo the period). A hash of an unreduced camera-relative cell slides
+  with the origin.
+- Rasterised fields (the hull map) are anchored to what they describe (the hull), not
+  snapped to the render frame.
+- Anything recorded over time (trail samples, emission) sits on a lattice of game time, not
+  on frames or snapshot arrivals: interpolate between the states around each lattice time.
+  Particles are closed-form functions of game time and seeds.
+- Figures and moving parts (crew, hanging items): what they show at a game time is a
+  function of the game alone. Record the game's cues every frame cheaply (a comparison, a
+  push on change; `CrewTimeline::record`, `InteriorPose::record_hull`) and do no animation
+  work while unseen (no clip sampling, graph stepping, skinning or pendulum steps); when
+  drawn, bring them up to the game's time on a fixed lattice of game time
+  (`CrewTimeline::catch_up`, `InteriorPose::update`), so a thing drawn every frame and one
+  drawn only now show the same. Nothing that advances them takes a camera, eye, zoom or
+  view mode; the camera only chooses which are drawn. No cue from the camera (a man
+  reacting to or looking at the eye); a room tilts about a fixed point of it, not the eye.
+  Where catching up would cost too much (a long absence), rebuild from the game's state
+  and the game clock (a clip's phase from the game time) and document the difference.
+- Test it: the same game time from different cameras / render origins / snapshot rates
+  gives the same world-space values (`gpu_sea_and_wake_do_not_move_with_the_render_origin`,
+  `trails_do_not_depend_on_the_snapshot_rate`, `crew_poses_and_places_do_not_follow_the_camera`),
+  and that unseen things do no work (`a_room_not_shown_does_no_animation_work`).
+
 ## Modern techniques (defaults)
 - Data-oriented: contiguous `Vec`s of plain structs, indices/handles instead of pointer
   graphs or `Rc<RefCell<…>>`; lookups via `HashMap<Id, index>` built once.

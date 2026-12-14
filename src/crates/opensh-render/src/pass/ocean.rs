@@ -18,13 +18,16 @@ use crate::effects::wake::WakeUniforms;
 use crate::gpu::OceanUniforms;
 use crate::mipmap;
 use crate::ocean::{
-    CREST_STRENGTH, DETAIL_TURN, DETAIL_WEIGHT, FOAM_EDGE, FoamRamp, HeightProbe, MAP_RADIUS,
-    MAX_OCEAN_CASCADES, MID_WEIGHT, OceanFrame, OceanInputError, OceanSettings, PreparedCascade,
-    VARIANCE_LEVELS, WaterLook, body_scale, cascade_offset, detail_offset, foam_ramp,
-    micro_slope_variance, mip_levels, polar_grid, whitecap_coverage,
+    CREST_STRENGTH, DETAIL_TURN, DETAIL_WEIGHT, FoamRamp, MAP_RADIUS, MAX_OCEAN_CASCADES,
+    MID_WEIGHT, OceanBlend, OceanFrame, OceanInputError, OceanSet, OceanSettings, OceanTexels,
+    OceanUploader, VARIANCE_LEVELS, WaterLook, body_scale, cascade_offset, detail_offset,
+    micro_slope_variance, mip_levels, polar_grid,
 };
 use crate::renderer::FrameStats;
 use crate::scene::{ColorSpace, Lighting, SceneError, TextureData};
+
+mod grids;
+use grids::{BlendPipeline, GpuGrids};
 
 /// The camera-centred grid on the GPU.
 #[derive(Debug)]
@@ -36,17 +39,15 @@ struct GridMesh {
     built_for: (u32, f32),
 }
 
-/// The wave grids on the GPU: two 2D-array textures (one layer per cascade, full mips).
+/// The wave grids on the GPU (two 2D-array textures, one layer per cascade, full mips, and
+/// the sets they are blended from) and the ocean's bind group over them.
 #[derive(Debug)]
 struct OceanTextures {
-    displacement: wgpu::TextureView,
-    derivatives: wgpu::TextureView,
-    resolution: u32,
-    layers: u32,
+    grids: GpuGrids,
     bind_group: wgpu::BindGroup,
 }
 
-/// What the last [`OceanPass::set`] uploaded, for the per-frame uniforms.
+/// What the last [`OceanPass::set_blend`] set, for the per-frame uniforms.
 #[derive(Debug, Clone, Copy)]
 struct OceanState {
     origin: DVec2,
@@ -67,16 +68,18 @@ pub(crate) struct OceanPass {
     pipeline: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
     sampler: wgpu::Sampler,
-    /// `Rgba32Float` when the adapter filters it, else `Rgba16Float`.
-    format: wgpu::TextureFormat,
+    /// `F32` (`Rgba32Float`) when the adapter filters it, else `F16`.
+    texels: OceanTexels,
     settings: OceanSettings,
     mesh: Option<GridMesh>,
     textures: Option<OceanTextures>,
-    prepared: Vec<PreparedCascade>,
+    blend_pipeline: BlendPipeline,
     state: Option<OceanState>,
-    half_scratch: Vec<u16>,
-    /// CPU copy of the wave heights (is the camera under water?).
-    probe: HeightProbe,
+    /// The two grid sets shown and their weights; also the CPU copy of the wave heights
+    /// (is the camera under water?).
+    blend: Option<OceanBlend>,
+    /// The foam ramp's Jacobians of a blend.
+    foam_scratch: Vec<f32>,
     /// Wakes for the shader (`effects::wake`); count 0 skips every wake term.
     wake_buffer: wgpu::Buffer,
     /// Whether the wake buffer holds wakes (so clearing it is written once).
@@ -94,7 +97,7 @@ pub(crate) struct OceanPass {
     hull_map_written: bool,
     hull_map_scratch: Vec<u16>,
     /// [`body_scale`] for the last lighting it was computed for.
-    body_scale: Option<(Lighting, f32)>,
+    body_scale: Option<(Lighting, glam::Vec3, f32)>,
 }
 
 impl OceanPass {
@@ -104,13 +107,13 @@ impl OceanPass {
         frame_layout: &wgpu::BindGroupLayout,
         samples: u32,
     ) -> Self {
-        let format = if device
+        let texels = if device
             .features()
             .contains(wgpu::Features::FLOAT32_FILTERABLE)
         {
-            wgpu::TextureFormat::Rgba32Float
+            OceanTexels::F32
         } else {
-            wgpu::TextureFormat::Rgba16Float
+            OceanTexels::F16
         };
         let both = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
         let array = |binding, visibility| wgpu::BindGroupLayoutEntry {
@@ -230,14 +233,14 @@ impl OceanPass {
             pipeline,
             uniforms,
             sampler,
-            format,
+            texels,
             settings: OceanSettings::default(),
             mesh: None,
             textures: None,
-            prepared: Vec::new(),
+            blend_pipeline: BlendPipeline::new(device, texels),
             state: None,
-            half_scratch: Vec::new(),
-            probe: HeightProbe::default(),
+            blend: None,
+            foam_scratch: Vec::new(),
             wake_buffer,
             wakes_written: false,
             foam,
@@ -359,7 +362,7 @@ impl OceanPass {
                 device,
                 &self.layout,
                 (&self.uniforms, &self.wake_buffer),
-                (&t.displacement, &t.derivatives, &self.foam),
+                (&t.grids.displacement, &t.grids.derivatives, &self.foam),
                 (&self.hull_map_view, &self.hull_map_uniforms),
                 &self.sampler,
             );
@@ -429,127 +432,95 @@ impl OceanPass {
 
     /// Texel format of the wave grids on the GPU.
     pub fn texture_format(&self) -> wgpu::TextureFormat {
-        self.format
+        self.texels.format()
     }
 
-    /// Uploads a frame's grids (mips and variance tables built on the CPU), or with `None`
-    /// turns the ocean off. On an error the previous state is kept.
+    /// Texel format the grid sets must be packed in ([`OceanSet::build`]).
+    pub fn texels(&self) -> OceanTexels {
+        self.texels
+    }
+
+    /// What builds grid sets for this pass on another thread.
+    pub fn uploader(&self, device: &wgpu::Device) -> OceanUploader {
+        OceanUploader::new(device.clone(), self.texels)
+    }
+
+    /// Shows one frame's grids (prepared at once on this thread), or with `None` turns the
+    /// ocean off. On an error the previous state is kept.
     pub fn set(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         frame: Option<&OceanFrame<'_>>,
     ) -> Result<(), OceanInputError> {
         let Some(frame) = frame else {
+            return self.set_blend(None);
+        };
+        let set = std::sync::Arc::new(OceanSet::build(frame, &self.uploader(device), None)?);
+        self.set_blend(Some(OceanBlend::single(set, frame.origin, frame.sea_level)))
+    }
+
+    /// Shows the blend of two prepared grid sets, or with `None` turns the ocean off. Only
+    /// the statistics are worked out here; the sets go to the GPU and are blended when a
+    /// frame draws the sea ([`Self::record_blend`]). On an error the previous state is kept.
+    pub fn set_blend(&mut self, blend: Option<OceanBlend>) -> Result<(), OceanInputError> {
+        let Some(blend) = blend else {
             self.state = None;
+            self.blend = None;
             return Ok(());
         };
-        frame.validate()?;
-        self.probe.update(frame);
-        let count = frame.cascades.len();
-        let n = frame.cascades[0].resolution;
-        self.ensure_textures(device, n, count as u32);
-        self.prepared.resize_with(count, PreparedCascade::default);
-        let mut state = OceanState {
-            origin: frame.origin,
-            sea_level: frame.sea_level,
-            count,
-            resolution: n,
-            patches: [0.0; MAX_OCEAN_CASCADES],
-            unresolved: [[0.0; VARIANCE_LEVELS]; MAX_OCEAN_CASCADES],
-            height_std: 0.0,
-            micro: 0.0,
-            foam: FoamRamp {
-                threshold: 0.0,
-                edge: FOAM_EDGE,
-            },
-            coverage: whitecap_coverage(frame.wind_speed),
-        };
-        state.foam = foam_ramp(frame, state.coverage);
-        let mut height_variance = 0.0;
-        let mut grid_slope_variance = 0.0;
-        let textures = self.textures.as_ref().expect("created above");
-        let (displacement, derivatives) = (
-            textures.displacement.texture(),
-            textures.derivatives.texture(),
-        );
-        for (i, c) in frame.cascades.iter().enumerate() {
-            let p = &mut self.prepared[i];
-            p.prepare(c);
-            state.patches[i] = c.patch_size;
-            state.unresolved[i] = p.unresolved;
-            height_variance += p.height_variance;
-            grid_slope_variance += p.total_slope_variance();
-            for (texture, level0, mips) in [
-                (displacement, c.displacement, &p.displacement_mips),
-                (derivatives, c.derivatives, &p.derivative_mips),
-            ] {
-                let levels = std::iter::once(level0).chain(mips.iter().map(Vec::as_slice));
-                for (level, data) in levels.enumerate() {
-                    write_level(
-                        queue,
-                        texture,
-                        self.format,
-                        (i as u32, level as u32, n >> level),
-                        data,
-                        &mut self.half_scratch,
-                    );
-                }
-            }
+        blend.validate()?;
+        if blend.a.texels() != self.texels || blend.b.texels() != self.texels {
+            return Err(OceanInputError::BadValue("texels"));
         }
-        state.height_std = height_variance.sqrt();
-        state.micro = micro_slope_variance(frame.wind_speed, grid_slope_variance);
-        self.state = Some(state);
+        let s = blend.stats(&mut self.foam_scratch);
+        self.state = Some(OceanState {
+            origin: blend.origin,
+            sea_level: blend.sea_level,
+            count: blend.b.count,
+            resolution: blend.b.resolution,
+            patches: s.patches,
+            unresolved: s.unresolved,
+            height_std: s.height_variance.max(0.0).sqrt(),
+            micro: micro_slope_variance(s.wind_speed, s.grid_slope_variance),
+            foam: s.foam,
+            coverage: s.coverage,
+        });
+        self.blend = Some(blend);
         Ok(())
     }
 
-    fn ensure_textures(&mut self, device: &wgpu::Device, resolution: u32, layers: u32) {
-        if let Some(t) = &self.textures
-            && (t.resolution, t.layers) == (resolution, layers)
-        {
+    /// Puts the shown blend into the textures the ocean samples (a frame that draws the
+    /// sea calls it before the forward pass): records the blend of its sets' buffers into
+    /// `encoder`; nothing when the textures already hold it.
+    pub fn record_blend(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        let Some(blend) = self.blend.as_ref() else {
             return;
+        };
+        let (n, layers) = (blend.b.resolution, blend.b.count as u32);
+        if self
+            .textures
+            .as_ref()
+            .is_none_or(|t| (t.grids.resolution, t.grids.layers) != (n, layers))
+        {
+            let grids = GpuGrids::new(device, &self.blend_pipeline, self.texels, n, layers);
+            let bind_group = Self::bind_group(
+                device,
+                &self.layout,
+                (&self.uniforms, &self.wake_buffer),
+                (&grids.displacement, &grids.derivatives, &self.foam),
+                (&self.hull_map_view, &self.hull_map_uniforms),
+                &self.sampler,
+            );
+            self.textures = Some(OceanTextures { grids, bind_group });
         }
-        let make = |label| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: resolution,
-                    height: resolution,
-                    depth_or_array_layers: layers,
-                },
-                mip_level_count: mip_levels(resolution),
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: self.format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
-            })
-        };
-        let displacement = make("ocean displacement");
-        let derivatives = make("ocean derivatives");
-        let view = |t: &wgpu::Texture| {
-            t.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            })
-        };
-        let (displacement, derivatives) = (view(&displacement), view(&derivatives));
-        let bind_group = Self::bind_group(
-            device,
-            &self.layout,
-            (&self.uniforms, &self.wake_buffer),
-            (&displacement, &derivatives, &self.foam),
-            (&self.hull_map_view, &self.hull_map_uniforms),
-            &self.sampler,
-        );
-        self.textures = Some(OceanTextures {
-            displacement,
-            derivatives,
-            resolution,
-            layers,
-            bind_group,
-        });
+        let t = self.textures.as_mut().expect("made above");
+        t.grids
+            .show(device, queue, encoder, &self.blend_pipeline, blend);
     }
 
     /// Writes this frame's uniforms (camera offsets reduced in `f64`; the water look scaled
@@ -561,6 +532,7 @@ impl OceanPass {
         queue: &wgpu::Queue,
         camera: &Camera,
         lighting: &Lighting,
+        glow: glam::Vec3,
     ) -> bool {
         let Some(state) = self.state else {
             return false;
@@ -588,10 +560,10 @@ impl OceanPass {
             state.origin + DVec2::new(f64::from(camera.position.x), f64::from(camera.position.z));
         let n = state.resolution;
         let k = match self.body_scale {
-            Some((l, k)) if l == *lighting => k,
+            Some((l, g, k)) if l == *lighting && g == glow => k,
             _ => {
-                let k = body_scale(lighting);
-                self.body_scale = Some((*lighting, k));
+                let k = body_scale(lighting, glow);
+                self.body_scale = Some((*lighting, glow, k));
                 k
             }
         };
@@ -653,7 +625,12 @@ impl OceanPass {
     pub fn surface_height(&self, x: f32, z: f32) -> Option<f32> {
         let state = self.state.as_ref()?;
         let world = state.origin + DVec2::new(f64::from(x), f64::from(z));
-        Some(state.sea_level + self.probe.height_at(world))
+        Some(state.sea_level + self.blend.as_ref()?.height_at(world))
+    }
+
+    /// World `(x, z)` of the render frame's origin the sea was set with, if a sea is set.
+    pub fn origin(&self) -> Option<DVec2> {
+        self.state.as_ref().map(|s| s.origin)
     }
 
     /// Local `y` of the mean sea surface, if a sea is set.
@@ -675,53 +652,6 @@ impl OceanPass {
         stats.ocean_triangles = u64::from(mesh.index_count / 3);
         stats.triangles += stats.ocean_triangles;
     }
-}
-
-/// Writes one mip level of one layer: `(layer, level, size)`; converts to half floats for
-/// an `Rgba16Float` texture.
-fn write_level(
-    queue: &wgpu::Queue,
-    texture: &wgpu::Texture,
-    format: wgpu::TextureFormat,
-    (layer, level, size): (u32, u32, u32),
-    data: &[[f32; 4]],
-    half: &mut Vec<u16>,
-) {
-    let bytes: &[u8] = if format == wgpu::TextureFormat::Rgba16Float {
-        half.clear();
-        half.extend(data.iter().flatten().map(|&v| crate::sky::f32_to_f16(v)));
-        bytemuck::cast_slice(half)
-    } else {
-        bytemuck::cast_slice(data)
-    };
-    let texel = if format == wgpu::TextureFormat::Rgba16Float {
-        8
-    } else {
-        16
-    };
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture,
-            mip_level: level,
-            origin: wgpu::Origin3d {
-                x: 0,
-                y: 0,
-                z: layer,
-            },
-            aspect: wgpu::TextureAspect::All,
-        },
-        bytes,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(size * texel),
-            rows_per_image: Some(size),
-        },
-        wgpu::Extent3d {
-            width: size,
-            height: size,
-            depth_or_array_layers: 1,
-        },
-    );
 }
 
 /// Most foam frames kept (the data names twelve).

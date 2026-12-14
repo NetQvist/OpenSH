@@ -126,8 +126,10 @@ pub enum AttackAction {
     /// Identify the target as the open page's class (mast height to the notepad).
     Identify,
     /// Open (true) or close the selected tube's door (`Q` / `W`): the weapons officer's
-    /// report (observed: "Opening tube 1!"); the doors open by themselves on firing (the
-    /// data's `auto_open`), so nothing else changes.
+    /// report (observed: "Opening tube 1!"). Only a loaded tube opens (the owner,
+    /// 2026-12-13): an empty tube gets "Tube N empty, sir!", one being reloaded "Tube N
+    /// loading, sir!" (the data's texts, `en_menu.txt` 648 and 649). A shot from a shut
+    /// tube opens it first by itself (the data's `auto_open`).
     TubeDoor(bool),
     /// Show (`Some(true)`), hide or toggle (`None`) the weapons screen (`I`).
     WeaponsScreen(Option<bool>),
@@ -522,6 +524,25 @@ impl AttackUi {
                         view_bearing: ctx.view_bearing,
                     };
                     out.commands = tdc_fire_commands(&at, fire);
+                    // A shut tube is opened first and the shot waits for it
+                    // (`weapons::Door`): the weapons officer reports the opening.
+                    let limit = player.depths.torpedo_launch;
+                    let too_deep = limit > 0.0 && player.keel_depth > limit;
+                    let tubes =
+                        door_tubes(tdc.map(|t| (t.tdc.salvo, t.tdc.salvo_tubes)), fire.tube);
+                    let mut lines: Vec<String> = tubes
+                        .into_iter()
+                        .filter(|&t| {
+                            player.tubes.get(usize::from(t)).is_some_and(|v| {
+                                v.loaded.is_some() && v.reload_seconds <= 0.0 && v.door < 1.0
+                            })
+                        })
+                        .map(|t| format!("WE: Opening tube {}!", t + 1))
+                        .collect();
+                    if !too_deep && !lines.is_empty() && !out.commands.is_empty() {
+                        out.message = Some(lines.remove(0));
+                        out.more = lines;
+                    }
                 }
             }
             AttackAction::TubeDoor(open) => {
@@ -538,10 +559,25 @@ impl AttackUi {
                     .into_iter()
                     .filter(|&t| player.tubes.is_empty() || usize::from(t) < player.tubes.len())
                 {
+                    let n = tube + 1;
+                    // Only a loaded tube opens (the simulation ignores the order otherwise).
+                    let view = player.tubes.get(usize::from(tube));
+                    let refusal = view.filter(|_| open).and_then(|v| {
+                        if v.reload_seconds > 0.0 {
+                            Some(format!("WE: Tube {n} loading, sir!"))
+                        } else if v.loaded.is_none() {
+                            Some(format!("WE: Tube {n} empty, sir!"))
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(line) = refusal {
+                        lines.push(line);
+                        continue;
+                    }
                     out.commands.push(Command::Weapons(
                         opensh_sim::weapons::WeaponsCommand::TubeDoor { tube, open },
                     ));
-                    let n = tube + 1;
                     lines.push(if open {
                         format!("WE: Opening tube {n}!")
                     } else {

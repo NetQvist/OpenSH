@@ -49,6 +49,7 @@ persist_struct!(Row {
     rudder_order,
     throttle,
     crash,
+    crash_vents[if_saved],
     battery,
     flood,
     path,

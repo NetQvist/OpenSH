@@ -43,6 +43,13 @@ pub const LOW_SPEED_DRAG: f64 = 0.3;
 /// shows 1 kt 0.5 s after the answer (`notes/observed/handling/orders.md`; was 1.0/s, before that a
 /// 0.2/s *tuning*).
 pub const THROTTLE_RATE: f64 = 2.0;
+/// A submarine's steady speed as a share of the telegraph fraction × the data's flank.
+/// *Tuning* to the recorded steady readings of the stock Type VIIC (an agent playing the
+/// original stock game and the owner, 2026-12-12, `notes/observed/handling/orders.md`):
+/// the readout rounds to whole knots, and all ten steady readings surfaced and submerged
+/// fit a speed 0.74-1.3 % under the fraction × flank (ahead standard reads 13, not
+/// 0.80 × 17 = 13.6; the map's waypoint labels at standard fit 13.45-13.5 kn).
+pub const STEADY_SPEED_SHARE: f64 = 0.99;
 /// Constant-power thrust of a submarine's electric motors (submerged): the thrust is the
 /// motors' power over the speed, `P_t/max(|u|, u_b)`, no more than at this speed (m/s, the
 /// bollard pull); the steady speeds are unchanged (thrust = drag at the ordered speed).
@@ -241,11 +248,18 @@ pub struct SpeedDynamics {
     pub max_speed: f64,
     /// Astern thrust as a share of the ahead thrust at the same throttle (machinery).
     pub astern: f64,
+    /// Steady astern speed as a share of the ahead speed at the same throttle; 0 = none
+    /// (the astern thrust follows [`astern`](Self::astern)). Submarines:
+    /// [`SUBMARINE_ASTERN_SPEED`](super::handling::SUBMARINE_ASTERN_SPEED).
+    pub astern_speed: f64,
     /// Turn drag coefficient c ([`TURN_SPEED_LOSS`] by default; per type).
     pub turn_drag: f64,
     /// Constant-power thrust below the ordered speed, capped at this speed (m/s; the
     /// bollard pull, [`BOLLARD_SPEED`] for submarines); 0 = thrust ∝ rpm² (ships).
     pub bollard: f64,
+    /// The bollard speed scales with the ordered speed (`bollard` is then the one at flank):
+    /// every order pulls the same multiple of its steady thrust from rest.
+    pub bollard_follows_order: bool,
     /// Exponent of the thrust law below the ordered speed (1 = constant power; see
     /// [`thrust_at`](Self::thrust_at) and [`SURFACED_THRUST_EXPONENT`]).
     pub thrust_exponent: f64,
@@ -268,8 +282,10 @@ impl SpeedDynamics {
             lambda: kappa * LOW_SPEED_DRAG,
             max_speed: v,
             astern: 1.0,
+            astern_speed: 0.0,
             turn_drag: TURN_SPEED_LOSS,
             bollard: 0.0,
+            bollard_follows_order: false,
             thrust_exponent: 1.0,
         }
     }
@@ -290,10 +306,24 @@ impl SpeedDynamics {
     }
 
     /// Thrust per unit mass at throttle `throttle`: the drag at `throttle·max_speed`,
-    /// × [`astern`](Self::astern) astern.
+    /// × [`astern`](Self::astern) astern, or the drag at the
+    /// [`astern_speed`](Self::astern_speed) share of it.
     pub fn thrust(&self, throttle: f64) -> f64 {
+        if throttle < 0.0 && self.astern_speed > 0.0 {
+            return self.drag(self.ordered(throttle));
+        }
         let t = self.drag(throttle * self.max_speed);
         if throttle < 0.0 { t * self.astern } else { t }
+    }
+
+    /// The steady speed the throttle aims at when it is set by speed: `throttle·max_speed`,
+    /// × [`astern_speed`](Self::astern_speed) astern when that is set.
+    fn ordered(&self, throttle: f64) -> f64 {
+        if throttle < 0.0 && self.astern_speed > 0.0 {
+            throttle * self.max_speed * self.astern_speed
+        } else {
+            throttle * self.max_speed
+        }
     }
 
     /// Thrust per unit mass at throttle `throttle` and speed `v`. With a
@@ -304,15 +334,20 @@ impl SpeedDynamics {
     /// steady speed is unchanged); without, [`thrust`](Self::thrust).
     pub fn thrust_at(&self, throttle: f64, v: f64) -> f64 {
         let t = self.thrust(throttle);
-        let ordered = (throttle * self.max_speed).abs();
-        if self.bollard <= 0.0 || ordered <= self.bollard {
+        let ordered = self.ordered(throttle).abs();
+        let bollard = if self.bollard_follows_order && self.max_speed > 0.0 {
+            self.bollard * ordered / self.max_speed
+        } else {
+            self.bollard
+        };
+        if bollard <= 0.0 || ordered <= bollard {
             return t;
         }
         let along = if v * throttle > 0.0 { v.abs() } else { 0.0 };
         if along >= ordered {
             return t;
         }
-        let ratio = ordered / along.max(self.bollard);
+        let ratio = ordered / along.max(bollard);
         if self.thrust_exponent == 1.0 {
             t * ratio
         } else {
@@ -336,7 +371,9 @@ impl SpeedDynamics {
     /// adds the turn drag `κ·c·(r·L)²` against the motion ([`TURN_SPEED_LOSS`]).
     pub fn step_turning(&self, v: f64, throttle: f64, rate: f64, length: f64, dt: f64) -> f64 {
         let thrust = self.thrust_at(throttle, v);
-        let target = if throttle < 0.0 && self.astern != 1.0 {
+        let target = if throttle < 0.0 && self.astern_speed > 0.0 {
+            self.ordered(throttle)
+        } else if throttle < 0.0 && self.astern != 1.0 {
             self.speed_for(thrust)
         } else {
             throttle * self.max_speed

@@ -90,6 +90,7 @@ pub fn to_doc(c: &Career) -> SaveDoc {
         .set("Date", iso(c.date))
         .set("Boat", pair(c.boat.0, c.boat.1))
         .set("BoatName", clean(&c.boat_name))
+        .set("Hull", clean(&c.hull))
         .set("Renown", c.renown)
         .set("RenownEarned", c.renown_earned)
         .set("RankLevel", c.rank)
@@ -601,6 +602,7 @@ pub fn from_doc(doc: &SaveDoc) -> Result<Career, SaveError> {
         date,
         boat: pair_of(c, "Boat")?,
         boat_name: c.require("BoatName")?.to_string(),
+        hull: c.get("Hull").unwrap_or("").to_string(),
         renown: c.parse("Renown")?,
         renown_earned: or(c, "RenownEarned", 0.0),
         rank: or(c, "RankLevel", 0),

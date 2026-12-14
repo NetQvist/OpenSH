@@ -7,13 +7,36 @@ use super::*;
 impl Renderer {
     /// Sets (or with `None` removes) the sea surface drawn in every following frame
     /// (`documentation/rendering/ocean.md`, "Ocean"). Call it each frame with the wave grids for
-    /// that frame's time; it uploads them (and their mips) at once. `frame.origin` places
+    /// that frame's time; it prepares them (mips, variance tables) on this thread at once
+    /// ([`Self::set_ocean_blend`] takes sets prepared elsewhere). `frame.origin` places
     /// the local frame in the world, so the waves stay fixed in the world wherever the
     /// camera is. On an input error the previous surface is kept.
     pub fn set_ocean(&mut self, frame: Option<&OceanFrame<'_>>) -> Result<(), RenderError> {
         self.ocean
-            .set(&self.ctx.device, &self.ctx.queue, frame)
+            .set(&self.ctx.device, frame)
             .map_err(RenderError::from)
+    }
+
+    /// Sets (or with `None` removes) the sea surface as the blend of two grid sets prepared
+    /// off the render thread with [`Self::ocean_uploader`] (`documentation/rendering/ocean.md`,
+    /// "Upload"): cheap (the sets' texels are already on the GPU); the blend is made on the
+    /// GPU only in frames that draw the sea. On an input error the previous surface is kept.
+    pub fn set_ocean_blend(
+        &mut self,
+        blend: Option<crate::ocean::OceanBlend>,
+    ) -> Result<(), RenderError> {
+        self.ocean.set_blend(blend).map_err(RenderError::from)
+    }
+
+    /// Texel format [`crate::ocean::OceanSet`]s for [`Self::set_ocean_blend`] are packed in.
+    pub fn ocean_texels(&self) -> crate::ocean::OceanTexels {
+        self.ocean.texels()
+    }
+
+    /// What builds [`crate::ocean::OceanSet`]s for [`Self::set_ocean_blend`] on another
+    /// thread (the sea worker): the device and the texel format.
+    pub fn ocean_uploader(&self) -> crate::ocean::OceanUploader {
+        self.ocean.uploader(&self.ctx.device)
     }
 
     /// Uploads (or replaces) a terrain tile under `desc.id` (`documentation/rendering/terrain.md`,

@@ -18,6 +18,42 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-14 — moving the camera moved the crew
+- What happened: the crew in the rooms and on the bridge changed with the camera: men
+  switched clips and turned when the eye came near or looked at them, their eyes followed
+  it, everyone in a tilted room shifted when the eye or the free camera moved, and the
+  bridge watch and an unshown room's men froze while not drawn; the first fix advanced
+  every room's crew every frame, which the owner ruled wasteful (no animating rooms the
+  player is not in).
+- Cause: camera state fed crew state: the graphs' `Camera on` was set from where the eye
+  looked and the eyes aimed at it; the room tilted about the eye, so the crew's place
+  depended on it; the crew advanced inside the draw (`InteriorView::prepare`, `Crews::draw`
+  after the range and hidden-boat returns), so being drawn decided whether it moved on.
+- Fix: the crew records the game's cues every frame (`CrewTimeline::record`, cheap) and is
+  brought up to the game's time only when drawn, on a fixed 0.1 s lattice of game time
+  (`catch_up`: graphs, clip timelines, walks; then `pose`), so drawn-always and
+  drawn-just-now show the same; the hanging items likewise over the recorded hull motion;
+  `Camera on` never holds, the eyes look ahead; the room tilts about its origin with the
+  eye riding along; drawing only places and hides. Tests
+  `crew_poses_and_places_do_not_follow_the_camera`, `a_room_not_shown_does_no_animation_work`,
+  `deck_crew_state_does_not_follow_the_camera`.
+- Prevention / migrated to: `instructions/code-conventions.md`, "Camera state never feeds
+  world state".
+
+### 2026-12-14 — the sea's patterns moved with the camera
+- What happened: the hull's foam breakup (and the rain rings, the caustics under water)
+  slid with the render origin, which follows the focused unit and the free camera; the
+  hull map's texels snapped to the render frame; wake trail samples fell wherever a
+  snapshot happened to arrive, so their shape depended on the frame and publish rate.
+- Cause: noise hashed from render-frame coordinates (`p + camera_pos`), which are not world
+  coordinates; trail sampling "at the first snapshot ≥ 5 s after the last".
+- Fix: periodic noise plus the origin reduced by its period in `f64` (`wake::flow_offset`,
+  `gpu::pattern_anchor`); the hull map centred on its hull; trail samples on a 0.25 s
+  lattice of simulation time, interpolated between snapshots. Tests compare renders from
+  two render origins and trails from three snapshot rates.
+- Prevention / migrated to: `instructions/code-conventions.md`, "Camera state never feeds
+  world state".
+
 ### 2026-12-13 — pitch changes never reached the mixer
 - What happened: every looping voice kept the pitch it started with: the own boat's engine
   sounded the same from Ahead Slow to Flank (stuck near 0.5, the pitch at the first few rpm),
@@ -29,3 +65,24 @@ has the history. With no open entries, the section just says _None._
   end-to-end real-data test from the simulation to the mixer rate per telegraph order.
 - Prevention / migrated to: test a control's effect at the output (the mixer's state), not
   only the value handed to it.
+
+### 2026-12-14 — a three-way merge of a private copy conflicted on whole files
+- What happened: porting edits from a private HEAD copy (`git checkout-index`) into the live
+  tree with `git merge-file` reported every CRLF file as one big conflict.
+- Cause: the live files had CRLF line endings, the HEAD and copy versions LF.
+- Fix: normalise all three to LF before `git merge-file`, restore CRLF after.
+- Prevention / migrated to: normalise line endings before any `git merge-file`.
+
+### 2026-12-14 — parallel model builds were no faster than the serial load
+- What happened: building the loading screen's models on one thread per core, each worker
+  with a fresh `AssetCache`, took as long as the serial load; and a profiling load
+  "hung" for 520 s (most likely a minimized or hidden window: minimizing reproduces a load
+  that stops until the window is restored; not reproduced otherwise in 11 OAE loads).
+- Cause: every fresh cache scanned the whole library to build its library index (about 1 s
+  per worker on the mod packs); a minimized window gets no redraws, and the loading steps
+  ran only in redraws.
+- Fix: workers fork one cache whose library index is built first (`AssetCache::fork`,
+  `unit::warm_library`); the loading steps also run from `about_to_wait` while the window
+  has no size.
+- Prevention / migrated to: `instructions/shared-code.md` (fork a warmed cache per worker);
+  `documentation/game/loading.md`.

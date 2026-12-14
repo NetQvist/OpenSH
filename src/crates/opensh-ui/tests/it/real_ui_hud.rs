@@ -42,7 +42,8 @@ fn tubes(bow: usize, stern: usize, loading: &[usize], empty: &[usize]) -> Vec<Tu
             } else {
                 TubeLamp::Ready
             },
-            torpedo: (!empty.contains(&i)).then(|| "T I (G7a)".to_string()),
+            torpedo: (!empty.contains(&i)).then(|| "G7a_TI".to_string()),
+            torpedo_type: (!empty.contains(&i)).then_some(0),
         })
         .collect()
 }

@@ -15,7 +15,10 @@
 //! same head the renderer draws; for a class without tower data, [`PERISCOPE_EYE_HEIGHT`]
 //! above the water when fully raised at the ordered periscope depth.
 //!
-//! The boat sees through a periscope whose head is above the water ([`eye`]). The enemy
+//! The boat sees through a periscope whose head is above the water and not washed
+//! ([`eye`]): in a seaway a wave over the head, or one coming within [`WASH_RUN_UP`] × `H_s`
+//! of it (run-up on the tube and spray), washes the optic, which then streams for
+//! [`WASH_CLEAR_TIME`] after the water falls away. The enemy
 //! sees the raised heads and, while the boat moves, their feather of spray and wake
 //! ([`exposure`]); the visual sensor accumulates detection over the exposure time
 //! (`sensors::update`). A boat that dives with a periscope raised lowers it once the head is
@@ -39,6 +42,16 @@ pub const FALLBACK_TRAVEL: f64 = 5.0;
 /// Time (s) for the full travel of a periscope whose class has no tower data: the stock
 /// data's value for every boat (`ext_time`).
 pub const FALLBACK_EXT_TIME: f64 = 10.0;
+
+/// A wave coming within this share of the significant wave height of the head washes the
+/// optic: the water running up the tube and the spray off the crest. *Guess*: makes the
+/// scope at periscope depth hard to use in a heavy sea (the owner, 2026-12-13: "very hard
+/// to use with heavy waves due to them covering it at times").
+pub const WASH_RUN_UP: f64 = 0.25;
+/// Seconds a washed optic streams, blind, after the water falls below the head: the lens
+/// clears in about 1 s after breaking the surface (observed by an agent playing the
+/// original stock game, 2026-12-13, `notes/observed/handling/periscope-raise.md`).
+pub const WASH_CLEAR_TIME: f64 = 1.0;
 
 /// One periscope's figures from the data (`obj_Extensible` of its tower; [`load_masts`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -196,6 +209,9 @@ pub struct Mast {
     pub extension: f64,
     /// The share ordered.
     pub ordered: f64,
+    /// Seconds the optic stays washed (0: clear): a wave over the head sets
+    /// [`WASH_CLEAR_TIME`], which then runs down.
+    pub wash: f64,
 }
 
 /// A periscope as the boat's instruments show it.
@@ -212,6 +228,10 @@ pub struct PeriscopeView {
     pub head_above_reference: f64,
     /// The head is above the water and the periscope works: it shows the world.
     pub sees: bool,
+    /// The head is above the calm water but a wave washes it now or it still streams
+    /// ([`Mast::wash`]; the water over the boat as drawn, `physics::waves`); the own view
+    /// is blind ([`eye`]).
+    pub washed: bool,
     /// The periscope works (not damaged beyond use).
     pub working: bool,
     /// The boat is faster than the data set's blur speed (`Tuning::periscope_blur_speed`):
@@ -264,6 +284,7 @@ impl PeriscopeState {
             r[scope.index()] = Mast {
                 extension: e,
                 ordered: e,
+                wash: 0.0,
             };
         }
     }
@@ -325,7 +346,7 @@ pub fn eye(state: &SimState, id: UnitId) -> Option<f64> {
                 return None;
             }
             let (limit, spec) = (p.limit(id), p.spec(id, s));
-            (head_clearance(body, limit, &spec, m.extension, &wave) > 0.0)
+            (m.wash <= 0.0 && head_clearance(body, limit, &spec, m.extension, &wave) > 0.0)
                 .then(|| head_clearance(body, limit, &spec, m.extension, &calm).max(0.1))
         })
         .reduce(f64::max)
@@ -394,6 +415,7 @@ pub fn apply_order(state: &mut SimState, order: Order) {
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let max_speed = state.tuning.periscope_max_speed;
     let calm = WaveView::default();
+    let run_up = WASH_RUN_UP * state.sea.significant_height();
     for i in 0..state.sensors.periscopes.rows.len() {
         let id = UnitId(i as u32);
         let Some(mut row) = state.sensors.periscopes.rows[i] else {
@@ -403,6 +425,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let body = state.bodies[i];
         let limit = state.sensors.periscopes.limit(id);
         let specs = Scope::ALL.map(|s| state.sensors.periscopes.spec(id, s));
+        let wave = state.physics.waves(id);
         if info.kind == UnitKind::Submarine && !info.player {
             let shallow = body.depth() > SURFACED_MAX_DEPTH
                 && head_clearance(&body, limit, &specs[0], 1.0, &calm) > 0.0;
@@ -443,6 +466,14 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             }
             let step = spec.rate() * DT;
             m.extension += (m.ordered - m.extension).clamp(-step, step);
+            let washes = m.extension > 0.0
+                && wave.active
+                && head_clearance(&body, limit, spec, m.extension, &wave) <= run_up;
+            m.wash = if washes {
+                WASH_CLEAR_TIME
+            } else {
+                (m.wash - DT).max(0.0)
+            };
         }
         state.sensors.periscopes.rows[i] = Some(row);
     }
@@ -470,6 +501,7 @@ pub fn views(state: &SimState, id: UnitId) -> [PeriscopeView; 2] {
             head_height,
             head_above_reference: head_height + body.depth(),
             sees: working && m.extension > 0.0 && head_height > 0.0,
+            washed: m.extension > 0.0 && head_height > 0.0 && m.wash > 0.0,
             working,
             blurred,
             travel: spec.travel,

@@ -14,6 +14,9 @@ pub(super) struct ThinkCtx {
     escorts: Vec<bool>,
     own: Vec<Option<(UnitId, Fix, u8)>>,
     night: bool,
+    /// The listening speed from the data's sensor speed terms (m/s;
+    /// [`crate::asw::listening_speed`]).
+    listen: f64,
 }
 
 /// Decisions collected over all escorts and carried out after the loop.
@@ -35,11 +38,12 @@ pub(super) struct Situation {
     body: crate::state::Body,
     keel: f64,
     max_speed: f64,
+    /// The sprint to a datum: the ship's telegraph Ahead Full (m/s; *data*).
+    run_speed: f64,
     /// The best fix known (its own or its partner's), and whether the partner's.
     best: Option<(UnitId, Fix, u8)>,
     relayed: bool,
     partner_creeping: bool,
-    station: Option<DVec3>,
     /// The sonar's lowest elevation (`AcousticSet::elevations`, the larger end), if it
     /// has one.
     sonar_low: Option<f64>,
@@ -68,6 +72,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
         }),
     );
     let night = state.sensors.environment.daylight < NIGHT;
+    let listen = crate::asw::listening_speed(&state.sensors.acoustic.config, cfg.listening_reach);
     let ctx = ThinkCtx {
         tick,
         cfg,
@@ -75,6 +80,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
         escorts,
         own,
         night,
+        listen,
     };
     let mut pending = Pending::default();
     for i in 0..n {
@@ -206,15 +212,18 @@ pub(super) fn think_one(
 
 /// Escort `i`'s situation: its body, keel and top speed, the best fix (its partner's
 /// knowledge when better, by voice radio; a partner no longer an escort is dropped), its
-/// convoy station, sonar set, aim rolls for the next attack and star shells left.
+/// sonar set, aim rolls for the next attack and star shells left.
 pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situation {
     let (escorts, own) = (&ctx.escorts, &ctx.own);
     let id = UnitId(i as u32);
     let body = state.bodies[i];
     let keel = body.depth() + state.damage.hull(id).map_or(0.0, |h| h.draft);
-    let max_speed = match &state.class_of(id).params {
-        crate::state::ClassParams::Ship(p) => p.max_speed(),
-        _ => 0.0,
+    let (max_speed, run_speed) = match &state.class_of(id).params {
+        crate::state::ClassParams::Ship(p) => (
+            p.max_speed(),
+            p.telegraph.fraction(crate::command::EngineOrder::Full) * p.max_speed(),
+        ),
+        _ => (0.0, 0.0),
     };
     // The partner's knowledge, when better (voice radio).
     let mut best = own[i];
@@ -234,7 +243,6 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
             state.asw.rows[i].partner = None;
         }
     }
-    let station = state.convoy.station_position(id);
     let sonar_low = state
         .sensors
         .acoustic
@@ -252,10 +260,10 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
         body,
         keel,
         max_speed,
+        run_speed,
         best,
         relayed,
         partner_creeping,
-        station,
         sonar_low,
         aim_roll,
         stars,
@@ -309,8 +317,8 @@ pub(super) fn take_fix(
 }
 
 /// The escort's mode changes (patrol, investigate, search, attack, direct) on the fix
-/// (`fix`: fresh quality and age); gives up a hunt that has gone cold or strayed too far
-/// from the convoy station.
+/// (`fix`: fresh quality and age); gives up a hunt that has gone cold or whose boat is
+/// gone.
 pub(super) fn change_mode(
     row: &mut Escort,
     units: &[crate::state::UnitInfo],
@@ -376,7 +384,13 @@ pub(super) fn change_mode(
                 row.set_mode(EscortMode::Search, tick);
             } else if row.mode == EscortMode::Search && fresh_quality == Some(0) {
                 row.set_mode(EscortMode::Investigate, tick);
-            } else if fix_age > search_time && age(tick, row.since) > search_time {
+            } else if fix_age > search_time
+                && (row.mode == EscortMode::Search && age(tick, row.since) > search_time
+                    || age(tick, row.since) > INVESTIGATE_LIMIT + search_time)
+            {
+                // Hunted out: the clock runs from the start of the search at the datum.
+                // An escort still on its way to a datum keeps going (it used to give up on
+                // the way, a green crew after 4.5 minutes), unless it cannot get there.
                 give_up = true;
             }
         }
@@ -403,12 +417,15 @@ pub(super) fn change_mode(
             }
         }
     }
-    // A convoy escort far from its station without a fresh contact goes back.
+    // Satisfied: the hunted boat is gone (sunk). A convoy escort is not held to its
+    // station while it hunts (the owner, 2026-12-13: "they would hunt until satisfied and
+    // then return to the convoy"); it gives up only on the lost-contact time above or on a
+    // kill, then the convoy brings it back.
     if row.mode != EscortMode::Patrol
         && row.run.is_none()
-        && fresh_quality.is_none()
-        && s.station
-            .is_some_and(|st| horizontal_hypot(st - body.position) > doctrine.leash)
+        && row
+            .target
+            .is_some_and(|t| !units.get(t.index()).is_some_and(|u| u.alive))
     {
         give_up = true;
     }
@@ -437,22 +454,29 @@ pub(super) fn steer(
 ) -> (bool, (f64, f64)) {
     let (tick, cfg) = (ctx.tick, &ctx.cfg);
     let (id, body, max_speed) = (s.id, s.body, s.max_speed);
+    let listen = ctx.listen.min(max_speed);
+    // Far from the datum the escort sprints; near it, it slows to listen or to attack.
+    let far = horizontal_hypot(row.datum - body.position) > cfg.run_distance;
+    let run = s.run_speed.max(listen);
     let mut sonar_on = true;
     let steering = match row.mode {
         EscortMode::Patrol => unreachable!("patrolling escorts are not steered here"),
         EscortMode::Investigate => {
             let to = row.datum - body.position;
-            if horizontal_hypot(to) > cfg.standoff {
+            if far {
+                // A fresh run to a distant datum: hold off and sweep again when there.
                 row.dwell_since = None;
-                (bearing_of(to), cfg.search_speed.min(max_speed))
+                (bearing_of(to), run)
+            } else if horizontal_hypot(to) > cfg.standoff && row.dwell_since.is_none() {
+                (bearing_of(to), listen)
             } else {
                 // Hold off bow on and sweep before closing (the sonar needs time on
                 // a target outside its blind cone).
                 let since = *row.dwell_since.get_or_insert(tick);
                 if age(tick, since) < DWELL {
-                    standoff(row, &body, cfg.sweep_speed.min(max_speed))
+                    standoff(row, &body, listen)
                 } else {
-                    (bearing_of(to), cfg.sweep_speed.min(max_speed))
+                    (bearing_of(to), listen)
                 }
             }
         }
@@ -473,16 +497,15 @@ pub(super) fn steer(
             if horizontal_hypot(point(row.leg) - body.position) < cfg.datum_radius {
                 row.leg += 1;
             }
-            (
-                bearing_of(point(row.leg) - body.position),
-                cfg.sweep_speed.min(max_speed),
-            )
+            (bearing_of(point(row.leg) - body.position), listen)
         }
-        EscortMode::Direct => standoff(row, &body, cfg.sweep_speed.min(max_speed)),
+        EscortMode::Direct => standoff(row, &body, listen),
         EscortMode::Attack => {
             let speed = if row.creeping {
                 sonar_on = false;
-                cfg.sweep_speed.min(max_speed)
+                cfg.creep_speed.min(max_speed)
+            } else if far && row.run.is_none() && row.phase == Phase::Approach {
+                run
             } else {
                 cfg.attack_speed.min(0.8 * max_speed).max(1.0)
             };
@@ -513,7 +536,7 @@ pub(super) fn steer(
                         hedgehog_approach(row, &body, &h, fix_age, s.aim_roll, speed, tick)
                     } else if row.charges() == 0 {
                         // Only the hedgehog left and reloading: stand off.
-                        standoff(row, &body, cfg.sweep_speed.min(max_speed))
+                        standoff(row, &body, listen)
                     } else {
                         let approach = Approach {
                             body: &body,

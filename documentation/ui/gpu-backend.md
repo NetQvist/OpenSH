@@ -9,7 +9,10 @@ screen-sized linear premultiplied layer and composites it after tonemapping
 layer is reused by frames in between. `set_over` adds an opaque background fill;
 `gpu::render_image` renders a list alone headless. The shader reproduces the CPU
 raster's rules (texel fetches premultiplied in linear light, crop clamp per mip level,
-Catmull-Rom up, trilinear down, area-coverage edges, the same side extension).
+Catmull-Rom up, trilinear down, area-coverage edges, the same side extension) at the
+renderer's defaults; the graphics options' other filters and crisp text are GPU only
+(`documentation/rendering/ui-scaling.md`). Font atlases fit for crisp text are marked in
+the `TextureStore` (`mark_text`) and passed on at upload (`Renderer::set_ui_texture_text`).
 
 Headless: `cargo run --release -p opensh-ui --example page -- --data ../assets/stock --page
 background --page main --gpu --bench 100 --out ../tools/local/ui-gpu/main.png`.
@@ -37,9 +40,10 @@ mission's loading screen (`opensh/src/preload.rs`, `Game::load_step`):
 
 - **When.** `Preload::start` runs at the first loading step that has the first snapshot:
   the boat's stations are known (`preload::boat_stations`: every `Station` but the deck gun
-  and flak pages on a boat without such guns), and two worker threads start while the main
-  thread loads the unit models. `Preload::step`, after the models, puts each finished
-  part on the GPU, one part per loading step, so the loading screen keeps redrawing.
+  and flak pages on a boat without such guns), and two worker threads start while the unit
+  models build on others (`game/loading.md`). `Preload::step` puts each part on the GPU as
+  it finishes, one part per loading step between the models' uploads, so the loading
+  screen keeps redrawing.
 - **HUD.** `GameHud::preload_paths` lists the textures not loaded yet that the boat's
   station pages, the HUD page, the recognition manual, the weapons page and the event
   camera's window can show: every material slot of every item under those pages (all
@@ -52,13 +56,15 @@ mission's loading screen (`opensh/src/preload.rs`, `Game::load_step`):
   earlier mission has them already. Run-time pictures outside the layout (the recognition
   manual's silhouettes) still load when shown.
 - **Rooms.** `Interiors::prepare` hands the room cache and crew kit to the other worker,
-  which reads and builds every room the boat's stations show (command room, its second
+  which reads and builds every room the boat's stations show and prepares their upload
+  (mip chains) (command room, its second
   spot, radio room; `game/interiors.md`, "Interiors"); `Interiors::add_prepared` uploads them. They
   stay loaded for the mission, so a switch between rooms loads nothing either (before, the
   command room was read again after every visit to the radio room).
-- **Deck crew and pipelines.** The last step builds the bridge watch and gun crews
-  (`world::crew::Crews::prepare`) and the tonemap variant of the event camera's picture
-  format (`Renderer::prepare_secondary_view`). The other render pipelines are made when the
+- **Deck crew and pipelines.** As soon as the unit models are in (the crews need the
+  boat's), a step builds the bridge watch and gun crews (`world::crew::Crews::prepare`); the
+  last one the tonemap variant of the event camera's picture format
+  (`Renderer::prepare_secondary_view`). The other render pipelines are made when the
   renderer starts.
 - **Tests.** `real_stations_preloaded` (`opensh/src/window/station_tests.rs`): after the
   load every HUD texture is on the GPU and the rooms are in, and a switch to each of the

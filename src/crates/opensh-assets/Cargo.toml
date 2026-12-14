@@ -18,5 +18,9 @@ tracing.workspace = true
 [dev-dependencies]
 opensh-testkit.workspace = true
 
+[features]
+# Synthetic crew figures for other crates' tests (`crew::sample`).
+test-util = []
+
 [lints]
 workspace = true

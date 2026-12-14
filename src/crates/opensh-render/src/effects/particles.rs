@@ -24,7 +24,9 @@ use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 
 use super::sprites::SpriteLayer;
-use super::{EffectsState, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind, rand3};
+use super::{
+    EffectsState, FunnelSmokeLook, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind, rand3,
+};
 use crate::scene::{Background, Lighting};
 use crate::sinking::ShipParticles;
 
@@ -157,6 +159,16 @@ pub(crate) fn scaled(n: u32, density: f32) -> u32 {
     ((n as f32 * density).ceil() as u32).max(1)
 }
 
+/// Albedo of a water column's spray: the hue of the data's torpedo explosion spray
+/// (`$torp_great_explosion`, 226, 233, 233 in sRGB; *data*), as bright as fresh foam (*our
+/// fit*: the observed column read pure white in daylight).
+const WATER_WHITE: Vec3 = Vec3::new(0.87, 0.93, 0.93);
+/// Seconds and brightness of a torpedo column's flash (life from the data's
+/// `$Splash_water`, 0.8 s; brightness *our fit* to the observed hit, a white burst in
+/// the binocular view at 560 m).
+const WATER_FLASH_LIFE: f32 = 0.8;
+const WATER_FLASH: f32 = 30.0;
+
 /// Spray, mist and base surge of a water column (`tall` m for strength 1).
 pub(crate) fn water_column(
     e: &PointEffect,
@@ -171,6 +183,20 @@ pub(crate) fn water_column(
     let seed = e.seed;
     let age = e.age;
     let apex_time = (2.0 * height / G).sqrt();
+    // A torpedo's (strength 1 and more): a short white flash at the foot of the column,
+    // the data's additive splash of a torpedo explosion (`$Splash_water`: white, 0.8 s).
+    if e.strength >= 1.0 && age < WATER_FLASH_LIFE {
+        let f = age / WATER_FLASH_LIFE;
+        let mut p = Particle::new(
+            base + Vec3::Y * (0.25 * height),
+            0.6 * height,
+            SpriteLayer::Puff,
+        );
+        p.albedo = Vec3::ZERO;
+        p.emissive = Vec3::new(1.0, 0.97, 0.92) * WATER_FLASH * (1.0 - f) * (1.0 - f);
+        p.occlusion = 0.0;
+        out.push(p);
+    }
     // Column spray, thrown up and falling back slower (drag on the drops).
     for j in 0..counts[0] {
         let r = |k| rand3(seed, j, k);
@@ -190,7 +216,9 @@ pub(crate) fn water_column(
         let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
         let spread = (0.04 + 0.14 * r(3)) * v;
         let dist = 3.0 * c * r(4) + spread * 2.0 * (1.0 - (-t / 2.0).exp());
-        let size = c * (2.0 + 2.5 * r(5)) * (0.5 + 0.5 * (t / 0.5).min(1.0)) + 0.9 * t;
+        // A torpedo's sheet: bigger drops of spray, overlapping into one white wall.
+        let big = e.strength.max(1.0).sqrt();
+        let size = c * big * (2.0 + 2.5 * r(5)) * (0.5 + 0.5 * (t / 0.5).min(1.0)) + 0.9 * t;
         if y < -0.3 * size {
             continue;
         }
@@ -201,9 +229,11 @@ pub(crate) fn water_column(
             size,
             SpriteLayer::Spray,
         );
-        p.opacity = 0.9 * smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(t_apex, end, t));
-        p.albedo = Vec3::splat(0.82);
-        p.extinction = 0.12;
+        // The data's torpedo spray: opaque (opacity 1) and white (226, 233, 233).
+        p.opacity = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(t_apex, end, t));
+        p.albedo = WATER_WHITE;
+        // White water scatters more than it shadows: a dense column stays white.
+        p.extinction = 0.05;
         p.forward = 0.6;
         p.rotation = TAU * r(7);
         out.push(p);
@@ -570,27 +600,65 @@ fn drift(v: Vec3, w: Vec3, a: f32, tau: f32) -> Vec3 {
 /// (*guess*: columns of burning ships stood hundreds of metres high).
 pub(crate) const COLUMN_CLIMB: f32 = 2.0;
 
+/// Time constant (s) in which a fire's column thins once the fire is out.
+const OUT_THINNING: f32 = 25.0;
+
+/// Brightness of a ship fire's flames (*our fit* to the observed burning C2 by day: bright
+/// yellow-white cores under the black smoke, not soft orange).
+const FLAME_GLOW: f32 = 22.0;
+
 /// Funnel smoke or a fire's flames and smoke column.
-fn smoke(s: &SmokeEmitter, time: f64, density: f32, wind: Vec3, out: &mut Vec<Particle>) {
+/// Seconds between two funnel smoke puffs (*our choice*).
+const FUNNEL_INTERVAL: f32 = 0.12;
+/// Our puffs per the data's opacity: we draw about a tenth of the data's particles
+/// (90 a second), each larger, so each carries more of the plume's cover (*fit to the
+/// observed wisps*, `notes/observed/presentation/wake.md`, "Funnel smoke").
+const FUNNEL_OPACITY_GAIN: f32 = 2.5;
+/// Time (s) over which a funnel puff loses its ship's speed (*our choice* for the data's
+/// inertia 0: the gas leaves the funnel with some of it).
+const FUNNEL_INERTIA_S: f32 = 0.6;
+
+fn smoke(
+    s: &SmokeEmitter,
+    funnel: &FunnelSmokeLook,
+    time: f64,
+    density: f32,
+    wind: Vec3,
+    out: &mut Vec<Particle>,
+) {
     let d = s.density.clamp(0.0, 1.5);
     match s.kind {
         SmokeKind::Funnel => {
-            let (interval, life) = (0.35, 45.0);
-            let count = scaled((life / interval) as u32, density);
-            for (k, a) in emitted(time, interval / density, life, count) {
+            // A thin wisp after the data's generator (`FunnelSmokeLook`): short-lived,
+            // faint puffs about the funnel's width that grow to about 2.5 × and are left
+            // behind where they were blown out (the data's inertia 0: they hardly keep the
+            // ship's speed), rising and drifting with the wind.
+            let look = funnel;
+            let life = look.life * 1.1;
+            let count = scaled((life / FUNNEL_INTERVAL) as u32 + 1, density);
+            for (k, a) in emitted(time, FUNNEL_INTERVAL / density, life, count) {
                 let r = |j| rand3(s.seed, k, j);
-                let rise_speed = 1.5 + r(0);
-                let rise = rise_speed * 8.0 * (1.0 - (-a / 8.0).exp());
-                let spread = random_dir(s.seed, k, 1) * (0.6 * s.size * a.sqrt());
-                let pos = s.position + drift(s.velocity, wind, a, 3.0) + Vec3::Y * rise + spread;
-                let size = s.size * (1.5 + 0.6 * r(3)) * (1.0 + 0.45 * a).powf(0.8);
+                // Each puff's own life: ±10 % (the data's life variation, 1 s in 12).
+                let t = a / (look.life * (0.9 + 0.2 * r(6)));
+                if t >= 1.0 {
+                    continue;
+                }
+                // Hot gas climbing steadily (*fit to the observed wisps*, which rise a few
+                // tens of metres before they fade).
+                let rise = (2.5 + r(0)) * a;
+                let spread = random_dir(s.seed, k, 1) * (0.25 * s.size * a.sqrt());
+                let pos = s.position
+                    + drift(s.velocity, wind, a, FUNNEL_INERTIA_S)
+                    + Vec3::Y * rise
+                    + spread;
+                let size = s.size * (0.8 + 0.4 * r(3)) * look.size_at(t);
                 let mut p = Particle::new(pos, size, SpriteLayer::Puff);
-                p.albedo = Vec3::splat(0.32 - 0.12 * d.min(1.0));
+                p.albedo = look.albedo;
                 p.opacity = (d
-                    * 0.45
-                    * smoothstep(0.0, 1.5, a)
-                    * (-a / 14.0).exp()
-                    * (1.0 - smoothstep(0.8 * life, life, a)))
+                    * FUNNEL_OPACITY_GAIN
+                    * look.opacity
+                    * (0.6 + 0.8 * r(7))
+                    * look.alpha_at(t))
                 .min(1.0);
                 p.forward = 0.25;
                 p.rotation = TAU * r(4) + a * 0.05 * (r(5) - 0.5);
@@ -607,6 +675,10 @@ fn smoke(s: &SmokeEmitter, time: f64, density: f32, wind: Vec3, out: &mut Vec<Pa
             let count = scaled((life / interval) as u32, density);
             let flicker_seed = s.seed ^ 0x666c_616d;
             for (k, a) in emitted(time, interval / density, life, count) {
+                // Born after the source went out: never.
+                if a < s.out_for {
+                    continue;
+                }
                 let r = |j| rand3(flicker_seed, k, j);
                 let off = Vec3::new(r(0) - 0.5, 0.0, r(1) - 0.5) * (0.8 * s.size);
                 let pos = s.position
@@ -617,7 +689,10 @@ fn smoke(s: &SmokeEmitter, time: f64, density: f32, wind: Vec3, out: &mut Vec<Pa
                 let size = s.size * 0.75 * (1.0 - 0.5 * f) * (0.7 + 0.6 * r(2));
                 let mut p = Particle::new(pos, size, SpriteLayer::Flame);
                 p.albedo = Vec3::ZERO;
-                p.emissive = fire_color(1.0 - f) * 12.0 * (1.0 - f).powf(1.5) * (0.7 + 0.6 * r(3));
+                // Yellow-white over most of the tongue, orange only at its tip (observed:
+                // the burning C2's fires had yellow-white cores, `notes/observed/combat/sinking.md`).
+                p.emissive =
+                    fire_color(1.0 - f * f) * FLAME_GLOW * (1.0 - f).powf(1.5) * (0.7 + 0.6 * r(3));
                 p.opacity = 0.65 * (1.0 - f) * d.min(1.0);
                 p.occlusion = 0.2;
                 p.rotation = 0.3 * (r(4) - 0.5);
@@ -626,9 +701,13 @@ fn smoke(s: &SmokeEmitter, time: f64, density: f32, wind: Vec3, out: &mut Vec<Pa
             // The black column: hot smoke shoots up, then keeps climbing slowly (a buoyant
             // plume) while it widens, leans downwind and thins out (*guesses*; it used to
             // level off at about 60 m and swell into one opaque ball there).
-            let (interval, life) = (0.3, 60.0);
+            let (interval, life) = (0.3, super::FIRE_SMOKE_LIFE);
             let count = scaled((life / interval) as u32, density);
             for (k, a) in emitted(time, interval / density, life, count) {
+                // Born after the source went out: never.
+                if a < s.out_for {
+                    continue;
+                }
                 let r = |j| rand3(s.seed, k, j);
                 let rise_speed = 4.0 + 2.0 * r(0);
                 let rise = rise_speed * 8.0 * (1.0 - (-a / 8.0).exp()) + COLUMN_CLIMB * a;
@@ -647,6 +726,9 @@ fn smoke(s: &SmokeEmitter, time: f64, density: f32, wind: Vec3, out: &mut Vec<Pa
                     * (-a / 18.0).exp()
                     * (1.0 - smoothstep(0.75 * life, life, a)))
                 .min(1.0);
+                // Out: the column left in the air thins as it drifts off (*guess*; kept
+                // as dense, its last puffs hung on as one black ball).
+                p.opacity *= (-s.out_for / OUT_THINNING).exp();
                 // Lit from below by the flames while young.
                 p.emissive = fire_color(0.4) * 3.0 * d * (-a / 1.5).exp();
                 p.rotation = TAU * r(4) + a * 0.04 * (r(5) - 0.5);
@@ -785,7 +867,8 @@ fn ship_particles(
                 let size = (2.5 + 3.5 * r(2)) * (1.0 - 0.4 * f);
                 let mut p = Particle::new(pos, size, SpriteLayer::Flame);
                 p.albedo = Vec3::ZERO;
-                p.emissive = fire_color(1.0 - f) * 10.0 * (1.0 - f).powf(1.5) * (0.7 + 0.6 * r(3));
+                p.emissive =
+                    fire_color(1.0 - f * f) * FLAME_GLOW * (1.0 - f).powf(1.5) * (0.7 + 0.6 * r(3));
                 p.opacity = 0.55 * (1.0 - f) * intensity.min(1.0);
                 p.occlusion = 0.2;
                 p.rotation = 0.3 * (r(4) - 0.5);
@@ -993,11 +1076,13 @@ pub(crate) fn build_into<'b>(
             continue;
         }
         match e.kind {
+            // A torpedo's column (strength above 1) is a dense white sheet: more spray the
+            // stronger it is (the data's torpedo explosion throws 350 white spray puffs).
             PointEffectKind::WaterColumn => water_column(
                 e,
                 45.0,
                 [
-                    scaled(80, density),
+                    scaled(80, density * e.strength.max(1.0).powf(0.66)),
                     scaled(24, density),
                     scaled(24, density),
                 ],
@@ -1020,7 +1105,7 @@ pub(crate) fn build_into<'b>(
         flush(group, particles);
     }
     for s in state.smoke.iter().chain(ship_smoke) {
-        smoke(s, time, density, wind, group);
+        smoke(s, &state.funnel, time, density, wind, group);
         flush(group, particles);
     }
     for src in ships {
@@ -1082,6 +1167,7 @@ mod tests {
             wakes: Vec::new(),
             points,
             smoke,
+            funnel: FunnelSmokeLook::default(),
         }
     }
 
@@ -1093,6 +1179,7 @@ mod tests {
             density: 0.6,
             kind: SmokeKind::Funnel,
             seed: 3,
+            out_for: 0.0,
         }
     }
 
@@ -1271,8 +1358,28 @@ mod tests {
             .unwrap();
         assert!(far.x > 20.0 && far.z > 20.0, "{far}");
         // A puff keeps its identity: half an interval later the plume changes only a little.
-        let q = at(100.2);
-        assert_eq!(p.len(), q.len());
+        let q = at(100.05);
+        assert!(p.len().abs_diff(q.len()) <= 2, "{} {}", p.len(), q.len());
+    }
+
+    #[test]
+    fn funnel_smoke_is_a_thin_short_wisp() {
+        // The data's look: faint puffs that live about 8 s (FunnelSmokeLook::default).
+        let s = state(vec![], vec![funnel()], 100.0);
+        let mut out = Vec::new();
+        smoke(&s.smoke[0], &s.funnel, s.time, 1.0, s.wind, &mut out);
+        assert!(!out.is_empty());
+        let most = out.iter().map(|p| p.opacity).fold(0.0, f32::max);
+        assert!(most < 0.5, "{most}");
+        // Gone within the ship's and the wind's travel over a life (6 + 5 m/s × 8.4 s × 1.1).
+        let reach = out
+            .iter()
+            .map(|p| xz(p.pos - s.smoke[0].position).length())
+            .fold(0.0, f32::max);
+        assert!(reach < 11.0 * 8.4 * 1.15, "{reach}");
+        // Born about a funnel wide.
+        let smallest = out.iter().map(|p| p.size).fold(f32::INFINITY, f32::min);
+        assert!(smallest < 1.3 * s.smoke[0].size, "{smallest}");
     }
 
     #[test]
@@ -1286,6 +1393,7 @@ mod tests {
             density: 1.0,
             kind: SmokeKind::Fire,
             seed: 7,
+            out_for: 0.0,
         };
         let p = build(
             &state(vec![], vec![fire], 200.0),

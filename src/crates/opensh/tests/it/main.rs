@@ -10,6 +10,7 @@ pub(crate) static CAREERS_FOLDER: std::sync::Mutex<()> = std::sync::Mutex::new((
 
 mod attack;
 mod real_audio;
+mod real_bridge_pick;
 mod real_campaign;
 mod real_career;
 mod real_combat_game;
@@ -27,6 +28,7 @@ mod real_menu;
 mod real_muzzles;
 mod real_profile_tuning;
 mod real_propellers;
+mod real_recognition;
 mod real_refit;
 mod real_repair;
 mod real_saves;

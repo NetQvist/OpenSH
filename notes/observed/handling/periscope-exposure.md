@@ -46,3 +46,17 @@
 `src/crates/opensh-sim/src/data.rs` (`model_keel`); test `real_periscope_head_at_periscope_depth`
 (`src/crates/opensh-sim/tests/it/real_submarines.rs`); `documentation/simulation/depth.md`, "Depth
 datum".
+
+## In a seaway (the owner, 2026-12-13)
+Requests and remarks from playing OpenSH, with the original in mind; no figures.
+- The wave motion matters on the surface: a surfaced boat should feel big waves (heave,
+  pitch, roll, the bow burying and lifting); "the boat does not seem to be affected by huge
+  waves that much" (of OpenSH at the time).
+- Submerged the boat should not be affected by the waves: no wave motion of the hull at
+  periscope depth or deeper. The periscope's view of the waves stays; a head washed over
+  in a big sea is a matter of the periscope, not of the hull.
+- "The periscope should be very hard to use with heavy waves due to them covering it at
+  times."
+- In the original a surfaced boat in a storm rides the swell and takes green water over
+  the bow at times; the sea never forms a solid hump of water over the whole casing (of
+  an OpenSH picture that showed one in very heavy waves).

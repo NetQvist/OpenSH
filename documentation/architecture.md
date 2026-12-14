@@ -81,10 +81,13 @@ from the operating system. The game installs it with the `memtrack` feature:
 cargo run --release -p opensh --features memtrack -- --data ../assets/oae --campaign --at 54.2N,7.5E --script "t=0:telegraph flank"
 ```
 
-The window logs `memory with the renderer`, `memory after load` and then every 60 s of wall
-time: private bytes, GPU memory from wgpu's allocator (allocated / reserved blocks) and the
-heap table; `RUST_LOG=opensh::memory=debug` adds the largest GPU allocations by resource
-label. Headless runs log after load and after the run. Without the feature only private
+The window logs `memory with the renderer`, `memory after load`, then every 60 s of wall
+time and `memory at exit` when `--exit-after-frames` ends the run: private bytes, GPU memory
+from wgpu's allocator (allocated / reserved blocks) and the heap table;
+`RUST_LOG=opensh::memory=debug` adds the largest GPU allocations by resource label (a model
+texture's label is its file name, so a count above one there is an image uploaded twice),
+`=trace` all of them and every HUD texture on the GPU with its size. Headless runs log after
+load and after the run, and after the menus of a `--menu-script`. Without the feature only private
 bytes (and GPU) are logged. On Windows the private bytes include the GPU memory the driver
 commits for the process, so they are heap + GPU reserved + about 120–280 MB of driver and
 runtime.
@@ -102,6 +105,36 @@ flank from the start, window 1280×720, Vulkan on a discrete GPU; MB):
 | heap, after load | 1,264 | 263 | — | 228 |
 | heap, after 2 min | — | 296 | — | 257 |
 | GPU allocated / reserved, after 2 min | — | 456 / 495 | — | 269 / 315 |
+
+**Where it goes** (window 1280×720 at render scale 200 %, MSAA 4×; campaign patrol; MB):
+
+| | OAE open sea | OAE harbour (Kiel) | GWX harbour (Kiel) | stock harbour |
+|---|---|---|---|---|
+| private, after load | 2,241 | 2,650 | 2,843 | 1,593 |
+| GPU allocated, after load | 1,231 | 1,526 | 1,658 | 686 |
+| heap, after load | 477 | 505 | 561 | 467 |
+
+On Windows the private bytes count the GPU memory again (the driver commits it in the
+process), so the GPU side is most of them. GPU, GWX harbour: model and room textures 646,
+HUD textures 436 (every station's pages are uploaded behind the loading screen, RGBA8 with
+mips: OAE 414, GWX 388, stock 68), frame targets 314 (they grow with the window, the
+square of the render scale and the MSAA count: here a 4× MSAA HDR target 121, its depth 60,
+the resolved HDR image 32, the shadow cascades 67, compose and bloom 26), meshes 105,
+terrain 84, sea and sky 31. Heap: decoded textures 90-130 (the asset caches' 24 MB each,
+the crew kit's 30), models 110 (rooms and crews kept for posing), parsed scene files 72-94
+(the caches' 24 MB each by file size), sea grids up to 90 (the grid sets blended ahead at
+high compression, bounded), terrain tiles 60. Runs at 32× (OAE 10 min, GWX 5 min) level off
+after the first minute: no leak.
+
+Each image is decoded and uploaded once: a model's textures resolve through the
+`TextureLibrary`, which hands out a texture still held by some model even after it left
+its byte-capped cache (before, a room's 2048² textures fell out of the 24 MB cache while
+the room was built and were decoded and uploaded again, three or four times each); the
+renderer shares an uploaded texture between scenes with the same pixels, size, colour
+space and mip filter (`TextureTable`, counted references); a room drops its decoded images
+once its scene is built. Together −150 to −420 MB of GPU memory and −200 to −260 MB of heap
+(GWX harbour: private 3,483 → 2,843, GPU 2,075 → 1,658, heap 818 → 561; OAE open sea:
+2,660 → 2,241, 1,405 → 1,231, 676 → 477).
 
 Heap by subsystem, OAE after load before → after 2 min after: parsed scene files 800 → 23
 (two asset caches holding every parsed `.dat`); decoded textures 180 → 50; terrain tiles
@@ -203,8 +236,10 @@ against a full rebuild (under 0.8 of it; measured 0.5-0.75) and still / ×256 re
 - Unit models stream around the camera (`World::set_focus`): a model loads when a unit is
   within 30 km (`MODEL_LOAD_RANGE`, beyond the clearest weather's 20 km visibility) and is
   released when none is within 40 km (`MODEL_KEEP_RANGE`); its hull shape stays. The
-  loading screen waits only for the near models; later ones build on the model loader's
-  thread (`world::loader`, its own `AssetCache`) and show once uploaded. Headless stills load every model.
+  loading screen waits only for the near models (built on worker threads, each with an
+  `AssetCache` forked from one holding the library index; `game/loading.md`); later ones
+  build on the model loader's thread (`world::loader`, its own `AssetCache`) and show once
+  uploaded. Headless stills load every model.
 - No CPU copy outlives its use: the HUD uploads only the images a frame draws and frees
   their pixels once they are on the GPU (turned items are turned by the GPU, nothing reads
   the pixels again); the harbour builder drops

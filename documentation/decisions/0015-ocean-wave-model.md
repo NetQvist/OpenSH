@@ -1,6 +1,7 @@
 # 0015 — Ocean wave model: one spectral field for simulation and rendering
 
-**Status:** Accepted (2026-12-11)
+**Status:** Accepted (2026-12-11); amended (2026-12-13): `Waves amplitude` no longer scales
+the hull motion (table in item 5).
 
 **Context:** The sea surface matters to gameplay as well as to the picture:
 - **Gameplay:** buoyancy and boat motion, deck wash and periscope dipping, sensor clutter,
@@ -104,7 +105,7 @@ parameter was fitted to it.
    | Mission `WindSpeed` | `U₁₀` directly (Likely; the manual says m/s) |
    | Mission `WindHeading` | Becomes a direction vector in the simulation; from/to is Unknown until observed |
    | `WavesProperties` bands | Not used for the surface shape; they are the original renderer's constants. The band thresholds may define a sea-state index for the sensor `Waves factor` rules (Open, simulation's decision) |
-   | `Waves amplitude` | Stays a gameplay multiplier on the ship-motion response, applied by the simulation (Likely), not on the sea height |
+   | `Waves amplitude` | Loaded, not applied: the hulls follow the drawn sea in full (as a gain it halved the motion, so the hulls no longer rode the waves the player sees; amended 2026-12-13). Its meaning is Unknown |
    | `EnvData` `MaxWaveHeight` and `ChoppyWave` | Not adopted |
    | `SeaFoam` | Input for the deferred foam pass |
 

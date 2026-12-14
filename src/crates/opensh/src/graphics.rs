@@ -19,6 +19,10 @@ pub fn renderer_graphics(g: &GraphicsOptions) -> GraphicsSettings {
         render_scale: g.render_scale as f32 / 100.0,
         gamma: g.gamma,
         anisotropy: g.anisotropy.clamp(1, 16) as u16,
+        sharpen: g.sharpen.min(100) as f32 / 100.0,
+        ui_filter: g.ui_filter,
+        crisp_text: g.crisp_text,
+        surface_detail: if g.surface_detail { 1.0 } else { 0.0 },
     }
     .sanitized()
 }
@@ -90,6 +94,12 @@ mod tests {
         let d = renderer_graphics(&g);
         assert!(!d.needs_compose(), "the defaults draw directly");
         assert_eq!(d.anisotropy, 16);
+        assert!(d.crisp_text && d.sharpen == 0.0);
+        g.sharpen = 50;
+        assert_eq!(renderer_graphics(&g).sharpen, 0.5);
+        assert_eq!(d.surface_detail, 0.0);
+        g.surface_detail = true;
+        assert_eq!(renderer_graphics(&g).surface_detail, 1.0);
         g.anti_aliasing = AntiAliasing::Fxaa;
         g.render_scale = 75;
         let r = renderer_graphics(&g);

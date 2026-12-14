@@ -519,12 +519,6 @@ pub struct GraphRunner {
     pub lips: String,
     /// The bridge sweep.
     pub sweep: Sweep,
-    /// The player's eye is on this man (`Camera on` / `off`: set by the renderer before
-    /// each update from where the eye looks, *our reading*).
-    pub camera: bool,
-    /// `EyeballSetTarget CrtCamera`: the eyes follow the player's eye (cleared by an
-    /// `EyeballSetTarget` without a target).
-    pub eyes_on_camera: bool,
     /// The sector a bridge figure watches (`IsContactTarget`); `None`: not a lookout.
     pub watch: Option<Watch>,
     /// The contact the figure reacted to last (relative bearing, radians).
@@ -548,8 +542,6 @@ impl GraphRunner {
             expression: "ExpressionNormal".into(),
             lips: "SpeechNormal".into(),
             sweep: Sweep::Hold,
-            camera: false,
-            eyes_on_camera: false,
             watch: None,
             contact: None,
             scan_rate: 0.0,
@@ -593,7 +585,9 @@ impl GraphRunner {
             // `TrueDebug`: the only way out of the talk states (`…_TalkToMega`), read as
             // `true` (Likely: a debug-marked copy of it).
             "true" | "TrueDebug" => true,
-            "Camera" => self.camera != arg.eq_ignore_ascii_case("off"),
+            // `Camera on` / `off`: the player's eye on the man. The camera never feeds the
+            // world (`instructions/code-conventions.md`): the eye is never on him.
+            "Camera" => arg.eq_ignore_ascii_case("off"),
             "random" => {
                 let p = arg.parse::<f64>().unwrap_or(0.0);
                 self.random() < p
@@ -695,11 +689,9 @@ impl GraphRunner {
                     }
                 }
                 "RotateToRest" => self.sweep = Sweep::Rest,
-                // The only target in the data is the player's eye (`CrtCamera`); no
-                // argument looks ahead again.
-                "EyeballSetTarget" => {
-                    self.eyes_on_camera = a.arg().eq_ignore_ascii_case("CrtCamera");
-                }
+                // The only target in the data is the player's eye (`CrtCamera`), which
+                // never feeds the world: the eyes keep looking ahead.
+                "EyeballSetTarget" => {}
                 "PlayPhrase" if !a.arg().is_empty() => out.phrases.push(a.arg().to_string()),
                 "PlayAnim" | "PlayAnimIntr" => {
                     if a.command == "PlayAnimIntr" && first {
@@ -978,7 +970,7 @@ mod tests {
         );
     }
 
-    /// Idle (0) → camera (1) → back; a cheer on a hit; Prey (2) with a talk state (3)
+    /// Idle (0) → camera (1, `Camera on`: never taken) → back; a cheer on a hit; Prey (2) with a talk state (3)
     /// left by `TrueDebug`.
     fn reaction_graph() -> StateGraph {
         let mut b = b"\x00\x00\x00\x0fA;Bpump_x\x00".to_vec();
@@ -1019,19 +1011,18 @@ mod tests {
     }
 
     #[test]
-    fn camera_outcomes_and_surface_shake() {
+    fn no_camera_reaction_outcomes_and_surface_shake() {
         let g = reaction_graph();
         let st = Station::Pump;
         let calm = CrewCues::default();
         let mut r = GraphRunner::new(5);
         assert_eq!(r.update(&g, &calm, st, true).clips, ["X_idle"]);
-        // The eye turns on him, then away.
-        r.camera = true;
-        assert_eq!(r.update(&g, &calm, st, false).clips, ["X_look"]);
-        assert_eq!(g.states[r.state].name, "Stalker_WaitOrder");
-        assert!(r.update(&g, &calm, st, false).clips.is_empty());
-        r.camera = false;
-        assert_eq!(r.update(&g, &calm, st, false).clips, ["X_back"]);
+        // `Camera on` never holds: the player's eye is no cue (the camera never feeds
+        // the world), so he stays idle however long the eye rests on him.
+        for _ in 0..5 {
+            assert!(r.update(&g, &calm, st, false).clips.is_empty());
+            assert_eq!(g.states[r.state].name, "Stalker_Idle");
+        }
         // A hit cheers, a miss saddens: one update each.
         let hit = CrewCues {
             outcome: Some(AttackOutcome::Success),

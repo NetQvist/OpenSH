@@ -98,10 +98,12 @@ pub const GROUNDING_SHARE: f64 = 0.4;
 pub const STEEP_SLOPE: f64 = 0.25;
 /// Charge units per (m/s above [`GENTLE_SPEED`])² per (1000 t)^(2/3) of a submarine's
 /// mass, against the hull and the touching compartments (and per (m/s above
-/// [`HARD_SPEED`])² against the outside gear). *Guess*: a Type VIIC (about 1000 hit
-/// points, compartments 500) settling at 1.2 m/s takes about 7 % of the hull; driven into
-/// the floor at 2 m/s, about 35 % and her planes at the end that hits 60 %.
-pub const SUB_CHARGE: f64 = 150.0;
+/// [`HARD_SPEED`])² against the outside gear). *Tuning* to the two bottom contacts observed
+/// by an agent playing the original stock game (2026-12-12,
+/// `notes/observed/handling/sea-floor.md`): a VIIC settling onto 58 m at ahead standard kept 97 %
+/// hull integrity (ours touches at about 1.2 m/s), one crash-diving from flank onto 39 m
+/// 93 % (about 1.6 m/s); was a 150 *guess*.
+pub const SUB_CHARGE: f64 = 67.0;
 /// The same for surface ships (their hit points are half a boat's per surface; a
 /// grounding spreads over the bottom plating). *Guess*: a 10 000 t merchant grounding at
 /// 10 kt loses about 40 % of her hit points and is holed; at 4 kt about 5 %.
@@ -112,11 +114,26 @@ pub const LEAK_PER_SPEED: f64 = 0.02;
 /// Breach opened per m/s above [`BREACH_SPEED`] (m³/s at 50 m). *Guess.*
 pub const BREACH_PER_SPEED: f64 = 0.05;
 /// Time constant in which a hull on the floor loses its way by friction (s); the engines
-/// still push against it. *Guess.*
-pub const FRICTION_TIME: f64 = 5.0;
+/// still push against it. *Tuning* to the boats creeping along the bottom observed by an
+/// agent playing the original stock game (2026-12-12, `notes/observed/handling/sea-floor.md`):
+/// 4 kn at ahead standard (5 kn diving), 5 kn at flank after a crash dive (6 kn); was a 5 s
+/// *guess*.
+pub const FRICTION_TIME: f64 = 20.0;
 /// Rate at which a boat on the floor turns onto the floor's slope (°/s; faster than her
 /// planes can pitch her, so the floor wins). *Guess.*
 pub const PITCH_RATE: f64 = 5.0;
+/// A submarine aground (her way stopped by the floor) pounds on it: every this many
+/// seconds (s) a hit on the touching compartments ([`POUND_SHARE`]). Observed by an agent
+/// playing the original stock game (2026-12-12, `notes/observed/handling/sea-floor.md`): a VIIC run
+/// onto a beach at 10 kn reported new damage every few seconds, read 27 % hull integrity
+/// about 110 s after the impact and was lost ("destroyed by collision") 130-140 s after it.
+/// *Tuning*.
+pub const POUND_INTERVAL: f64 = 5.0;
+/// Share of the hull's hit points each pounding hit takes, spread over the touching
+/// compartments. *Tuning* to the same run: the hull breaks about 125 s after the impact and
+/// she founders soon after (lost about 140 s after it; the 27 % at 110 s reads about 10 %
+/// here, the loss time ranked first).
+pub const POUND_SHARE: f64 = 0.037;
 /// Height above the floor that ends a contact (m): the next touch is a new contact.
 pub const CLEAR_MARGIN: f64 = 0.5;
 /// A keel within this of the floor is touching it (friction, held up; m).
@@ -143,6 +160,8 @@ struct Row {
     /// `None` until first sampled; `Some(true)` while exempt (below the floor at the
     /// first sample and never clear since).
     exempt: Option<bool>,
+    /// Seconds a surfaced boat has lain aground ([`POUND_INTERVAL`]).
+    aground_for: f64,
 }
 
 /// The sea floor source and the units' contact state.
@@ -349,21 +368,28 @@ fn contact(state: &mut SimState, id: UnitId, h: &Hull, events: &mut Vec<SimEvent
     let mut aground = !h.submarine || surfaced;
     let mut wall = false;
     if h.submarine && !surfaced {
-        // Pivot on the touching station onto the floor's slope (its keel stays where it
-        // is), then lift the keel onto the floor (not above the surface).
-        let pivot = (0..3)
-            .filter(|&k| pen[k].is_some())
-            .max_by(|&a, &b| {
-                pen[a]
-                    .unwrap_or(f64::MIN)
-                    .total_cmp(&pen[b].unwrap_or(f64::MIN))
-            })
-            .unwrap_or(1);
-        let before = keel_at(&body, h, pivot);
-        let target = slope.atan();
-        let turn = PITCH_RATE.to_radians() * DT;
-        body.pitch += (target - body.pitch).clamp(-turn, turn);
-        body.position.y += keel_at(&body, h, pivot) - before;
+        // Settling (not rising): pivot on the touching station onto the floor's slope (its
+        // keel stays where it is), no steeper than her crash-dive angle. Rising off the
+        // bottom (the planes or the tanks lifting her) she keeps the angle physics gives
+        // her: pivoting her back onto the floor every tick would hold her down there
+        // (bow-up her stern is the end that touches). Then lift the keel onto the floor
+        // (not above the surface).
+        if body.vertical_speed <= 0.0 {
+            let pivot = (0..3)
+                .filter(|&k| pen[k].is_some())
+                .max_by(|&a, &b| {
+                    pen[a]
+                        .unwrap_or(f64::MIN)
+                        .total_cmp(&pen[b].unwrap_or(f64::MIN))
+                })
+                .unwrap_or(1);
+            let before = keel_at(&body, h, pivot);
+            let steepest = crate::physics::vertical::CRASH_PITCH_CAP;
+            let target = slope.atan().clamp(-steepest, steepest);
+            let turn = PITCH_RATE.to_radians() * DT;
+            body.pitch += (target - body.pitch).clamp(-turn, turn);
+            body.position.y += keel_at(&body, h, pivot) - before;
+        }
         let lift = deepest(&penetration(&row, &body, h))
             .unwrap_or(0.0)
             .max(0.0);
@@ -399,14 +425,27 @@ fn contact(state: &mut SimState, id: UnitId, h: &Hull, events: &mut Vec<SimEvent
     let new = !row.contact;
     row.contact = true;
     row.aground = stopped;
-    state.bodies[i] = body;
-    state.seabed.rows[i] = row;
-    if !new {
-        return;
-    }
     let touching: Vec<usize> = (0..3)
         .filter(|&k| pen[k].is_some_and(|p| p >= worst - 0.3))
         .collect();
+    let pound = if h.submarine && stopped && !new {
+        row.aground_for += DT;
+        row.aground_for >= POUND_INTERVAL
+    } else {
+        row.aground_for = 0.0;
+        false
+    };
+    if pound {
+        row.aground_for -= POUND_INTERVAL;
+    }
+    state.bodies[i] = body;
+    state.seabed.rows[i] = row;
+    if pound && !touching.is_empty() {
+        pound_hit(state, id, &touching, events);
+    }
+    if !new {
+        return;
+    }
     let damaged = impact > GENTLE_SPEED && !touching.is_empty();
     events.push(SimEvent {
         tick: state.tick,
@@ -419,6 +458,34 @@ fn contact(state: &mut SimState, id: UnitId, h: &Hull, events: &mut Vec<SimEvent
     if damaged {
         strike(state, id, h, impact, &touching, events);
     }
+}
+
+/// One pounding hit of a surfaced boat aground ([`POUND_INTERVAL`]) on the `touching`
+/// stations.
+fn pound_hit(state: &mut SimState, id: UnitId, touching: &[usize], events: &mut Vec<SimEvent>) {
+    let charge = POUND_SHARE * state.damage.hull_hit_points(id);
+    let n = touching.len() as f64;
+    let compartments = damage::BOAT_COMPARTMENTS.len();
+    for &k in touching {
+        let blow = SeabedBlow {
+            compartment: station_compartment(k, compartments),
+            structure: charge / n,
+            ..SeabedBlow::default()
+        };
+        damage::seabed_hit(state, id, &blow, events);
+    }
+    events.push(SimEvent {
+        tick: state.tick,
+        kind: SimEventKind::Damaged {
+            unit: id,
+            integrity: state.damage.integrity(id),
+        },
+    });
+}
+
+/// The compartment (of `compartments`, stern first) under keel station `k`.
+fn station_compartment(k: usize, compartments: usize) -> usize {
+    (((STATIONS[k] + 0.5) * compartments as f64).floor() as usize).min(compartments - 1)
 }
 
 /// Damage of a new contact at `impact` m/s (above [`GENTLE_SPEED`]) on the `touching`
@@ -440,8 +507,7 @@ fn strike(
         let hard = (impact - HARD_SPEED).max(0.0);
         let compartments = damage::BOAT_COMPARTMENTS.len();
         for &k in touching {
-            let c = (((STATIONS[k] + 0.5) * compartments as f64).floor() as usize)
-                .min(compartments - 1);
+            let c = station_compartment(k, compartments);
             let systems: &[BoatSystem] = match k {
                 0 => &[
                     BoatSystem::SternPlanes,

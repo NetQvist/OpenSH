@@ -25,7 +25,7 @@ use opensh_assets::crew::{self, CrewKit, CrewSet};
 use opensh_assets::interior::{self, HullAttitude, Interior, InteriorState, Room, RoomCollider};
 use opensh_render::{
     Camera, DrawInstance, InteriorCamera, InteriorInput, InteriorView, Lighting, Renderer,
-    SceneDesc, UploadedScene,
+    SceneDesc, SceneUpload, UploadedScene,
 };
 use opensh_sim::EngineOrder;
 use opensh_sim::snapshot::{PlayerView, UnitView};
@@ -185,11 +185,12 @@ fn crew_of(
 }
 
 /// The boat's rooms built on a worker thread ([`Interiors::prepare`]), for
-/// [`Interiors::add_prepared`].
+/// [`Interiors::add_prepared`]; each with the CPU half of its upload done there (mip
+/// chains, vertices; `None`: that failed, the room uploads from its scene).
 pub struct PreparedRooms {
     cache: AssetCache,
     kit: CrewKit,
-    rooms: Vec<Built>,
+    rooms: Vec<(Built, Option<SceneUpload>)>,
 }
 
 impl std::fmt::Debug for PreparedRooms {
@@ -197,7 +198,7 @@ impl std::fmt::Debug for PreparedRooms {
         f.debug_struct("PreparedRooms")
             .field(
                 "rooms",
-                &self.rooms.iter().map(|b| b.room).collect::<Vec<_>>(),
+                &self.rooms.iter().map(|(b, _)| b.room).collect::<Vec<_>>(),
             )
             .finish_non_exhaustive()
     }
@@ -376,6 +377,18 @@ impl Interiors {
                     Vec::new()
                 }
             };
+            let rooms = rooms
+                .into_iter()
+                .map(
+                    |mut b| match SceneUpload::prepare(std::mem::take(&mut b.scene)) {
+                        Ok(up) => (b, Some(up)),
+                        Err(e) => {
+                            tracing::warn!("interior: preparing the upload: {e}");
+                            (b, None)
+                        }
+                    },
+                )
+                .collect();
             PreparedRooms { cache, kit, rooms }
         }
     }
@@ -386,8 +399,19 @@ impl Interiors {
     pub fn add_prepared(&mut self, renderer: &mut Renderer, prepared: PreparedRooms) -> usize {
         self.cache = prepared.cache;
         self.kit = prepared.kit;
-        for b in prepared.rooms {
-            if let Err(e) = self.upload(renderer, b) {
+        for (b, up) in prepared.rooms {
+            let done = match up {
+                Some(mut up) if self.index_of(&b.boat, b.room).is_none() => renderer
+                    .step_scene_upload(&mut up, std::time::Duration::MAX)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|(s, _)| s.context("the room's upload did not finish"))
+                    .map(|uploaded| {
+                        self.push_room(b, uploaded);
+                    }),
+                Some(_) => Ok(()),
+                None => self.upload(renderer, b).map(|_| ()),
+            };
+            if let Err(e) = done {
                 tracing::warn!("interior: {e:#}");
             }
         }
@@ -427,13 +451,18 @@ impl Interiors {
         if let Some(i) = self.index_of(&b.boat, b.room) {
             return Ok(i);
         }
+        let uploaded = renderer.upload_scene(&b.scene)?;
+        Ok(self.push_room(b, uploaded))
+    }
+
+    /// Adds a room whose scene is on the GPU; its index.
+    fn push_room(&mut self, b: Built, uploaded: UploadedScene) -> usize {
         let Built {
             boat,
             room,
             mut view,
-            scene,
+            ..
         } = b;
-        let uploaded = renderer.upload_scene(&scene)?;
         view.bind_crew(&uploaded);
         let instances = uploaded.instances.clone();
         self.rooms.push(Loaded {
@@ -445,7 +474,7 @@ impl Interiors {
             camera: InteriorCamera::new(0),
             collider: None,
         });
-        Ok(self.rooms.len() - 1)
+        self.rooms.len() - 1
     }
 
     /// The rooms loaded: `(boat type, room)`.
@@ -555,21 +584,32 @@ impl Interiors {
         }
     }
 
-    /// What the room's crew reacts to from the next frame on
-    /// (`crate::world::crew::Crews::frame_cues`).
-    pub fn set_crew_cues(&mut self, cues: opensh_assets::crew::CrewCues) {
-        if let Some(l) = self.shown.and_then(|i| self.rooms.get_mut(i)) {
-            l.view.set_crew_cues(cues);
+    /// Records this frame's game for every loaded room, shown or not: the crew's cues
+    /// (`crate::world::crew::Crews::frame_cues`) and the hull's attitude at game time
+    /// `time`. Cheap (no animation): a room is brought up to the game's time when it is
+    /// shown ([`Self::frame`]), so its men and hanging items are where the game has them
+    /// whatever the player looked at before.
+    pub fn record(&mut self, cues: &opensh_assets::crew::CrewCues, hull: HullAttitude, time: f64) {
+        for l in &mut self.rooms {
+            l.view.record(time, cues, hull);
         }
     }
 
-    /// Takes the voice lines the shown room's crew said (`PlayPhrase`), with their stations.
+    /// Takes the voice lines the shown room's crew said (`PlayPhrase`), with their stations
+    /// (the other rooms' lines are dropped: heard only where the player is).
     pub fn take_crew_phrases(&mut self) -> Vec<(opensh_assets::crew::Station, String)> {
-        self.shown_mut()
-            .map_or_else(Vec::new, |l| l.view.take_crew_phrases())
+        let mut said = Vec::new();
+        for (i, l) in self.rooms.iter_mut().enumerate() {
+            let lines = l.view.take_crew_phrases();
+            if self.shown == Some(i) {
+                said = lines;
+            }
+        }
+        said
     }
 
-    /// Prepares the frame: gauges, hull attitude, night; sets the renderer's interior mode
+    /// Prepares the frame at game time `time`: gauges, hull attitude, night, the crew and
+    /// the hanging items brought up to the game's time; sets the renderer's interior mode
     /// and writes the crew's bodies and faces. `None` when no interior is shown.
     pub fn frame(
         &mut self,
@@ -577,7 +617,7 @@ impl Interiors {
         state: &InteriorState,
         hull: HullAttitude,
         night: bool,
-        dt: f32,
+        time: f64,
     ) -> Option<(InteriorFrame, &[DrawInstance])> {
         let l = self.shown_mut()?;
         let p = l.view.prepare(
@@ -586,7 +626,7 @@ impl Interiors {
                 hull,
                 camera: &l.camera,
                 night,
-                dt: dt.clamp(0.0, 0.1),
+                time,
                 light_level: 1.0,
             },
             &mut l.instances,

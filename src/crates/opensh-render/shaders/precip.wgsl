@@ -25,11 +25,28 @@ struct Precip {
 // farther away are too thin to see; the fog stands in for them.
 const RAIN_BOX: f32 = 24.0;
 const SNOW_BOX: f32 = 16.0;
-// Exposure time a rain streak stands for (s): a drop at 7 m/s draws about 0.4 m.
-const STREAK_TIME: f32 = 0.055;
+// Exposure time a rain streak stands for (s): a drop at 7 m/s draws about 0.2 m, a
+// streak of a few per cent of the picture's height at a few metres (*fit to the
+// observation*: the original's rain is many short thin streaks,
+// notes/observed/presentation/daylight.md, "Rain streaks").
+const STREAK_TIME: f32 = 0.03;
+// Drift of the drops with the wind: the horizontal speed is wind × |wind| / this (m/s).
+// *Fit to the observation*: near-vertical streaks at 3 m/s, about 35° from the vertical in
+// the 15 m/s storm (5 m/s across a 7 m/s fall).
+const RAIN_SLANT_WIND: f32 = 45.0;
+// Distance (m) from the eye over which streaks fade in: nearer ones would draw as long
+// strokes across the picture.
+const RAIN_NEAR: vec2<f32> = vec2<f32>(1.5, 4.0);
 // Drop width and flake diameter (m). Physics: drops of 1-4 mm, flakes of 1-2 cm.
 const DROP_WIDTH: f32 = 0.003;
 const FLAKE_SIZE: f32 = 0.02;
+// Opacity of a rain streak's core and its brightness over the sky's at night (sun 12°
+// and more below the horizon). *Fit to the observation*: by day the original's streaks are
+// about 20 levels over a grey sky (sRGB 94), at night about 40 over a black one
+// (notes/observed/presentation/daylight.md, "Rain streaks"); the drops stand in for the
+// dark-adapted eye catching every glint.
+const RAIN_ALPHA: f32 = 0.5;
+const RAIN_NIGHT_GAIN: f32 = 16.0;
 // Least width drawn (pixels).
 const MIN_WIDTH: f32 = 1.2;
 
@@ -54,7 +71,8 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     if snow {
         vel = vec3<f32>(w.wind.x * 0.7, -(0.7 + 0.6 * r2.x), w.wind.z * 0.7);
     } else {
-        vel = vec3<f32>(w.wind.x, -(5.5 + 3.5 * r2.x), w.wind.z);
+        let drift = w.wind.xz * (length(w.wind.xz) / RAIN_SLANT_WIND);
+        vel = vec3<f32>(drift.x, -(5.5 + 3.5 * r2.x), drift.y);
     }
     var p = r.xyz * box_size + vel * t;
     if snow {
@@ -128,7 +146,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let snow = w.precip.x > 1.5;
     // Fade in from the eye and out towards the box's edge.
     let box_half = 0.5 * in.params.z;
-    let fade = smoothstep(0.25, 1.2, dist) * (1.0 - smoothstep(0.7 * box_half, box_half, dist));
+    let near = select(RAIN_NEAR, vec2<f32>(0.25, 1.2), snow);
+    let fade = smoothstep(near.x, near.y, dist) * (1.0 - smoothstep(0.7 * box_half, box_half, dist));
     var shape: f32;
     var alpha: f32;
     var radiance: vec3<f32>;
@@ -144,10 +163,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let across = 1.0 - in.uv.x * in.uv.x;
         let ends = smoothstep(-0.05, 0.25, in.uv.y) * (1.0 - smoothstep(0.75, 1.05, in.uv.y));
         shape = across * ends;
-        alpha = 0.3;
+        alpha = RAIN_ALPHA;
         // Drops show the bright sky above them (refraction and reflection), more than the
-        // mean ambient, and a little of the sun.
-        radiance = 1.6 * frame.sky_color.rgb + 0.02 * sun_e;
+        // mean ambient, and a little of the sun; at night much more (RAIN_NIGHT_GAIN).
+        let night = smoothstep(0.0, 1.0, clamp(-frame.sun_dir.y / 0.2079, 0.0, 1.0));
+        radiance = (1.6 + RAIN_NIGHT_GAIN * night) * frame.sky_color.rgb + 0.02 * sun_e;
     }
     let a = alpha * shape * fade * in.params.x;
     if a < 1e-4 {

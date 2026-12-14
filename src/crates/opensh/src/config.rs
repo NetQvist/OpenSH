@@ -170,6 +170,10 @@ pub fn to_text(s: &Settings) -> String {
         out += "\n[Spotting]\n";
         out += &defaults.concat();
     }
+    // OpenSH's map options, written only when set.
+    if s.maps.attack_aids {
+        out += "\n[Maps]\nAttackAids=1\n";
+    }
     // Academy certificates: `<profile>=<per course grade:score or ->`.
     if !s.academy.0.is_empty() {
         out += "\n[Academy]\n";
@@ -188,7 +192,8 @@ fn graphics_text(g: &GraphicsOptions) -> String {
     };
     format!(
         "FullScreenMode={mode}\nAdaptiveVSync={}\nFrameCap={}\nRenderScale={}\nGamma={:.2}\n\
-         AntiAliasing={}\nAnisotropy={}\nShadows={}\nBloom={}\nFieldOfView={}\n",
+         AntiAliasing={}\nAnisotropy={}\nShadows={}\nBloom={}\nFieldOfView={}\nSharpen={}\n\
+         UiFilter={}\nCrispText={}\nSurfaceDetail={}\n",
         flag(g.adaptive_vsync),
         g.frame_cap,
         g.render_scale,
@@ -197,7 +202,11 @@ fn graphics_text(g: &GraphicsOptions) -> String {
         g.anisotropy,
         g.shadows.key(),
         flag(g.bloom),
-        g.fov
+        g.fov,
+        g.sharpen,
+        opensh_ui::settings::ui_filter_key(g.ui_filter),
+        flag(g.crisp_text),
+        flag(g.surface_detail)
     )
 }
 
@@ -243,6 +252,18 @@ fn read_graphics(ini: &Ini, g: &mut GraphicsOptions) {
     }
     if let Some(n) = uint("FieldOfView") {
         g.fov = n;
+    }
+    if let Some(n) = uint("Sharpen") {
+        g.sharpen = n;
+    }
+    if let Some(f) = word("UiFilter").and_then(opensh_ui::settings::ui_filter_from_key) {
+        g.ui_filter = f;
+    }
+    if let Some(b) = v.get_bool("CrispText") {
+        g.crisp_text = b;
+    }
+    if let Some(b) = v.get_bool("SurfaceDetail") {
+        g.surface_detail = b;
     }
     *g = g.clone().sanitized();
 }
@@ -315,6 +336,7 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
         s.video.resolution = Some(r);
     }
     read_graphics(&ini, &mut s.video.graphics);
+    boolean("Maps", "AttackAids", &mut s.maps.attack_aids);
     boolean("Sound", "Music", &mut s.audio.music);
     volume("Sound", "General", &mut s.audio.general);
     volume("Sound", "MusicVolume", &mut s.audio.music_volume);
@@ -414,15 +436,23 @@ mod tests {
         g.shadows = ShadowQuality::Low;
         g.bloom = false;
         g.fov = 70;
+        g.sharpen = 40;
+        g.ui_filter = opensh_ui::settings::UiFilter::Edges;
+        g.crisp_text = false;
+        g.surface_detail = true;
         let back = from_text(to_text(&s).as_bytes(), Settings::default());
         assert_eq!(back.video.graphics, s.video.graphics);
         let odd = from_text(
-            b"[Video]\nRenderScale=900\nAnisotropy=12\nAntiAliasing=SSAA\nFieldOfView=5\n",
+            b"[Video]\nRenderScale=900\nAnisotropy=12\nAntiAliasing=SSAA\nFieldOfView=5\n\
+              Sharpen=300\nUiFilter=pixels\n",
             Settings::default(),
         );
         let g = &odd.video.graphics;
         assert_eq!((g.render_scale, g.anisotropy, g.fov), (200, 8, 30));
         assert_eq!(g.anti_aliasing, AntiAliasing::Msaa4);
+        assert_eq!(g.sharpen, 100);
+        assert_eq!(g.ui_filter, opensh_ui::settings::UiFilter::Pixels);
+        assert!(g.crisp_text, "missing keys keep the defaults");
     }
 
     #[test]

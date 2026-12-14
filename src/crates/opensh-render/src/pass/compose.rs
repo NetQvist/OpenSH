@@ -149,7 +149,7 @@ impl ComposePass {
                 flag(settings.post_aa == PostAa::Fxaa),
                 1.0 / settings.gamma,
                 flag(sw > width || sh > height),
-                0.0,
+                settings.sharpen,
             ],
             layers: [
                 overlay_size.0 as f32,

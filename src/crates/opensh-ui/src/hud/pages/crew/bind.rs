@@ -252,6 +252,10 @@ fn hidden_at_sea(
             let parked = parked(tree, n);
             let hide = (kind == ItemKind::BitmapArray && parked && !figures.contains(&id))
                 || m.contains("crew_sign")
+                // The row of item squares over the cutaway (`icons.tga`, a layout
+                // template; observed never shown: the damaged equipment shows through
+                // the damage overlays).
+                || m.ends_with("icons.tga")
                 || m.contains("qsmall")
                 // Per-compartment overlays over the cutaways (damage states, Likely;
                 // no data in the model yet).

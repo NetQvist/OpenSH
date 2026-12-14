@@ -46,6 +46,14 @@ scene (a battleship and destroyers, all at about 15 kn) seen from the side.
 - Relative to the ship, the foam band is narrower on the big ships (a smaller share of the
   beam) than on the boat (our note: it scales with speed more than with size).
 
+## Funnel smoke (calm sea, 2026-12-13)
+
+Observed by an agent playing the original stock game (2026-12-13), the calm-sea flank series
+(a merchant and a destroyer near the boat at about 17 kn; views from beside and above): the
+funnel smoke is a thin, translucent brown-black wisp about a funnel wide, a little wider as it
+rises; it climbs a few tens of metres while it trails behind and to leeward and is gone within
+about a ship length. It never covers the sky behind the ship.
+
 ## Hard turns at flank, seen from above (2026-12-13)
 
 Observed by an agent playing the original stock game (2026-12-13). One mission: calm sea at

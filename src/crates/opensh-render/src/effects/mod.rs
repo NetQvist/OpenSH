@@ -204,7 +204,15 @@ pub struct SmokeEmitter {
     pub kind: SmokeKind,
     /// Picks the random variation; keep it fixed for the source's life.
     pub seed: u32,
+    /// Seconds since the source went out (0 while it burns or smokes): nothing is born
+    /// any more, the smoke already in the air rises, drifts and thins out over its life
+    /// (a fire's column lingers about a minute after its flames are gone).
+    pub out_for: f32,
 }
+
+/// Seconds a puff of a fire's black column lives ([`SmokeKind::Fire`]): how long the
+/// column lingers after its source went out ([`SmokeEmitter::out_for`]).
+pub const FIRE_SMOKE_LIFE: f32 = 60.0;
 
 /// Kind of [`SmokeEmitter`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -213,6 +221,133 @@ pub enum SmokeKind {
     Funnel,
     /// A burning ship: flames at the base and a thick black column.
     Fire,
+}
+
+/// Most keys of a [`FunnelSmokeLook`] curve.
+pub const FUNNEL_CURVE_KEYS: usize = 8;
+
+/// How funnel smoke looks ([`crate::Renderer::set_funnel_smoke`]): read from the data's
+/// funnel smoke generator by the caller; [`Default`] holds the stock generator's values
+/// (`documentation/rendering/effects.md`, "Funnel smoke").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FunnelSmokeLook {
+    /// Life of a puff (s).
+    pub life: f32,
+    /// Peak opacity of one puff (0 … 1).
+    pub opacity: f32,
+    /// Albedo (linear RGB).
+    pub albedo: Vec3,
+    /// Opacity over the puff's life: (life share 0 … 1, factor) keys in rising order;
+    /// only the first `alpha_keys` are used.
+    pub alpha: [Vec2; FUNNEL_CURVE_KEYS],
+    pub alpha_keys: usize,
+    /// Size over the puff's life relative to its size at birth (the funnel's width), keys
+    /// as in `alpha`.
+    pub size: [Vec2; FUNNEL_CURVE_KEYS],
+    pub size_keys: usize,
+}
+
+impl Default for FunnelSmokeLook {
+    /// The stock funnel smoke generator (`notes/formats/controllers/dat-effects.md`, "Funnel
+    /// smoke"): life 12 s × 0.7, opacity 0.24 × 0.5, the first bitmap's curves; the colour
+    /// as `opensh_app::funnel_smoke` derives it from the stock texture.
+    fn default() -> Self {
+        let mut alpha = [Vec2::ZERO; FUNNEL_CURVE_KEYS];
+        let a = [(0.0, 0.0), (0.05, 0.7), (0.4, 1.0), (0.8, 0.3), (1.0, 0.0)];
+        for (k, (t, v)) in alpha.iter_mut().zip(a) {
+            *k = Vec2::new(t, v);
+        }
+        let mut size = [Vec2::ZERO; FUNNEL_CURVE_KEYS];
+        let s = [
+            (0.0, 7.0),
+            (0.1, 10.0),
+            (0.3, 10.0),
+            (0.7, 14.0),
+            (1.0, 17.0),
+        ];
+        for (k, (t, v)) in size.iter_mut().zip(s) {
+            *k = Vec2::new(t, v / 7.0);
+        }
+        Self {
+            life: 8.4,
+            opacity: 0.12,
+            albedo: Vec3::new(0.042, 0.022, 0.016),
+            alpha,
+            alpha_keys: a.len(),
+            size,
+            size_keys: s.len(),
+        }
+    }
+}
+
+impl FunnelSmokeLook {
+    /// Clamped to usable values (non-finite fields take the default's).
+    pub fn sanitized(self) -> Self {
+        let d = Self::default();
+        let ok = |v: f32| v.is_finite();
+        let curve = |keys: [Vec2; FUNNEL_CURVE_KEYS], n: usize, dk, dn| {
+            if n == 0 || n > FUNNEL_CURVE_KEYS || keys[..n].iter().any(|k| !k.is_finite()) {
+                (dk, dn)
+            } else {
+                (keys, n)
+            }
+        };
+        let (alpha, alpha_keys) = curve(self.alpha, self.alpha_keys, d.alpha, d.alpha_keys);
+        let (size, size_keys) = curve(self.size, self.size_keys, d.size, d.size_keys);
+        Self {
+            life: if ok(self.life) {
+                self.life.clamp(1.0, 120.0)
+            } else {
+                d.life
+            },
+            opacity: if ok(self.opacity) {
+                self.opacity.clamp(0.0, 1.0)
+            } else {
+                d.opacity
+            },
+            albedo: if self.albedo.is_finite() {
+                self.albedo.clamp(Vec3::ZERO, Vec3::ONE)
+            } else {
+                d.albedo
+            },
+            alpha,
+            alpha_keys,
+            size,
+            size_keys,
+        }
+    }
+
+    /// The opacity factor at life share `t`.
+    pub fn alpha_at(&self, t: f32) -> f32 {
+        curve_at(&self.alpha[..self.alpha_keys], t)
+    }
+
+    /// The size factor at life share `t`.
+    pub fn size_at(&self, t: f32) -> f32 {
+        curve_at(&self.size[..self.size_keys], t)
+    }
+}
+
+/// Piecewise linear through `keys` (x rising), held at the ends; 1 without keys.
+fn curve_at(keys: &[Vec2], t: f32) -> f32 {
+    let (Some(first), Some(last)) = (keys.first(), keys.last()) else {
+        return 1.0;
+    };
+    if t <= first.x {
+        return first.y;
+    }
+    for w in keys.windows(2) {
+        if t <= w[1].x {
+            let span = w[1].x - w[0].x;
+            let f = if span > 1e-6 {
+                (t - w[0].x) / span
+            } else {
+                1.0
+            };
+            return w[0].y + (w[1].y - w[0].y) * f;
+        }
+    }
+    last.y
 }
 
 /// Effects quality ([`crate::Renderer::set_effects_settings`]).
@@ -272,6 +407,8 @@ pub(crate) struct EffectsState {
     pub wakes: Vec<OwnedWake>,
     pub points: Vec<PointEffect>,
     pub smoke: Vec<SmokeEmitter>,
+    /// How funnel smoke looks (kept across frames; [`crate::Renderer::set_funnel_smoke`]).
+    pub funnel: FunnelSmokeLook,
 }
 
 /// A [`Wake`] with its trail copied.
@@ -397,6 +534,26 @@ pub(crate) fn rand3(a: u32, b: u32, c: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn funnel_look_curves_interpolate_and_sanitize() {
+        let l = FunnelSmokeLook::default();
+        assert_eq!(l.alpha_at(0.0), 0.0);
+        assert!((l.alpha_at(0.4) - 1.0).abs() < 1e-6);
+        assert!((l.alpha_at(0.6) - 0.65).abs() < 1e-6);
+        assert_eq!(l.alpha_at(2.0), 0.0);
+        assert!((l.size_at(1.0) - 17.0 / 7.0).abs() < 1e-5);
+        let bad = FunnelSmokeLook {
+            life: f32::NAN,
+            opacity: 3.0,
+            alpha_keys: 99,
+            ..l
+        }
+        .sanitized();
+        assert_eq!(bad.life, l.life);
+        assert_eq!(bad.opacity, 1.0);
+        assert_eq!(bad.alpha_keys, l.alpha_keys);
+    }
 
     #[test]
     fn heading_convention_matches_sun_azimuth() {

@@ -381,6 +381,10 @@ impl Hud {
     }
 }
 
+/// The deepest keel reading (m) of a boat lying surfaced (observed: a surfaced Type VIIC
+/// reads 4 to 7 m on the depth gauge, `notes/observed/handling/orders.md`).
+const SURFACED_READING: f32 = 7.0;
+
 /// Signed difference `a - b` wrapped to -180..180.
 pub(super) fn angle_diff(a: f32, b: f32) -> f32 {
     (a - b + 180.0).rem_euclid(360.0) - 180.0
@@ -390,7 +394,13 @@ pub(super) fn angle_diff(a: f32, b: f32) -> f32 {
 fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
     let tdc = m.tdc.as_ref();
     match d.kind {
-        DialKind::Depth => (Some(m.depth.max(0.0)), Some(m.ordered_depth.max(0.0))),
+        // Surfaced with the surface ordered: one needle (observed: a surfaced boat's gauge
+        // shows only the black needle at its 4-7 m reading, no ordered needle at 0).
+        DialKind::Depth => (
+            Some(m.depth.max(0.0)),
+            (m.ordered_depth > 0.5 || m.depth > SURFACED_READING)
+                .then_some(m.ordered_depth.max(0.0)),
+        ),
         DialKind::Speed => (
             Some(m.speed.abs() * MS_PER_KNOT),
             m.ordered_speed.map(|s| s.abs() * MS_PER_KNOT),

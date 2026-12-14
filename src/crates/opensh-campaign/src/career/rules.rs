@@ -20,6 +20,16 @@ pub fn departure_minute(seed: u64, number: u32) -> i64 {
     let z = splitmix64(seed ^ u64::from(number).wrapping_mul(GOLDEN));
     (z % MINUTES_PER_DAY as u64) as i64
 }
+/// A new career's boat name: one of its flotilla entry's names, drawn evenly from the
+/// career's seed (*ours*: the observed career got the second of three; empty without names).
+pub fn hull_of(names: &[String], seed: u64) -> String {
+    use opensh_core::rng::{GOLDEN, splitmix64};
+    if names.is_empty() {
+        return String::new();
+    }
+    let z = splitmix64(seed.wrapping_add(GOLDEN));
+    names[(z % names.len() as u64) as usize].clone()
+}
 /// The war ends in May 1945 whatever the start (`notes/manual/career.md`).
 pub const WAR_END: (i32, u32, u32) = (1945, 5, 8);
 /// Torpedo designations by `[TORPEDO_TYPE<n>]` index (the file's section comments).

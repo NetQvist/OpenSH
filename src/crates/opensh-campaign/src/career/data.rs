@@ -6,7 +6,7 @@ use opensh_vfs::Vfs;
 use super::berths::{Berth, base_key, load_berths};
 use super::*;
 use crate::awards::{Aces, medal_scores};
-use crate::barracks::{Barracks, BarracksRules, Rosters};
+use crate::barracks::{Barracks, BarracksRules, Rosters, start_tier};
 use crate::flotilla::{Flotilla, FlotillaTable, year_month, year_month_of};
 use crate::refit::{BoatFit, Catalogue};
 use crate::time::{CampaignTime, MINUTES_PER_DAY};
@@ -72,7 +72,8 @@ impl CareerData {
             career.fit = self.year_fit(career.boat, year);
         }
         if career.barracks.men.is_empty() {
-            career.barracks = Barracks::new_crew(&self.rosters, &self.crew, career.boat.0, 1);
+            career.barracks =
+                Barracks::new_crew(&self.rosters, &self.crew, career.boat.0, start_tier(year));
             if !career.barracks.men.is_empty() {
                 career.sync_crew_count();
             }
@@ -207,6 +208,8 @@ impl CareerData {
             date: start,
             boat: e.boat,
             boat_name: self.rules.boat_name(e.boat),
+            // One of the entry's boats (observed: U-2 of U-1..U-3 for a 1939 Type IIA).
+            hull: hull_of(&e.names, seed),
             renown: e.renown,
             renown_earned: 0.0,
             rank: self.rules.rank_level(0.0),

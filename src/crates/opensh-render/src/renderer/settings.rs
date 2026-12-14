@@ -93,6 +93,14 @@ impl Renderer {
         self.scene_blur = radius.max(0.0);
     }
 
+    /// Whether an opaque full-screen page hides the main view's 3D scene (a map): the
+    /// main frames then draw only the interface layer and overlay over black, with no 3D
+    /// preparation or passes (secondary views are drawn as usual); the auto-exposure keeps
+    /// its value meanwhile. Set it every frame.
+    pub fn set_world_hidden(&mut self, hidden: bool) {
+        self.world_hidden = hidden;
+    }
+
     /// Exposure settings in use (sanitized; `Manual` if auto-exposure is unsupported).
     pub fn exposure_settings(&self) -> ExposureSettings {
         self.exposure
@@ -186,6 +194,12 @@ impl Renderer {
         self.effects_settings = settings.sanitized();
     }
 
+    /// Sets how funnel smoke looks (the data's funnel smoke generator; sanitised), kept
+    /// until changed.
+    pub fn set_funnel_smoke(&mut self, look: crate::effects::FunnelSmokeLook) {
+        self.effects.funnel = look.sanitized();
+    }
+
     /// Replaces a particle sprite with a texture (e.g. the data's smoke, flame or bubble
     /// textures; any size, resampled to 128²), `mode` telling how its pixels give the
     /// coverage; `None` restores the procedural sprite.
@@ -232,6 +246,16 @@ impl Renderer {
         self.weather.set_settings(settings);
     }
 
+    /// Replaces the cloud map with `map`, one [`crate::weather::cloud_map`] built (on any
+    /// thread, e.g. while the renderer starts): what [`Self::set_cloud_textures`] does with
+    /// the map built here.
+    pub fn set_cloud_map(&mut self, map: &TextureData) -> Result<(), RenderError> {
+        map.validate()?;
+        self.cloud_map = Self::upload_data_texture_view(&self.ctx, map);
+        self.rebuild_frame_bind_group();
+        Ok(())
+    }
+
     /// Replaces the procedural cloud map with one built from the data's cloud textures
     /// (`weather::cloud_map`: the broken-cloud texture's alpha is the density, the
     /// overcast one's brightness the detail); `None` for either keeps that part procedural.
@@ -255,6 +279,17 @@ impl Renderer {
         } else {
             0
         }
+    }
+
+    /// Sets how instances are culled (frustum, small parts far away; frame.md,
+    /// "Culling"). [`crate::CullSettings::OFF`] draws everything.
+    pub fn set_cull_settings(&mut self, settings: crate::cull::CullSettings) {
+        self.cull = settings;
+    }
+
+    /// The culling in use.
+    pub fn cull_settings(&self) -> crate::cull::CullSettings {
+        self.cull
     }
 
     /// Counters of the last frame.

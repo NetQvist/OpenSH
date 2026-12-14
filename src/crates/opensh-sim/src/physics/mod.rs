@@ -91,6 +91,9 @@ struct Row {
     throttle: f64,
     /// A crash dive is in progress.
     crash: bool,
+    /// The vents a crash dive opened: the main tanks go on flooding at the crash dive's
+    /// rate until full, even once a depth order has ended the crash dive.
+    crash_vents: bool,
     /// Battery charge 0..1 (submarines).
     battery: f64,
     /// Main ballast tanks flooded, 0 (surfaced trim) ..1 (diving trim).
@@ -155,9 +158,10 @@ struct Row {
     planes: [f64; 2],
     /// Bow planes rigged out, 0 (folded) ..= 1 ([`dive::rig_bow_planes`]).
     bow_out: f64,
-    /// An ordinary dive from the surface still on the diesels ([`dive::DIESEL_CHANGEOVER`]).
+    /// A dive from the surface (ordinary or crash) still on the diesels
+    /// ([`dive::DIESEL_CHANGEOVER`]).
     diesel_dive: bool,
-    /// Seconds the boat has been fully submerged in that dive.
+    /// Seconds since the order of a dive from the surface (0 when not in one).
     under_for: f64,
     /// Seconds until the diesels take over again after surfacing
     /// ([`dive::DIESEL_RESTART`]); the motors drive meanwhile.
@@ -178,6 +182,7 @@ impl Default for Row {
             rudder_order: 0.0,
             throttle: 0.0,
             crash: false,
+            crash_vents: false,
             battery: 1.0,
             flood: 0.0,
             path: 0.0,
@@ -359,6 +364,15 @@ impl PhysicsState {
         self.rows.get(id.index()).map_or(0.0, |r| r.flood)
     }
 
+    /// Sets the main ballast flooded, 0..1 (tests and scenarios: a boat that surfaced with
+    /// water still in her tanks). Takes effect after the unit's first tick, which sets the
+    /// tanks from the spawn depth.
+    pub fn set_main_flooded(&mut self, id: UnitId, share: f64) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            r.flood = share.clamp(0.0, 1.0);
+        }
+    }
+
     /// The dive (negative) tank flooded, 0..1; [`dive::DIVE_TANK_TRIM`] is neutral (ships
     /// keep it there).
     pub fn dive_tank(&self, id: UnitId) -> f64 {
@@ -509,7 +523,6 @@ struct WaveSea {
     hs: f64,
     peak_period: Option<f64>,
     direction: glam::DVec2,
-    amplitude: f64,
     config: crate::sea::WaveConfig,
     /// The player's boat position (detail range centre).
     player: Option<glam::DVec3>,
@@ -523,7 +536,6 @@ impl WaveSea {
             hs: state.sea.significant_height(),
             peak_period: state.sea.peak_period(),
             direction: state.sea.wave_direction(),
-            amplitude: config.amplitude,
             config,
             player: state.player().map(|p| state.bodies[p.index()].position),
         }
@@ -534,15 +546,17 @@ impl WaveSea {
         model::wave_speed_factor(self.hs, p.hull.length, body.heading, self.direction)
     }
 
-    /// Whether the floating hull at `body` is sampled, and how it rides.
+    /// How the floating hull at `body` rides: it follows the drawn sea in full (the
+    /// reference point's depth factor is about 1 afloat).
     fn mode(&self, body: &Body, player: bool) -> waves::Mode {
-        let gain = self.amplitude * self.config.depth_factor_in(body.depth(), self.peak_period);
-        self.sampled(body, player, gain, waves::Ride::surface(gain))
+        let gain = self.config.depth_factor_in(body.depth(), self.peak_period);
+        self.sampled(body, player, waves::Ride::surface(gain))
     }
 
     /// [`WaveSea::mode`] of a boat: the surface ride by the share of its waterplane out of
-    /// the water, the orbital motion at its hull's centre (half the surfaced draught below
-    /// the reference point) for the rest.
+    /// the water, none once dived (the owner: submerged, the boat is not affected by the
+    /// waves). A dived boat shallow enough for its periscopes or tower to reach the waves
+    /// ([`waves::sensing_depth`]) still has the water over it sampled, for its sensors.
     fn mode_submarine(&self, p: &SubmarineParams, body: &Body, player: bool) -> waves::Mode {
         let depth = body.depth();
         let waterplane =
@@ -550,34 +564,36 @@ impl WaveSea {
         if waterplane >= 1.0 {
             return self.mode(body, player);
         }
-        let centre = (depth + 0.5 * p.depths.keel).max(0.0);
-        let surface = self.amplitude * self.config.depth_factor_in(depth, self.peak_period);
-        let orbital = self.amplitude * self.config.depth_factor_in(centre, self.peak_period);
+        let gain = self.config.depth_factor_in(depth, self.peak_period) * waterplane;
         let ride = waves::Ride {
-            surface_gain: surface * waterplane,
-            orbital_gain: self.amplitude * (1.0 - waterplane),
+            gain,
             waterplane,
-            depth: centre,
-            floor: self.config.attenuation,
+            sense: depth <= waves::sensing_depth(p, self.hs),
+            fine: false,
         };
-        let estimate = surface * waterplane + orbital * (1.0 - waterplane);
-        self.sampled(body, player, estimate, ride)
+        self.sampled(body, player, ride)
     }
 
-    /// Sampled with `ride` when near enough and the motion (`estimate` × `H_s`) is visible.
-    fn sampled(&self, body: &Body, player: bool, estimate: f64, ride: waves::Ride) -> waves::Mode {
-        if !self.waves {
-            return waves::Mode::Free;
-        }
-        let near = player
-            || self.player.is_none_or(|p| {
-                waves::horizontal_distance(p, body.position) <= waves::DETAIL_RANGE
-            });
-        if near && estimate * self.hs >= waves::MIN_MOTION {
-            waves::Mode::Sampled(ride)
+    /// `ride` when near enough and the motion (gain × `H_s`) is visible or the hull senses
+    /// the water; otherwise idle (not sampled).
+    fn sampled(&self, body: &Body, player: bool, ride: waves::Ride) -> waves::Mode {
+        let distance = match self.player {
+            Some(p) if !player => waves::horizontal_distance(p, body.position),
+            _ => 0.0,
+        };
+        let near = distance <= waves::DETAIL_RANGE;
+        let ride = waves::Ride {
+            fine: distance <= waves::FINE_RANGE,
+            ..ride
+        };
+        let ride = if !self.waves || !near {
+            ride.idle()
+        } else if ride.gain * self.hs < waves::MIN_MOTION {
+            waves::Ride { gain: 0.0, ..ride }
         } else {
-            waves::Mode::Free
-        }
+            ride
+        };
+        waves::Mode::Ride(ride)
     }
 }
 

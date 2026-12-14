@@ -38,8 +38,11 @@ pub const SHELL_WATERLINE_HOLE: f64 = 0.2;
 /// shelling run is observed (`open-values.md`).
 pub const SHELL_WEAR_STOPGAP: f64 = 0.1;
 /// Height above a boat's water line (m) below which a round reaches the pressure hull
-/// (holes it and its compartment, as below the water). *Guess.*
-pub const SHELL_WATERLINE_BAND: f64 = 0.5;
+/// (holes it and its compartment, as below the water). *Guess*, fitted (with the AI
+/// guns' ranging, `guns::AI_RANGING_START`) to the observation of a stock merchant
+/// shelling a surfaced boat at 900 m (by an agent playing the original stock game,
+/// 2026-12-12): 10–17 % of the hull lost in ten minutes (was 0.5 m: 0–9 %).
+pub const SHELL_WATERLINE_BAND: f64 = 0.8;
 
 /// A shell hit (`guns`, `land`): `charge` on the damage model's scale (the `AmmoDamageInfo`
 /// effect × `REFERENCE_CHARGE / guns::data::TORPEDO_EFFECT`), `penetration` its `AP`
@@ -239,7 +242,9 @@ pub(super) fn compartment_hit(
     if c >= row.zone_damage.len() {
         return;
     }
+    let was = row.zone_damage[c];
     row.zone_damage[c] += inside;
+    report_compartment(row, unit, c, was, tick, events);
     let zone = *row.zone(c);
     if !row.destroyed[c] && row.zone_damage[c] >= zone.hit_points * ZONE_HP_SCALE {
         row.destroyed[c] = true;
@@ -303,9 +308,8 @@ pub(super) struct BoatShell {
 
 /// One shell on boat compartment `c` (see [`shell_hit`]) at `height` above the sea:
 /// the structure share and one item, picked by `roll` (0..1) among the places the round
-/// can reach: on the tower (above the casing) the bridge and flak items over `c`'s host,
-/// on the casing the exposed items over `c` and the items inside, below the water the
-/// items inside.
+/// can reach: on the tower (above the casing) the bridge and flak items, on the casing
+/// the deck gun over `c` and the items inside, below the water the items inside.
 pub(super) fn boat_shell_hit(
     row: &mut Row,
     unit: UnitId,
@@ -335,6 +339,11 @@ pub(super) fn boat_shell_hit(
             Compartment::Bridge | Compartment::Flak | Compartment::DeckGun
         )
     };
+    // What stands on the casing itself: the deck gun. The bridge's and the flak's gear sit
+    // on the tower, out of reach of a round striking the casing or the hull's side under
+    // it (the observation of a stock merchant shelling a surfaced boat, by an agent
+    // playing the original stock game: the reports were mostly rooms and their machinery).
+    let on_casing = |loc: Compartment| loc == Compartment::DeckGun;
     let candidates: Vec<usize> = (0..row.equipment.len())
         .filter(|&k| !row.item_destroyed[k])
         .filter(|&k| {
@@ -343,12 +352,12 @@ pub(super) fn boat_shell_hit(
                 matches!(loc, Compartment::Bridge | Compartment::Flak)
             } else if !pierced {
                 // Short of the armour: only what stands on the casing.
-                equipment::host_index(loc) == Some(c) && exposed(loc)
+                equipment::host_index(loc) == Some(c) && on_casing(loc)
             } else if below {
                 equipment::hull_index(loc) == Some(c)
             } else {
                 equipment::host_index(loc) == Some(c)
-                    && (exposed(loc) || equipment::hull_index(loc) == Some(c))
+                    && (on_casing(loc) || equipment::hull_index(loc) == Some(c))
             }
         })
         .collect();
@@ -357,7 +366,9 @@ pub(super) fn boat_shell_hit(
     let zone = *row.zone(c);
     let limit = zone.hit_points * ZONE_HP_SCALE;
     if pierced && below {
+        let was = row.zone_damage[c];
         row.zone_damage[c] += shell_compartment_damage(charge, share);
+        report_compartment(row, unit, c, was, tick, events);
     }
     // Otherwise the pressure hull holds, or the round burst on the tower or the casing:
     // no structure damage (the owner, 2026-12-13).
@@ -402,6 +413,27 @@ pub(super) fn boat_shell_hit(
                 unit,
                 system,
                 health: row.system_health(system),
+            },
+        });
+    }
+}
+
+/// `CompartmentDamaged` when boat compartment `c`'s structure, whole at `was`, took
+/// damage (not once it is destroyed: `CompartmentDestroyed` says that).
+pub(super) fn report_compartment(
+    row: &Row,
+    unit: UnitId,
+    c: usize,
+    was: f64,
+    tick: Tick,
+    events: &mut Vec<SimEvent>,
+) {
+    if was <= 0.0 && row.zone_damage[c] > 0.0 && !row.destroyed[c] {
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::CompartmentDamaged {
+                unit,
+                compartment: c as u8,
             },
         });
     }

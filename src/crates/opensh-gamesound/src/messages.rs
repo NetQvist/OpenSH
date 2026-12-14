@@ -122,6 +122,10 @@ pub mod id {
     pub const FLOODING_IN: u32 = 635;
     /// "%s repaired, sir!"
     pub const NAMED_REPAIRED: u32 = 707;
+    /// "%s ready, sir!" (an item back in service whose voice line says "ready").
+    pub const NAMED_READY: u32 = 708;
+    /// "%s intact, sir!" (an item back in service whose voice line says "intact").
+    pub const NAMED_INTACT: u32 = 709;
     /// "Depth under keel is %d meters" (the navigator).
     pub const DEPTH_UNDER_KEEL: u32 = 4705;
     /// "We're in shallow waters, sir!" (the navigator's line and voice clip; English string

@@ -76,8 +76,11 @@ impl GpuUi {
                     .add_ui_texture(&t.levels)
                     .inspect_err(|e| tracing::warn!(path = %t.path, %e, "ui: GPU upload failed"))
                     .ok();
-                if handle.is_some() {
+                if let Some(h) = handle {
                     self.bytes += t.size_bytes();
+                    if textures.is_text(id) {
+                        renderer.set_ui_texture_text(h, true);
+                    }
                 }
                 handle
             });

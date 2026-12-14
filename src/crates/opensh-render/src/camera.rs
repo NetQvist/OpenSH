@@ -74,6 +74,15 @@ impl Camera {
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
         self.projection(aspect) * self.view()
     }
+
+    /// Unit world direction of the ray from the eye through a screen point in normalised
+    /// device coordinates (x right, y up, both −1..1) at `aspect` = width / height: what
+    /// the mouse points at.
+    pub fn ray(&self, ndc_x: f32, ndc_y: f32, aspect: f32) -> Vec3 {
+        let t = (self.fov_y * 0.5).tan();
+        let local = Vec3::new(ndc_x * t * aspect.max(1e-6), ndc_y * t, -1.0);
+        (self.rotation * local).normalize()
+    }
 }
 
 /// An orbit around a target point: what the viewer's mouse controls manipulate.
@@ -281,6 +290,16 @@ mod tests {
         assert!(fly.forward().x < 0.0);
         fly.look(0.0, 10.0);
         assert_eq!(fly.pitch, MAX_PITCH);
+    }
+
+    #[test]
+    fn ray_projects_back_to_its_screen_point() {
+        let c = Camera::look_at(Vec3::new(1.0, 2.0, 5.0), Vec3::ZERO, 0.8, 0.1, 100.0);
+        assert!(approx(c.ray(0.0, 0.0, 1.5), c.forward()));
+        let p = c.position + c.ray(0.4, -0.3, 1.5) * 10.0;
+        let clip = c.view_projection(1.5) * p.extend(1.0);
+        assert!((clip.x / clip.w - 0.4).abs() < 1e-4);
+        assert!((clip.y / clip.w + 0.3).abs() < 1e-4);
     }
 
     fn approx(a: Vec3, b: Vec3) -> bool {

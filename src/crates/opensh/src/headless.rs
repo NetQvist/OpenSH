@@ -58,6 +58,20 @@ pub fn view_bearing(view: &View, snap: &Snapshot) -> f64 {
         .bearing
 }
 
+/// `--star-shell <bearing>,<range>`: a star shell over that point from the player's boat.
+fn star_shell(state: &mut opensh_sim::SimState, spec: &str) -> Result<()> {
+    let (b, r) = spec
+        .split_once(',')
+        .context("--star-shell: expected <bearing>,<range>")?;
+    let bearing: f64 = b.trim().parse().context("--star-shell: bad bearing")?;
+    let range: f64 = r.trim().parse().context("--star-shell: bad range")?;
+    let player = state.player().context("--star-shell: no player boat")?;
+    let at = state.bodies[player.index()].position
+        + opensh_core::angle::heading_vector(bearing.to_radians()) * range;
+    opensh_sim::asw::fire_star_shell(state, player, at, &mut Vec::new());
+    Ok(())
+}
+
 /// Runs headless for `ticks` ticks.
 pub fn run(args: &Args, ticks: u64) -> Result<()> {
     let (vfs, profile) = crate::session::open_data(args)?;
@@ -70,6 +84,15 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         None => crate::memory::with_tag(crate::memory::Tag::SIM, || load_from_args(&vfs, args))?,
     };
     let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
+    if let Some(h) = args.start_hour {
+        // The clock and the simulation's daylight (its sky clock, moved as the debug
+        // panel moves it) both start at that hour.
+        let shift = (i64::from(h.min(23)) - i64::from(scenario.start_utc.3)) * 3600;
+        scenario.start_utc.3 = h.min(23);
+        if let Some(sky) = scenario.state.sensors.sky.as_mut() {
+            sky.shift_s += shift;
+        }
+    }
     // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
     let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
     // The weather (and the sea of its wind) starts here and changes by the scenario's
@@ -111,6 +134,20 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         Some(s) => script::parse(s)?,
         None => Vec::new(),
     };
+    if let Some(spec) = args.star_shell.as_deref() {
+        star_shell(&mut session.state, spec)?;
+    }
+    if let Some(unit) = args.searchlight {
+        session
+            .state
+            .searchlights
+            .lights
+            .push(opensh_sim::searchlight::Searchlight {
+                unit: Some(unit),
+                node: "L01".into(),
+                ..Default::default()
+            });
+    }
     let mut view = start_view(args)?;
     view.optic_radius = crate::periscope::optic_radius(args.width, args.height);
     // A run that looks through a periscope starts with it raised (a screenshot shows the
@@ -296,7 +333,8 @@ fn available_station_args<'a>(args: &'a Args, snap: &Snapshot) -> std::borrow::C
 /// (`--yaw`, `--pitch`, `--distance`) would be.
 fn set_camera(view: &mut View, mode: crate::view::ViewMode, zoomed: bool, snap: &Snapshot) {
     if mode == crate::view::ViewMode::Free {
-        if view.mode != mode {
+        // The free camera's station also shows the ship camera (`--view ship`).
+        if view.mode != mode && view.mode != crate::view::ViewMode::Ship {
             view.mode = crate::view::ViewMode::External;
             view.enter_free_here(&snapshot_poses(snap), snap.player.as_ref().map(|p| p.id));
         }
@@ -328,6 +366,14 @@ pub fn menu_launch(args: &Args, vfs: &opensh_vfs::Vfs, script: &str) -> Result<O
         println!("wrote {}", path.display());
         Ok(())
     })?;
+    crate::memory::log_report(
+        &format!(
+            "after the menus ({} interface textures, {:.1} MB decoded)",
+            front.ui.textures.len(),
+            front.ui.textures.bytes() as f64 / 1e6
+        ),
+        gpu.as_ref().and_then(|(r, _)| r.gpu_memory()),
+    );
     let Some(launch) = outcome.launch else {
         println!(
             "menu script ended on `{}`{}",
@@ -367,6 +413,7 @@ fn screenshot(
     tracing::info!("adapter: {}", renderer.adapter_summary());
     opensh_app::clouds::apply(vfs, &mut renderer)?;
     opensh_app::foam::apply(vfs, &mut renderer)?;
+    opensh_app::funnel_smoke::apply(vfs, &mut renderer);
     let snap = Snapshot::capture(&session.state);
     let mut world = World::new(&mut renderer, session.info.date_yyyymmdd())?;
     world.set_player_fit(crate::world::fitted::PlayerFit::of(vfs, &session.state));
@@ -380,6 +427,7 @@ fn screenshot(
         Some(HudShot::new(args, vfs, session, &snap, &mut view)?)
     };
     if let Some(p) = &snap.player {
+        view.stabilize = !p.realism.no_stabilize_view;
         view.periscope_height = crate::session::periscope_camera_height(p, view.mode);
         // The optic looks from its scope's drawn head (`World::mast_head`).
         let scope = crate::session::periscope_scope(view.mode);
@@ -551,7 +599,7 @@ fn screenshot(
         &poses,
         &gun_aims,
         &frame,
-        0.0,
+        snap.tick.seconds(),
         &mut instances,
     );
     let unit_instances = instances.len();
@@ -728,12 +776,14 @@ fn screenshot(
                 let gauges = crate::interior::gauges(p, Some(b), hours);
                 let hull = crate::interior::hull_of(Some(b));
                 let night = sky.sun().sun_elevation_deg() < crate::game_hud::NIGHT_SUN_ELEVATION;
-                // Let the hanging items settle (two simulated seconds).
-                for _ in 0..119 {
-                    let _ = interiors.frame(&mut renderer, &gauges, hull, night, 1.0 / 60.0);
-                }
+                // The game from two seconds before: the crew placed then and run up to the
+                // shot's time when the room is drawn.
+                let calm = opensh_assets::crew::CrewCues::default();
+                let at = snap.tick.seconds();
+                interiors.record(&calm, hull, at - 2.0);
+                interiors.record(&calm, hull, at);
                 room = interiors
-                    .frame(&mut renderer, &gauges, hull, night, 1.0 / 60.0)
+                    .frame(&mut renderer, &gauges, hull, night, at)
                     .map(|(f, i)| (f, i.to_vec()));
             }
             Err(e) => tracing::warn!("interior: {e:#}"),
@@ -812,6 +862,8 @@ struct HudShot {
     station: Station,
     orders: Option<OrdersModel>,
     list: opensh_ui::draw::DrawList,
+    /// The attack map's scale bar (`MapState::attack_scale_bar`), once a map is drawn.
+    attack_scale: Option<(f64, f64)>,
 }
 
 impl HudShot {
@@ -853,6 +905,7 @@ impl HudShot {
             station,
             orders,
             list: Default::default(),
+            attack_scale: None,
         };
         shot.draw(args, session, snap, view, false);
         // The station was taken at the start of the run: its title has been up as long
@@ -915,6 +968,7 @@ impl HudShot {
             captains_log: &opensh_ui::hud::SharedList::default(),
             radio: &opensh_ui::hud::SharedList::default(),
             guns: &guns,
+            attack_scale: self.attack_scale,
         });
         let time = snap.tick.seconds();
         let eyepiece = crate::eyepiece::EyepieceInput::of(self.station, snap.player.as_ref(), time);
@@ -950,14 +1004,19 @@ impl HudShot {
         optic: Option<opensh_ui::hud::ViewArea>,
     ) -> Result<()> {
         let (w, h) = (args.width.max(1), args.height.max(1));
-        self.draw(args, session, snap, view, night);
         let screen = match self.station {
             Station::NavigationMap => Some(MapScreen::Navigation),
             Station::AttackMap => Some(MapScreen::Attack),
             _ => None,
         };
-        let under = if let Some(screen) = screen {
-            let mut map = MapState::new(&session.info, Some(vfs), Messages::load(vfs));
+        let mut map = screen.map(|_| {
+            let mut m = MapState::new(&session.info, Some(vfs), Messages::load(vfs));
+            m.seed_course(&session.state.player_course);
+            m
+        });
+        self.attack_scale = map.as_ref().map(MapState::attack_scale_bar);
+        self.draw(args, session, snap, view, night);
+        let under = if let (Some(screen), Some(map)) = (screen, map.as_mut()) {
             map.open(screen);
             map.set_page(self.ghud.map_view().as_ref());
             map.set_attack_plot(

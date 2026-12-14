@@ -33,7 +33,15 @@ pub(super) const SOUND_LINE: Rgba = [120, 40, 140, 170];
 /// The radar beam and blips on the map (*ours*).
 pub(super) const RADAR_BEAM: Rgba = [30, 120, 40, 150];
 pub(super) const RADAR_BLIP: Rgba = [20, 140, 40, 230];
-pub(super) const PAPER: Rgba = [200, 221, 234, 255];
+/// The attack map's paper without the paper art: the paper's mean under the deep sea's
+/// tint (observed: 97..103/144..149/157..163 over the attack map's open paper).
+pub(super) const PAPER: Rgba = [102, 150, 165, 255];
+/// The attack map: the boat's dark grey hull (observed 39/47/50), its own track (thin
+/// green, observed 47/114/65 at the line's core) and a torpedo's olive dash (observed
+/// 79/83/13).
+pub(super) const ATTACK_OWN: Rgba = [39, 47, 50, 255];
+pub(super) const ATTACK_TRACK: Rgba = [47, 114, 65, 235];
+pub(super) const ATTACK_TORPEDO: Rgba = [79, 83, 13, 255];
 pub(super) const RING: Rgba = [90, 120, 150, 110];
 pub(super) const OWN: Rgba = [15, 25, 55, 255];
 /// The own boat's blue ring on the navigation map (observed 60/60/250).

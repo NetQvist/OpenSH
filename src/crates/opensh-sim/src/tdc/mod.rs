@@ -264,7 +264,8 @@ pub struct TdcState {
     /// Realism rules.
     pub config: TdcConfig,
     rows: Vec<Option<Tdc>>,
-    /// Salvo torpedoes waiting for their launch tick, in launch order.
+    /// Torpedoes waiting for their launch tick (a salvo's later shots, or shots waiting for
+    /// their doors), in launch order.
     pending: Vec<PendingShot>,
 }
 
@@ -448,7 +449,10 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
 
 /// Fires the TDC's tubes: a single tube now; a salvo's first tube now and the others
 /// [`SALVO_INTERVAL`] apart, each fanned over the spread (tube order = port to starboard).
-/// Refused while a salvo of the unit is still running.
+/// Tubes whose doors are not open are ordered open together first and the shots wait
+/// until the last of them is (`weapons::DOOR_SECONDS` from shut; the owner, 2026-12-13);
+/// each torpedo is aimed when it leaves. Refused while a salvo of the unit is still
+/// running (or waiting for its doors).
 fn fire(state: &mut SimState, unit: UnitId, events: &mut Vec<SimEvent>) {
     let Some(tdc) = state.tdc.get(unit).copied() else {
         return;
@@ -460,6 +464,16 @@ fn fire(state: &mut SimState, unit: UnitId, events: &mut Vec<SimEvent>) {
     let tubes = tdc.firing_tubes(state.weapons.tubes(unit).len());
     let n = tubes.len();
     let interval = (SALVO_INTERVAL * TICKS_PER_SECOND as f64).round() as u64;
+    // Below the launch depth no door opens: the first shot is refused at once.
+    let wait = if weapons::too_deep_to_launch(state, unit) {
+        0
+    } else {
+        tubes
+            .iter()
+            .map(|&t| weapons::open_for_shot(state, unit, t))
+            .max()
+            .unwrap_or(0)
+    };
     for (i, tube) in tubes.into_iter().enumerate() {
         let offset = if tdc.salvo {
             fan_offset(i, n, tdc.spread)
@@ -468,12 +482,12 @@ fn fire(state: &mut SimState, unit: UnitId, events: &mut Vec<SimEvent>) {
         };
         let shot = PendingShot {
             unit,
-            at: Tick(state.tick.0 + i as u64 * interval),
+            at: Tick(state.tick.0 + wait + i as u64 * interval),
             tube,
             offset,
             tdc,
         };
-        if i == 0 {
+        if i == 0 && wait == 0 {
             launch_shot(state, &shot, events);
         } else {
             state.tdc.pending.push(shot);

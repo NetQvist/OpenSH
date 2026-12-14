@@ -4,6 +4,11 @@ Build output is large (4–7 GB per target folder) and accumulates fast: before 
 stale folders and copies reached over 100 GB. Everything below is disposable unless listed
 under "Keep".
 
+**Disk budget:** the build root's drive holds 100 GB in all and cannot grow. Keep at least
+15 GB free: agents build with `CARGO_INCREMENTAL=0` (no `incremental/` folders), no more
+than about eight agent target folders exist at once, and the coordinator checks the free
+space after every commit round and clears what the table below allows.
+
 ## Where builds go
 - **Build root:** `OPENSH_BUILD` (on the owner's machine a Dev Drive folder; see
   `documentation/building.md`). Outside the repo, so nothing there can show up in git.

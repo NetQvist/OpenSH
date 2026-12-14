@@ -19,13 +19,20 @@ pub const FOAM_FRAMES: usize = 12;
 /// Loads the foam frames and hands them to `renderer` (once per data set). Returns whether
 /// any were set.
 pub fn apply(vfs: &Vfs, renderer: &mut Renderer) -> Result<bool> {
-    let paths = (1..=FOAM_FRAMES).map(|i| format!("data/Misc/foam{i:02}.tga"));
-    let frames = load_frames(vfs, paths);
+    let frames = load(vfs);
     if frames.is_empty() {
         return Ok(false);
     }
     renderer.set_wake_foam_frames(&frames)?;
     Ok(true)
+}
+
+/// The data's foam frames (empty without them; [`load_frames`]), without the renderer.
+pub fn load(vfs: &Vfs) -> Vec<TextureData> {
+    load_frames(
+        vfs,
+        (1..=FOAM_FRAMES).map(|i| format!("data/Misc/foam{i:02}.tga")),
+    )
 }
 
 /// The frames at `paths` in order, up to the first missing or bad one or one of another

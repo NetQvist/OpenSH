@@ -148,6 +148,9 @@ pub struct EventLog {
     seen: Option<Seen>,
     /// Ordered depth being approached (keel depth, metres).
     pending_depth: Option<f64>,
+    /// Keel depth at the last [`observe`](EventLog::observe) (metres; for the depth called
+    /// every 10 m on the way).
+    last_keel: Option<f64>,
     /// Per tube: reloading when last seen.
     reloading: Vec<bool>,
     /// The deck transfer was running, and the crew securing the deck, when last seen.

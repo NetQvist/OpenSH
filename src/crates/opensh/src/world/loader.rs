@@ -1,8 +1,10 @@
 //! The model loader: one worker thread that builds the models of units, torpedoes and
 //! charges first seen during a mission (and the debris library with the first ship), so a
-//! frame never waits for a model to load. The main thread puts one finished model per frame
-//! on the GPU ([`super::World::stream`]); until then the unit is not drawn. The loading
-//! screen still loads the models in range synchronously ([`super::World::prepare`]).
+//! frame never waits for a model to load. The worker also does the CPU half of the upload
+//! (mip chains, vertex interleaving; `opensh_render::SceneUpload`); the main thread puts
+//! one finished model per frame on the GPU ([`super::World::stream`]); until then the unit
+//! is not drawn. The loading screen builds the models in range on several workers at once
+//! ([`super::batch`]) with the same [`run`].
 
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::Instant;
@@ -12,14 +14,14 @@ use glam::Mat4;
 use opensh_app::sinking::{DataSprite, data_sprites, debris_models};
 use opensh_assets::unit::EquipmentEntry;
 use opensh_assets::{AssetCache, UnitOptions};
-use opensh_render::SceneDesc;
+use opensh_render::SceneUpload;
 use opensh_render::import::SceneImporter;
 use opensh_vfs::Vfs;
 
 use super::{BuiltModel, ModelHandle, WeaponKind, build_weapon, load_model, weapons};
 
 /// A model to build.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) enum Job {
     /// A unit model (`.dat` path) with its fitted equipment (the player's boat in a
     /// career, [`super::fitted`]; empty: the class's).
@@ -50,10 +52,11 @@ pub(super) enum Done {
         slot: ModelHandle,
         /// For the log (`torpedo …`, `weapon …`, the path).
         label: String,
-        built: Result<Box<BuiltModel>>,
+        built: Result<Box<BuiltModel<SceneUpload>>>,
     },
     Debris {
-        scenes: Vec<SceneDesc>,
+        /// The pieces, prepared for upload (failures logged and left out).
+        scenes: Vec<SceneUpload>,
         sprites: Vec<DataSprite>,
         men: crate::hazards::DebrisMen,
     },
@@ -108,8 +111,43 @@ impl Loader {
     }
 }
 
-/// Builds one job's model (the CPU half of the loads in [`super::World::prepare`]).
-fn run(vfs: &Vfs, cache: &mut AssetCache, options: &UnitOptions, job: Job) -> Done {
+/// Builds one job's model (the CPU half of the loads in [`super::World::prepare`]) and
+/// prepares its upload.
+pub(super) fn run(vfs: &Vfs, cache: &mut AssetCache, options: &UnitOptions, job: Job) -> Done {
+    match job {
+        Job::Debris => Done::Debris {
+            scenes: debris_models(vfs, cache)
+                .iter()
+                .filter_map(|d| {
+                    let mut importer = SceneImporter::new();
+                    importer.add_model(d, Mat4::IDENTITY);
+                    SceneUpload::prepare(importer.finish())
+                        .inspect_err(|e| tracing::warn!("debris: {e}"))
+                        .ok()
+                })
+                .collect(),
+            sprites: data_sprites(vfs, cache),
+            men: crate::hazards::DebrisMen::load(vfs, cache),
+        },
+        job => {
+            let (slot, label, built) = build(vfs, cache, options, job);
+            Done::Model {
+                slot,
+                label,
+                built: built.and_then(BuiltModel::prepared).map(Box::new),
+            }
+        }
+    }
+}
+
+/// Builds the model of a unit, torpedo or weapon job: its slot, its label for the log
+/// and the model (the debris job builds nothing here; [`run`] does it).
+pub(super) fn build(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    options: &UnitOptions,
+    job: Job,
+) -> (ModelHandle, String, Result<BuiltModel>) {
     let start = Instant::now();
     match job {
         Job::Unit { slot, path, fitted } => {
@@ -122,41 +160,30 @@ fn run(vfs: &Vfs, cache: &mut AssetCache, options: &UnitOptions, job: Job) -> Do
                 };
                 load_model(vfs, cache, &path, &options)
             };
-            Done::Model {
-                slot,
-                built: built.map(Box::new),
-                label: path,
-            }
+            (slot, path, built)
         }
         Job::Torpedo { slot, model, class } => {
             let label = format!("torpedo {class}");
             let built = weapons::torpedo_model(vfs, cache, &model, &class)
-                .map(|m| Box::new(build_weapon(&m, &label, start)));
-            Done::Model { slot, label, built }
+                .map(|m| build_weapon(&m, &label, start));
+            (slot, label, built)
         }
         Job::Weapon { slot, kind, name } => {
             let label = format!("weapon {name}");
             let built = weapons::weapon_model(vfs, cache, kind, &name)
-                .map(|m| Box::new(build_weapon(&m, &label, start)));
-            Done::Model { slot, label, built }
+                .map(|m| build_weapon(&m, &label, start));
+            (slot, label, built)
         }
-        Job::Debris => Done::Debris {
-            scenes: debris_models(vfs, cache)
-                .iter()
-                .map(|d| {
-                    let mut importer = SceneImporter::new();
-                    importer.add_model(d, Mat4::IDENTITY);
-                    importer.finish()
-                })
-                .collect(),
-            sprites: data_sprites(vfs, cache),
-            men: crate::hazards::DebrisMen::load(vfs, cache),
-        },
+        Job::Debris => (
+            ModelHandle(u32::MAX),
+            "debris".into(),
+            Err(anyhow!("the debris library is no model job")),
+        ),
     }
 }
 
 /// A job that cannot run (the data did not open).
-fn failed(job: Job, error: &str) -> Done {
+pub(super) fn failed(job: Job, error: &str) -> Done {
     let model = |slot, label: String| Done::Model {
         slot,
         label,

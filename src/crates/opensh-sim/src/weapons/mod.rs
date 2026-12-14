@@ -79,7 +79,7 @@ pub const TUBE_DEPTH: f64 = 3.0;
 /// Closing plays the clip backwards in the same time (*our choice*; the data has no
 /// closing clip).
 pub const DOOR_SECONDS: f64 = 5.0;
-/// DATA: seconds a tube's door stays open after a shot whatever the orders: the
+/// DATA: seconds a tube's door stays open after a shot before it shuts: the
 /// `eject_time` of the boats' `wpn_SubTorpedoSys` (1.2 s in stock, 1.2 or 1.271 in the
 /// mods, `notes/formats/sim/README.md`), read as the time the torpedo takes to leave the tube.
 pub const EJECT_SECONDS: f64 = 1.2;
@@ -240,8 +240,12 @@ pub struct TubeView {
     pub type_index: Option<i32>,
     /// The outer door: 0 closed ..= 1 open (moves at [`DOOR_SECONDS`]).
     pub door: f64,
-    /// The door is ordered open (`Q`, or a shot: every boat's `auto_open` is set).
+    /// The door is ordered open (`Q`, or a shot waiting for it: every boat's `auto_open` is
+    /// set).
     pub door_open: bool,
+    /// A fire order waits for the door to open ([`DOOR_SECONDS`]); the torpedo leaves once
+    /// it is.
+    pub shot_waiting: bool,
 }
 
 /// The torpedoes stowed outside the tubes, place by place, by `[TORPEDO_TYPEn]` index
@@ -340,14 +344,17 @@ struct Tube {
     door: Door,
 }
 
-/// A tube's outer door: ordered open or shut, how far it is open, and how long it must
-/// stay open after a shot ([`EJECT_SECONDS`]).
+/// A tube's outer door: ordered open or shut, how far it is open, how long it must stay
+/// open after a shot ([`EJECT_SECONDS`]) and the shot waiting for it.
 ///
-/// Rules (*our choice*, the data gives only the times): `Q` / `W` order it open or shut;
-/// a shot opens a shut tube (the data's `auto_open`; the launch is not delayed: observed,
-/// the torpedo leaves at once on Enter, `notes/observed/combat/torpedo-camera.md`) and holds the
-/// door open for [`EJECT_SECONDS`]; a tube being reloaded or unloaded is shut (its open
-/// order is dropped). The door moves at a steady 1 / [`DOOR_SECONDS`] per second.
+/// Rules (the owner, 2026-12-13; the data gives only the times): `Q` / `W` order it open or
+/// shut, and only a loaded tube opens; a shot from a tube whose door is not fully open
+/// orders it open and waits for it (the data's `auto_open`; [`DOOR_SECONDS`] from shut),
+/// then leaves; a tube opened in advance fires at once. After every shot the door stays
+/// open for [`EJECT_SECONDS`] and then shuts by itself (over [`DOOR_SECONDS`]); the empty
+/// tube cannot be opened again until it is reloaded. `W`, a reload or an unload shuts it
+/// and drops a waiting shot, and the tube is worked (reloaded, unloaded) only with the door
+/// shut. The door moves at a steady 1 / [`DOOR_SECONDS`] per second.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Door {
     /// Ordered open.
@@ -356,13 +363,37 @@ pub(crate) struct Door {
     pub(crate) travel: f64,
     /// Seconds it must still stay open after a shot.
     pub(crate) hold: f64,
+    /// A shot ordered while the door was not open, fired once it is ([`fire`]).
+    pub(crate) shot: Option<Shot>,
 }
 
+/// Door travel counted as fully open (the steps of 1 / [`DOOR_SECONDS`] per tick add up to
+/// 1 only within rounding).
+const DOOR_OPEN_AT: f64 = 1.0 - 1e-9;
+
 impl Door {
+    /// Fully open: a shot leaves at once.
+    pub(crate) fn is_open(&self) -> bool {
+        self.travel >= DOOR_OPEN_AT
+    }
+
+    /// Ticks until the door is fully open if it is ordered open now (0 when open).
+    pub(crate) fn ticks_to_open(&self) -> u64 {
+        if self.is_open() {
+            return 0;
+        }
+        ((1.0 - self.travel) * DOOR_SECONDS * TICKS_PER_SECOND as f64 - 1e-6)
+            .ceil()
+            .max(1.0) as u64
+    }
+
     /// One tick; `busy`: the tube is being reloaded or unloaded.
     fn tick(&mut self, busy: bool) {
         if busy {
             self.open = false;
+        }
+        if !self.open {
+            self.shot = None;
         }
         self.hold = (self.hold - DT).max(0.0);
         let target = if self.open || self.hold > 0.0 {
@@ -372,7 +403,8 @@ impl Door {
         };
         let step = DT / DOOR_SECONDS;
         self.travel = if target > self.travel {
-            (self.travel + step).min(target)
+            let t = self.travel + step;
+            if t >= DOOR_OPEN_AT { 1.0 } else { t }
         } else {
             (self.travel - step).max(target)
         };
@@ -511,6 +543,7 @@ impl WeaponsState {
                     type_index: t.loaded.and_then(|k| type_index(&l.kinds[k])),
                     door: t.door.travel,
                     door_open: t.door.open,
+                    shot_waiting: t.door.shot.is_some(),
                 }
             })
             .collect()
@@ -522,6 +555,19 @@ impl WeaponsState {
         match self.launchers.get(id.index()) {
             Some(Some(l)) => l.tubes.iter().map(|t| t.door.travel as f32).collect(),
             _ => Vec::new(),
+        }
+    }
+
+    /// Opens the door of every loaded tube of a unit at once, without the opening time (a
+    /// boat that starts ready to fire: scenarios and tests).
+    pub fn open_doors_at_once(&mut self, id: UnitId) {
+        if let Some(Some(l)) = self.launchers.get_mut(id.index()) {
+            for t in &mut l.tubes {
+                if t.loaded.is_some() && t.reloading.is_none() {
+                    t.door.open = true;
+                    t.door.travel = 1.0;
+                }
+            }
         }
     }
 

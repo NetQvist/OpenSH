@@ -88,6 +88,8 @@ pub struct HudContext<'a> {
     pub radio: &'a SharedList<LogLine>,
     /// The player's gun stations (the gun pages).
     pub guns: &'a [opensh_sim::guns::StationView],
+    /// The attack map's scale bar (layout pixels, metres; `MapState::attack_scale_bar`).
+    pub attack_scale: Option<(f64, f64)>,
 }
 
 fn degrees(radians: f64) -> f32 {
@@ -168,6 +170,13 @@ pub fn compartment_key(
     m.text(245 + i as u32, FALLBACK[i]).to_ascii_lowercase()
 }
 
+/// The crew page's boat line: the boat's name and its type from the class (`U-99`,
+/// `SSTypeVIIC` → `U-99 TypeVIIC`, observed; the class without its `SS` prefix, *ours*).
+pub fn boat_line(name: &str, class: &str) -> String {
+    let t = class.strip_prefix("SS").unwrap_or(class);
+    format!("{name} {t}").trim().to_string()
+}
+
 /// The cutaway picture of a boat class (0 Type II, 1 VII, 2 IX, 3 XXI in stock), from the
 /// class name (`…TypeVIIC…`).
 pub fn boat_type(class: &str) -> usize {
@@ -237,7 +246,7 @@ fn crew_model(c: &HudContext<'_>, p: &opensh_sim::snapshot::PlayerView) -> Optio
             d.day,
             d.year
         ),
-        boat: boat.map_or_else(String::new, |b| format!("{} {}", b.name, b.class)),
+        boat: boat.map_or_else(String::new, |b| boat_line(&b.name, &b.class)),
         hull_integrity: boat.map_or(1.0, |b| b.integrity as f32),
         boat_type: boat.map_or(1, |b| boat_type(&b.class)),
         compartments: crew
@@ -251,12 +260,23 @@ fn crew_model(c: &HudContext<'_>, p: &opensh_sim::snapshot::PlayerView) -> Optio
                     .iter()
                     .map(|&i| {
                         crew.members.get(usize::from(i)).map_or(LOOK_SAILOR, |mm| {
+                            // Petty officers and officers in the brown figure
+                            // (observed); only officers take the portrait seats.
                             crew_look(
-                                mm.crew_type == CrewType::Officer,
+                                mm.crew_type != CrewType::Sailor,
                                 mm.health == Health::Wounded,
                                 mm.health == Health::Dead,
                             )
                         })
+                    })
+                    .collect(),
+                officers: v
+                    .crew
+                    .iter()
+                    .map(|&i| {
+                        crew.members
+                            .get(usize::from(i))
+                            .is_some_and(|mm| mm.crew_type == CrewType::Officer)
                     })
                     .collect(),
                 members: v.crew.clone(),
@@ -399,6 +419,7 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
     }
     m.silent_running = p.silent_running;
     m.noise = p.noise as f32;
+    m.detection_time = p.detection_time.map(|t| t as f32);
     m.noise_meter_hidden = p.realism.no_noise_meter;
     // The mods' visibility report (`Fog_*` levels): the weather's sea-level visibility, the
     // number the sensors and the renderer use (via the log, which follows the snapshot's
@@ -430,9 +451,15 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
                 TubeLamp::Empty
             },
             torpedo: t.loaded.clone(),
+            torpedo_type: t
+                .loaded
+                .as_ref()
+                .and(t.type_index)
+                .and_then(|k| u8::try_from(k).ok()),
         })
         .collect();
     m.selected_tube = usize::from(p.tdc.map_or(c.fire.tube, |t| t.tdc.tube));
+    m.attack_scale = c.attack_scale.map(|(px, m)| (px as f32, m as f32));
     m.torpedoes_running = snap
         .units
         .iter()
@@ -453,6 +480,7 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
             angle_on_bow: signed_degrees(t.aob),
             target_speed: (t.tdc.target_speed * MS_TO_KNOTS) as f32,
             gyro_angle: t.solution.map_or(0.0, |s| degrees(s.gyro)),
+            unsolved: t.solution.is_none(),
             torpedo_depth: t.tdc.depth as f32,
             torpedo_speed_setting: t.tdc.speed_setting,
             torpedo_speed: t.torpedo_speed.map_or(0.0, |s| (s * MS_TO_KNOTS) as f32),
@@ -1638,6 +1666,18 @@ impl GameHud {
     /// Bytes of the interface textures on the GPU (all mip levels).
     pub fn texture_bytes(&self) -> usize {
         self.gpu.bytes()
+    }
+
+    /// The interface textures on the GPU: path, width, height and bytes with all mip
+    /// levels (memory reports, `crate::memory::log_hud_textures`).
+    pub fn texture_list(&self) -> Vec<(String, u32, u32, usize)> {
+        let textures = &self.ui.textures;
+        (0..textures.len() as u32)
+            .map(opensh_ui::assets::TextureId)
+            .filter(|&id| self.gpu.is_uploaded(id))
+            .filter_map(|id| textures.get(id))
+            .map(|t| (t.path.clone(), t.width(), t.height(), t.size_bytes()))
+            .collect()
     }
 
     /// Frees the GPU images of the map and the mask (the interface textures stay with the

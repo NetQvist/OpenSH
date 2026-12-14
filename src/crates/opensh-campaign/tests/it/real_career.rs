@@ -5,13 +5,19 @@
 
 use std::collections::BTreeMap;
 
+use opensh_campaign::barracks::{
+    Barracks, BarracksRules, Group, RECRUITS_PER_GROUP, Rosters, start_tier,
+};
 use opensh_campaign::career::{CareerData, PatrolTracker};
 use opensh_campaign::flotilla::year_month;
 use opensh_campaign::grid::GridSquare;
 use opensh_campaign::radio::{RadioSchedule, load_messages};
 use opensh_campaign::save;
 use opensh_campaign::time::CampaignTime;
-use opensh_testkit::data_sets;
+use opensh_formats::ini::{Comments, Ini};
+use opensh_sim::crew::data::{BASIC_CFG, BoatLayout, CrewRules};
+use opensh_sim::crew::{Compartment, Crew};
+use opensh_testkit::{data_sets, first_set};
 use opensh_world::overview::ReliefOverview;
 
 /// Sea level in the relief byte scale (`notes/formats/raw.md`).
@@ -210,5 +216,165 @@ fn real_campaign_grid_pool_sea() {
             "{label}: {} of {placed} pool squares less than half at sea",
             low.len()
         );
+    }
+}
+
+/// Rooms of a boat's crew as (compartment id → officers, petty officers, sailors).
+type Rooms = BTreeMap<i64, (u32, u32, u32)>;
+
+fn rooms(pairs: &[(i64, (u32, u32, u32))]) -> Rooms {
+    pairs.iter().copied().collect()
+}
+
+/// The crew rules and rosters of the stock set, or `None` (skipped) without it.
+fn stock_crew_data() -> Option<(BarracksRules, CrewRules, Rosters)> {
+    let (label, vfs) = first_set()?;
+    if label != "stock" {
+        eprintln!("skipped: OPENSH_DATA is not the stock set");
+        return None;
+    }
+    let bytes = vfs.read(BASIC_CFG).expect("Basic.cfg");
+    let basic = Ini::parse(&bytes, Comments::for_extension("cfg"));
+    let crew = CrewRules::from_ini(&basic);
+    let rosters = Rosters::load(&vfs, &crew);
+    Some((BarracksRules::parse(&basic), crew, rosters))
+}
+
+/// The four career starts observed on the original's barracks page (an agent playing the
+/// original stock game, `notes/observed/career/career-menus.md`): (boat, `[SUBMARINEn]`
+/// index, start year, men per room: 0 bridge, 1 sonar/radio, 2 command room, 3 diesel,
+/// 5 bow torpedo, 6 bow quarters, 7 stern quarters, 8 stern torpedo; every other room
+/// empty).
+fn observed_starts() -> [(&'static str, usize, i32, Rooms); 4] {
+    [
+        (
+            "IIA 1939",
+            0,
+            1939,
+            rooms(&[
+                (0, (1, 1, 3)),
+                (1, (0, 1, 1)),
+                (2, (3, 0, 3)),
+                (3, (0, 2, 3)),
+                (5, (0, 2, 3)),
+            ]),
+        ),
+        (
+            "VIIB 1939",
+            1,
+            1939,
+            rooms(&[
+                (0, (1, 1, 3)),
+                (1, (0, 0, 2)),
+                (2, (3, 0, 3)),
+                (3, (0, 4, 4)),
+                (5, (0, 4, 6)),
+                (6, (0, 1, 4)),
+                (8, (0, 2, 4)),
+            ]),
+        ),
+        (
+            "IXC 1943",
+            2,
+            1943,
+            rooms(&[
+                (0, (1, 1, 3)),
+                (1, (0, 2, 0)),
+                (2, (3, 0, 3)),
+                (3, (1, 4, 4)),
+                (5, (0, 6, 8)),
+                (6, (0, 3, 9)),
+                (8, (0, 2, 4)),
+            ]),
+        ),
+        (
+            "XXI 1939",
+            3,
+            1939,
+            rooms(&[
+                (0, (1, 1, 3)),
+                (1, (0, 1, 1)),
+                (2, (3, 0, 3)),
+                (3, (0, 4, 4)),
+                (5, (0, 4, 6)),
+                (6, (0, 1, 10)),
+                (7, (0, 3, 0)),
+            ]),
+        ),
+    ]
+}
+
+/// A new career's crew sits room by room as on the four observed barracks pages (stock).
+#[test]
+#[ignore]
+fn real_career_start_crew_placement() {
+    let Some((rules, _, rosters)) = stock_crew_data() else {
+        return;
+    };
+    for (name, t, year, want) in observed_starts() {
+        let b = Barracks::new_crew(&rosters, &rules, t, start_tier(year));
+        let mut got = Rooms::new();
+        for m in &b.men {
+            let e = got.entry(m.compartment).or_default();
+            match m.group() {
+                Group::Officer => e.0 += 1,
+                Group::Petty => e.1 += 1,
+                Group::Sailor => e.2 += 1,
+            }
+        }
+        assert_eq!(got, want, "{name}: start crew by room");
+    }
+}
+
+/// The first patrol's simulation crew (the barracks' men placed by `Crew::new`, as the
+/// patrol builds it) has men in the bow torpedo room (stock). Prints the room's efficiency
+/// state: the IIA's five men (effect 6) stay under the 12-man row's `Interval1` 6.1 of its
+/// 11-place room (None, no reloads in our model); the original's bar there is about a third
+/// full, under that row's `Interval1` share as well.
+#[test]
+#[ignore]
+fn real_career_first_patrol_mans_bow_torpedo_room() {
+    let Some((rules, crew_rules, rosters)) = stock_crew_data() else {
+        return;
+    };
+    for (name, t, year, _) in observed_starts() {
+        let b = Barracks::new_crew(&rosters, &rules, t, start_tier(year));
+        let roster = b.men.iter().map(|m| m.roster_entry(&crew_rules)).collect();
+        let crew = Crew::new(crew_rules.clone(), BoatLayout::full(t), roster);
+        assert!(
+            !crew.members_in(Compartment::BowTorpedo).is_empty(),
+            "{name}: nobody in the bow torpedo room"
+        );
+        let status = crew.status(Compartment::BowTorpedo);
+        eprintln!(
+            "{name}: bow torpedo room {} men, level {:?}, reload speed {:.2}",
+            status.men,
+            status.level,
+            status.level.reload_speed()
+        );
+    }
+}
+
+/// Recruits at career start: three per group; officers lieutenants jr. or sr. holding
+/// every qualification their rank allows; price = experience (stock).
+#[test]
+#[ignore]
+fn real_career_start_recruits() {
+    let Some((rules, _, rosters)) = stock_crew_data() else {
+        return;
+    };
+    for (name, t, year, _) in observed_starts() {
+        let mut b = Barracks::new_crew(&rosters, &rules, t, start_tier(year));
+        b.refresh_recruits(&rosters, t, 7);
+        for g in Group::ALL {
+            let n = b.recruits.iter().filter(|m| m.group() == g).count();
+            assert_eq!(n, RECRUITS_PER_GROUP, "{name}: {g:?} recruits");
+        }
+        for m in b.recruits.iter().filter(|m| m.group() == Group::Officer) {
+            assert!(m.grade >= 7, "{name}: officer recruit grade {}", m.grade);
+            assert_eq!(m.value(), rules.experience_of(m.grade), "{name}: price");
+            assert_eq!(m.qualifications.len(), m.max_qualifications(), "{name}");
+            assert!(!m.qualifications.contains(&3), "{name}: radioman officer");
+        }
     }
 }

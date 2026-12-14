@@ -547,4 +547,26 @@ impl FieldGrids {
         }
         crate::SurfaceSample::from_parts(reference, d, g, glam::Vec3::ZERO)
     }
+
+    /// [`Self::sample_reference`] of the texel blend `self·(1 − w) + other·w` (same
+    /// layout), without blending the grids: the bilinear samples are blended, which is the
+    /// same up to rounding.
+    pub fn sample_reference_mix(
+        &self,
+        other: &FieldGrids,
+        w: f32,
+        reference: DVec2,
+    ) -> crate::SurfaceSample {
+        let mut d = [0.0f32; 4];
+        let mut g = [0.0f32; 4];
+        for (c, o) in self.cascades.iter().zip(&other.cascades) {
+            let (a, b) = c.sample(reference);
+            let (x, y) = o.sample(reference);
+            for ch in 0..4 {
+                d[ch] += a[ch] + (x[ch] - a[ch]) * w;
+                g[ch] += b[ch] + (y[ch] - b[ch]) * w;
+            }
+        }
+        crate::SurfaceSample::from_parts(reference, d, g, glam::Vec3::ZERO)
+    }
 }

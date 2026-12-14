@@ -190,6 +190,39 @@ fn ordered_below_the_floor_she_rests_on_it() {
 }
 
 #[test]
+fn ordered_up_she_lifts_off_the_floor() {
+    // On the floor at 25 m under way, ordered to 12 m: the planes and the dive tank lift
+    // her off (bow up, the stern the last to leave) instead of the floor holding her level
+    // and down.
+    let (mut s, id) = boat(20.0, 0.0, FlatSeabed(25.0));
+    let mut events = Vec::new();
+    run(
+        &mut s,
+        &[
+            order(id, Command::Depth(40.0)),
+            order(id, Command::Telegraph(EngineOrder::Standard)),
+        ],
+        60.0,
+        &mut events,
+    );
+    assert!(s.seabed.in_contact(id), "keel {:.2}", keel(&s, id));
+    run(
+        &mut s,
+        &[order(id, Command::Depth(12.0))],
+        90.0,
+        &mut events,
+    );
+    let b = s.bodies[id.index()];
+    println!(
+        "ordered up from the floor: keel {:.2} m after 90 s, pitch {:.1}°",
+        keel(&s, id),
+        b.pitch.to_degrees()
+    );
+    assert!(!s.seabed.in_contact(id));
+    assert!((keel(&s, id) - 12.0).abs() < 2.0, "{}", keel(&s, id));
+}
+
+#[test]
 fn slow_settle_does_no_damage() {
     // At 70 m and 2 kt, ordered to 90 m: the planes take her down at a few cm/s onto the
     // floor at 80 m.

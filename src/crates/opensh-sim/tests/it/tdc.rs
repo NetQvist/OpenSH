@@ -89,6 +89,8 @@ fn scenario(
             ..Body::default()
         },
     );
+    // The tubes open: shots leave at once (the doors' own test shuts them).
+    state.weapons.open_doors_at_once(boat);
     let ship = state.spawn(
         "merchant",
         UnitKind::Ship,
@@ -452,4 +454,63 @@ fn salvo_fires_at_the_interval_and_fans_over_the_spread() {
     // The tubes are empty now: a second salvo fires nothing.
     let again = run(&mut state, &[tdc(boat, TdcCommand::Fire)], 0.1);
     assert!(fired(&again).is_empty());
+}
+
+/// The owner, 2026-12-13: a salvo from shut tubes opens their doors together, fires the
+/// first once they are open and the others at the salvo interval; each door then shuts.
+#[test]
+fn a_salvo_from_shut_tubes_waits_for_the_doors_then_fires_at_the_interval() {
+    use opensh_sim::weapons::{DOOR_SECONDS, EJECT_SECONDS, WeaponsCommand};
+    let (mut state, boat, _) = scenario(0.0, DVec3::new(0.0, 0.0, -20_000.0), 0.0, 0.0);
+    let mut events = Vec::new();
+    let shut: Vec<Order> = (0..3)
+        .map(|tube| Order {
+            unit: boat,
+            command: Command::Weapons(WeaponsCommand::TubeDoor { tube, open: false }),
+        })
+        .collect();
+    step(&mut state, &shut, &mut events);
+    for _ in 0..(DOOR_SECONDS as u32 + 1) * 20 {
+        step(&mut state, &[], &mut events);
+    }
+    assert!(state.weapons.doors(boat)[..3].iter().all(|&d| d == 0.0));
+    events.clear();
+    let start = state.tick.0;
+    step(
+        &mut state,
+        &[
+            tdc(boat, TdcCommand::Bearing(0.0)),
+            tdc(boat, TdcCommand::Salvo(true)),
+            tdc(boat, TdcCommand::SalvoTubes(0b0111)),
+            tdc(boat, TdcCommand::Fire),
+        ],
+        &mut events,
+    );
+    assert!(fired(&events).is_empty(), "nothing leaves a shut tube");
+    let view = state.weapons.tubes(boat);
+    assert!(
+        view[..3].iter().all(|t| t.door_open && t.door > 0.0),
+        "opening together"
+    );
+    for _ in 0..12 * 20 {
+        step(&mut state, &[], &mut events);
+    }
+    let shots: Vec<(u64, u8)> = events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::TorpedoFired { tube, .. } => Some((e.tick.0 - start, tube)),
+            _ => None,
+        })
+        .collect();
+    let door = (DOOR_SECONDS * 20.0) as u64;
+    let interval = (opensh_sim::tdc::SALVO_INTERVAL * 20.0) as u64;
+    assert_eq!(
+        shots,
+        vec![(door, 0), (door + interval, 1), (door + 2 * interval, 2)]
+    );
+    // Every door shuts after its shot.
+    for _ in 0..((EJECT_SECONDS + DOOR_SECONDS) as u64 + 1) * 20 {
+        step(&mut state, &[], &mut events);
+    }
+    assert!(state.weapons.doors(boat)[..3].iter().all(|&d| d == 0.0));
 }

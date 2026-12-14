@@ -49,11 +49,13 @@ game, all on one renderer and one sound output.
   screens observed in screenshots of the original,
   `notes/observed/ui/loading-screens.md`). Their one-bit alpha is clear everywhere,
   so the picture is drawn opaque. Progress: 20 % when the mission file is read (on a
-  worker thread), the rest by unit models loaded (one at a time, about 40 ms of loading
-  per frame, so the window stays responsive). The simulation thread starts paused and
-  runs once everything is loaded. A load error returns to the menu (logged).
-- **Direct starts** (`--mission`, `--scenario`, `--campaign`) read the scenario before the
-  window opens, then show the same loading screen for the models; Escape opens the menu.
+  worker thread), the rest by unit models uploaded (built on worker threads, uploaded about
+  40 ms per frame, so the window stays responsive; `loading.md`). The simulation thread
+  starts paused and runs once everything is loaded. A load error returns to the menu
+  (logged). A minimized window goes on loading without drawing.
+- **Direct starts** (`--mission`, `--scenario`, `--campaign`) read the scenario on a worker
+  while the renderer starts, before the window opens, then show the same loading screen for
+  the models; Escape opens the menu.
 
 `--menu-script` steps, separated by `;`: `click:<target>` (target: a decimal menu string
 id, e.g. `4` = SINGLE MISSION; `0x…` an item id; else an item name), `row:<target>:<n>`
@@ -105,24 +107,28 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   (`EffectsTracker`) and the surfaced boat its bridge watch (`Crews`).
   Headless stills: `--menu-script "click:6; row:0x0C00000A:6; shot:<file>"` (the
   `shot:` step draws the museum's model, `modes::Modes::front_image`).
-- **Career** (`screens/career.rs`, `menu.rs` `career_patrol`; flow observed in the
+- **Career** (`screens/career.rs`, `menu.rs` `career_of`/`patrol_of`; flow observed in the
   original stock game, `notes/observed/career/career.md`): CAREER → PROFILES (the profiles list, Delete profile, a new
   name, Accept; the profile names are kept in the settings file) → NEW CAREER → year and
-  flotilla (`data/Cfg/Flotilla.cfg`) → Start → the office of the new career (captain =
-  the profile's name) → the wall map → the patrol orders page (the first grid drawn from
+  flotilla (`data/Cfg/Flotilla.cfg`) → Start (the new career is made and saved at once
+  through the desk, `CareerDesk::new_career`: its boat one of the flotilla entry's names,
+  its renown with any academy bonus; without a careers folder it stays unsaved until its
+  first patrol) → the office of the new career (captain = the profile's name) → the wall map → the patrol orders page (the first grid drawn from
   the pool's first row) → Start loads the campaign (as `--campaign`) with a `PatrolStart`:
-  the 1st of the entry's month at 08:00 (ours; the starts observed in that play were at about 11:34 and 13:46),
+  the 1st of the entry's month at a time of day drawn from the career's seed
+  (`departure_minute`; observed starts at 11:34 and 13:46),
   **in harbour**: at the base's naval base unit of the campaign's land layer
   (`CareerData::berth`, `menu::start_point`; observed in that play: the boat lies at a quay in
   Wilhelmshaven), stopped, with its heading (else the base's departure point and heading),
-  its boat class, the campaign radius 200 km (*our choice*). The loading picture is `data/Menu/Loading/Map.tga`
-  when present. A new career is saved at once; the patrol then runs as a career patrol
+  its boat class and name, the campaign radius 200 km (*our choice*). The loading picture is `data/Menu/Loading/Map.tga`
+  when present. The patrol then runs as a career patrol
   (below). After the patrol the front end shows the patrol report and the office.
 - **Career office** (`screens/career.rs`): CONTINUE (shown only when a save has next
   orders) opens the newest such save, SAVED CAREER lists the saves (Load Save, Delete
   Save). In the office the wall map opens the next patrol's orders page, the desk the logs
   (the patrol history; transfer, awards, personal files, aces and career history as
-  stubs), the radio the sound and video settings, the door the main menu; the U-boat and
-  barracks pages are stubs. Saves live in
+  stubs), the radio the sound and video settings, the door the main menu, the small desk the
+  U-boat page and the filing cabinets the barracks (`ui/screens.md`, "Career pages"; both
+  work on a new career before its first patrol, as observed). Saves live in
   `careers/` next to the settings file (`OPENSH_CONFIG`, else `%APPDATA%\OpenSH`), never
   in the data; scripted runs without `OPENSH_CONFIG` use no careers folder.

@@ -29,10 +29,6 @@ pub struct Doctrine {
     /// ([`Skill::persistence`]) do the rest. Was 1 / 2 / 4 (a stock veteran crew searched
     /// 51 min in 1943).
     pub persistence: f64,
-    /// A convoy escort hunting farther than this from its station gives up once the
-    /// contact is not fresh (m). *Guess*: 6 km to 1940, 12 km 1941-42, 25 km from 1943
-    /// (support groups reinforced convoys and hunted for hours from 1943, [BOA]).
-    pub leash: f64,
     /// Share of a convoy's escorts that may hunt at once (the rest keep the screen).
     /// *Guess* (the screen mattered, [CWA]).
     pub hunters_share: f64,
@@ -61,11 +57,6 @@ impl Doctrine {
                 ..=1940 => 1.0,
                 1941 | 1942 => 1.2,
                 _ => 1.3,
-            },
-            leash: match year {
-                ..=1940 => 6_000.0,
-                1941 | 1942 => 12_000.0,
-                _ => 25_000.0,
             },
             hunters_share: if year >= 1943 { 0.5 } else { 0.34 },
             raspberry: (19420223..=19430531).contains(&date),
@@ -147,7 +138,7 @@ mod tests {
         assert_eq!((a.pattern_size, b.pattern_size), (6, 10));
         assert!(!a.coordinated && b.coordinated);
         assert!(!a.creeping && b.creeping);
-        assert!(b.persistence > a.persistence && b.leash > a.leash);
+        assert!(b.persistence > a.persistence);
         assert!(Doctrine::for_date(19421001).raspberry);
         assert!(!b.raspberry && !a.raspberry);
     }

@@ -234,8 +234,15 @@ impl EventLog {
             SimEventKind::FloodingChanged {
                 unit, compartment, ..
             } if player(*unit) => one(Report::FloodingIn(*compartment)),
-            // The boat touched the sea floor (`opensh_sim::seabed`).
-            SimEventKind::SeabedContact { unit, .. } if player(*unit) => one(Report::ShallowWaters),
+            // The boat struck the sea floor hard enough to damage her (`opensh_sim::seabed`):
+            // "We're taking damage" after the hull line, as in the original; a gentle touch
+            // says nothing (observed by an agent playing the original stock game,
+            // 2026-12-12, `notes/observed/handling/sea-floor.md`).
+            SimEventKind::SeabedContact {
+                unit,
+                damaged: true,
+                ..
+            } if player(*unit) => one(Report::TakingDamage),
             SimEventKind::MineDetonated { unit, .. } if player(*unit) => one(Report::MineHit),
             SimEventKind::NetContact { unit, .. } if player(*unit) => one(Report::NetCaught),
             SimEventKind::FloodingUncontrolled { unit } if player(*unit) => {
@@ -252,6 +259,12 @@ impl EventLog {
             }
             SimEventKind::CompartmentDestroyed { unit, compartment } if player(*unit) => {
                 one(Report::CompartmentDestroyed(*compartment))
+            }
+            SimEventKind::CompartmentDamaged { unit, compartment } if player(*unit) => {
+                one(Report::CompartmentDamaged(*compartment))
+            }
+            SimEventKind::CompartmentRepaired { unit, compartment } if player(*unit) => {
+                one(Report::CompartmentRepaired(*compartment))
             }
             SimEventKind::SystemDamaged {
                 unit,

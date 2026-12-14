@@ -87,7 +87,7 @@ pub enum ShipCategory {
     Warship,
     /// Submarines.
     Submarine,
-    /// Anything else (other or missing `UnitType`, torpedoes).
+    /// Anything else (other or missing `UnitType`, props that are no contacts, torpedoes).
     #[default]
     Other,
 }
@@ -96,6 +96,12 @@ impl UnitClass {
     /// The class's category.
     pub fn category(&self) -> ShipCategory {
         match &self.params {
+            ClassParams::Ship(p)
+            | ClassParams::Submarine(physics::SubmarineParams { ship: p, .. })
+                if !p.contact =>
+            {
+                ShipCategory::Other
+            }
             ClassParams::Submarine(_) => ShipCategory::Submarine,
             ClassParams::Ship(p) if p.is_merchant() => ShipCategory::Merchant,
             ClassParams::Ship(p) if p.is_warship() => ShipCategory::Warship,
@@ -212,6 +218,11 @@ pub struct SimState {
     /// Origin of the mission frame (map position of the frame's 0), set by the mission
     /// loader; used to place groups added later (`mission::spawn_group`).
     pub mission_origin: Option<opensh_core::coords::WorldPos>,
+    /// The course a mission file lays for the player's boat: its waypoints in world
+    /// coordinates, in order (the navigation map shows it at the start, observed; the boat
+    /// does not follow it until ordered). Set by the mission loader, not saved (the map's
+    /// plotted course is).
+    pub player_course: Vec<glam::DVec3>,
     /// Collision avoidance memory of the AI units (`avoid`).
     pub avoid: crate::avoid::AvoidState,
     /// Merchants ramming a surfaced boat (`ram`).

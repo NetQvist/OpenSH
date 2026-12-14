@@ -10,14 +10,17 @@
 //!   [`InteriorState`], tilts the room with the hull, turns glows to the camera and returns
 //!   the camera, lighting and lamps of the frame. [`InteriorCamera`] is the look-around
 //!   from the room's fixed eye points. Crew figures stand at the room's sockets
-//!   ([`InteriorView::with_crew`], their state graphs driven by [`InteriorView::set_crew_cues`],
-//!   bodies and faces written by [`InteriorView::flush_crew`]; hidden from their own
-//!   station's camera).
+//!   ([`InteriorView::with_crew`]; the game's cues and the hull recorded every frame by
+//!   [`InteriorView::record`], shown or not, and the crew and the hanging items brought up
+//!   to the game's time only when the room is drawn, `opensh_assets::crew::CrewTimeline`;
+//!   never from the camera; bodies and faces written by [`InteriorView::flush_crew`];
+//!   hidden from their own station's camera, the only thing the camera decides about
+//!   them).
 //!
 //! Like `import`, this is the only place besides `import` that knows asset types.
 
 use glam::{Mat4, Quat, Vec3};
-use opensh_assets::crew::{CrewCues, CrewFigure, CrewSet};
+use opensh_assets::crew::{CrewCues, CrewFigure, CrewSet, CrewTimeline, CrewWork};
 use opensh_assets::interior::{Eye, HullAttitude, Interior, InteriorPose, InteriorState};
 
 use crate::camera::Camera;
@@ -287,8 +290,9 @@ pub struct InteriorInput<'a> {
     pub camera: &'a InteriorCamera,
     /// Night lighting (the room's night colour: red in stock).
     pub night: bool,
-    /// Seconds since the previous frame (pendulums).
-    pub dt: f32,
+    /// Game time (seconds): the crew and the hanging items are shown as the game has them
+    /// then.
+    pub time: f64,
     /// Light level multiplier (1 = normal; see `Interior::flicker_level` for damage
     /// flicker).
     pub light_level: f32,
@@ -342,9 +346,9 @@ pub struct InteriorView {
     /// Crew figures at the room's sockets ([`InteriorView::with_crew`]).
     crew: CrewSet,
     crew_instances: CrewInstances,
-    /// Running time of the crew's clips (seconds of `prepare`'s `dt`).
-    crew_time: f64,
-    /// What the crew reacts to ([`InteriorView::set_crew_cues`]).
+    /// The game's cues for the crew, recorded every frame ([`InteriorView::record`]).
+    timeline: CrewTimeline,
+    /// The latest cues (the faces: who speaks, moods).
     crew_cues: CrewCues,
     /// The lamps' glow sprites: (instance index, lamp index).
     halos: Vec<(usize, usize)>,
@@ -361,7 +365,7 @@ impl InteriorView {
     /// (`opensh_assets::crew::CrewKit::crew_for` on the room's model). After the upload,
     /// pass the uploaded scene to [`InteriorView::bind_crew`]. A figure is hidden from the
     /// cameras the room's `HideObj` lists give its socket (the player's own station).
-    pub fn with_crew(interior: Interior, crew: CrewSet) -> (Self, SceneDesc) {
+    pub fn with_crew(mut interior: Interior, crew: CrewSet) -> (Self, SceneDesc) {
         let mut importer = SceneImporter::new();
         let instances = importer.add_model(&interior.model, Mat4::IDENTITY);
         let first_crew_material = importer.material_count();
@@ -380,6 +384,13 @@ impl InteriorView {
         let mut scene = importer.finish();
         light_crew_like_room(&mut scene, first_crew_material, &interior_light);
         let halos = add_halos(&mut scene, interior.lamps.len());
+        // The room's images went into `scene` (for the GPU); nothing reads the decoded
+        // copies afterwards, so the room does not keep them (`documentation/architecture.md`,
+        // "Memory").
+        for m in &mut interior.model.materials {
+            m.base_texture = None;
+            m.light_map = None;
+        }
         (
             InteriorView {
                 interior,
@@ -389,7 +400,7 @@ impl InteriorView {
                 look: InteriorLook::default(),
                 crew,
                 crew_instances,
-                crew_time: 0.0,
+                timeline: CrewTimeline::default(),
                 crew_cues: CrewCues::default(),
                 halos,
             },
@@ -412,10 +423,22 @@ impl InteriorView {
         self.crew_instances.bind(&uploaded.meshes);
     }
 
-    /// Sets what the crew reacts to from the next `prepare` on (the boat's state, orders,
-    /// shocks, who speaks; events in it are seen once).
-    pub fn set_crew_cues(&mut self, cues: CrewCues) {
-        self.crew_cues = cues;
+    /// Records the game at game time `time`, every frame whether the room is shown or
+    /// not: what the crew reacts to (the boat's state, orders, shocks, who speaks, the
+    /// living men; events are recorded once) and the hull's attitude. Cheap: no animation;
+    /// [`InteriorView::prepare`] brings the room up to the game's time when it is drawn.
+    pub fn record(&mut self, time: f64, cues: &CrewCues, hull: HullAttitude) {
+        self.pose.record_hull(time, hull);
+        if !self.crew.figures.is_empty() {
+            let wanted = self.crew.manned(cues);
+            self.timeline.record(time, cues, &wanted);
+            self.crew_cues = cues.clone();
+        }
+    }
+
+    /// Animation work done so far: the crew's ticks and poses, the pendulum steps.
+    pub fn work(&self) -> (CrewWork, u64) {
+        (self.timeline.work(), self.pose.pendulum_steps())
     }
 
     /// Writes the crew's posed bodies and faces into their meshes (after `prepare`, before
@@ -430,11 +453,6 @@ impl InteriorView {
         self.crew.take_phrases()
     }
 
-    /// Sets the crew's running time (seconds; `prepare` advances it by `dt`).
-    pub fn set_crew_time(&mut self, seconds: f64) {
-        self.crew_time = seconds;
-    }
-
     /// The eye of a camera, falling back to the first.
     fn eye(&self, camera: &InteriorCamera) -> Option<&Eye> {
         self.interior
@@ -443,15 +461,11 @@ impl InteriorView {
             .or(self.interior.eyes.first())
     }
 
-    /// Room → world: the hull's tilt about the eye.
-    fn room_to_world(&self, camera: &InteriorCamera, hull: HullAttitude) -> Mat4 {
-        let pivot = camera
-            .position
-            .or_else(|| self.eye(camera).map(Eye::position))
-            .unwrap_or(Vec3::ZERO);
-        Mat4::from_translation(pivot)
-            * Mat4::from_quat(hull.rotation())
-            * Mat4::from_translation(-pivot)
+    /// Room → world: the hull's tilt about the room's origin. A fixed pivot, not the eye:
+    /// the room and its crew stand where the hull puts them wherever the camera is (the
+    /// eye rides along, [`Self::camera`]).
+    fn room_to_world(hull: HullAttitude) -> Mat4 {
+        Mat4::from_quat(hull.rotation())
     }
 
     /// The camera for an eye and look direction, the hull tilted by `hull`.
@@ -473,7 +487,7 @@ impl InteriorView {
             .zoom
             .clamp(InteriorCamera::MIN_ZOOM, InteriorCamera::MAX_ZOOM);
         Camera {
-            position,
+            position: Self::room_to_world(hull).transform_point3(position),
             rotation: (follow * look).normalize(),
             fov_y: 2.0 * ((fov_y * 0.5).tan() / zoom).atan(),
             near: self.look.near,
@@ -488,14 +502,15 @@ impl InteriorView {
         input: &InteriorInput<'_>,
         instances: &mut [DrawInstance],
     ) -> PreparedInterior {
-        self.pose
-            .update(&self.interior, input.state, input.hull, input.dt);
-        let world = self.room_to_world(input.camera, input.hull);
+        self.pose.record_hull(input.time, input.hull);
+        self.pose.update(&self.interior, input.state, input.time);
+        self.catch_up_crew(input.time);
+        let world = Self::room_to_world(input.hull);
         let camera = self.camera(input.camera, input.hull);
         self.instances.world = world;
         self.instances
             .update(self.pose.part_transforms(&self.interior.model), instances);
-        self.pose_crew(input, world, &camera, instances);
+        self.place_crew(input.camera, world, instances);
         // Glows turn their face to the eye.
         let parts = self.pose.world();
         for &(p, normal) in &self.billboards {
@@ -560,48 +575,31 @@ impl InteriorView {
         }
     }
 
-    /// Poses the crew figures at their sockets (room → `world`), hiding those whose socket
-    /// the eye's camera hides.
-    fn pose_crew(
-        &mut self,
-        input: &InteriorInput<'_>,
-        world: Mat4,
-        eye: &Camera,
-        instances: &mut [DrawInstance],
-    ) {
+    /// Brings the crew up to game time `time` from the recorded cues and poses it there
+    /// (only for a room drawn).
+    fn catch_up_crew(&mut self, time: f64) {
         if self.crew.figures.is_empty() {
             return;
         }
-        if input.dt.is_finite() {
-            self.crew_time += f64::from(input.dt.max(0.0));
+        let nodes = self.pose.world();
+        let seat = |f: &CrewFigure| nodes.get(f.node).map(|m| m.w_axis.truncate());
+        self.timeline
+            .catch_up(&mut self.crew, time, seat, None, |_| None);
+        self.timeline.pose(&mut self.crew, time, &self.crew_cues);
+    }
+
+    /// Places the crew figures, posed by [`Self::catch_up_crew`], at their sockets (room →
+    /// `world`), hiding those whose socket the eye's camera hides. Pure rendering: the
+    /// camera decides only which figures are drawn, never a pose or a place.
+    fn place_crew(&mut self, camera: &InteriorCamera, world: Mat4, instances: &mut [DrawInstance]) {
+        if self.crew.figures.is_empty() {
+            return;
         }
-        // The men the crew page has in the room walk to and from their seats.
         let nodes = self.pose.world();
         let seat = |f: &CrewFigure| nodes.get(f.node).copied().unwrap_or(Mat4::IDENTITY);
-        let manned = self.crew.manned(&self.crew_cues);
-        self.crew.walk(
-            f64::from(input.dt),
-            &manned,
-            |f| Some(seat(f).w_axis.truncate()),
-            None,
-        );
-        // `Camera on`: the eye looks at the man from close by; his eyes follow it.
-        for f in &mut self.crew.figures {
-            let at_seat = seat(f);
-            let p = at_seat.w_axis.truncate();
-            let socket = world * Mat4::from_translation(f.walk.position(p) - p) * at_seat;
-            let at = socket.transform_point3(opensh_assets::crew::figure_centre(f));
-            f.runner.camera = f.walk.shown() && watched(eye, at);
-            f.eye_target = Some(socket.inverse().transform_point3(eye.position));
-        }
-        self.crew.update(self.crew_time, &self.crew_cues, |_| None);
-        // Orders and shocks are events: seen by one update only.
-        self.crew_cues.orders.clear();
-        self.crew_cues.shock = None;
-        self.crew_cues.collision = false;
         // The free camera is no one's seat: nobody is hidden from it.
-        let camera = (!input.camera.is_free())
-            .then(|| self.eye(input.camera).map(|e| e.camera))
+        let camera = (!camera.is_free())
+            .then(|| self.eye(camera).map(|e| e.camera))
             .flatten();
         let hidden = &self.interior.hidden;
         let place = |f: &CrewFigure| {
@@ -611,7 +609,7 @@ impl InteriorView {
                     .any(|(n, cams)| *n == f.node && camera.is_some_and(|c| cams.contains(&c)));
             let at_seat = seat(f);
             let p = at_seat.w_axis.truncate();
-            (!hide).then(|| world * Mat4::from_translation(f.walk.position(p) - p) * at_seat)
+            (!hide).then(|| world * Mat4::from_translation(f.position(p) - p) * at_seat)
         };
         self.crew_instances.update(&self.crew, place, instances);
     }
@@ -776,36 +774,10 @@ fn add_halos(scene: &mut SceneDesc, lamps: usize) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// Distance within which a man notices the player's eye on him (metres; *guess*).
-pub const CAMERA_NOTICE_RANGE: f32 = 3.5;
-/// Half-angle of the eye's look that counts as on him (degrees; *guess*).
-pub const CAMERA_NOTICE_DEGREES: f32 = 15.0;
-
-/// Whether the eye `eye` looks at a man standing at `at` (`Camera on` of the crew's
-/// graphs): close enough and near the centre of the view.
-pub fn watched(eye: &Camera, at: Vec3) -> bool {
-    let to = at - eye.position;
-    let d = to.length();
-    if !(1e-3..=CAMERA_NOTICE_RANGE).contains(&d) {
-        return false;
-    }
-    eye.forward().dot(to / d) >= CAMERA_NOTICE_DEGREES.to_radians().cos()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use glam::Vec2;
-
-    #[test]
-    fn the_eye_on_a_man() {
-        let eye = Camera::look_at(Vec3::ZERO, Vec3::NEG_Z, 1.0, 0.1, 100.0);
-        assert!(watched(&eye, Vec3::new(0.0, 0.2, -2.0)));
-        // Too far, beside the view, behind.
-        assert!(!watched(&eye, Vec3::new(0.0, 0.0, -5.0)));
-        assert!(!watched(&eye, Vec3::new(1.5, 0.0, -2.0)));
-        assert!(!watched(&eye, Vec3::new(0.0, 0.0, 2.0)));
-    }
 
     fn eye(yaw: Option<Vec2>, pitch: Option<Vec2>) -> Eye {
         Eye {
@@ -821,6 +793,225 @@ mod tests {
             pitch_limits: pitch,
             links: Vec::new(),
         }
+    }
+
+    /// A room with two men (one at a seat the eye's camera hides, `HideObj`; both play an
+    /// idle loop that an order interrupts) and a hanging item.
+    fn crewed_room() -> (InteriorView, Vec<DrawInstance>) {
+        use opensh_assets::crew::sample;
+        use opensh_assets::interior::{Pendulum, Room, RoomLight};
+        use opensh_assets::{Model, ModelNode};
+        let node = |name: &str, at: Vec3| ModelNode {
+            name: name.into(),
+            parent: Some(0),
+            local: Mat4::from_translation(at),
+        };
+        let model = Model {
+            nodes: vec![
+                ModelNode {
+                    name: "root".into(),
+                    parent: None,
+                    local: Mat4::IDENTITY,
+                },
+                node("DMY_Soclu1", Vec3::new(0.5, 0.0, -1.0)),
+                node("DMY_Soclu2", Vec3::new(-1.5, 0.0, -3.0)),
+                node("lamp", Vec3::new(0.0, 2.0, -2.0)),
+            ],
+            ..Model::default()
+        };
+        let interior = Interior {
+            boat: "7".into(),
+            room: Room::Command,
+            model,
+            origin: Vec3::ZERO,
+            eyes: vec![eye(None, None)],
+            dials: Vec::new(),
+            pendulums: vec![Pendulum {
+                node: 3,
+                length_m: 0.4,
+            }],
+            lamps: Vec::new(),
+            billboards: Vec::new(),
+            light: RoomLight::default(),
+            fog: None,
+            flicker: Vec::new(),
+            hidden: vec![(1, vec![3])],
+            free_camera: None,
+        };
+        let figures = (1..=2)
+            .map(|n| {
+                let mut f = sample::figure(None, false);
+                (f.socket, f.node) = (n - 1, n);
+                f
+            })
+            .collect();
+        let (view, scene) = InteriorView::with_crew(interior, CrewSet { figures });
+        let mut meshes = crate::handle::Slots::<crate::MeshKind, ()>::default();
+        let mut materials = crate::handle::Slots::<crate::MaterialKind, ()>::default();
+        let instances = scene
+            .instances
+            .iter()
+            .map(|_| DrawInstance {
+                mesh: meshes.insert(()),
+                material: materials.insert(()),
+                transform: Mat4::IDENTITY,
+            })
+            .collect();
+        (view, instances)
+    }
+
+    /// Frame `i` of a run: game time, the cues (the alarm from 4 s, an order at 6.4 s) and
+    /// the hull rolling.
+    fn game_at(i: usize) -> (f64, CrewCues, HullAttitude) {
+        let time = 100.0 + i as f64 / 60.0;
+        let mut cues = CrewCues::default();
+        if i == 386 {
+            cues.orders.push(opensh_assets::crew::CrewOrder {
+                name: "CrashDive".into(),
+                group: "AnyManeuver",
+                value: None,
+            });
+        }
+        if i >= 240 {
+            cues.state = opensh_assets::crew::BoatState::Prey;
+        }
+        let hull = HullAttitude {
+            roll: 0.15 * (time as f32 * 0.7).sin(),
+            pitch: -0.05,
+        };
+        (time, cues, hull)
+    }
+
+    /// Runs a room for `frames` frames of the game; `shown(i)` gives the camera that draws
+    /// frame `i` (`None`: the room is not shown). Returns the room and its instances.
+    fn run_room(
+        frames: usize,
+        shown: &dyn Fn(usize) -> Option<InteriorCamera>,
+    ) -> (InteriorView, Vec<DrawInstance>) {
+        let (mut view, mut instances) = crewed_room();
+        let state = InteriorState::default();
+        for i in 0..frames {
+            let (time, cues, hull) = game_at(i);
+            view.record(time, &cues, hull);
+            if let Some(c) = shown(i) {
+                let input = InteriorInput {
+                    state: &state,
+                    hull,
+                    camera: &c,
+                    night: false,
+                    time,
+                    light_level: 1.0,
+                };
+                view.prepare(&input, &mut instances);
+            }
+        }
+        (view, instances)
+    }
+
+    /// The crew and the hanging items are a function of the game, never of the camera:
+    /// at the same game time a room shows every man in the same clip and pose at the same
+    /// place, and the hanging item at the same swing, whether it was drawn all along (from
+    /// a camera at rest, turned and zoomed, looking around every frame, or the free
+    /// camera), entered and left before, or never drawn until then. The camera only hides
+    /// the man at its own seat.
+    #[test]
+    fn crew_poses_and_places_do_not_follow_the_camera() {
+        const FRAMES: usize = 400;
+        let at_rest = |_| Some(InteriorCamera::new(0));
+        let turned = |_| {
+            let mut c = InteriorCamera::new(0);
+            (c.yaw, c.pitch, c.zoom) = (0.7, -0.3, 3.0);
+            Some(c)
+        };
+        let looking = |i: usize| {
+            let mut c = InteriorCamera::new(0);
+            c.yaw = (i as f32 * 0.1).sin();
+            Some(c)
+        };
+        let free = |_| {
+            Some(InteriorCamera::free(
+                0,
+                Vec3::new(0.5, 1.5, 0.3),
+                Vec3::NEG_Z,
+            ))
+        };
+        let in_and_out = |i: usize| (i < 100 || i + 1 == FRAMES).then(|| InteriorCamera::new(0));
+        let never = |i: usize| (i + 1 == FRAMES).then(|| InteriorCamera::new(0));
+        let runs: Vec<(InteriorView, Vec<DrawInstance>)> = [
+            &at_rest as &dyn Fn(usize) -> Option<InteriorCamera>,
+            &turned,
+            &looking,
+            &free,
+            &in_and_out,
+            &never,
+        ]
+        .iter()
+        .map(|shown| run_room(FRAMES, *shown))
+        .collect();
+        type Shown = (Vec<(Option<String>, Vec<Mat4>)>, Mat4);
+        let shown_state = |v: &InteriorView| -> Shown {
+            let men = v
+                .crew()
+                .figures
+                .iter()
+                .map(|f| {
+                    (
+                        f.playing().map(str::to_string),
+                        f.part_transforms().collect(),
+                    )
+                })
+                .collect();
+            (men, v.pose.world()[3])
+        };
+        let (first, placed) = &runs[0];
+        let poses = shown_state(first);
+        assert_eq!(
+            poses.0[0].0.as_deref(),
+            Some("dive"),
+            "the order reached the men"
+        );
+        assert!(
+            first.crew().figures[0].fading().is_some(),
+            "a cross-fade is shown"
+        );
+        assert!(
+            !poses
+                .1
+                .abs_diff_eq(Mat4::from_translation(Vec3::new(0.0, 2.0, -2.0)), 1e-3)
+        );
+        let shown = |m: &Mat4| m.x_axis.length() > 1e-6;
+        for (k, (v, i)) in runs.iter().enumerate().skip(1) {
+            assert_eq!(
+                shown_state(v),
+                poses,
+                "run {k}: the men's clips and poses, the swing"
+            );
+            for (a, b) in placed.iter().zip(i) {
+                if shown(&a.transform) && shown(&b.transform) {
+                    assert!(
+                        a.transform.abs_diff_eq(b.transform, 1e-5),
+                        "run {k}: a man or the hanging item moved with the camera"
+                    );
+                }
+            }
+        }
+        // Only the eye's own seat is hidden, and only from the eye: the free camera shows
+        // both men.
+        let hidden = |i: &[DrawInstance]| i.iter().filter(|d| !shown(&d.transform)).count();
+        assert!(hidden(placed) > hidden(&runs[3].1));
+    }
+
+    /// A room not shown does no animation work: no crew ticks or poses, no pendulum steps;
+    /// shown once, it catches up.
+    #[test]
+    fn a_room_not_shown_does_no_animation_work() {
+        let (view, _) = run_room(300, &|_| None);
+        let (crew, steps) = view.work();
+        assert_eq!((crew.ticks, crew.poses, steps), (0, 0, 0));
+        let (view, _) = run_room(300, &|i| (i == 299).then(|| InteriorCamera::new(0)));
+        let (crew, steps) = view.work();
+        assert_eq!(crew.poses, 1);
+        assert!(crew.ticks >= 49 && steps > 0, "{crew:?} {steps}");
     }
 
     #[test]

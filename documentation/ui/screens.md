@@ -41,8 +41,9 @@ Scripted input: `item_by_text`, `item_named`, `item_rect`, `click_item`, `click_
 runs, EXIT asks "Quit game?"), `SingleMissionMenu` → `SingleMissions` (mission list from
 `data/SingleMissions/<language>/*/*.mis` with title and briefing, boat list = the player
 class from its configuration year to the mission year (ours), "Realism N%", Start) →
-`Realism` (17 switches, presets after "Are you sure?", percentage, descriptions on
-hover, Accept), `Options` (three language selectors) → `Video` (check boxes, particle
+`Realism` (17 switches, presets applied at once, percentage, descriptions on hover,
+Accept after "Are you sure?" (Yes keeps the switches and leaves); observed; ticked labels
+keep the normal colour, only the tick shows the check), `Options` (three language selectors) → `Video` (check boxes, particle
 slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB) / `Controls` / `Graphics`, `Credits`
 (blank), `Stub` page for multiplayer.
 
@@ -64,7 +65,8 @@ English (the data has no strings for them). The rows come from `FrontEndData::ke
 (`controls::{add_list_page, enter_list_page}`: the list, status line and button copies)
 with one row per setting ("label:  value", `graphics::Row`): window mode, resolution,
 vertical sync, frame rate limit, render scale, brightness (gamma), anti-aliasing, texture
-filtering, shadows, bloom, field of view. "Previous" and "Next" step the selected row
+filtering, shadows, bloom, field of view, sharpening, interface scaling, crisp text,
+surface detail. "Previous" and "Next" step the selected row
 within what the display and GPU offer (`DisplayCaps` in `FrontEndData::display`, filled by
 the window: the monitor's resolutions, the MSAA counts, adaptive vsync), stopping at the
 ends; Defaults (OpenSH's); Apply changes emits `SettingsChanged` (keys:
@@ -142,30 +144,47 @@ there are no starts and no saved careers.
 (`DockyardView`, `BarracksView`, `LogsView`; answers as `Said`: the data's menu string or
 text) and carries out BUY, the barracks orders and TRANSFER, writing the save. Stills:
 `tools/local/game/career/` (`--menu-script`, the save of the `real_refit` test).
-- `Dockyard` (`Page Uboat`): the six tab radios (`Uboats`, `ConningT`, `Weapons`,
-  `Torpedoes`, `Equip`, `Specials`, header strings 72..77 in `RdType`), the categories in
-  `List`, the items in `ListWeapons`, the selected item's sheet in `RdScroll` (name,
-  price, available from, days in the yard, the refusal), renown in `Renown` (string 1911),
-  the boat picture `Uboat` by type; Confirm (`Validate`) buys, a refusal opens a message
-  box with its text (48 Not enough renown!, 1780, 1967, ...).
-- `BarracksPage` (`Page barracks`): the compartment pictures are the crew page's binding
-  (`hud::pages::Crew::show` in base: the base's items stay) over a crew model of the
-  career's men (`BarracksView::berths`: the boat type's compartments, their places and
-  men); officers in the portrait seats wear a face of the data (`Off0<a><b>_0` strips,
+- `Dockyard` (`Page Uboat`): the info box `Desc` (captain, rank, renown `%.2f`), the date
+  in `Info`, the boat line in `Nume` (`U-2 TypeIIA`), the six tab radios (`Uboats`,
+  `ConningT`, `Weapons`, `Torpedoes`, `Equip`, `Specials`), the boat picture `Uboat` by
+  type with the fitted conning tower over it (`ConningT`: `[CT]` of
+  `Menu/cfg/game/conning_barracks_<tower>.cfg`; the guns of that file are not drawn yet).
+  On the U-boat tab `List` shows the boats the player has or can buy (observed: only the
+  flotilla's boat), the own boat chosen; the header `RdType` `Type<version>` with the small
+  picture `RdPict` (`Typ<n>_2`), the data sheet in `RdScroll` (the menu string from 850
+  whose second alternative is `Type <version>`). Other tabs: the categories in `List`, the
+  items in `ListWeapons`, the sheet (name, available from, days in the yard). `Renown`
+  (string 1911) shows the chosen item's price (0 for what is fitted, *ours*); Confirm
+  (`Validate`) shows only with something to buy and buys, a refusal opens a message box
+  with its text (48 Not enough renown!, 1780, 1967, ...); `Close` is hidden (observed).
+- `BarracksPage` (`Page barracks` in base): the backdrop `0x…0415` value 1 (`Baracs`; 2,
+  `Baracs01`, in the awards mode, Likely); the page's items of its use at sea hidden (the
+  damage-control team's box, Validate, the hammer, the repair silhouette, hull integrity,
+  "assigned to", the damage overlays, Confirm); the header at the top left: the boat line
+  (string 80 `%s %s%s`: name, `Type`, version), OFFICERS / PETTYOFFICERS / SAILORS (the
+  `TOTAL CREW` text) over the three bars `0x…0900..0902` with `aboard/maximum` (the `Min
+  Max Crt` text moved beside them); the date in `Info`; renown under CURRENT RENOWN with
+  string 86 (`%.02f`, observed `500.00`). The compartment pictures are the crew page's
+  binding (`hud::pages::Crew::show` in base) over a crew model of the career's men
+  (`BarracksView::berths` without the damage-control team): petty officers and officers in
+  the brown figure, only officers in the portrait seats (the data's `Off0<a><b>_0` strips,
   `portrait_strip`: cell 0, +1 lit, 2 wounded). A man is dragged to another compartment
-  (`Screen::pointer`: the screen takes the press on a figure or seat; dropped on a box:
-  `CrewOrder::Assign`, his compartment at the next patrol; refused with the data's string
-  when full); a click on him selects him. The group radios (strings 82..84), the bottom
-  list (three scroll texts: names, ranks, values; recruits marked `+`, men ashore `-`; a
-  click moves to the next man, *ours*), the man's file in the six lines under it (the
-  data's `Experience:` 1951, `Patrols:` 233, `Was wounded on last patrol` 1766), renown,
-  Enlist, Dismiss. Awards opens the awards mode (Escape or Awards again closes it): the
-  tabs Promotions / Medals / Qualifications (radios 1750..1752) over the list; the medal
+  (`Screen::pointer`; dropped on a box: `CrewOrder::Assign`, his compartment at the next
+  patrol; refused with the data's string when full); a click on him chooses him. The group
+  radios (strings 82..84) choose the CREWMAN IN BASE list: the men ashore and the recruits
+  of the group, three rows at a time (`0x…B001..B006` name and rank, the rank board, a
+  sailor's figure or an officer's face, up to three qualification badges, the value moved
+  under RENOWN VALUE from the awards mode's count texts, *ours*), the scroll buttons move
+  it; a click on a row chooses the man. The chosen man's file at the right (name, rank,
+  experience, patrols, value, qualifications, the wounded line; empty with nobody chosen,
+  observed); Enlist works on a chosen recruit, Dismiss on a chosen man, both greyed
+  otherwise. Awards opens the awards mode (Escape or Awards again closes it): the tabs
+  Promotions / Medals / Qualifications (radios 1750..1752) with their pictures; the medal
   choices (strings 330..337, the desk's `MedalView::choice`; the wound badge 338 is not
   given) with the number to give beside each, the qualification choices (365..373), the
-  promotions to give beside the tabs; a click on a man (his figure, or the selected man's
-  file) gives the chosen one (`CrewOrder::Promote`, `Award`, `Qualify`; refusals with the
-  data's strings, 1761 when no medal is chosen).
+  promotions to give beside the tabs; a click on a man's figure (or the chosen man's
+  name in his file) gives the chosen one (`CrewOrder::Promote`, `Award`, `Qualify`;
+  refusals with the data's strings, 1761 when no medal is chosen).
 - `LogPageScreen`: career history (`Page_CareerHist` `History`: the captain's log as
   `LogLine`s: the date in the data's style and `Word`s, menu strings with their
   arguments), awards (`Page_Awards` `M1..M6` shown for the decorations held), aces

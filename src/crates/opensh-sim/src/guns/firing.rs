@@ -77,6 +77,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 let v = unit_random(state.seed, tick, id, Stream::GunLayY.salt() + mi as u64);
                 let range = horizontal(tb.position - body.position);
                 m.bias = normal(u, v) * RANGE_ESTIMATE_ERROR * range;
+                m.ranged = 0;
             }
             m.train = relative;
             if tick.0 < m.laid_at.0 {
@@ -470,12 +471,19 @@ fn lay_round(state: &mut SimState, r: &Round) -> Option<Laid> {
         sigma.lateral *= AIRCRAFT_GUN_SPREAD;
         sigma.along *= AIRCRAFT_GUN_SPREAD;
     }
+    // An AI surface gun still finding the range of this target lays wider
+    // ([`ranging_factor`]); light flak walks its tracer on within a burst.
+    let ranging = if gun.role == GunRole::Surface {
+        ranging_factor(state.guns.rows[i].mounts[mi].ranged)
+    } else {
+        1.0
+    };
     let lateral = match ai_class {
         // A bearing error up to the data's angle (uniform), scaled by the crew's
-        // rating, plus the sea's share of the dispersion.
+        // rating and the ranging, plus the sea's share of the dispersion.
         Some(c) => {
             let skill = crate::asw::crew_skill(state, id);
-            let angle = (c.max_error_deg * skill_error_factor(skill)).to_radians();
+            let angle = (c.max_error_deg * skill_error_factor(skill) * ranging).to_radians();
             (2.0 * ai_draws[0] - 1.0) * angle.tan() * range
                 + normal(rnd(2), rnd(3)) * range * ballistics::SEA_ANGULAR_SIGMA * sea.max(0.0)
         }
@@ -523,6 +531,7 @@ fn lay_round(state: &mut SimState, r: &Round) -> Option<Laid> {
                 + along * traj.descent.tan()
                 + normal(rnd(4), rnd(5)) * AI_ELEVATION_ERROR * skill_error_factor(skill)
                     / skill_error_factor(DEFAULT_SKILL)
+                    * ranging
                     * range
         }
         _ => AIM_HEIGHT + along * traj.descent.tan(),
@@ -644,6 +653,7 @@ pub(super) fn after_round(m: &mut Mount, pause: f64, disabled: bool) {
     m.volley_left = m.volley_left.saturating_sub(1);
     if m.in_clip == 0 || m.volley_left == 0 {
         m.volleys = m.volleys.wrapping_add(1);
+        m.ranged = m.ranged.saturating_add(1);
     }
     if m.in_clip == 0 {
         reload_mount(m, disabled, pause);

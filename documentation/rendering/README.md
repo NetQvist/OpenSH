@@ -34,5 +34,6 @@ bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compos
 | `gpu.md` | Backends and adapters, GPU memory, GPU timing. | choosing backends or measuring GPU cost. |
 | `screenshots.md` | Headless screenshots and their command lines. | making a render image from the command line. |
 | `ui-backend.md` | The 2D interface drawn by the renderer. | changing how UI draw lists reach the GPU. |
+| `ui-scaling.md` | Low-resolution art on large screens: the interface's filters, crisp text, sharpening, surface detail, texture filtering; measurements; the upscaled-cache and ML proposal; credits. | changing how 2D art or textures are magnified. |
 | `tests.md` | Rendering tests. | adding or running renderer tests. |
 | `adr-0009-path.md` | Path to ADR 0009 (modern renderer). | planning renderer milestones. |

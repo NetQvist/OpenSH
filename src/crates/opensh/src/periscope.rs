@@ -354,15 +354,21 @@ pub fn blind_reason(view: &View, snap: &Snapshot) -> Option<&'static str> {
 }
 
 /// A raised periscope whose head is under the water (the boat too deep for it, or a wave
-/// over it): the optic is not dark, it shows the water from the head's real height (the
-/// renderer's under-water look), with this note. *Open value*: the original's view of a
-/// head under water is not observed (`documentation/open-values.md`).
+/// over it: the simulation's `PeriscopeView::washed`, the water as drawn): the optic is not
+/// dark, it shows the water from the head's real height (the renderer's under-water look),
+/// with this note. *Open value*: the original's view of a head under water is not
+/// observed (`documentation/open-values.md`).
 pub fn awash_note(view: &View, snap: &Snapshot) -> Option<&'static str> {
     let p = snap.player.as_ref()?;
     let boat = snap.units.get(p.id.index())?;
+    let washed = match view.mode {
+        ViewMode::Periscope => p.periscopes[0].washed,
+        ViewMode::ObsPeriscope => p.periscopes[1].washed,
+        _ => false,
+    };
     (view.mode.periscope()
         && blind_reason(view, snap).is_none()
-        && boat.position.y + view.periscope_height < 0.0)
+        && (washed || boat.position.y + view.periscope_height < 0.0))
         .then_some("periscope head under water")
 }
 

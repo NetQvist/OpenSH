@@ -3,11 +3,12 @@
 //! (length / beam, tonnage / speed, draught / mast). Identifying a ship ("tick" on its page)
 //! writes its mast height onto the notepad for the stadimeter.
 //!
-//! Pages come from the data's ship units (`opensh_sim::data::UnitCatalog`, class figures
-//! from `ShipParams`); the silhouette is the unit folder's `<folder>_sil.tga`, decoded through
-//! `opensh_assets::TextureLibrary` when a page is first shown. Merchants first, then the
-//! other classes, each by class id. Display names and nationalities are not available to
-//! the game yet (the pages show the class id).
+//! Pages: the Sea units with a silhouette, in the order of `opensh_ui::recognition::load_book`
+//! (merchants first, then by `UnitType` and class id); props without one (buoys, icebergs,
+//! barriers) get no page and are no contacts either (`ShipParams::contact`). Class figures
+//! from `ShipParams`; the silhouette is the unit folder's `<folder>_sil.tga`, decoded through
+//! `opensh_assets::TextureLibrary` when a page is first shown. Display names and
+//! nationalities are not available to the game yet (the pages show the class id).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use std::sync::Arc;
 use opensh_assets::{TextureAsset, TextureLibrary};
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
 use opensh_sim::data::{self, UnitCatalog};
-use opensh_sim::state::{ClassParams, UnitKind};
+use opensh_sim::state::ClassParams;
 use opensh_vfs::Vfs;
 
 use crate::session::MS_TO_KNOTS;
@@ -70,15 +71,17 @@ pub fn estimated_mast(length: f64) -> f64 {
 }
 
 impl RecognitionBook {
-    /// Builds the pages from every ship unit of the data (classes that fail to load are
+    /// Builds the pages of the data's recognition manual: the classes and order of
+    /// `opensh_ui::recognition::load_book` (Sea units with a silhouette; buoys, icebergs and
+    /// other props have none), figures from the class data (classes that fail to load are
     /// skipped with a debug log).
     pub fn load(vfs: &Vfs) -> Self {
         let start = std::time::Instant::now();
         let catalog = UnitCatalog::build(vfs);
-        let mut pages: Vec<ShipPage> = catalog
-            .entries()
+        let pages: Vec<ShipPage> = opensh_ui::recognition::load_book(vfs, "en")
             .iter()
-            .filter(|e| e.kind == UnitKind::Ship)
+            .filter_map(|b| catalog.find(&b.class))
+            .filter(|e| e.in_recognition_manual(vfs))
             .filter_map(|e| {
                 let class = data::load_entry(vfs, e)
                     .map_err(|err| tracing::debug!("recognition: {}: {err}", e.class_name))
@@ -89,7 +92,6 @@ impl RecognitionBook {
                 if p.unit_type < 0 {
                     return None;
                 }
-                let stem = e.cfg.rsplit_once('.').map_or(e.cfg.as_str(), |(s, _)| s);
                 Some(ShipPage {
                     class: e.class_name.clone(),
                     merchant: p.is_merchant(),
@@ -100,12 +102,11 @@ impl RecognitionBook {
                     mast_estimated: p.mast.is_none(),
                     tonnage: p.mass / 1000.0,
                     max_speed: p.max_speed(),
-                    silhouette: format!("{stem}_sil.tga"),
+                    silhouette: e.silhouette(),
                     source: e.cfg.clone(),
                 })
             })
             .collect();
-        pages.sort_by(|a, b| (!a.merchant, &a.class).cmp(&(!b.merchant, &b.class)));
         tracing::info!(
             "recognition manual: {} pages in {:.0?}",
             pages.len(),

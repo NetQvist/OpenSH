@@ -156,6 +156,10 @@ stern). `DoorRig::of` takes each door's node subtree with its scene instances.
   hull's skin where it lies (the nearest hull vertex within 0.5 m facing within about 45°),
   so a shut shutter shades as part of the hull rather than as a flat plate.
 - **Source**: `UnitView::tube_doors` (tube order, 0 shut .. 1 open; `weapons::Launcher::doors`).
+  The simulation drives the whole sequence (`simulation/weapons.md`, "Tube doors"): a shot
+  from a shut tube shows the door opening over 5 s, the launch when it is open, the door
+  held 1.2 s and then shutting over 5 s; a tube opened in advance shows only the launch and
+  the shutting. The renderer only poses the share it is given.
 - **Pose**: the open share is a time on the door's clip (`TubeDoor::time_at`: open × the
   clip's 5 s), each leaf posed by its track relative to its first key
   (`DoorLeaf::transform`: `parent · L(t) · L(0)⁻¹ · parent⁻¹`), so the data's shutter swings

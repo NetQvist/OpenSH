@@ -67,6 +67,24 @@ Full particle emitter (schema below). Revision 1001 headers (112 bodies) are exa
 
 `BitmapParticles[].Blending` (here and in `FastParticleGenerator`): 1 goes with the additive-looking sprites, 0 with the alpha-blended ones. In the particle library's fire, smoke, oil, foam and bubble generators of all three sets (16 generators surveyed by the viewer's `real_sink` test), every bitmap with `Blending` 1 is a fire, flash or spray bitmap whose material's texture is named `*_add` or is a fire texture, and every one with 0 is smoke, oil, foam or bubbles (textures with a real alpha channel). Reading: 1 = additive (colour added, no alpha), 0 = blended by the texture's alpha. *Likely* (pairing with texture names and contents; the original's draw not observed for each). OpenSH draws its data sprites that way (`opensh_app::sinking::sprite_alpha_of_blending`).
 
+**Funnel smoke** (`#funnel_smoke` in the particle library; read with `controllers::decode`,
+the app's `funnel_smoke_look_from_data` test, 2026-12-14): stock and OAE have it, GWX's
+particle library does not (its ships link to roots in their own funnel-smoke libraries,
+`notes/formats/sim/objects.md`). Stock: a `ScalableParticleEffect` (`GlobalScale` LifeScale
+0.7, DensityScale 1.8, VelocityScale 0.5, SizeScale 0.5) and a `FastParticleGenerator`
+(`LifeTime` 10, `RunMode` 1, `GlobalScale` LifeScale 0.7, OpacityScale 0.5) with three
+`black_smoke` bitmaps on the `Smoke_volum02` texture: `Life` 12 s (variation 1), `Creation.Rate`
+20 / 40 / 30, `Size.Size` 0.14 / 0.2 / 0.3 with `Size.OverLife` 7 → 10 → 14 → 17 (×2.4 over the
+life), `Velocity` 2.25–3 straight up, `Weight` 0.5 turning negative after 12 % of the life
+(rising), `Opacity` 0.2 / 0.4 / 0.05, `Color` keys orange (`ff8040`) → pale (`ffceb7`) → white
+with opacities 0 → 0.7 (5 %) → 1 (40 %) → 0.3 (80 %) → 0, `WindCoef` 1, `InertiaCoef` 0. OAE: the
+same shape, `ship_funnel_smoke` texture, life 10–10.5 s, opacity 0.4 / 0.4 / 0.05. Readings: the
+puffs live `Life` × `LifeScale` (8.4 s stock), the opacity is scaled by `OpacityScale`, the
+colour keys tint the (dark) texture, inertia 0 leaves the puffs where they were blown out
+(*Likely*; the size's unit is Unknown). `GlobalColorScale` (here `3f333333`) reads as an `f32`
+rather than a colour: every value surveyed is a round float (0.7, 0.2, 0.3, 0.05, −0.3, 0), as
+are `GlobalColorFactor`'s (−1, −3); meaning a colour multiplier (*Likely*).
+
 `LifeTime` and `RunMode` of the fire and oil generators in the particle library (read with
 `controllers::decode`, the viewer's `real_sink_particle_survey`, all three sets): the ship
 fires (`#Fire_big`, `#Fire_small`, their smoke) and the funnel smoke have `LifeTime` 10 s with

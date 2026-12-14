@@ -184,9 +184,26 @@ impl Game {
 
     /// Switches the camera to the free camera, starting at the current view.
     pub(super) fn enter_free_camera(&mut self) {
+        // "No external view": "Only camera modes that are connected to the u-boat will be
+        // available" (the option's text, data): the ship camera on the boat instead of the
+        // free one (*ours*: the original's answer to F12 then is not observed).
+        if self.external_view_restricted() {
+            self.view.enter_ship();
+            return;
+        }
         let poses = self.link.interp.poses();
         let player = self.link.player_id();
         self.view.enter_free(&poses, player);
+    }
+
+    /// The realism option "No external view" is in effect: no camera away from the boat
+    /// (free camera, ship camera or orbit on another unit).
+    pub(super) fn external_view_restricted(&self) -> bool {
+        self.link.latest().is_some_and(|s| {
+            s.player
+                .as_ref()
+                .is_some_and(|p| p.realism.no_external_view)
+        })
     }
 
     /// Says in the log that the boat's room cannot be shown (once per mission and room):

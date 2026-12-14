@@ -129,6 +129,7 @@ impl Shell {
                     game.load_parts(&parts);
                 }
                 game.scene.event_cam_option = self.settings.video.event_camera;
+                game.map.attack_aids = self.settings.maps.attack_aids;
                 game.view.outside_fov = crate::graphics::outside_fov(&self.settings.video.graphics);
                 game.input.keymap = self.key_map();
                 self.game = Some(game);

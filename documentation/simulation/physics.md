@@ -38,9 +38,14 @@ proportional to κ, so it never outweighs the power drag at service speed but en
 finite time (it replaced a fixed `λ = 1/150 s`, which stopped a heavy ship far too soon).
 Submarines' engines give more thrust below the ordered speed:
 `T(throttle)·(|v_t|/max(|v|, u_b))^n`, the full `T` at and above it, so the steady speeds are
-unchanged. Surfaced (diesels) the hull drags 1.4 × the power-derived drag with
+unchanged. A submarine's steady speed is 0.99 of the fraction × the data's flank
+(`model::STEADY_SPEED_SHARE`, *tuning*: the readout rounds, and all ten recorded steady
+readings fit 0.74-1.3 % under it; ahead standard reads 13 kn, not 13.6). Surfaced (diesels) the hull drags 1.4 × the power-derived drag with
 `u_f` = 2.0 m/s (`model::SURFACED_DRAG`, `SURFACED_LOW_SPEED_DRAG`) and the thrust law has
-`u_b` = 2.3 m/s, `n` = 1 (`SURFACED_BOLLARD_SPEED`, `SURFACED_THRUST_EXPONENT`), all four
+`u_b` = 2.3 m/s at flank, scaled with the ordered speed (`SpeedDynamics::bollard_follows_order`:
+every step pulls the same multiple of its steady thrust from rest; *tuning* to ahead slow
+from rest 0, 4, 6, 6, 6, 7, 7 kn every 15 s and the astern series below), `n` = 1
+(`SURFACED_BOLLARD_SPEED`, `SURFACED_THRUST_EXPONENT`), all four
 *tuning* to observed runs on the stock game at 1×, default realism, Type VIIC
 (`notes/observed/handling/handling-response.md`: ahead flank from a standstill 1 kn at 3 s, 7 at 6 s,
 10 at 10 s, 13 at 13 s, 15 at 18 s, 16 at 31 s, then 17; all stop from flank 8 kn at 30 s,
@@ -103,7 +108,7 @@ naval-architecture, `simulation/physics-review-ships.md`)*:
 | Geared turbines | destroyer (escort), cruisers, carriers, battleships, liners, auxiliary cruiser | 0.05 | 30 s | 0.5 | 2.0 |
 | Turbo-electric | tanker | 0.08 | 15 s | 0.7 | 2.0 |
 | Diesel | patrol craft | 0.08 | 20 s | 0.7 | 1.0 |
-| Submarine diesel-electric | all boats | 2.00 *(observed in the original stock game)* | 0 | 0.54 *(tuning to observed runs: Back full 7 kn, Back emergency 9 kn; model 7.1 / 8.9 kn, 90 % in 45 s, observed 30-45 s)* | own law (above) |
+| Submarine diesel-electric | all boats | 2.00 *(observed in the original stock game)* | 0 | by speed: 0.82 of the data's speed at the fraction (`SUBMARINE_ASTERN_SPEED`, `SpeedDynamics::astern_speed`; *tuning* to the recorded Back slow about 4 kn, Back standard 6, Back full 7, Back emergency 9 and the reversals from 2 kn ahead; test `real_handling_response_stop_and_astern`) | own law (above) |
 
 A unit spawned under way keeps its engines running even when an order arrives before its
 first update. Crash stop from flank to dead in the water (test `crash_stop_by_machinery`):

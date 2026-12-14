@@ -263,6 +263,24 @@ pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role
     })
 }
 
+/// The log template of an item back in service (`707` "%s repaired", `708` "%s ready",
+/// `709` "%s intact"): the word its voice line in the data ends with
+/// ([`equipment_phrase`]: the engines, tubes, guns and periscopes are "ready", the pumps,
+/// fuel tanks, compressor, batteries, planes, rudders and snorkel "intact", the radio,
+/// radar and hydrophones "repaired"); "repaired" where the data has no line (*our
+/// reading*, matching the observed "Port Diesel Engine ready, sir!" and "Fuel Tank intact,
+/// sir!", `notes/observed/crew/repair.md`).
+pub(super) fn repaired_template(slot: u16) -> (u32, &'static str) {
+    use crate::messages::id;
+    let word = equipment_phrase(slot, EquipmentState::Repaired)
+        .map(|(_, p)| p.trim_end_matches("_sir").rsplit('_').next().unwrap_or(""));
+    match word {
+        Some("ready") => (id::NAMED_READY, "%s ready, sir!"),
+        Some("intact") => (id::NAMED_INTACT, "%s intact, sir!"),
+        _ => (id::NAMED_REPAIRED, "%s repaired, sir!"),
+    }
+}
+
 /// The voice line of a crew refusal the data has one for (the watch officer's rough-sea
 /// lines).
 pub(super) fn refusal_phrase(r: CrewRefusal) -> Option<(Role, &'static str)> {
@@ -306,6 +324,13 @@ pub(super) fn equipment_name(m: &Messages, slot: u16) -> String {
         "Equipment",
     )
     .to_string()
+}
+
+/// The location's name (`636 + id`) of hull compartment `index` where it has one, else
+/// the zone's name ([`zone_name`]).
+pub(super) fn location_name(m: &Messages, index: u8) -> String {
+    opensh_sim::damage::equipment::location_of_hull(usize::from(index))
+        .map_or_else(|| zone_name(m, index), |c| m.compartment(c).to_string())
 }
 
 /// The name of a boat damage zone by index (`damage::BOAT_COMPARTMENTS`).

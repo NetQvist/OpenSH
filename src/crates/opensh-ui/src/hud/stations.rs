@@ -87,6 +87,8 @@ pub(crate) struct Optic {
     speed: Option<ItemId>,
     expert: Option<ItemId>,
     digits: Vec<ItemId>,
+    /// The counter's last solved gyro angle (degrees), held while there is no solution.
+    held_gyro: std::cell::Cell<Option<i64>>,
     /// Launched-torpedo icons top first, with their material slot.
     launched: Vec<(ItemId, usize)>,
     sub_level: Option<(ItemId, Rect)>,
@@ -95,6 +97,9 @@ pub(crate) struct Optic {
     gradation: Option<(Rect, Vec<(f32, f32)>)>,
     tubes: Tubes,
     mark: Option<ItemId>,
+    /// The card's tick and cross (`Accept/Reject`).
+    accept: Option<ItemId>,
+    reject: Option<ItemId>,
     /// Surround pieces: left, right, top, bottom (or one viewport item).
     edges: [Option<ItemId>; 4],
     viewport: Option<ItemId>,
@@ -304,9 +309,11 @@ impl Optic {
             if let Some(a) = find::node(tree, sol, "Accept/Reject") {
                 if let Some(id) = find::id(tree, a, "Accept") {
                     hot.insert(id, Hot::Notepad(true));
+                    o.accept = Some(id);
                 }
                 if let Some(id) = find::id(tree, a, "Reject") {
                     hot.insert(id, Hot::Notepad(false));
+                    o.reject = Some(id);
                 }
             }
         }
@@ -440,8 +447,16 @@ impl Optic {
             self.speed,
             card.speed.map_or_else(dash, |v| format!("{v:.0}{knots}")),
         );
-        // The counter follows the TDC's solution (the card's tick feeds the TDC).
-        let gyro = tdc.map_or(0.0, |t| t.gyro_angle).rem_euclid(360.0).round() as i64 % 360;
+        // The counter follows the TDC's solution (the card's tick feeds the TDC); without one
+        // (the selected tube fired and empty) it keeps its last reading (observed: after the
+        // shot the counter still showed about the shot's gyro angle, not 000).
+        let solved = tdc
+            .filter(|t| !t.unsolved)
+            .map(|t| t.gyro_angle.rem_euclid(360.0).round() as i64 % 360);
+        if solved.is_some() {
+            self.held_gyro.set(solved);
+        }
+        let gyro = solved.or(self.held_gyro.get()).unwrap_or(0);
         let digits = format("%03d", &[Arg::Int(gyro)]);
         for (id, c) in self.digits.iter().zip(digits.chars()) {
             state.set_text(*id, c.to_string());
@@ -474,8 +489,17 @@ impl Optic {
         if let Some(g) = self.glass {
             state.set_angle(g, 90.0);
         }
+        let locked = tdc.is_some_and(|t| t.locked);
         if let Some(m) = self.mark {
-            state.set_value(m, usize::from(tdc.is_some_and(|t| t.locked)));
+            state.set_value(m, usize::from(locked));
+        }
+        // The card's tick lit orange while locked, else the cross (observed: the cross
+        // orange before the lock, the tick orange from the lock on and after the shot).
+        if let Some(a) = self.accept {
+            state.set_lit(a, locked);
+        }
+        if let Some(r) = self.reject {
+            state.set_lit(r, !locked);
         }
         self.tubes.update(state, model);
     }
@@ -683,6 +707,10 @@ impl Tdc {
 pub(crate) struct AttackMap {
     rows: Vec<(usize, bool, ItemId, ItemId)>,
     target: Option<ItemId>,
+    /// The `Scale` group's bar picture and its `Scale val` text, with their layout
+    /// rectangles.
+    scale_bar: Option<(ItemId, Rect)>,
+    scale_text: Option<(ItemId, Rect)>,
 }
 
 impl AttackMap {
@@ -701,27 +729,57 @@ impl AttackMap {
             }
         }
         map_buttons(tree, page, hot);
+        let (mut scale_bar, mut scale_text) = (None, None);
+        if let Some(g) = find::node(tree, page, "Scale") {
+            for (n, id, name) in find::children(tree, g) {
+                let r = tree.nodes[n].rect;
+                match name.as_str() {
+                    "scale" => scale_bar = r.map(|r| (id, r)),
+                    "scale val" => scale_text = r.map(|r| (id, r)),
+                    _ => {}
+                }
+            }
+        }
         AttackMap {
             rows,
             target: find::id(tree, page, "Target"),
+            scale_bar,
+            scale_text,
         }
     }
 
-    fn update(&self, state: &mut UiState, model: &HudModel) {
+    fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel) {
         // A row per tube: the fore list for bow tubes, the aft list for stern tubes
-        // (observed `I: T I (G7a)`).
+        // (observed `I: T I (G7a)`: the weapons card's name).
         for &(i, aft, label, text) in &self.rows {
             let tube = model.tubes.get(i);
             let on = tube.is_some_and(|t| t.stern == aft);
             state.set_visible(label, on);
             state.set_visible(text, on);
             if let Some(t) = tube {
-                state.set_text(text, t.torpedo.clone().unwrap_or_else(|| "-".into()));
+                let name = t
+                    .torpedo_type
+                    .and_then(|k| super::weapons::torpedo_name(ui, k))
+                    .map(str::to_string)
+                    .or_else(|| t.torpedo.clone());
+                state.set_text(text, name.unwrap_or_else(|| "-".into()));
             }
         }
         if let Some(t) = self.target {
             // The target symbol is turned by the game's attack plot; not drawn yet.
             state.set_visible(t, false);
+        }
+        // The scale bar: one map unit long, its metres centred over it (observed `100 m`
+        // over a 50 px bar at the start; the layout's text is only the unit, string 2027).
+        if let (Some((px, metres)), Some((bar, base))) = (model.attack_scale, self.scale_bar) {
+            let px = px.clamp(1.0, base.w.max(1.0) * 4.0);
+            state.set_canvas_rect(bar, Some(Rect::new(base.x, base.y, px, base.h)));
+            if let Some((text, t)) = self.scale_text {
+                let unit = ui.menu_string(2027);
+                state.set_text(text, format!("{metres:.0} {unit}"));
+                let centre = base.x + px * 0.5;
+                state.set_canvas_rect(text, Some(Rect::new(centre - t.w * 0.5, t.y, t.w, t.h)));
+            }
         }
     }
 }
@@ -916,7 +974,13 @@ impl GunPage {
         if self.flak && gun.heavy != self.heavy {
             return;
         }
-        if let Some(r) = self.range.and_then(rect_of) {
+        // The deck gun's scale only in its sight: the observed open view at 1x shows
+        // nothing but the red aim mark.
+        if let Some(r) = self
+            .range
+            .and_then(rect_of)
+            .filter(|_| self.flak || gun.sight)
+        {
             range_scale(r, gun.range, out);
         }
         let Some(r) = self.bar.and_then(rect_of) else {
@@ -1015,6 +1079,10 @@ mod uzo_fit {
     pub const LENS: (f32, f32, f32, f32) = (30.0, 120.0, 745.0, 580.0);
     pub const INK: [u8; 4] = [8, 8, 8, 235];
     pub const LOCK: [u8; 4] = [40, 190, 40, 255];
+    /// The lock mark once a torpedo is running (observed: orange and pointing down after
+    /// the shot; that it follows the running torpedo rather than the empty tube is *our
+    /// reading*).
+    pub const LOCK_FIRED: [u8; 4] = [230, 140, 30, 255];
 }
 
 impl UzoPage {
@@ -1105,19 +1173,22 @@ impl UzoPage {
         if let (Some(look), Some(id)) = (model.optic_look, self.compass) {
             scroll_bearing_strip(ui, placed, id, look, StripInk::FadedBlack, out);
         }
-        // Lock mark: a small green triangle, tip at the crosshair.
+        // Lock mark, tip at the crosshair (observed): locked, a small green triangle under
+        // it pointing up; with a torpedo running, an orange one over it pointing down.
         if model.tdc.as_ref().is_some_and(|t| t.locked) {
+            let fired = model.torpedoes_running > 0;
+            let colour = if fired { LOCK_FIRED } else { LOCK };
             let (cx, cy) = (x0 + CX * k, y0 + ((ly0 + ly1) / 2.0 - 2.0) * k);
             for row in 0..7 {
                 let half = (7 - row) as f32 * 0.6 * k;
+                let y = if fired {
+                    cy - (7 - row) as f32 * k
+                } else {
+                    cy + (6 - row) as f32 * k
+                };
                 out.push(DrawCmd::Fill {
-                    dst: Rect::new(
-                        cx - half,
-                        cy - (7 - row) as f32 * k,
-                        2.0 * half + t,
-                        k.max(1.0),
-                    ),
-                    color: LOCK,
+                    dst: Rect::new(cx - half, y, 2.0 * half + t, k.max(1.0)),
+                    color: colour,
                 });
             }
         }
@@ -1385,7 +1456,7 @@ impl StationView {
             t.update(state, model, ps.pattern_dials);
         }
         if let Some(a) = &self.attack_map {
-            a.update(state, model);
+            a.update(ui, state, model);
         }
         if let Some(n) = &self.nav
             && let Some(f) = n.night

@@ -35,6 +35,10 @@
 
 ## The ship camera (F12, then comma)
 - Labelled SHIP CAMERA (menu string 3714), fixed on the boat and moving with it.
+- It starts on the ship's **starboard side, bow to the right**, a little above the water;
+  the **comma** key steps it to the next ship of the mission and it stays the ship camera
+  (with four boats it stepped through only three) (observed by an agent playing the original
+  stock game, 2026-12-13, `camera/notes.md`, `daylight/notes.md`).
 - A left-button drag swings it round and over the boat (a short upward drag gives a high view
   looking down about 45 degrees). **Home** moves it away from the boat.
 - The wheel, PgUp / PgDn, Ins / Del and right or middle drags do nothing.
@@ -47,13 +51,19 @@ about 5 m, the tower), capped at 150 m/s (*our choice*); turn 55 deg/s (0.96 rad
 rate of 1.5 m per 0.1 s held (the owner's request, 2026-12-13; the original steps through
 3, 1.5, 0 and -1.5 m); a held left drag turns and tilts the free camera, not inverted (the owner's request,
 2026-12-13); ship camera
-45 deg in about 150 px of drag, Home 30 m/s (*our choice* of speed), 90 m behind at the start.
+45 deg in about 150 px of drag, Home 30 m/s (*our choice* of speed), 90 m off the starboard
+beam and 0.15 rad up at the start (observed side; distance and angle *our choice*), comma
+stepping through the live ships and boats (the own boat included) and starting again on
+the next one's beam.
 The arrows move along the view direction (observed, above). *Our choices* (the account is
 silent): the wheel
 moves the free camera 10 m a line and Shift / Ctrl scale its speed; the numpad keys
 7/1/8/2/4/6/9/3 duplicate the arrows (the original's defaults, `notes/content/rules/commands.md`);
 End moves the ship camera closer; comma
-outside the free camera and period keep the older behaviour (focus the previous / next unit).
+outside the free and ship cameras and period keep the older behaviour (focus the previous /
+next unit). With the realism option "No external view" ("Only camera modes that are
+connected to the u-boat will be available", its text) F12 gives the ship camera on the boat
+and comma / period do nothing (*ours*: the original's answer is not observed).
 Conflicts with older notes: the `../ui/stations.md` F12 row (arrows orbit, `<` beside the own boat)
 is superseded; the free camera used to start at the orbit eye, move horizontally at 15 m/s and
 turn at 0.9 rad/s.

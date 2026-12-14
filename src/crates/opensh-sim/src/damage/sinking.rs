@@ -91,6 +91,17 @@ impl Sinking {
     }
 }
 
+impl Sinking {
+    /// A broken hull whose sections the renderer moves (it stays level, at its depth,
+    /// for [`keel::SECTIONS_GONE`]): the only motion started so.
+    fn sections(&self) -> bool {
+        self.founder_seconds == keel::SECTIONS_GONE
+            && self.trim == 0.0
+            && self.list == 0.0
+            && self.awash_y == self.y0
+    }
+}
+
 pub(super) fn smoothstep(t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -105,7 +116,14 @@ pub(super) fn sink_motion(state: &mut SimState, id: UnitId) {
     };
     let body = &mut state.bodies[i];
     let t = state.tick.0.saturating_sub(s.since.0) as f64 * DT;
-    body.speed *= (-DT / WRECK_SPEED_DECAY).exp();
+    // A hull broken in sections loses her way within seconds (the observed C2's
+    // overturned part stayed by the fire on the water beside it).
+    let decay = if s.sections() {
+        keel::SECTIONS_SPEED_DECAY
+    } else {
+        WRECK_SPEED_DECAY
+    };
+    body.speed *= (-DT / decay).exp();
     body.turn_rate = 0.0;
     body.position += body.forward() * body.speed * DT;
     match s.phase {

@@ -43,7 +43,10 @@ pub(crate) const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth
 #[derive(Debug)]
 pub(crate) struct PassContext<'a> {
     pub targets: &'a FrameTargets,
+    /// The view's draws.
     pub batches: &'a [Batch],
+    /// Each shadow cascade's caster draws (culled against its volume).
+    pub shadow_batches: &'a [Vec<Batch>],
     pub meshes: &'a Slots<MeshKind, GpuMesh>,
     pub materials: &'a Slots<MaterialKind, GpuMaterial>,
     pub instances: &'a wgpu::Buffer,

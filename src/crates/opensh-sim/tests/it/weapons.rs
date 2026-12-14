@@ -77,6 +77,8 @@ fn scenario_with(
         true,
         Body::default(),
     );
+    // The tubes open: a shot leaves at once (the doors' own tests shut them first).
+    state.weapons.open_doors_at_once(boat);
     let ship = target.map(|(position, heading, hull)| {
         let class = state.add_class(UnitClass {
             name: "Ship".into(),
@@ -101,6 +103,11 @@ fn scenario_with(
     });
     (state, boat, ship)
 }
+
+/// Seconds from a shot until the tube's door is shut again and the room can reload it
+/// (held open while the torpedo leaves, then shutting).
+const DOOR_SHUT_AFTER_SHOT: f64 =
+    opensh_sim::weapons::EJECT_SECONDS + opensh_sim::weapons::DOOR_SECONDS;
 
 fn fire(boat: UnitId, tube: u8, course: f64, depth: f64, speed_setting: u8) -> Order {
     Order {
@@ -345,8 +352,9 @@ fn stern_tube_fires_astern_and_tube_reloads() {
     let tubes = state.weapons.tubes(boat);
     assert_eq!(tubes.len(), 5);
     assert!(tubes[4].stern && tubes[4].loaded.is_none());
+    // The room starts on the tube once its door has shut after the shot.
     assert!(
-        (tubes[4].reload_seconds - 599.95).abs() < 0.01,
+        (tubes[4].reload_seconds - 600.0).abs() < 0.01,
         "{:?}",
         tubes[4]
     );
@@ -355,7 +363,7 @@ fn stern_tube_fires_astern_and_tube_reloads() {
     let mut events = Vec::new();
     step(&mut state, &[fire(boat, 4, PI, 4.0, 0)], &mut events);
     assert!(events.is_empty());
-    for _ in 0..600 * 20 {
+    for _ in 0..(600.0 + DOOR_SHUT_AFTER_SHOT) as u32 * 20 + 20 {
         step(&mut state, &[], &mut events);
     }
     assert_eq!(
@@ -956,17 +964,18 @@ fn medium_fit() -> SubmarineFit {
 fn quick_reload_is_the_fresh_crew_time_one_after_the_other() {
     // Without a crew model the room works at the fresh rate: 1.32 x 60 s = 79.2 s per tube,
     // one after the other (a Normal crew, 2/3 as fast, gives the observed 120 s).
+    // The room starts once the doors have shut after the shots.
     let (a, b) = reload_times_of_two_tubes(false, medium_fit());
-    assert!((a - 79.2).abs() < 1.0, "{a}");
-    assert!((b - 158.4).abs() < 1.0, "{b}");
+    assert!((a - 79.2 - DOOR_SHUT_AFTER_SHOT).abs() < 1.0, "{a}");
+    assert!((b - 158.4 - DOOR_SHUT_AFTER_SHOT).abs() < 1.0, "{b}");
 }
 
 #[test]
 fn realistic_reload_takes_six_times_as_long_serially() {
     // Fresh crew: about 8 minutes per tube.
     let (a, b) = reload_times_of_two_tubes(true, medium_fit());
-    assert!((a - 475.2).abs() < 1.0, "{a}");
-    assert!((b - 950.4).abs() < 1.0, "{b}");
+    assert!((a - 475.2 - DOOR_SHUT_AFTER_SHOT).abs() < 1.0, "{a}");
+    assert!((b - 950.4 - DOOR_SHUT_AFTER_SHOT).abs() < 1.0, "{b}");
 }
 
 /// A medium boat with one torpedo in a bow deck container (`xfer_time` 6.6 x 600 s) and a
@@ -1158,7 +1167,7 @@ fn auto_loading_takes_the_last_filled_place_first() {
     );
     let mut events = Vec::new();
     step(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], &mut events);
-    run_seconds(&mut state, 130);
+    run_seconds(&mut state, 142);
     assert_eq!(
         tube_type(&state, boat, 0),
         Some(2),
@@ -1166,10 +1175,10 @@ fn auto_loading_takes_the_last_filled_place_first() {
     );
     assert_eq!(state.weapons.stores(boat).fore_reserve[5], None);
     step(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], &mut events);
-    run_seconds(&mut state, 130);
+    run_seconds(&mut state, 142);
     assert_eq!(tube_type(&state, boat, 0), Some(2));
     step(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], &mut events);
-    run_seconds(&mut state, 130);
+    run_seconds(&mut state, 142);
     assert_eq!(
         tube_type(&state, boat, 0),
         Some(0),
@@ -1340,7 +1349,7 @@ fn moves_within_a_room_work_submerged() {
         place(Store::Tube, 0),
     )
     .unwrap();
-    run_seconds(&mut state, 125);
+    run_seconds(&mut state, 132);
     assert_eq!(tube_type(&state, boat, 0), Some(2));
     // Tube to tube within the room: the torpedo moves in one reload time.
     move_torpedo(
@@ -1350,7 +1359,7 @@ fn moves_within_a_room_work_submerged() {
         place(Store::ForeReserve, 4),
     )
     .unwrap();
-    run_seconds(&mut state, 125);
+    run_seconds(&mut state, 132);
     let mut events = Vec::new();
     state.bodies[boat.index()].position.y = 0.0;
     step(
@@ -1372,7 +1381,7 @@ fn moves_within_a_room_work_submerged() {
     )
     .unwrap();
     assert_eq!(tube_type(&state, boat, 2), None);
-    run_seconds(&mut state, 125);
+    run_seconds(&mut state, 132);
     assert_eq!(tube_type(&state, boat, 1), Some(0));
 }
 
@@ -1489,13 +1498,46 @@ fn deck_containers_refill_red_places() {
     assert_eq!(state.weapons.stores(boat).fore_reserve[5], Some(0));
 }
 
+/// Shuts every tube's door of the boat (the scenarios start with them open) and waits
+/// until they are shut.
+fn shut_doors(state: &mut SimState, boat: UnitId) {
+    use opensh_sim::weapons::{DOOR_SECONDS, WeaponsCommand};
+    let n = state.weapons.tubes(boat).len() as u8;
+    let orders: Vec<Order> = (0..n)
+        .map(|tube| page_order(boat, WeaponsCommand::TubeDoor { tube, open: false }))
+        .collect();
+    let mut events = Vec::new();
+    step(state, &orders, &mut events);
+    run_seconds(state, DOOR_SECONDS as u32 + 1);
+    assert!(state.weapons.doors(boat).iter().all(|&d| d == 0.0));
+}
+
+/// The ticks (from now) of the step that fired a torpedo from `tube`, stepping up to
+/// `max_ticks`.
+fn ticks_until_fired(state: &mut SimState, tube: u8, max_ticks: u32) -> Option<u32> {
+    let mut events = Vec::new();
+    for k in 1..=max_ticks {
+        events.clear();
+        step(state, &[], &mut events);
+        if events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::TorpedoFired { tube: t, .. } if t == tube))
+        {
+            return Some(k);
+        }
+    }
+    None
+}
+
 #[test]
-fn tube_doors_open_on_order_and_on_a_shot_and_shut_for_the_reload() {
+fn tube_doors_open_on_order_and_shut_for_good_after_a_shot() {
+    // The owner, 2026-12-13: only a loaded tube opens; after a shot the door shuts by
+    // itself and the empty tube stays shut until it is reloaded.
     use opensh_sim::weapons::{DOOR_SECONDS, EJECT_SECONDS, WeaponsCommand};
     let (mut state, boat, _) = scenario_with(page_fit(), None);
+    shut_doors(&mut state, boat);
     let door = |s: &SimState, t: usize| s.weapons.tubes(boat)[t].door;
     let mut events = Vec::new();
-    assert_eq!(door(&state, 1), 0.0, "shut at the start");
     // `Q`: open in the data's 5 s, the view and the snapshot agree.
     let open = |t: u8, open: bool| page_order(boat, WeaponsCommand::TubeDoor { tube: t, open });
     step(&mut state, &[open(1, true)], &mut events);
@@ -1513,23 +1555,109 @@ fn tube_doors_open_on_order_and_on_a_shot_and_shut_for_the_reload() {
     step(&mut state, &[open(1, false)], &mut events);
     run_seconds(&mut state, DOOR_SECONDS as u32 + 1);
     assert_eq!(door(&state, 1), 0.0);
-    // A shot from a shut tube opens it at once (the launch is not delayed) and holds it
-    // open while the torpedo leaves; the reload then shuts it.
-    step(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], &mut events);
+    // Opened in advance and fired: the torpedo leaves in the same step, the door is held
+    // open while it leaves, then shuts by itself, and the empty tube does not open again.
+    step(
+        &mut state,
+        &[
+            page_order(boat, WeaponsCommand::AutoLoading(false)),
+            open(2, true),
+        ],
+        &mut events,
+    );
+    run_seconds(&mut state, DOOR_SECONDS as u32 + 1);
+    events.clear();
+    step(&mut state, &[fire(boat, 2, 0.0, 4.0, 0)], &mut events);
     assert!(
         events
             .iter()
-            .any(|e| matches!(e.kind, SimEventKind::TorpedoFired { tube: 0, .. })),
-        "fired at once"
+            .any(|e| matches!(e.kind, SimEventKind::TorpedoFired { tube: 2, .. })),
+        "an open tube fires at once"
     );
+    assert!(!state.weapons.tubes(boat)[2].door_open, "ordered shut");
     run_seconds(&mut state, 1);
-    assert!(door(&state, 0) > 0.0, "opening after the shot");
-    let peak = EJECT_SECONDS / DOOR_SECONDS;
-    run_seconds(&mut state, DOOR_SECONDS as u32 + 1);
-    assert_eq!(door(&state, 0), 0.0, "shut for the reload (peak {peak:.2})");
-    // An open order while reloading is refused.
-    step(&mut state, &[open(0, true)], &mut events);
-    assert!(!state.weapons.tubes(boat)[0].door_open);
+    assert_eq!(door(&state, 2), 1.0, "held open while the torpedo leaves");
+    run_seconds(&mut state, (EJECT_SECONDS + DOOR_SECONDS) as u32);
+    assert_eq!(door(&state, 2), 0.0, "shut after the shot");
+    step(&mut state, &[open(2, true)], &mut events);
+    run_seconds(&mut state, 2);
+    assert!(!state.weapons.tubes(boat)[2].door_open, "empty: stays shut");
+    assert_eq!(door(&state, 2), 0.0);
+}
+
+#[test]
+fn a_shot_from_a_shut_tube_opens_it_fires_then_shuts_it_and_the_reload_waits() {
+    use opensh_sim::weapons::{DOOR_SECONDS, EJECT_SECONDS, WeaponsCommand};
+    let (mut state, boat, _) = scenario_with(page_fit(), None);
+    shut_doors(&mut state, boat);
+    let tube = |s: &SimState| s.weapons.tubes(boat)[0].clone();
+    let mut events = Vec::new();
+    // Fire key on a shut tube: no torpedo yet, no refusal; the door opens and the shot waits.
+    step(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], &mut events);
+    assert!(
+        !events.iter().any(|e| matches!(
+            e.kind,
+            SimEventKind::TorpedoFired { .. } | SimEventKind::OrderRefused { .. }
+        )),
+        "{events:?}"
+    );
+    let t = tube(&state);
+    assert!(t.door_open && t.shot_waiting && t.loaded.is_some(), "{t:?}");
+    let snap = Snapshot::capture(&state);
+    assert_eq!(snap.units[boat.index()].tube_doors[0], t.door as f32);
+    // It leaves when the door is fully open: the data's door time from shut.
+    let k = ticks_until_fired(&mut state, 0, 200).expect("fired");
+    let waited = f64::from(k + 1) / 20.0;
+    assert!((waited - DOOR_SECONDS).abs() <= 0.051, "{waited}");
+    let t = tube(&state);
+    assert!(
+        t.loaded.is_none() && !t.shot_waiting && !t.door_open,
+        "{t:?}"
+    );
+    assert_eq!(t.door, 1.0);
+    // The reload (auto-loading) waits while the door is held open and shuts.
+    let full = t.reload_seconds;
+    run_seconds(&mut state, 3);
+    let t = tube(&state);
+    assert!(t.door > 0.0 && t.door < 1.0, "shutting: {}", t.door);
+    assert_eq!(t.reload_seconds, full, "no work with the door open");
+    assert_eq!(
+        Snapshot::capture(&state).units[boat.index()].tube_doors[0],
+        t.door as f32
+    );
+    run_seconds(&mut state, (EJECT_SECONDS + DOOR_SECONDS) as u32);
+    let t = tube(&state);
+    assert_eq!(t.door, 0.0);
+    assert!(t.reload_seconds < full, "the room works once shut");
+    // While reloading the tube cannot be opened.
+    step(
+        &mut state,
+        &[page_order(
+            boat,
+            WeaponsCommand::TubeDoor {
+                tube: 0,
+                open: true,
+            },
+        )],
+        &mut events,
+    );
+    assert!(!tube(&state).door_open);
+    // `W` while a shot waits drops it.
+    step(&mut state, &[fire(boat, 1, 0.0, 4.0, 0)], &mut events);
+    assert!(state.weapons.tubes(boat)[1].shot_waiting);
+    step(
+        &mut state,
+        &[page_order(
+            boat,
+            WeaponsCommand::TubeDoor {
+                tube: 1,
+                open: false,
+            },
+        )],
+        &mut events,
+    );
+    assert_eq!(ticks_until_fired(&mut state, 1, 200), None);
+    assert!(state.weapons.tubes(boat)[1].loaded.is_some());
 }
 
 #[test]
@@ -1541,6 +1669,7 @@ fn below_the_launch_depth_shots_and_door_orders_are_refused() {
     for limit in [16.0, 50.0] {
         for (keel, refused) in [(limit - 0.5, false), (limit + 0.5, true)] {
             let (mut state, boat, _) = scenario_with(page_fit(), None);
+            shut_doors(&mut state, boat);
             let class = state.units[boat.index()].class.0 as usize;
             let ClassParams::Submarine(sub) = &mut state.classes[class].params else {
                 unreachable!()
@@ -1579,10 +1708,9 @@ fn below_the_launch_depth_shots_and_door_orders_are_refused() {
             assert_eq!(state.weapons.tubes(boat)[1].door_open, !refused);
             events.clear();
             step(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], &mut events);
-            let fired = events
-                .iter()
-                .any(|e| matches!(e.kind, SimEventKind::TorpedoFired { .. }));
-            assert_eq!(fired, !refused, "{limit} m, shot at {keel}");
+            // Accepted: the shut tube's door opens and the shot waits for it.
+            let accepted = state.weapons.tubes(boat)[0].shot_waiting;
+            assert_eq!(accepted, !refused, "{limit} m, shot at {keel}");
             assert_eq!(refusals(&events), usize::from(refused));
             // The running depth is a setting of its own: unaffected.
         }

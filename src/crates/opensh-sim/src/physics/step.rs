@@ -20,6 +20,7 @@ pub(super) fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hu
         Plant {
             machinery: handling.machinery,
             power_ramp: handling::power_ramp(p),
+            step_share: 1.0,
         },
         p.max_speed(),
         p.hull.length,
@@ -64,6 +65,7 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
         on_motors,
         diesel_drive,
         surfaced_motors,
+        dive_motors,
         max_speed,
     } = drive;
     init_row(row, body, &ship.telegraph, max_speed, p.keel_depth(body));
@@ -86,21 +88,30 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
             row.helm.ordered_speed = None;
         }
     }
+    // A crash dive rings flank, yet on the diesels until the changeover she only keeps the
+    // way she had (observed: a VIIC crash-diving from 10 kn reads 10, 10, 9, 7 kn every
+    // 5 s, `notes/observed/handling/diving.md`).
+    let mut held = None;
+    if row.crash && row.diesel_dive && capped.is_none() {
+        held = Some((row.helm.telegraph, row.helm.ordered_speed));
+        row.helm.ordered_speed = Some(body.speed.max(0.0).min(row.throttle.max(0.0) * max_speed));
+    }
     step_engine(
         &ship.telegraph,
         &dynamics,
         Plant {
             machinery: Machinery::Submarine,
             // The electric motors raise their power gradually; the diesels at once.
-            power_ramp: (surfaced_motors || !(diesel_drive || row.snorkelling))
+            power_ramp: (surfaced_motors || dive_motors || !(diesel_drive || row.snorkelling))
                 .then_some(model::MOTOR_POWER_RAMP),
+            step_share: model::STEADY_SPEED_SHARE,
         },
         max_speed,
         ship.hull.length,
         row,
         body,
     );
-    if let Some(ordered) = capped {
+    if let Some(ordered) = capped.or(held) {
         (row.helm.telegraph, row.helm.ordered_speed) = ordered;
     }
     row.diesels = (on_diesels && !on_motors) || row.snorkelling;
@@ -133,18 +144,23 @@ pub(super) struct Drive {
     on_diesels: bool,
     /// The motors drive the surfaced hull on the battery.
     on_motors: bool,
-    /// The diesels' drive (not a crash dive's, which makes no more than the motors).
+    /// The diesels' drive.
     diesel_drive: bool,
-    /// The motors drive the surfaced hull (also a crash dive still on the surface).
+    /// The motors drive the surfaced hull (also a dive from the surface still on the
+    /// surface once the diesels have stopped).
     surfaced_motors: bool,
+    /// A dive from the surface after the changeover, the hull still on the surface: the
+    /// motors at their submerged revolutions against the surfaced hull's drag
+    /// ([`dive::DIESEL_CHANGEOVER`]).
+    dive_motors: bool,
     /// The plant's undamaged top speed (m/s).
     max_speed: f64,
 }
 
-/// Diesels or motors: a dive from the surface goes on on the diesels until
-/// [`dive::DIESEL_CHANGEOVER`] after she is under, surfacing the motors drive until
-/// [`dive::DIESEL_RESTART`] after the hull is up, dry tanks put the motors on the surfaced
-/// hull; and the top speed of the drive.
+/// Diesels or motors: a dive from the surface goes on on the diesels for
+/// [`dive::DIESEL_CHANGEOVER`] after the order, then the motors drive at their submerged
+/// revolutions; surfacing the motors drive until [`dive::DIESEL_RESTART`] after the hull is
+/// up, dry tanks put the motors on the surfaced hull; and the top speed of the drive.
 pub(super) fn drive_mode(
     p: &SubmarineParams,
     row: &mut Row,
@@ -154,19 +170,21 @@ pub(super) fn drive_mode(
 ) -> Drive {
     let ship = &p.ship;
     // Diving from the surface (vents open, or the crash-dive alarm), ordinary or crash, she
-    // goes on on the diesels until [`dive::DIESEL_CHANGEOVER`] after she is fully
-    // submerged (the owner, 2026-12-13, engine sound). Surfacing, the motors drive until
-    // [`dive::DIESEL_RESTART`] after the hull is up (the surfaced hull's drag,
-    // [`surfaced_motor_speed`]).
+    // goes on on the diesels for [`dive::DIESEL_CHANGEOVER`] after the order: the
+    // original stops gaining way about 10 s after it, and the speed then falls towards
+    // the motors' submerged speed while she is still on the surface (observed by an agent
+    // playing the original stock game, 2026-12-12, `notes/observed/handling/diving.md`).
+    // Surfacing, the motors drive until [`dive::DIESEL_RESTART`] after the hull is up
+    // (the surfaced hull's drag, [`surfaced_motor_speed`]).
     let going_down =
         row.crash || (row.flood > 0.0 && row.helm.ordered_depth > p.depths.surface + 0.5);
-    let diesel_dive =
-        going_down && !hurt.no_fuel && (surfaced || row.diesel_dive) && p.electric.max_speed > 0.0;
-    if diesel_dive && p.keel_depth(body) >= p.depths.datum() + p.tower_height() {
+    let diving_from_surface = going_down && (surfaced || row.under_for > 0.0);
+    if diving_from_surface {
         row.under_for += DT;
     } else {
         row.under_for = 0.0;
     }
+    let diesel_dive = diving_from_surface && !hurt.no_fuel && p.electric.max_speed > 0.0;
     row.diesel_dive = diesel_dive && row.under_for < dive::DIESEL_CHANGEOVER;
     // Settling back a little just after she is up does not start the wait over.
     if body.depth() > model::SURFACED_TOLERANCE + dive::RESTART_DIP {
@@ -177,20 +195,15 @@ pub(super) fn drive_mode(
     let restarting = row.restart_wait > 0.0 && p.electric.max_speed > 0.0;
     // The diesels drive: surfaced (once restarted), or still in a dive from the surface.
     let on_diesels = (surfaced && !restarting) || row.diesel_dive;
+    // After the changeover the motors drive the hull still on the surface.
+    let afloat = body.depth() < vertical::AWASH_DEPTH;
+    let dive_motors = afloat && going_down && !row.diesel_dive && p.electric.max_speed > 0.0;
     // Dry tanks: the motors drive the surfaced hull on the battery (`supplies`).
-    let on_motors = surfaced
-        && ((going_down && !row.diesel_dive) || hurt.no_fuel || restarting)
-        && p.electric.max_speed > 0.0;
-    // A crash dive: the diesels run on until after she is under (heard), yet she makes no
-    // more than the motors would: the speed falls at the order to what the surfaced hull
-    // makes on the motors (observed in the original stock game: a VIIC at 10 kt holds 10 kt
-    // until awash, then 6-7; from 15 kt 12 at 5 s and 8 under; a IXC 18 to 10-11 kt, a IIA
-    // 13 to 8; `notes/observed/handling/diving.md`, `dive-sequence.md`), never more on the
-    // flank the crash dive rings.
-    let crash_drive = row.crash && row.diesel_dive && row.battery > 0.0;
-    let diesel_drive = on_diesels && !crash_drive;
-    let surfaced_motors = on_motors || (crash_drive && surfaced);
-    let max_speed = if surfaced_motors {
+    let on_motors =
+        dive_motors || (surfaced && (hurt.no_fuel || restarting) && p.electric.max_speed > 0.0);
+    let diesel_drive = on_diesels && !on_motors;
+    let surfaced_motors = on_motors && !dive_motors;
+    let max_speed = if dive_motors || surfaced_motors {
         surfaced_motor_speed(p)
     } else if diesel_drive {
         ship.max_speed()
@@ -204,6 +217,7 @@ pub(super) fn drive_mode(
         on_motors,
         diesel_drive,
         surfaced_motors,
+        dive_motors,
         max_speed,
     }
 }
@@ -222,11 +236,12 @@ pub(super) fn submarine_dynamics(
         on_motors,
         diesel_drive,
         surfaced_motors,
+        dive_motors,
         max_speed,
         ..
     } = *drive;
     let h = &p.handling;
-    let mut dynamics = if surfaced_motors {
+    let mut dynamics = if surfaced_motors || dive_motors {
         SpeedDynamics::new(
             &Propulsion {
                 max_speed,
@@ -247,6 +262,13 @@ pub(super) fn submarine_dynamics(
         );
         d.kappa *= h.submerged_drag;
         d.lambda *= h.submerged_drag;
+        // The planes put over to dive or rise take way off ([`dive::PLANE_DRAG`]).
+        let planes = (row.planes[0].abs() * row.bow_out.clamp(0.0, 1.0)).max(row.planes[1].abs())
+            / MAX_PLANE_ANGLE;
+        let ordered = row.throttle.abs() * d.max_speed;
+        if ordered > 0.0 {
+            d.max_speed *= dive::plane_drag_speed(ordered, planes) / ordered;
+        }
         d
     };
     if row.snorkelling {
@@ -259,9 +281,10 @@ pub(super) fn submarine_dynamics(
     if diesel_drive && !on_motors && !row.snorkelling {
         dynamics.max_speed *= hurt.boost.diesel_speed;
     }
-    dynamics.astern = Machinery::Submarine.astern_factor();
+    dynamics.astern_speed = handling::SUBMARINE_ASTERN_SPEED;
     if diesel_drive && !on_motors {
         dynamics.bollard = h.surfaced_bollard;
+        dynamics.bollard_follows_order = true;
         dynamics.thrust_exponent = model::SURFACED_THRUST_EXPONENT;
     } else {
         dynamics.bollard = h.submerged_bollard;

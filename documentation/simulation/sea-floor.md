@@ -14,10 +14,14 @@ Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics
   it has moved (or its bow swung) more than ¼ of the water under its keel, clamped to
   2..200 m. Keel depth: a submarine's reference depth + `depths.surface` *(data)*, a ship's
   reference depth + cfg `Draft` *(data)*, each station ∓ 0.4 L · sin(pitch).
-- *Contact* (a station's keel within 5 cm of the floor): a submerged boat pivots on the
-  deepest station onto the floor's slope at up to 5°/s (faster than the planes pitch her),
-  is lifted onto the floor, stops sinking and loses way with a 5 s time constant (her
-  engines still push): she rests on the bottom ("bottoming"). A floor that would lift her
+- *Contact* (a station's keel within 5 cm of the floor): a submerged boat that is not
+  rising pivots on the deepest station onto the floor's slope at up to 5°/s (faster than
+  the planes pitch her; no steeper than the crash dive's 12°); one rising (ordered up, the
+  planes or the tanks lifting her) keeps the angle physics gives her, the stern the last to
+  leave the floor (pivoting her back each tick would hold her on the bottom). Either way
+  she is lifted onto the floor, stops sinking and loses way with a 20 s time constant
+  (`FRICTION_TIME`; her engines still push: 4 kn along the bottom at standard, 5 at
+  flank, *tuning* to the recorded runs): she rests on the bottom ("bottoming"). A floor that would lift her
   above the surface, one rising more than 0.25 m/m along her course (a wall), and any
   contact of a surfaced boat or a surface ship (they cannot rise) runs her **aground**: no
   way towards the shallower end (she can back off), turning damped. A contact ends 0.5 m
@@ -25,14 +29,21 @@ Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics
   `seabed::depth_under_keel(state, id)`.
 - *Impact speed*: boats submerged `hypot(sink rate + way × rise of the floor ahead, 0.3 ×
   way)`; aground or against a wall `hypot(sink rate, 0.4 × way)`; ships their way.
-- *Damage* (once per contact, above 0.5 m/s): boats `150 × (v − 0.5)² × (t/1000)^(2/3)`
+- *Damage* (once per contact, above 0.5 m/s): boats `67 × (v − 0.5)² × (t/1000)^(2/3)`
   charge units on the hull and, shared, the touching compartments' structure (not the gear
-  inside), `damage::seabed_hit`; above 1.0 m/s also `150 × (v − 1.0)² × (t/1000)^(2/3)` on the
+  inside), `damage::seabed_hit`; above 1.0 m/s also `67 × (v − 1.0)² × (t/1000)^(2/3)` on the
   planes, rudder and screws at the touching end (stern: stern planes, rudder, screws; bow:
   bow planes) and a leak of 0.02 m³/s per m/s over; above 2.0 m/s a breach of 0.05 m³/s per
   m/s over (at 50 m). Ships `12 × (v − 0.5)² × (t/1000)^(2/3)` as contact hits at the keel
-  stations (`damage::collision_hit`: hit points and a hole). All *guesses*
-  (`open-values.md`).
+  stations (`damage::collision_hit`: hit points and a hole). The boats' 67 is *tuning* to
+  the recorded settle onto 58 m at standard (97 % hull integrity; ours touches at 1.2 m/s)
+  and crash dive at flank onto 39 m (93 %; ours 1.6 m/s); the rest *guesses*
+  (`open-values.md`). A leak line comes only for a compartment that was dry.
+- *Pounding*: a submarine aground (her way stopped by the floor) takes a hit every 5 s of
+  0.037 of her hull's hit points, shared by the touching compartments (`POUND_INTERVAL`,
+  `POUND_SHARE`, *tuning* to the recorded beaching at 10 kn: lost 130-140 s after the
+  impact; ours 88 % after the impact, 10 % at 110 s where the record read 27 %, lost at
+  141 s). Test `real_handling_response_sea_floor`.
 - *Exempt*: a unit already below the floor at its first sample (a ship in a harbour the 1 km
   relief makes too shallow, units present when the source is set) ignores the floor until
   it has once been clear of it.

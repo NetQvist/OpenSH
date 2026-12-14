@@ -12,9 +12,15 @@ range class (815, 821/822, 4240+, 841/842), "Enemy is pinging us" (598), "Depth 
 the water" (603), sonar echo (fallback text); CE flooding in a compartment (635 with the
 compartment names 636+ of the hull compartment's location, for a leak and for a
 compartment's flooding rising, `FloodingChanged`; the same line is said once), compartment
-destroyed (634), system damaged/destroyed (633/634 with the system names), each piece of
+damaged (633, `CompartmentDamaged`: its structure's first damage since it was whole) and
+repaired (707, `CompartmentRepaired`), both with the location's name 636+, and destroyed
+(634), system damaged/destroyed (633/634 with the system names), each piece of
 equipment damaged/destroyed (633/634 with its name 451+slot, `EquipmentDamaged`) and
-repaired (707, `EquipmentRepaired`; said by the officer whose voice line it is: periscopes,
+back in service (`EquipmentRepaired`: "repaired" 707, "ready" 708 or "intact" 709 by the
+word of the item's voice line in the data, *our reading*: engines, tubes, guns and
+periscopes ready; pumps, fuel tanks, compressor, batteries, planes, rudders and snorkel
+intact; radio, radar, hydrophones and items without a voice line repaired; said by the
+officer whose voice line it is: periscopes,
 tubes and guns the weapons officer, radio and radar the radio man, hydrophone the sound man,
 the rest the chief), "We cannot stop the flooding!!!" (4518, `FloodingUncontrolled`; the
 weapons officer, whose line it is in the data), "We're taking damage" at crush depth (604), the worst flooding level
@@ -61,7 +67,7 @@ the crew's acknowledgements (`SimEventKind::OrderAcknowledged`, after the crew's
 boat", "Periscope depth", "Snorkel depth" (1033), "New depth 25 meters!" (4427), "Crash
 dive", "Rising/Lowering snorkel!" (4415/4416); only from the acknowledgements (the snapshot
 shows an order at once, the crew answers seconds later: echoing both said the first order
-twice). "Current depth 11 meters" when an ordered depth is reached. Identical lines are not repeated within 10 s (60 s for pinging,
+twice). "Current depth 11 meters" when an ordered depth is reached, "Current depth 20 meters" each time the keel passes a multiple of 10 m on the way down or up, and the depth at once when a depth order is for where she already is (maintain depth; as recorded in the original, `notes/observed/handling/diving.md`). Identical lines are not repeated within 10 s (60 s for pinging,
 engaging, under attack and spotted; 30 s for star shells, hedgehogs and uncontrolled
 flooding).
 

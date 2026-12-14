@@ -14,6 +14,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `front-end.md` | Front end: menus, loading screen, game screen; naval academy, museum. | touching the menus before a mission. |
 | `settings.md` | Settings file. | adding a persisted setting. |
 | `threads.md` | Threads (ADR 0010). | touching the sim/render threads or their hand-off. |
+| `loading.md` | Start-up and mission loading: what runs on which thread, load times. | changing what loads before a mission starts or how. |
 | `rendering.md` | How the game feeds the renderer: models, effects, sea, sky, weather, land, cameras. | connecting a sim value to something drawn. |
 | `sea-floor-and-hazards.md` | Depths, sea floor from the world relief, hazards. | touching depth readings, the seabed source or hazards in the game. |
 | `controls.md` | Controls: keys and mouse. | adding or changing a key binding. |

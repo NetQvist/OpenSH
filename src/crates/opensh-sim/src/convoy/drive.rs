@@ -288,8 +288,11 @@ pub(super) fn alerted(state: &SimState, ci: usize, live: &[(usize, UnitId, bool)
 }
 
 /// Course and speed (m/s) for member `k` at `pos` keeping its station point `target`
-/// (`top`: the speed it can make now): far off, straight for where the station will be;
-/// near, the convoy's velocity plus a correction, escorts weaving about the station course.
+/// (`top`: the speed it can make now): far off, straight for where the station will be
+/// (merchants beyond `rejoin_distance` at their top speed, escorts beyond `weave_distance`
+/// at 95 % of theirs: an escort back from a hunt runs to its station instead of creeping
+/// up on it at the station-keeping correction, *our choice*); near, the convoy's velocity
+/// plus a correction, escorts weaving about the station course.
 pub(super) fn station_course(
     cfg: &ConvoyConfig,
     f: &Formation,
@@ -302,10 +305,22 @@ pub(super) fn station_course(
     let (velocity, axis, offset, started, tick) = (f.velocity, f.axis, f.offset, f.started, f.tick);
     let err = target - pos;
     let dist = err.length();
-    if dist > cfg.rejoin_distance {
+    let rejoin = if escort {
+        cfg.weave_distance
+    } else {
+        cfg.rejoin_distance
+    };
+    if dist > rejoin {
         let lead = dist / top.max(0.5);
         let aim = target + velocity * lead;
-        (bearing_of(aim - pos), if escort { 0.95 * top } else { top })
+        // An escort at 95 % of what it can make, yet never slower than the station
+        // keeping's correction would close (a slow, damaged escort).
+        let speed = if escort {
+            (0.95 * top).max(top.min(velocity.length() + 2.0 * cfg.max_correction))
+        } else {
+            top
+        };
+        (bearing_of(aim - pos), speed)
     } else {
         let mut corr = err / cfg.station_time;
         // Escorts are fast: twice the correction.

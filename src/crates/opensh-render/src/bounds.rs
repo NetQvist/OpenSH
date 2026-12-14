@@ -76,6 +76,21 @@ impl Aabb {
             m.transform_point3(c)
         }))
     }
+
+    /// Distance along the ray `origin + t · dir` (t ≥ 0) at which it first meets the box
+    /// (0 when it starts inside), if it does (slab test; `dir` need not be unit).
+    pub fn ray_hit(&self, origin: Vec3, dir: Vec3) -> Option<f32> {
+        if self.is_empty() {
+            return None;
+        }
+        let inv = dir.recip();
+        let a = (self.min - origin) * inv;
+        let b = (self.max - origin) * inv;
+        // NaN (a zero direction component on a slab face) counts as inside that slab.
+        let near = a.min(b).max_element().max(0.0);
+        let far = a.max(b).min_element();
+        (near <= far).then_some(near)
+    }
 }
 
 #[cfg(test)]
@@ -98,5 +113,16 @@ mod tests {
         let r = a.transformed(Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2));
         assert!((r.min - Vec3::new(0.0, 0.0, -2.0)).abs().max_element() < 1e-5);
         assert!((r.max - Vec3::new(1.0, 1.0, 0.0)).abs().max_element() < 1e-5);
+    }
+
+    #[test]
+    fn ray_hits_and_misses() {
+        let a = Aabb::new(Vec3::ZERO, Vec3::ONE);
+        let hit = a.ray_hit(Vec3::new(0.5, 0.5, 5.0), Vec3::NEG_Z);
+        assert!((hit.unwrap() - 4.0).abs() < 1e-6);
+        assert_eq!(a.ray_hit(Vec3::splat(0.5), Vec3::X), Some(0.0));
+        assert_eq!(a.ray_hit(Vec3::new(2.0, 0.5, 5.0), Vec3::NEG_Z), None);
+        assert_eq!(a.ray_hit(Vec3::new(0.5, 0.5, 5.0), Vec3::Z), None);
+        assert_eq!(Aabb::EMPTY.ray_hit(Vec3::ZERO, Vec3::X), None);
     }
 }

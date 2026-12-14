@@ -87,6 +87,7 @@ There are no text items at the clock positions: the engine draws the countdowns 
 | 636–646 | location names by crew compartment id 0..10 (Watch Tower .. Flak Gun) |
 | 690 | assigned to |
 | 707 | "%s repaired, sir!" |
+| 708, 709 | "%s ready, sir!", "%s intact, sir!" |
 | 720 | Flooding Recovery |
 | 2315, 2345 | realism option "Realistic repair time" |
 | 4517, 4518 | "Pressure hull breached!!!", "We cannot stop the flooding!!!" |

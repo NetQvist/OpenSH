@@ -8,7 +8,6 @@ use super::{Excitation, WaveRow};
 
 persist_struct!(Excitation {
     surface_motion,
-    orbital_motion,
     surface,
 });
 persist_struct!(WaveRow {

@@ -398,9 +398,29 @@ impl Barracks {
     }
 }
 
-/// Recruits on offer per group (*ours*: three officers were observed in base,
-/// `notes/observed/career/career-menus.md`).
+/// Recruits on offer per group (observed: three officers in base on each of four boats'
+/// barracks pages, `notes/observed/career/career-menus.md`).
 pub const RECRUITS_PER_GROUP: usize = 3;
+
+/// The roster tier recruits come from: tier 2 (observed: officer recruits are lieutenants
+/// jr., the tier-2 officers' rank, beside tier-1 and tier-3 crews; petty officers and
+/// sailors *ours*, the same tier).
+pub const RECRUIT_TIER: u8 = 2;
+
+/// One recruit in this many comes from the tier-3 roster (observed: one lieutenant sr.
+/// among twelve officer recruits on four boats; *ours*: the share).
+pub const RECRUIT_TIER3_ONE_IN: u64 = 12;
+
+/// The roster tier of a new career's crew by its start year (*ours*, fitted to the
+/// observed career starts: the 1939 crews are the tier-1 rosters', the 1943 Type IXC's the
+/// tier-3 roster's; 1941-1942 tier 2 in between).
+pub fn start_tier(year: i32) -> u8 {
+    match year {
+        ..=1940 => 1,
+        1941..=1942 => 2,
+        _ => 3,
+    }
+}
 
 /// A man from a roster entry.
 pub fn from_roster(id: u32, e: &RosterEntry, head: i64) -> Crewman {
@@ -428,6 +448,8 @@ pub fn from_roster(id: u32, e: &RosterEntry, head: i64) -> Crewman {
 pub struct Rosters {
     /// (label, tier, entries in slot order).
     pub files: Vec<(String, u8, Vec<RosterEntry>)>,
+    /// `Experience` of the ranks `[CREW_0..8]` by grade.
+    pub rank_experience: Vec<f64>,
 }
 
 impl Rosters {
@@ -448,7 +470,50 @@ impl Rosters {
                 ));
             }
         }
-        Rosters { files }
+        Rosters {
+            files,
+            rank_experience: (0..9).map(|g| rules.rank(g).experience).collect(),
+        }
+    }
+
+    /// The first names and surnames of every man in the rosters (split at the last space),
+    /// each list sorted and without repeats.
+    pub fn name_parts(&self) -> (Vec<String>, Vec<String>) {
+        let mut firsts = Vec::new();
+        let mut lasts = Vec::new();
+        for (_, _, entries) in &self.files {
+            for e in entries {
+                if let Some((f, l)) = e.member.name.trim().rsplit_once(' ') {
+                    firsts.push(f.trim().to_string());
+                    lasts.push(l.trim().to_string());
+                }
+            }
+        }
+        for v in [&mut firsts, &mut lasts] {
+            v.retain(|s| !s.is_empty());
+            v.sort_unstable();
+            v.dedup();
+        }
+        (firsts, lasts)
+    }
+
+    /// The highest grade of `g` whose rank experience `experience` reaches (the grade a
+    /// man's experience gives him; `None` without the rank table).
+    pub fn grade_for(&self, g: Group, experience: f64) -> Option<u8> {
+        let grades = match g {
+            Group::Sailor => 0..=2u8,
+            Group::Petty => 3..=5,
+            Group::Officer => 6..=8,
+        };
+        let lowest = *grades.start();
+        let reached = grades
+            .filter(|&k| {
+                self.rank_experience
+                    .get(usize::from(k))
+                    .is_some_and(|&x| x <= experience)
+            })
+            .max();
+        (!self.rank_experience.is_empty()).then(|| reached.unwrap_or(lowest))
     }
 
     /// The roster of a boat type at a tier.
@@ -463,7 +528,9 @@ impl Rosters {
 
 impl Barracks {
     /// The starting crew of a boat type: the men aboard in the tier's roster, in roster
-    /// order, up to the boat's maximum per group (*ours*: tier 1 for a new career).
+    /// order, up to the boat's maximum per group, each in his start compartment
+    /// ([`RosterEntry::start_compartment`]), gun crews in the bow quarters (in port; observed
+    /// on the barracks page at career start).
     pub fn new_crew(
         rosters: &Rosters,
         rules: &BarracksRules,
@@ -474,10 +541,15 @@ impl Barracks {
             tier,
             ..Barracks::default()
         };
+        let layout = BoatLayout::full(boat_type);
         for e in rosters.get(boat_type, tier).unwrap_or(&[]) {
-            if e.compartment < 0 {
+            let Some(place) = e.start_compartment(&layout) else {
                 continue;
-            }
+            };
+            let place = match place {
+                Compartment::DeckGun | Compartment::Flak => Compartment::BowQuarters,
+                c => c,
+            };
             let g = match e.member.crew_type {
                 CrewType::Officer => Group::Officer,
                 CrewType::PettyOfficer => Group::Petty,
@@ -488,33 +560,98 @@ impl Barracks {
             }
             let id = b.next_id;
             b.next_id += 1;
-            b.men.push(from_roster(id, e, 0));
+            let mut man = from_roster(id, e, 0);
+            man.compartment = place.id() as i64;
+            b.men.push(man);
         }
         b
     }
 
-    /// Fills the recruits: men of the next tier's roster (the tier above the crew's, at
-    /// most 3) whose names are not in the crew, [`RECRUITS_PER_GROUP`] per group, chosen
-    /// with `seed` (*ours*: observed recruits are first lieutenants, the tier-2 officers'
-    /// rank, beside a tier-1 crew).
+    /// Fills the recruits: [`RECRUITS_PER_GROUP`] men per group, chosen with `seed` from the
+    /// [`RECRUIT_TIER`] roster of the boat type, one in [`RECRUIT_TIER3_ONE_IN`] from the
+    /// tier-3 roster; officers hold exactly the qualifications their rank allows (observed:
+    /// lieutenants jr. two, the lieutenant sr. three; *ours*: the added ones drawn with
+    /// `seed`, never radioman). Each gets a name of the rosters' first names and surnames
+    /// recombined, not borne by the crew or another recruit (observed recruits' names mix
+    /// the rosters' names; *ours*: the draw).
     pub fn refresh_recruits(&mut self, rosters: &Rosters, boat_type: usize, seed: u64) {
         self.recruits.clear();
-        let tier = (self.tier + 1).min(3);
-        let roster = rosters.get(boat_type, tier).unwrap_or(&[]);
+        let (firsts, lasts) = rosters.name_parts();
+        let mut used: Vec<(u8, u32)> = Vec::new();
         for g in Group::ALL {
-            let mut pool: Vec<&RosterEntry> = roster
-                .iter()
-                .filter(|e| Group::of_grade(e.member.grade) == g)
-                .filter(|e| !self.men.iter().any(|m| m.name == e.member.name))
-                .collect();
-            pool.sort_by_key(|e| {
-                Roll::new(seed, Purpose::Recruits, &[u64::from(e.member.roster_slot)]).u64(0)
-            });
-            for e in pool.into_iter().take(RECRUITS_PER_GROUP) {
+            for k in 0..RECRUITS_PER_GROUP as u64 {
+                let roll = Roll::new(seed, Purpose::Recruits, &[u64::from(g.code()), k]);
+                let senior = roll.u64(0).is_multiple_of(RECRUIT_TIER3_ONE_IN);
+                let tiers = if senior {
+                    [3, RECRUIT_TIER]
+                } else {
+                    [RECRUIT_TIER, 3]
+                };
+                let pick = tiers.into_iter().find_map(|tier| {
+                    rosters
+                        .get(boat_type, tier)
+                        .unwrap_or(&[])
+                        .iter()
+                        .filter(|e| Group::of_grade(e.member.grade) == g)
+                        .filter(|e| !used.contains(&(tier, e.member.roster_slot)))
+                        .min_by_key(|e| {
+                            Roll::new(
+                                seed,
+                                Purpose::Recruits,
+                                &[u64::from(tier), u64::from(e.member.roster_slot)],
+                            )
+                            .u64(0)
+                        })
+                        .map(|e| (tier, e))
+                });
+                let Some((tier, e)) = pick else {
+                    break;
+                };
+                used.push((tier, e.member.roster_slot));
                 let id = self.next_id;
                 self.next_id += 1;
                 let mut man = from_roster(id, e, 0);
                 man.compartment = -1;
+                // The rank his experience gives (observed: the 1943 IXC's recruits, whose
+                // roster rows read grade 8 with experience 400, are lieutenants jr. at 400).
+                if let Some(grade) = rosters.grade_for(g, man.experience) {
+                    man.grade = grade;
+                }
+                let taken = |name: &str| {
+                    self.men
+                        .iter()
+                        .chain(&self.recruits)
+                        .any(|m| m.name == name)
+                };
+                if let Some(name) = (0..32u64)
+                    .filter(|_| !firsts.is_empty() && !lasts.is_empty())
+                    .map(|n| {
+                        let f = &firsts[roll.u64(100 + 2 * n) as usize % firsts.len()];
+                        let l = &lasts[roll.u64(101 + 2 * n) as usize % lasts.len()];
+                        format!("{f} {l}")
+                    })
+                    .find(|name| !taken(name))
+                {
+                    man.name = name;
+                }
+                if g == Group::Officer {
+                    man.qualifications.truncate(man.max_qualifications());
+                    let mut n = 1;
+                    while man.qualifications.len() < man.max_qualifications() {
+                        let mut free: Vec<u8> = (0..9u8)
+                            .filter(|q| {
+                                *q != Qualification::Radio as u8 && !man.qualifications.contains(q)
+                            })
+                            .collect();
+                        if free.is_empty() {
+                            break;
+                        }
+                        let i = roll.u64(n) as usize % free.len();
+                        man.qualifications.push(free.swap_remove(i));
+                        n += 1;
+                    }
+                    man.qualifications.sort_unstable();
+                }
                 self.recruits.push(man);
             }
         }

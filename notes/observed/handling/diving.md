@@ -69,6 +69,39 @@ From periscope 50.8 s the camera is above the water. The surfaced boat at 10 kt 
 - **Surface from 145 m** at 7 kt rises at the planes' rate (no early blow visible); still at
   39 m after 2 min.
 
+## A mission that starts submerged
+
+Observed by an agent playing the original stock game (2026-12-12): the stock single mission
+whose VIIC has `Height=-12` starts the boat submerged at about 12 m on the gauge (and the
+dive run from it starts at 13 m). So a submarine's negative `Height` is her gauge (keel)
+depth, the depth a periscope-depth order holds (our note; test
+`real_missions_submerged_start_on_the_gauge`).
+
+## Crash dives from speed
+
+Observed by an agent playing the original stock game (2026-12-12), clean surfaced boats in
+a calm sea, the gauge's whole metres and knots about every 5 s:
+
+| Boat, start | Depth (m) | Speed (kn) |
+|---|---|---|
+| VIIC, flank (16 kn, 25 s after ahead flank from rest), at 0, 10, 20, 31, 41, 51, 61 s | 5, 6, 8, 14, 25, 36, 39 (floor) | 16, 15, 11, 6, 6, 6, 5 |
+| VIIC, ahead standard (10-13 kn), every 5 s | 5, 5, 5, 6, 7, 9, 14, 19, 25, 31, 37, 43, 49; on to 70 m and held | 6-8 submerged |
+| IXC, flank, every 5 s | 5, 5, 5, 6, 7, 8, 9, 10, 12, 14, 17, 22, 27, 33, 39, 45 | 18, 18, 17, 14, 12, 11, 10, 7, 5, 5, 6, 6, 7, 7, 7, 7 |
+| IIA, flank, every 5 s | 4, 4, 4, 4, 5, 5, 7, 11, 15, 19, 22, 26, 31, 36, 41, 46 | 13, 12, 11, 9, 8, 8, 8, 4, 4, 4, 5, 6, 6, 6, 6, 6 |
+
+"Current depth 10 meters" and so on every 10 m on the way down. The first recorded crash
+dive (from 10 kn, 6, 7, 8, 13, 18 m every 5 s) came 65 s after surfacing with the gauge on
+6 m (a fresh boat reads 5): her tanks were not yet blown dry, so she got under sooner
+(our note). The run's shot times (`times.txt`) put the crash dive key 66.1 s after the
+surface order from 12 m. Our own surfacing has the tanks dry by 60 s, so the tests built
+on this run (`crash_dive`, `crash_dive_and_periscope_return_angles`,
+`observed_crash_dive_and_periscope_depth`) set the start state instead: the main tanks
+75 % full, the least water at which our VIIC floats reading 6 m (keel 5.5 m, 0.97 m below
+her trim keel of 4.53 m; all of them flooded would put her awash at 5.83 m). The crash dive
+is very sensitive to it: from 75 % the model follows the recorded dive within 2.2 m, from
+87 % within 3.8 m, from full within 6.2 m (our note). In OpenSH these are tests `real_handling_response_crash_dive` (VIIC) and
+`real_handling_observed_classes` (IXC, IIA).
+
 ## Not yet observed
 - A dive from the surface without the crash alarm (normal dive), and to a given depth (40 m).
   Tried in the session of 2026-12-12 but not done: the small depth gauge of the command-room
@@ -79,8 +112,10 @@ From periscope 50.8 s the camera is above the water. The surfaced boat at 10 kt 
 - Depth rate at other speeds (slow, standard) and stopped.
 
 ## OpenSH use
-`src/crates/opensh-sim/src/physics/vertical.rs` (`PATH_CAP` 18°, hull caps 12° / 12° crash /
-12.5° up, `PITCH_RATE` 2°/s, `FLOOD_TIME` 4.29 s, `AIR_BLOW_RATE` 70 % per minute, the exhaust's `EXHAUST_*`, `surfacing.md`),
+`src/crates/opensh-sim/src/physics/vertical.rs` (`PATH_CAP` 19.5°, hull caps 12° / 12° crash /
+12.5° up, `PITCH_RATE` 2°/s, `FLOOD_TIME` 7.9 s, `dive.rs` `PLANE_DRAG`, `AIR_BLOW_RATE` 70 % per minute, the exhaust's `EXHAUST_*`, `surfacing.md`),
 `physics/orders.rs` (`ACK_DEPTH`, `PLANES_DELAY` 6.5 s, `ACK_CRASH`), `physics/model.rs`
 (`SUBMERGED_DRAG`); regression tests `observed_*` in
-`src/crates/opensh-sim/tests/it/physics.rs`; `documentation/simulation/physics.md`, "Physics".
+`src/crates/opensh-sim/tests/it/physics.rs`; the periscope-depth run from 58 m as the
+reference for `real_handling_response_crash_then_periscope` (P ordered during a crash dive;
+`tests/it/real_handling_response.rs`); `documentation/simulation/physics.md`, "Physics".

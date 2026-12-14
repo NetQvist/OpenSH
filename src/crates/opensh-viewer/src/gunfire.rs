@@ -93,6 +93,7 @@ impl Script {
             trails: &self.trails,
             crashes: &self.crashes,
             beams: &[],
+            star_shells: &[],
         }
     }
 

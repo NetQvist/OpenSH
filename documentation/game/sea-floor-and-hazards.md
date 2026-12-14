@@ -23,11 +23,11 @@ the session starts (nothing without land data: `--no-land` keeps the deep ocean)
 simulation thread on first use (0.1-0.5 ms each); the simulation queries only every few
 metres of travel (`simulation/sea-floor.md`, "Sea floor").
 
-Messages and sound: a `SeabedContact` of the player's boat brings the navigator's
-`NA: We're in shallow waters, sir!` (`Report::ShallowWaters`: the data's string 4409, the
-nearest the data has, our fallback "We've touched the bottom, sir!"; voice
-`NaO_*_We_are_in_shallow_waters_sir`, which only the navigator has); a damaging contact's
-`Damaged` event brings "Hull damaged, sir!" and the damage sounds as for collisions. Inside
+Messages and sound: a damaging `SeabedContact` of the player's boat brings "We're taking
+damage, sir!" and its `Damaged` event "Hull damaged, sir!", the damaged compartments' and
+systems' lines and the damage sounds as for collisions, as recorded in the original
+(`notes/observed/handling/sea-floor.md`; no "shallow waters" line there). A boat aground
+pounds and reports new damage every few seconds. Inside
 the boat the hull creaks (creak level 2 for a gentle touch, 4 for a damaging one;
 `audio.rs`). The navigator reports "Depth under keel is N meters" (`Report::DepthUnderKeel`,
 string 4705, voice `Depth_under_keel_is`; the navigator has no digit lines, so the number is

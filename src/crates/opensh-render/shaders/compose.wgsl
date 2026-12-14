@@ -1,6 +1,6 @@
 // Compose pass: the tonemapped 3D image (display-encoded, at the render scale) → the
 // output (documentation/rendering/graphics.md): post anti-aliasing (FXAA), the scale to the
-// output size, display gamma, then the 2D interface layer and the overlay at the output's
+// output size, sharpening (documentation/rendering/ui-scaling.md), display gamma, then the 2D interface layer and the overlay at the output's
 // own resolution, and the sRGB encode for non-sRGB outputs. Runs only when one of these is
 // in use; otherwise the tonemap pass writes the output itself.
 
@@ -10,7 +10,7 @@ struct Params {
     // xy: source (3D image) size in pixels; zw: output size in pixels.
     size: vec4<f32>,
     // x: 1 = FXAA; y: 1 / gamma; z: 1 = the source is larger than the output (four taps);
-    // w: unused.
+    // w: sharpening strength (0 = off, 1 = strongest).
     mode: vec4<f32>,
     // xy: overlay size in pixels (0 = none); zw: 2D interface layer size (0 = none).
     layers: vec4<f32>,
@@ -68,6 +68,26 @@ fn fxaa(uv: vec2<f32>, texel: vec2<f32>) -> vec3<f32> {
     return select(b, a, lb < lo || lb > hi);
 }
 
+// Contrast-adaptive sharpening after AMD FidelityFX FSR 1 RCAS (MIT; credits in
+// documentation/rendering/ui-scaling.md): a negative lobe on the four cross neighbours
+// `step` apart, as strong as it can be without pushing the centre `e` out of the
+// neighbourhood's range (no halos, no clipping), times `strength`.
+const RCAS_LIMIT: f32 = 0.25 - 1.0 / 16.0;
+
+fn sharpen(uv: vec2<f32>, e: vec3<f32>, step: vec2<f32>, strength: f32) -> vec3<f32> {
+    let b = tap(uv - vec2<f32>(0.0, step.y));
+    let d = tap(uv - vec2<f32>(step.x, 0.0));
+    let f = tap(uv + vec2<f32>(step.x, 0.0));
+    let h = tap(uv + vec2<f32>(0.0, step.y));
+    let mn = min(min(b, d), min(f, h));
+    let mx = max(max(b, d), max(f, h));
+    let hit_min = min(mn, e) / max(4.0 * mx, vec3<f32>(1e-5));
+    let hit_max = (1.0 - max(mx, e)) / min(4.0 * mn - 4.0, vec3<f32>(-1e-5));
+    let l = max(-hit_min, hit_max);
+    let lobe = clamp(max(l.r, max(l.g, l.b)), -RCAS_LIMIT, 0.0) * strength;
+    return (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
+}
+
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     let lo = c / 12.92;
     let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
@@ -95,6 +115,10 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             + tap(uv + vec2<f32>(-d.x, d.y)) + tap(uv + d));
     } else {
         e = tap(uv);
+    }
+    if params.mode.w > 0.0 {
+        // Neighbours a source texel or an output pixel apart, whichever is wider.
+        e = sharpen(uv, e, max(texel, 1.0 / params.size.zw), params.mode.w);
     }
     e = pow(clamp(e, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(params.mode.y));
     var c = srgb_to_linear(e);

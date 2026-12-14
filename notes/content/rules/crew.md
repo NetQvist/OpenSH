@@ -56,9 +56,13 @@ rank table (type VII file counts):
 
 Morale of each man equals the `MoraleMax` of the rank (a fresh crew starts at its ceiling).
 The `Renown` field of tier 2/3 men (11 for every sailor, 101 for every petty officer, 1001 for every officer, verified on the type II files)
-looks like their recruit price scale; the barracks recruit value 400 (officer, tier 1 stock; observed in the owner's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`) does
-not equal any of these (Unknown). The three tiers are three stock crews of increasing quality for the
-same boat type (our note: chosen by flotilla/year or by renown; selection rule Unknown).
+looks like their recruit price scale; the barracks recruit values 400 (lieutenant jr.) and 500
+(lieutenant sr.) beside tier-1 and tier-3 crews (observed by an agent playing the original stock
+game, 2026-12-12, `notes/observed/crew/crew-screen.md`, "Men per compartment at career start") equal
+the rank's `Experience`, not these (`Renown` Unknown). The three tiers are three stock crews of
+increasing quality for the same boat type. Career starts observed: the 1939 IIA, VIIB and XXI crews
+are their tier-1 rosters, the 1943 IXC's the tier-3 roster, man for man (same source); the rule
+behind it (year, flotilla, renown) is not observed (OpenSH: by start year, *ours*).
 
 Qualifications (manual: only warrant officers and officers; warrant officers at most one; officers
 up to three, number "depending on rank", mapping not given): data fills the mapping in. Over the
@@ -193,9 +197,23 @@ Ids: 0 bridge (tower watch), 1 radio/sonar, 2 command room, 3 diesel engines, 4 
 
 Roster placement facts (all 36 rosters): `NrComp = -1` men are not aboard (2-19 per file);
 ids used are 0-6 and 8-10 (never 7 or 11). Tier-1 files put the bow-torpedo crew (the same roster
-slots 53-66 that tier 2/3 put in id 5) in id 4, the electric room. Type II and XXI rosters put
-3-6 men in id 8 although those types have no stern torpedo room in `[SUBMARINEn]`; XXI rosters
-keep the deck-gun slots empty (no deck gun). The `[CREW_MEMBER_n]` slot number is a fixed pool
+slots 53-66 that tier 2/3 put in id 5, their petty officers torpedomen) in id 4, the electric room;
+no roster in the three sets files anyone else under 4. Type II and XXI rosters put
+3-6 men in id 8 although those types have no stern torpedo room in `[SUBMARINEn]` (their
+`Comp8` is the flak, id 10); XXI rosters keep the deck-gun slots empty (no deck gun).
+
+**Roster placement at career start** (observed by an agent playing the original stock game,
+2026-12-12: four barracks pages counted man by man, `notes/observed/crew/crew-screen.md`, "Men
+per compartment at career start"; every room of the four boats agrees with this reading):
+- id 4 men sit in the **bow torpedo room**, the electric room stays empty (IIA, VIIB, XXI tier 1).
+- Gun crews (ids 9, 10) sit in the **bow quarters** in port (IXC tier 3; XXI tier 1, which has
+  no flak places).
+- id 8 on a boat without a stern torpedo room: the XXI's three (slots 83-85, the quarters pool)
+  sit in the **stern quarters**; the IIA's four (slots 99-102, the stern torpedo pool) are **not
+  aboard** (the header counts 6/9 and 13/14 leave them out). Our reading: the quarters pool
+  67-98 splits 67-82 bow, 83-98 stern (16 + 16, the layout template's two quarters).
+- Everything else as `NrComp` (the IIA's slot-20 man, filed under 0, stands on the bridge).
+OpenSH: `RosterEntry::start_compartment` (the sim's crew loading and the career's start crew). The `[CREW_MEMBER_n]` slot number is a fixed pool
 position (0-12 officers, 13-16 bridge, 17-19 deck gun, 20-23 flak, 28-29 radio, 30-32 command, 33-52
 diesel, 53-66 bow torpedo/electric, 67-98 quarters, 99-120 stern torpedo; Likely), not a
 compartment. `Index` is non-zero only for officers: 5 (bridge), 3, 13, 8 (command room), 4
@@ -249,7 +267,9 @@ is the damage-control team (GWX comment "repair station"). The unit of time is n
   IID) not observed; what exactly is summed and compared with `Interval1..3` (slot totals such
   as 17 are above the largest `NumberOfCrew` key, 15).
 - Selection rule for crew tier 1/2/3 (missions give the player boat `CrewRating` 2-3 in stock,
-  0-4 in GWX; OpenSH maps 0-1/2/3-4 to tiers 1/2/3, a guess) and meaning of `Rank=11/12` in
-  rosters and `Renown` 11/101/1001.
+  0-4 in GWX; OpenSH maps 0-1/2/3-4 to tiers 1/2/3, a guess; careers: tier 1 in 1939, tier 3 in
+  1943 observed, 1940-1942 not) and meaning of `Rank=11/12` in rosters and `Renown` 11/101/1001.
+- The petty officers' and sailors' recruits (their tabs were not opened); where the recruits'
+  names come from (the observed names are not all in the rosters).
 - Meaning of `MoraleStep`. The owner remembers a worn-out seaman at about 60 % and a petty officer at 65 %; the data's `CoefFatigue` gives 0.9 and 0.85 (data used).
 - Units of `Experience` gain per patrol (not in these files).

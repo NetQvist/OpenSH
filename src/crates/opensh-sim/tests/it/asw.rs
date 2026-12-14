@@ -1092,3 +1092,21 @@ fn a_brief_hydrophone_contact_is_investigated() {
         "the datum is where the boat was heard (north)"
     );
 }
+
+/// The listening speed follows the data's own-speed terms: stock 5.1 kn at the default
+/// reach (the hydrophone limits it), the sonar's limit when the hydrophone ignores speed.
+#[test]
+fn listening_speed_follows_the_sensor_speed_terms() {
+    let kn = 1852.0 / 3600.0;
+    let mut cfg = opensh_sim::sensors::acoustic::AcousticConfig::default();
+    let reach = opensh_sim::asw::AswConfig::default().listening_reach;
+    let v = opensh_sim::asw::listening_speed(&cfg, reach);
+    assert!((v / kn - 5.13).abs() < 0.05, "stock {:.2} kn", v / kn);
+    cfg.hydrophone.family_speed = 0.0;
+    let v = opensh_sim::asw::listening_speed(&cfg, reach);
+    assert!(
+        (v / kn - 20.0 * 0.1f64.powf(0.25)).abs() < 0.05,
+        "sonar {:.2} kn",
+        v / kn
+    );
+}

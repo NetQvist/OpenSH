@@ -534,8 +534,9 @@ fn reach(h: &HullWater) -> (f32, f32, f32) {
 }
 
 /// Builds the map round the hull nearest the camera, or `None` without hulls in range.
-/// Its side is about three lengths of that hull (160 … 420 m), its origin snapped to
-/// whole texels so the pattern does not swim as the camera moves.
+/// Its side is about three lengths of that hull (160 … 420 m), its texels anchored to that
+/// hull (centred on it, not snapped to the render frame), so a steady hull rasterises the
+/// same way wherever the camera and the render origin are.
 pub(crate) fn build_map(state: &HullWaterState, camera: Vec3) -> Option<HullMap> {
     let cam = Vec2::new(camera.x, camera.z);
     let mut near: Vec<(f32, &HullWater)> = state
@@ -550,14 +551,16 @@ pub(crate) fn build_map(state: &HullWaterState, camera: Vec3) -> Option<HullMap>
     let extent = (3.2 * first.length).clamp(160.0, 420.0);
     let texel = extent / MAP_SIZE as f32;
     let centre = Vec2::new(first.position.x, first.position.z);
-    let origin = ((centre - Vec2::splat(0.5 * extent)) / texel).floor() * texel;
+    let origin = centre - Vec2::splat(0.5 * extent);
     let mut data = vec![[0.0f32; 4]; MAP_SIZE * MAP_SIZE];
     let mut coarse: Vec<[f32; 3]> = Vec::new();
     let mut any = false;
     for &(_, h) in &near {
         let fwd = heading_forward(h.heading);
         let side = Vec2::new(-fwd.y, fwd.x);
-        let bow = Vec2::new(h.position.x, h.position.z) + fwd * (0.5 * h.length);
+        // (Relative to the map's centre: exact for the hull it is centred on, so its
+        // texels do not depend on where it lies in the render frame.)
+        let bow = (Vec2::new(h.position.x, h.position.z) - centre) + fwd * (0.5 * h.length);
         let (ahead, behind, beside) = reach(h);
         // Bounding box of the hull's reach in texels.
         let corners = [
@@ -568,7 +571,7 @@ pub(crate) fn build_map(state: &HullWaterState, camera: Vec3) -> Option<HullMap>
         ];
         let lo = corners.iter().fold(Vec2::splat(f32::MAX), |a, c| a.min(*c));
         let hi = corners.iter().fold(Vec2::splat(f32::MIN), |a, c| a.max(*c));
-        let to_texel = |p: Vec2| (p - origin) / texel;
+        let to_texel = |p: Vec2| p / texel + Vec2::splat(0.5 * MAP_SIZE as f32);
         let (a, z) = (to_texel(lo), to_texel(hi));
         let max = (MAP_SIZE - 1) as f32;
         let (i0, i1) = (
@@ -582,6 +585,9 @@ pub(crate) fn build_map(state: &HullWaterState, camera: Vec3) -> Option<HullMap>
         if i0 >= i1 || j0 >= j1 {
             continue;
         }
+        // (The coarse lattice on even texels of the map, so a box edge rounding one texel
+        // either way does not shift where the footprint is evaluated.)
+        let (i0, j0) = (i0 / STEP * STEP, j0 / STEP * STEP);
         any = true;
         // Evaluated on every `STEP`-th texel and interpolated in between: the footprint's
         // features are wider than a few texels, and this is most of the map's cost.
@@ -589,8 +595,8 @@ pub(crate) fn build_map(state: &HullWaterState, camera: Vec3) -> Option<HullMap>
         coarse.clear();
         for cj in 0..nj {
             for ci in 0..ni {
-                let p =
-                    origin + Vec2::new((i0 + ci * STEP) as f32, (j0 + cj * STEP) as f32) * texel;
+                let p = Vec2::new((i0 + ci * STEP) as f32, (j0 + cj * STEP) as f32) * texel
+                    - Vec2::splat(0.5 * extent);
                 let q = p - bow;
                 coarse.push(hull_sample(h, -q.dot(fwd), q.dot(side)));
             }
@@ -845,6 +851,25 @@ mod tests {
     }
 
     #[test]
+    fn water_never_heaps_over_a_surfaced_deck() {
+        // A boat long surfaced (riding a storm's waves does not make her surface again:
+        // the caller gives the calm-water deck) at any speed: inside her outline the map
+        // never lifts the water to her deck (the owner, 2026-12-13: no hump of water over
+        // the whole casing).
+        for speed in [0.0, 2.0, 4.0, 6.0, 8.7] {
+            let h = HullWater { speed, ..boat() };
+            let map = map_of(&[h]);
+            for i in 0..=67 {
+                for j in -2..=2 {
+                    let p = world(&h, i as f32, 0.15 * h.beam * j as f32);
+                    let v = map.height(p.x, p.y);
+                    assert!(v < 0.75 * h.deck, "{v} m at {i} m, speed {speed}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn surfacing_wells_up_over_the_hull() {
         let h = HullWater {
             speed: 2.0,
@@ -888,6 +913,48 @@ mod tests {
             ..boat()
         };
         assert!(HullWaterState::from_frame(&HullWaterFrame { hulls: &[bad] }).is_empty());
+    }
+
+    #[test]
+    fn map_texels_follow_the_hull_not_the_camera_or_origin() {
+        // The same hull a fraction of a texel elsewhere in the render frame (another
+        // render origin), seen from different cameras: the same texels round it.
+        let a = boat();
+        let b = HullWater {
+            position: a.position + Vec3::new(0.37, 0.0, -0.81),
+            ..boat()
+        };
+        let map = |h: HullWater, camera: Vec3| {
+            build_map(
+                &HullWaterState::from_frame(&HullWaterFrame { hulls: &[h] }),
+                camera,
+            )
+            .unwrap()
+        };
+        let m = map(a, a.position + Vec3::new(30.0, 8.0, 5.0));
+        let n = map(b, b.position + Vec3::new(-120.0, 40.0, 210.0));
+        let shift = n.origin - m.origin;
+        assert!((shift - Vec2::new(0.37, -0.81)).length() < 1e-3, "{shift}");
+        let worst = m
+            .data
+            .iter()
+            .zip(&n.data)
+            .map(|(p, q)| (p[0] - q[0]).abs().max((p[1] - q[1]).abs()))
+            .fold(0.0f32, f32::max);
+        let at = (0..m.data.len())
+            .max_by(|&i, &j| {
+                let d = |k: usize| (m.data[k][0] - n.data[k][0]).abs();
+                d(i).total_cmp(&d(j))
+            })
+            .unwrap();
+        assert!(
+            worst < 1e-3,
+            "{worst} at {} {}: {:?} {:?}",
+            at % MAP_SIZE,
+            at / MAP_SIZE,
+            m.data[at],
+            n.data[at]
+        );
     }
 
     /// Hulls of the classes the owner compared: (length m, beam m).

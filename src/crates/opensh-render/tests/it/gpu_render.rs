@@ -661,3 +661,102 @@ fn gpu_render_ocean_rejects_bad_input_and_survives_underwater() {
     let p = img.pixel(32, 4);
     assert!(p[0] < 200 && p[1] < 200 && p[2] < 200, "{p:?}");
 }
+
+/// A checkered hull plate under water: one facing down 6 m below the surface, seen from
+/// 14 m further down (the view from under a dived boat), and one facing the camera side-on
+/// 8 m down, both in rain and overcast with the data's grey-green overcast water.
+fn underwater_plate_contrast(below: bool) -> (f32, f32) {
+    let Some(mut r) = renderer() else {
+        return (0.0, 1.0);
+    };
+    let grids = ocean_grids(8.0);
+    r.set_ocean(Some(&ocean_frame(&grids, 8.0))).unwrap();
+    let mut look = r.water_look();
+    look.underwater =
+        opensh_render::UnderwaterLook::from_fog(Vec3::new(63.0, 83.0, 93.0) / 255.0, 0.0121);
+    r.set_water_look(look);
+    r.set_weather(Some(&Weather::preset(WeatherPreset::Rain)));
+    let mut s = sea_scene();
+    let mut pixels = Vec::new();
+    for y in 0..8 {
+        for x in 0..8 {
+            let v = if (x + y) % 2 == 0 { 60 } else { 190 };
+            pixels.extend([v, v, v, 255]);
+        }
+    }
+    let tex = s.add_texture(TextureData {
+        label: "checker".into(),
+        width: 8,
+        height: 8,
+        pixels,
+        color_space: ColorSpace::Srgb,
+    });
+    let (mesh, cam) = if below {
+        (
+            quad(
+                Vec3::new(0.0, -6.0, 0.0),
+                Vec3::X * 12.0,
+                Vec3::Z * 12.0,
+                1.0,
+            ),
+            Camera::look_at(
+                Vec3::new(0.0, -20.0, 6.0),
+                Vec3::new(0.0, -6.0, 0.0),
+                DEFAULT_FOV_Y,
+                0.5,
+                10_000.0,
+            ),
+        )
+    } else {
+        (
+            quad(
+                Vec3::new(0.0, -8.0, 0.0),
+                Vec3::X * 12.0,
+                Vec3::Y * 4.0,
+                1.0,
+            ),
+            Camera::look_at(
+                Vec3::new(0.0, -9.0, 15.0),
+                Vec3::new(0.0, -8.0, 0.0),
+                DEFAULT_FOV_Y,
+                0.5,
+                10_000.0,
+            ),
+        )
+    };
+    let mesh = s.add_mesh(mesh);
+    let mat = s.add_material(MaterialDesc {
+        base_color_texture: Some(TextureRef::repeat(tex)),
+        roughness: 0.8,
+        double_sided: true,
+        ..Default::default()
+    });
+    s.add_instance(mesh, mat, Mat4::IDENTITY);
+    let scene = r.upload_scene(&s).unwrap();
+    let img = r.render_image(&scene.frame(cam), 160, 90).unwrap();
+    // The plate fills the centre: its light and dark squares must stay apart.
+    let mut lum: Vec<f32> = (30..60)
+        .flat_map(|y| (50..110).map(move |x| (x, y)))
+        .map(|(x, y)| luminance(img.pixel(x, y)))
+        .collect();
+    lum.sort_by(f32::total_cmp);
+    let lo = lum[lum.len() / 10];
+    let hi = lum[lum.len() * 9 / 10];
+    (lo, hi)
+}
+
+#[test]
+fn gpu_render_underwater_hull_keeps_texture_in_rain() {
+    // The owner's report (2026-12-14): under water in light rain and overcast the dived
+    // boat was a flat pale silhouette (the near veil's water colour looking up was the
+    // unbounded glow up to the surface). The plate's squares stay apart, and it is not
+    // blown out.
+    for below in [true, false] {
+        let (lo, hi) = underwater_plate_contrast(below);
+        assert!(
+            hi - lo > 0.12 * hi.max(1.0),
+            "below={below}: lo {lo}, hi {hi}"
+        );
+        assert!(hi < 245.0, "below={below}: blown out ({hi})");
+    }
+}

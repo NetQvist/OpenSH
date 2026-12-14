@@ -470,6 +470,12 @@ pub enum Report {
     FloodingIn(u8),
     /// "<compartment> destroyed, sir!" (damage zone index).
     CompartmentDestroyed(u8),
+    /// "<location> repaired, sir!": a hull compartment's structure is whole again (damage
+    /// zone index; the location's name, `636 + id`).
+    CompartmentRepaired(u8),
+    /// "<location> damaged, sir!": a hull compartment's structure took damage (damage zone
+    /// index; the location's name).
+    CompartmentDamaged(u8),
     /// "<equipment> damaged/destroyed, sir!" (one piece of equipment by damage slot, the
     /// name `451 + slot`).
     Equipment {
@@ -478,7 +484,8 @@ pub enum Report {
         /// Destroyed rather than damaged.
         destroyed: bool,
     },
-    /// "<equipment> repaired, sir!"
+    /// "<equipment> repaired / ready / intact, sir!" (the word of the data's voice line for
+    /// the slot, `speech::phrases::repaired_template`).
     EquipmentRepaired(u16),
     /// "We cannot stop the flooding!!!"
     FloodingUncontrolled,

@@ -17,13 +17,26 @@ pub const OVERCAST_CLOUDS: &str = "data/Misc/Nori01.tga";
 /// Loads both layers and hands them to `renderer` (nothing when both are missing).
 /// Returns whether any was set.
 pub fn apply(vfs: &Vfs, renderer: &mut Renderer) -> Result<bool> {
+    let Some(map) = load_map(vfs) else {
+        return Ok(false);
+    };
+    renderer.set_cloud_map(&map)?;
+    Ok(true)
+}
+
+/// The cloud map of both layers (`opensh_render::weather::cloud_map`), built without the
+/// renderer so a worker thread can do it while the renderer starts
+/// (`Renderer::set_cloud_map` takes it); `None` when both are missing.
+pub fn load_map(vfs: &Vfs) -> Option<TextureData> {
     let broken = load_texture(vfs, BROKEN_CLOUDS);
     let overcast = load_texture(vfs, OVERCAST_CLOUDS);
     if broken.is_none() && overcast.is_none() {
-        return Ok(false);
+        return None;
     }
-    renderer.set_cloud_textures(broken.as_ref(), overcast.as_ref())?;
-    Ok(true)
+    Some(opensh_render::weather::cloud_map(
+        broken.as_ref(),
+        overcast.as_ref(),
+    ))
 }
 
 /// A TGA from the data as an sRGB texture; `None` (with a log line) if missing or bad.

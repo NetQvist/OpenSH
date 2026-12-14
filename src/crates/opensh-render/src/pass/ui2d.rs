@@ -12,6 +12,7 @@
 
 use super::uniform_entry;
 use crate::RenderError;
+use crate::graphics::UiFilter;
 use crate::handle::Slots;
 use crate::mipmap::MipLevel;
 use crate::renderer::FrameStats;
@@ -84,6 +85,8 @@ struct UiTexture {
     group: wgpu::BindGroup,
     /// The uploaded texture with one mip level; `None` for a rendered view or a mip chain.
     single: Option<wgpu::Texture>,
+    /// A font atlas: its glyphs get crisp text ([`Ui2dPass::set_text`]).
+    text: bool,
 }
 
 /// The pass: pipelines, uploaded textures, the layer and the prepared frame.
@@ -122,6 +125,8 @@ pub(crate) struct Ui2dPass {
     top: Vec<UiCommand>,
     /// The size of a layer of top commands alone (no base frame set).
     top_size: (u32, u32),
+    /// The magnifying filter and crisp text in the shader's `Screen` uniform (z, w).
+    options: [f32; 2],
 }
 
 impl Ui2dPass {
@@ -325,6 +330,7 @@ impl Ui2dPass {
             base: None,
             top: Vec::new(),
             top_size: (0, 0),
+            options: [0.0, 0.0],
         }
     }
 
@@ -421,7 +427,11 @@ impl Ui2dPass {
             }],
         });
         let single = (levels.len() == 1).then_some(texture);
-        Ok(self.textures.insert(UiTexture { group, single }))
+        Ok(self.textures.insert(UiTexture {
+            group,
+            single,
+            text: false,
+        }))
     }
 
     /// Writes new pixels into an uploaded single-level texture of the same size (no new
@@ -477,6 +487,7 @@ impl Ui2dPass {
         self.textures.insert(UiTexture {
             group,
             single: None,
+            text: false,
         })
     }
 
@@ -485,6 +496,32 @@ impl Ui2dPass {
     pub fn touch(&mut self) {
         if self.active {
             self.dirty = true;
+        }
+    }
+
+    /// Marks a texture as a font atlas (or not): its unturned quads get crisp text when
+    /// that option is on. `false` if the handle was stale.
+    pub fn set_text(&mut self, handle: UiTextureHandle, text: bool) -> bool {
+        let Some(t) = self.textures.get_mut(handle) else {
+            return false;
+        };
+        if t.text != text {
+            t.text = text;
+            // The packed quads' modes change with it.
+            self.quads.clear();
+            self.touch();
+        }
+        true
+    }
+
+    /// Sets the magnifying filter and crisp text; a change redraws the layer on the next
+    /// recording.
+    pub fn set_options(&mut self, queue: &wgpu::Queue, filter: UiFilter, crisp_text: bool) {
+        let options = [filter.shader_value(), if crisp_text { 1.0 } else { 0.0 }];
+        if options != self.options {
+            self.options = options;
+            queue.write_buffer(&self.screen_buffer, 8, bytemuck::cast_slice(&options));
+            self.touch();
         }
     }
 
@@ -611,7 +648,7 @@ impl Ui2dPass {
             quads,
             edges,
             mut steps,
-        } = crate::ui2d::pack(frame, |h| self.textures.get(h).is_some());
+        } = crate::ui2d::pack(frame, |h| self.textures.get(h).map(|t| t.text));
         if width.max(height) > self.max_edge_len && !edges.is_empty() {
             tracing::warn!("ui2d: layer too large for side extension; sides left as drawn");
             steps.retain(|s| !matches!(s, Step::Edges { .. }));
@@ -666,7 +703,12 @@ impl Ui2dPass {
         queue.write_buffer(
             &self.screen_buffer,
             0,
-            bytemuck::cast_slice(&[width as f32, height as f32, 0.0, 0.0]),
+            bytemuck::cast_slice(&[
+                width as f32,
+                height as f32,
+                self.options[0],
+                self.options[1],
+            ]),
         );
         if !quads.is_empty() {
             let needed = (quads.len() * std::mem::size_of::<QuadRaw>()) as u64;

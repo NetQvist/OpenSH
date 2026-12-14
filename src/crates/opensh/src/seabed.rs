@@ -1,8 +1,9 @@
 //! The sea floor for the simulation (`documentation/game/sea-floor-and-hazards.md`, "Sea floor"): the world
 //! relief under the units, as the drawn terrain shapes it (`opensh_world::tiles::height_at`
 //! through `opensh_app::harbour::TerrainGround`, so the floor the boat touches is the floor
-//! the player sees), handed to the simulation as its `SeabedSource`; and the officers' line
-//! for a contact.
+//! the player sees), handed to the simulation as its `SeabedSource`. A contact's crew lines
+//! come from the damage it does (`opensh_gamesound::events`); the original says nothing for
+//! a touch itself.
 //!
 //! The source decodes terrain cells on demand on the simulation thread (a 16-cell cache;
 //! a cell takes 0.1-0.5 ms once). The simulation samples it only when a unit has moved a
@@ -14,12 +15,11 @@ use std::sync::{Arc, Mutex};
 use glam::DVec3;
 use opensh_app::harbour::{Ground, TerrainGround};
 use opensh_core::coords::WorldPos;
+use opensh_sim::SimState;
 use opensh_sim::seabed::SeabedSource;
-use opensh_sim::{SimEvent, SimEventKind, SimState, Snapshot};
 use opensh_world::TerrainDatabase;
 
 use crate::land::LandData;
-use opensh_gamesound::messages::Messages;
 
 /// The floor from the world relief, in the mission frame of `origin`.
 pub struct WorldSeabed {
@@ -62,16 +62,4 @@ pub fn install(state: &mut SimState, land: Option<&Arc<LandData>>) {
     };
     let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
     state.set_seabed(Some(Arc::new(WorldSeabed::new(data.db.clone(), origin))));
-}
-
-/// The log line for the player's boat touching the sea floor (`SeabedContact`): the
-/// navigator's "We're in shallow waters, sir!" (`speech::Report::ShallowWaters`, which the
-/// event log reports with its voice line); the damage itself is reported by the `Damaged`
-/// event that follows a hard contact.
-pub fn log_line(event: &SimEvent, snapshot: &Snapshot, messages: &Messages) -> Option<String> {
-    let SimEventKind::SeabedContact { unit, .. } = event.kind else {
-        return None;
-    };
-    snapshot.player.as_ref().filter(|p| p.id == unit)?;
-    Some(opensh_gamesound::speech::Report::ShallowWaters.text(messages))
 }

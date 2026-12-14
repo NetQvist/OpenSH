@@ -146,6 +146,14 @@ const PICTURE_CELLS: u8 = 13;
 /// Menu string of the card of torpedo type 0 (`622=T I (G7a)||Propulsion: ...`).
 const CARD_STRING: u32 = 622;
 
+/// The name of torpedo type `t`: its card's title (the menu string's first line, `T I
+/// (G7a)`), if the strings have it.
+pub(crate) fn torpedo_name(ui: &Ui, t: u8) -> Option<&str> {
+    let s = ui.strings.get(CARD_STRING + u32::from(t))?;
+    let name = s.split("||").next()?.trim();
+    (!name.is_empty()).then_some(name)
+}
+
 /// Roman numerals of the lamps.
 const ROMAN: [&str; 6] = ["I", "II", "III", "IV", "V", "VI"];
 

@@ -228,6 +228,8 @@ impl Report {
             Self::Flooding(2),
             Self::FloodingIn(1),
             Self::CompartmentDestroyed(2),
+            Self::CompartmentRepaired(2),
+            Self::CompartmentDamaged(6),
         ]);
     }
 
@@ -283,6 +285,8 @@ impl Report {
                 destroyed: true,
             },
             Self::EquipmentRepaired(9),
+            Self::EquipmentRepaired(8),
+            Self::EquipmentRepaired(4),
             Self::FloodingUncontrolled,
         ]);
     }

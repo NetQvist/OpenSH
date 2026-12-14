@@ -214,6 +214,21 @@ pub struct Extensible {
     pub snorkel: bool,
 }
 
+/// A clickable object of a model: a `Focusable3DObj` controller of the same-stem `.cam`
+/// of a file in the model (`notes/formats/cam.md`), e.g. the UZO on a conning tower
+/// (`Command` `UZO camera`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Focusable {
+    /// The node clicked (index into [`Model::nodes`]); its subtree's geometry is the target.
+    pub node: usize,
+    /// The data's command name (`Command`; may be empty).
+    pub command: String,
+    /// The tooltip's string id in the menu text (`Tooltip`).
+    pub tooltip: i32,
+    /// The camera indices where it is active (`CamerasList`; empty: no restriction known).
+    pub cameras: Vec<i32>,
+}
+
 /// An engine-ready model.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Model {
@@ -236,6 +251,8 @@ pub struct Model {
     pub crew_sockets: Vec<CrewSocket>,
     /// Parts that extend: periscopes, masts, snorkel (`obj_Extensible`).
     pub extensibles: Vec<Extensible>,
+    /// Clickable objects (units: from the `.cam` files of the unit and its equipment).
+    pub focusables: Vec<Focusable>,
 }
 
 impl Model {
@@ -328,6 +345,19 @@ impl AssetCache {
     /// [`crate::textures::TEXTURE_CACHE_BYTES`]).
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A new cache sharing this one's indexes (the library index as built so far, the clip
+    /// index, the embedded-texture index) but none of its parsed files or decoded
+    /// textures: one per worker thread building models side by side, so the workers do not
+    /// each scan the library ([`crate::unit::warm_library`] first).
+    pub fn fork(&self) -> Self {
+        Self {
+            textures: self.textures.fork(),
+            anm_index: self.anm_index.clone(),
+            library: self.library.clone(),
+            ..Self::default()
+        }
     }
 
     /// Sets the caps: parsed scene files (by file size) and decoded textures (bytes).
@@ -633,6 +663,13 @@ impl<'a> ModelBuilder<'a> {
     pub(crate) fn push_extensible(&mut self, e: Extensible) {
         if !self.model.extensibles.iter().any(|x| x.node == e.node) {
             self.model.extensibles.push(e);
+        }
+    }
+
+    /// Adds a clickable object (`unit` module); a node already listed keeps its first.
+    pub(crate) fn push_focusable(&mut self, f: Focusable) {
+        if !self.model.focusables.iter().any(|x| x.node == f.node) {
+            self.model.focusables.push(f);
         }
     }
 

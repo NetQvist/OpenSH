@@ -52,6 +52,7 @@ impl Run {
             captains_log: &Default::default(),
             radio: &Default::default(),
             guns: &[],
+            attack_scale: None,
         });
         self.ghud.frame(model, W, H);
     }

@@ -206,6 +206,8 @@ fn enemy_torpedo_launch_nearby_slows_to_real_time() {
                 ..Body::default()
             },
         );
+        // Its tube open: the shot leaves at once.
+        w.state.weapons.open_doors_at_once(enemy);
         let fire = order(
             enemy,
             Command::Fire {

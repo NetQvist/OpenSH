@@ -45,6 +45,7 @@ fn real_weapons_screen_slice_boat() {
                     TubeLamp::Empty
                 },
                 torpedo: t.loaded.clone(),
+                torpedo_type: None,
             })
             .collect();
         let w = game_hud::weapons_model(p, &lamps, 1, None);

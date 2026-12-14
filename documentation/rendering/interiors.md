@@ -30,9 +30,15 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
   steps 0..10), battery, air, CO2, fuel, water under the keel, clock, tube switches; `by_type`
   and `by_name` set any other dial (torpedo computer). `Dial::display_for` maps a value as
   the data says (clamped, or wrapped for full-turn dials).
-- Hull: the room turns about the eye with roll (positive heels to starboard) and pitch
-  (positive bow up); `InteriorCamera::hull_follow` (0.3) is how much the head follows, so
-  the room sways on screen. Hanging items swing as damped pendulums towards gravity.
+- Hull: the room turns about its origin (the first fixed eye) with roll (positive heels to
+  starboard) and pitch (positive bow up), and the camera's eye rides along: a fixed pivot,
+  so the room and its crew stand where the hull puts them wherever the camera is; `InteriorCamera::hull_follow` (0.3) is how much the head follows, so
+  the room sways on screen. Hanging items swing as damped pendulums towards gravity, on a
+  fixed lattice of game time (1/120 s) over the hull's attitude the room records every frame
+  (`InteriorPose::record_hull`), shown or not: a room not shown does no pendulum steps, and
+  when shown its items are swung over the recorded motion, from rest `PENDULUM_MEMORY`
+  (30 s, by then the earlier swing has died down) before at most, so their swing does not
+  depend on whether the room was shown before.
 - Eyes: `Interior::eyes` with the library camera's field of view (`AngularAngle` 75° read
   as the vertical field at every aspect, Hor+: about 91° across at 4:3, 106° at 16:9,
   127° at 21:9), yaw and pitch limits and links; `switch_to(eye)` moves between
@@ -101,12 +107,18 @@ Viewer: `--interior <type> [--room cr|ct|rr] [--night] [--eye <index or name>]
 Crew: `InteriorView::with_crew(room, crew)` (a `CrewSet` from
 `CrewKit::crew_for(vfs, cache, &room.model, &roster, |s| s.station.interior())`) puts a
 figure at every station socket of the room; after the upload `view.bind_crew(&uploaded)`.
-`set_crew_cues(cues)` gives what the crew reacts to (`CrewCues`: the boat's state, orders,
-shocks, who speaks, the living men per compartment); `prepare` mans the seats the crew page
-fills (men walk between seats and to and from the middle of the room, `CrewSet::walk`), gives
-each figure the eye (`Camera on`, and where the eyes look), advances the crew's state graphs
-by `dt` and hides the figures away from their seats and those
-whose socket the current eye's camera lists in the room's `HideObj` (the player's own place);
+`record(time, cues, hull)`, every frame for every loaded room shown or not
+(`opensh::interior::Interiors::record`), records what the crew reacts to (`CrewCues`: the
+boat's state, orders, shocks, who speaks, the living men per compartment) and the hull's
+attitude; cheap, no animation. `prepare` (with the game `time`, only for the room drawn)
+brings the room up to the game's time: the hanging items, and the crew from the recorded
+cues (`opensh_assets::crew::CrewTimeline::catch_up`: the seats the crew page fills manned,
+men walking between seats and to and from the middle of the room, `CrewSet::walk`, the
+state graphs; `documentation/rendering/animation.md`, "Crew figures"), then poses the crew
+and places it, hiding the figures away from their seats and those whose socket the current
+eye's camera lists in the room's `HideObj` (the player's own place): the camera decides
+which men are drawn, never a pose or a place. `work()` counts the animation work done (crew
+ticks and poses, pendulum steps);
 `take_crew_phrases()` hands over the lines the graphs said (`PlayPhrase`: the cheer);
 `flush_crew(renderer)` after `prepare` writes the posed bodies and faces. Instancing:
 `opensh-render::import::CrewInstances` adds each figure's parts as instances and gives every

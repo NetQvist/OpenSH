@@ -29,6 +29,7 @@ fn model() -> HudModel {
         crew: men.iter().map(|m| m.1).collect(),
         members: men.iter().map(|m| m.0).collect(),
         dead: men.iter().map(|m| m.2).collect(),
+        officers: Vec::new(),
         capacity,
     };
     HudModel {
@@ -108,6 +109,7 @@ fn full_model(ui: &Ui) -> HudModel {
             crew,
             members,
             dead: vec![false; men],
+            officers: Vec::new(),
             capacity,
         }
     };

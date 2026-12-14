@@ -376,6 +376,37 @@ pub struct RosterEntry {
     pub compartment: i64,
 }
 
+impl RosterEntry {
+    /// The compartment the man starts in on a boat of `layout`, `None` = not aboard
+    /// (`notes/content/rules/crew.md`, "Roster placement"; the four boats observed on the
+    /// original's barracks page at career start):
+    /// - `NrComp` 4 is the bow torpedo room: the tier-1 rosters file their bow-torpedo crew
+    ///   (the slots 53-66 that tier 2/3 file under 5, torpedomen) under 4, and the original
+    ///   shows them there with the electric room empty; no roster files anyone else under 4.
+    /// - A gun the boat has no places for: the bow quarters (the gun crew waits below).
+    /// - Another compartment the boat lacks (the stern torpedo room of the II and XXI): the
+    ///   quarters of his roster slot (67-82 bow, 83-98 stern), else not aboard (the II's
+    ///   stern-torpedo-slot men are not shown).
+    pub fn start_compartment(&self, layout: &BoatLayout) -> Option<Compartment> {
+        let c = match Compartment::from_id(self.compartment)? {
+            Compartment::ElectricEngines => Compartment::BowTorpedo,
+            c => c,
+        };
+        if layout.has(c) {
+            return Some(c);
+        }
+        let fallback = match c {
+            Compartment::DeckGun | Compartment::Flak => Compartment::BowQuarters,
+            _ => match self.member.roster_slot {
+                67..=82 => Compartment::BowQuarters,
+                83..=98 => Compartment::SternQuarters,
+                _ => return None,
+            },
+        };
+        layout.has(fallback).then_some(fallback)
+    }
+}
+
 /// Reads the named `[CREW_MEMBER_n]` slots of a roster in slot order (empty `Name=` slots
 /// are skipped). Morale, fatigue and hit points come from the file, clamped to the rank.
 pub fn parse_roster(ini: &Ini, rules: &CrewRules) -> Vec<RosterEntry> {
@@ -463,7 +494,10 @@ pub fn load_crew(vfs: &Vfs, class_name: &str, tier: u8) -> Result<Crew, DataErro
     let bytes = vfs
         .read(&path)
         .map_err(|e| DataError::NotFound(format!("{path}: {e}")))?;
-    let roster = parse_roster(&Ini::parse(&bytes, Comments::Inline), &rules);
+    let mut roster = parse_roster(&Ini::parse(&bytes, Comments::Inline), &rules);
+    for e in &mut roster {
+        e.compartment = e.start_compartment(&layout).map_or(-1, |c| c.id() as i64);
+    }
     if roster.is_empty() {
         return Err(DataError::Invalid {
             path,
@@ -540,6 +574,32 @@ mod tests {
         assert!(m.has(super::super::Qualification::Machinist));
         assert!(!m.has(super::super::Qualification::FlakGunner));
         assert_eq!((m.morale, m.hit_points, m.post), (0.5, 9.0, 4));
+    }
+
+    #[test]
+    fn start_compartments() {
+        let rules = CrewRules::from_ini(&ini(""));
+        let entry = |slot: u32, comp: i64| {
+            let mut member = CrewMember::new("A", CrewType::Sailor, 0, &rules.rank(0));
+            member.roster_slot = slot;
+            RosterEntry {
+                member,
+                compartment: comp,
+            }
+        };
+        let ii = BoatLayout::full(0);
+        let xxi = BoatLayout::full(3);
+        let vii = BoatLayout::full(1);
+        let at = |e: RosterEntry, l: &BoatLayout| e.start_compartment(l);
+        assert_eq!(at(entry(53, 4), &ii), Some(Compartment::BowTorpedo));
+        assert_eq!(at(entry(53, 5), &vii), Some(Compartment::BowTorpedo));
+        assert_eq!(at(entry(99, 8), &ii), None);
+        assert_eq!(at(entry(99, 8), &vii), Some(Compartment::SternTorpedo));
+        assert_eq!(at(entry(83, 8), &xxi), Some(Compartment::SternQuarters));
+        assert_eq!(at(entry(20, 10), &xxi), Some(Compartment::BowQuarters));
+        assert_eq!(at(entry(20, 10), &vii), Some(Compartment::Flak));
+        assert_eq!(at(entry(20, 0), &ii), Some(Compartment::Bridge));
+        assert_eq!(at(entry(5, -1), &ii), None);
     }
 
     #[test]

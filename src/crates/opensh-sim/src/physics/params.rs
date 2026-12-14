@@ -135,6 +135,13 @@ pub struct ShipParams {
     /// Unit type code (cfg `UnitType`; `notes/content/units/README.md`): 0–16 warships and
     /// props, 100–105 merchants/civilian, 200/203 submarines; −1 if missing.
     pub unit_type: i32,
+    /// The class is a ship contact: sighted, reported and targeted like a vessel. False for
+    /// the data's props without a recognition-manual page (a Sea unit with no
+    /// `<folder>_sil.tga`: icebergs, buoys, barriers, the drifting mine; the packs'
+    /// `UnitType` 203 wrecks and sea life in the Submarine folder). They stay in the world
+    /// (collisions, drawing) but no sensor holds them
+    /// (`documentation/game/periscope-and-tdc.md`, "Recognition manual").
+    pub contact: bool,
 }
 
 impl Default for ShipParams {
@@ -160,6 +167,7 @@ impl Default for ShipParams {
             drag_submerged: HydroDrag::default(),
             gc_height: 0.0,
             unit_type: -1,
+            contact: true,
         }
     }
 }
@@ -329,7 +337,7 @@ impl SubmarineParams {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::physics::{handling::SUBMARINE_ASTERN, model::SpeedDynamics};
+    use crate::physics::{handling::SUBMARINE_ASTERN_SPEED, model::SpeedDynamics};
 
     /// All four astern orders have their own step, and emergency astern drives hardest.
     #[test]
@@ -349,7 +357,7 @@ mod tests {
             },
             770_000.0,
         );
-        d.astern = SUBMARINE_ASTERN;
+        d.astern_speed = SUBMARINE_ASTERN_SPEED;
         let steady = |o: EngineOrder| {
             let mut v = 0.0;
             for _ in 0..20_000 {

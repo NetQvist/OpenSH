@@ -132,7 +132,7 @@ impl std::task::Wake for ThreadWaker {
 }
 
 /// Runs a future to completion on the calling thread (park until woken).
-fn block_on<F: std::future::Future>(fut: F) -> F::Output {
+pub(crate) fn block_on<F: std::future::Future>(fut: F) -> F::Output {
     let mut fut = std::pin::pin!(fut);
     let waker = std::task::Waker::from(std::sync::Arc::new(ThreadWaker(std::thread::current())));
     let mut cx = std::task::Context::from_waker(&waker);

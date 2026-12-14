@@ -175,6 +175,49 @@ after `;` is a comment).
   out; what the dive tank does in a dive from periscope depth to a deeper depth.
 - Whether the refusal while torpedoes come in from the canisters also stops a crash dive.
 
+## Diesels and motors (the owner, 2026-12-14)
+
+- Automatic both ways, triggered by the boat's depth passing her surfaced depth (the stock
+  VIIC's `SurfaceDepth` 5.8 m, why the gauge reads about 6 m surfaced).
+- Diving: past about 6 m she counts as submerged over about 8 s; the diesels run through
+  those 8 s and about 5 s more (about 13 s after passing 5.8 m), then the motors take over
+  at once (the sound changes without a crossfade, the battery drains from then). The
+  ordered speed stays; the top speed falls to the motors' limit, so at flank she slows over
+  several seconds. Back above 5.8 m before the motors take over, she stays on the diesels.
+- Surfacing: back above about 6 m she counts as surfaced over about 8 s; the diesels take
+  over the moment she is fully surfaced, the sound changes at once, full surfaced speed
+  again; their exhaust blows the rest of the main ballast and they charge the battery.
+- (our note) The recorded dives contradict the 13 s: at ahead standard with D 3 s after
+  the order the recorded speed is 10, 10 kn at 10-16 s, 9, 9 at 21-26 s and 8 at 31 s with
+  the gauge still on 6 m, where diesels running until about 13 s after 5.8 m would carry
+  her to 12-13 kn; the P run at ahead one third never shows more than 4 kn. OpenSH follows
+  the recordings: the motors take over 10 s after the order (`dive::DIESEL_CHANGEOVER`), the
+  sound and the battery with them; surfacing follows the owner (8 s, `DIESEL_RESTART`).
+
+## Tanks and planes in a dive (the owner, 2026-12-14)
+
+- Getting under (the first 10-20 s of a crash dive): mostly the tanks (about 3/4, the
+  planes 1/4, an estimate); until the reserve buoyancy is mostly gone no plane angle pulls
+  her under; the bow planes unfold first, the stern planes take a few seconds to full angle.
+- Below periscope depth: mostly the planes and the speed; with full main tanks she is near
+  neutral. At 6-7 kn a steady 1.0-1.2 m/s, the hull 11-12° bow down, the path about 18°:
+  the hull's angle gives about 2/3 of the rate, the rest is the path steeper than the hull
+  (the planes' own push and the small extra weight of the diving tank, flooded while
+  descending and trimmed back when levelling).
+- Slow, the planes have little flow and she goes down mostly on the tanks' weight, much
+  more slowly; stopped, she sinks only as far as the extra weight carries her.
+- (our note) OpenSH's split, logged for a stock VIIC: in a crash dive from 10 kn the
+  buoyancy still lifts her (+0.3 to +1.0 m/s) against the planes' pull (−0.1 to −1.1 m/s)
+  until the deck is under at about 25 s; then the diving tank's weight gives −0.43 m/s
+  and the planes' path −0.8 to −1.0 m/s, and from about 40 s the path alone −1.17 m/s
+  (19.5°, hull 12°). A dive at ahead slow: −0.4 to −0.7 m/s (mostly weight) just under,
+  then the path alone −0.10 m/s at 4.7° (the record's slow dive 0.2 m/s). Since
+  2026-12-14 the diving tank holds a small extra weight while she descends, as the owner
+  describes, scaled by how far the planes fall short of the steepest path (none at
+  standard and above) and fitted to the record's slow dive: 0.21 m/s, 5.7 / 15.9 / 32.0 m
+  at 30 / 78 / 156 s against 6 / 16 / 32 (`dive::descent_fill`,
+  `documentation/simulation/depth.md`).
+
 ## OpenSH use
 `src/crates/opensh-sim/src/physics/dive.rs` (plane rates, bow planes' unfolding, dive tank,
 flooding law, diesel changeover), `physics/vertical_step.rs` (`step_vertical`),
@@ -182,6 +225,8 @@ flooding law, diesel changeover), `physics/vertical_step.rs` (`step_vertical`),
 `guns/dives.rs` (`defer_dives`); tests
 `real_handling_response_dive_sequence`, `real_handling_response_depth` (P at slow),
 `real_handling_response_dive_attitude` (pitch and screws, all sets),
+`real_handling_response_crash_then_periscope` (P ordered during a crash dive, deep and
+over a 25 m floor),
 `real_handling_response_crash_and_blow_angles` (the screenshots; the blow is
 `Command::BlowBallast`, the original's "Emergency Surface" key `E`, "Blow ballast")
 (`src/crates/opensh-sim/tests/it/real_handling_response.rs`),

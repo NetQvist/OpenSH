@@ -42,6 +42,8 @@ pub const MAX_TRAILS: usize = 16;
 pub const MAX_CRASHES: usize = 8;
 /// Most searchlight beams drawn (the nearest).
 pub const MAX_BEAMS: usize = 16;
+/// Star shells drawn (the nearest).
+pub const MAX_STAR_SHELLS: usize = 8;
 
 /// Seconds a muzzle flash's smoke is drawn.
 pub const FLASH_LIFE: f32 = 7.0;
@@ -185,6 +187,16 @@ pub struct SmokeTrail {
     pub seed: u32,
 }
 
+/// A star shell: a small greenish-white dot while it rises, then a large soft white glow
+/// with a halo while it burns and sinks under its parachute.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StarShell {
+    /// Where it is (render frame).
+    pub position: Vec3,
+    /// 0 while rising, 1 once burning (in between: bursting).
+    pub burn: f32,
+}
+
 /// A searchlight burning (the simulation's `searchlight::beams`): a pale cone from the lamp,
 /// swept by the simulation.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -234,6 +246,8 @@ pub struct CombatFrame<'a> {
     pub crashes: &'a [Crash],
     /// Searchlights burning.
     pub beams: &'a [SearchBeam],
+    /// Star shells in the air.
+    pub star_shells: &'a [StarShell],
 }
 
 /// An owned, sanitised copy of a [`CombatFrame`].
@@ -249,6 +263,7 @@ pub(crate) struct CombatState {
     pub trails: Vec<SmokeTrail>,
     pub crashes: Vec<Crash>,
     pub beams: Vec<SearchBeam>,
+    pub star_shells: Vec<StarShell>,
 }
 
 fn fin(vs: &[Vec3]) -> bool {
@@ -316,6 +331,9 @@ impl CombatState {
         refill::copy_filtered(&mut self.beams, f.beams, |b| {
             fin(&[b.origin, b.direction]) && b.direction.length_squared() > 0.0 && pos_f(&[b.reach])
         });
+        refill::copy_filtered(&mut self.star_shells, f.star_shells, |s| {
+            fin(&[s.position]) && s.burn.is_finite()
+        });
     }
 
     pub fn is_empty(&self) -> bool {
@@ -327,6 +345,7 @@ impl CombatState {
             && self.trails.is_empty()
             && self.crashes.is_empty()
             && self.beams.is_empty()
+            && self.star_shells.is_empty()
     }
 }
 
@@ -924,12 +943,61 @@ pub(crate) fn derive(state: &CombatState, density: f32, view: &View) -> Derived 
     for b in nearest(&state.beams, |b| b.origin, MAX_BEAMS, cam) {
         beam(b, view, &mut d);
     }
+    for s in nearest(&state.star_shells, |s| s.position, MAX_STAR_SHELLS, cam) {
+        star_shell(s, view, &mut d);
+    }
     d.groups.retain(|g| !g.is_empty());
     d
 }
 
-/// Searchlight colour (a cold blue-white arc lamp, *guess*).
-const BEAM_COLOR: Vec3 = Vec3::new(0.85, 0.92, 1.0);
+/// A rising star shell's colour (observed: a small greenish-white dot).
+const STAR_RISING: Vec3 = Vec3::new(0.80, 1.0, 0.80);
+/// A burning star shell's colour (observed: a neutral white glow).
+const STAR_BURNING: Vec3 = Vec3::new(1.0, 1.0, 0.97);
+/// The burning star shell's halo: its angular diameter (radians). Observed: a soft disc
+/// about 130 px across on 768 lines from the bridge, a few km off (*fit*).
+const STAR_HALO: f32 = 0.2;
+/// Radiance of the rising dot's core (*fit*: a few bright pixels at night exposure).
+const STAR_DOT: f32 = 3.0;
+/// Radiance of the burning disc (*fit*: its middle about 80/255 grey on a night frame, as
+/// observed; it lights the scene through [`STAR_LIGHT`], not through its own glare).
+const STAR_GLOW: f32 = 0.0012;
+/// Point-light intensity of a burning star shell (the sea and ships under it lit; the wider
+/// ambient light is the game's `light_by_flares`). *Our choice.*
+const STAR_LIGHT: f32 = 8000.0;
+
+/// A star shell: a small dot with a faint glow while it rises; then a bright core in a
+/// large soft halo of fixed angular size, and a light; no smoke.
+fn star_shell(s: &StarShell, v: &View, d: &mut Derived) {
+    let b = s.burn.clamp(0.0, 1.0);
+    let colour = STAR_RISING.lerp(STAR_BURNING, b);
+    let dist = (s.position - v.camera).length().max(1.0);
+    let lerp = |a: f32, z: f32| a + (z - a) * b;
+    // Rising: a small bright dot with a faint glow. Burning: a large soft disc with no
+    // hard core (observed: a grey-white blur, its middle not blown out).
+    let core = lerp(v.px(s.position, 1.5), v.px(s.position, 6.0)).max(0.5);
+    let halo = lerp(v.px(s.position, 6.0), dist * STAR_HALO);
+    d.groups.push(vec![
+        glow(s.position, core, colour * lerp(STAR_DOT, STAR_GLOW)),
+        glow(s.position, halo, colour * lerp(STAR_GLOW * 0.5, STAR_GLOW)),
+    ]);
+    if b > 0.0 {
+        d.lights
+            .push(light(s.position, STAR_BURNING, STAR_LIGHT * b));
+    }
+}
+
+/// Searchlight colour (observed: a bright white lamp and beam; a faint cold tint, *guess*).
+const BEAM_COLOR: Vec3 = Vec3::new(0.96, 0.98, 1.0);
+/// The lamp's halo: angular diameter (radians). Observed: a bright white disc with a soft
+/// halo about 120-140 px across at about 2 km on 768 lines from the bridge, the beam itself
+/// pointing aside (*fit*).
+const LAMP_HALO: f32 = 0.12;
+/// Radiance of the lamp's halo when the beam faces the camera (*fit*: a soft grey-white
+/// disc round a small blown-out core, as observed).
+const LAMP_GLOW: f32 = 0.005;
+/// Distance from the eye the lamp's halo is drawn at (m): nearer than the sea under it.
+const LAMP_HALO_NEAR: f32 = 20.0;
 /// Half-angle of the beam's cone (radians, about 0.3°, *guess*).
 const BEAM_SPREAD: f32 = 0.005;
 /// Glow pieces along a beam.
@@ -949,11 +1017,26 @@ fn beam(b: &SearchBeam, v: &View, d: &mut Derived) {
         return;
     }
     let step = length / BEAM_PIECES as f32;
-    let mut g = vec![glow(
-        b.origin,
-        1.2f32.max(v.px(b.origin, 3.0)),
-        BEAM_COLOR * 30.0,
-    )];
+    // The lamp: a bright core and a large soft halo of fixed angular size, a little
+    // stronger when the beam faces the camera.
+    let to_eye = (v.camera - b.origin).normalize_or_zero();
+    let facing = 0.5 + 0.5 * dir.dot(to_eye).max(0.0);
+    let dist = b.origin.distance(v.camera).max(1.0);
+    let halo_at = (LAMP_HALO_NEAR / dist).min(1.0);
+    let mut g = vec![
+        glow(
+            b.origin,
+            1.2f32.max(v.px(b.origin, 6.0)),
+            BEAM_COLOR * (30.0 + 30.0 * facing),
+        ),
+        // The halo drawn near the eye at the same angular size, so the sea in front of a
+        // low lamp does not cut it.
+        glow(
+            v.camera.lerp(b.origin, halo_at),
+            halo_at * dist * LAMP_HALO,
+            BEAM_COLOR * (LAMP_GLOW * facing),
+        ),
+    ];
     for k in 0..BEAM_PIECES {
         let mid = (k as f32 + 0.5) * step;
         let centre = b.origin + dir * mid;
@@ -996,7 +1079,7 @@ mod tests {
         assert_eq!(st.beams.len(), 1, "the beam without a direction is dropped");
         let d = derive(&st, 1.0, &view());
         assert_eq!(d.groups.len(), 1);
-        assert_eq!(d.groups[0].len(), 1 + BEAM_PIECES);
+        assert_eq!(d.groups[0].len(), 2 + BEAM_PIECES);
         assert_eq!(d.lights.len(), 1);
         // 10 m up, 1 % down: on the sea at 1000 m.
         assert!((d.lights[0].position.x - 1000.0).abs() < 1.0);

@@ -8,7 +8,7 @@ use winit::keyboard::KeyCode;
 
 use super::chart::relief_tints;
 use super::drawings::ruler_dots;
-use super::palette::{DEEP_TINT, HILL_TINT, LAND_TINT, SEA_TINT};
+use super::palette::{ATTACK_OWN, DEEP_TINT, HILL_TINT, LAND_TINT, PAPER, SEA_TINT};
 use super::text::scale_labels;
 use super::tools::Tool;
 use super::*;
@@ -118,6 +118,29 @@ fn both_maps_draw_without_data() {
 }
 
 #[test]
+fn the_maps_report_the_3d_view_covered() {
+    let mut m = MapState::new(&info(), None, Messages::default());
+    let snap = snapshot(40);
+    m.update(&snap);
+    let (w, h) = (320, 200);
+    assert!(!m.covers_view(w, h), "closed");
+    for screen in [MapScreen::Navigation, MapScreen::Attack] {
+        m.open(screen);
+        let (img, _) = m.render(&snap, &info(), w, h, None).unwrap();
+        // Opaque everywhere: the 3D view does not show through.
+        assert!(
+            img.pixels.chunks_exact(4).all(|p| p[3] == 255),
+            "{screen:?}"
+        );
+        assert!(m.covers_view(w, h), "{screen:?}");
+        // Not yet drawn at another size (a resize): the view is drawn.
+        assert!(!m.covers_view(w + 1, h), "{screen:?}");
+    }
+    m.close();
+    assert!(!m.covers_view(w, h), "closed");
+}
+
+#[test]
 fn a_drag_moves_the_chart_marks_and_redraws_them_when_it_ends() {
     let mut m = MapState::new(&info(), None, Messages::default());
     let snap = snapshot(40);
@@ -207,9 +230,9 @@ fn keys_open_switch_and_close() {
     assert_eq!(m.screen, Some(MapScreen::Navigation));
     m.key(KeyCode::F6, false, false);
     assert_eq!(m.screen, Some(MapScreen::Attack));
-    let before = m.attack_mpp;
+    let before = m.attack_zoom;
     m.key(KeyCode::Tab, false, false);
-    assert!(m.attack_mpp < before);
+    assert!(m.attack_zoom < before);
     m.key(KeyCode::KeyL, true, false);
     assert_eq!(m.tools.tool, Tool::Ruler);
     m.key(KeyCode::Escape, false, false);
@@ -256,4 +279,83 @@ fn a_bare_pointer_move_redraws_only_what_follows_the_pointer() {
     // A drag pans the chart.
     m.mouse_down(MouseButton::Left, DVec2::new(130.0, 110.0));
     assert!(m.mouse_move(DVec2::new(160.0, 130.0)));
+}
+
+#[test]
+fn the_map_opens_with_the_boat_at_the_chart_centre() {
+    // As the headless still does it: opened and given the page before the boat and the
+    // screen's size are known. Observed: the boat at (512, 328), the middle of the
+    // 1000 × 600 chart inside the frame (x 12..1011, y 28..627) at 1024 × 768.
+    let mut m = MapState::new(&info(), None, Messages::default());
+    let snap = snapshot(40);
+    m.open(MapScreen::Navigation);
+    m.set_page(Some(&opensh_ui::hud::MapView {
+        chart: opensh_ui::tree::Rect::new(0.0, 0.0, 1024.0, 656.0),
+        tools: vec![("Zoom in".into(), None)],
+    }));
+    m.update(&snap);
+    let (img, _) = m.draw(&snap, &info(), 1024, 768, None).unwrap();
+    let own = m.own_position().unwrap();
+    let at = m.nav.to_screen(own, DVec2::new(1024.0, 768.0));
+    assert!((at - DVec2::new(512.0, 328.0)).length() < 0.5, "{at}");
+    assert_eq!(m.chart_inner_now(), [12.0, 28.0, 1000.0, 600.0]);
+    // The frame's outer line on the chart's edge, the inner one 3 px in; the paper
+    // outside.
+    let px = |x: u32, y: u32| {
+        let i = ((y * img.width + x) * 4) as usize;
+        [img.pixels[i], img.pixels[i + 1], img.pixels[i + 2]]
+    };
+    for (x, y) in [
+        (12, 300),
+        (15, 300),
+        (1011, 300),
+        (1008, 300),
+        (300, 28),
+        (300, 627),
+    ] {
+        assert_eq!(px(x, y), [0, 0, 0], "frame at ({x}, {y})");
+    }
+    assert_ne!(px(13, 300), [0, 0, 0]);
+}
+
+#[test]
+fn a_mission_course_is_laid_but_not_followed() {
+    let mut m = MapState::new(&info(), None, Messages::default());
+    m.seed_course(&[glam::DVec3::new(102_000.0, 0.0, 0.0)]);
+    assert_eq!(m.course.waypoints, vec![DVec2::new(102_000.0, 0.0)]);
+    assert!(!m.course.following && !m.course.plotting);
+    // A course already laid (a saved game's) is kept.
+    m.seed_course(&[glam::DVec3::new(5.0, 0.0, 0.0)]);
+    assert_eq!(m.course.waypoints.len(), 1);
+    assert!(m.update(&snapshot(0)).commands.is_empty(), "not followed");
+}
+
+#[test]
+fn attack_map_draws_the_original_look_by_default() {
+    let mut m = MapState::new(&info(), None, Messages::default());
+    // 4 m/s north: 400 m of track over 100 s.
+    for k in 0..=10u64 {
+        m.update(&snapshot(k * 200));
+    }
+    m.open(MapScreen::Attack);
+    let (w, h) = (1024, 768);
+    let (img, _) = m.draw(&snapshot(2000), &info(), w, h, None).unwrap();
+    let px = |x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        [img.pixels[i], img.pixels[i + 1], img.pixels[i + 2]]
+    };
+    // The paper's tint without the paper art; the own track green below the boat (south
+    // of it on the map: the boat came north) and the boat's dark hull at the centre.
+    assert_eq!(px(5, 5), [PAPER[0], PAPER[1], PAPER[2]]);
+    let (cx, cy) = (w / 2, h / 2);
+    assert_eq!(px(cx, cy), [ATTACK_OWN[0], ATTACK_OWN[1], ATTACK_OWN[2]]);
+    let track = (cy + 40..cy + 120).all(|y| {
+        let p = px(cx, y);
+        p[1] > p[0] + 20 && p != [PAPER[0], PAPER[1], PAPER[2]]
+    });
+    assert!(track, "the own track is drawn behind the boat");
+    // No range rings: the paper is plain away from the boat and its track.
+    assert_eq!(px(cx + 200, cy), [PAPER[0], PAPER[1], PAPER[2]]);
+    // 100 m over the 50 px bar at the start (zoom 2 m per layout pixel).
+    assert_eq!(m.attack_scale_bar(), (50.0, 100.0));
 }

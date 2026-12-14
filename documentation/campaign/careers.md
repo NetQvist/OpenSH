@@ -205,8 +205,23 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   (*ours*: its dated entries).
 - **Barracks** (`barracks`; the page in `ui/screens.md`, "Career pages"): the career's men (`Crewman`: name from the data's rosters
   `crew_config_<type>_<tier>.cfg`, grade, experience, patrols, qualifications 0..8, medals,
-  compartment, wounded), the recruits (3 per group from the next tier's roster, *ours*) and
-  the pending promotions and medals (`Tokens`). Group sizes are `[SUBMARINE<n>]
+  compartment, wounded), the recruits and the pending promotions and medals (`Tokens`).
+  The start crew (`Barracks::new_crew`) is the boat type's roster of the career's start tier
+  (`start_tier`: 1939-1940 tier 1, 1941-1942 tier 2, from 1943 tier 3; observed: 1939 tier 1,
+  1943 tier 3; the rest *ours*), the men aboard in roster order up to the group maxima, each in
+  his roster entry's start compartment (`RosterEntry::start_compartment`: the tier-1 rosters'
+  electric-room men in the bow torpedo room; a stern-torpedo man of a boat without that room in
+  the quarters of his roster slot, else not aboard; observed on four barracks pages) and the gun
+  crews in the bow quarters (in port, observed). A IIA of 1939 so starts with 4 officers, 6 petty
+  officers and 13 sailors, its bow torpedo room manned. The recruits (`refresh_recruits`): 3 per
+  group (observed) from the boat type's tier-2 roster, one in 12 from the tier-3 roster
+  (`RECRUIT_TIER3_ONE_IN`, the observed share), chosen with the career's seed, each at the rank
+  his roster experience reaches (`Rosters::grade_for`: the IX tier-2 officers, filed as grade 8
+  with experience 400, are lieutenants jr., as observed on the 1943 IXC) and named from the
+  rosters' first names and surnames recombined, not borne by another man (observed names mix the
+  rosters'; the draw *ours*); officers so lieutenants jr. (400) and now and then a lieutenant sr.
+  (500), holding exactly the qualifications their rank allows (2 and 3; never radioman), as
+  observed; petty officers and sailors the same tiers (*ours*, their recruits not observed). Group sizes are `[SUBMARINE<n>]
   NrMin/Max Off/PO/Seamen`; ranks and experience `[CREW_0..8]`; promotions
   `[PROMOTIONS] RenownStep0..3`; crew medals `[MEDALS_CREW]`. `Career::enlist`
   (price = the man's experience, *ours*), `dismiss`, `assign` (the compartment a man starts the next patrol in: the roster entry's
@@ -239,7 +254,7 @@ The file format, the base version, the profile check and the end marker are in `
 (files of older development builds, without the header, are refused). It is a text file in the shared INI dialect, named `<captain>-<yyyymmdd>.career` and kept
 in the careers folder next to the settings file. After the `[save]` header, `[career]`: `Captain`,
 `Flotilla`, `FlotillaString`, `Started`, `Date` (ISO `YYYY-MM-DDTHH:MM`), `Boat`
-(type,version), `BoatName`, `Renown`, `RenownEarned`, `RankLevel`, `Crew`
+(type,version), `BoatName`, `Hull` (the boat's name, `U-2`; missing in older saves: none), `Renown`, `RenownEarned`, `RankLevel`, `Crew`
 (officers,petty,seamen), `Torpedoes` (`<type>x<n>`,...), `Supply`
 (`<type>:<from>-<to>`,...), `Realism` (a 0/1 string), `Seed`, `Patrols`, `Ended` (empty,
 `war over`, `dismissed`, `boat lost`). `[orders]` holds the next patrol: `Number`,

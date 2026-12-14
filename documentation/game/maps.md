@@ -37,10 +37,23 @@ and the latitude/longitude grid is straight. North is up.
 game (`notes/observed/ui/navigation-map.md`, stock, 1024 × 768); "observed" in this
 paragraph, under "Navigator" and under "Tools" means that play; side-by-side comparison shots in `tools/local/game/map2/`
 (`real_map_observed_bight`), second pass in `tools/local/game/navmap3/` (side by side with the observation; the chart rectangle is the page's 1024 x 656 layout).
-- **Opening**: centred on the boat in the middle of the page's chart rectangle (not the
-  screen's), the first time at `InitialZoom`; while the player has not moved the view, a
-  change of the chart rectangle centres it again. `NAVIGATION MAP` (string 2153) shows at
-  the top left for 3 s (*ours*: "a moment").
+- **Opening**: centred on the boat in the middle of the drawn chart (not the screen's),
+  the first time at `InitialZoom`; while the player has not moved the view, a change of the
+  chart rectangle centres it again. Opened before the boat or the screen size is known
+  (the headless still), it centres at the first render (`centre_pending`; test
+  `the_map_opens_with_the_boat_at_the_chart_centre`). With the original page the HUD's title
+  box says `NAVIGATION MAP` (one title, observed); without it the map writes the title
+  (string 2153) at the top left for 3 s (*ours*: "a moment").
+- **Page border and frame**: the drawn chart is `Maps.cfg`'s "effective map"
+  (`MajorSqrs × MinorSqrs × PixPerUnit`, stock 1000 × 600 layout px centred in the 1024 ×
+  656 `Resolution`, `MapConfig::chart_area`); sea, land, grid and everything on them stop
+  at its edge, the plain paper shows outside, and two black frame lines 3 layout px apart
+  run round it (observed: x 12/15 and 1008/1011, y 28/31 and 624/627 at 1024 × 768;
+  `draw_border` in `map/render.rs`). Scale bar, title and tool cursor are drawn over it.
+- **Mission course**: a mission file's waypoints for the player's boat (`[Unit n.Waypoint
+  m]` of the commander's boat; `SimState::player_course`) are the plotted course at the
+  start, not followed until ordered (`MapState::seed_course`; observed: a line from the
+  boat to a flag reading `N/A` over `102KM`); a saved game's course replaces it.
 - **Zoom** follows `Maps.cfg` `[Map0]` (`map/style.rs`): levels in metres per *layout*
   pixel (stock 1 … 40 000, OAE/GWX to 20 000), the chart `Resolution` (stock 1024 × 656,
   OAE 1920 × 1057, GWX 1920 × 950) mapped onto the page's chart rectangle, so a level
@@ -130,8 +143,10 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   dimmed. New waypoints go after the end of the course, even a click on the boat
   (observed); the labels count down while sailing (distance along what is left, time at
   the present speed: observed pairs fit one steady speed). While plotting, the newest
-  waypoint's text is red and a translucent compass card (points turned about: S up) lies
-  round it. With the course tool a press on a waypoint drags it (*ours*); with no tool a
+  waypoint's flag and text are red and a translucent compass card lies round it (about 45
+  px radius, the eight points turned about: S up, SE top left; a dash at each point, a ring
+  of small dots, a larger dot between points). A waypoint's flag is a 12 px staff with a
+  hollow outlined pennant (observed). With the course tool a press on a waypoint drags it (*ours*); with no tool a
   drag pans, waypoints and all (observed).
 - **Marks**: a small black X with a red `Mark <n>` (string 2254), no time.
 
@@ -147,20 +162,34 @@ player (course keys, rudder) stops the following; Ctrl+R resumes it (NA "Returni
 course, sir!", or "No course plotted, sir!"). Wording: string table ids 4712, 4713, 4722,
 4723. Headless runs and scripts have no navigator yet.
 
-**Attack map (F6).** Pale blue paper centred on the boat (a pan offset is kept), no grid
-(as in screenshots of the original, `notes/observed/ui/stations.md`); range rings at a 1-2-5 step (labelled) and a bearing fan every 30°; the own
-hull with the heading line to the edge; contacts as above with a label (type, bearing,
-range, speed if vectors are allowed); the player's torpedo tracks (green, the running
-torpedo labelled with its run time, finished tracks faded; the player's are those whose
-`UnitView.launcher` is the boat, else one first seen within 300 m of it); the TDC: a
-dashed bearing line to its target (bearing and range as entered), the target as a green
-ring with a dashed line to the predicted hit, and the **solution**: each firing tube's
+**Attack map (F6).** As observed in the original stock game (`notes/observed/combat/torpedo-camera.md`,
+`notes/observed/ui/stations.md`): the chart paper (`StrTactMap.tga`, its faint texture and
+printed header) over the whole page under the deep sea's tint (`DEEP_TINT`: plain teal),
+centred on the boat (a pan offset is kept), no grid; the own boat a dark grey cigar to scale
+(at least 10 px) at the end of its own thin green track; each running torpedo a short olive
+dash along its course (the data's `Units/Torp.tga`, 2 × 15 layout px), with no track behind
+it; contacts as symbols. The zoom is in metres per layout pixel of the page (`Maps.cfg`
+`[Map1]`: starts at `InitialZoom` 2, Tab steps through `ZoomLevels` 1-2-5-10-20, the wheel
+zooms freely, `MapState::attack_zoom`); the page's `Scale` bar is one map unit long
+(`PixPerUnit` 50 layout px) with its metres centred over it (`MapState::attack_scale_bar`,
+`HudModel.attack_scale`: "100 m" at the start, as observed).
+
+The plotting aids the original does not draw are an option, off by default (`[Maps]
+AttackAids=1` in the settings file, `MapState::attack_aids`; no page sets it yet): range
+rings at a 1-2-5 step (labelled) and a bearing fan every 30°; the heading line to the edge;
+contact labels (type, bearing, range, speed if vectors are allowed); the torpedo tracks
+(green, the running torpedo labelled with its run time, finished tracks faded; the player's
+are those whose `UnitView.launcher` is the boat, else one first seen within 300 m of it); the
+TDC: a dashed bearing line to its target (bearing and range as entered), the target as a
+green ring with a dashed line to the predicted hit, and the **solution**: each firing tube's
 whole torpedo path as the simulation would run it (gyro turn, run, FaT/LuT pattern legs;
 `opensh_sim::tdc::plot::attack_plot`, captured on the simulation thread with the
 `CombatView`), red and solid when valid, orange and dashed when not, and the hit point with
 a cross and `gyro +NN  run M:SS` (GYRO LIMIT / OUT OF RANGE); the boat's running torpedoes
 show the path still ahead of them dashed green. Without a plot (no tube) the solution is a
-red line from the boat to the hit point.
+red line from the boat to the hit point. The tube list at the top left names each tube's
+torpedo by its weapons card (`T I (G7a)`, the menu strings from 622 on; the class without
+one).
 
 **Tools** (both maps). The original page's buttons (`Buttons` group of the page; tooltips
 2242-2256) are resolved once when the page binds (`opensh_ui::hud::MapTool::from_layout_name`)
@@ -191,7 +220,7 @@ and a protractor; OAE's navigation-map tools are pictures on its chart table.
 | Tool | Key | Clicks | Shows |
 |------|-----|--------|-------|
 | Mark | Ctrl+M | one | a small X and `Mark <n>` |
-| Line (manual: liner) | Ctrl+L | start, end (or a drag) | `0.0` at the start, the length in km at the end, a tick and label every 50 km |
+| Line (manual: liner) | Ctrl+L | start, end (or a drag) | `0.0` at the start, the length in km at the end, a small labelled dot every scale-bar length (observed) |
 | Circle (manual: compass) | Ctrl+K | centre, edge (or a drag) | the circle, an arrowheaded radius, the radius in km left of the centre |
 | Course (navigation map) | Ctrl+W | one per waypoint | the plotted course |
 | AOB (protractor) | Ctrl+P | target (the corner), a point ahead on its course, own boat | two arrowheaded arms and the angle between them at the corner (observed); to the TDC as the angle on bow, S/P as the TDC (positive = boat on the target's starboard side) |
@@ -219,9 +248,11 @@ sites"); structures are engaged only so. Test `a_click_picks_the_nearest_live_en
 are irregular too (stepped outlines along coasts, BG and BH elsewhere), only some carry the
 two-digit net at the far zooms, and the grid ends east of AG and AO (no AR, AS, CL, CM);
 ours draws the regular bands everywhere (`tools/local/game/map2/sbs_z1.jpg`). The tool
-drawer's tab and buttons are the HUD's; the page frame around the chart is not drawn by the
-map; friendly ships' blue symbols carry no fading line; Eraser, Clear map and Tool helper
-were not settled by the observation; the patrol-area marking, contact colours, sound
-bearings, grouping thresholds and the "No map contact update" reading are not observed; the
-attack map's `Maps.cfg` levels are not used; search patterns; a loader thread for chart
-cells; a navigator for headless scripts.
+drawer's tab and buttons are the HUD's (it lowers on hover, as observed); friendly ships'
+blue symbols carry no fading line; the thin grey ellipse round the boat at the far zooms is
+not copied; the compass card's labels are written upright (the original turns them);
+Eraser, Clear map and Tool helper were not settled by the observation; the patrol-area
+marking, warship and stale contacts, sound bearings and grouping thresholds are not
+observed (the contact colours and the "No map contact update" option are: enemy red, own
+blue, nothing drawn with the option); the attack map's `Maps.cfg` levels are not used;
+search patterns; a loader thread for chart cells; a navigator for headless scripts.

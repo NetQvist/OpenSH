@@ -304,6 +304,37 @@ impl SurfaceAt<'_> {
         [0, 1, 2, 3].map(|k| (h[k], Vec2::new(gx[k], gz[k])))
     }
 
+    /// Horizontal displacement at four reference points at once (one per SIMD lane): what
+    /// [`SurfaceAt::displacement`] gives at each, up to rounding.
+    pub fn displacement4(&self, points: [DVec2; 4]) -> [Vec2; 4] {
+        let (u, v) = self.turns4(points);
+        let (mut dx, mut dz) = (Vec4::ZERO, Vec4::ZERO);
+        for (c, a) in self.sampler.components.iter().zip(&self.amps) {
+            let ci = usize::from(c.cascade);
+            let (s, co) = sincos_turns4(u[ci] * c.mx + v[ci] * c.mz);
+            let wi = (s * a.re + co * a.im) / c.k;
+            dx -= wi * c.kx;
+            dz -= wi * c.kz;
+        }
+        let lambda = self.sampler.choppiness;
+        let (dx, dz) = ((dx * lambda).to_array(), (dz * lambda).to_array());
+        [0, 1, 2, 3].map(|k| Vec2::new(dx[k], dz[k]))
+    }
+
+    /// [`SurfaceAt::height_slope4`] of the displaced surface over four world points: the
+    /// height the drawn sea has there, the slope along the reference coordinates. Finds the
+    /// reference points by `iterations` fixed-point steps of `x₀ = x − D(x₀)` (as
+    /// [`SurfaceAt::sample`], four lanes at once; 0 samples the world points as reference
+    /// points).
+    pub fn height_slope4_drawn(&self, points: [DVec2; 4], iterations: usize) -> [(f32, Vec2); 4] {
+        let mut reference = points;
+        for _ in 0..iterations {
+            let d = self.displacement4(reference);
+            reference = [0, 1, 2, 3].map(|k| points[k] - d[k].as_dvec2());
+        }
+        self.height_slope4(reference)
+    }
+
     /// [`SurfaceAt::height_slope4`] of the wave motion `depth` metres below mean sea level:
     /// each component scaled by its orbital decay `exp(−max(k, floor)·depth)` (linear deep
     /// water waves; `floor` (1/m) is a smallest decay rate, 0 for the physical one). The
@@ -406,6 +437,23 @@ mod tests {
             }
             assert_eq!(at.amps.len(), sampler.len());
         }
+    }
+
+    #[test]
+    fn four_lane_drawn_heights_match_the_inverted_sample() {
+        let field = WaveField::new(OceanParams::new(SeaState::wind(15.0, DVec2::X)), 5).unwrap();
+        let sampler = SurfaceSampler::new(&field, SamplerBudget::default());
+        let at = sampler.at(12.25);
+        let points = [0.0, 13.0, 77.0, 300.0].map(|x| DVec2::new(x, 0.5 * x - 20.0));
+        let d = at.displacement4(points);
+        let drawn = at.height_slope4_drawn(points, INVERSION_ITERATIONS);
+        for k in 0..4 {
+            let one = at.displacement(points[k]);
+            assert!((d[k] - one).length() < 1e-3, "{:?} {one:?}", d[k]);
+            let h = at.height(points[k]);
+            assert!((drawn[k].0 - h).abs() < 1e-3, "{} {h}", drawn[k].0);
+        }
+        assert_eq!(at.height_slope4_drawn(points, 0), at.height_slope4(points));
     }
 
     #[test]

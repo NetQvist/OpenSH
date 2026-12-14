@@ -92,6 +92,14 @@ impl Renderer {
             .add_texture(&self.ctx.device, &self.ctx.queue, levels)
     }
 
+    /// Marks a 2D interface texture as a font atlas (or not): with
+    /// [`crate::GraphicsSettings::crisp_text`] its glyphs are magnified with a one-pixel
+    /// edge (`documentation/rendering/ui-scaling.md`). Only for atlases of opaque glyphs
+    /// with anti-aliased edges. `false` if the handle is stale.
+    pub fn set_ui_texture_text(&mut self, handle: UiTextureHandle, text: bool) -> bool {
+        self.ui.set_text(handle, text)
+    }
+
     /// Writes new pixels (`width`×`height` RGBA8 sRGB, straight alpha) into a 2D interface
     /// texture uploaded with one level, of the same size, and redraws the interface layer with it on the next frame (even when the
     /// interface set is unchanged). `false` (nothing written) for a stale handle, a mip

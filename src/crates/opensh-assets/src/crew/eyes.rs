@@ -1,6 +1,7 @@
 //! Eyes: the heads' `EyeBall` controllers (`notes/formats/controllers/dat-cameras.md`,
-//! "EyeBall") and the aim of the eye nodes at a target (the player's eye, when a station's
-//! graph says `EyeballSetTarget CrtCamera`).
+//! "EyeBall") and the aim of the eye nodes at a target. The data's only target is the
+//! player's eye (`EyeballSetTarget CrtCamera`), which never feeds the crew (the camera does
+//! not affect the world): the figures' eyes look ahead, and nothing aims them yet.
 //!
 //! Every head of the three sets has two eye nodes (`<…_Eye01_L>`, `<…_Eye01_R>`) with
 //! `UpLimit` 7, `DownLimit` 7, `RightLeftLimit` 18 and `TargetToTarget` 0.4. *Our reading*:

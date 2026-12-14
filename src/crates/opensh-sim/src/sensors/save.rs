@@ -26,6 +26,7 @@ persist_struct!(Track {
     last_velocity,
     lost_at,
     in_view,
+    eta,
 });
 
 impl Persist for SensorState {
@@ -95,6 +96,7 @@ mod tests {
             last_velocity: DVec3::new(0.1, 0.0, -0.2),
             lost_at: Some(Tick(9)),
             in_view: true,
+            eta: Some(12.5),
         };
         a.tracks = vec![vec![Track::default(), t], Vec::new()];
         a.positions = vec![DVec3::ONE, DVec3::new(7.0, 0.0, 1.0)];

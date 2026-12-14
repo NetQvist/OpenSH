@@ -19,6 +19,13 @@ and command room (3D, 19:25:34).
 The original stock game starts a mission in the command room view (F2), not an outside
 camera.
 
+## Clicking the UZO on the bridge (the owner, 2026-12-13)
+"On the bridge you should be able to click the 3d modelled UZO to go into that station."
+The bridge view (F4) of the original lets the player click the UZO model on the tower to
+switch to the UZO station. The data agrees: every stock tower's `.cam` has a clickable object
+with the command `UZO camera` on the UZO's node (`../../formats/cam.md`, "Towers").
+How the pointer looks over it was not observed.
+
 ## Navigation map (19:24:53)
 The full observation of the map (zooms, grid, tools, course plotting) is
 `navigation-map.md`.

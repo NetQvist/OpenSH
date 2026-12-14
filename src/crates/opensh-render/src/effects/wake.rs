@@ -14,7 +14,7 @@
 //! wakes", 1993) and its intensity decays exponentially with age.
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec2, Vec3};
+use glam::{DVec2, Vec2, Vec3};
 
 use std::f32::consts::TAU;
 
@@ -62,6 +62,28 @@ pub(crate) struct WakeUniforms {
     pub along: [[f32; 4]; MAX_WAKE_POINTS / 4],
     /// Sea-surface patches of sinking ships (see [`pack_patches`]).
     pub patches: [[f32; 4]; 2 * MAX_PATCHES],
+    /// Per wake, two per vec4: the bow's world coordinates along and across its heading
+    /// modulo [`FLOW_PERIOD`] ([`flow_offset`]).
+    pub flow: [[f32; 4]; MAX_WAKES / 2],
+}
+
+/// Period (m, along and across the heading) of the noise breaking up a hull's foam in its
+/// flow frame (`ocean.wgsl`, `wake_flow_streaks`): whole cells of every octave (7, 2.5 and
+/// 26 m along; 1.6, 0.6 and 7 m across).
+pub(crate) const FLOW_PERIOD: [f64; 2] = [910.0, 168.0];
+
+/// The world coordinates of `bow` (render frame (x, z) of a wake's stem, the frame's origin
+/// at world `origin`) along `forward` and across it, modulo [`FLOW_PERIOD`]: the shader adds
+/// the camera-relative offset from the bow, so the breakup noise is a function of the world
+/// point alone, whatever the camera or the render origin.
+pub(crate) fn flow_offset(origin: DVec2, bow: Vec2, forward: Vec2) -> [f32; 2] {
+    let f = forward.as_dvec2();
+    let side = DVec2::new(-f.y, f.x);
+    let w = origin + bow.as_dvec2();
+    [
+        w.dot(f).rem_euclid(FLOW_PERIOD[0]) as f32,
+        w.dot(side).rem_euclid(FLOW_PERIOD[1]) as f32,
+    ]
 }
 
 impl Default for WakeUniforms {
@@ -352,9 +374,15 @@ pub(crate) fn curve_trail(
     budget: usize,
 ) -> Vec<CurvePoint> {
     let budget = budget.max(2);
+    // Worked relative to the first sample (the stern), so the curve and its resampling do
+    // not depend on where the render origin puts the track (rounding far from it once
+    // moved the resampled points by metres, and the shader's interpolation between them
+    // with them).
+    let base = track.first().map_or(Vec2::ZERO, |t| t.0);
     // Samples closer than 5 cm merged (no zero-length knots).
     let mut raw: Vec<(Vec2, f32, f32)> = Vec::with_capacity(track.len());
     for &(p, age, _, speed) in track {
+        let p = p - base;
         if raw.last().is_none_or(|q| q.0.distance(p) > 0.05) {
             raw.push((p, age, speed));
         }
@@ -363,7 +391,7 @@ pub(crate) fn curve_trail(
         return raw
             .iter()
             .map(|&(pos, age, speed)| CurvePoint {
-                pos,
+                pos: pos + base,
                 age,
                 dist: 0.0,
                 speed,
@@ -450,7 +478,7 @@ pub(crate) fn curve_trail(
             return keep
                 .into_iter()
                 .map(|j| CurvePoint {
-                    pos: dense[j].0,
+                    pos: dense[j].0 + base,
                     age: dense[j].1,
                     dist: arc[j],
                     speed: dense[j].2,
@@ -509,12 +537,14 @@ pub(crate) fn foam_clock(time: f64) -> f32 {
     time.rem_euclid(3600.0) as f32
 }
 
-/// Packs the wakes for the shader, relative to `camera` (render frame) at simulation
-/// `time`. Wakes are taken nearest first until [`MAX_WAKES`] or the point budget is used.
-/// `kelvin` switches the wave pattern. Returns the uniforms and the number of wakes packed.
+/// Packs the wakes for the shader, relative to `camera` (render frame, its origin at world
+/// `origin`) at simulation `time`. Wakes are taken nearest first until [`MAX_WAKES`] or the
+/// point budget is used. `kelvin` switches the wave pattern. Returns the uniforms and the
+/// number of wakes packed.
 pub(crate) fn pack(
     wakes: &[OwnedWake],
     camera: Vec3,
+    origin: DVec2,
     time: f64,
     kelvin: bool,
 ) -> (WakeUniforms, u32) {
@@ -568,6 +598,8 @@ pub(crate) fn pack(
             WakeKind::Bubbles { .. } => 2.0,
         };
         let base = 4 * count;
+        let flow = flow_offset(origin, bow + cam, forward);
+        set_flow(&mut u, count, flow);
         u.wakes[base] = [bow.x, bow.y, forward.x, forward.y];
         u.wakes[base + 1] = [w.speed, w.length, w.beam, kind];
         u.wakes[base + 2] = [amp, range, bow_strength(w), trail.len() as f32];
@@ -603,6 +635,7 @@ pub(crate) fn pack(
             let radius = 0.5 * (hi - lo).length() + 4.0;
             let centre = 0.5 * (lo + hi);
             let base = 4 * count;
+            set_flow(&mut u, count, flow);
             u.wakes[base] = [bow.x, bow.y, forward.x, forward.y];
             u.wakes[base + 1] = [w.speed, w.length, w.beam, 3.0];
             u.wakes[base + 2] = [0.0, 0.0, 0.0, n as f32];
@@ -618,6 +651,13 @@ pub(crate) fn pack(
         foam_clock(time),
     ];
     (u, count as u32)
+}
+
+/// Stores wake `index`'s [`flow_offset`].
+fn set_flow(u: &mut WakeUniforms, index: usize, flow: [f32; 2]) {
+    let slot = &mut u.flow[index / 2];
+    slot[2 * (index % 2)] = flow[0];
+    slot[2 * (index % 2) + 1] = flow[1];
 }
 
 /// Writes the sea-surface patches of sinking ships (`sinking::derive`, at most
@@ -913,6 +953,41 @@ mod tests {
     use super::*;
     use crate::effects::TrailPoint;
 
+    #[test]
+    fn hull_foam_breakup_is_anchored_to_the_world() {
+        // The shader's flow coordinate of a world point: its offset from the bow along and
+        // across the heading plus the bow's flow_offset. The same world point and bow in
+        // two render frames (origins 1234.5 m and 3.2 km apart, as when the focus or the
+        // free camera moves the origin) give the same coordinate, modulo the period.
+        let forward = heading_forward(0.7);
+        let side = Vec2::new(-forward.y, forward.x);
+        let bow_world = DVec2::new(5_103_210.25, -2_204_870.5);
+        let point_world = bow_world + DVec2::new(-31.0, 12.5);
+        let flow_at = |origin: DVec2| {
+            let bow = (bow_world - origin).as_vec2();
+            let q = (point_world - origin).as_vec2() - bow;
+            let [a, s] = flow_offset(origin, bow, forward);
+            Vec2::new(q.dot(forward) + a, q.dot(side) + s)
+        };
+        let a = flow_at(bow_world + DVec2::new(1234.5, -77.0));
+        let b = flow_at(bow_world + DVec2::new(-3200.0, 2900.25));
+        let period = Vec2::new(FLOW_PERIOD[0] as f32, FLOW_PERIOD[1] as f32);
+        let d = a - b;
+        let wrapped = d - (d / period).round() * period;
+        assert!(wrapped.length() < 0.01, "{a} {b}");
+        // Whole cells of every octave in a period (ocean.wgsl `wake_flow_streaks` and the
+        // large patches: 7, 2.5, 26 m along; 1.6, 0.6, 7 m across).
+        for (period, cells) in [
+            (FLOW_PERIOD[0], [7.0, 2.5, 26.0]),
+            (FLOW_PERIOD[1], [1.6, 0.6, 7.0]),
+        ] {
+            for c in cells {
+                let n = period / c;
+                assert!((n - n.round()).abs() < 1e-9, "{period} / {c}");
+            }
+        }
+    }
+
     /// Curvature of a hard turn's path (rad/m: a 200 m radius).
     const TURN: f32 = 0.005;
 
@@ -1108,7 +1183,13 @@ mod tests {
             assert!(x > w.length, "a trail point {x:.1} m behind the stem");
             assert!(y.abs() < 1e-3);
         }
-        let (u, n) = pack(std::slice::from_ref(&w), Vec3::ZERO, 0.0, false);
+        let (u, n) = pack(
+            std::slice::from_ref(&w),
+            Vec3::ZERO,
+            DVec2::ZERO,
+            0.0,
+            false,
+        );
         assert_eq!(n, 1);
         let fwd = heading_forward(w.heading);
         let bow = centre + fwd * (0.5 * w.length);
@@ -1156,6 +1237,34 @@ mod tests {
     }
 
     #[test]
+    fn packed_wakes_do_not_depend_on_the_render_origin() {
+        // The same hull and camera in two render frames (origins 1.5 km apart): the same
+        // camera-relative trail points, the same coordinates along the trail. Before, the
+        // trail's resampling ran on render-frame coordinates and its points moved by up to
+        // 4.5 m with the origin.
+        let at = |shift: Vec2| {
+            let wake = OwnedWake {
+                position: Vec3::new(-shift.x, 0.0, -120.0 - shift.y),
+                heading: 0.3,
+                ..hull(8.0)
+            };
+            let camera = Vec3::new(-shift.x, 30.0, -shift.y);
+            pack(&[wake], camera, shift.as_dvec2(), 10.0, true).0
+        };
+        let (a, b) = (at(Vec2::ZERO), at(Vec2::new(-1234.5, 777.25)));
+        for i in 0..MAX_WAKE_POINTS {
+            let (p, q) = (a.points[i], b.points[i]);
+            assert!(
+                (Vec2::new(p[0], p[1]) - Vec2::new(q[0], q[1])).length() < 0.01
+                    && (p[2] - q[2]).abs() < 0.01
+                    && (p[3] - q[3]).abs() < 1e-4,
+                "point {i}: {p:?} {q:?}"
+            );
+            assert!((a.along[i / 4][i % 4] - b.along[i / 4][i % 4]).abs() < 0.01);
+        }
+    }
+
+    #[test]
     fn pack_is_camera_relative_and_bounded() {
         let wakes: Vec<_> = (0..40)
             .map(|i| OwnedWake {
@@ -1164,7 +1273,7 @@ mod tests {
             })
             .collect();
         let cam = Vec3::new(1000.0, 10.0, 0.0);
-        let (u, n) = pack(&wakes, cam, 0.0, true);
+        let (u, n) = pack(&wakes, cam, DVec2::ZERO, 0.0, true);
         assert_eq!(
             n as usize,
             (MAX_WAKE_POINTS / (STRAIGHT_POINTS + 1)).min(MAX_WAKES)
@@ -1176,9 +1285,9 @@ mod tests {
             bow[0].abs() < 1e-3 && (bow[1] + 35.0).abs() < 1e-3,
             "{bow:?}"
         );
-        let (_, none) = pack(&[], cam, 0.0, true);
+        let (_, none) = pack(&[], cam, DVec2::ZERO, 0.0, true);
         assert_eq!(none, 0);
-        let (off, _) = pack(&wakes[..1], cam, 0.0, false);
+        let (off, _) = pack(&wakes[..1], cam, DVec2::ZERO, 0.0, false);
         assert_eq!(off.wakes[2][0], 0.0, "no Kelvin amplitude when off");
     }
 
@@ -1379,7 +1488,7 @@ mod tests {
         };
         let cam = Vec3::new(0.0, 50.0, -700.0);
         // Steam: the bubble track and, after it, the strip's own entry.
-        let (u, n) = pack(&[torpedo(Some(strip))], cam, 0.0, true);
+        let (u, n) = pack(&[torpedo(Some(strip))], cam, DVec2::ZERO, 0.0, true);
         assert_eq!(n, 2);
         assert_eq!(u.wakes[1][3], 2.0);
         assert_eq!(u.wakes[5][3], 3.0);
@@ -1399,7 +1508,7 @@ mod tests {
         // A stopped (spent) torpedo lays none.
         assert_eq!(strip_intensity(&strip, 0.0, 0.0), 0.0);
         // Electric: the bubble track only.
-        let (u, n) = pack(&[torpedo(None)], cam, 0.0, true);
+        let (u, n) = pack(&[torpedo(None)], cam, DVec2::ZERO, 0.0, true);
         assert_eq!(n, 1);
         assert_eq!(u.wakes[1][3], 2.0);
     }

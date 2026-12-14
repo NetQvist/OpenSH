@@ -489,14 +489,9 @@ fn real_crew_graphs_react() {
                         ..CrewCues::default()
                     },
                 ),
-                ("camera", CrewCues::default()),
             ];
             for (name, cues) in &cases {
                 let mut changed = false;
-                // `Camera on`: the eye on every man.
-                for f in &mut crew.figures {
-                    f.runner.camera = *name == "camera";
-                }
                 for k in 0..90 {
                     // Events are one update long; states hold.
                     let event = !cues.orders.is_empty() || cues.outcome.is_some();
@@ -527,9 +522,6 @@ fn real_crew_graphs_react() {
                 if changed {
                     *reacted.entry(name).or_default() += 1;
                 }
-                for f in &mut crew.figures {
-                    f.runner.camera = false;
-                }
                 step(&mut crew, &calm, 10.0);
             }
         }
@@ -538,7 +530,7 @@ fn real_crew_graphs_react() {
             kit.bytes() as f64 / 1e6,
             kit.clip_count()
         );
-        for name in ["alarm", "shake", "surface shake", "hit", "miss", "camera"] {
+        for name in ["alarm", "shake", "surface shake", "hit", "miss"] {
             assert!(reacted.contains_key(name), "{set}: nobody reacts to {name}");
         }
     });

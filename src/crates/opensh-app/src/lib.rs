@@ -24,6 +24,7 @@ pub mod coast;
 pub mod combat_sprites;
 pub mod data;
 pub mod foam;
+pub mod funnel_smoke;
 pub mod harbour;
 pub mod help;
 pub mod hsie;

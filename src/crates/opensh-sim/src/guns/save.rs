@@ -2,7 +2,7 @@
 //!
 //! Saved, per unit: every mount's rounds left per magazine slot, rounds in the clip and
 //! volley, health, cooldown, target, land-site target, laying time, training,
-//! range-estimate bias, rounds fired and the kind loaded; the stations' fire modes, ordered
+//! range-estimate bias, rounds fired, volleys at the target and the kind loaded; the stations' fire modes, ordered
 //! targets and sites, chosen ammunition and manned flags; a dive waiting for the gun crews
 //! to get below; the player flag; and the shells in flight.
 //!
@@ -53,6 +53,7 @@ persist_struct!(Mount {
     bias,
     fired,
     volleys,
+    ranged [if_saved],
     loaded_kind [option ANY_KIND],
 });
 

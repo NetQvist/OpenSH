@@ -95,7 +95,7 @@ Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
 | `C` | crash dive | yes |
 | Enter | fire the selected tube (or the salvo) along the TDC's solution; while measuring: accept the stadimeter | yes |
 | `Y` / Shift+`Y` / Ctrl+`Y` | next tube / next bow tube / next stern tube (wraps; the lamps also select by click) | yes ("cycle tubes"; the data's `Cycle_fore_torp_tube`, `Cycle_aft_torp_tube`) |
-| `Q` / `W` | open / close the selected tube's door (the weapons officer reports it; tubes open by themselves when firing, every torpedo `.sim` has `auto_open`) | yes (the data's `Open_sel_torpedo_tube`, `Close_sel_torpedo_tube`) |
+| `Q` / `W` | open / close the selected tube's door, every tube of the salvo selection (the weapons officer reports it). Only a loaded tube opens ("Tube N empty, sir!" / "Tube N loading, sir!" otherwise); a tube opened in advance fires at once, a shut one is opened by the fire key first ("Opening tube N!", the shot leaves when the door is open; every torpedo `.sim` has `auto_open`); after a shot the door shuts by itself | yes (the data's `Open_sel_torpedo_tube`, `Close_sel_torpedo_tube`) |
 | `I` | weapons screen (again or Esc: close; the weapons officer's "Weapons" order opens it too) | yes (`Weapons_mng`) |
 | Home / End | torpedo running depth ±1 m (1–25 m) | new |
 | Insert | next torpedo speed setting | new |
@@ -105,8 +105,10 @@ Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
 | Shift+F2 | the command room's free camera (`Command_room_free_camera`): starts aft of the periscope column looking forward; the data's free-camera keys fly it through the room (Up/Down or numpad 8/2 forward/back along the view, Left/Right or numpad 4/6 turn, Ctrl+Left/Right or Left/Right while dragging strafe, Home/End or numpad 7/1 up/down, numpad 9/3 look up/down, Shift fast), mouse drag looks round, wheel and Tab zoom; it stays inside the room | yes (observed in the original stock game; moving and zooming: the owner, 2026-12-13) |
 | F9 | radio room (camera 8) | yes |
 | Mouse drag / wheel / Tab in a room | look round inside the eye point's limits (the free camera: all round) / zoom (no move) / zoom steps 1, 1.75, 3× | yes (the owner, 2026-12-13) |
-| F12 | free camera (below) | yes |
+| F12 | free camera (below); with the realism option "No external view" the ship camera on the boat instead (*our reading* of the option's text: only cameras tied to the boat) | yes |
+| `,` in the free camera / in the ship camera | the ship camera on the boat, starting on its starboard beam, bow to the right / the ship camera on the next live ship or boat, again on its starboard beam (`View::ship_on`); with "No external view" `,` and `.` do nothing | yes (observed: start side and stepping) |
 | `O` / `U` / `B` | observation periscope / UZO / bridge binoculars (UZO and binoculars surfaced only) | yes |
+| Mouse on the UZO in the bridge view (F4, not the binoculars) | the data's hover cursor (`Highlight` of `Menu/MouseCurs/Mouse.cfg`; the system's hand without it); a left click (press and release at most 4 px apart, *ours*; farther is a drag that looks round) switches to the UZO station as `U` does. The clickable object is the tower's own: the `Focusable3DObj` of the fitted tower's `.cam` with the command `UZO camera`, on the UZO's mesh node (`opensh::bridge_pick`; a tower without one in the data: the UZO's own bounds, *ours*, `documentation/game/interiors.md`), picked by a ray from the eye through the mouse against the node's bounds on the hull's current pose | yes (the owner, 2026-12-13; the data's clickable object) |
 | Mouse on the TDC panel | notepad, stadimeter, clock, send, reset, TDC dials, tubes, LOCK, FIRE (Shift: coarse steps) | the original's station panels are mouse-driven |
 | F5 / F6 | navigation map / attack map (again: close); map keys and Ctrl+key tools in "Maps" | yes (F6 is the TDC station there, whose chart is the attack map) |
 | Tab, wheel | zoom | Tab yes |
@@ -177,5 +179,6 @@ external view: the direction the camera looks), then the fire order. Unlocked wi
 target data the torpedo runs along the view bearing; after `L` the TDC gets the
 contact's data (without manual targeting) and leads the target. The HUD's `TDC:` line
 shows the lock, bearing, range, AOB (S/P = starboard/port), speed, the gyro angle and run
-time, with warnings beyond the gyro limit or the torpedo's range. Scripted `fire` orders
-bypass the TDC (`Command::Fire` with the given bearing).
+time, with warnings beyond the gyro limit or the torpedo's range. Scripted `fire` orders go
+the same way (`controls::fire_through_tdc`); only one with `bearing=` bypasses the TDC
+(`Command::Fire` on that course).

@@ -128,6 +128,11 @@ impl Launcher {
             if active[usize::from(t.stern)] != Some(i) {
                 continue;
             }
+            // The tube is worked only with its outer door shut (the owner, 2026-12-13):
+            // the work waits while the door closes.
+            if t.door.travel > 0.0 {
+                continue;
+            }
             if let Some((k, work)) = t.reloading {
                 let left = work - DT * rates[usize::from(t.stern)].max(0.0);
                 // Tolerance for the sum of 0.05 s steps.

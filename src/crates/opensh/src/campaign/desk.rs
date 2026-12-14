@@ -3,7 +3,7 @@
 //! careers) come from [`super::listing`]; each call on a career reads its save, works on it
 //! with the data set's [`CareerData`] (loaded once, on first use) and writes it back.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use opensh_campaign::barracks::{CrewRefusal, Crewman, Group, Medal};
@@ -213,6 +213,15 @@ pub fn dockyard(data: &CareerData, c: &Career) -> DockyardView {
         renown: c.renown,
         picture: PICTURE_OF_TYPE.get(c.boat.0).copied().unwrap_or(1),
         tabs,
+        tower: c.fit.tower,
+        hull: c.hull.clone(),
+        boat: c.boat_name.clone(),
+        captain: c.captain.clone(),
+        rank: c.rank,
+        date: {
+            let (y, m, d, ..) = c.date.ymd_hm();
+            (y, m, d)
+        },
     }
 }
 
@@ -276,6 +285,7 @@ pub fn barracks(data: &CareerData, c: &Career) -> BarracksView {
         berths: berths(c),
         boat_type: c.boat.0,
         boat: c.boat_name.clone(),
+        hull: c.hull.clone(),
         date: {
             let (y, m, d, ..) = c.date.ymd_hm();
             (y, m, d)
@@ -470,6 +480,29 @@ impl CareerDesk for GameDesk {
 
     fn saved_career(&self, path: &Path) -> Option<SavedCareer> {
         super::listing::read_saved(path, &self.profile)
+    }
+
+    fn new_career(
+        &self,
+        dir: &Path,
+        start: &CareerStart,
+        captain: &str,
+        realism: &[bool],
+        seed: u64,
+    ) -> Option<PathBuf> {
+        let data = self.data();
+        let c = crate::menu::new_career(&data, start, captain, realism.to_vec(), seed)
+            .map_err(|e| tracing::warn!("career desk: {e:#}"))
+            .ok()?;
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            tracing::warn!("career desk: {}: {e}", dir.display());
+            return None;
+        }
+        let path = super::career::new_save_path(dir, &c);
+        write_save(&path, &c, &self.profile)
+            .map_err(|e| tracing::warn!("career desk: {e:#}"))
+            .ok()?;
+        Some(path)
     }
 
     fn dockyard(&self, career: &Path) -> Option<DockyardView> {

@@ -115,6 +115,12 @@ pub struct Args {
     /// Bloom (glare) strength, 0 = off.
     #[arg(long, default_value_t = BloomSettings::default().strength)]
     bloom: f32,
+    /// Sharpening of the 3D image, 0 (off) to 1 (`GraphicsSettings::sharpen`).
+    #[arg(long, default_value_t = 0.0)]
+    sharpen: f32,
+    /// Surface detail close up, 0 (off) to 1 (`GraphicsSettings::surface_detail`).
+    #[arg(long, default_value_t = 0.0)]
+    surface_detail: f32,
     /// Sun shadow cascades (0 = shadows off, at most 4).
     #[arg(long, default_value_t = 4)]
     shadows: u32,
@@ -500,6 +506,11 @@ fn renderer_options(args: &Args) -> RendererOptions {
     RendererOptions {
         shadows: args.shadow_settings(),
         bloom: bloom_with_strength(args.bloom),
+        graphics: opensh_render::GraphicsSettings {
+            sharpen: args.sharpen,
+            surface_detail: args.surface_detail,
+            ..Default::default()
+        },
         ..opensh_app::options::renderer_options(args.backend, args.msaa)
     }
 }

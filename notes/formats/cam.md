@@ -185,6 +185,27 @@ Wrapper: embedded `ShellUserData` (`GunPos` 0..5) plus `InstaceOccurence`.
 | `YDim` | f32 | 0,4 |
 | `Depth` | f32 | -10,0 |
 
+## Towers
+
+| | |
+|-|-|
+| **Status** | Confirmed (bytes) for the targets; meaning of `Watch officer` Unknown |
+| **Provenance** | Byte inspection of the tower `.cam`/`.dat` pairs in `data/Objects` and of the type XXI boat's own `.cam` (`data/Submarine/NSS_Uboat21`), all three sets, 2026-12-14; the loaded boats per set and date: `opensh` test `real_bridge_pick`. |
+
+Each conning tower file of `data/Objects` (`Turm2A_1`, `Turm2D_1/2`, `Turm7b_1/2`, `Turm7c_1..4`,
+`Turm9c_1..3`, `_hd`) has a `.cam` with six `Focusable3DObj`: one with `Command` `UZO camera`
+(tooltip 2166, `Hide` false, `CamerasList` empty), two `Watch officer` (tooltip 2163, `Param`
+1, `CamerasList` [5]) on the mesh-less `DMY_Soclu_UZO` / `DMY_Soclu_UZOR` sockets, and three
+hidden ones without a command on the `pick_0n_<tower>` meshes (tooltips 1823, 1846). The
+type XXI's tower is part of the boat model; its own `.cam` holds the same `UZO camera` object.
+No binoculars or other bridge object has a command. The `UZO camera` target per set:
+
+| Set | Target node |
+|---|---|
+| stock | the drawn UZO mesh `<tower>_uzo_High` (`Turm_2A_1_UZO_High`, `Turm2D_n_Uzo_High`; XXI `NSS_Uboat21_UZO`) |
+| GWX | `UZO_Aufsatz` (a mesh holding `DMY_UZO` with the UZO mesh below it) in every tower but `Turm7c_4` (`Turm7c_4_uzo_High`) and the XXI (`UZO_Aufsatz`) |
+| OAE | the UZO mesh `<Turm7c_1_uzo_High>` (the name with its angle brackets) under an `UZO_Aufsatz` in every tower; XXI `UZO_Aufsatz`. `Turm7c_3`'s target id is not in its `.dat`. The mod's own towers (`Turm2B_n`, `Turm7c_6/8/9`, `Turm7f_1`, `Turm9c_4/5`) have no `.cam` |
+
 ## Stock vs OAE vs GWX
 
 Same 13 classes. OAE has 9 `.cam` files with extra nodes (type 4) and names (2 empty files in OAE/GWX); targets outside the same-name `.dat` in OAE 8, GWX 8 files.

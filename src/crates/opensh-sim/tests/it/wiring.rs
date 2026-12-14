@@ -190,6 +190,7 @@ impl World {
                 ..Body::default()
             },
         );
+        state.weapons.open_doors_at_once(boat);
         let ship = state.spawn(
             "merchant",
             UnitKind::Ship,
@@ -355,9 +356,10 @@ fn reload_runs_at_the_torpedo_rooms_rate_and_reports_the_tube() {
     let mut w = World::new(true, 0.0, 30_000.0);
     w.state.realism.realistic_reload = false;
     fire_tube(&mut w, 0);
-    w.run(599.0);
+    // The room starts once the door has shut after the shot (1.2 s open, 5 s shutting).
+    w.run(605.0);
     assert!(w.view().tubes[0].loaded.is_none());
-    w.run(2.0);
+    w.run(2.5);
     assert!(w.view().tubes[0].loaded.is_some());
     let done: Vec<_> = w
         .events
@@ -382,8 +384,9 @@ fn reload_runs_at_the_torpedo_rooms_rate_and_reports_the_tube() {
     assert!(tubes[0].reload_stopped && tubes[0].loaded.is_none());
     assert_eq!(tubes[0].reload_seconds, 400.0, "{:?}", tubes[0]);
     assert!(!tubes[4].reload_stopped);
+    // 6.1 s of the 300 the stern door was held open and shutting after the shot: no work.
     assert!(
-        (tubes[4].reload_seconds - 299.95).abs() < 0.01,
+        (tubes[4].reload_seconds - 306.05).abs() < 0.01,
         "{:?}",
         tubes[4]
     );

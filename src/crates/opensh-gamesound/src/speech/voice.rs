@@ -221,7 +221,11 @@ impl Report {
             Self::FloodingUncontrolled => vec![P("We_cannot_stop_the_flooding")],
             Self::CriticalDepth => vec![P("We_are_closing_to_critical_depth_sir")],
             Self::TooDeep => vec![P("We_are_diving_too_deep_sir")],
-            Self::FloodingIn(_) | Self::CompartmentDestroyed(_) | Self::BoatDestroyed => {
+            Self::FloodingIn(_)
+            | Self::CompartmentDestroyed(_)
+            | Self::CompartmentRepaired(_)
+            | Self::CompartmentDamaged(_)
+            | Self::BoatDestroyed => {
                 return None;
             }
             _ => unreachable!("{self:?} is in another family"),

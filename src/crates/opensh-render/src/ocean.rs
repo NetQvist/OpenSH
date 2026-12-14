@@ -7,8 +7,9 @@
 //! origin. The renderer reduces the camera's world position modulo each patch size in `f64`
 //! (ADR 0013/0014), so the `f32` shader math stays exact far from the world origin.
 //!
-//! On upload the CPU builds each grid's mip chain (2×2 box) and, per mip level, the slope
-//! variance that the level no longer resolves. The shader turns that variance into the
+//! Preparing a grid set ([`OceanSet`], on the caller's sea worker; or at once in
+//! [`crate::Renderer::set_ocean`]) builds each grid's mip chain (2×2 box) and, per mip
+//! level, the slope variance that the level no longer resolves. The shader turns that variance into the
 //! sun glint's roughness, so filtered (distant) waves keep their glitter instead of
 //! aliasing (after E. Bruneton, F. Neyret, N. Holzschuch, "Real-time Realistic Ocean
 //! Lighting using Seamless Transitions from Geometry to BRDF", Eurographics 2010).
@@ -237,8 +238,18 @@ pub const UNDERWATER_HUE_GAMMA: f32 = 1.25;
 /// Daylight falloff with depth of the clearest channel in [`UnderwaterLook::from_fog`]
 /// (1/m; fitted like [`UNDERWATER_FOG_GAIN`]: the floor 20 m down is dark grey-blue there).
 pub const UNDERWATER_KD_BASE: f32 = 0.1;
-/// Extra falloff per unit of `ln(max / channel)` of the fog colour (1/m; same fit).
-pub const UNDERWATER_KD_HUE: f32 = 0.02;
+/// Extra falloff per unit of the luminance of `ln(max / channel)` of the fog colour (1/m;
+/// same fit): with [`UNDERWATER_KD_BASE`] it sets the falloff's luminance, which dims the
+/// light and the water's glow with depth.
+pub const UNDERWATER_KD_LUMA: f32 = 0.02;
+/// Spread of the falloff between the channels per unit of `ln(max / channel)` of the fog
+/// colour (1/m), around the luminance set by [`UNDERWATER_KD_LUMA`]: the light reaching a
+/// surface and the light it sends to the eye lose red, then green, so a sunlit hull a few
+/// metres down takes the water's blue-grey (the fog colour's hue after 10 m; fitted to the
+/// owner's screenshot of the original's dived boat close up,
+/// `notes/observed/presentation/underwater.md`). Before it was the luminance's 0.02 and
+/// the light stayed nearly white: the hull showed its textures' raw green and rust.
+pub const UNDERWATER_KD_HUE: f32 = 0.04;
 /// Auto-exposure while the camera is under water: the frame is metered in full
 /// (adaptation strength 1, so the water shows its fog colour at every time of day and in
 /// every weather, as the original's does, instead of a fraction of the daylight's change)
@@ -251,6 +262,11 @@ pub const UNDERWATER_EXPOSURE_EV: f32 = 0.0;
 /// water at sunrise and dusk is shown in full like the day's; only night stays darker
 /// (fitted like [`UNDERWATER_EXPOSURE_EV`]).
 pub const UNDERWATER_MAX_EV_RAISE: f32 = 2.5;
+/// Exposure lift (EV) of a secondary view (the event camera) whose camera is under water
+/// while it borrows the main view's above-water exposure (fitted by rendering the torpedo
+/// camera's inset at noon against an agent's screenshots of the original stock game,
+/// `notes/observed/combat/torpedo-camera.md`: about 60/90/110 over the water).
+pub const SECONDARY_UNDERWATER_EV: f32 = 4.0;
 
 impl Default for UnderwaterLook {
     /// Clear oceanic water: absorption of pure water (history: Pope & Fry 1997) plus a
@@ -292,8 +308,11 @@ impl UnderwaterLook {
     /// keep their own hue as they fade, like the original's distance fog. The albedo is the
     /// fog colour's luminance in linear light times [`UNDERWATER_FOG_GAIN`], in the hue of
     /// its display values raised to [`UNDERWATER_HUE_GAMMA`]. Daylight fades with depth
-    /// towards the fog's hue: `K_d = KD_BASE + KD_HUE · ln(max / channel)` of the fog
-    /// colour in linear light ([`UNDERWATER_KD_BASE`], [`UNDERWATER_KD_HUE`]).
+    /// towards the fog's hue: with `h = ln(max / channel)` of the fog colour in linear
+    /// light, `K_d = KD_BASE + KD_LUMA · lum(h) + KD_HUE · (h − lum(h))`
+    /// ([`UNDERWATER_KD_BASE`], [`UNDERWATER_KD_LUMA`], [`UNDERWATER_KD_HUE`]): its
+    /// luminance (the glow's fade) from the first two, its spread between the channels
+    /// (the light's colour on surfaces) from the third.
     pub fn from_fog(fog: glam::Vec3, extinction: f32) -> Self {
         let lin = |c: glam::Vec3| {
             glam::Vec3::new(
@@ -322,10 +341,12 @@ impl UnderwaterLook {
         } else {
             glam::Vec3::ZERO
         };
+        let hue_luma = luminance(hue);
         Self {
             extinction: glam::Vec3::splat(extinction),
             albedo,
-            light_falloff: glam::Vec3::splat(UNDERWATER_KD_BASE) + UNDERWATER_KD_HUE * hue,
+            light_falloff: glam::Vec3::splat(UNDERWATER_KD_BASE + UNDERWATER_KD_LUMA * hue_luma)
+                + UNDERWATER_KD_HUE * (hue - glam::Vec3::splat(hue_luma)),
         }
         .sanitized()
     }
@@ -394,11 +415,18 @@ impl WaterLook {
                 srgb_to_linear(c.z),
             )
         };
-        let haze = luminance(lin(self.haze)).max(0.02);
+        let haze = luminance(lin(self.haze)).max(HAZE_LUMINANCE_FLOOR);
         let rel = |c| (lin(c) / haze).min(glam::Vec3::ONE);
         (rel(self.light), rel(self.dark))
     }
 }
+
+/// Least haze luminance the body colours are measured against ([`WaterLook::relative_body`]):
+/// low enough that the night tables' near-black haze (0, 2, 9 at 15° below) leaves the
+/// water brighter than the sky, as observed (the original's night sea about 10, 18, 24 under
+/// a 4, 5, 6 sky, `notes/observed/presentation/daylight.md`); not so low that the body's
+/// per-channel limit of 1 greys its teal.
+const HAZE_LUMINANCE_FLOOR: f32 = 0.008;
 
 /// Weight of the smallest cascade's slopes in the shading normal. The rest of their
 /// variance goes into the glint's roughness, so the short ripples widen the glitter
@@ -431,11 +459,15 @@ pub(crate) fn detail_offset(camera: DVec2, patch_size: f64, resolution: u32) -> 
 /// the horizon (4 azimuths) and `E` the sun and sky irradiance on the water. A body of the
 /// resulting reflectance then shows the colour's brightness relative to the horizon haze,
 /// as the data's colours do, at any sun height. With a flat background colour the
-/// hemisphere's mean sky radiance stands in for the horizon.
-pub(crate) fn body_scale(lighting: &crate::scene::Lighting) -> f32 {
+/// hemisphere's mean sky radiance stands in for the horizon. `glow` is the direction-less
+/// radiance the weather adds to the whole sky (night glow, twilight glow, moonlit air,
+/// `weather::twilight_glow`): it lights the horizon and the water alike, so through twilight
+/// and at night the body keeps its colour relative to the horizon instead of rising to the
+/// clamp (the night sea read brighter than its sky).
+pub(crate) fn body_scale(lighting: &crate::scene::Lighting, glow: glam::Vec3) -> f32 {
     use std::f32::consts::PI;
     let l = lighting.direction_to_sun;
-    let e = lighting.sun_color * l.y.max(0.0) + PI * lighting.sky_color;
+    let e = lighting.sun_color * l.y.max(0.0) + PI * (lighting.sky_color + glow);
     let horizon = match lighting.background {
         crate::scene::Background::Sky(sky) => {
             let el = 1.5f32.to_radians();
@@ -449,7 +481,7 @@ pub(crate) fn body_scale(lighting: &crate::scene::Lighting) -> f32 {
                 / 4.0
         }
         crate::scene::Background::Color(_) => lighting.sky_color,
-    };
+    } + glow;
     let e = luminance(e);
     if e > 1e-9 {
         (PI * luminance(horizon) / e).clamp(0.0, 4.0)
@@ -633,19 +665,29 @@ fn sample_periodic(grid: &[[f32; 4]], n: usize, x: f64, z: f64) -> [f32; 4] {
 /// The ramp is [`FOAM_EDGE`] wide, narrowed to the Jacobian's standard deviation over the
 /// samples: on a calm sea the Jacobian hardly varies, and a fixed ramp would spread foam
 /// over most of the surface. Without coverage the threshold lies far below every sample.
+#[cfg(test)]
 pub(crate) fn foam_ramp(frame: &OceanFrame<'_>, coverage: f32) -> FoamRamp {
-    const NONE: FoamRamp = FoamRamp {
-        threshold: -1000.0,
-        edge: FOAM_EDGE,
-    };
-    let Some(first) = frame.cascades.first() else {
-        return NONE;
-    };
     if coverage <= 0.0 {
-        return NONE;
+        return NO_FOAM;
     }
+    foam_ramp_of(&foam_samples(frame), None, coverage, &mut Vec::new())
+}
+
+/// No whitecaps: a threshold far below every Jacobian.
+const NO_FOAM: FoamRamp = FoamRamp {
+    threshold: -1000.0,
+    edge: FOAM_EDGE,
+};
+
+/// The displacement derivatives `(∂Dx/∂z, ∂Dx/∂x, ∂Dz/∂z)` of the [`foam_cascades`],
+/// summed, at [`foam_ramp`]'s fixed points (linear in the grids, so the samples of two
+/// grid sets blend into those of the blended grids).
+pub(crate) fn foam_samples(frame: &OceanFrame<'_>) -> Vec<[f32; 3]> {
+    let Some(first) = frame.cascades.first() else {
+        return Vec::new();
+    };
     let k = FOAM_SAMPLES;
-    let mut jacobians = Vec::with_capacity(k * k);
+    let mut samples = Vec::with_capacity(k * k);
     for i in 0..k {
         for j in 0..k {
             // A lattice skewed by irrational steps, so it does not line up with the grids.
@@ -661,9 +703,37 @@ pub(crate) fn foam_ramp(frame: &OceanFrame<'_>, coverage: f32) -> FoamRamp {
                 dxx += g[2];
                 dzz += g[3];
             }
-            jacobians.push((1.0 + dxx) * (1.0 + dzz) - dxz * dxz);
+            samples.push([dxz, dxx, dzz]);
         }
     }
+    samples
+}
+
+/// [`foam_ramp`] from [`foam_samples`], blended towards `other`'s by its weight when given
+/// (`scratch` holds the Jacobians).
+pub(crate) fn foam_ramp_of(
+    samples: &[[f32; 3]],
+    other: Option<(&[[f32; 3]], f32)>,
+    coverage: f32,
+    scratch: &mut Vec<f32>,
+) -> FoamRamp {
+    if coverage <= 0.0 || samples.is_empty() {
+        return NO_FOAM;
+    }
+    let jacobian = |[dxz, dxx, dzz]: [f32; 3]| (1.0 + dxx) * (1.0 + dzz) - dxz * dxz;
+    scratch.clear();
+    match other {
+        Some((b, w)) if b.len() == samples.len() => {
+            scratch.extend(
+                samples
+                    .iter()
+                    .zip(b)
+                    .map(|(p, q)| jacobian(std::array::from_fn(|i| p[i] + (q[i] - p[i]) * w))),
+            );
+        }
+        _ => scratch.extend(samples.iter().map(|&p| jacobian(p))),
+    }
+    let jacobians = &mut scratch[..];
     let count = jacobians.len() as f32;
     let mean = jacobians.iter().sum::<f32>() / count;
     let std = (jacobians.iter().map(|j| (j - mean).powi(2)).sum::<f32>() / count).sqrt();
@@ -672,17 +742,18 @@ pub(crate) fn foam_ramp(frame: &OceanFrame<'_>, coverage: f32) -> FoamRamp {
     FoamRamp { threshold, edge }
 }
 
-/// The `coverage` quantile of `jacobians`, interpolated; below the lowest sample it is
-/// extrapolated downwards.
-fn quantile(mut jacobians: Vec<f32>, coverage: f32) -> f32 {
-    jacobians.sort_by(f32::total_cmp);
+/// The `coverage` quantile of `jacobians` (reordered), interpolated; below the lowest
+/// sample it is extrapolated downwards.
+fn quantile(jacobians: &mut [f32], coverage: f32) -> f32 {
     let rank = coverage.clamp(0.0, 1.0) * jacobians.len() as f32;
     let i = rank.floor() as usize;
     if i + 1 >= jacobians.len() {
-        return jacobians[jacobians.len() - 1];
+        return jacobians.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     }
+    // The `i`-th and `i + 1`-th smallest (a selection, not a full sort).
+    let (_, &mut lo, rest) = jacobians.select_nth_unstable_by(i, f32::total_cmp);
+    let hi = rest.iter().copied().fold(f32::INFINITY, f32::min);
     // Interpolated quantile; below the lowest sample, extrapolate (no foam at coverage 0).
-    let (lo, hi) = (jacobians[i], jacobians[i + 1]);
     let f = rank - i as f32;
     if i == 0 {
         lo - (hi - lo) * (1.0 - f) * 4.0
@@ -734,13 +805,32 @@ impl HeightProbe {
         if self.cascades.is_empty() {
             return 0.0;
         }
-        let mut reference = world;
-        for _ in 0..4 {
-            let d = self.displacement(reference);
-            reference = world - DVec2::new(f64::from(d[0]), f64::from(d[2]));
-        }
-        self.displacement(reference)[1]
+        solve_height(world, |p| self.displacement(p))
     }
+
+    /// [`Self::height_at`] of the surface blended from `a` towards `b` by `w` (the
+    /// displacements blended at each sample: the same as a probe of blended grids, up to
+    /// rounding).
+    pub(crate) fn height_at_mix(a: &Self, b: &Self, w: f32, world: DVec2) -> f32 {
+        if a.cascades.is_empty() {
+            return b.height_at(world);
+        }
+        solve_height(world, |p| {
+            let (x, y) = (a.displacement(p), b.displacement(p));
+            std::array::from_fn(|i| x[i] + (y[i] - x[i]) * w)
+        })
+    }
+}
+
+/// The height of the displaced surface over `world`, by fixed-point iteration on the
+/// reference point (`displacement` gives `(Dx, h, Dz)` at a reference point).
+fn solve_height(world: DVec2, displacement: impl Fn(DVec2) -> [f32; 3]) -> f32 {
+    let mut reference = world;
+    for _ in 0..4 {
+        let d = displacement(reference);
+        reference = world - DVec2::new(f64::from(d[0]), f64::from(d[2]));
+    }
+    displacement(reference)[1]
 }
 
 /// Bilinear sample of a periodic row-major `n²` grid of 3-vectors at cell coordinates.
@@ -822,6 +912,13 @@ pub(crate) fn polar_grid(segments: u32, max_distance: f32) -> (Vec<[f32; 2]>, Ve
     (vertices, indices)
 }
 
+mod set;
+pub(crate) use set::texel_offset;
+pub use set::{OceanBlend, OceanSet, OceanTexels, OceanUploader};
+
+#[cfg(test)]
+mod mesh_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -869,16 +966,16 @@ mod tests {
         use crate::scene::{Background, Lighting};
         use crate::sky::{SkyDesc, sun_direction};
         let noon = Lighting::daylight(sun_direction(160.0, 60.0), SkyDesc::default());
-        let k = body_scale(&noon);
+        let k = body_scale(&noon, glam::Vec3::ZERO);
         assert!(k > 0.05 && k < 2.0, "{k}");
         // Low sun: less light on the water relative to the horizon.
         let low = Lighting::daylight(sun_direction(160.0, 5.0), SkyDesc::default());
-        assert!(body_scale(&low) > k);
+        assert!(body_scale(&low, glam::Vec3::ZERO) > k);
         let flat = Lighting {
             background: Background::Color(glam::Vec3::ONE),
             ..noon
         };
-        assert!(body_scale(&flat).is_finite());
+        assert!(body_scale(&flat, glam::Vec3::ZERO).is_finite());
     }
 
     #[test]

@@ -106,7 +106,7 @@ fn underwater_weight(y: f32) -> f32 {
 // above the window's edge). Replaces the above-water sky/ground hemisphere there.
 fn water_environment(dir_y: f32, dir: vec3<f32>) -> vec3<f32> {
     let down = normalize(vec3<f32>(dir.x, -max(abs(dir_y), 0.05), dir.z));
-    let glow = water_inscatter(down, 1e4, 0.0);
+    let glow = water_glow(down);
     let window = smoothstep(SNELL_COS - 0.06, SNELL_COS + 0.06, dir_y);
     return mix(glow, frame.sky_color.rgb, window);
 }
@@ -141,7 +141,7 @@ fn window_share(n_y: f32) -> f32 {
 // facing down none of it (before 2026-12-12 a linear blend gave a side half the sky's
 // light and lit light-painted hull sides pale under water).
 fn water_hemisphere(n_y: f32) -> vec3<f32> {
-    let glow = water_inscatter(vec3<f32>(0.0, -1.0, 0.0), 1e4, 0.0);
+    let glow = water_glow(vec3<f32>(0.0, -1.0, 0.0));
     let share = window_share(n_y);
     return glow * (1.0 - share) + frame.sky_color.rgb * (share / (1.0 - SNELL_COS * SNELL_COS));
 }
@@ -150,9 +150,17 @@ fn water_hemisphere(n_y: f32) -> vec3<f32> {
 // (documentation/rendering/under-water.md, "Caustics"). A procedural caustic network (two
 // drifting layers of ridged value noise, the common real-time stand-in for the focused
 // light of the waves; no texture), laid along the refracted sun from the point of the
-// surface the light came through. Mean 1, so the light's average stays.
+// surface the light came through. Mean 1, so the light's average stays. Anchored to the
+// world (frame.anchor.xy, gpu.rs `pattern_anchor`): the noise repeats every
+// CAUSTIC_PERIOD cells, so the origin's world position reduced by the pattern's period
+// leaves it where it is.
 
-fn caustic_hash(i: vec2<i32>) -> f32 {
+// Cells after which the caustic noise repeats (gpu.rs `CAUSTIC_PERIOD_M`: 50 periods of
+// the first layer, 52 x 39 of the turned one).
+const CAUSTIC_PERIOD: i32 = 256;
+
+fn caustic_hash(cell: vec2<i32>) -> f32 {
+    let i = ((cell % CAUSTIC_PERIOD) + CAUSTIC_PERIOD) % CAUSTIC_PERIOD;
     var x = u32(i.x) * 1664525u + u32(i.y) * 1013904223u;
     x = (x ^ (x >> 16u)) * 0x7feb352du;
     x = (x ^ (x >> 15u)) * 0x846ca68bu;
@@ -178,7 +186,7 @@ const CAUSTIC_DRIFT: f32 = 0.25;
 const CAUSTIC_MEAN: f32 = 0.604;
 // Strength just under the surface, and the depth (m) over which it fades (the network
 // blurs as the light spreads).
-const CAUSTIC_STRENGTH: f32 = 0.85;
+const CAUSTIC_STRENGTH: f32 = 0.5;
 const CAUSTIC_FADE: f32 = 14.0;
 // Share of the caustics' contrast in the diffuse light from the window.
 const CAUSTIC_AMBIENT: f32 = 0.5;
@@ -187,7 +195,7 @@ const CAUSTIC_AMBIENT: f32 = 0.5;
 fn caustics(p: vec3<f32>) -> vec2<f32> {
     let up = -water_sun_dir();
     let depth = water_depth(p.y);
-    let s = (p.xz + up.xz / max(up.y, 0.2) * depth) / CAUSTIC_CELL;
+    let s = (p.xz + frame.anchor.xy + up.xz / max(up.y, 0.2) * depth) / CAUSTIC_CELL;
     let t = frame.weather.precip.w * CAUSTIC_DRIFT / CAUSTIC_CELL;
     let r1 = 1.0 - abs(2.0 * caustic_noise(s + vec2<f32>(t, 0.7 * t)) - 1.0);
     let s2 = vec2<f32>(0.8 * s.x + 0.6 * s.y + 37.0, -0.6 * s.x + 0.8 * s.y + 11.0) * 1.3;
@@ -202,13 +210,19 @@ fn caustics(p: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(pattern, strength);
 }
 
+// Share of the transmitted sun that still shines as a beam under the surface: the waves
+// spread the rest into the window's diffuse light (a fitted choice: at full strength the
+// sunlit deck of the dived boat showed white, the original's a soft grey,
+// documentation/rendering/under-water.md, "Sun under water").
+const WATER_SUN_DIRECT: f32 = 0.3;
+
 // The share of the direct sun reaching under-water point `p`: what the surface lets
 // through (Fresnel, Schlick on the air side: about a third at sunrise) times the caustics.
 // `c` is `caustics(p)`.
 fn water_sun(c: vec2<f32>) -> f32 {
     let mu = max(frame.sun_dir.y, 0.0);
     let through = 1.0 - (0.02 + 0.98 * pow(1.0 - mu, 5.0));
-    return through * mix(1.0, c.x, c.y);
+    return through * WATER_SUN_DIRECT * mix(1.0, c.x, c.y);
 }
 
 // Damaged ships (src/sinking.rs, documentation/rendering/sinking.md "Sinking ships"): inside a
@@ -272,9 +286,88 @@ fn fire_light(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, diffuse_color: vec3<f32>
     return sum;
 }
 
+// Hue of the outdoor fill light at night (luminance 1, linear): the white paint of the
+// original's bridge at night, sRGB about 14, 23, 30 (*observation*, an agent playing the
+// original stock game, notes/observed/presentation/daylight.md, "Night bridge").
+const NIGHT_FILL_TINT: vec3<f32> = vec3<f32>(0.55, 1.07, 1.61);
+
+// How far into the night the sun is: 0 at the horizon, 1 from 12° below it.
+fn night_share() -> f32 {
+    return smoothstep(0.0, 1.0, clamp(-frame.sun_dir.y / 0.2079, 0.0, 1.0));
+}
+
+// Surface detail (graphics option; documentation/rendering/ui-scaling.md, "3D textures"):
+// close up, where a texel of the base texture covers several pixels, the texture's
+// perceptual brightness becomes a height and tilts the normal. The height's slope comes
+// from four extra samples a texel apart (smooth, no 2x2-quad steps), turned into world
+// space by the surface's own uv derivatives (a cotangent frame, no stored tangents:
+// Mikkelsen 2010, "Bump Mapping Unparametrized Surfaces on the GPU"; Schüler 2013,
+// "Normal Mapping without Precomputed Tangents"). The height is in texel widths, so the
+// relief looks alike at any texture density.
+const DETAIL_RELIEF: f32 = 3.0;
+
+struct Detail {
+    // Screen derivatives of the uv and of the world position.
+    duvx: vec2<f32>,
+    duvy: vec2<f32>,
+    dpx: vec3<f32>,
+    dpy: vec3<f32>,
+    // 0..1: how much of the detail applies (strength times the close-up fade).
+    weight: f32,
+};
+
+// The derivatives; must run in uniform control flow (before any discard).
+fn surface_detail(uv: vec2<f32>, world_pos: vec3<f32>) -> Detail {
+    var d: Detail;
+    d.duvx = dpdx(uv);
+    d.duvy = dpdy(uv);
+    d.dpx = dpdx(world_pos);
+    d.dpy = dpdy(world_pos);
+    let dims = vec2<f32>(textureDimensions(base_tex));
+    // Texels per pixel: full from four pixels per texel, none at one and a third; none on
+    // flat colours (tiny textures).
+    let footprint = max(length(d.duvx * dims), length(d.duvy * dims));
+    let textured = select(0.0, 1.0, min(dims.x, dims.y) >= 8.0);
+    d.weight = frame.shadow_params.w * textured * clamp((0.75 - footprint) / 0.5, 0.0, 1.0);
+    return d;
+}
+
+fn detail_height(uv: vec2<f32>, d: Detail) -> f32 {
+    let c = textureSampleGrad(base_tex, base_samp, uv, d.duvx, d.duvy).rgb;
+    return sqrt(max(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0));
+}
+
+fn detail_normal(n: vec3<f32>, uv: vec2<f32>, d: Detail) -> vec3<f32> {
+    let dims = vec2<f32>(textureDimensions(base_tex));
+    let ts = 1.0 / dims;
+    // Height slope per texel along u and v (central differences).
+    let gu = 0.5 * (detail_height(uv + vec2<f32>(ts.x, 0.0), d)
+        - detail_height(uv - vec2<f32>(ts.x, 0.0), d));
+    let gv = 0.5 * (detail_height(uv + vec2<f32>(0.0, ts.y), d)
+        - detail_height(uv - vec2<f32>(0.0, ts.y), d));
+    // World gradients of u and v on the surface.
+    let r1 = cross(d.dpy, n);
+    let r2 = cross(n, d.dpx);
+    let det = dot(d.dpx, r1);
+    if abs(det) < 1e-20 {
+        return n;
+    }
+    let grad_u = (r1 * d.duvx.x + r2 * d.duvy.x) / det;
+    let grad_v = (r1 * d.duvx.y + r2 * d.duvy.y) / det;
+    // Per texel to per metre: a texel is 1 / (dims * |grad|) metres wide, and the height
+    // is in texel widths, so the two cancel to the slope per texel along each direction.
+    let lu = length(grad_u) * dims.x;
+    let lv = length(grad_v) * dims.y;
+    let texel_world = 2.0 / max(lu + lv, 1e-12);
+    let surf_grad = DETAIL_RELIEF * texel_world * (gu * dims.x * grad_u + gv * dims.y * grad_v);
+    let bumped = normalize(n - surf_grad);
+    return normalize(mix(n, bumped, d.weight));
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let base = material.base_color * textureSample(base_tex, base_samp, in.uv0);
+    let detail = surface_detail(in.uv0, in.world_pos);
     // Light maps are atlases of small baked patches on black: their mip levels would bleed
     // the black gaps into the patches (dark seams and darkened parts at a distance), and
     // the baked light is smooth anyway, so they are sampled at full resolution.
@@ -296,6 +389,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     var n = normalize(in.normal);
     if !front {
         n = -n;
+    }
+    if detail.weight > 0.0 {
+        n = detail_normal(n, in.uv0, detail);
     }
     let v = normalize(frame.camera_pos.xyz - in.world_pos);
     // Under water the sun shines along its refracted direction, weakened by the surface's
@@ -343,6 +439,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     }
     let direct = (diffuse + specular) * frame.sun_color.rgb * n_dot_l * shadow * sun_in_water
         + diffuse_color / PI * wx_moon_irradiance(in.world_pos, n)
+            * mix(vec3<f32>(1.0), NIGHT_FILL_TINT, night_share())
         + fire_light(in.world_pos, n, v, lamp_diffuse, f0, a2);
 
     // Hemispheric ambient: diffuse from the normal, specular from the (roughness-blurred)
@@ -365,8 +462,16 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if frame.interior[0].w < 0.5 {
         // Outdoors: the art-directed fill light (src/weather.rs `object_fill`), greyer
         // than the sky's blue.
-        let fill_grey = vec3<f32>(dot(sky_fill, vec3<f32>(0.2126, 0.7152, 0.0722)));
-        sky_fill += frame.sky_color.w * (1.0 - under) * mix(fill_grey, sky_fill, 0.35);
+        let fill_luma = dot(sky_fill, vec3<f32>(0.2126, 0.7152, 0.0722));
+        // At night the fill (and the moonlight above) takes the night's blue
+        // (NIGHT_FILL_TINT): faces and hands read blue-grey as on the hull, not in their
+        // daylight colours.
+        let fill_hue = mix(
+            mix(vec3<f32>(fill_luma), sky_fill, 0.35),
+            fill_luma * NIGHT_FILL_TINT,
+            night_share(),
+        );
+        sky_fill += frame.sky_color.w * (1.0 - under) * fill_hue;
     }
     var env_spec = f_env * env * (1.0 - 0.5 * roughness);
     if frame.interior[0].w > 0.5 {
@@ -394,7 +499,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let dist = length(to_point);
         let dir = to_point / max(dist, 1e-4);
         if eye_underwater(dir) {
-            color = water_fog(color, dir, dist);
+            color = water_veil(color, dir, dist);
         }
     }
     if !eye_underwater(normalize(in.world_pos - frame.camera_pos.xyz)) {

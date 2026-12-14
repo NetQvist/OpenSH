@@ -70,6 +70,10 @@ const STAR_RANGE: f64 = 6000.0;
 /// before closing it (s). *Guess* (the data's sonar needs minutes on a target:
 /// `documentation/simulation/sensors.md`, "Acoustic sensors").
 const DWELL: f64 = 300.0;
+/// An escort investigating a datum it has not reached for this long (plus its search
+/// time) gives up (s). *Guess*: a datum it cannot reach (beyond land, or moving away as
+/// fast as it runs).
+const INVESTIGATE_LIMIT: f64 = 3600.0;
 /// Raspberry star shells burst this far outward of the escort (m). *Guess.*
 const RASPBERRY_OUT: f64 = 1500.0;
 

@@ -2,9 +2,10 @@
 //! at the bottom left that follows the player's newest running torpedo, plus one torpedo
 //! icon per torpedo in the water at the top left. Observed in the original
 //! (`notes/observed/combat/torpedo-camera.md`): it opens on firing (periscope, UZO and the
-//! external view alike), the camera moves around the torpedo over its run (from below as
-//! it leaves the tube, from ahead and above, then from the side), shows the hit (water
-//! column, smoke) and closes; its "X" button closes it.
+//! external view alike), first watches the launch from a fixed point ahead of and below the
+//! tube mouth looking back at the boat, then moves around the torpedo over its run (from
+//! ahead and above looking back along it, then from the side), shows the hit (water column,
+//! smoke) and closes; its "X" button closes it.
 //!
 //! This module is the logic (which torpedo, open or closed, the camera); the renderer's
 //! secondary view draws the picture (`opensh_render::SecondaryView`) and the HUD shows it in
@@ -70,16 +71,25 @@ pub struct Shot {
     pub eye: [f64; 3],
 }
 
-/// The shots of a run, cut from one to the next. Observed (steam torpedo): at 2.8 s from
-/// below as it leaves the boat, at 4.9 s from ahead and above, at 9.0 s from the side. The
-/// cut times and the offsets are *guesses* fitted to those pictures.
-pub const SHOTS: [Shot; 3] = [
+/// The launch shot, before the first of [`SHOTS`]: a camera fixed in the boat's frame,
+/// ahead of and below the tube mouth (metres ahead along the torpedo's launch course, to
+/// its starboard, up), looking back at a point behind the mouth. Observed (bow and stern
+/// tubes alike): the hull end seen obliquely from ahead and below in the murk, a white
+/// patch at the mouth (0 s), a puff (0.25 s), a burst of bubbles (0.5 s), the torpedo
+/// coming out towards the camera and passing it (0.75-2 s), then the cut at 2.25 s. The
+/// offsets are *guesses* fitted to those pictures.
+pub const LAUNCH_EYE: [f64; 3] = [11.0, 3.0, -3.0];
+/// The launch shot's look-at point from the tube mouth (metres: ahead, starboard, up).
+pub const LAUNCH_LOOK: [f64; 3] = [-4.0, 0.0, 0.5];
+
+/// The shots of a run after the launch shot, cut from one to the next. Observed (steam and
+/// electric, bow and stern): from 2.25 s the camera follows the torpedo from ahead and
+/// above, looking back along it (warhead nearest, the bubble stream and the boat behind
+/// it); at 9.0 s from the side. The offsets and the last cut are *guesses* fitted to those
+/// pictures.
+pub const SHOTS: [Shot; 2] = [
     Shot {
-        start_s: 0.0,
-        eye: [-7.0, 1.5, -3.5],
-    },
-    Shot {
-        start_s: 3.5,
+        start_s: 2.25,
         eye: [6.0, -2.5, 2.0],
     },
     Shot {
@@ -106,6 +116,16 @@ struct Hit {
     heading: f64,
 }
 
+/// Where a torpedo left its boat, in the boat's frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Mouth {
+    boat: UnitId,
+    /// The tube mouth: metres ahead, to starboard and up from the boat's reference point.
+    offset: DVec3,
+    /// The launch course relative to the boat's heading (radians; a stern tube's about π).
+    course: f64,
+}
+
 /// The torpedo the window follows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Follow {
@@ -113,6 +133,8 @@ struct Follow {
     /// Simulation time of its launch.
     launched: f64,
     hit: Option<Hit>,
+    /// The tube mouth for the launch shot (`None`: the boat or torpedo was not seen).
+    mouth: Option<Mouth>,
 }
 
 /// The event camera's state.
@@ -211,10 +233,27 @@ impl EventCam {
                         self.steam.push(*torpedo);
                     }
                     if self.enabled {
+                        let unit = |id: UnitId| {
+                            snapshot
+                                .units
+                                .get(id.index())
+                                .filter(|u| u.id == id)
+                                .or_else(|| snapshot.units.iter().find(|u| u.id == id))
+                        };
+                        let mouth = unit(*shooter).zip(unit(*torpedo)).map(|(b, t)| {
+                            let (ahead, right) = axes(b.heading);
+                            let d = t.position - b.position;
+                            Mouth {
+                                boat: *shooter,
+                                offset: DVec3::new(d.dot(ahead), d.dot(right), d.y),
+                                course: t.heading - b.heading,
+                            }
+                        });
                         self.follow = Some(Follow {
                             torpedo: *torpedo,
                             launched: at,
                             hit: None,
+                            mouth,
                         });
                         self.last = None;
                     }
@@ -304,6 +343,7 @@ impl EventCam {
                     torpedo,
                     launched,
                     hit: None,
+                    mouth: None,
                 });
         if !self.enabled {
             self.follow = None;
@@ -348,11 +388,28 @@ impl EventCam {
                 20_000.0,
             ));
         }
-        let pose = poses
-            .get(f.torpedo.index())
-            .filter(|p| p.id == f.torpedo)
-            .or_else(|| poses.iter().find(|p| p.id == f.torpedo))?;
-        let (eye, target) = run_shot(pose.position, pose.heading, time - f.launched, sea);
+        let pose_of = |id: UnitId| {
+            poses
+                .get(id.index())
+                .filter(|p| p.id == id)
+                .or_else(|| poses.iter().find(|p| p.id == id))
+        };
+        let elapsed = time - f.launched;
+        if elapsed < SHOTS[0].start_s
+            && let Some(m) = f.mouth
+            && let Some(boat) = pose_of(m.boat)
+        {
+            let (eye, target) = launch_shot(boat.position, boat.heading, m, sea);
+            return Some(Camera::look_at(
+                local(eye),
+                local(target),
+                fov,
+                0.1,
+                20_000.0,
+            ));
+        }
+        let pose = pose_of(f.torpedo)?;
+        let (eye, target) = run_shot(pose.position, pose.heading, elapsed, sea);
         Some(Camera::look_at(
             local(eye),
             local(target),
@@ -587,6 +644,23 @@ pub fn run_shot(
     (eye, position)
 }
 
+/// The launch shot from a boat at `boat` on `heading` for the tube mouth `m`: (eye,
+/// look-at), mission frame; the eye stays under the waves.
+fn launch_shot(
+    boat: DVec3,
+    heading: f64,
+    m: Mouth,
+    sea: &dyn Fn(f64, f64) -> f64,
+) -> (DVec3, DVec3) {
+    let (b_ahead, b_right) = axes(heading);
+    let mouth = boat + b_ahead * m.offset.x + b_right * m.offset.y + DVec3::Y * m.offset.z;
+    let (ahead, right) = axes(heading + m.course);
+    let at = |o: [f64; 3]| mouth + ahead * o[0] + right * o[1] + DVec3::Y * o[2];
+    let mut eye = at(LAUNCH_EYE);
+    eye.y = eye.y.min(sea(eye.x, eye.z) - UNDER_SURFACE_M);
+    (eye, at(LAUNCH_LOOK))
+}
+
 /// The hit shot at `impact` for a torpedo on `heading`: (eye, look-at), mission frame.
 pub fn hit_shot(impact: DVec3, heading: f64, sea: &dyn Fn(f64, f64) -> f64) -> (DVec3, DVec3) {
     let (ahead, right) = axes(heading);
@@ -767,13 +841,11 @@ mod tests {
         let sea = |_: f64, _: f64| 0.0;
         let p = DVec3::new(100.0, -3.0, -200.0);
         // Heading north (−Z).
-        let (below, _) = run_shot(p, 0.0, 2.8, &sea);
-        let (ahead, _) = run_shot(p, 0.0, 4.9, &sea);
+        let (ahead, _) = run_shot(p, 0.0, 2.8, &sea);
         let (side, _) = run_shot(p, 0.0, 9.0, &sea);
-        assert!(below.y < p.y && below.z > p.z, "behind and below at launch");
         assert!(ahead.z < p.z && ahead.y > p.y, "ahead and above");
         assert!((side.x - p.x).abs() > 8.0, "from the side");
-        for e in [below, ahead, side] {
+        for e in [ahead, side] {
             assert!(e.y <= -UNDER_SURFACE_M + 1e-9, "under water: {e}");
         }
         // A camera from the follow: relative to the render origin, looking at the torpedo.
@@ -800,5 +872,14 @@ mod tests {
         let c = cam.camera(4.9, &poses, origin, &sea).unwrap();
         let to = (p - origin).as_vec3() - c.position;
         assert!(c.forward().dot(to.normalize()) > 0.99);
+        // The launch shot: fixed ahead of and below the tube mouth (the torpedo seen first
+        // 100 m ahead of the boat), looking back towards the boat.
+        let c = cam.camera(1.0, &poses, origin, &sea).unwrap();
+        let eye = c.position.as_dvec3() + origin;
+        assert!(
+            eye.z < -100.0 && eye.y < -3.0,
+            "ahead of and below the mouth: {eye}"
+        );
+        assert!(c.forward().z > 0.5, "looking back at the boat");
     }
 }

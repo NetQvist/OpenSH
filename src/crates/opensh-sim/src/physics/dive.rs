@@ -9,13 +9,15 @@
 //! opens the vents and floods the dive tank at once, the stern planes swing to full dive at
 //! about 3°/s, the bow planes (folded flat against the hull surfaced) unfold at about 10°/s
 //! and come into play after about 8 s; flooding is slow at first and quickens as she
-//! settles; the diesels stop about 5 s after she is fully submerged; at the depth the planes
+//! settles; the diesels stop about 10 s after the order (observed, [`DIESEL_CHANGEOVER`]); at the depth the planes
 //! ease off and the dive tank is pumped back to half. From deeper, the order brings her up
 //! on the planes and by emptying the dive tank, the main ballast not blown. The data has no
 //! plane rate, plane stop, unfolding time or dive-tank value (`notes/formats/sim/README.md`: the
 //! planes' `drag` and `prop_fact` only): those are the owner's figures.
 
 use std::f64::consts::PI;
+
+use super::KNOT;
 
 const DEG: f64 = PI / 180.0;
 
@@ -28,17 +30,46 @@ pub const STERN_PLANE_RATE: f64 = 3.0 * DEG;
 /// dead time of a dive from periscope depth (`notes/observed/handling/diving.md`); with 3°/s the two need dead
 /// times 2 s apart (2026-12-13).
 pub const BOW_PLANE_RATE: f64 = 6.0 * DEG;
+/// Way lost to the planes put hard over: the planes give the same lift at every speed
+/// (their angle ∝ 1/v²), so their drag is about constant and takes this speed off in the
+/// square, `v_d² = v² − deflection·u²` (m/s), but no more than [`PLANE_DRAG_FLOOR`] of the
+/// speed. *Tuning* to the dives observed by an agent playing the original stock game
+/// (2026-12-12, `notes/observed/handling/diving.md`; whole knots): a VIIC at ahead standard
+/// makes 6 kn level and 5 diving (0.85 m/s down), at flank 8 level and 7 diving (1.2 m/s
+/// down), at slow 3 level and 2 diving (see [`PLANE_DRAG_FLOOR`]); crash dives 6 kn under.
+/// Here standard 5.2 kn diving (0.89 m/s at [`super::vertical::PATH_CAP`]), flank 6.8.
+pub const PLANE_DRAG: f64 = 3.25 * KNOT;
+/// The least share of the speed the planes leave (see [`PLANE_DRAG`]). *Tuning*: ahead slow
+/// 3 kn level, 2 kn diving on the gauge (2.5 here), and the slow dive's 16 m at 78 s and
+/// 32 m at 156 s (2/3 sinks too slowly: 25 m at 156 s; ours still about half the record's rate, open).
+pub const PLANE_DRAG_FLOOR: f64 = 0.83;
+
+/// Steady speed through the water with the planes at `deflection` (0..1 of hard over) for a
+/// steady speed `v` with them level (m/s; see [`PLANE_DRAG`]).
+pub fn plane_drag_speed(v: f64, deflection: f64) -> f64 {
+    let k = deflection.clamp(0.0, 1.0);
+    let squared = (v * v - k * PLANE_DRAG * PLANE_DRAG).max(0.0).sqrt();
+    squared.max(v * (1.0 - k * (1.0 - PLANE_DRAG_FLOOR)))
+}
 /// Time to rig the bow planes out from flat against the hull, or to fold them (s). The
 /// owner, 2026-12-13: they unfold at about 10°/s and "take about 8 s to come into play".
 pub const BOW_UNFOLD_TIME: f64 = 8.0;
 /// The bow planes fold only once within this angle of level (rad). *Guess.*
 pub const BOW_FOLD_ANGLE: f64 = 1.0 * DEG;
-/// The diesels stop and the motors take over this long after the boat is fully submerged
-/// (the tower top under) in an ordinary dive (s). The owner, 2026-12-13: "about 5 s after
-/// that: diesels stop, electric motors take over". A crash dive too, but from its order she
-/// makes no more than the motors would (`physics::surfaced_motor_speed`, observed
-/// 2026-12-12).
-pub const DIESEL_CHANGEOVER: f64 = 5.0;
+/// In a dive from the surface, ordinary or crash, the diesels stop and the motors take
+/// over this long after the order (s); the hull still on the surface, the motors turn at
+/// their submerged revolutions ([`super::step`]), so the way falls off towards the
+/// submerged speed before she is under. Observed by an agent playing the original stock
+/// game (2026-12-12, `notes/observed/handling/diving.md`): a VIIC stopped, ahead standard
+/// and dive 3 s later makes 1, 7, 10, 10 kn at 0, 5, 10, 16 s, then 9, 9, 8, 9, 7, 6, 5;
+/// crash dives from flank hold the start speed for about 10 s (a IXC 18, 18, 17 kn at 0,
+/// 5, 10 s), then lose it at about a knot every 3-5 s. Replaces the owner's account of
+/// 2026-12-13 ("diesels stop about 5 s after she is fully submerged", engine sound): with
+/// it a VIIC gathered 13 kn in the dive and reached the bottom 20 s early. The owner's
+/// account of 2026-12-14 (about 13 s after she passes her surfaced depth) gives 12-13 kn
+/// at ahead standard where the record shows 9-10: the record is followed
+/// (`notes/observed/handling/dive-sequence.md`).
+pub const DIESEL_CHANGEOVER: f64 = 10.0;
 /// Surfacing, the diesels take over again this long after the hull is up (s); the motors
 /// drive until then. The owner, 2026-12-13 (engine sound): "only once she's fully up,
 /// about 8 s after the hull clears".
@@ -53,6 +84,16 @@ pub const RESTART_DIP: f64 = 1.0;
 /// pumped back to half to stop the sinking", and from deeper the boat comes up "by
 /// emptying the dive tank".
 pub const DIVE_TANK_TRIM: f64 = 0.5;
+/// The dive tank's fill while the boat descends under water with planes that give
+/// nothing ([`descent_fill`]; the owner, 2026-12-14, `notes/observed/handling/dive-sequence.md`,
+/// "Tanks and planes in a dive": below periscope depth part of the descent is "the small
+/// extra weight of the diving tank, flooded while descending and trimmed back when
+/// levelling"; slow, "she goes down mostly on the tanks' weight"; stopped, "she sinks only
+/// as far as the extra weight carries her"): heavy by `2·(fill − trim)` of the tank's
+/// weight. *Fit* to the recorded slow dive (an agent playing the original stock game,
+/// 2026-12-12, `notes/observed/handling/sea-floor.md`: ahead slow, 6 m at 30 s, 16 m at
+/// 78 s, 32 m at 156 s after D, about 0.2 m/s where the planes alone give 0.1).
+pub const DIVE_TANK_DESCENT: f64 = 0.531;
 /// The dive tank is full (or empty) for a depth change of more than this (m) still to go
 /// ([`dive_tank_target`]). *Tuning.*
 pub const DIVE_TANK_BAND: f64 = 3.0;
@@ -62,13 +103,13 @@ pub const DIVE_TANK_BAND: f64 = 3.0;
 /// "expect about 1 m overshoot past the depth and settle back").
 pub const DIVE_TANK_LEAD: f64 = 12.0;
 /// An ordinary dive floods the main tanks at this share of a crash dive's rate (the vents
-/// opened in turn, not all at once). *Tuning* to the owner's account (2026-12-13): the hull
-/// goes under about 20-30 s after a periscope-depth order from the surface, while a crash
-/// dive "floods everything" (a crash-diving VIIC is awash after about 15 s, observed
-/// 2026-12-12). 0.3 of the 4.29 s [`super::vertical::FLOOD_TIME`] is the rate 0.4 gave of
-/// the earlier 5.72 s: the near-surface refit of the crash dive leaves ordinary dives as
-/// they were.
-pub const ORDINARY_FLOOD_SHARE: f64 = 0.3;
+/// opened in turn, not all at once). *Tuning* to the ordinary dives from the surface
+/// observed by an agent playing the original stock game (2026-12-12,
+/// `notes/observed/handling/diving.md`): at ahead one third (10 kn) 5, 5, 5, 6, 6, 6, 7, 8, 10 m
+/// every 5 s; stopped, ahead standard and dive 3 s later 5 m to 16 s, 6, 6, 7, 8, 12 m at
+/// 21-41 s; at ahead slow 6 m at 30 s, 16 at 78 s. 0.655 of the 8.15 s
+/// [`super::vertical::FLOOD_TIME`] (2026-12-14; was 0.3 of 4.29 s, 15 % slower).
+pub const ORDINARY_FLOOD_SHARE: f64 = 0.635;
 /// Share of the main tanks' full flooding rate with the boat just surfaced (the tanks just
 /// under water). The owner, 2026-12-13: about 1/3.
 pub const FLOOD_SHARE_SURFACED: f64 = 1.0 / 3.0;
@@ -124,6 +165,17 @@ pub fn dive_tank_target(error: f64, w: f64) -> f64 {
     } else {
         fill.clamp(0.0, DIVE_TANK_TRIM)
     }
+}
+
+/// The dive tank's fill for a descent under water when the planes hold at most `limit`
+/// (rad) of path: from the trim (planes that reach [`PATH_CAP`](super::vertical::PATH_CAP))
+/// to [`DIVE_TANK_DESCENT`] (no planes), by the share of the steepest path they fall
+/// short. A boat fast enough for the full path goes down on the planes and the helmsman
+/// would only take the weight off their angle again (*our choice*: keeps the recorded
+/// overshoots after "maintain depth" at ahead standard); a slow one sinks on it.
+pub fn descent_fill(limit: f64) -> f64 {
+    let short = (1.0 - limit / super::vertical::PATH_CAP).clamp(0.0, 1.0);
+    DIVE_TANK_TRIM + (DIVE_TANK_DESCENT - DIVE_TANK_TRIM) * short
 }
 
 /// One plane angle after `dt` towards `target` at `rate` (rad, rad/s), within

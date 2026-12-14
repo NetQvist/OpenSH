@@ -335,6 +335,24 @@ struct Track {
     /// In sight at the last evaluation (a held contact is re-evaluated every
     /// [`HELD_RECHECK_TICKS`]).
     in_view: bool,
+    /// Seconds still needed to gain the contact at the present rate, while it builds up
+    /// (`None` when the target is out of reach or already held). Saved with the track, so a
+    /// restored patrol reports the same figure before its next evaluation.
+    eta: Option<f64>,
+}
+
+impl Track {
+    /// Seconds until `observer` holds the target: 0 when held, the time still needed while
+    /// the detection builds up, `None` out of reach.
+    fn time_to_hold(&self) -> Option<f64> {
+        if self.held { Some(0.0) } else { self.eta }
+    }
+
+    /// Records one tick of progress at `rate / time` per second (sets [`Track::eta`]).
+    fn note_eta(&mut self, rate: f64, time: f64) {
+        self.eta =
+            (rate > 0.0 && time.is_finite()).then(|| (1.0 - self.progress).max(0.0) * time / rate);
+    }
 }
 
 /// Sensor table: one row per unit (observer), each with one track per target.
@@ -426,6 +444,21 @@ impl SensorState {
             .is_some_and(|t| t.held)
     }
 
+    /// Seconds until `observer` holds `target` by any of its sensors (sight, hydrophone,
+    /// active sonar): 0 when held, the time still needed while a detection builds up at
+    /// its present rate, `None` while the target is out of every sensor's reach.
+    pub fn time_to_detect(&self, observer: UnitId, target: UnitId) -> Option<f64> {
+        let visual = self
+            .tracks
+            .get(observer.index())
+            .and_then(|r| r.get(target.index()))
+            .and_then(Track::time_to_hold);
+        [visual, self.acoustic.time_to_detect(observer, target)]
+            .into_iter()
+            .flatten()
+            .min_by(f64::total_cmp)
+    }
+
     /// Marks `target` held by `observer` (tests of the systems that read contacts).
     #[cfg(test)]
     pub(crate) fn force_hold(&mut self, observer: UnitId, target: UnitId) {
@@ -434,6 +467,16 @@ impl SensorState {
             row.resize(target.index() + 1, Track::default());
         }
         row[target.index()].held = true;
+    }
+}
+
+/// True if sensors may hold a unit of this class (`ShipParams::contact`: props without a
+/// recognition page, such as buoys, icebergs and wrecks, are never contacts).
+pub(crate) fn is_contact(params: &ClassParams) -> bool {
+    match params {
+        ClassParams::Ship(p) => p.contact,
+        ClassParams::Submarine(p) => p.ship.contact,
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => true,
     }
 }
 
@@ -860,6 +903,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     1.0,
                 )
             } else {
+                // Props without a recognition page (buoys, icebergs, wrecks) are no contacts.
+                if !is_contact(&state.classes[info.class.0 as usize].params) {
+                    return None;
+                }
                 let target = UnitId(t as u32);
                 let dims = state.damage.hull(target)?;
                 let wave = state.physics.waves(target);
@@ -1032,6 +1079,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                             .is_some_and(|l| (tick.0 - l.0) as f64 * DT <= cfg.tracking_decay);
                         let rate = if bonus { cfg.tracking_modifier } else { 1.0 };
                         track.progress += rate * DT / time;
+                        track.note_eta(rate, time);
                         if track.progress >= 1.0 {
                             track.held = true;
                             track.progress = 0.0;
@@ -1044,6 +1092,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 }
                 None => {
                     track.in_view = false;
+                    track.eta = None;
                     // Progress fades rather than resets: a lookout who half-saw something
                     // keeps looking there (a periscope raised again soon is seen sooner).
                     track.progress = (track.progress - DT / PROGRESS_FADE).max(0.0);

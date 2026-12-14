@@ -210,7 +210,12 @@ impl Scene3d {
             snap,
             sound.as_deref().map(GameAudio::speech_player),
         );
-        self.interiors.set_crew_cues(crew_cues);
+        let boat = snap
+            .player
+            .as_ref()
+            .and_then(|p| snap.units.get(p.id.index()).filter(|u| u.id == p.id));
+        self.interiors
+            .record(&crew_cues, crate::interior::hull_of(boat), at);
         // The crowd lines the crew's graphs said last frame (`PlayPhrase`: the cheer).
         let mut phrases = self.crews.take_phrases();
         phrases.extend(self.interiors.take_crew_phrases());
@@ -459,7 +464,7 @@ impl Scene3d {
             snap,
             poses,
             frame,
-            dt,
+            time,
             ..
         } = *input;
         // Mines, nets and survivors (`hazards`).
@@ -483,7 +488,7 @@ impl Scene3d {
             poses,
             &self.gun_aims,
             frame,
-            f64::from(dt.unwrap_or(0.0)),
+            time,
             &mut self.instances,
         );
         if let Some(land) = self.land.as_mut() {
@@ -568,13 +573,9 @@ impl Scene3d {
             )
         });
         let room = match indoor {
-            Some((gauges, hull)) => self.interiors.frame(
-                renderer,
-                &gauges,
-                hull,
-                self.night,
-                dt.unwrap_or(1.0 / 60.0),
-            ),
+            Some((gauges, hull)) => self
+                .interiors
+                .frame(renderer, &gauges, hull, self.night, time),
             None => None,
         };
         // The event camera sees the world even when the main frame does not (a room, or

@@ -3,8 +3,15 @@
 //! `<Base>.cfg` and its display name from `data/Sea/<Language>Names.cfg`
 //! (`notes/formats/cfg.md`, `documentation/ui/README.md`, "Recognition manual").
 //!
-//! The book's order is our choice: by `UnitType` (the roster's ship categories), then by
-//! name.
+//! Which units: exactly the Sea units with a silhouette. In all three data sets the units
+//! without one are the props (stock: the 7 icebergs; the packs add buoys, barriers, a
+//! drifting mine and a seaplane), so buoys and the like never get a page
+//! (`notes/content/units/unit-folders.md`, "Recognition manual").
+//!
+//! The book's order is our choice (the original's page order is not observed): merchants
+//! (`UnitType` 100–105) first, then the rest, each by `UnitType` (the roster's ship
+//! categories), then by class id; the same in every language. The game's own pages
+//! (`opensh::recognition_ui`) take this list and order.
 
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
@@ -88,10 +95,17 @@ pub fn load_book(vfs: &Vfs, lang: &str) -> Vec<BookPage> {
             class,
         });
     }
-    pages.sort_by(|a, b| {
-        a.unit_type
-            .cmp(&b.unit_type)
-            .then_with(|| a.entry.name.cmp(&b.entry.name))
+    pages.sort_by_cached_key(|p| {
+        (
+            !is_merchant_type(p.unit_type),
+            p.unit_type,
+            p.class.to_ascii_lowercase(),
+        )
     });
     pages
+}
+
+/// Merchant and civilian `UnitType` codes (100–105).
+pub fn is_merchant_type(unit_type: i64) -> bool {
+    (100..=105).contains(&unit_type)
 }

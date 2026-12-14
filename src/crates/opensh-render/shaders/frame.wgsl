@@ -17,7 +17,8 @@ struct Frame {
     cascade_far: vec4<f32>,
     // World size of one shadow texel per cascade.
     cascade_texel: vec4<f32>,
-    // x: cascade count (0 = off), y: 1 / shadow map resolution, z: fade start depth.
+    // x: cascade count (0 = off), y: 1 / shadow map resolution, z: fade start depth;
+    // w: surface detail strength (forward.wgsl `surface_detail`; a free slot, not shadows).
     shadow_params: vec4<f32>,
     // Clip -> world direction (camera rotation only).
     sky_inv_view_proj: mat4x4<f32>,
@@ -48,6 +49,9 @@ struct Frame {
     // The water volume's optics (src/ocean.rs `UnderwaterLook`), per metre, rgb: [0]
     // extinction c, [1] scattering b, [2] daylight falloff K_d.
     water_optics: array<vec4<f32>, 3>,
+    // World anchoring of procedural patterns (gpu.rs `pattern_anchor`): the render origin's
+    // world (x, z) modulo the caustics' period (xy) and the rain rings' period (zw).
+    anchor: vec4<f32>,
 };
 
 // Weather block of the frame (src/weather.rs `WeatherUniforms`, field by field).
@@ -78,7 +82,8 @@ struct Weather {
     stars_x: vec4<f32>,
     stars_y: vec4<f32>,
     stars_z: vec4<f32>,
-    // rgb: moonless night sky radiance.
+    // rgb: moonless night sky and twilight glow radiance; w: luminance of the sky just above
+    // the horizon (the sea glint's soft cap).
     night_sky: vec4<f32>,
     // Kind (0 none, 1 rain, 2 snow), intensity, wetness, clock (s).
     precip: vec4<f32>,
@@ -227,4 +232,52 @@ fn water_inscatter(dir: vec3<f32>, dist: f32, depth: f32) -> vec3<f32> {
 fn water_fog(color: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
     let depth = max(frame.water.x - frame.camera_pos.y, 0.0);
     return color * exp(-water_extinction() * dist) + water_inscatter(dir, dist, depth);
+}
+
+// The veil over a surface close to the eye under water: share of its light replaced by the
+// far water's colour within the first metres, on top of the extinction (a fitted choice:
+// the original's dived hull a few metres away is already about a third the water's
+// colour, desaturated blue-grey; with the data's extinction alone it kept its texture's
+// green and rust; documentation/rendering/under-water.md, "Fog along the view ray").
+const WATER_NEAR_VEIL: f32 = 0.4;
+const WATER_NEAR_VEIL_RANGE: f32 = 4.0;
+
+// `color` of a surface seen through `dist` metres of water along `dir`: `water_fog` plus
+// the near veil, which fades the surface towards the water's colour along `dir`.
+fn water_veil(color: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
+    let depth = max(frame.water.x - frame.camera_pos.y, 0.0);
+    let ext = exp(-water_extinction() * dist);
+    let keep = 1.0 - WATER_NEAR_VEIL * (1.0 - exp(-dist / WATER_NEAR_VEIL_RANGE));
+    // (The water's colour looking down along `dir`, at most level: the glow looking up is
+    // cut off by the surface.)
+    let far_dir = normalize(vec3<f32>(dir.x, min(dir.y, 0.0), dir.z) + water_side(dir) * 1e-3);
+    let far = water_inscatter(far_dir, 1e4, depth);
+    return color * ext * keep + water_inscatter(dir, dist, depth) + far * ext * (1.0 - keep);
+}
+
+// Share of the water's sideways glow mixed into the light from below and the total
+// internal reflection of the surface (the single-scattering glow looking steeply down is
+// a tenth of the sideways one: a hull's underside and the surface outside Snell's window
+// seen from below were black; a fitted choice, documentation/rendering/under-water.md,
+// "Surfaces under water"). A mix, not a floor, so the waves' streaks keep their contrast.
+const WATER_GLOW_FLOOR: f32 = 0.6;
+
+// The horizontal unit direction of `dir` (east when `dir` is vertical).
+fn water_side(dir: vec3<f32>) -> vec3<f32> {
+    let h = length(dir.xz);
+    if h > 1e-3 {
+        return vec3<f32>(dir.x / h, 0.0, dir.z / h);
+    }
+    return vec3<f32>(1.0, 0.0, 0.0);
+}
+
+// The water's glow along `dir` from a point just under the surface (to infinity), mixed
+// with up to WATER_GLOW_FLOOR of the glow along the horizontal of `dir` (in full from 49°
+// below the horizontal, none above 20°).
+fn water_glow(dir: vec3<f32>) -> vec3<f32> {
+    let flat_dir = normalize(water_side(dir) + vec3<f32>(0.0, -0.02, 0.0));
+    // Only steep rays (the surface's reflection seen from below, a face looking down): the
+    // reflection seen along the water keeps its fitted brightness.
+    let steep = smoothstep(0.35, 0.75, -dir.y);
+    return mix(water_inscatter(dir, 1e4, 0.0), water_inscatter(flat_dir, 1e4, 0.0), WATER_GLOW_FLOOR * steep);
 }

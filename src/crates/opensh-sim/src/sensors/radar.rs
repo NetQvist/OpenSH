@@ -329,10 +329,11 @@ pub fn radar_horizon(aerial: f64, height: f64) -> f64 {
 /// ship its silhouette (length or beam × [`SHIP_ECHO_HEIGHT`] × mast, blended by the
 /// aspect), a surfaced boat length × [`BOAT_ECHO_HEIGHT`], a snorkelling boat
 /// [`SNORKEL_ECHO`], a raised periscope head above the water `air::PERISCOPE_ECHO`, an
-/// aircraft its presented area at its height.
+/// aircraft its presented area at its height; props that are no contacts (buoys, icebergs:
+/// `ShipParams::contact`) none.
 pub fn echo(state: &SimState, t: UnitId, from: DVec3, aspect_weight: f64) -> Option<(f64, f64)> {
     let info = state.units.get(t.index())?;
-    if !info.alive {
+    if !info.alive || !super::is_contact(&state.class_of(t).params) {
         return None;
     }
     let body = &state.bodies[t.index()];

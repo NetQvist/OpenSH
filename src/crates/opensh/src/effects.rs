@@ -26,8 +26,8 @@ use glam::{DVec2, DVec3, Vec2, Vec3};
 use opensh_core::angle::heading_vector;
 use opensh_render::HullWater;
 use opensh_render::effects::{
-    EffectsFrame, MAX_TRAIL_POINTS, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind,
-    TrailPoint, Wake, WakeKind, WakeStrip,
+    EffectsFrame, FIRE_SMOKE_LIFE, MAX_TRAIL_POINTS, PointEffect, PointEffectKind, SmokeEmitter,
+    SmokeKind, TrailPoint, Wake, WakeKind, WakeStrip,
 };
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::state::{ClassParams, SimState, UnitClass};
@@ -66,6 +66,10 @@ pub const TRAIL_INTERVAL: f64 = 5.0;
 /// since the last sample, at most every [`TRAIL_TURN_MIN_INTERVAL`] seconds.
 const TRAIL_TURN_STEP: f64 = 0.105;
 const TRAIL_TURN_MIN_INTERVAL: f64 = 0.25;
+/// Trail samples fall on whole multiples of this many seconds of simulation time, the
+/// unit's position interpolated between the snapshots around each: the samples do not
+/// depend on how often snapshots arrive (frame rate, time compression, headless).
+const TRAIL_LATTICE: f64 = TRAIL_TURN_MIN_INTERVAL;
 /// A unit that moved more than this beyond twice its speed since its last trail sample
 /// starts a new trail (m).
 const TRAIL_JUMP_M: f64 = 30.0;
@@ -110,14 +114,15 @@ const FULL_SMOKE_SPEED: f64 = 7.7;
 /// of fire across the middle of a C2's hull, both reaching above the masts in the binocular
 /// view at 560 m. The values are *our fit* to those pictures.
 pub const IMPACT_COLUMN: f32 = 2.5;
+/// The impact's column stands this far outside the hull's side, back along the
+/// torpedo's run (m; *our fit*: the observed column hid the hull's side, in front of it).
+pub const IMPACT_STANDOFF: f64 = 5.0;
 /// The impact's water spreads along the hull: side columns this far fore and aft of the
 /// hit (m) at [`IMPACT_SIDE_COLUMN`] strength (*our fit*: the observed column covered about
 /// a third of the C2's length).
 pub const IMPACT_SPREAD: f64 = 14.0;
 /// Strength of the side columns.
 pub const IMPACT_SIDE_COLUMN: f32 = 1.5;
-/// See [`IMPACT_COLUMN`]: the fire column at the hull.
-pub const IMPACT_FIRE: f32 = 1.0;
 /// A ship lost within this many seconds of a torpedo hit broke there: a second fireball
 /// and smoke at the hit (observed 2026-12-12: the C2 broke in two about 2 s after the
 /// impact, fire and smoke on the break, then flash and smoke filled the view).
@@ -125,7 +130,9 @@ pub const BREAK_BURST_WINDOW: f64 = 10.0;
 /// Strength of that break burst (*our fit* to the observation's shots 2–10 s after the
 /// impact: flash and smoke filled the binocular view at 560 m, `tools/local/game/sinking/`
 /// comparisons kept locally).
-pub const BREAK_FIRE: f32 = 2.5;
+/// Was 2.5: a fireball filling the optic 2 s after the hit, where the observation shows
+/// grey smoke and some fire on the break.
+pub const BREAK_FIRE: f32 = 1.2;
 /// Secondary blasts along the hull after the break burst: (metres from the hit along the
 /// hull, seconds after the break, strength). *Our fit* to the same shots: the smoke spread
 /// along the middle third of the hull within a few seconds, with burning wreckage thrown
@@ -194,6 +201,9 @@ pub struct EffectsTracker {
     /// Samples, newest first: (simulation seconds, position).
     /// Samples: time, reference-point position, heading.
     trails: HashMap<UnitId, VecDeque<(f64, DVec3, f64)>>,
+    /// Each moving unit's last observed (time, position, heading): the trail's lattice
+    /// samples are interpolated from it and the newest snapshot.
+    seen: HashMap<UnitId, (f64, DVec3, f64)>,
     /// Boats' vertical motion and deck crossings.
     hulls: HashMap<UnitId, HullTrack>,
     bursts: Vec<Burst>,
@@ -214,6 +224,10 @@ pub struct EffectsTracker {
     strips: HashMap<String, WakeStrip>,
     /// Torpedo launches of the last seconds, oldest first (`crate::launch`).
     launches: Vec<crate::launch::Launch>,
+    /// Patches of burning oil seen on the sea, by ship and spill time, with their index in
+    /// the ship's list: their smoke lingers after the simulation has put them out
+    /// ([`oil_fires`]).
+    spills: HashMap<(UnitId, u64), (opensh_sim::fire::BurningOil, u32)>,
 }
 
 /// A boat's exposed part, smoothed in time: a trough passing over a boat at periscope
@@ -375,6 +389,11 @@ pub fn torpedo_classes(state: &SimState) -> impl Iterator<Item = &UnitClass> {
 }
 
 /// Compass heading → horizontal unit vector (mission frame `x` east, `z` south).
+/// `a` wrapped into `[−π, π)`.
+fn wrap_pi(a: f64) -> f64 {
+    (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
+}
+
 fn forward(heading: f64) -> DVec3 {
     heading_vector(heading)
 }
@@ -387,9 +406,9 @@ fn surface(sea: Option<&SeaGrids>, p: DVec3) -> f64 {
         let at = DVec2::new(p.x, p.z);
         let mut reference = at;
         for _ in 0..3 {
-            reference = at - s.grids.sample_reference(reference).displacement.as_dvec2();
+            reference = at - s.sample_reference(reference).displacement.as_dvec2();
         }
-        f64::from(s.grids.sample_reference(reference).height)
+        f64::from(s.sample_reference(reference).height)
     })
 }
 
@@ -580,6 +599,14 @@ impl EffectsTracker {
     /// every [`TRAIL_INTERVAL`]); forgets units that are gone and old samples.
     pub fn observe(&mut self, snap: &Snapshot) {
         let now = snap.tick.seconds();
+        // Burning oil: remembered until its column has drifted off ([`oil_out_for`]).
+        for u in &snap.units {
+            for (k, o) in u.burning_oil.iter().enumerate() {
+                self.spills.insert((o.source, o.since.0), (*o, k as u32));
+            }
+        }
+        self.spills
+            .retain(|_, (o, _)| oil_out_for(o, now) <= FIRE_SMOKE_LIFE);
         self.hulls.retain(|id, _| {
             snap.units
                 .iter()
@@ -590,10 +617,13 @@ impl EffectsTracker {
             .iter()
             .filter(|u| u.kind == UnitKind::Submarine && u.alive && !u.removed)
         {
-            let above = deck_height(u.beam, u.position.y) > 0.0;
+            // The calm-water height: a surfaced boat riding the waves neither dives nor
+            // surfaces with every crest (the wave heave is not a crossing).
+            let calm_y = u.position.y - u.heave;
+            let above = deck_height(u.beam, calm_y) > 0.0;
             let track = self.hulls.entry(u.id).or_insert(HullTrack {
                 t: now,
-                y: u.position.y,
+                y: calm_y,
                 rate: 0.0,
                 above,
                 crossed: None,
@@ -603,13 +633,13 @@ impl EffectsTracker {
                 // A restart: forget the history.
                 *track = HullTrack {
                     t: now,
-                    y: u.position.y,
+                    y: calm_y,
                     rate: 0.0,
                     above,
                     crossed: None,
                 };
             } else if dt > 0.0 {
-                let rate = (u.position.y - track.y) / dt;
+                let rate = (calm_y - track.y) / dt;
                 let k = (dt / 2.0).min(1.0);
                 track.rate += (rate - track.rate) * k;
                 if above != track.above {
@@ -617,7 +647,7 @@ impl EffectsTracker {
                 }
                 *track = HullTrack {
                     t: now,
-                    y: u.position.y,
+                    y: calm_y,
                     above,
                     ..*track
                 };
@@ -656,13 +686,16 @@ impl EffectsTracker {
             .map(|u| u.id)
             .collect();
         self.trails.retain(|id, _| present.contains(id));
+        self.seen.retain(|id, _| present.contains(id));
         for u in &snap.units {
             let moving = u.alive && !u.removed && u.speed.abs() > 0.1;
             if !moving {
                 self.trails.remove(&u.id);
+                self.seen.remove(&u.id);
                 continue;
             }
             let trail = self.trails.entry(u.id).or_default();
+            let seen = self.seen.insert(u.id, (now, u.position, u.heading));
             // A sample from the future (a restart) or one the unit cannot have come from
             // (a teleport, a slot taken by another unit) starts a new trail: kept, it would
             // draw a foam band from the old place to the new, ahead of the bow too.
@@ -673,18 +706,31 @@ impl EffectsTracker {
             if jumped {
                 trail.clear();
             }
+            let from = seen.filter(|(t, _, _)| *t < now && !jumped && !trail.is_empty());
+            let Some((t0, p0, h0)) = from else {
+                if trail.is_empty() {
+                    trail.push_front((now, u.position, u.heading));
+                }
+                continue;
+            };
             // Every TRAIL_INTERVAL, and more often while the unit turns (a hard-over boat,
-            // a torpedo's gyro turn), so the renderer's curve keeps the arc.
-            if trail.front().is_none_or(|(t, _, h)| {
-                now - t >= TRAIL_INTERVAL
-                    || (now - t >= TRAIL_TURN_MIN_INTERVAL
-                        && ((u.heading - h + std::f64::consts::PI)
-                            .rem_euclid(std::f64::consts::TAU)
-                            - std::f64::consts::PI)
-                            .abs()
-                            >= TRAIL_TURN_STEP)
-            }) {
-                trail.push_front((now, u.position, u.heading));
+            // a torpedo's gyro turn), so the renderer's curve keeps the arc; on the lattice
+            // of simulation time between the last snapshot and this one.
+            let turn = wrap_pi(u.heading - h0);
+            let start = t0.max(now - TRAIL_LIFETIME);
+            let mut k = (start / TRAIL_LATTICE).floor() + 1.0;
+            while k * TRAIL_LATTICE <= now {
+                let tau = k * TRAIL_LATTICE;
+                k += 1.0;
+                let a = (tau - t0) / (now - t0);
+                let heading = h0 + turn * a;
+                if trail.front().is_none_or(|(t, _, h)| {
+                    tau - t >= TRAIL_INTERVAL
+                        || (tau - t >= TRAIL_TURN_MIN_INTERVAL
+                            && wrap_pi(heading - h).abs() >= TRAIL_TURN_STEP)
+                }) {
+                    trail.push_front((tau, p0.lerp(u.position, a), heading));
+                }
             }
             while trail
                 .back()
@@ -726,18 +772,23 @@ impl EffectsTracker {
             let t = e.tick.seconds();
             match e.kind {
                 SimEventKind::TorpedoHit {
-                    position, target, ..
+                    position,
+                    target,
+                    torpedo,
                 } => {
-                    self.burst(
-                        PointEffectKind::WaterColumn,
-                        position,
-                        true,
-                        t,
-                        IMPACT_COLUMN,
-                    );
+                    // The water is thrown up outside the hull's side, towards where the
+                    // torpedo came from (its last heading), so the column stands in front
+                    // of the hull as seen from the shooter.
+                    let back = self
+                        .trails
+                        .get(&torpedo)
+                        .and_then(|t| t.front())
+                        .map_or(DVec3::ZERO, |&(_, _, h)| -forward(h) * IMPACT_STANDOFF);
+                    let column = position + back;
+                    self.burst(PointEffectKind::WaterColumn, column, true, t, IMPACT_COLUMN);
                     if let Some(&h) = self.headings.get(&target) {
                         for side in [-1.0, 1.0] {
-                            let p = position + forward(h) * (side * IMPACT_SPREAD);
+                            let p = column + forward(h) * (side * IMPACT_SPREAD);
                             self.burst(
                                 PointEffectKind::WaterColumn,
                                 p,
@@ -747,9 +798,11 @@ impl EffectsTracker {
                             );
                         }
                     }
-                    // The fire column a few metres above the waterline at the hull.
+                    // No fireball of its own: the data's torpedo explosion
+                    // (`@ref_torp_great_explosion`) is white water and a white splash; the
+                    // fire comes with a break (a fire burst there, below) and the fires it
+                    // starts. Where a break would burst: a few metres above the waterline.
                     let up = DVec3::new(position.x, position.y.max(0.0) + 3.0, position.z);
-                    self.burst(PointEffectKind::Explosion, up, false, t, IMPACT_FIRE);
                     self.hits.insert(target, (t, up));
                 }
                 SimEventKind::Sunk { unit } => {
@@ -827,7 +880,8 @@ impl EffectsTracker {
             } else {
                 shape.beam
             };
-            let depth = -pose.position.y;
+            // Calm-water depth of the reference point (the wave heave left out).
+            let depth = u.heave - pose.position.y;
             let speed = u.speed.max(0.0);
             // The samples are of the reference point; the wake sits at `at` (the hull
             // centre, the periscope): each sample is moved by that offset turned to the
@@ -979,8 +1033,7 @@ impl EffectsTracker {
                 let deck = if u.kind == UnitKind::Ship {
                     Some(SHIP_DECK)
                 } else {
-                    (depth <= HULL_WATER_DEPTH)
-                        .then(|| deck_height(f64::from(beam), pose.position.y) as f32)
+                    (depth <= HULL_WATER_DEPTH).then(|| deck_height(f64::from(beam), -depth) as f32)
                 };
                 if let Some(deck) = deck {
                     let track = self.hulls.get(&u.id);
@@ -1036,6 +1089,7 @@ impl EffectsTracker {
                     density,
                     kind: SmokeKind::Funnel,
                     seed: seed.wrapping_add(i as u32),
+                    out_for: 0.0,
                 });
             }
         }
@@ -1073,12 +1127,28 @@ impl EffectsTracker {
                 out.trails.len() - 1,
             ));
         }
-        // Burning oil on the sea: fires at the surface over the patch.
+        // Burning oil on the sea: fires at the surface over the patch, and the columns
+        // of patches the simulation has put out, still drifting off.
+        let on_sea = |p: DVec3| rel(DVec3::new(p.x, surface(input.sea, p), p.z));
+        let mut shown = HashSet::new();
         for u in input.units {
             for (k, o) in u.burning_oil.iter().enumerate() {
-                out.smoke.extend(oil_fires(o, u.id.0, k as u32, |p| {
-                    rel(DVec3::new(p.x, surface(input.sea, p), p.z))
-                }));
+                shown.insert((o.source, o.since.0));
+                out.smoke
+                    .extend(oil_fires(o, u.id.0, k as u32, input.time, on_sea));
+            }
+        }
+        let mut gone: Vec<_> = self
+            .spills
+            .iter()
+            .filter(|(key, _)| !shown.contains(*key))
+            .collect();
+        gone.sort_by_key(|(key, _)| **key);
+        for (_, (o, k)) in gone {
+            let out_for = oil_out_for(o, input.time);
+            if out_for > 0.0 && out_for <= FIRE_SMOKE_LIFE {
+                out.smoke
+                    .extend(oil_fires(o, o.source.0, *k, input.time, on_sea));
             }
         }
         for b in &self.bursts {
@@ -1117,18 +1187,25 @@ impl EffectsTracker {
 /// sea surface in the render frame): one at the centre, the others spread over the inner
 /// part of the patch at seeded angles, each a [`SmokeKind::Fire`] (flames and a black
 /// column) about half as wide as its share of the patch (*our fit* to the observed fire
-/// on the water by the broken C2: one tall column, not a wall of flame).
+/// on the water by the broken C2: one tall column, not a wall of flame). At `now` past
+/// the patch's full burn the flames are out and its column lingers ([`oil_out_for`]).
 pub fn oil_fires(
     oil: &opensh_sim::fire::BurningOil,
     unit: u32,
     k: u32,
+    now: f64,
     to_render: impl Fn(DVec3) -> Vec3,
 ) -> Vec<SmokeEmitter> {
     let n = ((oil.radius / OIL_FIRE_SPACING).ceil() as usize).clamp(1, OIL_FIRES);
     let seed = unit.wrapping_mul(0x2C1B_3C6D) ^ k.wrapping_mul(0x297A_2D39) ^ 0x6f69_6c66;
-    // The flames shrink as the oil burns down (the smoke thins with the density).
-    let size = ((0.6 * oil.radius / n as f64).clamp(3.0, 8.0)
-        * oil.intensity.clamp(0.0, 1.0).sqrt()) as f32;
+    let out_for = oil_out_for(oil, now);
+    // The column in the air came from the full fire; nothing new rises once it is out.
+    let intensity = if out_for > 0.0 {
+        1.0
+    } else {
+        oil.intensity.clamp(0.0, 1.0)
+    };
+    let size = ((0.6 * oil.radius / n as f64).clamp(3.0, 8.0) * intensity.sqrt()) as f32;
     (0..n)
         .map(|j| {
             let p = if j == 0 {
@@ -1143,12 +1220,21 @@ pub fn oil_fires(
                 position: to_render(p),
                 velocity: Vec3::ZERO,
                 size,
-                density: oil.intensity.clamp(0.0, 1.0) as f32,
+                density: intensity as f32,
                 kind: SmokeKind::Fire,
                 seed: seed.wrapping_add(j as u32 * 7919),
+                out_for,
             }
         })
         .collect()
+}
+
+/// Seconds since a patch of burning oil went out as drawn (0 while it burns): its flames
+/// end when the simulation's oil begins to die down ([`opensh_sim::fire::OIL_BURN`],
+/// from the data's burning-oil life), and its black column then drifts off over the
+/// renderer's [`FIRE_SMOKE_LIFE`] instead of vanishing with the patch.
+pub fn oil_out_for(oil: &opensh_sim::fire::BurningOil, now: f64) -> f32 {
+    (now - oil.since.seconds() - opensh_sim::fire::OIL_BURN).max(0.0) as f32
 }
 
 /// One part of what a depth charge shows ([`depth_charge_bursts`]).
@@ -1589,6 +1675,27 @@ mod tests {
     }
 
     #[test]
+    fn a_boat_riding_big_waves_neither_dives_nor_surfaces() {
+        // A surfaced boat (beam 8 m: deck 2.4 m up) heaving ±4 m on a storm's waves: its
+        // calm-water deck stays out, so no surfacing bulge or diving wash is drawn over
+        // the casing with every crest (the owner, 2026-12-13: a hump of water over the
+        // whole hull in very heavy waves).
+        // (Unit 0: units are looked up by their id's index in the slice.)
+        let mut t = EffectsTracker::default();
+        let mut u = unit(0, UnitKind::Submarine, 1.0, 0.0);
+        for s in 0..=40u64 {
+            u.heave = 4.0 * (s as f64 * 0.7).sin();
+            u.position.y = u.heave;
+            t.observe(&snap(s * 20, vec![u.clone()]));
+        }
+        let b = build(&t, std::slice::from_ref(&u), 40.0);
+        let boat = b.hulls[0];
+        assert_eq!(boat.crossing_age, f32::INFINITY);
+        assert!((boat.deck - 2.4).abs() < 1e-4, "{}", boat.deck);
+        assert!(boat.rise_rate.abs() < 1e-6, "{}", boat.rise_rate);
+    }
+
+    #[test]
     fn trails_sample_and_age() {
         let mut t = EffectsTracker::default();
         let mut u = unit(0, UnitKind::Ship, 5.0, 0.0);
@@ -1622,6 +1729,41 @@ mod tests {
         }
         // 15 s straight on: three more.
         assert_eq!(t.trails[&u.id].len(), turning + 3);
+    }
+
+    #[test]
+    fn trails_do_not_depend_on_the_snapshot_rate() {
+        // A ship on a 200 m circle at 8 m/s, seen every tick (a fast window), every few
+        // ticks unevenly (a slow one) and once a second (headless): the same samples, at
+        // the same simulation times, within the chord of the slowest rate.
+        let pose = |tick: u64| {
+            let t = tick as f64 / f64::from(opensh_sim::TICKS_PER_SECOND);
+            let a = 8.0 * t / 200.0;
+            let mut u = unit(0, UnitKind::Ship, 8.0, 0.0);
+            u.position = DVec3::new(200.0 * a.cos(), 0.0, 200.0 * a.sin());
+            u.heading = a + std::f64::consts::FRAC_PI_2;
+            u
+        };
+        let run = |steps: &[u64]| {
+            let mut t = EffectsTracker::default();
+            let (mut tick, mut i) = (0u64, 0usize);
+            while tick <= 2400 {
+                t.observe(&snap(tick, vec![pose(tick)]));
+                tick += steps[i % steps.len()];
+                i += 1;
+            }
+            t.trails[&UnitId(0)].clone()
+        };
+        let every = run(&[1]);
+        assert!(every.len() > 20, "{}", every.len());
+        for other in [run(&[3, 1, 7, 2, 5]), run(&[20])] {
+            assert_eq!(other.len(), every.len());
+            for (a, b) in every.iter().zip(&other) {
+                assert_eq!(a.0, b.0, "sample times");
+                assert!((a.1 - b.1).length() < 0.05, "{a:?} {b:?}");
+                assert!((a.2 - b.2).abs() < 1e-3, "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]
@@ -1704,15 +1846,15 @@ mod tests {
         };
         let mut t = EffectsTracker::default();
         // Unit 0 breaks 2 s after its hit; unit 1 founders long after.
+        // A hit is a water column only (no fireball: the data's torpedo explosion).
         t.on_events(&[hit(0, 0), hit(0, 1)]);
-        assert_eq!(t.burst_count(), 4);
+        assert_eq!(t.burst_count(), 2);
         t.on_events(&[sunk(40, 0)]);
-        let after_break = 5 + BREAK_SECONDARIES.len();
+        let after_break = 3 + BREAK_SECONDARIES.len();
         assert_eq!(t.burst_count(), after_break);
         t.on_events(&[sunk(20 * 600, 1)]);
         assert_eq!(t.burst_count(), after_break);
-        // At 3 s: both impact fires, the break burst and the secondaries begun by 1 s
-        // after the break (2 s).
+        // At 3 s: the break burst and the secondaries begun by 1 s after the break (2 s).
         let b = build(&t, &[], 3.0);
         let fire = b
             .points
@@ -1720,7 +1862,7 @@ mod tests {
             .filter(|p| p.kind == PointEffectKind::Explosion)
             .count();
         let begun = BREAK_SECONDARIES.iter().filter(|s| s.1 <= 1.0).count();
-        assert_eq!(fire, 3 + begun);
+        assert_eq!(fire, 1 + begun);
     }
 
     #[test]
@@ -1750,7 +1892,6 @@ mod tests {
             kinds,
             [
                 PointEffectKind::WaterColumn,
-                PointEffectKind::Explosion,
                 PointEffectKind::UnderwaterBlast
             ]
         );
@@ -1893,13 +2034,42 @@ mod tests {
         assert_eq!(b.smoke[0].position, Vec3::new(100.0, 0.0, 50.0));
         let mut wide = u.burning_oil[0];
         wide.radius = 50.0;
-        let fires = oil_fires(&wide, 0, 0, |p| p.as_vec3());
+        let fires = oil_fires(&wide, 0, 0, 0.0, |p| p.as_vec3());
         assert_eq!(fires.len(), OIL_FIRES);
         assert!(
             fires
                 .iter()
                 .all(|f| f.position.distance(Vec3::new(100.0, 0.0, 50.0)) <= 50.0)
         );
+    }
+
+    #[test]
+    fn burnt_out_oil_leaves_its_column_drifting_off() {
+        let mut state = opensh_sim::SimState::new(1);
+        state
+            .fire
+            .add_burning_oil(UnitId(0), DVec3::new(100.0, 0.0, 50.0), 50.0, Tick(0));
+        let mut u = unit(0, UnitKind::Ship, 0.0, -200.0);
+        u.alive = false;
+        u.burning_oil = state.fire.oil_of(UnitId(0));
+        let mut t = EffectsTracker::default();
+        t.observe(&snap(0, vec![u.clone()]));
+        // Put out by the simulation: the patch is gone from the snapshot.
+        u.burning_oil.clear();
+        let burn = opensh_sim::fire::OIL_BURN;
+        let late = burn + 20.0;
+        t.observe(&snap(Tick::from_seconds(late).0, vec![u.clone()]));
+        let b = build(&t, std::slice::from_ref(&u), late);
+        assert_eq!(b.smoke.len(), 1);
+        assert!(
+            (b.smoke[0].out_for - 20.0).abs() < 0.1,
+            "{}",
+            b.smoke[0].out_for
+        );
+        assert_eq!(b.smoke[0].density, 1.0);
+        let gone = burn + f64::from(FIRE_SMOKE_LIFE) + 5.0;
+        t.observe(&snap(Tick::from_seconds(gone).0, vec![u.clone()]));
+        assert!(build(&t, std::slice::from_ref(&u), gone).smoke.is_empty());
     }
 
     #[test]

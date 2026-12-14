@@ -240,47 +240,24 @@ fn motion_grows_with_wind_and_long_ships_pitch_less() {
 }
 
 #[test]
-fn waves_amplitude_scales_and_depth_attenuates() {
-    let rms = |amplitude: f64, depth: f64| {
+fn waves_amplitude_does_not_damp_the_hull() {
+    let rms = |amplitude: f64| {
         let mut state = sea_state(10.0, 180.0, 5);
         state.sea.set_config(WaveConfig {
             amplitude,
             attenuation: 0.03,
         });
-        let mut body = at(0.0, 0.0);
-        body.position.y = -depth;
-        let mut p = viic();
-        // Hold the depth: order it (the gauge's keel depth of the reference depth).
-        p.depths.max = 300.0;
-        let keel = p.depths.keel_depth(depth);
         let id = spawn(
             &mut state,
-            ClassParams::Submarine(p),
+            ClassParams::Submarine(viic()),
             UnitKind::Submarine,
-            body,
+            at(0.0, 0.0),
         );
-        let order = Order {
-            unit: id,
-            command: Command::Depth(keel),
-        };
-        let mut events = Vec::new();
-        step(&mut state, &[order], &mut events);
-        run(&mut state, &[id], 30.0, 120.0)[0].rms[0]
+        run(&mut state, &[id], 30.0, 120.0)[0].rms
     };
-    let half = rms(0.5, 0.0);
-    let full = rms(1.0, 0.0);
-    assert!((full / half - 2.0).abs() < 0.05, "{half} {full}");
-    let deep = rms(0.5, 50.0);
-    // The decay is at least the sea's own peak wavenumber (10 m/s: k_p above 0.03).
-    let peak = sea_state(10.0, 180.0, 5).sea.peak_period();
-    let expect = WaveConfig::default().depth_factor_in(50.0, peak);
-    assert!(expect < (-0.03f64 * 50.0).exp());
-    assert!(
-        (deep / half - expect).abs() < 0.1,
-        "{deep} / {half} vs {expect}"
-    );
-    // Too deep to move visibly: not sampled at all.
-    assert_eq!(rms(0.5, 250.0), 0.0);
+    // The hull follows the drawn sea in full whatever the data's key says.
+    assert_eq!(rms(0.5), rms(1.0));
+    assert!(rms(0.5)[0] > 0.1);
 }
 
 #[test]
@@ -426,15 +403,18 @@ fn stress_sea_50_units() {
         start.elapsed().as_secs_f64() / f64::from(n)
     };
     let base = measure(None, 5000.0);
+    let close = measure(Some(15.0), 2000.0);
     let near = measure(Some(15.0), 5000.0);
     let far = measure(Some(15.0), 40_000.0);
     let per_unit = (near - base) / 50.0;
     eprintln!(
-        "tick, 50 units: no sea {:.1} µs, waves near {:.1} µs, waves far {:.1} µs; waves {:.2} µs per unit per tick",
+        "tick, 50 units: no sea {:.1} µs, waves close (detailed) {:.1} µs, near {:.1} µs, far {:.1} µs; waves {:.2} µs per unit per tick ({:.2} detailed)",
         base * 1e6,
+        close * 1e6,
         near * 1e6,
         far * 1e6,
-        per_unit * 1e6
+        per_unit * 1e6,
+        (close - base) / 50.0 * 1e6
     );
     eprintln!(
         "at ×1024 (20 480 ticks/s): {:.2} s of CPU per wall second without sea, {:.2} s with near waves, {:.2} s far",
@@ -513,17 +493,15 @@ fn real_sea_slice_classes() {
     }
 }
 
-/// Wave motion of a VIIC held at the surface, periscope depth, 25 m and 50 m (keel, the
-/// gauge) in a calm (5 m/s), moderate (10 m/s) and heavy (15 m/s) sea: heave and pitch head
-/// to sea, roll beam on. Per-component decay with depth below the surface, no waterplane
-/// once dived (`documentation/simulation/sea.md`, "Sea").
+/// A VIIC held at the surface, periscope depth, 25 m and 50 m (keel, the gauge) in a
+/// moderate and a heavy sea: surfaced it rides the waves, dived it holds still (the owner,
+/// 2026-12-13: submerged, the boat is not affected by the waves); at periscope depth the
+/// water over it is still sampled for its periscopes (`documentation/simulation/sea.md`,
+/// "Sea").
 #[test]
-fn submerged_motion_decays_with_depth() {
-    let depths = [0.0, 12.0, 25.0, 50.0];
-    let mut table = Vec::new();
-    for wind in [5.0, 10.0, 15.0] {
-        let mut row = Vec::new();
-        for keel in depths {
+fn dived_boats_do_not_ride_the_waves() {
+    for wind in [10.0, 15.0] {
+        for keel in [0.0, 12.0, 25.0, 50.0] {
             let mut state = sea_state(wind, 180.0, 11);
             let p = viic();
             let reference = if keel > 0.0 {
@@ -551,44 +529,27 @@ fn submerged_motion_decays_with_depth() {
                 .collect();
             let mut events = Vec::new();
             step(&mut state, &orders, &mut events);
-            let s = run(&mut state, &ids, 30.0, 240.0);
-            let held = p.depths.keel_depth(state.bodies[ids[0].index()].depth());
+            let s = run(&mut state, &ids, 30.0, 120.0);
+            let wave = state.physics.waves(ids[0]);
             eprintln!(
-                "{wind:>4} m/s keel {keel:>4} m (held {held:5.1}): heave RMS {:.3} m, pitch RMS {:.3}°, roll RMS {:.3}° (max {:.2} m / {:.2}° / {:.2}°)",
-                s[0].rms[0], s[0].rms[1], s[1].rms[2], s[0].max[0], s[0].max[1], s[1].max[2]
+                "{wind:>4} m/s keel {keel:>4} m: heave RMS {:.3} m, pitch RMS {:.3}°, roll RMS {:.3}°; water sampled {} ({:.2} m)",
+                s[0].rms[0], s[0].rms[1], s[1].rms[2], wave.active, wave.surface
             );
-            row.push([s[0].rms[0], s[0].rms[1], s[1].rms[2]]);
-        }
-        table.push(row);
-    }
-    let share = |wind: usize, depth: usize, i: usize| table[wind][depth][i] / table[wind][0][i];
-    // Less motion the deeper, in every sea that moves the boat at all.
-    for row in &table {
-        for d in 1..depths.len() {
-            for i in 0..3 {
-                assert!(row[d][i] <= row[d - 1][i], "{row:?}");
+            if keel == 0.0 {
+                assert!(s[0].rms[0] > 0.1 && s[0].rms[1] > 0.3 && s[1].rms[2] > 1.0);
+            } else {
+                assert_eq!(s[0].max, [0.0; 3], "{wind} {keel}");
+                assert_eq!(s[1].max, [0.0; 3], "{wind} {keel}");
+                // The periscopes still meet the waves at periscope depth; deeper nothing
+                // is sampled.
+                assert_eq!(wave.active, keel == 12.0, "{wind} {keel}");
             }
         }
     }
-    // Heavy sea (peak waves near 180 m long, still 19 % at the hull's 48 m): at periscope
-    // depth well below the surfaced motion, roll almost gone; at 50 m little left.
-    let [heave, pitch, roll] = [0, 1, 2].map(|i| share(2, 1, i));
-    assert!(
-        heave < 0.6 && pitch < 0.45 && roll < 0.1,
-        "{heave} {pitch} {roll}"
-    );
-    let [heave, pitch, roll] = [0, 1, 2].map(|i| share(2, 3, i));
-    assert!(
-        heave < 0.2 && pitch < 0.1 && roll < 0.02,
-        "{heave} {pitch} {roll}"
-    );
-    // Moderate sea: under 5 % of the surfaced heave at 50 m; calm sea: almost nothing at
-    // periscope depth.
-    assert!(share(1, 3, 0) < 0.05 && share(0, 1, 0) < 0.1);
 }
 
 #[test]
-fn awash_blends_the_waterplane_into_the_orbital_motion() {
+fn the_waterplane_share_falls_as_the_boat_goes_under() {
     use opensh_sim::physics::waves::waterplane_share;
     let (surfaced, tower) = (0.5, 5.72);
     assert_eq!(waterplane_share(0.0, surfaced, tower), 1.0);

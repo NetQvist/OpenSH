@@ -194,6 +194,8 @@ pub struct Mount {
     pub fired: u32,
     /// Volleys finished (a new aim point on a surfaced boat each, [`silhouette_aim`]).
     volleys: u32,
+    /// Volleys finished at the current target (an AI gun's ranging, [`ranging_factor`]).
+    ranged: u32,
     /// The kind of round in the breech (or the clip): a round of another kind first costs
     /// one reload cycle ([`Mount::change_ammo`]). `None` before the first round.
     loaded_kind: Option<AmmoKind>,
@@ -215,6 +217,7 @@ impl Mount {
             bias: 0.0,
             fired: 0,
             volleys: 0,
+            ranged: 0,
             loaded_kind: None,
             gun,
         }

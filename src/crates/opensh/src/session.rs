@@ -478,6 +478,11 @@ impl Session {
                     }
                     c.into_iter().collect()
                 }
+                Action::Fire(spec)
+                    if let Some(c) = crate::controls::fire_through_tdc(&spec, &at, &self.fire) =>
+                {
+                    c
+                }
                 action => {
                     let commands = to_commands(action, &at, &self.fire);
                     if commands.is_empty() {

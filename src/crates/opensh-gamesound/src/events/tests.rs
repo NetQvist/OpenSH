@@ -426,3 +426,45 @@ fn packs_oxygen_reports_each_percent_the_limit_and_normal() {
         ]
     );
 }
+
+/// Diving to 60 m the depth is called as the keel passes 10, 20 … m, and at the depth;
+/// maintain depth (an order for the depth she is at) is answered with the depth.
+#[test]
+fn depth_called_every_ten_metres_and_on_maintain_depth() {
+    let mut log = EventLog::default();
+    let p = |d: f64| player(EngineOrder::Standard, None, d);
+    log.observe(&snap(0, p(12.0), 12.0, vec![]));
+    log.observe(&snap(1, p(60.0), 12.0, vec![]));
+    let mut tick = 2;
+    let mut keel = 12.0;
+    while keel < 60.0 {
+        keel = (keel + 0.9_f64).min(60.0);
+        log.observe(&snap(tick, p(60.0), keel, vec![]));
+        tick += 1;
+    }
+    log.observe(&snap(tick, p(60.0), 60.0, vec![]));
+    let calls: Vec<_> = log
+        .take_spoken()
+        .into_iter()
+        .filter_map(|(_, r)| match r {
+            Report::CurrentDepth(d) => Some(d),
+            _ => None,
+        })
+        .collect();
+    // The last call is the arrival, within the depth tolerance of 60 m.
+    assert_eq!(calls[..4], [20, 30, 40, 50]);
+    assert_eq!(calls.len(), 5);
+    assert!((58..=60).contains(&calls[4]), "{calls:?}");
+    // Maintain depth pressed at 42 m on the way down to 60 m.
+    let mut log = EventLog::default();
+    log.observe(&snap(0, p(60.0), 41.6, vec![]));
+    log.observe(&snap(1, p(60.0), 42.0, vec![]));
+    log.observe(&snap(2, p(42.0), 42.2, vec![]));
+    assert_eq!(
+        log.take_spoken()
+            .into_iter()
+            .map(|(_, r)| r)
+            .collect::<Vec<_>>(),
+        [Report::CurrentDepth(42)]
+    );
+}

@@ -44,10 +44,14 @@ sequence).
   seconds later, a water column and white smoke beside the hull, seen from above the sea.
 
 ## OpenSH (our note)
-- `documentation/game/event-camera.md`, "Event camera": the window's camera cuts between three shots
-  (below and behind, ahead and above, the side) at 3.5 s and 7 s (guessed between the
-  observed times), stays under the surface while the torpedo runs, and watches the hit
-  from above the sea for 5 s (guess). The electric torpedo's track strength was raised
+- `documentation/game/event-camera.md`, "Event camera": the window first holds the launch
+  shot (fixed ahead of and below the tube mouth, looking back at the boat) until 2.25 s, as
+  the launch pictures below show, then follows the torpedo from ahead and above looking
+  back along it, and from 7 s from the side (the cut a guess), stays under the surface while
+  the torpedo runs, and watches the hit from above the sea for 5 s (guess). Read from the
+  follow pictures: the warhead is nearest the camera and the bubble stream and the boat lie
+  behind the torpedo, so the camera is ahead of it looking back (the turn's account below
+  says "from behind and above"). The electric torpedo's track strength was raised
   to a faint but visible trail. Every torpedo now leaves that faint bubble track (the data's
   bubble emitter is the same for all types); a steam torpedo's "thin white line" is the
   data's surface strip on top of it (`notes/content/units/weapon-models.md`).
@@ -82,6 +86,25 @@ then the attack map every second. Screenshots local only.
 - (Our note.) At the 30-knot setting (about 15.4 m/s) a 75° turn (1.3 rad) in at most 3 s is
   a turn radius of at most about 35 m; OpenSH's gyro turn radius
   (`opensh_sim::weapons::TURN_RADIUS`) is set to that.
+
+## The attack map, the lock and the gyro counter in the same run (2026-12-13)
+
+Observed by an agent playing the original stock game (2026-12-13), the turning run above;
+measured from its screenshots (1024 x 768). Screenshots local only.
+
+- **Attack map look**: the whole page plain teal chart paper (about 100/146/159), no grid,
+  no range rings or bearing lines, no labels on the map; the own boat a small dark grey
+  cigar (about 39/47/50) at the end of its thin green track (about 47/114/65); the torpedo
+  an olive dash (about 79/83/13) with no track; at the lower left a scale bar with
+  "100 m" over it at the opening zoom. No solution line, no hit mark, no run-time labels.
+- **Tube list** at the top left: each tube by its numeral and the torpedo in the form
+  "T I (G7a)".
+- **UZO lock**: a small green triangle pointing up, its tip on the horizon line at the
+  reticle's centre, while locked; after the shot an orange triangle pointing down, its tip on
+  the same point from above; on the card the cross (Reject) is orange before the lock and the tick (Accept)
+  orange from the lock on, still orange after the shot (`uzo_locked`, `uzo_fired`,
+  `target_card_at_lock_and_fire`).
+- **Gyro counter after the shot**: digits stay on the counter (about `068`), not a blank.
 
 ## Opening a tube and firing (2026-12-13)
 
@@ -138,6 +161,17 @@ below and beside the bow on the port side:
   a torpedo's running depth is a separate setting. The text is `en_menu.txt` id 4527; id
   4510 "We are too deep to launch, sir!" is the text of the weapons officer's voiced clip
   and was not seen in the log (unassigned).
+- **Opening, firing and shutting** (the owner, 2026-12-13): "firing torpedoes doesn't open
+  the torpedo door before firing, once fired they should close also. This is why you can open
+  them manually ahead of time for a faster firing. If it's not open then the game should open
+  them, then fire, then close." So a shot from a shut tube waits for its door to open; a tube
+  opened in advance fires at once; after the shot the door shuts by itself.
+- **Doors and reloads** (the owner, 2026-12-13): "torpedo reloads cannot be started or done
+  without closing the outer door either. So we will only allow opening the door for a loaded
+  torpedo right now, once fired we automatically close them and then they cannot be opened
+  until reloaded." The texts for a refused door order are in `en_menu.txt`: 648 "Tube %d
+  empty, sir!", 649 "Tube %d loading, sir!" (and 664 "Tube %d unloading, sir!"); which of
+  them the original shows for a door order was not seen.
 
 ### OpenSH (our note)
 

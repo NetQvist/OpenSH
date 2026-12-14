@@ -15,12 +15,16 @@ and textures are never capped.
 | Render scale | 0.5–2.0 of the output per axis (the 3D passes only) | at once (targets resized on the next frame) |
 | Gamma | 0.5–2.0 on the display-encoded image (`c^(1/gamma)`) | at once |
 | Anisotropy | 1, 2, 4, 8, 16 on the material samplers | at once (samplers and every material's bind group remade) |
+| Sharpen | 0–1, contrast-adaptive sharpening of the 3D image in the compose pass (`ui-scaling.md`) | at once |
+| Surface detail | 0–1, relief from the base texture close up (forward pass, `ui-scaling.md`) | at once |
+| Interface filter (`UiFilter`), crisp text | the 2D layer's magnifying filter and font edges (`ui-scaling.md`) | at once (layer redrawn) |
 | MSAA (`RendererOptions::msaa_samples`) | 1, 2, 4, 8 where the adapter supports the HDR and depth formats | renderer creation only |
 | Shadows (`ShadowSettings`) | cascades, map size, distance | at once (`lighting.md`) |
 | Bloom (`BloomSettings`) | strength, levels; `OFF` | at once (`lighting.md`) |
 | Vertical sync (`WindowSurface::set_vsync_mode`, `VSync`) | `Off`, `On` (`Fifo`), `Adaptive` (`FifoRelaxed`, else `Fifo`) | at once (surface reconfigured) |
 
-`GraphicsSettings::default()` (no FXAA, scale 1, gamma 1, anisotropy 16) draws exactly the
+`GraphicsSettings::default()` (no FXAA, scale 1, gamma 1, anisotropy 16, no sharpening or
+surface detail, Catmull-Rom interface, soft text) draws exactly the
 frame without the compose pass, so headless and test images are unchanged; tools and tests
 never read the user's settings. The terrain and ocean samplers keep 16× anisotropy.
 
@@ -42,7 +46,8 @@ MSAA off. Temporal AA and SMAA are not built.
 
 ## Compose pass
 
-Runs only when `GraphicsSettings::needs_compose()` (FXAA, scale ≠ 1 or gamma ≠ 1), for
+Runs only when `GraphicsSettings::needs_compose()` (FXAA, scale ≠ 1, sharpening or
+gamma ≠ 1), for
 the main view only (secondary views are unchanged):
 
 ```
@@ -55,6 +60,9 @@ the main view only (secondary views are unchanged):
   non-sRGB target), so FXAA and the scaling filter work on perceptual values.
 - Scaling: one bilinear tap; a source larger than the output (scale above 1) takes four taps
   a quarter output pixel apart (a box at 2×).
+- Sharpening (after FSR 1 RCAS, `ui-scaling.md`): after FXAA or the scaling, a negative
+  lobe on the four cross neighbours one source texel or output pixel apart (whichever is
+  wider), limited so the centre stays within the neighbours' range.
 - FXAA: edge direction from the luma of the four diagonal neighbours, two or four taps along
   it, the wider blend kept while its luma stays in the neighbourhood's range; low-contrast
   pixels (below 1/32, or 1/8 of the local maximum) are left alone.

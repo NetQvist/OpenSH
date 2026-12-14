@@ -7,9 +7,13 @@
 // magnifying, trilinear over the mip chain when minifying; edges get the pixel's area
 // coverage. Rotated quads (mode 2) are turned here: each pixel centre is turned back into
 // the quad's own frame about the pivot and sampled there (no CPU-rotated sprites).
+// Graphics options (documentation/rendering/ui-scaling.md): the magnifying filter
+// (Catmull-Rom, edge-directed after FSR 1 EASU, or sharp bilinear) and crisp text (mode 3:
+// glyphs of a text atlas get their coverage re-cut at one half with a one-pixel ramp).
 
 struct Screen {
-    // x, y: layer size in pixels.
+    // x, y: layer size in pixels; z: magnifying filter (0 Catmull-Rom, 1 edge-directed,
+    // 2 sharp bilinear); w: 1 = crisp text.
     size: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> screen: Screen;
@@ -109,6 +113,169 @@ fn bicubic(w: vec4<i32>, uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(clamp(acc.rgb, vec3<f32>(0.0), vec3<f32>(a)), a);
 }
 
+// Sharp bilinear: nearest inside a texel, a one-pixel bilinear blend at its edges (the
+// texel's flat middle widened to `scale - 1` pixels).
+fn sharp_bilinear(w: vec4<i32>, uv: vec2<f32>, scale: f32) -> vec4<f32> {
+    let c = uv - 0.5;
+    let b = floor(c);
+    let region = 0.5 - 0.5 / max(scale, 1.0);
+    let g = clamp((c - b - region) / max(1.0 - 2.0 * region, 1e-4), vec2<f32>(0.0), vec2<f32>(1.0));
+    return bilinear(0, w, b + g + 0.5);
+}
+
+// Perceptual luma of a premultiplied linear texel over mid grey (so edges of alpha count
+// as well as edges of colour); sqrt stands in for the display encoding.
+fn edge_luma(c: vec4<f32>) -> f32 {
+    let g = c.rgb + 0.214 * (1.0 - c.a);
+    return dot(sqrt(max(g, vec3<f32>(0.0))), vec3<f32>(0.299, 0.587, 0.114));
+}
+
+// One cross of the edge analysis (FSR 1 EASU's direction and length), weighted `w`:
+// a up, b left, c centre, d right, e down.
+fn edge_cross(w: f32, a: f32, b: f32, c: f32, d: f32, e: f32) -> vec3<f32> {
+    let dir_x = d - b;
+    let len_x = clamp(abs(dir_x) / max(max(abs(d - c), abs(c - b)), 1e-5), 0.0, 1.0);
+    let dir_y = e - a;
+    let len_y = clamp(abs(dir_y) / max(max(abs(e - c), abs(c - a)), 1e-5), 0.0, 1.0);
+    return vec3<f32>(dir_x * w, dir_y * w, (len_x * len_x + len_y * len_y) * w);
+}
+
+// Edge-directed magnification after AMD FidelityFX FSR 1 EASU (MIT; credits in
+// documentation/rendering/ui-scaling.md): 12 taps round the 2x2 footprint, the local edge's
+// direction and strength from four bilinear-weighted crosses, an anisotropic
+// Lanczos-2-like kernel stretched along the edge, the result clamped to the 2x2 texels'
+// range (no ringing). Mirrored by examples/ui_scaling.rs in opensh-ui (CPU).
+fn edge_directed(w: vec4<i32>, uv: vec2<f32>) -> vec4<f32> {
+    let pp = uv - 0.5;
+    let fp = floor(pp);
+    let t = pp - fp;
+    let x = i32(fp.x);
+    let y = i32(fp.y);
+    // Taps (named variables, no arrays: dynamically indexed local arrays spill to slow
+    // memory on some GPUs):
+    //      b c
+    //    e f g h
+    //    i j k l
+    //      n o
+    let b = texel(0, w, x, y - 1);
+    let c = texel(0, w, x + 1, y - 1);
+    let e = texel(0, w, x - 1, y);
+    let f = texel(0, w, x, y);
+    let g = texel(0, w, x + 1, y);
+    let h = texel(0, w, x + 2, y);
+    let i = texel(0, w, x - 1, y + 1);
+    let j = texel(0, w, x, y + 1);
+    let k = texel(0, w, x + 1, y + 1);
+    let l = texel(0, w, x + 2, y + 1);
+    let n = texel(0, w, x, y + 2);
+    let o = texel(0, w, x + 1, y + 2);
+    let lb = edge_luma(b);
+    let lc = edge_luma(c);
+    let le = edge_luma(e);
+    let lf = edge_luma(f);
+    let lg = edge_luma(g);
+    let lh = edge_luma(h);
+    let li = edge_luma(i);
+    let lj = edge_luma(j);
+    let lk = edge_luma(k);
+    let ll = edge_luma(l);
+    let ln = edge_luma(n);
+    let lo = edge_luma(o);
+    var acc = edge_cross((1.0 - t.x) * (1.0 - t.y), lb, le, lf, lg, lj);
+    acc += edge_cross(t.x * (1.0 - t.y), lc, lf, lg, lh, lk);
+    acc += edge_cross((1.0 - t.x) * t.y, lf, li, lj, lk, ln);
+    acc += edge_cross(t.x * t.y, lg, lj, lk, ll, lo);
+    var dir = acc.xy;
+    let d2 = dot(dir, dir);
+    if d2 < 1.0 / 32768.0 {
+        dir = vec2<f32>(1.0, 0.0);
+    } else {
+        dir *= inverseSqrt(d2);
+    }
+    let len = (acc.z * 0.5) * (acc.z * 0.5);
+    let stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));
+    let len2 = vec2<f32>(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+    let lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
+    let k2 = EdgeKernel(dir, len2, lob, 1.0 / lob);
+    var sum = vec4<f32>(0.0);
+    var ws = 0.0;
+    var wt: f32;
+    wt = edge_weight(vec2<f32>(0.0, -1.0) - t, k2);
+    sum += b * wt;
+    ws += wt;
+    wt = edge_weight(vec2<f32>(1.0, -1.0) - t, k2);
+    sum += c * wt;
+    ws += wt;
+    wt = edge_weight(vec2<f32>(-1.0, 0.0) - t, k2);
+    sum += e * wt;
+    ws += wt;
+    wt = edge_weight(vec2<f32>(0.0, 0.0) - t, k2);
+    sum += f * wt;
+    ws += wt;
+    wt = edge_weight(vec2<f32>(1.0, 0.0) - t, k2);
+    sum += g * wt;
+    ws += wt;
+    wt = edge_weight(vec2<f32>(2.0, 0.0) - t, k2);
+    sum += h * wt;
+    ws += wt;
+    wt = edge_weight(vec2<f32>(-1.0, 1.0) - t, k2);
+    sum += i * wt;
+    ws += wt;
+    wt = edge_weight(vec2<f32>(0.0, 1.0) - t, k2);
+    sum += j * wt;
+    ws += wt;
+    wt = edge_weight(vec2<f32>(1.0, 1.0) - t, k2);
+    sum += k * wt;
+    ws += wt;
+    wt = edge_weight(vec2<f32>(2.0, 1.0) - t, k2);
+    sum += l * wt;
+    ws += wt;
+    wt = edge_weight(vec2<f32>(0.0, 2.0) - t, k2);
+    sum += n * wt;
+    ws += wt;
+    wt = edge_weight(vec2<f32>(1.0, 2.0) - t, k2);
+    sum += o * wt;
+    ws += wt;
+    let lo4 = min(min(f, g), min(j, k));
+    let hi4 = max(max(f, g), max(j, k));
+    return clamp(sum / ws, lo4, hi4);
+}
+
+// The edge kernel's frame: direction, stretch along and across it, lobe and clip.
+struct EdgeKernel {
+    dir: vec2<f32>,
+    len2: vec2<f32>,
+    lob: f32,
+    clp: f32,
+};
+
+// Weight of a tap at `off` (texels from the sample point) under the edge kernel.
+fn edge_weight(off: vec2<f32>, k: EdgeKernel) -> f32 {
+    let v = vec2<f32>(dot(off, k.dir), dot(off, vec2<f32>(-k.dir.y, k.dir.x))) * k.len2;
+    let dd = min(dot(v, v), k.clp);
+    var wb = 2.0 / 5.0 * dd - 1.0;
+    var wa = k.lob * dd - 1.0;
+    wb *= wb;
+    wa *= wa;
+    wb = 25.0 / 16.0 * wb - (25.0 / 16.0 - 1.0);
+    return wb * wa;
+}
+
+
+
+// Crisp text: the sampled coverage re-cut at one half with a ramp one screen pixel wide
+// (anti-aliased glyph coverage changes by about 1 per texel, so (a - 1/2) times the
+// magnification is about the distance to the outline in pixels: an implicit distance
+// field); colour kept. Minified text is left as sampled.
+fn crisp_coverage(s: vec4<f32>, scale: f32) -> vec4<f32> {
+    let k = max(scale, 1.0);
+    let a = clamp((s.a - 0.5) * k + 0.5, 0.0, 1.0);
+    if s.a <= 1e-4 {
+        return vec4<f32>(0.0);
+    }
+    return s * (a / s.a);
+}
+
 @fragment
 fn fs_quad(v: QuadOut) -> @location(0) vec4<f32> {
     let fx = floor(v.pos.x);
@@ -142,7 +309,12 @@ fn fs_quad(v: QuadOut) -> @location(0) vec4<f32> {
     // The sampling window (mirrored sources have negative sizes).
     let window = vec4<f32>(min(v.src.xy, v.src.xy + v.src.zw), abs(v.src.zw));
     var s: vec4<f32>;
-    if footprint <= 1.0 {
+    let mag = u32(screen.size.z + 0.5);
+    if footprint <= 1.0 && mag == 1u {
+        s = edge_directed(window_at(0, window, 1.0), uv);
+    } else if footprint <= 1.0 && mag == 2u {
+        s = sharp_bilinear(window_at(0, window, 1.0), uv, 1.0 / footprint);
+    } else if footprint <= 1.0 {
         s = bicubic(window_at(0, window, 1.0), uv);
     } else {
         let lod = log2(footprint);
@@ -157,6 +329,9 @@ fn fs_quad(v: QuadOut) -> @location(0) vec4<f32> {
             let s1 = bilinear(l1, window_at(l1, window, d1), uv / d1);
             s = mix(s, s1, f);
         }
+    }
+    if v.mode == 3u && screen.size.w > 0.5 {
+        s = crisp_coverage(s, 1.0 / footprint);
     }
     let t = v.color;
     return vec4<f32>(s.rgb * t.rgb * t.a, s.a * t.a) * cov;

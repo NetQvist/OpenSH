@@ -148,8 +148,12 @@ impl Renderer {
         alpha: mipmap::AlphaUse,
     ) -> Result<TextureHandle, RenderError> {
         texture.validate()?;
+        let key = crate::resources::TextureKey::of(texture, alpha);
+        if let Some(h) = self.textures.share(&key) {
+            return Ok(h);
+        }
         let view = Self::upload_texture_view(&self.ctx, texture, alpha);
-        Ok(self.textures.insert(GpuTexture { view }))
+        Ok(self.textures.insert(GpuTexture { view }, Some(key)))
     }
 
     /// Creates a material. Textures stay alive while a material uses them, even if removed.
@@ -255,9 +259,16 @@ impl Renderer {
         self.meshes.remove(h).is_some()
     }
 
-    /// Frees a texture (materials using it keep it alive); `false` for a stale handle.
+    /// Frees a texture (materials using it keep it alive); `false` for a stale handle. A
+    /// texture added more than once (the same image, [`Renderer::add_texture_as`]) is freed
+    /// with its last handle.
     pub fn remove_texture(&mut self, h: TextureHandle) -> bool {
-        self.textures.remove(h).is_some()
+        self.textures.remove(h)
+    }
+
+    /// Distinct scene textures on the GPU (an image added again is counted once).
+    pub fn texture_count(&self) -> usize {
+        self.textures.len()
     }
 
     /// Frees a material; returns `false` for a stale handle.
@@ -342,11 +353,18 @@ impl Renderer {
         if up.textures.len() < nt {
             let i = up.textures.len();
             let t = &mut up.desc.textures[i];
-            let view = Self::upload_texture_mips(&self.ctx, t, &up.mips[i]);
+            let key = up.keys[i];
+            let h = match self.textures.share(&key) {
+                Some(h) => h,
+                None => {
+                    let view = Self::upload_texture_mips(&self.ctx, t, &up.mips[i]);
+                    self.textures.insert(GpuTexture { view }, Some(key))
+                }
+            };
             // The CPU copies are no longer needed.
             t.pixels = Vec::new();
             up.mips[i] = Vec::new();
-            up.textures.push(self.textures.insert(GpuTexture { view }));
+            up.textures.push(h);
         } else if up.meshes.len() < nm {
             let i = up.meshes.len();
             let (verts, bounds) = std::mem::replace(&mut up.vertices[i], (Vec::new(), Aabb::EMPTY));

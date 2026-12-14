@@ -1,6 +1,7 @@
 //! Display quality of a frame's last steps (`documentation/rendering/graphics.md`): post
-//! anti-aliasing, the render scale of the 3D image, the display gamma and the anisotropic
-//! filtering of the material samplers. All of it changes live
+//! anti-aliasing, the render scale of the 3D image, sharpening, the display gamma, the
+//! anisotropic filtering of the material samplers and the 2D interface's scaling
+//! (`documentation/rendering/ui-scaling.md`). All of it changes live
 //! ([`crate::Renderer::set_graphics`]); MSAA is fixed when the renderer is made
 //! ([`crate::RendererOptions::msaa_samples`]), shadows and bloom have their own settings.
 //!
@@ -32,6 +33,32 @@ pub enum VSync {
     Adaptive,
 }
 
+/// How the 2D interface's images are magnified (minifying is always trilinear over the
+/// mip chain; `documentation/rendering/ui-scaling.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UiFilter {
+    /// Catmull-Rom bicubic: smooth, faithful to painted and photographic art (the CPU
+    /// raster's filter).
+    #[default]
+    Smooth,
+    /// Edge-directed (after FSR 1 EASU): smoother diagonals and arcs on dials, scales and
+    /// map art, no ringing.
+    Edges,
+    /// Sharp bilinear: whole texels with a one-pixel blend between them (pixel look).
+    Pixels,
+}
+
+impl UiFilter {
+    /// The value the 2D layer's shader reads.
+    pub(crate) fn shader_value(self) -> f32 {
+        match self {
+            UiFilter::Smooth => 0.0,
+            UiFilter::Edges => 1.0,
+            UiFilter::Pixels => 2.0,
+        }
+    }
+}
+
 /// Smallest render scale (half the output's width and height).
 pub const MIN_RENDER_SCALE: f32 = 0.5;
 /// Largest render scale (twice the output's width and height: 4× supersampling).
@@ -50,6 +77,18 @@ pub struct GraphicsSettings {
     pub gamma: f32,
     /// Anisotropic filtering of the material samplers: 1 (off), 2, 4, 8 or 16.
     pub anisotropy: u16,
+    /// Contrast-adaptive sharpening of the 3D image (after FSR 1 RCAS), 0 (off) to 1
+    /// (strongest); the interface is not sharpened.
+    pub sharpen: f32,
+    /// Magnifying filter of the 2D interface's images.
+    pub ui_filter: UiFilter,
+    /// Crisp text: glyphs of the interface fonts magnified with a one-pixel edge instead
+    /// of a soft one ([`crate::Renderer::set_ui_texture_text`] marks the font atlases).
+    pub crisp_text: bool,
+    /// Surface detail on the models' textures close up, 0 (off) to 1: where a texel covers
+    /// several pixels, the base texture's brightness shapes the surface (bump mapping from
+    /// the texture; `documentation/rendering/ui-scaling.md`, "3D textures").
+    pub surface_detail: f32,
 }
 
 impl Default for GraphicsSettings {
@@ -59,30 +98,45 @@ impl Default for GraphicsSettings {
             render_scale: 1.0,
             gamma: 1.0,
             anisotropy: 16,
+            sharpen: 0.0,
+            ui_filter: UiFilter::Smooth,
+            crisp_text: false,
+            surface_detail: 0.0,
         }
     }
 }
 
 impl GraphicsSettings {
     /// The settings in range: scale and gamma clamped (a non-finite value becomes 1),
-    /// anisotropy rounded down to a power of two in 1..=16.
+    /// anisotropy rounded down to a power of two in 1..=16, sharpening and surface detail
+    /// clamped to 0..=1 (a non-finite value becomes 0).
     pub fn sanitized(self) -> Self {
         let finite = |v: f32| if v.is_finite() { v } else { 1.0 };
+        let unit = |v: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
         let a = self.anisotropy.clamp(1, 16);
         Self {
-            post_aa: self.post_aa,
             render_scale: finite(self.render_scale).clamp(MIN_RENDER_SCALE, MAX_RENDER_SCALE),
             gamma: finite(self.gamma).clamp(0.5, 2.0),
             anisotropy: 1 << (15 - a.leading_zeros()),
+            sharpen: unit(self.sharpen),
+            surface_detail: unit(self.surface_detail),
+            ..self
         }
     }
 
-    /// `true` when the frame needs the compose pass (FXAA, a render scale other than 1 or
-    /// a gamma other than 1); else the tonemap writes the output directly.
+    /// `true` when the frame needs the compose pass (FXAA, a render scale other than 1,
+    /// sharpening or a gamma other than 1); else the tonemap writes the output directly.
     pub fn needs_compose(&self) -> bool {
         self.post_aa != PostAa::Off
             || (self.render_scale - 1.0).abs() > 1e-3
             || (self.gamma - 1.0).abs() > 1e-3
+            || self.sharpen > 1e-3
     }
 
     /// The 3D image's size for an output size (at least 1, at most
@@ -124,6 +178,21 @@ mod tests {
         assert_eq!(half.scaled_size(1, 3), (1, 2));
         let a0 = GraphicsSettings { anisotropy: 0, ..d };
         assert_eq!(a0.sanitized().anisotropy, 1);
+        let sharp = GraphicsSettings { sharpen: 3.0, ..d }.sanitized();
+        assert_eq!(sharp.sharpen, 1.0);
+        assert!(sharp.needs_compose());
+        let nan = GraphicsSettings {
+            sharpen: f32::NAN,
+            ..d
+        };
+        assert_eq!(nan.sanitized().sharpen, 0.0);
+        // The interface's filter and crisp text need no compose pass.
+        let ui = GraphicsSettings {
+            ui_filter: UiFilter::Edges,
+            crisp_text: true,
+            ..d
+        };
+        assert!(!ui.needs_compose());
         assert!(
             GraphicsSettings {
                 post_aa: PostAa::Fxaa,

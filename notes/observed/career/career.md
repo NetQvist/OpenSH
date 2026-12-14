@@ -36,10 +36,23 @@ over the small desk).
 - UBOAT (c11): the boat's designation and type (Type IIA), the boat's picture, the tabs U-Boats, Conning Towers,
   Weapons, Torpedoes, Equipment, Specials; the type's data sheet (displacement, top speeds,
   ranges, dive depth 100 m, dive time); "Renown 0" for the item shown. Back returns to the
-  office (c12). As in `career-menus.md`.
+  office (c12). As in `career-menus.md`. Details (observed by an agent playing the original
+  stock game, 2026-12-12, read from c11): top left an info box "Captain / Player, PLAYER'S RANK /
+  Lieutenant Jr., RENOWN / 500.00" (labels cream, values orange) with the date "September 1,
+  1939" under it; beside the title "UBOAT" the line "U-2 TypeIIA"; the boat picture carries its
+  conning tower and gun; the left list holds only "IIA"; the item header a small boat picture and
+  "TypeIIA"; the data sheet is the boat's menu text (strings from 850: "Displacement (surfaced): 254
+  tons" .. "Dive time: 35 sec"); no Confirm button and no close box.
 - BARRACKS (c13): the boat's designation and type (Type IIA), officers 4/4, petty officers 6/9, sailors 13/14; the
   compartments with their men; crewmen in base to enlist: three Lieutenant Jr. officers of
-  renown value 400 each; current renown 500.00. As in `career-menus.md`.
+  renown value 400 each; current renown 500.00. As in `career-menus.md`. Details (same
+  provenance, read from c13): the sepia photo-collage backdrop; the header "U-2 TypeIIA" top left
+  with OFFICERS, PETTYOFFICERS, SAILORS each above a green bar (the rest dark grey) and
+  "4/4", "6/9", "13/14" right of the bars; no damage-control team box, no hull integrity, no item
+  squares over the cutaway; leader seats of the working rooms empty, petty officers drawn as
+  brown figures with badges among the sailors; the CREWMAN IN BASE list shows three rows (face,
+  rank board, name over rank, qualification icons, value) with a scroll bar, and the detail panel
+  at the right is empty while nobody is chosen; Enlist and Dismiss greyed.
 - LOGS (c14): the desk with papers, a telephone and a model boat; over the telephone the
   label "TRANSFER". (Our note: the layout's `Page logs` has the hotspots Transfer,
   PersonalFiles, UboatAcces, Awards, Career and Patrol.)

@@ -28,7 +28,7 @@
   hold only the start of a patrol (no mid-patrol save); academy: no tutorial video, the
   which middle level starts Average is ours; loading pictures of the mod packs are drawn by the stock
   frame position.
-- Interiors: no crew figures, no clickable instruments, no free cameras inside, no
+- Interiors: no crew figures, no clickable instruments (only the bridge's UZO is clickable), no free cameras inside, no
   flicker on damage; the planes' angles read 0 (fuel, air and the CO2 dial show the simulation's
   supplies, the air dial on the type-7 room's 0–200 scale); the telegraph step order (stop 5, ahead 6-10, astern
   2-4) and the shaft rpm (470 at flank) are guesses; the conning tower is only the fall
@@ -62,8 +62,7 @@
   (their loader is in the viewer's `gunfire.rs`; move it to `opensh-app` and call it once
   like the sinking sprites), so the renderer's procedural sprites show. Shell calibres
   come from gun names; the store sizes, the sinking hull's freeboard (6 % of the length)
-  and the aircraft propeller speed are guesses. The gun station looks from the bridge,
-  not from the gun; the gun page's ammunition buttons and range dial are not bound.
+  and the aircraft propeller speed are guesses.
 - The `air` scenario's aircraft reports "engaging us" before the watch has sighted it
   (the simulation's attack decision comes from its radar); one pass sinks the stopped
   boat in stock.

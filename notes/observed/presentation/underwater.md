@@ -39,3 +39,24 @@ camera 110 m out at the same sides and depths, sheets original | before | after.
 these: the full exposure metering under water and its compensation, the albedo gain and hue
 exponent of the fog colour, the night light, the caustics
 (`documentation/rendering/under-water.md`).
+
+## The dived boat close up (the owner, 2026-12-13)
+
+The owner's screenshot of the original stock game (local, not tracked): the Type VIIC dived,
+seen under water close beside her from the side, day, clear; bubbles rising. Sampled (sRGB box
+means): the upper hull 92,101,104 (saturation 0.12), the lower hull 46,60,63 (0.27, a faint
+greenish tinge on dark slate), the water above 57,77,89 and below 54,78,95. The whole hull is
+desaturated blue-grey, its contrast low, its colours pulled towards the water's even at a few
+metres; soft wavy light streaks on the upper hull. Our reading (Likely): about a third of the
+hull's light is replaced by the water's colour within the first metres (the upper hull a
+neutral grey near 113 under that veil), the light on it nearly neutral, not the textures'
+raw colours under a white sun.
+
+The owner's reports on OpenSH (2026-12-13/14), for comparison: the same view in OpenSH
+showed the upper hull near white and the lower hull saturated green with orange rust, high
+contrast and no blue veil ("something with the sunlight and brightness makes it look very
+green"); looking straight up from under the boat Snell's window was a blown-out white disc
+with a hard ragged rim over black ("sun below water causes a weird circle"; better along
+the water); a view from astern 60-100 m off along the water, the hull veiled blue-grey
+under a soft streaked surface, was liked ("this image looks great"). Fits:
+`documentation/rendering/under-water.md`, sheets in `tools/local/uwhull/` (local).

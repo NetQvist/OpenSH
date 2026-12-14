@@ -144,6 +144,17 @@ clock shows only minutes). Interpretations are marked "(our note)".
   burning oil at the break, which burns on the sea (fires at the surface with black
   columns) after the sections have gone. Side-by-side shots (observation, before, after)
   kept locally only.
+- Aftermath, hit and fires (2026-12-14, against these shots and the particle library;
+  side-by-side shots kept locally only): the torpedo hit is a white column without a
+  fireball (the data's torpedo explosion is white water, 226, 233, 233, and a white
+  splash of 0.8 s, no fire generator), the fire coming with the break 2 s later; flames
+  yellow-white with a light on the sea about three times as strong, also from burning oil
+  on the water; the broken sections lose their way within seconds and the overturned
+  half trims 40° by its broken end, standing high at 40 s after the loss and going
+  under by 70 s; burnt-out oil leaves its black column drifting off for a minute; the
+  debris and the thinning slick stay on the sea for about 23 min after the loss, and
+  the external camera on the sunk ship stays at the surface over them. Not reproduced:
+  the white-out of the whole optic at 40–45 s (a secondary flash, cause unknown).
 - Mod packs (owner input, the owner, 2026-12-12, from play; not observed here): one
   contact hit amidships rarely breaks a medium merchant; she lists and settles over many
   minutes. OpenSH: the OAE and GWX C2 do not break on one contact hit, list 5–7° and are

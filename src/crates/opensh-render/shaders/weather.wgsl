@@ -53,10 +53,13 @@ fn wx_layer_depth(sigma0: f32, h: f32, y0: f32, dy: f32, dist: f32) -> f32 {
 }
 
 // Optical depth of fog, precipitation and spray from the camera along `dir` over `dist`.
+// The fog's own depth is drawn thinner near the camera (times d / (d + fog2.w), src/weather.rs
+// FOG_NEAR_SHARE): the near view keeps its contrast, far away it thickens to the shared
+// visibility.
 fn wx_fog_depth(dir: vec3<f32>, dist: f32) -> f32 {
     let w = frame.weather;
     let y0 = frame.camera_pos.y;
-    return wx_layer_depth(w.fog.x, w.fog.y, y0, dir.y, dist)
+    return wx_layer_depth(w.fog.x, w.fog.y, y0, dir.y, dist) * (dist / (dist + w.fog2.w))
         + wx_layer_depth(w.fog.z, w.fog.w, y0, dir.y, dist)
         + wx_layer_depth(w.fog2.x, w.fog2.y, y0, dir.y, dist);
 }
@@ -374,7 +377,8 @@ fn wx_wetness(n: vec3<f32>) -> f32 {
     return frame.weather.precip.z * (0.45 + 0.55 * smoothstep(-0.2, 0.8, n.y));
 }
 
-// Slope (dh/dx, dh/dz) of the rings raindrops make on the water at local (x, z), seen
+// Slope (dh/dx, dh/dz) of the rings raindrops make on the water at world-anchored (x, z)
+// (local plus frame.anchor.zw), seen
 // from `dist` metres (they fade within 60 m): two grids of cells, one drop per cell, each
 // a ring that spreads and decays over about 0.8 s.
 fn wx_rain_ripples(xz: vec2<f32>, dist: f32) -> vec2<f32> {
@@ -387,8 +391,11 @@ fn wx_rain_ripples(xz: vec2<f32>, dist: f32) -> vec2<f32> {
     for (var layer = 0u; layer < 2u; layer++) {
         let size = select(0.55, 0.37, layer == 1u);
         let p = xz / size + f32(layer) * 0.37;
-        let cell = floor(p);
-        let h = wx_hash(vec3<u32>(bitcast<vec2<u32>>(vec2<i32>(cell)), layer + 7u));
+        // (Repeating every gpu.rs `RIPPLE_PERIOD_M`: 1850 or 2750 cells, so the world
+        // anchor's reduction does not move the rings.)
+        let period = select(1850, 2750, layer == 1u);
+        let cell = ((vec2<i32>(floor(p)) % period) + period) % period;
+        let h = wx_hash(vec3<u32>(bitcast<vec2<u32>>(cell), layer + 7u));
         let to = fract(p) - 0.5 - (h.xy - 0.5) * 0.5;
         let d = length(to);
         let age = fract(frame.weather.precip.w * 1.25 + h.z);

@@ -69,13 +69,31 @@ impl Periodic {
 }
 
 /// Logs (at debug level) the largest GPU allocations by resource label
-/// (`Renderer::gpu_allocations`).
+/// (`Renderer::gpu_allocations`); at trace level all of them.
 pub fn log_gpu_allocations(list: Option<Vec<(String, u64, usize)>>) {
     if !tracing::enabled!(tracing::Level::DEBUG) {
         return;
     }
-    for (name, bytes, count) in list.into_iter().flatten().take(GPU_LINES) {
+    let lines = if tracing::enabled!(tracing::Level::TRACE) {
+        usize::MAX
+    } else {
+        GPU_LINES
+    };
+    for (name, bytes, count) in list.into_iter().flatten().take(lines) {
         tracing::debug!("GPU {:>8.1} MB in {count:>4} × {name}", bytes as f64 / 1e6);
+    }
+}
+
+/// Logs (at trace level) every interface texture on the GPU: path, size and bytes with
+/// all mip levels, largest first (`GameHud::texture_list`).
+pub fn log_hud_textures(list: impl FnOnce() -> Vec<(String, u32, u32, usize)>) {
+    if !tracing::enabled!(tracing::Level::TRACE) {
+        return;
+    }
+    let mut list = list();
+    list.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.0.cmp(&b.0)));
+    for (path, w, h, bytes) in list {
+        tracing::trace!("HUD {:>8.2} MB {w:>5}×{h:<5} {path}", bytes as f64 / 1e6);
     }
 }
 

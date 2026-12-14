@@ -26,6 +26,8 @@ impl Report {
             | Self::Flooding(_)
             | Self::FloodingIn(_)
             | Self::CompartmentDestroyed(_)
+            | Self::CompartmentRepaired(_)
+            | Self::CompartmentDamaged(_)
             | Self::CriticalDepth
             | Self::TooDeep
             | Self::BatteryLow(_)
@@ -250,6 +252,8 @@ impl Report {
             | Self::Flooding(..)
             | Self::FloodingIn(..)
             | Self::CompartmentDestroyed(..)
+            | Self::CompartmentRepaired(..)
+            | Self::CompartmentDamaged(..)
             | Self::Equipment { .. }
             | Self::EquipmentRepaired(..)
             | Self::FloodingUncontrolled

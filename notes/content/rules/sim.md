@@ -12,7 +12,7 @@ Syntax: `notes/formats/cfg.md`. Sensor coefficients: `sensors.md`. Index: `overv
 
 | Section | Key | Stock | Unit / range (file comment) | Meaning (our note) |
 |---------|-----|------:|-----------------------------|--------------------|
-| `[Mech]` | `Waves amplitude` | 0.5 | [0,1] | scale of the sea-wave motion applied to ships/boat (Likely) |
+| `[Mech]` | `Waves amplitude` | 0.5 | [0,1] | scale of the sea-wave motion applied to ships/boat (Likely; OpenSH loads it but does not apply it: `documentation/simulation/sea.md`, "Sea") |
 | `[Mech]` | `Waves attenuation` | 0.03 | >= 0 | wave motion damping with depth or speed (Unknown which) |
 | `[AI Cannons]` | `Max error angle` | 3 | deg | aiming error of AI-controlled cannons |
 | `[AI Cannons]` | `Max fire range` | 6000 | m | AI cannon engagement limit |

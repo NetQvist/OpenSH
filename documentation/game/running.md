@@ -47,6 +47,9 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--yaw`, `--pitch`, `--distance`, `--focus <unit id>` | external camera |
 | `--width`, `--height`, `--backend`, `--msaa`, `--exit-after-frames`, `--show-controls` | as in the viewer; given on the command line, the size wins over the settings file's `[Video] Resolution` (`game/settings.md`) |
 | `--no-land` | no terrain and no harbours (open sea everywhere; a testing aid) |
+| `--start-hour <h>` | headless: start the mission at this hour (UTC, 0–23; a testing aid for night scenes) |
+| `--star-shell <bearing>,<range>` | headless: a star shell fired over the boat at the start, at a true bearing (degrees) and range (m) from it (a testing aid for the night effects) |
+| `--searchlight <unit>` | headless: give that ship a searchlight at the start; it burns by the simulation's rule (dark, a held contact within reach; a testing aid for its look) |
 | `--time-frames N` | headless, with `--screenshot`: render N more frames and print the mean frame time (with readback) with the land and without it |
 | `--audio device\|off\|offline:<file.wav>` | sound output: the device (window default), none (headless default), or headless: the run's sound rendered at simulation pace into a WAV file (48 kHz stereo, never into a data root) |
 | `--mute`, `--volume`, `--sfx-volume`, `--ambience-volume`, `--speech-volume`, `--music-volume` | master off; master, effects, ambience, voice and music volumes 0..1 (default 1; in a window the settings file's, the flags given on top) |
