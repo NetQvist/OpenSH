@@ -7,8 +7,8 @@ states which screenshots it is based on; the screenshots themselves are local on
 ## Observations of 2026-12-12
 `handling/orders.md`, `handling/diving.md`, `presentation/wake.md`, `career/career.md`, `combat/sinking.md`, `combat/torpedo-camera.md`, `ui/navigation-map.md` and the 2026-12-12 section of `ui/stations.md` were observed by an agent
 playing the original stock game (2026-12-12): stock data, default realism, 1024×768, time
-compression 1×. `handling/handling-response.md` holds the owner's runs on the stock game at 1×, default
-realism, Type VIIC unless stated, 2026-12-12 (figures reported by the owner).
+compression 1×. `handling/handling-response.md` holds the observer's runs on the stock game at 1×, default
+realism, Type VIIC unless stated, 2026-12-12 (figures reported by the observer).
 
 ## Install state for the 2026-12-11 screenshots
 Stock data set, with the version label shown in the main menu; runs with the compatibility fix

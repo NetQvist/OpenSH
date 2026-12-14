@@ -403,42 +403,42 @@ pub fn speed_volume(share: f32) -> f32 {
     share.clamp(0.0, 1.0).sqrt()
 }
 
-// The own boat's engine, screws, wake and wave lap (the owner, 2026-12-13;
+// The own boat's engine, screws, wake and wave lap (the observer, 2026-12-13;
 // `notes/observed/presentation/engine-sounds.md`).
 
 /// Relative engine pitch at the slowest ahead step (Ahead Slow, the telegraph's 0.40 of
-/// full revolutions): about 2/3 of the recorded pitch (the owner, 2026-12-13).
+/// full revolutions): about 2/3 of the recorded pitch (the observer, 2026-12-13).
 pub const DEAD_SLOW_PITCH: f32 = 0.67;
-/// Engine and screws volume at a crawl and at full revolutions (the owner, 2026-12-13:
+/// Engine and screws volume at a crawl and at full revolutions (the observer, 2026-12-13:
 /// about 90 % and 98 %).
 pub const ENGINE_VOLUME_CRAWL: f32 = 0.90;
 /// See [`ENGINE_VOLUME_CRAWL`].
 pub const ENGINE_VOLUME_FULL: f32 = 0.98;
-/// Below this many shaft revolutions per minute the engine and screws cut out (the owner:
+/// Below this many shaft revolutions per minute the engine and screws cut out (the observer:
 /// "a few rpm"; 3 is *our choice*).
 pub const ENGINE_CUTOUT_RPM: f32 = 3.0;
 /// Rated revolutions assumed for a plant whose `.sim` gives none, only for the cut-out
 /// and the lap (*our choice*).
 pub const FALLBACK_RATED_RPM: f32 = 300.0;
-/// Every own-boat loop heard from inside the hull: muffled, at this volume (the owner).
+/// Every own-boat loop heard from inside the hull: muffled, at this volume (the observer).
 pub const INTERIOR_VOLUME: f32 = 0.86;
 /// How muffled the own boat is from inside the hull: the voice's occlusion 0..1 (its
 /// low-pass; *our choice*; the occlusion's own gain is made up so the net is
 /// [`INTERIOR_VOLUME`]).
 pub const INTERIOR_OCCLUSION: f32 = 0.5;
-/// The underwater diesel loop is "slightly softer" (the owner); 0.9 is *our choice*.
+/// The underwater diesel loop is "slightly softer" (the observer); 0.9 is *our choice*.
 pub const DIESEL_UNDERWATER_VOLUME: f32 = 0.9;
-/// The wake is gone at this keel depth (gauge, m; the owner: "gone by ~6 m").
+/// The wake is gone at this keel depth (gauge, m; the observer: "gone by ~6 m").
 pub const WAKE_GONE_DEPTH: f64 = 6.0;
 /// Wave lap: lying still (under this many shaft rpm) ...
 pub const LAP_MAX_RPM: f32 = 5.0;
-/// ... and shallower than this keel depth (gauge, m) (the owner: ~5 rpm, ~7 m).
+/// ... and shallower than this keel depth (gauge, m) (the observer: ~5 rpm, ~7 m).
 pub const LAP_MAX_DEPTH: f64 = 7.0;
 /// The engine loops switch (diesels ↔ motors, or the camera crossing the surface) at once:
 /// this fade in and out only avoids a click (s).
 pub const ENGINE_SWITCH_FADE: f32 = 0.02;
 
-/// Relative engine pitch at twice the rated revolutions (the owner, 2026-12-13: about
+/// Relative engine pitch at twice the rated revolutions (the observer, 2026-12-13: about
 /// 1.45; a boat seldom runs much past her rating, so it is rarely heard).
 pub const DOUBLE_RATED_PITCH: f32 = 1.45;
 /// Highest revolutions share the pitch follows (twice rated; beyond it the pitch holds).

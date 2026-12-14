@@ -140,8 +140,20 @@ pub(crate) struct WeaponsPage {
     hidden: Vec<ItemId>,
 }
 
-/// Number of picture cells of `tmstor00.tga` before the shadow cell.
+/// Number of picture cells of `tmstor00.tga` before the shadow cell, for an item without
+/// materials (the layout's torpedo pictures list `Materials=14`: 13 pictures and the shadow,
+/// read by [`picture_cells`]).
 const PICTURE_CELLS: u8 = 13;
+
+/// The picture cells of a torpedo picture item: its materials less the shadow cell.
+fn picture_cells(ui: &Ui, id: ItemId) -> u8 {
+    ui.tree
+        .node(id)
+        .and_then(|n| ui.tree.layout.items.get(n))
+        .map(|item| item.materials.len().saturating_sub(1))
+        .filter(|&n| n > 0)
+        .map_or(PICTURE_CELLS, |n| n.min(usize::from(u8::MAX)) as u8)
+}
 
 /// Menu string of the card of torpedo type 0 (`622=T I (G7a)||Propulsion: ...`).
 const CARD_STRING: u32 = 622;
@@ -288,7 +300,8 @@ impl WeaponsPage {
                 state.set_visible(s.pict, torpedo.is_some() || g.place(w, i).is_some());
                 state.set_tint(s.pict, torpedo.is_none().then_some(CLEAR));
                 if let Some(t) = torpedo {
-                    state.set_value(s.pict, usize::from(t.min(PICTURE_CELLS - 1)));
+                    let cells = picture_cells(ui, s.pict);
+                    state.set_value(s.pict, usize::from(t.min(cells - 1)));
                 }
                 if let Some(b) = s.back {
                     state.set_visible(b, g.place(w, i).is_some());
@@ -326,7 +339,8 @@ impl WeaponsPage {
                 state.set_text(id, text);
             }
             if let Some(p) = self.desc_pict {
-                state.set_value(p, usize::from(t.min(PICTURE_CELLS - 1)));
+                let cells = picture_cells(ui, p);
+                state.set_value(p, usize::from(t.min(cells - 1)));
             }
         }
     }

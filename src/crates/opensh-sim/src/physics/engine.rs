@@ -107,7 +107,7 @@ pub(super) fn nearest_step(telegraph: &Telegraph, fraction: f64) -> EngineOrder 
 /// flank speed; nothing at stop, so a coasting boat draws nothing), the data's endurance
 /// (`Ranges.Submerged`) reproduced exactly; charges while the diesels run (surfaced or on
 /// the snorkel) with a tapering finish. One diesel charges while the other drives, so the
-/// charge does not depend on the speed and charging does not slow the boat (the owner,
+/// charge does not depend on the speed and charging does not slow the boat (the observer,
 /// 2026-12-12; [`model::battery_drain`], [`model::battery_charge`]). Only in recharge
 /// mode (`charging`; standard propulsion: the diesels run but none charges). A larger
 /// battery (`capacity`, the fitted batteries' `Energy`) drains that much slower; its charge

@@ -28,3 +28,4 @@ new one. Name: `NNNN-short-title.md`.
 | 0021 | Save games are structured, versioned documents (no memory dumps; upgrade steps per format) | Accepted |
 | 0022 | Remove the enforcement hooks and scripts; the clean-room rules stay (amends 0005) | Accepted |
 | 0023 | The game's sound and speech in a library crate, `opensh-gamesound` (extends 0006) | Accepted |
+| 0024 | Mod packs' documentation, configuration, patch settings and data-file comments may be read for behaviour; nothing about the original's code (amends 0005, 0020) | Accepted |

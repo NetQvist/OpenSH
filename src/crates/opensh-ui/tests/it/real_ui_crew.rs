@@ -363,7 +363,7 @@ fn centre(r: opensh_ui::tree::Rect) -> (f32, f32) {
 }
 
 /// The top stations' titles: under the pointer one lights up and the panel below shows
-/// its title and description; a double click mans it from the quarters (the owner,
+/// its title and description; a double click mans it from the quarters (the observer,
 /// 2026-12-13, screenshots).
 #[test]
 #[ignore = "needs OPENSH_DATA"]
@@ -457,7 +457,7 @@ fn real_ui_crew_title_double_click() {
 }
 
 /// Officers moved off their posts: their portraits in the bottom bar show the disabled
-/// picture and open nothing (the owner, 2026-12-13, screenshot).
+/// picture and open nothing (the observer, 2026-12-13, screenshot).
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_ui_crew_officers_away() {

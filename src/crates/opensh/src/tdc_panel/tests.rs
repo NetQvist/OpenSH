@@ -109,28 +109,21 @@ fn a_door_order_works_every_tube_of_the_salvo() {
         pick: TargetPick::Crosshair(None),
     };
     let mut fire = FireControl::default();
-    let out = AttackUi::default().apply(AttackAction::TubeDoor(true), &ctx, &mut fire);
+    let out = ids_ui().apply(AttackAction::TubeDoor(true), &ctx, &mut fire);
     assert_eq!(doors(&out), [(2, true)]);
-    assert_eq!(out.message.as_deref(), Some("WE: Opening tube 3!"));
+    assert_eq!(out.message.as_deref(), Some("WE: #4528"));
     // The 4-tube salvo I–IV: all four at once, a line each in tube order.
     v.tdc.salvo = true;
     v.tdc.salvo_tubes = 0b1111;
     let snap = snapshot(Some(v));
     let ctx = AttackContext { snap: &snap, ..ctx };
-    let out = AttackUi::default().apply(AttackAction::TubeDoor(true), &ctx, &mut fire);
+    let out = ids_ui().apply(AttackAction::TubeDoor(true), &ctx, &mut fire);
     assert_eq!(doors(&out), [(0, true), (1, true), (2, true), (3, true)]);
-    assert_eq!(out.message.as_deref(), Some("WE: Opening tube 1!"));
-    assert_eq!(
-        out.more,
-        [
-            "WE: Opening tube 2!",
-            "WE: Opening tube 3!",
-            "WE: Opening tube 4!"
-        ]
-    );
-    let out = AttackUi::default().apply(AttackAction::TubeDoor(false), &ctx, &mut fire);
+    assert_eq!(out.message.as_deref(), Some("WE: #4528"));
+    assert_eq!(out.more, ["WE: #4528", "WE: #4528", "WE: #4528"]);
+    let out = ids_ui().apply(AttackAction::TubeDoor(false), &ctx, &mut fire);
     assert_eq!(doors(&out).len(), 4);
-    assert_eq!(out.message.as_deref(), Some("WE: Closing tube 1!"));
+    assert_eq!(out.message.as_deref(), Some("WE: #4529"));
     // Below the launch depth: the orders go (the simulation refuses and reports), no
     // "Opening" lines.
     let mut deep = snap.clone();
@@ -138,14 +131,14 @@ fn a_door_order_works_every_tube_of_the_salvo() {
     p.depths.torpedo_launch = 20.0;
     p.keel_depth = 21.0;
     let ctx = AttackContext { snap: &deep, ..ctx };
-    let out = AttackUi::default().apply(AttackAction::TubeDoor(true), &ctx, &mut fire);
+    let out = ids_ui().apply(AttackAction::TubeDoor(true), &ctx, &mut fire);
     assert_eq!(doors(&out).len(), 4);
     assert!(out.message.is_none() && out.more.is_empty());
 }
 
 #[test]
 fn only_a_loaded_tube_opens() {
-    // The owner, 2026-12-13: an empty or reloading tube's door stays shut; the weapons
+    // The observer, 2026-12-13: an empty or reloading tube's door stays shut; the weapons
     // officer says why (the data's texts).
     let mut v = view();
     v.tdc.salvo = true;
@@ -161,18 +154,19 @@ fn only_a_loaded_tube_opens() {
         pick: TargetPick::Crosshair(None),
     };
     let mut fire = FireControl::default();
-    let out = AttackUi::default().apply(AttackAction::TubeDoor(true), &ctx, &mut fire);
+    let mut ui = AttackUi {
+        messages: opensh_gamesound::messages::Messages::showing_ids(),
+        ..AttackUi::default()
+    };
+    let out = ui.apply(AttackAction::TubeDoor(true), &ctx, &mut fire);
     let orders: Vec<_> = out
         .commands
         .iter()
         .filter(|c| matches!(c, Command::Weapons(_)))
         .collect();
     assert_eq!(orders.len(), 1, "only tube 3 is ordered open");
-    assert_eq!(out.message.as_deref(), Some("WE: Tube 1 empty, sir!"));
-    assert_eq!(
-        out.more,
-        ["WE: Tube 2 loading, sir!", "WE: Opening tube 3!"]
-    );
+    assert_eq!(out.message.as_deref(), Some("WE: #648"));
+    assert_eq!(out.more, ["WE: #649", "WE: #4528"]);
 }
 
 #[test]
@@ -348,10 +342,10 @@ fn the_weapons_officer_identifies_the_locked_target() {
         pick: TargetPick::Crosshair(Some(0.1)),
     };
     let mut fire = FireControl::default();
-    let mut ui = AttackUi::new(RecognitionBook::from_pages(vec![
-        page("NBB", 30.0),
-        page("NKSA", 22.0),
-    ]));
+    let mut ui = AttackUi::new(
+        RecognitionBook::from_pages(vec![page("NBB", 30.0), page("NKSA", 22.0)]),
+        Default::default(),
+    );
     let none = ui.apply(AttackAction::IdentifyTarget, &ctx, &mut fire);
     assert_eq!(none.message.as_deref(), Some("No target to identify"));
     ui.target = Some(UnitId(0));
@@ -359,4 +353,12 @@ fn the_weapons_officer_identifies_the_locked_target() {
     assert!(out.message.unwrap().contains("NKSA"));
     assert!(ui.book.open && ui.book.page == 1);
     assert_eq!((ui.notepad.ship, ui.notepad.mast), (Some(1), Some(22.0)));
+}
+
+/// An attack UI whose message lines show their bare ids.
+fn ids_ui() -> AttackUi {
+    AttackUi {
+        messages: opensh_gamesound::messages::Messages::showing_ids(),
+        ..AttackUi::default()
+    }
 }

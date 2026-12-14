@@ -331,7 +331,7 @@ pub(super) fn fire_round(
     m.fired += 1;
     m.loaded_kind = Some(kind);
     // AI crews wait a random moment before each volley, up to the data's `Max fire wait`
-    // scaled by their rating (the owner, 2026-12-13); the player's crews and aircraft fire
+    // scaled by their rating (the observer, 2026-12-13); the player's crews and aircraft fire
     // when ready.
     let pause = ai_class.map_or(0.0, |c| {
         ai_draws[1] * c.max_fire_wait * skill_pause_factor(ai_skill)
@@ -496,7 +496,7 @@ fn lay_round(state: &mut SimState, r: &Round) -> Option<Laid> {
         _ => crate::physics::params::TOWER_HEIGHT,
     };
     // AI guns on a surfaced boat lay on a random point of what she shows above the
-    // water, a new one each volley (the owner, 2026-12-13); the rounds scatter round it.
+    // water, a new one each volley (the observer, 2026-12-13); the rounds scatter round it.
     let boat_aim = match ai_class {
         Some(_) if r.target_kind == UnitKind::Submarine => {
             let volley = state.guns.rows[i].mounts[mi].volleys;

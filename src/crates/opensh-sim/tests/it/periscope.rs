@@ -123,7 +123,7 @@ fn sighted(mut state: SimState, boat: UnitId, observer: UnitId, seconds: f64) ->
     gained(&events, observer, boat)
 }
 
-// Checks against the owner's rule of thumb (2026-12-12, from play; not data): by day in a
+// Checks against the observer's rule of thumb (2026-12-12, from play; not data): by day in a
 // calm sea an alert escort usually spots a scope left up a minute or more inside about
 // 1000-1500 m; short looks of 10-20 s at creeping speed usually not; above 3-4 kn sooner;
 // night or a heavy sea much shorter ranges; merchants much worse than escorts.
@@ -269,7 +269,7 @@ fn periscope_moves_at_the_fallback_rate_and_diving_lowers_it() {
 
 #[test]
 fn periscope_raised_below_periscope_depth_shows_the_water() {
-    // Held 4 m below periscope depth, the periscope still goes up (owner's report: it
+    // Held 4 m below periscope depth, the periscope still goes up (observer's report: it
     // did nothing there); its head is under the water, so the boat sees nothing.
     let (mut state, boat, _) = scenario(5000.0, 2.0);
     let deeper = viic().depths.periscope + 4.0;
@@ -356,7 +356,7 @@ fn stops(events: &[SimEvent]) -> Vec<(Scope, StopReason, bool)> {
         .collect()
 }
 
-/// OAE's patch settings (the OAE pack's patch settings file, supplied by the owner
+/// OAE's patch settings (the OAE pack's patch settings file, supplied by the observer
 /// 2026-12-12): the view blurs above the blur speed; night visibility × 0.5.
 #[test]
 fn blur_speed_flags_the_view_and_night_visibility_shortens_sighting() {

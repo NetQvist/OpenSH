@@ -9,8 +9,8 @@
 use std::path::Path;
 
 use anyhow::Result;
-use opensh_app::hsie::{HSIE_INI, Hsie};
 use opensh_app::mod_options::Catalogue;
+use opensh_app::patch_settings::{PATCH_SETTINGS_FILE, PatchSettings};
 use opensh_app::profile::{self, GlobalTuning, Profile, ProfileSettings, Resolved, Source};
 use opensh_formats::controllers::{self, ControllerBody, Value};
 use opensh_formats::scene::Scene;
@@ -359,17 +359,6 @@ pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldR
     }
 }
 
-/// Whether `[TIME] NbPatrolsInFlotilla` / `NbMonthsInFlotilla` hold back a transfer:
-/// profile `[CAREER] TransferService` (missing: true, the data's keys applied).
-pub fn transfer_service(settings: &ProfileSettings) -> bool {
-    settings
-        .get_bool("CAREER", "TransferService")
-        .is_none_or(|r| {
-            log_value("TransferService", &r);
-            r.value
-        })
-}
-
 /// The profile section of OpenSH's compression rules the data cannot express (radio, fog,
 /// the minimum key, the contact dialog, fatigue).
 const RULES: &str = "COMPRESSION RULES";
@@ -459,11 +448,11 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         t.crew.knights_cross_boost = Some(r.value);
     }
     let global = GlobalTuning::find(vfs);
-    // The pack's `hsie.ini` (data) comes before the profile's stand-ins.
-    let hsie = Hsie::find(vfs);
-    let from_hsie = |v: f64| Resolved {
+    // The packs' patch settings file (data) comes before the profile's stand-ins.
+    let patch = PatchSettings::find(vfs);
+    let from_patch = |v: f64| Resolved {
         value: v,
-        source: Source::Data(HSIE_INI.to_string()),
+        source: Source::Data(PATCH_SETTINGS_FILE.to_string()),
     };
     // Depth-charge disturbance: the data's tuning file (off by its switch = no
     // disturbance), else the profile.
@@ -484,50 +473,50 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         log_value("HydrophoneDeafOnSnorkel", &r);
         t.hydrophone_deaf_on_snorkel = r.value;
     }
-    if let Some(r) = hsie
+    if let Some(r) = patch
         .as_ref()
         .and_then(|h| h.periscope_lower_speed_kn)
-        .map(from_hsie)
+        .map(from_patch)
         .or_else(|| settings.get_f64("SENSORS", "PeriscopeMaxSpeed"))
         .filter(|r| r.value > 0.0)
     {
         log_value("PeriscopeMaxSpeed", &r);
         t.periscope_max_speed = Some(r.value * KNOT);
     }
-    if let Some(r) = hsie
+    if let Some(r) = patch
         .as_ref()
         .and_then(|h| h.periscope_blur_speed_kn)
-        .map(from_hsie)
+        .map(from_patch)
         .or_else(|| settings.get_f64("SENSORS", "PeriscopeBlurSpeed"))
         .filter(|r| r.value > 0.0)
     {
         log_value("PeriscopeBlurSpeed", &r);
         t.periscope_blur_speed = Some(r.value * KNOT);
     }
-    if let Some(r) = hsie
+    if let Some(r) = patch
         .as_ref()
         .and_then(|h| h.night_visibility)
-        .map(from_hsie)
+        .map(from_patch)
         .or_else(|| settings.get_f64("SENSORS", "NightVisibility"))
         .filter(|r| r.value > 0.0)
     {
         log_value("NightVisibility", &r);
         t.night_visibility = r.value;
     }
-    if let Some(r) = hsie
+    if let Some(r) = patch
         .as_ref()
         .and_then(|h| h.repair_factor)
-        .map(from_hsie)
+        .map(from_patch)
         .or_else(|| settings.get_f64("REPAIR", "EquipmentFactor"))
         .filter(|r| r.value > 0.0)
     {
         log_value("EquipmentFactor", &r);
         t.equipment_repair_factor = r.value;
     }
-    if let Some(r) = hsie
+    if let Some(r) = patch
         .as_ref()
         .and_then(|h| h.collision_hull_factor)
-        .map(from_hsie)
+        .map(from_patch)
         .or_else(|| settings.get_f64("REPAIR", "BoatCollisionFactor"))
         .filter(|r| r.value > 0.0)
     {
@@ -561,7 +550,7 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
             rate: r.value,
         });
     }
-    if let Some(rows) = hsie.as_ref().and_then(Hsie::failure_periods) {
+    if let Some(rows) = patch.as_ref().and_then(PatchSettings::failure_periods) {
         let periods: Vec<FailurePeriod> = rows
             .iter()
             .map(|&(from, impact_dud, magnetic_failure)| FailurePeriod {
@@ -570,7 +559,7 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
                 magnetic_failure,
             })
             .collect();
-        log_value("FailurePeriods", &from_hsie(periods.len() as f64));
+        log_value("FailurePeriods", &from_patch(periods.len() as f64));
         t.torpedo.failure_periods = periods;
     } else if let Some(r) = settings.get_list("TORPEDOES", "FailurePeriods") {
         let periods = parse_failure_periods(&r.value);
@@ -598,10 +587,10 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         t.dive_waits_for_transfer = r.value;
     }
     let wind = settings.get_f64("TORPEDOES", "StormReloadWind");
-    let depth = hsie
+    let depth = patch
         .as_ref()
         .and_then(|h| h.storm_reload_depth)
-        .map(from_hsie)
+        .map(from_patch)
         .or_else(|| settings.get_f64("TORPEDOES", "StormReloadDepth"));
     if let (Some(w), Some(d)) = (wind, depth) {
         log_value("StormReloadWind", &w);
@@ -610,16 +599,16 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
             depth: d.value,
         });
     }
-    // Snorkel wind limits, diesel overload and bad-weather lengths: the pack's `hsie.ini`
+    // Snorkel wind limits, diesel overload and bad-weather lengths: the packs' patch settings file
     // (data) only; stock has none of them.
-    if let Some(h) = hsie.as_ref() {
+    if let Some(h) = patch.as_ref() {
         if let (Some(slow), Some(max)) = (h.snorkel_slow_wind, h.snorkel_max_wind) {
-            log_value("SnorkelSlowWind", &from_hsie(slow));
-            log_value("SnorkelMaxWind", &from_hsie(max));
+            log_value("SnorkelSlowWind", &from_patch(slow));
+            log_value("SnorkelMaxWind", &from_patch(max));
             t.snorkel_wind = Some(SnorkelWind { slow, max });
         }
         if let Some(d) = h.diesel_damage {
-            log_value("DieselDamageBase", &from_hsie(d.p0));
+            log_value("DieselDamageBase", &from_patch(d.p0));
             t.diesel_overload = Some(DieselOverload {
                 base: d.p0,
                 factor: d.factors,
@@ -628,8 +617,8 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
             });
         }
         if let (Some(fog), Some(storm)) = (h.max_fog_intervals, h.max_storm_intervals) {
-            log_value("MaxFogIntervals", &from_hsie(fog));
-            log_value("MaxStormIntervals", &from_hsie(storm));
+            log_value("MaxFogIntervals", &from_patch(fog));
+            log_value("MaxStormIntervals", &from_patch(storm));
             t.bad_weather = Some(BadWeatherLimit {
                 fog_intervals: fog.max(0.0).round() as u32,
                 storm_intervals: storm.max(0.0).round() as u32,
@@ -1047,7 +1036,7 @@ mod tests {
         assert_eq!(stock, Tuning::default());
         let oae = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Oae), &limits);
         // The repair factor, failure periods and storm reload depth come from the pack's
-        // `hsie.ini` (data; `real_profile_tuning`), not from the built-in profile.
+        // the patch settings file (data; `real_profile_tuning`), not from the built-in profile.
         assert!(oae.hydrophone_deaf_on_snorkel && oae.torpedo.wave_depth_failure);
         assert!(oae.dive_waits_for_transfer && !stock.dive_waits_for_transfer);
         assert_eq!(oae.silent_seepage.unwrap().depth, 100.0);
@@ -1087,7 +1076,7 @@ mod tests {
         );
         assert_eq!(reports(ProfileId::Stock).visibility_hidden_below, None);
         // The living world: stock has no orders, packs, kill reports, fog grounding or
-        // pack U-tanker rules (the owner, 2026-12-14); the packs as their documents say.
+        // pack U-tanker rules (the observer, 2026-12-14); the packs as their documents say.
         let world = |id| world_rules(&ProfileSettings::built_in(id));
         assert_eq!(
             world(ProfileId::Stock),
@@ -1102,8 +1091,6 @@ mod tests {
             (o.grounding_fog_level, g.grounding_fog_level),
             (None, Some(2))
         );
-        let service = |id| transfer_service(&ProfileSettings::built_in(id));
-        assert!(!service(ProfileId::Stock) && service(ProfileId::Oae) && service(ProfileId::Gwx));
         let unknown = load_tuning(
             &vfs,
             &ProfileSettings::built_in(ProfileId::Unknown),

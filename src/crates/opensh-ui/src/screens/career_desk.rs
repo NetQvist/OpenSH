@@ -190,6 +190,8 @@ pub enum Word {
     Str(u32, Vec<WordArg>),
     /// Plain text (a name, a number).
     Text(String),
+    /// The first line (before `||`) of a menu string: a card's title.
+    Title(u32),
 }
 
 /// An argument of a [`Word::Str`].
@@ -254,6 +256,7 @@ fn words_text(cx: &ScreenCtx<'_>, words: &[Word]) -> String {
         .iter()
         .map(|w| match w {
             Word::Text(t) => t.clone(),
+            Word::Title(s) => title(cx, *s),
             Word::Str(s, args) => {
                 let texts: Vec<Option<String>> = args
                     .iter()
@@ -393,10 +396,16 @@ fn set_named(cx: &mut ScreenCtx<'_>, name: &str, text: impl Into<String>) {
 }
 
 fn name_of(cx: &ScreenCtx<'_>, string: Option<u32>, name: &str) -> String {
-    match string {
-        Some(s) if !cx.string(s).is_empty() => cx.string(s),
+    match string.map(|s| title(cx, s)) {
+        Some(s) if !s.is_empty() => s,
         _ => name.to_string(),
     }
+}
+
+/// A menu string's first line (a card's title; the whole of a one-line string).
+fn title(cx: &ScreenCtx<'_>, string: u32) -> String {
+    let s = cx.string(string);
+    s.split("||").next().unwrap_or("").trim().to_string()
 }
 
 /// Tells the player why.

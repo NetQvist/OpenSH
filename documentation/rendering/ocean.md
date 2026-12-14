@@ -44,19 +44,27 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
 - <a id="upload"></a>**Upload** (`ocean/set.rs`, `pass/ocean/grids.rs`,
   `shaders/ocean_blend.wgsl`): the window's sea worker (`opensh-app/src/sea.rs`) prepares
   every grid set it evaluates into an `OceanSet` with the renderer's `OceanUploader` (its
-  device and texel format): the mips, the texels packed in the GPU's format and written to
-  a storage buffer of the set's own from the worker thread, the variance tables, the foam
+  device and texel format): the mips, the texels packed in the GPU's format and written
+  from the worker thread into a mapped upload buffer (below), the variance tables, the foam
   samples, a CPU copy of the heights, and the second moments of the slopes and heights,
   also mixed with the set before it (`E[a·b]`). A frame hands the renderer the two sets
   around the shown time and the weight (`set_ocean_blend`: only the statistics are worked
   out, in microseconds; the render thread copies no texels). When a frame draws the sea, a
+  new set's upload buffer is first copied into the set's own storage buffer on the GPU
+  (`OceanSet::record_upload`, once per set), then a
   compute pass blends the two sets' buffers into the sampled textures (storage-written,
   every mip level and cascade, one dispatch per level), unless the same blend is already
   there. A set's buffer lives as long as the set (the worker holds up to eight sets ahead,
   ≈ 8.4 MB each at 3 × 256² `Rgba32Float`); a dropped set's buffer goes back to the
-  renderer's pool (`SetPool`, up to four) and the next set is written into it through the
-  queue in 1 MiB pieces, so the sets made every frame or two allocate and free no GPU
-  memory (`rendering/frame-cost.md`; test: the end of `gpu_ocean_blend_matches_the_cpu_blend`). The box filter is linear, so the blend of
+  renderer's pool (`SetPool`, up to four) for the next set. The upload buffers
+  (`MAP_WRITE | COPY_SRC`) are a ring of their own (`Staging`): the worker takes a mapped
+  one of the set's size (or makes one mapped at creation), copies the packed texels in and
+  unmaps it; after the submission that copied from it the renderer maps it again
+  (`OceanPass::after_submit`, after each of its submissions), and it comes back to the
+  free list (up to six) once the GPU is done with it; a set dropped before it was shown
+  hands its upload buffer back the same way. So the sets made every frame or two
+  allocate and free no GPU memory and the queue holds no writes of theirs
+  (`rendering/frame-cost.md`; test: the end of `gpu_ocean_blend_matches_the_cpu_blend`). The box filter is linear, so the blend of
   the mips is the mip of the blend; the blend's variances follow exactly from the moments
   (`(1 − w)² E[a²] + 2w(1 − w) E[ab] + w² E[b²]`; sets not built one after the other: blended
   linearly), the foam threshold from the blended samples, the heights from the blended

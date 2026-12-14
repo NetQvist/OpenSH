@@ -81,7 +81,7 @@ impl Hud {
     }
 
     /// Opens "Bury dead crew?" (string 400) with Yes / No (strings 10, 11) in the layout's
-    /// message box over the HUD (the owner, 2026-12-13: the crew page asks it; surfaced
+    /// message box over the HUD (the observer, 2026-12-13: the crew page asks it; surfaced
     /// only, the simulation refusing submerged with string 405). Without the message box
     /// in the layout the order goes at once.
     pub(super) fn ask_bury(&mut self, ui: &Ui) {

@@ -1,9 +1,11 @@
 # Hunting escorts' speeds
 
-Source: the owner, 2026-12-13, from play on the stock game (reports, no screenshots or
-timings); one older third-party video's message log (weak). Confidence: Likely (reports).
+| | |
+|-|-|
+| **Status** | Likely (reports) |
+| **Provenance** | user observation (2026-12-13): the observer's reports from play on the stock game (no screenshots or timings); one older third-party video's message log (weak, ADR 0017); stock data. |
 
-## The owner's reports (2026-12-13)
+## The observer's reports (2026-12-13)
 
 - "I feel like destroyers don't increase their speed at all properly to hunt you." (about
   OpenSH: a hunting destroyer should speed up.)

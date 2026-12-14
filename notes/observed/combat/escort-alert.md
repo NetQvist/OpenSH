@@ -1,6 +1,9 @@
 # Escorts at a mission's start: no pinging until alerted
 
-Source: the owner, 2026-12-13, from play on the stock game (a report, no screenshots).
+| | |
+|-|-|
+| **Status** | Likely (one report) |
+| **Provenance** | user observation (2026-12-13): the observer's report from play on the stock game (no screenshots); stock data. |
 
 ## What the original does
 

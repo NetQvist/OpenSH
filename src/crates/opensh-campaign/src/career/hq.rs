@@ -20,7 +20,7 @@ const SINKING_LINES: [(f64, std::ops::RangeInclusive<u32>); 3] = [
     (10_000.0, 4845..=4846),
     (2_000.0, 4847..=4850),
 ];
-/// "Only sink hostile ships!" (a neutral or friendly ship sunk).
+/// The reprimand for a neutral or friendly ship sunk.
 pub const WRONG_SHIP: u32 = 4835;
 
 /// The categories reached by a patrol tonnage.
@@ -53,7 +53,7 @@ pub fn replies(
         let id = TONNAGE_LINES.start + to as u32 - 1;
         out.extend(texts.get(id));
     } else if let Some((_, ids)) = SINKING_LINES.iter().find(|(t, _)| tons > *t) {
-        let l = roll_line(texts, ids.clone(), seed, n, "");
+        let l = roll_line(texts, ids.clone(), seed, n);
         if !l.is_empty() {
             out.push(l);
         }
@@ -65,7 +65,7 @@ pub fn replies(
 /// acknowledgements (*data*: the block's comment).
 pub const ACKNOWLEDGEMENTS: std::ops::RangeInclusive<u32> = 4851..=4858;
 
-/// "Short-signal received. Expect next status- and weather- news in 24h." (both packs;
+/// Headquarters' acknowledgement of a weather report, with the next news in 24 h (both packs;
 /// stock has no such line): the acknowledgement that names the weather news.
 pub const WEATHER_ACK: u32 = 4853;
 
@@ -86,7 +86,7 @@ pub fn status_reply(texts: &WorldTexts, seed: u64, n: u64, tonnage: f64) -> Opti
     let line = if cat > 0 {
         texts.get(TONNAGE_LINES.start + cat as u32 - 1)
     } else {
-        Some(roll_line(texts, ACKNOWLEDGEMENTS, seed, n, "")).filter(|l| !l.is_empty())
+        Some(roll_line(texts, ACKNOWLEDGEMENTS, seed, n)).filter(|l| !l.is_empty())
     }?;
     Some(format!("BdU: {line}"))
 }
@@ -99,51 +99,43 @@ mod tests {
     #[test]
     fn status_reply_grades_the_patrol() {
         let t = WorldTexts::from_table(StringTable::parse(
-            b"[STRINGS]\r\n4838=Good results.\t; 20000- 40000t\r\n4840=Distinction.\r\n\
-              4851=Message received.\r\n",
+            b"[STRINGS]\r\n4838=Results noted (a).\t; 20000- 40000t\r\n4840=Results noted (b).\r\n\
+              4851=Noted.\r\n",
         ));
         assert_eq!(
             status_reply(&t, 1, 0, 25_000.0).as_deref(),
-            Some("BdU: Good results.")
+            Some("BdU: Results noted (a).")
         );
         assert_eq!(
             status_reply(&t, 1, 0, 65_000.0).as_deref(),
-            Some("BdU: Distinction.")
+            Some("BdU: Results noted (b).")
         );
-        assert_eq!(
-            status_reply(&t, 1, 0, 0.0).as_deref(),
-            Some("BdU: Message received.")
-        );
+        assert_eq!(status_reply(&t, 1, 0, 0.0).as_deref(), Some("BdU: Noted."));
         assert!(status_reply(&WorldTexts::default(), 1, 0, 50_000.0).is_none());
     }
 
     #[test]
     fn weather_reply_only_where_the_set_has_the_line() {
-        let t = WorldTexts::from_table(StringTable::parse(
-            b"[STRINGS]\r\n4853=Short-signal received.\r\n",
-        ));
-        assert_eq!(
-            weather_reply(&t).as_deref(),
-            Some("BdU: Short-signal received.")
-        );
+        let t = WorldTexts::from_table(StringTable::parse(b"[STRINGS]\r\n4853=Weather noted.\r\n"));
+        assert_eq!(weather_reply(&t).as_deref(), Some("BdU: Weather noted."));
         assert!(weather_reply(&WorldTexts::default()).is_none());
     }
 
     #[test]
     fn replies_follow_the_grades() {
         let t = WorldTexts::from_table(StringTable::parse(
-            b"[STRINGS]\r\n4835=Only hostile!\r\n4838=Very good results!\t; 20000- 40000t\r\n\
-              4843=Great work!\r\n4844=Bravo!\r\n",
+            b"[STRINGS]\r\n4835=Enemies only.\r\n4838=Results noted (c).\t; 20000- 40000t\r\n\
+              4843=Results noted (d).\r\n4844=Results noted (e).\r\n",
         ));
         assert_eq!(
             replies(&t, 1, 0, 9000.0, 15_000.0, 24_000.0, false),
-            vec!["BdU: Very good results!".to_string()]
+            vec!["BdU: Results noted (c).".to_string()]
         );
         assert_eq!(replies(&t, 1, 0, 16_000.0, 0.0, 16_000.0, false).len(), 1);
         assert!(replies(&t, 1, 0, 1_000.0, 0.0, 1_000.0, false).is_empty());
         assert_eq!(
             replies(&t, 1, 0, 1.0, 0.0, 1.0, true),
-            vec!["BdU: Only hostile!".to_string()]
+            vec!["BdU: Enemies only.".to_string()]
         );
         assert!(replies(&WorldTexts::default(), 1, 0, 30_000.0, 0.0, 30_000.0, false).is_empty());
     }

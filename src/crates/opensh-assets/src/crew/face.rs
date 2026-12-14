@@ -102,9 +102,9 @@ fn hash(mut x: u64) -> u64 {
 }
 
 /// Morale (fraction of the maximum) below which a calm face looks scared (*guess*; the
-/// owner, 2026-12-13: faces show morale).
+/// observer, 2026-12-13: faces show morale).
 pub const LOW_MORALE: f32 = 0.35;
-/// Fatigue (fraction of the maximum) from which the eyelids hang (*guess*; the owner,
+/// Fatigue (fraction of the maximum) from which the eyelids hang (*guess*; the observer,
 /// 2026-12-13: faces show fatigue).
 pub const TIRED_FROM: f32 = 0.3;
 /// How far the lids hang at full fatigue (0 open .. 1 closed; *guess*).

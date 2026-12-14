@@ -45,7 +45,7 @@ impl GameAudio {
                 self.play_cue(&cue, None);
             }
         }
-        // Hull creaks: inside the hull, submerged, at 1× only (the owner, 2026-12-12: heard
+        // Hull creaks: inside the hull, submerged, at 1× only (the observer, 2026-12-12: heard
         // only from inside); the stress is the keel depth's share of the class's
         // `MaxDepth`, shrunk with the hull as the crush depth shrinks (crush depth /
         // `CRUSH_ONSET`; the scheduler's reference depth is 1).

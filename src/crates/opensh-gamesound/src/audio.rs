@@ -46,14 +46,15 @@ mod music;
 use ambience::Ambience;
 use boat::BoatSounds;
 use crew::CrewVoices;
-pub use crew::{speech_index, speech_index_of};
+pub use crew::{speech_folder, speech_index, speech_index_of};
 use cues::CueRouter;
 use headphones::HeadphoneVoices;
 pub use headphones::Headphones;
 use loops::LoopVoices;
 use music::{MusicState, load_music};
 
-/// The speech folders by voice language: English, German (`Cfg/Localization.cfg`).
+/// The speech folders by voice language, English and German, for a set without
+/// `Cfg/Localization.cfg` `[Speech]` (`0=`, `1=`; read by [`speech_folder`]).
 const SPEECH_FOLDERS: [&str; 2] = ["data/Sound/Speech_En", "data/Sound/Speech"];
 /// An alarm (depth charges, damage) keeps the officers pressed for this long (sim seconds).
 const PRESSED_SECONDS: f64 = 60.0;
@@ -173,8 +174,8 @@ pub struct AudioFrame<'a> {
     pub time: f64,
 }
 
-/// The lifeboats' loop in the packs' sound table (linked by the lifeboat library's sound
-/// file; stock has no lifeboats).
+/// The lifeboats' loop in the packs' sound table when the lifeboat library's sound file
+/// (`LifeBoat&Debris.dsd`, which links it) cannot be read (stock has no lifeboats).
 pub const LIFEBOAT_SOUND: &str = "Particles.P33_#LifeBoat1";
 
 /// Offline rendering state.

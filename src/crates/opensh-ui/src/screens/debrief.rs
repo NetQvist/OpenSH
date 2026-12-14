@@ -18,7 +18,7 @@
 //! running. The game opens the page when the boat is lost, and the main menu's EXIT GAME
 //! opens it over a running mission (`FrontEndData::mission_summary`). Leaving at sea through
 //! the pause menu's Exit Patrol ends on it too ([`Debrief::left`]), under the headline of
-//! the way out ([`Leaving`]: "U-Boat abandoning mission." 546, or "U-Boat surrenders." 568
+//! the way out ([`Leaving`]: the abandoning headline 546, or the surrender headline 568
 //! while the enemy has the boat detected).
 //!
 //! The same page is the dock prompt of a career patrol ([`Debrief::dock_prompt`]): docked
@@ -58,18 +58,18 @@ pub mod strings {
     pub const VALUES: u32 = 583;
     /// "Abandon mission?" (the question on leaving a mission at sea).
     pub const ABANDON_QUESTION: u32 = 102;
-    /// "You will abandon mission." (the warning when no enemy has the boat detected).
+    /// The abandon warning (when no enemy has the boat detected).
     pub const ABANDON_WARNING: u32 = 545;
-    /// "U-Boat abandoning mission." (the debriefing's headline then).
+    /// The abandoning headline (the debriefing's then).
     pub const ABANDONING: u32 = 546;
-    /// Stock: "You will surrender your U-Boat." (the warning when the enemy has the boat
+    /// Stock: the surrender warning (when the enemy has the boat
     /// detected; the packs reuse the id for their scuttling line).
     pub const SURRENDER_WARNING: u32 = 566;
-    /// "U-Boat surrenders." (the debriefing's headline then; all sets).
+    /// The surrender headline (the debriefing's then; all sets).
     pub const SURRENDERS: u32 = 568;
 }
 
-/// How the player left a mission at sea through the in-game menu (the owner's account of
+/// How the player left a mission at sea through the in-game menu (the observer's account of
 /// the original): abandoning it, or, while an enemy has the boat detected, surrendering
 /// the boat. Nothing else follows; the mission ends on the debriefing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,7 +151,7 @@ pub struct DebriefModel {
     /// Crew at the start and the end: (healthy, wounded, dead).
     pub crew: [(u32, u32, u32); 2],
     /// The player left at sea from the in-game menu: the outcome line is the headline
-    /// ("U-Boat abandoning mission." or "U-Boat surrenders.").
+    /// (the abandoning or the surrender headline).
     pub left: Option<Leaving>,
 }
 

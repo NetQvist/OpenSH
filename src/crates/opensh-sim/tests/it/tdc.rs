@@ -40,6 +40,7 @@ fn fit() -> SubmarineFit {
         fore_reload_seconds: 600.0,
         aft_reload_seconds: 600.0,
         transfer_seconds: 396.0,
+        eject_seconds: opensh_sim::weapons::EJECT_SECONDS,
         salvos: vec![SalvoPreset::new(&[0, 2, 1, 3]), SalvoPreset::new(&[0, 3])],
         slots: Default::default(),
     }
@@ -456,7 +457,7 @@ fn salvo_fires_at_the_interval_and_fans_over_the_spread() {
     assert!(fired(&again).is_empty());
 }
 
-/// The owner, 2026-12-13: a salvo from shut tubes opens their doors together, fires the
+/// The observer, 2026-12-13: a salvo from shut tubes opens their doors together, fires the
 /// first once they are open and the others at the salvo interval; each door then shuts.
 #[test]
 fn a_salvo_from_shut_tubes_waits_for_the_doors_then_fires_at_the_interval() {
@@ -513,4 +514,48 @@ fn a_salvo_from_shut_tubes_waits_for_the_doors_then_fires_at_the_interval() {
         step(&mut state, &[], &mut events);
     }
     assert!(state.weapons.doors(boat)[..3].iter().all(|&d| d == 0.0));
+}
+
+#[test]
+fn the_depth_dial_starts_at_the_carried_torpedoes_depth() {
+    // A set whose torpedo class runs at 6 m by default starts the dial there; a boat
+    // without torpedoes keeps the fallback.
+    let mut state = SimState::new(9);
+    let mut f = fit();
+    f.kinds = vec![UnitClass {
+        params: ClassParams::Torpedo(TorpedoParams {
+            speeds: vec![(30.0 * KNOT, 5000.0)],
+            default_depth: 6.0,
+            ..TorpedoParams::default()
+        }),
+        ..torpedo_class()
+    }];
+    let boat_class = state.add_class(UnitClass {
+        name: "TestBoat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(SubmarineParams::default()),
+    });
+    let bare_class = state.add_class(UnitClass {
+        name: "Bare".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(SubmarineParams::default()),
+    });
+    state.weapons.register_fit("TestBoat", f);
+    let spawn = |s: &mut SimState, class, name: &str| {
+        s.spawn(
+            name,
+            UnitKind::Submarine,
+            Side::Axis,
+            class,
+            false,
+            Body::default(),
+        )
+    };
+    let boat = spawn(&mut state, boat_class, "boat");
+    let bare = spawn(&mut state, bare_class, "bare");
+    assert_eq!(state.tdc.get(boat).unwrap().depth, 6.0);
+    assert_eq!(
+        state.tdc.get(bare).unwrap().depth,
+        opensh_sim::tdc::DEFAULT_DEPTH
+    );
 }

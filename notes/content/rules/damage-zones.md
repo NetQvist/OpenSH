@@ -73,7 +73,7 @@ effect 150 at the box (OpenSH's scale), a stock merchant's keel breaks when hit 
 boxes (11 of 13 stock classes with keel boxes amidships) and an OAE or GWX C2's does not
 (strain 0.38, 0.22). That one torpedo amidships broke a stock C2 in two was observed by an
 agent playing the original stock game (2026-12-12, `notes/observed/combat/sinking.md`); the packs'
-behaviour is not observed, but matches the owner's input (the owner, 2026-12-12, from play:
+behaviour is not observed, but matches the observer's input (the observer, 2026-12-12, from play:
 in the packs one torpedo amidships rarely breaks a medium merchant; a magnetic shot under
 the keel or exploding cargo does). OpenSH reads a keel zone's `HitPoints` as a pool that hits
 use up (Likely), so a cargo explosion inside the hull adds to a torpedo's strain: a pack C2
@@ -108,10 +108,10 @@ sections per set (`opensh-sim::damage::equipment::compartment_zones`).
 The boat's hull as a whole: the `ColisionableObject` on the root node of the class `.zon`
 (read 2026-12-12; Type VIIC): stock `ArmorLevel` 25, `Hit_Points` 250, `CrashDepth` 346;
 OAE 10, 500, 350; GWX 10, 500, 371. `[Global Params] Armor Level Factor` is 4 in all three
-sets. The owner (2026-12-12): light rounds do nothing to the hull. A first reading held the
+sets. The observer (2026-12-12): light rounds do nothing to the hull. A first reading held the
 round's damage effect against the armour level × the factor (stock VIIC 100, the packs'
 40); but no stock round short of the 14- and 15-inch has an effect of 100 (the 8-inch
-coastal twin 30–50), and the owner (2026-12-13) reports that stock shore batteries do hurt
+coastal twin 30–50), and the observer (2026-12-13) reports that stock shore batteries do hurt
 the hull (a handful of heavy hits about 0.9, as in the packs). The zone table calls the
 armour level "compared with the projectile's penetration", and every `AmmoDamageInfo`
 carries one (`AP`, the third value): stock 20 mm 9, 8.8 cm and 3-inch 22, 4-inch and
@@ -141,7 +141,7 @@ the deck gun, snorkel (VII/IX) and external storage; `Flak` (44) the flak guns.
 
 The equipment-zone ids are linked to the equipment-slot indexes of the upgrade tables in
 `Basic.cfg` (`<zone id>=<slot index>` lines, `boats.md`), so damaging a zone damages the
-matching repairable system; `TimeRecovery` there was read as its repair-time class (Confirmed link, mechanism Likely). OpenSH does not use it for the time: the owner (2026-12-12) gives one pace for every repair (`documentation/simulation/damage.md`, "Damage control").
+matching repairable system; `TimeRecovery` there was read as its repair-time class (Confirmed link, mechanism Likely). OpenSH does not use it for the time: the observer (2026-12-12) gives one pace for every repair (`documentation/simulation/damage.md`, "Damage control").
 
 ## Cross-links
 - `.zon` files: `Boxes[]/Type` = the zone id of this list (`notes/formats/zon.md`, 4104/4104 stock boxes); zone ids
@@ -174,5 +174,5 @@ Boat equipment (slots, repair classes) and the damage page's data: `damage-page.
 - Exact semantics of `Critic Flotation` and `Critical Chance` for sinking.
 - Whether `Crash Depth` applies to unit collapse when sinking. It does not set the boat's
   crush depth: the `Crash Depth` keys belong to surface ships' flooding zones and do not
-  apply to the boat's compartments (the owner, 2026-12-13; `notes/observed/combat/hazards.md`).
+  apply to the boat's compartments (the observer, 2026-12-13; `notes/observed/combat/hazards.md`).
 - Role of the sections without list ids (`SRRadio` ...) and of zone names without sections.

@@ -205,8 +205,8 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
                 .take(MAX_CONTACTS)
                 .map(|c| {
                     let class = match c.class {
-                        ContactClass::Warship => m.text(id::WARSHIP, "Warship"),
-                        ContactClass::Merchant => m.text(id::MERCHANT, "Merchant"),
+                        ContactClass::Warship => m.text(id::WARSHIP),
+                        ContactClass::Merchant => m.text(id::MERCHANT),
                     };
                     format!(
                         "{class} {:03.0} {} {}",

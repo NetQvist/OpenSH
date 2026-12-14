@@ -172,7 +172,7 @@ pub struct PatrolTracker {
     /// flotilla moves is sent home to the new base. Empty: the orders' base.
     pub bases: Vec<Base>,
     /// The orders' base before the flotilla moved (its departure point): coming home there
-    /// ends the patrol too (the owner, 2026-12-14: the player may return to the old or
+    /// ends the patrol too (the observer, 2026-12-14: the player may return to the old or
     /// the new base).
     pub old_base: Option<(f64, f64)>,
     last: Option<CampaignTime>,
@@ -211,7 +211,7 @@ impl PatrolTracker {
     /// Sends the boat home to the flotilla's base at `now` when it is another one than the
     /// orders' base (the flotilla moved while the boat was at sea): the orders' base and
     /// departure point change; the old base still ends the patrol. No message of our own:
-    /// the campaign's radio messages announce new bases (the owner, 2026-12-14: no personal
+    /// the campaign's radio messages announce new bases (the observer, 2026-12-14: no personal
     /// "flotilla moved" message; the player may return to the old or the new base).
     fn follow_base(&mut self, now: CampaignTime, out: &mut Vec<PatrolEvent>) {
         let ym = year_month_of(now);
@@ -274,7 +274,7 @@ impl PatrolTracker {
                 self.station_done = Some(now);
                 self.phase = PatrolPhase::Returning;
                 let text = format!(
-                    "Patrol of grid {} complete. Return to {}.",
+                    "Patrol of {} done; head for {}.",
                     self.orders.grid, self.orders.base_name
                 );
                 self.radio_log.push((now, text.clone()));
@@ -341,7 +341,7 @@ pub struct PatrolRecord {
     pub hull: f64,
 }
 
-/// The renown of a patrol, item by item (the owner, 2026-12-13: sunk tonnage, warship
+/// The renown of a patrol, item by item (the observer, 2026-12-13: sunk tonnage, warship
 /// bonuses, orders carried out, losses with their deductions, from the data's rules).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct RenownAccount {

@@ -119,7 +119,7 @@ with the manual (green = fairly safe); it never changed colour in these shots an
 is shown.
 - Observed by an agent playing the original stock game (2026-12-12, `orders`): about 30 s
   after ahead flank, with destroyers near, it turned from green to orange, then red; it was
-  red-brown while a merchant was firing on the boat (`navmap` `c2`). The owner's shots of
+  red-brown while a merchant was firing on the boat (`navmap` `c2`). The observer's shots of
   2026-12-13 show it green at 17 kt flank with nothing near. (our note) So it warns of being
   detected by an enemy in reach, not of the boat's own noise; the layout names its levels by
   minutes to detection (`3 min - highest` .. `1000 min - lowest`, data).

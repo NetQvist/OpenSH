@@ -77,7 +77,7 @@ impl EventLog {
                 alarm: *crash,
             }),
             // A drop on a loaded tube just springs back (observed by an agent playing the
-            // original stock game, 2026-12-12); other refusals: "Transfer not possible!".
+            // original stock game, 2026-12-12); other refusals: string 721.
             SimEventKind::TorpedoMoveRefused { unit, reason }
                 if player(*unit) && *reason != opensh_sim::weapons::TransferRefusal::Occupied =>
             {
@@ -239,7 +239,7 @@ impl EventLog {
                 unit, compartment, ..
             } if player(*unit) => one(Report::FloodingIn(*compartment)),
             // The boat struck the sea floor hard enough to damage her (`opensh_sim::seabed`):
-            // "We're taking damage" after the hull line, as in the original; a gentle touch
+            // the taking-damage line after the hull line, as in the original; a gentle touch
             // says nothing (observed by an agent playing the original stock game,
             // 2026-12-12, `notes/observed/handling/sea-floor.md`).
             SimEventKind::SeabedContact {
@@ -317,52 +317,53 @@ impl EventLog {
     }
 
     /// The log lines of a mission script's event (`documentation/game/patrols.md`, "Debriefing"):
-    /// a mission message is the radio man's "Radio Message Received" (string 4191, the
+    /// a mission message is the radio man's received-message line (string 4191, the
     /// observed line) followed by its text, also from the radio man (*ours*); an objective
     /// shown is "Mission objectives: <name>" (2719), one completed or failed
     /// "<name> - Complete|Failed" (580, 581, as the debriefing lists it); the mission
-    /// accomplished is "Primary Objectives Completed" (4215), failed "Mission failed" (no
-    /// data string). Objective and status lines carry no officer.
+    /// accomplished is string 4215, failed OpenSH's own line (no data string). Objective
+    /// and status lines carry no officer.
     pub fn mission_lines(&self, event: &SimEvent) -> Vec<String> {
         use opensh_sim::mission::script::{MissionStatus, ObjectiveStatus};
         let m = &self.messages;
         match &event.kind {
-            SimEventKind::MissionMessage { text, .. } => vec![
-                format!(
-                    "RA: {}",
-                    m.text(id::RADIO_MESSAGE_RECEIVED, "Radio Message Received")
-                ),
-                format!("RA: {}", text.trim()),
-            ],
+            SimEventKind::MissionMessage { text, .. } => {
+                let received = m.text(id::RADIO_MESSAGE_RECEIVED);
+                let mut lines = Vec::new();
+                if !received.is_empty() {
+                    lines.push(format!("RA: {received}"));
+                }
+                lines.push(format!("RA: {}", text.trim()));
+                lines
+            }
             SimEventKind::ObjectiveChanged {
                 name,
                 status,
                 shown: true,
                 ..
             } => {
-                let state = |i: u32, fallback: &'static str| {
-                    m.text(id::OBJECTIVE_STATES + i, fallback)
-                        .trim()
-                        .to_string()
-                };
+                let state = |i: u32| m.text(id::OBJECTIVE_STATES + i).trim().to_string();
                 vec![match status {
-                    ObjectiveStatus::Incomplete => format!(
-                        "{}: {name}",
-                        m.text(id::MISSION_OBJECTIVES, "Mission objectives").trim()
-                    ),
-                    ObjectiveStatus::Complete => format!("{name} - {}", state(1, "Complete")),
-                    ObjectiveStatus::Failed => format!("{name} - {}", state(2, "Failed")),
+                    ObjectiveStatus::Incomplete => {
+                        format!("{}: {name}", m.text(id::MISSION_OBJECTIVES).trim())
+                    }
+                    ObjectiveStatus::Complete => format!("{name} - {}", state(1)),
+                    ObjectiveStatus::Failed => format!("{name} - {}", state(2)),
                 }]
             }
-            SimEventKind::MissionStatusChanged { status } => match status {
-                MissionStatus::Accomplished => vec![
-                    m.text(id::PRIMARY_COMPLETED, "Primary Objectives Completed")
-                        .trim()
-                        .to_string(),
-                ],
-                MissionStatus::Failed => vec!["Mission failed".to_string()],
-                MissionStatus::InProgress | MissionStatus::BoatLost => Vec::new(),
-            },
+            SimEventKind::MissionStatusChanged { status } => {
+                let line = match status {
+                    MissionStatus::Accomplished => m.text(id::PRIMARY_COMPLETED),
+                    MissionStatus::Failed => m.text(crate::messages::own::MISSION_FAILED),
+                    MissionStatus::InProgress | MissionStatus::BoatLost => "",
+                };
+                let line = line.trim();
+                if line.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![line.to_string()]
+                }
+            }
             _ => Vec::new(),
         }
     }

@@ -106,16 +106,18 @@ pub const BURN_DAMAGE: f64 = 20.0;
 pub const OIL_RADIUS_SHARE: f64 = 0.4;
 /// Spreading speed of burning oil (m/s). *Guess.*
 pub const OIL_SPREAD: f64 = 0.3;
-/// Seconds a patch of burning oil burns from the spill until it is out. *Data*: the
-/// particle library's `#Burnning_oil` generator runs once (`RunMode` 0) for `LifeTime`
-/// 110 s in all three sets (its flame and smoke parts 90 s in stock). Fits the observed
-/// broken C2, whose oil still burned on the sea after her sections had gone
-/// (`notes/observed/combat/sinking.md`).
+/// Seconds a patch of burning oil burns from the spill until it is out, for a set without
+/// the value. *Data*: the particle library's `#Burnning_oil` generator runs once
+/// (`RunMode` 0) for `LifeTime` 110 s in all three sets (its flame and smoke parts 90 s in
+/// stock); the executable reads it at load and hands it over
+/// ([`FireState::set_oil_life`]). Fits the observed broken C2, whose oil still burned on
+/// the sea after her sections had gone (`notes/observed/combat/sinking.md`).
 pub const OIL_LIFE: f64 = 110.0;
 /// Seconds burning oil takes to die down at the end of [`OIL_LIFE`] (flames shrink, the
 /// smoke thins). *Our choice.*
 pub const OIL_FADE: f64 = 30.0;
-/// Seconds burning oil burns at full intensity before it dies down over [`OIL_FADE`].
+/// Seconds burning oil burns at full intensity before it dies down over [`OIL_FADE`]
+/// (with [`OIL_LIFE`]; each patch carries its own, [`BurningOil::burn`]).
 pub const OIL_BURN: f64 = OIL_LIFE - OIL_FADE;
 /// Hull damage to a surfaced boat inside burning oil of intensity 1 (charge units per
 /// second; a VIIC's hull holds about 1100). *Guess*: a boat that stays in the fire is
@@ -178,6 +180,9 @@ pub struct BurningOil {
     pub intensity: f64,
     /// When it was spilled.
     pub since: Tick,
+    /// Seconds it burns at full intensity before it dies down over [`OIL_FADE`] (the
+    /// data's oil life less the fade, [`FireState::oil_burn`]).
+    pub burn: f64,
     max_radius: f64,
 }
 
@@ -229,9 +234,30 @@ pub struct FireState {
     /// `Zones.cfg` (set by [`equip`]; the stock constants without data).
     pub table: Option<Arc<ZoneTable>>,
     classes: BTreeMap<String, Arc<Vec<BurnZone>>>,
+    /// Seconds burning oil lasts (the particle library's `#Burnning_oil` `LifeTime`,
+    /// handed over by the executable; [`OIL_LIFE`] when `None`). Not saved: set at load.
+    oil_life: Option<f64>,
 }
 
 impl FireState {
+    /// Sets how long burning oil lasts from its spill (seconds; the data's burning-oil
+    /// life, read by the executable at load). Non-finite or negative values are ignored.
+    pub fn set_oil_life(&mut self, seconds: f64) {
+        if seconds.is_finite() && seconds >= 0.0 {
+            self.oil_life = Some(seconds);
+        }
+    }
+
+    /// Seconds burning oil lasts from its spill.
+    pub fn oil_life(&self) -> f64 {
+        self.oil_life.unwrap_or(OIL_LIFE)
+    }
+
+    /// Seconds a new patch of burning oil burns at full intensity.
+    pub fn oil_burn(&self) -> f64 {
+        (self.oil_life() - OIL_FADE).max(0.0)
+    }
+
     /// Adds the row of a new unit: the fallback zones of its class until [`equip`].
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
         let zones = self
@@ -316,6 +342,7 @@ impl FireState {
             radius: 5.0_f64.min(max_radius),
             intensity: 1.0,
             since,
+            burn: self.oil_burn(),
             max_radius,
         });
     }
@@ -854,6 +881,7 @@ fn spill(state: &mut SimState, id: UnitId, at: DVec3) {
         radius: 5.0,
         intensity: 1.0,
         since: state.tick,
+        burn: state.fire.oil_burn(),
         max_radius: reach,
     });
     tracing::debug!(unit = id.0, "burning oil on the sea");
@@ -1044,10 +1072,10 @@ fn oil_update(state: &mut SimState) {
     state.fire.oil.retain_mut(|o| {
         let age = (tick.0 - o.since.0) as f64 * DT;
         o.radius = (o.radius + OIL_SPREAD * DT).min(o.max_radius);
-        o.intensity = if age <= OIL_BURN {
+        o.intensity = if age <= o.burn {
             1.0
         } else {
-            (1.0 - (age - OIL_BURN) / OIL_FADE).max(0.0)
+            (1.0 - (age - o.burn) / OIL_FADE).max(0.0)
         };
         o.intensity > 0.0
     });

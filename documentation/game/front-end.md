@@ -63,7 +63,7 @@ game, all on one renderer and one sound output.
   and replaces is logged. Nothing in a data root or mod folder is written. The GWX data
   set in `assets/` holds no optional-mod folders and no selector data (the pack's options
   selector is a program; its documented switches are executable-patch settings, which
-  `hsie.ini` covers), so there the page lists the catalogue as not installed. Real-data
+  the patch settings file covers), so there the page lists the catalogue as not installed. Real-data
   tests: `opensh-app` `real_mod_options` (the GWX list; one per group; a chosen option's
   file overrides the data, with mod folders made in the temporary folder).
 - **Loading screen** (`loading.rs`): the layout has no loading page. The picture is the

@@ -228,6 +228,7 @@ impl Renderer {
         );
         if result.is_ok() {
             self.ctx.queue.submit([encoder.finish()]);
+            self.ocean.after_submit();
             s.stats = Some(self.stats);
             // The interface shows the new picture.
             self.ui.touch();

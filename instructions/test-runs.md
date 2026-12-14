@@ -44,7 +44,7 @@ Area names are the test-name prefix after `real_` (`tdc`, `map`, `breakup`, `she
   coordinator: once a day, at a **milestone** (`documentation-workflow.md`, milestone review)
   and when the user asks. A commit needs the lighter gate in the table (unit + gpu tests of
   the whole workspace and the real-data groups of the areas it touches); anything the daily
-  full run finds is fixed in a follow-up commit. The owner's priority (2026-12-13): less time
+  full run finds is fixed in a follow-up commit. The observer's priority (2026-12-13): less time
   testing, more time writing code.
 - **Stress/perf tests:** minimal during development; run them when a performance-relevant part
   is finished, at milestones, or when investigating a regression.

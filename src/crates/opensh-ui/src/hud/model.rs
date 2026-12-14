@@ -616,7 +616,7 @@ pub struct HudModel {
     /// stations-column buttons are disabled (the layout's disabled look, not clickable).
     pub unavailable: Vec<Station>,
     /// Officers off their posts: their portrait buttons show the layout's disabled
-    /// picture (a silhouette) and their orders do not open (the owner, 2026-12-13,
+    /// picture (a silhouette) and their orders do not open (the observer, 2026-12-13,
     /// screenshot).
     pub officers_away: Vec<Officer>,
 }
@@ -893,7 +893,7 @@ pub enum PageCommand {
     /// Hydrophone notepad: plot the bearing with its type on the map (`Accept`).
     HydrophoneAccept,
     /// Crew page: a compartment's title was double-clicked: man it from the quarters
-    /// ([`CompartmentModel::name`]; the owner, 2026-12-13, screenshots).
+    /// ([`CompartmentModel::name`]; the observer, 2026-12-13, screenshots).
     ManStation(String),
 }
 

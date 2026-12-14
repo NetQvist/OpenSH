@@ -192,7 +192,7 @@ const PALE_BAND: f32 = 0.5;
 
 /// Share of the pale band left where the path curls by `curl` rad/m: a turn's band shows
 /// (observed: the old arcs of a hard turn lie as broad pale bands), a straight run's
-/// fades soon after the white (the owner's screenshots, 2026-12-13: at flank the white
+/// fades soon after the white (the observer's screenshots, 2026-12-13: at flank the white
 /// trail fades into the sea within two hull lengths). The turn spreads the stirred water
 /// sideways (the after body sweeps across), a straight run leaves it in a narrow lane.
 /// *Guess* for the curvatures: full from a 300 m turn radius.
@@ -922,7 +922,7 @@ fn hull_wash(
 /// 1.5–2 s); most fall back to the sea sooner.
 const BURST_LIFE: f32 = 2.0;
 /// Rise of the sea at the stem above the hull's mean waterline (m) at which the bow
-/// starts throwing spray, and where the burst is full. *Guess*, fitted to the owner's
+/// starts throwing spray, and where the burst is full. *Guess*, fitted to the observer's
 /// screenshots (2026-12-13): bursts as the bow meets a crest in a light to moderate sea.
 const BURST_RISE: (f32, f32) = (0.0, 0.4);
 /// Speed (m/s) at which the water climbs the stem (the hull's speed times the slope of the
@@ -980,7 +980,7 @@ impl SeaTrack {
     }
 }
 
-/// Bursts of spray at the stem as the bow slams into a wave crest (observed: the owner,
+/// Bursts of spray at the stem as the bow slams into a wave crest (observed: the observer,
 /// 2026-12-13, screenshots at flank in a light to moderate sea: white spray thrown up
 /// round the stem, wider than the hull, 2 to 4 m above the deck, drifting back, briefly).
 /// The water is thrown up and outward as a fast sheet breaking into streaks of droplets:
@@ -989,7 +989,7 @@ impl SeaTrack {
 /// white cores and fine droplet edges ([`SpriteLayer::Droplets`]); it falls back under
 /// gravity within about 1–2 s and ends where it meets the sea; a thin veil of mist fades
 /// within a second. No round puffs (a cloud of soft round puffs read as cotton balls over
-/// the casing, the owner on our build). The data gives each boat bow spray generators
+/// the casing, the observer on our build). The data gives each boat bow spray generators
 /// that emit only while the stem is within a height window of the sea
 /// (`FastGenHeightControl`, `notes/formats/val.md`). Stateless: each particle is gated by
 /// the slam where the stem was when it was thrown, read from the sea now (a crest moves

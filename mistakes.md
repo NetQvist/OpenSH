@@ -35,7 +35,7 @@ has the history. With no open entries, the section just says _None._
   switched clips and turned when the eye came near or looked at them, their eyes followed
   it, everyone in a tilted room shifted when the eye or the free camera moved, and the
   bridge watch and an unshown room's men froze while not drawn; the first fix advanced
-  every room's crew every frame, which the owner ruled wasteful (no animating rooms the
+  every room's crew every frame, which the observer ruled wasteful (no animating rooms the
   player is not in).
 - Cause: camera state fed crew state: the graphs' `Camera on` was set from where the eye
   looked and the eyes aimed at it; the room tilted about the eye, so the crew's place

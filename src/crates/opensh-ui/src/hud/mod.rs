@@ -239,7 +239,7 @@ pub struct Hud {
 }
 
 /// How long the station title stays up after a change of station (seconds). Observed in
-/// the owner's screenshots of the original stock game (2026-12-11, `notes/observed/ui/hud.md`):
+/// the observer's screenshots of the original stock game (2026-12-11, `notes/observed/ui/hud.md`):
 /// the title is there on the first shot after each switch and gone 3 to 5 s later, on every
 /// station; OpenSH takes 4 s and hides it at once (a fade was not seen; open). It shares
 /// the top-left corner with the launched-torpedo icons and the mods' chart tabs.

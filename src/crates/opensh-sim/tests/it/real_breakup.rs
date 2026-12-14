@@ -306,7 +306,7 @@ const UNDER_KEEL: f64 = TORPEDO * UNDER_KEEL_FACTOR;
 
 /// Break statistics per data set: one torpedo on contact amidships (4 m down at the side)
 /// against one detonating 1.5 m under the keel amidships (the magnetic pistol), on every
-/// merchant class with keel boxes. Owner input (the owner, 2026-12-12, from play): in the
+/// merchant class with keel boxes. Observer input (the observer, 2026-12-12, from play): in the
 /// mod packs one contact hit amidships rarely breaks a medium merchant; breaking her back
 /// mostly comes from a magnetic shot under the keel or a cargo explosion; stock breaks
 /// far more often.
@@ -510,7 +510,7 @@ fn real_breakup_c2_contact_cargo_magnetic() {
 }
 
 /// A pack C2 hit once amidships on contact (freight): she lists and settles over many
-/// minutes (owner input, 2026-12-12, from play: lists, settles, goes down slowly, often
+/// minutes (observer input, 2026-12-12, from play: lists, settles, goes down slowly, often
 /// over many minutes, sometimes needing a second torpedo). The timeline is printed.
 #[test]
 #[ignore]

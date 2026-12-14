@@ -20,7 +20,7 @@
 //! canvas edge (within 1 % of the canvas size, or beyond it) is anchored to that edge, and
 //! every other piece moves with the centred canvas. A group nested in a piece that reaches
 //! an edge its piece does not reach gets that edge on that axis (the other axis follows its
-//! piece). Fitted to the owner's side-by-side screenshot with GWX (2026-12-12) at about
+//! piece). Fitted to the observer's side-by-side screenshot with GWX (2026-12-12) at about
 //! 2576 px wide: the bottom strip (log, dials, time box) and the station title sit at the
 //! centred canvas's offset, the stations column at the left edge, and the chart tabs
 //! nested in the log group and the chronometer at the right edge.

@@ -50,13 +50,13 @@ pub const LOGIC_STEP_SECONDS: f64 = 90.0;
 /// Most sessions run in one update after a long jump in time (older ones are skipped).
 pub const MAX_SESSIONS_PER_UPDATE: i64 = 200;
 /// The coverage term is the share of the best striker's radius left over the target to
-/// this power. *Ours*, fitted to the owner's estimates from play (2026-12-14, stock: the
+/// this power. *Ours*, fitted to the observer's estimates from play (2026-12-14, stock: the
 /// Bay of Biscay 0–2 aircraft a day in 1939–41, about 3–6 in 1943; the mid-Atlantic
 /// almost none in 1940–42; the Channel, the approaches to Britain and Gibraltar busy from
 /// the start): `tests/it/real_campaign.rs`, `real_campaign_air_by_place_and_year`.
 pub const COVERAGE_POWER: i32 = 2;
 /// Minutes from an air session's launch decision to the aircraft leaving its base, least
-/// and most (rolled). *Ours*, fitted to the owner's estimate from play (2026-12-14, stock):
+/// and most (rolled). *Ours*, fitted to the observer's estimate from play (2026-12-14, stock):
 /// aircraft arrive about 20–60 minutes after a trigger plus their flight time.
 pub const TAKEOFF_DELAY_MIN: (f64, f64) = (15.0, 45.0);
 
@@ -606,7 +606,7 @@ pub struct AirPatrols {
     /// `[CAMPAIGN WORLD] GroundingFogLevel`; GWX 2, from its manual, mod-pack
     /// documentation, clean-room rewrite, `gwx/kc-manual`: "aircraft do not fly from
     /// airbases in medium fog"; `None` in stock and OAE: the data has no fog term and the
-    /// owner (2026-12-14) knows none: in fog aircraft fly but often do not find the boat).
+    /// observer (2026-12-14) knows none: in fog aircraft fly but often do not find the boat).
     pub grounding_fog_level: Option<i64>,
     /// Where the player's last contact report placed the enemy: the friendly bases' sessions
     /// search there while the friendly side's increase lasts (not saved).
@@ -654,7 +654,7 @@ impl AirPatrols {
 
     /// The player sent a contact report of ships at `at`: the friendly side's strike
     /// probability rises, and while it stands the friendly bases' sessions send aircraft
-    /// there (the owner, 2026-12-14: a contact report brings friendly aircraft; their
+    /// there (the observer, 2026-12-14: a contact report brings friendly aircraft; their
     /// attack on ships is the simulation's, which has none yet).
     pub fn contact_report_sent(&mut self, cover: &AirCover, player_side: i64, at: WorldPos) {
         if let Some(v) = self.increase.get_mut(player_side.clamp(0, 2) as usize) {

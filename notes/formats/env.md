@@ -141,7 +141,7 @@ altitude keys vs 3 weather types do not map 1:1). OAE's textures are fully popul
   how fog/light/waves affect detection, not the colours.
 
 ## Relation to the observed rendering (`notes/observed/presentation/exterior-rendering.md`)
-Observations here are the owner's screenshots of the original (2026-12-11).
+Observations here are the observer's screenshots of the original (2026-12-11).
 - Water "dark blue-green/teal, desaturated" matches `WaterLightColor` 26,39,44 / `WaterDarkColor`
   10,23,23 (stock Atl, high sun) and lighter fog toward the horizon (`FogColor` 208,226,239 at 90
   deg, 166,176,187 at 45/15 deg): consistent with the observed pale grey-blue haze (our note).
@@ -163,13 +163,13 @@ at wind 0, 4, 8, 15 m/s; stock `FresnelCoef` 5, 5, 5, 6 and `ReflIntensity` 0.9,
 15 m/s). The bands' `Scale` (X / Y / Z) and the `SeaFoam` keys per set, with the sea
 seen at those winds: `../observed/presentation/sea-state.md`.
 
-Our reading (Likely, fitted to the owner's screenshots of the original, 2026-12-11,
+Our reading (Likely, fitted to the observer's screenshots of the original, 2026-12-11,
 `notes/observed/presentation/environment.md`, and to the wake and station views observed by an agent
 playing the original stock game, 2026-12-12, `notes/observed/presentation/wake.md`, `notes/observed/ui/stations.md`; not confirmed): the sea's reflectance rises from `ReflBias` straight down to
 the band's `ReflIntensity` at grazing angles with `EnvData.FresnelCoef` as the exponent of
 `(1 − cos θ)`. With the band's `FresnelCoef` (5) as the exponent the sea at a few hundred
 metres came out much brighter than observed; its meaning is Unknown. Steep views of the
-sea in the owner's screenshots (36,55,61 at noon) match `WaterLightColor` (38,57,68 at 45–90°), so the water
+sea in the observer's screenshots (36,55,61 at noon) match `WaterLightColor` (38,57,68 at 45–90°), so the water
 colours are display colours of the water body.
 
 Stock Atlantic, weather 0, `WaterLightColor`/`WaterDarkColor`/`FogColor`: 90° and 45°
@@ -201,7 +201,7 @@ as model units of about 10 m (`notes/content/world/world.md`) the start/end give
 the camera to about 180 m, and `UnderwaterObjectsRelativeZMax` 0.018 of a 10 km far
 distance is also 180 m; read as 1/m the density 0.0121 gives the same order (half the
 contrast gone at 57 m, 1 % left at 380 m). OpenSH uses the density as a grey extinction in
-1/m. The owner's side-by-side screenshot of the original stock game (2026-12-12, academy
+1/m. The observer's side-by-side screenshot of the original stock game (2026-12-12, academy
 navigation course, 16:50 in June, camera under water beside the surfaced boat) shows the far
 water at 15,24,29: the hue of `UnderwaterFogColor` 50,84,103 at about 0.3 of its
 brightness, the whole hull and the floor 10–20 m below the keel clearly visible.

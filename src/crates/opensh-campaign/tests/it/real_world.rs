@@ -201,7 +201,7 @@ fn real_world_land_defences() {
         );
         assert!(fired > 0, "{label}: the battery did not fire");
         // At night 1.5 km off an Allied searchlight, on the sea side: the site sees her
-        // (the night silhouette) and its light burns on her (the owner, 2026-12-13).
+        // (the night silhouette) and its light burns on her (the observer, 2026-12-13).
         let light = state
             .land
             .sites
@@ -273,8 +273,8 @@ fn real_world_land_defences() {
 /// Four days at each of four places and dates (west of Biscay in 1939, the western
 /// approaches in 1941, the North Atlantic convoy routes in 1942 and 1943): the contact
 /// reports the boat hears (by whom), the friendly boats near, the intercept orders and their
-/// packs. The data's contact sizes name the reports, single ships included (the owner,
-/// 2026-12-14); no orders or packs in stock (the profile's `[CAMPAIGN WORLD]`, the owner);
+/// packs. The data's contact sizes name the reports, single ships included (the observer,
+/// 2026-12-14); no orders or packs in stock (the profile's `[CAMPAIGN WORLD]`, the observer);
 /// in the packs no pack boats in 1939 and the pack's attack only in the dark (mod-pack
 /// documentation).
 #[test]
@@ -475,7 +475,7 @@ fn real_world_tanker_supply() {
     });
 }
 
-/// Stock's U-tanker rule on a real Type VIIC of 1942 (the owner, 2026-12-14): fuel full,
+/// Stock's U-tanker rule on a real Type VIIC of 1942 (the observer, 2026-12-14): fuel full,
 /// the deck and flak guns stocked as at the start, no repairs.
 #[test]
 #[ignore]

@@ -139,9 +139,9 @@ pub enum AttackAction {
     /// (the data's `WP_Identify_target`).
     IdentifyTarget,
     /// Open (true) or close the selected tube's door (`Q` / `W`): the weapons officer's
-    /// report (observed: "Opening tube 1!"). Only a loaded tube opens (the owner,
-    /// 2026-12-13): an empty tube gets "Tube N empty, sir!", one being reloaded "Tube N
-    /// loading, sir!" (the data's texts, `en_menu.txt` 648 and 649). A shot from a shut
+    /// report (observed; string 4528). Only a loaded tube opens (the observer,
+    /// 2026-12-13): an empty or reloading tube gets the weapons officer's tube state line
+    /// instead (the data's strings 648 and 649, [`AttackUi::messages`]). A shot from a shut
     /// tube opens it first by itself (the data's `auto_open`).
     TubeDoor(bool),
     /// Show (`Some(true)`), hide or toggle (`None`) the weapons screen (`I`).
@@ -354,6 +354,8 @@ pub struct AttackUi {
     pub torpedo_card: Option<u8>,
     /// The last lock request (used until the snapshot shows the lock).
     target: Option<UnitId>,
+    /// The data's message text, for the weapons officer's tube lines.
+    pub messages: opensh_gamesound::messages::Messages,
 }
 
 fn aob_text(aob: f64) -> String {
@@ -366,11 +368,31 @@ fn range_text(m: f64) -> String {
 }
 
 impl AttackUi {
-    /// With a recognition manual.
-    pub fn new(book: RecognitionBook) -> Self {
+    /// With a recognition manual and the set's message lines.
+    pub fn new(book: RecognitionBook, messages: opensh_gamesound::messages::Messages) -> Self {
         Self {
             book,
+            messages,
             ..Self::default()
+        }
+    }
+
+    /// The weapons officer's door line for tube `n` (from 1): the set's opening or
+    /// closing line, empty where the set has none (stock has no closing line).
+    fn tube_door_line(&self, open: bool, n: u8) -> String {
+        use opensh_gamesound::messages::id;
+        let line = self.messages.line(
+            if open {
+                id::OPENING_TUBE
+            } else {
+                id::CLOSING_TUBE
+            },
+            &[&n.to_string()],
+        );
+        if line.is_empty() {
+            line
+        } else {
+            format!("WE: {line}")
         }
     }
 
@@ -563,7 +585,8 @@ impl AttackUi {
                                 v.loaded.is_some() && v.reload_seconds <= 0.0 && v.door < 1.0
                             })
                         })
-                        .map(|t| format!("WE: Opening tube {}!", t + 1))
+                        .map(|t| self.tube_door_line(true, t + 1))
+                        .filter(|l| !l.is_empty())
                         .collect();
                     if !too_deep && !lines.is_empty() && !out.commands.is_empty() {
                         out.message = Some(lines.remove(0));
@@ -572,7 +595,7 @@ impl AttackUi {
                 }
             }
             AttackAction::TubeDoor(open) => {
-                // Every tube of the salvo selection at once, each with its line (the owner,
+                // Every tube of the salvo selection at once, each with its line (the observer,
                 // 2026-12-13, screenshots); the doors move in the simulation
                 // (`weapons::DOOR_SECONDS`) and the model's doors follow them. Below the
                 // launch depth the simulation refuses an opening and says so itself.
@@ -589,13 +612,15 @@ impl AttackUi {
                     // Only a loaded tube opens (the simulation ignores the order otherwise).
                     let view = player.tubes.get(usize::from(tube));
                     let refusal = view.filter(|_| open).and_then(|v| {
-                        if v.reload_seconds > 0.0 {
-                            Some(format!("WE: Tube {n} loading, sir!"))
+                        use opensh_gamesound::speech::{Report, TubeState};
+                        let state = if v.reload_seconds > 0.0 {
+                            TubeState::Loading
                         } else if v.loaded.is_none() {
-                            Some(format!("WE: Tube {n} empty, sir!"))
+                            TubeState::Empty
                         } else {
-                            None
-                        }
+                            return None;
+                        };
+                        Some(Report::TubeStatus { tube, state }.text(&self.messages))
                     });
                     if let Some(line) = refusal {
                         lines.push(line);
@@ -604,11 +629,10 @@ impl AttackUi {
                     out.commands.push(Command::Weapons(
                         opensh_sim::weapons::WeaponsCommand::TubeDoor { tube, open },
                     ));
-                    lines.push(if open {
-                        format!("WE: Opening tube {n}!")
-                    } else {
-                        format!("WE: Closing tube {n}!")
-                    });
+                    let line = self.tube_door_line(open, n);
+                    if !line.is_empty() {
+                        lines.push(line);
+                    }
                 }
                 if !refused && !lines.is_empty() {
                     out.message = Some(lines.remove(0));

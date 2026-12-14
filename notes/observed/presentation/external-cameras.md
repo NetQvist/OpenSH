@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | The owner's account, from play of the original; values fitted by OpenSH are marked |
-| **Provenance** | The owner, 2026-12-13 (stock data, a Type VIIC at the surface; figures as reported), with the owner's request of the same day for the left drag and Home / End (below). Replaces the F12 row of `../ui/stations.md` where they differ. |
+| **Status** | The observer's account, from play of the original; values fitted by OpenSH are marked |
+| **Provenance** | The observer, 2026-12-13 (stock data, a Type VIIC at the surface; figures as reported), with the observer's request of the same day for the left drag and Home / End (below). Replaces the F12 row of `../ui/stations.md` where they differ. |
 
 ## The free camera (F12)
 - F12 alone gives the free camera, labelled EXTERNAL VIEW at the top left (menu string 3701).
@@ -11,7 +11,7 @@
   casing running down to the bottom of the view and the stem about 10-15° below the horizon
   (measured on the first frame); it holds its place in the water: the boat drove off at
   flank and left it behind. Our first start, 3 m above the sea, showed the inside of the
-  hull in a seaway (the owner, 2026-12-13).
+  hull in a seaway (the observer, 2026-12-13).
 - **Up arrow** moves forward and accelerates with the time held, faster than proportionally:
   0.2 s still over the fore deck; 0.6 s just short of the stem; 0.7 s about a boat's width
   ahead of the bow (the stem about 30-35 m ahead of the start).
@@ -20,9 +20,9 @@
   fell short. Right presumably the other way.
 - **End** lowers in steps, about one per 0.1 s of key: the first near the water, the second at
   the waterline, the third under it (under water the view is blue-grey). **Home** raises.
-  The owner asked (2026-12-13) that OpenSH move the height smoothly at the same average rate
+  The observer asked (2026-12-13) that OpenSH move the height smoothly at the same average rate
   (1.5 m per 0.1 s held) instead of in steps.
-- A left-button drag tilts the view up and down. The owner asked (2026-12-13) that holding the
+- A left-button drag tilts the view up and down. The observer asked (2026-12-13) that holding the
   left button turn the free camera left / right and tilt it up / down with the mouse, not
   inverted (mouse left turns left, mouse up looks up).
 - The arrows move the camera **the way it faces**, not along the boat: after a half turn Up
@@ -48,8 +48,8 @@ Fitted to the account: start 5 m ahead of the reference point and 3 m above the 
 distance `78 t^2` (acceleration 156 m/s^2: 3, 28 and 38 m at 0.2, 0.6, 0.7 s; back 0.25 s is
 about 5 m, the tower), capped at 150 m/s (*our choice*); turn 55 deg/s (0.96 rad/s: 180 deg in
 3.3 s, 150 deg in 2.75 s); End / Home move the height smoothly at 15 m/s, the account's average
-rate of 1.5 m per 0.1 s held (the owner's request, 2026-12-13; the original steps through
-3, 1.5, 0 and -1.5 m); a held left drag turns and tilts the free camera, not inverted (the owner's request,
+rate of 1.5 m per 0.1 s held (the observer's request, 2026-12-13; the original steps through
+3, 1.5, 0 and -1.5 m); a held left drag turns and tilts the free camera, not inverted (the observer's request,
 2026-12-13); ship camera
 45 deg in about 150 px of drag, Home 30 m/s (*our choice* of speed), 90 m off the starboard
 beam and 0.15 rad up at the start (observed side; distance and angle *our choice*), comma

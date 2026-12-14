@@ -18,7 +18,7 @@ Extensible mast part: `type` (0,1,3,5), `max_height` (0..5.5), `ext_time` (8.3, 
 
 208 bodies.
 
-Meaning (Confirmed by the targets and the owner's figures, 2026-12-12): the controller sits in
+Meaning (Confirmed by the targets and the observer's figures, 2026-12-12): the controller sits in
 a conning tower's `.sim` (`Objects/Turm…`; the XXI in its own `.sim`) on the tower's mast
 nodes. `type` 0 = the attack periscope (the aft `…periscop B…` tube, mount point `cfg#O02`),
 1 = the observation periscope (the forward `F` tube, `cfg#O03`), 3 = radar and aerial masts

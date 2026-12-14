@@ -510,7 +510,7 @@ impl Row {
         (hole.min(damage) / cap).clamp(0.0, 1.0)
     }
 
-    /// Inflow through compartment `c`'s hole, the same at any depth (m³/s; the owner,
+    /// Inflow through compartment `c`'s hole, the same at any depth (m³/s; the observer,
     /// 2026-12-13, the original's rule): none until the holed share passes the zone's
     /// `Critic Flotation`, nor into a compartment of `Flotability` 0; then the
     /// compartment fills at the holed share × its volume / `FloodingTime`. A destroyed
@@ -527,7 +527,7 @@ impl Row {
         self.capacity[c] * share / zone.flooding_time.max(1.0)
     }
 
-    /// All sea water coming into compartment `c` (m³/s): its hole's at any depth (the owner,
+    /// All sea water coming into compartment `c` (m³/s): its hole's at any depth (the observer,
     /// 2026-12-13: flooding does not get faster with depth), leaks and breaches at pressure
     /// factor `pf` ([`repair::pressure_factor`] of the keel depth).
     pub(crate) fn sea_inflow(&self, c: usize, pf: f64) -> f64 {

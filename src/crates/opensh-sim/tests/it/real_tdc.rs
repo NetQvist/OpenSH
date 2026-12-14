@@ -323,6 +323,7 @@ fn shooting_range(class: UnitClass, off_square: f64) -> (SimState, UnitId) {
             fore_reload_seconds: 600.0,
             aft_reload_seconds: 600.0,
             transfer_seconds: 600.0,
+            eject_seconds: opensh_sim::weapons::EJECT_SECONDS,
             salvos: Vec::new(),
             slots: Default::default(),
         },
@@ -424,7 +425,7 @@ fn failures(
     failed
 }
 
-/// The dated failure model (`weapons::reliability`, the owner's description, 2026-12-12):
+/// The dated failure model (`weapons::reliability`, the observer's description, 2026-12-12):
 /// two periods split at 1943-07-01; the impact pistol fails 1/100 within 40° of square,
 /// 1/3 (early) or 1/20 (late) between 40° and 70°, always beyond (bounces); a circular run
 /// (1/200) misses as well. Cases: (date, degrees off square, `DudTorpedoes`, lowest and

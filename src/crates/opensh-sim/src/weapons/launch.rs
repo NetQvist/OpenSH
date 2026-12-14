@@ -145,7 +145,7 @@ pub(crate) fn too_deep_to_launch(state: &SimState, unit: UnitId) -> bool {
 }
 
 /// The refusal of a shot or a door order below the launch depth: "Too deep to launch
-/// torpedoes, sir!" (the owner, 2026-12-13, screenshot).
+/// torpedoes, sir!" (the observer, 2026-12-13, screenshot).
 pub(super) fn refuse_too_deep(state: &SimState, unit: UnitId, events: &mut Vec<SimEvent>) {
     events.push(SimEvent {
         tick: state.tick,
@@ -157,7 +157,7 @@ pub(super) fn refuse_too_deep(state: &SimState, unit: UnitId, events: &mut Vec<S
 }
 
 /// Orders a tube's outer door open or shut ([`Door`]); only a loaded tube opens (an empty
-/// tube or one being reloaded or unloaded stays shut: the owner, 2026-12-13), and below
+/// tube or one being reloaded or unloaded stays shut: the observer, 2026-12-13), and below
 /// the launch depth an open order is refused ([`refuse_too_deep`]).
 pub(crate) fn order_door(
     state: &mut SimState,
@@ -215,7 +215,7 @@ pub struct Shot {
 }
 
 /// Launches a torpedo: if the tube is loaded and the boat is shallow enough (else the
-/// refusal "Too deep to launch torpedoes, sir!", [`refuse_too_deep`]) and its door is open,
+/// refusal, string 4527, [`refuse_too_deep`]) and its door is open,
 /// spawns a torpedo unit, decides its failures ([`launch_faults`]), emits
 /// [`SimEventKind::TorpedoFired`] and returns it; the door then shuts after
 /// [`EJECT_SECONDS`]. With the door not fully open the shot is kept on the tube, the door
@@ -260,6 +260,7 @@ pub fn fire(
     };
     let (speed, range) = params.setting(speed_setting)?;
     let stern = t.stern;
+    let eject = launcher.eject_seconds;
     let door = &mut launcher.tubes[tube as usize].door;
     if !door.is_open() {
         // The door opens first; the shot waits for it (`flight::tick_launchers`).
@@ -270,7 +271,7 @@ pub fn fire(
     }
     // The torpedo leaves; the door stays open while it does, then shuts.
     door.open = false;
-    door.hold = EJECT_SECONDS;
+    door.hold = eject;
     door.shot = None;
     launcher.tubes[tube as usize].loaded = None;
     if launcher.auto_loading {

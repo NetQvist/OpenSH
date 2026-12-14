@@ -1,6 +1,6 @@
 //! Hull creaks by depth. The data has four unreferenced one-shot files `Creaks_Level1..4`
 //! (the table's `Interior.Playlist.DepthCranks` is a placeholder). Which depth plays which
-//! level follows the owner, 2026-12-12 (stock Type VIIC, `MaxDepth` 300 m): faint creaks
+//! level follows the observer, 2026-12-12 (stock Type VIIC, `MaxDepth` 300 m): faint creaks
 //! from about 10 m, about every 30 s; louder past 100 m, again past 150 m, worst past
 //! 200 m; heard only inside the boat. The depths are kept as shares of the class's
 //! `MaxDepth` so other classes and data sets scale; the faster creaking deeper and the
@@ -18,9 +18,9 @@ pub struct CreakConfig {
     /// healthy hull; the game shrinks it with the hull as the sim's crush depth shrinks.
     pub reference_depth: f32,
     /// Stress (see [`HullCreaks::stress`]) at which level 1, 2, 3 and 4 begin: 10, 100,
-    /// 150 and 200 m of a 300 m `MaxDepth` (the owner, 2026-12-12).
+    /// 150 and 200 m of a 300 m `MaxDepth` (the observer, 2026-12-12).
     pub thresholds: [f32; 4],
-    /// Seconds between creaks at the lowest level (average; the owner: about 30 s).
+    /// Seconds between creaks at the lowest level (average; the observer: about 30 s).
     pub slow_interval: f32,
     /// Seconds between creaks at [`CreakConfig::fast_at`] and deeper (average; guess).
     pub fast_interval: f32,
@@ -32,7 +32,7 @@ pub struct CreakConfig {
     /// Stress added at full hull damage (default 0: the game scales the reference depth).
     pub damage_weight: f32,
     /// Stress added per m/s of descent (dive rate), capped at 3 m/s; ascent adds nothing
-    /// (default 0: the owner's schedule is by depth only).
+    /// (default 0: the observer's schedule is by depth only).
     pub dive_rate_weight: f32,
 }
 

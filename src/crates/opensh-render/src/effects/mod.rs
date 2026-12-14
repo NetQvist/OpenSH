@@ -250,6 +250,72 @@ pub enum SmokeKind {
     Fire,
 }
 
+/// How a column of water thrown up by a hit looks ([`crate::Renderer::set_splash_look`]):
+/// read from the data's particle library by the caller; [`Default`] holds the values of
+/// all three sets' libraries (`documentation/rendering/effects/particles.md`, "Water
+/// column").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SplashLook {
+    /// Seconds the white flash at the foot of a torpedo's column lasts: the life of the
+    /// library's splash bitmaps (`$Splash_water`, `BitmapParticles[0].Life`, 0.8 s).
+    pub flash_life: f32,
+    /// Albedo (linear RGB) of a column's spray: the hue of the library's torpedo explosion
+    /// spray (`$torp_great_explosion`, its first colour key, 226, 233, 233 in sRGB) as
+    /// bright as fresh foam ([`SplashLook::spray_albedo_of`]).
+    pub spray_albedo: Vec3,
+}
+
+impl SplashLook {
+    /// Brightest channel of the spray's albedo: as bright as fresh foam. *Our fit*: the
+    /// observed column read pure white in daylight.
+    pub const SPRAY_BRIGHTNESS: f32 = 0.93;
+
+    /// The spray albedo of an sRGB hue: its linear colour scaled so that its brightest
+    /// channel is [`Self::SPRAY_BRIGHTNESS`] (black: white).
+    pub fn spray_albedo_of(srgb: [u8; 3]) -> Vec3 {
+        let linear = Vec3::from_array(srgb.map(|c| {
+            let c = f32::from(c) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        }));
+        let max = linear.max_element();
+        if max > 0.0 {
+            linear / max * Self::SPRAY_BRIGHTNESS
+        } else {
+            Vec3::splat(Self::SPRAY_BRIGHTNESS)
+        }
+    }
+
+    /// Clamped to usable values (non-finite fields take the default's).
+    pub fn sanitized(self) -> Self {
+        let d = Self::default();
+        Self {
+            flash_life: if self.flash_life.is_finite() {
+                self.flash_life.clamp(0.05, 10.0)
+            } else {
+                d.flash_life
+            },
+            spray_albedo: if self.spray_albedo.is_finite() {
+                self.spray_albedo.clamp(Vec3::ZERO, Vec3::ONE)
+            } else {
+                d.spray_albedo
+            },
+        }
+    }
+}
+
+impl Default for SplashLook {
+    fn default() -> Self {
+        Self {
+            flash_life: 0.8,
+            spray_albedo: Self::spray_albedo_of([226, 233, 233]),
+        }
+    }
+}
+
 /// Most keys of a [`FunnelSmokeLook`] curve.
 pub const FUNNEL_CURVE_KEYS: usize = 8;
 
@@ -436,6 +502,8 @@ pub(crate) struct EffectsState {
     pub smoke: Vec<SmokeEmitter>,
     /// How funnel smoke looks (kept across frames; [`crate::Renderer::set_funnel_smoke`]).
     pub funnel: FunnelSmokeLook,
+    /// How water columns look (kept across frames; [`crate::Renderer::set_splash_look`]).
+    pub splash: SplashLook,
 }
 
 /// A [`Wake`] with its trail copied.
@@ -570,6 +638,29 @@ pub(crate) fn rand3(a: u32, b: u32, c: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splash_look_is_the_datas_spray_hue_as_bright_as_foam() {
+        let l = SplashLook::default();
+        assert_eq!(l.flash_life, 0.8);
+        // The data's 226, 233, 233: green and blue at the foam's brightness, red a little
+        // under (the value once held as a constant, 0.87, to its rounding).
+        let a = l.spray_albedo;
+        assert_eq!((a.y, a.z), (0.93, 0.93));
+        assert!((a.x - 0.87).abs() < 0.005, "{a}");
+        assert_eq!(SplashLook::spray_albedo_of([0, 0, 0]), Vec3::splat(0.93));
+        let bad = SplashLook {
+            flash_life: f32::NAN,
+            spray_albedo: Vec3::new(2.0, f32::INFINITY, 0.5),
+        }
+        .sanitized();
+        assert_eq!(bad, l);
+        let long = SplashLook {
+            flash_life: 99.0,
+            ..l
+        };
+        assert_eq!(long.sanitized().flash_life, 10.0);
+    }
 
     #[test]
     fn funnel_look_curves_interpolate_and_sanitize() {

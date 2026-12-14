@@ -32,7 +32,8 @@ four times a second:
 
 `--perf-log <file.csv>` writes one row per window frame (also with the overlay hidden),
 times in ms and memory in MB: `time_s, frame_ms, cpu_ms`, one `<stage>_ms` column per
-stage, `gpu_wait_ms, encode_ms, present_ms`, `gpu_<pass>_ms` per pass and `gpu_total_ms`
+stage, `gpu_wait_ms, encode_ms, present_ms, submit_ms` (`submit_ms`: the `queue.submit`
+part of `present_ms`), `gpu_<pass>_ms` per pass and `gpu_total_ms`
 (empty without timestamp queries), `draw_calls, instances, triangles, shadow_draw_calls,
 ui_draw_calls, particles`, `sim_tick_ms, sim_ticks_per_s, sim_snapshot_ms` (per panel
 interval), `compression, effective, paused`, `private_mb, gpu_allocated_mb,

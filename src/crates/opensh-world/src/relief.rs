@@ -25,7 +25,7 @@
 //! fjords hold exactly 46 (no bathymetry), next to channels whose bytes fall to the 30s
 //! (`bfd.md`, "Sea floor"). The floor there is [`sea_floor_f`]: [`SEA_FILL`] below the
 //! byte's depth (confidence **Likely** that 46 under the sea is a fill, **Low** for its
-//! depth, fitted to the owner's side-by-side screenshot of the original stock game,
+//! depth, fitted to the observer's side-by-side screenshot of the original stock game,
 //! 2026-12-12).
 //!
 //! Everything that needs a height goes through [`metres`] / [`metres_f`] (land, and the

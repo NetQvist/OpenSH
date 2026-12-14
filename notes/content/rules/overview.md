@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed for table contents; Likely for most semantics; see each note |
-| **Provenance** | All global tuning/rule cfg files of `assets/{stock,oae,gwx}/data` (`Cfg/`, `Zones.cfg`, `Env/Env.cfg`) parsed and cross-checked against each other, `Menu/en_menu.txt`, `Roster/English.cfg`, the `.mis` files, `notes/manual/` and `notes/observed/` (the owner's screenshots of the original, 2026-12-11). No outside documentation. |
+| **Provenance** | All global tuning/rule cfg files of `assets/{stock,oae,gwx}/data` (`Cfg/`, `Zones.cfg`, `Env/Env.cfg`) parsed and cross-checked against each other, `Menu/en_menu.txt`, `Roster/English.cfg`, the `.mis` files, `notes/manual/` and `notes/observed/` (the observer's screenshots of the original, 2026-12-11). No outside documentation. |
 | **Files** | see the index |
 
 ## Index
@@ -22,10 +22,10 @@
 | `misc.md` | voice messages, ace scoreboard, localisation, environment sea types, OAE tuning file |
 
 ## Headline findings
-- Realism 29 % in the UI (observed in the owner's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`) is exactly the "Normal" preset; weights of the 17 options sum to 100.
+- Realism 29 % in the UI (observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`) is exactly the "Normal" preset; weights of the 17 options sum to 100.
 - `Basic.cfg` zone-id to slot-index lines tie boat equipment to `Zones.cfg`; string ids 1260-1305 are
   equipment names in `en_menu.txt`; `Category` strings equal the 2D damage-screen compartment names.
-- Conning tower IIA/1, starting renown 500, departure point observed in the owner's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`, `notes/observed/ui/loading-screens.md`) (8 deg 09' E, 53 deg 33' N, heading 66) and
+- Conning tower IIA/1, starting renown 500, departure point observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`, `notes/observed/ui/loading-screens.md`) (8 deg 09' E, 53 deg 33' N, heading 66) and
   the first patrol grid AN47 are all reproduced by the data.
 - The manual's flotilla x year start-boat table disagrees with the stock data in nine cells
   (`flotillas.md`); the manual's "6-9 = back slow/1/3/standard/emergency" is wrong, the data and

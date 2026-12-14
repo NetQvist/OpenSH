@@ -35,7 +35,7 @@ Every note and every documented field carries one of:
 - **Search the data before any guess.** Many values sit in the data: weapon and sensor
   records, the sim, zones and main config blocks, unit cfg/sim/zon/dat files, mission and
   campaign files. Look for each value in all three sets (stock, OAE, GWX) and name the
-  record it came from; a guess only when none has it (the owner, 2026-12-13: "a lot of the
+  record it came from; a guess only when none has it (the observer, 2026-12-13: "a lot of the
   values are there"; mine damage, flak open-fire distances, fire waits and armour levels
   were all guessed once while the data held them).
 - Observations by an agent playing the original stock game are the reference for timings and

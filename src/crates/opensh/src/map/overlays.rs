@@ -348,11 +348,11 @@ impl MapState {
         let font = self.art.pencil.as_ref().or(self.art.font.as_ref());
         let th = chart_text_height(font, ts);
         let km = {
-            let t = self.messages.text(menu_id::KM, "KM");
+            let t = self.messages.text(menu_id::KM);
             t.split(';').next().unwrap_or(t).trim().to_string()
         };
         let na = {
-            let t = self.messages.text(menu_id::NOT_AVAILABLE, "N/A");
+            let t = self.messages.text(menu_id::NOT_AVAILABLE);
             t.split(';').next().unwrap_or(t).trim().to_string()
         };
         let mut from = self.own.map(|o| o.pos);

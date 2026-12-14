@@ -35,7 +35,7 @@ different seed, wind direction mapping or cascade set makes the hulls ride invis
 
 | Key | Stock / OAE / GWX | Reading in OpenSH |
 |-----|-------------------|-------------------|
-| `Waves amplitude` | 0.5 / 0.7 / 0.5, [0,1] | Loaded, not applied (*our choice*, ADR 0015 amended). Read as a gain on the hull response it halved heave, pitch and roll, so the hulls no longer rode the drawn waves (the owner: "the boat does not seem to be affected by huge waves that much"). Its meaning in the original is Unknown; it may belong to the original's own drawn sea, which ours does not use. |
+| `Waves amplitude` | 0.5 / 0.7 / 0.5, [0,1] | Loaded, not applied (*our choice*, ADR 0015 amended). Read as a gain on the hull response it halved heave, pitch and roll, so the hulls no longer rode the drawn waves (the observer: "the boat does not seem to be affected by huge waves that much"). Its meaning in the original is Unknown; it may belong to the original's own drawn sea, which ours does not use. |
 | `Waves attenuation` | 0.03 / 0.06 / 0.03, >= 0 | The smallest decay rate with depth (1/m): a hull's motion × `exp(−max(a, k_p)·d)` of the reference-point depth (≈ 1 afloat; an awash boat a little less). *Assumption:* the file gives no unit and the note leaves depth or speed open; 0.03 /m is the wavenumber `k = 2π/λ` of a 210 m wave, the longest waves of the strongest mission wind, whose orbital motion decays exactly as `exp(−k·d)`; a speed reading has no physical counterpart. |
 
 **Hull response** (`HullResponse::for_ship`, per class at spawn). From the data: cfg
@@ -80,7 +80,7 @@ sample (dead reckoning 0.25 s ahead) and interpolated linearly in between, so th
 never late. Pitch ±20° and roll ±40° at most. The long hull's stations average out waves
 shorter than itself: the C2 pitches about 0.4 times as much as the VIIC.
 
-**Submerged and awash** (`WaveSea::mode_submarine`, `waves::Ride`; the owner, 2026-12-13:
+**Submerged and awash** (`WaveSea::mode_submarine`, `waves::Ride`; the observer, 2026-12-13:
 the wave motion matters on the surface, submerged the boat is not affected by the waves).
 A floating hull follows the surface through its waterplane; a dived boat has none and does
 not move with the waves at all: no heave, pitch or roll at periscope depth or deeper, so no

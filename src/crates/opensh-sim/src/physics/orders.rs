@@ -4,7 +4,7 @@
 //! orders show on the order indicators at once (the ordered telegraph, course, depth and
 //! rudder: `PhysicsState::helm`, `PhysicsState::ordered_rudder`) and go to the crew, who
 //! repeat them back at once (`SimEventKind::OrderAcknowledged` in the tick the order arrives:
-//! the owner's runs on the stock game at 1×, default realism, Type VIIC, 2026-12-12, every
+//! the observer's runs on the stock game at 1×, default realism, Type VIIC, 2026-12-12, every
 //! order acknowledged at once in the log) but set the machinery going only after a delay
 //! (`ACK_*`), slower with a thin or tired crew at the station (`crew::efficiency`); until
 //! then the answering telegraph needle and the machinery follow the previous order
@@ -29,10 +29,10 @@ use crate::crew::System;
 use crate::state::UnitId;
 
 /// Delay of a helm order (course or rudder) before the rudder moves, at a normal crew (s).
-/// The owner's runs on the stock game at 1×, default realism, Type VIIC, 2026-12-12
+/// The observer's runs on the stock game at 1×, default realism, Type VIIC, 2026-12-12
 /// (`notes/observed/handling/handling-response.md`): nothing on the rudder readout for 4-5 s after
 /// the key, then about 10°/s to the full 40° about 8 s after it, surfaced and submerged (the
-/// agent's earlier run, `notes/observed/handling/orders.md`, saw the first movement at 2.7 s; the owner's runs win;
+/// agent's earlier run, `notes/observed/handling/orders.md`, saw the first movement at 2.7 s; the observer's runs win;
 /// was 2.75 s).
 pub const ACK_HELM: f64 = 4.0;
 /// Delay of a telegraph or speed order: telegraph rung, answered by the engine room (s).
@@ -41,17 +41,17 @@ pub const ACK_HELM: f64 = 4.0;
 pub const ACK_ENGINES: f64 = 2.7;
 /// Delay before a depth order is carried out (s): none. The planes then stay where they
 /// are for [`PLANES_DELAY`] (the dead time of a depth order is all there), so a boat in a
-/// dive does not steer on towards the old depth meanwhile. The owner's runs on the stock
+/// dive does not steer on towards the old depth meanwhile. The observer's runs on the stock
 /// game at 1×, default realism, Type VIIC, 2026-12-12 (`notes/observed/handling/handling-response.md`):
 /// the order shows in the log at once. Was 2.7 s steering for the old depth, then 6.5 s.
 pub const ACK_DEPTH: f64 = 0.0;
 /// After a depth order given submerged the planes stay where they are this long before the
 /// planesmen steer for the new depth (s); then they turn at their own rates
 /// ([`super::dive::STERN_PLANE_RATE`], [`super::dive::BOW_PLANE_RATE`]). On the surface the
-/// vents open and the planes swing at once (the owner, 2026-12-13,
+/// vents open and the planes swing at once (the observer, 2026-12-13,
 /// `notes/observed/handling/dive-sequence.md`); with the tower still out
 /// [`super::dive::TOWER_OUT_DELAY_SHARE`] of it.
-/// *Tuning* to the owner's runs on the stock game at 1×, default realism, Type VIIC,
+/// *Tuning* to the observer's runs on the stock game at 1×, default realism, Type VIIC,
 /// 2026-12-12 (`notes/observed/handling/handling-response.md`): after "maintain depth" pressed at
 /// 42 m in a 1.2 m/s dive the boat goes on down for about 20 s and 17 m (15 m from 23 m,
 /// 9 m from 10 m), and after "dive" the depth barely changes for 10-15 s; and to the
@@ -59,12 +59,12 @@ pub const ACK_DEPTH: f64 = 0.0;
 /// (the agent's curves, `notes/observed/handling/diving.md`).
 pub const PLANES_DELAY: f64 = 7.2;
 /// The planes' delay after an order to surface given submerged (s). *Tuning* to the
-/// owner's run surfacing from 145 m in a 1.2 m/s dive (`notes/observed/handling/handling-response.md`: 15 m
+/// observer's run surfacing from 145 m in a 1.2 m/s dive (`notes/observed/handling/handling-response.md`: 15 m
 /// further; 7.2 s gave 19 m, 2026-12-13); the blow waits longer ([`BLOW_DELAY`]).
 pub const SURFACE_PLANES_DELAY: f64 = 5.0;
 /// An order to surface given submerged blows the main tanks only after this long (s).
 /// *Tuning* to the agent's surfacing from periscope depth stopped (`notes/observed/handling/orders.md`: 12 m at
-/// 10 s, 9 m at 20 s), where the blow, not the planes, lifts her; the owner (2026-12-12):
+/// 10 s, 9 m at 20 s), where the blow, not the planes, lifts her; the observer (2026-12-12):
 /// stopped at periscope depth the gauge does not move for about 10 s.
 pub const BLOW_DELAY: f64 = 7.2;
 /// A depth order given while the planes still wait for the previous one keeps them
@@ -327,7 +327,7 @@ pub(super) fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>)
             _ => None,
         };
         if let Some(d) = depth_order {
-            // On the surface the vents open and the planes swing at once (the owner,
+            // On the surface the vents open and the planes swing at once (the observer,
             // 2026-12-13, `notes/observed/handling/dive-sequence.md`); with the tower still out the
             // planesmen, already at work, answer in part of their delay.
             let body = &state.bodies[p.unit.index()];
@@ -431,7 +431,7 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         }
         Command::CrashDive => {
             row.planes_wait = 0.0;
-            // No crash dive from deeper than `CrashDepth` (the owner, 2026-12-13; the data
+            // No crash dive from deeper than `CrashDepth` (the observer, 2026-12-13; the data
             // has no line for it, the order is ignored).
             // In shallow water a data set may level it off higher or refuse it
             // (`crash_target`).
@@ -471,7 +471,7 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
 /// Drops the dive orders (a depth below the surface, a crash dive) of surfaced boats whose
 /// torpedoes are coming in from a deck container while the data set wants it
 /// (`Tuning::dive_waits_for_transfer`, the packs): the boat reports the time left
-/// ([`SimEventKind::DiveRefused`]) and stays up until the transfer is done (the owner,
+/// ([`SimEventKind::DiveRefused`]) and stays up until the transfer is done (the observer,
 /// 2026-12-13, `notes/observed/handling/dive-sequence.md`: "We must wait … minutes to dive"; the
 /// order does nothing). Runs before the orders are applied.
 ///

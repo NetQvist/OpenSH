@@ -18,6 +18,8 @@ TAA (a settings file with `[Video] AntiAliasing=TAA`), `VSync=0`, `--exit-after-
 1500`; the mean of the last 600 frames. Two builds are compared by running them
 alternately on the same scene (the machine is shared, so a single run varies by ±0.3 ms).
 
+- **`submit_ms`** is the `queue.submit` part of `present_ms` (the device's work behind
+  the frame's queued writes and commands).
 - **CPU work** = `cpu_ms − present_ms − gpu_wait_ms`: the main thread's own work. In a
   window on the measuring machine (RTX 4090, Vulkan, a 143 Hz display) every frame took
   about 8.4 ms whatever the scene, size or work: `queue.present` waited 3.5–5 ms (the
@@ -93,26 +95,56 @@ In the command room (the default start of a windowed mission), stock, by day: wo
 - **The sea's grid sets**: the sea worker makes a set every frame or two (about 45 a
   second), and each was a new 8.4 MB GPU buffer plus an 8.4 MB staging copy, freed again
   when the set went; the device's maintenance on the render thread paid for it. The set
-  buffers are now pooled and filled in 1 MiB pieces (`ocean.md`, "Upload"):
-  `encode` 0.1–0.3 ms lower in alternating runs.
+  buffers are now pooled (`ocean.md`, "Upload"): `encode` 0.1–0.3 ms lower in
+  alternating runs.
+- **The sea sets' bytes through the queue**: each set's 8.4 MB still went through
+  `queue.write_buffer` (eight 1 MiB staging allocations a set, 45 sets a second, freed by
+  the device's maintenance in the GPU timer's poll and in `queue.submit`). The worker now
+  writes them into upload buffers kept mapped in a ring (`ocean::set::Staging`), the
+  frame that first blends a set copies them on the GPU, and they are mapped again after
+  the submission (`ocean.md`, "Upload"). Without the remap (a new upload buffer a set)
+  `encode` rose back by 1.4 ms; with the ring, `queue.submit` stays at 0.65–0.75 ms whether
+  the worker writes the texels or not and whether the copies are recorded or not: what is
+  left in it is not the sea.
+- **Particles out of view**: every group round the camera was lit (self-shadow), packed
+  and sorted. Groups whose sprites cannot reach into the view are now left out before
+  lighting (`effects/particles.md`, "Lighting"); the groups drawn are lit and ordered as
+  before. In the storm from the bridge 3,253 → 2,381 particles drawn.
+- **The effects stage** (`EffectsTracker::build`, 0.45 ms) was blamed on the wake trails;
+  timed by parts, the trails took 5–10 µs and the sea sampling 0.37 ms: the hulls'
+  waterline wash (6 surface points × 41 hulls, each point 4 full grid samples, 0.3 ms) and
+  the boat's piercing span (0.075 ms). The effects now read only the displacement grids
+  (`SeaGrids::displacement_reference`, the same values to the bit, `../ocean.md`, "Grids for
+  the GPU"); the trails keep each sample's heading sine and cosine
+  from when it was sampled instead of a `sin_cos` per point per frame.
+- **TAA's instance tracking** (`temporal::TemporalView::begin`): two hash-map lookups
+  per instance every frame. The previous frame's list is now matched place by place while
+  the meshes and materials agree, hashed only from the first place they differ
+  (`temporal.md`, "Motion vectors").
+
+Together, stock convoy, night storm, 1920×1080, two alternating passes each, the means
+of the last 600 frames (ms; GPU total unchanged within the noise; particles drawn):
+
+| View | AA | CPU work | effects | encode | submit | GPU total | particles |
+|---|---|---|---|---|---|---|---|
+| bridge | MSAA 4 | 3.44 → 2.75 | 0.45 → 0.29 | 1.58 → 1.10 | 0.70 → 0.55 | 3.16 → 3.17 | 3253 → 2381 |
+| bridge | TAA | 3.92 → 3.10 | 0.45 → 0.33 | 2.17 → 1.40 | 1.04 → 0.81 | 2.94 → 3.01 | 3253 → 2381 |
+| attack periscope | MSAA 4 | 3.62 → 2.93 | 0.45 → 0.30 | 1.65 → 1.11 | 0.71 → 0.59 | 2.28 → 2.35 | 3253 → 2381 |
+| attack periscope | TAA | 4.12 → 3.23 | 0.47 → 0.34 | 2.16 → 1.40 | 1.00 → 0.83 | 2.56 → 2.61 | 3253 → 2381 |
+
+Headless stills (bridge and attack periscope in the night storm, the bridge by day) are
+byte for byte the same before and after. Not covered by them: a torpedo column's spray,
+whose red channel is now worked out from the data's hue (0.868 for the stock 0.87).
 
 ## Where the time goes now (open)
 
-- **The sea sets' upload** is still the largest single cost on the render thread: with
-  the worker slowed to a tenth of its sets `queue.submit` fell from 0.9–1.2 to 0.25 ms,
-  and with the sets' bytes not written at all to 0.1 ms. It is the device's handling of
-  the queued writes (8.4 MB per set, 45 sets a second), not the buffers. Candidates: a
-  ring of persistently mapped upload buffers filled by the worker and copied in the
-  frame's own command buffer, or fewer bytes per set (the mip chains made on the GPU).
-- **Command recording and submission** (`encoder.finish` 0.35–0.55 ms, `queue.submit`
-  0.1–0.4 ms besides the sea): wgpu's validation and tracking of about 300 draws.
-- **Particles** (`prepare_particles`, about 0.6 ms for 3,250 particles in the storm):
-  built for all particles round the camera, in view or not (their self-shadow reads the
-  others, so leaving out those out of view would change the picture).
-- **Effects** (the window's `EffectsTracker::build`, 0.35 ms): the wake trails turned to
-  the hulls' headings point by point every frame (up to 120 points a unit).
+- **`queue.submit`** (0.55–0.85 ms) and **command recording** (`encoder.finish`
+  0.35–0.55 ms): not the sea any more (see above); wgpu's validation and tracking of
+  about 300 draws and the frame's other queued writes (instances, particles, uniforms).
+  Next: time the queued writes per frame by source.
+- **Particles** in view are still built every frame (about 2,400 in the storm): the
+  generation itself runs for every source, in view or not (only lighting, packing and
+  sorting are skipped for groups out of view).
 - **Land** (0.22 ms at open sea): the terrain streamer chooses its tiles and rebuilds its
   draw list every frame.
 - **The crew's normals** (about 0.1 ms a body pose, angle-weighted, exact).
-- **TAA's instance tracking** (`temporal::TemporalView::begin`, 0.27 ms): two hash-map
-  lookups per instance, all 2,204 of them, every frame.

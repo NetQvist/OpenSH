@@ -4,11 +4,13 @@
 //!
 //! The caller's sea worker builds an [`OceanSet`] once per evaluated grid set with an
 //! [`OceanUploader`]: the mip chains (2×2 box), the texels in the GPU's format (`f32` or
-//! packed `f16`) written to a GPU buffer of the set's own (from the worker thread: the
-//! render thread copies nothing), the variance tables and foam samples, a CPU copy of the
-//! heights and the slopes' second moments. Each frame that draws the sea, a compute pass
-//! blends the two sets around the shown time into the textures the ocean samples (the box
-//! filter is linear, so the blend of the mips is the mip of the blend, up to rounding).
+//! packed `f16`) written into a mapped upload buffer of the renderer's ring ([`Staging`],
+//! from the worker thread: the render thread copies no bytes), the variance tables and
+//! foam samples, a CPU copy of the heights and the slopes' second moments. The first
+//! frame that blends a set copies its upload buffer into the set's own GPU buffer on the
+//! GPU; then, each frame that draws the sea, a compute pass blends the two sets around the
+//! shown time into the textures the ocean samples (the box filter is linear, so the blend
+//! of the mips is the mip of the blend, up to rounding).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -48,14 +50,15 @@ impl OceanTexels {
 }
 
 /// What builds [`OceanSet`]s for a renderer on another thread
-/// ([`crate::Renderer::ocean_uploader`]): its device and queue, the ocean's texel format
-/// and the renderer's pool of set buffers ([`SetPool`]).
+/// ([`crate::Renderer::ocean_uploader`]): its device, the ocean's texel format, the
+/// renderer's pool of set buffers ([`SetPool`]) and its ring of upload buffers
+/// ([`Staging`]).
 #[derive(Debug, Clone)]
 pub struct OceanUploader {
     device: wgpu::Device,
-    queue: wgpu::Queue,
     texels: OceanTexels,
     pool: SetPool,
+    staging: StagingRing,
 }
 
 /// The GPU buffers of dropped [`OceanSet`]s, kept for the next sets (shared by a
@@ -68,31 +71,107 @@ pub(crate) type SetPool = Arc<Mutex<Vec<wgpu::Buffer>>>;
 /// few spare buffers cover the sea worker's pace.
 const POOL_MAX: usize = 4;
 
-/// Bytes per `write_buffer` when filling a set's buffer: chunks the allocator places in
-/// its shared staging blocks (one staging allocation of the whole set was freed after
-/// every set, like the buffer itself).
-const WRITE_CHUNK: usize = 1 << 20;
+/// The upload buffers of the sets' texels (`MAP_WRITE | COPY_SRC`), kept mapped between
+/// uses. The sets' bytes went through `queue.write_buffer` before (8.4 MB a set, about 45
+/// sets a second): the device's handling of those writes (a staging allocation per write,
+/// freed after the submission) cost the render thread's `queue.submit` about 1 ms a frame
+/// (`documentation/rendering/frame-cost.md`). Now the worker writes into a mapped buffer
+/// of this ring; the frame that first blends the set copies it on the GPU
+/// ([`OceanSet::record_upload`]); after that frame's submission the buffer is mapped again
+/// ([`Staging::remap`]) and comes back here when the GPU is done with it.
+#[derive(Debug, Default)]
+pub(crate) struct Staging {
+    /// Mapped and free.
+    ready: Vec<wgpu::Buffer>,
+    /// Unmapped: copied from in a submitted frame, or never copied (their set dropped
+    /// first); mapped again by [`Staging::remap`].
+    used: Vec<wgpu::Buffer>,
+}
+
+/// The renderer's [`Staging`] ring, shared by its uploaders and its sets.
+pub(crate) type StagingRing = Arc<Mutex<Staging>>;
+
+/// Most mapped buffers [`Staging`] keeps free: a set is made every frame or two and its
+/// buffer comes back a frame or two after it was copied, so a few cover the worker's pace
+/// (more are made when they run short, and the extra ones freed as they come back).
+const STAGING_MAX: usize = 6;
+
+impl Staging {
+    /// An upload buffer holding `bytes`, unmapped: a free one of that size, else a new one.
+    fn take(ring: &StagingRing, device: &wgpu::Device, size: u64, bytes: &[u8]) -> wgpu::Buffer {
+        let free = {
+            let mut s = ring.lock().unwrap_or_else(|e| e.into_inner());
+            let at = s.ready.iter().position(|b| b.size() == size);
+            at.map(|i| s.ready.swap_remove(i))
+        };
+        let write = |b: &wgpu::Buffer| {
+            let written = b
+                .slice(..)
+                .get_mapped_range_mut()
+                .map(|mut view| view.copy_from_slice(bytes))
+                .is_ok();
+            b.unmap();
+            written
+        };
+        if let Some(b) = free.filter(|b| write(b)) {
+            return b;
+        }
+        let b = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ocean grid set upload"),
+            size,
+            usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
+        write(&b);
+        b
+    }
+
+    /// Maps the used buffers again (call after a submission: a buffer copied from in a
+    /// frame not yet submitted must not be mapped). Each comes back to the free list when
+    /// its mapping completes (after the GPU's copy), during a later poll or submission.
+    pub(crate) fn remap(ring: &StagingRing) {
+        let used = std::mem::take(&mut ring.lock().unwrap_or_else(|e| e.into_inner()).used);
+        for buffer in used {
+            let (back, home) = (buffer.clone(), Arc::downgrade(ring));
+            buffer.map_async(wgpu::MapMode::Write, .., move |r| {
+                if let (Ok(()), Some(ring)) = (r, home.upgrade()) {
+                    let mut s = ring.lock().unwrap_or_else(|e| e.into_inner());
+                    if s.ready.len() < STAGING_MAX {
+                        s.ready.push(back);
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// A set's texels waiting in an upload buffer for the GPU copy into the set's buffer.
+#[derive(Debug)]
+struct Upload {
+    staging: wgpu::Buffer,
+    ring: StagingRing,
+}
 
 impl OceanUploader {
     pub(crate) fn new(
         device: wgpu::Device,
-        queue: wgpu::Queue,
         texels: OceanTexels,
         pool: SetPool,
+        staging: StagingRing,
     ) -> Self {
         Self {
             device,
-            queue,
             texels,
             pool,
+            staging,
         }
     }
 
-    /// A buffer of `size` bytes holding `bytes`: one from the pool when it has one of that
-    /// size, else a new one. Filled through the queue (applied before the next
-    /// submission, after every earlier one: a pooled buffer an earlier frame read is
-    /// safe to fill again).
-    fn buffer(&self, bytes: &[u8]) -> wgpu::Buffer {
+    /// The set's buffer of `bytes.len()` bytes (one from the pool when it has one of that
+    /// size, else a new one) and the mapped upload buffer `bytes` are written into, ready
+    /// for the GPU copy. A pooled buffer an earlier frame read is safe to fill again: the
+    /// copy runs in a later submission.
+    fn buffers(&self, bytes: &[u8]) -> (wgpu::Buffer, Upload) {
         let size = bytes.len() as u64;
         let pooled = {
             let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
@@ -107,11 +186,12 @@ impl OceanUploader {
                 mapped_at_creation: false,
             })
         });
-        for (i, chunk) in bytes.chunks(WRITE_CHUNK).enumerate() {
-            self.queue
-                .write_buffer(&buffer, (i * WRITE_CHUNK) as u64, chunk);
-        }
-        buffer
+        let staging = Staging::take(&self.staging, &self.device, size, bytes);
+        let upload = Upload {
+            staging,
+            ring: Arc::clone(&self.staging),
+        };
+        (buffer, upload)
     }
 
     /// The texel format the sets are packed in.
@@ -144,6 +224,9 @@ pub struct OceanSet {
     /// Texels of every `(cascade, grid, level)` in that order ([`texel_offset`]); `None`
     /// only while the set is prepared.
     pub(crate) buffer: Option<wgpu::Buffer>,
+    /// The texels in an upload buffer until the first frame that blends the set copies
+    /// them into [`Self::buffer`] ([`Self::record_upload`]).
+    upload: Mutex<Option<Upload>>,
     /// Where the buffer goes when the set is dropped.
     pool: Option<SetPool>,
     pub(crate) stats: SetStats,
@@ -223,8 +306,18 @@ pub(crate) fn texel_offset(resolution: u32, cascade: usize, grid: usize, level: 
 static NEXT_SET: AtomicU64 = AtomicU64::new(1);
 
 impl Drop for OceanSet {
-    /// Gives the buffer back to the renderer's pool ([`SetPool`], up to [`POOL_MAX`]).
+    /// Gives the buffer back to the renderer's pool ([`SetPool`], up to [`POOL_MAX`]) and
+    /// an upload buffer never copied back to its ring.
     fn drop(&mut self) {
+        let upload = self
+            .upload
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(Upload { staging, ring }) = upload {
+            let mut s = ring.lock().unwrap_or_else(|e| e.into_inner());
+            s.used.push(staging);
+        }
         if let (Some(buffer), Some(pool)) = (self.buffer.take(), self.pool.take()) {
             let mut pool = pool.lock().unwrap_or_else(|e| e.into_inner());
             if pool.len() < POOL_MAX {
@@ -244,7 +337,9 @@ impl OceanSet {
         prev: Option<&OceanSet>,
     ) -> Result<Self, OceanInputError> {
         let (bytes, mut set) = Self::prepare(frame, uploader.texels)?;
-        set.buffer = Some(uploader.buffer(&bytes));
+        let (buffer, upload) = uploader.buffers(&bytes);
+        set.buffer = Some(buffer);
+        *set.upload.get_mut().unwrap_or_else(|e| e.into_inner()) = Some(upload);
         set.pool = Some(Arc::clone(&uploader.pool));
         if let Some(p) = prev.filter(|p| {
             (p.resolution, p.count, p.texels) == (set.resolution, set.count, set.texels)
@@ -310,6 +405,7 @@ impl OceanSet {
             resolution: n,
             count,
             buffer: None,
+            upload: Mutex::new(None),
             pool: None,
             stats,
             probe,
@@ -320,6 +416,21 @@ impl OceanSet {
         };
         set.moments = Moments::of(&set, &set);
         Ok((bytes, set))
+    }
+
+    /// Records the copy of the set's texels from its upload buffer into its own buffer
+    /// (before the first blend that reads it); nothing once done. The upload buffer goes
+    /// to its ring's used list, mapped again after the submission ([`Staging::remap`]).
+    pub(crate) fn record_upload(&self, encoder: &mut wgpu::CommandEncoder) {
+        let upload = self.upload.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let (Some(Upload { staging, ring }), Some(buffer)) = (upload, &self.buffer) else {
+            return;
+        };
+        encoder.copy_buffer_to_buffer(&staging, 0, buffer, 0, buffer.size());
+        ring.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .used
+            .push(staging);
     }
 
     /// Unique id of this set (for the GPU's cache of blends).

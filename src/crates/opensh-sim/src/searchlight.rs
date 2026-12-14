@@ -2,7 +2,7 @@
 //! `L` mounts of their `.eqp`, *data*: 33 stock classes, escorts and warships) and of the
 //! coastal searchlight sites (`land`).
 //!
-//! The rule is the owner's (2026-12-13, `notes/observed/career/campaign-world.md`), the same in all
+//! The rule is the observer's (2026-12-13, `notes/observed/career/campaign-world.md`), the same in all
 //! three sets and for ships and shore alike:
 //! - off by day; at night a light comes on when a contact its owner has **spotted** is
 //!   within [`REACH_M`], aims at the nearest such contact and sweeps back and forth around
@@ -25,12 +25,12 @@ use crate::physics::SubmarineParams;
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
-/// How far a searchlight reaches (m): the owner, 2026-12-13 ("about 2 km", ships and
+/// How far a searchlight reaches (m): the observer, 2026-12-13 ("about 2 km", ships and
 /// shore batteries alike, the same in all three sets).
 pub const REACH_M: f64 = 2000.0;
-/// Half the sweep around a contact only vaguely sighted (degrees; the owner).
+/// Half the sweep around a contact only vaguely sighted (degrees; the observer).
 pub const SWEEP_VAGUE_DEG: f64 = 45.0;
-/// Half the sweep around a contact firmly identified (degrees; the owner).
+/// Half the sweep around a contact firmly identified (degrees; the observer).
 pub const SWEEP_FIRM_DEG: f64 = 22.0;
 /// Seconds a contact is held before it counts as firmly identified. *Guess.*
 pub const IDENTIFY_S: f64 = 20.0;

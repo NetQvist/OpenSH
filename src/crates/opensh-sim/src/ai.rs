@@ -11,7 +11,7 @@
 //! flank speed and opens fire with any guns it has (`guns`). An alerted unarmed merchant
 //! (not in a convoy) also turns away: it steers straight away from the threat it knows
 //! (the boat in sight, the gun that fired at it, an explosion) to [`FLEE_RANGE`] and
-//! zig-zags ([`ZigZag::evasive`]); the owner's rule of thumb (the owner, 2026-12-12, from
+//! zig-zags ([`ZigZag::evasive`]); the observer's rule of thumb (the observer, 2026-12-12, from
 //! play): unarmed merchants almost always turn away, run and zig-zag rather than come at
 //! the boat (they ram only a boat close off the bow, `ram`). Observed by an
 //! agent playing the original stock game (2026-12-12): a stopped armed merchant went from
@@ -46,7 +46,7 @@ const STOP_SPEED: f64 = 0.05;
 pub const ALARM_EXPLOSION_RANGE: f64 = 2000.0;
 /// An alerted unarmed merchant runs straight away from the threat it knows (the boat in
 /// sight, the gun that fired at it, an explosion) until it is this far from it (m), then
-/// goes back to its route. *Guess* (the owner, 2026-12-12, from play: unarmed merchants
+/// goes back to its route. *Guess* (the observer, 2026-12-12, from play: unarmed merchants
 /// almost always turn away, run and zig-zag).
 pub const FLEE_RANGE: f64 = 10_000.0;
 /// An explosion closer than this many hull lengths is the ship's own hit: it gives no
@@ -127,7 +127,7 @@ pub struct ZigZag {
 impl ZigZag {
     /// An alerted merchant's evasive zig-zag: 30 degrees to either side, 2 minutes per
     /// leg. *Guess*: the data has no evasion parameters (no zig-zag, evasion or crew
-    /// values for merchants in the `.cfg` files of stock, OAE or GWX); the owner's rule of
+    /// values for merchants in the `.cfg` files of stock, OAE or GWX); the observer's rule of
     /// thumb (2026-12-12, from play): unarmed merchants run and zig-zag.
     pub fn evasive() -> Self {
         Self {

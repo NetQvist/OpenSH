@@ -484,23 +484,32 @@ impl CascadeGrids {
     /// Bilinear sample at a reference point (wraps; world `f64` coordinates are reduced to
     /// the patch exactly). Returns `(displacement, derivatives)` texels.
     pub fn sample(&self, reference: DVec2) -> ([f32; 4], [f32; 4]) {
+        let cell = self.cell(reference);
+        (
+            cell.lerp(&self.displacement, self.resolution),
+            cell.lerp(&self.derivatives, self.resolution),
+        )
+    }
+
+    /// The displacement texel of [`Self::sample`] alone.
+    pub fn sample_displacement(&self, reference: DVec2) -> [f32; 4] {
+        self.cell(reference)
+            .lerp(&self.displacement, self.resolution)
+    }
+
+    /// The cell round a reference point and the place in it.
+    fn cell(&self, reference: DVec2) -> Bilinear {
         let n = self.resolution;
         let cell = self.patch_size / n as f64;
         let p = reference.rem_euclid(DVec2::splat(self.patch_size)) / cell;
         let (x0, z0) = (p.x.floor(), p.y.floor());
         let (fx, fz) = ((p.x - x0) as f32, (p.y - z0) as f32);
         let (x0, z0) = (x0 as usize % n, z0 as usize % n);
-        let (x1, z1) = ((x0 + 1) % n, (z0 + 1) % n);
-        let lerp4 = |grid: &[[f32; 4]]| {
-            let at = |x: usize, z: usize| grid[z * n + x];
-            let (a, b, c, d) = (at(x0, z0), at(x1, z0), at(x0, z1), at(x1, z1));
-            std::array::from_fn(|ch| {
-                let top = a[ch] + (b[ch] - a[ch]) * fx;
-                let bottom = c[ch] + (d[ch] - c[ch]) * fx;
-                top + (bottom - top) * fz
-            })
-        };
-        (lerp4(&self.displacement), lerp4(&self.derivatives))
+        Bilinear {
+            x: (x0, (x0 + 1) % n),
+            z: (z0, (z0 + 1) % n),
+            f: (fx, fz),
+        }
     }
 
     /// Mean of `h²` over the patch, m².
@@ -514,7 +523,62 @@ impl CascadeGrids {
     }
 }
 
+/// A bilinear lookup in a cascade's grid: the cell's columns and rows and the place in it.
+struct Bilinear {
+    x: (usize, usize),
+    z: (usize, usize),
+    f: (f32, f32),
+}
+
+impl Bilinear {
+    fn lerp(&self, grid: &[[f32; 4]], n: usize) -> [f32; 4] {
+        let ((x0, x1), (z0, z1), (fx, fz)) = (self.x, self.z, self.f);
+        let at = |x: usize, z: usize| grid[z * n + x];
+        let (a, b, c, d) = (at(x0, z0), at(x1, z0), at(x0, z1), at(x1, z1));
+        std::array::from_fn(|ch| {
+            let top = a[ch] + (b[ch] - a[ch]) * fx;
+            let bottom = c[ch] + (d[ch] - c[ch]) * fx;
+            top + (bottom - top) * fz
+        })
+    }
+}
+
 impl FieldGrids {
+    /// The displacement texel `(Dx, h, Dz, ∂Dx/∂z)` summed over the cascades at a
+    /// reference point: [`Self::sample_reference`]'s displacement and height (the same to
+    /// the bit) without the slopes, at half the cost.
+    pub fn displacement_reference(&self, reference: DVec2) -> [f32; 4] {
+        let mut d = [0.0f32; 4];
+        for c in &self.cascades {
+            let a = c.sample_displacement(reference);
+            for ch in 0..4 {
+                d[ch] += a[ch];
+            }
+        }
+        d
+    }
+
+    /// [`Self::displacement_reference`] of the texel blend `self·(1 − w) + other·w`, as
+    /// [`Self::sample_reference_mix`] blends it.
+    pub fn displacement_reference_mix(
+        &self,
+        other: &FieldGrids,
+        w: f32,
+        reference: DVec2,
+    ) -> [f32; 4] {
+        let mut d = [0.0f32; 4];
+        for (c, o) in self.cascades.iter().zip(&other.cascades) {
+            let (a, x) = (
+                c.sample_displacement(reference),
+                o.sample_displacement(reference),
+            );
+            for ch in 0..4 {
+                d[ch] += a[ch] + (x[ch] - a[ch]) * w;
+            }
+        }
+        d
+    }
+
     /// Sum of all cascades at a reference point (bilinear), as a surface sample without
     /// velocity (grids carry no time derivative).
     pub fn sample_reference(&self, reference: DVec2) -> crate::SurfaceSample {

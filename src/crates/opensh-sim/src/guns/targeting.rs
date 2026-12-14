@@ -26,7 +26,7 @@ pub(super) fn sea_state(state: &SimState) -> f64 {
 
 /// Whether a station can fire now: alive, a boat surfaced, manned, no dive waiting. The
 /// sea limit applies when the guns are manned ([`guns_too_rough`]): a crew at the guns
-/// stays and fires (the owner, 2026-12-12, from play: crews are not washed off).
+/// stays and fires (the observer, 2026-12-12, from play: crews are not washed off).
 pub(super) fn usable(state: &SimState, id: UnitId, station: GunStation) -> bool {
     let info = &state.units[id.index()];
     if !info.alive {
@@ -47,7 +47,7 @@ pub(super) fn usable(state: &SimState, id: UnitId, station: GunStation) -> bool 
 }
 
 /// How far an AI unit's surface guns reach a boat (m): `Sim.cfg [AI Cannons] Max fire
-/// range`, the AI's open-fire distance, whatever the guns' own rated range (the owner,
+/// range`, the AI's open-fire distance, whatever the guns' own rated range (the observer,
 /// 2026-12-13, `notes/observed/combat/flak.md`); `None` without a surface gun that fires
 /// (`ai::alarm`: an armed merchant that sees a surfaced boat within it is alerted).
 pub fn surface_reach(state: &SimState, id: UnitId) -> Option<f64> {
@@ -125,7 +125,7 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
         (GunRole::AntiAircraft, _) => {
             // Aircraft first; AI ships' light guns also at a surfaced boat when there is no
             // aircraft. AI ships' flak has one open-fire distance for both, `[AI AA guns]
-            // Max fire range` (the owner, 2026-12-13).
+            // Max fire range` (the observer, 2026-12-13).
             let open = if !player_side && kind == UnitKind::Ship {
                 ai.aa.max_fire_range
             } else {
@@ -150,7 +150,7 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
         (GunRole::Surface, true) => (Wanted::Ship, DECK_OPEN_FIRE),
         (GunRole::Surface, false) => (Wanted::SurfacedBoat, ai.cannons.max_fire_range),
     };
-    // The AI's open-fire distance is its only limit (the owner, 2026-12-13: the weapon's
+    // The AI's open-fire distance is its only limit (the observer, 2026-12-13: the weapon's
     // rated range does not hold it back); the player's guns open fire within their reach.
     let range = if player_side {
         range

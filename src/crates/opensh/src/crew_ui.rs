@@ -209,17 +209,11 @@ pub fn draw(
     c.text(
         pad,
         y,
-        &messages
-            .text(id::CREW_TITLE, "CREW/DAMAGE MANAGEMENT")
-            .to_ascii_uppercase(),
+        &messages.text(id::CREW_TITLE).to_ascii_uppercase(),
         TITLE,
         scale,
     );
-    let hull = messages.line(
-        id::HULL_INTEGRITY,
-        "HULL INTEGRITY %s %",
-        &[&format!("{:.0}", integrity * 100.0)],
-    );
+    let hull = messages.line(id::HULL_INTEGRITY, &[&format!("{:.0}", integrity * 100.0)]);
     let hw = OverlayCanvas::text_width(&hull, scale) as i32;
     c.text(w - pad - hw, y, &hull, TEXT, scale);
     y += line;
@@ -279,7 +273,7 @@ pub fn draw(
         bar(c, col(44), y + g / 4, 10 * g, bar_h, v.fatigue, FATIGUE);
         if let Some(z) = zone_of(&player.compartments, comp) {
             let (dmg, dcol) = if z.destroyed {
-                (messages.text(id::DESTROYED, "Destroyed").to_string(), BAD)
+                (messages.text(id::DESTROYED).to_string(), BAD)
             } else if z.damage > 0.005 {
                 (format!("{:.0}%", z.damage * 100.0), WARN)
             } else {
@@ -328,7 +322,7 @@ pub fn draw(
     let cell = SYSTEM_CELLS * g;
     for (system, health) in &player.systems {
         let (state, color) = if *health <= 0.0 {
-            (messages.text(id::DESTROYED, "Destroyed").to_string(), BAD)
+            (messages.text(id::DESTROYED).to_string(), BAD)
         } else if *health < 0.999 {
             (format!("{:.0}%", health * 100.0), WARN)
         } else {

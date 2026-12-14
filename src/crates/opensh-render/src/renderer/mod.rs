@@ -262,6 +262,9 @@ pub struct FrameStats {
     pub acquire_micros: u64,
     /// Window frames: time to submit the commands and present (µs).
     pub present_micros: u64,
+    /// Window frames: the `queue.submit` part of [`Self::present_micros`] (µs): the
+    /// device's work behind the frame's queued writes and commands.
+    pub submit_micros: u64,
 }
 
 /// Offscreen output texture plus its readback buffer.

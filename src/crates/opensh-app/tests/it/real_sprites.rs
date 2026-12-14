@@ -117,3 +117,26 @@ fn funnel_smoke_look_from_data() {
         }
     }
 }
+
+/// The splash look read from the data (`opensh_app::splash`): every set's library has the
+/// splash generator (flash 0.8 s) and the torpedo explosion's spray, 226, 233, 233 in stock
+/// and GWX (the renderer's default), pure white in OAE.
+#[test]
+#[ignore]
+fn splash_look_from_data() {
+    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
+        let Some(root) = root(var) else {
+            eprintln!("skipped: {var} not set");
+            continue;
+        };
+        let vfs = Vfs::new([root]).expect("data root readable");
+        let mut cache = AssetCache::new();
+        let look = opensh_app::splash::look(&vfs, &mut cache);
+        eprintln!("{var}: {look:?}");
+        let mut want = opensh_render::SplashLook::default();
+        if var == "OPENSH_DATA_OAE" {
+            want.spray_albedo = opensh_render::SplashLook::spray_albedo_of([255, 255, 255]);
+        }
+        assert_eq!(look, Some(want), "{var}");
+    }
+}

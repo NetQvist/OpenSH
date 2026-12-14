@@ -61,7 +61,7 @@
   (`PatrolTracker::with_bases`, the game does), a boat at sea when its flotilla moves gets
   the new base as its orders' base (`PatrolEvent::SentHome`, no message of ours: the
   campaign's radio messages announce new bases, e.g. Brest on 1940-08-28), and the old base
-  still ends the patrol (`PatrolTracker::old_base`; the owner, 2026-12-14: no personal
+  still ends the patrol (`PatrolTracker::old_base`; the observer, 2026-12-14: no personal
   "flotilla moved" message, the player may return to the old or the new base); the boat
   and the flotilla stay, the next patrol leaves from the flotilla's base, and the patrol
   record names the base it came home to. Transfers to another flotilla: "Between patrols".
@@ -89,8 +89,8 @@
 ### Requests and outcomes at sea (`career::requests`, `career::hq`)
 
 One mechanism for all three sets; each set offers what its data carries
-(`CareerSwitches::from_texts`, from the menu strings, *data*). The packs' `hsie.ini` holds no
-switch for these (`notes/formats/hsie-ini.md`: only `Val1`..`Val24`), so the strings decide:
+(`CareerSwitches::from_texts`, from the menu strings, *data*). The packs' patch settings file holds no
+switch for these (`notes/formats/patch-settings.md`: only `Val1`..`Val24`), so the strings decide:
 the grid-change answers 2920–2925 and the abandon lines 2905 / 4809 are in OAE and GWX, not
 stock; the tonnage replies 4838.. in the packs. The
 interface posts `PatrolRequest`s on the board (`BoardReader::request`: the radio man's menu and the dock prompt, `game/hud.md`); the
@@ -130,7 +130,7 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   nothing in the career (the career save stays as last written); whether a surrender has
   a lasting career effect in the original is open (`open-values.md`).
 - **Ending at a port**: docked at a home base or a foreign port open on the date
-  (`living-world.md`, "Resupply"; the owner, 2026-12-14: any friendly base), `EndAtPort`
+  (`living-world.md`, "Resupply"; the observer, 2026-12-14: any friendly base), `EndAtPort`
   ends the patrol there as at home: the record names the port, the next orders follow the
   career's base rules (the flotilla's base for the date).
 - **Headquarters' replies** (`hq::replies`, packs): as a sinking is counted, a line for a
@@ -195,7 +195,8 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   `[SUBMARINE_AMMO<n>] Renown<y>` prices), towers (`[CONING_TYPE<i>]` dates, boats, gun
   positions and default guns, `Renown`), the mount choices of each gun position (`[M01]`,
   `[A01]`.., `[S01]`..; `DaysSpent`), guns (`[AMMO_TYPE<i>]`), torpedo types
-  (`[TORPEDO_TYPE<i>]`, prototype dates) and systems (`[EQUIP0..6]`, `[SPECIAL0..1]`:
+  (`[TORPEDO_TYPE<i>]`, prototype dates; named by the first line of their weapons card,
+  menu string `TORPEDO_CARD_STRING` 622 + type) and systems (`[EQUIP0..6]`, `[SPECIAL0..1]`:
   `NameIdx`, `Year`/`Month`, the boats `Sub<k><j>`/`Vers<k><j>`, `Renown`, `Name`,
   `SpeedBoost`, `Energy`, `DaysSpent`). `CareerData::offers(career)` lists everything with
   its price now, whether it is fitted and why it is refused (`refit::Refusal`: not yet,
@@ -248,15 +249,20 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   (`Career::decorate`, logged), and the aces list (`Aces`, `data/Cfg/UboatAces.cfg`:
   `standings(date, captain, tonnage)` puts the captain among them by tonnage to the date).
 - **Office** (`office`): transfers (`transfer_targets`: every other flotilla;
-  `check_transfer`, the owner, 2026-12-14: refused only when the flotilla cannot take the
-  captain on the date, "Transfer not possible!" 721: not founded yet or disbanded, no base
-  on the date, or no boat of his type among its entries so far; or for renown, "Not
-  enough renown!" 48: less than the flotilla's entry's `PlayerStartRenown`, *ours*
-  reading; where the profile's `[CAREER] TransferService` is on (the packs), also `[TIME]
-  NbPatrolsInFlotilla` patrols and `NbMonthsInFlotilla` months in the flotilla, *ours*
-  reading, "Request denied" 92; off in stock, whose file has 3 and 6 but no waiting period
-  in play), `request_transfer` and `move_to` (new orders at the new base), a disbanded
-  flotilla moves the career to the first active one
+  `check_transfer`, the observer, 2026-12-14, the same rule in every set, no random
+  refusal): after the war's end (`WAR_END`) "Transfer not possible!" 721; likewise when
+  the flotilla cannot take the captain on the date (not founded yet or disbanded, no base
+  on the date, or no boat of his type among its entries so far); likewise before he has
+  served his time in his flotilla (`served`: `[TIME] NbPatrolsInFlotilla` patrols or
+  `NbMonthsInFlotilla` months, whichever comes first, a month counted as
+  `DAYS_PER_SERVICE_MONTH` = 31 days from joining; both read from each set's `Basic.cfg`
+  at load: stock 3 and 6, the packs 1 and 0, so the packs never hold a captain back; the
+  string tables have no waiting-period string); and for renown, "Not enough renown!" 48:
+  less than the flotilla's entry's `PlayerStartRenown`, *ours* reading. `service` counts
+  the patrols started since `Career::flotilla_since` (saved as `FlotillaSince`) and the
+  days since then, so both restart whenever the captain joins a flotilla.
+  `request_transfer` and `move_to` (new orders at the new base); a disbanded flotilla
+  moves the career at once to the first active one, whatever its service
   (`disbanded_to`, string 57).
 - **Captain's log** (`Career::log`): dated `LogEvent`s (started, patrol ended, rank,
   decorated, bought, enlisted, dismissed, qualified, promoted, medal, lost, crew earned,

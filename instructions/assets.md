@@ -26,7 +26,7 @@ under the clean-room rules). Process:
    and `icacls . /deny "%USERNAME%:(DC)"`, and checks it with `icacls assets`.
 
 ## Reading the data
-- The data is there to be read: any read-only way is fine (owner's decision, 2026-12-12).
+- The data is there to be read: any read-only way is fine (observer's decision, 2026-12-12).
   Read/Grep/Glob, inline Python, scripts, `xxd`/`od`/`head`, `cargo run` / `cargo test` and
   our own `--dump` tools are all allowed. What is forbidden is changing it.
 - Repeated surveys or probes worth keeping belong in our Rust tools or real-data tests; a
@@ -35,7 +35,8 @@ under the clean-room rules). Process:
 
 ## Contents
 - `assets/stock`: the stock install's data, plus stock manuals/readmes (allowed).
-- `assets/oae`, `assets/gwx`: mod-pack installs, `data/` only (see `notes/data-layout.md`).
+- `assets/oae`, `assets/gwx`: mod-pack installs: `data/`, plus the packs' patch settings file
+  at the root (ADR 0024; see `notes/data-layout.md`).
   OAE also keeps the publisher's licence/readme at its root (byte-identical to stock's).
 - No executables exist in `assets/`. If any appear, don't read them; tell the user.
 

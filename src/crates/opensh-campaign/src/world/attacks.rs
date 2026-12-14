@@ -1,4 +1,4 @@
-//! Other U-boats attacking the convoys they meet (the owner, 2026-12-13: "AI boats
+//! Other U-boats attacking the convoys they meet (the observer, 2026-12-13: "AI boats
 //! sometimes join an attack"; the packs' wolfpack lines, `super::text_ids`).
 //!
 //! Away from the player's tactical bubble the attacks are abstract: a friendly boat of the

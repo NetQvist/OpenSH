@@ -7,14 +7,14 @@
 //!   mine whose damage comes from the mine's own record ([`HazardConfig::mine_damage`],
 //!   `Explossive` in `NavalMine.zon`), applied by the damage model in the same tick as a
 //!   depth charge's (its full-damage and outer radii; a ship takes the ship rule). Moored
-//!   contact mines only, in every set (the owner, 2026-12-13). The mines' size comes from
+//!   contact mines only, in every set (the observer, 2026-12-13). The mines' size comes from
 //!   the data's mine model. A ship is threatened only by a field of a known, other side
 //!   ([`FieldOwner::threatens_ship`], *guess*).
 //! - **Nets**: a net hangs from its `Height` as deep as the data's net model; a submerged
 //!   boat, or a ship whose keel reaches the net's top (its `Draft`, the net's `Height`,
 //!   *data*), that meets it is held there (pushed back to the side it came from, its way
 //!   stopped) and, past a touch, damaged by the impact (`NetContact` once per contact). A
-//!   surfaced boat passes over (the owner, 2026-12-13).
+//!   surfaced boat passes over (the observer, 2026-12-13).
 //! - **Dates**: a field carries the window it is in place ([`Field::from`],
 //!   [`Field::until`], simulation seconds): a campaign patrol adds every field of its
 //!   layers that is in place at some time after its start, and a field acts, and is drawn,
@@ -232,7 +232,7 @@ pub fn mine_damage(vfs: &Vfs) -> Option<AmmoDamage> {
 
 /// The `VisibleUnderWater` flag (`Under`) of node `node` in `path` or the nearest of its
 /// descendants that has one (`None` without one): whether the model is drawn when it is
-/// under water (the owner, 2026-12-13: the mine is seen under water by this flag).
+/// under water (the observer, 2026-12-13: the mine is seen under water by this flag).
 pub fn visible_under_water(vfs: &Vfs, path: &str, node: &str) -> Option<bool> {
     let scene = opensh_formats::scene::Scene::parse(&vfs.read(path).ok()?).ok()?;
     let root = scene.nodes.iter().find(|n| {
@@ -641,7 +641,7 @@ fn nets(
     contacts: &mut Vec<(u32, u32)>,
     events: &mut Vec<SimEvent>,
 ) {
-    // A surfaced boat passes over the nets (the owner, 2026-12-13).
+    // A surfaced boat passes over the nets (the observer, 2026-12-13).
     if hull.surfaced {
         return;
     }

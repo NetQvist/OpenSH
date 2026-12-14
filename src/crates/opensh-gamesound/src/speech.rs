@@ -46,58 +46,57 @@ pub use voice::{channel, digit_phrases, resolve, resolve_any};
 /// Menu text ids used here that `crate::messages::id` does not name (from the English
 /// string table, `notes/formats/txt.md`).
 mod text {
-    /// "The weather is improving!" (+1: "The weather is changing for the worse!").
+    /// The weather improving (+1: worsening).
     pub const WEATHER_IMPROVING: u32 = 4714;
-    /// "We are diving too deep, sir!"
+    /// Below crush depth.
     pub const TOO_DEEP: u32 = 515;
-    /// "We've been spotted, sir!"
+    /// The enemy has seen the boat.
     pub const SPOTTED_US: u32 = 596;
-    /// "We have been detected, sir!"
+    /// The boat has been detected.
     pub const DETECTED: u32 = 601;
-    /// "Enemy ship engaging us, sir!"
+    /// An enemy ship firing on the boat.
     pub const ENEMY_ENGAGING: u32 = 599;
-    /// "We're under attack, sir!"
+    /// The boat under attack.
     pub const UNDER_ATTACK: u32 = 602;
-    /// "Enemy ship is ramming us, sir!"
+    /// An enemy ship ramming.
     pub const RAMMING: u32 = 606;
-    /// "Torpedo in the water"
+    /// A fired torpedo running.
     pub const TORPEDO_IN_WATER: u32 = 706;
-    /// "Hard to port", then "Hard to starboard", "Rudder amidships".
+    /// Rudder hard to port (+1 hard to starboard, +2 amidships).
     pub const HARD_TO_PORT: u32 = 1026;
-    /// "Snorkel depth"
+    /// Snorkel depth order echo.
     pub const SNORKEL_DEPTH: u32 = 1033;
-    /// "Rudder %02.0f degrees to port!", then "... to starboard!".
+    /// Rudder degrees to port (+1: to starboard).
     pub const RUDDER_PORT: u32 = 4400;
-    /// "Rising snorkel!", then "Lowering snorkel!".
+    /// Snorkel up (+1: down).
     pub const RAISING_SNORKEL: u32 = 4415;
-    /// "Battery down to %d%%, sir!", then "Batteries empty, sir!".
+    /// Battery charge percent (+1: battery empty).
     pub const BATTERY_DOWN: u32 = 4420;
-    /// "Diesel fuel reserve down to %d%%, sir!", then "We're out of diesel fuel sir!".
+    /// Fuel percent (+1: fuel gone).
     pub const FUEL_DOWN: u32 = 4418;
-    /// "Oxygen down to %d%%, sir!", then "We're out of oxygen! We must surface, sir!" (OAE:
-    /// "Resource balance of breathing cartridges %d%%!", "The crew is choking !!!").
+    /// Oxygen percent (+1: none left; OAE words both as its breathing cartridges).
     pub const OXYGEN_DOWN: u32 = 4422;
-    /// "Compressed air down to %d%%, sir!", then "We're out of compressed air, sir!".
+    /// Compressed air percent (+1: none left).
     pub const AIR_DOWN: u32 = 4424;
-    /// "Oxygen reserve %d%%, sir!", then "Compressed air reserve %d%%, sir!".
+    /// Oxygen reserve percent (+1: compressed air reserve).
     pub const OXYGEN_RESERVE: u32 = 4430;
     /// The packs' oxygen model: the oxygen content in whole percent, then back to normal
     /// (21 %), then the limit (17 %, the bottles; OAE asks whether to surface or use the
     /// breathing cartridges, GWX says the supply is in use). Not in stock's file.
     pub const OXYGEN_PERCENT: u32 = 4815;
-    /// "Range:" (the boat panel's label).
+    /// The boat panel's range label.
     pub const RANGE: u32 = 113;
-    /// "Set speed %.0f knots!"
+    /// Set speed order echo (knots).
     pub const SET_SPEED: u32 = 4426;
-    /// "Tube %d empty, sir!", then "Tube %d loading, sir!".
+    /// A tube empty (+1: loading; tube number).
     pub const TUBE_EMPTY: u32 = 648;
-    /// "Computing solution for forward tubes!" (+2: "... for aft tubes!").
+    /// Working out a solution, bow tubes (+2: stern tubes).
     pub const COMPUTING_SOLUTION: u32 = 4501;
-    /// "Solution ready, sir!"
+    /// Firing solution ready.
     pub const SOLUTION_READY: u32 = 4504;
-    /// "Cannot compute solution for forward tubes!" (+1: "... for aft tubes!").
+    /// No solution possible, bow tubes (+1: stern tubes).
     pub const CANNOT_COMPUTE: u32 = 4511;
-    /// "No damage to repair" (the damage page's line; the officers' damage report with
+    /// Nothing to repair (the damage page's line; the officers' damage report with
     /// nothing damaged).
     pub const NO_DAMAGE: u32 = 41;
 }
@@ -274,52 +273,26 @@ pub enum DeckWork {
 /// 1056–1062 deck, 1065–1072 flak, and the watch officer's voice files).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GunOrderLine {
-    /// "Firing at short / medium / long range" (0, 1, 2) by the deck gun or the flak.
+    /// The engagement range ordered, short, medium, long (0, 1, 2), by the deck gun or the flak.
     Range {
         /// The deck gun (else the flak).
         deck: bool,
         /// 0 short, 1 medium, 2 long.
         step: u8,
     },
-    /// "Aiming for hull / command deck / weapons / waterline" (0..3, the data's order).
+    /// The aim point ordered: hull, bridge, weapons, waterline (0..3, the data's order).
     Aim(u8),
-    /// The flak's "Targeting fighters / bombers / at will / closing targets" (0..3).
+    /// The flak's air targets: fighters, bombers, any, closing (0..3).
     Air(u8),
 }
 
 impl GunOrderLine {
-    /// The menu string and its English fallback.
-    pub fn text(self) -> (u32, &'static str) {
-        const RANGES: [&str; 3] = [
-            "Firing at short range",
-            "Firing at medium range",
-            "Firing at long range",
-        ];
-        const AIMS: [&str; 4] = [
-            "Aiming for hull",
-            "Aiming for command deck",
-            "Aiming for weapons",
-            "Aiming for waterline",
-        ];
-        const AIR: [&str; 4] = [
-            "Targeting fighters",
-            "Targeting bombers",
-            "Targeting at will",
-            "Targeting closing targets",
-        ];
+    /// The menu string's id.
+    pub fn text(self) -> u32 {
         match self {
-            Self::Range { deck, step } => {
-                let s = usize::from(step.min(2));
-                (if deck { 1056 } else { 1065 } + s as u32, RANGES[s])
-            }
-            Self::Aim(a) => {
-                let a = usize::from(a.min(3));
-                (1059 + a as u32, AIMS[a])
-            }
-            Self::Air(a) => {
-                let a = usize::from(a.min(3));
-                (1068 + a as u32, AIR[a])
-            }
+            Self::Range { deck, step } => (if deck { 1056 } else { 1065 }) + u32::from(step.min(2)),
+            Self::Aim(a) => 1059 + u32::from(a.min(3)),
+            Self::Air(a) => 1068 + u32::from(a.min(3)),
         }
     }
 
@@ -356,14 +329,14 @@ pub enum TubeState {
 /// 4501, 4503, 4504, 4511, 4512 and their voice lines).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SolutionLine {
-    /// "Computing solution for forward / aft tubes!" (`aft`).
+    /// Working out a solution for the bow or stern tubes (`aft`).
     Computing {
         /// For the stern tubes.
         aft: bool,
     },
-    /// "Solution ready, sir!"
+    /// The solution is ready.
     Ready,
-    /// "Cannot compute solution for forward / aft tubes!" (`aft`).
+    /// No solution possible for the bow or stern tubes (`aft`).
     Cannot {
         /// For the stern tubes.
         aft: bool,
@@ -374,26 +347,26 @@ pub enum SolutionLine {
 /// packs' keys; strings 4900, 4912–4923).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum HydrophoneReport {
-    /// "Sweeping!": back on the all-round sweep.
+    /// Back on the all-round sweep (4900).
     Sweeping,
-    /// "Nearest sound contact: <type> <speed>! <aspect> Bearing NNN! <range>" (a warship
-    /// only: "Nearest warship sound contact: …").
+    /// The nearest sound contact: type, speed, aspect, bearing, range (4912; the nearest
+    /// warship: 4922).
     Nearest {
         /// The contact.
         contact: SoundContactView,
         /// Asked for the nearest warship.
         warship: bool,
     },
-    /// "No sound contact!" ("No warship sound contact!").
+    /// Nothing heard (4913; no warship heard: 4923).
     NoContact {
         /// Asked for a warship.
         warship: bool,
     },
-    /// "Following contact <type>! Bearing NNN! <speed>! <aspect>".
+    /// Tracking a contact: type, bearing, speed, aspect (4919).
     Following(SoundContactView),
-    /// "<type> now on Bearing NNN, <speed>! <aspect>": the followed contact moved.
+    /// The followed contact moved: type, bearing, speed, aspect (4920).
     NowOn(SoundContactView),
-    /// "<type> lost on Bearing NNN!": the followed contact is no longer heard.
+    /// The followed contact is no longer heard: type, last bearing (4921).
     Lost {
         /// Its class.
         class: ContactClass,
@@ -406,45 +379,45 @@ pub enum HydrophoneReport {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Report {
     // Order echoes (the crew acknowledges the captain's order).
-    /// "Ahead full" and the other telegraph steps.
+    /// A telegraph step echoed.
     Telegraph(EngineOrder),
-    /// "Set speed NN knots!"
+    /// A set speed echoed (knots).
     SetSpeed(u32),
-    /// "Crash dive".
+    /// The crash dive echoed.
     CrashDive,
-    /// "Blow ballast".
+    /// The blow order echoed.
     BlowBallast,
-    /// "New course NNN degrees!"
+    /// A new course echoed (degrees).
     NewCourse(u32),
-    /// Rudder order, whole degrees, positive to starboard: "Hard to port", "Rudder NN
-    /// degrees to starboard!", "Rudder amidships".
+    /// Rudder order, whole degrees, positive to starboard: hard over, a number of degrees
+    /// to a side, or amidships.
     Rudder(i32),
-    /// "New depth NN meters!"
+    /// A new depth echoed (metres).
     NewDepth(u32),
-    /// "Periscope depth".
+    /// The periscope depth order echoed.
     PeriscopeDepth,
-    /// "Snorkel depth".
+    /// The snorkel depth order echoed.
     SnorkelDepth,
-    /// "Surface the boat".
+    /// The surface order echoed.
     Surface,
-    /// "Rising snorkel!" (true) / "Lowering snorkel!".
+    /// The snorkel raised (true) or lowered.
     Snorkel(bool),
-    /// "Current depth NN meters": an ordered depth was reached.
+    /// An ordered depth was reached (metres).
     CurrentDepth(u32),
-    /// "Rig for silent running".
+    /// Silent running ordered.
     RigSilent,
-    /// "Secure from silent running".
+    /// Silent running ended.
     SecureSilent,
     // Weapons.
-    /// "Firing tube N, sir!" (tube index from 0).
+    /// A tube fired (tube index from 0).
     FiringTube(u8),
-    /// "Torpedo in the water": the fired torpedo runs (our reading of the phrase).
+    /// The fired torpedo runs (our reading of string 706).
     TorpedoRunning,
-    /// "Torpedo Impact!"
+    /// A torpedo hit.
     TorpedoImpact,
-    /// "Torpedo is a dud, sir!"
+    /// A dud torpedo.
     TorpedoDud,
-    /// "Torpedo missed, sir!"
+    /// A torpedo missed.
     TorpedoMissed,
     /// One of our torpedoes went off early (magnetic pistol; no data string).
     TorpedoPremature,
@@ -459,9 +432,9 @@ pub enum Report {
     /// Lifeboats and men in the water after a sinking the boat saw (`hazards`; no data
     /// string).
     Survivors,
-    /// "Tube N ready, sir!" (tube index from 0).
+    /// A tube ready (tube index from 0).
     TubeReady(u8),
-    /// One tube's state in the asked tube report: "Tube N ready / loading / empty, sir!"
+    /// One tube's state in the asked tube report: ready, loading or empty
     /// (tube index from 0; strings 659, 649, 648).
     TubeStatus {
         /// Tube index from 0.
@@ -472,7 +445,7 @@ pub enum Report {
     /// The weapons officer computes a solution (`WP_Compute_solution`).
     Solution(SolutionLine),
     // Watch.
-    /// "<Ship|Submarine|Aircraft> spotted, sir! Bearing NNN! <range> range!"
+    /// A ship, submarine or aircraft sighted, with bearing and range word.
     Spotted {
         /// What.
         kind: Sighting,
@@ -481,24 +454,24 @@ pub enum Report {
         /// Range class.
         range: RangeClass,
     },
-    /// "Enemy aircraft engaging us, sir!"
+    /// An aircraft attacks the boat.
     AircraftAttacking,
-    /// "Aircraft shot down, sir!" (no data string).
+    /// An aircraft shot down (no data string).
     AircraftShotDown,
-    /// "Clear the deck! ... diving in N seconds!" (no data string).
+    /// The deck cleared before a dive in N seconds (no data string).
     DeckClearing(u32),
     /// The packs' deck-container lines (no voice); only said where the data has the string.
     DeckWork(DeckWork),
-    /// "Enemy aircraft dropped a homing torpedo, sir!" (no data string; ours, watch officer).
+    /// An aircraft dropped a homing torpedo (no data string; ours, watch officer).
     HomingTorpedoDropped,
-    /// "Transfer not possible!" (string 721): a refused move on the weapons page.
+    /// A refused move on the weapons page (string 721).
     TransferNotPossible,
-    /// "We must wait N minutes to dive." (strings 4823, with the alarm 4822; the packs): a
+    /// The minutes to wait before a dive (strings 4823, with the alarm 4822; the packs): a
     /// dive refused while torpedoes come in from the deck containers.
     DiveWait {
         /// Whole minutes until the transfer is done.
         minutes: u32,
-        /// A crash dive ("Alaaaarm! …").
+        /// A crash dive (the alarm form).
         alarm: bool,
     },
     /// A periscope order cancelled by a rule (`SimEventKind::PeriscopeStopped`; no data
@@ -513,12 +486,12 @@ pub enum Report {
     },
     /// A ship is sinking (the sound man hears it break up).
     ShipSinking,
-    /// "Enemy Unit Destroyed" (friendly, neutral): the navigator's log line when a ship is
-    /// lost (observed by an agent playing the original stock game, 2026-12-12: "NA: Enemy
-    /// Unit Destroyed" about 2 s after the torpedo impact that broke a merchant in two).
+    /// A unit destroyed (enemy, friendly, neutral; string 4140): the navigator's log line when a ship is
+    /// lost (observed by an agent playing the original stock game, 2026-12-12: the
+    /// navigator's line about 2 s after the torpedo impact that broke a merchant in two).
     UnitDestroyed(Allegiance),
     // Sound room.
-    /// "Sound contact, sir! <type> <speed> <closing>! Bearing NNN! <range> range!"
+    /// A sound contact: type, speed, aspect, bearing, range word (string 815).
     SoundContact(SoundContactView),
     /// The sound man answers a hydrophone order or reports the contact he follows.
     Hydrophone(HydrophoneReport),
@@ -529,19 +502,19 @@ pub enum Report {
         /// Range, metres.
         range: u32,
     },
-    /// "Enemy is pinging us, sir!"
+    /// The enemy's sonar pings the boat.
     Pinging,
     // Radar room (the radio man works the sets).
-    /// "Radar contact, sir! Bearing NNN! <range> range!" (string 814; voiced as the radio
-    /// man's "Single contact", the bearing and the range word, `Message_RA.cfg` message 0).
+    /// A radar contact with bearing and range word (string 814; voiced by the radio
+    /// man as `Message_RA.cfg` message 0, the bearing and the range word).
     RadarContact {
         /// Bearing, whole degrees.
         bearing: u32,
         /// Range class.
         range: RangeClass,
     },
-    /// "Detecting radar signals!" (string 817; no voice line): the warning receiver hears
-    /// enemy radar, new or growing stronger. No bearing (the owner, 2026-12-13).
+    /// Radar emissions detected (string 817; no voice line): the warning receiver hears
+    /// enemy radar, new or growing stronger. No bearing (the observer, 2026-12-13).
     RadarSignals {
         /// The signal grew stronger since the last report (else it is new).
         stronger: bool,
@@ -557,35 +530,35 @@ pub enum Report {
     },
     /// A deck fitting cannot be raised while the boat is dived (fallback text).
     FittingRefused(opensh_sim::fittings::Fitting),
-    /// "Deploying decoys!" (string 4413; the chief's voice line).
+    /// A decoy launched (string 4413; the chief's voice line).
     DeployingDecoys,
-    /// "Standard propulsion!" / "Recharging batteries!" (strings 4406, 4407; the chief's
+    /// Diesels to propulsion or to charging (strings 4406, 4407; the chief's
     /// voice lines): the propulsion mode ordered (`recharge`).
     Propulsion {
         /// Recharge mode (else standard).
         recharge: bool,
     },
-    /// "Identifying target!" (string 4500; the weapons officer's voice line).
+    /// Target identification begun (string 4500; the weapons officer's voice line).
     IdentifyingTarget,
-    /// "Nearest visual contact at bearing NNN, range N meters!" (string 4616) or "No
-    /// visual contact!" (4617): the watch officer's answer, true bearing (whole degrees)
+    /// The nearest visual contact's bearing and range (string 4616) or nothing in
+    /// sight (4617): the watch officer's answer, true bearing (whole degrees)
     /// and range (m, rounded as the set's officers round). No voice line in the data.
     NearestVisual(Option<(u32, u32)>),
-    /// "Decoys not available!" (string 4414; no voice line).
+    /// No decoys aboard (string 4414; no voice line).
     DecoysNotAvailable,
-    /// "Depth charges in the water, sir!"
+    /// Depth charges dropped.
     DepthCharges,
-    /// "Enemy ship engaging us, sir!": a warship fires its guns at the boat.
+    /// A warship fires its guns at the boat.
     EnemyEngaging,
-    /// "Enemy ship is ramming us, sir!": a collision with another ship.
+    /// A collision with another ship.
     Ramming,
-    /// "We've been spotted, sir!": an enemy unit gained contact on the boat.
+    /// An enemy unit gained contact on the boat.
     SpottedUs,
-    /// "We have been detected, sir!" (string 601; OAE "We may have been detected, sir!";
+    /// The boat detected (string 601; OAE words it as a possibility;
     /// the weapons officer's voice line): the enemy noticed the boat's radar
     /// (`SimEventKind::RadarIntercepted`; *our choice* to tell the player).
     RadarDetected,
-    /// "We're under attack, sir!": shells or bombs hit the boat.
+    /// Shells or bombs hit the boat.
     UnderAttack,
     /// A torpedo of the enemy runs towards the boat (the sound man's mod-added line; no
     /// data string).
@@ -594,23 +567,23 @@ pub enum Report {
     /// string).
     SmokeOnHorizon,
     // Damage.
-    /// "Hull damaged, sir!"
+    /// The hull hit.
     HullDamaged,
-    /// "We're taking damage, sir!"
+    /// The boat taking damage.
     TakingDamage,
-    /// "We have (heavy/critical) flooding, sir!" (0, 1, 2).
+    /// Flooding: some, heavy, critical (0, 1, 2).
     Flooding(u8),
-    /// "Flooding in <compartment>, sir!" (damage zone index).
+    /// Flooding in a compartment (damage zone index).
     FloodingIn(u8),
-    /// "<compartment> destroyed, sir!" (damage zone index).
+    /// A compartment destroyed (damage zone index).
     CompartmentDestroyed(u8),
-    /// "<location> repaired, sir!": a hull compartment's structure is whole again (damage
+    /// A hull compartment's structure is whole again (damage
     /// zone index; the location's name, `636 + id`).
     CompartmentRepaired(u8),
-    /// "<location> damaged, sir!": a hull compartment's structure took damage (damage zone
+    /// A hull compartment's structure took damage (damage zone
     /// index; the location's name).
     CompartmentDamaged(u8),
-    /// "<equipment> damaged/destroyed, sir!" (one piece of equipment by damage slot, the
+    /// A piece of equipment damaged or destroyed (by damage slot, the
     /// name `451 + slot`).
     Equipment {
         /// Damage slot.
@@ -618,12 +591,12 @@ pub enum Report {
         /// Destroyed rather than damaged.
         destroyed: bool,
     },
-    /// "<equipment> repaired / ready / intact, sir!" (the word of the data's voice line for
+    /// A piece of equipment back in service (repaired, ready or intact by the data's voice line for
     /// the slot, `speech::phrases::repaired_template`).
     EquipmentRepaired(u16),
-    /// "We cannot stop the flooding!!!"
+    /// The flooding cannot be stopped.
     FloodingUncontrolled,
-    /// An asked damage report with nothing damaged ("No damage to repair", string 41; no
+    /// An asked damage report with nothing damaged (string 41; no
     /// voice line): the weapons officer's (`WP_Report_damage`) or the watch officer's
     /// (`watch`, `WA_Report_damage`).
     NoDamage {
@@ -632,7 +605,7 @@ pub enum Report {
     },
     /// A star shell lit the sea in sight (no data string).
     StarShell,
-    /// The gunners answer a gun order: "Firing at will" / "Holding fire" (deck gun or
+    /// The gunners answer a gun order: fire at will or hold fire (deck gun or
     /// flak; the watch officer's voice lines).
     GunMode {
         /// The deck gun (else the flak).
@@ -643,12 +616,12 @@ pub enum Report {
     /// The gunners answer a crew order of the watch officer's gun menus: the engagement
     /// range, the aim point, the flak's air targets (the data's lines and voice files).
     GunOrder(GunOrderLine),
-    /// "We're in shallow waters, sir!": the boat touched the sea floor (the navigator's
+    /// The boat touched the sea floor (the navigator's shallow-water
     /// voice line; the data has no line for touching the bottom).
     ShallowWaters,
-    /// "Depth under keel is N meters": asked for, or little water under a submerged boat.
+    /// The water under the keel in metres: asked for, or little water under a submerged boat.
     DepthUnderKeel(u32),
-    /// "The weather is improving!" / "The weather is changing for the worse!" (the
+    /// The weather getting better or worse (the
     /// navigator, at a weather change; `worse`).
     WeatherChange {
         /// Worse (else better).
@@ -670,22 +643,22 @@ pub enum Report {
     },
     /// The splashes of a hedgehog salvo seen or heard near the boat (no data string).
     Hedgehog,
-    /// "<system> damaged/destroyed, sir!"
+    /// A boat system damaged or destroyed.
     System {
         /// The system.
         system: BoatSystem,
         /// Destroyed rather than damaged.
         destroyed: bool,
     },
-    /// "We are closing to critical depth, sir!"
+    /// Approaching crush depth.
     CriticalDepth,
-    /// "We are diving too deep, sir!": below crush depth.
+    /// Below crush depth.
     TooDeep,
-    /// "Battery down to NN%, sir!"
+    /// The battery charge fell to a step (percent).
     BatteryLow(u32),
-    /// "Batteries empty, sir!"
+    /// The battery is flat.
     BatteryEmpty,
-    /// "Diesel fuel reserve down to NN%, sir!", with "Range: NNNN nm" at the current
+    /// The fuel left (percent), with the range in nautical miles at the current
     /// speed when the captain asked (`range_nm`).
     Fuel {
         /// Fuel left, percent.
@@ -693,13 +666,13 @@ pub enum Report {
         /// Range left at the current speed (nautical miles), when asked.
         range_nm: Option<u32>,
     },
-    /// "We're out of diesel fuel sir!"
+    /// The fuel is gone.
     FuelEmpty,
-    /// "Oxygen down to NN%, sir!" (`supplies::Atmosphere::reserve`).
+    /// The oxygen fell to a step (percent; `supplies::Atmosphere::reserve`).
     OxygenLow(u32),
-    /// "We're out of oxygen! We must surface, sir!"
+    /// The oxygen is gone; the boat must surface.
     OxygenOut,
-    /// "Oxygen reserve NN%, sir!" (asked).
+    /// The oxygen reserve (percent; asked).
     OxygenReserve(u32),
     /// The packs' oxygen model: the oxygen content fell to NN % (whole percent).
     OxygenPercent(u32),
@@ -708,14 +681,14 @@ pub enum Report {
     /// The packs' oxygen model: the oxygen is down to the limit (17 %); the bottles take
     /// over.
     OxygenLimit,
-    /// "Compressed air down to NN%, sir!"
+    /// The compressed air fell to a step (percent).
     AirLow(u32),
-    /// "We're out of compressed air, sir!"
+    /// The compressed air is gone.
     AirEmpty,
-    /// "Compressed air reserve NN%, sir!" (asked).
+    /// The compressed air reserve (percent; asked).
     AirReserve(u32),
     // Not said by an officer.
-    /// "U-Boat destroyed."
+    /// The player's boat lost.
     BoatDestroyed,
     /// A refused crew order.
     Refusal(CrewRefusal),
@@ -764,9 +737,9 @@ pub fn whole_degrees(radians: f64) -> u32 {
 
 /// The report for a depth order: surface, periscope depth, snorkel depth or a new depth.
 ///
-/// "Periscope depth" only for the periscope-depth order itself, which orders exactly the
+/// The periscope-depth report only for the periscope-depth order itself, which orders exactly the
 /// boat's `PeriscopeDepth`; a depth clicked on the dial near it (11.6, 12.4 m) is repeated
-/// as a depth in metres (the owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`).
+/// as a depth in metres (the observer, 2026-12-13, `notes/observed/handling/dive-sequence.md`).
 pub fn depth_order(ordered: f64, p: &PlayerView) -> Report {
     const EPSILON: f64 = 0.5;
     /// The periscope-depth key orders the data's value exactly (the game's `controls`).

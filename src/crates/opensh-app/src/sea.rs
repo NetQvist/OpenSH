@@ -105,6 +105,24 @@ impl SeaGrids {
         scaled(sample, self.scale.at(reference) as f32)
     }
 
+    /// The surface's horizontal displacement `(Dx, Dz)` and height at a reference point:
+    /// those of [`Self::sample_reference`] (the same to the bit) without its slopes and
+    /// normal, at half the cost (finding the surface over a point, `surface()` in the
+    /// game's effects, samples the grids four times a point).
+    pub fn displacement_reference(&self, reference: DVec2) -> (glam::Vec2, f32) {
+        let d = match &self.toward {
+            Some((b, w)) => self.grids.displacement_reference_mix(b, *w, reference),
+            None => self.grids.displacement_reference(reference),
+        };
+        let (shift, height) = (glam::Vec2::new(d[0], d[2]), d[1]);
+        let k = self.scale.at(reference) as f32;
+        if k == 1.0 {
+            (shift, height)
+        } else {
+            (shift * k, height * k)
+        }
+    }
+
     /// Whether these are two sets blended.
     pub fn is_blend(&self) -> bool {
         self.toward.is_some()
@@ -978,6 +996,22 @@ mod tests {
             let (got, want) = (shown.sample_reference(p), out.sample_reference(p));
             assert!((got.height - want.height).abs() < 1e-5);
             assert!((got.normal - want.normal).length() < 1e-5);
+        }
+        // The displacement and height alone are those of the full sample, to the bit:
+        // one set, a blend, and scaled by position.
+        let scale = Arc::new(opensh_core::sea_scale::SeaScale::around(
+            DVec2::ZERO,
+            |p: DVec2| 1.0 + 0.3 * (p.x / 400.0).sin(),
+        ));
+        let scaled = shown.clone().with_scale(scale);
+        for g in [&sa, &shown, &scaled] {
+            for p in [DVec2::new(3.0, 4.0), DVec2::new(-17.5, 260.25)] {
+                let full = g.sample_reference(p);
+                assert_eq!(
+                    g.displacement_reference(p),
+                    (full.displacement, full.height)
+                );
+            }
         }
     }
 }

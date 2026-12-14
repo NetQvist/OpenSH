@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed for keys, counts, ranges and resolved links; Likely for use |
-| **Provenance** | `data/Cfg/Message_{CH,NA,RA,SO,WA,WE}.cfg`, `UboatAces.cfg`, `Localization.cfg`, the OAE-only global tuning file in `data/Cfg` (its file name contains the original game's abbreviation and a number, not reproduced), `data/Env/Env.cfg`, and the matching sound folders of `assets/{stock,oae,gwx}`. Person names in `UboatAces.cfg` are not recorded. The OAE file's own comments are an author's notes on non-stock behaviour; only its key list and value ranges are used here. |
+| **Provenance** | `data/Cfg/Message_{CH,NA,RA,SO,WA,WE}.cfg`, `UboatAces.cfg`, `Localization.cfg`, the OAE-only global tuning file in `data/Cfg` (its file name contains the original game's abbreviation and a number, not reproduced), `data/Env/Env.cfg`, and the matching sound folders of `assets/{stock,oae,gwx}`. Person names in `UboatAces.cfg` are not recorded. OAE tuning file: its key list and value ranges from the bytes (1 file, OAE only); every statement marked "its comment" (and the key groups' meanings) comes from the mod authors' comments in that data file, written in our own words (allowed by ADR 0024: what the mod sets, never how the original's code works). |
 | **Files** | per set: 6 message files, `UboatAces.cfg`, `Localization.cfg`, `Env/Env.cfg`; OAE 1 tuning file. |
 
 ## Message_*.cfg: crew voice messages
@@ -64,7 +64,7 @@ So sea type 0 = Atlantic colour set, 80 = Mediterranean, 150 = Arctic. This reso
 
 ## OAE-only global tuning file
 About 115 `key=value ;[range]` lines with no section header (the only `.cfg` with global keys),
-documented by an author's comment block. Key groups (names are English sentences; not stock behaviour):
+documented by the mod authors' comment block (ADR 0024). Key groups (names are English sentences; not stock behaviour):
 moonlight multiplier and cloudy-moon fraction; night light factors for clear/cloudy/overcast/rain;
 moon-phase fog distances and visual fog factors; northern lights (on/off, brightness, interval,
 duration, opacity, altitude zone); convoy lane spacing used when a convoy is rearranged (metres);
@@ -81,8 +81,8 @@ value); night fog distances by fog range and moon (`Night ObjectsRelativeZMax` f
 0.35 / 0.30, new moon 0–3 0.25 / 0.20 / 0.15 / 0.09, "Impact new moon on ObjectsRelativeZMax"
 1.0; its comment: used at night instead of the day's `ObjectsRelativeZMax` of the sky scene's
 fog ranges, higher = more distant fog and longer detection, 0 = the day's value); the moon light
-multiplier 3.2 stands outside the crew visuals switch (its comment: "the amount of moonlight and
-not so much detection"; clear the multiplier, cloudy × the cloudy share 0.60, overcast, rain and
+multiplier 3.2 stands outside the crew visuals switch (its comment: it sets how much
+moonlight there is, not how far the crew detects; clear the multiplier, cloudy × the cloudy share 0.60, overcast, rain and
 mist none); escorts that have run out of depth charges give up after 60
 attacks for 2 hours; minimum depth under keel for crash dive 4 m; and a year-of-war factor on enemy
 sensors (1939 1.0, 1940 1.0, 1941 0.9, 1942 0.8, 1943 0.5, 1944 0.3, 1945 0.1). OpenSH does not need

@@ -281,7 +281,7 @@ impl Mount {
     }
 
     /// Changes the round in the breech to `kind`: one reload cycle before the first round
-    /// of the new kind (the owner, 2026-12-12, from play); nothing if it is already that
+    /// of the new kind (the observer, 2026-12-12, from play); nothing if it is already that
     /// kind or nothing is loaded yet.
     fn change_ammo(&mut self, kind: AmmoKind) {
         match self.loaded_kind {
@@ -479,14 +479,14 @@ impl AiGunnery {
 }
 
 /// Share of the data's `Max error angle` an AI crew of `skill` ([`crate::asw::Skill`]) scatters
-/// its rounds over: 1 − skill (green 0.8, veteran 0.2, elite dead on; the owner,
+/// its rounds over: 1 − skill (green 0.8, veteran 0.2, elite dead on; the observer,
 /// 2026-12-13).
 pub fn skill_error_factor(skill: f64) -> f64 {
     1.0 - skill.clamp(0.0, 1.0)
 }
 
 /// Share of the data's `Max fire wait` an AI crew of `skill` ([`crate::asw::Skill`]) pauses at
-/// most before a volley: 1.2 − skill (green 1.0, then 0.8, 0.6, 0.4, elite 0.2; the owner,
+/// most before a volley: 1.2 − skill (green 1.0, then 0.8, 0.6, 0.4, elite 0.2; the observer,
 /// 2026-12-13).
 pub fn skill_pause_factor(skill: f64) -> f64 {
     1.2 - skill.clamp(0.0, 1.0)
@@ -718,7 +718,7 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
                 .get(id.index())
                 .is_some_and(SubmarineParams::surfaced);
             // Above the boat's storm limit the crew will not man the guns (one cutoff, no
-            // gradual penalty; the owner, 2026-12-12, from play); men already at the guns
+            // gradual penalty; the observer, 2026-12-12, from play); men already at the guns
             // stay ([`usable`]).
             let rough = manned && guns_too_rough(state, id);
             if rough {

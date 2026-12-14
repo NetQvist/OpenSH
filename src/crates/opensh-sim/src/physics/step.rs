@@ -133,7 +133,7 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
         hurt.battery_drain,
         hurt.boost.battery,
     );
-    // The screws' wash over the rudder and the stern planes (the owner, 2026-12-12).
+    // The screws' wash over the rudder and the stern planes (the observer, 2026-12-12).
     let wash = model::wash_speed(row.throttle, dynamics.max_speed);
     let handling = h.turning(ship.max_rudder, body.speed, wash);
     step_steering(

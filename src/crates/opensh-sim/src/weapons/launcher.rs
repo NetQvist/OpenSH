@@ -48,6 +48,7 @@ impl Launcher {
             auto_loading: true,
             in_port: false,
             salvos: fit.salvos.clone(),
+            eject_seconds: fit.eject_seconds,
         }
     }
 
@@ -112,7 +113,7 @@ impl Launcher {
     /// tubes that finished.
     pub(super) fn tick_reloads(&mut self, rates: [f64; 2]) -> Vec<u8> {
         let mut done = Vec::new();
-        // One tube at a time per room (the bow and stern rooms work at the same time, owner,
+        // One tube at a time per room (the bow and stern rooms work at the same time, observer,
         // 2026-12-12): the oldest reload works, the others wait.
         let oldest = |stern: bool, tubes: &[Tube]| {
             tubes
@@ -128,7 +129,7 @@ impl Launcher {
             if active[usize::from(t.stern)] != Some(i) {
                 continue;
             }
-            // The tube is worked only with its outer door shut (the owner, 2026-12-13):
+            // The tube is worked only with its outer door shut (the observer, 2026-12-13):
             // the work waits while the door closes.
             if t.door.travel > 0.0 {
                 continue;

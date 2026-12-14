@@ -84,12 +84,12 @@ pub fn warship_quiet(cfg: &AcousticConfig, speed: f64) -> f64 {
 /// Extra exponent on a warship's radiated noise below the hydrophone reference speed:
 /// noise × min(1, speed / reference)^this. Warships' fast-turning turbines are quiet when
 /// slow, merchants' engines run near their top speed and are loud. *Guess*, fitted to the
-/// owner's account (2026-12-12; ranks above guesses, below data and observation): a
+/// observer's account (2026-12-12; ranks above guesses, below data and observation): a
 /// destroyer at 17 kn or more is heard at the set's full range, creeping at 5 kn on a
 /// search only about 3 km off; a merchant at 7–9 kn about 8–12 km off.
 pub const WARSHIP_QUIET_EXPONENT: f64 = 1.45;
 /// Exponent of the listener's own-speed loss: range × (1 − `Hydrophone speed factor` ×
-/// (own speed / reference)^this). *Guess*, fitted to the owner's account (2026-12-12): no
+/// (own speed / reference)^this). *Guess*, fitted to the observer's account (2026-12-12): no
 /// sudden deafness; at 8 kn about a fifth of the reach lost, at 15 kn about half (stock).
 pub const OWN_SPEED_EXPONENT: f64 = 1.5;
 /// Sea state up to which the sea adds no noise. *Guess.*

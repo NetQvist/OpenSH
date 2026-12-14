@@ -141,3 +141,58 @@ fn real_torpedoes_submarine_fits() {
         println!("{label}: {} units in {:?}", units.len(), start.elapsed());
     }
 }
+
+/// Each boat's door hold after a shot is its own `wpn_SubTorpedoSys` `eject_time` (stock
+/// and GWX 1.2 s; OAE's other value, 1.271 s, reaches the fit), and the depth dial of a spawned
+/// boat starts at its carried torpedoes' `depth`.
+#[test]
+#[ignore]
+fn real_torpedoes_eject_time_and_start_depth() {
+    for (label, vfs) in data_sets() {
+        let mut seen = std::collections::BTreeSet::new();
+        for unit in [
+            "SSTypeVIIC",
+            "SSTypeIXC",
+            "SSTypeIIA",
+            "SSTypeVIIB",
+            "SSTypeXXI",
+        ] {
+            let Ok(fit) = load_submarine_fit(&vfs, unit, 1943) else {
+                continue;
+            };
+            assert!((1.0..2.0).contains(&fit.eject_seconds), "{label} {unit}");
+            seen.insert((fit.eject_seconds * 1000.0).round() as i64);
+            let depth = fit
+                .kinds
+                .iter()
+                .find_map(|k| match &k.params {
+                    ClassParams::Torpedo(p) => Some(p.default_depth),
+                    _ => None,
+                })
+                .expect("torpedo kinds");
+            let mut state = opensh_sim::SimState::new(1);
+            let class = state.add_class(opensh_sim::UnitClass {
+                name: fit.class_name.clone(),
+                model: String::new(),
+                params: ClassParams::Submarine(Default::default()),
+            });
+            state.weapons.register_fit(&fit.class_name.clone(), fit);
+            let id = state.spawn(
+                unit,
+                opensh_sim::UnitKind::Submarine,
+                opensh_sim::Side::Axis,
+                class,
+                true,
+                opensh_sim::Body::default(),
+            );
+            assert_eq!(state.tdc.get(id).unwrap().depth, depth, "{label} {unit}");
+        }
+        println!("{label}: eject times (ms) {seen:?}");
+        match label {
+            "stock" | "gwx" => assert_eq!(seen.into_iter().collect::<Vec<_>>(), vec![1200]),
+            // OAE gives some boats 1.271 s: the pack's value reaches the fit.
+            "oae" => assert!(seen.contains(&1271), "{label}: {seen:?}"),
+            _ => {}
+        }
+    }
+}

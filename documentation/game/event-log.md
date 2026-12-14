@@ -80,10 +80,28 @@ sinking" or tonnage line. `Report::ShipSinking` (SO) stays in the speech table b
 longer sent. The TDC card blanks when its target is lost (the lock is released), as
 observed: the card still showed the target at the impact and was blank with the message.
 
-Wording comes from the original's English string table (`Menu/en_menu.txt`) read through the
-VFS at load (`Messages::load`): sighting templates, range words, telegraph names, depth and
-surface phrases, torpedo messages, hull damaged. Hard-coded English fallbacks (the data has
-no string): the sonar echo, aircraft shot
-down and deck-clearing reports; the
-whole set is also the fallback when the table is missing. Window mode builds its log the same
+Window mode builds its log the same
 way and calls `EventLog::observe` for every published snapshot.
+
+### Where a line's text comes from
+
+Code holds string ids only, never message text (`opensh_formats::lines::LineTable`, used by
+`opensh_gamesound::messages::Messages`, `opensh_campaign::world::WorldTexts` and the shell's
+menu lines). A line resolves in order:
+
+1. **The set's own string** (`data/Menu/en_menu.txt`, through the VFS), up to its first `;`
+   and without trailing blanks: the sets' authors comment after a `;` (the hydrophone lines
+   name their arguments there).
+2. **OpenSH's own table** for what only OpenSH reports (no set has an id for it: mines, nets,
+   survivors, star shells, the sonar echo, deck fittings, periscope rules, the intercept
+   orders, ...): `src/crates/opensh-formats/strings/en_opensh.txt`, same `[STRINGS]` form,
+   ids from 90000 (every set's table ends by 5020), built into the program. A data set or a
+   mod overrides any of its lines by id with a `data/Menu/en_opensh.txt`. Code names the ids
+   (`messages::own`, `world::text_ids::OWN_*`, `requests::text_ids::OWN_*`).
+3. **Nothing**: a line another set has but this one lacks (the packs' own lines in stock) is
+   not shown and not said; the feature may still run. A line no table has is logged once
+   (`warn`); debug builds and tests (`Messages::showing_ids`) show its bare id `#<id>`.
+
+Unit tests use small string tables in our own words or the bare ids; the real-data test
+`real_messages_every_report_resolves_or_is_silent_in_its_set` checks every report in every
+set.

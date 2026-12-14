@@ -220,12 +220,12 @@ const AERATED_ALBEDO: vec3<f32> = vec3<f32>(0.025, 0.075, 0.080);
 // Share of the water body's light taken by brightness alone, not tint (the look's colours
 // are already the colours seen; *our fit* to the original's grey-teal sea).
 const BODY_NEUTRAL_LIGHT: f32 = 0.8;
-// Share of the dark body colour looking straight down (*our fit* to the owner's
+// Share of the dark body colour looking straight down (*our fit* to the observer's
 // screenshots of the original under overcast, the near water about a third of the horizon
 // sky's brightness; it was 1).
 const STEEP_DARK: f32 = 0.35;
 // Light scattered out of the water body relative to the look's colours (*our fit*: the
-// owner's overcast screenshots of the original and the agent's daylight series,
+// observer's overcast screenshots of the original and the agent's daylight series,
 // 2026-12-13, show the near sea about 0.15 of the horizon sky's linear brightness; the
 // look alone gave about 0.1). The light the water scatters back up, the subsurface term
 // of the Sea of Thieves talk (Ang, SIGGRAPH 2018), lumped into the body.

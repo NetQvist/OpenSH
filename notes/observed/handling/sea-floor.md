@@ -1,5 +1,10 @@
 # Sea floor: settling, crash dive and running aground (stock)
 
+| | |
+|-|-|
+| **Status** | Confirmed (gauge readings from screenshots); times Likely (about 5 s spacing) |
+| **Provenance** | observed by an agent playing the original stock game (2026-12-12); stock data, set-up below. |
+
 Observed by an agent playing the original stock game (2026-12-12). Default single-mission
 realism, time compression 1×, a Type VIIC alone in a test single mission (calm, noon).
 Times are seconds after the key named, from screenshots about every 5 s; depth and speed

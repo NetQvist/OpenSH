@@ -23,13 +23,13 @@ pub const COURSE_TOLERANCE: f64 = 2.0 * std::f64::consts::PI / 180.0;
 /// What the navigator reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavReport {
-    /// Started following ("Following plotted course!").
+    /// Started following (string of `id::FOLLOWING`).
     Following,
-    /// Resumed ("Returning to course, sir!").
+    /// Resumed (`id::RETURNING`).
     Returning,
-    /// Asked to follow without waypoints ("No course plotted, sir!").
+    /// Asked to follow without waypoints (`id::NO_COURSE`).
     NoCourse,
-    /// The last waypoint was reached ("Last waypoint reached!").
+    /// The last waypoint was reached (`id::LAST_WAYPOINT`).
     LastWaypoint,
 }
 
@@ -66,7 +66,7 @@ impl PlottedCourse {
     }
 
     /// Ends the plotting (right click, or another tool): the navigator follows the course
-    /// ("Following plotted course!"); `None` if nothing was being plotted.
+    /// (the following report); `None` if nothing was being plotted.
     pub fn finish(&mut self) -> Option<NavReport> {
         if !std::mem::take(&mut self.plotting) || self.remaining().is_empty() {
             return None;

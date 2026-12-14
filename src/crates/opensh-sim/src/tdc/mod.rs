@@ -38,8 +38,10 @@ pub use solve::{Launch, Solution, Track};
 /// Deepest depth dial value in metres (manual: dial 0–25 m; the torpedo runs at 3 m or
 /// deeper, `weapons::MIN_RUNNING_DEPTH`).
 pub const MAX_DEPTH: f64 = weapons::MAX_RUNNING_DEPTH;
-/// Default depth setting in metres: the data's default running depth (`depth` = 4 in
-/// every torpedo class of every set; observed dial at about 4 m).
+/// Fallback depth setting in metres for a boat without torpedo classes (a set whose
+/// classes lack `depth`): the dial of a boat with torpedoes starts at its carried class's
+/// `depth` ([`TdcState::set_start_depth`]; 4 in every torpedo class of every set; observed
+/// dial at about 4 m).
 pub const DEFAULT_DEPTH: f64 = 4.0;
 /// Widest spread angle (OBSERVED: the TDC's spread dial reads 0–20 degrees,
 /// `notes/observed/ui/stations.md`).
@@ -289,6 +291,16 @@ impl TdcState {
         self.rows.push(row);
     }
 
+    /// Sets a unit's depth dial to its torpedoes' default running depth (the data's
+    /// `depth`), at spawn after the boat's torpedoes load.
+    pub fn set_start_depth(&mut self, id: UnitId, depth: f64) {
+        if let Some(Some(row)) = self.rows.get_mut(id.index())
+            && depth.is_finite()
+        {
+            row.depth = depth.clamp(0.0, MAX_DEPTH);
+        }
+    }
+
     /// The TDC of a unit.
     pub fn get(&self, id: UnitId) -> Option<&Tdc> {
         self.rows.get(id.index())?.as_ref()
@@ -450,7 +462,7 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
 /// Fires the TDC's tubes: a single tube now; a salvo's first tube now and the others
 /// [`SALVO_INTERVAL`] apart, each fanned over the spread (tube order = port to starboard).
 /// Tubes whose doors are not open are ordered open together first and the shots wait
-/// until the last of them is (`weapons::DOOR_SECONDS` from shut; the owner, 2026-12-13);
+/// until the last of them is (`weapons::DOOR_SECONDS` from shut; the observer, 2026-12-13);
 /// each torpedo is aimed when it leaves. Refused while a salvo of the unit is still
 /// running (or waiting for its doors).
 fn fire(state: &mut SimState, unit: UnitId, events: &mut Vec<SimEvent>) {

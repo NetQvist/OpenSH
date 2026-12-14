@@ -41,6 +41,7 @@ fn fit() -> SubmarineFit {
         fore_reload_seconds: 600.0,
         aft_reload_seconds: 600.0,
         transfer_seconds: 396.0,
+        eject_seconds: opensh_sim::weapons::EJECT_SECONDS,
         salvos: Vec::new(),
         slots: Default::default(),
     }
@@ -828,7 +829,7 @@ fn failure_counts(
 #[test]
 fn dated_failures_follow_the_period_and_the_switch() {
     use opensh_sim::tdc::Pistol;
-    // Stock model (owner, 2026-12-12): a hit at right angles fails about 1/100 before and
+    // Stock model (observer, 2026-12-12): a hit at right angles fails about 1/100 before and
     // after mid-1943; the dated bands are checked in `weapons::reliability`.
     let c = failure_counts(19391015, Pistol::Impact, 4.0, 200, true);
     assert!(c[1] <= 10 && c[2] == 0 && c[0] >= 185, "{c:?}");
@@ -1003,7 +1004,7 @@ fn run_seconds(state: &mut SimState, seconds: u32) {
 #[test]
 fn deck_transfer_takes_the_data_time_on_the_reload_scale() {
     // The data's 6.6 x 60 s = 6.6 minutes, 40 minutes with the realistic switch on (the
-    // owner, 2026-12-12, from play).
+    // observer, 2026-12-12, from play).
     for (realistic, secs) in [(true, 2376), (false, 396)] {
         let (mut state, boat, _) = scenario_with(deck_fit(), None);
         state.realism.realistic_reload = realistic;
@@ -1058,7 +1059,7 @@ fn deck_transfer_needs_surface_and_calm_water() {
 }
 
 /// In the packs (`Tuning::dive_waits_for_transfer`) the boat will not dive while a deck
-/// transfer runs: the order is dropped with `DiveRefused` and the time left (the owner,
+/// transfer runs: the order is dropped with `DiveRefused` and the time left (the observer,
 /// 2026-12-13, `notes/observed/handling/dive-sequence.md`). Stock dives and pauses the work.
 #[test]
 fn dive_is_refused_during_a_deck_transfer_in_the_packs() {
@@ -1531,7 +1532,7 @@ fn ticks_until_fired(state: &mut SimState, tube: u8, max_ticks: u32) -> Option<u
 
 #[test]
 fn tube_doors_open_on_order_and_shut_for_good_after_a_shot() {
-    // The owner, 2026-12-13: only a loaded tube opens; after a shot the door shuts by
+    // The observer, 2026-12-13: only a loaded tube opens; after a shot the door shuts by
     // itself and the empty tube stays shut until it is reloaded.
     use opensh_sim::weapons::{DOOR_SECONDS, EJECT_SECONDS, WeaponsCommand};
     let (mut state, boat, _) = scenario_with(page_fit(), None);
@@ -1583,6 +1584,39 @@ fn tube_doors_open_on_order_and_shut_for_good_after_a_shot() {
     run_seconds(&mut state, 2);
     assert!(!state.weapons.tubes(boat)[2].door_open, "empty: stays shut");
     assert_eq!(door(&state, 2), 0.0);
+}
+
+#[test]
+fn the_door_stays_open_for_the_fits_eject_time() {
+    // A set's `eject_time` (here 3 s instead of the stock 1.2 s) holds the door open.
+    use opensh_sim::weapons::{DOOR_SECONDS, WeaponsCommand};
+    let fit = SubmarineFit {
+        eject_seconds: 3.0,
+        ..page_fit()
+    };
+    let (mut state, boat, _) = scenario_with(fit, None);
+    let door = |s: &SimState| s.weapons.tubes(boat)[2].door;
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[
+            page_order(boat, WeaponsCommand::AutoLoading(false)),
+            page_order(
+                boat,
+                WeaponsCommand::TubeDoor {
+                    tube: 2,
+                    open: true,
+                },
+            ),
+        ],
+        &mut events,
+    );
+    run_seconds(&mut state, DOOR_SECONDS as u32 + 1);
+    step(&mut state, &[fire(boat, 2, 0.0, 4.0, 0)], &mut events);
+    run_seconds(&mut state, 2);
+    assert_eq!(door(&state), 1.0, "held open past the stock 1.2 s");
+    run_seconds(&mut state, 2);
+    assert!(door(&state) < 1.0, "shutting after 3 s");
 }
 
 #[test]
@@ -1662,7 +1696,7 @@ fn a_shot_from_a_shut_tube_opens_it_fires_then_shuts_it_and_the_reload_waits() {
 
 #[test]
 fn below_the_launch_depth_shots_and_door_orders_are_refused() {
-    // The owner, 2026-12-13, screenshot: "WE: Too deep to launch torpedoes, sir!" below
+    // The observer, 2026-12-13, screenshot: the weapons officer's too-deep refusal below
     // the boat's `TorpLaunchMaxDepth` (keel depth): II 16 m, XXI 50 m.
     use opensh_sim::crew::CrewRefusal;
     use opensh_sim::weapons::WeaponsCommand;

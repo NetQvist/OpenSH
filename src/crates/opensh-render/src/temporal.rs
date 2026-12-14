@@ -173,15 +173,32 @@ pub(crate) struct TemporalFrame {
     pub taa: TaaUniforms,
 }
 
+/// An instance's mesh and material: instances are matched with the previous frame's by
+/// this and their place among those of the same key.
+type InstanceKey = (MeshHandle, MaterialHandle);
+
+/// One frame's instances in list order.
+#[derive(Debug, Default)]
+struct InstanceList {
+    keys: Vec<InstanceKey>,
+    transforms: Vec<Mat4>,
+}
+
 /// The temporal state of one view.
 #[derive(Debug, Default)]
 pub(crate) struct TemporalView {
     frame: u32,
     previous: Option<Previous>,
-    /// The instances' transforms of the previous frame by mesh and material, in list order.
-    before: HashMap<(MeshHandle, MaterialHandle), Vec<Mat4>>,
+    /// The previous frame's instances in list order: their mesh and material, and their
+    /// transforms.
+    before: InstanceList,
     /// This frame's (swapped with `before`).
-    now: HashMap<(MeshHandle, MaterialHandle), Vec<Mat4>>,
+    now: InstanceList,
+    /// From the first instance whose mesh and material differ from the previous frame's
+    /// at the same place in the list: the previous frame's transforms from there on by
+    /// mesh and material in list order, and how many of each this frame has had there.
+    rest_before: HashMap<InstanceKey, Vec<Mat4>>,
+    rest_seen: HashMap<InstanceKey, usize>,
     targets: Option<TemporalTargets>,
     /// The history written last (index into the two).
     written: usize,
@@ -205,7 +222,8 @@ impl TemporalView {
     /// Forgets the history and the previous frame (a cut: the next frame starts again).
     pub fn reset(&mut self) {
         self.previous = None;
-        self.before.clear();
+        self.before.keys.clear();
+        self.before.transforms.clear();
         self.valid = false;
     }
 
@@ -338,21 +356,52 @@ impl TemporalView {
             None => (current, Mat4::IDENTITY, current.inverse()),
         };
         moving.clear();
-        for list in self.now.values_mut() {
-            list.clear();
-        }
+        let Self {
+            before,
+            now,
+            rest_before,
+            rest_seen,
+            ..
+        } = self;
+        now.keys.clear();
+        now.transforms.clear();
         // Static in the world: last frame's transform moved by the origin's shift.
         let shift = previous.map(|p| Mat4::from_translation((p.origin - origin).as_vec3()));
-        for inst in instances {
+        // An instance's previous transform is that of the previous frame's instance with
+        // the same mesh and material and as many of them before it. While the lists agree
+        // place by place (the usual frame), that is the instance at the same place; from
+        // the first place they differ, the rest of the previous list is looked up by key
+        // (the places before hold as many of each key in both lists).
+        let mut same_so_far = true;
+        for (i, inst) in instances.iter().enumerate() {
             let key = (inst.mesh, inst.material);
-            let list = self.now.entry(key).or_default();
-            let n = list.len();
-            list.push(inst.transform);
+            now.keys.push(key);
+            now.transforms.push(inst.transform);
             let Some(shift) = shift else {
                 continue;
             };
-            let prev = self.before.get(&key).and_then(|v| v.get(n));
-            let morphs = morphed.contains(&inst.mesh);
+            if same_so_far && before.keys.get(i) != Some(&key) {
+                same_so_far = false;
+                for list in rest_before.values_mut() {
+                    list.clear();
+                }
+                rest_seen.clear();
+                let rest = before.keys[i.min(before.keys.len())..]
+                    .iter()
+                    .zip(&before.transforms[i.min(before.keys.len())..]);
+                for (k, t) in rest {
+                    rest_before.entry(*k).or_default().push(*t);
+                }
+            }
+            let prev = if same_so_far {
+                before.transforms.get(i)
+            } else {
+                let n = rest_seen.entry(key).or_default();
+                let prev = rest_before.get(&key).and_then(|v| v.get(*n));
+                *n += 1;
+                prev
+            };
+            let morphs = !morphed.is_empty() && morphed.contains(&inst.mesh);
             let previous = match prev {
                 Some(prev) if morphs || !same_place(&(shift * *prev), &inst.transform) => *prev,
                 // A new instance of a morphed mesh: still in the world.
@@ -367,8 +416,8 @@ impl TemporalView {
                 },
             ));
         }
-        self.now.retain(|_, v| !v.is_empty());
-        std::mem::swap(&mut self.before, &mut self.now);
+        rest_before.retain(|_, v| !v.is_empty());
+        std::mem::swap(before, now);
         moving.sort_by_key(|m| m.0);
         let fresh = previous.is_none() || !self.valid;
         self.previous = Some(Previous {
@@ -431,6 +480,46 @@ mod tests {
         let p = m * glam::Vec4::new(0.0, 0.0, 0.5, 2.0);
         // Half a pixel right is 0.01 in NDC, a quarter pixel down −0.01 (times w).
         assert!((p.x / p.w - 0.01).abs() < 1e-6 && (p.y / p.w + 0.01).abs() < 1e-6);
+    }
+
+    #[test]
+    fn instances_match_by_mesh_and_order_when_the_list_changes() {
+        use crate::handle::Slots;
+        use crate::renderer::{MaterialKind, MeshKind};
+        let mut meshes = Slots::<MeshKind, ()>::default();
+        let (m1, m2) = (meshes.insert(()), meshes.insert(()));
+        let material = Slots::<MaterialKind, ()>::default().insert(());
+        let at = |mesh, x: f32| DrawInstance {
+            mesh,
+            material,
+            transform: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
+        };
+        let camera = Camera::look_at(Vec3::new(0.0, 2.0, 10.0), Vec3::ZERO, 0.8, 0.1, 1e4);
+        let mut t = TemporalView::default();
+        let mut moving = Vec::new();
+        let none = std::collections::HashSet::new();
+        let mut frame = |list: &[DrawInstance]| {
+            t.begin(
+                &camera,
+                DVec3::ZERO,
+                ((64, 32), (64, 32)),
+                true,
+                1.0,
+                list,
+                &none,
+                &mut moving,
+            );
+            moving.iter().map(|m| m.1.current[3][0]).collect::<Vec<_>>()
+        };
+        frame(&[at(m1, 1.0), at(m1, 2.0), at(m2, 3.0)]);
+        // The same list: nothing moves.
+        assert!(frame(&[at(m1, 1.0), at(m1, 2.0), at(m2, 3.0)]).is_empty());
+        // Reordered, one more and one moved: each matched with the previous instance of its
+        // mesh with as many before it; the new one has no previous (not moving).
+        let moved = frame(&[at(m2, 3.0), at(m1, 1.0), at(m1, 2.5), at(m1, 9.0)]);
+        assert_eq!(moved, vec![2.5]);
+        // Shorter, the same up to its end.
+        assert!(frame(&[at(m2, 3.0), at(m1, 1.0)]).is_empty());
     }
 
     #[test]

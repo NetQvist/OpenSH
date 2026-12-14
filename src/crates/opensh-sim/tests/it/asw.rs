@@ -367,7 +367,7 @@ fn jolted(params: &DepthChargeParams, offset: f64) -> (f64, f64, f64) {
     (w.state.damage.integrity(w.boat), jolt, roll)
 }
 
-/// The impulse only jolts the boat (the owner, 2026-12-12): half the impulse, the same
+/// The impulse only jolts the boat (the observer, 2026-12-12): half the impulse, the same
 /// damage and half the lurch; past the damage edge (11 m from the hull on stock) the blast
 /// still shakes her but does no damage.
 #[test]
@@ -446,9 +446,9 @@ fn damage_falls_off_with_distance_the_same_at_any_depth() {
     let out = after_one_charge(60.0, 16.0, hull_depth).0;
     eprintln!("integrity after one charge at 7/10/13/16 m: {near:.3} {mid:.3} {far:.3} {out:.3}");
     assert!(near < mid && mid < far && far < 1.0);
-    // The owner, 2026-12-12: beyond about 11 m from the hull nothing, however loud.
+    // The observer, 2026-12-12: beyond about 11 m from the hull nothing, however loud.
     assert_eq!(out, 1.0);
-    // Only the distance matters, not the depth (the owner, 2026-12-12).
+    // Only the distance matters, not the depth (the observer, 2026-12-12).
     let shallow = after_one_charge(30.0, 10.0, 32.0).0;
     let deep = after_one_charge(200.0, 10.0, 202.0).0;
     assert!((deep - shallow).abs() < 0.01, "{deep} vs {shallow}");
@@ -489,8 +489,8 @@ fn two_charges_at_the_hull_sink_the_boat() {
     };
     let boat = w.state.bodies[w.boat.index()].position;
     let mut ev = Vec::new();
-    // One charge within 4–5 m takes most of the hull; two lose the boat (the owner,
-    // 2026-12-12). Under the zones' flooding rule (the owner, 2026-12-13) the holed
+    // One charge within 4–5 m takes most of the hull; two lose the boat (the observer,
+    // 2026-12-12). Under the zones' flooding rule (the observer, 2026-12-13) the holed
     // compartments flood and the boat goes down before any one is wrecked outright, so the
     // loss is read from the `Sunk` event.
     for side in [4.0, -4.0] {
@@ -520,7 +520,7 @@ fn two_charges_at_the_hull_sink_the_boat() {
 #[test]
 fn leaks_are_pumped_and_stopped() {
     // A charge about 8 m from the hull holes the nearest compartment just past its
-    // `Critic Flotation` (the owner, 2026-12-13): a small inflow the crew closes and the pumps
+    // `Critic Flotation` (the observer, 2026-12-13): a small inflow the crew closes and the pumps
     // clear; the boat, left at its depth, survives and the water goes down. (Closer, the hole
     // is big enough that a boat holding its depth without orders goes down.)
     let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
@@ -831,7 +831,7 @@ fn pumps_are_heard_and_silent_running_stops_them() {
     assert!(early > 0.015 && late < early, "{early} {late}");
 }
 
-// The owner's rule of thumb for escorts after an attack (the owner, 2026-12-12, from
+// The observer's rule of thumb for escorts after an attack (the observer, 2026-12-12, from
 // play): a stock destroyer with your datum usually hunts 10–30 min, then gives up and
 // rejoins (elite crews in the big mods for hours); active sonar reliably holds the boat
 // inside about 1500–2000 m; at periscope depth the boat is exposed to lookouts and noisier

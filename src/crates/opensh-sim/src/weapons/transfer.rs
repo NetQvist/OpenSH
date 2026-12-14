@@ -6,11 +6,11 @@ use super::*;
 /// the fresh-crew times with it off (`load_time` x 60 s: the stock medium boat's 1.32 is 79 s;
 /// a Normal crew, 2/3 as fast, takes the observed 120 s); with it on they take 6 times as
 /// long (8 min fresh, 12 Normal, 24 Minimal; the transfer 6.6 -> 40 min). Fitted to the
-/// owner's figures from play, 2026-12-12, and the observation (`notes/observed/combat/sinking.md`).
+/// observer's figures from play, 2026-12-12, and the observation (`notes/observed/combat/sinking.md`).
 pub const REALISTIC_RELOAD_FACTOR: f64 = 6.0;
 
 /// GUESS: the highest significant wave height (m) at which torpedoes are moved from the deck
-/// containers (the owner, from play: possible in calm water only).
+/// containers (the observer, from play: possible in calm water only).
 pub const TRANSFER_MAX_WAVE_HEIGHT: f64 = 1.0;
 
 /// Why a deck transfer cannot start.

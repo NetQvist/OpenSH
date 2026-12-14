@@ -179,7 +179,7 @@ fn real_refit_new_careers_buy_and_crew() {
     });
 }
 
-/// Getting home and the renown account on the data (the owner, 2026-12-13): every set's
+/// Getting home and the renown account on the data (the observer, 2026-12-13): every set's
 /// `[RENOWN]` values feed the account (a wrong ship costs the `AXIS` multiple and
 /// `WrongShipSunk`; a lost boat gets no `CompletedPatrol`), and in every flotilla whose
 /// base changes, a boat at sea across the change is sent to the new base and its patrol

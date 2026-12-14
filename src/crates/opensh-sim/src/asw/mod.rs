@@ -255,7 +255,7 @@ pub const JOLT_ROLL: f64 = 0.07;
 pub const JOLT_PITCH: f64 = 0.035;
 /// Vertical speed of the lurch at full jolt (m/s). *Guess.*
 pub const JOLT_HEAVE: f64 = 0.6;
-/// The kicks after the lurch: delay (s) and share of the lurch. The owner, 2026-12-12: the
+/// The kicks after the lurch: delay (s) and share of the lurch. The observer, 2026-12-12: the
 /// boat lurches when a charge goes off nearby, then a couple of smaller kicks a moment
 /// later. Delays and shares *guesses*.
 pub const JOLT_AFTER: [(f64, f64); 2] = [(0.6, 0.4), (1.5, 0.2)];

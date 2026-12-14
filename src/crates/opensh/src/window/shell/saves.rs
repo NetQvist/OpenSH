@@ -4,24 +4,24 @@ use super::*;
 
 impl Shell {
     /// Saves the running game as `name` in the saves folder (`crate::saves`); the result
-    /// goes to the game's message log (the data's "Game saved successfully!" / "Save
+    /// goes to the game's message log (the data's saved / save-failed
     /// failed!") and the log file. Refused in danger unless `--save-anywhere`.
     pub(in crate::window) fn save_game(
         &mut self,
         name: &str,
     ) -> Result<std::path::PathBuf, String> {
-        /// "Game saved successfully!", "Save failed!" (menu strings).
+        /// Saved, save failed (menu strings).
         const SAVED: u32 = 3022;
         const FAILED: u32 = 3023;
         let result = self.write_save(name);
         let text = match &result {
             Ok(path) => {
                 tracing::info!("game saved: {}", path.display());
-                self.menu_string(SAVED, "Game saved successfully!")
+                self.menu_string(SAVED)
             }
             Err(e) => {
                 tracing::warn!("save: {e}");
-                format!("{} {e}", self.menu_string(FAILED, "Save failed!"))
+                format!("{} {e}", self.menu_string(FAILED))
             }
         };
         if let Some(g) = self.game.as_mut()
@@ -75,17 +75,14 @@ impl Shell {
     /// Loads a patrol save: its header is read here (a broken file is reported in the
     /// game's log and the game goes on), the scenario on the loader thread.
     pub(in crate::window) fn load_saved(&mut self, path: &std::path::Path) {
-        /// "Error while loading the saved game!" (menu string).
+        /// The load error (menu string).
         const LOAD_ERROR: u32 = 3026;
         let profile = crate::campaign::career::save_profile(&self.vfs);
         let file = match crate::saves::read(path, &profile) {
             Ok(f) => f,
             Err(e) => {
                 tracing::warn!("{e:#}");
-                let text = format!(
-                    "{} {e:#}",
-                    self.menu_string(LOAD_ERROR, "Error while loading the saved game!")
-                );
+                let text = format!("{} {e:#}", self.menu_string(LOAD_ERROR));
                 if let Some(g) = self.game.as_mut()
                     && let Some(tick) = g.link.latest().map(|s| s.tick)
                 {

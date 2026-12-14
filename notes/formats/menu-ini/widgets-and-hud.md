@@ -114,7 +114,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   ring and depth gauge, plus two small buttons; the dark one has a translucent band, alpha
   105), and `Icons switch` (942x130) with `gwx_icons_0`/`_1` (the log's icon plate). Slots
   `0,0,1,0 | 1,0,1,1` by (state, checked); slot 2 (normal, unchecked) is the lit picture,
-  as in the owner's side-by-side screenshot with GWX (2026-12-12). The dial groups
+  as in the observer's side-by-side screenshot with GWX (2026-12-12). The dial groups
   (`Throttle`, `Rudder`, `Heading`, `Depth 25/200`, in `Group feedback`, which comes first
   in the file and so lies in front) draw their scale overlays (`*_m`, `*_s`) and needles
   over that picture; `Rudder` has no face of its own. Tooltip string 5008. Confidence:
@@ -125,7 +125,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   graded alpha), OAE 30 (13 all 255, 1 all 0, 16 graded), GWX 10 (2 all 255, 1 all 0, 7
   graded). The interface decodes their fourth byte as alpha (`assets::decode_tga`); the
   all-zero ones are the transparent dial-bar backings above. Likely.
-- **Anchoring at very wide aspects** (the owner's side-by-side screenshot with GWX,
+- **Anchoring at very wide aspects** (the observer's side-by-side screenshot with GWX,
   2026-12-12, about 2576 px wide, measured): the bottom strip pieces (`Group messages`
   394–1205, `Group feedback` 1154–1867) and the `Title` sit at the centred canvas's offset
   (about 330 px); `Group shortcuts` (x −1) at the left edge; the chart tabs (`Charts`

@@ -600,8 +600,7 @@ mod tests {
                 deck: false,
                 step: 0
             }
-            .text()
-            .0,
+            .text(),
             1065
         );
         let aim = Command::Guns(GunCommand::Aim {
@@ -612,6 +611,6 @@ mod tests {
             reply(&aim, &s),
             Some(Report::GunOrder(GunOrderLine::Aim(3)))
         );
-        assert_eq!(GunOrderLine::Aim(3).text(), (1062, "Aiming for waterline"));
+        assert_eq!(GunOrderLine::Aim(3).text(), 1062);
     }
 }

@@ -160,3 +160,17 @@ fn random_is_seeded() {
     assert_eq!(next_random(&mut a), next_random(&mut b));
     assert_ne!(next_random(&mut a), 7);
 }
+
+#[test]
+fn speech_folders_come_from_the_language_table() {
+    // A set that moves the German voices elsewhere is followed; without the table or the
+    // entry the usual folders.
+    let cfg = b"[Speech]\r\n0=data\\Sound\\Speech_En\\\r\n1=data\\Sound\\Voices_De\\\r\n";
+    assert_eq!(speech_folder(Some(cfg), true), "data/Sound/Voices_De");
+    assert_eq!(speech_folder(Some(cfg), false), "data/Sound/Speech_En");
+    assert_eq!(speech_folder(None, true), "data/Sound/Speech");
+    assert_eq!(
+        speech_folder(Some(b"[Other]\r\n"), false),
+        "data/Sound/Speech_En"
+    );
+}

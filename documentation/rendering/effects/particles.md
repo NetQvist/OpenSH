@@ -3,11 +3,18 @@
 Part of [effects](README.md) (input types, determinism).
 
 **Particles** (CPU-built billboards, `effects` pass after the forward pass, before exposure
-and bloom; at most 16,384, nearest kept; sorted back to front):
+and bloom; at most 16,384, nearest kept; sorted back to front; groups wholly outside the
+view are left out before they are lit, see "Lighting"):
 - Water column (below strength 1: shells, charges, crashes): ballistic spray (heights
   0.3–1 × H, slower fall for drag; opaque and the white of the data's torpedo explosion
-  spray, 226, 233, 233), mist from the collapsing column drifting with the wind, a
-  base-surge ring.
+  spray), mist from the collapsing column drifting with the wind, a base-surge ring. The
+  spray's hue and the torpedo flash's life come from the particle library at load
+  (`SplashLook`, `Renderer::set_splash_look`, read by `opensh_app::splash`): the hue is the
+  first colour key of `$torp_great_explosion`'s first bitmap (226, 233, 233 in stock and
+  GWX, white in OAE), in linear light scaled so its brightest channel is 0.93, as bright
+  as fresh foam (*our fit*: the observed column read pure white in daylight); the flash
+  lives `$Splash_water`'s bitmap `Life` (0.8 s in all three sets). A set without them
+  keeps the stock values.
 - *White curtain* (a torpedo's column, strength ≥ 1; `particles::curtain`): a wall of
   white water standing from the sea to its top as one sheet, 80 × strength^0.66 puffs, half
   a solid white body in the lower 55 % (soft puffs) and half streaks of falling water over
@@ -18,7 +25,7 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   then sags (0.45 g) and thins out by `CURTAIN_GONE` 3.2 s (+0–0.3 s), and its mist comes
   as it falls (from 1.7 s, low, drifting, about 10 s). Lit as a wall of white water, from
   all round: albedo 1.55–1.6 (`CURTAIN_WHITE`), no self-shadow. A white additive flash at
-  its foot for 0.8 s (the data's `$Splash_water` life; brightness 30, 0.35 H wide). *Our
+  its foot for the data's `$Splash_water` life (0.8 s; brightness 30, 0.35 H wide). *Our
   fit* to the hits observed in the original stock game (`notes/observed/combat/sinking.md`,
   "White curtain"): low at the hit, a fan above the masts 2 s later, a white wall about
   60 m wide hiding the hull's side at 560 m (233 in sRGB, about the data's spray colour),
@@ -116,7 +123,14 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   one at a time, so the compiler vectorises them and the result is the same to the bit);
   **aerial perspective** per group from the CPU atmosphere model
   (`sky::aerial`, same as the ocean's 8 steps). HDR emission makes bloom and the
-  auto-exposure react to fire and flashes.
+  auto-exposure react to fire and flashes. **Per view**: a group none of whose sprites
+  can reach into the view's frustum (the box round the centres grown by each sprite's
+  farthest corner, a rotated square, a streak or a sheet, and by 1 % of the distance for
+  the temporal jitter) is not lit, packed or sorted (`particles::group_in_view`, with
+  frustum culling on, `CullSettings::frustum`). A group shadows only itself, so the
+  groups drawn are lit and ordered exactly as before (test
+  `groups_out_of_view_are_left_out_and_the_rest_drawn_as_before`); what the effects are
+  does not depend on the view.
 - **Soft particles** (T. Lorach, "Soft Particles", NVIDIA 2007): no depth attachment; each
   fragment reads the forward pass's depth (sample 0 with MSAA; stored only when particles
   are drawn), rebuilds the scene distance and fades over 0.35 × size; also fades near the

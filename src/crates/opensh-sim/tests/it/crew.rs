@@ -595,7 +595,7 @@ fn station(w: &World, s: opensh_sim::guns::GunStation) -> opensh_sim::guns::Stat
 #[test]
 fn a_man_moved_to_the_casing_crews_the_deck_gun() {
     use opensh_sim::guns::GunStation::{Deck, Flak};
-    // The owner, 2026-12-13, confirmed in play: the bridge officer plus one man of the
+    // The observer, 2026-12-13, confirmed in play: the bridge officer plus one man of the
     // gun's own works the deck gun; the officer alone (the flak's bar ~3/4 green) works
     // no gun.
     let mut w = top_world(true);
@@ -666,8 +666,8 @@ fn order(w: &mut World, command: Command) -> Vec<CrewRefusal> {
 fn helm_orders_need_the_chief_engineer_at_his_post() {
     use opensh_sim::command::EngineOrder;
     use opensh_sim::crew::Post;
-    // The owner, 2026-12-13, screenshots: CE, NO and WP moved off their command-room
-    // posts; a speed order is answered "No officer at helms station!" and the telegraph
+    // The observer, 2026-12-13, screenshots: CE, NO and WP moved off their command-room
+    // posts; a speed order is answered with the no-helmsman refusal and the telegraph
     // stays at stop.
     let r = rules();
     let mut roster = Vec::new();
@@ -707,8 +707,8 @@ fn helm_orders_need_the_chief_engineer_at_his_post() {
 #[test]
 fn guns_fire_only_when_crewed() {
     use opensh_sim::guns::{FireMode, GunCommand, GunStation};
-    // The owner, 2026-12-13, confirmed in play: fire orders to an uncrewed gun are
-    // refused ("Not enough crew on Forward Deck room, sir!", "Flak Gun not active, sir!").
+    // The observer, 2026-12-13, confirmed in play: fire orders to an uncrewed gun are
+    // refused (too few deck gun crew, flak not manned).
     let mut w = top_world(true);
     let fire = |station| {
         Command::Guns(GunCommand::Mode {
@@ -739,7 +739,7 @@ fn guns_fire_only_when_crewed() {
 
 #[test]
 fn a_double_click_mans_a_deck_station_from_the_quarters() {
-    // The owner, 2026-12-13, screenshots: a double-click on "bridge" fills the bridge
+    // The observer, 2026-12-13, screenshots: a double-click on "bridge" fills the bridge
     // (officer + every place, the watch-qualified man first) and sends the casing's crew
     // below; on "flak" one man goes to the flak and the watch goes below, the officer
     // staying.

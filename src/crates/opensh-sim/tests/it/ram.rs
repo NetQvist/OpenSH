@@ -1,6 +1,6 @@
 //! Ramming (`ram`): escorts come at a surfaced boat; an unarmed merchant rams only a boat
 //! a few hundred metres off her bow and otherwise, once attacked, runs and zig-zags (the
-//! owner, 2026-12-12, from play); a neutral merchant, a boat farther off or abeam and a
+//! observer, 2026-12-12, from play); a neutral merchant, a boat farther off or abeam and a
 //! boat that dives are left alone.
 
 use glam::DVec3;
@@ -153,7 +153,7 @@ fn merchant_rams_a_boat_close_off_her_bow() {
     }
 }
 
-/// The owner's rule of thumb: an unarmed freighter does not turn in to ram from a
+/// The observer's rule of thumb: an unarmed freighter does not turn in to ram from a
 /// kilometre or more, nor a boat abeam or astern. One dead ahead on her course is taken
 /// only once it is a few hundred metres off.
 #[test]

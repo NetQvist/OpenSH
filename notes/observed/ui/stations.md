@@ -15,11 +15,11 @@ periscope (19:25:00, 05, 10, 13, 15), torpedo computer titled "ATTACK MAP" (19:2
 and damage management (19:25:26), mission orders (19:25:28), radio room (3D, 19:25:29, 30, 32)
 and command room (3D, 19:25:34).
 
-## Start of a mission (the owner, 2026-12-13)
+## Start of a mission (the observer, 2026-12-13)
 The original stock game starts a mission in the command room view (F2), not an outside
 camera.
 
-## Clicking the UZO on the bridge (the owner, 2026-12-13)
+## Clicking the UZO on the bridge (the observer, 2026-12-13)
 "On the bridge you should be able to click the 3d modelled UZO to go into that station."
 The bridge view (F4) of the original lets the player click the UZO model on the tower to
 switch to the UZO station. The data agrees: every stock tower's `.cam` has a clickable object
@@ -186,12 +186,12 @@ whole frame; **no grid**.
 - Compared with the manual: the dial set **confirms** (bearing, range in hm, angle on bow, speed with an inset torpedo-speed scale, depth 0–25, pistol I/M, speed S/M/F, spread angle, tube selection knob, gyro angle as **two dials**, FIRE button, tube lamps). **New:** a red "firing solution" and a green time-stamped line; tube type list note; **three** tube lamps for this boat (manual screenshot had five); the map has no visible grid or unit symbols (no contacts in view). **Not observed:** zoom/map-helper buttons (hidden strip), salvo switch details.
 
 ### Salvo and single on the TDC page (2026-12-13)
-Observed by an agent playing the original stock game (2026-12-13), from the owner's two
+Observed by an agent playing the original stock game (2026-12-13), from the observer's two
 screenshots of the TDC page (Type VIIC, five tubes; switch at T, then at S):
 - **Single (T):** knob plate label **TUBE SELECTION**; the face's marks are I (bottom), II
   (lower left), III (left), IV (upper left), V (top), nothing on the right half; handle down
   at I. Of the five FIRE-panel lamps only I wears the white ring; all five lamps are grey.
-  The mission carries no torpedoes (the owner, 2026-12-13), so grey is the lamp of an
+  The mission carries no torpedoes (the observer, 2026-12-13), so grey is the lamp of an
   empty tube.
 - **Salvo (S):** label **TUBES SELECTION**; the face lists combinations at the same places,
   going clockwise from the bottom: "I, III, II, IV" (bottom), "I, II, IV", "I, III, IV",
@@ -264,7 +264,7 @@ See `hud.md` for the officer/category/order menus (19:24:39 to 19:24:51) and the
 (19:24:47). The command room acts as the chief engineer's station: the clickable officer is the
 crewman in the peaked cap, speaking to the camera at 19:24:37.
 
-### Every mission opens in the command room (the owner, 2026-12-13)
+### Every mission opens in the command room (the observer, 2026-12-13)
 Every mission opens in the command room (F2), with the crew around the player, who picks a
 station from there:
 - **Career patrols:** in harbour or the pens. The player usually goes up to the bridge (F4)
@@ -272,7 +272,7 @@ station from there:
 - **Single missions:** the same, surfaced or submerged, even when a mission placed at depth
   has a target close by. The player goes to the attack periscope (F3).
 - **Academy exercises, gunnery and torpedo courses included:** the same as far as the
-  owner remembers.
+  observer remembers.
 - **Multiplayer:** the same.
 
 Nothing in the mission files sets a starting station (the `.mis` files hold the date,
@@ -322,7 +322,7 @@ realism, 1024×768, a stock single mission with a Type VIIC that starts **submer
 | F8 | mission orders paper with Briefing and Orders (full screen: the bottom bar is hidden) |
 | F9 | radio room (wooden cabinets, a bunk) |
 | F10, F11 | still the radio room: deck gun and flak are not available submerged |
-| F12 | external free camera at the surface; the submerged boat not in sight. `<` puts the camera beside the own boat, `>` on the next ship; the arrow keys orbit while held. **Superseded by the owner's account** (2026-12-13, `../presentation/external-cameras.md`): F12 alone is the free camera over the fore deck and `,` then gives the ship camera on the boat; where this row differs, the account wins |
+| F12 | external free camera at the surface; the submerged boat not in sight. `<` puts the camera beside the own boat, `>` on the next ship; the arrow keys orbit while held. **Superseded by the observer's account** (2026-12-13, `../presentation/external-cameras.md`): F12 alone is the free camera over the fore deck and `,` then gives the ship camera on the boat; where this row differs, the account wins |
 
 In every view but F8 the bottom bar stays: crew portraits, message lines, boat silhouette,
 telegraph, rudder and depth gauges and the time-compression box. The surfaced views follow.

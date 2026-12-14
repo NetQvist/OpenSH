@@ -1,9 +1,9 @@
-# The campaign world around a patrol (the owner's account)
+# The campaign world around a patrol (the observer's account)
 
 | | |
 |-|-|
-| **Status** | The owner's description of the original (no screenshots); interpretation marked "(our note)" |
-| **Provenance** | The owner, 2026-12-13, describing play of the original in all three sets (stock, OAE, GWX), relayed by the coordinator. No figures beyond those quoted. The owner, 2026-12-14, answering the campaign questions for stock unless a pack is named (last section), with every file value quoted checked against the data of stock, OAE and GWX. |
+| **Status** | The observer's description of the original (no screenshots); interpretation marked "(our note)" |
+| **Provenance** | The observer, 2026-12-13, describing play of the original in all three sets (stock, OAE, GWX), relayed by the coordinator. No figures beyond those quoted. The observer, 2026-12-14, answering the campaign questions for stock unless a pack is named (last section), with every file value quoted checked against the data of stock, OAE and GWX. |
 
 The agents' observations of the original (the observation set, checked 2026-12-14) hold no
 campaign patrol yet: no air attack counts, radio messages, contact reports, other boats,
@@ -47,7 +47,7 @@ replaces our guess; the rest stays in `documentation/open-values.md`.
 - Docking at a home or friendly base, or choosing return to base from the menu.
 - Then the debriefing counts tonnage, renown and whether the orders were followed.
 
-## Searchlights (the owner, 2026-12-13)
+## Searchlights (the observer, 2026-12-13)
 - A searchlight's reach is fixed and the same in all three sets: about 2 km, for ships and
   shore batteries alike. (The `restr_dist = 200` under `Debug` in every turret block,
   searchlights included, is a debug value, not the light's range.)
@@ -59,12 +59,12 @@ replaces our guess; the rest stays in `documentation/open-values.md`.
   seen; it does not help them see her: night spotting stays the normal lookouts
   (`Sim.cfg` `[Visual]`).
 
-## Shore batteries against the hull (the owner, 2026-12-13)
+## Shore batteries against the hull (the observer, 2026-12-13)
 - Stock shore batteries do hurt the hull: several heavy hits on a surfaced stock boat take
   visible bites, and a long exposure off Dover can sink her. A handful of heavy hits leaves
   the hull at about 0.9, as in the packs.
 
-## Leaving a mission at sea: abandon or surrender (the owner, 2026-12-13)
+## Leaving a mission at sea: abandon or surrender (the observer, 2026-12-13)
 - There is no surrender button, key or end-of-patrol choice, and no capture scene.
 - A surrender happens only when the player leaves a mission at sea through the in-game menu
   (Esc, then quit / abandon) while the enemy has the boat detected (escorts on her track,
@@ -83,9 +83,9 @@ replaces our guess; the rest stays in `documentation/open-values.md`.
   a pack's surrender warning reads as their data has it; 102, 545, 546, 568 are the same
   in all three sets.
 
-## Campaign answers (the owner, 2026-12-14)
+## Campaign answers (the observer, 2026-12-14)
 
-For stock unless a pack is named. Items the owner called estimates are marked *estimate*
+For stock unless a pack is named. Items the observer called estimates are marked *estimate*
 (they rank below data). File values he quoted were checked against `data/Cfg` and the menu
 string table of all three sets (stock, OAE, GWX: `AirStrike.cfg`, `Contacts.cfg`, `Sim.cfg`,
 `Basic.cfg`, `Flotilla.cfg`, `en_menu.txt`, `Campaigns/Campaign/messages_en.txt`, the land
@@ -167,11 +167,23 @@ layer's naval bases; one file each per set).
   `messages_en.txt`: 1940-08-28 12:00 "A new submarine base is available for operations in
   Brest.", from BdU; the land layer's Brest naval base enters on 19400828).
 - No personal "flotilla moved" message; the player may return to the old or the new base.
-- Transfers: no waiting period in patrols or months in stock; refused only for lack of
-  renown ("Not enough renown!", 48) or when the flotilla cannot take the captain on the
-  date ("Transfer not possible!", 721: not founded yet or no boat of his type); a
-  disbanded flotilla gives 57. **Verified** the strings (all sets). **Mismatch**: stock's
-  `Basic.cfg` `[TIME]` does have `NbPatrolsInFlotilla=3` and `NbMonthsInFlotilla=6` (OAE
-  and GWX 1 and 0). The keys' meaning is our reading; the owner's account of play is the
-  behaviour, so stock applies no waiting period (profile `[CAREER] TransferService=false`)
-  and the packs keep the reading.
+- Transfers (the observer, 2026-12-14, correcting the earlier "no waiting period"; points
+  are estimates from play): stock does use the waiting period of `Basic.cfg` `[TIME]`
+  (`NbPatrolsInFlotilla=3`, `NbMonthsInFlotilla=6`; OAE and GWX 1 and 0, **Verified** all
+  sets). A transfer is allowed after that many patrols in the present flotilla or that
+  many months since joining it, whichever comes first; a month about 31 days (6 months
+  about 186 days). Both counts restart on every transfer and on joining a new flotilla.
+  No transfers after the war's end (about 10 May 1945). Renown is checked separately
+  ("Not enough renown!", 48); every other refusal is "Transfer not possible!" (721;
+  not founded yet, no boat of his type, waiting period not met); no random refusal. A
+  disbanded flotilla moves the captain at once regardless of the counts (57).
+  **Verified** the strings (all sets; no waiting-period string in the tables).
+  `TransferFlotilla` and `NbDaysInBase`: meanings unknown to the observer;
+  `NbDaysInBase` likely the time in base between patrols, like the boats'
+  `DaysSpentInBase=28`.
+- **The packs** (the observer, 2026-12-14, estimate from play): OAE and GWX open the
+  transfer at once, even before the first patrol in the flotilla: with
+  `NbMonthsInFlotilla=0` the time condition is met on the day of joining, so their
+  `NbPatrolsInFlotilla=1` never comes into play. Renown, "Transfer not possible!" and
+  the war's end still apply. `TransferFlotilla` (OAE 5, stock and GWX 1) is unknown and
+  not linked to the waiting period. **Matches** the rule as implemented.

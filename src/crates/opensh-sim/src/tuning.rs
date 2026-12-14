@@ -191,7 +191,7 @@ pub enum SnorkelLimit {
     Closed,
 }
 
-/// Snorkelling limited by the wind (the pack's `hsie.ini` (data), `Val20`/`Val21`: OAE
+/// Snorkelling limited by the wind (the packs' patch settings file (data), `Val20`/`Val21`: OAE
 /// above 10 m/s at most "slow", above 13 m/s impossible; GWX 10 and 15; the patch's own
 /// defaults 7 and 10). Stock has none.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -215,7 +215,7 @@ impl SnorkelWind {
     }
 }
 
-/// Diesel damage from running hard (the pack's `hsie.ini` (data), `Val9`..`Val16`, the
+/// Diesel damage from running hard (the packs' patch settings file (data), `Val9`..`Val16`, the
 /// same in OAE and GWX): each second the diesels run, one of them is damaged with the chance
 /// `base × factor[n] × s^exponent[n]`, `n` the diesels already damaged (0, 1, 2 or more)
 /// and `s` the engine telegraph's fraction of flank (0..1, our reading of the patch's
@@ -242,7 +242,7 @@ impl DieselOverload {
     }
 }
 
-/// Bad weather limited in length (the pack's `hsie.ini` (data), `Val22`/`Val23`: fog at most
+/// Bad weather limited in length (the packs' patch settings file (data), `Val22`/`Val23`: fog at most
 /// OAE 1 / GWX 3 weather intervals, a storm at most OAE 3 / GWX 5; the patch's own defaults
 /// 3 and 5). The weather's changes cut fog and storms after that many intervals in a row
 /// (`crate::weather`). Stock has none.
@@ -286,9 +286,9 @@ pub struct Tuning {
     /// How long a depth-charge explosion disturbs hydrophone and sonar (s).
     pub disturbance_time: f64,
     /// Equipment repair times × this (compartment structure, flooding and leak work
-    /// unchanged; the packs' `hsie.ini` `Val1`).
+    /// unchanged; the packs' patch settings file `Val1`).
     pub equipment_repair_factor: f64,
-    /// Repair times × this with the realism switch `RealisticRepairTime` (2: the owner,
+    /// Repair times × this with the realism switch `RealisticRepairTime` (2: the observer,
     /// 2026-12-12).
     pub realistic_repair_factor: f64,
     /// The damage page's repair estimates are rounded up to whole steps of this many
@@ -317,13 +317,13 @@ pub struct Tuning {
     /// Fog and storms limited in length (`None`: never, stock; not used yet).
     pub bad_weather: Option<BadWeatherLimit>,
     /// A boat's hull damage in a collision with a ship × this (1 = stock; the pack's
-    /// `hsie.ini` (data), `Val17`: OAE 16, GWX 8).
+    /// the patch settings file (data), `Val17`: OAE 16, GWX 8).
     pub boat_collision_factor: f64,
     /// The air the crew breathes (`supplies::AirModel`: stock CO2; the packs' oxygen with
     /// bottles).
     pub air: crate::supplies::AirModel,
     /// A surfaced boat refuses to dive while a torpedo comes in from a deck container
-    /// (`physics::refuse_dives`; the packs, the owner 2026-12-13; stock: false).
+    /// (`physics::refuse_dives`; the packs, the observer 2026-12-13; stock: false).
     pub dive_waits_for_transfer: bool,
     /// Deck-container reloads limited by speed and interrupted by an alarm (`None`:
     /// stock, `weapons`).

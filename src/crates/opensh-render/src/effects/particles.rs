@@ -25,7 +25,8 @@ use glam::Vec3;
 
 use super::sprites::SpriteLayer;
 use super::{
-    EffectsState, FunnelSmokeLook, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind, rand3,
+    EffectsState, FunnelSmokeLook, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind,
+    SplashLook, rand3,
 };
 use crate::scene::{Background, Lighting};
 use crate::sinking::ShipParticles;
@@ -159,14 +160,8 @@ pub(crate) fn scaled(n: u32, density: f32) -> u32 {
     ((n as f32 * density).ceil() as u32).max(1)
 }
 
-/// Albedo of a water column's spray: the hue of the data's torpedo explosion spray
-/// (`$torp_great_explosion`, 226, 233, 233 in sRGB; *data*), as bright as fresh foam (*our
-/// fit*: the observed column read pure white in daylight).
-const WATER_WHITE: Vec3 = Vec3::new(0.87, 0.93, 0.93);
-/// Seconds and brightness of a torpedo column's flash (life from the data's
-/// `$Splash_water`, 0.8 s; brightness *our fit* to the observed hit, a white burst in
-/// the binocular view at 560 m).
-const WATER_FLASH_LIFE: f32 = 0.8;
+/// Brightness of a torpedo column's flash (its life from the data, [`SplashLook`]): *our
+/// fit* to the observed hit, a white burst in the binocular view at 560 m.
 const WATER_FLASH: f32 = 30.0;
 /// A torpedo's white curtain ([`curtain`]): the time constant of its rise (s), how long it
 /// stands at full height before it falls (s) and when it has fallen into mist (s). *Our
@@ -259,6 +254,7 @@ pub(crate) fn water_column(
     tall: f32,
     counts: [u32; 3],
     wind: Vec3,
+    look: &SplashLook,
     out: &mut Vec<Particle>,
 ) {
     let c = e.strength.cbrt();
@@ -269,8 +265,8 @@ pub(crate) fn water_column(
     let apex_time = (2.0 * height / G).sqrt();
     // A torpedo's (strength 1 and more): a short white flash at the foot of the column,
     // the data's additive splash of a torpedo explosion (`$Splash_water`: white, 0.8 s).
-    if e.strength >= 1.0 && age < WATER_FLASH_LIFE {
-        let f = age / WATER_FLASH_LIFE;
+    if e.strength >= 1.0 && age < look.flash_life {
+        let f = age / look.flash_life;
         let mut p = Particle::new(
             base + Vec3::Y * (0.15 * height),
             0.35 * height,
@@ -323,7 +319,7 @@ pub(crate) fn water_column(
         );
         // The data's torpedo spray: opaque (opacity 1) and white (226, 233, 233).
         p.opacity = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(t_apex, end, t));
-        p.albedo = WATER_WHITE;
+        p.albedo = look.spray_albedo;
         // White water scatters more than it shadows: a dense column stays white.
         p.extinction = 0.05;
         p.forward = 0.6;
@@ -1214,6 +1210,7 @@ pub(crate) fn build_with(
             camera,
             lighting,
             sea_level,
+            view: None,
         },
     );
     buffers.out
@@ -1242,6 +1239,30 @@ pub(crate) struct ParticleSources<'a> {
     /// Sea level (render frame; blasts under water light the sea above them and their
     /// bubbles burst there).
     pub sea_level: Option<f32>,
+    /// The view's clip volume: groups wholly outside it are not lit, sorted or drawn
+    /// (`None`: every group). Presentation only: what the effects are does not depend on
+    /// it.
+    pub view: Option<&'a crate::cull::Frustum>,
+}
+
+/// Whether any of `group`'s sprites can reach into `view`: the box round their centres
+/// grown by the farthest a sprite's corner lies from its centre (a rotated square, a
+/// streak or a sheet), and by a hundredth of its distance (the temporal jitter moves the
+/// image by under a pixel). Particles not drawn anyway (not finite) are left out.
+fn group_in_view(group: &[Particle], camera: Vec3, view: &crate::cull::Frustum) -> bool {
+    let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    for p in group {
+        let reach = p.size.abs() + p.streak.length() + p.sheet.length();
+        if p.pos.is_finite() && reach.is_finite() {
+            min = min.min(p.pos - reach);
+            max = max.max(p.pos + reach);
+        }
+    }
+    if min.cmpgt(max).any() {
+        return false;
+    }
+    let margin = 0.01 * (0.5 * (min + max)).distance(camera);
+    view.intersects(&crate::bounds::Aabb::new(min - margin, max + margin))
 }
 
 /// The working lists of [`build_into`], kept between frames so building allocates only
@@ -1276,6 +1297,7 @@ pub(crate) fn build_into<'b>(
         camera,
         lighting,
         sea_level,
+        view,
     } = *src;
     let ParticleBuffers {
         particles,
@@ -1297,6 +1319,11 @@ pub(crate) fn build_into<'b>(
     };
     let mut flush = |group: &mut Vec<Particle>, particles: &mut Vec<Particle>| {
         if group.is_empty() {
+            return;
+        }
+        // Out of the view: not drawn, so not lit either (each group shadows only itself).
+        if view.is_some_and(|v| !group_in_view(group, camera, v)) {
+            group.clear();
             return;
         }
         // Aerial perspective once per group, at its centre (a group spans far less than
@@ -1331,6 +1358,7 @@ pub(crate) fn build_into<'b>(
                     scaled(24, density),
                 ],
                 wind,
+                &state.splash,
                 group,
             ),
             PointEffectKind::ShellSplash => water_column(
@@ -1338,6 +1366,7 @@ pub(crate) fn build_into<'b>(
                 18.0,
                 [scaled(32, density), scaled(8, density), scaled(10, density)],
                 wind,
+                &state.splash,
                 group,
             ),
             PointEffectKind::Explosion => explosion(e, density, wind, group),
@@ -1417,6 +1446,7 @@ mod tests {
             points,
             smoke,
             funnel: FunnelSmokeLook::default(),
+            splash: SplashLook::default(),
         }
     }
 
@@ -1440,6 +1470,50 @@ mod tests {
             strength: 1.0,
             seed: 9,
         }
+    }
+
+    #[test]
+    fn groups_out_of_view_are_left_out_and_the_rest_drawn_as_before() {
+        // A column ahead of the camera and one behind it: looking ahead, the build keeps
+        // exactly the particles the full build has of the column ahead.
+        let light = Lighting::daylight(sun_direction(120.0, 30.0), SkyDesc::default());
+        let behind = PointEffect {
+            position: Vec3::new(0.0, 0.0, 400.0),
+            seed: 4,
+            ..column(2.0)
+        };
+        let s = state(vec![column(2.0), behind], Vec::new(), 1234.5);
+        let eye = Vec3::new(0.0, 10.0, 50.0);
+        let camera =
+            crate::camera::Camera::look_at(eye, Vec3::new(0.0, 10.0, -300.0), 0.8, 0.5, 1e5);
+        let frustum = crate::cull::Frustum::from_matrix(camera.view_projection(16.0 / 9.0));
+        let run = |view| {
+            let mut buffers = ParticleBuffers::default();
+            build_into(
+                &mut buffers,
+                &ParticleSources {
+                    state: &s,
+                    time: s.time,
+                    ship_smoke: &[],
+                    ships: &[],
+                    extra: &[],
+                    density: 1.0,
+                    camera: eye,
+                    lighting: &light,
+                    sea_level: None,
+                    view,
+                },
+            );
+            buffers.out
+        };
+        let (all, seen) = (run(None), run(Some(&frustum)));
+        let ahead: Vec<ParticleRaw> = all
+            .iter()
+            .filter(|p| p.center_size[2] < 0.0)
+            .copied()
+            .collect();
+        assert!(!ahead.is_empty() && ahead.len() < all.len());
+        assert_eq!(seen, ahead);
     }
 
     #[test]

@@ -253,7 +253,7 @@ pub const UNDERWATER_KD_LUMA: f32 = 0.02;
 /// colour (1/m), around the luminance set by [`UNDERWATER_KD_LUMA`]: the light reaching a
 /// surface and the light it sends to the eye lose red, then green, so a sunlit hull a few
 /// metres down takes the water's blue-grey (the fog colour's hue after 10 m; fitted to the
-/// owner's screenshot of the original's dived boat close up,
+/// observer's screenshot of the original's dived boat close up,
 /// `notes/observed/presentation/underwater.md`). Before it was the luminance's 0.02 and
 /// the light stayed nearly white: the hull showed its textures' raw green and rust.
 pub const UNDERWATER_KD_HUE: f32 = 0.04;

@@ -601,7 +601,7 @@ impl WaveSea {
     }
 
     /// [`WaveSea::mode`] of a boat: the surface ride by the share of its waterplane out of
-    /// the water, none once dived (the owner: submerged, the boat is not affected by the
+    /// the water, none once dived (the observer: submerged, the boat is not affected by the
     /// waves). A dived boat shallow enough for its periscopes or tower to reach the waves
     /// ([`waves::sensing_depth`]) still has the water over it sampled, for its sensors.
     fn mode_submarine(

@@ -1,5 +1,5 @@
 //! Generated objectives: headquarters' order to intercept a reported convoy or task force,
-//! and the pack gathering on it (the owner, 2026-12-13: "radio orders can add tasks
+//! and the pack gathering on it (the observer, 2026-12-13: "radio orders can add tasks
 //! mid-patrol, e.g. intercept a reported convoy"; "AI boats sometimes join an attack").
 //!
 //! The data has no generated-objective records (the layers carry no objectives,
@@ -22,7 +22,7 @@
 //!   `gwx/kc-manual`: "no wolfpack boats in 1939", "BdU waits for good attack conditions
 //!   (dark and no fog) and orders the attack"; [`FIRST_PACK_YEAR`], [`ATTACK_FOG_LEVEL`]).
 //!
-//! Stock has neither (the owner, 2026-12-14: no intercept orders, no wolfpack gathering,
+//! Stock has neither (the observer, 2026-12-14: no intercept orders, no wolfpack gathering,
 //! assembly or attack messages): the game switches them by the profile's
 //! `[CAMPAIGN WORLD]` `InterceptOrders` / `Wolfpacks` ([`WorldOrders::intercept`],
 //! [`WorldOrders::packs`]; `super::WorldRules`).
@@ -33,7 +33,7 @@ use crate::rng::{Purpose, Roll};
 use crate::time::CampaignTime;
 
 use super::reports::{ContactKind, ContactReport, FriendlyBoat, RadioContacts};
-use super::{WorldTexts, text_ids};
+use super::{WorldTexts, fill, text_ids};
 
 /// Reported groups within this distance of the boat get an intercept order (map metres).
 /// *Guess*: about a day at a Type VII's surface speed.
@@ -92,14 +92,17 @@ pub struct InterceptOrder {
 }
 
 impl InterceptOrder {
-    /// The objective line.
-    pub fn objective(&self) -> String {
-        let what = match self.kind {
-            ContactKind::Convoy => "convoy",
-            ContactKind::TaskForce => "task force",
-            ContactKind::Ships => "ships",
+    /// The objective line (OpenSH's own, [`text_ids::OWN_INTERCEPT`]).
+    pub fn objective(&self, texts: &WorldTexts) -> String {
+        let k = match self.kind {
+            ContactKind::Convoy => 0,
+            ContactKind::TaskForce => 1,
+            ContactKind::Ships => 2,
         };
-        format!("Intercept the {what} reported in grid {}", self.grid)
+        fill(
+            &texts.text(text_ids::OWN_INTERCEPT + k),
+            std::slice::from_ref(&self.grid),
+        )
     }
 
     /// Still open.
@@ -137,17 +140,16 @@ pub struct WorldOrders {
     pub packs: bool,
 }
 
-/// One of the data's lines in `ids`, rolled; `fallback` without them.
+/// One of the data's lines in `ids`, rolled; empty if the set has none (no line then).
 pub(crate) fn line(
     texts: &WorldTexts,
     ids: std::ops::RangeInclusive<u32>,
     seed: u64,
     n: u64,
-    fallback: &str,
 ) -> String {
     let have: Vec<u32> = ids.filter(|&i| texts.has(i)).collect();
     if have.is_empty() {
-        return fallback.to_string();
+        return String::new();
     }
     let k = Roll::new(seed, Purpose::Line, &[n]).u64(0) % have.len() as u64;
     texts.get(have[k as usize]).unwrap_or_default()
@@ -172,10 +174,10 @@ impl WorldOrders {
     }
 
     /// Objective lines and whether each is done (every order given).
-    pub fn objectives(&self) -> Vec<(String, bool)> {
+    pub fn objectives(&self, texts: &WorldTexts) -> Vec<(String, bool)> {
         self.orders
             .iter()
-            .map(|o| (o.objective(), o.done.is_some()))
+            .map(|o| (o.objective(texts), o.done.is_some()))
             .collect()
     }
 
@@ -237,35 +239,30 @@ impl WorldOrders {
             },
         };
         let mut out = vec![OrderEvent::Issued(format!(
-            "BdU: {}. Operate against it.",
-            order.objective()
+            "BdU: {}",
+            fill(
+                &texts.text(text_ids::OWN_OPERATE),
+                &[order.objective(texts)]
+            )
         ))];
         if !self.packs {
             self.orders.push(order);
             return out;
         }
-        out.push(OrderEvent::Pack(if order.pack.boats.is_empty() {
-            line(
-                texts,
-                text_ids::ATTACK_ALONE,
-                self.seed,
-                n * 4,
-                "Attack on your own. Good luck.",
-            )
+        let pack = if order.pack.boats.is_empty() {
+            line(texts, text_ids::ATTACK_ALONE, self.seed, n * 4)
         } else {
             let names: Vec<&str> = order.pack.boats.iter().map(|b| b.name.as_str()).collect();
-            format!(
-                "{} ({})",
-                line(
-                    texts,
-                    text_ids::FIRST_REPORT,
-                    self.seed,
-                    n * 4 + 1,
-                    "Other boats are on the way."
-                ),
-                names.join(", ")
-            )
-        }));
+            let head = line(texts, text_ids::FIRST_REPORT, self.seed, n * 4 + 1);
+            if head.is_empty() {
+                head
+            } else {
+                format!("{head} ({})", names.join(", "))
+            }
+        };
+        if !pack.is_empty() {
+            out.push(OrderEvent::Pack(pack));
+        }
         self.orders.push(order);
         out
     }
@@ -300,20 +297,17 @@ impl WorldOrders {
             && crate::air::is_night(t, WorldPos(order.last_known).to_geo())
         {
             order.pack.assembled = true;
-            out.push(OrderEvent::Pack(line(
-                texts,
-                text_ids::PACK_ASSEMBLED,
-                seed,
-                n * 4 + 2,
-                "Pack has assembled. Expect joint attack tonight. Radio silence from now on.",
-            )));
+            let assembled = line(texts, text_ids::PACK_ASSEMBLED, seed, n * 4 + 2);
+            if !assembled.is_empty() {
+                out.push(OrderEvent::Pack(assembled));
+            }
         }
         if at.is_some_and(|p| p.horizontal_distance(boat) <= done_m) {
             order.done = Some(t);
-            out.push(OrderEvent::Done(order.objective()));
+            out.push(OrderEvent::Done(order.objective(texts)));
         } else if at.is_none() || t >= order.expires {
             order.failed = true;
-            out.push(OrderEvent::Failed(order.objective()));
+            out.push(OrderEvent::Failed(order.objective(texts)));
         }
         out
     }
@@ -322,6 +316,14 @@ impl WorldOrders {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opensh_formats::menu::StringTable;
+
+    /// The pack lines in our own words (the packs' ids); other lines show their id.
+    fn pack_texts() -> WorldTexts {
+        WorldTexts::from_table(StringTable::parse(
+            b"[STRINGS]\n4863=Alone.\n4867=Boats coming.\n4881=Gathered.\n",
+        ))
+    }
 
     fn report(at: CampaignTime, east_km: f64, kind: ContactKind) -> ContactReport {
         ContactReport {
@@ -353,13 +355,13 @@ mod tests {
             class: "SSTypeVIIC".into(),
             position: r.position.offset(glam::DVec3::new(0.0, 0.0, 44_448.0)),
         };
-        let texts = WorldTexts::default();
+        let texts = pack_texts();
         let mut o = WorldOrders::new(1);
         let ev = o.on_report(&r, boat, std::slice::from_ref(&friend), &texts);
         assert!(matches!(&ev[0], OrderEvent::Issued(s) if s.contains("convoy")));
         assert!(matches!(&ev[1], OrderEvent::Pack(s) if s.contains("U-99")));
         assert_eq!(
-            o.objectives(),
+            o.objectives(&texts),
             vec![(
                 "Intercept the convoy reported in grid AN 1234".into(),
                 false
@@ -394,14 +396,14 @@ mod tests {
         );
         let ev = o.update(t0.plus_minutes(700.0), p, |_| Some(p), 0, &texts);
         assert!(matches!(&ev[0], OrderEvent::Done(_)));
-        assert!(o.open().is_none() && o.objectives()[0].1);
+        assert!(o.open().is_none() && o.objectives(&texts)[0].1);
     }
 
     #[test]
     fn far_or_small_contacts_get_no_order_and_orders_lapse() {
         let t0 = CampaignTime::from_codes(19410601, 1200).unwrap();
         let boat = GeoPos::new(0.0, 50.0, 0.0);
-        let texts = WorldTexts::default();
+        let texts = pack_texts();
         let mut o = WorldOrders::new(1);
         assert!(
             o.on_report(&report(t0, 900.0, ContactKind::Convoy), boat, &[], &texts)
@@ -417,7 +419,7 @@ mod tests {
             &[],
             &texts,
         );
-        assert!(matches!(&ev[1], OrderEvent::Pack(s) if s.contains("own")));
+        assert!(matches!(&ev[1], OrderEvent::Pack(s) if s.contains("Alone")));
         // It stands as long as the contact: stock's 48 h, again from a new report of it.
         assert_eq!(o.orders[0].expires, t0.plus_minutes(2880.0));
         let again = report(t0.plus_minutes(60.0), 120.0, ContactKind::TaskForce);
@@ -428,7 +430,7 @@ mod tests {
         let p = far.offset(glam::DVec3::new(300_000.0, 0.0, 0.0));
         let ev = o.update(t0.plus_minutes(49.0 * 60.0), far, |_| Some(p), 0, &texts);
         assert!(matches!(&ev[0], OrderEvent::Failed(_)));
-        assert!(o.open().is_none() && !o.objectives()[0].1);
+        assert!(o.open().is_none() && !o.objectives(&texts)[0].1);
     }
 
     #[test]
@@ -436,7 +438,7 @@ mod tests {
         let t0 = CampaignTime::from_codes(19410601, 1200).unwrap();
         let boat = GeoPos::new(0.0, 50.0, 0.0);
         let r = report(t0, 100.0, ContactKind::Convoy);
-        let texts = WorldTexts::default();
+        let texts = pack_texts();
         let mut o = WorldOrders::new(1);
         o.intercept = false;
         assert!(o.on_report(&r, boat, &[], &texts).is_empty());
@@ -460,8 +462,8 @@ mod tests {
             position: r.position,
         };
         let mut o = WorldOrders::new(1);
-        let ev = o.on_report(&r, boat, &[friend], &WorldTexts::default());
+        let ev = o.on_report(&r, boat, &[friend], &pack_texts());
         assert!(o.orders[0].pack.boats.is_empty());
-        assert!(matches!(&ev[1], OrderEvent::Pack(s) if s.contains("own")));
+        assert!(matches!(&ev[1], OrderEvent::Pack(s) if s.contains("Alone")));
     }
 }

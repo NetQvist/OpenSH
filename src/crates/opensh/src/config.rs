@@ -550,7 +550,7 @@ mod tests {
     fn mod_options_round_trip() {
         let mut s = Settings::default();
         assert!(!to_text(&s).contains("[ModOptions]"));
-        s.mod_options.folder = Some("D:/mods".into());
+        s.mod_options.folder = Some("mods/options".into());
         s.mod_options.chosen.insert(
             "gwx".into(),
             vec!["No Harbour Lights".into(), "No Swastikas".into()],

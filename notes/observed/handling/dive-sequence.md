@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Owner's account: every figure an estimate, not a timing (the owner, 2026-12-13); the depths from the data exact; interpretation marked "(our note)" |
-| **Provenance** | The owner, 2026-12-13, from play on the stock game and the OAE and GWX packs; Type VIIC from the surface unless stated. Reported in words and figures; later the same day ten side-view screenshots of one crash dive and blow on the stock game (cited "the owner, 2026-12-13, screenshots"). |
+| **Status** | Observer's account: every figure an estimate, not a timing (the observer, 2026-12-13); the depths from the data exact; interpretation marked "(our note)" |
+| **Provenance** | The observer, 2026-12-13, from play on the stock game and the OAE and GWX packs; Type VIIC from the surface unless stated. Reported in words and figures; later the same day ten side-view screenshots of one crash dive and blow on the stock game (cited "the observer, 2026-12-13, screenshots"). |
 
 ## Periscope depth (P) from the surface, Type VIIC
 
@@ -31,23 +31,23 @@
   to dive and reports "We must wait … minutes to dive"; P does nothing until the transfer is
   finished.
 
-## The filling curve (the owner, 2026-12-13)
+## The filling curve (the observer, 2026-12-13)
 The main tanks fill slowly near the surface and faster deeper, in an ordinary dive and a
 crash dive alike. Share of the full flooding rate: surfaced about 1/3; around periscope
 depth about 1/2; by 30 m about 3/4; deeper approaching the full rate.
 
-## P at slow: not a timed run (the owner, 2026-12-13)
-The owner's periscope-depth run of 2026-12-12 at slow (`handling-response.md`: under after
+## P at slow: not a timed run (the observer, 2026-12-13)
+The observer's periscope-depth run of 2026-12-12 at slow (`handling-response.md`: under after
 about 20 s, then about 1 m per 10 s) was not a timed run and holds no fixed rate. What it
 shows: at slow she is under in about 25–40 s; the sinking grows, then eases approaching
 periscope depth; she never sinks at a steady 3 m per 10 s.
 
-## OAE: the VIIC and the IXC about even (the owner, 2026-12-13)
+## OAE: the VIIC and the IXC about even (the observer, 2026-12-13)
 In OAE the VIIC (96 t / 8 000) and the IXC (112 t / 9 000) flood in about the same time;
 P from the surface 59 s against 55 s is fine. The order at the helm there: IID, IIA, then
 the VIIC and the IXC together.
 
-## The stern and the screws in a dive (the owner, 2026-12-13)
+## The stern and the screws in a dive (the observer, 2026-12-13)
 - A crash dive reaches at most about 14° bow-down while she sinks bodily. The angle builds
   as the bow planes unfold (about 8 s) and the stern planes reach full (about 10 s).
 - VIIC geometry: the screws sit about 28 m aft of midships, about 2 m below the surfaced
@@ -57,7 +57,7 @@ the VIIC and the IXC together.
 - Never: the screws clear in the air for seconds, or the stern rearing while the bow is
   still on the surface.
 
-## Screenshots: a crash dive from flank and a blow from 60 m (the owner, 2026-12-13, screenshots)
+## Screenshots: a crash dive from flank and a blow from 60 m (the observer, 2026-12-13, screenshots)
 Stock VIIC, calm to moderate sea, camera abeam, bow to the right; one sequence (the
 crash dive, then "Blow ballast"). Gauge depth and speed as shown on the dials; times from
 the screenshots' clock (the crash order itself is a little before the first).
@@ -82,20 +82,20 @@ screws not clearing; about 13° bow-down deep in the crash dive; blown from abou
 rises at about 15° bow-up, the bow breaks first and she levels within about 7 s; the
 surfaced gauge reads about 6 m.
 
-## The bow planes in a crash dive (the owner, 2026-12-13, screenshots)
+## The bow planes in a crash dive (the observer, 2026-12-13, screenshots)
 A second crash dive, stock VIIC from 14 kn, seen close at the bow: just after the order
 (5 m, 14 kn) the bow plane is out and angled hard, leading edge down; at 12 m (8 kn) and
 41 m (7 kn) at a large dive angle, about 25–30° to the hull axis; at 57 m much flatter,
-nearly in line with the hull; at 60 m (where the owner stopped) straight. The planes hold
+nearly in line with the hull; at 60 m (where the observer stopped) straight. The planes hold
 full dive the whole way down and ease to neutral only in the last few metres.
 
-## Crash dives by class (the owner, 2026-12-13)
+## Crash dives by class (the observer, 2026-12-13)
 - In stock the crash dives of the classes are not clearly different. The IXC is a little
   behind the VIIC (a few metres at 75 s): sluggish in the first seconds, then diving
   normally. The IIA is level with the VIIC or slightly ahead: she gets under first.
 - The gap comes mostly from getting under, not from a slower descent: once under, the planes
   and the speed set the rate, and all three are similar on the motors.
-- The data per `.sim` (the owner's reading): IIA 254 / 303 t (49 t of ballast),
+- The data per `.sim` (the observer's reading): IIA 254 / 303 t (49 t of ballast),
   `ManBT_flood_speed` 6 000, full-rate fill about 8 s, motors 6.9 kt; VIIC 761 / 865 t
   (104 t), 10 000, about 10 s, 7.6 kt; IXC 1 120 / 1 232 t (112 t), 7 000, about 16 s. All
   fill slowly near the surface, so the real times to get under are longer than these, of the
@@ -104,12 +104,12 @@ full dive the whole way down and ease to neutral only in the last few metres.
   agent's series in `notes/content/units/boat-handling.md`) were estimates, not
   measurements.
 
-## The crash dive's target (the owner, 2026-12-13)
+## The crash dive's target (the observer, 2026-12-13)
 `CrashDepth` in the boat's `.cfg` (stock 70 m, OAE and GWX 80 m) is the crash dive's
 target: she heads down to it and levels off there. The game does not start a crash dive
 when she is already deeper.
 
-Answered (the owner, 2026-12-13): a stock crash dive goes all the way to the ordered
+Answered (the observer, 2026-12-13): a stock crash dive goes all the way to the ordered
 `CrashDepth` (70 m in every stock boat's `.cfg`) and settles there on the depth gauge, which
 reads the keel depth. She slows as she nears it and does not stop short; the planes come
 back towards straight from about 60 m (the screenshots above) while she keeps sinking to
@@ -128,7 +128,7 @@ after 150 s; `PeriscopeDepth` is 12 m.
 - The crew repeats P as "Periscope depth", a dial order as a depth in metres.
 - Neither is a crash dive: clicking 70 m is still an ordinary dive.
 
-## `PeriscopeDepth` per boat (the owner's reading, checked against the data)
+## `PeriscopeDepth` per boat (the observer's reading, checked against the data)
 
 | Boat | Stock | OAE | GWX |
 |---|---:|---:|---:|
@@ -144,18 +144,18 @@ three sets (read 2026-12-13). The OAE VIIC's line reads `PeriscopeDepth=13;;12;m
 game takes the 13, and so does OpenSH's cfg reader (the first value; the rest of the line
 after `;` is a comment).
 
-## What sets the dive time (the owner, 2026-12-13)
+## What sets the dive time (the observer, 2026-12-13)
 - The museum's "Dive time: 35 sec" is description text in the unit's museum/selection
   `.log` only; the game never uses it (the VIIC's text says 27 s, the IID's 25 s; neither
   matches play).
 - What sets the dive is the boat's own main ballast: the ballast to fill (submerged less
-  surfaced displacement) against `ManBT_flood_speed` in the `.sim`. The owner's reading:
+  surfaced displacement) against `ManBT_flood_speed` in the `.sim`. The observer's reading:
   IID stock/GWX 48 t / 9 000 → 5.3, OAE 48 t / 8 000 → 6.0; IIA all three 49 t / 6 000 →
   8.2; VIIC stock/GWX 104 t / 10 000 → 10.4, OAE 96 t / 8 000 → 12.0; the IXs last. At the
   helm: IID, IIA, VIIC, the IXs.
 
 ## What this shows (our note)
-- The owner's periscope-depth run of 2026-12-12 at slow was not timed (above); OpenSH checks
+- The observer's periscope-depth run of 2026-12-12 at slow was not timed (above); OpenSH checks
   it only qualitatively (under in 25–40 s, the sinking growing then easing, never two 10 s
   windows at 3 m or more).
 - The gauge reads about 6 m surfaced on the VIIC in the screenshots (5 m with way on and
@@ -175,7 +175,7 @@ after `;` is a comment).
   out; what the dive tank does in a dive from periscope depth to a deeper depth.
 - Whether the refusal while torpedoes come in from the canisters also stops a crash dive.
 
-## Diesels and motors (the owner, 2026-12-14)
+## Diesels and motors (the observer, 2026-12-14)
 
 - Automatic both ways, triggered by the boat's depth passing her surfaced depth (the stock
   VIIC's `SurfaceDepth` 5.8 m, why the gauge reads about 6 m surfaced).
@@ -192,9 +192,9 @@ after `;` is a comment).
   the gauge still on 6 m, where diesels running until about 13 s after 5.8 m would carry
   her to 12-13 kn; the P run at ahead one third never shows more than 4 kn. OpenSH follows
   the recordings: the motors take over 10 s after the order (`dive::DIESEL_CHANGEOVER`), the
-  sound and the battery with them; surfacing follows the owner (8 s, `DIESEL_RESTART`).
+  sound and the battery with them; surfacing follows the observer (8 s, `DIESEL_RESTART`).
 
-## Tanks and planes in a dive (the owner, 2026-12-14)
+## Tanks and planes in a dive (the observer, 2026-12-14)
 
 - Getting under (the first 10-20 s of a crash dive): mostly the tanks (about 3/4, the
   planes 1/4, an estimate); until the reserve buoyancy is mostly gone no plane angle pulls
@@ -212,7 +212,7 @@ after `;` is a comment).
   and the planes' path −0.8 to −1.0 m/s, and from about 40 s the path alone −1.17 m/s
   (19.5°, hull 12°). A dive at ahead slow: −0.4 to −0.7 m/s (mostly weight) just under,
   then the path alone −0.10 m/s at 4.7° (the record's slow dive 0.2 m/s). Since
-  2026-12-14 the diving tank holds a small extra weight while she descends, as the owner
+  2026-12-14 the diving tank holds a small extra weight while she descends, as the observer
   describes, scaled by how far the planes fall short of the steepest path (none at
   standard and above) and fitted to the record's slow dive: 0.21 m/s, 5.7 / 15.9 / 32.0 m
   at 30 / 78 / 156 s against 6 / 16 / 32 (`dive::descent_fill`,

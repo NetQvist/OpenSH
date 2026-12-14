@@ -1,8 +1,9 @@
-//! The officers' message text: the original's own English strings (`Menu/en_menu.txt`, ids
-//! below) and the contact range classes (`Cfg/Contacts.cfg` `[ContactRange]`), read at load.
-//! Where the data has no string the callers pass an English fallback (marked at each use in
-//! `events.rs`).
+//! The officers' message text and the contact range classes (`Cfg/Contacts.cfg`
+//! `[ContactRange]`), read at load. Lines are string ids only: the set's
+//! `Menu/en_menu.txt` (ids in [`id`]) over OpenSH's own table (ids in [`own`]); a line no
+//! table has is not shown ([`opensh_formats::lines`]).
 
+use opensh_formats::lines::{LineTable, OWN_TABLE_PATH};
 use opensh_formats::menu::StringTable;
 use opensh_formats::text::decode_cp1252;
 use opensh_sim::crew::{Compartment, CrewRefusal};
@@ -23,122 +24,118 @@ pub mod id {
     pub const CLOUD_LEVELS: u32 = 4110;
     /// Precipitation level names 0..2 (+0 … +2).
     pub const PRECIP_LEVELS: u32 = 4120;
-    /// "Torpedo Impact!"
+    /// Torpedo hit report.
     pub const TORPEDO_IMPACT: u32 = 597;
-    /// "Torpedo is a dud, sir!"
+    /// Dud torpedo report.
     pub const TORPEDO_DUD: u32 = 710;
-    /// "Torpedo missed, sir!"
+    /// Torpedo miss report.
     pub const TORPEDO_MISSED: u32 = 711;
-    /// "Firing tube %d, sir!"
+    /// Tube fired (tube number).
     pub const FIRING_TUBE: u32 = 650;
-    /// "Hull damaged, sir!"
+    /// Hull hit report.
     pub const HULL_DAMAGED: u32 = 595;
-    /// "U-Boat destroyed."
+    /// The player's boat lost.
     pub const BOAT_DESTROYED: u32 = 560;
-    /// "Enemy Unit Destroyed", "Friendly …", "Neutral …" (+0, +1, +2).
+    /// A unit destroyed: enemy, friendly, neutral (+0, +1, +2).
     pub const UNIT_DESTROYED: u32 = 4140;
     /// Range words: Short, Medium, Long (+0, +1, +2).
     pub const RANGE_WORDS: u32 = 801;
-    /// "Ship spotted, sir! Bearing %03d! %s range!"
+    /// Ship sighted (bearing, range word).
     pub const SHIP_SPOTTED: u32 = 810;
-    /// "Submarine spotted, sir! Bearing %03d! %s range!"
+    /// Submarine sighted (bearing, range word).
     pub const SUBMARINE_SPOTTED: u32 = 812;
-    /// "All stop" (the telegraph names follow: 1011 slow ... 1015 flank).
+    /// Telegraph echo, stop (+1 … +5: slow, one third, standard, full, flank ahead).
     pub const ALL_STOP: u32 = 1010;
-    /// "Back slow", "Back standard", "Back full" (+0, +1, +2).
+    /// Telegraph echo astern: slow, half, full, emergency (+0 … +3).
     pub const BACK_SLOW: u32 = 1016;
-    /// "Current depth %.0f meters"
+    /// Ordered depth reached (metres).
     pub const CURRENT_DEPTH: u32 = 1029;
-    /// "Surface the boat"
+    /// Surfacing order echo.
     pub const SURFACE: u32 = 1031;
-    /// "Periscope depth"
+    /// Periscope depth order echo.
     pub const PERISCOPE_DEPTH: u32 = 1032;
-    /// "Blow ballast"
+    /// Blow ballast order echo.
     pub const BLOW_BALLAST: u32 = 1034;
-    /// "Crash dive"
+    /// Crash dive order echo.
     pub const CRASH_DIVE: u32 = 1035;
-    /// "New depth %.0f meters!"
+    /// New depth order echo (metres).
     pub const NEW_DEPTH: u32 = 4427;
-    /// "New course %03.0f degrees!"
+    /// New course order echo (degrees).
     pub const NEW_COURSE: u32 = 4428;
-    /// "Rig for silent running"
+    /// Silent running on.
     pub const RIG_SILENT: u32 = 1003;
-    /// "Secure from silent running"
+    /// Silent running off.
     pub const SECURE_SILENT: u32 = 1004;
-    /// "Sound contact, sir! %s %s %s Bearing %03d! %s range!" (class, speed, aspect,
-    /// bearing, range word).
+    /// Sound contact (class, speed, aspect, bearing, range word).
     pub const SOUND_CONTACT: u32 = 815;
-    /// "Sweeping!" (the sound man back on the all-round sweep).
+    /// The sound man back on the all-round sweep.
     pub const SWEEPING: u32 = 4900;
-    /// "Nearest sound contact: %s %s! %s Bearing %03.0f! %s" (type, speed, aspect,
-    /// bearing, range).
+    /// Nearest sound contact (type, speed, aspect, bearing, range).
     pub const NEAREST_SOUND_CONTACT: u32 = 4912;
-    /// "No sound contact!"
+    /// No sound contact.
     pub const NO_SOUND_CONTACT: u32 = 4913;
-    /// "Short range!", "Medium range!", "Long range!" (+0 … +2; the sound room's).
+    /// The sound room's range phrases, short, medium, long (+0 … +2).
     pub const SONAR_RANGES: u32 = 4916;
-    /// "Following contact %s! Bearing %03.0f! %s! %s" (type, bearing, speed, aspect).
+    /// Tracking a sound contact (type, bearing, speed, aspect).
     pub const FOLLOWING_CONTACT: u32 = 4919;
-    /// "%s now on Bearing %03.0f, %s! %s" (type, bearing, speed, aspect).
+    /// A tracked contact's new bearing (type, bearing, speed, aspect).
     pub const CONTACT_NOW_ON: u32 = 4920;
-    /// "%s lost on Bearing %03.0f!" (type, bearing).
+    /// A tracked contact lost (type, bearing).
     pub const CONTACT_LOST: u32 = 4921;
-    /// "Nearest warship sound contact: %s %s! %s Bearing %03.0f! %s".
+    /// Nearest warship sound contact (as 4912).
     pub const NEAREST_WARSHIP_CONTACT: u32 = 4922;
-    /// "No warship sound contact!"
+    /// No warship sound contact.
     pub const NO_WARSHIP_CONTACT: u32 = 4923;
-    /// "Warship"
+    /// Contact class word: warship.
     pub const WARSHIP: u32 = 821;
-    /// "Merchant"
+    /// Contact class word: merchant.
     pub const MERCHANT: u32 = 822;
-    /// "Closing!"
+    /// Aspect word: closing.
     pub const CLOSING: u32 = 841;
-    /// "Moving away!"
+    /// Aspect word: opening.
     pub const MOVING_AWAY: u32 = 842;
-    /// Speed words: Stationary, Moving Slow, Medium Speed, Moving Fast, Moving Very Fast
-    /// (+0 … +4).
+    /// Speed words, stationary to very fast (+0 … +4).
     pub const SPEED_WORDS: u32 = 4240;
-    /// "Enemy is pinging us, sir!"
+    /// The boat is being pinged.
     pub const PINGING: u32 = 598;
-    /// "Radar contact, sir! Bearing %03d! %s range!"
+    /// Radar contact (bearing, range word).
     pub const RADAR_CONTACT: u32 = 814;
-    /// "Detecting radar signals!"
+    /// Radar emissions detected.
     pub const RADAR_SIGNALS: u32 = 817;
-    /// "Deploying decoys!"
+    /// A decoy launched (the chief).
     pub const DEPLOYING_DECOYS: u32 = 4413;
-    /// "Standard propulsion!" (+1: "Recharging batteries!"; the chief).
+    /// Diesels to propulsion (+1: to charging; the chief).
     pub const STANDARD_PROPULSION: u32 = 4406;
-    /// "Identifying target!" (the weapons officer).
+    /// Target identification begun (the weapons officer).
     pub const IDENTIFYING_TARGET: u32 = 4500;
-    /// "Nearest visual contact at bearing %03.0f, range %.0f meters!" (+1: "No visual
-    /// contact!"; the watch officer).
+    /// Nearest visual contact (bearing, range; +1: nothing in sight; the watch officer).
     pub const NEAREST_VISUAL_CONTACT: u32 = 4616;
-    /// "Decoys not available!"
+    /// No decoys aboard.
     pub const DECOYS_NOT_AVAILABLE: u32 = 4414;
-    /// "Depth charges in the water, sir!"
+    /// Depth charges dropped.
     pub const DEPTH_CHARGES: u32 = 603;
-    /// "We're taking damage, sir!"
+    /// The boat taking damage.
     pub const TAKING_DAMAGE: u32 = 604;
-    /// "We have flooding, sir!", "… heavy flooding …", "… critical flooding …" (+0 … +2).
+    /// Flooding: some, heavy, critical (+0 … +2).
     pub const FLOODING: u32 = 592;
-    /// "%s damaged, sir!"
+    /// An item damaged (its name).
     pub const NAMED_DAMAGED: u32 = 633;
-    /// "%s destroyed, sir!"
+    /// An item destroyed (its name).
     pub const NAMED_DESTROYED: u32 = 634;
-    /// "Flooding in %s, sir!"
+    /// Flooding in a named place.
     pub const FLOODING_IN: u32 = 635;
-    /// "%s repaired, sir!"
+    /// An item repaired (its name).
     pub const NAMED_REPAIRED: u32 = 707;
-    /// "%s ready, sir!" (an item back in service whose voice line says "ready").
+    /// An item back in service whose voice line says "ready".
     pub const NAMED_READY: u32 = 708;
-    /// "%s intact, sir!" (an item back in service whose voice line says "intact").
+    /// An item back in service whose voice line says "intact".
     pub const NAMED_INTACT: u32 = 709;
-    /// "Depth under keel is %d meters" (the navigator).
+    /// Water under the keel in metres (the navigator).
     pub const DEPTH_UNDER_KEEL: u32 = 4705;
-    /// "We're in shallow waters, sir!" (the navigator's line and voice clip; English string
-    /// table). The data has no line for touching the bottom; this is the nearest.
+    /// Shallow water warning (the navigator's line and voice clip). The data has no line for
+    /// touching the bottom; this is the nearest.
     pub const SHALLOW_WATERS: u32 = 4409;
-    /// "We cannot stop the flooding!!!"
+    /// The flooding cannot be stopped.
     pub const FLOODING_UNCONTROLLED: u32 = 4518;
     /// Equipment names by damage slot (`451 + slot`; `damage::EquipmentDef::name_string`).
     pub const EQUIPMENT_NAMES: u32 = 451;
@@ -146,126 +143,182 @@ pub mod id {
     /// Room, Diesel Engines, Electric Engines, Bow Torpedo, Bow Quarters, Stern Quarters,
     /// Stern Torpedo, Forward Deck, Flak Gun (+0 … +10).
     pub const COMPARTMENT_NAMES: u32 = 636;
-    /// "Damage Control"
+    /// The damage-control team's name.
     pub const DAMAGE_CONTROL: u32 = 423;
-    /// "Tube %d ready, sir!"
+    /// A tube ready (tube number).
     pub const TUBE_READY: u32 = 659;
-    /// "We are closing to critical depth, sir!"
+    /// Approaching crush depth.
     pub const CRITICAL_DEPTH: u32 = 514;
     /// Flooding states: No Flooding, Leaking, Light, Serious, Critical Flooding (+0 … +4).
     pub const FLOODING_STATES: u32 = 570;
-    /// "Damaged"
+    /// State word: damaged.
     pub const DAMAGED: u32 = 557;
-    /// "CREW/DAMAGE MANAGEMENT"
+    /// The crew page's title.
     pub const CREW_TITLE: u32 = 2168;
-    /// "HULL INTEGRITY %s %"
+    /// The hull integrity label (percent).
     pub const HULL_INTEGRITY: u32 = 589;
-    /// "Destroyed"
+    /// State word: destroyed.
     pub const DESTROYED: u32 = 559;
-    /// "Hydrophone"
+    /// System name: hydrophone.
     pub const HYDROPHONE: u32 = 455;
-    /// "Active Sonar"
+    /// System name: active sonar.
     pub const ACTIVE_SONAR: u32 = 480;
-    /// "Main Pump"
+    /// System name: the pump.
     pub const MAIN_PUMP: u32 = 458;
-    /// "Bow Dive Planes"
+    /// System name: bow planes.
     pub const BOW_PLANES: u32 = 466;
-    /// "Stern Dive Planes"
+    /// System name: stern planes.
     pub const STERN_PLANES: u32 = 470;
-    /// "Bow tubes", "Stern tubes" (+0, +1).
+    /// System names: bow, stern tubes (+0, +1).
     pub const BOW_TUBES: u32 = 495;
-    /// "Batteries"
+    /// System name: battery.
     pub const BATTERIES: u32 = 1251;
-    /// Crew refusals: "Compartment full!"
+    /// Crew refusal: the compartment is full.
     pub const COMPARTMENT_FULL: u32 = 107;
-    /// "Location not accessible!"
+    /// Crew refusal: the place cannot be reached.
     pub const NOT_ACCESSIBLE: u32 = 399;
-    /// "Quarters full!"
+    /// Crew refusal: the quarters are full.
     pub const QUARTERS_FULL: u32 = 401;
-    /// "No crew available!"
+    /// Crew refusal: nobody free.
     pub const NO_CREW: u32 = 402;
-    /// "Cannot move in the same compartment!"
+    /// Crew refusal: a move within one compartment.
     pub const SAME_COMPARTMENT: u32 = 403;
-    /// "Cannot man the guns while in rough waters!"
+    /// Crew refusal: guns in rough sea.
     pub const ROUGH_WATER: u32 = 404;
-    /// "Cannot bury crew while submerged!"
+    /// Crew refusal: a burial while submerged.
     pub const BURY_SUBMERGED: u32 = 405;
-    /// "Already in quarters!"
+    /// Crew refusal: already in the quarters.
     pub const ALREADY_IN_QUARTERS: u32 = 413;
-    /// "Not possible to have crew in Tower Deck and in Guns compartment!"
+    /// Crew refusal: bridge watch and gun crews together.
     pub const WATCH_AND_GUNS: u32 = 507;
-    /// "Cannot assign crew to tower deck or guns compartments when submerged."
+    /// Crew refusal: bridge or guns manned while submerged.
     pub const OUTSIDE_SUBMERGED: u32 = 715;
-    /// "No officer at helms station!" (GWX: "The required station is unmanned!")
+    /// Crew refusal: no officer at the helm (GWX words it as an unmanned station).
     pub const NO_HELMSMAN: u32 = 4970;
-    /// "Too deep to launch torpedoes, sir!" (4510 "We are too deep to launch, sir!" is the
-    /// voiced line's text, not shown).
+    /// Too deep to launch (4510 is the voiced line's text, not shown).
     pub const TOO_DEEP_TO_LAUNCH: u32 = 4527;
-    /// "Not enough crew on %s room, sir!"
+    /// A tube's door opening (tube number; all sets).
+    pub const OPENING_TUBE: u32 = 4528;
+    /// Tube doors closing (the packs only; GWX names the tube).
+    pub const CLOSING_TUBE: u32 = 4529;
+    /// Too few men in a named gun room.
     pub const NOT_ENOUGH_CREW_ON: u32 = 647;
-    /// "%s not active, sir!"
+    /// A named gun not manned.
     pub const NOT_ACTIVE: u32 = 655;
-    /// "Forward Deck", "Flak Gun": the gun rooms' names in the reports (+0, +1).
+    /// The gun rooms' names in the reports, deck gun and flak (+0, +1).
     pub const FORWARD_DECK: u32 = 645;
-    /// "Enemy aircraft engaging us, sir!"
+    /// Aircraft attacking the boat.
     pub const AIRCRAFT_ATTACKING: u32 = 600;
-    /// "Aircraft spotted, sir! Bearing %03d! %s range!"
+    /// Aircraft sighted (bearing, range word).
     pub const AIRCRAFT_SPOTTED: u32 = 811;
-    /// "Men down on the deck!"
+    /// Casualties on deck.
     pub const MEN_DOWN: u32 = 591;
-    /// "No more ammunition!"
+    /// Ammunition used up.
     pub const NO_AMMUNITION: u32 = 654;
-    /// "Firing at will" (deck gunner's reply; 1063 the flak gunner's).
+    /// Deck gunner's reply: fire at will (1063 the flak gunner's).
     pub const DECK_FIRING_AT_WILL: u32 = 1054;
-    /// "Holding fire" (deck gunner's reply; 1064 the flak gunner's).
+    /// Deck gunner's reply: hold fire (1064 the flak gunner's).
     pub const DECK_HOLDING_FIRE: u32 = 1055;
-    /// "Firing at will" (flak gunner).
+    /// Flak gunner's reply: fire at will.
     pub const FLAK_FIRING_AT_WILL: u32 = 1063;
-    /// "Holding fire" (flak gunner).
+    /// Flak gunner's reply: hold fire.
     pub const FLAK_HOLDING_FIRE: u32 = 1064;
-    /// "Cannot man the deck gun! Sea is too rough, sir!"
+    /// Sea too rough for the deck gun.
     pub const DECK_ROUGH: u32 = 712;
-    /// "Cannot man the flak gun! Sea is too rough, sir!"
+    /// Sea too rough for the flak.
     pub const FLAK_ROUGH: u32 = 713;
-    /// "Transfer not possible!" (a refused move on the weapons page).
+    /// A refused move on the weapons page.
     pub const TRANSFER_NOT_POSSIBLE: u32 = 721;
-    /// "Alaaaarm! We must wait %2.0f minutes to dive." (the packs only: a crash dive
-    /// refused while torpedoes come in from the deck containers).
+    /// The packs only: a crash dive refused while deck torpedoes come in, with the wait in
+    /// minutes (alarm form).
     pub const DIVE_WAIT_ALARM: u32 = 4822;
-    /// "We must wait %2.0f minutes to dive." (the packs only).
+    /// The packs only: the wait in minutes before a dive.
     pub const DIVE_WAIT: u32 = 4823;
-    /// "Reloading external torpedoes." (the packs only: a deck transfer began).
+    /// The packs only: a deck torpedo transfer began.
     pub const DECK_RELOADING: u32 = 4819;
-    /// "External torpedoes reloaded." (the packs only).
+    /// The packs only: the deck transfer finished.
     pub const DECK_RELOADED: u32 = 4820;
-    /// "Bad weather. Cannot reload external torpedoes." (the packs only).
+    /// The packs only: the sea is too rough for a deck transfer.
     pub const DECK_BAD_WEATHER: u32 = 4821;
-    /// "We can dive now." (the packs only: the deck is secured).
+    /// The packs only: the deck is secured.
     pub const DECK_CAN_DIVE: u32 = 4824;
-    /// "Radio Message Received" (the radio man's log line, observed as
-    /// `RA: Radio Message Received`).
+    /// A radio message arrived (the radio man's log line, observed with the `RA:` prefix).
     pub const RADIO_MESSAGE_RECEIVED: u32 = 4191;
-    /// "Mission objectives" (a newly shown objective's log line).
+    /// The objectives heading (a newly shown objective's log line).
     pub const MISSION_OBJECTIVES: u32 = 2719;
     /// Objective states: Incomplete, Complete, Failed (+0 … +2; the debriefing's words).
     pub const OBJECTIVE_STATES: u32 = 579;
-    /// "Primary Objectives Completed" (the mission accomplished).
+    /// The main objectives completed (the mission accomplished).
     pub const PRIMARY_COMPLETED: u32 = 4215;
 }
 
-/// Loaded message text and range classes.
+/// OpenSH's own lines (`opensh-formats/strings/en_opensh.txt`): what only OpenSH reports.
+pub mod own {
+    /// A torpedo went off early (magnetic pistol).
+    pub const TORPEDO_PREMATURE: u32 = 90000;
+    /// A torpedo went off under a keel.
+    pub const TORPEDO_UNDER_KEEL: u32 = 90001;
+    /// A torpedo runs in circles.
+    pub const TORPEDO_CIRCLING: u32 = 90002;
+    /// The deck cleared before a dive (seconds).
+    pub const DECK_CLEARING: u32 = 90003;
+    /// The radar warning line (4817's text) growing stronger.
+    pub const RADAR_STRONGER: u32 = 90004;
+    /// The boat touched a mine.
+    pub const MINE_HIT: u32 = 90020;
+    /// The boat ran into a net.
+    pub const NET_CAUGHT: u32 = 90021;
+    /// Survivors in the water.
+    pub const SURVIVORS: u32 = 90022;
+    /// A star shell in sight.
+    pub const STAR_SHELL: u32 = 90023;
+    /// A hedgehog salvo near the boat.
+    pub const HEDGEHOG: u32 = 90024;
+    /// An aircraft shot down.
+    pub const AIRCRAFT_SHOT_DOWN: u32 = 90025;
+    /// An aircraft's homing torpedo dropped.
+    pub const HOMING_TORPEDO: u32 = 90026;
+    /// A ship sinking.
+    pub const SHIP_SINKING: u32 = 90027;
+    /// An active sonar echo (bearing, metres).
+    pub const SONAR_ECHO: u32 = 90028;
+    /// An enemy torpedo coming in.
+    pub const INCOMING_TORPEDO: u32 = 90029;
+    /// Smoke on the horizon.
+    pub const SMOKE_ON_HORIZON: u32 = 90030;
+    /// Deck fittings raised or taken in: aerial up, down, hatches open, shut, flag up, down,
+    /// crew on deck, below (+0 … +7).
+    pub const FITTINGS: u32 = 90040;
+    /// A fitting refused while dived: aerial, hatches, flag, crew (+0 … +3).
+    pub const FITTING_REFUSED: u32 = 90048;
+    /// A periscope raise refused: too fast, diving, out of action (+0 … +2; the
+    /// periscope's name, then the speed limit).
+    pub const PERISCOPE_REFUSED: u32 = 90060;
+    /// A periscope lowered by a rule, as [`PERISCOPE_REFUSED`] (+0 … +2).
+    pub const PERISCOPE_LOWERED: u32 = 90063;
+    /// The periscopes' names: attack, observation (+0, +1).
+    pub const PERISCOPE_NAMES: u32 = 90066;
+    /// The rudder's name.
+    pub const RUDDER: u32 = 90080;
+    /// The propellers' name.
+    pub const PROPELLERS: u32 = 90081;
+    /// The mission failed.
+    pub const MISSION_FAILED: u32 = 90100;
+}
+
+/// Loaded message lines and range classes.
 #[derive(Debug, Clone)]
 pub struct Messages {
-    /// `Menu/en_menu.txt`; values are read with their trailing blanks trimmed.
-    strings: StringTable,
+    /// `Menu/en_menu.txt` over OpenSH's own lines.
+    lines: LineTable,
     ranges: [f64; 3],
 }
 
 impl Default for Messages {
-    /// No data: every lookup returns its fallback; default range classes.
+    /// No data: OpenSH's own lines only; default range classes.
     fn default() -> Self {
         Self {
-            strings: StringTable::default(),
+            lines: LineTable::default(),
             ranges: DEFAULT_RANGES,
         }
     }
@@ -295,8 +348,8 @@ fn parse_ranges(bytes: &[u8]) -> Option<[f64; 3]> {
 }
 
 impl Messages {
-    /// Reads the string table and `Contacts.cfg` from the data roots (missing files give
-    /// fallbacks and default ranges).
+    /// Reads the string table, OpenSH's own-line overrides and `Contacts.cfg` from the
+    /// data roots (missing files give no lines and default ranges).
     pub fn load(vfs: &Vfs) -> Self {
         let strings = match vfs.read("data/Menu/en_menu.txt") {
             Ok(b) => StringTable::parse(&b),
@@ -305,34 +358,67 @@ impl Messages {
                 StringTable::default()
             }
         };
+        let own = vfs
+            .read(OWN_TABLE_PATH)
+            .map(|b| StringTable::parse(&b))
+            .unwrap_or_default();
         let ranges = vfs
             .read("data/Cfg/Contacts.cfg")
             .ok()
             .and_then(|b| parse_ranges(&b))
             .unwrap_or(DEFAULT_RANGES);
-        Self { strings, ranges }
+        Self {
+            lines: LineTable::new(strings, own),
+            ranges,
+        }
     }
 
-    /// The string `id`, or `fallback`.
-    pub fn text<'a>(&'a self, id: u32, fallback: &'a str) -> &'a str {
-        self.strings.get(id).map_or(fallback, str::trim_end)
+    /// Lines from a string table (tests), every missing line shown as its bare id.
+    pub fn from_table(strings: StringTable) -> Self {
+        Self {
+            lines: LineTable::new(strings, StringTable::default()).showing_ids(),
+            ranges: DEFAULT_RANGES,
+        }
     }
 
-    /// The data set has string `id` (the packs' own lines are absent from stock).
+    /// The same lines, every missing one shown as its bare id `#<id>` (tests, debugging).
+    pub fn with_ids_shown(mut self) -> Self {
+        self.lines = self.lines.showing_ids();
+        self
+    }
+
+    /// No data, every missing line shown as its bare id `#<id>` (tests, debugging).
+    pub fn showing_ids() -> Self {
+        Self::from_table(StringTable::default())
+    }
+
+    /// The shown text of line `id`; empty (or `#<id>` when ids are shown) if neither the
+    /// set nor OpenSH's own table has it ([`LineTable::text`]).
+    pub fn text(&self, id: u32) -> &str {
+        self.lines.text(id)
+    }
+
+    /// The set (or OpenSH's own table) has line `id` (the packs' own lines are absent from
+    /// stock).
     pub fn has(&self, id: u32) -> bool {
-        self.strings.get(id).is_some()
+        self.lines.has(id)
     }
 
-    /// The string `id` (or `fallback`) with its format specifiers filled from `args`.
-    pub fn line(&self, id: u32, fallback: &str, args: &[&str]) -> String {
-        fill(self.text(id, fallback), args)
+    /// Line `id` with its format specifiers filled from `args`; empty if the line is
+    /// missing and ids are not shown.
+    pub fn line(&self, id: u32, args: &[&str]) -> String {
+        let t = self.text(id);
+        if t.is_empty() {
+            String::new()
+        } else {
+            fill(t, args)
+        }
     }
 
-    /// The weather summary (string 4128: "Clouds %s, Precipitations %s, Fog %s|Wind
-    /// Speed %d meters per second, direction %3d." in stock; each set words it its own way,
-    /// always clouds, precipitation, fog, wind, direction) with the set's level names
-    /// (strings 4100–4103 fog, 4110–4112 clouds, 4120–4122 precipitation). The `|` line
-    /// break becomes a space.
+    /// The weather summary (string 4128: a format with the cloud, precipitation and fog
+    /// level names, a `|` line break, the wind in m/s and its direction; each set words it
+    /// its own way) with the set's level names (strings 4100–4103 fog, 4110–4112 clouds,
+    /// 4120–4122 precipitation). The `|` line break becomes a space.
     pub fn weather_summary(
         &self,
         fog: u8,
@@ -341,19 +427,12 @@ impl Messages {
         wind: u32,
         heading: u32,
     ) -> String {
-        const FOG: [&str; 4] = ["None", "Light", "Medium", "Heavy"];
-        const CLOUDS: [&str; 3] = ["Clear", "Partial", "Overcast"];
-        const PRECIP: [&str; 3] = ["None", "Medium", "Heavy"];
-        let f = usize::from(fog.min(3));
-        let c = usize::from(clouds.min(2));
-        let p = usize::from(precip.min(2));
         let line = self.line(
             id::WEATHER_SUMMARY,
-            "Clouds %s, Precipitations %s, Fog %s|Wind Speed %d meters per second, direction %3d.",
             &[
-                self.text(id::CLOUD_LEVELS + c as u32, CLOUDS[c]),
-                self.text(id::PRECIP_LEVELS + p as u32, PRECIP[p]),
-                self.text(id::FOG_LEVELS + f as u32, FOG[f]),
+                self.text(id::CLOUD_LEVELS + u32::from(clouds.min(2))),
+                self.text(id::PRECIP_LEVELS + u32::from(precip.min(2))),
+                self.text(id::FOG_LEVELS + u32::from(fog.min(3))),
                 &wind.to_string(),
                 &format!("{:3}", heading % 360),
             ],
@@ -361,16 +440,9 @@ impl Messages {
         line.replace('|', " ")
     }
 
-    /// The range word ("Short", "Medium", "Long") for a range in metres.
+    /// The range word (short, medium, long) for a range in metres.
     pub fn range_word(&self, metres: f64) -> &str {
-        let (slot, fallback) = if metres < self.ranges[0] {
-            (0, "Short")
-        } else if metres < self.ranges[1] {
-            (1, "Medium")
-        } else {
-            (2, "Long")
-        };
-        self.text(id::RANGE_WORDS + slot, fallback)
+        self.range_class_word(self.range_class(metres))
     }
 
     /// The range class of a range in metres (the classes of [`Messages::range_word`]).
@@ -386,19 +458,14 @@ impl Messages {
 
     /// The range word of a sound contact's range class.
     pub fn range_class_word(&self, r: RangeClass) -> &str {
-        match r {
-            RangeClass::Short => self.text(id::RANGE_WORDS, "Short"),
-            RangeClass::Medium => self.text(id::RANGE_WORDS + 1, "Medium"),
-            RangeClass::Long => self.text(id::RANGE_WORDS + 2, "Long"),
-        }
+        self.text(id::RANGE_WORDS + range_slot(r))
     }
 
-    /// The sound man's report: "Sound contact, sir! Warship Moving Fast Closing! Bearing
-    /// 014! Long range!" (`notes/observed/reference/video1-message-log.md`).
+    /// The sound man's report: class, speed, aspect, bearing and range word
+    /// (`notes/observed/reference/video1-message-log.md`).
     pub fn sound_contact(&self, c: &SoundContactView) -> String {
         self.line(
             id::SOUND_CONTACT,
-            "Sound contact, sir! %s %s %s Bearing %03d! %s range!",
             &[
                 self.contact_class(c.class),
                 self.contact_speed(c.speed),
@@ -409,61 +476,46 @@ impl Messages {
         )
     }
 
-    /// "Warship" or "Merchant".
+    /// The contact class word (warship or merchant).
     pub fn contact_class(&self, class: ContactClass) -> &str {
         match class {
-            ContactClass::Warship => self.text(id::WARSHIP, "Warship"),
-            ContactClass::Merchant => self.text(id::MERCHANT, "Merchant"),
+            ContactClass::Warship => self.text(id::WARSHIP),
+            ContactClass::Merchant => self.text(id::MERCHANT),
         }
     }
 
-    /// The speed words ("Moving Fast").
+    /// The speed words (stationary to very fast).
     pub fn contact_speed(&self, speed: SpeedClass) -> &str {
-        let (slot, fallback) = match speed {
-            SpeedClass::Stationary => (0, "Stationary"),
-            SpeedClass::Slow => (1, "Moving Slow"),
-            SpeedClass::Medium => (2, "Medium Speed"),
-            SpeedClass::Fast => (3, "Moving Fast"),
-            SpeedClass::VeryFast => (4, "Moving Very Fast"),
+        let slot = match speed {
+            SpeedClass::Stationary => 0,
+            SpeedClass::Slow => 1,
+            SpeedClass::Medium => 2,
+            SpeedClass::Fast => 3,
+            SpeedClass::VeryFast => 4,
         };
-        self.text(id::SPEED_WORDS + slot, fallback)
+        self.text(id::SPEED_WORDS + slot)
     }
 
-    /// "Closing!" or "Moving away!".
+    /// The aspect word (closing or opening).
     pub fn contact_aspect(&self, closing: bool) -> &str {
-        if closing {
-            self.text(id::CLOSING, "Closing!")
+        self.text(if closing {
+            id::CLOSING
         } else {
-            self.text(id::MOVING_AWAY, "Moving away!")
-        }
+            id::MOVING_AWAY
+        })
     }
 
-    /// The sound room's range words with "range!" ("Short range!", strings 4916–4918).
+    /// The sound room's range phrases (strings 4916–4918).
     pub fn sonar_range(&self, r: RangeClass) -> &str {
-        match r {
-            RangeClass::Short => self.text(id::SONAR_RANGES, "Short range!"),
-            RangeClass::Medium => self.text(id::SONAR_RANGES + 1, "Medium range!"),
-            RangeClass::Long => self.text(id::SONAR_RANGES + 2, "Long range!"),
-        }
+        self.text(id::SONAR_RANGES + range_slot(r))
     }
 
-    /// A crew compartment's name ("Command Room").
+    /// A crew compartment's name.
     pub fn compartment(&self, c: Compartment) -> &str {
-        let fallback = match c {
-            Compartment::Bridge => "Watch Tower",
-            Compartment::RadioRoom => "Radio Room",
-            Compartment::CommandRoom => "Command Room",
-            Compartment::DieselEngines => "Diesel Engines",
-            Compartment::ElectricEngines => "Electric Engines",
-            Compartment::BowTorpedo => "Bow Torpedo",
-            Compartment::BowQuarters => "Bow Quarters",
-            Compartment::SternQuarters => "Stern Quarters",
-            Compartment::SternTorpedo => "Stern Torpedo",
-            Compartment::DeckGun => "Forward Deck",
-            Compartment::Flak => "Flak Gun",
-            Compartment::DamageControl => return self.text(id::DAMAGE_CONTROL, "Damage Control"),
-        };
-        self.text(id::COMPARTMENT_NAMES + c.id() as u32, fallback)
+        match c {
+            Compartment::DamageControl => self.text(id::DAMAGE_CONTROL),
+            _ => self.text(id::COMPARTMENT_NAMES + c.id() as u32),
+        }
     }
 
     /// The name of a damage zone of the boat (`damage::BOAT_COMPARTMENTS` names), as the
@@ -475,98 +527,70 @@ impl Messages {
         }
     }
 
-    /// A boat system's name ("Main Pump"); "Rudder" and "Propellers" have no string of
-    /// their own (the data names the port and starboard parts).
+    /// A boat system's name; the rudder and the propellers have no data string of their
+    /// own (the data names the port and starboard parts): OpenSH's own lines.
     pub fn system(&self, s: BoatSystem) -> &str {
         match s {
-            BoatSystem::Hydrophone => self.text(id::HYDROPHONE, "Hydrophone"),
-            BoatSystem::Sonar => self.text(id::ACTIVE_SONAR, "Active Sonar"),
+            BoatSystem::Hydrophone => self.text(id::HYDROPHONE),
+            BoatSystem::Sonar => self.text(id::ACTIVE_SONAR),
             BoatSystem::Diesels => self.compartment(Compartment::DieselEngines),
             BoatSystem::ElectricMotors => self.compartment(Compartment::ElectricEngines),
-            BoatSystem::Batteries => self.text(id::BATTERIES, "Batteries"),
-            BoatSystem::Pumps => self.text(id::MAIN_PUMP, "Main Pump"),
-            BoatSystem::BowPlanes => self.text(id::BOW_PLANES, "Bow Dive Planes"),
-            BoatSystem::SternPlanes => self.text(id::STERN_PLANES, "Stern Dive Planes"),
-            // fallback: no plain "Rudder" / "Propellers" string.
-            BoatSystem::Rudder => "Rudder",
-            BoatSystem::Propellers => "Propellers",
-            BoatSystem::BowTubes => self.text(id::BOW_TUBES, "Bow tubes"),
-            BoatSystem::SternTubes => self.text(id::BOW_TUBES + 1, "Stern tubes"),
+            BoatSystem::Batteries => self.text(id::BATTERIES),
+            BoatSystem::Pumps => self.text(id::MAIN_PUMP),
+            BoatSystem::BowPlanes => self.text(id::BOW_PLANES),
+            BoatSystem::SternPlanes => self.text(id::STERN_PLANES),
+            BoatSystem::Rudder => self.text(own::RUDDER),
+            BoatSystem::Propellers => self.text(own::PROPELLERS),
+            BoatSystem::BowTubes => self.text(id::BOW_TUBES),
+            BoatSystem::SternTubes => self.text(id::BOW_TUBES + 1),
         }
     }
 
     /// The message of a refused crew order.
     pub fn refusal(&self, r: CrewRefusal) -> String {
-        let (id, fallback) = match r {
-            CrewRefusal::CompartmentFull => (id::COMPARTMENT_FULL, "Compartment full!"),
-            CrewRefusal::QuartersFull => (id::QUARTERS_FULL, "Quarters full!"),
-            CrewRefusal::NoCrewAvailable => (id::NO_CREW, "No crew available!"),
-            CrewRefusal::SameCompartment => {
-                (id::SAME_COMPARTMENT, "Cannot move in the same compartment!")
-            }
-            CrewRefusal::AlreadyInQuarters => (id::ALREADY_IN_QUARTERS, "Already in quarters!"),
-            CrewRefusal::Submerged => (
-                id::OUTSIDE_SUBMERGED,
-                "Cannot assign crew to tower deck or guns compartments when submerged.",
-            ),
-            CrewRefusal::RoughWater => (
-                id::ROUGH_WATER,
-                "Cannot man the guns while in rough waters!",
-            ),
-            CrewRefusal::DeckGunRoughSea => (
-                id::DECK_ROUGH,
-                "Cannot man the deck gun! Sea is too rough, sir!",
-            ),
-            CrewRefusal::FlakRoughSea => (
-                id::FLAK_ROUGH,
-                "Cannot man the flak gun! Sea is too rough, sir!",
-            ),
-            CrewRefusal::WatchAndGuns => (
-                id::WATCH_AND_GUNS,
-                "Not possible to have crew in Tower Deck and in Guns compartment!",
-            ),
-            CrewRefusal::BuryWhileSubmerged => {
-                (id::BURY_SUBMERGED, "Cannot bury crew while submerged!")
-            }
-            CrewRefusal::NotAccessible => (id::NOT_ACCESSIBLE, "Location not accessible!"),
-            CrewRefusal::NoHelmsman => (id::NO_HELMSMAN, "No officer at helms station!"),
-            CrewRefusal::TooDeepToLaunch => {
-                (id::TOO_DEEP_TO_LAUNCH, "Too deep to launch torpedoes, sir!")
-            }
+        let id = match r {
+            CrewRefusal::CompartmentFull => id::COMPARTMENT_FULL,
+            CrewRefusal::QuartersFull => id::QUARTERS_FULL,
+            CrewRefusal::NoCrewAvailable => id::NO_CREW,
+            CrewRefusal::SameCompartment => id::SAME_COMPARTMENT,
+            CrewRefusal::AlreadyInQuarters => id::ALREADY_IN_QUARTERS,
+            CrewRefusal::Submerged => id::OUTSIDE_SUBMERGED,
+            CrewRefusal::RoughWater => id::ROUGH_WATER,
+            CrewRefusal::DeckGunRoughSea => id::DECK_ROUGH,
+            CrewRefusal::FlakRoughSea => id::FLAK_ROUGH,
+            CrewRefusal::WatchAndGuns => id::WATCH_AND_GUNS,
+            CrewRefusal::BuryWhileSubmerged => id::BURY_SUBMERGED,
+            CrewRefusal::NotAccessible => id::NOT_ACCESSIBLE,
+            CrewRefusal::NoHelmsman => id::NO_HELMSMAN,
+            CrewRefusal::TooDeepToLaunch => id::TOO_DEEP_TO_LAUNCH,
             CrewRefusal::ShallowCrashDive { under_keel } => {
-                return self.line(
-                    id::DEPTH_UNDER_KEEL,
-                    "Depth under keel is %.0f meters!",
-                    &[&under_keel.to_string()],
-                );
+                return self.line(id::DEPTH_UNDER_KEEL, &[&under_keel.to_string()]);
             }
-            // The gun rooms' reports (the owner, 2026-12-13, screenshot).
+            // The gun rooms' reports (the observer, 2026-12-13, screenshot).
             CrewRefusal::DeckGunNotCrewed => {
-                let room = self.text(id::FORWARD_DECK, "Forward Deck");
-                return self.line(
-                    id::NOT_ENOUGH_CREW_ON,
-                    "Not enough crew on %s room, sir!",
-                    &[room],
-                );
+                let room = self.text(id::FORWARD_DECK);
+                return self.line(id::NOT_ENOUGH_CREW_ON, &[room]);
             }
             CrewRefusal::FlakNotActive => {
-                let gun = self.text(id::FORWARD_DECK + 1, "Flak Gun");
-                return self.line(id::NOT_ACTIVE, "%s not active, sir!", &[gun]);
+                let gun = self.text(id::FORWARD_DECK + 1);
+                return self.line(id::NOT_ACTIVE, &[gun]);
             }
         };
-        self.text(id, fallback).to_string()
+        self.text(id).to_string()
     }
 
-    /// The flooding state word of a compartment ("Light Flooding").
+    /// The flooding state word of a compartment.
     pub fn flooding_state(&self, level: FloodLevel) -> &str {
-        let fallback = match level {
-            FloodLevel::None => "No Flooding",
-            FloodLevel::Leaking => "Leaking",
-            FloodLevel::Light => "Light Flooding",
-            FloodLevel::Serious => "Serious Flooding",
-            FloodLevel::Critical => "Critical Flooding",
-        };
-        self.text(id::FLOODING_STATES + level as u32, fallback)
+        self.text(id::FLOODING_STATES + level as u32)
+    }
+}
+
+/// The slot of a range class in the data's three-word lists.
+fn range_slot(r: RangeClass) -> u32 {
+    match r {
+        RangeClass::Short => 0,
+        RangeClass::Medium => 1,
+        RangeClass::Long => 2,
     }
 }
 
@@ -679,41 +703,41 @@ mod tests {
     #[test]
     fn fills_specifiers() {
         assert_eq!(
-            fill(
-                "Ship spotted, sir! Bearing %03d! %s range!",
-                &["5", "Short"]
-            ),
-            "Ship spotted, sir! Bearing 005! Short range!"
+            fill("Ship at %03d, %s range", &["5", "short"]),
+            "Ship at 005, short range"
         );
+        assert_eq!(fill("Depth %.0f m", &["10"]), "Depth 10 m");
+        assert_eq!(fill("Course %03.0f", &["5"]), "Course 005");
+        assert_eq!(fill("Battery %d%%", &["50"]), "Battery 50%");
+        assert_eq!(fill("HULL %s %", &["80"]), "HULL 80 %");
+    }
+
+    /// A value with the authors' argument comment after `;` (the form of the hydrophone
+    /// lines 4919–4921) shows and fills without it; a line no table has shows its id here.
+    #[test]
+    fn strips_value_comments() {
+        let m = Messages::from_table(StringTable::parse(
+            b"[STRINGS]\r\n4919=Tracking %s! Bearing %03.0f! %s! %s;   type,bearing,speed,aspect\r\n",
+        ));
         assert_eq!(
-            fill("Current depth %.0f meters", &["10"]),
-            "Current depth 10 meters"
+            m.line(4919, &["Warship", "014", "Fast", "closing"]),
+            "Tracking Warship! Bearing 014! Fast! closing"
         );
-        assert_eq!(
-            fill("New course %03.0f degrees!", &["5"]),
-            "New course 005 degrees!"
-        );
-        assert_eq!(fill("Battery %d%%, sir!", &["50"]), "Battery 50%, sir!");
-        assert_eq!(fill("HULL INTEGRITY %s %", &["80"]), "HULL INTEGRITY 80 %");
+        assert_eq!(m.text(4920), "#4920");
+        assert!(m.has(own::MINE_HIT), "OpenSH's own line");
     }
 
     #[test]
     fn parses_tables() {
-        let m = Messages {
-            strings: StringTable::parse(
-                b"[STRINGS]\r\nMaxStrings=5\r\n;c\r\n7=Hi there \r\n8=\r\n",
-            ),
-            ranges: DEFAULT_RANGES,
-        };
-        assert_eq!(m.text(7, "-"), "Hi there");
+        let m = Messages::from_table(StringTable::parse(
+            b"[STRINGS]\r\nMaxStrings=5\r\n;c\r\n7=Hi there \r\n8=\r\n802=Mid\r\n",
+        ));
+        assert_eq!(m.text(7), "Hi there");
         assert!(m.has(8));
         let r = parse_ranges(b"[ContactRange]\nShort=500 ;x\nMedium=2000\nLong=9000\n").unwrap();
         assert_eq!(r, [500.0, 2000.0, 9000.0]);
-        let msgs = Messages {
-            strings: StringTable::default(),
-            ranges: r,
-        };
-        assert_eq!(msgs.range_word(1500.0), "Medium");
-        assert_eq!(Messages::default().range_word(25000.0), "Long");
+        let msgs = Messages { ranges: r, ..m };
+        assert_eq!(msgs.range_word(1500.0), "Mid");
+        assert_eq!(Messages::showing_ids().range_word(25000.0), "#803");
     }
 }

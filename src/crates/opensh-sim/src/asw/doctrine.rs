@@ -21,8 +21,8 @@ pub struct Doctrine {
     /// Walker's support group, 1943-44 ([FJW]); OpenSH from June 1943.
     pub creeping: bool,
     /// Factor on the data's lost-contact time for how long a lost contact is searched:
-    /// 1 to 1940, 1.2 in 1941-42, 1.3 from 1943. *Guess* within the owner's rule of
-    /// thumb (the owner, 2026-12-12, from play: in stock a destroyer with your datum
+    /// 1 to 1940, 1.2 in 1941-42, 1.3 from 1943. *Guess* within the observer's rule of
+    /// thumb (the observer, 2026-12-12, from play: in stock a destroyer with your datum
     /// usually hunts 10–30 min, then gives up and rejoins; elite crews in the big mods can
     /// keep at it for hours) and the history (longer hunts from 1943, [BOA]); the data's
     /// lost-contact time (stock 15 min, OAE and GWX 30) and the crew
@@ -39,7 +39,7 @@ pub struct Doctrine {
     /// Screening escorts sweep with their sonar on station once the convoy is alerted (an
     /// escort hunting, a torpedo hit; `convoy::drive::alerted`); before that they listen.
     /// *Historical*: the van screen's ASDIC mattered and a ship with a failed set weakened
-    /// it ([CWA]); observed (the owner, 2026-12-13): escorts do not ping the boat at a
+    /// it ([CWA]); observed (the observer, 2026-12-13): escorts do not ping the boat at a
     /// mission's start.
     pub screen_pings: bool,
 }
@@ -76,7 +76,7 @@ impl Default for Doctrine {
 /// search persistence.
 ///
 /// From the unit's `CrewRating` 0..4 (`notes/formats/mis/README.md`; default 3) in even fifths,
-/// (rating + 1) / 5 = 0.2 / 0.4 / 0.6 / 0.8 / 1.0 (the owner, 2026-12-13,
+/// (rating + 1) / 5 = 0.2 / 0.4 / 0.6 / 0.8 / 1.0 (the observer, 2026-12-13,
 /// `notes/observed/combat/flak.md`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Skill(pub f64);
@@ -107,7 +107,7 @@ impl Skill {
     }
 
     /// Factor on the search time: 0.25 + 1.75 × skill^4.2 (green 0.25, 0.4: 0.29, 0.6: 0.46,
-    /// veteran 0.94, elite 2). *Guess* fitted to the owner's rule of thumb (2026-12-12,
+    /// veteran 0.94, elite 2). *Guess* fitted to the observer's rule of thumb (2026-12-12,
     /// from play): stock escorts (mostly veteran, `CrewRating` 3) give up 10–30 min after
     /// losing the boat, elite crews keep at it far longer (with the packs' 30 min
     /// lost-contact time and the 1943 doctrine an elite crew searches 78 min, about 1.5 h
@@ -149,7 +149,7 @@ mod tests {
         assert_eq!(Skill::from_rating(9).0, 1.0);
         assert!(Skill::from_rating(4).aim_error() < Skill::from_rating(0).aim_error());
         assert_eq!(Skill::default(), Skill::from_rating(3));
-        // Even fifths (the owner, 2026-12-13).
+        // Even fifths (the observer, 2026-12-13).
         for (r, k) in [(0, 0.2), (1, 0.4), (2, 0.6), (3, 0.8), (4, 1.0)] {
             assert!((Skill::from_rating(r).0 - k).abs() < 1e-12, "{r}");
         }

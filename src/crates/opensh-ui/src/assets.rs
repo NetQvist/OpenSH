@@ -80,7 +80,7 @@ pub struct TextureStore {
 /// Decodes an interface TGA. A 32-bit image whose header declares no alpha bits still uses
 /// its fourth byte as alpha: the only such interface panels (GWX `BarBkgrTransp.tga`, OAE
 /// `BkgrDepthRudder.tga`, all texels alpha 0) are transparent backings of the dial bar,
-/// observed so in the owner's side-by-side screenshot with GWX (2026-12-12), and stock's
+/// observed so in the observer's side-by-side screenshot with GWX (2026-12-12), and stock's
 /// two (`LineExt`, `SquareExt`) carry graded alpha (census: `notes/formats/menu-ini/README.md`).
 pub fn decode_tga(mut bytes: Vec<u8>) -> Result<tga::Image, opensh_formats::FormatError> {
     if bytes.len() > 17 && bytes[16] == 32 && bytes[17] & 0x0F == 0 {

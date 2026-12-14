@@ -30,6 +30,8 @@ persist_struct!(BurningOil {
     radius,
     intensity,
     since,
+    // Saves before the data's oil life: the stock life.
+    burn [if_saved],
     max_radius
 });
 persist_struct!(Row {
@@ -68,6 +70,7 @@ impl Default for BurningOil {
             radius: 0.0,
             intensity: 0.0,
             since: Tick(0),
+            burn: super::OIL_BURN,
             max_radius: 0.0,
         }
     }
@@ -120,6 +123,7 @@ mod tests {
             radius: 12.5,
             intensity: 0.5,
             since: Tick(30),
+            burn: 55.0,
             max_radius: 60.0,
         });
         let mut b = FireState::default();

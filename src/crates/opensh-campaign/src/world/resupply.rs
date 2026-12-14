@@ -1,4 +1,4 @@
-//! Resupply at sea and in port (the owner, 2026-12-13, `notes/observed/career/campaign-world.md`):
+//! Resupply at sea and in port (the observer, 2026-12-13, `notes/observed/career/campaign-world.md`):
 //!
 //! - **U-tankers** (none in stock; OAE and GWX): a boat alongside a U-tanker that chooses
 //!   "Continue mission" at the dock prompt gets 1–4 torpedoes, some hull repair and fuel
@@ -20,14 +20,14 @@
 //! - U-tankers: submarines of the U-tanker classes ([`is_tanker`]) of the player's side
 //!   ([`DockKind::Tanker`]), met as units in the simulation.
 //!
-//! Docking (the owner, 2026-12-14, estimates; no data holds a distance or speed: the naval
+//! Docking (the observer, 2026-12-14, estimates; no data holds a distance or speed: the naval
 //! base unit is a 1 × 1 m point at the flotilla's departure point, searched): alongside a
 //! U-tanker or supply ship within about 300 m at 2 kn or less, in port inside the harbour
 //! (well within 3 km: ours 1.5 km). The supply then takes [`SUPPLY_MINUTES`] (ours) and is
 //! interrupted when the boat moves off, dives or the enemy has her detected (the data's
 //! crew lines 4607–4611, 4615).
 //!
-//! What a U-tanker gives: stock's rule (the owner, 2026-12-14; stock has no U-tankers, the
+//! What a U-tanker gives: stock's rule (the observer, 2026-12-14; stock has no U-tankers, the
 //! rule stands for any set without its own): fuel full, the torpedo reserve back to the
 //! loadout (the same types), deck and flak ammunition; no repairs, no crew, in any weather.
 //! The packs' documented rules (profile `[RESUPPLY] PackTanker`, [`ResupplyRules::pack`]):
@@ -81,13 +81,13 @@ impl DockKind {
     }
 
     /// The patrol may end here, as at home ("Return to base" at the dock prompt): a naval
-    /// base or a foreign port; not a supply ship or a U-tanker (the owner, 2026-12-13).
+    /// base or a foreign port; not a supply ship or a U-tanker (the observer, 2026-12-13).
     pub fn ends_patrol(self) -> bool {
         matches!(self, DockKind::Base | DockKind::ForeignPort)
     }
 
     /// Docking distance (map metres): alongside a U-tanker or supply ship within about
-    /// 300 m (the owner, 2026-12-14, estimate); inside the harbour for a port (the owner:
+    /// 300 m (the observer, 2026-12-14, estimate); inside the harbour for a port (the observer:
     /// "well within 3 km"; ours 1.5 km about the base point, which lies in the harbour).
     pub fn range_m(self) -> f64 {
         match self {
@@ -179,17 +179,9 @@ impl DockRefusal {
     /// The data's line (the packs; ours for stock, which has no U-tankers).
     pub fn text(self, texts: &WorldTexts) -> String {
         match self {
-            DockRefusal::Weather => texts.or(
-                text_ids::TANKER_WEATHER,
-                "Weather too bad. Docking not possible.",
-            ),
-            DockRefusal::Repeated => {
-                texts.or(text_ids::TANKER_REPEATED, "Repeated docking not possible.")
-            }
-            DockRefusal::BoatType => texts.or(
-                text_ids::TANKER_TYPE,
-                "Docking not possible for Uboat types II and XXI.",
-            ),
+            DockRefusal::Weather => texts.text(text_ids::TANKER_WEATHER),
+            DockRefusal::Repeated => texts.text(text_ids::TANKER_REPEATED),
+            DockRefusal::BoatType => texts.text(text_ids::TANKER_TYPE),
         }
     }
 }
@@ -219,7 +211,7 @@ pub struct ResupplyRules {
     /// Packs: highest mission fog level at which a U-tanker supplies (0 none .. 3 heavy;
     /// the documents: not in heavy fog).
     pub max_fog_level: i64,
-    /// Highest speed for docking (knots; the owner, 2026-12-14, estimate: 2 kn or less).
+    /// Highest speed for docking (knots; the observer, 2026-12-14, estimate: 2 kn or less).
     pub max_speed_kn: f64,
 }
 
@@ -252,7 +244,7 @@ impl ResupplyRules {
 /// Minutes a supply takes once docked. *Ours* (no source): a transfer the enemy can break off.
 pub const SUPPLY_MINUTES: i64 = 30;
 /// Within this distance of a supply point at sea, but not alongside or too fast, the crew
-/// says "We should move beside the supply boat!" (4607) once (map metres). *Ours*.
+/// gives the close-the-supply-boat line (4607) once (map metres). *Ours*.
 pub const APPROACH_M: f64 = 2000.0;
 
 /// True for the boat types a U-tanker cannot supply (types II and XXI; *data*: the packs'
@@ -291,13 +283,7 @@ impl TankerSupply {
     /// The data's line "Repairs and refuelling at U-Tanker finished. %1.0f Torpedoes
     /// loaded." (ours for stock); `loaded` is how many went into the boat.
     pub fn text(&self, texts: &WorldTexts, loaded: u32) -> String {
-        fill(
-            &texts.or(
-                text_ids::TANKER_DONE,
-                "Repairs and refuelling at U-Tanker finished. %1.0f Torpedoes loaded.",
-            ),
-            &[loaded.to_string()],
-        )
+        fill(&texts.text(text_ids::TANKER_DONE), &[loaded.to_string()])
     }
 }
 
@@ -458,7 +444,7 @@ impl ResupplyState {
         OperationStep::Going
     }
 
-    /// The crew's "We should move beside the supply boat!" (4607): true once per point when
+    /// The crew's close-the-supply-boat line (4607): true once per point when
     /// the boat comes near one at sea (`near`) without lying beside it.
     pub fn ask_beside(&mut self, near: Option<&str>, beside: bool) -> bool {
         match near {
@@ -480,12 +466,9 @@ impl ResupplyState {
 pub fn dock_prompt(texts: &WorldTexts, name: &str) -> String {
     format!(
         "{} ({} / {})",
-        fill(
-            &texts.or(text_ids::DOCK_AT, "Dock at: %s"),
-            &[name.to_string()]
-        ),
-        texts.or(text_ids::CONTINUE, "Continue mission"),
-        texts.or(text_ids::RETURN, "Return to base"),
+        fill(&texts.text(text_ids::DOCK_AT), &[name.to_string()]),
+        texts.text(text_ids::CONTINUE),
+        texts.text(text_ids::RETURN),
     )
 }
 
@@ -628,10 +611,12 @@ mod tests {
 
     #[test]
     fn texts_use_the_data_or_ours() {
-        let texts = WorldTexts::default();
+        let texts = WorldTexts::from_table(opensh_formats::menu::StringTable::parse(
+            b"[STRINGS]\n151=Alongside %s\n575=Go on\n576=Home\n4830=Supplied, %s torpedoes\n",
+        ));
         assert_eq!(
             dock_prompt(&texts, "Cadiz"),
-            "Dock at: Cadiz (Continue mission / Return to base)"
+            "Alongside Cadiz (Go on / Home)"
         );
         let s = TankerSupply {
             torpedoes: Some(3),
@@ -639,13 +624,7 @@ mod tests {
             fuel: 0.3,
             ammunition: false,
         };
-        assert_eq!(
-            s.text(&texts, 2),
-            "Repairs and refuelling at U-Tanker finished. 2 Torpedoes loaded."
-        );
-        assert_eq!(
-            DockRefusal::Repeated.text(&texts),
-            "Repeated docking not possible."
-        );
+        assert_eq!(s.text(&texts, 2), "Supplied, 2 torpedoes");
+        assert_eq!(DockRefusal::Repeated.text(&texts), "#4832");
     }
 }

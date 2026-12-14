@@ -747,7 +747,7 @@ fn underwater_plate_contrast(below: bool) -> (f32, f32) {
 
 #[test]
 fn gpu_render_underwater_hull_keeps_texture_in_rain() {
-    // The owner's report (2026-12-14): under water in light rain and overcast the dived
+    // The observer's report (2026-12-14): under water in light rain and overcast the dived
     // boat was a flat pale silhouette (the near veil's water colour looking up was the
     // unbounded glow up to the surface). The plate's squares stay apart, and it is not
     // blown out.

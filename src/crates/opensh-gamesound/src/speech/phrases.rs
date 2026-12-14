@@ -305,16 +305,16 @@ pub(super) fn equipment_phrase(slot: u16, state: EquipmentState) -> Option<(Role
 /// ([`equipment_phrase`]: the engines, tubes, guns and periscopes are "ready", the pumps,
 /// fuel tanks, compressor, batteries, planes, rudders and snorkel "intact", the radio,
 /// radar and hydrophones "repaired"); "repaired" where the data has no line (*our
-/// reading*, matching the observed "Port Diesel Engine ready, sir!" and "Fuel Tank intact,
-/// sir!", `notes/observed/crew/repair.md`).
-pub(super) fn repaired_template(slot: u16) -> (u32, &'static str) {
+/// reading*, matching the observed ready and intact lines for a diesel engine and a fuel
+/// tank, `notes/observed/crew/repair.md`).
+pub(super) fn repaired_template(slot: u16) -> u32 {
     use crate::messages::id;
     let word = equipment_phrase(slot, EquipmentState::Repaired)
         .map(|(_, p)| p.trim_end_matches("_sir").rsplit('_').next().unwrap_or(""));
     match word {
-        Some("ready") => (id::NAMED_READY, "%s ready, sir!"),
-        Some("intact") => (id::NAMED_INTACT, "%s intact, sir!"),
-        _ => (id::NAMED_REPAIRED, "%s repaired, sir!"),
+        Some("ready") => id::NAMED_READY,
+        Some("intact") => id::NAMED_INTACT,
+        _ => id::NAMED_REPAIRED,
     }
 }
 
@@ -331,7 +331,7 @@ pub(super) fn refusal_phrase(r: CrewRefusal) -> Option<(Role, &'static str)> {
             "Cannot_man_the_flak_gun_Sea_is_too_rough_sir",
         )),
         // The weapons officer's clip of the line (its text is 4510; 4527 is shown, the
-        // owner, 2026-12-13, screenshot).
+        // observer, 2026-12-13, screenshot).
         CrewRefusal::TooDeepToLaunch => {
             Some((Role::WeaponsOfficer, "We_are_too_deep_to_launch_sir"))
         }
@@ -340,8 +340,8 @@ pub(super) fn refusal_phrase(r: CrewRefusal) -> Option<(Role, &'static str)> {
 }
 
 /// Who reports a refusal: the voiced ones' speaker; the guns' crew reports by the weapons
-/// officer (the owner, 2026-12-13, screenshot: "WE: Flak Gun not active, sir!"); the helm
-/// refusal has no speaker (observed: "No officer at helms station!" without a prefix).
+/// officer (the observer, 2026-12-13, screenshot: the flak-not-manned line with `WE:`); the helm
+/// refusal has no speaker (observed: string 4970 without a prefix).
 pub(super) fn refusal_role(r: CrewRefusal) -> Option<Role> {
     match r {
         CrewRefusal::DeckGunNotCrewed | CrewRefusal::FlakNotActive => Some(Role::WeaponsOfficer),
@@ -356,11 +356,8 @@ pub(super) fn is_hard_over(degrees: i32) -> bool {
 
 /// The name of the equipment in damage slot `slot` (`451 + slot`).
 pub(super) fn equipment_name(m: &Messages, slot: u16) -> String {
-    m.text(
-        crate::messages::id::EQUIPMENT_NAMES + u32::from(slot),
-        "Equipment",
-    )
-    .to_string()
+    m.text(crate::messages::id::EQUIPMENT_NAMES + u32::from(slot))
+        .to_string()
 }
 
 /// The location's name (`636 + id`) of hull compartment `index` where it has one, else
@@ -377,24 +374,30 @@ pub(super) fn zone_name(m: &Messages, index: u8) -> String {
         .map_or_else(|| format!("compartment {index}"), |z| m.zone(z.name))
 }
 
-/// The log text of a cancelled periscope order (our own words: the data has no string for
-/// it). A speed limit is named in knots, so the player knows how slow to go.
-pub(super) fn periscope_stopped(scope: Scope, reason: StopReason, refused: bool) -> String {
-    let name = match scope {
-        Scope::Attack => "attack periscope",
-        Scope::Observation => "observation periscope",
-    };
-    let action = if refused {
-        format!("Cannot raise the {name}")
+/// The log text of a cancelled periscope order (OpenSH's own lines: the data has no string
+/// for it). A speed limit is named in knots, so the player knows how slow to go.
+pub(super) fn periscope_stopped(
+    m: &Messages,
+    scope: Scope,
+    reason: StopReason,
+    refused: bool,
+) -> String {
+    use crate::messages::own;
+    let name = m.text(match scope {
+        Scope::Attack => own::PERISCOPE_NAMES,
+        Scope::Observation => own::PERISCOPE_NAMES + 1,
+    });
+    let first = if refused {
+        own::PERISCOPE_REFUSED
     } else {
-        format!("Lowering the {name}")
+        own::PERISCOPE_LOWERED
     };
     match reason {
         StopReason::TooFast { limit } => {
             let knots = (limit * opensh_core::units::MS_TO_KNOTS * 10.0).round() / 10.0;
-            format!("{action}, we are too fast, sir! Slow to {knots} knots or less.")
+            m.line(first, &[name, &knots.to_string()])
         }
-        StopReason::Diving => format!("{action}, we are diving, sir!"),
-        StopReason::Damaged => format!("{action}, it is out of action, sir!"),
+        StopReason::Diving => m.line(first + 1, &[name]),
+        StopReason::Damaged => m.line(first + 2, &[name]),
     }
 }

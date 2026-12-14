@@ -2,7 +2,7 @@
 //! `OPENSH_DATA_GWX`; relative roots are resolved against `src/`; see
 //! `documentation/architecture.md`, "Memory").
 //!
-//! The headless patrol of the owner's measurement (54.2N 7.5E, the default date and boat,
+//! The headless patrol of the observer's measurement (54.2N 7.5E, the default date and boat,
 //! 200 km of traffic) with the sea floor, plus the CPU side of the window's unit models:
 //! the models of the units within the streaming range, built through one asset cache as the
 //! window's world does (its caches are capped by bytes). The heap is counted by the tracking

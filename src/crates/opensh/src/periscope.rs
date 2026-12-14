@@ -388,7 +388,7 @@ pub fn view_blurred(view: &View, snap: &Snapshot) -> bool {
 
 /// Blur radius of the periscope view in pixels at 768 lines: the view is blurred too fast
 /// ([`view_blurred`], *ours*) and while the scope travels (raising or lowering, a smaller
-/// blur; *guess*, the owner's request 2026-12-13). Scaled by `height / 768`.
+/// blur; *guess*, the observer's request 2026-12-13). Scaled by `height / 768`.
 pub fn scene_blur(view: &View, snap: &Snapshot, height: f32) -> f32 {
     let Some(p) = snap.player.as_ref() else {
         return 0.0;

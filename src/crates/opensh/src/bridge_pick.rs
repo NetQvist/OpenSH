@@ -42,7 +42,7 @@ pub fn station_of_command(command: &str) -> Option<Station> {
 /// `Watch officer` sockets are mesh-less and have none). A model with a drawn UZO but no
 /// clickable one in its data (OAE's type IIB towers have no `.cam`; a target missing from
 /// its tower file) gets the UZO's own bounds ([`crate::world::uzo_bounds`]; *ours*, for
-/// the owner's "click the UZO" on every boat).
+/// the observer's "click the UZO" on every boat).
 pub fn click_boxes(model: &Model) -> Vec<ClickBox> {
     let mut boxes: Vec<ClickBox> = model
         .focusables

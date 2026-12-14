@@ -1,5 +1,10 @@
 # Torpedo attack on a stopped armed merchant (2026-12-12)
 
+| | |
+|-|-|
+| **Status** | Confirmed for what the screenshots show; interpretations Likely (marked "(our note)") |
+| **Provenance** | observed by an agent playing the original stock game (2026-12-12); stock data, set-up below. |
+
 Observed by an agent playing the original stock game (2026-12-12): stock data, default
 realism (29 %, the Normal preset), 1024×768, time compression ×1 throughout. Six
 screenshots (local only): the contact dialog, the UZO on the target, the tube opened, the
@@ -153,7 +158,7 @@ lies between 33.8 and 36.0 s (taken as about 35 s).
 ## Open points (our note)
 - What the third burning piece at 40–45 s is: the models have two hull halves only
   (`notes/formats/dat/README.md`, "Hidden hull halves"), and a broken ship splits into bow and
-  stern halves only (owner input, the owner, 2026-12-12, from play). Re-read against the
+  stern halves only (observer input, the observer, 2026-12-12, from play). Re-read against the
   shots: at 60.2, 70.9 and 77.3 s a tall fire stands at the waterline next to the hull
   parts, mirrored in the water, and at 79.5 s fire burns at the sea surface under a black
   column after the hull parts have gone; at 44.7 s smoke and flashes are spread along the
@@ -197,7 +202,7 @@ lies between 33.8 and 36.0 s (taken as about 35 s).
   reproduced before) now overexposes an optic trained on the ship by up to 2.8 stops from
   5.2 s after the hit for about 7 s (the sea 78 → about 200, the hull lighter, the smoke
   dark), the bridge's view hardly at all.
-- Mod packs (owner input, the owner, 2026-12-12, from play; not observed here): one
+- Mod packs (observer input, the observer, 2026-12-12, from play; not observed here): one
   contact hit amidships rarely breaks a medium merchant; she lists and settles over many
   minutes. OpenSH: the OAE and GWX C2 do not break on one contact hit, list 5–7° and are
   lost by flooding after 17 (OAE) and 24 min (GWX); a magnetic detonation under the keel

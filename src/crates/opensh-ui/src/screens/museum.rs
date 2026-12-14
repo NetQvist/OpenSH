@@ -9,7 +9,7 @@
 //! with `<Folder>.cfg` naming the `ClassName` and `<Folder>.dat` the model) and the
 //! class display names (`<root>/<Language>Names.cfg`). A class shows under every roster
 //! folder (country) that lists it and whose unit folder has a model and a museum log
-//! (the owner, 2026-12-13: grouped by roster folder, the mods' `Environmental` exhibits
+//! (the observer, 2026-12-13: grouped by roster folder, the mods' `Environmental` exhibits
 //! included); countries in the folders' listing order (case-insensitive, as the file
 //! system lists them: "RedCross", "Romania", "RSI"). Categories are Warships (`Sea`,
 //! `UnitType` below 100), Merchants (`Sea`, 100 and up), U-Boats (the `Submarine` folder)

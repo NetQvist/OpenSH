@@ -1,7 +1,7 @@
 //! When the contact dialog opens and what its answers do (`documentation/game/hud.md`,
 //! "Contact dialog"; the dialog itself is `opensh_ui::hud::spotting`).
 //!
-//! The rules are the owner's (2026-12-12): the box asks whether to fight a new contact on
+//! The rules are the observer's (2026-12-12): the box asks whether to fight a new contact on
 //! the surface. It opens for a ship or a submarine only when the boat has a deck gun that
 //! is not wrecked, for an aircraft only when at least one flak gun is fitted and working;
 //! not when that gun's crew is already at it, not when the sea is too rough to man the

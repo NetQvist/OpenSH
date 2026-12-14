@@ -437,7 +437,7 @@ fn real_campaign_air_biscay_1943() {
 }
 
 /// Air sessions by place and year, no radio and no detection, a surfaced boat, the mean
-/// over five seeds of the patrols launched per day, against the owner's estimates from play
+/// over five seeds of the patrols launched per day, against the observer's estimates from play
 /// (2026-12-14, stock): the Bay of Biscay rare in 1939–41 (0–2 a day) and busy in 1943
 /// (about 3–6), the mid-Atlantic almost none in 1940–42, the Channel, the approaches to
 /// Britain and Gibraltar busy from the start.
@@ -488,7 +488,7 @@ fn real_campaign_air_by_place_and_year() {
         if label != "stock" {
             return;
         }
-        // The owner's estimates are stock's (close enough: within half an aircraft).
+        // The observer's estimates are stock's (close enough: within half an aircraft).
         let at = |p: &str, d: &str| table[&(p, d)];
         assert!(at("Biscay", "1939-10-01") <= 2.5 && at("Biscay", "1941-06-01") <= 2.5);
         assert!((2.5..=6.5).contains(&at("Biscay", "1943-06-01")));

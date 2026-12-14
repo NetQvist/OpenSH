@@ -1,4 +1,4 @@
-//! Hydrophone ranges against the owner's account (2026-12-12; ranks above guesses, below
+//! Hydrophone ranges against the observer's account (2026-12-12; ranks above guesses, below
 //! the data and observation): a merchant at 7–9 kn in calm water is heard out to about
 //! 8–12 km; a convoy no further than its loudest ship; a destroyer at 17 kn or more at the
 //! set's full 20 km, creeping at 5 kn about 3 km; rough seas cut the ranges further; the

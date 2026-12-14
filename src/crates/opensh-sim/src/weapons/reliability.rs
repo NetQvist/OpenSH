@@ -4,7 +4,7 @@
 //! "Weapons" (Pistols and failures); history: `notes/history/torpedoes.md`.
 //!
 //! The data has the realism switch `DudTorpedoes` but no rates (the stock `.sim`/`.cfg`
-//! files carry no pistol angle limits or failure chances). The model is the owner's
+//! files carry no pistol angle limits or failure chances). The model is the observer's
 //! description (2026-12-12): no special 1939-41 penalty; early torpedoes stay unreliable
 //! until July 1943 and then improve in one step; the impact pistol fails by angle band; the
 //! magnetic pistol pre-detonates in rough seas. With `DudTorpedoes` off the rates are a
@@ -103,22 +103,22 @@ impl Reliability {
     }
 }
 
-/// Share of the failure rates that remain with `DudTorpedoes` off (the owner: about a
+/// Share of the failure rates that remain with `DudTorpedoes` off (the observer: about a
 /// quarter).
 pub const OPTION_OFF_SCALE: f64 = 0.25;
-/// Date from which the torpedoes improve, in one step (the owner: July 1943).
+/// Date from which the torpedoes improve, in one step (the observer: July 1943).
 pub const IMPROVED_FROM: u32 = 19430701;
 /// Significant wave height (m) of a heavy sea for the magnetic pistol. *(guess)*
 pub const HEAVY_SEA: f64 = 5.0;
-/// A hit this far (radians) or less off square is in the best band (owner: ~40 degrees).
+/// A hit this far (radians) or less off square is in the best band (observer: ~40 degrees).
 pub const SQUARE_BAND: f64 = 40.0 * PI / 180.0;
-/// A hit more than this far off square always fails, the torpedo bounces (owner: ~70).
+/// A hit more than this far off square always fails, the torpedo bounces (observer: ~70).
 pub const BOUNCE_BAND: f64 = 70.0 * PI / 180.0;
 
 /// HISTORICAL: the G7e ran about 6 ft (1.8 m) deeper than set until the cause was found in
 /// January 1942 (`notes/history/torpedoes.md` [C]).
 pub const DEPTH_ERROR: f64 = 1.8;
-/// Contact firing needs at least this angle between track and hull (owner: more than 70°
+/// Contact firing needs at least this angle between track and hull (observer: more than 70°
 /// off square bounces); flatter hits are duds.
 pub const MIN_IMPACT_ANGLE: f64 = PI / 2.0 - BOUNCE_BAND;
 /// GUESS: depth below the keel within which the magnetic pistol senses a hull (manual p. 41:
@@ -136,10 +136,10 @@ pub const CIRCULAR_CHANCE: f64 = 0.005;
 pub const DEPTH_FIX: u32 = 19420210;
 /// HISTORICAL: the steam torpedoes' depth fault counts as solved from this date ([W]).
 const STEAM_DEPTH_FIX: u32 = 19400801;
-/// Single guess-free figure of the owner: a hit within [`SQUARE_BAND`] of square fails 1/100.
+/// Single guess-free figure of the observer: a hit within [`SQUARE_BAND`] of square fails 1/100.
 const SQUARE_DUD: f64 = 0.01;
 
-/// The reliability of a torpedo with `propulsion` fired on `date` (`YYYYMMDD`): the owner's
+/// The reliability of a torpedo with `propulsion` fired on `date` (`YYYYMMDD`): the observer's
 /// two periods, before and from [`IMPROVED_FROM`].
 pub fn reliability(date: u32, propulsion: Propulsion) -> Reliability {
     let early = date < IMPROVED_FROM;
@@ -152,10 +152,10 @@ pub fn reliability(date: u32, propulsion: Propulsion) -> Reliability {
     Reliability {
         impact_dud: if early { 1.0 / 3.0 } else { 0.05 },
         impact_square: SQUARE_DUD,
-        // Owner: rarely in calm, a good share in a heavy sea; far steadier from mid-1943.
+        // Observer: rarely in calm, a good share in a heavy sea; far steadier from mid-1943.
         magnetic_premature: if early { 0.5 } else { 0.1 },
         magnetic_premature_calm: if early { 0.02 } else { 0.01 },
-        // GUESS: the owner gave no figure for a magnetic pistol that fails to sense.
+        // GUESS: the observer gave no figure for a magnetic pistol that fails to sense.
         magnetic_failure: if early { 0.10 } else { 0.05 },
         depth_error,
         circular: CIRCULAR_CHANCE,

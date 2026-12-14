@@ -98,7 +98,7 @@ the course as log entries: `[Log Entry n]` with `Type` and `EntryText`).
 
 ## Museum (`data/Museum`)
 `Museum.mis` (17 sections: 3 units with waypoints; 3.5 KB stock, 4.3 KB mods) is the scenario
-for the in-game 3D unit viewer (seen in the owner's screenshots of the original, 2026-12-11, `notes/observed/ui/museum.md`), with a `Media.cfg`
+for the in-game 3D unit viewer (seen in the observer's screenshots of the original, 2026-12-11, `notes/observed/ui/museum.md`), with a `Media.cfg`
 (`[Loading] Map=museum.tga`). The unit descriptions the viewer lists come from the unit
 folders' `.log` files (another note).
 

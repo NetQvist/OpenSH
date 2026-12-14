@@ -116,7 +116,7 @@ well as the crest.
     fall short (by their flow alone: damaged planes are not made up for), times the
     control-room crew (none: no weight) (about 0.16 t on a stock VIIC at ahead slow,
     0.21 t stopped; nothing at standard and above, where the helmsman would only take it
-    off the planes' angle again). *Owner's account* (2026-12-14,
+    off the planes' angle again). *Observer's account* (2026-12-14,
     `notes/observed/handling/dive-sequence.md`, "Tanks and planes in a dive": the path runs
     steeper than the hull partly by the diving tank's small extra weight, flooded while
     descending and trimmed back when levelling; slow she goes down mostly on it), *fit* to
@@ -201,7 +201,7 @@ well as the crest.
     charging all follow the same switch (`PhysicsState::diesels_running`). Surfacing, the
     motors drive the surfaced hull until 8 s after she is up, then the diesels
     (`DIESEL_RESTART`, *observed*; test `diesels_through_a_crash_dive_and_surfacing`). The
-    owner's account (diesels until about 13 s after passing the surfaced depth) gives a
+    observer's account (diesels until about 13 s after passing the surfaced depth) gives a
     standard dive 12-13 kn on the diesels where the recording shows 9-10: the recording is
     followed (`notes/observed/handling/dive-sequence.md`).
   - *The planes' drag*: under water the planes put over take way off, `v_d² = v² −
@@ -276,7 +276,7 @@ well as the crest.
   stays open up to about 14 m/s wind (H_s 4.4 m) and shuts for a few seconds per crest at
   16 m/s; above about 17 m/s the sea's suction lifts the boat out of snorkel depth at 4 kt
   (keel 7.1 m; it stays on the snorkel there). Wind limits (`Tuning::snorkel_wind`, the
-  pack's `hsie.ini` (data) `Val20`/`Val21`: OAE 10 / 13 m/s, GWX 10 / 15 m/s; stock none):
+  pack's the patch settings file (data) `Val20`/`Val21`: OAE 10 / 13 m/s, GWX 10 / 15 m/s; stock none):
   above the first the engine room answers at most Ahead Slow while snorkelling (the order
   stands; VIIC 2.4 kt = 0.40 of the snorkel's 6 kt), above the second the snorkel cannot be
   used (tests `tests/battery.rs`).
@@ -287,7 +287,7 @@ well as the crest.
   minute after surfacing, within 2.2 m point by point from its recorded start state
   (tolerance 3.5); a clean surfaced VIIC from 17 kt at
   periscope depth after 22.7 s, observed about 20 s; from flank the IXC 4.0 m behind the VIIC at 75 s and under
-  5 s later, the IIA 1.9 m behind and under 2 s sooner (the owner: the IXC a few metres
+  5 s later, the IIA 1.9 m behind and under 2 s sooner (the observer: the IXC a few metres
   behind, the IIA level or slightly ahead, under first); was 5.72 s, 13 s at a flat rate, 10 s, observed in the original
   stock game, `notes/observed/handling/diving.md`, and before that 22 s)*. Until the deck
   is under, the main tanks set how deep she floats (the planes add only their lift); she
@@ -309,7 +309,7 @@ well as the crest.
   0.05 m/s (`EXHAUST_RISE`), easing off as `√(sinkage / 1.3 m)` (`EXHAUST_EASE`;
   `vertical::exhaust_rate`) *(tuning to the recorded surfacing, `notes/observed/handling/diving.md`:
   from 12 m at 4 kt, surface and ahead full, the gauge at 12, 11, 8, 7, 6, 6, 6 m every
-  10 s; the owner's reading of it, `notes/observed/handling/surfacing.md`: back at her
+  10 s; the observer's reading of it, `notes/observed/handling/surfacing.md`: back at her
   waterline within about 30-40 s, anything left under 0.5 m; was 30 % → empty in 1 min,
   0.7 m low at 40 s)*. Model (test `surfacing_back_at_trim_within_forty_seconds`, stock
   VIIC; ahead full / stopped): 0.23 / 0.16 m low at 40 s, at her trim by about 60 s; the
@@ -324,7 +324,7 @@ well as the crest.
   *Open:* a blow from deep, the emergency blow and surfacing with flooding are not
   recorded; the record's quick recovery stands for all of them.
   A heavy boat deep down may not have the air to come up.
-- *Sea*: a dived boat does not move with the waves (the owner, 2026-12-13); a boat going
+- *Sea*: a dived boat does not move with the waves (the observer, 2026-12-13); a boat going
   under rides them less and less with the share of her waterplane still out
   (`simulation/sea.md`, Sea). Near-surface suction
   `ρ·L·B·k_p·(H_s/4)²·exp(−2k_p·d_axis)` pulls the boat up (C_s = 1, *tuning*; VIIC in a

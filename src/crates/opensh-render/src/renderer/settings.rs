@@ -212,6 +212,12 @@ impl Renderer {
         self.effects.funnel = look.sanitized();
     }
 
+    /// Sets how water columns look (the data's splash and torpedo explosion generators;
+    /// sanitised), kept until changed.
+    pub fn set_splash_look(&mut self, look: crate::effects::SplashLook) {
+        self.effects.splash = look.sanitized();
+    }
+
     /// Replaces a particle sprite with a texture (e.g. the data's smoke, flame or bubble
     /// textures; any size, resampled to 128²), `mode` telling how its pixels give the
     /// coverage; `None` restores the procedural sprite.

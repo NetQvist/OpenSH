@@ -2,7 +2,7 @@
 
 Gaps found by playing OpenSH against what is implemented. `status.md`
 tracks what is done; this file tracks what is not. Remove a line when it lands. Pack items
-are behaviour from the packs' data, `hsie.ini` and their audited documentation (ADR 0020),
+are behaviour from the packs' data, the patch settings file and their audited documentation (ADR 0020),
 never from how the packs patch the original program.
 
 ## Shared by all three sets (most value first)
@@ -53,7 +53,7 @@ never from how the packs patch the original program.
 - **Campaign world** (`campaign/living-world.md`, "The living world"; air patrols, shore batteries and
   flak, contact reports, intercept orders with packs in the packs only, U-tanker and port
   resupply, other boats attacking, ending a patrol at a port, the career requests): the
-  owner's answers (2026-12-14) set stock's rules, with estimates for the docking distances
+  observer's answers (2026-12-14) set stock's rules, with estimates for the docking distances
   and the air traffic; the supply's duration, the air coverage formula and the AI boats'
   tactics are our own; the friendly aircraft a contact report brings only search (the
   simulation's aircraft attack no ships); more aircraft for a large target, the data's
@@ -94,7 +94,7 @@ watch's and the drawn visibility) from its global tuning file, one source
 (`simulation/sensor-factors.md`). The packs' fixed keys in the key table (OAE Shift+M and
 Shift+N, GWX Shift+N; `game/controls.md`); GWX's officer keys from its help file, the hatches
 interior ones in both packs (`simulation/fittings.md`).
-Values from both packs' `hsie.ini` read and applied: repair ×60, collision damage, diesel
+Values from both packs' patch settings file read and applied: repair ×60, collision damage, diesel
 overload, periscope blur and auto-lower, snorkel wind limits, night visibility, torpedo
 failure periods, storm reload depth. Compression caps from each pack's `Main.cfg`, fatigue
 rates; OAE's hydrophone deaf on the snorkel and depth-charge disturbance. The packs'

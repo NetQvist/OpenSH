@@ -42,7 +42,7 @@ no simulation. Coordinates follow ADR 0014 (`opensh_core::coords`). Format detai
   15 cells hold 255: the land around western Lake Ontario and Lake Erie (where OAE turned
   the lakes into water, `bfd.md`), plus a few pixels elsewhere. `MaskClass` keeps the raw
   value.
-- `CellCache`: an LRU of `Arc<TerrainCell>` with a single owner (e.g. the streaming thread;
+- `CellCache`: an LRU of `Arc<TerrainCell>` with a single observer (e.g. the streaming thread;
   workers decode and `insert`). One decoded cell is about 0.45 MB.
 - `cells_around(center, radius)`: the cells of a square ring, nearest first, in a fixed
   order. It wraps at the date line and skips rows beyond the poles. Use it to order

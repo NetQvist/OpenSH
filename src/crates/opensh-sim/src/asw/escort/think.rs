@@ -421,7 +421,7 @@ pub(super) fn change_mode(
         }
     }
     // Satisfied: the hunted boat is gone (sunk). A convoy escort is not held to its
-    // station while it hunts (the owner, 2026-12-13: "they would hunt until satisfied and
+    // station while it hunts (the observer, 2026-12-13: "they would hunt until satisfied and
     // then return to the convoy"); it gives up only on the lost-contact time above or on a
     // kill, then the convoy brings it back.
     if row.mode != EscortMode::Patrol

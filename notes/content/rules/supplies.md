@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed for the data values listed (read 2026-12-12); Likely for the dials' meaning; the stock air endurance is a documented statement, not observed |
-| **Provenance** | `unit_Submarine.Ranges` of every submarine `.sim` (read through `cargo run -p opensh-sim --example units`), the boats' English museum logs (`notes/formats/log.md`), `data/Menu/cfg/Dials.cfg`, `data/Cfg/Basic.cfg`, `data/Cfg/GameplaySettings.cfg` and the packs' `hsie.ini` of `assets/{stock,oae,gwx}`; mod-pack documentation (clean-room rewrite, `oae/hsie-patch-v16b1`, `oae/oae-edition-manual`, `oae/oae-1.5-readme`, `gwx/kc-manual`, `gwx/kc-gui-guide`, `gwx/kc-revised-game-manual`, `gwx/stock-manual`, `gwx/stock-1.4-readme`), read 2026-12-12 under ADR 0020 (fingerprints matching). Our own words. |
+| **Provenance** | `unit_Submarine.Ranges` of every submarine `.sim` (read through `cargo run -p opensh-sim --example units`), the boats' English museum logs (`notes/formats/log.md`), `data/Menu/cfg/Dials.cfg`, `data/Cfg/Basic.cfg`, `data/Cfg/GameplaySettings.cfg` and the packs' patch settings file of `assets/{stock,oae,gwx}`; mod-pack documentation (clean-room rewrite, `oae/hsie-patch-v16b1`, `oae/oae-edition-manual`, `oae/oae-1.5-readme`, `gwx/kc-manual`, `gwx/kc-gui-guide`, `gwx/kc-revised-game-manual`, `gwx/stock-manual`, `gwx/stock-1.4-readme`), read 2026-12-12 under ADR 0020 (fingerprints matching). Our own words. |
 | **OpenSH** | `opensh_sim::supplies` (`documentation/simulation/supplies.md`, "Supplies"); the air model per data set in `opensh-app/profiles/<id>.ini` `[AIR]` |
 
 ## What the data holds
@@ -60,7 +60,7 @@ intact"), none for supply levels.
 `LimitedO2`, `LimitedFuel`; stock weights 1 / 6 / 6 %, OAE 4 / 5 / 5, GWX 2 / 5 / 6. The
 `[Normal]` preset limits O2 only; `[Hard]` and `[Realistic]` all three.
 
-**`hsie.ini`** (the packs): no air, oxygen or fuel key (`notes/formats/hsie-ini.md`;
+**The patch settings file** (the packs): no air, oxygen or fuel key (`notes/formats/patch-settings.md`;
 checked again 2026-12-13, both packs).
 
 **The chief's report strings** (`en_menu.txt`, all three sets, read 2026-12-13): the chief's

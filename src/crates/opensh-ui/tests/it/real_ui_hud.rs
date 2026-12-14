@@ -70,9 +70,9 @@ fn cruising() -> HudModel {
         noise: 0.2,
         tubes: tubes(4, 1, &[], &[]),
         log: log(&[
-            ("CE", "Ahead standard"),
-            ("CE", "New course 087 degrees!"),
-            ("WO", "Ship spotted, sir! Bearing 045! Long range!"),
+            ("CE", "Engines ahead standard"),
+            ("CE", "Course set to 087"),
+            ("WO", "Ship in sight, bearing 045, long range"),
         ]),
         ..Default::default()
     }
@@ -124,10 +124,10 @@ fn attack() -> HudModel {
         zoom: 6.0,
         chronometer: 95.0,
         log: log(&[
-            ("WE", "Firing tube 1, sir!"),
+            ("WE", "Tube 1 fired"),
             (
                 "SO",
-                "Sound contact, sir! Merchant Moving slow Closing! Bearing 312! Medium range!",
+                "Sound contact: merchant, slow, closing, bearing 312, medium range",
             ),
         ]),
         ..Default::default()
@@ -157,10 +157,10 @@ fn deep() -> HudModel {
         night: true,
         tubes: tubes(4, 1, &[2], &[4]),
         log: log(&[
-            ("SO", "Depth charges in the water!"),
-            ("CE", "We're taking damage!"),
-            ("CE", "Flooding in the bow torpedo room!"),
-            ("CE", "New depth 200 meters!"),
+            ("SO", "Depth charges dropped"),
+            ("CE", "Taking damage"),
+            ("CE", "Bow torpedo room: taking water"),
+            ("CE", "Depth set to 200 m"),
         ]),
         ..Default::default()
     }
@@ -912,7 +912,7 @@ fn real_ui_hud_spotting_dialog() {
 }
 
 /// The quick-control dials on the bridge and in the command room at 1280x720 and at a very
-/// wide 2576x1040 (the owner's side-by-side screenshot with GWX, 2026-12-12): every dial
+/// wide 2576x1040 (the observer's side-by-side screenshot with GWX, 2026-12-12): every dial
 /// kind of the strip shows a lit face (GWX: the `Dials switch` picture under the needles),
 /// the strip has no opaque black panel (GWX's `BarBkgrTransp` backings are transparent),
 /// and the strip keeps its canvas proportions (GWX: the dials and the time box sit at the
@@ -1052,7 +1052,7 @@ fn real_ui_hud_strip_dials_wide() {
 }
 
 /// The top-left strip of the attack periscope (the station title, the launched-torpedo
-/// icons, the mods' chart tabs) at 4:3, 16:9 and ultra-wide (the owner's 2576×1022 window)
+/// icons, the mods' chart tabs) at 4:3, 16:9 and ultra-wide (the observer's 2576×1022 window)
 /// on every set: the title and the station page's items keep their canvas arrangement
 /// across (both move with the centred canvas; the title sticks to the top edge), the title goes after [`TITLE_SECONDS`], no two
 /// text cells of the strip overlap then, and nothing of the station page is drawn beside

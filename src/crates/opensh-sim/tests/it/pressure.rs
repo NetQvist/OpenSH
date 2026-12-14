@@ -1,4 +1,4 @@
-//! Pressure damage below the crush depth, fitted to the owner's figures (2026-12-12; stock
+//! Pressure damage below the crush depth, fitted to the observer's figures (2026-12-12; stock
 //! Type VIIC, `MaxDepth` 300 m): no damage on a healthy hull until about 240 m; holding
 //! 300 m she lasts 3½–4 min, at 350 m about 2 min; at about 80 % hull the damage starts at
 //! about 195 m, at half hull about 125 m (`documentation/simulation/damage.md`, "Damage").
@@ -94,7 +94,7 @@ fn wear_is_gradual_then_lost_at_once() {
 #[test]
 fn a_damaged_hull_is_hurt_shallower() {
     let onset = |hull: f64| 300.0 * (CRUSH_ONSET - CRUSH_LOSS * (1.0 - hull));
-    // The owner: about 195 m at 80 % hull, about 125 m at half hull.
+    // The observer: about 195 m at 80 % hull, about 125 m at half hull.
     assert!((onset(0.8) - 195.0).abs() < 3.0, "{}", onset(0.8));
     assert!((onset(0.5) - 125.0).abs() < 3.0, "{}", onset(0.5));
     // In the simulation: wear the hull at depth, then read the crush depth back.

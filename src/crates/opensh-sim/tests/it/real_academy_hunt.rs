@@ -1,7 +1,7 @@
 //! Real-data group `real_academy` (stock), the hunting escort's speeds: a convoy escort of the
 //! academy's convoy course that leaves the screen to hunt runs to the datum near its top
 //! speed, slows to its listening speed there, hunts until satisfied and goes back to its
-//! station. The owner's report (2026-12-13): destroyers did not speed up to hunt.
+//! station. The observer's report (2026-12-13): destroyers did not speed up to hunt.
 
 use opensh_sim::asw::EscortMode;
 use opensh_sim::state::ClassParams;

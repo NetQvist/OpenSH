@@ -255,7 +255,7 @@ fn escort_guns_hit_a_surfaced_boat() {
 
 #[test]
 fn deck_gun_refused_above_the_boats_storm_wind() {
-    // One cutoff at the boat's `StormConditions` wind (stock 7 m/s); the owner, 2026-12-12,
+    // One cutoff at the boat's `StormConditions` wind (stock 7 m/s); the observer, 2026-12-12,
     // from play.
     let limit = guns::StormLimit::parse("7,0.1").unwrap();
     for (wind, fires) in [(8.0, false), (6.0, true)] {

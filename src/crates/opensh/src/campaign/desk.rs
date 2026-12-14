@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use opensh_campaign::barracks::{CrewRefusal, Crewman, Group, Medal};
-use opensh_campaign::career::{Career, CareerData, LogEvent, torpedo_name};
+use opensh_campaign::career::{Career, CareerData, LogEvent, TORPEDO_CARD_STRING};
 use opensh_campaign::refit::{
     GUN_CATEGORY_STRINGS, GunPos, Item, Offer, Refusal, describe, parse_item, ym_parts,
 };
@@ -180,7 +180,8 @@ pub fn dockyard(data: &CareerData, c: &Career) -> DockyardView {
                 (2, category(&mut tabs[2], Some(s), p.key().to_string()))
             }
             Item::Torpedo(t) => {
-                row.name = torpedo_name(t);
+                row.name_string = Some(TORPEDO_CARD_STRING + t as u32);
+                row.name = format!("type {t}");
                 if let Some(o) = cat.torpedo(t) {
                     row.sheet.push(ym_text(o.earliest()));
                 }
@@ -348,7 +349,7 @@ fn item_word(data: &CareerData, key: &str) -> Word {
                     .map_or_else(|| key.to_string(), |o| o.name.clone()),
             );
         }
-        Some(Item::Torpedo(t)) => return Word::Text(torpedo_name(t)),
+        Some(Item::Torpedo(t)) => return Word::Title(TORPEDO_CARD_STRING + t as u32),
         None => None,
     };
     string.map_or_else(|| Word::Text(key.to_string()), |s| Word::Str(s, Vec::new()))

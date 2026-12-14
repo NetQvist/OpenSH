@@ -1,0 +1,62 @@
+[STRINGS]
+; OpenSH's own message lines, in our own words, for what only OpenSH reports (no set's
+; string table has a line for it). Same form as the data's string tables: <id>=<text>,
+; `%s` / `%d` fields filled in order, text after a `;` not shown. Ids start at 90000, past
+; every set's table; a data set or a mod may override any line by id with its own
+; data/Menu/en_opensh.txt. Code names each id (`opensh_gamesound::messages::own`,
+; `opensh_campaign::world::text_ids`, `opensh::messages_own`).
+;
+; Weapons (90000-90019)
+90000=Torpedo went off early, sir!
+90001=Torpedo exploded under the keel!
+90002=Torpedo is circling, sir!
+90003=Clear the deck! Guns below, diving in %d seconds!
+90004=%s Signal getting stronger!
+; Hazards and sightings (90020-90039)
+90020=Mine hit, sir!
+90021=We are fouled in a net, sir!
+90022=Men in the water, sir!
+90023=Star shell overhead, sir!
+90024=Hedgehog salvo close aboard, sir!
+90025=Aircraft down, sir!
+90026=Aircraft dropped a homing torpedo, sir!
+90027=She's going down, sir!
+90028=Sonar echo, bearing %s, %d metres!
+90029=Torpedo coming in, sir!
+90030=Smoke on the horizon, sir!
+; Deck fittings (90040-90059): raised / taken in, then refused while dived
+90040=Aerial up!
+90041=Aerial down!
+90042=Hatches open!
+90043=Hatches shut!
+90044=Flag hoisted!
+90045=Flag struck!
+90046=Crew on deck!
+90047=Crew below!
+90048=Not while dived: the aerial stays down!
+90049=Not while dived: the hatches stay shut!
+90050=Not while dived: the flag stays down!
+90051=Not while dived: the crew stays below!
+; Periscopes stopped by a rule (90060-90079): %s the periscope's name, then the speed limit
+90060=Cannot raise the %s, too fast! Slow to %s knots or less.
+90061=Cannot raise the %s while diving!
+90062=Cannot raise the %s, it is out of action!
+90063=Lowering the %s, too fast! Slow to %s knots or less.
+90064=Lowering the %s while diving!
+90065=Lowering the %s, it is out of action!
+90066=attack periscope
+90067=observation periscope
+; Names without a string of their own (90080-90099)
+90080=Rudder
+90081=Propellers
+; Mission (90100-90119)
+90100=Mission failed
+; Campaign radio and orders (90200-90299)
+90200=%s (%s ships)
+90201=(%s ships)
+90202=grid %s
+90203=%s. Operate against it.
+90204=Intercept the convoy reported in grid %s
+90205=Intercept the task force reported in grid %s
+90206=Intercept the ships reported in grid %s
+90207=Surface first to send.

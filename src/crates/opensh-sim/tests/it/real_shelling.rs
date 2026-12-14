@@ -358,7 +358,7 @@ fn shelled(
 /// 4.7-inch, AP 25: a quarter gets through): the observed stock run (an agent playing the
 /// original stock game) lost 7–17 % of the hull, so the bar is 0.75 at ten minutes
 /// (OpenSH 0.82–1.00, first damage 73–232 s against the observed 3–6 min, with the AI
-/// guns' ranging, `guns::ranging_factor`). The packs (5-inch 38, 3-inch 50, 20 mm): the owner, 2026-12-12, from
+/// guns' ranging, `guns::ranging_factor`). The packs (5-inch 38, 3-inch 50, 20 mm): the observer, 2026-12-12, from
 /// play, is a ceiling — hits within a minute or two, men down, badly hurt in 3–5 minutes,
 /// in mortal danger by 10. OAE is held to it by the shell-wear stopgap
 /// (`damage::SHELL_WEAR_STOPGAP`); GWX, whose 20 mm and most 5-inch rounds stay below the
@@ -418,7 +418,7 @@ fn real_shelling_ten_minutes_at_900_m() {
                 let (integrity_10, _, _) = t.at[2];
                 check(men_5 > 0, "men down within five minutes");
                 // The ceiling: not lost before five minutes. OAE: open until a timed run in
-                // the original (`documentation/open-values.md`, OAE shelling losses; the owner,
+                // the original (`documentation/open-values.md`, OAE shelling losses; the observer,
                 // 2026-12-13: losing the boat after 6-9 minutes "feels right"); veteran
                 // merchant gunners sink her from about 4 minutes, so the bar is 3.5 there.
                 let floor = if label == "oae" { 210.0 } else { 300.0 };

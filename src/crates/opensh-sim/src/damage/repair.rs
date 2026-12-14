@@ -7,8 +7,8 @@
 //! strength (`Crew::strength`; unmanned: nothing), the damage-control team adds to it where
 //! the player sent it or, without an order, where it is needed most. Leaks are sealed
 //! first, then the compartment's structure, then its equipment (most damaged first). Every
-//! repair follows one basic pace ([`base_time`], the owner, 2026-12-12), slowed by the
-//! realism switch "Realistic repair time"; the packs' `hsie.ini` factor stretches equipment
+//! repair follows one basic pace ([`base_time`], the observer, 2026-12-12), slowed by the
+//! realism switch "Realistic repair time"; the packs' patch settings file factor stretches equipment
 //! repairs only. Destroyed equipment (`Destructible` zones at zero health), destroyed
 //! compartments and the hull's integrity are not repaired at sea (they wait for port);
 //! nothing is repaired while rigged for silent running, nor outside the pressure hull while
@@ -25,29 +25,29 @@ use crate::event::{SimEvent, SimEventKind};
 use crate::state::{SimState, UnitId};
 use crate::time::DT;
 
-/// The basic repair pace (the owner, 2026-12-12): seconds a full fresh compartment crew
+/// The basic repair pace (the observer, 2026-12-12): seconds a full fresh compartment crew
 /// needs per whole item of damage (damage share 1) up to [`HEAVY_DAMAGE`], stock data,
 /// "Realistic repair time" off. Every repair (equipment and compartment structure) runs
 /// at this pace; see [`base_time`].
 pub const BASE_PACE: f64 = 150.0;
 /// Damage share beyond which the work is slower: [`HEAVY_PACE`] seconds per whole item.
 pub const HEAVY_DAMAGE: f64 = 0.7;
-/// Seconds per whole item of the damage beyond [`HEAVY_DAMAGE`] (the owner's 2½ min at
+/// Seconds per whole item of the damage beyond [`HEAVY_DAMAGE`] (the observer's 2½ min at
 /// 95 %: 105 s + 0.25 × 180 s = 150 s).
 pub const HEAVY_PACE: f64 = 180.0;
 /// Repair times are this many times longer with the realism switch "Realistic repair
-/// time" (the owner, 2026-12-12: it halves the speed; off on Easy, on in the Normal, Hard
+/// time" (the observer, 2026-12-12: it halves the speed; off on Easy, on in the Normal, Hard
 /// and Realistic presets). Stock default of `tuning::Tuning::realistic_repair_factor`.
 pub const REALISTIC_REPAIR: f64 = 2.0;
 /// Extra pace of the damage-control team where it works, on top of the compartment's crew:
 /// a full fresh team adds this many full compartment crews (`Crew::strength` of the team
-/// × this). *Guess* (the owner, 2026-12-12: sending the team speeds a repair up on top of
+/// × this). *Guess* (the observer, 2026-12-12: sending the team speeds a repair up on top of
 /// the crew; how much is not known; the stock team starts empty).
 pub const TEAM_BONUS: f64 = 1.0;
 
 /// Seconds a full fresh compartment crew needs to repair damage share `d` (0..1) to whole
 /// at the basic pace, without the modifiers: 150 s × d + 30 s × max(0, d − 0.7). Fitted to
-/// the owner's times (2026-12-12; stock, realistic repair off): ~15 s at 10 %, ~45 s at
+/// the observer's times (2026-12-12; stock, realistic repair off): ~15 s at 10 %, ~45 s at
 /// 30 %, ~1¾ min at 70 %, ~2½ min at 95 % (all four exact). Whole (d = 1): 159 s.
 pub fn base_time(d: f64) -> f64 {
     let d = d.clamp(0.0, 1.0);
@@ -103,7 +103,7 @@ pub fn pressure_factor(keel: f64) -> f64 {
 }
 
 /// Keel depth below which the bilge pumps put nothing overboard (m): a flooded boat must
-/// come shallower to recover (the owner, 2026-12-13: the pumps have a depth limit). No
+/// come shallower to recover (the observer, 2026-12-13: the pumps have a depth limit). No
 /// value is in any set's data (searched 2026-12-13: `Basic.cfg` names the pump slot only);
 /// *estimate*: twice the 105 m head the history's main pump is rated against
 /// (`notes/history/submarine-hydrodynamics.md`).
@@ -498,7 +498,7 @@ fn urgency(row: &Row, at: Compartment) -> f64 {
 
 /// Assigns the damage-control team (`None`: automatic). Refused for a location the boat
 /// lacks (`NotAccessible`), outside the pressure hull while submerged (`Submerged`: the
-/// game's "Cannot repair this compartment while submerged!") and without a team
+/// game's refusal, string 109) and without a team
 /// (`NoCrewAvailable`: "No repair team available").
 pub fn assign(
     state: &mut SimState,
@@ -891,7 +891,7 @@ mod tests {
         assert_eq!(SystemStatus::of(0.0, true).string(), 559);
     }
 
-    /// The owner's table (2026-12-12): ~15 s at 10 %, ~45 s at 30 %, ~1¾ min at 70 %,
+    /// The observer's table (2026-12-12): ~15 s at 10 %, ~45 s at 30 %, ~1¾ min at 70 %,
     /// ~2½ min at 95 % for a full fresh crew, stock, realistic repair off.
     #[test]
     fn the_basic_pace_hits_the_owners_table() {

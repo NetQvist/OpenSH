@@ -25,7 +25,7 @@ Flotilla index F = 0..`NbFlotilla`-1; start-date entry D = 0..`NbDate<F>`-1; bas
 | `Date<F><D>`, `Month<F><D>`, `Starting<F><D>` | start-date entry (year, month), and whether the player can start there |
 | `TypeSub<F><D>; <comment>`, `VersionSub<F><D>` | boat type and version of the player's boat for that entry (comment text is a human label, sometimes inconsistent with the numbers) |
 | `iNbName<F><D>`, `Name<F><D><k>` | candidate hull numbers (3 per entry) |
-| `PlayerStartRenown<F><D>` | starting renown, 500 in every starting entry (500.00 observed in the owner's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`)) |
+| `PlayerStartRenown<F><D>` | starting renown, 500 in every starting entry (500.00 observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`)) |
 | `<Month><F><D><Y><I>` | patrol grid pool (below) |
 | `T<type>_<F><D><0|1>` | torpedo supply ranges (below) |
 
@@ -45,7 +45,7 @@ Month key prefixes: `Jan Febr March April May June July Aug Sept Oct Nov Dec`.
 | 7 | 33rd (Mediterranean Sea) | Flensburg 1944-09..1945-06 | none selectable: 1944-10 and 1945-01 VIIC/41 |
 
 (Flotillas 6 and 7 are present in the data but not selectable at career start, `NbStartingDate=0`;
-`NbStartingFlotilla=6`.) The first start entry of each flotilla matches the set-up observed in the owner's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`)
+`NbStartingFlotilla=6`.) The first start entry of each flotilla matches the set-up observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`)
 (1939, 1st Flotilla, IIA, base Wilhelmshaven, renown 500).
 
 ### Against the manual's flotilla x year table (`notes/manual/career.md`)
@@ -81,7 +81,7 @@ December only for 1941-12). Keys: stock 6399, OAE/GWX 7030.
 
 Likely: the five names of a row are alternative patrol areas for that month and the row Y selects one of
 the three (four) sets, so a patrol is assigned by picking from this pool. Two observations of the
-first patrol of a new stock 1939 career with the 1st Flotilla: **grid AN47** (in the owner's screenshots of the original, 2026-12-11,
+first patrol of a new stock 1939 career with the 1st Flotilla: **grid AN47** (in the observer's screenshots of the original, 2026-12-11,
 `Sept0000`, F0 D0 Y0 I0) and **grid AN16** (by an agent playing the original stock game, 2026-12-12, `Sept0004`, Y0 I4;
 `notes/observed/career/career.md`): the first and the last value of the first row, so the grid is
 drawn, at least among the first row. The rows grow outward (stock F0 D0 September: row 0 all AN
@@ -111,7 +111,7 @@ drawn into the base supply at that date (units: torpedoes). Not observed in play
 
 ## Open questions
 - How the engine picks the row for later patrols (by patrol number, date, boat range; the first
-  patrol's grid is a draw from row 0, observed twice: owner's screenshots 2026-12-11 and an agent's play 2026-12-12).
+  patrol's grid is a draw from row 0, observed twice: observer's screenshots 2026-12-11 and an agent's play 2026-12-12).
 - Unit and consumer of the `T<type>_` ranges.
 - Meaning of `Uboat<F>_<j>` when it includes types that the dates never use (e.g. the 7th flotilla
   lists type XXI).

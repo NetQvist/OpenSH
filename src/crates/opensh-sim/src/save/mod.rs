@@ -431,7 +431,7 @@ pub fn round_trip<T: Persist + Debug>(
 }
 
 /// How long after the start of a scenario saving is refused (s): the mission's opening
-/// (the owner, 2026-12-13: the original refuses saves during a mission's opening).
+/// (the observer, 2026-12-13: the original refuses saves during a mission's opening).
 /// *Guess* for the length.
 pub const OPENING_SECONDS: f64 = 120.0;
 
@@ -439,7 +439,7 @@ pub const OPENING_SECONDS: f64 = 120.0;
 /// *Guess* (about the reach of an escort's sonar sweep and of its guns).
 pub const DANGER_RANGE: f64 = 15_000.0;
 
-/// Why a save is refused now (the owner, 2026-12-13: the original lets the player save
+/// Why a save is refused now (the observer, 2026-12-13: the original lets the player save
 /// only on patrol and away from danger, never mid-engagement or in a mission's opening).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SaveBlock {

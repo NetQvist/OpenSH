@@ -1,15 +1,15 @@
 //! Real-data group `real_repair`: repairs on the slice's Type VIIC with its data crew, on
 //! the stock, OAE and GWX data sets. The equipment factor is read from the data (the
-//! packs' `hsie.ini` `Val1`, through `opensh::profile::load_tuning`); a damaged main pump
-//! (equipment) takes the owner's time × that factor, the command room's structure (hull)
-//! the stock time in every set (the owner, 2026-12-12; `documentation/simulation/damage.md`,
+//! packs' the patch settings file `Val1`, through `opensh::profile::load_tuning`); a damaged main pump
+//! (equipment) takes the observer's time × that factor, the command room's structure (hull)
+//! the stock time in every set (the observer, 2026-12-12; `documentation/simulation/damage.md`,
 //! "Damage control"). `#[ignore]`; roots from `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX` (relative roots resolved against `src/`). Run from `src/` with
 //! `cargo test -p opensh --release --test real_repair -- --ignored --nocapture`.
 
 use glam::DVec3;
 use opensh::profile::{CompressionLimits, load_tuning};
-use opensh_app::hsie::Hsie;
+use opensh_app::patch_settings::PatchSettings;
 use opensh_app::profile::{self, ProfileSettings};
 use opensh_sim::crew::Compartment;
 use opensh_sim::damage::repair;
@@ -53,14 +53,16 @@ fn run_until(s: &mut SimState, limit: f64, done: impl Fn(&SimEventKind) -> bool)
 #[ignore]
 fn real_repair_equipment_and_hull_by_data_set() {
     par_sets(|label, vfs| {
-        // The factor from the data: the packs' `hsie.ini` Val1, stock none (1).
-        let data_factor = Hsie::find(vfs).and_then(|h| h.repair_factor).unwrap_or(1.0);
+        // The factor from the data: the packs' patch settings file Val1, stock none (1).
+        let data_factor = PatchSettings::find(vfs)
+            .and_then(|h| h.repair_factor)
+            .unwrap_or(1.0);
         let (mut s, boat) = scenario(vfs);
         assert_eq!(s.tuning.equipment_repair_factor, data_factor, "{label}");
         let crew = s.crew.get(boat).expect("data crew");
         let strength = crew.strength(Compartment::CommandRoom);
         let team = crew.strength(Compartment::DamageControl);
-        // Equipment: the main pump at 30 % damage. The owner: 45 s with a full fresh
+        // Equipment: the main pump at 30 % damage. The observer: 45 s with a full fresh
         // compartment crew, × the factor.
         s.damage.set_equipment_health(boat, PUMP, 0.7);
         let mut ev = Vec::new();

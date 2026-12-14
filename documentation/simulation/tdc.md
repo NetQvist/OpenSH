@@ -44,7 +44,8 @@ the gyro angle, run distance and time, the predicted hit point, and flags for th
 limit (`max_turn_angle`) and the speed setting's range. No solution if the torpedo cannot
 catch the target; firing then goes along the bearing.
 
-**Settings and fire.** Depth dial 0–25 m (default 4 m: the data's default running depth;
+**Settings and fire.** Depth dial 0–25 m (starting at the `depth` of the torpedo class the boat carries most, set at
+spawn once the boat's torpedoes load: 4 m in every set; `DEFAULT_DEPTH` 4 m without torpedoes;
 the torpedo runs at ≥ 3 m), speed setting, pistol I/M (see Weapons, "Pistols and
 failures"),
 single tube or salvo (tube bit mask; `Salvo(true)` with no salvo tubes takes the boat's

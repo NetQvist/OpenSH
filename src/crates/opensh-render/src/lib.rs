@@ -94,8 +94,8 @@ pub use context::{AdapterSummary, BackendChoice, ContextOptions};
 pub use cull::CullSettings;
 pub use effects::{
     EffectSprite, EffectsFrame, EffectsSettings, FUNNEL_CURVE_KEYS, FunnelSmokeLook, HullStrip,
-    PointEffect, PointEffectKind, SmokeEmitter, SmokeKind, SpriteAlpha, TrailPoint, Wake, WakeKind,
-    WakeStrip,
+    PointEffect, PointEffectKind, SmokeEmitter, SmokeKind, SplashLook, SpriteAlpha, TrailPoint,
+    Wake, WakeKind, WakeStrip,
 };
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};

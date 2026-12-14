@@ -1,11 +1,11 @@
-# The crew aboard (the owner's account)
+# The crew aboard (the observer's account)
 
 | | |
 |-|-|
-| **Status** | Confirmed as the owner's description of the original; details (timings, which man does what) not observed |
-| **Provenance** | The owner's account of the original game, 2026-12-13 (relayed by the coordinator). No screenshots. |
+| **Status** | Confirmed as the observer's description of the original; details (timings, which man does what) not observed |
+| **Provenance** | The observer's account of the original game, 2026-12-13 (relayed by the coordinator). No screenshots. |
 
-## What the owner describes
+## What the observer describes
 
 - **Reactions and faces:** the men look up, brace and flinch under depth charges, shake with
   the hull and turn to the captain; their faces show fatigue and morale.
@@ -31,10 +31,10 @@
 - The 2D pages for the other compartments are the crew page's boxes (engines, quarters,
   torpedo rooms) and the weapons page (`Page torpedo`) for the torpedo rooms' loads.
 
-## Follow-up answers (the owner, 2026-12-13)
+## Follow-up answers (the observer, 2026-12-13)
 - A station with too few men is in the "None" state and does not work: the deck gun needs
   at least two men (an estimate from play), more men load faster; the flak mounts the same.
 - Burying the dead: at sea, surfaced only, after the crew page's confirmation "Bury dead
   crew?"; submerged the page refuses. Unburied dead keep their places until port.
 - The damage-control team has a leader and 10 places (the observed Type VIIC page).
-Details: `crew-screen.md`, "The owner's answers".
+Details: `crew-screen.md`, "The observer's answers".

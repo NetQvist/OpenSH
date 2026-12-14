@@ -104,7 +104,7 @@ pub enum SimEventKind {
         target: UnitId,
     },
     /// A radar gained a contact (any boat with a radar; the game reports the player's:
-    /// "Radar contact, sir! Bearing NNN! <range> range!").
+    /// string 814 with bearing and range word).
     RadarContact {
         /// The boat whose radar sees it.
         observer: UnitId,
@@ -121,7 +121,7 @@ pub enum SimEventKind {
     },
     /// The enemy noticed a boat's radar (`sensors::intercept`): the first listener that has
     /// heard it long enough while no other listener held it. *Our choice:* the player is
-    /// told (the radio man's "We have been detected, sir!", string 601).
+    /// told (the radio man's detected line, string 601).
     RadarIntercepted {
         /// The emitting boat.
         boat: UnitId,
@@ -161,7 +161,7 @@ pub enum SimEventKind {
         /// Which.
         fitting: crate::fittings::Fitting,
     },
-    /// A decoy launch was refused ("Decoys not available!").
+    /// A decoy launch was refused (no decoys aboard, string 4414).
     DecoyRefused {
         /// The boat.
         unit: UnitId,
@@ -176,7 +176,7 @@ pub enum SimEventKind {
         decoy: u32,
     },
     /// The player's hydrophone reports a sound contact (new, or its description changed):
-    /// "Sound contact, sir! <class> <speed> <closing>! Bearing NNN! <range> range!".
+    /// The sound contact line (string 815: class, speed, aspect, bearing, range word).
     SoundContact {
         /// The listener (the player's boat).
         observer: UnitId,
@@ -289,7 +289,7 @@ pub enum SimEventKind {
         /// Compartment index.
         compartment: u8,
     },
-    /// A weapons-page move was refused (the page says "Transfer not possible!", string
+    /// A weapons-page move was refused (the page shows its refusal line, string
     /// 721).
     TorpedoMoveRefused {
         /// The boat.
@@ -593,7 +593,7 @@ pub enum SimEventKind {
         level: crate::damage::FloodLevel,
     },
     /// Water the crew cannot stop (breaches, destroyed compartments) comes in faster than
-    /// the pumps remove it ("We cannot stop the flooding!!!"); once until it is under
+    /// the pumps remove it (string 4518); once until it is under
     /// control again.
     FloodingUncontrolled {
         /// The boat.
@@ -687,7 +687,7 @@ pub enum SimEventKind {
         units: Vec<UnitId>,
     },
     /// The weather turned noticeably at a weather change (`weather`): the navigator's
-    /// "The weather is improving!" / "... changing for the worse!".
+    /// The weather getting better or worse (strings 4714, 4715).
     WeatherChanged {
         /// It turned worse (else better).
         worse: bool,

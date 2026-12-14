@@ -294,7 +294,7 @@ fn resolve(
     // A bow takes a share; a side takes it all.
     let share = |bow: f64| if bow > 0.7 { BOW_SHARE } else { 1.0 };
     // A boat in a collision with a ship takes the data set's factor on its hull damage
-    // (`Tuning::boat_collision_factor`; the pack's `hsie.ini` (data)).
+    // (`Tuning::boat_collision_factor`; the packs' patch settings file (data)).
     let factor = |me: &Shape, other: &Shape| {
         if me.submarine && !other.submarine {
             state.tuning.boat_collision_factor.max(0.0)

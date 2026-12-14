@@ -126,6 +126,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         session.log = EventLog::new(Messages::load(&vfs));
         session.log.set_visibility(visibility);
         session.attack.book = RecognitionBook::load(&vfs);
+        session.attack.messages = session.log.messages().clone();
     }
     let script = match &args.script {
         Some(s) => script::parse(s)?,
@@ -444,6 +445,7 @@ fn screenshot(
     opensh_app::clouds::apply(vfs, &mut renderer)?;
     opensh_app::foam::apply(vfs, &mut renderer)?;
     opensh_app::funnel_smoke::apply(vfs, &mut renderer);
+    opensh_app::splash::apply(vfs, &mut renderer);
     let snap = Snapshot::capture(&session.state);
     let mut world = World::new(&mut renderer, session.info.date_yyyymmdd())?;
     world.set_player_fit(crate::world::fitted::PlayerFit::of(vfs, &session.state));

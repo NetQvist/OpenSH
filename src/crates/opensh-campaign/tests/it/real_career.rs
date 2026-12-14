@@ -455,22 +455,16 @@ fn real_career_start_recruits() {
     }
 }
 
-/// Transfers on the data (the owner, 2026-12-14): a captain starting in the first flotilla
-/// is refused only by a flotilla that cannot take him on the date (`Transfer not
-/// possible!`, 721: not founded yet, disbanded or without his boat type) or for renown
-/// (`Not enough renown!`, 48); with the service keys off (stock's profile) no waiting
-/// period, with them on (the packs' profiles) `[TIME] NbPatrolsInFlotilla` patrols first.
+/// Transfers on the data (the observer, 2026-12-14): a captain is refused by a flotilla
+/// that cannot take him on the date (`Transfer not possible!`, 721: not founded yet,
+/// disbanded or without his boat type) or for renown (`Not enough renown!`, 48); the survey
+/// waives the waiting period, which `real_career_transfer_waiting` covers.
 #[test]
 #[ignore]
 fn real_career_transfers() {
-    use opensh_campaign::office::TransferRefusal;
     for (label, vfs) in data_sets() {
         let mut data = CareerData::load(&vfs);
-        println!(
-            "{label}: Basic.cfg [TIME] NbPatrolsInFlotilla={} NbMonthsInFlotilla={}",
-            data.rules.patrols_in_flotilla, data.rules.months_in_flotilla
-        );
-        data.rules.transfer_service = false;
+        data.rules.patrols_in_flotilla = 0;
         // A new career from every starting entry of the starting flotillas.
         let mut by: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
         let mut careers = Vec::new();
@@ -512,19 +506,164 @@ fn real_career_transfers() {
                 .all(|k| k == "approved" || k.starts_with("721") || k.starts_with("48")),
             "{label}: {by:?}"
         );
-        let (from, ok) = by["approved"][0];
-        let c = careers
-            .iter()
-            .find(|c| c.flotilla == from && data.check_transfer(c, ok).is_ok())
-            .expect("the approved career");
-        // With the service keys applied, a new captain waits where the data asks it.
-        data.rules.transfer_service = true;
-        let r = data.check_transfer(c, ok);
-        if data.rules.patrols_in_flotilla > 0 {
-            assert!(
-                matches!(r, Err(TransferRefusal::TooFewPatrols { .. })),
-                "{label}: {r:?}"
+    }
+}
+
+/// The waiting period (the observer, 2026-12-14), each set with its own `Basic.cfg [TIME]
+/// NbPatrolsInFlotilla` / `NbMonthsInFlotilla`: refused at first (721), granted after that
+/// many patrols or that many 31-day months in the flotilla, whichever comes first, both
+/// counts restarting on a transfer; no transfer after the war's end; a disbanded flotilla
+/// moves the captain at once whatever his service.
+#[test]
+#[ignore]
+fn real_career_transfer_waiting() {
+    use opensh_campaign::career::{Career, WAR_END};
+    use opensh_campaign::flotilla::year_month_of;
+    use opensh_campaign::office::{DAYS_PER_SERVICE_MONTH, Service, TransferRefusal};
+    use opensh_campaign::time::CampaignTime;
+    const DAY: f64 = 1440.0;
+    assert_eq!(
+        TransferRefusal::TooSoon {
+            patrols: 3,
+            months: 6
+        }
+        .string(),
+        721
+    );
+    for (label, vfs) in data_sets() {
+        let data = CareerData::load(&vfs);
+        let ini = Ini::parse(&vfs.read(BASIC_CFG).unwrap(), Comments::Inline);
+        let time = ini.section("TIME").expect("Basic.cfg [TIME]");
+        let (patrols, months) = (
+            time.num("NbPatrolsInFlotilla").unwrap() as u32,
+            time.num("NbMonthsInFlotilla").unwrap() as u32,
+        );
+        println!("{label}: NbPatrolsInFlotilla={patrols} NbMonthsInFlotilla={months}");
+        assert_eq!(
+            (
+                data.rules.patrols_in_flotilla,
+                data.rules.months_in_flotilla
+            ),
+            (patrols, months),
+            "{label}: read from the data"
+        );
+        // Flotillas that can take the captain now, the waiting period waived.
+        let mut relaxed = data.clone();
+        relaxed.rules.patrols_in_flotilla = 0;
+        let open = |c: &Career| -> Option<usize> {
+            relaxed
+                .transfer_targets(c)
+                .into_iter()
+                .find(|&to| relaxed.check_transfer(c, to).is_ok())
+        };
+        let wait_days = i64::from(months) * DAYS_PER_SERVICE_MONTH;
+        let after = |c: &Career, days: i64| {
+            let mut w = c.clone();
+            w.date = c.flotilla_since.plus_minutes(days as f64 * DAY);
+            w
+        };
+        // A new career in the first flotilla with somewhere to go now and after the wait.
+        let mut c = (0..data.flotillas.flotillas[0].entries.len())
+            .filter_map(|e| data.new_career("Test", 0, e, Vec::new(), 1))
+            .map(|mut c| {
+                c.renown = 1.0e9;
+                c
+            })
+            .find(|c| open(c).is_some() && open(&after(c, wait_days)).is_some())
+            .expect("a career with a flotilla to go to");
+        let too_soon = Err(TransferRefusal::TooSoon { patrols, months });
+        let to = open(&c).unwrap();
+        // Refused before (unless the data waives one count).
+        if patrols > 0 && months > 0 {
+            assert_eq!(data.check_transfer(&c, to), too_soon, "{label}: at once");
+            let early = after(&c, wait_days - 1);
+            if let Some(to) = open(&early) {
+                assert_eq!(data.check_transfer(&early, to), too_soon, "{label}");
+            }
+        } else {
+            assert_eq!(data.check_transfer(&c, to), Ok(()), "{label}: no wait");
+        }
+        // Granted after the months (31 days each) with fewer patrols.
+        let waited = after(&c, wait_days);
+        assert_eq!(data.service(&waited).patrols, 0);
+        assert_eq!(
+            data.check_transfer(&waited, open(&waited).unwrap()),
+            Ok(()),
+            "{label}: after {wait_days} days"
+        );
+        // Granted after the patrols, well inside the months.
+        for _ in 0..patrols {
+            let o = c.orders.clone().expect("orders");
+            let t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+            data.finish_patrol(&mut c, &t, o.start.plus_minutes(3.0 * DAY), 1.0, false);
+            assert!(c.ended.is_none(), "{label}");
+        }
+        let s = data.service(&c);
+        assert_eq!(s.patrols, patrols, "{label}: {s:?}");
+        assert!(months == 0 || s.days < wait_days, "{label}: {s:?}");
+        let to = open(&c).expect("a flotilla to go to after the patrols");
+        assert_eq!(data.check_transfer(&c, to), Ok(()), "{label}: {s:?}");
+        // The transfer restarts both counts.
+        let from = c.flotilla;
+        assert_eq!(data.request_transfer(&mut c, to), Ok(()));
+        assert_eq!(
+            data.service(&c),
+            Service {
+                patrols: 0,
+                days: 0
+            }
+        );
+        if patrols > 0
+            && months > 0
+            && let Some(back) = open(&c)
+        {
+            assert_eq!(
+                data.check_transfer(&c, back),
+                too_soon,
+                "{label}: back to {from}"
             );
         }
+        // No transfer after the war's end.
+        let mut late = c.clone();
+        let (y, m, d) = WAR_END;
+        late.date = CampaignTime::from_ymd_hm(y, m, d + 1, 12, 0).unwrap();
+        for to in data.transfer_targets(&late) {
+            assert_eq!(
+                data.check_transfer(&late, to),
+                Err(TransferRefusal::WarOver),
+                "{label}"
+            );
+        }
+        // A disbanded flotilla moves the captain at once (string 57), whatever his service.
+        let end_of_war = year_month(y, m);
+        let (fi, last) = data
+            .flotillas
+            .flotillas
+            .iter()
+            .filter(|f| !f.entries.is_empty())
+            .filter_map(|f| Some((f.index, f.bases.iter().map(|b| b.to).max()?)))
+            .find(|&(_, last)| last + 1 < end_of_war)
+            .expect("a flotilla disbanded before the war's end");
+        let mut d = (0..data.flotillas.flotillas[fi].entries.len())
+            .filter_map(|e| data.new_career("Test", fi, e, Vec::new(), 1))
+            .find(|c| year_month_of(c.date) <= last)
+            .expect("a career in the disbanded flotilla");
+        let o = d.orders.clone().unwrap();
+        let t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+        let (ny, nm) = (
+            (last + 1).div_euclid(12),
+            (last + 1).rem_euclid(12) as u32 + 1,
+        );
+        let end = CampaignTime::from_ymd_hm(ny, nm, 1, 12, 0).unwrap();
+        data.finish_patrol(&mut d, &t, end, 1.0, false);
+        assert!(d.ended.is_none(), "{label}");
+        assert_ne!(d.flotilla, fi, "{label}: still in the disbanded flotilla");
+        assert_eq!(d.flotilla_since, d.date, "{label}");
+        println!(
+            "{label}: flotilla {fi} disbanded after {}/{}: moved to {}",
+            last.div_euclid(12),
+            last.rem_euclid(12) + 1,
+            d.flotilla
+        );
     }
 }

@@ -1,5 +1,5 @@
 //! Contact reports: enemy groups whose position headquarters or a friendly U-boat radios to
-//! the player (the owner, 2026-12-13: "HQ radios convoy sightings and contact reports").
+//! the player (the observer, 2026-12-13: "HQ radios convoy sightings and contact reports").
 //!
 //! **Which groups and how often** (*data*): a group's `ReportPosMin` (minutes) and
 //! `ReportPosProbability` (percent) (`notes/formats/mis/campaign-layers.md`, "Campaign layers"). OpenSH
@@ -11,7 +11,7 @@
 //!
 //! **Which groups the player hears of**: groups of a side hostile to the player of at least
 //! the data's single contact size (`Contacts.cfg` `Single Contact Min Size`, *data*: 1 in
-//! every set; the owner, 2026-12-14: single ships are reported), named by the data's size
+//! every set; the observer, 2026-12-14: single ships are reported), named by the data's size
 //! words (`Ship`, `Small Convoy`, `Convoy`, `Large Convoy`, `Task Force`; [`kind_of`],
 //! [`ContactSizes`]), within the data's display range of radio contacts from the boat
 //! ([`RadioContacts`], `Contacts.cfg` `[ContactSettings]`): headquarters' reports within the
@@ -19,7 +19,7 @@
 //! sighting beyond that comes relayed by headquarters. That headquarters' reports are the
 //! "important" ones is our reading of the key names.
 //!
-//! **Who reports** (ours, the owner's "other U-boats sail the same ocean"): a U-boat of
+//! **Who reports** (ours, the observer's "other U-boats sail the same ocean"): a U-boat of
 //! the player's side sailing in the reported group itself (the packs put German Type VIIC/41
 //! and IX boats into the Allied convoy templates, *data*: they shadow the convoy), else the
 //! nearest friendly U-boat of the layers holding it at long range (the data's long contact
@@ -248,27 +248,26 @@ pub struct ContactReport {
 }
 
 impl ContactReport {
-    /// The contact's name in the data's words (`Ship` 4255, `Small Convoy` 4256,
-    /// `Convoy` 4257, `Large Convoy` 4258, `Task Force` 4261; all sets).
+    /// The contact's name in the data's words (single ship 4255, small convoy 4256,
+    /// convoy 4257, large convoy 4258, task force 4261; all sets).
     pub fn kind_word(&self, texts: &WorldTexts) -> String {
-        let (id, fallback) = match (self.kind, self.size) {
-            (ContactKind::TaskForce, _) => (text_ids::TASK_FORCE, "Task Force"),
-            (ContactKind::Ships, _) => (text_ids::SHIP, "Ship"),
-            (ContactKind::Convoy, ContactSize::Large) => (text_ids::LARGE_CONVOY, "Large Convoy"),
+        texts.text(match (self.kind, self.size) {
+            (ContactKind::TaskForce, _) => text_ids::TASK_FORCE,
+            (ContactKind::Ships, _) => text_ids::SHIP,
+            (ContactKind::Convoy, ContactSize::Large) => text_ids::LARGE_CONVOY,
             (ContactKind::Convoy, ContactSize::Small | ContactSize::Single) => {
-                (text_ids::SMALL_CONVOY, "Small Convoy")
+                text_ids::SMALL_CONVOY
             }
-            (ContactKind::Convoy, ContactSize::Medium) => (text_ids::CONVOY, "Convoy"),
-        };
-        texts.or(id, fallback)
+            (ContactKind::Convoy, ContactSize::Medium) => text_ids::CONVOY,
+        })
     }
 
     /// The radio line of a report heard, in the data's words: headquarters' convoy or
-    /// task force sighting "Convoy sighted.|Estimated speed %d knots.|Estimated course %d
-    /// degrees." (4202) / "Task Force sighted. ..." (4203; the owner, 2026-12-14) with
-    /// "%s. Position %s" (4201) after it; anything else (a single ship, a boat's own
-    /// report) the set's "Radio Report Received! %s %s, %s, Course %s, Speed %d KTS!"
-    /// (816, all sets). The reporter goes in front. The fields' order is our reading.
+    /// task force sighting with estimated speed and course (4202, 4203; the observer,
+    /// 2026-12-14) with the contact and its position (4201) after it; anything else (a
+    /// single ship, a boat's own report) the set's report-heard line (816, all sets). The
+    /// reporter goes in front. The fields' order is our reading. Empty if the set has no
+    /// such line.
     pub fn text(&self, texts: &WorldTexts) -> String {
         let sighted = match (&self.reporter, self.kind) {
             (Reporter::Headquarters, ContactKind::Convoy) => texts.get(text_ids::CONVOY_SIGHTED),
@@ -287,39 +286,42 @@ impl ContactReport {
                     ],
                 );
                 let position = fill(
-                    &texts.or(text_ids::POSITION, "%s. Position %s"),
-                    &[self.what(texts), format!("grid {}", self.grid)],
+                    &texts.text(text_ids::POSITION),
+                    &[self.what(texts), self.grid_words(texts)],
                 );
                 format!("{head} {position}")
             }
-            None => self.fill_line(
-                texts,
-                texts.get(text_ids::REPORT_RECEIVED).unwrap_or_else(|| {
-                    "Radio Report Received! %s %s, %s, Course %s, Speed %d KTS!".into()
-                }),
-            ),
+            None => self.fill_line(texts, texts.text(text_ids::REPORT_RECEIVED)),
         };
+        if line.trim().is_empty() {
+            return String::new();
+        }
         match &self.reporter {
             Reporter::Headquarters => format!("BdU: {line}"),
             Reporter::Boat(name) => format!("{name}: {line}"),
         }
     }
 
-    /// The player's own contact report as sent: "Contact Reported. %s %s , %s , Course %s,
-    /// Speed %d KTS!" (4195, all sets; the owner, 2026-12-14: the player's message).
+    /// The player's own contact report as sent (4195, all sets; the observer, 2026-12-14:
+    /// the player's message).
     pub fn player_text(&self, texts: &WorldTexts) -> String {
-        self.fill_line(
-            texts,
-            texts.or(
-                text_ids::REPORTED,
-                "Contact Reported. %s %s , %s , Course %s, Speed %d KTS!",
-            ),
+        self.fill_line(texts, texts.text(text_ids::REPORTED))
+    }
+
+    /// The size word with the ship count (OpenSH's own form, [`text_ids::OWN_WHAT`]).
+    fn what(&self, texts: &WorldTexts) -> String {
+        fill(
+            &texts.text(text_ids::OWN_WHAT),
+            &[self.kind_word(texts), self.ships.to_string()],
         )
     }
 
-    /// The size word with the ship count ("Convoy (12 ships)").
-    fn what(&self, texts: &WorldTexts) -> String {
-        format!("{} ({} ships)", self.kind_word(texts), self.ships)
+    /// The grid as named in a report (OpenSH's own form, [`text_ids::OWN_GRID`]).
+    fn grid_words(&self, texts: &WorldTexts) -> String {
+        fill(
+            &texts.text(text_ids::OWN_GRID),
+            std::slice::from_ref(&self.grid),
+        )
     }
 
     fn fill_line(&self, texts: &WorldTexts, format: String) -> String {
@@ -327,8 +329,8 @@ impl ContactReport {
             &format,
             &[
                 self.kind_word(texts),
-                format!("({} ships)", self.ships),
-                format!("grid {}", self.grid),
+                fill(&texts.text(text_ids::OWN_SHIPS), &[self.ships.to_string()]),
+                self.grid_words(texts),
                 format!("{:03.0}", self.course_deg.rem_euclid(360.0)),
                 format!("{:.0}", self.speed_kn),
             ],
@@ -367,8 +369,8 @@ pub fn nearest_radio_contact(
         .map(|(dx, dz, d)| (dx.atan2(-dz).to_degrees().rem_euclid(360.0), d / 1000.0))
 }
 
-/// The radio man's answer to "Report contacts": the data's "Nearest radio contact at
-/// bearing …, range … Km!" (4809) or "No radio messages received!" (4810), stock's lines;
+/// The radio man's answer to the report-contacts order: the nearest radio contact's
+/// bearing and range in km (4809) or no radio traffic (4810), stock's lines;
 /// `None` where the set has no such line (the packs reuse 4809 for abandoning ship).
 pub fn nearest_contact_line(texts: &WorldTexts, nearest: Option<(f64, f64)>) -> Option<String> {
     let format = texts
@@ -379,7 +381,7 @@ pub fn nearest_contact_line(texts: &WorldTexts, nearest: Option<(f64, f64)>) -> 
             &format,
             &[format!("{bearing:03.0}"), format!("{km:.1}")],
         )),
-        None => Some(texts.or(text_ids::NO_RADIO_CONTACT, "No radio messages received!")),
+        None => Some(texts.text(text_ids::NO_RADIO_CONTACT)),
     }
 }
 
@@ -578,6 +580,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::layers::{Layer, parse_layer};
     use crate::roster::Roster;
+    use opensh_formats::menu::StringTable;
 
     /// One British convoy template (5 merchants, 1 escort) reported every 6 hours at 100 %,
     /// and a German U-boat group about 11 km off it (within stock's 20 km long contact range).
@@ -642,9 +645,12 @@ pub(crate) mod tests {
             )
         );
         assert!(first.grid.len() >= 4, "{}", first.grid);
-        let text = first.text(&WorldTexts::default());
+        let texts = WorldTexts::from_table(StringTable::parse(
+            b"[STRINGS]\n4256=small group\n816=heard %s %s, %s, heading %s, %s kn\n",
+        ));
+        let text = first.text(&texts);
         assert!(
-            text.contains("Small Convoy (6 ships)") && text.contains("Course 090"),
+            text.contains("small group (6 ships)") && text.contains("heading 090"),
             "{text}"
         );
         // An Allied player hears nothing of an Allied convoy.
@@ -654,7 +660,6 @@ pub(crate) mod tests {
 
     #[test]
     fn the_nearest_standing_radio_contact() {
-        use opensh_formats::menu::StringTable;
         let t0 = CampaignTime::parse("1941-03-01T00:00").unwrap();
         let report = |x: f64, z: f64, minutes: i64, reporter: Reporter| ContactReport {
             at: CampaignTime(t0.0 + minutes),
@@ -678,19 +683,18 @@ pub(crate) mod tests {
         let (b, km) = nearest_radio_contact(&heard, early, WorldPos::ORIGIN, &rc).unwrap();
         assert!((b - 90.0).abs() < 1e-6 && (km - 5.0).abs() < 1e-9);
         let stock = WorldTexts::from_table(StringTable::parse(
-            b"[STRINGS]\r\n4809=Nearest radio contact at bearing %03.0f, range %.1f Km!\r\n\
-              4810=No radio messages received!\r\n",
+            b"[STRINGS]\r\n4809=Closest at %03.0f, %.1f km\r\n4810=Nothing heard\r\n",
         ));
         assert_eq!(
             nearest_contact_line(&stock, Some((5.0, 12.34))).as_deref(),
-            Some("Nearest radio contact at bearing 005, range 12.3 Km!")
+            Some("Closest at 005, 12.3 km")
         );
         assert_eq!(
             nearest_contact_line(&stock, None).as_deref(),
-            Some("No radio messages received!")
+            Some("Nothing heard")
         );
         let pack = WorldTexts::from_table(StringTable::parse(
-            b"[STRINGS]\r\n4809=Prepare to abandon U-boat!\r\n",
+            b"[STRINGS]\r\n4809=Get ready to leave!\r\n",
         ));
         assert!(nearest_contact_line(&pack, None).is_none());
     }
@@ -734,16 +738,10 @@ pub(crate) mod tests {
                 size,
                 ..ContactReport::default()
             }
-            .kind_word(&WorldTexts::default())
+            .kind_word(&WorldTexts::from_table(StringTable::default()))
         };
-        assert_eq!(
-            named(ContactKind::Convoy, ContactSize::Large),
-            "Large Convoy"
-        );
-        assert_eq!(named(ContactKind::Convoy, ContactSize::Medium), "Convoy");
-        assert_eq!(
-            named(ContactKind::TaskForce, ContactSize::Small),
-            "Task Force"
-        );
+        assert_eq!(named(ContactKind::Convoy, ContactSize::Large), "#4258");
+        assert_eq!(named(ContactKind::Convoy, ContactSize::Medium), "#4257");
+        assert_eq!(named(ContactKind::TaskForce, ContactSize::Small), "#4261");
     }
 }

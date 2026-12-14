@@ -1,5 +1,5 @@
-//! The parameter file `hsie.ini` that the OAE and GWX packs ship at the data root: the
-//! values `Val1`..`Val24` (`notes/formats/hsie-ini.md`). Read through the VFS; the profile
+//! The packs' patch settings file that the OAE and GWX packs ship at the data root: the
+//! values `Val1`..`Val24` (`notes/formats/patch-settings.md`). Read through the VFS; the profile
 //! keys of OpenSH stand in only when a data set has no such file
 //! (`opensh::profile::load_tuning`).
 
@@ -7,7 +7,7 @@ use opensh_formats::ini::{self, Comments, Ini};
 use opensh_vfs::Vfs;
 
 /// Virtual path of the file.
-pub const HSIE_INI: &str = "hsie.ini";
+pub const PATCH_SETTINGS_FILE: &str = "hsie.ini";
 
 /// Impact and magnetic pistol failure rates (0..1) of one period.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,9 +32,9 @@ pub struct DieselDamage {
     pub exponents: [f64; 3],
 }
 
-/// The values of a data set's `hsie.ini` (a field is `None` when the file lacks its key).
+/// The values of a data set's patch settings file (a field is `None` when the file lacks its key).
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Hsie {
+pub struct PatchSettings {
     /// `Val1`: factor on the repair times.
     pub repair_factor: Option<f64>,
     /// `Val2`: factor on the visibility at night (0.75 = 25 % less).
@@ -63,15 +63,15 @@ pub struct Hsie {
     pub storm_reload_depth: Option<f64>,
 }
 
-impl Hsie {
-    /// Reads `hsie.ini` from the data; `None` when there is none.
-    pub fn find(vfs: &Vfs) -> Option<Hsie> {
-        let bytes = vfs.read(HSIE_INI).ok()?;
-        Some(Hsie::parse(&bytes))
+impl PatchSettings {
+    /// Reads the patch settings file from the data; `None` when there is none.
+    pub fn find(vfs: &Vfs) -> Option<PatchSettings> {
+        let bytes = vfs.read(PATCH_SETTINGS_FILE).ok()?;
+        Some(PatchSettings::parse(&bytes))
     }
 
     /// Parses the file's bytes.
-    pub fn parse(bytes: &[u8]) -> Hsie {
+    pub fn parse(bytes: &[u8]) -> PatchSettings {
         let ini = Ini::parse(bytes, Comments::Inline);
         let val = |n: u32| -> Option<f64> {
             let key = format!("Val{n}");
@@ -99,7 +99,7 @@ impl Hsie {
                 exponents: [val(14)?, val(15)?, val(16)?],
             })
         };
-        Hsie {
+        PatchSettings {
             repair_factor: val(1),
             night_visibility: val(2),
             failure_rates: rates(),
@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn reads_values_and_ignores_missing_ones() {
-        let h = Hsie::parse(
+        let h = PatchSettings::parse(
             b"[x]\r\n; c\r\nVal1=60.0\r\nVal3=0.20\r\nVal4=0.10\r\nVal5=0.05\r\n\
               Val6=0.35\r\nVal7=0.20\r\nVal8=0.10\r\nVal24=16.0\r\nVal13=8.0\t\r\n",
         );
@@ -148,6 +148,10 @@ mod tests {
 
     #[test]
     fn incomplete_failure_table_is_none() {
-        assert!(Hsie::parse(b"[x]\nVal3=0.1\n").failure_periods().is_none());
+        assert!(
+            PatchSettings::parse(b"[x]\nVal3=0.1\n")
+                .failure_periods()
+                .is_none()
+        );
     }
 }

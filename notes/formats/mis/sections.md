@@ -123,7 +123,7 @@ with density and a line or radius, a net with a line): stock 122, OAE 501, GWX 5
 reading). OpenSH's reading, all *Likely* or guesses (`documentation/open-values.md`):
 minefield waypoint `Radius` in km as the width of the field along the line (as other
 waypoint radii); `Density` as the share in percent of the field's squares (the minefield
-object's `SquareLength`, 20 m) that hold a mine: the owner, 2026-12-13, says minefields are
+object's `SquareLength`, 20 m) that hold a mine: the observer, 2026-12-13, says minefields are
 squares that fill with mines (`notes/observed/combat/hazards.md`). Values over all sets: stock
 mostly 75 (57 of 78) and 1 (12); OAE and GWX 3..100, with 65 and 75 the commonest; 200 in
 2 stock fields (read as two mines a square). Large waypoint radii (5-20 km) go with low

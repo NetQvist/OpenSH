@@ -327,6 +327,24 @@ fn bitmap_particle(
     })
 }
 
+/// The particle library's burning-oil generator: its `LifeTime` is how long a patch of
+/// burning oil lasts in the simulation (`opensh_sim::fire::FireState::set_oil_life`).
+pub const BURNING_OIL: &str = "#Burnning_oil";
+
+/// `LifeTime` (s) of the particle library's generator `effect` (`ParticleGenerator` or
+/// `FastParticleGenerator`), if the data set has it.
+pub fn generator_life(vfs: &Vfs, cache: &mut AssetCache, effect: &str) -> Option<f64> {
+    let scene = cache.scene(vfs, PARTICLE_LIBRARY).ok()?;
+    let node = scene.node_by_name(effect)?;
+    scene.controllers_of(node.id).find_map(|c| {
+        if !c.class.ends_with("ParticleGenerator") {
+            return None;
+        }
+        let body = controllers::decode(c).ok()?;
+        body.tree()?.number("LifeTime")
+    })
+}
+
 /// How a bitmap particle's `Blending` value draws its texture: 1 adds it (the additive
 /// fire, flash and spray sprites, their textures named `*_add`), 0 blends it by the
 /// texture's alpha (smoke, bubbles, oil; `notes/formats/controllers/README.md`, "Blending").

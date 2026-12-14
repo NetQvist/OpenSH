@@ -1,4 +1,16 @@
 use super::*;
+use opensh_formats::menu::StringTable;
+
+/// A log over a small string table in our own words (ids as the data's); other lines show
+/// their bare id.
+fn test_log() -> EventLog {
+    const TABLE: &[u8] = b"[STRINGS]\n801=near\n802=mid\n803=far\n580=done\n596=seen\n\
+        650=tube %d away\n706=running\n1014=full ahead\n1029=at %s m\n1032=scope depth\n\
+        1035=dive dive\n2719=goals\n4191=radio\n4215=all done\n4400=rudder %s left\n\
+        4420=battery %d%%\n4421=battery flat\n4426=speed %s\n4427=to %s m\n\
+        4428=heading %s\n810=ship %s, %s\n";
+    EventLog::new(Messages::from_table(StringTable::parse(TABLE)))
+}
 use opensh_sim::sensors::ContactView;
 use opensh_sim::snapshot::PlayerView;
 
@@ -68,7 +80,7 @@ fn texts(log: &EventLog, n: usize) -> Vec<&str> {
 #[test]
 fn mission_events_become_log_lines() {
     use opensh_sim::mission::script::{MissionStatus, ObjectiveStatus};
-    let mut log = EventLog::default();
+    let mut log = test_log();
     let s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
     let objective = |status, shown| {
         event(
@@ -105,18 +117,18 @@ fn mission_events_become_log_lines() {
     assert_eq!(
         texts(&log, 10),
         vec![
-            "RA: Radio Message Received",
+            "RA: radio",
             "RA: Head home!",
-            "Mission objectives: Sink the battleship",
-            "Sink the battleship - Complete",
-            "Primary Objectives Completed",
+            "goals: Sink the battleship",
+            "Sink the battleship - done",
+            "all done",
         ]
     );
 }
 
 #[test]
 fn mod_added_lines_have_their_situations() {
-    let log = EventLog::default();
+    let log = test_log();
     let mut s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
     // An enemy torpedo 3 km north running south, at the boat; another running away.
     let torpedo = |id: u32, heading: f64| UnitView {
@@ -195,7 +207,7 @@ fn rules_rounding() -> ReportRules {
 
 #[test]
 fn keeps_the_newest_lines() {
-    let mut log = EventLog::default();
+    let mut log = test_log();
     for i in 0..(CAPACITY + 5) {
         log.push(Tick(i as u64), format!("{i}"));
     }
@@ -205,7 +217,7 @@ fn keeps_the_newest_lines() {
 
 #[test]
 fn echoes_orders_and_reports_depth() {
-    let mut log = EventLog::default();
+    let mut log = test_log();
     log.observe(&snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]));
     assert!(log.is_empty());
     let p = player(EngineOrder::Full, Some(90f64.to_radians()), 11.0);
@@ -233,18 +245,11 @@ fn echoes_orders_and_reports_depth() {
     log.observe(&s);
     assert_eq!(
         texts(&log, 9),
-        [
-            "CE: Ahead full",
-            "CE: New course 090 degrees!",
-            "CE: Periscope depth"
-        ]
+        ["CE: full ahead", "CE: heading 090", "CE: scope depth"]
     );
     // Arrived.
     log.observe(&snap(2000, p.clone(), 10.2, vec![]));
-    assert_eq!(
-        log.recent(1).next().unwrap().1,
-        "CE: Current depth 10 meters"
-    );
+    assert_eq!(log.recent(1).next().unwrap().1, "CE: at 10 m");
     log.observe(&snap(2001, p.clone(), 10.4, vec![]));
     assert_eq!(log.len(), 4);
     let spoken: Vec<_> = log.take_spoken().into_iter().map(|(_, r)| r).collect();
@@ -262,7 +267,7 @@ fn echoes_orders_and_reports_depth() {
 
 #[test]
 fn acknowledged_orders_replace_snapshot_echoes() {
-    let mut log = EventLog::default();
+    let mut log = test_log();
     log.observe(&snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]));
     let s = snap(1, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
     let ack = |command| {
@@ -286,10 +291,10 @@ fn acknowledged_orders_replace_snapshot_echoes() {
     assert_eq!(
         texts(&log, 9),
         [
-            "CE: Rudder 15 degrees to port!",
-            "CE: Set speed 8 knots!",
-            "CE: New depth 30 meters!",
-            "CE: Crash dive"
+            "CE: rudder 15 left",
+            "CE: speed 8",
+            "CE: to 30 m",
+            "CE: dive dive"
         ]
     );
     // The snapshot shows the new orders now: no second echo.
@@ -301,7 +306,7 @@ fn acknowledged_orders_replace_snapshot_echoes() {
 
 #[test]
 fn periscope_depth_echo_only_for_the_exact_order() {
-    let mut log = EventLog::default();
+    let mut log = test_log();
     let mut p = player(EngineOrder::Stop, None, 0.0);
     p.depths.periscope = 12.0;
     log.observe(&snap(0, p.clone(), 0.0, vec![]));
@@ -316,7 +321,7 @@ fn periscope_depth_echo_only_for_the_exact_order() {
         )
     };
     // The key orders the data's depth; dial clicks beside it are depths in metres (12.4 m
-    // reads "12 meters", not "Periscope depth").
+    // reads as a depth in metres, not the periscope-depth echo).
     log.extend(
         &[
             ack(Command::Depth(12.0)),
@@ -327,17 +332,13 @@ fn periscope_depth_echo_only_for_the_exact_order() {
     );
     assert_eq!(
         texts(&log, 9),
-        [
-            "CE: Periscope depth",
-            "CE: New depth 11 meters!",
-            "CE: New depth 12 meters!"
-        ]
+        ["CE: scope depth", "CE: to 11 m", "CE: to 12 m"]
     );
 }
 
 #[test]
 fn sighting_uses_bearing_and_range_class() {
-    let mut log = EventLog::default();
+    let mut log = test_log();
     let c = ContactView {
         target: UnitId(1),
         bearing: 5.0f64.to_radians(),
@@ -346,10 +347,7 @@ fn sighting_uses_bearing_and_range_class() {
     let s = snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![c]);
     let gained = |observer, target| event(0, SimEventKind::ContactGained { observer, target });
     log.extend(&[gained(UnitId(0), UnitId(1))], Some(&s));
-    assert_eq!(
-        log.recent(1).next().unwrap().1,
-        "WO: Ship spotted, sir! Bearing 005! Medium range!"
-    );
+    assert_eq!(log.recent(1).next().unwrap().1, "WO: ship 005, mid");
     assert_eq!(
         log.take_spoken()[0].1,
         Report::Spotted {
@@ -360,15 +358,12 @@ fn sighting_uses_bearing_and_range_class() {
     );
     // The enemy sees us.
     log.extend(&[gained(UnitId(1), UnitId(0))], Some(&s));
-    assert_eq!(
-        log.recent(1).next().unwrap().1,
-        "WE: We've been spotted, sir!"
-    );
+    assert_eq!(log.recent(1).next().unwrap().1, "WE: seen");
 }
 
 #[test]
 fn torpedo_fired_then_running_and_battery_steps() {
-    let mut log = EventLog::default();
+    let mut log = test_log();
     let s = snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]);
     let fired = event(
         0,
@@ -379,11 +374,8 @@ fn torpedo_fired_then_running_and_battery_steps() {
         },
     );
     log.extend(&[fired], Some(&s));
-    assert_eq!(
-        texts(&log, 2),
-        ["WE: Firing tube 2, sir!", "WE: Torpedo in the water"]
-    );
-    let mut log = EventLog::default();
+    assert_eq!(texts(&log, 2), ["WE: tube 2 away", "WE: running"]);
+    let mut log = test_log();
     for (i, charge) in [0.5, 0.31, 0.29, 0.25, 0.19, 0.4, 0.28, 0.0]
         .iter()
         .enumerate()
@@ -395,10 +387,10 @@ fn torpedo_fired_then_running_and_battery_steps() {
     assert_eq!(
         texts(&log, 9),
         [
-            "CE: Battery down to 29%, sir!",
-            "CE: Battery down to 19%, sir!",
-            "CE: Battery down to 28%, sir!",
-            "CE: Batteries empty, sir!"
+            "CE: battery 29%",
+            "CE: battery 19%",
+            "CE: battery 28%",
+            "CE: battery flat"
         ]
     );
     assert!(
@@ -409,7 +401,7 @@ fn torpedo_fired_then_running_and_battery_steps() {
 
 #[test]
 fn packs_oxygen_reports_each_percent_the_limit_and_normal() {
-    let mut log = EventLog::default();
+    let mut log = test_log();
     let mut said = Vec::new();
     for o in [
         21.0, 20.5, 19.99, 19.2, 18.0, 17.0, 17.0, 18.5, 20.9, 21.0, 21.0,
@@ -432,7 +424,7 @@ fn packs_oxygen_reports_each_percent_the_limit_and_normal() {
 /// maintain depth (an order for the depth she is at) is answered with the depth.
 #[test]
 fn depth_called_every_ten_metres_and_on_maintain_depth() {
-    let mut log = EventLog::default();
+    let mut log = test_log();
     let p = |d: f64| player(EngineOrder::Standard, None, d);
     log.observe(&snap(0, p(12.0), 12.0, vec![]));
     log.observe(&snap(1, p(60.0), 12.0, vec![]));
@@ -457,7 +449,7 @@ fn depth_called_every_ten_metres_and_on_maintain_depth() {
     assert_eq!(calls.len(), 5);
     assert!((58..=60).contains(&calls[4]), "{calls:?}");
     // Maintain depth pressed at 42 m on the way down to 60 m.
-    let mut log = EventLog::default();
+    let mut log = test_log();
     log.observe(&snap(0, p(60.0), 41.6, vec![]));
     log.observe(&snap(1, p(60.0), 42.0, vec![]));
     log.observe(&snap(2, p(42.0), 42.2, vec![]));
@@ -485,7 +477,7 @@ fn the_sound_man_pauses_while_the_player_listens() {
             range: RangeClass::Medium,
         },
     };
-    let mut log = EventLog::default();
+    let mut log = test_log();
     log.set_player_listening(true);
     log.extend(&[event(10, contact.clone())], Some(&s));
     assert!(log.is_empty(), "{:?}", texts(&log, 4));

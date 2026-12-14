@@ -251,7 +251,7 @@ fn real_handling_table() {
                     if a.2 >= b.2 {
                         failures.push(format!("{label} {small} circle not tighter than {big}"));
                     }
-                    // To periscope depth from 10 kt: the IIs first (the owner, 2026-12-13:
+                    // To periscope depth from 10 kt: the IIs first (the observer, 2026-12-13:
                     // their smaller ballast over its flood rate; was a 1.5 s margin from the
                     // museum's shared 35 s, which the game does not use).
                     if a.4 >= b.4 {

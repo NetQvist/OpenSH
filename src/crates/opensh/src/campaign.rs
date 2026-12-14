@@ -783,6 +783,7 @@ pub fn patrol_scenario_with(
         streamer.stats.units_spawned,
         start.radius_m / 1000.0,
     );
+    crate::session::hand_over_data(vfs, &mut scenario.state);
     Ok((scenario, streamer))
 }
 

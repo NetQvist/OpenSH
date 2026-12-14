@@ -78,7 +78,7 @@ fn snapshot(tick: u64) -> Snapshot {
 
 #[test]
 fn plotted_course_is_followed_with_course_orders() {
-    let mut m = MapState::new(&info(), None, Messages::default());
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
     m.update(&snapshot(0));
     m.open(MapScreen::Navigation);
     m.tools.select(Tool::Course);
@@ -87,10 +87,7 @@ fn plotted_course_is_followed_with_course_orders() {
     assert!(m.update(&snapshot(10)).commands.is_empty(), "nor steer");
     // The right click ends the plotting.
     let out = m.mouse_down(MouseButton::Right, DVec2::new(10.0, 10.0));
-    assert_eq!(
-        out.reports,
-        vec!["NA: Following plotted course!".to_string()]
-    );
+    assert_eq!(out.reports, vec!["NA: #4722".to_string()]);
     assert_eq!(m.tools.tool, Tool::Pan);
     let out = m.update(&snapshot(20));
     assert!(
@@ -102,7 +99,7 @@ fn plotted_course_is_followed_with_course_orders() {
 
 #[test]
 fn both_maps_draw_without_data() {
-    let mut m = MapState::new(&info(), None, Messages::default());
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
     let snap = snapshot(40);
     m.update(&snap);
     assert!(m.draw(&snap, &info(), 320, 200, None).is_none(), "closed");
@@ -119,7 +116,7 @@ fn both_maps_draw_without_data() {
 
 #[test]
 fn the_maps_report_the_3d_view_covered() {
-    let mut m = MapState::new(&info(), None, Messages::default());
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
     let snap = snapshot(40);
     m.update(&snap);
     let (w, h) = (320, 200);
@@ -142,7 +139,7 @@ fn the_maps_report_the_3d_view_covered() {
 
 #[test]
 fn a_drag_moves_the_chart_marks_and_redraws_them_when_it_ends() {
-    let mut m = MapState::new(&info(), None, Messages::default());
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
     let snap = snapshot(40);
     m.update(&snap);
     m.open(MapScreen::Navigation);
@@ -166,7 +163,7 @@ fn a_drag_moves_the_chart_marks_and_redraws_them_when_it_ends() {
     assert!(complete);
     assert!(m.marks.as_ref().is_some_and(|k| k.drawn > drawn), "redrawn");
     // The settled chart is the one drawn afresh at that camera.
-    let mut fresh = MapState::new(&info(), None, Messages::default());
+    let mut fresh = MapState::new(&info(), None, Messages::showing_ids());
     fresh.update(&snap);
     fresh.open(MapScreen::Navigation);
     fresh.nav = m.nav;
@@ -221,7 +218,7 @@ fn relief_shades_the_sea_by_depth_and_the_land_by_height() {
 
 #[test]
 fn keys_open_switch_and_close() {
-    let mut m = MapState::new(&info(), None, Messages::default());
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
     assert!(
         m.key(KeyCode::Tab, false, false).is_none(),
         "closed: not ours"
@@ -243,7 +240,7 @@ fn keys_open_switch_and_close() {
 
 #[test]
 fn measurements_go_to_the_tdc() {
-    let mut m = MapState::new(&info(), None, Messages::default());
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
     m.update(&snapshot(0));
     m.open(MapScreen::Attack);
     m.tools.select(Tool::Ruler);
@@ -261,7 +258,7 @@ fn measurements_go_to_the_tdc() {
 
 #[test]
 fn a_bare_pointer_move_redraws_only_what_follows_the_pointer() {
-    let mut m = MapState::new(&info(), None, Messages::default());
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
     m.update(&snapshot(0));
     m.open(MapScreen::Navigation);
     // OpenSH's info panel shows the pointer's position.
@@ -286,7 +283,7 @@ fn the_map_opens_with_the_boat_at_the_chart_centre() {
     // As the headless still does it: opened and given the page before the boat and the
     // screen's size are known. Observed: the boat at (512, 328), the middle of the
     // 1000 × 600 chart inside the frame (x 12..1011, y 28..627) at 1024 × 768.
-    let mut m = MapState::new(&info(), None, Messages::default());
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
     let snap = snapshot(40);
     m.open(MapScreen::Navigation);
     m.set_page(Some(&opensh_ui::hud::MapView {
@@ -320,7 +317,7 @@ fn the_map_opens_with_the_boat_at_the_chart_centre() {
 
 #[test]
 fn a_mission_course_is_laid_but_not_followed() {
-    let mut m = MapState::new(&info(), None, Messages::default());
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
     m.seed_course(&[glam::DVec3::new(102_000.0, 0.0, 0.0)]);
     assert_eq!(m.course.waypoints, vec![DVec2::new(102_000.0, 0.0)]);
     assert!(!m.course.following && !m.course.plotting);
@@ -332,7 +329,7 @@ fn a_mission_course_is_laid_but_not_followed() {
 
 #[test]
 fn attack_map_draws_the_original_look_by_default() {
-    let mut m = MapState::new(&info(), None, Messages::default());
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
     // 4 m/s north: 400 m of track over 100 s.
     for k in 0..=10u64 {
         m.update(&snapshot(k * 200));

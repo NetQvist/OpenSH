@@ -416,6 +416,9 @@ impl SimState {
         self.physics.on_spawn(id, &class);
         self.weapons.on_spawn(id, &class);
         self.tdc.on_spawn(id, &class);
+        if let Some(depth) = self.weapons.default_depth(id) {
+            self.tdc.set_start_depth(id, depth);
+        }
         self.damage.on_spawn(id, &class);
         self.sensors.on_spawn(id, &class);
         self.ai.on_spawn(id, &class);

@@ -170,7 +170,7 @@ fn real_seabed_single_missions() {
 }
 
 /// The naval academy's navigation course (stock): the boat starts surfaced in a narrow
-/// sound. The owner's side-by-side screenshot of the original stock game (2026-12-12) shows
+/// sound. The observer's side-by-side screenshot of the original stock game (2026-12-12) shows
 /// the sea floor about 10-20 m below the keel there. Prints the relief bytes and the mask
 /// around the start, the floor depth and the simulation's water under the keel.
 #[test]

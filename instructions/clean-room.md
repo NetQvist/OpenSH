@@ -3,7 +3,8 @@
 OpenSH must be an independent implementation. Treat these as absolute.
 Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended by
 `0007-gameplay-level-public-sources.md`, `0012-historical-reference-sources.md`,
-`0017-reviewed-gameplay-videos.md` and `0020-audited-mod-pack-documentation.md`.
+`0017-reviewed-gameplay-videos.md`, `0020-audited-mod-pack-documentation.md` and
+`0024-mod-pack-documentation-and-configuration.md`.
 
 - If unsure whether a source is allowed, don't use it — ask the user.
 - If anything you meet may cross the boundary (a tool built on the original's code, community
@@ -16,18 +17,18 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
   executables, DLLs or other binaries (launchers, patchers, mod tools, hook DLLs included).
 - Using decompiled output, leaked source, or reverse-engineered code produced by others.
 - **All community documentation about the original, for now** (except ADR 0007): wikis, forum posts,
-  third-party descriptions of the original's proprietary formats, and mod-pack
-  documentation/readmes/tool manuals (they may describe executable patches, memory addresses
-  or hooking). Exception: the audited clean-room rewrites of mod-pack documentation (ADR 0020,
-  see "Audited mod-pack documentation" below).
+  third-party descriptions of the original's proprietary formats. Mod-pack documentation,
+  configuration and comments are allowed for the packs' behaviour (ADR 0024, "Mod packs"
+  below), never for how the original's code works.
 - **Recalled or searched knowledge about the original's proprietary formats or internals.**
   An AI model may "remember" community findings (format layouts, tool behaviour). Do not use
   that, and do not web-search the original's formats. Every fact about a proprietary format
   must come from inspecting the data (or black-box observation) and be recorded with that
   provenance. If you notice you "already know" something, verify it from the data or drop it.
-- Native code plugins (`.act`), executable patchers, hook/loader DLL configs and their logs, and
-  any file describing offsets or memory addresses of the original. Never read them.
-  Mod-pack *data files* (`data/`) are fine.
+- Native code plugins (`.act`), executable patchers and loader DLLs (their code), and any file
+  or passage describing offsets, memory addresses, hooks or patched code of the original.
+  Never read them. The packs' patch *settings* file and other mod configuration are fine
+  for what they set (ADR 0024).
 - Copying text, art, audio or other copyrighted content into the repository.
 - Naming the original game (`naming.md`).
 
@@ -55,7 +56,7 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
 - **Public specifications of standard formats and libraries** (TGA, BMP, DDS, WAV, Ogg
   Vorbis, MP3, WMV/ASF, ZIP, INI conventions, Direct3D/Vulkan/wgpu documentation, general
   graphics/physics literature). These are not knowledge about the original.
-- **Techniques from other games and engines** (the owner): public talks, papers, devlogs,
+- **Techniques from other games and engines** (the observer): public talks, papers, devlogs,
   patch notes and documentation of other games (for example another submarine game's water,
   the Crest ocean system, the Sea of Thieves talk) may be borrowed or reimplemented as ideas
   for rendering and engine techniques. Reimplement in our own code; copy code or assets only
@@ -68,6 +69,19 @@ Decision records: `documentation/decisions/0005-clean-room-sources.md`, amended 
   the user got from decompilation, memory inspection or community reverse-engineering
   documents. If something sounds like that kind of knowledge (addresses, internal function
   names, exact hidden formulas), ask where it came from.
+
+## Mod packs (ADR 0024)
+- The packs are community work. Their documentation (the audited rewrites below and the
+  packs' own documents), configuration and settings files, the settings file of their
+  executable patch, and the mod authors' comments inside data files may be read and
+  implemented for **what the mods do**: features, options, settings, values, ranges,
+  defaults, dates, which data a mod changes, player-visible effects.
+- Never for **how the original's code works or is changed**: addresses, offsets, hooks,
+  patched instructions, internal names, loader mechanics, decompiled code, format layouts.
+  Skip such passages and record nothing from them; if a document is mostly that, stop and
+  tell the user. Executable code is never inspected.
+- Our own words only, with the source (`provenance.md`); in prose the patch's settings file
+  is "the packs' patch settings file" (its file name only where code opens it).
 
 ## Audited mod-pack documentation (ADR 0020)
 - The clean-room rewrites of the documentation bundled with the released OAE and GWX mod

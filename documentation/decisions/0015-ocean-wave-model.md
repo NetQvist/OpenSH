@@ -25,9 +25,9 @@ belong to its own renderer:
 
 Observation agrees with a physical spectrum at the default wind. At the editor's default
 5 m/s, a fully developed sea has peak wavelength 22 m and `H_s` 0.56 m. The original's
-calm sea shows a 10–30 m swell well under a metre high (owner's screenshots of the
+calm sea shows a 10–30 m swell well under a metre high (observer's screenshots of the
 original, 2026-12-11, `notes/observed/presentation/environment.md`).
-Its storm shows waves above an escort's bridge (owner's screenshots of the original,
+Its storm shows waves above an escort's bridge (observer's screenshots of the original,
 2026-12-11, install not recorded, `notes/observed/presentation/storm.md`); at 15 m/s
 `H_s` is 5 m, so the highest waves reach about 10 m. This is a consistency check only; no
 parameter was fitted to it.

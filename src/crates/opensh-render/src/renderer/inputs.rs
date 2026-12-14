@@ -13,7 +13,7 @@ impl Renderer {
     /// camera is. On an input error the previous surface is kept.
     pub fn set_ocean(&mut self, frame: Option<&OceanFrame<'_>>) -> Result<(), RenderError> {
         self.ocean
-            .set(&self.ctx.device, &self.ctx.queue, frame)
+            .set(&self.ctx.device, frame)
             .map_err(RenderError::from)
     }
 
@@ -42,7 +42,7 @@ impl Renderer {
     /// What builds [`crate::ocean::OceanSet`]s for [`Self::set_ocean_blend`] on another
     /// thread (the sea worker): the device and the texel format.
     pub fn ocean_uploader(&self) -> crate::ocean::OceanUploader {
-        self.ocean.uploader(&self.ctx.device, &self.ctx.queue)
+        self.ocean.uploader(&self.ctx.device)
     }
 
     /// Uploads (or replaces) a terrain tile under `desc.id` (`documentation/rendering/terrain.md`,

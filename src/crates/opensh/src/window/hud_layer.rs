@@ -198,7 +198,7 @@ impl Game {
                         self.link.order(me, opensh_sim::Command::Report(report));
                     }
                     // On a career patrol headquarters answers a status report on the radio
-                    // ("Report sent!" or "Could not send report!", the packs' reply).
+                    // (sent or not sent, the packs' reply).
                     if c == P::SendStatusReport
                         && let Some(b) = self.board.as_ref()
                     {
@@ -342,9 +342,12 @@ impl Game {
             return;
         };
         let target = id.and_then(|i| Compartment::from_id(i64::from(i)));
-        if let Some((sid, fallback)) = crate::game_hud::repair_refusal(p, target) {
-            let text = format!("CE: {}", self.log.messages().text(sid, fallback));
-            self.log.push(snap.tick, text);
+        if let Some(sid) = crate::game_hud::repair_refusal(p, target) {
+            let line = self.log.messages().text(sid);
+            if !line.is_empty() {
+                let text = format!("CE: {line}");
+                self.log.push(snap.tick, text);
+            }
         } else {
             self.send_command(opensh_sim::Command::Crew(CrewCommand::Repair(target)));
         }

@@ -45,7 +45,11 @@ impl GameAudio {
                     tracing::warn!("menu music {path}: {e}");
                 }
             }
-            None => music.stop(&mut self.audio, 1.0),
+            // Out over the music file's `FadeTime`, as the player's own changes fade.
+            None => {
+                let fade = music.config().general.fade_time.max(0.05);
+                music.stop(&mut self.audio, fade);
+            }
         }
     }
 

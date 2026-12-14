@@ -5,7 +5,7 @@ use super::scene::SceneStart;
 use super::*;
 
 /// Where a mission starts with the original's HUD and no `--station` or `--view`: the
-/// command room (as the original's missions do; the owner, 2026-12-13).
+/// command room (as the original's missions do; the observer, 2026-12-13).
 const START_STATION: &str = "command-room";
 
 /// The game's parts the preload works on (`crate::preload::Parts`).
@@ -119,6 +119,7 @@ impl Game {
         });
         // The shell sets the settings' table right after (`Shell::key_map`).
         let keymap = crate::keymap::KeyMap::default();
+        let attack_messages = log.messages().clone();
         let mut game = Game {
             info,
             size,
@@ -131,7 +132,7 @@ impl Game {
             fire: FireControl::default(),
             view,
             map,
-            attack: AttackUi::new(book),
+            attack: AttackUi::new(book, attack_messages),
             crew: CrewScreen {
                 open: args.crew,
                 selected: None,

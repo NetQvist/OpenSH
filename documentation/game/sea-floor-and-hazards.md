@@ -81,9 +81,10 @@ mission's own come with the mission loader.
 - *Sound and effects*: a mine goes off with the depth-charge explosion cue and its bursts
   under water (`sound_map.rs` in `opensh-gamesound`, the game's `effects.rs`; the data has no mine sound); a net contact plays
   the data's `Collisions.AntiSubmarineNet_int` inside the boat, `_ext` outside. Each
-  lifeboat within its sound's radius (30 m) plays the packs' lifeboat loop
-  (`audio::LIFEBOAT_SOUND`, linked by the lifeboat library's sound file; not inside the
-  hull, as its `CameraInterior` volume 0).
+  lifeboat within its sound's radius (30 m) plays the sound source of the lifeboat
+  library's sound file (`LifeBoat&Debris.dsd`: the packs' lifeboat loop) at that file's
+  `AmbientVolume` gain for where the ears are (the packs: none inside the hull, 0.95 under
+  water); `audio::LIFEBOAT_SOUND`, silent inside, without the file.
 - *Dump*: `--dump` writes `hazards mines_in_view=… net_panels_in_view=… survivors=…` when any.
 
 Headless stills (scratch missions in a local mod layer: a net 250 m ahead, a dense

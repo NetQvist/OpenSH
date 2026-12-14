@@ -1,18 +1,18 @@
-# hsie.ini: parameter file of the OAE and GWX packs
+# The packs' patch settings file (OAE and GWX)
 
 | | |
 |-|-|
 | **Status** | Confirmed (keys and values read from both files) |
-| **Provenance** | `hsie.ini` at the data root of `assets/oae` and `assets/gwx` (plain text, `;` comments, one section, keys `Val1`..`Val24`); each key has a comment with its range and default. Stock has no such file. Supplied and identified by the owner, 2026-12-12. |
-| **OpenSH parser** | `opensh_app::hsie::Hsie::find(vfs)` / `Hsie::parse(bytes)` (named fields, `None` for a missing key); used by `opensh::profile::load_tuning` before the profile keys. |
+| **Provenance** | The packs' patch settings file at the data root of `assets/oae` and `assets/gwx`, inspected (1 file per pack; plain text, `;` comments, one section, keys `Val1`..`Val24`); each key's meaning, range and default from the mod authors' comments in the file, in our own words (allowed by ADR 0024: the packs' configuration, what it sets, never how the patch works). Stock has no such file. Supplied and identified by the observer, 2026-12-12. |
+| **OpenSH parser** | `opensh_app::patch_settings::PatchSettings::find(vfs)` / `PatchSettings::parse(bytes)` (the file name only in `PATCH_SETTINGS_FILE`) (named fields, `None` for a missing key); used by `opensh::profile::load_tuning` before the profile keys. |
 
-Cite as "the pack's `hsie.ini` (data)". Values are numbers; `Range` and `Default` are the file's
+Cite as "the packs' patch settings file (data)". Values are numbers; `Range` and `Default` are the file's
 own comments.
 
 | Key | Meaning | Range | Default | OAE | GWX |
 |-----|---------|-------|--------:|----:|----:|
 | `Val1` | factor on the repair times | 10 - 300 | 60 | 60 | 60 |
-| `Val2` | factor on the visibility at night (0.75 = 25 % less); OpenSH applies it to every observer, the player's lookouts and the enemy's alike (the owner's choice, 2026-12-12) | 0.2 - 1 | 0.5 | 0.5 | 0.5 |
+| `Val2` | factor on the visibility at night (0.75 = 25 % less); OpenSH applies it to every observer, the player's lookouts and the enemy's alike (the observer's choice, 2026-12-12) | 0.2 - 1 | 0.5 | 0.5 | 0.5 |
 | `Val3` | impact pistol failure rate until June 1940 | 0 - 0.99 | 0.25 | 0.20 | 0.25 |
 | `Val4` | impact pistol, June 1940 to June 1942 | 0 - 0.99 | 0.10 | 0.10 | 0.10 |
 | `Val5` | impact pistol, after June 1942 | 0 - 0.99 | 0.03 | 0.05 | 0.03 |
@@ -43,8 +43,8 @@ Notes:
   metres. The unit of the wind speed and of a weather interval is not stated.
 
 Use in OpenSH: `Val1` (equipment repair factor: on equipment repairs only, never on compartment
-structure or flooding work, the owner, 2026-12-12), `Val3`..`Val8` (failure periods) and `Val24`
+structure or flooding work, the observer, 2026-12-12), `Val3`..`Val8` (failure periods) and `Val24`
 (storm reload depth) feed `load_tuning` now, as do `Val9`..`Val16` (`Tuning::diesel_overload`),
 `Val17` (`Tuning::boat_collision_factor`), `Val20`/`Val21` (`Tuning::snorkel_wind`) and `Val22`/`Val23` (`Tuning::bad_weather`, read by the weather's
-changes, `opensh_sim::weather`); the other keys are read into `Hsie` for the systems
+changes, `opensh_sim::weather`); the other keys are read into `PatchSettings` for the systems
 that need them (night visibility, periscope speeds). The profile files `oae.ini` and `gwx.ini` no longer hold these values.

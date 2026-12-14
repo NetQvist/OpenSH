@@ -40,7 +40,7 @@ pub const RISE_PATH_CAP: f64 = 20.5 * DEG;
 /// Fastest vertical speed the depth helmsman orders (m/s), whatever the speed: a fast boat
 /// glides at a flatter path. Observed (2026-12-12, `notes/observed/handling/diving.md`): 1.2-1.24 m/s
 /// in every dive, crash dive and rise of a stock Type VIIC; *tuning* above 7.6 kt, where
-/// nothing is observed, so that a dive from the surface still on the diesels (the owner,
+/// nothing is observed, so that a dive from the surface still on the diesels (the observer,
 /// 2026-12-13, `notes/observed/handling/dive-sequence.md`) does not gather a faster rate than the
 /// observed curves allow (maintain depth pressed at 10 and 23 m in a dive from the surface
 /// at flank, `notes/observed/handling/handling-response.md`); 1.28 brings the agent's rise from 145 m within its
@@ -55,7 +55,7 @@ pub const DIVE_PITCH_CAP: f64 = 12.0 * DEG;
 /// up in the side view of a VIIC rising at 1.2 m/s from 60 m to periscope depth (was 8°,
 /// history's "5-10°" and the user's playtest of 15°).
 pub const RISE_PITCH_CAP: f64 = 12.5 * DEG;
-/// Largest bow-up hull angle blowing to the surface (15°). The owner, 2026-12-13,
+/// Largest bow-up hull angle blowing to the surface (15°). The observer, 2026-12-13,
 /// screenshots: a VIIC blown from 60 m rises at about 15° bow-up (14-16°) through 47 and
 /// 18 m, the bow breaking the surface first.
 pub const BLOW_PITCH_CAP: f64 = 15.0 * DEG;
@@ -84,7 +84,7 @@ pub const BRAKE_SHARE: f64 = 0.35;
 /// The same share when he levels off a crash dive at [`crash_level`]: later and harder.
 /// *Tuning*. The stock VIIC's crash dive settles at 70 m on the gauge, slowing from
 /// about 58 m (1.0 m/s there in the agent's run, `notes/observed/handling/diving.md`; the
-/// owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`); the proportional approach
+/// observer, 2026-12-13, `notes/observed/handling/dive-sequence.md`); the proportional approach
 /// ([`super::model::DEPTH_TAU`]) does most of the easing, so the share changes little.
 pub const CRASH_BRAKE_SHARE: f64 = 1.0;
 /// The pitch rate never drops below this share of [`PITCH_RATE`] (a damaged plane or a
@@ -120,7 +120,7 @@ pub const NEGATIVE_BLOW_TIME: f64 = 10.0;
 /// 30 s then 11, 15 m (with [`super::dive::DIESEL_CHANGEOVER`] and
 /// [`super::dive::PLANE_DRAG`]; 2026-12-14, was 4.29 s fitted to one crash dive 65 s after
 /// surfacing, `notes/observed/handling/diving.md`, whose tanks were not yet blown dry: the
-/// gauge read 6 m, not the 5 m of a fresh surfaced boat). Close to the owner's reading of
+/// gauge read 6 m, not the 5 m of a fresh surfaced boat). Close to the observer's reading of
 /// the data (2026-12-13, `notes/observed/handling/dive-sequence.md`: the OAE VIIC "about 12 s
 /// at full rate", 10.4 s here).
 pub const FLOOD_TIME: f64 = 7.9;
@@ -140,7 +140,7 @@ pub const EXHAUST_FLOAT: f64 = 0.39;
 /// Rise of her waterline (m/s) while the exhaust blows the tanks, easing off within
 /// [`EXHAUST_EASE`] of her trim. *Tuning* to the recorded surfacing (the agent's run,
 /// `notes/observed/handling/diving.md`: from 12 m at 4 kt, surface and ahead full, the gauge
-/// at 12, 11, 8, 7, 6, 6, 6 m every 10 s; the owner, 2026-12-13,
+/// at 12, 11, 8, 7, 6, 6, 6 m every 10 s; the observer, 2026-12-13,
 /// `notes/observed/handling/surfacing.md`: back at her normal waterline within about
 /// 30-40 s of the order, anything left under about 0.5 m) and to the agent's crash dive
 /// 65 s after it (barely deeper for 10 s, as a nearly blown boat). The exhaust goes by
@@ -191,14 +191,14 @@ pub const SNORKEL_HEAD: f64 = 1.5;
 pub const SNORKEL_SHUT_TIME: f64 = 10.0;
 
 /// Whether a crash dive may be ordered at keel depth `keel`: not from deeper than the
-/// data's `CrashDepth`, the crash dive's target (the owner, 2026-12-13: "the game won't
+/// data's `CrashDepth`, the crash dive's target (the observer, 2026-12-13: "the game won't
 /// start a crash dive if she's already deeper").
 pub fn crash_allowed(depths: &super::params::Depths, keel: f64) -> bool {
     keel <= depths.crash
 }
 
 /// The keel depth (the depth gauge's datum) a crash dive settles at: the data's
-/// `CrashDepth` itself (the owner, 2026-12-13: a stock crash dive goes all the way to the
+/// `CrashDepth` itself (the observer, 2026-12-13: a stock crash dive goes all the way to the
 /// ordered 70 m on the gauge and settles there, slowing as she nears it), no shallower
 /// than 10 m below periscope depth (odd data).
 pub fn crash_level(depths: &super::params::Depths) -> f64 {
@@ -206,7 +206,7 @@ pub fn crash_level(depths: &super::params::Depths) -> f64 {
 }
 
 /// In a crash dive the planes are back to level this far above the ordered crash depth
-/// (m), while she keeps sinking to it. Observed (the owner, 2026-12-13, screenshots,
+/// (m), while she keeps sinking to it. Observed (the observer, 2026-12-13, screenshots,
 /// `notes/observed/handling/dive-sequence.md`): a stock VIIC's bow planes hard over at 12
 /// and 41 m, nearly in line at 57 m, straight at 60 m of the 70 m crash depth.
 pub const CRASH_PLANES_LEVEL: f64 = 10.0;
@@ -414,7 +414,7 @@ pub const SCREW_SEA_COVER: f64 = 0.5;
 /// [aft of midships `a`, height `h` above the surfaced waterline]
 /// ([`SubmarineParams::screws`](super::SubmarineParams::screws)); no limit without them or
 /// once the hub is deep enough. Near the surface the boat pitches about her stern (the
-/// owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`: the screws never clear the water
+/// observer, 2026-12-13, `notes/observed/handling/dive-sequence.md`: the screws never clear the water
 /// for seconds, nor does the stern rear while the bow is still on the surface).
 pub fn stern_pitch_cap(depth: f64, screws: Option<[f64; 2]>, sea: f64) -> f64 {
     let cover = SCREW_COVER + SCREW_SEA_COVER * sea.max(0.0);

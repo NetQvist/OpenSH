@@ -55,7 +55,7 @@ impl EventLog {
                 self.report(tick, Report::CurrentDepth(keel.max(0.0).round() as u32));
             } else if let Some(mark) = last_keel.and_then(|k| depth_mark(k, keel)) {
                 // On the way down or up the depth is called every 10 m (observed:
-                // "Current depth 10 / 20 / 30 meters" as the gauge passes them).
+                // the depth-reached line at 10 / 20 / 30 m as the gauge passes them).
                 self.report(tick, Report::CurrentDepth(mark));
             }
         }

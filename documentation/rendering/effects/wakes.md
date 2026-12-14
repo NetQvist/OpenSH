@@ -95,7 +95,7 @@ has none:
   whole patches drop out and the foam thins into streaks and islands with distance from the
   hull. Drawn as cut foam (below). The earlier band, a white collar of near-constant width
   round the whole outline from the stem (a solid rim over its inner 30 %), read from above
-  as a rectangle round the boat and was replaced (the owner's view of our build, top-down
+  as a rectangle round the boat and was replaced (the observer's view of our build, top-down
   at flank). The white on the water the hull map heaps along the fore body is cut the same
   way (`hulls-in-water.md`; drawn as a soft lace it read as a grey translucent halo).
   Observed in the original stock game at 16–17 kn: dense white against the hull, breaking
@@ -264,7 +264,7 @@ has none:
   sprites stretched over 0.12 s of flight, opacity 0.75, breaking up by 0.7 of the life)
   and 6 % a thin veil (puffs at opacity 0.12, gone within 0.9 s). No round puffs: clumps
   and mist puffs of 0.25–2 m (the earlier burst) read as cotton balls hanging over the
-  casing and a grey haze drifting aft (the owner on our build). Extinction 0.02 (white
+  casing and a grey haze drifting aft (the observer on our build). Extinction 0.02 (white
   water scatters on, it hardly shadows the rest of the burst). The spray and droplet
   sprite layers take the sky's light from all round (`effects.wgsl`: not the sphere
   normal's upper share, which left a camera-facing burst at 65 % of the sky light, grey

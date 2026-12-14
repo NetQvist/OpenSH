@@ -117,9 +117,6 @@ pub fn open_data(args: &crate::cli::Args) -> Result<(Vfs, crate::profile::GamePr
     crate::periscope::set_optics(crate::profile::read_optics(&vfs));
     opensh_gamesound::events::set_report_rules(crate::profile::report_rules(&profile.settings));
     crate::campaign::world::set_world_rules(crate::profile::world_rules(&profile.settings));
-    opensh_campaign::career::set_transfer_service(crate::profile::transfer_service(
-        &profile.settings,
-    ));
     crate::station_eye::set_cameras(crate::station_eye::read_cameras(&vfs));
     Ok((vfs, profile))
 }
@@ -180,6 +177,18 @@ pub fn air_scenario(vfs: &Vfs, seed: u64) -> Result<Scenario> {
     Ok(scenario)
 }
 
+/// Hands the simulation the values it uses that live in files it does not read itself
+/// (the particle library's burning-oil life, `opensh_app::sinking::BURNING_OIL`). Called
+/// once per loaded scenario.
+pub fn hand_over_data(vfs: &Vfs, state: &mut opensh_sim::SimState) {
+    let mut cache = opensh_assets::AssetCache::default();
+    let effect = opensh_app::sinking::BURNING_OIL;
+    match opensh_app::sinking::generator_life(vfs, &mut cache, effect) {
+        Some(life) => state.fire.set_oil_life(life),
+        None => tracing::debug!("no {effect} life in the particle library: the stock oil life"),
+    }
+}
+
 /// Loads a mission by virtual path, or a built-in scenario by name ([`SCENARIOS`]).
 pub fn load_scenario(
     vfs: &Vfs,
@@ -194,10 +203,11 @@ pub fn load_scenario(
         (None, "air") => air_scenario(vfs, seed),
         (None, other) => bail!("unknown scenario `{other}` (slice, escort or air)"),
     };
-    let scenario = scenario.with_context(|| match mission {
+    let mut scenario = scenario.with_context(|| match mission {
         Some(p) => format!("loading mission {p}"),
         None => format!("building the {builtin} scenario"),
     })?;
+    hand_over_data(vfs, &mut scenario.state);
     tracing::info!(
         "scenario `{}`: {} units, {:?}",
         scenario.title,

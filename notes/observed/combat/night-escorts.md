@@ -1,5 +1,10 @@
 # Escorts at night: star shells, searchlight, the contact dialog
 
+| | |
+|-|-|
+| **Status** | Likely (three tries; sizes measured from screenshots) |
+| **Provenance** | observed by an agent playing the original stock game (2026-12-12); stock data, set-up below. |
+
 Observed by an agent playing the original stock game (2026-12-12). One mission made for it:
 15 January 1941, 22:00, calm, moonless, open North Atlantic; a surfaced Type VIIC at one
 third (9–10 kn) towards three merchants 4 km north with two destroyers as escorts (2.5 and

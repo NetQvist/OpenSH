@@ -216,6 +216,25 @@ fn a_surfaced_boat_in_burning_oil_is_damaged() {
 }
 
 #[test]
+fn burning_oil_lasts_the_handed_over_life() {
+    // A set whose particle library gives burning oil 50 s (the stock 110 s): full for
+    // 50 − OIL_FADE s, then dying down, gone at 50 s.
+    let (mut state, target) = scenario(3, tanker());
+    state.fire.set_oil_life(50.0);
+    let tick = state.tick;
+    let far = DVec3::new(5000.0, 0.0, 5000.0);
+    state.fire.add_burning_oil(target, far, 40.0, tick);
+    let burn = 50.0 - opensh_sim::fire::OIL_FADE;
+    assert_eq!(state.fire.oil()[0].burn, burn);
+    run(&mut state, burn - 1.0, Vec::new());
+    assert_eq!(state.fire.oil()[0].intensity, 1.0);
+    run(&mut state, 11.0, Vec::new());
+    assert!(state.fire.oil()[0].intensity < 1.0);
+    run(&mut state, 50.0 - burn, Vec::new());
+    assert!(state.fire.oil().is_empty(), "out after the life");
+}
+
+#[test]
 fn a_burning_ship_is_seen_farther_at_night() {
     // Farthest range (km) at which the surfaced boat gains the ship in 3 min at night.
     let seen_from = |lit: bool| {

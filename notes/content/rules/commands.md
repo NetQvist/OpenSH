@@ -103,7 +103,7 @@ watch, radio, sonar), tube selection (`Select_tube_1..6`), TDC value setters, to
 gramophone control, patrol/contact reports, search patterns, knuckles (`Knuckle_port` ... ids 196-199), silent
 running rig/secure, hydrophone volume, sonar ping, radar controls.
 
-## Comparison with the manual and the help overlay (observed in the owner's screenshots of the original (2026-12-11, `notes/observed/ui/stations.md`)
+## Comparison with the manual and the help overlay (observed in the observer's screenshots of the original (2026-12-11, `notes/observed/ui/stations.md`)
 - **Agrees** with `notes/manual/controls.md` for nearly every row: stations F2-F12 (command room, attack periscope,
   bridge, navigation map, TDC, crew/damage, mission orders, radio room, deck gun, flak, free camera),
   tools (U UZO, B binoculars, O observation periscope, F/T/G flak guns, H hydrophone, M messages, K log, N recognition
@@ -179,7 +179,7 @@ running rig/secure, hydrophone volume, sonar ping, radar controls.
   `Toggle_lock_target` L. The view's turns are `To_left` / `To_right` / `To_up` /
   `To_down` on the arrows with `R`, their `_fast` on Shift and `_slow` on Ctrl; the file
   gives no rates. Our reading (Likely): a held PgUp / PgDn moves the scope only while held.
-- **Owner decision** (the owner, 2026-12-14): keep PgUp / PgDn as the raise / lower keys and
+- **Observer decision** (the observer, 2026-12-14): keep PgUp / PgDn as the raise / lower keys and
   Insert / Delete as OpenSH has them for now (Insert the torpedo speed, Delete stops the
   periscope; the file's `Rise_obs_periscope` / `Lower_obs_periscope` stay unbound); align
   the rest of the periscope station with the stock file: the scope moves while PgUp / PgDn
@@ -208,6 +208,6 @@ for the facts, the meanings Unknown):
 
 ## Open questions
 - Which commands are shown in the in-game help pages beyond the navigation page (only that page was
-  observed, in the owner's screenshots of 2026-12-11); the use of `Key1..5` secondary bindings; precedence between the arrow-key look and move
+  observed, in the observer's screenshots of 2026-12-11); the use of `Key1..5` secondary bindings; precedence between the arrow-key look and move
   commands (`m`/`n` mouse-capture flags).
 - Meaning of the `MnID` hex values (menu item ids 0x3F...).

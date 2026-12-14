@@ -1,4 +1,4 @@
-//! Diesels damaged by running hard (`Tuning::diesel_overload`; the packs' `hsie.ini` (data);
+//! Diesels damaged by running hard (`Tuning::diesel_overload`; the packs' patch settings file (data);
 //! stock has none). Each tick a boat's diesels run (surfaced on diesels or on the snorkel,
 //! `PhysicsState::diesels_running`), one of them fails with the chance per second of
 //! [`crate::tuning::DieselOverload::chance`] at the engine's telegraph fraction (the

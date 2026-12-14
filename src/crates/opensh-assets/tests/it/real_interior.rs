@@ -260,3 +260,42 @@ fn real_interior_light_map_uvs() {
         }
     });
 }
+
+/// The type VII command room's air dial shows full air at the top of its own `RealVal`
+/// range (GWX 205, the others 200), and the free cameras are found by name (stock indices
+/// 0, 20, 19).
+#[test]
+#[ignore]
+fn real_interior_air_dial_and_free_cameras() {
+    use opensh_assets::interior::{self, Interior, InteriorState};
+    use opensh_assets::{AssetCache, DialRole};
+    par_sets(|set, vfs| {
+        let mut cache = AssetCache::new();
+        let mut tops = Vec::new();
+        for room in interior::rooms_of(vfs, "7") {
+            let i = Interior::load(vfs, &mut cache, "7", room).expect("room loads");
+            if let Some(f) = &i.free_camera {
+                println!("{set} {room:?}: free camera {}", f.camera);
+                if set == "stock" {
+                    assert_eq!(f.camera, room.free_camera_index(), "{set} {room:?}");
+                }
+            }
+            let full = InteriorState {
+                compressed_air: 1.0,
+                ..InteriorState::default()
+            };
+            for d in i.dials.iter().filter(|d| d.role == DialRole::CompressedAir) {
+                let top = d.real.x.max(d.real.y);
+                assert_eq!(full.value(d), Some(top), "{set}");
+                tops.push(top);
+            }
+        }
+        println!("{set}: air dial tops {tops:?}");
+        // GWX's dial reads to 205: full air shows there, not at stock's 200.
+        let want = if set == "gwx" { 205.0 } else { 200.0 };
+        assert!(
+            !tops.is_empty() && tops.iter().all(|t| *t == want),
+            "{set}: {tops:?}"
+        );
+    });
+}

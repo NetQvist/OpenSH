@@ -217,7 +217,7 @@ fn seal_after_near_miss(team: bool) -> (Option<f64>, World) {
     }
     // Abreast the control room, about 9 m from the hull: close enough to hole the
     // compartments nearest it (a hole floods once it passes the zone's Critic Flotation, the
-    // owner, 2026-12-13), short of serious damage. Off the stern quarters, which this crew
+    // observer, 2026-12-13), short of serious damage. Off the stern quarters, which this crew
     // leaves empty, so the local crews have men where the holes are.
     w.near_miss_at(DVec3::new(9.0, 0.0, -8.0));
     let start = w.state.tick.seconds();
@@ -306,7 +306,7 @@ fn charges_at(distance: f64, n: usize) -> (bool, f64, usize) {
     (w.state.units[w.boat.index()].alive, integrity, leaks)
 }
 
-/// Depth charges against a boat (the owner, 2026-12-12): one within about 4–5 m takes
+/// Depth charges against a boat (the observer, 2026-12-12): one within about 4–5 m takes
 /// about 170–230 of a hull's 250 points and two lose the boat; three at 8 m finish it;
 /// a dozen at 20 m leave it untouched.
 #[test]
@@ -458,7 +458,7 @@ fn close(a: f64, b: f64, tolerance: f64) -> bool {
     (a - b).abs() <= tolerance * b
 }
 
-/// The owner's table (2026-12-12): equipment repaired by a full fresh compartment crew,
+/// The observer's table (2026-12-12): equipment repaired by a full fresh compartment crew,
 /// stock, realistic repair off: ~15 s at 10 %, ~45 s at 30 %, ~1¾ min at 70 %, ~2½ min at
 /// 95 %; realistic repair on: twice that. The page's estimate and the run agree.
 #[test]
@@ -479,7 +479,7 @@ fn equipment_repairs_follow_the_owners_table() {
     }
 }
 
-/// The packs' `hsie.ini` factor (60) stretches equipment repairs only: the pump at 30 %
+/// The packs' the patch settings file factor (60) stretches equipment repairs only: the pump at 30 %
 /// takes 45 min (1½ h realistic), the command room's structure at 30 % still 45 s.
 #[test]
 fn the_pack_factor_stretches_equipment_repairs_only() {
@@ -625,7 +625,7 @@ fn the_player_assigns_the_team_and_some_places_wait_for_the_surface() {
 }
 
 /// One stock charge 4.5 m abeam the middle of the diesel room of a boat at 60 m, answered at
-/// once with a blow, flank speed and the planes up (the owner's middle case, 2026-12-13):
+/// once with a blow, flank speed and the planes up (the observer's middle case, 2026-12-13):
 /// the diesel room is badly holed and part-floods before the team stops it, one or two
 /// neighbours leak slowly, the far ends stay dry, and she rises steadily and surfaces heavy.
 #[test]

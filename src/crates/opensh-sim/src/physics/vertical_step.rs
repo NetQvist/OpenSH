@@ -167,7 +167,7 @@ fn ballast(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) {
         // HP air down to the exhaust share (Boyle: more air per tank volume at depth, less
         // near the surface),
         // then the diesel exhaust finishes on the surface. The blow waits
-        // `orders::BLOW_DELAY` after the order (the owner, 2026-12-12: every depth order
+        // `orders::BLOW_DELAY` after the order (the observer, 2026-12-12: every depth order
         // starts with a delay; stopped at periscope depth the gauge does not move for about
         // 10 s).
         let stop = v::reserve_under(v::EXHAUST_FLOAT);
@@ -428,7 +428,7 @@ fn planes(s: &Phase, t: &Trim, row: &mut Row, body: &mut Body, hurt: &Hurt) {
         v::wanted_pitch(wanted, drift, body.speed, (down, up))
     } else if surfacing && row.blowing {
         // Blowing ballast she comes up at the full angle, the bow breaking first, then
-        // levels (the owner, 2026-12-13, screenshots: about 15° bow-up from 60 m to the
+        // levels (the observer, 2026-12-13, screenshots: about 15° bow-up from 60 m to the
         // surface, level within about 7 s of the bow breaking).
         if bow_out || depth <= v::AWASH_DEPTH {
             0.0
@@ -452,7 +452,7 @@ fn planes(s: &Phase, t: &Trim, row: &mut Row, body: &mut Body, hurt: &Hurt) {
     // planes turn at their own rates and the path follows what they set.
     let share = |want: f64, limit: f64| if limit > 0.0 { want / limit } else { 0.0 };
     // A crash dive holds the planes at full dive, easing them back to level about 10 m
-    // above the target while she keeps sinking to it (the owner, 2026-12-13, screenshots:
+    // above the target while she keeps sinking to it (the observer, 2026-12-13, screenshots:
     // hard over at 12 and 41 m, nearly level at 57 m, straight at 60 m; she settles at
     // `CrashDepth`, 70 m; [`v::crash_plane_share`]).
     let cruising = wanted <= 1e-6 - (body.speed.abs() * v::PATH_CAP.sin()).min(v::MAX_DEPTH_RATE);
@@ -512,7 +512,7 @@ fn planes(s: &Phase, t: &Trim, row: &mut Row, body: &mut Body, hurt: &Hurt) {
     }
     row.path = v::pitch_step(row.path, path_target, pitching, dive::PATH_TAU, DT);
     // Near the surface she pitches about her stern: the bow goes down no further than
-    // keeps the screws under, in a seaway under the troughs (the owner, 2026-12-13: the stern never rears out
+    // keeps the screws under, in a seaway under the troughs (the observer, 2026-12-13: the stern never rears out
     // while the bow is still up; from flank only the tips break the surface for a moment).
     let mut stern_cap = v::stern_pitch_cap(depth, p.screws, hurt.sea.0);
     // Hanging at the awash depth on her last reserve the waterplane keeps the hull within

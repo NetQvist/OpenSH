@@ -39,7 +39,7 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   behind the stern so it rises from the transom) and diverging crests from
   the shoulders (0.44 and 0.32 `A`) at the Kelvin slope; the map holds nothing more than
   2 % of the length ahead of the stem beyond the bow wave's own rise (unit test). The
-  height `A` (`hullwater::bow_wave_height`) is a share (1.0, *our fit* to the owner's
+  height `A` (`hullwater::bow_wave_height`) is a share (1.0, *our fit* to the observer's
   screenshots of the original at 16–17 kn, the water heaped to about the saddle tanks'
   top along the fore body; it was 0.8) of the highest bow
   wave on the stem, `2.2 tan α · U²/g / (1 + F_D)` (Noblesse, Hendrix, Faul and Slutsky,

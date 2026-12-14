@@ -1,5 +1,5 @@
 //! The living world of a campaign patrol (`documentation/campaign/living-world.md`, "The living world";
-//! the owner's description: `notes/observed/career/campaign-world.md`). [`WorldRun`] rides on the
+//! the observer's description: `notes/observed/career/campaign-world.md`). [`WorldRun`] rides on the
 //! [`super::PatrolStreamer`] and runs at each streaming update:
 //!
 //! - **air patrols**: the air bases' sessions ([`AirCover`], [`AirPatrols`]) launch patrol
@@ -78,7 +78,7 @@ fn world_rules() -> world::WorldRules {
 }
 
 /// Minutes until headquarters answers the player's contact report ("Contact report
-/// received. Good work!", 4196), least and most (rolled). *Ours*, from the owner's
+/// received. Good work!", 4196), least and most (rolled). *Ours*, from the observer's
 /// estimate (2026-12-14): "within a few minutes".
 pub const REPORT_REPLY_MIN: (f64, f64) = (1.0, 5.0);
 /// The boat must have been this far from where the patrol started before a home port
@@ -280,7 +280,7 @@ impl WorldRun {
 
     /// The generated objectives (line, done).
     pub fn objectives(&self) -> Vec<(String, bool)> {
-        self.orders.objectives()
+        self.orders.objectives(&self.texts)
     }
 
     /// A land group entered: its defences become land sites.
@@ -337,10 +337,7 @@ impl WorldRun {
         self.detected = detected;
         if self.report_reply.is_some_and(|due| t >= due) {
             self.report_reply = None;
-            let line = self.texts.or(
-                world::text_ids::REPORT_ACKNOWLEDGED,
-                "Contact report received. Good work!",
-            );
+            let line = self.texts.text(world::text_ids::REPORT_ACKNOWLEDGED);
             self.say(t, format!("BdU: {line}"));
         }
         self.air(state, vfs, catalog, t, boat, radius_m);
@@ -399,10 +396,10 @@ impl WorldRun {
     /// profile's), not sooner after the last one. The message goes out in the data's words
     /// ("Contact Reported. ...", 4195, then "Report sent!", 4811); headquarters' order and
     /// pack follow as for any report ([`WorldOrders::on_report`]), else headquarters
-    /// answers within a few minutes ("Contact report received. Good work!", 4196;
+    /// answers within a few minutes (its acknowledgement, 4196;
     /// [`REPORT_REPLY_MIN`]). As a radio message it raises the enemy's air strike
     /// probability, as a contact report the friendly side's, whose aircraft then search at
-    /// the reported ships (*data*: `AirStrike.cfg`; the owner, 2026-12-14).
+    /// the reported ships (*data*: `AirStrike.cfg`; the observer, 2026-12-14).
     pub fn player_report(
         &mut self,
         t: CampaignTime,
@@ -418,9 +415,7 @@ impl WorldRun {
                     .is_some_and(|last| (t.minutes_since(last) as f64) < m)
             });
         let Some(report) = report.filter(|_| surfaced && !too_soon) else {
-            let line = self
-                .texts
-                .or(world::text_ids::REPORT_FAILED, "Could not send report!");
+            let line = self.texts.text(world::text_ids::REPORT_FAILED);
             self.say(t, line);
             return;
         };
@@ -430,7 +425,7 @@ impl WorldRun {
             .contact_report_sent(&self.cover, PLAYER_SIDE, report.position);
         let message = report.player_text(&self.texts);
         self.say(t, message);
-        let sent = self.texts.or(world::text_ids::REPORT_SENT, "Report sent!");
+        let sent = self.texts.text(world::text_ids::REPORT_SENT);
         self.say(t, sent);
         let friends = self.friends.clone();
         let events = self.orders.on_report(report, centre, &friends, &self.texts);
@@ -837,19 +832,13 @@ impl WorldRun {
             .resupply
             .ask_beside(approaching.as_deref(), beside.is_some())
         {
-            let line = self.texts.or(
-                world::text_ids::MOVE_BESIDE,
-                "We should move beside the supply boat!",
-            );
+            let line = self.texts.text(world::text_ids::MOVE_BESIDE);
             self.say(t, line);
         }
         match self.resupply.operation_step(beside, self.detected, t) {
             world::OperationStep::Going => return,
             world::OperationStep::Interrupted => {
-                let line = self.texts.or(
-                    world::text_ids::SUPPLY_INTERRUPTED,
-                    "Re-supply operation interrupted!",
-                );
+                let line = self.texts.text(world::text_ids::SUPPLY_INTERRUPTED);
                 self.say(t, line);
                 self.port = None;
                 return;
@@ -892,11 +881,9 @@ impl WorldRun {
                 return;
             }
         }
-        let docking = self.texts.or(world::text_ids::DOCKING, "We're docking!");
+        let docking = self.texts.text(world::text_ids::DOCKING);
         self.say(t, docking);
-        let transferring = self
-            .texts
-            .or(world::text_ids::TRANSFERRING, "Transferring supplies!");
+        let transferring = self.texts.text(world::text_ids::TRANSFERRING);
         self.say(t, transferring);
         self.resupply.start_operation(&point.name, t);
     }
@@ -910,10 +897,7 @@ impl WorldRun {
         point: &SupplyPoint,
         t: CampaignTime,
     ) {
-        let done = self.texts.or(
-            world::text_ids::SUPPLY_COMPLETED,
-            "Re-supply operation completed!",
-        );
+        let done = self.texts.text(world::text_ids::SUPPLY_COMPLETED);
         self.say(t, done);
         let date = t.date_code();
         if point.kind == DockKind::Tanker {

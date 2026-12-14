@@ -294,7 +294,7 @@ pub fn refit(state: &mut SimState, id: UnitId) -> usize {
     state.weapons.restock(id, usize::MAX)
 }
 
-/// Stock's U-tanker supply (the owner, 2026-12-14): [`replenish`] and every empty reserve
+/// Stock's U-tanker supply (the observer, 2026-12-14): [`replenish`] and every empty reserve
 /// place loaded with the loadout's torpedoes; no repairs. Returns the torpedoes taken aboard
 /// (the deck and flak ammunition: [`rearm_guns`]).
 pub fn tanker_refill(state: &mut SimState, id: UnitId) -> usize {
@@ -605,6 +605,7 @@ mod tests {
                 fore_reload_seconds: 600.0,
                 aft_reload_seconds: 600.0,
                 transfer_seconds: 396.0,
+                eject_seconds: crate::weapons::EJECT_SECONDS,
                 salvos: Vec::new(),
                 slots: StoreSlots {
                     fore_intern: 5,

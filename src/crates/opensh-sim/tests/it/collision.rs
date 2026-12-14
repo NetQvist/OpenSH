@@ -278,7 +278,7 @@ fn a_deep_boat_passes_under_a_keel_and_a_shallow_one_is_hit() {
     assert!(scope > 0 && scope_integrity < 1.0);
 }
 
-/// The packs' `hsie.ini` (data) multiplies a boat's collision damage from a ship (OAE 16,
+/// The packs' the patch settings file (data) multiplies a boat's collision damage from a ship (OAE 16,
 /// GWX 8; stock 1): the same ram costs the boat more, the ship the same.
 #[test]
 fn the_collision_factor_scales_the_boats_damage_only() {

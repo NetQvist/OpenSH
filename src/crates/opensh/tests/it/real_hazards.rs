@@ -122,3 +122,43 @@ fn real_hazards_models_load() {
         check_set(var);
     }
 }
+
+/// The simulation's burning oil lasts the particle library's `#Burnning_oil` `LifeTime`
+/// of each set, handed over at load (`opensh::session::hand_over_data`).
+#[test]
+#[ignore]
+fn real_hazards_burning_oil_life_from_the_particle_library() {
+    for (label, vfs) in opensh_testkit::data_sets() {
+        let mut cache = AssetCache::default();
+        let life =
+            opensh_app::sinking::generator_life(&vfs, &mut cache, opensh_app::sinking::BURNING_OIL)
+                .unwrap_or_else(|| panic!("{label}: no burning-oil life"));
+        let mut state = opensh_sim::SimState::new(1);
+        opensh::session::hand_over_data(&vfs, &mut state);
+        println!("{label}: burning oil lasts {life} s");
+        assert_eq!(state.fire.oil_life(), life, "{label}");
+        assert!((30.0..600.0).contains(&life), "{label}: {life}");
+    }
+}
+
+/// The lifeboats' sound comes from the lifeboat library's `.dsd`: its source names the
+/// table's lifeboat loop and its `AmbientVolume` silences it inside the hull (the packs;
+/// stock has no lifeboats).
+#[test]
+#[ignore]
+fn real_hazards_lifeboat_sound_from_its_dsd() {
+    use opensh_gamesound::unit_sounds::{Listening, dsd_path, parse_dsd};
+    for (label, vfs) in opensh_testkit::data_sets() {
+        let path = dsd_path(opensh_sim::hazards::LIFEBOAT_MODEL.0).expect("dsd path");
+        let Ok(bytes) = vfs.read(&path) else {
+            println!("{label}: no lifeboat sound file");
+            continue;
+        };
+        let sounds = parse_dsd(&bytes).expect("dsd parses");
+        let s = sounds.sources.first().expect("a source");
+        println!("{label}: lifeboat sound {} gains {:?}", s.name, s.gains);
+        assert_eq!(s.name, opensh_gamesound::audio::LIFEBOAT_SOUND, "{label}");
+        assert_eq!(s.gains.gain(false, Listening::Interior), 0.0, "{label}");
+        assert!(s.gains.gain(false, Listening::AboveWater) > 0.5, "{label}");
+    }
+}

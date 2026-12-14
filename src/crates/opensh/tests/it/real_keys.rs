@@ -349,7 +349,7 @@ fn real_keys_last_keyed_commands() {
     }
 }
 
-/// The periscope station's keys of the stock key file, in every set (the owner,
+/// The periscope station's keys of the stock key file, in every set (the observer,
 /// 2026-12-14: align them with the file, PgUp / PgDn and Insert / Delete kept).
 #[test]
 #[ignore]

@@ -1,6 +1,6 @@
 //! Battery endurance per telegraph step, the recharge curve, charging on the snorkel, the
-//! snorkel's wind limits and diesel overload damage (the owner, 2026-12-12, for the stock
-//! Type VIIC; the packs' `hsie.ini` (data) for the wind limits and the overload;
+//! snorkel's wind limits and diesel overload damage (the observer, 2026-12-12, for the stock
+//! Type VIIC; the packs' patch settings file (data) for the wind limits and the overload;
 //! `documentation/simulation/orders-and-power.md`, "Battery").
 
 use crate::common::viic_boat;
@@ -70,7 +70,7 @@ fn endurance_at_each_telegraph_step() {
     }
     let (creep_h, creep_nm) = endurance(Command::Speed(4.0 * KNOT), 4.0);
     println!("4 kt: {creep_h:.1} h, {creep_nm:.0} nm");
-    // The owner: one-third about 16 h / 68 nm, standard about 5½ h, flank about 2¾ h /
+    // The observer: one-third about 16 h / 68 nm, standard about 5½ h, flank about 2¾ h /
     // 20 nm, 4 kt the rated 20 h / 80 nm.
     let (one_third, standard, flank) = (table[1], table[2], table[4]);
     assert!((15.0..17.0).contains(&one_third.0), "{one_third:?}");
@@ -123,7 +123,7 @@ fn recharge_curve_on_the_surface_at_any_speed() {
         run(&mut s, &[], 1.6 * 3600.0, &mut events);
         let full = s.physics.battery(id);
         println!("{telegraph:?} ({speed:.1} kt): 2 h {half:.3}, 4 h {four:.3}, 5.6 h {full:.3}");
-        // The owner: half in about 2 h, 80 % in about 4 h, full in about 5½ h.
+        // The observer: half in about 2 h, 80 % in about 4 h, full in about 5½ h.
         assert!((half - 0.5).abs() < 0.01, "{half}");
         assert!((0.79..0.86).contains(&four), "{four}");
         assert_eq!(full, 1.0);

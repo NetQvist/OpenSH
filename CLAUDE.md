@@ -18,7 +18,10 @@ in Rust (x86-64) with wgpu, targeting Vulkan first. Stock data is the initial ta
    delete, move or create anything in them, never commit them. Exceptions only as described in
    `instructions/assets.md`.
 4. Paths are relative or come from environment variables (`instructions/paths.md`).
-5. Keep `documentation/`, `notes/`, `instructions/`, `tools/README.md` and `mistakes.md` up to
+5. **Always use the asset data (main rule).** Every value, text, rule or look the data carries is
+   read from the data at load (through the mod layers), never hard-coded; constants and our own
+   string table only where no set's data has it (`instructions/code-conventions.md`, Layering).
+6. Keep `documentation/`, `notes/`, `instructions/`, `tools/README.md` and `mistakes.md` up to
    date in the same change as the code. One topic per file
    (`instructions/documentation-workflow.md`).
 

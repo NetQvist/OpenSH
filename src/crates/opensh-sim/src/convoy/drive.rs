@@ -311,7 +311,7 @@ pub(super) fn steer_members(
 /// Whether convoy `ci` is alerted: one of its escorts hunts (the escort AI has it), or a
 /// torpedo hit one of its ships within the data's lost-contact time (`Sim.cfg [AI
 /// detection]`, stock 15 min). Until then the screen listens and looks but does not ping:
-/// observed (the owner, 2026-12-13), escorts at a mission's start do not ping the boat; in
+/// observed (the observer, 2026-12-13), escorts at a mission's start do not ping the boat; in
 /// the original they ping once something has alerted them. *Our choice*: which events
 /// alert the convoy and for how long (`documentation/open-values.md`).
 pub(super) fn alerted(state: &SimState, ci: usize, live: &[(usize, UnitId, bool)]) -> bool {

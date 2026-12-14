@@ -12,7 +12,7 @@
 //! - [`attacks`]: the other U-boats attacking the convoys they meet (abstract away from the
 //!   player; the ships sunk stay gone when a group streams in).
 //!
-//! Air patrols are [`crate::air`]. The owner's description of the original (2026-12-13):
+//! Air patrols are [`crate::air`]. The observer's description of the original (2026-12-13):
 //! `notes/observed/career/campaign-world.md`. Every state here has a `Persist` impl (`save`), so a
 //! patrol save carries it (`saves.md`, "[game campaign]").
 
@@ -23,6 +23,7 @@ pub mod reports;
 pub mod resupply;
 mod save;
 
+use opensh_formats::lines::{LineTable, OWN_TABLE_PATH};
 use opensh_formats::menu::StringTable;
 use opensh_vfs::Vfs;
 
@@ -44,7 +45,7 @@ pub use resupply::{
 
 /// The living world's per-set switches the data cannot express (the profile's
 /// `[CAMPAIGN WORLD]`, `[REPORTS] ContactReportInterval` and `[RESUPPLY] PackTanker`; read by
-/// the game, `opensh::profile::world_rules`). The defaults are stock's (the owner,
+/// the game, `opensh::profile::world_rules`). The defaults are stock's (the observer,
 /// 2026-12-14: no intercept orders, no wolfpack messages, no reports of other boats'
 /// sinkings, aircraft not grounded by fog, no pack U-tanker rules).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -100,58 +101,58 @@ impl GroupKey {
 
 /// Ids of the data's strings the world uses (`data/Menu/<lang>_menu.txt`, *data*).
 pub mod text_ids {
-    /// "Dock at: %s" (stock and packs).
+    /// The go-alongside menu entry with a place (stock and packs).
     pub const DOCK_AT: u32 = 151;
-    /// "Continue mission".
+    /// Carry on (a menu entry).
     pub const CONTINUE: u32 = 575;
-    /// "Return to base".
+    /// Head for base (a menu entry).
     pub const RETURN: u32 = 576;
-    /// "Radio Report Received! %s %s, %s, Course %s, Speed %d KTS!" (all sets; GWX "Radio
-    /// contact report received! ..."): a report heard.
+    /// A contact report heard: what, size, grid, course, speed (all sets; GWX words it
+    /// its own way).
     pub const REPORT_RECEIVED: u32 = 816;
-    /// "Contact Reported. %s %s , %s , Course %s, Speed %d KTS!" (all sets): the player's
-    /// own report (the owner, 2026-12-14).
+    /// The player's contact report as sent: what, size, grid, course, speed (all sets): the player's
+    /// own report (the observer, 2026-12-14).
     pub const REPORTED: u32 = 4195;
-    /// Stock: "Contact report received. Good work!", headquarters' answer to the player's
-    /// report (the owner, 2026-12-14); the packs reword it ("Contact report logged and
-    /// plotted. ... Attack if possible.").
+    /// Stock: headquarters' acknowledgement of the player's
+    /// report (the observer, 2026-12-14); the packs reword it (logged and plotted, attack
+    /// if possible).
     pub const REPORT_ACKNOWLEDGED: u32 = 4196;
-    /// "%s. Position %s" (all sets).
+    /// A contact with its position (all sets).
     pub const POSITION: u32 = 4201;
-    /// "Convoy sighted.|Estimated speed %d knots.|Estimated course %d degrees."
+    /// A convoy sighted with estimated speed and course (`|` line breaks).
     pub const CONVOY_SIGHTED: u32 = 4202;
-    /// "Task Force sighted.|..."
+    /// A task force sighted (as 4202).
     pub const TASK_FORCE_SIGHTED: u32 = 4203;
-    /// "Ship" (a single contact's name; all sets).
+    /// A single contact's name (all sets).
     pub const SHIP: u32 = 4255;
-    /// "Small Convoy".
+    /// Size word: small convoy.
     pub const SMALL_CONVOY: u32 = 4256;
-    /// "Convoy".
+    /// Size word: convoy.
     pub const CONVOY: u32 = 4257;
-    /// "Large Convoy".
+    /// Size word: large convoy.
     pub const LARGE_CONVOY: u32 = 4258;
-    /// "Task Force".
+    /// Size word: task force.
     pub const TASK_FORCE: u32 = 4261;
-    /// "We should move beside to supply boat!" (the crew, near a supply point but not
+    /// Close the supply boat first (the crew, near a supply point but not
     /// alongside; all sets).
     pub const MOVE_BESIDE: u32 = 4607;
-    /// "Transferring supplies!".
+    /// Supplies being taken aboard.
     pub const TRANSFERRING: u32 = 4608;
-    /// "Re-supply operation on going!".
+    /// Supply under way.
     pub const SUPPLY_ONGOING: u32 = 4609;
-    /// "Re-supply operation interrupted!".
+    /// Supply broken off.
     pub const SUPPLY_INTERRUPTED: u32 = 4610;
-    /// "Re-supply operation completed!".
+    /// Supply finished.
     pub const SUPPLY_COMPLETED: u32 = 4611;
-    /// "We're docking!" (the crew; GWX "We're docking!", stock "We're docking, sir!").
+    /// Going alongside (the crew; stock and GWX word it slightly differently).
     pub const DOCKING: u32 = 4615;
-    /// Packs: "Repairs and refuelling at U-Tanker finished. %1.0f Torpedoes loaded."
+    /// Packs: supply at sea finished, with the torpedoes taken aboard.
     pub const TANKER_DONE: u32 = 4830;
-    /// Packs: "Weather too bad. Docking not possible."
+    /// Packs: the sea too rough to go alongside.
     pub const TANKER_WEATHER: u32 = 4831;
-    /// Packs: "Repeated docking not possible."
+    /// Packs: supplied at this point already.
     pub const TANKER_REPEATED: u32 = 4832;
-    /// Packs: "Docking not possible for Uboat types II and XXI."
+    /// Packs: the boat type cannot be supplied at sea.
     pub const TANKER_TYPE: u32 = 4833;
     /// Packs: headquarters' orders to attack alone (4863..=4866).
     pub const ATTACK_ALONE: std::ops::RangeInclusive<u32> = 4863..=4866;
@@ -162,55 +163,76 @@ pub mod text_ids {
     pub const PACK_ASSEMBLED: std::ops::RangeInclusive<u32> = 4881..=4884;
     /// Packs: the pack cannot come (4885..=4888).
     pub const PACK_FAILED: std::ops::RangeInclusive<u32> = 4885..=4888;
-    /// Stock: "Nearest radio contact at bearing %03.0f, range %.1f Km!" (the packs use the
-    /// id for "Prepare to abandon ...").
+    /// Stock: the nearest radio contact's bearing and range in km (the packs use the
+    /// id for their abandon-boat warning).
     pub const NEAREST_CONTACT: u32 = 4809;
-    /// Stock: "No radio messages received!".
+    /// Stock: no radio traffic.
     pub const NO_RADIO_CONTACT: u32 = 4810;
-    /// "Report sent!" (all sets).
+    /// The report went out (all sets).
     pub const REPORT_SENT: u32 = 4811;
-    /// "Could not send report!" (all sets).
+    /// The report could not be sent (all sets).
     pub const REPORT_FAILED: u32 = 4812;
+    /// OpenSH's own: a contact's kind word with its ship count.
+    pub const OWN_WHAT: u32 = 90200;
+    /// OpenSH's own: a ship count in a report.
+    pub const OWN_SHIPS: u32 = 90201;
+    /// OpenSH's own: a grid square in a report.
+    pub const OWN_GRID: u32 = 90202;
+    /// OpenSH's own: headquarters' intercept order (the objective).
+    pub const OWN_OPERATE: u32 = 90203;
+    /// OpenSH's own: the intercept objective, by kind (convoy, task force, ships; +0 … +2;
+    /// the grid).
+    pub const OWN_INTERCEPT: u32 = 90204;
 }
 
-/// The data's strings for the world's messages, with our English fallbacks where a set
-/// lacks one (stock has no U-tanker or pack lines).
+/// The world's message lines: the set's strings over OpenSH's own
+/// ([`opensh_formats::lines`]); a line neither has is not shown (stock has no U-tanker or
+/// pack lines).
 #[derive(Debug, Clone, Default)]
 pub struct WorldTexts {
-    table: StringTable,
+    lines: LineTable,
 }
 
 impl WorldTexts {
     /// Reads `data/Menu/<lang>_menu.txt` (English if that language is missing; empty if
-    /// neither is there).
+    /// neither is there) and the data's or a mod's own-line overrides.
     pub fn load(vfs: &Vfs, lang: &str) -> Self {
         let table = [lang, "en"]
             .iter()
             .find_map(|l| vfs.read(&format!("data/Menu/{l}_menu.txt")).ok())
             .map(|b| StringTable::parse(&b))
             .unwrap_or_default();
-        WorldTexts { table }
+        let own = vfs
+            .read(OWN_TABLE_PATH)
+            .map(|b| StringTable::parse(&b))
+            .unwrap_or_default();
+        WorldTexts {
+            lines: LineTable::new(table, own),
+        }
     }
 
-    /// A table of strings (tests).
+    /// A table of strings (tests); missing lines show their bare id.
     pub fn from_table(table: StringTable) -> Self {
-        WorldTexts { table }
+        WorldTexts {
+            lines: LineTable::new(table, StringTable::default()).showing_ids(),
+        }
     }
 
-    /// The data's text of `id`, trimmed, if present.
+    /// The shown text of `id`, trimmed, if the set or OpenSH's own table has it.
     pub fn get(&self, id: u32) -> Option<String> {
-        self.table
+        self.lines
             .get(id)
-            .map(|s| s.split(';').next().unwrap_or(s).trim().to_string())
+            .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     }
 
-    /// The data's text of `id`, else `fallback`.
-    pub fn or(&self, id: u32, fallback: &str) -> String {
-        self.get(id).unwrap_or_else(|| fallback.to_string())
+    /// The shown text of `id`, trimmed; empty (or `#<id>` when ids are shown) if no table
+    /// has it.
+    pub fn text(&self, id: u32) -> String {
+        self.lines.text(id).trim().to_string()
     }
 
-    /// True if the set has the string.
+    /// True if the set (or OpenSH's own table) has the string.
     pub fn has(&self, id: u32) -> bool {
         self.get(id).is_some()
     }
@@ -291,7 +313,7 @@ mod tests {
     fn texts_fill_in_order() {
         assert_eq!(
             fill(
-                "Contact Reported. %s %s , %s , Course %s, Speed %d KTS!",
+                "Report sent: %s %s, %s, course %s, %s kn",
                 &[
                     "Convoy".into(),
                     "12 ships".into(),
@@ -300,18 +322,18 @@ mod tests {
                     "9".into()
                 ]
             ),
-            "Contact Reported. Convoy 12 ships , AN 1234 , Course 275, Speed 9 KTS!"
+            "Report sent: Convoy 12 ships, AN 1234, course 275, 9 kn"
         );
         assert_eq!(
             fill("%1.0f Torpedoes, 30%% fuel", &["3".into()]),
             "3 Torpedoes, 30% fuel"
         );
-        assert_eq!(fill("Dock at: %s", &[]), "Dock at: ");
+        assert_eq!(fill("Go alongside: %s", &[]), "Go alongside: ");
         let t = WorldTexts::from_table(StringTable::parse(
-            b"[STRINGS]\r\n4838=Very good results!\t\t ; 20000- 40000t\r\n575=Continue mission\r\n",
+            b"[STRINGS]\r\n4838=Fine work!\t\t ; 20000- 40000t\r\n575=Carry on\r\n",
         ));
-        assert_eq!(t.get(4838).as_deref(), Some("Very good results!"));
-        assert_eq!(t.or(576, "Return to base"), "Return to base");
+        assert_eq!(t.get(4838).as_deref(), Some("Fine work!"));
+        assert_eq!(t.text(576), "#576");
         assert!(t.has(575) && !t.has(4830));
     }
 }

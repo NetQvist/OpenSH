@@ -4,11 +4,11 @@
 //! An officer's post is the roster's `Index` (`notes/content/rules/crew.md`): 5 the watch officer on
 //! the bridge, 3 / 13 / 8 the command room's three posts, read as CE / NO / WP in that
 //! order *(guess: the rosters list them so and the crew page's seats are CE, NO, WP)*.
-//! Moved off his post on the crew page, the officer's orders are refused (the owner,
+//! Moved off his post on the crew page, the officer's orders are refused (the observer,
 //! 2026-12-13, screenshots: with CE, NO and WP away a speed order is answered "No
 //! officer at helms station!" and the telegraph stays put). A gun's fire order is refused
-//! while the station is not crewed (the owner, 2026-12-13, confirmed in play: "Not enough
-//! crew on Forward Deck room, sir!", "Flak Gun not active, sir!"). A refused order changes
+//! while the station is not crewed (the observer, 2026-12-13, confirmed in play: "Not enough
+//! deck gun crew, flak not manned; strings 647, 655). A refused order changes
 //! nothing; the refusal is a [`SimEventKind::OrderRefused`] event.
 
 use super::{Compartment, Crew, CrewMember, CrewRefusal, CrewType, System};

@@ -492,7 +492,7 @@ fn real_sea_slice_classes() {
 }
 
 /// A VIIC held at the surface, periscope depth, 25 m and 50 m (keel, the gauge) in a
-/// moderate and a heavy sea: surfaced it rides the waves, dived it holds still (the owner,
+/// moderate and a heavy sea: surfaced it rides the waves, dived it holds still (the observer,
 /// 2026-12-13: submerged, the boat is not affected by the waves); at periscope depth the
 /// water over it is still sampled for its periscopes (`documentation/simulation/sea.md`,
 /// "Sea").

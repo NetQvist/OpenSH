@@ -273,17 +273,35 @@ impl GameAudio {
         }
     }
 
-    /// The lifeboats' own loop (the packs' lifeboat library links [`LIFEBOAT_SOUND`] to the
-    /// boat; looping, heard within its table radius, not inside the hull: its `CameraInterior`
-    /// volume is 0).
+    /// The lifeboats' own loop: the sound source of the lifeboat library's `.dsd`
+    /// (`LifeBoat&Debris.dsd` links `Particles.P33_#LifeBoat1`; [`LIFEBOAT_SOUND`] without the
+    /// file), looping, heard within its table radius at its `AmbientVolume` gain for where
+    /// the ears are (the packs: none inside the hull, 0.95 under water).
     pub(super) fn update_lifeboats(&mut self, frame: &AudioFrame) {
         let ears = frame.ears;
+        let sounds = self.model_sounds(opensh_sim::hazards::LIFEBOAT_MODEL.0);
+        let (name, gains) = sounds
+            .sources
+            .iter()
+            .find(|s| self.audio.bank().get(&s.name).is_some())
+            .map_or_else(
+                // Without the file: not inside the hull, as the packs' file says.
+                || {
+                    let gains = ChannelGains {
+                        camera_interior: 0.0,
+                        ..ChannelGains::default()
+                    };
+                    (LIFEBOAT_SOUND.to_string(), gains)
+                },
+                |s| (s.name.clone(), s.gains),
+            );
         let radius = self
             .audio
             .bank()
-            .get(LIFEBOAT_SOUND)
+            .get(&name)
             .map_or(0.0, |d| f64::from(d.max_radius));
-        let inside = ears.listening == Listening::Interior;
+        let gain = gains.gain(false, ears.listening);
+        let inside = gain <= 0.0;
         let near: Vec<(u64, DVec3)> = frame
             .snapshot
             .hazards
@@ -309,9 +327,10 @@ impl GameAudio {
                     let params = PlayParams {
                         looping: Some(true),
                         fade_in: 1.0,
+                        volume: gain,
                         ..PlayParams::at(to_f32(at))
                     };
-                    if let Some(v) = self.play(LIFEBOAT_SOUND, params) {
+                    if let Some(v) = self.play(&name, params) {
                         voices.push((key, v));
                     }
                 }
@@ -369,7 +388,7 @@ fn velocity_of(heading: f64, speed: f64) -> Vec3 {
 
 /// Volume and pitch factors of the own boat's loops (`sound_map::OwnBoat::mix`: one engine
 /// loop at a time by the simulation's engine state, pitch and volume from the shaft
-/// revolutions, screws alongside, wake and wave lap by depth; the owner, 2026-12-13).
+/// revolutions, screws alongside, wake and wave lap by depth; the observer, 2026-12-13).
 pub(super) fn own_loop(
     l: &Loop,
     player: Option<&opensh_sim::snapshot::PlayerView>,

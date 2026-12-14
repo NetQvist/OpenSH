@@ -8,7 +8,7 @@
 //! per motion): the hull follows the drawn sea in full. A floating hull follows the surface
 //! through its waterplane; a boat going under loses that grip with the share of its
 //! waterplane still out of the water (`Ride`, [`waterplane_share`]) and a dived boat does
-//! not move with the waves at all (the owner: submerged, the boat is not affected by the
+//! not move with the waves at all (the observer: submerged, the boat is not affected by the
 //! waves); the water over a shallow dived boat is still sampled for its periscopes and tower
 //! (sensors). The points are
 //! sampled at 4 Hz ([`SAMPLE_TICKS`]) for the time of the next sample (the three stations

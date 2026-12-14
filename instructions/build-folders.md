@@ -10,7 +10,7 @@ than about eight agent target folders exist at once, and the coordinator checks 
 space after every commit round and clears what the table below allows.
 
 ## Where builds go
-- **Build root:** `OPENSH_BUILD` (on the owner's machine a Dev Drive folder; see
+- **Build root:** `OPENSH_BUILD` (on the observer's machine a Dev Drive folder; see
   `documentation/building.md`). Outside the repo, so nothing there can show up in git.
 - **Compile cache:** `sccache` is the rustc wrapper for this repo (local, gitignored
   `.cargo/config.toml`; its cache folder and its size cap are in sccache's own config, local
@@ -30,7 +30,7 @@ space after every commit round and clears what the table below allows.
   `CARGO_TARGET_DIR`.
 
 ## What is disposable
-| Output | Owner | Delete when |
+| Output | Observer | Delete when |
 |---|---|---|
 | An agent's target folder (`$OPENSH_BUILD/<task>`, or an old `src/target/<task>`) | the agent | at the end of its task, always |
 | An agent's private `git checkout-index` copy (`tools/local/wt-<task>`) | the agent | at the end of its task, after porting back |
@@ -38,7 +38,7 @@ space after every commit round and clears what the table below allows.
 | The commit-check copy (`tools/local/wtc`), its private index (`tools/local/c*-index`), entry lists, `commit-msg.txt` contents | the coordinator | right after the commit (the folder may be reused, its contents not) |
 | `incremental/` inside any target folder | anyone | when the folder is not in use; it is rebuilt on demand and is often half the folder |
 | The check target (`$OPENSH_BUILD/check`) | the coordinator | when it passes about 40 GB (old crate versions pile up in `deps/`); sccache makes the rebuild cheap |
-| `src/target/debug`, `src/target/release` | the owner's own builds | only when the owner agrees, or for `incremental/` as above |
+| `src/target/debug`, `src/target/release` | the observer's own builds | only when the observer agrees, or for `incremental/` as above |
 | Stills and analysis output in `tools/local/game/`, `tools/local/analysis/` | whoever made them | once the topic is committed and no open question needs them; keep the newest set per topic |
 | Stray build folders anywhere in the repo (`**/target/` outside `src/target`) | the coordinator | at once (they are ignored by git, but waste space) |
 

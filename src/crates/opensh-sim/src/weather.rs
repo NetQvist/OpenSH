@@ -9,7 +9,7 @@
 //!   and friends; the manual: "how far clouds may drift from the start"), in a campaign
 //!   patrol the items wander freely, pulled towards a regional, seasonal mean
 //!   ([`Climate`], *guesses* from history). The packs' limits on fog and storms
-//!   (`Tuning::bad_weather`, the pack's `hsie.ini` (data) `Val22`/`Val23`) cut a run of fog or
+//!   (`Tuning::bad_weather`, the packs' patch settings file (data) `Val22`/`Val23`) cut a run of fog or
 //!   storm intervals short, and their weather timer starts at a random point of the first
 //!   interval.
 //! - **Conditions** ([`Conditions`]: fog visibility, cloud cover, deck, rain, wind, and the
@@ -1059,7 +1059,7 @@ pub fn wind_at(state: &SimState, p: glam::DVec3) -> Option<f64> {
 
 /// The wind over the sea now (m/s): the weather's own wind, else the modelled sea's, else
 /// `None`, here (at the player). Deck work is gated on the wind at the boat
-/// (`guns::manning`, [`wind_at`]; `StormConditions`, the owner, 2026-12-13).
+/// (`guns::manning`, [`wind_at`]; `StormConditions`, the observer, 2026-12-13).
 pub fn wind_speed(state: &SimState) -> Option<f64> {
     state
         .weather

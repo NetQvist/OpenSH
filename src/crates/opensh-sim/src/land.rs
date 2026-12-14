@@ -1,6 +1,6 @@
 //! Land defences (`documentation/simulation/land-defences.md`, "Land defences"): coastal batteries, flak
 //! sites and searchlights of the campaign's land layer, standing at fixed places and
-//! opening fire on a surfaced enemy boat in range (the owner, 2026-12-13: "harbours and
+//! opening fire on a surfaced enemy boat in range (the observer, 2026-12-13: "harbours and
 //! coasts have shore batteries and flak that open up on a surfaced boat in range";
 //! `notes/observed/career/campaign-world.md`).
 //!
@@ -27,7 +27,7 @@
 //!   visibility; in the dark (daylight below the visual model's
 //!   [`crate::sensors::SILHOUETTE_NIGHT_LIGHT`]) only a hull's silhouette out to
 //!   [`crate::sensors::SILHOUETTE_NIGHT_RANGE`] (the visual model's night rule, fitted to an
-//!   observation). A searchlight does not help them see (the owner, 2026-12-13): it comes on
+//!   observation). A searchlight does not help them see (the observer, 2026-12-13): it comes on
 //!   once a boat is spotted ([`crate::searchlight`]).
 //! - **Height**: the guns stand on the ground under the site (the world relief through the
 //!   simulation's sea-floor source); without one, [`SITE_HEIGHT_M`].
@@ -84,7 +84,7 @@ pub enum SiteKind {
     /// Coastal guns (surface guns).
     #[default]
     Battery,
-    /// Anti-aircraft guns only; they fire on a surfaced boat too (the owner, 2026-12-13).
+    /// Anti-aircraft guns only; they fire on a surfaced boat too (the observer, 2026-12-13).
     Flak,
     /// A searchlight: lights a boat at night for the guns of its side.
     Searchlight,
@@ -707,7 +707,7 @@ fn fire(
     let half_width = 0.5 * (along_sin * length + along_cos * beam);
     let half_depth = 0.5 * (along_cos * length + along_sin * beam) + FALL_BAND_M;
     // The volley's aim point: a random point of what the boat shows above the water (the
-    // owner, 2026-12-13, as for ships' guns), the rounds scattered round it.
+    // observer, 2026-12-13, as for ships' guns), the rounds scattered round it.
     let tower_height = match &state.class_of(t).params {
         crate::state::ClassParams::Submarine(p) => p.tower_height(),
         _ => crate::physics::params::TOWER_HEIGHT,
@@ -985,7 +985,7 @@ mod tests {
 
     #[test]
     fn a_searchlight_does_not_let_the_battery_see_at_night() {
-        // The owner, 2026-12-13: the light comes on after the spotting, it does not help.
+        // The observer, 2026-12-13: the light comes on after the spotting, it does not help.
         let mut state = scene(3500.0, 0.0, Side::Allies);
         let light = site_of(&spec("CDSearchLight", Side::Allies, 1500.0), &[]).unwrap();
         state.land.sites.push(light);

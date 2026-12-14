@@ -118,26 +118,24 @@ fn equipment_and_refusals_speak_the_data_lines() {
     );
 }
 
-/// An item back in service reads as its voice line says (observed: "Port Diesel Engine
-/// ready, sir!", "Fuel Tank intact, sir!", "Hydrophone repaired, sir!").
+/// An item back in service reads as its voice line says (observed: a diesel engine ready,
+/// a fuel tank intact, the hydrophone repaired).
 #[test]
 fn repaired_lines_follow_the_voice_word() {
-    let m = Messages::default();
+    let m = Messages::from_table(opensh_formats::menu::StringTable::parse(
+        b"[STRINGS]\n707=%s fixed\n708=%s good\n709=%s whole\n459=Item\n461=Item\n455=Item\n480=Item\n",
+    ));
     let text = |slot| Report::EquipmentRepaired(slot).text(&m);
-    assert_eq!(text(10), "CE: Equipment ready, sir!");
-    assert_eq!(text(8), "CE: Equipment intact, sir!");
-    assert_eq!(text(4), "SO: Equipment repaired, sir!");
-    assert_eq!(text(29), "CE: Equipment repaired, sir!");
-    assert!(
-        Report::CompartmentRepaired(2)
-            .text(&m)
-            .ends_with(" repaired, sir!")
-    );
+    assert_eq!(text(10), "CE: Item good");
+    assert_eq!(text(8), "CE: Item whole");
+    assert_eq!(text(4), "SO: Item fixed");
+    assert_eq!(text(29), "CE: Item fixed");
+    assert!(Report::CompartmentRepaired(2).text(&m).ends_with(" fixed"));
 }
 
 #[test]
 fn text_and_voice_name_the_same_officer() {
-    let m = Messages::default();
+    let m = Messages::showing_ids();
     for r in Report::samples() {
         let text = r.text(&m);
         assert!(!text.is_empty() && !text.ends_with(' '), "{r:?}");
@@ -153,11 +151,14 @@ fn text_and_voice_name_the_same_officer() {
             (Some(_), None) => {}
         }
     }
-    assert_eq!(
-        Report::Rudder(-15).text(&m),
-        "CE: Rudder 15 degrees to port!"
-    );
-    assert_eq!(Report::Rudder(-40).text(&m), "CE: Hard to port");
+    let m = Messages::from_table(opensh_formats::menu::StringTable::parse(
+        b"[STRINGS]\n4400=rudder %s left\n1026=hard left\n4420=battery %d%%\n\
+          4418=fuel %d%%\n113=reach:\n811=plane %s, %s\n802=mid\n",
+    ));
+    assert_eq!(Report::Rudder(-15).text(&m), "CE: rudder 15 left");
+    assert_eq!(Report::Rudder(-40).text(&m), "CE: hard left");
+    // OpenSH's own line (no set has one).
+    let own = |id| m.text(id).to_string();
     assert_eq!(
         Report::PeriscopeStopped {
             scope: Scope::Attack,
@@ -165,19 +166,22 @@ fn text_and_voice_name_the_same_officer() {
             refused: true,
         }
         .text(&m),
-        "WO: Cannot raise the attack periscope, we are too fast, sir! Slow to 7.5 knots or less."
+        format!(
+            "WO: {}",
+            crate::messages::fill(
+                &own(crate::messages::own::PERISCOPE_REFUSED),
+                &[&own(crate::messages::own::PERISCOPE_NAMES), "7.5"]
+            )
+        )
     );
-    assert_eq!(
-        Report::BatteryLow(20).text(&m),
-        "CE: Battery down to 20%, sir!"
-    );
+    assert_eq!(Report::BatteryLow(20).text(&m), "CE: battery 20%");
     assert_eq!(
         Report::Fuel {
             percent: 50,
             range_nm: Some(3250)
         }
         .text(&m),
-        "CE: Diesel fuel reserve down to 50%, sir! Range: 3250 nm"
+        "CE: fuel 50% reach: 3250 nm"
     );
     assert_eq!(
         Report::Spotted {
@@ -186,7 +190,7 @@ fn text_and_voice_name_the_same_officer() {
             range: RangeClass::Medium
         }
         .text(&m),
-        "WO: Aircraft spotted, sir! Bearing 005! Medium range!"
+        "WO: plane 005, mid"
     );
 }
 

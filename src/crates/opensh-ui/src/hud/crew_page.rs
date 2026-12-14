@@ -144,7 +144,7 @@ impl Hud {
     }
 
     /// A compartment title under the pointer lights up (the check box's highlighted
-    /// colour, orange) and the panel below shows its description (the owner, 2026-12-13,
+    /// colour, orange) and the panel below shows its description (the observer, 2026-12-13,
     /// screenshots); the panel keeps the last one *(guess)*.
     pub(super) fn crew_title_hover(&mut self, ui: &Ui, x: f32, y: f32) -> Option<ItemId> {
         let (k, id) = self.crew_title_at(ui, x, y)?;

@@ -34,7 +34,7 @@ simulation steps per frame), terrain/model streaming, and a modern renderer (000
   so sensor queries scale with nearby units, not all units.
 
 ## Time compression (must stay correct far beyond ×1024)
-The original has problems at time compression above ×1024 (the owner's own play of the original,
+The original has problems at time compression above ×1024 (the observer's own play of the original,
 2026-12-11, `notes/observed/handling/time-compression.md`). OpenSH must behave the same at any compression as at
 ×1:
 - **Bounded physics step:** compression never enlarges the integration step; it only runs

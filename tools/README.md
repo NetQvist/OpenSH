@@ -12,7 +12,7 @@ Scripts and helpers for developing OpenSH. Every tool is listed here. Rules: `in
 | `local/` | **Gitignored.** Local-only files: analysis work folders and the agents' common briefs (`analysis/`), the analysis venv (`venv/`), observation frames (`observations/`), clean copies and the shared check target (`wt*`). |
 
 ## Setup after cloning
-1. Get the value of `OPENSH_FORBIDDEN_NAMES` from the project owner and set it
+1. Get the value of `OPENSH_FORBIDDEN_NAMES` from the project observer and set it
    (`setx` on Windows); the name checker needs it.
 2. Python 3 on PATH. Set `OPENSH_GAME` if an original install is available.
 

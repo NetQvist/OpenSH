@@ -263,7 +263,7 @@ impl Game {
     /// Keys the ship and free cameras keep for themselves.
     fn camera_key(&mut self, code: KeyCode, _: &mut Option<&mut GameAudio>) -> Option<GameSignal> {
         // The ship camera takes Home and End (away / closer) and ignores the keys the
-        // original does nothing with there (the owner, 2026-12-13).
+        // original does nothing with there (the observer, 2026-12-13).
         if self.view.mode == ViewMode::Ship
             && !self.map.is_open()
             && !self.input.shift
@@ -414,7 +414,7 @@ impl Game {
                 self.scene.interiors.cycle_zoom();
             }
             KeyCode::Tab => self.view.cycle_zoom(),
-            // F12 then `,`: the ship camera, fixed on the boat (the owner, 2026-12-13).
+            // F12 then `,`: the ship camera, fixed on the boat (the observer, 2026-12-13).
             KeyCode::Comma if self.view.mode == ViewMode::Free => self.view.enter_ship(),
             // "No external view": the cameras stay on the boat (`enter_free_camera`).
             KeyCode::Comma | KeyCode::Period if self.external_view_restricted() => {}

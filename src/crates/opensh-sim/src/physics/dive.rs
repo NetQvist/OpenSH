@@ -4,7 +4,7 @@
 //! depth, the main ballast flooding faster as the tanks go deeper, and the diesels' change
 //! to the motors once the boat is under.
 //!
-//! The order of events follows the owner's account of the original (the owner,
+//! The order of events follows the observer's account of the original (the observer,
 //! 2026-12-13, `notes/observed/handling/dive-sequence.md`): a periscope-depth order from the surface
 //! opens the vents and floods the dive tank at once, the stern planes swing to full dive at
 //! about 3°/s, the bow planes (folded flat against the hull surfaced) unfold at about 10°/s
@@ -13,7 +13,7 @@
 //! ease off and the dive tank is pumped back to half. From deeper, the order brings her up
 //! on the planes and by emptying the dive tank, the main ballast not blown. The data has no
 //! plane rate, plane stop, unfolding time or dive-tank value (`notes/formats/sim/README.md`: the
-//! planes' `drag` and `prop_fact` only): those are the owner's figures.
+//! planes' `drag` and `prop_fact` only): those are the observer's figures.
 
 use std::f64::consts::PI;
 
@@ -21,11 +21,11 @@ use super::KNOT;
 
 const DEG: f64 = PI / 180.0;
 
-/// Rate of the stern planes (rad/s, 3°/s). The owner, 2026-12-13: "about 3°/s, about 10 s
+/// Rate of the stern planes (rad/s, 3°/s). The observer, 2026-12-13: "about 3°/s, about 10 s
 /// to their 30° stop" ([`super::MAX_PLANE_ANGLE`]).
 pub const STERN_PLANE_RATE: f64 = 3.0 * DEG;
-/// Rate of the bow planes once rigged out (rad/s). *Tuning* (the owner gives only their
-/// unfolding rate, about 10°/s): 6°/s lets the planes reverse a 1.2 m/s dive as the owner's
+/// Rate of the bow planes once rigged out (rad/s). *Tuning* (the observer gives only their
+/// unfolding rate, about 10°/s): 6°/s lets the planes reverse a 1.2 m/s dive as the observer's
 /// "maintain depth" runs show (`notes/observed/handling/handling-response.md`: 17 m past 42 m) with the observed
 /// dead time of a dive from periscope depth (`notes/observed/handling/diving.md`); with 3°/s the two need dead
 /// times 2 s apart (2026-12-13).
@@ -52,7 +52,7 @@ pub fn plane_drag_speed(v: f64, deflection: f64) -> f64 {
     squared.max(v * (1.0 - k * (1.0 - PLANE_DRAG_FLOOR)))
 }
 /// Time to rig the bow planes out from flat against the hull, or to fold them (s). The
-/// owner, 2026-12-13: they unfold at about 10°/s and "take about 8 s to come into play".
+/// observer, 2026-12-13: they unfold at about 10°/s and "take about 8 s to come into play".
 pub const BOW_UNFOLD_TIME: f64 = 8.0;
 /// The bow planes fold only once within this angle of level (rad). *Guess.*
 pub const BOW_FOLD_ANGLE: f64 = 1.0 * DEG;
@@ -63,15 +63,15 @@ pub const BOW_FOLD_ANGLE: f64 = 1.0 * DEG;
 /// game (2026-12-12, `notes/observed/handling/diving.md`): a VIIC stopped, ahead standard
 /// and dive 3 s later makes 1, 7, 10, 10 kn at 0, 5, 10, 16 s, then 9, 9, 8, 9, 7, 6, 5;
 /// crash dives from flank hold the start speed for about 10 s (a IXC 18, 18, 17 kn at 0,
-/// 5, 10 s), then lose it at about a knot every 3-5 s. Replaces the owner's account of
+/// 5, 10 s), then lose it at about a knot every 3-5 s. Replaces the observer's account of
 /// 2026-12-13 ("diesels stop about 5 s after she is fully submerged", engine sound): with
-/// it a VIIC gathered 13 kn in the dive and reached the bottom 20 s early. The owner's
+/// it a VIIC gathered 13 kn in the dive and reached the bottom 20 s early. The observer's
 /// account of 2026-12-14 (about 13 s after she passes her surfaced depth) gives 12-13 kn
 /// at ahead standard where the record shows 9-10: the record is followed
 /// (`notes/observed/handling/dive-sequence.md`).
 pub const DIESEL_CHANGEOVER: f64 = 10.0;
 /// Surfacing, the diesels take over again this long after the hull is up (s); the motors
-/// drive until then. The owner, 2026-12-13 (engine sound): "only once she's fully up,
+/// drive until then. The observer, 2026-12-13 (engine sound): "only once she's fully up,
 /// about 8 s after the hull clears".
 pub const DIESEL_RESTART: f64 = 8.0;
 /// A freshly surfaced boat that settles back below the surfaced depth by less than this
@@ -80,12 +80,12 @@ pub const DIESEL_RESTART: f64 = 8.0;
 pub const RESTART_DIP: f64 = 1.0;
 /// The dive tank's trim level: half full the boat is neutral; full she is heavy by the
 /// tank's weight ([`super::vertical::Vertical::negative_weight`]), empty light by as much.
-/// The owner, 2026-12-13: the dive tank "floods fully to push her down", at the depth "is
+/// The observer, 2026-12-13: the dive tank "floods fully to push her down", at the depth "is
 /// pumped back to half to stop the sinking", and from deeper the boat comes up "by
 /// emptying the dive tank".
 pub const DIVE_TANK_TRIM: f64 = 0.5;
 /// The dive tank's fill while the boat descends under water with planes that give
-/// nothing ([`descent_fill`]; the owner, 2026-12-14, `notes/observed/handling/dive-sequence.md`,
+/// nothing ([`descent_fill`]; the observer, 2026-12-14, `notes/observed/handling/dive-sequence.md`,
 /// "Tanks and planes in a dive": below periscope depth part of the descent is "the small
 /// extra weight of the diving tank, flooded while descending and trimmed back when
 /// levelling"; slow, "she goes down mostly on the tanks' weight"; stopped, "she sinks only
@@ -99,7 +99,7 @@ pub const DIVE_TANK_DESCENT: f64 = 0.531;
 pub const DIVE_TANK_BAND: f64 = 3.0;
 /// The chief brings the dive tank back to its trim this long before the boat reaches the
 /// ordered depth at her present vertical speed (s): the tank's own time to half plus the
-/// boat's vertical lag. *Tuning* (overshoot about 1 m stopped: the owner, 2026-12-13,
+/// boat's vertical lag. *Tuning* (overshoot about 1 m stopped: the observer, 2026-12-13,
 /// "expect about 1 m overshoot past the depth and settle back").
 pub const DIVE_TANK_LEAD: f64 = 12.0;
 /// An ordinary dive floods the main tanks at this share of a crash dive's rate (the vents
@@ -111,10 +111,10 @@ pub const DIVE_TANK_LEAD: f64 = 12.0;
 /// [`super::vertical::FLOOD_TIME`] (2026-12-14; was 0.3 of 4.29 s, 15 % slower).
 pub const ORDINARY_FLOOD_SHARE: f64 = 0.635;
 /// Share of the main tanks' full flooding rate with the boat just surfaced (the tanks just
-/// under water). The owner, 2026-12-13: about 1/3.
+/// under water). The observer, 2026-12-13: about 1/3.
 pub const FLOOD_SHARE_SURFACED: f64 = 1.0 / 3.0;
 /// Depth scale of the flooding share's approach to the full rate (m, keel below its
-/// surfaced draught). Through the owner's estimates (2026-12-13) on a VIIC (draught 4.5 m):
+/// surfaced draught). Through the observer's estimates (2026-12-13) on a VIIC (draught 4.5 m):
 /// about 1/2 at periscope depth (12 m keel, 7.5 m below the draught) and 3/4 by 30 m keel
 /// (25.5 m below): `1 − (2/3)·e^(−d/26 m)` meets both to 0.01.
 pub const FLOOD_SHARE_DEPTH: f64 = 26.0;
@@ -122,7 +122,7 @@ pub const FLOOD_SHARE_DEPTH: f64 = 26.0;
 /// Share of the main tanks' full flooding rate (`1 / flood_time`) with the keel `depth`
 /// metres below its surfaced draught: `1 − (1 − s₀)·e^(−d/d₀)`, `s₀` =
 /// [`FLOOD_SHARE_SURFACED`], `d₀` = [`FLOOD_SHARE_DEPTH`]; 1/3 surfaced, 1/2 at periscope
-/// depth, 3/4 by 30 m, approaching full deeper (the owner, 2026-12-13: "the tanks fill
+/// depth, 3/4 by 30 m, approaching full deeper (the observer, 2026-12-13: "the tanks fill
 /// slowly near the surface, faster as she goes down"; ordinary and crash dives alike).
 pub fn flood_share(depth: f64) -> f64 {
     1.0 - (1.0 - FLOOD_SHARE_SURFACED) * (-depth.max(0.0) / FLOOD_SHARE_DEPTH).exp()
@@ -136,7 +136,7 @@ pub fn dive_tank_weight(fill: f64, weight: f64) -> f64 {
 
 /// A depth order given while the tower top is still out of the water (a dive from the
 /// surface under way) reaches the planes after this share of
-/// [`super::orders::PLANES_DELAY`]; on the surface at once. *Tuning* to the owner's runs of
+/// [`super::orders::PLANES_DELAY`]; on the surface at once. *Tuning* to the observer's runs of
 /// 2026-12-12 (`notes/observed/handling/handling-response.md`): maintain depth pressed at 10 m in a
 /// dive from the surface at flank, deepest about 9 m further after about 20 s.
 pub const TOWER_OUT_DELAY_SHARE: f64 = 0.5;
@@ -152,7 +152,7 @@ pub const PATH_TAU: f64 = 1.5;
 /// between the trim and full, coming up between empty and the trim, by the depth still to
 /// go [`DIVE_TANK_LEAD`] seconds ahead (`error + w·lead`): full (or empty) more than
 /// [`DIVE_TANK_BAND`] from the depth, back to the trim as she reaches it. The tank never
-/// brakes past the trim (the owner, 2026-12-13: flooded fully to go down, pumped back to
+/// brakes past the trim (the observer, 2026-12-13: flooded fully to go down, pumped back to
 /// half at the depth; emptied to come up).
 pub fn dive_tank_target(error: f64, w: f64) -> f64 {
     let ahead = error + w * DIVE_TANK_LEAD;
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn flooding_quickens_as_she_settles() {
-        // The owner's estimates on a VIIC (draught 4.5 m): surfaced, periscope depth (12 m),
+        // The observer's estimates on a VIIC (draught 4.5 m): surfaced, periscope depth (12 m),
         // 30 m, deeper.
         assert!((flood_share(0.0) - 1.0 / 3.0).abs() < 1e-12);
         assert!((flood_share(7.5) - 0.5).abs() < 0.01);

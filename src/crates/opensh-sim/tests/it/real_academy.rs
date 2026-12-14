@@ -107,7 +107,7 @@ fn real_academy_convoy_course_units_present() {
     assert_eq!(state.units[boat.index()].side, opensh_sim::Side::Axis);
 }
 
-/// The owner's report: the boat surfaced at speed in plain view of the escorts by day,
+/// The observer's report: the boat surfaced at speed in plain view of the escorts by day,
 /// calm sea; they must sight it, hunt it, shoot and close.
 #[test]
 #[ignore]
@@ -375,7 +375,7 @@ fn boat_noticed(state: &SimState, boat: UnitId, esc: &[UnitId]) -> (bool, bool) 
     (pinging, held)
 }
 
-/// The owner's report (2026-12-13): at the start of the course the escorts ping the boat at
+/// The observer's report (2026-12-13): at the start of the course the escorts ping the boat at
 /// once and it is detected; in the original they do not. The boat starts at periscope
 /// depth 1.2 km off the destroyer, at 3 kn towards the convoy's track. Kept on that course
 /// (the mission's own start) it is neither pinged nor held by any sensor for 2 minutes (it

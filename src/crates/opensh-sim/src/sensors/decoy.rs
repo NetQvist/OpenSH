@@ -4,7 +4,7 @@
 //! was launched at and gives active sonar an echo of its `surface` for its `life_time`.
 //! Its `noise` is 0 in every set: hydrophones do not hear it.
 //!
-//! The doctrine rule (the owner, 2026-12-13: escorts on active sonar are drawn to the
+//! The doctrine rule (the observer, 2026-12-13: escorts on active sonar are drawn to the
 //! cloud for a short while, hydrophone listeners are not fooled for long, and it does
 //! nothing against a ship already right overhead; the numbers are *guesses*): an escort
 //! whose sonar covers a live decoy of the boat it pings takes the decoy for the boat with
@@ -31,13 +31,13 @@ pub const STOP_TIME: f64 = 4.0;
 /// Equipment slot of the decoy launcher (`Basic.cfg`; stern room).
 pub const LAUNCHER_SLOT: u16 = 42;
 /// A fooled escort's sonar follows a decoy at most this long after it first took it (s).
-/// *Guess* (the owner: "a short while").
+/// *Guess* (the observer: "a short while").
 pub const SONAR_LURE_TIME: f64 = 120.0;
 /// Hydrophones take a decoy for the boat only this long after its launch (s), while the
-/// can bubbles hardest. *Guess* (the owner: listeners are not fooled for long; the data's
+/// can bubbles hardest. *Guess* (the observer: listeners are not fooled for long; the data's
 /// `noise` is 0).
 pub const HYDROPHONE_LURE_TIME: f64 = 20.0;
-/// An escort this close to the boat (horizontal m) is not fooled. *Guess* (the owner:
+/// An escort this close to the boat (horizontal m) is not fooled. *Guess* (the observer:
 /// nothing against a ship already right overhead).
 pub const OVERHEAD_RANGE: f64 = 250.0;
 /// A fooled escort's sonar plots the decoy apart from the boat once it has followed the

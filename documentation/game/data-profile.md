@@ -33,8 +33,7 @@ file next to the settings file. From the data set:
   `[REPORTS]`, set at data opening), the living world's switches (`world_rules` →
   `opensh_campaign::world::WorldRules`: `[CAMPAIGN WORLD] InterceptOrders`, `Wolfpacks`,
   `BoatKillReports`, `GroundingFogLevel`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]
-  PackTanker`; `campaign/living-world.md`) and the transfer rule (`transfer_service`,
-  `[CAREER] TransferService`; `campaign/careers.md`) come from the same files
+  PackTanker`; `campaign/living-world.md`) come from the same files
   (keys: ADR 0019; per pack: `notes/content/mods/oae-behaviour.md`, `notes/content/mods/gwx-behaviour.md`). Keys a
   profile lacks keep the stock defaults.
 

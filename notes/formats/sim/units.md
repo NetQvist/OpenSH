@@ -169,7 +169,7 @@ used in `documentation/simulation/README.md`, "Per-boat handling"; per-boat valu
 `notes/content/units/boat-handling.md`):
 - `Rudders.prop_fact` and `Rear_diveplane.prop_fact` hold 0.05 on every submarine that has
   rudder and plane data; `Front_diveplane.prop_fact` is 0 on every boat. Read as the share
-  of a surface's authority left without the propellers' wash (the owner, 2026-12-12: without
+  of a surface's authority left without the propellers' wash (the observer, 2026-12-12: without
   wash the rudder is about 20 times weaker, the stern planes likewise; 1/20 = 0.05). The
   rudder and the stern planes sit behind the screws, the bow planes do not, which matches
   0 on the bow planes; 0 is read as "no wash term" (full authority from the hull's speed).

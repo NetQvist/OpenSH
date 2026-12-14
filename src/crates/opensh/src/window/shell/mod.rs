@@ -235,13 +235,16 @@ impl Shell {
         }
     }
 
-    /// A menu string of the data (`fallback` without the front end or the string).
-    pub(in crate::window) fn menu_string(&self, id: u32, fallback: &str) -> String {
-        self.front
+    /// A menu line of the data over OpenSH's own (`opensh_formats::lines`; rare: save and
+    /// load messages).
+    pub(in crate::window) fn menu_string(&self, id: u32) -> String {
+        let table = self
+            .front
             .as_ref()
-            .and_then(|f| f.ui.strings.get(id))
-            .filter(|s| !s.is_empty())
-            .unwrap_or(fallback)
+            .map(|f| f.ui.strings.clone())
+            .unwrap_or_default();
+        opensh_formats::lines::LineTable::new(table, Default::default())
+            .text(id)
             .to_string()
     }
 
@@ -824,6 +827,7 @@ pub fn run(args: &Args) -> Result<()> {
             renderer.set_wake_foam_frames(&foam)?;
         }
         opensh_app::funnel_smoke::apply(&vfs, &mut renderer);
+        opensh_app::splash::apply(&vfs, &mut renderer);
         drop(render_tag);
         let ready = match ready {
             Some(job) => Some(

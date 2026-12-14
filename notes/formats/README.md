@@ -69,7 +69,7 @@ Per-set details are in each note; the counts above agree with them (recount 2026
 | `mis/README.md` | `.mis` missions and campaign layers: syntax, section keys, campaign semantics. | you load a mission or the campaign layers. |
 | `ini.md` | `.ini` UI layout and rank-badge tables (other than the menu layout). | you read a small `.ini` file. |
 | `menu-ini/README.md` | The menu layout ini and `<lang>_menu.txt` strings: items, widgets, the in-game HUD pages. | you lay out or draw any 2D UI. |
-| `hsie-ini.md` | The OAE/GWX packs' parameter ini. | you handle a mod pack's parameter file. |
+| `patch-settings.md` | The packs' patch settings file (OAE/GWX, ADR 0024). | you handle a mod pack's patch settings. |
 | `music-cfg.md` | `music.cfg` playlists per situation. | you play music. |
 | `txt.md` | `.txt` language strings, help, radio messages, briefs. | you load text other than the menu strings. |
 | `sdl.md` | `.sdl` sound definition table. | you look up a sound by name or its parameters. |

@@ -1,7 +1,9 @@
 # Recognition manual: no buoys in the book
 
-Source: the owner, 2026-12-14, a report on OpenSH with the OAE data (one screenshot of
-OpenSH, not of the original).
+| | |
+|-|-|
+| **Status** | Confirmed (for OpenSH's behaviour reported) |
+| **Provenance** | user observation (2026-12-14): the observer's report on OpenSH with the OAE data (one screenshot of OpenSH, not of the original). |
 
 ## The report
 

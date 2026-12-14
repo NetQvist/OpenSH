@@ -26,7 +26,7 @@ const SECONDS: f64 = 120.0;
 /// The most rounds a mount can fire in `window` seconds by its data: clips of `clip`
 /// rounds `round_interval` apart, a clip's reload between clips, plus one clip (the first
 /// is loaded at the start).
-/// The longest time one ready-use load takes under the rate model (the owner,
+/// The longest time one ready-use load takes under the rate model (the observer,
 /// 2026-12-13, `notes/observed/combat/flak.md`): its rounds `round_interval` apart, the reload, and
 /// the crew's longest pause before each volley of at most `VOLLEY_MAX` rounds (`wait`, the
 /// set's `Max fire wait`, times the green crew's factor).
@@ -315,7 +315,7 @@ fn engage(
     (state.guns.ai, mounts, rounds, held)
 }
 
-/// The owner, 2026-12-13 (`notes/observed/combat/flak.md`): light flak opens fire at
+/// The observer, 2026-12-13 (`notes/observed/combat/flak.md`): light flak opens fire at
 /// `[AI AA guns] Max fire range` (stock 1 km, OAE 2.5 km, GWX 3.5 km) at a surfaced boat as
 /// at aircraft, main guns at `[AI Cannons] Max fire range` (6 / 20 / 31 km); spread 5° and
 /// the longest pause between flak bursts 7 / 4 / 6 s. Per set: the block as read, and the
@@ -426,7 +426,7 @@ fn real_gunfire_open_fire_distances() {
     }
 }
 
-/// Ships' searchlights (`opensh_sim::searchlight`; the owner, 2026-12-13): the `L` mounts of
+/// Ships' searchlights (`opensh_sim::searchlight`; the observer, 2026-12-13): the `L` mounts of
 /// every ship class's `.eqp` are counted, and the first escort with one is set at night
 /// 1500 m from the surfaced boat: once her lookouts hold the boat the light burns on her,
 /// and by day it stays dark.

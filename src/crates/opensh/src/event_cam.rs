@@ -39,8 +39,27 @@ pub const HUD_PAGE: &str = "Page layout";
 /// the observed icon of a steam torpedo is its first row (silvery body, blue-green
 /// warhead; opaque part 119x9 texels at (6, 5) of the row).
 pub const ICON: &str = "data/Menu/Gui/Layout/tmstor00.tga";
-/// Height of one sprite row as a fraction of the sheet (the layout's crops).
+/// Height of one sprite row as a fraction of the sheet, for a layout without cropped
+/// items on the sheet (stock's crops; [`icon_row`] reads the layout's).
 pub const ICON_ROW: f32 = 0.074_218_8;
+
+/// Height of one sprite row of [`ICON`] as a fraction of the sheet: the crop height of the
+/// layout's first item material on the sheet (`Crop n=0,<v>,-1,<h>`).
+pub fn icon_row(layout: &opensh_formats::menu::MenuLayout) -> f32 {
+    let sheet = |p: &str| {
+        p.replace('\\', "/")
+            .to_ascii_lowercase()
+            .ends_with("gui/layout/tmstor00.tga")
+    };
+    layout
+        .items
+        .iter()
+        .flat_map(|i| i.materials.iter().flatten())
+        .filter(|m| sheet(&m.path))
+        .find_map(|m| m.crop.map(|c| c[3]))
+        .filter(|h| *h > 0.0 && *h <= 1.0)
+        .unwrap_or(ICON_ROW)
+}
 /// The row of a steam torpedo (observed) and of an electric one (*guess*: the yellowish
 /// row, the weapons screen's colour for the electric type; its icon was not observed).
 pub const ICON_ROWS: (u32, u32) = (0, 2);
@@ -664,7 +683,8 @@ pub fn icons(ui: &mut Ui, steam: &[bool], height: u32) -> Vec<DrawCmd> {
         return Vec::new();
     };
     let s = height as f32 / 768.0;
-    let row_h = (ICON_ROW * th).round();
+    let icon_row = icon_row(&ui.tree.layout);
+    let row_h = (icon_row * th).round();
     steam
         .iter()
         .enumerate()
@@ -672,7 +692,7 @@ pub fn icons(ui: &mut Ui, steam: &[bool], height: u32) -> Vec<DrawCmd> {
             let row = if steam { ICON_ROWS.0 } else { ICON_ROWS.1 };
             DrawCmd::Image {
                 texture,
-                src: Rect::new(0.0, (ICON_ROW * th * row as f32).round(), tw, row_h),
+                src: Rect::new(0.0, (icon_row * th * row as f32).round(), tw, row_h),
                 dst: Rect::new(
                     ICON_AT.0 * s,
                     (ICON_AT.1 + ICON_STEP * i as f32) * s,

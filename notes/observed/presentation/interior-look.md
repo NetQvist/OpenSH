@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Observed values Confirmed for these three views; the shading model behind them Likely (fitted, see below) |
-| **Provenance** | Observed by an agent playing the original stock game (2026-12-13), from the owner's screenshots (1920×1440, stock install, type VIIC command room, day, the room's main eye turned three ways): `tools/local/observations/2026-12-13/interior-look/` (21:02:09, 21:02:13, 21:02:15; local only). Measured with throw-away Python (mean colour, saturation, luminance percentiles of the 3D part above the HUD; region means) against OpenSH renders from the same views. Data values from `notes/formats/interior.md`. |
+| **Provenance** | Observed by an agent playing the original stock game (2026-12-13), from the observer's screenshots (1920×1440, stock install, type VIIC command room, day, the room's main eye turned three ways): `tools/local/observations/2026-12-13/interior-look/` (21:02:09, 21:02:13, 21:02:15; local only). Measured with throw-away Python (mean colour, saturation, luminance percentiles of the 3D part above the HUD; region means) against OpenSH renders from the same views. Data values from `notes/formats/interior.md`. |
 
 ## Views
 | Shot | What | OpenSH view matching it (zoom 1) |
@@ -12,12 +12,12 @@
 | 21:02:13 | the officer before the telegraph and gauge wall | camera 3, yaw ≈ +52° |
 | 21:02:15 | chart table with two men, torpedo-computer dials, the brass clock | camera 3, yaw ≈ 168°, pitch −4° |
 
-The shots are unzoomed (the owner, 2026-12-13: they did not zoom). With `AngularAngle` 75°
+The shots are unzoomed (the observer, 2026-12-13: they did not zoom). With `AngularAngle` 75°
 read as the horizontal field at 4:3 they needed zoom 0.78 to match; read as the **vertical**
 field (91° across at 4:3) they match at zoom 1 (gauge sizes and room edges agree within about
 10 %), so the field of view is the vertical 75° (Likely).
 
-## Camera and zoom (the owner, 2026-12-13)
+## Camera and zoom (the observer, 2026-12-13)
 - The command room (F2) is a fixed spot: no walking about. The mouse turns the head from
   where one stands.
 - The mouse wheel narrows and widens the view without moving: in to read gauges across the
@@ -34,7 +34,7 @@ field (91° across at 4:3) they match at zoom 1 (gauge sizes and room edges agre
   limits are OpenSH's choice (1 to 3×).
 
 ## Free camera
-- The owner (2026-12-13): the free camera inside the boat (Shift+F2) moves with the keyboard
+- The observer (2026-12-13): the free camera inside the boat (Shift+F2) moves with the keyboard
   around the inside of the boat, and the wheel zooms there too.
 - Its first frame (observed by an agent playing the original stock game, 2026-12-12, by day
   and by night): titled "COMMAND ROOM", from further aft than F2, looking forward: the

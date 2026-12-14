@@ -56,7 +56,7 @@ pub struct DepthChargeParams {
     /// Radius of effect (m; `explosion_range`).
     pub explosion_range: f64,
     /// Push of the blast (`explosion_impulse`; the torpedo warhead is 2000 on the same
-    /// scale): only the jolt it gives a boat nearby, never damage (the owner, 2026-12-12).
+    /// scale): only the jolt it gives a boat nearby, never damage (the observer, 2026-12-12).
     pub impulse: f64,
     /// Damage record (`AmmoDamageInfo` of the library's damage-zone file: effect
     /// `MinEF`..`MaxEF`, full-effect radius `MinRadius`, outer radius `MaxRadius`); the

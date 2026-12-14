@@ -73,7 +73,7 @@ const WAVES_MAX_LOSS: f64 = 0.5;
 const WAVES_MASK_LOSS: f64 = 0.6;
 
 /// Merchant lookouts' range against a periscope, as a share of a warship's. *Guess*, from the
-/// owner's rule of thumb (2026-12-12, from play; not data): merchant lookouts are much less
+/// observer's rule of thumb (2026-12-12, from play; not data): merchant lookouts are much less
 /// sharp than escorts'.
 pub const MERCHANT_PERISCOPE_LOOKOUT: f64 = 0.5;
 
@@ -93,7 +93,7 @@ pub const PROGRESS_FADE: f64 = 60.0;
 /// Type VIIC coming at 9–10 kn at about 2.3 km within a minute (and the boat's watch
 /// reported the ships at long range), which the stock light factors give only at this
 /// light (at 0 the boat was sighted after about 6 min at 1.3 km). Periscope heads keep the
-/// full darkness (the owner's rule of thumb: night shrinks periscope sightings a great
+/// full darkness (the observer's rule of thumb: night shrinks periscope sightings a great
 /// deal). The light holds only out to [`SILHOUETTE_NIGHT_RANGE`]: beyond it a dark hull is
 /// seen by the night's own light, and a burning or lit ship farther. Open: overcast or
 /// moonlit nights (`daylight` gives their light; not observed).
@@ -101,7 +101,7 @@ pub const SILHOUETTE_NIGHT_LIGHT: f64 = 0.7;
 /// How far (m) a dark hull's silhouette against the night horizon carries
 /// ([`SILHOUETTE_NIGHT_LIGHT`]). *Fit* to the same observation (destroyers sighted the boat at
 /// about 2.3 km within a minute; at 3 km the detection time is about 40 s at 2.3–2.5 km)
-/// and the owner's rule of thumb that night shrinks sightings a great deal: without the
+/// and the observer's rule of thumb that night shrinks sightings a great deal: without the
 /// cap the floor let a dark tanker be seen from 13 km.
 pub const SILHOUETTE_NIGHT_RANGE: f64 = 3000.0;
 

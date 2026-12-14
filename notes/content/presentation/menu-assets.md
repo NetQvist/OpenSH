@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| **Status** | Likely (file inventory, dimensions, page list and counts are Confirmed from bytes; the purpose of a screen is inferred from names, referenced pages and `notes/observed/*`: the owner's screenshots of the original, 2026-12-11) |
+| **Status** | Likely (file inventory, dimensions, page list and counts are Confirmed from bytes; the purpose of a screen is inferred from names, referenced pages and `notes/observed/*`: the observer's screenshots of the original, 2026-12-11) |
 | **Provenance** | Directory walk of `data/Menu`, `data/Movies` in `assets/{stock,oae,gwx}`; TGA headers read for every image; the page list and item counts from `menu_1024_768.ini` (all three sets); string-table id counts; small config files read directly. No screenshots were needed for the inventory; screens are cross-checked with `notes/observed/ui/front-end-menus.md`, `notes/observed/career/career-menus.md`, `notes/observed/ui/loading-screens.md`, `notes/observed/ui/museum.md`, `notes/observed/ui/hud.md`. 2026-12-11. |
 | **Files** | `data/Menu`: stock 403 files (134 MB), OAE 652 (297 MB), GWX 611 (197 MB). `data/Movies`: stock 3 / OAE 2 / GWX 3. |
 

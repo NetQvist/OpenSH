@@ -109,7 +109,7 @@ an agent playing the original stock game; counted from the image (2026-12-13).
 (their bars at zero size): the engine sizes them per boat, as the layout's largest
 arrangement suggested (Interpretation above).
 
-## The owner's answers (the owner, 2026-12-13)
+## The observer's answers (the observer, 2026-12-13)
 - **Gun crews:** each station's efficiency has a "None" state (no crew or too few). The
   first estimate (two men for the deck gun) is superseded by the officer's bonus below.
 - **Damage-control team:** the Type VIIC screenshot above is the reference: a leader seat
@@ -118,10 +118,10 @@ arrangement suggested (Interpretation above).
   (string 400) as a confirmation; submerged it refuses "Cannot bury crew while submerged!"
   (405). Unburied dead keep their places until port.
 
-## The top stations: double click, the officer's bonus (the owner, 2026-12-13)
+## The top stations: double click, the officer's bonus (the observer, 2026-12-13)
 Screenshots of a stock Type VIIC at the surface (keel depth 5 m, 0 kts; our note: about the
 VIIC's surfaced draught, so not evidence that the page mans the deck stations dived), three
-taken seconds apart, the owner double-clicking the top titles:
+taken seconds apart, the observer double-clicking the top titles:
 - Before: the deck casing manned (three: the man with the gun badge and two more), the
   bridge only its officer (star), the flak empty.
 - Double click on "bridge" (the title turns orange under the pointer): the bridge fills
@@ -135,9 +135,9 @@ taken seconds apart, the owner double-clicking the top titles:
   string 190.
 - Bars (measured on the screenshots as a share of the bar): casing full 1.0, empty 0.36;
   bridge with only its officer 0.27, full 1.0; flak empty 0.76, one man 1.0.
-- **The officer's bonus** (the owner, 2026-12-13): the bridge officer (the star seat) gives a
+- **The officer's bonus** (the observer, 2026-12-13): the bridge officer (the star seat) gives a
   bonus to all three top stations, flak, bridge and deck casing; that is why the empty flak
-  shows about three-quarters and the empty casing a stub. **Confirmed in play** (the owner,
+  shows about three-quarters and the empty casing a stub. **Confirmed in play** (the observer,
   2026-12-13): the bridge officer plus one man of the deck gun's own works the gun; the
   officer alone (the flak empty, its bar about three-quarters) does not make the flak
   fireable; a gun needs at least one man at its own places.
@@ -149,7 +149,7 @@ taken seconds apart, the owner double-clicking the top titles:
   (1.0) does not, two do; one sailor passes the flak's 0.5 without him. Which factor makes
   0.84 is not in the data (Unknown).
 
-## Officers off their posts (the owner, 2026-12-13, screenshots)
+## Officers off their posts (the observer, 2026-12-13, screenshots)
 - The CE, NO and WP moved from their command-room posts (CE to the diesel engines, NO to the
   bow quarters, WP to the bow torpedo room: each shown in that box's leader seat); their
   post seats show empty silhouettes.
@@ -163,5 +163,5 @@ taken seconds apart, the owner double-clicking the top titles:
   watch officer on bridge!" (GWX's 4970: "The required station is unmanned!").
 - The log also shows "WE: Gun loading!" (658), "WE: Not enough crew on Forward Deck room,
   sir!" (647 with 645 "Forward Deck"; the casing empty) and "WE: Flak Gun not active, sir!"
-  (655 with 646 "Flak Gun"; the flak empty). **Confirmed in play** (the owner, 2026-12-13):
+  (655 with 646 "Flak Gun"; the flak empty). **Confirmed in play** (the observer, 2026-12-13):
   fire orders to a gun without its crew are refused with these lines and nothing fires.

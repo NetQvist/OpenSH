@@ -1,7 +1,7 @@
 //! Dynamic weather on the real data (`#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX` set together): a campaign patrol's weather changes every weather
 //! interval of the campaign layer and stays within the data's limits (wind at most
-//! 15 m/s, the packs' fog and storm lengths from `hsie.ini`). Run with
+//! 15 m/s, the packs' fog and storm lengths from the patch settings file). Run with
 //! `python tools/test.py area weather -p opensh`.
 
 use opensh::campaign::{PatrolStart, patrol_scenario};

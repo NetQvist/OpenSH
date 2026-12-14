@@ -13,7 +13,7 @@ pub const STATION_HOURS: u32 = 24;
 /// surfaced, after it has been farther than twice the distance (map metres; *ours*).
 pub const BASE_RADIUS_M: f64 = 8_000.0;
 /// The minute of the day (0..1440) patrol `number` leaves the base: a seeded dice roll of
-/// hour and minute, any time of day or night (the owner, 2026-12-12, from play; no other
+/// hour and minute, any time of day or night (the observer, 2026-12-12, from play; no other
 /// rule). Deterministic in the career seed and the patrol number.
 pub fn departure_minute(seed: u64, number: u32) -> i64 {
     use opensh_core::rng::{GOLDEN, splitmix64};
@@ -32,27 +32,9 @@ pub fn hull_of(names: &[String], seed: u64) -> String {
 }
 /// The war ends in May 1945 whatever the start (`notes/manual/career.md`).
 pub const WAR_END: (i32, u32, u32) = (1945, 5, 8);
-/// Torpedo designations by `[TORPEDO_TYPE<n>]` index (the file's section comments).
-pub const TORPEDO_NAMES: [&str; 11] = [
-    "T I (G7a)",
-    "T I FaT I",
-    "T II (G7e)",
-    "T III (G7e)",
-    "T III FaT II",
-    "T IV (G7es)",
-    "T V (G7es)",
-    "T I LuT I",
-    "T III LuT II",
-    "T XI (G7es)",
-    "type 10",
-];
-
-/// The torpedo name of a type index.
-pub fn torpedo_name(t: usize) -> String {
-    TORPEDO_NAMES
-        .get(t)
-        .map_or_else(|| format!("type {t}"), |s| (*s).to_string())
-}
+/// Menu string of the weapons page's card of torpedo type 0: type `t`'s card is this + `t`,
+/// its first line the torpedo's name (`622=T I (G7a)||Propulsion: ...`).
+pub const TORPEDO_CARD_STRING: u32 = 622;
 
 /// Crew counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -103,35 +85,18 @@ pub struct CareerRules {
     pub end_campaign: f64,
     /// `[TIME] NbDaysInBase`.
     pub days_in_base: u32,
-    /// `[TIME] NbPatrolsInFlotilla`: patrols before a transfer is approved.
+    /// `[TIME] NbPatrolsInFlotilla`: patrols in the flotilla after which a transfer may be
+    /// asked (`office`; the observer, 2026-12-14).
     pub patrols_in_flotilla: u32,
-    /// `[TIME] NbMonthsInFlotilla`: months before a transfer is approved.
+    /// `[TIME] NbMonthsInFlotilla`: months in the flotilla after which a transfer may be
+    /// asked, whichever of the two comes first (likewise).
     pub months_in_flotilla: u32,
-    /// Whether `patrols_in_flotilla` / `months_in_flotilla` hold back a transfer (*ours*:
-    /// the reading of those keys; the profile's `[CAREER] TransferService`: off in stock,
-    /// where the owner (2026-12-14) knows no waiting period although its `Basic.cfg` has
-    /// the keys, 3 and 6). Set from the game's profile ([`set_transfer_service`]).
-    pub transfer_service: bool,
     /// `[PLAYER_RENOWN] RankLevel0..`: renown earned for each rank level.
     pub rank_levels: Vec<f64>,
     /// Boat types.
     pub boats: Vec<BoatType>,
     /// Default torpedo loads.
     pub loads: Vec<DefaultLoad>,
-}
-
-/// The running profile's `[CAREER] TransferService` ([`CareerRules::transfer_service`]);
-/// true until the game sets it.
-static TRANSFER_SERVICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-
-/// Sets whether the service keys hold back transfers in the running profile (the game, at
-/// start-up from the profile's `[CAREER] TransferService`).
-pub fn set_transfer_service(on: bool) {
-    TRANSFER_SERVICE.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-fn transfer_service() -> bool {
-    TRANSFER_SERVICE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Default for CareerRules {
@@ -147,7 +112,6 @@ impl Default for CareerRules {
             days_in_base: 28,
             patrols_in_flotilla: 3,
             months_in_flotilla: 6,
-            transfer_service: transfer_service(),
             rank_levels: vec![0.0, 5000.0, 15000.0, 25000.0],
             boats: Vec::new(),
             loads: Vec::new(),

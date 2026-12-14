@@ -176,7 +176,7 @@ Two data sources, no recalled values:
   south of it falls 46 → 44 → 39 → 33 within 2–3 km (25 × 25 samples printed by
   `real_seabed_academy_navigation_start`, opensh). The same course orders periscope depth
   (its zone 2, height −6 to −22 m) over that 46 water and 25 m over bytes 34–36, so the
-  original's floor there is well below sea level; the owner's side-by-side screenshot of the
+  original's floor there is well below sea level; the observer's side-by-side screenshot of the
   original stock game (2026-12-12) shows the floor about 10–20 m under the surfaced boat's
   keel at the start. OpenSH puts the floor under the sea mask a fill depth below the byte's
   own depth (`relief::sea_floor_f`, `SEA_FILL` 15 m plus the tiles' 5 m shelf: 20 m at the

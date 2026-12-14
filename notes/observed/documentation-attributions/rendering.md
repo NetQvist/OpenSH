@@ -2,15 +2,20 @@
 
 Part of [the index](README.md); same conventions.
 
+| | |
+|-|-|
+| **Status** | As the index: the confidence of the note each statement cites |
+| **Provenance** | As the index: user observation (2026-12-11 to 2026-12-13) and observed by an agent playing the original stock game (2026-12-12). |
+
 ## `documentation/rendering/animation.md`
-- The owner's account
+- The observer's account
 
 ## `documentation/rendering/effects/`
 - (2026-12-11)
 - (2026-12-12)
 - (2026-12-13)
 - (2026-12-12,
-- (owner's screenshots of the original;
+- (observer's screenshots of the original;
 - , 2026-12-12
 - , 2026-12-13
 - , 2026-12-11
@@ -19,9 +24,9 @@ Part of [the index](README.md); same conventions.
 - observed in that agent play: faint
 - observed in the same agent play: the foam
 - observed in the same agent play;
-- owner's screenshots), then a pale
+- observer's screenshots), then a pale
 - the bow waves observed in that agent play
-- the owner's screenshots
+- the observer's screenshots
 
 ## `documentation/rendering/frame.md`
 - (2026-12-12)
@@ -43,7 +48,7 @@ Part of [the index](README.md); same conventions.
 - , 2026-12-11
 - , 2026-12-12
 - an agent playing the original stock game
-- the owner's screenshots
+- the observer's screenshots
 
 ## `documentation/rendering/periscope.md`
 - , 2026-12-13
@@ -52,33 +57,33 @@ Part of [the index](README.md); same conventions.
 ## `documentation/rendering/propeller-wash.md`
 - (2026-12-11)
 - , 2026-12-13
-- owner's screenshots of the original);
-- round the stern (seen by the owner).
+- observer's screenshots of the original);
+- round the stern (seen by the observer).
 
 ## `documentation/rendering/sinking.md`
 - (2026-12-12,
-- (owner input, the owner, from play)
+- (observer input, the observer, from play)
 - , 2026-12-12
 - agent playing the original stock game
 
 ## `documentation/rendering/sky.md`
 - , 2026-12-11
-- in the owner's
+- in the observer's
 
 ## `documentation/rendering/terrain.md`
 - , 2026-12-12
 
 ## `documentation/rendering/under-water.md`
 - (2026-12-12)
-- the owner's screenshot
-- the owner's side-by-side screenshot
+- the observer's screenshot
+- the observer's side-by-side screenshot
 
 ## `documentation/rendering/weather.md`
 - (2026-12-11)
 - (2026-12-11,
-- (owner's screenshots, `notes/observed/presentation/storm.md`)
+- (observer's screenshots, `notes/observed/presentation/storm.md`)
 - , 2026-12-11
-- in the owner's storm
-- the owner's screenshots
-- the owner's storm screenshots
+- in the observer's storm
+- the observer's screenshots
+- the observer's storm screenshots
 

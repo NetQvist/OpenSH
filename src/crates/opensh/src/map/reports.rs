@@ -102,49 +102,28 @@ impl MapState {
         let own = self.own;
         let text = match ask {
             NavAsk::MaxRange => match fuel_range.filter(|r| *r > 0.0) {
-                Some(r) => m.line(
-                    id::MAX_RANGE,
-                    "Maximum range at current speed is %.0f km!",
-                    &[&km(r)],
-                ),
-                None => m
-                    .text(
-                        id::NO_MAX_RANGE,
-                        "Maximum range at current speed is not available!",
-                    )
-                    .into(),
+                Some(r) => m.line(id::MAX_RANGE, &[&km(r)]),
+                None => m.text(id::NO_MAX_RANGE).into(),
             },
             NavAsk::RangeToEnd => match own.filter(|_| remaining) {
-                Some(o) => m.line(
-                    id::RANGE_TO_END,
-                    "Range to end is %.0f km!",
-                    &[&km(self.course.distance_to_end(o.pos))],
-                ),
-                None if !remaining => m.text(id::NO_COURSE, "No course plotted, sir!").into(),
-                None => m
-                    .text(id::NO_RANGE_TO_END, "Range to end is not available!")
-                    .into(),
+                Some(o) => m.line(id::RANGE_TO_END, &[&km(self.course.distance_to_end(o.pos))]),
+                None if !remaining => m.text(id::NO_COURSE).into(),
+                None => m.text(id::NO_RANGE_TO_END).into(),
             },
             NavAsk::TimeToEnd => match own.filter(|o| remaining && o.speed.abs() >= MIN_SPEED) {
                 Some(o) => {
                     let hours = self.course.distance_to_end(o.pos) / o.speed.abs() / 3600.0;
-                    m.line(
-                        id::TIME_TO_END,
-                        "Time to end is %.0f hours!",
-                        &[&format!("{hours:.0}")],
-                    )
+                    m.line(id::TIME_TO_END, &[&format!("{hours:.0}")])
                 }
-                None if !remaining => m.text(id::NO_COURSE, "No course plotted, sir!").into(),
-                None => m
-                    .text(id::NO_TIME_TO_END, "Time to end is not available!")
-                    .into(),
+                None if !remaining => m.text(id::NO_COURSE).into(),
+                None => m.text(id::NO_TIME_TO_END).into(),
             },
         };
         MapOutput::report(format!("NA: {text}"))
     }
 
     /// The navigator lays search pattern `n` (1-based) from the boat and follows it
-    /// ("Plotting search pattern!", "Search pattern plotted, sir!").
+    /// (the pattern being laid out, then laid out).
     pub fn search_pattern(&mut self, n: u8) -> MapOutput {
         let Some(pattern) = usize::from(n)
             .checked_sub(1)
@@ -165,14 +144,8 @@ impl MapState {
         MapOutput {
             commands: Vec::new(),
             reports: vec![
-                format!(
-                    "NA: {}",
-                    m.text(id::PLOTTING_PATTERN, "Plotting search pattern!")
-                ),
-                format!(
-                    "NA: {}",
-                    m.text(id::PATTERN_PLOTTED, "Search pattern plotted, sir!")
-                ),
+                format!("NA: {}", m.text(id::PLOTTING_PATTERN)),
+                format!("NA: {}", m.text(id::PATTERN_PLOTTED)),
             ],
         }
     }
@@ -181,10 +154,8 @@ impl MapState {
     /// navigation map.
     pub fn plot_course(&mut self) -> MapOutput {
         let mut out = self.press_tool(opensh_ui::hud::MapTool::Course);
-        out.reports.push(format!(
-            "NA: {}",
-            self.messages.text(id::PLOTTING_COURSE, "Plotting course!")
-        ));
+        out.reports
+            .push(format!("NA: {}", self.messages.text(id::PLOTTING_COURSE)));
         out
     }
 

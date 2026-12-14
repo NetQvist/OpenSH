@@ -144,7 +144,7 @@ two new situations, not in the nine voice folders); the speech volume is 4.0 h (
   menu strings hold the same four texts. The data names no trigger (no message file,
   command file or script cites them), so when they play is unknown. By their wording they
   belong to a harbour departure or arrival under an escort (escort ready, follow it, docking).
-  The owner (2026-12-12, from play) does not remember hearing them in stock, and stock does
+  The observer (2026-12-12, from play) does not remember hearing them in stock, and stock does
   not stage escorts in or out of port, so they are probably unused there (mod territory).
   OpenSH implements no trigger for them until the data defines one.
 - `Main.cfg` `VoicesLanguage=0` / `TextsLanguage=0` (OAE, GWX; stock has no `Main.cfg`) is

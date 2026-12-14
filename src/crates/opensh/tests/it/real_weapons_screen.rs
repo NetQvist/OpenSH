@@ -128,9 +128,9 @@ fn real_weapons_screen_strings() {
         };
         let vfs = open_vfs(&[r]).unwrap();
         let m = Messages::load(&vfs);
-        let deck = m.text(id::DECK_ROUGH, "");
-        let flak = m.text(id::FLAK_ROUGH, "");
-        let transfer = m.text(id::TRANSFER_NOT_POSSIBLE, "");
+        let deck = m.text(id::DECK_ROUGH);
+        let flak = m.text(id::FLAK_ROUGH);
+        let transfer = m.text(id::TRANSFER_NOT_POSSIBLE);
         println!("{var}: {deck:?} / {flak:?} / {transfer:?}");
         assert!(deck.starts_with("Cannot man the deck gun!"), "{var}");
         assert!(deck.contains("too rough"), "{var}");

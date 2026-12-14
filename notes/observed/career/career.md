@@ -84,7 +84,7 @@ over the small desk).
   the town's naval base unit of the campaign's land layer). OpenSH starts the boat at that
   naval base unit (`Type` 407, the base's name), with its heading.
 - **Time of departure varies**: the first patrol of 1 September 1939 started at about 13:46
-  on 2026-12-11 (`career-menus.md`, `../ui/hud.md`) and at about 11:34 here. The owner
+  on 2026-12-11 (`career-menus.md`, `../ui/hud.md`) and at about 11:34 here. The observer
   (2026-12-12, from play): the game sets the date, then rolls a random hour and minute;
   departures at any time of day or night (03:00 in the dark is common), no other rule.
   OpenSH rolls it from the career seed.

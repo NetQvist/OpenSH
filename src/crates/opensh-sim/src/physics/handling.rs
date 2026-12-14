@@ -73,7 +73,7 @@ impl Machinery {
 /// Seconds a merchant's plant takes to go from no power to full power when it speeds up
 /// (the boilers' firing and steam pressure follow the order; the engine room opens up
 /// gradually): the throttle's power (∝ rpm³) may rise by at most 1 / this per second.
-/// *Tuning* to the owner's rule of thumb (the owner, 2026-12-12, from play: a convoy
+/// *Tuning* to the observer's rule of thumb (the observer, 2026-12-12, from play: a convoy
 /// visibly picks up within 1–2 min but reaches full speed only after 3–5 min, longer for
 /// big tankers; 7 to 10 kn in 30 s looks wrong) and the observation (by an agent playing
 /// the original stock game, 2026-12-12, `notes/observed/combat/sinking.md`) of an alerted stock
@@ -115,7 +115,7 @@ impl Machinery {
 
 /// A submarine's steady astern speed as a share of the data's speed at the telegraph
 /// fraction (`SpeedDynamics::astern_speed`). *Tuning* to the recorded runs on the stock
-/// Type VIIC (the owner and an agent playing the original stock game, 2026-12-12,
+/// Type VIIC (the observer and an agent playing the original stock game, 2026-12-12,
 /// `notes/observed/handling/orders.md`): Back slow about 4 kn (data −0.26 of 17 kn, still
 /// rising), Back standard 6 (−0.40), Back full 7 (−0.53), Back emergency 9 (−0.66); whole
 /// knots on the gauge, so the four shares overlap at 0.81-0.84 of the data's speed. Was
@@ -148,13 +148,13 @@ pub mod anchor {
     /// the VIIC's 104 t / 10 000 = 10.4 s against its full-rate flood time
     /// ([`super::super::vertical::FLOOD_TIME`], *fit* to the observed VIIC crash dives).
     /// Every boat's flood time is its ballast over its flood rate on this one constant (the
-    /// owner, 2026-12-13: the main ballast, submerged less surfaced displacement, against
+    /// observer, 2026-12-13: the main ballast, submerged less surfaced displacement, against
     /// `ManBT_flood_speed` sets the dive; the museum's "Dive time" is description text the
     /// game does not use; `notes/observed/handling/dive-sequence.md`).
     pub const FLOOD_RATIO: f64 = super::super::vertical::FLOOD_TIME / 10.4;
 }
 
-/// Authority of a control surface with no propeller wash over it, from the owner
+/// Authority of a control surface with no propeller wash over it, from the observer
 /// (2026-12-12): without the wash a boat turns about 20 times worse; the stern planes
 /// lose it the same way (the bow planes do not). The data's `prop_fact` 0.05 of the
 /// rudders and stern planes of the playable boats matches it and is used where present.
@@ -167,7 +167,7 @@ const FLOOD_TIME_RANGE: (f64, f64) = (2.0, 60.0);
 const SUBMERGED_DRAG_RANGE: (f64, f64) = (0.25, 4.0);
 /// Rudder flow (m/s) a kick of the screws gives a boat at rest or nearly so: the turn rate
 /// then is that of the boat under way at this speed (about 3 kt). *Guess* of the size; the
-/// effect is the owner's (2026-12-12).
+/// effect is the observer's (2026-12-12).
 pub const KICK_SPEED: f64 = 1.5;
 /// Range of the yaw inertia factor. *Guess* (the same purpose).
 const INERTIA_RANGE: (f64, f64) = (0.25, 4.0);
@@ -185,7 +185,7 @@ pub struct SubmarineHandling {
     /// share of the turning moment; the length enters through `K′·u/L`).
     pub rudder_gain: f64,
     /// Rudder authority with no propeller wash (share; 1 = no wash term). `Rudders.prop_fact`
-    /// when in (0, 1] (*Likely*: 0.05, matching the owner's "20 times worse", 2026-12-12);
+    /// when in (0, 1] (*Likely*: 0.05, matching the observer's "20 times worse", 2026-12-12);
     /// 0 in the data = no wash term.
     pub rudder_no_wash: f64,
     /// Plane gain: multiplies the path angle the planes can hold at a speed.
@@ -212,11 +212,11 @@ pub struct SubmarineHandling {
     /// 0.25-4 (*guess*: inertia ∝ m·L², the rudder's and planes' moments ∝ L, the length's
     /// own share already in `T = T′·L/u`). Multiplies the Nomoto time constant T′ and
     /// divides the planes' pitch rate (never above the VIIC's): big boats are heavier to
-    /// swing (the owner, 2026-12-12).
+    /// swing (the observer, 2026-12-12).
     pub yaw_inertia: f64,
     /// Main-tank flood time (s): (submerged − surfaced displacement) / `ManBT_flood_speed`
     /// × [`anchor::FLOOD_RATIO`] (the VIIC's 104 000 kg / 10 000 = 10.4 s against the
-    /// full-rate flood time; the owner, 2026-12-13, for every boat), within 2-60 s.
+    /// full-rate flood time; the observer, 2026-12-13, for every boat), within 2-60 s.
     pub flood_time: f64,
 }
 
@@ -302,7 +302,7 @@ impl SubmarineHandling {
     }
 
     /// Squared flow over a control surface behind the screws (m²/s², signed like the
-    /// flow; the owner, 2026-12-12): the hull's flow `s·u|u|` plus the screws' wash
+    /// flow; the observer, 2026-12-12): the hull's flow `s·u|u|` plus the screws' wash
     /// `(1 − s)·w|w|`, `s` the surface's no-wash share, `u` the speed through the water and
     /// `w` the wash speed ([`model::wash_speed`]). Steady running ahead (`w = u`) gives
     /// exactly `u|u|`; with the screws stopped `s·u|u|` (a twentieth); kicked from rest
@@ -324,7 +324,7 @@ impl SubmarineHandling {
     /// the hull's own speed, or [`KICK_SPEED`] (no more than `√|q|`) at low speed: a kick
     /// ahead swings a boat at rest, while in a steady turn (hull slower than the wash) the
     /// calibrated turn is unchanged. The response uses the larger of `|u|` and `√|q|`:
-    /// ringing up revolutions makes the stern answer at once (the owner, 2026-12-12).
+    /// ringing up revolutions makes the stern answer at once (the observer, 2026-12-12).
     pub fn rudder_flow(&self, u: f64, wash: f64) -> (f64, f64) {
         if self.rudder_no_wash >= 1.0 || u == wash {
             return (u, u.abs());
@@ -339,7 +339,7 @@ impl SubmarineHandling {
     /// Squared flow the planes work with (m²/s², ≥ 0, × [`plane_gain`](Self::plane_gain)):
     /// the stern planes' share of [`behind_screws`](Self::behind_screws) plus, when
     /// `bow_out` (submerged; folded on the surface), the bow planes' share of the hull's
-    /// own `u²` (they sit far forward, outside the wash; the owner, 2026-12-12). Steady
+    /// own `u²` (they sit far forward, outside the wash; the observer, 2026-12-12). Steady
     /// running ahead submerged gives `u²` for the VIIC.
     pub fn plane_flow(&self, u: f64, wash: f64, bow_out: bool) -> f64 {
         let [bow, stern] = self.plane_flows(u, wash);
@@ -646,7 +646,7 @@ mod tests {
         p.dive_plane_prop_fact = [0.0, f(0.05)];
         p.ballast_flood_speed = 10_000.0;
         assert_eq!(SubmarineHandling::derive(&p), SubmarineHandling::VIIC);
-        // The museum's dive time is not used (the owner, 2026-12-13).
+        // The museum's dive time is not used (the observer, 2026-12-13).
         p.museum_dive_time = Some(35.0);
         assert_eq!(SubmarineHandling::derive(&p), SubmarineHandling::VIIC);
         // A small boat with a weaker rudder: 49 t of ballast at 6 000 → 8.17 × the ratio.
@@ -670,7 +670,7 @@ mod tests {
         assert_eq!(SubmarineHandling::derive(&p).stern_no_wash, 1.0);
     }
 
-    /// The owner's helm (2026-12-12): flow over the rudder = hull flow + the screws' wash.
+    /// The observer's helm (2026-12-12): flow over the rudder = hull flow + the screws' wash.
     #[test]
     fn rudder_flow_follows_the_screws() {
         let h = SubmarineHandling::VIIC;

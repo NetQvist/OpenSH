@@ -190,7 +190,7 @@ impl Default for TorpedoParams {
             speeds: Vec::new(),
             type_index: 0,
             guidance: Guidance::Straight,
-            default_depth: 4.0,
+            default_depth: crate::tdc::DEFAULT_DEPTH,
             max_dive_angle: 20f64.to_radians(),
             max_gyro_angle: 135f64.to_radians(),
             impulse: 0.0,
@@ -347,7 +347,7 @@ struct Tube {
 /// A tube's outer door: ordered open or shut, how far it is open, how long it must stay
 /// open after a shot ([`EJECT_SECONDS`]) and the shot waiting for it.
 ///
-/// Rules (the owner, 2026-12-13; the data gives only the times): `Q` / `W` order it open or
+/// Rules (the observer, 2026-12-13; the data gives only the times): `Q` / `W` order it open or
 /// shut, and only a loaded tube opens; a shot from a tube whose door is not fully open
 /// orders it open and waits for it (the data's `auto_open`; [`DOOR_SECONDS`] from shut),
 /// then leaves; a tube opened in advance fires at once. After every shot the door stays
@@ -448,6 +448,9 @@ struct Launcher {
     /// The fit's salvo presets ([`SubmarineFit::salvos`]); not saved (from the fit, like
     /// `kinds`).
     salvos: Vec<SalvoPreset>,
+    /// Seconds a door stays open after a shot ([`SubmarineFit::eject_seconds`]); not saved
+    /// (from the fit).
+    eject_seconds: f64,
 }
 
 /// Places of the bow room's internal store a U-tanker loads ([`WeaponsState::restock_tanker`]).
@@ -520,6 +523,18 @@ impl WeaponsState {
         self.reload_rates.push([1.0; 2]);
         self.runs.push(None);
         self.hulls.push(hull);
+    }
+
+    /// The default running depth (`depth`) of the torpedo class a unit's boat carries
+    /// most (tubes and stores), `None` for units without torpedoes.
+    pub fn default_depth(&self, id: UnitId) -> Option<f64> {
+        let Some(Some(l)) = self.launchers.get(id.index()) else {
+            return None;
+        };
+        match &l.kinds.get(common_kind(l)?)?.params {
+            ClassParams::Torpedo(p) => Some(p.default_depth),
+            _ => None,
+        }
     }
 
     /// The salvo presets of a unit's boat (empty for units without tubes).
@@ -760,6 +775,7 @@ mod tests {
             fore_reload_seconds: 600.0,
             aft_reload_seconds: 600.0,
             transfer_seconds: 396.0,
+            eject_seconds: EJECT_SECONDS,
             salvos: Vec::new(),
             slots: load::StoreSlots {
                 fore_intern: 4,
@@ -811,6 +827,7 @@ mod tests {
             fore_reload_seconds: 600.0,
             aft_reload_seconds: 600.0,
             transfer_seconds: 396.0,
+            eject_seconds: EJECT_SECONDS,
             salvos: Vec::new(),
             slots: load::StoreSlots {
                 fore_intern: 6,

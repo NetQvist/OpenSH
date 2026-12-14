@@ -67,7 +67,7 @@ into recharge mode on surfacing). The order acts at once (*ours*: the engine roo
 no crew delay); the chief answers "Standard propulsion!" / "Recharging batteries!" (strings
 4406 / 4407, his voice lines). The mode does not change the speed: one diesel charges while
 the other drives, as above (the pack's document calls recharge mode a nuisance when chasing
-a target, which suggests the original slows the boat; not followed, the owner's rule above
+a target, which suggests the original slows the boat; not followed, the observer's rule above
 stands). The OAE and GWX
 classes have their own `Ranges.Submerged` (*data*; e.g. GWX VIIC 59 nm at 4 kt), so their
 table scales with it. A career boat's fitted batteries divide the drain by their `Energy`
@@ -77,7 +77,7 @@ and a diesel upgrade multiplies the diesels' top speed by its `SpeedBoost`
 air aboard: "Supplies". The
 career's battery upgrades (`Energy` 1.15 / 1.30, `notes/content/rules/boats.md`) are not applied yet.
 
-**Diesel overload** (`damage::overload`; `Tuning::diesel_overload`, the pack's `hsie.ini`
+**Diesel overload** (`damage::overload`; `Tuning::diesel_overload`, the packs' patch settings file
 (data) `Val9`..`Val16`, the same in OAE and GWX; stock none): each second the diesels run,
 one fails with the chance `2e-4 × factor × s^exponent`, factor 1 / 4 / 8 and exponent 200 /
 20 / 10 for 0 / 1 / 2 diesels already damaged, `s` the engine throttle as a share of flank

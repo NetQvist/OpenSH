@@ -494,7 +494,7 @@ fn point_blank(
     }
 }
 
-/// Point-blank survey (the owner, 2026-12-13: a mine hit is a depth charge at point-blank
+/// Point-blank survey (the observer, 2026-12-13: a mine hit is a depth charge at point-blank
 /// range): each set's ship charge and its mine, at the surface and dived to 25 and 60 m,
 /// the captain surfacing after the hit or holding the depth, four seeds; prints the losses.
 #[test]

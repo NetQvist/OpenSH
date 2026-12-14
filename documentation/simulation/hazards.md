@@ -39,7 +39,7 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
 - *Contact*: moored contact mines only, in every set. A submarine or surface
   ship whose hull box (keel to tower top or the ship's top, length × beam; a ship's keel at
   its `Draft`, *data*) comes within the mine's body radius (from `NavalMine.dat`, 1.91 m)
-  of a live mine of a field whose owner is hostile to it sets it off: `MineDetonated { unit, position }` and an `Explosion` at the mine. Its damage is the
+  of a live mine of a field whose observer is hostile to it sets it off: `MineDetonated { unit, position }` and an `Explosion` at the mine. Its damage is the
   mine's own record (*data*: `NavalMine.zon` `Explossive` `AmmoDamageInfo`, stock and GWX
   effect 200–320, full-damage radius 2 m, outer 40 m; OAE 150–200, 10 m, 40 m; observed
   play agrees), the effect rolled in its range and applied by `damage` exactly as a depth
@@ -49,7 +49,7 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   nothing. A boat is threatened by any field not of its side (an unknown owner's too); a
   ship only by a field of a known other side (`FieldOwner::threatens_ship`, *guess*: a
   side's shipping keeps to the swept channels and opened gates of its and its friends'
-  fields, and the data's harbour traffic is not held at nets of unknown owner). No
+  fields, and the data's harbour traffic is not held at nets of unknown observer). No
   detection: no report, no sound contact, not on the map; the crew learns of a
   mine when it goes off.
 - *Nets*: the panels (87.4 m each, from `AntiSubNet.dat`) hang from the net's `Height`

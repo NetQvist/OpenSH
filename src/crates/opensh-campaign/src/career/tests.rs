@@ -178,7 +178,7 @@ fn kill(kind: KillKind, side: KillSide, tonnage: f64, renown: f64) -> Kill {
     }
 }
 
-/// The renown account of a patrol (the owner, 2026-12-13): sunk ships by kind with the
+/// The renown account of a patrol (the observer, 2026-12-13): sunk ships by kind with the
 /// data's side multipliers, the wrong-ship deduction, the orders carried out and the
 /// completed patrol; a lost boat gets no `CompletedPatrol`.
 #[test]
@@ -208,9 +208,9 @@ fn the_renown_account() {
     );
 }
 
-/// Getting home (the owner, 2026-12-13): the orders' grid reached or not feeds the
+/// Getting home (the observer, 2026-12-13): the orders' grid reached or not feeds the
 /// renown, and a flotilla that moves while the boat is at sea gives it the new base, while
-/// the old one still ends the patrol (the owner, 2026-12-14), with no message of ours.
+/// the old one still ends the patrol (the observer, 2026-12-14), with no message of ours.
 #[test]
 fn a_moved_flotilla_sends_the_boat_to_its_new_base() {
     let d = data();

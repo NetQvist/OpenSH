@@ -11,7 +11,7 @@
 //! reload time in the room's queue; store places are rearranged at once), also submerged;
 //! the bow and stern rooms never exchange; deck containers ↔ their own room's store only
 //! surfaced, in a reasonable sea and with no enemy near, one torpedo at a time taking the
-//! data's transfer time (the owner, 2026-12-12, from play). In port everything is allowed
+//! data's transfer time (the observer, 2026-12-12, from play). In port everything is allowed
 //! and immediate.
 
 use crate::command::Order;
@@ -24,7 +24,7 @@ use super::{Launcher, TRANSFER_MAX_WAVE_HEIGHT, TransferRefusal};
 
 /// GUESS: an enemy (ship, aircraft or surfaced boat) the boat holds within this range (m)
 /// stops deck work: nobody brings a torpedo up through the hatches with the enemy about
-/// (the owner, 2026-12-12: "no enemy close by"; the distance is ours).
+/// (the observer, 2026-12-12: "no enemy close by"; the distance is ours).
 pub const DECK_WORK_ENEMY_RANGE: f64 = 10_000.0;
 
 /// A store of the weapons page.

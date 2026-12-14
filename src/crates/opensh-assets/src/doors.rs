@@ -207,7 +207,7 @@ fn centre_of(model: &Model, node: usize) -> Option<Vec3> {
 /// Pairs the door nodes of a model without a `.sim` list by name: each cap with the
 /// nearest shutter within [`PAIR_DISTANCE`] (else none), bow tubes first, then upper before
 /// lower, starboard (+X) before port: the order of the listed VIIC's `FRU`, `FLU`, `FRD`,
-/// `FLD`, `B` (tube I starboard upper; the owner, 2026-12-13,
+/// `FLD`, `B` (tube I starboard upper; the observer, 2026-12-13,
 /// `notes/observed/combat/torpedo-camera.md`).
 fn tubes_by_name(model: &Model) -> Vec<TubeDoorNames> {
     let worlds = node_worlds(model);

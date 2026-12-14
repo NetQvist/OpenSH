@@ -2,6 +2,7 @@
 //! `opensh_audio::speaker`) and the crowd lines.
 
 use super::*;
+use opensh_formats::ini::{Comments, Ini};
 
 /// The crew's voices.
 #[derive(Debug)]
@@ -19,12 +20,36 @@ pub(super) struct CrewVoices {
 /// language whose folder the data lacks has no voice lines at all: silence, no fallback to
 /// the other language (OAE has German only).
 pub fn speech_index(bank: &SoundBank, german: bool) -> SpeechIndex {
-    speech_index_of(|dir| bank.list_files(dir), german)
+    let localization = bank.read_file(LOCALIZATION);
+    let dir = speech_folder(localization.as_deref(), german);
+    speech_index_in(|d| bank.list_files(d), &dir)
 }
 
-/// [`speech_index`] over any lister of the files below a folder.
+/// The language table naming the speech folders.
+const LOCALIZATION: &str = "data/Cfg/Localization.cfg";
+
+/// The speech folder of a voice language from `Localization.cfg` `[Speech]` (entry 0
+/// English, 1 German: `data\Sound\Speech_En\`, `data\Sound\Speech\` in every set), as
+/// a virtual path without the trailing slash; [`SPEECH_FOLDERS`] without the file or entry.
+pub fn speech_folder(localization: Option<&[u8]>, german: bool) -> String {
+    let index = usize::from(german);
+    localization
+        .and_then(|bytes| {
+            let ini = Ini::parse(bytes, Comments::Inline);
+            let v = ini.get("Speech", &index.to_string())?;
+            let v = v.trim().replace('\\', "/");
+            let v = v.trim_end_matches('/');
+            (!v.is_empty()).then(|| v.to_string())
+        })
+        .unwrap_or_else(|| SPEECH_FOLDERS[index].to_string())
+}
+
+/// [`speech_index`] over any lister of the files below a folder, with the fallback folders.
 pub fn speech_index_of(list: impl Fn(&str) -> Vec<String>, german: bool) -> SpeechIndex {
-    let dir = SPEECH_FOLDERS[usize::from(german)];
+    speech_index_in(list, SPEECH_FOLDERS[usize::from(german)])
+}
+
+fn speech_index_in(list: impl Fn(&str) -> Vec<String>, dir: &str) -> SpeechIndex {
     let paths = list(dir);
     SpeechIndex::build(dir, paths.iter().map(String::as_str))
 }

@@ -54,18 +54,18 @@ const ORBIT_DISTANCE: (f32, f32) = (5.0, 20_000.0);
 /// above and 300 m below the sea (`notes/manual/player-interface.md`).
 pub const FREE_HEIGHT: (f64, f64) = (-300.0, 50.0);
 /// Free camera: acceleration of the forward / back movement while the key is held
-/// (m/s², so the distance is `78 t²`; Shift ×5, Ctrl ×0.2). Fitted to the owner's account
+/// (m/s², so the distance is `78 t²`; Shift ×5, Ctrl ×0.2). Fitted to the observer's account
 /// (2026-12-13, `notes/observed/presentation/external-cameras.md`): 0.2 s still over the fore deck, 0.6 s
 /// just short of the stem, 0.7 s about a boat's width ahead of it (3 / 28 / 38 m).
 pub const FREE_ACCEL: f64 = 156.0;
 /// Free camera: top speed of the held movement (m/s). *Our choice* (the account has no
 /// limit; the ramp reaches it after about one second).
 pub const FREE_MAX_SPEED: f64 = 150.0;
-/// Free camera turn rate (radians per second): 55 °/s, fitted to the owner's account
+/// Free camera turn rate (radians per second): 55 °/s, fitted to the observer's account
 /// (180° in about 3.3 s, 2.75 s fell short).
 pub const FREE_TURN: f64 = 0.96;
 /// Free camera: metres per wheel line, along the view direction (looking down and
-/// scrolling back moves back and up; the owner, 2026-12-13). *Our choice* of size.
+/// scrolling back moves back and up; the observer, 2026-12-13). *Our choice* of size.
 const FREE_WHEEL_STEP: f64 = 10.0;
 /// Free camera start: metres ahead of the boat's reference point (about amidships),
 /// looking forward along the boat. Fitted to the original's first frame
@@ -73,7 +73,7 @@ const FREE_WHEEL_STEP: f64 = 10.0;
 /// down to the bottom of the view and the stem about 10-15° below the horizon.
 pub const FREE_START_AHEAD: f64 = 0.0;
 /// Free camera start height above the sea (metres): above the deck, clear of the hull as
-/// it rides the waves (at 3 m it sat inside the hull in a seaway; the owner, 2026-12-13).
+/// it rides the waves (at 3 m it sat inside the hull in a seaway; the observer, 2026-12-13).
 pub const FREE_START_HEIGHT: f64 = 8.0;
 /// Free camera: height of one End / Home step (metres): from the start, one step is near
 /// the water, two the waterline, three under it. Fitted to the account.
@@ -89,7 +89,7 @@ pub const SHIP_START_YAW: f32 = std::f32::consts::FRAC_PI_2;
 /// The ship camera's start elevation (radians): a little above the water (observed;
 /// the angle *ours*).
 pub const SHIP_START_PITCH: f32 = 0.15;
-/// Ship camera: Home / End speed (metres per second, away / closer). Home is the owner's
+/// Ship camera: Home / End speed (metres per second, away / closer). Home is the observer's
 /// account; End as the way back is *our choice*.
 const SHIP_ZOOM_SPEED: f32 = 30.0;
 /// The menu string of the free camera's title (`EXTERNAL VIEW`), as the station's.
@@ -645,7 +645,7 @@ impl View {
         }
         self.free_eye += right * m.strafe * FREE_MAX_SPEED * 0.1 * speed * seconds;
         // Home / End: a smooth climb or descent at the account's average rate (about one
-        // "step" of [`FREE_STEP_HEIGHT`] per [`FREE_STEP_SECONDS`]; the owner, 2026-12-13:
+        // "step" of [`FREE_STEP_HEIGHT`] per [`FREE_STEP_SECONDS`]; the observer, 2026-12-13:
         // smooth, not stepped).
         if m.rise == 0.0 {
             self.free_rise = (0.0, 0.0, 0);
@@ -890,7 +890,7 @@ impl View {
             // The remote camera keeps its shot on the weapon.
             ViewMode::Remote => {}
             ViewMode::Free => {
-                // Held left button: the view follows the mouse, not inverted (the owner,
+                // Held left button: the view follows the mouse, not inverted (the observer,
                 // 2026-12-13): left turns left, up looks up (screen `dy` grows downward).
                 self.free_yaw = (self.free_yaw + f64::from(dx) * LOOK_SPEED).rem_euclid(TAU);
                 self.free_pitch = (self.free_pitch - f64::from(dy) * LOOK_SPEED).clamp(-1.5, 1.5);
@@ -937,7 +937,7 @@ impl View {
                 self.free_eye.y = self.free_eye.y.clamp(FREE_HEIGHT.0, FREE_HEIGHT.1);
             }
             // The data's `Cam_wheel_zoom`: the zoom levels; the ship camera has none in
-            // stock, where the wheel does nothing (the owner's account), the packs' four.
+            // stock, where the wheel does nothing (the observer's account), the packs' four.
             _ if lines > 0.0 => self.zoom_step(1),
             _ if lines < 0.0 => self.zoom_step(-1),
             _ => {}

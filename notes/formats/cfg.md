@@ -246,7 +246,7 @@ scaled by 1440/1024):
 | GWX | `museum` | 210, 688, 581, 20 (translucent over the picture, inside luma 28-32) |
 | GWX | `intro` | 302, 676, 412, 20 |
 
-The frame matches the bar observed in the owner's screenshots of the original (2026-12-11, `notes/observed/ui/loading-screens.md`). Likely: the engine draws the
+The frame matches the bar observed in the observer's screenshots of the original (2026-12-11, `notes/observed/ui/loading-screens.md`). Likely: the engine draws the
 picture opaque and fills the inside of that frame (the fill length may be capped by the
 frame; GWX's is shorter than stock's). OpenSH finds the frame per picture
 (`detect_frame`) and fills its inside; `crates/opensh/src/loading.rs`, real-data test

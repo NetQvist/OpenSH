@@ -115,7 +115,12 @@ wins (`instructions/provenance.md`).
   include them.
 - Foam can come from the Jacobian.
 - `CascadeGrids::sample` (bilinear) and `FieldGrids::sample_reference` read the grids on the
-  CPU.
+  CPU; `FieldGrids::displacement_reference` (and `_mix`, and the window's
+  `SeaGrids::displacement_reference`) read only the displacement grids, for callers that
+  need the displacement and height alone: the same values to the bit at half the cost
+  (the game's effects find the surface over a point with four such reads: the hulls'
+  waterline wash and the boat's piercing span, about 0.3 ms a frame for 41 hulls with the
+  full sample).
 - `WaveField::initial_spectrum(i)` gives `h₀` and the integer frequency steps for a future
   GPU FFT. The GPU needs only `t_frac = frac(t / loop_period)` per frame; the phase of a cell
   is `frac(steps · t_frac)` turns.

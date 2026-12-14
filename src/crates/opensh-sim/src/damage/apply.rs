@@ -210,7 +210,7 @@ pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimE
     let charge = hit.charge;
     row.damage += charge;
     // Every compartment takes the record's effect at the distance to the middle of its
-    // length (the owner, 2026-12-13: the compartment abeam a close charge badly holed, the
+    // length (the observer, 2026-12-13: the compartment abeam a close charge badly holed, the
     // neighbours 8–15 m away a smaller share, the far ends lightly), against its own
     // `HitPoints`: share effect × fall / `HitPoints` × [`SHOCK_ZONE_SHARE`] of its strength. Without a record (none known) the
     // nearest takes the hull's share.

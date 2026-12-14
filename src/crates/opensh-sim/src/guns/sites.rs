@@ -5,7 +5,7 @@ use super::*;
 /// The land site mount `m` of `id` engages when it has no unit target (`land`): the
 /// station's ordered site (a defence or a structure), else, firing at will, the nearest
 /// hostile defence in reach. Only
-/// the player's side and surface guns (the deck gun; the owner's request, 2026-12-13); a
+/// the player's side and surface guns (the deck gun; the observer's request, 2026-12-13); a
 /// site must be in action, hostile, within the gun's range and the visibility.
 pub(super) fn choose_site(state: &SimState, id: UnitId, m: &Mount) -> Option<u32> {
     let row = &state.guns.rows[id.index()];

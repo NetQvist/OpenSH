@@ -112,13 +112,13 @@ pub const REST_TURN_DEGREES: f32 = 30.0;
 /// Most voice lines a figure keeps until they are taken ([`CrewFigure::take_said`]).
 const MAX_SAID: usize = 4;
 /// Turn rate to a sighted contact (`RotateToTarget`; degrees per second). *Fitted to the
-/// owner's account* (2026-12-13): a deliberate swing over a second or two, much faster
+/// observer's account* (2026-12-13): a deliberate swing over a second or two, much faster
 /// than the scan (`StartRotate 6`), not a snap.
 pub const TARGET_TURN_DEGREES: f32 = 45.0;
 /// Half-width of a lookout's sector (degrees): how far he turns to a contact from the way
-/// his socket faces (*our reading* of the owner's account: the four lookouts each watch
+/// his socket faces (*our reading* of the observer's account: the four lookouts each watch
 /// their quarter; a contact outside it turns him to its edge).
 pub const LOOKOUT_SECTOR_HALF_DEGREES: f32 = 45.0;
 /// How much slower a worn-out man plays his clips (fraction of the pace lost at full
-/// fatigue; *guess*, the owner 2026-12-13: the men show their fatigue).
+/// fatigue; *guess*, the observer 2026-12-13: the men show their fatigue).
 pub const TIRED_PACE: f64 = 0.2;

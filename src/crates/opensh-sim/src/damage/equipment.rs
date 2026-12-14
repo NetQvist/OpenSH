@@ -106,9 +106,9 @@ impl Penetration {
 
     /// Share of a round's damage that gets through `armour` (an `Armor Level`; `None`:
     /// all of it) for a round of damage `effect`: all of it when the effect reaches
-    /// armour × factor (the owner, 2026-12-12); below that, a glancing share
+    /// armour × factor (the observer, 2026-12-12); below that, a glancing share
     /// effect / (armour × factor) while it is at least the `Penetration Threshold`, and
-    /// nothing under it (*our reading* of the threshold: "mostly glance off", the owner,
+    /// nothing under it (*our reading* of the threshold: "mostly glance off", the observer,
     /// 2026-12-13).
     pub fn share(&self, armour: Option<f64>, effect: f64) -> f64 {
         let Some(level) = armour.filter(|a| *a > 0.0) else {
@@ -143,7 +143,7 @@ impl HullArmour {
     /// The armour a round's penetration (`AP`) is held against: level × factor (stock
     /// VIIC 25 × 4 = 100, the packs' 10 × 4 = 40), with the share rule of
     /// [`Penetration::share`]. Before 2026-12-13 the round's damage effect was held against
-    /// it, which kept every stock round but the 14- and 15-inch off the hull (the owner:
+    /// it, which kept every stock round but the 14- and 15-inch off the hull (the observer:
     /// stock shore batteries hurt it).
     pub fn threshold(&self) -> f64 {
         (self.level * self.factor).max(0.0)

@@ -152,22 +152,8 @@ pub fn compartment_key(
     m: &opensh_gamesound::messages::Messages,
     c: opensh_sim::crew::Compartment,
 ) -> String {
-    const FALLBACK: [&str; 12] = [
-        "bridge",
-        "sonar radio",
-        "command room",
-        "diesel engines",
-        "electric engines",
-        "bow torpedo",
-        "bow quarters",
-        "stern quarters",
-        "stern torpedo",
-        "deck casing",
-        "flak",
-        "damage control team",
-    ];
-    let i = c.id().min(FALLBACK.len() - 1);
-    m.text(245 + i as u32, FALLBACK[i]).to_ascii_lowercase()
+    let i = c.id().min(11);
+    m.text(245 + i as u32).to_ascii_lowercase()
 }
 
 /// The crew page's boat line: the boat's name and its type from the class (`U-99`,
@@ -222,7 +208,7 @@ pub fn compartment_named(
 
 /// A crew page box's green bar: the effect against the box's need
 /// (`CompartmentView::bar`), the bridge officer's share included, also when the station
-/// does not work (the owner, 2026-12-13, screenshots: the empty flak's bar about 3/4
+/// does not work (the observer, 2026-12-13, screenshots: the empty flak's bar about 3/4
 /// green, the empty casing's a stub; the bar rule is still being investigated).
 pub fn crew_bar(v: &opensh_sim::crew::CompartmentView) -> f32 {
     v.bar.clamp(0.0, 1.0) as f32
@@ -788,7 +774,7 @@ pub enum HudOp {
     Game(GameOp),
 }
 
-/// The officers off their posts (the bottom bar's portraits disabled; the owner,
+/// The officers off their posts (the bottom bar's portraits disabled; the observer,
 /// 2026-12-13, screenshot: CE, NO and WP moved off the command room).
 fn officers_away(player: Option<&PlayerView>) -> Vec<Officer> {
     use opensh_sim::crew::Post;
@@ -1069,19 +1055,19 @@ pub fn has_repair_team(p: &opensh_sim::snapshot::PlayerView) -> bool {
     })
 }
 
-/// Why a damage-page order cannot be carried out (menu string id and English fallback),
+/// Why a damage-page order cannot be carried out (the menu string's id),
 /// checked before it is sent: no damage-control team (504), or a location outside the
 /// pressure hull while submerged (109).
 pub fn repair_refusal(
     p: &opensh_sim::snapshot::PlayerView,
     target: Option<opensh_sim::crew::Compartment>,
-) -> Option<(u32, &'static str)> {
+) -> Option<u32> {
     p.damage.as_ref()?;
     if target.is_some() && !has_repair_team(p) {
-        return Some((504, "No repair team available"));
+        return Some(504);
     }
     if target.is_some_and(|t| t.is_outside()) && !p.surfaced {
-        return Some((109, "Cannot repair this compartment while submerged!"));
+        return Some(109);
     }
     None
 }

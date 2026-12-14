@@ -87,7 +87,7 @@ pub(super) const BREACH_MAX_HEIGHT: f64 = 1.0;
 /// [`LOST_COMPARTMENTS`]).
 pub(super) const PERMEABILITY: f64 = 0.85;
 /// A boat's floodable compartments together hold this many times half her reserve
-/// buoyancy: with that many average compartments full she is lost. *Fitted* to the owner,
+/// buoyancy: with that many average compartments full she is lost. *Fitted* to the observer,
 /// 2026-12-13 (`notes/observed/combat/hazards.md`: lost for good only with two compartments
 /// fully flooded; one part-flooded compartment surfaces heavy). Each compartment's share
 /// follows its `Flotability` (data).
@@ -118,7 +118,7 @@ pub(super) const WRECK_SPEED_DECAY: f64 = 30.0;
 /// 7 m of it.
 pub const ZONE_HP_SCALE: f64 = 2.5;
 /// Share of a shock's effect (the record's `MinEF`..`MaxEF` × falloff) a compartment takes
-/// against its `Zones.cfg` `HitPoints`. *Fitted* to the owner, 2026-12-13
+/// against its `Zones.cfg` `HitPoints`. *Fitted* to the observer, 2026-12-13
 /// (`notes/observed/combat/hazards.md`: the compartment nearest a stock charge at 4–5 m is
 /// badly holed, about 170–230 of its 200 points, and floods at nearly the full rate): the
 /// stock charge's 170–230 hole it 0.72–0.98, short of destruction, so the team can still
@@ -138,14 +138,14 @@ pub const LEAK_STOPPED: f64 = 1e-5;
 pub const PUMP_RATE: f64 = 0.05;
 /// OpenSH hull hit points per point of the data's damage scale (a weapon's damage effect,
 /// a hull's `Hit_Points`). The stock Type VIIC's hull is 250 points (*data*:
-/// `ColisionableObject` `Hit_Points`; the owner, 2026-12-12: "a hull of about 250") and
+/// `ColisionableObject` `Hit_Points`; the observer, 2026-12-12: "a hull of about 250") and
 /// OpenSH's size rule gives it about 1000 hit points, so 4. A boat whose data is loaded
 /// gets `Hit_Points` × 4 ([`DamageState::set_hull_armour`]; OAE and GWX VIIC 500 → 2000).
 pub const HULL_POINT_HIT_POINTS: f64 = 4.0;
 /// Where a depth charge's damage on a boat ends, as a share of the way from its
 /// full-effect radius (`MinRadius`) to its outer radius (`MaxRadius`): the effect falls
 /// linearly from the one to the hull-damage edge `MinRadius + share × (MaxRadius −
-/// MinRadius)`. Fitted to the owner, 2026-12-12, on the stock charge (4.5 m and 40 m): at
+/// MinRadius)`. Fitted to the observer, 2026-12-12, on the stock charge (4.5 m and 40 m): at
 /// about 8–10 m it barely gets through the plating (two at 8 m leave the boat alive, three
 /// finish it), beyond about 11 m nothing (a dozen at 20 m leave it untouched); the same at
 /// any depth. This gives 11.0 m on stock; the packs follow from their own radii (OAE
@@ -164,7 +164,7 @@ pub fn dc_damage_edge(damage: &crate::guns::data::AmmoDamage) -> f64 {
 /// Hull damage (hit points) a depth charge of `effect` (rolled within the record's
 /// `MinEF`..`MaxEF`) with the record `damage` does to a boat `distance` m from its hull:
 /// `effect` × [`HULL_POINT_HIT_POINTS`] within `MinRadius`, falling linearly to nothing at
-/// [`dc_damage_edge`]. The impulse plays no part (the owner, 2026-12-12: it is only the
+/// [`dc_damage_edge`]. The impulse plays no part (the observer, 2026-12-12: it is only the
 /// jolt).
 pub fn boat_depth_charge_damage(
     effect: f64,
@@ -222,16 +222,16 @@ pub fn ship_depth_charge_damage(
 }
 
 /// Share of the class's `MaxDepth` (*data*) at which the sea starts to hurt a healthy hull.
-/// The owner, 2026-12-12 (stock Type VIIC, `MaxDepth` 300 m: no pressure damage until
+/// The observer, 2026-12-12 (stock Type VIIC, `MaxDepth` 300 m: no pressure damage until
 /// about 240 m).
 pub const CRUSH_ONSET: f64 = 0.8;
 /// Share of `MaxDepth` the onset falls with a fully damaged hull structure (linear in the
-/// damage). Fitted to the owner, 2026-12-12 (VIIC: at about 80 % hull it starts at about
+/// damage). Fitted to the observer, 2026-12-12 (VIIC: at about 80 % hull it starts at about
 /// 195 m, at half hull about 125 m; this gives 194 and 125 m).
 pub const CRUSH_LOSS: f64 = 0.77;
 /// The onset never comes shallower than this share of `MaxDepth`, however damaged the hull
 /// (stock VIIC 75 m), so the wear below it no longer lowers the onset further. *Guess*
-/// after the owner, 2026-12-13: a boat left with about a fifth of her hull by one close
+/// after the observer, 2026-12-13: a boat left with about a fifth of her hull by one close
 /// charge may keep sinking slowly at 60 m until the damage-control team catches up (the
 /// straight line through the observed points would put the onset at about 55 m and the
 /// wear would feed on itself until the hull broke). The observed points (240, 195, 125 m)
@@ -239,7 +239,7 @@ pub const CRUSH_LOSS: f64 = 0.77;
 pub const CRUSH_FLOOR: f64 = 0.25;
 /// Hull wear below the onset: share of the hull's hit points per second at an excess of one
 /// whole `MaxDepth`, × (excess / `MaxDepth`)^[`CRUSH_EXPONENT`]. With the onset rising as
-/// the hull wears down to [`CRUSH_FLOOR`], fitted to the owner, 2026-12-12 (a healthy VIIC
+/// the hull wears down to [`CRUSH_FLOOR`], fitted to the observer, 2026-12-12 (a healthy VIIC
 /// holding 300 m lasts 3½–4 min, at 350 m about 2 min; this gives 225 s and 119 s).
 pub const CRUSH_WEAR: f64 = 0.0178;
 /// Exponent of the excess depth in [`CRUSH_WEAR`] (fitted with it).

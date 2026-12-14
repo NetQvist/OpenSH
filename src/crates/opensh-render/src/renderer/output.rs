@@ -98,6 +98,7 @@ impl Renderer {
         );
         self.ctx.queue.submit([encoder.finish()]);
         self.gpu_timer.after_submit();
+        self.ocean.after_submit();
 
         let (tx, rx) = std::sync::mpsc::channel();
         out.readback.map_async(wgpu::MapMode::Read, .., move |r| {
@@ -173,7 +174,9 @@ impl Renderer {
         self.encode_frame(&mut encoder, frame, out, None)?;
         let present = Instant::now();
         self.ctx.queue.submit([encoder.finish()]);
+        self.stats.submit_micros = present.elapsed().as_micros() as u64;
         self.gpu_timer.after_submit();
+        self.ocean.after_submit();
         self.ctx.queue.present(texture);
         self.stats.acquire_micros = acquire_micros;
         self.stats.present_micros = present.elapsed().as_micros() as u64;

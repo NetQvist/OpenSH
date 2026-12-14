@@ -7,7 +7,7 @@
 //!
 //! The rules and numbers are *ours* (`documentation/open-values.md`, "AI U-boats"): the
 //! data has no AI submarine tactics (the units' `.cfg`, `Sim.cfg` and `AI_Sensors.dat` of
-//! the three sets searched); the owner's account (`notes/observed/career/campaign-world.md`)
+//! the three sets searched); the observer's account (`notes/observed/career/campaign-world.md`)
 //! says only that other boats join attacks. The night attack, the day shadowing and the
 //! hourly homing signal follow the historical pack tactics and the data's own pack lines
 //! ("Homing signals every hour", the packs' radio strings).
@@ -447,6 +447,7 @@ mod tests {
                 fore_reload_seconds: 600.0,
                 aft_reload_seconds: 600.0,
                 transfer_seconds: 396.0,
+                eject_seconds: crate::weapons::EJECT_SECONDS,
                 salvos: Vec::new(),
                 slots: StoreSlots::default(),
             },

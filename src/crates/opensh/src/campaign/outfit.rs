@@ -142,7 +142,7 @@ pub fn apply_load(fit: &mut SubmarineFit, classes: &[UnitClass], load: &[(usize,
 }
 
 /// The career's men as the boat's crew: the data's rank rules and the boat type's layout;
-/// every man rested (fatigue at his rank's floor; the owner, 2026-12-13: fatigue resets in
+/// every man rested (fatigue at his rank's floor; the observer, 2026-12-13: fatigue resets in
 /// port), the wounded back at work; holders of the German Cross immune to fatigue and
 /// holders of the Knight's Cross raising their compartment where the data set's `tuning`
 /// says so.
@@ -297,6 +297,7 @@ mod tests {
             fore_reload_seconds: 1.0,
             aft_reload_seconds: 1.0,
             transfer_seconds: 1.0,
+            eject_seconds: opensh_sim::weapons::EJECT_SECONDS,
             salvos: Vec::new(),
             slots: StoreSlots::default(),
         };

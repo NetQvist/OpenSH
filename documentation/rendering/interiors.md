@@ -85,13 +85,14 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
 - Free camera (`InteriorCamera::free`, Shift+F2 in the game): an eye position in room
   space instead of an eye point, looking all round (pitch to ±89°, the eye's limits do not
   apply), `free_axes` give the view's forward, right and up for moving it; its field is the
-  room's library free camera's (`Interior::free_camera`, `FreeCamera`: `FreeMove` speeds,
+  room's library free camera's (found by its dummy's name, `Room::free_camera_name`, e.g.
+  `FreeConningTower`; `Interior::free_camera`, `FreeCamera`: `FreeMove` speeds,
   run factors, `MaxAngle`); it hides no crew. `FreeCamera::start(eye)` puts it on an eye's
   dummy (`Eye::mount`). `RoomCollider::of(room)` (the room's triangles at rest, glows left
   out, in a 0.5 m grid; 262k triangles in about 20 ms) keeps a sphere clear of the room:
   `slide(from, to, radius)` moves in steps of half the radius, sliding along walls axis by
   axis, never closer than it started, inside the room's box.
-- Matching the owner's screenshots: the original's views at the command room's main eye
+- Matching the observer's screenshots: the original's views at the command room's main eye
   are camera 3 turned by about −12° (forward, the planesmen), +52° (the telegraph wall) and
   168° (the chart table), unzoomed (`notes/observed/presentation/interior-look.md`).
 

@@ -167,7 +167,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     albedo *= mix(0.6, 1.0, clamp(height, 0.0, 1.0)) * (1.0 - 0.4 * wx_wetness(n));
     // The sea floor is grey silt rather than the land's ground colour: below 1 m the
     // albedo fades to its luminance by SEABED_GREY over 5 m (the original's floor is grey
-    // under the water's tint; the owner's side-by-side screenshot, 2026-12-12).
+    // under the water's tint; the observer's side-by-side screenshot, 2026-12-12).
     let silt = SEABED_GREY * clamp((-height - 1.0) / 5.0, 0.0, 1.0);
     albedo = mix(albedo, vec3<f32>(luminance(albedo)), silt);
     albedo = clamp(albedo, vec3<f32>(0.0), vec3<f32>(1.0));

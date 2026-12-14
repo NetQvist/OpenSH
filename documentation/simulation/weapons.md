@@ -197,7 +197,8 @@ or held. The rules (`notes/observed/combat/torpedo-camera.md`, "The doors"):
   together (`weapons::open_for_shot`) and schedules its shots from the moment the last is
   open, a salvo's then `SALVO_INTERVAL` apart, each aimed when it leaves; a second fire order
   while they wait is refused like one during a salvo. `W` while a shot waits drops it.
-- **After the shot.** The door is held open for `EJECT_SECONDS` (1.2 s, *data* `eject_time`)
+- **After the shot.** The door is held open for the boat's `eject_time` (*data*, `wpn_SubTorpedoSys`, read
+  into `SubmarineFit::eject_seconds`: 1.2 s in stock; `EJECT_SECONDS` without the key)
   and then shuts by itself over the same 5 s *(guess: the clip played back)*; the empty tube
   cannot be opened again until it is reloaded.
 - **Reloads.** The room works on a tube (reload or unload) only with its door shut: the work

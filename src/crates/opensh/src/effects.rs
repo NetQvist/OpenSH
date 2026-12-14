@@ -201,12 +201,22 @@ impl Burst {
     }
 }
 
+/// A trail sample: simulation seconds, the reference point's position, the heading and
+/// its `(sin, cos)` (worked out once when sampled: each frame turns every sample's offset
+/// to its heading, `EffectsTracker::build`).
+type TrailSample = (f64, DVec3, f64, (f64, f64));
+
+/// The trail sample at `t` of a unit at `p` heading `h`.
+fn trail_sample(t: f64, p: DVec3, h: f64) -> TrailSample {
+    (t, p, h, h.sin_cos())
+}
+
 /// Per-unit trails and the running bursts.
 #[derive(Debug, Clone, Default)]
 pub struct EffectsTracker {
     /// Samples, newest first: (simulation seconds, position).
     /// Samples: time, reference-point position, heading.
-    trails: HashMap<UnitId, VecDeque<(f64, DVec3, f64)>>,
+    trails: HashMap<UnitId, VecDeque<TrailSample>>,
     /// Each moving unit's last observed (time, position, heading): the trail's lattice
     /// samples are interpolated from it and the newest snapshot.
     seen: HashMap<UnitId, (f64, DVec3, f64)>,
@@ -282,7 +292,7 @@ struct SpentTrail {
     position: DVec3,
     heading: f64,
     kind: WakeKind,
-    samples: VecDeque<(f64, DVec3, f64)>,
+    samples: VecDeque<TrailSample>,
 }
 
 /// Everything the tracker needs of a frame.
@@ -501,9 +511,9 @@ fn surface(sea: Option<&SeaGrids>, p: DVec3) -> f64 {
         let at = DVec2::new(p.x, p.z);
         let mut reference = at;
         for _ in 0..3 {
-            reference = at - s.sample_reference(reference).displacement.as_dvec2();
+            reference = at - s.displacement_reference(reference).0.as_dvec2();
         }
-        f64::from(s.sample_reference(reference).height)
+        f64::from(s.displacement_reference(reference).1)
     })
 }
 
@@ -838,7 +848,7 @@ impl EffectsTracker {
             // A sample from the future (a restart) or one the unit cannot have come from
             // (a teleport, a slot taken by another unit) starts a new trail: kept, it would
             // draw a foam band from the old place to the new, ahead of the bow too.
-            let jumped = trail.front().is_some_and(|(t, p, _)| {
+            let jumped = trail.front().is_some_and(|(t, p, ..)| {
                 let dt = now - t;
                 dt < 0.0 || (u.position - *p).length() > TRAIL_JUMP_M + 2.0 * u.speed.abs() * dt
             });
@@ -848,7 +858,7 @@ impl EffectsTracker {
             let from = seen.filter(|(t, _, _)| *t < now && !jumped && !trail.is_empty());
             let Some((t0, p0, h0)) = from else {
                 if trail.is_empty() {
-                    trail.push_front((now, u.position, u.heading));
+                    trail.push_front(trail_sample(now, u.position, u.heading));
                 }
                 continue;
             };
@@ -863,17 +873,15 @@ impl EffectsTracker {
                 k += 1.0;
                 let a = (tau - t0) / (now - t0);
                 let heading = h0 + turn * a;
-                if trail.front().is_none_or(|(t, _, h)| {
+                if trail.front().is_none_or(|(t, _, h, _)| {
                     tau - t >= TRAIL_INTERVAL
                         || (tau - t >= TRAIL_TURN_MIN_INTERVAL
                             && wrap_pi(heading - h).abs() >= TRAIL_TURN_STEP)
                 }) {
-                    trail.push_front((tau, p0.lerp(u.position, a), heading));
+                    trail.push_front(trail_sample(tau, p0.lerp(u.position, a), heading));
                 }
             }
-            while trail
-                .back()
-                .is_some_and(|(t, _, _)| now - t > TRAIL_LIFETIME)
+            while trail.back().is_some_and(|(t, ..)| now - t > TRAIL_LIFETIME)
                 || trail.len() > MAX_TRAIL_POINTS
             {
                 trail.pop_back();
@@ -922,7 +930,7 @@ impl EffectsTracker {
                         .trails
                         .get(&torpedo)
                         .and_then(|t| t.front())
-                        .map_or(DVec3::ZERO, |&(_, _, h)| -forward(h) * IMPACT_STANDOFF);
+                        .map_or(DVec3::ZERO, |&(_, _, h, _)| -forward(h) * IMPACT_STANDOFF);
                     let column = position + back;
                     self.burst(PointEffectKind::WaterColumn, column, true, t, IMPACT_COLUMN);
                     if let Some(&h) = self.headings.get(&target) {
@@ -1036,11 +1044,14 @@ impl EffectsTracker {
             // whose origin is far from its centre otherwise drew the track ahead of it).
             let trail = |pose: &UnitPose, at: DVec3, since: f64| -> Vec<TrailPoint> {
                 let d = at - pose.position;
+                let (sin_now, cos_now) = pose.heading.sin_cos();
                 self.trails.get(&pose.id).map_or_else(Vec::new, |t| {
                     t.iter()
-                        .filter(|(when, _, _)| input.time - when > 0.0 && *when >= since)
-                        .map(|(when, p, h)| {
-                            let (s, c) = (h - pose.heading).sin_cos();
+                        .filter(|(when, ..)| input.time - when > 0.0 && *when >= since)
+                        .map(|(when, p, _, (sin_h, cos_h))| {
+                            // The turn since the sample, sin and cos of `h − heading`.
+                            let s = sin_h * cos_now - cos_h * sin_now;
+                            let c = cos_h * cos_now + sin_h * sin_now;
                             let x = p.x + d.x * c - d.z * s;
                             let z = p.z + d.z * c + d.x * s;
                             TrailPoint {
@@ -1262,8 +1273,8 @@ impl EffectsTracker {
             out.trails.push(
                 s.samples
                     .iter()
-                    .filter(|(when, _, _)| input.time - when > gone)
-                    .map(|(when, p, _)| TrailPoint {
+                    .filter(|(when, ..)| input.time - when > gone)
+                    .map(|(when, p, ..)| TrailPoint {
                         position: Vec2::new(
                             (p.x - input.origin.x) as f32,
                             (p.z - input.origin.z) as f32,
@@ -1388,11 +1399,11 @@ pub fn oil_fires(
 }
 
 /// Seconds since a patch of burning oil went out as drawn (0 while it burns): its flames
-/// end when the simulation's oil begins to die down ([`opensh_sim::fire::OIL_BURN`],
+/// end when the simulation's oil begins to die down ([`opensh_sim::fire::BurningOil::burn`],
 /// from the data's burning-oil life), and its black column then drifts off over the
 /// renderer's [`FIRE_SMOKE_LIFE`] instead of vanishing with the patch.
 pub fn oil_out_for(oil: &opensh_sim::fire::BurningOil, now: f64) -> f32 {
-    (now - oil.since.seconds() - opensh_sim::fire::OIL_BURN).max(0.0) as f32
+    (now - oil.since.seconds() - oil.burn).max(0.0) as f32
 }
 
 /// One part of what a depth charge shows ([`depth_charge_bursts`]).
@@ -1837,7 +1848,7 @@ mod tests {
     fn a_boat_riding_big_waves_neither_dives_nor_surfaces() {
         // A surfaced boat (beam 8 m: deck 2.4 m up) heaving ±4 m on a storm's waves: its
         // calm-water deck stays out, so no surfacing bulge or diving wash is drawn over
-        // the casing with every crest (the owner, 2026-12-13: a hump of water over the
+        // the casing with every crest (the observer, 2026-12-13: a hump of water over the
         // whole hull in very heavy waves).
         // (Unit 0: units are looked up by their id's index in the slice.)
         let mut t = EffectsTracker::default();

@@ -356,6 +356,8 @@ pub(crate) struct View {
     /// Metres per pixel per metre of distance (`2 tan(fov/2) / height`): streaks and flashes
     /// never get thinner than about two pixels.
     pub per_px: f32,
+    /// How the splashes' water columns look.
+    pub splash: crate::effects::SplashLook,
 }
 
 impl View {
@@ -574,6 +576,7 @@ fn burst(b: &Burst, now: f64, v: &View, density: f32, wind: Vec3, d: &mut Derive
                     scaled((10.0 * k) as u32, density),
                 ],
                 wind,
+                &v.splash,
                 &mut g,
             );
             d.groups.push(g);
@@ -800,7 +803,14 @@ fn trail(t: &SmokeTrail, now: f64, density: f32, wind: Vec3, d: &mut Derived) {
     d.groups.push(g);
 }
 
-fn crash(c: &Crash, now: f64, density: f32, wind: Vec3, d: &mut Derived) {
+fn crash(
+    c: &Crash,
+    now: f64,
+    density: f32,
+    wind: Vec3,
+    splash: &crate::effects::SplashLook,
+    d: &mut Derived,
+) {
     let a = (now - c.time) as f32;
     if !(0.0..CRASH_LIFE).contains(&a) {
         return;
@@ -824,6 +834,7 @@ fn crash(c: &Crash, now: f64, density: f32, wind: Vec3, d: &mut Derived) {
                 scaled(14, density),
             ],
             wind,
+            splash,
             &mut g,
         );
         d.groups.push(g);
@@ -938,7 +949,7 @@ pub(crate) fn derive(state: &CombatState, density: f32, view: &View) -> Derived 
         trail(t, now, density, wind, &mut d);
     }
     for c in nearest(&state.crashes, |c| c.position, MAX_CRASHES, cam) {
-        crash(c, now, density, wind, &mut d);
+        crash(c, now, density, wind, &view.splash, &mut d);
     }
     for b in nearest(&state.beams, |b| b.origin, MAX_BEAMS, cam) {
         beam(b, view, &mut d);
@@ -1089,6 +1100,7 @@ mod tests {
         View {
             camera: Vec3::new(0.0, 10.0, 200.0),
             per_px: 2.0 * (0.5f32 * 1.0).tan() / 1080.0,
+            splash: Default::default(),
         }
     }
 

@@ -1,6 +1,9 @@
 # Data layout
 
-Provenance: directory listing of `assets/` (2026-12-11). Confidence: Confirmed (structure only).
+| | |
+|-|-|
+| **Status** | Confirmed (structure only) |
+| **Provenance** | Directory listing of `assets/` stock / OAE / GWX (2026-12-11). |
 
 ## assets/stock
 Top level: `data/`, `documentation/` (stock manuals, mission-editor guide, quick reference,
@@ -12,8 +15,9 @@ plus `Zones.cfg`, `scene.dat`, `scene.dsd`, `scene.sim` at the root.
 Size ≈ 2.5 GB.
 
 ## assets/oae and assets/gwx
-Installs with the mod pack applied; each contains only `data/` (OAE also keeps the
-publisher's licence/readme text at the root).
+Installs with the mod pack applied; each contains `data/` and, at the root, the packs'
+patch settings file (`notes/formats/patch-settings.md`; ADR 0024). OAE also keeps the
+publisher's licence/readme text at the root.
 Both have far more `.cfg`/`.dat`/`.zon`/`.sim` files than stock (expanded content).
 
 ## Notable data files

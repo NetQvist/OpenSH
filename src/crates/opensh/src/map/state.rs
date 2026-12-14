@@ -195,7 +195,7 @@ impl MapState {
         out
     }
 
-    /// Ends laying a course: "Following plotted course!", and with the engines stopped the
+    /// Ends laying a course: the following report, and with the engines stopped the
     /// order for ahead standard (observed: the navigator's line, then the CE's "Ahead
     /// standard").
     pub(super) fn finish_plot(&mut self) -> MapOutput {
@@ -219,13 +219,17 @@ impl MapState {
     }
 
     pub(super) fn say(&self, report: NavReport) -> String {
-        let (id, fallback) = match report {
-            NavReport::Following => (id::FOLLOWING, "Following plotted course!"),
-            NavReport::Returning => (id::RETURNING, "Returning to course, sir!"),
-            NavReport::NoCourse => (id::NO_COURSE, "No course plotted, sir!"),
-            NavReport::LastWaypoint => (id::LAST_WAYPOINT, "Last waypoint reached!"),
-        };
-        format!("NA: {}", self.messages.text(id, fallback))
+        let line = self.messages.text(match report {
+            NavReport::Following => id::FOLLOWING,
+            NavReport::Returning => id::RETURNING,
+            NavReport::NoCourse => id::NO_COURSE,
+            NavReport::LastWaypoint => id::LAST_WAYPOINT,
+        });
+        if line.is_empty() {
+            String::new()
+        } else {
+            format!("NA: {line}")
+        }
     }
 
     /// Takes a new snapshot: records the tracks and runs the navigator. Call it for every

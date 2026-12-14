@@ -398,7 +398,7 @@ fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 3] {
         let bow_scale = 0.35 * b + 0.02 * l;
         // Steep at the stem, a long crest heaped along the fore body behind it (the water
         // piled against the sides from the stem to about the tower, the casing awash in
-        // it: the owner's screenshots of the original at 16 kn).
+        // it: the observer's screenshots of the original at 16 kn).
         let bow = if x < 0.6 * l && outside < 4.0 * bow_scale {
             let crest_x = (0.1 * l).max(0.5 * along);
             let run = if x < crest_x {
@@ -451,7 +451,7 @@ fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 3] {
         let ahead = smoothstep(-0.12 * l, -0.02 * l, x);
         height += steady * wave * ahead;
         // White water on the water heaped along the fore body (its face towards a camera
-        // near the water carries the foam: the original at 16–17 kn, the owner's
+        // near the water carries the foam: the original at 16–17 kn, the observer's
         // screenshots) and on the stern wave's top.
         // (Only on the crest close against the side: spread out to where the heaped water
         // is a tenth of its height it drew a rounded white blob round the bow, the shader's
@@ -1120,7 +1120,7 @@ mod tests {
     fn water_never_heaps_over_a_surfaced_deck() {
         // A boat long surfaced (riding a storm's waves does not make her surface again:
         // the caller gives the calm-water deck) at any speed: inside her outline the map
-        // never lifts the water to her deck (the owner, 2026-12-13: no hump of water over
+        // never lifts the water to her deck (the observer, 2026-12-13: no hump of water over
         // the whole casing).
         for speed in [0.0, 2.0, 4.0, 6.0, 8.7] {
             let h = HullWater { speed, ..boat() };
@@ -1223,7 +1223,7 @@ mod tests {
         );
     }
 
-    /// Hulls of the classes the owner compared: (length m, beam m).
+    /// Hulls of the classes the observer compared: (length m, beam m).
     const SMALL_FAST: (f32, f32) = (33.0, 5.1);
     const DESTROYER: (f32, f32) = (114.0, 12.0);
     const MERCHANT: (f32, f32) = (150.0, 21.0);

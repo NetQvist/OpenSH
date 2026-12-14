@@ -40,7 +40,7 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   show (`documentation/ui/hud/strip.md`; on stock where the original showed the icon, OAE moves
   them to canvas 285,18); the event camera's icons are drawn only on other stations. They
   are a row of the weapons screen's torpedo sprite sheet (`Gui/Layout/tmstor00.tga`,
-  rows of 0.0742 of its height as the layout's torpedo items crop it): the first row (silvery,
+  rows as high as the layout's items on the sheet crop it: 0.0742 of its height in stock, `event_cam::icon_row`): the first row (silvery,
   blue-green warhead) for steam torpedoes — the observed icon — and the yellowish third row
   for electric ones (*guess*), drawn 1:1 at 768 lines with the row's corner at 54,5, the
   next ones 12 px lower (*guess*: one icon observed). The HUD's black `torpsh.tga` is the

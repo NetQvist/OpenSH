@@ -64,9 +64,9 @@ with OpenSH's hull-damage edge `MinRadius + 0.183 × (MaxRadius − MinRadius)`
 | GWX | air depth charge | 100–200 | 1 | 30 | 6.3 | 30 | 1000 |
 | GWX | Japanese air charges (4 depths) | 170–220 | 15 | 25 | 16.8 | 55 | 1500 |
 
-The stock effect matches the owner's figure (2026-12-12: 170–230 points off a hull of about
+The stock effect matches the observer's figure (2026-12-12: 170–230 points off a hull of about
 250 within about 4–5 m). OpenSH takes the damage from the record alone; the impulse only
-jolts the boat (the owner, 2026-12-12). So the OAE charges hit about as hard as stock on
+jolts the boat (the observer, 2026-12-12). So the OAE charges hit about as hard as stock on
 average, with a wider deadly core, and shove half as hard.
 
 The hedgehog's 2500 m detonation depth reads as "contact only".
@@ -114,5 +114,5 @@ sonar factors: `../rules/sensors.md`.
 
 - What the named sets' `Sensitivity` and the boat's `RPMDetLevel` scale.
 - How the original shapes the fall between `MinRadius` and `MaxRadius` (OpenSH: linear to
-  0.183 of the way, fitted to the owner's stock figures).
+  0.183 of the way, fitted to the observer's stock figures).
 - How the original uses the throw `ranges` (one per thrower position, or a choice).

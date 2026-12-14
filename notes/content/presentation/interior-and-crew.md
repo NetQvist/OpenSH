@@ -114,7 +114,7 @@ border, range steps and a log factor. Officers are also `Focusable3DObj`s (`Navi
   and `PM` (planes man?) have no speech role of their own.
 - Rooms: CR hosts `CH`, `HA`, `HF`, `N`, `PM`, `WP`; RR hosts `RA`, `SN` (type 2: all in CR); the
   `UO` observer works on the conning tower / deck (`Dmy_cam_*` in the CT).
-- This matches the screens in `notes/observed/presentation/interior.md` (observed in the owner's screenshots of the original (2026-12-11) (helmsman at the wheel and the officer in
+- This matches the screens in `notes/observed/presentation/interior.md` (observed in the observer's screenshots of the original (2026-12-11) (helmsman at the wheel and the officer in
   the peaked cap in the command room, operator with headphones in the radio room).
 
 ### Stock vs OAE vs GWX
@@ -361,7 +361,7 @@ OpenSH's graph reader; Confirmed as data, meanings Likely unless marked):
   sides; the `UZO` officer's socket faces the starboard beam (Likely: his clips turn him to
   the UZO; not checked on screen).
 
-The owner, 2026-12-13 (the stock original): when a new contact is spotted on the surface,
+The observer, 2026-12-13 (the stock original): when a new contact is spotted on the surface,
 the bridge crew stop their slow scanning, swing round toward its bearing and raise their
 binoculars: a deliberate swing over a second or two (much faster than the scanning sweep,
 not a snap), then binoculars up. Each lookout covers his own sector: the one whose sector

@@ -1,8 +1,8 @@
 //! Ramming a surfaced boat (`documentation/simulation/ai.md`, "Ramming").
 //!
 //! Escorts are the ones that come at a surfaced boat (the escort AI, `asw`, calls
-//! [`steer`]); an unarmed merchant rams only opportunistically. The owner's rule of thumb
-//! (the owner, 2026-12-12, from play): unarmed merchants almost always turn away, run and
+//! [`steer`]); an unarmed merchant rams only opportunistically. The observer's rule of thumb
+//! (the observer, 2026-12-12, from play): unarmed merchants almost always turn away, run and
 //! zig-zag (`ai`); a merchant rams rarely, mostly when the boat sits a few hundred metres
 //! off her bow. So an AI merchant (cfg `UnitType` 100–105, no surface gun) on a helmsman's
 //! route that holds a hostile surfaced submarine within [`OPPORTUNITY_RANGE`] and within
@@ -24,11 +24,11 @@ use crate::command::{Command, Order};
 use crate::physics::SubmarineParams;
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 
-/// An unarmed merchant rams a surfaced boat within this range (m). The owner's rule of
+/// An unarmed merchant rams a surfaced boat within this range (m). The observer's rule of
 /// thumb (2026-12-12, from play): "a few hundred metres off her bow".
 pub const OPPORTUNITY_RANGE: f64 = 400.0;
 /// … within this angle of her bow (rad, 25°: on her course; at 400 m the boat is at most
-/// about 170 m off her track). *Guess* within the owner's rule of thumb.
+/// about 170 m off her track). *Guess* within the observer's rule of thumb.
 pub const BOW_ARC: f64 = 25.0 * std::f64::consts::PI / 180.0;
 /// A ramming merchant gives up once the boat is this far away (m). *Guess.*
 pub const MERCHANT_GIVE_UP: f64 = 800.0;

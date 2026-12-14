@@ -376,8 +376,12 @@ impl EventLog {
         &self.messages
     }
 
-    /// Adds a line (the text should already carry its `ROLE: ` prefix, if any).
+    /// Adds a line (the text should already carry its `ROLE: ` prefix, if any); an empty
+    /// line (a line the set does not have) is dropped.
     pub fn push(&mut self, tick: Tick, text: String) {
+        if text.is_empty() {
+            return;
+        }
         if self.lines.len() == CAPACITY {
             self.lines.pop_front();
         }
@@ -416,6 +420,10 @@ impl EventLog {
 
     /// Logs `text` and queues the report's voice form, if it has one.
     fn say(&mut self, tick: Tick, report: Report, text: String) {
+        // A line the set does not have: nothing is shown or said.
+        if text.is_empty() {
+            return;
+        }
         self.push(tick, text);
         if report.utterance().is_some() {
             if self.spoken.len() == SPOKEN_CAPACITY {

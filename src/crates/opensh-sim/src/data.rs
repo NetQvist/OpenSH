@@ -420,7 +420,7 @@ const MODEL_KEEL_SHARE: (f64, f64) = (0.02, 0.15);
 
 /// The surfaced draught from a boat's model (m): the lowest point of its hull, the longest
 /// part (the model's origin is the surfaced waterline, `notes/formats/dat/README.md`). Stock VIIC
-/// 4.53 (cfg `Draft` 4.8): the owner's "draws about 4½ m surfaced" (2026-12-13) and the
+/// 4.53 (cfg `Draft` 4.8): the observer's "draws about 4½ m surfaced" (2026-12-13) and the
 /// gauge's datum (`documentation/simulation/depth.md`, "Depth datum"). `None` when the hull is
 /// implausible against `length` ([`MODEL_KEEL_SHARE`]; OAE/GWX: a model without geometry).
 fn model_keel(m: &opensh_assets::Model, length: f64) -> Option<f64> {
@@ -470,7 +470,7 @@ const MODEL_TOWER_SHARE: (f64, f64) = (0.03, 0.2);
 /// Height of the conning tower's top above the surfaced waterline from a boat's model (m):
 /// the highest point of the tower that carries the periscopes (the parent of the attack
 /// tube, else the observation tube), the masts left out and the standards and rails
-/// included (stock VIIC 5.72; the owner: about 6 m). `None` without periscope masts or
+/// included (stock VIIC 5.72; the observer: about 6 m). `None` without periscope masts or
 /// when implausible against `length` ([`MODEL_TOWER_SHARE`]).
 fn model_tower_top(m: &opensh_assets::Model, length: f64) -> Option<f64> {
     let masts = opensh_assets::masts::periscope_masts(m);

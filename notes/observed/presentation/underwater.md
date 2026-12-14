@@ -40,9 +40,9 @@ these: the full exposure metering under water and its compensation, the albedo g
 exponent of the fog colour, the night light, the caustics
 (`documentation/rendering/under-water.md`).
 
-## The dived boat close up (the owner, 2026-12-13)
+## The dived boat close up (the observer, 2026-12-13)
 
-The owner's screenshot of the original stock game (local, not tracked): the Type VIIC dived,
+The observer's screenshot of the original stock game (local, not tracked): the Type VIIC dived,
 seen under water close beside her from the side, day, clear; bubbles rising. Sampled (sRGB box
 means): the upper hull 92,101,104 (saturation 0.12), the lower hull 46,60,63 (0.27, a faint
 greenish tinge on dark slate), the water above 57,77,89 and below 54,78,95. The whole hull is
@@ -52,7 +52,7 @@ hull's light is replaced by the water's colour within the first metres (the uppe
 neutral grey near 113 under that veil), the light on it nearly neutral, not the textures'
 raw colours under a white sun.
 
-The owner's reports on OpenSH (2026-12-13/14), for comparison: the same view in OpenSH
+The observer's reports on OpenSH (2026-12-13/14), for comparison: the same view in OpenSH
 showed the upper hull near white and the lower hull saturated green with orange rust, high
 contrast and no blue veil ("something with the sunlight and brightness makes it look very
 green"); looking straight up from under the boat Snell's window was a blown-out white disc

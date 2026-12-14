@@ -1,8 +1,9 @@
-# Naval Academy and museum: the owner's account
+# Naval Academy and museum: the observer's account
 
-Source: the owner, 2026-12-13 (from play of the original; no screenshots, no figures).
-The screens themselves were seen in the owner's screenshots of 2026-12-11
-(`front-end-menus.md`, "Naval Academy"; `museum.md`).
+| | |
+|-|-|
+| **Status** | Likely (an account, no figures) |
+| **Provenance** | user observation (2026-12-13): the observer's account from play of the original (no screenshots, no figures); the screens themselves in the observer's screenshots of 2026-12-11 (`front-end-menus.md`, "Naval Academy"; `museum.md`). |
 
 ## Naval Academy
 
@@ -21,13 +22,13 @@ note). How the score is computed is not described; OpenSH's reading of the data 
   their details.
 
 Comparison: **confirms** `museum.md` (the orbiting camera there was inferred from changing
-views between screenshots; the owner states that the player turns the model).
+views between screenshots; the observer states that the player turns the model).
 
-Further account (the owner, 2026-12-13):
+Further account (the observer, 2026-12-13):
 
 - The view is a **small live scene**: the original runs the data's museum mission
   (`data/Museum/Museum.mis`) and shows the chosen model in its sea under its sky. The
-  owner's reading of the stock file: 1 January 1945, 15:45, light cloud, wind 5 m/s, no
+  observer's reading of the stock file: 1 January 1945, 15:45, light cloud, wind 5 m/s, no
   fog or rain, calm sea; a merchant steaming slow laps at 5 kn, a Liberator flying a wide
   circuit, the player's VIIC parked 150 m down out of the way.
 - **Countries** are listed in the order of the `data/Roster` folders (alphabetical) and
@@ -36,7 +37,7 @@ Further account (the owner, 2026-12-13):
   `data/Roster/Environmental`, and the museum shows them there.
 
 Comparison with the data (checked 2026-12-13): every set has `data/Museum/Museum.mis`
-with three units. Stock matches the owner's reading. OAE and GWX differ in the header (OAE
+with three units. Stock matches the observer's reading. OAE and GWX differ in the header (OAE
 12:45, no wind; GWX 13:45, fog 1, wind 6 m/s) and in the VIIC, which runs submerged laps
 at 3 kn there (15–20 m down) instead of lying stopped 150 m down. Stock's
 `Roster/Environmental` holds only the seven icebergs, none with a museum log; the mods'

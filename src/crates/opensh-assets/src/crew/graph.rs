@@ -639,7 +639,7 @@ impl GraphRunner {
             "IsNotTalking" => cues.speaking(station).is_none(),
             "HasExtMsg" => cues.speaking(station).is_some_and(|s| s.started),
             // A contact being watched: every man of the bridge watch turns to it (each
-            // within his sector, `RotateToTarget`; the owner's account, 2026-12-13), and
+            // within his sector, `RotateToTarget`; the observer's account, 2026-12-13), and
             // turns to it again after each hold of his graph while it is watched (*our
             // reading*: a condition, not an event). The argument picks its kind: `0` a
             // ship (the watch officer's `…_Target_Sea`), `1` an aircraft (`…_Target_Air`);

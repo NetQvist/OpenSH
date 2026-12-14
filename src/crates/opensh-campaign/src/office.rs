@@ -4,40 +4,40 @@
 //! ([`CareerData::request_transfer`], and the move when a flotilla is disbanded), and the
 //! stay's end ([`CareerData::orders_for`]).
 //!
-//! The owner (2026-12-13): getting home, the orders and transfers come first; renown pays
+//! The observer (2026-12-13): getting home, the orders and transfers come first; renown pays
 //! for everything; boats are offered by date and flotilla, and a new boat restarts the fit.
 
-use crate::career::{Career, CareerData, LogEvent};
+use crate::career::{Career, CareerData, LogEvent, WAR_END};
 use crate::flotilla::{Flotilla, year_month_of};
 use crate::refit::{Item, Offer, Refusal};
-use crate::time::CampaignTime;
+use crate::time::{CampaignTime, MINUTES_PER_DAY};
 
-/// Why a transfer request is refused (the owner, 2026-12-14: refused only for lack of
-/// renown or when the flotilla cannot take the captain at that date).
+/// Why a transfer request is refused (the observer, 2026-12-14: no random refusal; renown is
+/// checked on its own, every other refusal is `Transfer not possible!`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferRefusal {
     /// The career is over or out of base (`Request denied`, 92).
     NoCareer,
+    /// The war is over ([`WAR_END`]; `Transfer not possible!`, 721).
+    WarOver,
     /// No such flotilla or the same one, or it cannot take the captain on the date: not
     /// founded yet or disbanded (no base on the date), or no boat of his type
     /// (`Transfer not possible!`, 721).
     NotPossible,
+    /// Neither `[TIME] NbPatrolsInFlotilla` patrols nor `NbMonthsInFlotilla` months served
+    /// in the present flotilla ([`CareerData::service`]; `Transfer not possible!`, 721: the
+    /// string tables have no waiting-period string).
+    TooSoon {
+        /// Patrols needed.
+        patrols: u32,
+        /// Months needed.
+        months: u32,
+    },
     /// Less renown than the flotilla's entry on the date starts a captain with (its
     /// `PlayerStartRenown`; *ours*: the reading of that key as the flotilla's standing)
     /// (`Not enough renown!`, 48).
     NotEnoughRenown {
         /// Renown needed.
-        need: u32,
-    },
-    /// Too few patrols in the present flotilla (`[TIME] NbPatrolsInFlotilla`, where the
-    /// profile applies it; `Request denied`).
-    TooFewPatrols {
-        /// Patrols needed.
-        need: u32,
-    },
-    /// Too short a time in the present flotilla (`[TIME] NbMonthsInFlotilla`, likewise).
-    TooSoon {
-        /// Months needed.
         need: u32,
     },
 }
@@ -46,11 +46,25 @@ impl TransferRefusal {
     /// The data's menu string.
     pub fn string(&self) -> u32 {
         match self {
-            TransferRefusal::NotPossible => 721,
+            TransferRefusal::NoCareer => 92,
             TransferRefusal::NotEnoughRenown { .. } => 48,
-            _ => 92,
+            _ => 721,
         }
     }
+}
+
+/// Days counted as one month of `NbMonthsInFlotilla` (the observer, 2026-12-14, estimate:
+/// months of about 31 days from joining the flotilla, 6 months about 186 days).
+pub const DAYS_PER_SERVICE_MONTH: i64 = 31;
+
+/// The captain's service in his present flotilla: patrols started since he joined it and
+/// whole days since then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Service {
+    /// Patrols in the flotilla.
+    pub patrols: u32,
+    /// Days since joining it.
+    pub days: i64,
 }
 
 /// A flotilla is active in a month when one of its bases covers it (a flotilla whose bases
@@ -61,7 +75,7 @@ pub fn active(f: &Flotilla, ym: i32) -> bool {
 
 impl CareerData {
     /// The boat types the career's flotilla sails up to the career's date (and the boat in
-    /// use): the types of its dated entries that have started (*ours*: the owner's "boats
+    /// use): the types of its dated entries that have started (*ours*: the observer's "boats
     /// by date and flotilla", the flotilla's own boat list being the data's only link).
     pub fn flotilla_types(&self, career: &Career) -> Vec<usize> {
         let ym = year_month_of(career.date);
@@ -145,14 +159,39 @@ impl CareerData {
             .collect()
     }
 
-    /// Whether a transfer to flotilla `to` would be approved now: the flotilla is active on
-    /// the date and sails the captain's boat type by then, and he has its entry's
-    /// `PlayerStartRenown` (*ours*); where the profile applies them, `[TIME]
-    /// NbPatrolsInFlotilla` patrols and `NbMonthsInFlotilla` months served in his flotilla
-    /// (*ours*: the reading of those keys).
+    /// The captain's service in his present flotilla (both counts restart whenever he joins
+    /// one: `Career::flotilla_since`, saved, and the patrols started since then).
+    pub fn service(&self, career: &Career) -> Service {
+        Service {
+            patrols: career
+                .patrols
+                .iter()
+                .filter(|p| p.start >= career.flotilla_since)
+                .count() as u32,
+            days: career.date.minutes_since(career.flotilla_since).max(0) / MINUTES_PER_DAY,
+        }
+    }
+
+    /// Whether the captain has served long enough to ask for a transfer (the observer,
+    /// 2026-12-14): `[TIME] NbPatrolsInFlotilla` patrols or `NbMonthsInFlotilla` months
+    /// ([`DAYS_PER_SERVICE_MONTH`] days each) in his flotilla, whichever comes first.
+    pub fn served(&self, career: &Career) -> bool {
+        let s = self.service(career);
+        s.patrols >= self.rules.patrols_in_flotilla
+            || s.days >= i64::from(self.rules.months_in_flotilla) * DAYS_PER_SERVICE_MONTH
+    }
+
+    /// Whether a transfer to flotilla `to` would be approved now (the observer, 2026-12-14):
+    /// before the war's end; the flotilla is active on the date and sails the captain's boat
+    /// type by then; he has served his time ([`CareerData::served`]); and he has its entry's
+    /// `PlayerStartRenown` (*ours*). No random refusal.
     pub fn check_transfer(&self, career: &Career, to: usize) -> Result<(), TransferRefusal> {
         if career.ended.is_some() || career.orders.is_none() {
             return Err(TransferRefusal::NoCareer);
+        }
+        let (y, m, d, ..) = career.date.ymd_hm();
+        if (y, m, d) > WAR_END {
+            return Err(TransferRefusal::WarOver);
         }
         let ym = year_month_of(career.date);
         let Some(f) = self
@@ -169,29 +208,16 @@ impl CareerData {
         {
             return Err(TransferRefusal::NotPossible);
         }
+        if !self.served(career) {
+            return Err(TransferRefusal::TooSoon {
+                patrols: self.rules.patrols_in_flotilla,
+                months: self.rules.months_in_flotilla,
+            });
+        }
         let need = f.entry_at(ym).map_or(0.0, |e| e.renown);
         if career.renown < need {
             return Err(TransferRefusal::NotEnoughRenown {
                 need: need.max(0.0) as u32,
-            });
-        }
-        if !self.rules.transfer_service {
-            return Ok(());
-        }
-        let patrols = career
-            .patrols
-            .iter()
-            .filter(|p| p.start >= career.flotilla_since)
-            .count() as u32;
-        if patrols < self.rules.patrols_in_flotilla {
-            return Err(TransferRefusal::TooFewPatrols {
-                need: self.rules.patrols_in_flotilla,
-            });
-        }
-        let months = (year_month_of(career.date) - year_month_of(career.flotilla_since)).max(0);
-        if (months as u32) < self.rules.months_in_flotilla {
-            return Err(TransferRefusal::TooSoon {
-                need: self.rules.months_in_flotilla,
             });
         }
         Ok(())
@@ -205,7 +231,8 @@ impl CareerData {
         Ok(())
     }
 
-    /// Moves the career to flotilla `to` (approved transfer or a disbanded flotilla).
+    /// Moves the career to flotilla `to` (approved transfer or a disbanded flotilla, the
+    /// latter at once whatever the service); the service counts restart.
     pub fn move_to(&self, career: &mut Career, to: usize) {
         let Some(f) = self.flotillas.get(to) else {
             return;
@@ -273,12 +300,11 @@ mod tests {
     }
 
     #[test]
-    fn transfers_are_refused_only_for_renown_or_a_flotilla_that_cannot_take_him() {
+    fn transfers_are_refused_for_renown_or_a_flotilla_that_cannot_take_him() {
         let mut d = two_flotillas();
-        d.rules.transfer_service = false;
+        d.rules.patrols_in_flotilla = 0;
         let c = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
         assert_eq!(d.transfer_targets(&c), vec![1]);
-        // Stock: no waiting period.
         assert_eq!(d.check_transfer(&c, 1), Ok(()));
         assert_eq!(d.check_transfer(&c, 0), Err(TransferRefusal::NotPossible));
         // Not enough renown for the flotilla's entry.
@@ -312,16 +338,23 @@ mod tests {
     }
 
     #[test]
-    fn where_the_profile_applies_them_transfers_need_service() {
+    fn transfers_wait_for_patrols_or_months() {
         let mut d = two_flotillas();
-        d.rules.transfer_service = true;
         d.rules.patrols_in_flotilla = 1;
-        d.rules.months_in_flotilla = 0;
+        d.rules.months_in_flotilla = 2;
         let mut c = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
-        assert_eq!(
-            d.check_transfer(&c, 1),
-            Err(TransferRefusal::TooFewPatrols { need: 1 })
-        );
+        let too_soon = Err(TransferRefusal::TooSoon {
+            patrols: 1,
+            months: 2,
+        });
+        assert_eq!(d.check_transfer(&c, 1), too_soon);
+        // Months: 2 x 31 days from joining, with no patrol.
+        let mut waited = c.clone();
+        waited.date = c.flotilla_since.plus_minutes(61.0 * 1440.0);
+        assert_eq!(d.check_transfer(&waited, 1), too_soon);
+        waited.date = c.flotilla_since.plus_minutes(62.0 * 1440.0);
+        assert_eq!(d.check_transfer(&waited, 1), Ok(()));
+        // Patrols: one is enough.
         let o = c.orders.clone().unwrap();
         let t = PatrolTracker::new(o.clone(), RadioSchedule::default());
         d.finish_patrol(&mut c, &t, o.start.plus_minutes(3000.0), 1.0, false);
@@ -332,6 +365,15 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e.event, LogEvent::Transferred { .. }))
         );
+        // Both counts restart.
+        assert_eq!(
+            d.service(&c),
+            Service {
+                patrols: 0,
+                days: 0
+            }
+        );
+        assert_eq!(d.check_transfer(&c, 0), too_soon);
     }
 
     #[test]
@@ -344,5 +386,11 @@ mod tests {
         assert_eq!(TransferRefusal::NotPossible.string(), 721);
         assert_eq!(TransferRefusal::NotEnoughRenown { need: 1 }.string(), 48);
         assert_eq!(TransferRefusal::NoCareer.string(), 92);
+        assert_eq!(TransferRefusal::WarOver.string(), 721);
+        let soon = TransferRefusal::TooSoon {
+            patrols: 3,
+            months: 6,
+        };
+        assert_eq!(soon.string(), 721);
     }
 }

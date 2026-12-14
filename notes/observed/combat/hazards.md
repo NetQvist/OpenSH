@@ -1,6 +1,9 @@
-# Mines, harbour nets and survivors: the owner's account
+# Mines, harbour nets and survivors: the observer's account
 
-Source: the owner, 2026-12-13 (from play of the original; no screenshots, no figures).
+| | |
+|-|-|
+| **Status** | Likely (an account, no figures) |
+| **Provenance** | user observation (2026-12-13): the observer's account from play of the original (no screenshots, no figures); stock, OAE and GWX as named per item. |
 
 ## Survivors
 
@@ -8,19 +11,19 @@ Source: the owner, 2026-12-13 (from play of the original; no screenshots, no fig
   **drift for a while**.
 - They are **atmosphere only**: the boat cannot pick anyone up.
 - In **stock there are none**: a ship goes down with its fire, smoke and the usual debris,
-  and nobody leaves it (corrected by the owner, 2026-12-13). Both packs build in a
+  and nobody leaves it (corrected by the observer, 2026-12-13). Both packs build in a
   lifeboats-and-debris addition: a lifeboat-and-debris library and lifeboat crew figures
   (two crew files in GWX, one in OAE) and a lifeboat sound; stock's data has none of these.
 
 Comparison: stock ships no lifeboat or survivor model (`data/Library` has none); OAE and GWX
 ship a lifeboat-and-debris library (two rafts, two men in the water, crates, barrels) and
-lifeboat crew figures (`notes/content/units/library.md`, our note). The owner does not give
+lifeboat crew figures (`notes/content/units/library.md`, our note). The observer does not give
 how many boats and men there are, how long they drift or how fast. The packs' data gives the
 boats' number per ship and their drift (`notes/content/units/library.md`, "Hazard models"); the
 lifeboat sound is a 30 m loop.
 
 Mod-pack documentation (clean-room rewrite, `oae/oae-edition-manual`), read 2026-12-14: the
-player cannot help survivors in boats and rafts, as the owner says. No approved document of
+player cannot help survivors in boats and rafts, as the observer says. No approved document of
 either pack describes ships picking survivors up, how many there are or how long they stay;
 OAE's sound update lists new lifeboat sounds (`oae/sound-update`), and GWX's credits
 list an updated lifeboats-and-debris addition (`gwx/kc-dev-team-and-credits`).
@@ -44,7 +47,7 @@ list an updated lifeboats-and-debris addition (`gwx/kc-dev-team-and-credits`).
 
 Comparison (2026-12-13, read from the data): the mine's record is the `Explossive`
 controller of `NavalMine.zon` (`AmmoDamageInfo` stock and GWX 200–320, 2 / 40 m; OAE
-150–200, 10 / 40 m: as the owner says). `MineFieldDummy.dat` carries `StaticObject`
+150–200, 10 / 40 m: as the observer says). `MineFieldDummy.dat` carries `StaticObject`
 `SquareLength=20` in all three sets (`AntiSubNetDummy.dat` 200). `NavalMine.dat` and the
 net's `SteelNet` node carry `VisibleUnderWater` `Under=true`; the mine is also an
 `UnderWaterFloatingObject`. The missions' and campaign layers' `[OrdnanceUnit N]` of
@@ -52,7 +55,7 @@ class `Minefield` (`notes/formats/mis/README.md`) lie on approaches and channels
 their positions). The ordnance class files (`Minefield.cfg`, `.eqp`) hold only the class
 name and type.
 
-### A mine hit in the packs (the owner, 2026-12-13)
+### A mine hit in the packs (the observer, 2026-12-13)
 
 - **A mine hit is a depth charge going off at point-blank range.** The records compare:
   stock mine 200–320 full within 2 m against the depth charge's 170–230 full within 4.5 m;
@@ -67,7 +70,7 @@ name and type.
 - **Surfaced**: the same blast against the outer hull, but without the sea's pressure, so
   in both packs a boat is more likely to survive a mine on the surface than submerged.
 
-### How a charge or mine damages and floods a boat (the owner, 2026-12-13)
+### How a charge or mine damages and floods a boat (the observer, 2026-12-13)
 
 - **Spread**: a depth charge (and so a mine) damages every compartment within its outer
   radius; each compartment's share depends on the distance from the blast to that
@@ -82,11 +85,11 @@ name and type.
   and the compartment's `FloodingTime`.
 - **What does get worse with depth**: below the crush depth the hull takes damage itself,
   and that depth shrinks with the hull's integrity (about 240 m for a whole stock VIIC, from
-  its `MaxDepth`; the owner, 2026-12-13: keep it). The boat cfg's `CrashDepth` (stock 70 m,
+  its `MaxDepth`; the observer, 2026-12-13: keep it). The boat cfg's `CrashDepth` (stock 70 m,
   packs 80 m) is only the target depth of the crash-dive order: nothing happens to the hull
   there, and a stock VIIC lives below it for hours. The `Crash Depth` keys in `Zones.cfg`
   belong to surface ships' flooding zones and do not apply to the boat's compartments (the
-  owner, 2026-12-13, correcting an earlier mix-up). Submerged, every depth-charge hit can open a hole (all counts as at the waterline), on the
+  observer, 2026-12-13, correcting an earlier mix-up). Submerged, every depth-charge hit can open a hole (all counts as at the waterline), on the
   surface only waterline hits; the pumps have a depth limit, so a flooded boat must come
   shallower to recover.
 
@@ -119,7 +122,7 @@ single mine is still survivable when the boat is hit dived and surfaces, an OAE 
 does not usually end it, and a boat hit on the surface does not yet fare better than one hit
 dived.
 
-### One close charge on a dived boat (the owner, 2026-12-13)
+### One close charge on a dived boat (the observer, 2026-12-13)
 
 - **Data (stock)**: the ship charge `AmmoDamageInfo` of `DepthCharges.zon`: `MinEF` 170,
   `MaxEF` 230, `MinRadius` 4.5 m, `MaxRadius` 40 m. The boat's compartments in `Zones.cfg`
@@ -152,11 +155,11 @@ not climb (the HP blow at 60–78 m runs at about 0.2 of its surface rate), and 
 about a fifth lowered the crush depth to about 40 m, where the wear fed back on the crush depth
 until the hull broke about 180 s after the hit. Our reading, now modelled: each compartment's
 share is taken at the middle of its length (the neighbours of the hit compartment then lie
-8–10 m from the blast, as the owner says; the earlier "nearest part" would put them at 5–7 m
+8–10 m from the blast, as the observer says; the earlier "nearest part" would put them at 5–7 m
 and flood them nearly as hard as the hit one), the nearest takes about 0.85 of the charge's
 effect against its hit points, the boat's floodable compartments together hold four times
 her reserve buoyancy (two average compartments full lose her), and the crush depth never comes
-shallower than a quarter of `MaxDepth` (the owner's "sinking slowly at 60 m until the team
+shallower than a quarter of `MaxDepth` (the observer's "sinking slowly at 60 m until the team
 catches up" with a hull left at about a fifth). Test `damage_control.rs`
 `one_close_charge_answered_at_once_surfaces_heavy`: a charge 4.5 m abeam the diesel room,
 blow and flank at once, surfaces after 112 s from 60 m (never deeper than 60.6 m), the diesel

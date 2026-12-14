@@ -71,7 +71,7 @@ jr 1-2, lieutenants sr 2-3 (three only in tier 3). **Agrees** with the manual an
 per-rank count (Likely: sub-lt 1, lt jr 2, lt sr 3).
 
 Boat complement (`NrMin*/NrMax*` of `[SUBMARINEn]`, `boats.md`) versus the barracks
-bars (observed in the owner's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`): IIA officers 2..4, petty officers 5..9, seamen 10..14. The screenshot's
+bars (observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`): IIA officers 2..4, petty officers 5..9, seamen 10..14. The screenshot's
 "4/4, 6/9, 13/14" are current/maximum, matching the stock maxima 4 / 9 / 14 (total 27); the
 type-II tier-1 roster has 4 officers, 8 petty and 17 sailors (29 named, 27 aboard, 2 not aboard),
 so the file offers a few more sailors than the maximum 14 (surplus men are a pool, our note).
@@ -110,7 +110,7 @@ compartment with N slots use these thresholds" has exactly this shape. Read as c
 it fails: the bridge (id 0, 5 roster men) would need 15, the flak (id 10, 2-4 men) 14, and a
 tier-1 watch would start at None. Confidence: Likely (strong). The file order of the rows carries
 no meaning. Per-type slot counts are not in the config files; the crew page of the menu layout
-gives one template (next section); the per-type counts come from the crew screens observed in the owner's screenshots of the
+gives one template (next section); the per-type counts come from the crew screens observed in the observer's screenshots of the
 original (2026-12-12, `notes/observed/crew/crew-screen.md`; "observed" in this note's crew-screen
 items below means these screenshots; `documentation/simulation/crew.md`, "Crew").
 
@@ -138,7 +138,7 @@ same strings as the compartment ids above) and a box image; crew places are smal
 
 The second series `0x67000110..0x6700011C` (13 items of the same kind) sits offset beside the
 rows, one per box and three in the command room: these are the **leader seats** (the large
-portrait seat of each compartment and the CE/NO/WP officer posts, observed on the crew screen in the owner's
+portrait seat of each compartment and the CE/NO/WP officer posts, observed on the crew screen in the observer's
 screenshots of the original, 2026-12-12, `notes/observed/crew/crew-screen.md`); three sit unplaced at `32,-10`, 14 ordinary markers at
 `0,0,0,0` (spares). The page is one template holding the **largest arrangement** (diesel and
 electric 10, stern quarters 16 = the Type XXI; stern torpedo hidden); the game (Likely, from the observed crew screens) hides and moves
@@ -218,13 +218,13 @@ position (0-12 officers, 13-16 bridge, 17-19 deck gun, 20-23 flak, 28-29 radio, 
 diesel, 53-66 bow torpedo/electric, 67-98 quarters, 99-120 stern torpedo; Likely), not a
 compartment. `Index` is non-zero only for officers: 5 (bridge), 3, 13, 8 (command room), 4
 (one file): Likely the officer's post (watch officer, and the three command-room posts).
-OpenSH reads 3 / 13 / 8 as CE / NO / WP in that (file) order (guess). The owner's
+OpenSH reads 3 / 13 / 8 as CE / NO / WP in that (file) order (guess). The observer's
 screenshots (2026-12-13, `notes/observed/crew/crew-screen.md`) show what a post means: an officer
 moved away greys out his bottom-bar portrait and his orders are refused (strings 4970-4975:
 "No officer at helms station!", "No officer at charts!", "No weapon officer at station!",
 "No radioman at station!", "No crew at sound station!", "No watch officer on bridge!").
 
-The bridge officer's bonus at the guns (the owner, 2026-12-13): fitted to the observed bars
+The bridge officer's bonus at the guns (the observer, 2026-12-13): fitted to the observed bars
 against the `[COMPARTMENT]` rows, the deck stations gain 0.84 of the officer's effect there
 (flak 0.84 of 1.1, casing 1.67 of 4.65, bridge 2.0 of 7.3); nothing in `Basic.cfg` or the
 crew files names such a factor (searched: no officer, leader or bonus key besides
@@ -249,7 +249,7 @@ rough sea.
 0.01 / 0.04 (the busy engine is the high one); GWX the same pattern (0.01 / 0.00075 and
 0.00075 / 0.01); bridge, deck gun and flak (outside, surfaced only) have `k = 0` only. Block 11
 is the damage-control team (GWX comment "repair station"). The unit of time is not in the data
-(the owner, 2026-12-12: per 10 minutes, consistent with the values: a hard station 0.05 wears a man out in 100 min, a quiet one 0.01 in 8.3 h; resting recovers one `FatigueStep` per 10 min: seaman ~30 min, petty officer ~50 min, officer ~2 h).
+(the observer, 2026-12-12: per 10 minutes, consistent with the values: a hard station 0.05 wears a man out in 100 min, a quiet one 0.01 in 8.3 h; resting recovers one `FatigueStep` per 10 min: seaman ~30 min, petty officer ~50 min, officer ~2 h).
 
 ## Stock vs OAE vs GWX
 - Rank table: both mods raise `FatigueMax` to 0.80 for all ranks, replace `FatigueStep` with small
@@ -271,5 +271,5 @@ is the damage-control team (GWX comment "repair station"). The unit of time is n
   1943 observed, 1940-1942 not) and meaning of `Rank=11/12` in rosters and `Renown` 11/101/1001.
 - The petty officers' and sailors' recruits (their tabs were not opened); where the recruits'
   names come from (the observed names are not all in the rosters).
-- Meaning of `MoraleStep`. The owner remembers a worn-out seaman at about 60 % and a petty officer at 65 %; the data's `CoefFatigue` gives 0.9 and 0.85 (data used).
+- Meaning of `MoraleStep`. The observer remembers a worn-out seaman at about 60 % and a petty officer at 65 %; the data's `CoefFatigue` gives 0.9 and 0.85 (data used).
 - Units of `Experience` gain per patrol (not in these files).

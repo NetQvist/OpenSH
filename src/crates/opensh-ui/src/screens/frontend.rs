@@ -189,7 +189,7 @@ impl Screen for MainMenu {
             }
             Some(strings::SINGLE_MISSION) => Nav::Push(Box::new(SingleMissionMenu)),
             // Over a running game the options are the in-game options dialog (the
-            // owner, 2026-12-12: the Esc menu's options hold "Reset default action").
+            // observer, 2026-12-12: the Esc menu's options hold "Reset default action").
             Some(strings::OPTIONS) if cx.data.game_running => Nav::Push(Box::new(GameOptions)),
             Some(strings::OPTIONS) => Nav::Push(Box::new(Options::default())),
             Some(strings::CREDITS) => Nav::Push(Box::new(Credits)),
@@ -543,7 +543,7 @@ impl Screen for Options {
 /// The in-game options dialog (the layout's `Page Ingame Options`: `Game options` with the
 /// button "Reset default action", `Multiplayer options` with two check boxes, OK and
 /// Cancel), over the porthole scene: what OPTIONS opens while a mission runs (as the
-/// original; the owner, 2026-12-12). "Reset default action" wipes the contact dialog's
+/// original; the observer, 2026-12-12). "Reset default action" wipes the contact dialog's
 /// saved answers for every kind at once (`[Spotting]`); OK and Cancel close it. The
 /// multiplayer group is hidden (no multiplayer; ours). OpenSH adds one button the layout
 /// lacks, "Options" ([`FULL_OPTIONS_BUTTON`], beside the reset button, styled like it),

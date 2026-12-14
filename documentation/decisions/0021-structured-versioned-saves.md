@@ -1,6 +1,6 @@
 # 0021 — Save games are structured, versioned documents
 
-**Status:** Accepted (2026-12-12, the owner's decision).
+**Status:** Accepted (2026-12-12, the observer's decision).
 
 **Context:** The original game's saves are not documented here and are not a model:
 OpenSH saves must not be memory dumps (raw structs, pointers, padding, layouts that change
@@ -34,12 +34,12 @@ after the engine changes.
 6. Saves are written atomically (temp file, then rename) and a damaged or partial file is
    refused, never half-loaded.
 
-**Development phase** (the owner's decision, 2026-12-12): until most of the
+**Development phase** (the observer's decision, 2026-12-12): until most of the
 implementation is done, every save kind stays at **Format 1**, the base version. Layouts may
 change freely meanwhile without bumping `Format`; there are no upgrade steps and no
 old-format fixtures, and saves of older development builds are refused, not migrated. The
 upgrade machinery exists and is tested on a synthetic schema. `Format` stays 1 until the
-owner says versioning starts; from then on each format change bumps it and adds an upgrade
+observer says versioning starts; from then on each format change bumps it and adds an upgrade
 step (point 3).
 
 **Consequences:** A little more code per saved thing (save types and their conversions,

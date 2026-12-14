@@ -326,7 +326,7 @@ impl EfficiencyLevel {
 impl EfficiencyLevel {
     /// Speed of the torpedo room's reloads and transfers relative to a High crew (the work
     /// times are the fresh-crew times): None 0, Minimal 1/3, Normal 2/3, High 1. *(Fitted:
-    /// the owner, 2026-12-12, from play: fresh crew 8 min, a tired room 12, a badly
+    /// the observer, 2026-12-12, from play: fresh crew 8 min, a tired room 12, a badly
     /// undermanned one 24 with realistic reload on; and the observation of 120 s at the
     /// default crew with it off, a fresh crew taking 80 s.)*
     pub fn reload_speed(self) -> f64 {
@@ -400,7 +400,7 @@ pub enum CrewCommand {
     /// name; also "man the deck gun / flak", "watch crew").
     Man(Compartment),
     /// Man a deck station from the quarters, every place, qualified men first (a
-    /// double-click on the bridge, deck casing or flak title of the crew page; the owner,
+    /// double-click on the bridge, deck casing or flak title of the crew page; the observer,
     /// 2026-12-13, screenshots): the bridge sends the gun crews below, a gun the watch
     /// (its officer stays). Officers are not taken. Other compartments: as [`Self::Man`].
     Station(Compartment),
@@ -432,44 +432,44 @@ pub enum CrewCommand {
 /// Why a crew order was refused (the game's messages).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CrewRefusal {
-    /// "Compartment full!"
+    /// The compartment is full (string 107).
     CompartmentFull,
-    /// "Quarters full!"
+    /// The quarters are full (401).
     QuartersFull,
-    /// "No crew available!"
+    /// Nobody is free (402).
     NoCrewAvailable,
-    /// "Cannot move in the same compartment!"
+    /// A move within one compartment (403).
     SameCompartment,
-    /// "Already in quarters!"
+    /// The man is in the quarters already (413).
     AlreadyInQuarters,
-    /// "Cannot assign crew to tower deck or guns compartments when submerged."
+    /// Bridge or gun posts manned while submerged (715).
     Submerged,
-    /// "Cannot man the guns while in rough waters!" (moving men to the guns on the crew
+    /// Guns manned in rough sea (404; moving men to the guns on the crew
     /// page).
     RoughWater,
-    /// "Cannot man the deck gun! Sea is too rough, sir!" (the order to man the deck gun).
+    /// The sea is too rough for the deck gun (712; the order to man it).
     DeckGunRoughSea,
-    /// "Cannot man the flak gun! Sea is too rough, sir!" (the order to man the flak).
+    /// The sea is too rough for the flak (713; the order to man it).
     FlakRoughSea,
-    /// "Not possible to have crew in Tower Deck and in Guns compartment!"
+    /// Bridge watch and gun crews at once (507).
     WatchAndGuns,
-    /// "Cannot bury crew while submerged!"
+    /// A burial while submerged (405).
     BuryWhileSubmerged,
-    /// "Location not accessible!" (the boat has no such compartment, or no such man).
+    /// The place cannot be reached (399; the boat has no such compartment, or no such man).
     NotAccessible,
-    /// "No officer at helms station!": a helm order while the chief engineer is off his
+    /// No officer at the helm (4970): a helm order while the chief engineer is off his
     /// post ([`posts`]).
     NoHelmsman,
-    /// "Not enough crew on Forward Deck room, sir!": fire at will with the deck gun not
+    /// Too few men at the deck gun (647): fire at will with the deck gun not
     /// crewed ([`posts`]).
     DeckGunNotCrewed,
-    /// "Flak Gun not active, sir!": fire at will with the flak not crewed ([`posts`]).
+    /// The flak not manned (655): fire at will with the flak not crewed ([`posts`]).
     FlakNotActive,
-    /// "Too deep to launch torpedoes, sir!": a shot or a tube door opened with the keel
-    /// below the boat's `TorpLaunchMaxDepth` (`weapons`; the owner, 2026-12-13,
+    /// Too deep to launch (4527): a shot or a tube door opened with the keel
+    /// below the boat's `TorpLaunchMaxDepth` (`weapons`; the observer, 2026-12-13,
     /// screenshot).
     TooDeepToLaunch,
-    /// "Depth under keel is %.0f meters!": a crash dive refused for too little water under
+    /// The water under the keel (4705): a crash dive refused for too little water under
     /// the keel (`physics::refuse_dives`, `Tuning::crash_dive_keel`; the packs' text).
     ShallowCrashDive {
         /// Water under the keel (whole metres).

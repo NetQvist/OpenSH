@@ -7,7 +7,7 @@ the data sets' extra sensor effects, `Tuning::sensor_factors` (`SensorFactors`).
 none (`SensorFactors::default()` changes nothing). OAE's values come from its global tuning
 file in `data/Cfg/` (*data*; `notes/content/rules/misc.md`, "OAE-only global tuning file"),
 read by `opensh::profile::sensor_factors` in `load_tuning`: each group only when the file's
-switch for it is on and its keys are there. GWX has no such file (its `hsie.ini` has no
+switch for it is on and its keys are there. GWX has no such file (its patch settings file has no
 sensor keys besides the night factor, `tuning.md`), so GWX stays as stock here.
 
 The file names each effect and its size (its comments say what each does) but not the

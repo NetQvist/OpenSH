@@ -149,7 +149,7 @@
     wide (3–8 m; *our fit* to the observed fire on the water: one tall column) × √intensity
     (the flames shrink as it dies down), density the patch's intensity; the flames burn
     after the ship has gone until the patch begins to die down, 80 s from the spill
-    (`fire::OIL_BURN`, from the data's burning-oil life), then its black column drifts off
+    (the patch's `BurningOil::burn`, from the data's burning-oil life), then its black column drifts off
     over 60 s (`oil_out_for`, the tracker remembers each patch until then); the fires light
     the sea and hulls (the renderer's fire light).
   Window: wind from the sea state; headless: the same, built at the final tick (the log

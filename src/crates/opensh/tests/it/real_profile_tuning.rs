@@ -54,18 +54,18 @@ fn real_profile_tuning_oae() {
         assert_eq!(t.disturbance_time, 60.0);
         assert_eq!(t.equipment_repair_factor, 60.0);
         assert!(t.hydrophone_deaf_on_snorkel && t.torpedo.wave_depth_failure);
-        // The pack's hsie.ini (data): Val3..Val8 and Val24.
+        // The packs' patch settings file (data): Val3..Val8 and Val24.
         let p = &t.torpedo.failure_periods;
         assert_eq!(p.len(), 3);
         assert_eq!((p[0].impact_dud, p[0].magnetic_failure), (0.20, 0.35));
         assert_eq!((p[2].impact_dud, p[2].magnetic_failure), (0.05, 0.10));
         assert_eq!(t.storm_reload.unwrap().depth, 16.0);
         assert!(t.silent_seepage.is_some());
-        // hsie.ini Val2, Val18, Val19: night visibility, periscope blur and lowering speeds.
+        // the patch settings file Val2, Val18, Val19: night visibility, periscope blur and lowering speeds.
         assert_eq!(t.night_visibility, 0.5);
         assert!((t.periscope_blur_speed.unwrap() - 5.0 * KNOT).abs() < 1e-9);
         assert!((t.periscope_max_speed.unwrap() - 7.5 * KNOT).abs() < 1e-9);
-        // hsie.ini Val20/21 (snorkel winds), Val9..16 (diesels), Val22/23 (bad weather).
+        // the patch settings file Val20/21 (snorkel winds), Val9..16 (diesels), Val22/23 (bad weather).
         let w = t.snorkel_wind.expect("snorkel wind limits");
         assert_eq!((w.slow, w.max), (10.0, 13.0));
         let d = t.diesel_overload.expect("diesel overload");
@@ -117,7 +117,7 @@ fn real_profile_tuning_gwx() {
         assert_eq!(t.night_visibility, 0.5);
         assert!((t.periscope_blur_speed.unwrap() - 4.5 * KNOT).abs() < 1e-9);
         assert!((t.periscope_max_speed.unwrap() - 7.0 * KNOT).abs() < 1e-9);
-        // hsie.ini Val20/21, Val9..16, Val22/23.
+        // the patch settings file Val20/21, Val9..16, Val22/23.
         let w = t.snorkel_wind.expect("snorkel wind limits");
         assert_eq!((w.slow, w.max), (10.0, 15.0));
         let d = t.diesel_overload.expect("diesel overload");

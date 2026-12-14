@@ -21,11 +21,11 @@ add it here in the same change; remove rules that no longer hold.
 - Per-set differences (ADR 0019): lower crates never branch on the profile; the executable
   passes values down (`shared-code.md`, `profile`).
 - Values the data carries are read from the data at load (through the mod layers), never
-  copied into the code as constants, even when a note or the owner quotes the number: a
+  copied into the code as constants, even when a note or the observer quotes the number: a
   mod pack or an edited file must change the game. Constants are only for values with no
   data source (our own or observed), named and listed in `documentation/open-values.md`.
   When touching code that holds a copy of a data value, switch it to the data.
-- Video playback, multiplayer and the mission editor are not built unless the owner asks,
+- Video playback, multiplayer and the mission editor are not built unless the observer asks,
   but nothing may block them: the simulation stays deterministic with commands in and
   snapshots out (multiplayer), missions load as data through one path that a writer could
   share (editor), and menus and loading leave room for a video stage.
@@ -45,7 +45,7 @@ Existing oversized files are split by the structure refactor; do not add to them
   the floating-point expressions unchanged.
 
 ## Camera state never feeds world state
-The camera does not affect the world (the owner's rule): world state never depends on the
+The camera does not affect the world (the observer's rule): world state never depends on the
 camera. What the sea, waves, foam, wakes, spray, caustics, the crew and the rooms show is a
 function of game time and the game's state only; the camera chooses only perspective, level
 of detail and what is culled. Pure presentation work may be skipped while nothing is seen,
@@ -84,7 +84,7 @@ provided what is shown is rebuilt from the game's state when it is seen.
   owned model that outlives the buffer.
 - Iterators and `impl Iterator` returns over building temporary `Vec`s.
 - Concurrency (ADR 0010): immutable data shared by `Arc`, work split into independent jobs,
-  no locks on hot paths; anything stateful has a single owner thread; no global mutable
+  no locks on hot paths; anything stateful has a single observer thread; no global mutable
   state. Results must not depend on thread count.
 - Every long-lived cache is capped by bytes, not counts (`lru::ByteLru`).
 - Per-frame models are handed over by value (`Hud::update(ui, model)`), not cloned; parts
@@ -141,6 +141,12 @@ provided what is shown is rebuilt from the game's state when it is seen.
   was built: the bridge watch and the world's morphs while a room or a full-screen page
   covers the main view and no inset shows the world (`Scene3d::world_seen`), with the
   state still recorded ("Camera state never feeds world state").
+- Megabytes uploaded every frame or two go through upload buffers kept mapped and reused
+  (`ocean::set::Staging`: filled on the producing thread, copied on the GPU, mapped again
+  after the submission), not `queue.write_buffer`, whose staging is allocated per write and
+  freed by the device's maintenance on the render thread.
+- Measure before optimising: time the parts of a stage in a private copy first (the
+  effects stage's cost was the sea sampling, not the wake trails it was blamed on).
 - Profile the game with `--perf-log` in a window (per-stage CPU, per-pass GPU) before and
   after, alternating the two builds on the same scene, and compare the CPU work
   (`cpu_ms − present_ms − gpu_wait_ms`): in a window the present may wait for the display

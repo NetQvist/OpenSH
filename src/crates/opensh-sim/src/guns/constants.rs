@@ -4,12 +4,12 @@
 use super::*;
 
 /// A volley is never more than this many rounds, however many the ready-use load holds; a
-/// long flak magazine fires in bursts of it with the crew's pause between (the owner,
+/// long flak magazine fires in bursts of it with the crew's pause between (the observer,
 /// 2026-12-13: "about 10 shots").
 pub const VOLLEY_MAX: u32 = 10;
 
 /// A mount at or below this health is badly damaged: it fires what is in its ready-use
-/// load and falls silent, reloading no more (the owner, 2026-12-13; the threshold is the
+/// load and falls silent, reloading no more (the observer, 2026-12-13; the threshold is the
 /// equipment's "not working" level, `damage`'s 30 %).
 pub const MOUNT_DISABLED: f64 = 0.3;
 
@@ -57,7 +57,7 @@ pub const GUN_SEA_LIMIT: f64 = crate::crew::model::ROUGH_SEA_STATE;
 pub const DECK_OPEN_FIRE: f64 = 5000.0;
 /// Range at which the player's flak opens fire on aircraft at will (m). *Guess* (20 mm
 /// effective about 2 km). AI ships' flak opens fire at `[AI AA guns] Max fire range`
-/// instead (the owner, 2026-12-13, `notes/observed/combat/flak.md`).
+/// instead (the observer, 2026-12-13, `notes/observed/combat/flak.md`).
 pub const FLAK_OPEN_FIRE: f64 = 2500.0;
 /// Laying time on a new target, on top of training the mount (s). *Guess.*
 pub const LAY_TIME: f64 = 5.0;
@@ -99,7 +99,7 @@ pub fn ranging_factor(volleys: u32) -> f64 {
 pub const DEFAULT_SKILL: f64 = 0.8;
 /// Hits down to this depth below the waterline count (m): the low end of the spread
 /// strikes at or just below the waterline, a round falling well short splashes (the
-/// owner, 2026-12-13). *Guess* (was 1 m, unsupported).
+/// observer, 2026-12-13). *Guess* (was 1 m, unsupported).
 pub const UNDERWATER_HIT: f64 = 0.2;
 /// Height of a boat's casing above the waterline (m; *historical*: VIIC deck 1.3 m).
 pub const BOAT_DECK: f64 = 1.3;
@@ -108,7 +108,7 @@ pub const TOWER_HALF: f64 = 4.0;
 /// Half the tower's width seen from ahead (m). *Guess.*
 pub const TOWER_BEAM_HALF: f64 = 1.0;
 
-/// Where a gunner lays on a surfaced boat for one volley (the owner, 2026-12-13): a
+/// Where a gunner lays on a surfaced boat for one volley (the observer, 2026-12-13): a
 /// random point on the part of her above the water, the conning tower with its platforms
 /// (2 × [`TOWER_HALF`] long, from the casing at [`BOAT_DECK`] to `tower_height`) or the
 /// deck casing and the strip of upper hull (her `length`, from the waterline to the

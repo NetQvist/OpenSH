@@ -29,7 +29,7 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
   14 000 t merchant ramming a surfaced VIIC beam-on at 12 kt (6.2 m/s closing, 14 MJ)
   breaks it; at 4 kt the boat loses 21 % integrity. Impacts below 50 kJ only push.
   A boat in a collision with a ship takes its hull damage × `Tuning::boat_collision_factor`
-  (*data*: the pack's `hsie.ini` `Val17`, OAE 16, GWX 8; stock 1; `opensh::profile` reads
+  (*data*: the packs' patch settings file `Val17`, OAE 16, GWX 8; stock 1; `opensh::profile` reads
   it, with the profile key `[REPAIR] BoatCollisionFactor` as the stand-in when the file is
   missing); the ship's damage is unchanged. Test
   `the_collision_factor_scales_the_boats_damage_only` (2 kt ram: the boat loses 0.038 at

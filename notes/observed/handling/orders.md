@@ -82,7 +82,7 @@ Amidships, 16 s later:
 Messages "All stop", "Surface the boat". A surfaced Type VIIC reads 6 m (4–7 m in a seaway;
 the data's `SurfaceDepth` is 5.8 m).
 - (our note, 2026-12-13) The gauge reads the keel, about 4½ m surfaced in calm water (the
-  owner's figures, `periscope-exposure.md`): 6 m here is the boat riding about 1–1½ m low
+  observer's figures, `periscope-exposure.md`): 6 m here is the boat riding about 1–1½ m low
   in the first minute after surfacing, in this mission's seaway.
 
 ## Every telegraph step, surfaced, calm sea (15 s readings)

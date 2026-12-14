@@ -306,6 +306,8 @@ pub struct Sample {
     pub encode: f32,
     /// Submitting and presenting.
     pub present: f32,
+    /// The submission alone (part of [`Self::present`]).
+    pub submit: f32,
 }
 
 /// What the overlay shows besides the frame times: given by the window each frame.
@@ -523,6 +525,7 @@ impl Perf {
             acquire: stats.acquire_micros as f32 / 1e3,
             encode: stats.cpu_micros as f32 / 1e3,
             present: stats.present_micros as f32 / 1e3,
+            submit: stats.submit_micros as f32 / 1e3,
             ..Sample::default()
         };
         for (d, s) in sample.stages.iter_mut().zip(stages) {
@@ -835,8 +838,8 @@ impl Perf {
             row.push_str(&format!(",{:.3}", s.stages[stage.index()]));
         }
         row.push_str(&format!(
-            ",{:.3},{:.3},{:.3}",
-            s.acquire, s.encode, s.present
+            ",{:.3},{:.3},{:.3},{:.3}",
+            s.acquire, s.encode, s.present, s.submit
         ));
         for k in 0..GPU_PASSES.len() {
             match g {
@@ -892,7 +895,7 @@ pub fn csv_header() -> String {
     for stage in Stage::ALL {
         h.push_str(&format!(",{}_ms", stage.name()));
     }
-    h.push_str(",gpu_wait_ms,encode_ms,present_ms");
+    h.push_str(",gpu_wait_ms,encode_ms,present_ms,submit_ms");
     for p in GPU_PASSES {
         h.push_str(&format!(",gpu_{p}_ms"));
     }
@@ -1056,9 +1059,9 @@ mod tests {
         assert_eq!(c2.width(), 2 * c.width());
         let s = summarize(p.recent(WINDOW_S).map(|s| s.interval));
         assert_eq!(s.max, 40.0);
-        // The header's columns: 3 + stages + 3 + GPU passes + 1 + 16.
+        // The header's columns: 3 + stages + 3 + GPU passes + 1 + 16 + submit.
         let cols = csv_header().split(',').count();
-        assert_eq!(cols, 3 + STAGES + 3 + GPU_PASSES.len() + 1 + 16);
+        assert_eq!(cols, 3 + STAGES + 3 + GPU_PASSES.len() + 1 + 16 + 1);
     }
 
     #[test]

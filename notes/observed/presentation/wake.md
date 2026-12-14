@@ -90,9 +90,9 @@ after the rudder is put amidships.
 - In every picture the trail follows the path the stern actually took (fixed on the sea, not
   swinging with the hull); it shows no corners or straight pieces along an arc (our note).
 
-## At flank in a light to moderate sea (the owner, 2026-12-13, screenshots)
+## At flank in a light to moderate sea (the observer, 2026-12-13, screenshots)
 
-The owner, 2026-12-13, screenshots of the original (stock Type VIIC surfaced, ahead flank,
+The observer, 2026-12-13, screenshots of the original (stock Type VIIC surfaced, ahead flank,
 16 kn, light to moderate sea, late afternoon; five views: from the deck looking forward over
 the bow, from behind and above the tower, from high on the quarter, and from high on the
 starboard quarter farther off). In our words:
@@ -111,7 +111,7 @@ starboard quarter farther off). In our words:
 
 ## At 16–17 kn in a moderate sea, overcast (2026-12-13, screenshots)
 
-Observed by an agent playing the original stock game (2026-12-13), from the owner's
+Observed by an agent playing the original stock game (2026-12-13), from the observer's
 screenshots: the navigation training mission, a Type VIIC surfaced at 16–17 kn, a moderate
 sea under overcast; four views (from high on the quarter looking forward along the side,
 from high astern on the quarter, and two from beside the hull near the water, one towards
@@ -206,7 +206,7 @@ water round the hull. No band like the one under way.
   farther off); it lies flat on the water and on the water heaped along the fore body,
   nothing stands up from it.
 - Seen straight down (no observation of the original from that angle yet), a collar of
-  constant width round the whole outline reads as a rectangle round the boat (the owner on
+  constant width round the whole outline reads as a rectangle round the boat (the observer on
   our build, 2026-12-13). Real ships seen from above show a thin wash line at the stem, the
   bow wave's two arms opening behind the bow at about the Kelvin angle (19.5°, Lamb,
   *Hydrodynamics* §256), foam thickest at the bow wave's crest and along the quarter, broken

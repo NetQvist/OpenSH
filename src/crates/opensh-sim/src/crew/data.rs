@@ -27,7 +27,7 @@ pub struct RankParams {
     pub fatigue_min: f64,
     /// `FatigueMax`: highest fatigue.
     pub fatigue_max: f64,
-    /// `FatigueStep`: fatigue a man recovers per 10 min resting in the quarters (the owner, 2026-12-12).
+    /// `FatigueStep`: fatigue a man recovers per 10 min resting in the quarters (the observer, 2026-12-12).
     pub fatigue_step: f64,
     /// `CoefMorale`: weight of missing morale on the man's effect.
     pub coef_morale: f64,
@@ -212,7 +212,7 @@ impl CrewRules {
 /// small places; the command room has the three officers' posts (CE, NO, WP) plus three
 /// places; radio/sonar has two operators; 0 = the screen shows no box. The damage-control
 /// team: 1 + 10 (11), observed on a Type VIIC's crew page by an agent playing the original
-/// stock game, 2026-12-13 (the owner, 2026-12-13: that screenshot is the reference); the
+/// stock game, 2026-12-13 (the observer, 2026-12-13: that screenshot is the reference); the
 /// other types *(guess)* the same. *(guess:
 /// flak follows the boat's fit (VIIB 1939: 1, IXC 1943: 2), the per-date rule is not known;
 /// variants (VIIC vs VIIB, IXB vs IXC) may differ.)* The menu layout's crew page holds the

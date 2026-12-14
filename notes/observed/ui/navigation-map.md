@@ -1,5 +1,10 @@
 # The navigation map (F5)
 
+| | |
+|-|-|
+| **Status** | Confirmed for what the screenshots show; measurements ours; interpretations Likely (marked "(our note)") |
+| **Provenance** | observed by an agent playing the original stock game (2026-12-12); stock data, set-up below. |
+
 Observed by an agent playing the original stock game (2026-12-12): stock data, 1024 × 768,
 time compression 1×, single missions set up for this with a Type VIIC surfaced and stopped.
 Two places: the open North Atlantic, and the German Bight in grid square AN95 (about 25 km

@@ -11,7 +11,7 @@ use crate::physics::SubmarineParams;
 use crate::state::{SimState, UnitId};
 use crate::time::DT;
 
-/// Seconds per unit of the `[FATIGUE_COEF]` rates: the rates are per 10 minutes. *(the owner,
+/// Seconds per unit of the `[FATIGUE_COEF]` rates: the rates are per 10 minutes. *(the observer,
 /// 2026-12-12; consistent with the data: a hard station at 0.05 wears a man out, `FatigueMax`
 /// 0.5, in 100 min, a quiet one at 0.01 in 8.3 h.)*
 pub const FATIGUE_RATE_SECONDS: f64 = 600.0;
@@ -25,9 +25,9 @@ pub const WOUND_RECOVERY_HP_PER_HOUR: f64 = 1.0;
 pub const ROUGH_SEA_STATE: f64 = 4.0;
 
 /// Share of the bridge officer's effect the deck stations (deck gun, flak) gain from him:
-/// he leads all three top stations (the owner, 2026-12-13: the bridge officer's bonus fills
+/// he leads all three top stations (the observer, 2026-12-13: the bridge officer's bonus fills
 /// the empty flak's bar about three-quarters and the casing's about a third, and with him
-/// one man works the deck gun, confirmed in play). *(Fitted, 0.84: the owner's screenshots
+/// one man works the deck gun, confirmed in play). *(Fitted, 0.84: the observer's screenshots
 /// of a stock VIIC give 0.76 of the flak's `Interval3` 1.1 and 0.36 of the casing's 4.65,
 /// i.e. 0.84 × 1 and 0.84 × 2 — the officer's effect for the casing counted with his
 /// `QualEffect` 2, read as a gunnery qualification; the factor's source is not in the data,
@@ -154,7 +154,7 @@ impl Crew {
         for c in Compartment::ALL {
             let living = self.living_in(c);
             let s = &mut status[c.id()];
-            // A gun works only with a man at its own places (the owner, 2026-12-13,
+            // A gun works only with a man at its own places (the observer, 2026-12-13,
             // confirmed in play: the officer's share alone fills the bar, not the gun).
             s.level = if c.is_gun() && living == 0 {
                 EfficiencyLevel::None
@@ -223,7 +223,7 @@ impl Crew {
             .map(|(i, ..)| i as u16)
     }
 
-    /// Mans the damage-control team: every place (an officer and ten men, the owner,
+    /// Mans the damage-control team: every place (an officer and ten men, the observer,
     /// 2026-12-13), the best men first from the quarters, then from the bridge watch (its
     /// officer stays) and the gun crews: surfaced and dived alike (dived the deck men are
     /// in the quarters already). Filling only to Normal left the surfaced team at 3-4 men
@@ -536,7 +536,7 @@ impl Crew {
         if env.surfaced && guns && !self.guns_manned {
             // Manual: when the guns are used the watch goes to the quarters; the officer
             // stays and leads the guns (observed: the bridge with only its officer while
-            // the casing is manned; the owner, 2026-12-13).
+            // the casing is manned; the observer, 2026-12-13).
             let watch: Vec<u16> = self
                 .members_in(Compartment::Bridge)
                 .into_iter()
@@ -627,7 +627,7 @@ impl Crew {
                 rate += rates.bad_weather;
             }
             if resting && rank.fatigue_step > 0.0 {
-                // Resting recovers one `FatigueStep` per unit (the owner, 2026-12-12: seaman
+                // Resting recovers one `FatigueStep` per unit (the observer, 2026-12-12: seaman
                 // ~30 min, petty officer ~50 min, officer ~2 h).
                 rate = -rank.fatigue_step;
             } else if resting && !c.is_quarters() {

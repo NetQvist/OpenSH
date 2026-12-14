@@ -55,8 +55,12 @@ written):
    transform; a fragment is kept only where it is the surface the forward pass kept (its
    depth against the depth buffer, 0.1 % tolerance). Instances carry no identity across
    frames: the n-th instance of a mesh and material this frame is matched with the n-th of
-   the previous frame (the game builds its lists in a stable order). The CPU cost is a hash
-   lookup per instance, only while motion vectors are on.
+   the previous frame (the game builds its lists in a stable order). While this frame's
+   list holds the same meshes and materials as the previous one place by place (the usual
+   frame) that is the instance at the same place, with no lookup; from the first place
+   they differ, the rest of the previous list is looked up by mesh and material (test
+   `instances_match_by_mesh_and_order_when_the_list_changes`). Only while motion vectors
+   are on.
 3. **Morphed meshes** (flags, deck crew, figures, sails: `animation.md`, "Vertex morphs"):
    the morph pass rewrites a mesh's vertices in place, so at its first blend since the last
    frame it also copies the positions it replaces into a buffer of the mesh's own (16 bytes

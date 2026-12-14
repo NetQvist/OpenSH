@@ -2,11 +2,11 @@
 
 | | |
 |-|-|
-| **Provenance** | The owner, 2026-12-13 (account in words, comparing OpenSH with play of the original); the background beds from the sound definition table (`.sdl`, `notes/formats/sdl.md`). |
-| **Confidence** | Likely (the owner's account; "very faint" not measured). |
+| **Provenance** | The observer, 2026-12-13 (account in words, comparing OpenSH with play of the original); the background beds from the sound definition table (`.sdl`, `notes/formats/sdl.md`). |
+| **Confidence** | Likely (the observer's account; "very faint" not measured). |
 | **Code** | `opensh::window::frame::heard_inside`, `opensh::view::ViewMode::vantage`, `opensh_gamesound::sound_map::{listening, beds}`. |
 
-## The owner's account (2026-12-13)
+## The observer's account (2026-12-13)
 - "Wind and rain noise can be heard inside the control room; if so it should be very faint, now
   it's like you are outside." Inside the hull the weather is at most very faint.
 - "The mission briefing screen also has the rain sound", "and radio room": neither the mission

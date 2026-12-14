@@ -1,6 +1,6 @@
 //! Merchant ships on the real data (`documentation/simulation/physics.md`, "Physics" and "AI"):
 //! how fast every merchant class picks up speed from cruise to full and from a stop, with
-//! the owner's rule of thumb as the check (the owner, 2026-12-12, from play: a convoy
+//! the observer's rule of thumb as the check (the observer, 2026-12-12, from play: a convoy
 //! visibly picks up within 1–2 min but reaches full speed only after 3–5 min, longer for
 //! big tankers). `#[ignore]`; roots from `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX`. Run from `src/` with `cargo test -p opensh-sim --release --test
@@ -156,7 +156,7 @@ fn real_merchants_acceleration_table() {
              soonest; not at full within \
              20 min: {slow:?}\n"
         );
-        // The owner's rule of thumb: visible within 1–2 min, full after 3–5 min (our
+        // The observer's rule of thumb: visible within 1–2 min, full after 3–5 min (our
         // "full" is within 0.5 kn of the top speed: a little margin above 5 min).
         if let (Some(full), Some(pick)) = (full, pick) {
             assert!(pick <= 120.0, "{label}: visible pick-up after {pick} s");

@@ -6,7 +6,7 @@ use super::*;
 /// Clears the deck for dive orders of boats with gun crews on deck: the guns stop at once
 /// and the crews go below. A crash dive waits [`DECK_CLEAR`] / [`FLAK_CLEAR`] /
 /// [`BOTH_CLEAR`] seconds for them, then is given; an ordinary depth order goes on at once
-/// (the owner, 2026-12-13). Runs before the orders are applied.
+/// (the observer, 2026-12-13). Runs before the orders are applied.
 pub fn defer_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     // Release dives whose deck is clear (after the loop below: men who cannot get below,
@@ -62,7 +62,7 @@ pub fn defer_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut V
             }
         };
         // An ordinary dive does not wait: the crews leave their posts as the vents open (the
-        // owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`); a crash dive waits for them.
+        // observer, 2026-12-13, `notes/observed/handling/dive-sequence.md`); a crash dive waits for them.
         let ordinary = !matches!(o.command, Command::CrashDive);
         let until = Tick(tick.0 + (wait / DT).round() as u64);
         let row = &mut state.guns.rows[i];

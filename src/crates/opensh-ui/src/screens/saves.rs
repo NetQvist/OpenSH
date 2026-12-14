@@ -4,8 +4,8 @@
 //! page's name box with the list of saves and OK) and the list of saved patrols
 //! (`Page LoadInMission`, from SAVED MISSIONS: Load Save, Delete Save).
 //!
-//! Exit Patrol asks "Abandon mission?" (102) under a warning: "You will abandon mission."
-//! (545), or "You will surrender your U-Boat." (566) while an enemy has the boat detected
+//! Exit Patrol asks whether to abandon the mission (102) under a warning: abandoning (545),
+//! or surrendering the boat (566) while an enemy has the boat detected
 //! (`FrontEndData::detected`); Yes ends the mission on the debriefing under the matching
 //! headline (`debrief::Leaving`, `documentation/game/patrols.md`, "Leaving a mission").
 //!
@@ -382,9 +382,9 @@ mod tests {
             [G20 I2]\r\nType=1032\r\nItemID=0x20000003\r\nParentID=0x20000000\r\nPos=440,125,550,40\r\nText=575\r\n\
             [G20 I3]\r\nType=1032\r\nItemID=0x20000004\r\nParentID=0x20000000\r\nPos=440,77,550,40\r\nText=576\r\n\
             [G20 I4]\r\nType=1029\r\nItemID=0x20000020\r\nParentID=0x20000000\r\nPos=275,235,295,32\r\n";
-        const S: &[u8] = b"10=Yes\r\n11=No\r\n102=Abandon mission?\r\n545=You will abandon mission.\r\n\
-            546=U-Boat abandoning mission.\r\n566=You will surrender your U-Boat.\r\n\
-            568=U-Boat surrenders.\r\n575=Continue mission\r\n576=Return to base\r\n1925=Exit Patrol\r\n";
+        const S: &[u8] = b"10=Yes\r\n11=No\r\n102=Leave?\r\n545=Leaving now.\r\n\
+            546=Boat left the mission.\r\n566=Giving up the boat.\r\n\
+            568=Boat given up.\r\n575=Carry on\r\n576=Head home\r\n1925=Exit Patrol\r\n";
         let mut ui = Ui {
             vfs: opensh_vfs::Vfs::default(),
             tree: UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto),
@@ -394,16 +394,8 @@ mod tests {
         };
         let vp = Viewport::new(1024, 768);
         for (detected, warning, headline) in [
-            (
-                false,
-                "You will abandon mission.",
-                "U-Boat abandoning mission.",
-            ),
-            (
-                true,
-                "You will surrender your U-Boat.",
-                "U-Boat surrenders.",
-            ),
+            (false, "Leaving now.", "Boat left the mission."),
+            (true, "Giving up the boat.", "Boat given up."),
         ] {
             let data = FrontEndData {
                 game_running: true,
@@ -415,10 +407,7 @@ mod tests {
             let exit = s.item_by_text(&ui, strings::EXIT).expect("Exit Patrol");
             assert!(s.click_item(&mut ui, exit).expect("on screen").is_empty());
             let d = s.dialog().expect("the question");
-            assert_eq!(
-                (d.title.as_str(), d.text.as_str()),
-                (warning, "Abandon mission?")
-            );
+            assert_eq!((d.title.as_str(), d.text.as_str()), (warning, "Leave?"));
             s.draw(&mut ui, vp);
             let yes = s.dialog_button(&ui, 0).expect("Yes");
             s.click_item(&mut ui, yes);

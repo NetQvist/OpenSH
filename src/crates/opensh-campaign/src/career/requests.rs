@@ -4,8 +4,8 @@
 //! sea ends while the enemy has the boat detected (`documentation/game/patrols.md`,
 //! "Leaving a mission").
 //!
-//! One mechanism for all sets, switched per set by [`CareerSwitches`]. The packs' `hsie.ini`
-//! (`Val1`..`Val24`, `notes/formats/hsie-ini.md`) holds no switch for these (searched), so
+//! One mechanism for all sets, switched per set by [`CareerSwitches`]. The packs' the patch settings file
+//! (`Val1`..`Val24`, `notes/formats/patch-settings.md`) holds no switch for these (searched), so
 //! the switch is the data's own text: a set offers a request or an outcome when its menu
 //! strings carry the lines for it (*data*: the grid-change answers 2920–2925 and the
 //! abandon lines 2905, 4809 are in OAE and GWX, not stock).
@@ -33,21 +33,23 @@ pub mod text_ids {
     pub const GRID_AGAIN: u32 = 2921;
     /// Packs: refused, stay in the grid.
     pub const GRID_STAY: u32 = 2922;
-    /// Packs: "New patrol grid XXXX assigned. Good luck!"
+    /// Packs: a new patrol grid given (the grid as `XXXX`).
     pub const GRID_NEW: u32 = 2923;
     /// Packs: refused, not enough fuel.
     pub const GRID_FUEL: u32 = 2924;
     /// Packs: the request acknowledged, wait.
     pub const GRID_WAIT: u32 = 2925;
-    /// Packs: "Abandon U-boat!" (OAE) / "Abandon the boat!" (GWX); stock: "Report contacts".
+    /// Packs: the abandon-boat order (OAE and GWX word it differently); stock: the report-contacts entry.
     pub const ABANDON: u32 = 2905;
-    /// Packs: "Prepare to abandon U-boat!"; stock: a radio-direction line.
+    /// Packs: the warning before abandoning; stock: a radio-direction line.
     pub const PREPARE_ABANDON: u32 = 4809;
-    /// Packs: "Scuttling charges set! 10 minutes to abandon boat! ..."; stock: "You will
-    /// surrender your U-Boat." (the warning on leaving a mission detected).
+    /// Packs: the scuttling charges set with ten minutes to leave; stock: the
+    /// surrender warning (on leaving a mission detected).
     pub const SCUTTLE: u32 = 566;
-    /// Packs: "Start return! Home base as directed!"
+    /// Packs: the order to go home.
     pub const RETURN_HOME: u32 = 4837;
+    /// OpenSH's own: a grid request needs the boat surfaced.
+    pub const OWN_SURFACE_TO_SEND: u32 = 90207;
 }
 
 /// Which requests and outcomes a set offers (from its menu strings).
@@ -126,31 +128,19 @@ impl GridChange {
         texts: &WorldTexts,
     ) -> Result<String, String> {
         if !surfaced {
-            return Err("We must surface to transmit.".into());
+            return Err(texts.text(text_ids::OWN_SURFACE_TO_SEND));
         }
         if self.asked.is_some() {
-            return Err(texts.or(
-                text_ids::GRID_AGAIN,
-                "Request denied. You have already requested a new patrol area.",
-            ));
+            return Err(texts.text(text_ids::GRID_AGAIN));
         }
         if !station_done {
-            return Err(texts.or(
-                text_ids::GRID_FIRST,
-                "Request denied. You must patrol the assigned area first.",
-            ));
+            return Err(texts.text(text_ids::GRID_FIRST));
         }
         if fuel <= rules.min_fuel {
-            return Err(texts.or(
-                text_ids::GRID_FUEL,
-                "Request denied. Insufficient fuel for new patrol area.",
-            ));
+            return Err(texts.text(text_ids::GRID_FUEL));
         }
         self.asked = Some(t);
-        Ok(texts.or(
-            text_ids::GRID_WAIT,
-            "Request to change patrol area acknowledged. Wait for further orders.",
-        ))
+        Ok(texts.text(text_ids::GRID_WAIT))
     }
 
     /// Headquarters' answer when due at `t`: refused, or a new grid from `draw` (given a
@@ -174,17 +164,11 @@ impl GridChange {
             .flatten();
         Some(match grid {
             Some(g) => {
-                let line = texts.or(
-                    text_ids::GRID_NEW,
-                    "New patrol grid XXXX assigned. Good luck!",
-                );
+                let line = texts.text(text_ids::GRID_NEW);
                 self.granted = Some(g.clone());
                 line.replace("XXXX", &g)
             }
-            None => texts.or(
-                text_ids::GRID_STAY,
-                "Request denied. Follow existing patrol grid order.",
-            ),
+            None => texts.text(text_ids::GRID_STAY),
         })
     }
 
@@ -250,13 +234,13 @@ pub struct Abandon {
 }
 
 impl Abandon {
-    /// Orders the boat abandoned at `t`; the line ("Abandon U-boat!").
+    /// Orders the boat abandoned at `t`; the abandon line (empty if the set has none).
     pub fn order(&mut self, t: CampaignTime, texts: &WorldTexts) -> Option<String> {
         if self.ordered.is_some() {
             return None;
         }
         self.ordered = Some(t);
-        Some(texts.or(text_ids::ABANDON, "Abandon the boat!"))
+        Some(texts.text(text_ids::ABANDON))
     }
 
     /// Advances at `t`: sets the charges at the first surfaced moment (lines), and when
@@ -277,11 +261,8 @@ impl Abandon {
         let Some((set, hull_then)) = self.charges else {
             if surfaced {
                 self.charges = Some((t, hull.clamp(0.0, 1.0)));
-                lines.push(texts.or(text_ids::PREPARE_ABANDON, "Prepare to abandon the boat!"));
-                lines.push(texts.or(
-                    text_ids::SCUTTLE,
-                    "Scuttling charges set! 10 minutes to abandon boat!",
-                ));
+                lines.push(texts.text(text_ids::PREPARE_ABANDON));
+                lines.push(texts.text(text_ids::SCUTTLE));
             }
             return (lines, None);
         };
@@ -333,7 +314,7 @@ mod tests {
     #[test]
     fn a_grid_request_follows_the_rules_and_the_switches_follow_the_strings() {
         let pack = WorldTexts::from_table(StringTable::parse(
-            b"[STRINGS]\r\n2920=a\r\n2921=b\r\n2922=Stay.\r\n2923=New patrol grid XXXX assigned.\r\n\
+            b"[STRINGS]\r\n2920=a\r\n2921=b\r\n2922=Stay.\r\n2923=Go to grid XXXX.\r\n\
               2924=d\r\n2925=Wait...\r\n",
         ));
         let s = CareerSwitches::from_texts(&pack);
@@ -355,7 +336,7 @@ mod tests {
         let draw = |_| Some("BE12".to_string());
         assert!(g.update(&r, t.plus_minutes(60.0), 1, draw, &pack).is_none());
         let a = g.update(&r, t.plus_minutes(120.0), 1, draw, &pack);
-        assert_eq!(a.as_deref(), Some("New patrol grid BE12 assigned."));
+        assert_eq!(a.as_deref(), Some("Go to grid BE12."));
         assert!(g.arrive(t.plus_minutes(600.0), true));
         assert_eq!(g.objective(), Some(("Patrol new grid BE12".into(), true)));
     }

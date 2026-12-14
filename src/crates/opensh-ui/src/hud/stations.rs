@@ -153,7 +153,7 @@ impl Tubes {
                 Some(TubeLamp::Empty) | None => 0,
             };
             // In salvo mode the rings mark the salvo's tubes, in single mode the selected tube
-            // (observed by an agent playing the original stock game, 2026-12-13, the owner's
+            // (observed by an agent playing the original stock game, 2026-12-13, the observer's
             // screenshots: white rings on the TDC page's lamps I–IV of a four-tube salvo).
             let selected = tube.is_some()
                 && match model.tdc.as_ref().filter(|t| t.salvo) {
@@ -686,7 +686,7 @@ impl Tdc {
         show(state, self.salvo, tdc.salvo);
         // The single knob marks the boat's tubes (I..V on a VIIC), the salvo knob each
         // position's preset ("I, III, II, IV"), as observed by an agent playing the
-        // original stock game (2026-12-13, the owner's screenshots).
+        // original stock game (2026-12-13, the observer's screenshots).
         for (i, &m) in self.single_marks.iter().enumerate() {
             state.set_visible(m, i < model.tubes.len());
         }

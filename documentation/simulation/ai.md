@@ -65,7 +65,7 @@ If the wanted velocity is unsafe it takes the cheapest safe one from course offs
 wanted velocity is safe again, then gives the wanted course and speed back. Obstacles:
 ships and submarines with the keel above 15 m; escorts that are hunting (not on patrol)
 ignore hostile submarines, so they still ram. The player is never steered.
-Hazards: the nets and minefields that would hold or mine the unit (a field of an owner that
+Hazards: the nets and minefields that would hold or mine the unit (a field of an observer that
 threatens it, `hazards::FieldOwner::threatens_ship` for ships; a net whose top the keel
 reaches, a surfaced boat passes over; a minefield whose shallowest mines the keel reaches)
 are fixed lines (the field's segments widened by its band). A velocity whose path over the

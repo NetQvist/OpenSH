@@ -36,7 +36,7 @@ pub(crate) fn read_basic(vfs: &Vfs) -> Result<Ini, DataError> {
 /// crew and `RealisticReload` off: the stock medium boat's tube reload (1.32) is 79 s, the
 /// large late boat's (0.35) 21 s, the deck transfer (6.6) 6.6 min. With the switch on the
 /// times are [`super::REALISTIC_RELOAD_FACTOR`] times as long (8 min, 2 min of 3.5, 40 min).
-/// Fitted to the owner's figures from play (2026-12-12) and the observed 120 s of the
+/// Fitted to the observer's figures from play (2026-12-12) and the observed 120 s of the
 /// default (Normal) crew; the unit of the data field itself is still Unknown (ADR 0012).
 pub const RELOAD_SECONDS_PER_UNIT: f64 = 60.0;
 
@@ -69,6 +69,9 @@ pub struct SubmarineFit {
     pub aft_reload_seconds: f64,
     /// Seconds to move one torpedo from an external container (`External.Fore.xfer_time`).
     pub transfer_seconds: f64,
+    /// Seconds a tube's door stays open after a shot (`eject_time`;
+    /// [`super::EJECT_SECONDS`] for a set without the key).
+    pub eject_seconds: f64,
     /// Places of the stores (`Basic.cfg` counts); zero = as many as loaded.
     pub slots: StoreSlots,
     /// The salvo presets of the unit `.cfg` `[Salvo]` (`1=1,3,2,4` …), in key order: the
@@ -274,6 +277,7 @@ pub fn load_submarine_fit(vfs: &Vfs, name: &str, year: i32) -> Result<SubmarineF
         fore_reload_seconds: sys.fore_load * RELOAD_SECONDS_PER_UNIT,
         aft_reload_seconds: sys.aft_load * RELOAD_SECONDS_PER_UNIT,
         transfer_seconds: sys.transfer * RELOAD_SECONDS_PER_UNIT,
+        eject_seconds: sys.eject,
         slots: StoreSlots::default(),
         salvos: salvo_presets(&cfg),
     };
@@ -342,7 +346,7 @@ pub const SALVO_TUBES: usize = 8;
 
 /// One `[Salvo]` row: its tubes (0-based) in the order the data lists them, which is the
 /// order the salvo knob's face shows them ("I, III, II, IV"; observed by an agent playing
-/// the original stock game, 2026-12-13, from the owner's screenshots).
+/// the original stock game, 2026-12-13, from the observer's screenshots).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SalvoPreset {
     tubes: [u8; SALVO_TUBES],
@@ -410,6 +414,7 @@ struct TorpedoSystem {
     fore_load: f64,
     aft_load: f64,
     transfer: f64,
+    eject: f64,
 }
 
 fn torpedo_system(vfs: &Vfs, path: &str) -> Result<TorpedoSystem, DataError> {
@@ -432,6 +437,10 @@ fn torpedo_system(vfs: &Vfs, path: &str) -> Result<TorpedoSystem, DataError> {
         fore_load: f("Rooms.Fore.load_time"),
         aft_load: f("Rooms.Aft.load_time"),
         transfer: f("External.Fore.xfer_time"),
+        eject: tree
+            .number("eject_time")
+            .filter(|t| t.is_finite() && *t >= 0.0)
+            .unwrap_or(super::EJECT_SECONDS),
     })
 }
 

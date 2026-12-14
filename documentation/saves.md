@@ -210,7 +210,7 @@ fields it leaves to the rebuild):
 | `ai`, `convoy`, `air`, `fire`, `mission` | helmsmen's routes and alerts, convoys and their stations, aircraft and falling stores, fires and burning oil, the mission script's triggers, objectives and dormant groups |
 | `damage`, `guns`, `asw` | hull and equipment damage, repairs part-way, flooding; guns, reloads and shells; escorts' hunts, depth charges in the water |
 | `land` | the land defence sites near the boat (batteries, flak, searchlights; their guns' next round, target, rounds and hits) and their shells in flight |
-| `searchlights` | every ship's and shore searchlight (owner, mount node) and the contact it lights since when |
+| `searchlights` | every ship's and shore searchlight (observer, mount node) and the contact it lights since when |
 | `hazards` | minefields and nets, the mines set off, the boats held in a net, survivors in the water and the ships that put them out (the measured models are rebuilt) |
 
 An `Option` that is a whole section (the weather, the mission script) writes `present=1`

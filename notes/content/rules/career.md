@@ -21,7 +21,7 @@ All numbers are stock unless a column says otherwise. `;` comments in the file a
 
 | Key | Stock | OAE | GWX | Meaning (Likely) |
 |-----|------:|----:|----:|------------------|
-| `RenownReachGridObjCompleted` | 500 | 0 | 0 | reward for completing a "reach grid" objective (the first patrol had such an objective: observed in the owner's screenshots of the original (2026-12-11, `notes/observed/ui/stations.md`) |
+| `RenownReachGridObjCompleted` | 500 | 0 | 0 | reward for completing a "reach grid" objective (the first patrol had such an objective: observed in the observer's screenshots of the original (2026-12-11, `notes/observed/ui/stations.md`) |
 | `RenownPatrolGridObjCompleted` | 200 | 0 | 0 | reward for completing a "patrol the grid" objective |
 | `CompletedPatrol` | 100 | 100 | 0 | reward for finishing a patrol |
 | `NEUTRAL` | -1 | -1 | -1 | multiplier on a unit's `RenownAwarded` when sinking a neutral ship |
@@ -44,8 +44,8 @@ the renown for a kill is `RenownAwarded x multiplier` (our note, not yet verifie
 | `MedalSettings0..2` | 0.25 / 0.5 / 1 | same | same | Unknown (three fractions) |
 | `MedalScore0..6` | 3000 / 6000 / 10000 / 15000 / 20000 / 25000 / 30000 | 8000 / 15000 / 30000 / 50000 / 80000 / 100000 / 150000 | 3000 / 7000 / 15000 / 25000 / 37000 / 50000 / 80000 | score for seven player decorations; file comments name them in ascending order: 2nd class, 1st class, knight grade, oak leaves, swords, diamonds, all (top); thresholds are the career renown score |
 
-New careers start at renown 500 (`PlayerStartRenown` in `Flotilla.cfg`; 500.00 observed in the owner's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`); OAE/GWX
-`Main.cfg [PLAYER]` state shows 500 / 1000). The starting rank "Lieutenant Jr." (observed in the owner's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`) is rank level 0
+New careers start at renown 500 (`PlayerStartRenown` in `Flotilla.cfg`; 500.00 observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`); OAE/GWX
+`Main.cfg [PLAYER]` state shows 500 / 1000). The starting rank "Lieutenant Jr." (observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`) is rank level 0
 (our note). Four rank levels match the manual's remark that the player receives ranks and medals
 from combat service without giving conditions.
 
@@ -91,10 +91,10 @@ by step (Likely; four steps). The nine crew ranks and their experience threshold
 
 | Key | Stock | OAE | GWX | Meaning |
 |-----|------:|----:|----:|---------|
-| `TransferFlotilla` | 1 | 5 | 1 | Unknown (flag or count; the manual: a transfer may be requested at any time, approved only for a valuable commander) |
-| `NbDaysInBase` | 28 | 21 | 20 | default days spent in base between patrols |
-| `NbPatrolsInFlotilla` | 3 | 1 | 1 | patrols before a transfer is considered (Unknown: the owner, 2026-12-14, knows no waiting period in stock, whose value is 3; `notes/observed/career/campaign-world.md`) |
-| `NbMonthsInFlotilla` | 6 | 0 | 0 | months in a flotilla before a transfer is considered (Unknown: as above, stock's 6 not seen in play) |
+| `TransferFlotilla` | 1 | 5 | 1 | Unknown (flag or count; the manual: a transfer may be requested at any time, approved only for a valuable commander; not known to the observer, 2026-12-14) |
+| `NbDaysInBase` | 28 | 21 | 20 | default days spent in base between patrols (Unknown to the observer, 2026-12-14, who thinks it likely, like the boats' `DaysSpentInBase=28`) |
+| `NbPatrolsInFlotilla` | 3 | 1 | 1 | patrols in the present flotilla after which a transfer is allowed (the observer, 2026-12-14: stock uses it; `notes/observed/career/campaign-world.md`) |
+| `NbMonthsInFlotilla` | 6 | 0 | 0 | months since joining the flotilla after which a transfer is allowed, whichever of the two comes first (likewise; a month about 31 days) |
 
 Manual says "minimum two weeks of game time in base"; data: 28 days (4 weeks) for every boat
 (`DaysSpentInBase=28`, `boats.md`), each refit adds days (`DaysSpent` per item, 1 to 3

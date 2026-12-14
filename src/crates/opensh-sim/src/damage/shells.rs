@@ -33,7 +33,7 @@ pub const SHELL_WATERLINE_HOLE: f64 = 0.2;
 /// **Stopgap, not a value**: shells wear a boat's hull by at most this share of its hit
 /// points per minute since the first hit (plus one minute). With the armour rule and the
 /// data's effects OAE's merchant guns still sank the boat in 4–9 min on three seeds of four
-/// where the owner (2026-12-12) has OAE badly hurt in 3–5 min next to an armed merchant;
+/// where the observer (2026-12-12) has OAE badly hurt in 3–5 min next to an armed merchant;
 /// this holds the hull to about 0.6 at 3 min and 0.4 at 5 min. To be replaced once an OAE
 /// shelling run is observed (`open-values.md`).
 pub const SHELL_WEAR_STOPGAP: f64 = 0.1;
@@ -105,7 +105,7 @@ pub(crate) fn shell_hit(
         // `Armor Level Factor` 4, `Penetration Threshold` 0.2). Stock VIIC 25 × 4 = 100:
         // 20 mm (AP 9) nothing, the 4.7-inch (25) a quarter, the 8-inch (50) half; the
         // packs' 10 × 4 = 40. Short of the threshold only what stands outside the pressure
-        // hull is hurt (the owner, 2026-12-12; 2026-12-13: stock shore batteries hurt the
+        // hull is hurt (the observer, 2026-12-12; 2026-12-13: stock shore batteries hurt the
         // hull, which the damage effect against 100 never allowed).
         let share = state.damage.hull_share(unit, penetration);
         let scale = state.damage.scale;
@@ -113,7 +113,7 @@ pub(crate) fn shell_hit(
         let pierced = share > 0.0;
         // A hit on the tower or the deck casing hurts the gear and the men there, not the
         // hull: only a round in the strip of upper hull at the waterline
-        // (`SHELL_WATERLINE_BAND`) or below lands in a hull compartment (the owner,
+        // (`SHELL_WATERLINE_BAND`) or below lands in a hull compartment (the observer,
         // 2026-12-13: hull integrity falls only when a round that passes the armour lands
         // in a hull compartment).
         let in_hull = position.y < SHELL_WATERLINE_BAND;
@@ -211,7 +211,7 @@ pub(crate) fn boat_compartment(state: &SimState, unit: UnitId, position: DVec3) 
     Some(compartment_along(&hull, along))
 }
 
-/// A shell hit at the waterline on boat compartment `c` (the owner, 2026-12-13): the
+/// A shell hit at the waterline on boat compartment `c` (the observer, 2026-12-13): the
 /// compartment damage it did (`structure`, charge units) adds to the compartment's
 /// waterline damage, its hole ([`Row::open_to_sea`], shared with the depth-charge shock;
 /// hits higher up never add to it); water comes in by the zones' rule
@@ -367,7 +367,7 @@ pub(super) fn boat_shell_hit(
         })
         .collect();
     // Structure: the pressure hull under the burst; a tower hit leaves it whole (the
-    // owner, 2026-12-13).
+    // observer, 2026-12-13).
     let zone = *row.zone(c);
     let limit = zone.hit_points * ZONE_HP_SCALE;
     if pierced && below {
@@ -376,7 +376,7 @@ pub(super) fn boat_shell_hit(
         report_compartment(row, unit, c, was, tick, events);
     }
     // Otherwise the pressure hull holds, or the round burst on the tower or the casing:
-    // no structure damage (the owner, 2026-12-13).
+    // no structure damage (the observer, 2026-12-13).
     if !row.destroyed[c] && row.zone_damage[c] >= limit {
         row.destroyed[c] = true;
         row.inflow[c] += row.capacity[c] / zone.flooding_time.max(1.0);

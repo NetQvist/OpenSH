@@ -1,5 +1,10 @@
 # Repairs under shell fire (2026-12-12)
 
+| | |
+|-|-|
+| **Status** | Confirmed for what the screen showed; times Likely (screenshot spacing) |
+| **Provenance** | observed by an agent playing the original stock game (2026-12-12); stock data, set-up below. |
+
 Observed by an agent playing the original stock game (2026-12-12): stock data, a Type VIIC
 surfaced and stopped in calm sea, heading north, an armed merchant stopped broadside 900 m
 ahead shelling it; "Maintain current orders" answered in the contact dialog; 1024×768; time
@@ -70,12 +75,12 @@ damage-control team one man with ten empty slots. The leader seats of the workin
 were empty.
 
 ## Comparison with OpenSH (our note)
-- OpenSH's pace (`documentation/simulation/damage.md`, "Damage control"; the owner, 2026-12-12):
+- OpenSH's pace (`documentation/simulation/damage.md`, "Damage control"; the observer, 2026-12-12):
   `base_time(d)` = 150 s × d (+ 30 s × the share beyond 70 %) for a full fresh compartment
   crew, stock, realistic repair off; ×2 with it on.
 - Like with like: these runs had realistic repair **on** (29 %), the stock rosters' team is
   empty (as seen) and the rooms were fully manned. A repair within 8–11 s with it on is
-  damage of about 2.7–3.5 % on the curve (300 s × d); the owner's "10 s at about 7 %"
+  damage of about 2.7–3.5 % on the curve (300 s × d); the observer's "10 s at about 7 %"
   holds for realistic repair **off** (150 s × 0.067 = 10 s). The two agree if the shell
   hits that were repaired quickly did only light damage to those items; the damage size
   could not be read, so this neither confirms nor refutes the factor 2.
@@ -99,7 +104,7 @@ were empty.
   "Who was where"), while the items repaired within about 10 s sat in manned rooms (bow
   torpedo room, hydrophone and radio in the sonar/radio room, command room). This agrees
   with OpenSH's rule that an unmanned compartment repairs nothing (`opensh-sim/src/damage/
-  repair.rs`, the owner) and with no team being sent. The hull's integrity is not repaired
+  repair.rs`, the observer) and with no team being sent. The hull's integrity is not repaired
   at sea (manual) and agrees.
 - To observe: a repair of known damage (from a saved game) with the setting on and off; the
   same with the room short of men and with the team filled.

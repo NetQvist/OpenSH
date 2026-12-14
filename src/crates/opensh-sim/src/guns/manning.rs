@@ -5,7 +5,7 @@
 //! *(data: stock 7, 0.1 on every boat; OAE 7–13; GWX 8–13; the data's own comment names the
 //! two values, and the sets' readme calls them the boats' storm parameters)*. Reading:
 //! above that wind the crew will not man the guns ("Cannot man the deck gun! Sea is too
-//! rough, sir!", string 712; the owner, 2026-12-12, from play: one cutoff, no gradual
+//! rough, sir!", string 712; the observer, 2026-12-12, from play: one cutoff, no gradual
 //! penalty) and no deck work is done *(Likely for the guns, guess for deck transfers)*.
 //! Both read the weather at the boat (`crate::weather`, by position): its wind, not the
 //! sea's lagging one, and its precipitation intensity against the rain value. Without the

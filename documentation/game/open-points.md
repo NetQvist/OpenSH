@@ -30,7 +30,7 @@
   frame position.
 - Interiors: no crew figures, the hydrophone's turning buttons do nothing (no hydrophone the player turns), the 3D objects' tooltips show in the HUD's strip (*ours*), no free cameras inside, no
   flicker on damage; the planes' angles read 0 (fuel, air and the CO2 dial show the simulation's
-  supplies, the air dial on the type-7 room's 0–200 scale); the telegraph step order (stop 5, ahead 6-10, astern
+  supplies, the air dial full at the larger end of its own `RealVal` range); the telegraph step order (stop 5, ahead 6-10, astern
   2-4) and the shaft rpm (470 at flank) are guesses; the conning tower is only the fall
   back of Shift+F2.
 - Campaign: no air traffic or land units; streaming leaves are judged by the campaign's

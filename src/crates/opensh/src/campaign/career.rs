@@ -398,10 +398,10 @@ impl CareerRun {
                 use opensh_campaign::world::text_ids::{REPORT_FAILED, REPORT_SENT};
                 // Sent on the surface only (*ours*, as the grid request).
                 if !surfaced {
-                    let line = self.texts.or(REPORT_FAILED, "Could not send report!");
+                    let line = self.texts.text(REPORT_FAILED);
                     self.radio(t, line);
                 } else {
-                    let line = self.texts.or(REPORT_SENT, "Report sent!");
+                    let line = self.texts.text(REPORT_SENT);
                     self.radio(t, line);
                     if self.switches.hq_replies {
                         let tonnage: f64 = self
@@ -427,10 +427,10 @@ impl CareerRun {
                 use opensh_campaign::world::text_ids::{REPORT_FAILED, REPORT_SENT};
                 // Sent on the surface only (*ours*, as the status report).
                 if !surfaced {
-                    let line = self.texts.or(REPORT_FAILED, "Could not send report!");
+                    let line = self.texts.text(REPORT_FAILED);
                     self.radio(t, line);
                 } else {
-                    let line = self.texts.or(REPORT_SENT, "Report sent!");
+                    let line = self.texts.text(REPORT_SENT);
                     self.radio(t, line);
                     if let Some(l) = opensh_campaign::career::hq::weather_reply(&self.texts) {
                         self.radio(t, l);

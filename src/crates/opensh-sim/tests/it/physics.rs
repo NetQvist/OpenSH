@@ -189,7 +189,7 @@ fn speed_order_holds_an_exact_speed() {
 /// at `4 kt / dive::PLANE_DRAG_FLOOR` to dive at about 4 kt (from 4 kt she dives at
 /// 3.3 kt). Stopped, the planes give
 /// nothing and she sinks only on the dive tank's small descent weight
-/// (`dive::descent_fill`; the owner, 2026-12-14,
+/// (`dive::descent_fill`; the observer, 2026-12-14,
 /// `notes/observed/handling/dive-sequence.md`: "stopped, she sinks only as far as the extra
 /// weight carries her"; was 0 by history, a trimmed boat at rest).
 #[test]
@@ -253,7 +253,7 @@ fn acceleration_time_is_plausible() {
             assert!(t < 3600.0);
         }
         println!("{name}: 90 % of flank after {t:.0} s");
-        // VIIC: the owner's runs (2026-12-12, `notes/observed/handling/handling-response.md`): 15 kn (88 %) 18 s
+        // VIIC: the observer's runs (2026-12-12, `notes/observed/handling/handling-response.md`): 15 kn (88 %) 18 s
         // after the key in a calm sea, 2.7 s of it the crew's (off here).
         let range = if name == "VIIC" {
             12.0..25.0
@@ -284,7 +284,7 @@ fn stopping_from_flank() {
         assert!(t < 1800.0, "still {} m/s", s.bodies[id.index()].speed);
     }
     println!("VIIC flank to 0.5 kt with engines stopped: {t:.0} s");
-    // The owner's runs (2026-12-12, `notes/observed/handling/handling-response.md`): still 2 kn 150 s after all
+    // The observer's runs (2026-12-12, `notes/observed/handling/handling-response.md`): still 2 kn 150 s after all
     // stop (the surfaced low-speed drag, `model::SURFACED_LOW_SPEED_DRAG`).
     assert!((200.0..600.0).contains(&t), "{t}");
     run(&mut s, &[], 3600.0);
@@ -544,7 +544,7 @@ fn crash_dive() {
     );
     // Observed (2026-12-12): periscope depth about 20 s after the order from 10 kt
     // (`notes/observed/handling/diving.md`; the manual gives 27 s); fully under about 25 s (the
-    // owner's runs, `notes/observed/handling/handling-response.md`).
+    // observer's runs, `notes/observed/handling/handling-response.md`).
     assert!((16.0..27.0).contains(&periscope.unwrap()));
     assert!(min_pitch < 0.0 && min_pitch > -vertical::CRASH_PITCH_CAP - 1e-9);
 }
@@ -634,7 +634,7 @@ fn battery_drains_submerged() {
     assert!((0.55..0.75).contains(&charge), "{charge}");
 }
 
-/// The owner's endurance (2026-12-12): the data's 80 nm at 4 kt (20 h) exactly, about 2¾ h
+/// The observer's endurance (2026-12-12): the data's 80 nm at 4 kt (20 h) exactly, about 2¾ h
 /// at flank, nothing with the motors stopped; recharge from empty: half in 2 h, 80 % in
 /// about 4 h, full in about 5½ h. (Simulated per telegraph step in `tests/battery.rs`.)
 #[test]
@@ -1000,7 +1000,7 @@ fn crash_dive_and_periscope_return_angles() {
 
 /// The crash dive goes all the way to the class's crash depth (70 m on the gauge) and
 /// settles there: the planes come back towards level from about 60 m while she keeps
-/// sinking (the owner, 2026-12-13).
+/// sinking (the observer, 2026-12-13).
 #[test]
 fn crash_dive_levels_off_at_crash_depth() {
     let (mut s, id) = sub_world(Body {
@@ -1078,7 +1078,7 @@ fn acknowledged(events: &[opensh_sim::SimEvent]) -> Vec<Command> {
 }
 
 /// The player's orders show on the order indicators at once and go to the crew, who
-/// acknowledge them at once (the owner's runs, 2026-12-12: every order in the log at once)
+/// acknowledge them at once (the observer's runs, 2026-12-12: every order in the log at once)
 /// and carry them out after the station's delay; a repeated order does not restart the
 /// crew; AI boats act at once.
 #[test]
@@ -1307,7 +1307,7 @@ fn observed_rudder_timing() {
     });
     s.physics.set_crew_orders(true);
     let deg = |s: &SimState| -s.physics.helm(id).rudder.to_degrees();
-    // The owner's runs (2026-12-12, `notes/observed/handling/handling-response.md`) put the first movement at
+    // The observer's runs (2026-12-12, `notes/observed/handling/handling-response.md`) put the first movement at
     // 4-5 s (`orders::ACK_HELM` 4 s) where the agent saw 2.7 s: the agent's series is
     // checked for the rate, shifted by the difference.
     let shift = opensh_sim::physics::orders::ACK_HELM - 2.7;
@@ -1334,7 +1334,7 @@ fn observed_rudder_timing() {
 /// Surfacing from periscope depth at 4 kt with all stop (`notes/observed/handling/orders.md`): 12, 12, 9, 6 m at
 /// 0-30 s, then riding at 6 m for at least 30 s. The gauge reads the keel (surfaced in calm
 /// water the draught, 4.5 m, shown 5): the freshly surfaced boat of the original rides
-/// about 1-1.5 m lower than that for a minute or more (the owner, 2026-12-13: the datum;
+/// about 1-1.5 m lower than that for a minute or more (the observer, 2026-12-13: the datum;
 /// `documentation/simulation/depth.md`, "Depth datum"), ours 0.4 m (the exhaust share).
 #[test]
 fn observed_surfacing_from_periscope_depth() {
@@ -1362,7 +1362,7 @@ fn observed_surfacing_from_periscope_depth() {
         &observed,
         &model,
         // The depth order now acts after the planes' 7.2 s dead time (2 s sooner than
-        // before, the owner's runs): the model is up about 2 s early.
+        // before, the observer's runs): the model is up about 2 s early.
         2.5,
     );
 }
@@ -1370,7 +1370,7 @@ fn observed_surfacing_from_periscope_depth() {
 /// The recorded surfacing (the agent's run, `notes/observed/handling/diving.md`): from 12 m
 /// at 4 kt, surface and ahead full; the gauge read 12, 11, 8, 7, 6, 6, 6 m every 10 s. She
 /// is back at her normal waterline within about 30-40 s of the order and stays there,
-/// anything left under about 0.5 m (the owner, 2026-12-13,
+/// anything left under about 0.5 m (the observer, 2026-12-13,
 /// `notes/observed/handling/surfacing.md`). Checked: the keel rounded as the gauge shows it
 /// within 1 m of each reading from 40 s on, and within 0.5 m of the trim from 40 s on, at
 /// Full and stopped (the speed does not change it).
@@ -1565,7 +1565,7 @@ fn observed_dive_deep_and_surface() {
         &times,
         &observed,
         &dive,
-        // The planes' dead time is fitted to the owner's maintain-depth runs (7.2 s from
+        // The planes' dead time is fitted to the observer's maintain-depth runs (7.2 s from
         // the key, `notes/observed/handling/handling-response.md`); this agent's dive started about 2 s later.
         4.5,
     );
@@ -1658,7 +1658,7 @@ fn swing(kt: f64, telegraph: EngineOrder, submerged: bool, seconds: f64) -> (f64
     (b.heading.min(2.0 * PI - b.heading), b.speed / KNOT)
 }
 
-/// The owner's helm (2026-12-12): the rudder sits in the screws' wash. Kicking the screws
+/// The observer's helm (2026-12-12): the rudder sits in the screws' wash. Kicking the screws
 /// with the rudder over swings a boat at rest or barely moving at once; drifting on stopped
 /// screws she barely answers.
 #[test]
@@ -1748,7 +1748,7 @@ fn stern_planes_answer_the_screws() {
     assert!(turning > 3.0 && stopped < 0.5, "{turning} {stopped}");
 }
 
-/// The diesels in a crash dive and after surfacing (the owner, 2026-12-13, engine sound):
+/// The diesels in a crash dive and after surfacing (the observer, 2026-12-13, engine sound):
 /// a crash dive keeps them until `dive::DIESEL_CHANGEOVER` after the order (the recorded
 /// dives);
 /// surfacing, they take over only `dive::DIESEL_RESTART` after the hull is up.

@@ -108,7 +108,7 @@ fn check(
 
 /// The built-in escort scenario (the boat, a merchant, a corvette): the boat fires on the
 /// merchant and crash-dives; saved at 360 s, submerged, with the escort hunting it (where
-/// saves broke in the original, the owner 2026-12-13), then run 180 s more.
+/// saves broke in the original, the observer 2026-12-13), then run 180 s more.
 #[test]
 #[ignore]
 fn real_save_escort_scenario_resumes_identically() {

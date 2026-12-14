@@ -178,7 +178,7 @@ pub enum SignalTrend {
 }
 
 /// What the radio man reports: radar is out there and roughly whether it is growing
-/// stronger. No bearing: a receiver of these sets gives none usable (the owner,
+/// stronger. No bearing: a receiver of these sets gives none usable (the observer,
 /// 2026-12-13).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RadarSignalView {

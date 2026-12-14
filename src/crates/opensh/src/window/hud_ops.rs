@@ -208,9 +208,9 @@ impl Game {
     }
 
     /// The sound man's range to the locked target by an active ping along its bearing
-    /// (his "Sonar" menu): the range in metres ("Range to target is %d!", 4915; rounded to
+    /// (his "Sonar" menu): the range in metres (4915; rounded to
     /// 10 m) or, estimated, its range word (4916–4918, the data's `Contacts.cfg` ranges);
-    /// "No target selected!" (4914) without a lock or a contact on it. The ping goes out
+    /// the no-target line (4914) without a lock or a contact on it. The ping goes out
     /// as any ping does (heard by the escorts; the simulation ignores it on a boat without
     /// a sonar). *Ours*: the answer comes at once from the contact's range.
     fn sonar_range(&mut self, precise: bool) {
@@ -224,13 +224,10 @@ impl Game {
         let lock = p.tdc.as_ref().and_then(|t| t.tdc.lock);
         let contact = lock.and_then(|t| snap.contacts.iter().find(|c| c.target == t));
         let (text, ping) = match contact {
-            None => (m.text(4914, "No target selected!").to_string(), None),
+            None => (m.text(4914).to_string(), None),
             Some(c) if precise => {
                 let r = ((c.range / 10.0).round() * 10.0) as i64;
-                (
-                    m.line(4915, "Range to target is %d!", &[&r.to_string()]),
-                    Some(c.bearing),
-                )
+                (m.line(4915, &[&r.to_string()]), Some(c.bearing))
             }
             Some(c) => {
                 use opensh_sim::sensors::acoustic::RangeClass;
@@ -239,11 +236,7 @@ impl Game {
                     RangeClass::Medium => 1,
                     RangeClass::Long => 2,
                 };
-                let fallback = ["Short range!", "Medium range!", "Long range!"][k];
-                (
-                    m.text(4916 + k as u32, fallback).to_string(),
-                    Some(c.bearing),
-                )
+                (m.text(4916 + k as u32).to_string(), Some(c.bearing))
             }
         };
         let tick = snap.tick;
@@ -304,8 +297,15 @@ impl Game {
             && !offered
             && let Some(snap) = self.link.latest()
         {
-            self.log
-                .push(snap.tick, "No radio messages received!".into());
+            // Only where the set has stock's pair (the packs reuse the ids for abandoning).
+            use opensh_campaign::world::text_ids::{NEAREST_CONTACT, NO_RADIO_CONTACT};
+            let m = self.log.messages();
+            let text = if m.text(NEAREST_CONTACT).contains('%') {
+                m.text(NO_RADIO_CONTACT).to_string()
+            } else {
+                String::new()
+            };
+            self.log.push(snap.tick, text);
             self.hud.dirty = true;
             return;
         }

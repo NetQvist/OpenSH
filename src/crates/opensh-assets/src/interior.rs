@@ -65,7 +65,19 @@ impl Room {
     /// Every room, in file-suffix order.
     pub const ALL: [Room; 3] = [Room::Command, Room::ConningTower, Room::Radio];
 
-    /// The library index of the room's free camera (`_Dummy_Cam_FreeCommandRoom` 0,
+    /// The name of the room's free camera dummy in the camera library, without its
+    /// `_Dummy_Cam_` prefix: the camera is found by this name and its `CamUserData.Camera`
+    /// index read from the library.
+    pub fn free_camera_name(self) -> &'static str {
+        match self {
+            Room::Command => "FreeCommandRoom",
+            Room::ConningTower => "FreeConningTower",
+            Room::Radio => "FreeRadioRoom",
+        }
+    }
+
+    /// The library index of the room's free camera when the library has no dummy named
+    /// [`Self::free_camera_name`] (stock: `_Dummy_Cam_FreeCommandRoom` 0,
     /// `_Dummy_Cam_FreeConningTower` 20, `_Dummy_Cam_FreeRadioRoom` 19; the keyboard file's
     /// `Command_room_free_camera`, `Conning_tower_free_camera`, `Radio_room_free_camera`).
     pub fn free_camera_index(self) -> i32 {
@@ -306,7 +318,8 @@ pub struct InteriorState {
     pub telegraph: [f32; 2],
     /// Battery charge 0..1 (also drives both battery dials).
     pub battery: f32,
-    /// Compressed air (the dial's unit, 0..200).
+    /// Compressed air 0..1 of full: the dial shows it on its own real range (`RealVal`,
+    /// the full air at its larger end: stock and OAE 200, GWX 205).
     pub compressed_air: f32,
     /// CO2 level 0..1.
     pub co2: f32,
@@ -362,7 +375,7 @@ impl InteriorState {
             DialRole::ClockMinutes => self.clock_hours.rem_euclid(1.0) * 60.0,
             DialRole::Course => self.course_deg,
             DialRole::Fuel => self.fuel,
-            DialRole::CompressedAir => self.compressed_air,
+            DialRole::CompressedAir => self.compressed_air * dial.real.x.max(dial.real.y),
             DialRole::BatteryCharge | DialRole::Battery(_) => self.battery,
             DialRole::Co2 => self.co2,
             DialRole::Telegraph(i) => self.telegraph[usize::from(i).min(1)],
@@ -561,7 +574,7 @@ pub struct Interior {
     /// Nodes hidden from some cameras (`HideObj`): node index and camera indices (crew
     /// sockets of the station the player takes).
     pub hidden: Vec<(usize, Vec<i32>)>,
-    /// The room's free camera from the library ([`Room::free_camera_index`]), if the
+    /// The room's free camera from the library ([`Room::free_camera_name`]), if the
     /// library has it with its `FreeMove`.
     pub free_camera: Option<FreeCamera>,
     /// Clickable objects (`.cam` `Focusable3DObj`), in `.cam` order.
@@ -787,7 +800,10 @@ impl Interior {
                 *hi -= origin;
             }
         }
-        let free_camera = library.free_camera(room.free_camera_index());
+        let free_index = library
+            .index_named(room.free_camera_name())
+            .unwrap_or_else(|| room.free_camera_index());
+        let free_camera = library.free_camera(free_index);
         // The hatches the hatch order opens (`DD_Hatch` graphs, the packs only).
         let fittings = crate::fittings::fitting_rigs(vfs, cache, &model);
         Ok(Interior {
@@ -1112,6 +1128,15 @@ impl CameraLibrary {
     }
 
     /// The free camera `camera`, if the library has it with a `FreeMove`.
+    /// The index of the camera whose dummy is named `name` (without `_Dummy_Cam_`).
+    fn index_named(&self, name: &str) -> Option<i32> {
+        self.cameras
+            .iter()
+            .filter(|(_, c)| c.name.eq_ignore_ascii_case(name))
+            .map(|(i, _)| *i)
+            .min()
+    }
+
     fn free_camera(&self, camera: i32) -> Option<FreeCamera> {
         let c = self.cameras.get(&camera)?;
         let [
@@ -1384,6 +1409,29 @@ fn rebase(model: &mut Model, origin: Vec3) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_air_dial_shows_full_air_at_its_own_real_end() {
+        // A set whose air dial reads 0..205 (GWX) shows full air at 205, stock's at 200.
+        let dial = |hi: f32| Dial {
+            node: 0,
+            name: "air".into(),
+            kind: 35,
+            role: DialRole::CompressedAir,
+            motion: DialMotion::Rotate,
+            display: Vec2::new(0.0, 270.0),
+            real: Vec2::new(0.0, hi),
+            log_factor: 0.0,
+            command: String::new(),
+            bounds: None,
+        };
+        let state = InteriorState {
+            compressed_air: 0.5,
+            ..InteriorState::default()
+        };
+        assert_eq!(state.value(&dial(200.0)), Some(100.0));
+        assert_eq!(state.value(&dial(205.0)), Some(102.5));
+    }
 
     #[test]
     fn eye_angle_is_the_vertical_field() {

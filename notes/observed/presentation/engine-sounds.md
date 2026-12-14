@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Provenance** | The owner, 2026-12-13 (account in words, from play of the original); sound names, files, volumes and pitches from the sound definition table (`.sdl`) of all three sets (stock, OAE, GWX); rated revolutions from each boat's `.sim` (`Propulsion.eng_rpm`, `E_propulsion.eng_rpm`). |
-| **Confidence** | Likely (the owner's account; figures approximate). Curve shapes between the given points are *our choice*. |
+| **Provenance** | The observer, 2026-12-13 (account in words, from play of the original); sound names, files, volumes and pitches from the sound definition table (`.sdl`) of all three sets (stock, OAE, GWX); rated revolutions from each boat's `.sim` (`Propulsion.eng_rpm`, `E_propulsion.eng_rpm`). |
+| **Confidence** | Likely (the observer's account; figures approximate). Curve shapes between the given points are *our choice*. |
 | **Code** | `opensh_gamesound::sound_map::{OwnBoat, OwnLoop, engine_pitch, engine_volume}`, `opensh_gamesound::audio` (`own_loop`); the snapshot's `PlayerView::{on_diesels, shaft_share, rated_rpm, hull_under_depth}`. |
 
 ## The loops (sound table, all three sets)
@@ -13,7 +13,7 @@ All loop, 3D, recorded pitch 1.0. Volumes (stock / OAE / GWX): `…Engine.Diesel
 all (radii 25–200 m). OAE adds `7DD_Engine.DieselEx` and `9DD_Engine.DieselEx` (volume 100).
 The stock VIIC's sound file gives every channel gain 1 in every place.
 
-## The owner's account (2026-12-13)
+## The observer's account (2026-12-13)
 - One engine loop at a time: DieselEx (diesels, heard outside or on the bridge), DieselUw
   (diesels, camera under water), ElectricEx (motors). The screws always run alongside the engine
   loop. Shipwake: bow wave and wake. WaveLap: waves slapping the hull.

@@ -45,7 +45,7 @@ pub const FALLBACK_EXT_TIME: f64 = 10.0;
 
 /// A wave coming within this share of the significant wave height of the head washes the
 /// optic: the water running up the tube and the spray off the crest. *Guess*: makes the
-/// scope at periscope depth hard to use in a heavy sea (the owner, 2026-12-13: "very hard
+/// scope at periscope depth hard to use in a heavy sea (the observer, 2026-12-13: "very hard
 /// to use with heavy waves due to them covering it at times").
 pub const WASH_RUN_UP: f64 = 0.25;
 /// Seconds a washed optic streams, blind, after the water falls below the head: the lens
@@ -132,7 +132,7 @@ pub const RAISE_SPEED_FACTOR: f64 = 1.3;
 
 /// Seen area of the attack periscope per metre of head out of the water (m²/m): the visual
 /// model's equivalent silhouette of the head, its standard and the swirl round it, not its
-/// geometric size. *Guess*, set by the owner's rule of thumb (2026-12-12, from play; not
+/// geometric size. *Guess*, set by the observer's rule of thumb (2026-12-12, from play; not
 /// data): by day in a calm sea an alert escort spots a scope left up longer than a quick
 /// look inside about 1000–1500 m; the manual: the attack head is small, hard to see
 /// (`notes/manual/attack-stations.md`).
@@ -150,7 +150,7 @@ pub const FEATHER_SEA_LIMIT: f64 = 6.0;
 pub const AUTO_LOWER_SUBMERGENCE: f64 = 2.0;
 /// The boat counts as diving for the auto-lower when she sinks faster than this (m/s): a
 /// boat holding a depth (small trim oscillations) keeps a periscope the player raised
-/// there (owner's report, 2026-12-12: raising the periscope below periscope depth did
+/// there (observer's report, 2026-12-12: raising the periscope below periscope depth did
 /// nothing). *Guess.*
 pub const AUTO_LOWER_SINK_RATE: f64 = 0.15;
 /// A periscope counts as raised from this share of its travel (HUD lever, reports).

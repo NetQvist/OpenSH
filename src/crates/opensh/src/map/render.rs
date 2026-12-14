@@ -179,7 +179,7 @@ impl MapState {
         }
         let r = self.chart_rect_now();
         let ls = self.layout_scale();
-        let text = self.messages.text(menu_id::TITLE, "NAVIGATION MAP");
+        let text = self.messages.text(menu_id::TITLE);
         let text = text.split(';').next().unwrap_or(text).trim();
         let font = self.art.font.as_ref();
         let at = DVec2::new(r[0] + 24.0 * ls, r[1] + 18.0 * ls);
@@ -263,7 +263,7 @@ impl MapState {
         let (labels, unit) = scale_labels(part);
         let unit = if unit == "KM" {
             // The entry carries a comment after `;` ("KM;kilometers").
-            let t = self.messages.text(menu_id::KM, "KM");
+            let t = self.messages.text(menu_id::KM);
             t.split(';').next().unwrap_or(t).trim().to_string()
         } else {
             unit.to_string()

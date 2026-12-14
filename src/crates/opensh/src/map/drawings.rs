@@ -40,7 +40,7 @@ impl MapState {
                     c.line(s - DVec2::splat(k), s + DVec2::splat(k), 1.5, DRAW);
                     c.line(s + DVec2::new(-k, k), s + DVec2::new(k, -k), 1.5, DRAW);
                     let n = marks.to_string();
-                    let text = self.messages.line(menu_id::MARK, "Mark %d", &[n.as_str()]);
+                    let text = self.messages.line(menu_id::MARK, &[n.as_str()]);
                     let at = s + DVec2::new(k + 3.0, -ink.height() * 0.5);
                     // The newest label is red, the older ones grey (observed).
                     chart_text(c, ink.font, at, &text, ink.text, ink.scale);
@@ -62,7 +62,7 @@ impl MapState {
                     // (*ours*: the original's plot is not observed).
                     let (sa, sb) = (to(from), to(end));
                     c.dashed_line(sa, sb, 1.5, 6.0, 4.0, ink.line);
-                    let word = self.messages.text(label, "").trim().to_string();
+                    let word = self.messages.text(label).trim().to_string();
                     if !word.is_empty() {
                         ink.write(c, sb + DVec2::new(4.0, -ink.height() * 0.5), &word);
                     }

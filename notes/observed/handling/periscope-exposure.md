@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed (observed) for what is stated, approximate figures; interpretation marked "(our note)" |
-| **Provenance** | The owner, 2026-12-13, from play on the stock game, Type VIIC unless stated. Reported as figures, no screenshots in the repository. |
+| **Provenance** | The observer, 2026-12-13, from play on the stock game, Type VIIC unless stated. Reported as figures, no screenshots in the repository. |
 
 ## Figures
 - Surfaced the boat draws about 4½ m.
@@ -47,7 +47,7 @@
 (`src/crates/opensh-sim/tests/it/real_submarines.rs`); `documentation/simulation/depth.md`, "Depth
 datum".
 
-## In a seaway (the owner, 2026-12-13)
+## In a seaway (the observer, 2026-12-13)
 Requests and remarks from playing OpenSH, with the original in mind; no figures.
 - The wave motion matters on the surface: a surfaced boat should feel big waves (heave,
   pitch, roll, the bow burying and lifting); "the boat does not seem to be affected by huge

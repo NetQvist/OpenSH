@@ -1,9 +1,9 @@
-# Handling response: speed, rudder and depth orders (the owner's estimates)
+# Handling response: speed, rudder and depth orders (the observer's estimates)
 
 | | |
 |-|-|
-| **Status** | Estimates from play, not timings (the owner, 2026-12-13: every figure the owner gave is an estimate); a recorded run (`diving.md`, `orders.md`) takes precedence where they overlap; interpretation marked "(our note)" |
-| **Provenance** | The owner's runs on the stock game at 1×, default realism, Type VIIC unless stated, 2026-12-12. Reported as figures, no screenshots in the repository. |
+| **Status** | Estimates from play, not timings (the observer, 2026-12-13: every figure the observer gave is an estimate); a recorded run (`diving.md`, `orders.md`) takes precedence where they overlap; interpretation marked "(our note)" |
+| **Provenance** | The observer's runs on the stock game at 1×, default realism, Type VIIC unless stated, 2026-12-12. Reported as figures, no screenshots in the repository. |
 
 Readings are the gauges (whole knots, metres and degrees) and the message log. Times are
 seconds after the key.
@@ -12,7 +12,7 @@ seconds after the key.
 - Every order shows in the message log at once; the boat itself answers only after a
   delay (speed, rudder and depth alike).
 - (our note) The agent's run of the same day (`orders.md`) saw the message line about 2.7 s
-  after the key; the owner's figures are estimates, the recorded run is the reference.
+  after the key; the observer's figures are estimates, the recorded run is the reference.
 
 ## Speed
 - Ahead flank from a standstill, surfaced: 1 kn at 3 s, 7 kn at 6 s, 10 at 10 s, 13 at 13 s,
@@ -52,10 +52,10 @@ Every depth order starts with a delay; holding a depth overshoots.
   1 m/s and is surfaced after about 65 s. From about 145 m it went on sinking another 15 m
   before it turned up.
 - **Crash dive (C):** a Type VIIC at 10 kn is awash after about 15 s, fully under after
-  about 25 s (estimates), and was at about 58–61 m when the run ended (the owner, 2026-12-13: left
+  about 25 s (estimates), and was at about 58–61 m when the run ended (the observer, 2026-12-13: left
   alone she goes on to `CrashDepth`, 70 m on the gauge, `dive-sequence.md`). Straight from flank a IXC and a IIA barely changed
   depth for 20–30 s while their speed fell. The "45–46 m after 75 s" first given here was an
-  estimate, not a measurement (the owner, 2026-12-13, `dive-sequence.md`, "Crash dives by
+  estimate, not a measurement (the observer, 2026-12-13, `dive-sequence.md`, "Crash dives by
   class": the IXC a few metres behind the VIIC at 75 s, the IIA level or slightly ahead).
 
 ## What this shows (our note)
@@ -67,7 +67,7 @@ Every depth order starts with a delay; holding a depth overshoots.
   going down at about 1 m/s at 58 m, as expected of a crash dive that settles at 70 m
   (`dive-sequence.md`, "The crash dive's target").
 - Speeds were not given for the depth runs (D, A, P, S).
-- The depths are gauge readings, the keel (the owner, 2026-12-13, `periscope-exposure.md`:
+- The depths are gauge readings, the keel (the observer, 2026-12-13, `periscope-exposure.md`:
   zero about 4½ m below the surfaced waterline on the VIIC); refit to that datum on
   2026-12-13 (`documentation/simulation/depth.md`, "Depth datum").
 

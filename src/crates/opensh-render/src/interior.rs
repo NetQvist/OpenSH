@@ -128,7 +128,7 @@ pub struct InteriorCamera {
 impl InteriorCamera {
     /// Narrowest zoom (*our choice*; the data gives the interior cameras no zoom levels):
     /// a gauge across the room comes up readable, short of the periscope's and the
-    /// binoculars' magnifications (the owner, 2026-12-13).
+    /// binoculars' magnifications (the observer, 2026-12-13).
     pub const MAX_ZOOM: f32 = 3.0;
     /// Widest zoom: the eye's own field, the whole room (the default view is the widest).
     pub const MIN_ZOOM: f32 = 1.0;
@@ -720,7 +720,7 @@ fn light_crew_like_room(scene: &mut SceneDesc, first: usize, level: &Vec3) {
 }
 
 /// The fixed indoor exposure: the stock command room's walls, gauges and dark corners then
-/// reach the screen at the levels of the original's (owner's screenshots, three views;
+/// reach the screen at the levels of the original's (observer's screenshots, three views;
 /// `notes/observed/presentation/interior-look.md`).
 const INTERIOR_EXPOSURE: f32 = 0.85;
 

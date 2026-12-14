@@ -1,10 +1,11 @@
 //! The ocean's wave grids on the GPU (`documentation/rendering/ocean.md`, "Upload"): the
 //! textures the ocean samples and the compute pass that blends two grid sets into them.
 //!
-//! Each [`OceanSet`] arrives with its texels in a GPU buffer of its own (written from the
-//! caller's worker thread). A frame that draws the sea blends its two sets into the
-//! sampled textures, every mip level, unless the same blend is already there; the render
-//! thread copies no texels.
+//! Each [`OceanSet`] arrives with its texels in an upload buffer (written from the
+//! caller's worker thread) and a GPU buffer of its own. A frame that draws the sea copies
+//! a new set's texels into its buffer on the GPU and blends its two sets into the sampled
+//! textures, every mip level, unless the same blend is already there; the render thread
+//! copies no texels.
 //!
 //! For the motion vectors (`documentation/rendering/temporal.md`) the displacement shown
 //! before a new blend is first copied into a texture of its own (the previous frame's
@@ -241,6 +242,9 @@ impl GpuGrids {
         let (Some(buffer_a), Some(buffer_b)) = (&a.buffer, &b.buffer) else {
             return false;
         };
+        // The sets' texels into their buffers (the first blend of each).
+        a.record_upload(encoder);
+        b.record_upload(encoder);
         let kept = keep_previous && self.shown.is_some();
         if kept {
             self.copy_previous(device, encoder);

@@ -2,14 +2,14 @@
 
 | | |
 |-|-|
-| **Status** | The recorded run (observed) wins; the owner's earlier account withdrawn; interpretation marked "(our note)" |
-| **Provenance** | The surfacing run: observed by an agent playing the original stock game (2026-12-12, `diving.md`). The owner's ruling on it: the owner, 2026-12-13. Every figure the owner gave earlier in words is an estimate, not a timing. |
+| **Status** | The recorded run (observed) wins; the observer's earlier account withdrawn; interpretation marked "(our note)" |
+| **Provenance** | The surfacing run: observed by an agent playing the original stock game (2026-12-12, `diving.md`). The observer's ruling on it: the observer, 2026-12-13. Every figure the observer gave earlier in words is an estimate, not a timing. |
 
 ## The record
 A stock Type VIIC at 12 m and 4 kt, surface ordered, then ahead full (`diving.md`): the
 gauge read 12, 11, 8, 7, 6, 6, 6 m at 0, 10, 20, 30, 40, 50 and 60 s.
 
-## The owner's ruling (the owner, 2026-12-13)
+## The observer's ruling (the observer, 2026-12-13)
 - She reached 6 m by about 40 s and stayed there. Had she ridden a metre low through the
   first minute, the gauge would have read 7 at 50–60 s.
 - So after surfacing from periscope depth she is back at her normal waterline within about
@@ -18,7 +18,7 @@ gauge read 12, 11, 8, 7, 6, 6, 6 m at 0, 10, 20, 30, 40, 50 and 60 s.
 - A boat still riding low dives faster (sound physics); with so short a phase a crash dive
   60–65 s after surfacing gains almost nothing.
 - Withdrawn as estimates contradicted by the run: "about 1–1.5 m low for a minute or more"
-  and "about two minutes to dry" (the owner's earlier account of the same day).
+  and "about two minutes to dry" (the observer's earlier account of the same day).
 - Not settled: a blow from deep, or surfacing with damage or flooding, might stay low
   longer; nothing is recorded. The record's quick recovery stands for every surfacing until
   a run covers it.

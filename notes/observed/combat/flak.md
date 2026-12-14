@@ -1,9 +1,9 @@
 # Escort gunnery: light flak, main guns and rate of fire
 
-Source: the owner, 2026-12-13, from play on the stock game and both mod packs (figures
-reported by the owner; no screenshots). Values in brackets are the sim config's
-`data/Cfg/Sim.cfg` blocks `[AI AA guns]` and `[AI Cannons]` of each set, which the owner
-names as the source of the behaviour.
+| | |
+|-|-|
+| **Status** | Likely (reported figures, matching the data) |
+| **Provenance** | user observation (2026-12-13): the observer's figures from play on the stock game and both mod packs (no screenshots). Values in brackets are the sim config's `data/Cfg/Sim.cfg` blocks `[AI AA guns]` and `[AI Cannons]` of each set (inspected 1 file per set, stock / OAE / GWX), which the observer names as the source of the behaviour. |
 
 ## Light flak
 
@@ -25,7 +25,7 @@ names as the source of the behaviour.
 - Stock: about 1.5 km off a merchant the boat takes only main-gun fire; within about 1 km the
   light guns join.
 
-## Rate of fire (the owner, 2026-12-13)
+## Rate of fire (the observer, 2026-12-13)
 
 Three layers set how fast an AI gun fires:
 
@@ -59,7 +59,7 @@ veteran OAE escort, feels right (no timed figure from the original).
 The packs: besides halving the pause, OAE and GWX retune reloads (the 4.7-inch about 5.5 s
 instead of 4; heavy turrets 30–34 s) and enlarge the flak magazines.
 
-## Damage to a surfaced boat (the owner, 2026-12-13)
+## Damage to a surfaced boat (the observer, 2026-12-13)
 
 - A hit that fails the armour check does no hull-integrity damage; equipment and men
   outside the pressure hull still take it. This is the general rule, not a cut for one
@@ -76,7 +76,7 @@ instead of 4; heavy turrets 30–34 s) and enlarge the flak magazines.
 - A boat beaten by flak alone that dives survives, unless heavy shells holed it.
 - One crew rating gives one skill, (rating + 1) / 5, for everything the crew does: gun aim
   and pause, an escort's reaction, its depth-charge placement and its search persistence.
-- Where shells land (the owner, 2026-12-13): a gunner picks, per volley, a random point on
+- Where shells land (the observer, 2026-12-13): a gunner picks, per volley, a random point on
   the part of the target above the water (on a surfaced boat: the conning tower, the gun
   and flak platforms, the deck casing, the thin strip of upper hull above the waterline);
   the crew's aim spread (the `Sim.cfg` error angle × the crew rating) scatters the rounds
@@ -86,7 +86,7 @@ instead of 4; heavy turrets 30–34 s) and enlarge the flak magazines.
   equipment and its crew, not the hull; hull integrity falls only when a round that passes
   the armour lands in a hull compartment. The `AP` armour rule stays and per-hit damage is
   not scaled down. The crew rating is the mission unit's.
-- Waterline hits and flooding (the owner, 2026-12-13), from each set's `Zones.cfg`:
+- Waterline hits and flooding (the observer, 2026-12-13), from each set's `Zones.cfg`:
   a compartment hit opens it to the sea only if it lands at or below the waterline; hits
   above damage the compartment and its gear without opening it (a compartment taken to
   100 % floods whatever height it was hit at). Water comes in only once the compartment's
@@ -100,7 +100,7 @@ instead of 4; heavy turrets 30–34 s) and enlarge the flak magazines.
   almost any pierced waterline round starts a slow flood, and a boat under fire can end
   up low in the water with an acceptable hull figure. Most rounds land above the
   waterline: only the low end of the spread reaches it, rounds well short splash.
-- The original does not stop the water at the waterline (the owner, 2026-12-13): a holed
+- The original does not stop the water at the waterline (the observer, 2026-12-13): a holed
   compartment fills until full unless the hole is repaired. The hole grows only by hits at
   or below the waterline; water comes in while it is past `Critic Flotation`, at a rate in
   proportion to it (holed through, the compartment fills in `FloodingTime`; a tenth holed
@@ -108,7 +108,7 @@ instead of 4; heavy turrets 30–34 s) and enlarge the flak magazines.
   about 9000 s; a 3 % control-room hole about 50 min); repairs shrink the hole and slow,
   then stop, the water. A pack boat with a couple of light waterline hits has plenty of
   time; she sinks quickly only when heavy hits tear the same compartments further or
-  several at once. The owner's figures (`Critic Flotation` / `FloodingTime` /
+  several at once. The observer's figures (`Critic Flotation` / `FloodingTime` /
   `Flotability`), checked against each set's zones file (they match):
 
 | Zone | Stock | OAE and GWX |

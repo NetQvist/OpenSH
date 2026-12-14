@@ -4,7 +4,7 @@ How to keep tests short, and the measured costs to budget them with. Tiers, nami
 `_slow_` rule: `testing.md`; commands: `test-runs.md`.
 
 ## Keep real-data tests fast
-The owner's priority (2026-12-13): less time testing.
+The observer's priority (2026-12-13): less time testing.
 nextest runs every test in a process of its own, so a per-process cache
 (`shared`, `data_sets()`) only pays under `cargo test`; what shortens a long test is
 running its independent parts at once and doing no work the assertions do not use:

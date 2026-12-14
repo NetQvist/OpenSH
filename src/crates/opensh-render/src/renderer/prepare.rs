@@ -262,6 +262,7 @@ impl Renderer {
             let view = combat::View {
                 camera: camera.position,
                 per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height as f32,
+                splash: self.effects.splash,
             };
             combat::derive(&self.combat, fx.particle_density, &view)
         } else {
@@ -333,6 +334,11 @@ impl Renderer {
             } else {
                 self.ships.time
             };
+            // Groups out of this view are left out (presentation only).
+            let frustum = self.cull.frustum.then(|| {
+                let aspect = v.width as f32 / v.height.max(1) as f32;
+                crate::cull::Frustum::from_matrix(camera.view_projection(aspect))
+            });
             particles::build_into(
                 &mut scratch.particles,
                 &ParticleSources {
@@ -345,6 +351,7 @@ impl Renderer {
                     camera: camera.position,
                     lighting: v.lighting,
                     sea_level: v.ocean.then(|| self.ocean.sea_level()).flatten(),
+                    view: frustum.as_ref(),
                 },
             )
         } else {

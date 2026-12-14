@@ -1,5 +1,10 @@
 # A running torpedo and the torpedo camera (2026-12-12)
 
+| | |
+|-|-|
+| **Status** | Confirmed for what the screenshots show; interpretations Likely (marked "(our note)") |
+| **Provenance** | observed by an agent playing the original stock game (2026-12-12); stock data, set-up below. |
+
 Observed by an agent playing the original stock game (2026-12-12): single missions with a
 Type VIIC surfaced and stopped, a merchant 300–500 m ahead, realism 29 %, 1024×768, time
 compression ×1. Eleven screenshots (local only): the weapons screen, two torpedo cards,
@@ -135,9 +140,9 @@ the torpedo camera inset recorded every 0.25–0.5 s. Screenshots local only.
   puff by 0.5 s, the torpedo out going up and to one side at 0.75–1.25 s, its bubble trail
   then bending as the torpedo turns onto its course.
 
-### The doors (the owner, 2026-12-13, screenshots)
+### The doors (the observer, 2026-12-13, screenshots)
 
-The owner's screenshots of the stock VIIC (4 → 2 kn, 5 m, then 7 kn at 15 m), seen from
+The observer's screenshots of the stock VIIC (4 → 2 kn, 5 m, then 7 kn at 15 m), seen from
 below and beside the bow on the port side:
 - **Shut**: a flush rectangular outline in the hull side below the waterline, forward of
   the bow-plane guard.
@@ -145,7 +150,7 @@ below and beside the bow on the port side:
   plating aft of the opening, uncovering the tube's mouth. Inside, the round cap is seen
   first with its domed nose filling the opening, then swung open, showing the dark bore
   with the cap's hinge fittings at the forward edge.
-- **Shut, close up** (the owner, 2026-12-13, screenshots; stock VIIC at 4–5 m, 4 kn, the
+- **Shut, close up** (the observer, 2026-12-13, screenshots; stock VIIC at 4–5 m, 4 kn, the
   camera under water below the bow, bow-on from below and from the side): the shut shutters
   are flush, only a slightly darker rectangular panel in the hull's texture; no step, lip,
   recess or raised edge, the hull's outline smooth.
@@ -155,18 +160,18 @@ below and beside the bow on the port side:
   the other) open together. The attack map then showed the salvo's four tracks 5° apart.
   Opening was accepted at 15 m.
 - **Too deep**: at 107 m the log read "WE: Too deep to launch torpedoes, sir!" (the
-  screenshot does not show whether a shot or a door order produced it). The owner: both
+  screenshot does not show whether a shot or a door order produced it). The observer: both
   firing and opening the doors are refused below the boat's launch depth (its `.cfg`
   `TorpLaunchMaxDepth`, keel depth as the gauge reads: II 16 m, VII and IX 20 m, XXI 50 m);
   a torpedo's running depth is a separate setting. The text is `en_menu.txt` id 4527; id
   4510 "We are too deep to launch, sir!" is the text of the weapons officer's voiced clip
   and was not seen in the log (unassigned).
-- **Opening, firing and shutting** (the owner, 2026-12-13): "firing torpedoes doesn't open
+- **Opening, firing and shutting** (the observer, 2026-12-13): "firing torpedoes doesn't open
   the torpedo door before firing, once fired they should close also. This is why you can open
   them manually ahead of time for a faster firing. If it's not open then the game should open
   them, then fire, then close." So a shot from a shut tube waits for its door to open; a tube
   opened in advance fires at once; after the shot the door shuts by itself.
-- **Doors and reloads** (the owner, 2026-12-13): "torpedo reloads cannot be started or done
+- **Doors and reloads** (the observer, 2026-12-13): "torpedo reloads cannot be started or done
   without closing the outer door either. So we will only allow opening the door for a loaded
   torpedo right now, once fired we automatically close them and then they cannot be opened
   until reloaded." The texts for a refused door order are in `en_menu.txt`: 648 "Tube %d
@@ -176,7 +181,7 @@ below and beside the bow on the port side:
 ### OpenSH (our note)
 
 Which side: the unit `.sim` lists the VIIC's bow tubes as `FRU`, `FLU`, `FRD`, `FLD` and
-the first door's node lies to starboard (+x) in the model. Answered (the owner,
+the first door's node lies to starboard (+x) in the model. Answered (the observer,
 2026-12-13): tube I is the bow starboard upper tube. The VIIC's `.sim` tube order maps to
 the door nodes `…Door01_FRU` (I, starboard upper), `FLU` (II, port upper), `FRD` (III,
 starboard lower), `FLD` (IV, port lower), `B` (V, stern); `R` is starboard (the same side

@@ -208,7 +208,7 @@ fn flak_target(
 
 #[test]
 fn ai_flak_has_one_open_fire_distance_and_ranks_aircraft_first() {
-    // The owner, 2026-12-13: `[AI AA guns] Max fire range` for aircraft and a surfaced
+    // The observer, 2026-12-13: `[AI AA guns] Max fire range` for aircraft and a surfaced
     // boat alike, an aircraft ranks higher, the weapon's rated range does not hold the
     // gunners back. A short-ranged flak mount (800 m rated).
     let mut flak = GunParams::stand_in_flak();
@@ -267,7 +267,7 @@ fn ai_main_guns_fire_beyond_their_reach_and_fall_short() {
 
 #[test]
 fn crew_rating_scales_the_pause_and_the_spread() {
-    // The owner's table (2026-12-13): rating → skill, spread share, pause share.
+    // The observer's table (2026-12-13): rating → skill, spread share, pause share.
     for (rating, skill, spread, pause) in [
         (0, 0.2, 0.8, 1.0),
         (1, 0.4, 0.6, 0.8),

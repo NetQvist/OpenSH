@@ -104,13 +104,13 @@ temporary test). Findings:
   see, large observation head; a raised periscope is the easier to see the higher it stands,
   so keep it low (the Papenberg meter) and up no longer than needed; an alert watch easily
   spots periscopes at close range.
-- OAE and GWX: the pack's `hsie.ini` at the data root (data, the executable patch's
+- OAE and GWX: the packs' patch settings file at the data root (data, the executable patch's
   settings): the periscope view blurs above `Val18` kn (OAE 5.0, GWX 4.5) and the periscopes
   are lowered above `Val19` kn (OAE 7.5, GWX 7.0); night visibility × `Val2` (0.5 both). The
   OAE documents give the patch defaults 4.5 and 7 kn (`../mods/oae-behaviour.md`).
 
 OpenSH's model and its guesses: `documentation/simulation/sensors.md`, "Periscopes"; calibrated by
-the owner's rule of thumb (2026-12-12, from play; not data).
+the observer's rule of thumb (2026-12-12, from play; not data).
 
 ## Open questions
 - Exact formula combining `Sim.cfg` base times/sensitivity with these multipliers.

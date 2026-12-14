@@ -585,7 +585,7 @@ fn instrument_pairs(
         ),
     ];
     // Only groups that share a place alternate: GWX puts the rudder dial beside the
-    // compass (its own place in the strip, both shown in the owner's side-by-side
+    // compass (its own place in the strip, both shown in the observer's side-by-side
     // screenshot with GWX, 2026-12-12).
     for pair in &mut pairs {
         if let (Some(a), Some(b)) = *pair

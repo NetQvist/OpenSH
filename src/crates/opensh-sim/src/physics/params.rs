@@ -195,7 +195,7 @@ impl ShipParams {
 ///
 /// The gauge reads the keel: its zero lies the surfaced draught [`Depths::keel`] below the
 /// reference point (the model origin, at the waterline when surfaced), so a surfaced boat
-/// in calm water reads her draught (the owner, 2026-12-13, stock Type VIIC: draws about
+/// in calm water reads her draught (the observer, 2026-12-13, stock Type VIIC: draws about
 /// 4½ m surfaced; at 12 m on the gauge the surfaced waterline mark is about 7½ m under).
 /// [`Depths::keel_depth`] and [`Depths::reference_depth`] are the only conversions between
 /// gauge and reference depth; physics, the gauge, the orders and the sensors go through
@@ -291,7 +291,7 @@ pub struct SubmarineParams {
     pub dive_plane_prop_fact: [f64; 2],
     /// The museum's `Dive time` (s; the unit's English museum log, `notes/formats/log.md`):
     /// description text only (stock VIIC 27 s); the game does not use it and neither does
-    /// the handling (the owner, 2026-12-13, `notes/observed/handling/dive-sequence.md`).
+    /// the handling (the observer, 2026-12-13, `notes/observed/handling/dive-sequence.md`).
     pub museum_dive_time: Option<f64>,
     /// Handling terms derived from the values above at load
     /// ([`SubmarineHandling::derive`](super::handling::SubmarineHandling::derive); the

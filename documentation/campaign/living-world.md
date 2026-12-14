@@ -48,7 +48,7 @@ searchlights, bases and those structures).
 `[RESUPPLY] PackTanker`: `world::WorldRules`, set by the game at start-up,
 `opensh::campaign::world::set_world_rules`). Stock has no intercept orders, no wolfpack
 gathering, assembly or attack messages, no reports of other boats' sinkings and no
-grid-change request (the owner, 2026-12-14; the grid change is off where the set lacks its
+grid-change request (the observer, 2026-12-14; the grid change is off where the set lacks its
 strings 2919–2925). The packs keep what their documents and data support: intercept orders
 and the wolfpack (`InterceptOrders`, `Wolfpacks`), the contact-report interval, the
 U-tanker rules, and in GWX the fog grounding of air bases (`GroundingFogLevel=2`); no set
@@ -59,7 +59,7 @@ radios the other boats' sinkings (`BoatKillReports=false`: no data line, no docu
 layer's report settings) are its radio reports: every `ReportPosMin` minutes, at the start of
 each slot, a report with that probability; a group first seen waits for its next slot.
 Groups of a hostile side of at least the data's `Single Contact Min Size` (1 in every set)
-are heard: single ships are reported too (the owner, 2026-12-14). The data's sizes name
+are heard: single ships are reported too (the observer, 2026-12-14). The data's sizes name
 them (`world::ContactSizes`): a single contact `Ship` (4255), warships only (type codes
 0–16) a `Task Force` (4261), else `Small Convoy` / `Convoy` / `Large Convoy` (4256–4258)
 from the small, medium and large sizes. The reporter: a friendly
@@ -96,11 +96,11 @@ assembled" and the boats attack ("Other boats attacking").
 **The player's contact report** (`PatrolRequest::ContactReport`, the radio room's "Send
 contact report", 2906): the group in play nearest the boat within the long contact range is
 reported. The message goes out in the data's words, "Contact Reported. %s %s , %s , Course
-%s, Speed %d KTS!" (4195; the owner, 2026-12-14: the player's message), then "Report sent!"
+%s, Speed %d KTS!" (4195; the observer, 2026-12-14: the player's message), then "Report sent!"
 (4811). In the packs the order and pack rules follow; otherwise (stock, or a single ship)
-headquarters answers 1–5 minutes later (`REPORT_REPLY_MIN`, ours from the owner's "within a
+headquarters answers 1–5 minutes later (`REPORT_REPLY_MIN`, ours from the observer's "within a
 few minutes") with "Contact report received. Good work!" (4196; the packs' own wording of
-4196). It goes out only surfaced (kept until a recording shows otherwise: the owner is not
+4196). It goes out only surfaced (kept until a recording shows otherwise: the observer is not
 sure) and, in the packs, not sooner than the profile's `[REPORTS] ContactReportInterval`
 after the last (documents: OAE 55 min, GWX about 25 min); else, or with nothing in reach,
 "Could not send report!" (4812). Run: OAE,
@@ -114,7 +114,7 @@ raises the enemy's strike probability by `Enemy Air Strike Probability Increase 
 Messages Sent` (a status, weather or grid request sent surfaced, a contact report); a
 contact report also raises the friendly side's by `Friendly ... on Contact Report Sent`, and
 while that increase lasts the friendly bases' sessions send their aircraft to the reported
-ships (the owner, 2026-12-14: a contact report brings friendly aircraft; the simulation's
+ships (the observer, 2026-12-14: a contact report brings friendly aircraft; the simulation's
 aircraft attack submarines only, so they search and go home); the enemy detecting the boat
 (`opensh_sim::attention::player_detected` turning true) raises it by `... on Player
 Detection`, once per detection; each session takes `Atenuation Factor` off again
@@ -128,7 +128,7 @@ GWX, Las Palmas in GWX); the packs' scripted `NavalBase` "U-<ship> Supply Ship" 
 of the player's side (`Tanker`). No data holds a docking distance or speed (searched:
 `data/Cfg`, the naval base, U-tanker and supply-ship unit files; the naval base unit is a
 1 × 1 m point that sits on the flotilla's departure point in every set), so they are the
-owner's estimates (2026-12-14): surfaced, at most 2 kn (`ResupplyRules::max_speed_kn`),
+observer's estimates (2026-12-14): surfaced, at most 2 kn (`ResupplyRules::max_speed_kn`),
 within 300 m of a U-tanker or supply ship, inside the harbour for a port (well within 3 km:
 ours 1.5 km about the base point), for a minute (`DOCK_MINUTES`); a home port offers
 nothing before the boat has been 5 km from where the patrol started. Near a supply point at
@@ -141,12 +141,12 @@ prompt once she lies beside again; else "Re-supply operation completed!" (4611) 
 goods. The data's 4609 ("on going") and the escort lines 4612–4614 are not used yet.
 While docked at a home base or a foreign port (`DockKind::ends_patrol`; `WorldRun::port`,
 the board's `port`) the interface may post `PatrolRequest::EndAtPort`: the patrol then
-ends there as at home (the owner, 2026-12-14: at any friendly base open on the date; the
+ends there as at home (the observer, 2026-12-14: at any friendly base open on the date; the
 record names the port; the career's base rules give the next orders from the flotilla's
 base, "Careers"). Supply ships and U-tankers cannot end a patrol.
 A port or supply ship: a full refit (`supplies::refit`: `replenish`, every empty reserve
 place loaded, hull repaired) and the guns stocked as at a patrol's start
-(`supplies::rearm_guns`). A U-tanker by stock's rule (the owner, 2026-12-14; any set
+(`supplies::rearm_guns`). A U-tanker by stock's rule (the observer, 2026-12-14; any set
 without `[RESUPPLY] PackTanker`; `supplies::tanker_refill`): fuel full, the reserve back to
 the loadout (the same types), deck and flak ammunition; no repairs, no crew, in any
 weather. By the packs' documented rules (`PackTanker=true`; `supplies::top_up`): 1–4
@@ -184,7 +184,7 @@ assembled", in the dark without fog) and attack only while it is dark at the con
 A convoy is a group the data's sizes call one (`ContactSizes`). A boat meeting a convoy attacks with 50 % once per
 12 h (one attack a night), at most 3 times a patrol, and sinks 1–2 of the convoy's merchants
 (rolled from the seed, `Purpose::BoatAttack`); the tonnage is the unit cfg's `Displacement`.
-No set radios these sinkings (the profile's `BoatKillReports=false`: the owner, 2026-12-14,
+No set radios these sinkings (the profile's `BoatKillReports=false`: the observer, 2026-12-14,
 for stock; no data line or document for the packs); with it on, the log gets "<boat>:
 Convoy attacked in grid <grid>. N ships sunk, T tons." (ours). The ships sunk stay gone: a convoy that streams
 into the bubble later comes without them (`BoatAttacks::strip`); ships the player sinks are

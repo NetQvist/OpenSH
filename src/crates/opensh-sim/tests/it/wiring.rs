@@ -119,6 +119,7 @@ fn fit() -> SubmarineFit {
         fore_reload_seconds: 400.0,
         aft_reload_seconds: 400.0,
         transfer_seconds: 396.0,
+        eject_seconds: opensh_sim::weapons::EJECT_SECONDS,
         salvos: Vec::new(),
         slots: Default::default(),
     }

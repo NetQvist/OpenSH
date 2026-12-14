@@ -126,7 +126,7 @@ for inside/outside the hull.
   digit with the closing intonation). A few files are crowd sounds (`Cheers01`,
   `Coughing01`, `Screams01` …). Role lines per set (parser count over all 9 sets): stock
   9803, OAE 9900, GWX 9804. The role codes match the message-log prefixes `SO`, `WE`, `CE`
-  (observed in the owner's screenshots of the original (2026-12-11, `notes/observed/ui/hud.md`). Confidence: Likely (file names only).
+  (observed in the observer's screenshots of the original (2026-12-11, `notes/observed/ui/hud.md`). Confidence: Likely (file names only).
 - `data/Sound/Music/` holds the music `.ogg` files and a `music.cfg` with the playlists per situation: see `music-cfg.md`. The one MP3 (folder `Gramophone`, the `WaveName` of `Music.Gramophone`) is decoded by `opensh-audio` (`media.md`).
 
 ## Stock vs OAE vs GWX

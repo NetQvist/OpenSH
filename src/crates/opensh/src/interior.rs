@@ -87,9 +87,6 @@ const STOCK_FREE_MOVE: interior::FreeCamera = interior::FreeCamera {
 /// Highest shaft revolutions (per minute) at flank speed. *Historical* (the Type VII's
 /// diesels ran at about 470 rpm).
 const MAX_RPM: f32 = 470.0;
-/// Full HP air on the command room's compressed-air dial (kg/cm²; the type-7 room's dial
-/// `RealVal` 0–200, `notes/formats/interior.md`).
-const INTERIOR_AIR_SCALE: f32 = 200.0;
 
 /// The place a `--station` name shows (`command-room`, `command-aft`, `radio-room`).
 pub fn place_of_station(name: &str) -> Option<Place> {
@@ -782,7 +779,7 @@ pub fn gauges(p: &PlayerView, boat: Option<&UnitView>, clock_hours: f64) -> Inte
         course_deg: boat.map_or(0.0, |b| b.heading.to_degrees().rem_euclid(360.0) as f32),
         telegraph: [step, step],
         battery: p.battery.clamp(0.0, 1.0) as f32,
-        compressed_air: p.supplies.map_or(1.0, |s| s.compressed_air) as f32 * INTERIOR_AIR_SCALE,
+        compressed_air: p.supplies.map_or(1.0, |s| s.compressed_air) as f32,
         co2: p.supplies.map_or(0.0, |s| s.air_gauge) as f32,
         fuel: p.supplies.map_or(1.0, |s| s.fuel) as f32,
         under_keel_m: p.depth_under_keel.map_or(500.0, |d| d.max(0.0) as f32),

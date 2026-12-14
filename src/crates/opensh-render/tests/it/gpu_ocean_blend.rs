@@ -154,8 +154,9 @@ fn gpu_ocean_blend_matches_the_cpu_blend() {
             );
         }
     }
-    // The buffers of dropped sets are filled again for later ones (`ocean::set::SetPool`):
-    // a set built into a buffer that held other grids shows exactly its own.
+    // The buffers of dropped sets are filled again for later ones (`ocean::set::SetPool`),
+    // and the upload buffers come back mapped after their copies (`ocean::set::Staging`):
+    // a set built into buffers that held other grids shows exactly its own.
     let other = OceanSet::build(&frame(&gb), &uploader, None).unwrap();
     drop(other);
     let again = Arc::new(OceanSet::build(&frame(&ga), &uploader, None).unwrap());

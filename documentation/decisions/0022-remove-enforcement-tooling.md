@@ -10,7 +10,7 @@ from these tools had become a large part of the instructions. The engine's struc
 entirely different from the original's, so the user decided the tooling is no longer needed.
 
 **Decision:**
-1. Removed (the owner's choice, for speed): the guard hook (`tools/claude-hooks/`, `.claude/settings.json`), the git hooks
+1. Removed (the observer's choice, for speed): the guard hook (`tools/claude-hooks/`, `.claude/settings.json`), the git hooks
    (`tools/git-hooks/`, `core.hooksPath`) and `OPENSH_PROTECTED`.
 2. **Every clean-room rule stays in force**, now kept by discipline and review rather than by
    tooling: the source policy (0005, 0007, 0012, 0017, 0020), no decompilation or

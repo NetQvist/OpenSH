@@ -174,7 +174,7 @@ pub struct CheckBoxLayout {
 /// top-aligned (Likely: 8 on 32-high items centres a 16-px face). A `CheckBoxWidth` as
 /// wide as the item makes the whole item the box (GWX's two switches over the HUD strip,
 /// `Dials switch` 910x198 and `Icons switch` 942x130, whose pictures are the strip's dial
-/// faces and icon plate: the owner's side-by-side screenshot with GWX, 2026-12-12).
+/// faces and icon plate: the observer's side-by-side screenshot with GWX, 2026-12-12).
 pub fn check_box(item: &Item, rect: Rect, scale: f32) -> CheckBoxLayout {
     let cbw = key_f32(item, "CheckBoxWidth").unwrap_or(0.0);
     let offset = key_f32(item, "TextOffsetY").unwrap_or(0.0) * scale;

@@ -7,7 +7,7 @@
 //! radius) wide at each waypoint; a field with one waypoint is a disc of that width. The
 //! band is cut into squares of the minefield object's `SquareLength` (20 m, `StaticObject`
 //! in `MineFieldDummy.dat`) along and across it, and the squares fill with mines (the
-//! owner, 2026-12-13): `Density` is read as the share of squares holding a mine in percent
+//! observer, 2026-12-13): `Density` is read as the share of squares holding a mine in percent
 //! (*Likely*; over 100 a second one), each at a random place in its square and a depth
 //! between the field's `HeightIntervalMax` and `HeightIntervalMin`. A net runs from
 //! the entity's position through its waypoints and hangs from its `Height`.

@@ -70,8 +70,16 @@ const GUN_BOX_MARGIN: f32 = 20.0;
 /// First figure's offset in a box without a leader seat (observed 8 px).
 const GUN_BOX_INSET: f32 = 8.0;
 /// Tints of an occupied seat: the man under the pointer (the layout's highlighted state
-/// colour, `CmdStatesColors`) and a dead man (ours).
+/// colour, `CmdStatesColors`' fourth; this for a layout without it, stock's value) and a
+/// dead man (ours).
 const SEAT_HIGHLIGHT: [u8; 4] = [0xFF, 0xEE, 0xAA, 0xFF];
+/// The highlighted state colour of the layout (`CmdStatesColors`, the fourth).
+fn seat_highlight(ui: &Ui) -> [u8; 4] {
+    ui.tree
+        .layout
+        .cmd_states_colors
+        .map_or(SEAT_HIGHLIGHT, |c| c[3].to_bytes())
+}
 const SEAT_DEAD: [u8; 4] = [0xFF, 0x50, 0x50, 0xFF];
 
 /// The seat portraits (`Menu/Data/ofaces/Off0<a><b>_0`, 256 × 64): 32 × 40 cells, read from
@@ -163,7 +171,7 @@ pub(crate) struct Crew {
     swatches: Vec<(ItemId, String)>,
     /// The panel text below the row that shows a compartment's title and description,
     /// with its rect (canvas): the panel's first scroll text, widened over the second and
-    /// moved in by [`DESCRIPTION_INSET`] (*guess*, fitted to the owner's screenshots,
+    /// moved in by [`DESCRIPTION_INSET`] (*guess*, fitted to the observer's screenshots,
     /// 2026-12-13: the text starts 10 px in and wraps as there).
     description: Option<(ItemId, Rect)>,
 }
@@ -551,6 +559,7 @@ impl Crew {
         for &h in &self.hidden {
             state.set_visible(h, false);
         }
+        let lit = seat_highlight(ui);
         if at_sea {
             for &h in &self.base_only {
                 state.set_visible(h, false);
@@ -629,7 +638,7 @@ impl Crew {
                 // one shows red.
                 let k = slot.man.unwrap_or(0);
                 let tint = if highlight == Some((slot.compartment, k)) {
-                    Some(SEAT_HIGHLIGHT)
+                    Some(lit)
                 } else if m.dead.get(k).copied().unwrap_or(false) {
                     Some(SEAT_DEAD)
                 } else {
