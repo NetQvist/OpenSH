@@ -141,6 +141,6 @@ from other materials, while the folder holds 256×256 copies (gauge legends were
 
 Not yet: the data's own glow particles (`ParticleGenerator` on `Halo_*`; OpenSH draws its
 own sprite), flicker on damage (`Interior::flicker_level`
-gives the level; pass it as `light_level`), cracked glass (`TextureChanger`), clickable
-instruments, the camera sway, free cameras for the radio room and conning tower (the
+gives the level; pass it as `light_level`), cracked glass (`TextureChanger`), the camera
+sway, free cameras for the radio room and conning tower (the
 keyboard file binds no key to them).

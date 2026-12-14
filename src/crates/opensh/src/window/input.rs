@@ -18,8 +18,9 @@ pub(super) struct Input {
     pub(super) screenshot: bool,
     /// Where the left button went down off the HUD (a release near it is a click).
     pub(super) press_at: Option<PhysicalPosition<f64>>,
-    /// The station of the clickable object under the mouse (`crate::bridge_pick`).
-    pub(super) hover: Option<Station>,
+    /// What a click on the object under the mouse would do (`crate::bridge_pick`,
+    /// `crate::room_pick`).
+    pub(super) hover: Option<crate::room_pick::Target>,
     /// Whether the window shows the hover cursor, and whether that changed unseen by the
     /// shell (`Game::take_pointer_change`).
     pub(super) hover_cursor: (bool, bool),
@@ -100,7 +101,7 @@ impl Game {
     }
 
     /// Left button up: a press and release without a drag (`bridge_pick::CLICK_SLOP`) on
-    /// a clickable object of the bridge switches to its station.
+    /// a clickable object of the bridge or a room does what it leads to.
     fn left_release(&mut self) {
         self.input.dragging = false;
         let (Some(from), Some(at)) = (self.input.press_at.take(), self.input.last_cursor) else {
@@ -110,11 +111,59 @@ impl Game {
             return;
         }
         let poses = self.link.interp.poses();
-        if let Some(s) = self.bridge_pick_at(&poses, None, at) {
-            self.pick_station(s);
+        if let Some(t) = self.pick_at(&poses, None, at) {
+            self.click_target(t);
             self.set_hover(None);
             self.hud.dirty = true;
         }
+    }
+
+    /// A click on a clickable object of the bridge or a room (`crate::room_pick`): its
+    /// station, another eye point of the rooms (with the command room's or radio room's
+    /// station), the officer's orders, or the command as its key gives it.
+    fn click_target(&mut self, target: crate::room_pick::Target) {
+        use crate::room_pick::{RADIO_ROOM_CAMERAS, Target};
+        match target {
+            Target::Station(s) => self.pick_station(s),
+            Target::Camera(c) => {
+                self.set_station(if RADIO_ROOM_CAMERAS.contains(&c) {
+                    Station::RadioRoom
+                } else {
+                    Station::CommandRoom
+                });
+                self.scene.want_interior = Some(Some(crate::interior::Place::Camera(c)));
+            }
+            Target::Officer(o) => {
+                if let Some(h) = self.hud.ghud.as_mut() {
+                    h.hud.select_officer(Some(o));
+                }
+            }
+            Target::Command(name) => {
+                if let Some(r) = crate::keymap::command_resolved(&name) {
+                    self.resolved_key(r, None);
+                }
+            }
+        }
+    }
+
+    /// What a click at the window point `at` would do: a clickable object of the bridge
+    /// ([`Self::bridge_pick_at`]) or of the room shown (`crate::room_pick`, nothing over a
+    /// map, page or the crew screen).
+    pub(super) fn pick_at(
+        &self,
+        poses: &[opensh_sim::pose::UnitPose],
+        frame: Option<&crate::view::ViewFrame>,
+        at: PhysicalPosition<f64>,
+    ) -> Option<crate::room_pick::Target> {
+        if self.scene.interiors.place().is_some() {
+            if self.map.is_open() || self.crew.open || self.hud.page.is_some() {
+                return None;
+            }
+            let size = (self.size.width, self.size.height);
+            return self.scene.interiors.pick((at.x, at.y), size);
+        }
+        self.bridge_pick_at(poses, frame, at)
+            .map(crate::room_pick::Target::Station)
     }
 
     /// The station of the bridge's clickable object under the window point `at` (the
@@ -162,7 +211,7 @@ impl Game {
         frame: &crate::view::ViewFrame,
     ) {
         let hover = match self.input.last_cursor {
-            Some(at) if !self.input.dragging => self.bridge_pick_at(poses, Some(frame), at),
+            Some(at) if !self.input.dragging => self.pick_at(poses, Some(frame), at),
             _ => None,
         };
         self.set_hover(hover);
@@ -173,9 +222,9 @@ impl Game {
         self.set_hover(None);
     }
 
-    fn set_hover(&mut self, hover: Option<Station>) {
-        self.input.hover = hover;
+    fn set_hover(&mut self, hover: Option<crate::room_pick::Target>) {
         let shown = hover.is_some();
+        self.input.hover = hover;
         if shown != self.input.hover_cursor.0 {
             self.input.hover_cursor = (shown, true);
         }

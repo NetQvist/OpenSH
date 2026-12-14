@@ -132,9 +132,10 @@ pub fn wind_direction(heading_deg: f64) -> DVec2 {
     DVec2::new(b.sin(), -b.cos())
 }
 
-/// The sea state for a mission's weather: a fully developed wind sea at `U₁₀` =
-/// `WindSpeed` (m/s; negative or non-finite values become calm), blowing towards
-/// [`wind_direction`] of `WindHeading`.
+/// The sea state for a mission's weather: the observed wind sea (`SeaState::observed`: the
+/// original's young, steep sea, `documentation/ocean.md` "Spectrum") at `U₁₀` = `WindSpeed`
+/// (m/s; negative or non-finite values become calm), blowing towards [`wind_direction`] of
+/// `WindHeading`.
 pub fn sea_state(weather: &Weather) -> SeaState {
     let speed = if weather.wind_speed.is_finite() {
         weather.wind_speed.max(0.0)
@@ -146,7 +147,7 @@ pub fn sea_state(weather: &Weather) -> SeaState {
     } else {
         0.0
     };
-    SeaState::wind(speed, wind_direction(heading))
+    SeaState::observed(speed, wind_direction(heading))
 }
 
 /// WMO (Douglas) sea state 0..9 for a significant wave height in metres, interpolated
@@ -344,6 +345,19 @@ mod tests {
         assert!((east.x - 1.0).abs() < 1e-12 && east.y.abs() < 1e-12);
         let north = wind_direction(0.0);
         assert!((north.y + 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn missions_get_the_observed_sea() {
+        // One field for the hulls and the drawn sea: the observed wind sea of the wind.
+        let weather = Weather {
+            wind_speed: 10.0,
+            ..Weather::default()
+        };
+        let sea = Sea::from_weather(&weather, 3, WaveConfig::default());
+        let st = sea.sea_state().unwrap();
+        assert_eq!(st.wind.fetch, opensh_ocean::Fetch::Observed);
+        assert!((sea.significant_height() - 3.0).abs() < 0.01);
     }
 
     #[test]

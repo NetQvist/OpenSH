@@ -29,19 +29,53 @@ fn rect(r: Rect) -> UiRect {
 }
 
 /// The renderer-side copies of a [`TextureStore`] (index = `TextureId`). One per
-/// renderer; textures are uploaded once (with their mips), when a draw list first needs
-/// them. Turning items are turned by the GPU from that one copy.
+/// renderer; textures are uploaded once, when a draw list first needs them, with level 0
+/// only: a texture gets its mip chain (made on the GPU, [`Renderer::add_ui_mips`]) the first
+/// time a list draws it smaller than its size, so art drawn at its size or larger (most of
+/// the interface at 1080 lines and up) never holds mips. Turning items are turned by the
+/// GPU from that one copy.
 #[derive(Debug, Default)]
 pub struct GpuUi {
     /// Per texture: its copy (`None` if the renderer rejected it); `None` if not uploaded
     /// yet.
-    slots: Vec<Option<Option<UiTextureHandle>>>,
-    /// Bytes of the copies held (all mip levels).
+    slots: Vec<Option<Option<Slot>>>,
+    /// Bytes of the copies held (the levels on the GPU).
     bytes: usize,
+    /// Upload every texture with its whole mip chain from the store (the behaviour before
+    /// the chains were made on demand; for comparisons).
+    full_chains: bool,
     commands: Vec<UiCommand>,
 }
 
+/// A texture on the GPU.
+#[derive(Debug, Clone, Copy)]
+struct Slot {
+    handle: UiTextureHandle,
+    /// It has its mip chain (or needs none).
+    mipped: bool,
+}
+
+/// Source texels per screen pixel above which a quad's texture gets its mip chain. The
+/// shader samples the mips only above 1 (a 1:1 quad never does); just above 1 it blends
+/// level 1 in by `log2` of the footprint, under 0.04 of a step at this bound, so a texture
+/// drawn no smaller than this looks the same without its chain. *Our choice.*
+const MIP_FOOTPRINT: f32 = 1.0001;
+
+/// Bytes of level 0 of a texture.
+fn level0_bytes(t: &crate::assets::Texture) -> usize {
+    t.width() as usize * t.height() as usize * 4
+}
+
 impl GpuUi {
+    /// A backend that uploads every texture with its whole mip chain from the store, as
+    /// before the chains were made on demand (for comparisons and tests).
+    pub fn with_full_chains() -> Self {
+        Self {
+            full_chains: true,
+            ..Self::default()
+        }
+    }
+
     /// Uploads every texture of the store not uploaded yet. A texture the renderer
     /// rejects is logged and left out (its quads are skipped).
     pub fn upload(&mut self, renderer: &mut Renderer, textures: &TextureStore) {
@@ -71,23 +105,99 @@ impl GpuUi {
             if slot.is_some() {
                 continue;
             }
-            let handle = textures.get(id).and_then(|t| {
+            let slot_now = textures.get(id).and_then(|t| {
+                let levels = if self.full_chains {
+                    &t.levels[..]
+                } else {
+                    &t.levels[..t.levels.len().min(1)]
+                };
                 let handle = renderer
-                    .add_ui_texture(&t.levels)
+                    .add_ui_texture(levels)
                     .inspect_err(|e| tracing::warn!(path = %t.path, %e, "ui: GPU upload failed"))
-                    .ok();
-                if let Some(h) = handle {
-                    self.bytes += t.size_bytes();
-                    if textures.is_text(id) {
-                        renderer.set_ui_texture_text(h, true);
-                    }
+                    .ok()?;
+                self.bytes += if levels.len() == t.levels.len() {
+                    t.size_bytes()
+                } else {
+                    level0_bytes(t)
+                };
+                if textures.is_text(id) {
+                    renderer.set_ui_texture_text(handle, true);
                 }
-                handle
+                Some(Slot {
+                    handle,
+                    mipped: levels.len() == t.levels.len(),
+                })
             });
-            *slot = Some(handle);
+            *slot = Some(slot_now);
             count += 1;
         }
         count
+    }
+
+    /// Gives the uploaded textures that `cmds` draw smaller than their size their mip
+    /// chains (once each; made on the GPU from level 0), so those quads sample the same
+    /// levels as with chains uploaded from the store. Returns the number of chains made.
+    pub fn add_mips(
+        &mut self,
+        renderer: &mut Renderer,
+        textures: &TextureStore,
+        cmds: &[DrawCmd],
+    ) -> usize {
+        let mut made = 0;
+        for cmd in cmds {
+            let (DrawCmd::Image {
+                texture, src, dst, ..
+            }
+            | DrawCmd::Rotated {
+                texture, src, dst, ..
+            }) = *cmd
+            else {
+                continue;
+            };
+            if dst.w == 0.0 || dst.h == 0.0 {
+                continue;
+            }
+            let footprint = (src.w / dst.w).abs().max((src.h / dst.h).abs());
+            if footprint <= MIP_FOOTPRINT {
+                continue;
+            }
+            let Some(Some(Some(slot))) = self.slots.get_mut(texture.0 as usize) else {
+                continue;
+            };
+            if slot.mipped {
+                continue;
+            }
+            slot.mipped = true;
+            if renderer.add_ui_mips(slot.handle) {
+                made += 1;
+                if let Some(t) = textures.get(texture) {
+                    self.bytes += t.size_bytes() - level0_bytes(t);
+                }
+            }
+        }
+        made
+    }
+
+    /// Bytes of texture `id`'s GPU copy (the levels it has there; 0 if not uploaded).
+    pub fn texture_bytes(&self, id: TextureId, textures: &TextureStore) -> usize {
+        match (self.slot(id), textures.get(id)) {
+            (Some(s), Some(t)) if s.mipped => t.size_bytes(),
+            (Some(_), Some(t)) => level0_bytes(t),
+            _ => 0,
+        }
+    }
+
+    fn slot(&self, id: TextureId) -> Option<Slot> {
+        (*self.slots.get(id.0 as usize)?)?
+    }
+
+    /// Frees every texture's GPU copy; the next draw list uploads from the store again (a
+    /// store started anew: the ids are not checked against the old textures).
+    pub fn release_all(&mut self, renderer: &mut Renderer) {
+        for slot in self.slots.drain(..).flatten().flatten() {
+            renderer.remove_ui_texture(slot.handle);
+        }
+        self.bytes = 0;
     }
 
     /// True if the texture is on the GPU (or was rejected there): its CPU pixels are no
@@ -96,13 +206,13 @@ impl GpuUi {
         matches!(self.slots.get(id.0 as usize), Some(Some(_)))
     }
 
-    /// Bytes of the GPU copies (all mip levels, RGBA8).
+    /// Bytes of the GPU copies (the levels on the GPU, RGBA8).
     pub fn bytes(&self) -> usize {
         self.bytes
     }
 
     fn handle(&self, texture: TextureId) -> Option<UiTextureHandle> {
-        (*self.slots.get(texture.0 as usize)?)?
+        self.slot(texture).map(|s| s.handle)
     }
 
     /// Converts a draw list into renderer commands (textures must have been uploaded).
@@ -180,6 +290,7 @@ impl GpuUi {
         background: Option<[u8; 3]>,
     ) -> Result<(), RenderError> {
         self.upload(renderer, textures);
+        self.add_mips(renderer, textures, &list.cmds);
         let mut commands = std::mem::take(&mut self.commands);
         commands.clear();
         if let Some([r, g, b]) = background {

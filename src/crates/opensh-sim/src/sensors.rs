@@ -23,6 +23,7 @@ pub mod library;
 pub mod periscope;
 pub mod radar;
 mod save;
+mod table;
 pub mod warning;
 
 use glam::DVec3;
@@ -30,11 +31,13 @@ use opensh_core::units::KNOT;
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
+use crate::broad::{IdSet, SweepIndex};
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::WaveView;
 use crate::scratch::refill;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
+use table::TrackTable;
 
 /// Geometric horizon distance per square root of height (m per √m, standard refraction).
 const HORIZON_PER_SQRT_M: f64 = 3570.0;
@@ -365,7 +368,7 @@ pub struct SensorState {
     pub sky: Option<daylight::SkyClock>,
     /// Visual constants (stock defaults; `VisualConfig::load` for a data set).
     pub visual: VisualConfig,
-    tracks: Vec<Vec<Track>>,
+    tracks: TrackTable,
     positions: Vec<DVec3>,
     /// Hydrophone and active sonar.
     pub acoustic: acoustic::AcousticState,
@@ -389,7 +392,7 @@ pub struct SensorState {
 impl SensorState {
     /// Adds the row of a new unit.
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
-        self.tracks.push(Vec::new());
+        self.tracks.push_row();
         self.positions.push(DVec3::ZERO);
         // Deepest reference-point depth with a raised periscope above water (submarines).
         let limit = match &class.params {
@@ -408,7 +411,7 @@ impl SensorState {
     /// The contacts an observer currently holds, in target order, with bearing and range
     /// from the observer's position to the target's last known position.
     pub fn contacts_of(&self, observer: UnitId) -> Vec<ContactView> {
-        let Some(row) = self.tracks.get(observer.index()) else {
+        let Some(row) = self.tracks.row(observer.index()) else {
             return Vec::new();
         };
         let from = self.positions[observer.index()];
@@ -428,7 +431,7 @@ impl SensorState {
 
     /// The last visual fix of `target` held by `observer`.
     pub fn visual_fix(&self, observer: UnitId, target: UnitId) -> Option<acoustic::Fix> {
-        let t = self.tracks.get(observer.index())?.get(target.index())?;
+        let t = self.tracks.get(observer.index(), target.index())?;
         t.held.then_some(acoustic::Fix {
             position: t.last_position,
             velocity: t.last_velocity,
@@ -439,8 +442,7 @@ impl SensorState {
     /// True if `observer` holds `target`.
     pub fn holds(&self, observer: UnitId, target: UnitId) -> bool {
         self.tracks
-            .get(observer.index())
-            .and_then(|r| r.get(target.index()))
+            .get(observer.index(), target.index())
             .is_some_and(|t| t.held)
     }
 
@@ -450,8 +452,7 @@ impl SensorState {
     pub fn time_to_detect(&self, observer: UnitId, target: UnitId) -> Option<f64> {
         let visual = self
             .tracks
-            .get(observer.index())
-            .and_then(|r| r.get(target.index()))
+            .get(observer.index(), target.index())
             .and_then(Track::time_to_hold);
         [visual, self.acoustic.time_to_detect(observer, target)]
             .into_iter()
@@ -462,11 +463,7 @@ impl SensorState {
     /// Marks `target` held by `observer` (tests of the systems that read contacts).
     #[cfg(test)]
     pub(crate) fn force_hold(&mut self, observer: UnitId, target: UnitId) {
-        let row = &mut self.tracks[observer.index()];
-        if row.len() <= target.index() {
-            row.resize(target.index() + 1, Track::default());
-        }
-        row[target.index()].held = true;
+        self.tracks.track_mut(observer.index(), target.index()).held = true;
     }
 }
 
@@ -687,6 +684,14 @@ pub(crate) struct VisualScratch {
     flare: Vec<f64>,
     shown: Vec<Option<Shown>>,
     velocities: Vec<DVec3>,
+    /// The targets shown, by position (broad phase).
+    index: SweepIndex,
+    /// The targets one observer's pass visits.
+    visit: IdSet,
+    /// Per thread of the passes: its visit buffer and events.
+    lanes: Vec<(IdSet, Vec<SimEvent>)>,
+    /// The machine's threads (asked once).
+    parallelism: Option<usize>,
 }
 
 /// What a target shows this tick, whoever looks (computed once per target and tick).
@@ -704,9 +709,11 @@ struct Shown {
     outline: bool,
     /// A submerged boat shown by its periscopes.
     periscope: bool,
-    /// Upper bound of the effective range per unit of eye gain and lookout efficiency,
-    /// below the horizon (culling only; [`Shown::bound`]).
+    /// Upper bound of the range before the fog, per unit of eye gain (culling only;
+    /// [`Shown::bound`]).
     reach: f64,
+    /// Upper bound of the factors after the fog: waves, light, night and crests.
+    post: f64,
     /// Largest light-of-night factor on the horizon-capped range.
     night_max: f64,
 }
@@ -744,20 +751,24 @@ impl Shown {
         let speed_gain = 1.0 + cfg.enemy_speed_weight * (speed.abs() / cfg.enemy_speed).min(2.0);
         // Odd data (negative factors) could flip signs: no culling then.
         bounded &= cfg.nominal_range * cfg.range_factor > 0.0 && speed_gain > 0.0;
-        let reach = if bounded {
-            cfg.nominal_range
-                * cfg.range_factor
-                * (shape.max_area(cfg.aspect) / cfg.enemy_surface)
-                    .sqrt()
-                    .clamp(0.02, 3.0)
-                * speed_gain
-                * (1.0 - kw * WAVES_MAX_LOSS * (env.sea_state / 9.0).clamp(0.0, 1.0))
-                * lit_max
-                * masking.abs()
+        let (reach, post) = if bounded {
+            (
+                cfg.nominal_range
+                    * cfg.range_factor
+                    * (shape.max_area(cfg.aspect) / cfg.enemy_surface)
+                        .sqrt()
+                        .clamp(0.02, 3.0)
+                    * speed_gain,
+                (1.0 - kw * WAVES_MAX_LOSS * (env.sea_state / 9.0).clamp(0.0, 1.0))
+                    * lit_max
+                    * masking.abs(),
+            )
         } else {
-            f64::INFINITY
+            (f64::INFINITY, f64::INFINITY)
         };
-        self.reach = if reach.is_nan() { f64::INFINITY } else { reach };
+        let unbounded = |x: f64| if x.is_nan() { f64::INFINITY } else { x };
+        self.reach = unbounded(reach);
+        self.post = unbounded(post);
         self.night_max = if bounded {
             night_max * masking.abs()
         } else {
@@ -766,13 +777,43 @@ impl Shown {
         self
     }
 
-    /// An upper bound of the effective range (m) for an observer with `eye` and lookout
-    /// efficiency `lookouts`, before the observer's caps.
-    fn bound(&self, eye: EyeTerms, lookouts: f64) -> f64 {
-        let horizon = HORIZON_PER_SQRT_M * (eye.root + self.top_root);
-        let b = (eye.gain * self.reach).min(horizon * self.night_max) * lookouts;
-        b * (1.0 + CULL_MARGIN) + CULL_MARGIN
+    /// An upper bound of the effective range (m) for an observer with `eye`, lookout
+    /// efficiency `lookouts` and local visibility `visibility` (m; infinite without a
+    /// visibility field), before the observer's caps; `kf` is the visual fog weight.
+    fn bound(&self, eye: EyeTerms, lookouts: f64, visibility: f64, kf: f64) -> f64 {
+        range_bound(
+            eye,
+            lookouts,
+            kf,
+            [
+                self.reach,
+                self.post,
+                self.env.visibility.min(visibility),
+                self.top_root,
+                self.night_max,
+            ],
+        )
     }
+}
+
+/// The culling bound of [`Shown::bound`] from a target's terms `[reach, post, visibility,
+/// √top, night_max]`. Non-decreasing in every term, so the terms' largest values over
+/// several targets bound each of them (the broad phase's query radius).
+fn range_bound(eye: EyeTerms, lookouts: f64, kf: f64, terms: [f64; 5]) -> f64 {
+    let [reach, post, visibility, top_root, night_max] = terms;
+    let r0 = eye.gain * reach;
+    // `visual_range_from`'s fog term, `r·(1 − kf + kf·min(1, v/r))`, is non-decreasing in r.
+    let fogged = if kf <= 0.0 {
+        r0
+    } else if kf >= 1.0 {
+        r0.min(visibility)
+    } else {
+        r0 * (1.0 - kf) + kf * r0.min(visibility)
+    };
+    let horizon = HORIZON_PER_SQRT_M * (eye.root + top_root);
+    let b = (fogged * post).min(horizon * night_max) * lookouts;
+    let b = b * (1.0 + CULL_MARGIN) + CULL_MARGIN;
+    if b.is_nan() { f64::INFINITY } else { b }
 }
 
 /// Time (s) to detect a target at `range` with effective range `max_range`; `None`
@@ -811,7 +852,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         flare,
         shown,
         velocities,
+        index,
+        visit,
+        lanes,
+        parallelism,
     } = &mut scratch;
+    let brute = state.scratch.brute_force;
     // The watch's efficiency (bridge surfaced, command room submerged; 1.0 without a crew)
     // scales the visual range.
     refill(
@@ -941,6 +987,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     && tb.depth() > SURFACED_MAX_DEPTH
                     && scopes[t].is_some(),
                 reach: f64::INFINITY,
+                post: f64::INFINITY,
                 night_max: f64::INFINITY,
             };
             Some(shown.with_bounds(&cfg, tb.speed, night_visibility))
@@ -950,166 +997,89 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         velocities,
         state.bodies.iter().map(|b| b.forward() * b.speed),
     );
-    let sensors = &mut state.sensors;
-    sensors.positions.clear();
-    sensors
+    // The broad phase: the targets shown by position, and the largest of their culling terms
+    // (`range_bound`), which bound every target's.
+    index.rebuild(shown.iter().enumerate().filter_map(|(t, s)| {
+        s.as_ref()?;
+        let p = state.bodies[t].position;
+        Some((t as u32, p.x, p.z))
+    }));
+    let widest = shown.iter().flatten().fold([0.0f64; 5], |m, s| {
+        let terms = [s.reach, s.post, s.env.visibility, s.top_root, s.night_max];
+        std::array::from_fn(|k| {
+            let v = if terms[k].is_nan() {
+                f64::INFINITY
+            } else {
+                terms[k]
+            };
+            m[k].max(v)
+        })
+    });
+    let kf = (cfg.fog_factor * cfg.family_fog).clamp(0.0, 1.0);
+    state.sensors.positions.clear();
+    state
+        .sensors
         .positions
         .extend(state.bodies.iter().map(|b| b.position));
-    for (o, &scope_eye) in scope_eyes.iter().enumerate().take(n) {
-        let observer = UnitId(o as u32);
-        let row = &mut sensors.tracks[o];
-        if row.len() < n {
-            row.resize(n, Track::default());
+    // The passes read the state and write only their own observer's row of tracks and their
+    // own events: on several threads for many observers, in blocks of consecutive observers,
+    // the events joined in observer order (the same as on one thread).
+    let mut tracks = std::mem::take(&mut state.sensors.tracks);
+    for o in 0..n {
+        tracks.ensure(o, n);
+    }
+    let threads = if brute || n < PARALLEL_OBSERVERS {
+        1
+    } else {
+        let cores = *parallelism
+            .get_or_insert_with(|| std::thread::available_parallelism().map_or(1, usize::from));
+        (n / OBSERVERS_PER_THREAD).clamp(1, cores.clamp(1, MAX_THREADS))
+    };
+    let look = Look {
+        state: &*state,
+        tick,
+        n,
+        cfg: &cfg,
+        kf,
+        widest,
+        brute,
+        realistic,
+        night_visibility,
+        lookouts,
+        local_visibility,
+        scope_eyes,
+        shown,
+        velocities,
+        index,
+    };
+    let (rows, busy) = tracks.rows_mut();
+    if threads <= 1 {
+        for (o, (row, busy)) in rows.iter_mut().zip(busy.iter_mut()).enumerate().take(n) {
+            observe(&look, o, row, busy, visit, events);
         }
-        let info = &state.units[o];
-        let body = &state.bodies[o];
-        let aircraft_observer = info.kind == UnitKind::Aircraft;
-        let ai_observer = !info.player;
-        let through_periscope =
-            info.kind == UnitKind::Submarine && body.depth() > SURFACED_MAX_DEPTH;
-        let merchant_observer = matches!(
-            &state.classes[info.class.0 as usize].params,
-            ClassParams::Ship(p) if p.is_merchant()
-        );
-        let eye = match state.damage.hull(observer) {
-            _ if aircraft_observer && info.alive => Some(body.position.y.max(1.0)),
-            Some(dims) if info.alive => eye_height(info.kind, body, dims.height, scope_eye),
-            _ => None,
-        };
-        let eye_terms = eye.map(|e| EyeTerms::new(&cfg, e));
-        let lookout = lookouts.get(o).copied().unwrap_or(1.0);
-        let unlimited = info.player && !realistic;
-        let observer_visibility = local_visibility.get(o).copied();
-        // The observer's own caps on the range.
-        let mut cap = f64::INFINITY;
-        if aircraft_observer {
-            cap = cap.min(AIRCRAFT_VISUAL_RANGE);
-        }
-        if through_periscope {
-            cap = cap.min(cfg.periscope_range);
-        }
-        for (t, track) in row.iter_mut().enumerate() {
-            let target = UnitId(t as u32);
-            let tb = &state.bodies[t];
-            // A held contact in sight between its re-evaluations stays in sight.
-            let kept = track.held
-                && track.in_view
-                && eye_terms.is_some()
-                && !(tick.0 + o as u64 + t as u64).is_multiple_of(HELD_RECHECK_TICKS);
-            if kept {
-                track.last_seen = tick;
-                track.last_position = tb.position;
-                track.last_velocity = velocities[t];
-                continue;
+    } else {
+        let block = n.div_ceil(threads);
+        lanes.resize_with(threads, Default::default);
+        let look = &look;
+        std::thread::scope(|s| {
+            let mut blocks = rows[..n]
+                .chunks_mut(block)
+                .zip(busy[..n].chunks_mut(block))
+                .zip(lanes.iter_mut())
+                .enumerate();
+            let first = blocks.next();
+            for (k, ((rows, busy), lane)) in blocks {
+                s.spawn(move || observe_block(look, k * block, rows, busy, lane));
             }
-            let in_sight = eye_terms.filter(|_| t != o).and_then(|eye| {
-                let s = shown[t].as_ref()?;
-                if ai_observer && s.top < cfg.ai_min_height {
-                    return None;
-                }
-                let d = tb.position - body.position;
-                let d2 = d.x * d.x + d.z * d.z;
-                // Cheap early-out: beyond any range this observer could reach (exact: the
-                // bound is never below the effective range).
-                let bound = if unlimited {
-                    cap * (1.0 + CULL_MARGIN)
-                } else {
-                    s.bound(eye, lookout).min(cap * (1.0 + CULL_MARGIN))
-                };
-                if !(bound > 0.0 && d2 <= bound * bound) {
-                    return None;
-                }
-                let range = d2.sqrt();
-                let area = s.shape.area(tb, body.position, cfg.aspect);
-                // The range by the light on the target (night, fire, star shells).
-                let lit_range = |env: &SensorEnvironment| {
-                    visual_range_from(&cfg, env, eye, area, s.top_root, tb.speed)
-                        * (1.0 - (1.0 - night_visibility) * (1.0 - env.daylight.clamp(0.0, 1.0)))
-                };
-                // The weather at the observer too (the thicker of the two places), or none
-                // for the player's sensors without realistic sensors.
-                let target_env = if unlimited {
-                    SensorEnvironment {
-                        visibility: f64::INFINITY,
-                        sea_state: 0.0,
-                        ..s.env
-                    }
-                } else {
-                    match observer_visibility {
-                        Some(v) if v < s.env.visibility => SensorEnvironment {
-                            visibility: v,
-                            ..s.env
-                        },
-                        _ => s.env,
-                    }
-                };
-                let mut max = lit_range(&target_env);
-                // A hull above the water stands out against the night sky's horizon: close
-                // in it is seen as by `SILHOUETTE_NIGHT_LIGHT`, out to
-                // `SILHOUETTE_NIGHT_RANGE`.
-                if s.outline && s.env.daylight < SILHOUETTE_NIGHT_LIGHT {
-                    let outline = lit_range(&SensorEnvironment {
-                        daylight: SILHOUETTE_NIGHT_LIGHT,
-                        ..target_env
-                    })
-                    .min(SILHOUETTE_NIGHT_RANGE);
-                    max = max.max(outline);
-                }
-                max *= if unlimited { 1.0 } else { s.masking } * lookout;
-                if aircraft_observer {
-                    max = max.min(AIRCRAFT_VISUAL_RANGE);
-                }
-                if through_periscope {
-                    max = max.min(cfg.periscope_range);
-                }
-                if merchant_observer && s.periscope {
-                    max *= MERCHANT_PERISCOPE_LOOKOUT;
-                }
-                detection_time(&cfg, range, max)
-            });
-            match in_sight {
-                Some(time) => {
-                    track.in_view = true;
-                    track.last_seen = tick;
-                    track.last_position = tb.position;
-                    track.last_velocity = velocities[t];
-                    if !track.held {
-                        let bonus = track
-                            .lost_at
-                            .is_some_and(|l| (tick.0 - l.0) as f64 * DT <= cfg.tracking_decay);
-                        let rate = if bonus { cfg.tracking_modifier } else { 1.0 };
-                        track.progress += rate * DT / time;
-                        track.note_eta(rate, time);
-                        if track.progress >= 1.0 {
-                            track.held = true;
-                            track.progress = 0.0;
-                            events.push(SimEvent {
-                                tick,
-                                kind: SimEventKind::ContactGained { observer, target },
-                            });
-                        }
-                    }
-                }
-                None => {
-                    track.in_view = false;
-                    track.eta = None;
-                    // Progress fades rather than resets: a lookout who half-saw something
-                    // keeps looking there (a periscope raised again soon is seen sooner).
-                    track.progress = (track.progress - DT / PROGRESS_FADE).max(0.0);
-                    let unseen = (tick.0 - track.last_seen.0) as f64 * DT;
-                    let gone = eye.is_none() && !state.units[o].alive;
-                    if track.held && (unseen >= cfg.contact_decay || gone) {
-                        track.held = false;
-                        track.lost_at = Some(tick);
-                        events.push(SimEvent {
-                            tick,
-                            kind: SimEventKind::ContactLost { observer, target },
-                        });
-                    }
-                }
+            if let Some((_, ((rows, busy), lane))) = first {
+                observe_block(look, 0, rows, busy, lane);
             }
+        });
+        for lane in lanes.iter_mut() {
+            events.append(&mut lane.1);
         }
     }
+    state.sensors.tracks = tracks;
     state.scratch.visual = scratch;
     // Decoys move before the acoustic sets listen and ping (they may take them for the
     // boat); radars sweep before the receivers listen for them.
@@ -1118,6 +1088,259 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     radar::update(state, events);
     warning::update(state, events);
     intercept::update(state, events);
+}
+
+/// What every observer's visual pass reads ([`update`], [`observe`]).
+#[derive(Clone, Copy)]
+struct Look<'a> {
+    state: &'a SimState,
+    tick: Tick,
+    n: usize,
+    cfg: &'a VisualConfig,
+    /// The visual fog weight.
+    kf: f64,
+    /// The largest culling terms over the targets shown (`range_bound`).
+    widest: [f64; 5],
+    /// Visit every target (`SimState::set_brute_force_pairs`).
+    brute: bool,
+    realistic: bool,
+    night_visibility: f64,
+    lookouts: &'a [f64],
+    local_visibility: &'a [f64],
+    scope_eyes: &'a [Option<f64>],
+    shown: &'a [Option<Shown>],
+    velocities: &'a [DVec3],
+    index: &'a SweepIndex,
+}
+
+/// Fewest observers for which the visual passes use several threads. The threads are
+/// started every tick: below this the gain is small (measured: 161 units, two threads,
+/// median tick unchanged) and a thread that waits for a busy machine's cores stalls the
+/// tick (mean sensors time up to 10× on a fully loaded machine).
+const PARALLEL_OBSERVERS: usize = 256;
+/// Observers per thread of the visual passes (a thread costs about as much to start as a
+/// few dozen observers' passes).
+const OBSERVERS_PER_THREAD: usize = 64;
+/// Most threads the visual passes use.
+const MAX_THREADS: usize = 8;
+
+/// The visual pass of observer `o` over its row `row` (non-idle set `busy`): the targets
+/// it may see (the broad phase) and those whose track is not idle, in target order;
+/// detection, the tracks, and the contact events (in target order). `visit` is a buffer.
+fn observe(
+    look: &Look,
+    o: usize,
+    row: &mut [Track],
+    busy: &mut IdSet,
+    visit: &mut IdSet,
+    events: &mut Vec<SimEvent>,
+) {
+    let Look {
+        state,
+        tick,
+        n,
+        cfg,
+        kf,
+        widest,
+        brute,
+        realistic,
+        night_visibility,
+        lookouts,
+        local_visibility,
+        scope_eyes,
+        shown,
+        velocities,
+        index,
+    } = *look;
+    let observer = UnitId(o as u32);
+    let scope_eye = scope_eyes[o];
+    let info = &state.units[o];
+    let body = &state.bodies[o];
+    let aircraft_observer = info.kind == UnitKind::Aircraft;
+    let ai_observer = !info.player;
+    let through_periscope = info.kind == UnitKind::Submarine && body.depth() > SURFACED_MAX_DEPTH;
+    let merchant_observer = matches!(
+        &state.classes[info.class.0 as usize].params,
+        ClassParams::Ship(p) if p.is_merchant()
+    );
+    let eye = match state.damage.hull(observer) {
+        _ if aircraft_observer && info.alive => Some(body.position.y.max(1.0)),
+        Some(dims) if info.alive => eye_height(info.kind, body, dims.height, scope_eye),
+        _ => None,
+    };
+    let eye_terms = eye.map(|e| EyeTerms::new(cfg, e));
+    let lookout = lookouts.get(o).copied().unwrap_or(1.0);
+    let unlimited = info.player && !realistic;
+    let observer_visibility = local_visibility.get(o).copied();
+    // The observer's own caps on the range.
+    let mut cap = f64::INFINITY;
+    if aircraft_observer {
+        cap = cap.min(AIRCRAFT_VISUAL_RANGE);
+    }
+    if through_periscope {
+        cap = cap.min(cfg.periscope_range);
+    }
+    let visibility = observer_visibility.unwrap_or(f64::INFINITY);
+    // The targets to visit: those not idle, and those the broad phase finds within the
+    // widest culling bound (every target when comparing with the brute force).
+    visit.reset(n);
+    if brute {
+        (0..n).for_each(|t| visit.insert(t));
+    } else {
+        visit.union_with(busy);
+        if let Some(eye) = eye_terms {
+            let capped = cap * (1.0 + CULL_MARGIN);
+            let radius = if unlimited {
+                capped
+            } else {
+                let mut terms = widest;
+                terms[2] = terms[2].min(visibility);
+                range_bound(eye, lookout, kf, terms).min(capped)
+            };
+            let p = body.position;
+            index.query(p.x, p.z, radius, |t| visit.insert(t as usize));
+        }
+    }
+    for t in visit.iter() {
+        let track = &mut row[t];
+        let target = UnitId(t as u32);
+        let tb = &state.bodies[t];
+        // A held contact in sight between its re-evaluations stays in sight.
+        let kept = track.held
+            && track.in_view
+            && eye_terms.is_some()
+            && !(tick.0 + o as u64 + t as u64).is_multiple_of(HELD_RECHECK_TICKS);
+        if kept {
+            track.last_seen = tick;
+            track.last_position = tb.position;
+            track.last_velocity = velocities[t];
+            continue;
+        }
+        let in_sight = eye_terms.filter(|_| t != o).and_then(|eye| {
+            let s = shown[t].as_ref()?;
+            if ai_observer && s.top < cfg.ai_min_height {
+                return None;
+            }
+            let d = tb.position - body.position;
+            let d2 = d.x * d.x + d.z * d.z;
+            // Cheap early-out: beyond any range this observer could reach (exact: the
+            // bound is never below the effective range).
+            let bound = if unlimited {
+                cap * (1.0 + CULL_MARGIN)
+            } else {
+                s.bound(eye, lookout, visibility, kf)
+                    .min(cap * (1.0 + CULL_MARGIN))
+            };
+            if !(bound > 0.0 && d2 <= bound * bound) {
+                return None;
+            }
+            let range = d2.sqrt();
+            let area = s.shape.area(tb, body.position, cfg.aspect);
+            // The range by the light on the target (night, fire, star shells).
+            let lit_range = |env: &SensorEnvironment| {
+                visual_range_from(cfg, env, eye, area, s.top_root, tb.speed)
+                    * (1.0 - (1.0 - night_visibility) * (1.0 - env.daylight.clamp(0.0, 1.0)))
+            };
+            // The weather at the observer too (the thicker of the two places), or none
+            // for the player's sensors without realistic sensors.
+            let target_env = if unlimited {
+                SensorEnvironment {
+                    visibility: f64::INFINITY,
+                    sea_state: 0.0,
+                    ..s.env
+                }
+            } else {
+                match observer_visibility {
+                    Some(v) if v < s.env.visibility => SensorEnvironment {
+                        visibility: v,
+                        ..s.env
+                    },
+                    _ => s.env,
+                }
+            };
+            let mut max = lit_range(&target_env);
+            // A hull above the water stands out against the night sky's horizon: close
+            // in it is seen as by `SILHOUETTE_NIGHT_LIGHT`, out to
+            // `SILHOUETTE_NIGHT_RANGE`.
+            if s.outline && s.env.daylight < SILHOUETTE_NIGHT_LIGHT {
+                let outline = lit_range(&SensorEnvironment {
+                    daylight: SILHOUETTE_NIGHT_LIGHT,
+                    ..target_env
+                })
+                .min(SILHOUETTE_NIGHT_RANGE);
+                max = max.max(outline);
+            }
+            max *= if unlimited { 1.0 } else { s.masking } * lookout;
+            if aircraft_observer {
+                max = max.min(AIRCRAFT_VISUAL_RANGE);
+            }
+            if through_periscope {
+                max = max.min(cfg.periscope_range);
+            }
+            if merchant_observer && s.periscope {
+                max *= MERCHANT_PERISCOPE_LOOKOUT;
+            }
+            detection_time(cfg, range, max)
+        });
+        match in_sight {
+            Some(time) => {
+                track.in_view = true;
+                track.last_seen = tick;
+                track.last_position = tb.position;
+                track.last_velocity = velocities[t];
+                if !track.held {
+                    let bonus = track
+                        .lost_at
+                        .is_some_and(|l| (tick.0 - l.0) as f64 * DT <= cfg.tracking_decay);
+                    let rate = if bonus { cfg.tracking_modifier } else { 1.0 };
+                    track.progress += rate * DT / time;
+                    track.note_eta(rate, time);
+                    if track.progress >= 1.0 {
+                        track.held = true;
+                        track.progress = 0.0;
+                        events.push(SimEvent {
+                            tick,
+                            kind: SimEventKind::ContactGained { observer, target },
+                        });
+                    }
+                }
+            }
+            None => {
+                track.in_view = false;
+                track.eta = None;
+                // Progress fades rather than resets: a lookout who half-saw something
+                // keeps looking there (a periscope raised again soon is seen sooner).
+                track.progress = (track.progress - DT / PROGRESS_FADE).max(0.0);
+                let unseen = (tick.0 - track.last_seen.0) as f64 * DT;
+                let gone = eye.is_none() && !state.units[o].alive;
+                if track.held && (unseen >= cfg.contact_decay || gone) {
+                    track.held = false;
+                    track.lost_at = Some(tick);
+                    events.push(SimEvent {
+                        tick,
+                        kind: SimEventKind::ContactLost { observer, target },
+                    });
+                }
+            }
+        }
+        busy.set(t, !track.idle());
+    }
+}
+
+/// [`observe`] for the consecutive observers from `first` (rows `rows`, non-idle sets
+/// `busy`), with a lane's own visit buffer and events.
+fn observe_block(
+    look: &Look,
+    first: usize,
+    rows: &mut [Vec<Track>],
+    busy: &mut [IdSet],
+    lane: &mut (IdSet, Vec<SimEvent>),
+) {
+    let (visit, events) = lane;
+    events.clear();
+    for (k, (row, busy)) in rows.iter_mut().zip(busy.iter_mut()).enumerate() {
+        observe(look, first + k, row, busy, visit, events);
+    }
 }
 
 #[cfg(test)]

@@ -65,7 +65,7 @@ impl Shell {
                         let _ = tx.send(loaded);
                     })
                     .context("starting the mission loader")?;
-                Load::Reading(rx)
+                Load::Reading(rx, false)
             }
             (None, None) => anyhow::bail!("nothing to load"),
         });
@@ -74,16 +74,41 @@ impl Shell {
         Ok(())
     }
 
+    /// Loads the original HUD (`None`, logged: the text HUD instead).
+    fn load_hud(&self) -> Option<GameHud> {
+        let t = Instant::now();
+        let lang = self.settings.languages.text.clone();
+        crate::memory::with_tag(crate::memory::Tag::HUD, || {
+            GameHud::load(self.vfs.roots(), &lang)
+        })
+        .inspect(|_| tracing::info!("HUD loaded in {:.2?}", t.elapsed()))
+        .inspect_err(|e| tracing::warn!("{e:#}; using the text HUD instead"))
+        .ok()
+    }
+
     /// One loading step; the progress shown.
     pub(in crate::window) fn load_step(&mut self) -> Result<f32> {
         let progress = match self.load.take() {
-            Some(Load::Reading(rx)) => match rx.try_recv() {
+            Some(Load::Reading(rx, ahead)) => match rx.try_recv() {
                 Ok(loaded) => {
                     self.load = Some(Load::Ready(Box::new(loaded?)));
                     SCENARIO_SHARE
                 }
                 Err(mpsc::TryRecvError::Empty) => {
-                    self.load = Some(Load::Reading(rx));
+                    // What does not need the mission is done meanwhile: the land data and
+                    // the original HUD (one per step, so the screen keeps drawing).
+                    let done = if ahead {
+                        true
+                    } else if self.land.is_none() {
+                        self.land_data();
+                        false
+                    } else {
+                        if self.spare_hud.is_none() && !self.args.overlay_hud {
+                            self.spare_hud = self.load_hud();
+                        }
+                        true
+                    };
+                    self.load = Some(Load::Reading(rx, done));
                     0.0
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -97,16 +122,7 @@ impl Shell {
                 } else {
                     match self.spare_hud.take() {
                         Some(h) => Some(h),
-                        None => {
-                            let t = Instant::now();
-                            let lang = self.settings.languages.text.clone();
-                            crate::memory::with_tag(crate::memory::Tag::HUD, || {
-                                GameHud::load(self.vfs.roots(), &lang)
-                            })
-                            .inspect(|_| tracing::info!("HUD loaded in {:.2?}", t.elapsed()))
-                            .inspect_err(|e| tracing::warn!("{e:#}; using the text HUD instead"))
-                            .ok()
-                        }
+                        None => self.load_hud(),
                     }
                 };
                 let mut loaded = *loaded;
@@ -147,13 +163,14 @@ impl Shell {
                     }
                     None => {
                         game.begin();
-                        crate::memory::log_report("after load", self.renderer.gpu_memory());
                         game.size = self.size;
                         self.mode = Mode::Game;
                         if let Some(f) = self.front.as_mut() {
                             f.loading = None;
                         }
                         self.renderer.set_ui(None)?;
+                        self.drop_menu_art();
+                        crate::memory::log_report("after load", self.renderer.gpu_memory());
                         1.0
                     }
                 }

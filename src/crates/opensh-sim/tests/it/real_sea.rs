@@ -169,7 +169,8 @@ fn real_sea_heavy_motion() {
     );
     for wind in [10.0, 15.0, 20.0] {
         let seed = 11;
-        let sea_state = SeaState::wind(wind, wind_direction(180.0));
+        // The game's sea (`sea::sea_state`): the observed wind sea.
+        let sea_state = SeaState::observed(wind, wind_direction(180.0));
         let mut state = SimState::new(seed);
         state.sea = Sea::new(sea_state, seed, config);
         let field = WaveField::new(OceanParams::new(sea_state), seed).expect("field");

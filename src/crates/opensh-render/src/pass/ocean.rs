@@ -21,13 +21,15 @@ use crate::ocean::{
     CREST_STRENGTH, DETAIL_TURN, DETAIL_WEIGHT, FoamRamp, MAP_RADIUS, MAX_OCEAN_CASCADES,
     MID_WEIGHT, OceanBlend, OceanFrame, OceanInputError, OceanSet, OceanSettings, OceanTexels,
     OceanUploader, VARIANCE_LEVELS, WaterLook, body_scale, cascade_offset, detail_offset,
-    micro_slope_variance, mip_levels, polar_grid,
+    foam_streaks, micro_slope_variance, mip_levels, polar_grid,
 };
 use crate::renderer::FrameStats;
 use crate::scene::{ColorSpace, Lighting, SceneError, TextureData};
 
 mod grids;
+mod hull_map;
 use grids::{BlendPipeline, GpuGrids};
+use hull_map::HullMapBuilder;
 
 /// The camera-centred grid on the GPU.
 #[derive(Debug)]
@@ -60,6 +62,8 @@ struct OceanState {
     micro: f32,
     foam: FoamRamp,
     coverage: f32,
+    /// Strength of the foam streaks along the wind (`ocean::foam_streaks`).
+    streaks: f32,
 }
 
 #[derive(Debug)]
@@ -89,13 +93,12 @@ pub(crate) struct OceanPass {
     /// Water colours and reflectance.
     look: WaterLook,
     /// Hulls in the water (`crate::hullwater`): height, foam and aerated water round the
-    /// hulls, `MAP_SIZE²` texels, and where it lies.
-    hull_map: wgpu::Texture,
+    /// hulls, `MAP_SIZE²` texels built on the GPU, and where it lies.
+    hull_map_builder: HullMapBuilder,
     hull_map_view: wgpu::TextureView,
     hull_map_uniforms: wgpu::Buffer,
     /// Whether the map in use holds hulls (so clearing it is written once).
     hull_map_written: bool,
-    hull_map_scratch: Vec<u16>,
     /// [`body_scale`] for the last lighting it was computed for.
     body_scale: Option<(Lighting, glam::Vec3, f32)>,
 }
@@ -221,6 +224,7 @@ impl OceanPass {
         });
         let foam = upload_foam(device, queue, &[procedural_foam()]);
         let (hull_map, hull_map_view) = hull_map_texture(device);
+        let hull_map_builder = HullMapBuilder::new(device, &hull_map);
         let hull_map_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("hull map"),
             size: 16,
@@ -246,11 +250,10 @@ impl OceanPass {
             foam,
             look: WaterLook::default(),
             body_scale: None,
-            hull_map,
+            hull_map_builder,
             hull_map_view,
             hull_map_uniforms,
             hull_map_written: false,
-            hull_map_scratch: Vec::new(),
         }
     }
 
@@ -259,7 +262,7 @@ impl OceanPass {
     pub fn write_hull_map(
         &mut self,
         queue: &wgpu::Queue,
-        map: Option<&crate::hullwater::HullMap>,
+        map: Option<&crate::hullwater::MapLayout>,
         camera: glam::Vec3,
     ) {
         let Some(map) = map else {
@@ -269,32 +272,9 @@ impl OceanPass {
             }
             return;
         };
-        // Every mip level (the ocean's vertices read the level of their spacing).
-        for level in 0..crate::hullwater::MAP_LEVELS {
-            let (texels, n) = map.level(level);
-            self.hull_map_scratch.clear();
-            self.hull_map_scratch
-                .extend(texels.iter().flatten().map(|&v| crate::sky::f32_to_f16(v)));
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.hull_map,
-                    mip_level: level as u32,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                bytemuck::cast_slice(&self.hull_map_scratch),
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(n as u32 * 8),
-                    rows_per_image: Some(n as u32),
-                },
-                wgpu::Extent3d {
-                    width: n as u32,
-                    height: n as u32,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
+        // Built on the GPU ([`Self::record_hull_map`]), every mip level (the ocean's
+        // vertices read the level of their spacing).
+        self.hull_map_builder.write(queue, &map.uniforms());
         // The corner of texel (0, 0) relative to the camera, the texel size, on.
         let corner =
             map.origin - glam::Vec2::splat(0.5 * map.texel) - glam::Vec2::new(camera.x, camera.z);
@@ -304,6 +284,12 @@ impl OceanPass {
             bytemuck::bytes_of(&[corner.x, corner.y, map.texel, 1.0]),
         );
         self.hull_map_written = true;
+    }
+
+    /// Records the build of the hull map last written by [`Self::write_hull_map`] (before
+    /// the forward pass reads it; nothing when no map was written since).
+    pub fn record_hull_map(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        self.hull_map_builder.record(encoder);
     }
 
     pub fn look(&self) -> WaterLook {
@@ -484,6 +470,7 @@ impl OceanPass {
             micro: micro_slope_variance(s.wind_speed, s.grid_slope_variance),
             foam: s.foam,
             coverage: s.coverage,
+            streaks: foam_streaks(s.wind_speed),
         });
         self.blend = Some(blend);
         Ok(())
@@ -608,6 +595,7 @@ impl OceanPass {
                 ],
                 [dx, dz, cos_t as f32, sin_t as f32],
             ],
+            wind: [state.foam.axis[0], state.foam.axis[1], state.streaks, 0.0],
         };
         for i in 0..state.count {
             let patch = state.patches[i];
@@ -748,7 +736,9 @@ fn hull_map_texture(device: &wgpu::Device) -> (wgpu::Texture, wgpu::TextureView)
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba16Float,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
         texture_binding_view_dimension: None,
     });

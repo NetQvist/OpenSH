@@ -20,9 +20,9 @@
 //!   game's night elevation.
 
 use anyhow::{Context, Result, bail};
-use opensh_assets::AssetCache;
 use opensh_assets::crew::{self, CrewKit, CrewSet};
 use opensh_assets::interior::{self, HullAttitude, Interior, InteriorState, Room, RoomCollider};
+use opensh_assets::{AssetCache, FEW_MODELS_CACHE_BYTES};
 use opensh_render::{
     Camera, DrawInstance, InteriorCamera, InteriorInput, InteriorView, Lighting, Renderer,
     SceneDesc, SceneUpload, UploadedScene,
@@ -43,6 +43,10 @@ pub enum Place {
     CommandFree,
     /// F9: the radio room (camera 8).
     RadioRoom,
+    /// A fixed eye point of the boat's rooms by its library camera index, reached by
+    /// clicking an object of a room (`crate::room_pick`): the command room's aft spot (4),
+    /// the conning tower (15) and its attack periscope (16), the captain's bunk (24).
+    Camera(i32),
 }
 
 /// The library camera of the forward command room view.
@@ -119,6 +123,11 @@ fn room_for(place: Place, rooms: &[Room]) -> Vec<(Room, Option<i32>)> {
             (Room::Command, Some(CAMERA_RADIO)),
             (Room::Radio, None),
         ],
+        Place::Camera(c) => vec![
+            (Room::Command, Some(c)),
+            (Room::ConningTower, Some(c)),
+            (Room::Radio, Some(c)),
+        ],
     }
     .into_iter()
     .filter(|(r, _)| rooms.contains(r))
@@ -150,10 +159,19 @@ fn build_room(
     boat: &str,
     room: Room,
 ) -> Result<Built> {
+    let t = std::time::Instant::now();
     let data = Interior::load(vfs, cache, boat, room)
         .with_context(|| format!("loading the type {boat} {room:?} room"))?;
+    let read = t.elapsed();
     let crew = crew_of(vfs, cache, kit, boat, &data);
+    let manned = t.elapsed();
     let (view, scene) = InteriorView::with_crew(data, crew);
+    tracing::info!(
+        "interior: type {boat} {room:?} built in {:.2?} (room {read:.2?}, crew {:.2?}, view {:.2?})",
+        t.elapsed(),
+        manned - read,
+        t.elapsed() - manned
+    );
     Ok(Built {
         boat: boat.to_string(),
         room,
@@ -205,7 +223,8 @@ impl std::fmt::Debug for PreparedRooms {
 }
 
 /// Builds every room the stations of boat type `boat` show (the first choice of each
-/// place that has its eye point), reusing rooms built for an earlier place.
+/// place that has its eye point), reusing rooms built for an earlier place, then the
+/// boat's other rooms (whose eye points a click in a room reaches).
 fn build_station_rooms(
     vfs: &Vfs,
     cache: &mut AssetCache,
@@ -237,6 +256,17 @@ fn build_station_rooms(
             }
         }
     }
+    // Every other room of the boat too (the conning tower): a click in a room can take the
+    // eye to any fixed eye point (`crate::room_pick`), which must not load on the spot.
+    for room in rooms {
+        if built.iter().any(|b| b.room == room) {
+            continue;
+        }
+        match build_room(vfs, cache, kit, boat, room) {
+            Ok(b) => built.push(b),
+            Err(e) => tracing::warn!("interior: {e:#}"),
+        }
+    }
     built
 }
 
@@ -250,6 +280,8 @@ struct Loaded {
     camera: InteriorCamera,
     /// The room's triangles for the free camera (built the first time it moves).
     collider: Option<RoomCollider>,
+    /// The clickable objects that lead somewhere (`crate::room_pick`).
+    clicks: Vec<crate::room_pick::RoomClick>,
 }
 
 /// The interior shown. The boat's rooms load behind the loading screen
@@ -265,6 +297,8 @@ pub struct Interiors {
     /// The room shown (index into `rooms`).
     shown: Option<usize>,
     place: Option<Place>,
+    /// The hull's attitude of the last frame shown: the mouse picks in the room as drawn.
+    hull: HullAttitude,
 }
 
 /// The places of the stations, for [`Interiors::prepare`].
@@ -367,6 +401,7 @@ impl Interiors {
         class: &str,
     ) -> impl FnOnce() -> PreparedRooms + Send + 'static {
         let mut cache = std::mem::take(&mut self.cache);
+        cache.set_capacity(FEW_MODELS_CACHE_BYTES, FEW_MODELS_CACHE_BYTES);
         let mut kit = std::mem::take(&mut self.kit);
         let boat = boat_folder(class);
         move || {
@@ -377,7 +412,8 @@ impl Interiors {
                     Vec::new()
                 }
             };
-            let rooms = rooms
+            let t = std::time::Instant::now();
+            let rooms: Vec<_> = rooms
                 .into_iter()
                 .map(
                     |mut b| match SceneUpload::prepare(std::mem::take(&mut b.scene)) {
@@ -389,6 +425,7 @@ impl Interiors {
                     },
                 )
                 .collect();
+            tracing::info!("interior: uploads prepared in {:.2?}", t.elapsed());
             PreparedRooms { cache, kit, rooms }
         }
     }
@@ -397,7 +434,11 @@ impl Interiors {
     /// the asset caches back; the first switch to one of them then loads nothing. Returns
     /// the number of rooms loaded.
     pub fn add_prepared(&mut self, renderer: &mut Renderer, prepared: PreparedRooms) -> usize {
-        self.cache = prepared.cache;
+        // The parsed files and decoded textures go (the rooms are built; a later room
+        // load reads what it needs again); the indexes stay.
+        self.cache = prepared.cache.fork();
+        self.cache
+            .set_capacity(FEW_MODELS_CACHE_BYTES, FEW_MODELS_CACHE_BYTES);
         self.kit = prepared.kit;
         for (b, up) in prepared.rooms {
             let done = match up {
@@ -465,6 +506,7 @@ impl Interiors {
         } = b;
         view.bind_crew(&uploaded);
         let instances = uploaded.instances.clone();
+        let clicks = crate::room_pick::room_clicks(view.interior());
         self.rooms.push(Loaded {
             boat,
             room,
@@ -473,6 +515,7 @@ impl Interiors {
             instances,
             camera: InteriorCamera::new(0),
             collider: None,
+            clicks,
         });
         self.rooms.len() - 1
     }
@@ -504,6 +547,20 @@ impl Interiors {
         for l in self.rooms.drain(..) {
             renderer.release_scene(l.uploaded);
         }
+    }
+
+    /// What a click at `cursor` (window pixels, a window of `size`) on the room shown would
+    /// do: the target of the nearest clickable object active at the eye (all at the free
+    /// camera) under the mouse, in the room as last drawn (`crate::room_pick`). Reads the
+    /// camera only.
+    pub fn pick(&self, cursor: (f64, f64), size: (u32, u32)) -> Option<crate::room_pick::Target> {
+        self.place?;
+        let l = self.rooms.get(self.shown?)?;
+        let camera = l.view.camera(&l.camera, self.hull);
+        let eye = (!l.camera.is_free())
+            .then(|| l.view.interior().eyes.get(l.camera.eye).map(|e| e.camera))
+            .flatten();
+        crate::room_pick::pick(&l.clicks, &camera, self.hull, eye, cursor, size)
     }
 
     /// Mouse look by a drag of `dx`, `dy` pixels (inside the eye's limits).
@@ -619,6 +676,7 @@ impl Interiors {
         night: bool,
         time: f64,
     ) -> Option<(InteriorFrame, &[DrawInstance])> {
+        self.hull = hull;
         let l = self.shown_mut()?;
         let p = l.view.prepare(
             &InteriorInput {
@@ -756,6 +814,11 @@ mod tests {
         assert_eq!(
             room_for(Place::RadioRoom, &[Room::Command])[0],
             (Room::Command, Some(8))
+        );
+        // A clicked eye point: whichever room has it.
+        assert_eq!(
+            room_for(Place::Camera(15), &all)[1],
+            (Room::ConningTower, Some(15))
         );
         assert_eq!(boat_folder("SSTypeVIIC"), "7");
         assert_eq!(boat_folder("SSTypeXXI"), "21");

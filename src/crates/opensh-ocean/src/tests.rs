@@ -113,6 +113,56 @@ fn grid_variance_matches_parseval_and_spectrum() {
     assert!((hs / target - 1.0).abs() < 0.08, "H_s {hs} vs {target}");
 }
 
+/// The observed sea (the game's sea, `Fetch::Observed`) at the observed wind steps: `H_s`
+/// and peak wavelength as fitted to the original (`documentation/ocean.md`, "Spectrum";
+/// `notes/observed/presentation/sea-state.md`), the spectrum and the drawn field carrying
+/// them, and higher and shorter than a fully developed sea of the same wind.
+#[test]
+fn observed_sea_per_wind_step() {
+    for (wind, hs, wavelength) in [(3.0, 0.45, 18.0), (10.0, 3.0, 65.0), (15.0, 5.0, 95.0)] {
+        assert!((observed_hs(wind) - hs).abs() < 1e-12, "{wind}");
+        assert!(
+            (observed_peak_wavelength(wind) - wavelength).abs() < 1e-12,
+            "{wind}"
+        );
+        let sea = SeaState::observed(wind, DVec2::new(0.6, 0.8));
+        let spectrum = DirectionalSpectrum::new(&sea);
+        assert!(
+            (spectrum.significant_height() / hs - 1.0).abs() < 0.01,
+            "{wind}"
+        );
+        let period = spectrum.peak_period().unwrap();
+        let lambda = crate::spectrum::deep_water_wavelength(period);
+        assert!((lambda / wavelength - 1.0).abs() < 0.01, "{wind}: {lambda}");
+        // The drawn field (default cascades), averaged over seeds: within 6 %.
+        let mut m = 0.0;
+        for seed in 1..=4 {
+            let field = WaveField::new(OceanParams::new(sea), seed).unwrap();
+            m += (0..field.params().cascades.len())
+                .map(|i| field.cascade_realized_variance(i))
+                .sum::<f64>();
+        }
+        let drawn = 4.0 * (m / 4.0).sqrt();
+        assert!((drawn / hs - 1.0).abs() < 0.06, "{wind}: drawn H_s {drawn}");
+        if wind >= 10.0 {
+            assert!(hs > pierson_moskowitz_hs(wind) * 0.95);
+            let pm = crate::spectrum::deep_water_wavelength(
+                crate::spectrum::pierson_moskowitz_peak_period(wind),
+            );
+            assert!(wavelength < 0.8 * pm, "{wind}: {wavelength} vs {pm}");
+        }
+    }
+    // Monotone in the wind, calm at none.
+    assert_eq!(observed_hs(0.0), 0.0);
+    let mut last = (0.0, 0.0);
+    for i in 1..=60 {
+        let u = f64::from(i) * 0.5;
+        let now = (observed_hs(u), observed_peak_wavelength(u));
+        assert!(now.0 > last.0 && now.1 >= last.1, "{u}");
+        last = now;
+    }
+}
+
 #[test]
 fn field_tiles_in_space_and_time() {
     let field = WaveField::new(small_params(8.0), 3).unwrap();

@@ -105,6 +105,15 @@ provided what is shown is rebuilt from the game's state when it is seen.
   conversion, streaming, the simulation step, rendering a frame. Pick algorithms and data
   layouts with that in mind from the start.
 - Don't micro-optimise unmeasured code; measure first (timings, a profiler), then optimise.
+- Work that must stay the same to the bit (pictures compared byte for byte) is sped up
+  without reordering floating-point sums: run independent sums side by side in fixed-size
+  lanes (`[f32; 8]`, branch-free selects adding `0.0`), each in its original order, and
+  the compiler vectorises them (`effects::particles::group_light`, several times faster); sort keys
+  with an index tie-break instead of whole records with a stable sort.
+- Work moved to the GPU keeps its CPU version as the tests' reference and a test reading
+  the GPU's result back against it (`gpu_hull_map_matches_the_cpu_reference`); the CPU's
+  own reads of the result evaluate the same function where asked (`hullwater::HullField`)
+  instead of reading back.
 - Per-frame and per-publish work does not allocate in a steady state: keep working lists in
   a scratch struct and clear them (`opensh-render` `FrameScratch`), refill owned copies of
   inputs in place (`refill`), and share data that changes rarely by `Arc` (a snapshot's unit

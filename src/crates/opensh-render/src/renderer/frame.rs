@@ -150,7 +150,7 @@ impl Renderer {
             lighting,
             fx,
         };
-        let mut sea = self.prepare_sea_effects(&v);
+        let mut sea = self.prepare_sea_effects(&v, scratch, encoder);
         self.prepare_particles(&v, &mut sea, scratch);
         self.write_frame_uniforms(&v, &cascades, weather_uniforms, &sea.ships, scratch);
         let auto_exposure = self.write_post_uniforms(frame, view, bloom_levels, lighting.exposure);

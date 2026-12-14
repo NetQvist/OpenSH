@@ -27,11 +27,11 @@ pub struct ClickBox {
     pub bounds: Aabb,
 }
 
-/// The station a clickable object's data command switches to: `UZO camera` (the UZO on
-/// every tower that carries one) to the UZO.
+/// The station a clickable object's data command switches to (the tower's `UZO camera`:
+/// the UZO; [`crate::room_pick::target_of_command`]).
 pub fn station_of_command(command: &str) -> Option<Station> {
-    match command.trim().to_ascii_lowercase().as_str() {
-        "uzo camera" => Some(Station::Uzo),
+    match crate::room_pick::target_of_command(command)? {
+        crate::room_pick::Target::Station(s) => Some(s),
         _ => None,
     }
 }
@@ -75,10 +75,8 @@ pub fn pick(
     cursor: (f64, f64),
     size: (u32, u32),
 ) -> Option<Station> {
-    let (w, h) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
-    let ndc_x = (2.0 * cursor.0 / w - 1.0) as f32;
-    let ndc_y = (1.0 - 2.0 * cursor.1 / h) as f32;
-    let dir = frame.camera.ray(ndc_x, ndc_y, (w / h) as f32);
+    let (ndc_x, ndc_y, aspect) = cursor_ndc(cursor, size);
+    let dir = frame.camera.ray(ndc_x, ndc_y, aspect);
     let to_model: Mat4 = crate::world::pose_transform(pose, frame.origin).inverse();
     let origin = to_model.transform_point3(frame.camera.position);
     let dir: Vec3 = to_model.transform_vector3(dir);
@@ -87,6 +85,17 @@ pub fn pick(
         .filter_map(|b| b.bounds.ray_hit(origin, dir).map(|t| (t, b.station)))
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, s)| s)
+}
+
+/// The mouse at `cursor` (window pixels) in a window of `size` in normalised device
+/// coordinates (x right, y up), with the window's aspect ratio, for [`opensh_render::Camera::ray`].
+pub fn cursor_ndc(cursor: (f64, f64), size: (u32, u32)) -> (f32, f32, f32) {
+    let (w, h) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
+    (
+        (2.0 * cursor.0 / w - 1.0) as f32,
+        (1.0 - 2.0 * cursor.1 / h) as f32,
+        (w / h) as f32,
+    )
 }
 
 /// The mouse picture shown over a clickable object: `Highlight` of the data's

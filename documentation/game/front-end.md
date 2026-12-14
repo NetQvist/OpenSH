@@ -39,6 +39,8 @@ game, all on one renderer and one sound output.
 - **Escape in the game** (when no station, map, manual or help uses it) pauses the
   simulation and opens the main menu with GO TO GAME; GO TO GAME resumes (time runs
   again unless it was paused before); SINGLE MISSION starts another mission; EXIT quits.
+  The menu's textures are dropped while a game runs (when it begins or resumes) and read
+  again as the menu draws them; their CPU pixels are freed once uploaded.
 - **Loading screen** (`loading.rs`): the layout has no loading page. The picture is the
   mission folder's `Media.cfg` `[Loading] Map=` (stock: `SingleMissions.tga` for every
   single mission; `notes/formats/cfg.md`) in `data/Menu/Loading/`, placed like a stock

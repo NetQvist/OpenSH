@@ -1578,6 +1578,15 @@ impl GameHud {
             let gpu = &self.gpu;
             self.ui.textures.release_pixels(|id| gpu.is_uploaded(id));
         }
+        // Mip chains for what this frame draws smaller than its size.
+        self.gpu.add_mips(renderer, &self.ui.textures, &list.cmds);
+        if let Some(cam) = &self.event_cam {
+            if let Some((layout, ..)) = &cam.window {
+                self.gpu
+                    .add_mips(renderer, &self.ui.textures, &layout.list.cmds);
+            }
+            self.gpu.add_mips(renderer, &self.ui.textures, &cam.icons);
+        }
         let mut out = std::mem::take(&mut self.commands);
         out.clear();
         let (w, h) = (width as f32, height as f32);
@@ -1663,20 +1672,23 @@ impl GameHud {
         result.context("setting the HUD layer")
     }
 
-    /// Bytes of the interface textures on the GPU (all mip levels).
+    /// Bytes of the interface textures on the GPU (the levels there).
     pub fn texture_bytes(&self) -> usize {
         self.gpu.bytes()
     }
 
-    /// The interface textures on the GPU: path, width, height and bytes with all mip
-    /// levels (memory reports, `crate::memory::log_hud_textures`).
+    /// The interface textures on the GPU: path, width, height and bytes of the levels there
+    /// (memory reports, `crate::memory::log_hud_textures`).
     pub fn texture_list(&self) -> Vec<(String, u32, u32, usize)> {
         let textures = &self.ui.textures;
         (0..textures.len() as u32)
             .map(opensh_ui::assets::TextureId)
             .filter(|&id| self.gpu.is_uploaded(id))
-            .filter_map(|id| textures.get(id))
-            .map(|t| (t.path.clone(), t.width(), t.height(), t.size_bytes()))
+            .filter_map(|id| {
+                let t = textures.get(id)?;
+                let bytes = self.gpu.texture_bytes(id, textures);
+                Some((t.path.clone(), t.width(), t.height(), bytes))
+            })
             .collect()
     }
 

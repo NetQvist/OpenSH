@@ -31,7 +31,7 @@ use std::f32::consts::TAU;
 
 use glam::{Vec2, Vec3};
 
-use crate::effects::particles::{Particle, emitted, smoothstep};
+use crate::effects::particles::{Particle, ParticleGroups, emitted, smoothstep};
 use crate::effects::sprites::SpriteLayer;
 use crate::effects::{heading_forward, rand3};
 use crate::refill;
@@ -184,11 +184,13 @@ impl HullWaterState {
     }
 }
 
-/// The height and foam map of a frame: `MAP_SIZE²` texels of (height m, foam 0 … 1,
+/// The height and foam map of a frame on the CPU (the reference the GPU's build and
+/// [`HullField`] are checked against): `MAP_SIZE²` texels of (height m, foam 0 … 1,
 /// aerated water 0 … 1, 0), row-major from `origin` (render frame x, z of texel (0, 0)'s
 /// centre) along +x then +z, `texel` metres apart; `mips` are the coarser levels 1 …
 /// `MAP_LEVELS − 1` (each texel the mean of four of the level below, as the GPU's mip
 /// chain).
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct HullMap {
     pub origin: Vec2,
@@ -212,6 +214,7 @@ pub(crate) fn mesh_lod(spacing: f32, texel: f32) -> f32 {
 const MESH_LOD_BIAS: f32 = 1.0;
 
 /// The coarser levels of a `MAP_SIZE²` level-0 map (2×2 box filter).
+#[cfg(test)]
 fn mip_chain(level0: &[[f32; 4]]) -> Vec<Vec<[f32; 4]>> {
     let mut out: Vec<Vec<[f32; 4]>> = Vec::with_capacity(MAP_LEVELS - 1);
     let mut n = MAP_SIZE;
@@ -235,6 +238,7 @@ fn mip_chain(level0: &[[f32; 4]]) -> Vec<Vec<[f32; 4]>> {
     out
 }
 
+#[cfg(test)]
 impl HullMap {
     /// Texels of `level` (0: [`Self::data`]) and its side.
     pub fn level(&self, level: usize) -> (&[[f32; 4]], usize) {
@@ -342,7 +346,9 @@ fn gauss(t: f32) -> f32 {
 
 /// Height, foam and aerated water one hull adds at hull-frame (x m behind the stem, y m to
 /// the side). Zero far ahead of the stem; zero everywhere when stopped and long settled.
-pub(crate) fn hull_sample(h: &HullWater, x: f32, y: f32) -> [f32; 3] {
+/// `amp` is the hull's bow wave height ([`bow_wave_height`]). `shaders/hull_map.wgsl`
+/// (`hull_sample`) computes the same: keep both in step.
+fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 3] {
     let (l, b) = (h.length, h.beam);
     // Most of the map lies outside every term below; this is most of its cost.
     let ay = y.abs();
@@ -376,7 +382,6 @@ pub(crate) fn hull_sample(h: &HullWater, x: f32, y: f32) -> [f32; 3] {
     // Under way: the steady wave system, full with the deck above the water, fading as
     // the hull goes under (its submerged wake is the shader's).
     let u = h.speed.max(0.0);
-    let amp = bow_wave_height(u, l, b);
     let steady = smoothstep(-2.0, 0.3, h.deck);
     if amp > 1e-4 && steady > 0.0 && !steady_out {
         // Each term only where it is not negligible (most of the map lies outside all of
@@ -533,138 +538,362 @@ fn reach(h: &HullWater) -> (f32, f32, f32) {
     )
 }
 
-/// Builds the map round the hull nearest the camera, or `None` without hulls in range.
-/// Its side is about three lengths of that hull (160 … 420 m), its texels anchored to that
-/// hull (centred on it, not snapped to the render frame), so a steady hull rasterises the
-/// same way wherever the camera and the render origin are.
-pub(crate) fn build_map(state: &HullWaterState, camera: Vec3) -> Option<HullMap> {
-    let cam = Vec2::new(camera.x, camera.z);
-    let mut near: Vec<(f32, &HullWater)> = state
-        .hulls
-        .iter()
-        .map(|h| (Vec2::new(h.position.x, h.position.z).distance(cam), h))
-        .filter(|(d, _)| *d < RANGE)
-        .collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    near.truncate(MAX_HULLS);
-    let first = near.first()?.1;
-    let extent = (3.2 * first.length).clamp(160.0, 420.0);
-    let texel = extent / MAP_SIZE as f32;
-    let centre = Vec2::new(first.position.x, first.position.z);
-    let origin = centre - Vec2::splat(0.5 * extent);
-    let mut data = vec![[0.0f32; 4]; MAP_SIZE * MAP_SIZE];
-    let mut coarse: Vec<[f32; 3]> = Vec::new();
-    let mut any = false;
-    for &(_, h) in &near {
-        let fwd = heading_forward(h.heading);
-        let side = Vec2::new(-fwd.y, fwd.x);
-        // (Relative to the map's centre: exact for the hull it is centred on, so its
-        // texels do not depend on where it lies in the render frame.)
-        let bow = (Vec2::new(h.position.x, h.position.z) - centre) + fwd * (0.5 * h.length);
-        let (ahead, behind, beside) = reach(h);
-        // Bounding box of the hull's reach in texels.
-        let corners = [
-            bow + fwd * ahead + side * beside,
-            bow + fwd * ahead - side * beside,
-            bow - fwd * behind + side * beside,
-            bow - fwd * behind - side * beside,
-        ];
-        let lo = corners.iter().fold(Vec2::splat(f32::MAX), |a, c| a.min(*c));
-        let hi = corners.iter().fold(Vec2::splat(f32::MIN), |a, c| a.max(*c));
-        let to_texel = |p: Vec2| p / texel + Vec2::splat(0.5 * MAP_SIZE as f32);
-        let (a, z) = (to_texel(lo), to_texel(hi));
-        let max = (MAP_SIZE - 1) as f32;
-        let (i0, i1) = (
-            a.x.floor().clamp(0.0, max) as usize,
-            z.x.ceil().clamp(0.0, max) as usize,
-        );
-        let (j0, j1) = (
-            a.y.floor().clamp(0.0, max) as usize,
-            z.y.ceil().clamp(0.0, max) as usize,
-        );
-        if i0 >= i1 || j0 >= j1 {
-            continue;
-        }
-        // (The coarse lattice on even texels of the map, so a box edge rounding one texel
-        // either way does not shift where the footprint is evaluated.)
-        let (i0, j0) = (i0 / STEP * STEP, j0 / STEP * STEP);
-        any = true;
-        // Evaluated on every `STEP`-th texel and interpolated in between: the footprint's
-        // features are wider than a few texels, and this is most of the map's cost.
-        let (ni, nj) = ((i1 - i0) / STEP + 2, (j1 - j0) / STEP + 2);
-        coarse.clear();
-        for cj in 0..nj {
-            for ci in 0..ni {
-                let p = Vec2::new((i0 + ci * STEP) as f32, (j0 + cj * STEP) as f32) * texel
-                    - Vec2::splat(0.5 * extent);
-                let q = p - bow;
-                coarse.push(hull_sample(h, -q.dot(fwd), q.dot(side)));
-            }
-        }
-        let inv = 1.0 / STEP as f32;
-        for j in j0..=j1 {
-            let (cj, fj) = ((j - j0) / STEP, ((j - j0) % STEP) as f32 * inv);
-            for i in i0..=i1 {
-                let (ci, fi) = ((i - i0) / STEP, ((i - i0) % STEP) as f32 * inv);
-                let at = |di: usize, dj: usize| coarse[(cj + dj) * ni + ci + di];
-                let (a, b, c, d) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
-                if a == [0.0; 3] && b == [0.0; 3] && c == [0.0; 3] && d == [0.0; 3] {
-                    continue;
-                }
-                let cell = &mut data[j * MAP_SIZE + i];
-                for k in 0..3 {
-                    let top = a[k] + (b[k] - a[k]) * fi;
-                    let bottom = c[k] + (d[k] - c[k]) * fi;
-                    let v = top + (bottom - top) * fj;
-                    if k == 0 {
-                        cell[0] += v;
-                    } else {
-                        cell[k] = cell[k].max(v);
-                    }
-                }
-            }
-        }
+/// One hull drawn into the map ([`MapLayout`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PlacedHull {
+    pub hull: HullWater,
+    /// The stem relative to the map's centre (m) and the hull's forward unit vector.
+    pub bow: Vec2,
+    pub fwd: Vec2,
+    /// [`bow_wave_height`] of the hull.
+    pub amp: f32,
+    /// The texels it reaches, inclusive (`i0`, `j0` even: the lattice it is evaluated on,
+    /// every `STEP`-th texel of the map, does not shift when a box edge rounds one texel
+    /// either way).
+    pub i0: usize,
+    pub i1: usize,
+    pub j0: usize,
+    pub j1: usize,
+}
+
+impl PlacedHull {
+    /// Lattice points along `i` and `j` (the box's even texels and one beyond).
+    fn lattice_size(&self) -> (usize, usize) {
+        (
+            (self.i1 - self.i0) / STEP + 2,
+            (self.j1 - self.j0) / STEP + 2,
+        )
     }
-    if !any {
+
+    fn contains(&self, i: usize, j: usize) -> bool {
+        (self.i0..=self.i1).contains(&i) && (self.j0..=self.j1).contains(&j)
+    }
+}
+
+/// Where a frame's map lies and the hulls drawn into it: round the hull nearest the camera,
+/// its side about three lengths of that hull (160 … 420 m), its texels anchored to that hull
+/// (centred on it, not snapped to the render frame), so a steady hull rasterises the same
+/// way wherever the camera and the render origin are. The GPU builds the map from it
+/// (`shaders/hull_map.wgsl`), [`HullField`] answers the CPU's queries.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MapLayout {
+    /// The map's centre (render frame x, z; the nearest hull's centre).
+    pub centre: Vec2,
+    /// Texel (0, 0)'s centre (render frame x, z).
+    pub origin: Vec2,
+    /// Texel size and side of the map (m).
+    pub texel: f32,
+    pub extent: f32,
+    /// The hulls reaching the map, nearest the camera first.
+    pub hulls: Vec<PlacedHull>,
+    /// Working list: hulls in range by distance.
+    near: Vec<(f32, usize)>,
+}
+
+impl MapLayout {
+    /// Lays the map out round the hull nearest `camera`; `false` without hulls in range.
+    pub fn plan(&mut self, state: &HullWaterState, camera: Vec3) -> bool {
+        self.hulls.clear();
+        let cam = Vec2::new(camera.x, camera.z);
+        self.near.clear();
+        self.near.extend(
+            state
+                .hulls
+                .iter()
+                .enumerate()
+                .map(|(k, h)| (Vec2::new(h.position.x, h.position.z).distance(cam), k))
+                .filter(|(d, _)| *d < RANGE),
+        );
+        // (By distance, ties in the caller's order.)
+        self.near
+            .sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        self.near.truncate(MAX_HULLS);
+        let Some(&(_, first)) = self.near.first() else {
+            return false;
+        };
+        let first = &state.hulls[first];
+        let extent = (3.2 * first.length).clamp(160.0, 420.0);
+        let texel = extent / MAP_SIZE as f32;
+        let centre = Vec2::new(first.position.x, first.position.z);
+        self.centre = centre;
+        self.origin = centre - Vec2::splat(0.5 * extent);
+        self.texel = texel;
+        self.extent = extent;
+        for &(_, k) in &self.near {
+            let h = state.hulls[k];
+            let fwd = heading_forward(h.heading);
+            let side = Vec2::new(-fwd.y, fwd.x);
+            // (Relative to the map's centre: exact for the hull it is centred on, so its
+            // texels do not depend on where it lies in the render frame.)
+            let bow = (Vec2::new(h.position.x, h.position.z) - centre) + fwd * (0.5 * h.length);
+            let (ahead, behind, beside) = reach(&h);
+            // Bounding box of the hull's reach in texels.
+            let corners = [
+                bow + fwd * ahead + side * beside,
+                bow + fwd * ahead - side * beside,
+                bow - fwd * behind + side * beside,
+                bow - fwd * behind - side * beside,
+            ];
+            let lo = corners.iter().fold(Vec2::splat(f32::MAX), |a, c| a.min(*c));
+            let hi = corners.iter().fold(Vec2::splat(f32::MIN), |a, c| a.max(*c));
+            let to_texel = |p: Vec2| p / texel + Vec2::splat(0.5 * MAP_SIZE as f32);
+            let (a, z) = (to_texel(lo), to_texel(hi));
+            let max = (MAP_SIZE - 1) as f32;
+            let (i0, i1) = (
+                a.x.floor().clamp(0.0, max) as usize,
+                z.x.ceil().clamp(0.0, max) as usize,
+            );
+            let (j0, j1) = (
+                a.y.floor().clamp(0.0, max) as usize,
+                z.y.ceil().clamp(0.0, max) as usize,
+            );
+            if i0 >= i1 || j0 >= j1 {
+                continue;
+            }
+            self.hulls.push(PlacedHull {
+                hull: h,
+                bow,
+                fwd,
+                amp: bow_wave_height(h.speed.max(0.0), h.length, h.beam),
+                i0: i0 / STEP * STEP,
+                i1,
+                j0: j0 / STEP * STEP,
+                j1,
+            });
+        }
+        !self.hulls.is_empty()
+    }
+
+    /// Hull `k`'s value at the even texel `(i, j)` of its lattice.
+    fn lattice(&self, k: usize, i: usize, j: usize) -> [f32; 3] {
+        let p = &self.hulls[k];
+        let side = Vec2::new(-p.fwd.y, p.fwd.x);
+        let q = Vec2::new(i as f32, j as f32) * self.texel - Vec2::splat(0.5 * self.extent) - p.bow;
+        hull_sample_amp(&p.hull, p.amp, -q.dot(p.fwd), q.dot(side))
+    }
+
+    /// Texel `(i, j)` of level 0 (height, foam, aerated water), with `lattice(k, i, j)` hull
+    /// `k`'s value at an even texel: each hull's lattice interpolated (the footprint's
+    /// features are wider than a few texels, and evaluating it is most of the map's cost),
+    /// heights summed, foam and aerated water the most of any hull; faded to nothing over
+    /// the outer eighth of the map (no step at its edge). `hull_map.wgsl` (`build`) computes
+    /// the same.
+    fn texel_with(
+        &self,
+        i: usize,
+        j: usize,
+        mut lattice: impl FnMut(usize, usize, usize) -> [f32; 3],
+    ) -> [f32; 3] {
+        let mut cell = [0.0f32; 3];
+        let (ie, je) = (i / STEP * STEP, j / STEP * STEP);
+        let inv = 1.0 / STEP as f32;
+        let (fi, fj) = ((i - ie) as f32 * inv, (j - je) as f32 * inv);
+        for (k, p) in self.hulls.iter().enumerate() {
+            if !p.contains(i, j) {
+                continue;
+            }
+            // (A weight of zero leaves the nearer point exactly: the far one is not needed.)
+            let a = lattice(k, ie, je);
+            let top = if fi > 0.0 {
+                lerp3(a, lattice(k, ie + STEP, je), fi)
+            } else {
+                a
+            };
+            let v = if fj > 0.0 {
+                let c = lattice(k, ie, je + STEP);
+                let bottom = if fi > 0.0 {
+                    lerp3(c, lattice(k, ie + STEP, je + STEP), fi)
+                } else {
+                    c
+                };
+                lerp3(top, bottom, fj)
+            } else {
+                top
+            };
+            cell[0] += v[0];
+            cell[1] = cell[1].max(v[1]);
+            cell[2] = cell[2].max(v[2]);
+        }
+        let f = edge_weight(j) * edge_weight(i);
+        cell.map(|c| c * f)
+    }
+
+    /// The layout as the GPU build's uniform block.
+    pub fn uniforms(&self) -> HullMapUniforms {
+        let mut u = HullMapUniforms {
+            map: [self.texel, 0.5 * self.extent, self.hulls.len() as f32, 0.0],
+            ..Default::default()
+        };
+        for (g, p) in u.hulls.iter_mut().zip(&self.hulls) {
+            let h = &p.hull;
+            *g = HullUniforms {
+                frame: [p.bow.x, p.bow.y, p.fwd.x, p.fwd.y],
+                size: [h.length, h.beam, h.speed, h.deck],
+                // (Long ago as a large finite age: shaders may assume finite values.)
+                motion: [
+                    h.rise_rate,
+                    h.crossing_age.min(1.0e6),
+                    h.tower,
+                    h.tower_height,
+                ],
+                extra: [p.amp, 0.0, 0.0, 0.0],
+                texels: [p.i0, p.i1, p.j0, p.j1].map(|v| v as u32),
+            };
+        }
+        u
+    }
+}
+
+fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t)
+}
+
+/// The fade at the map's edge along one axis (texel index): 0 at the edge, 1 from an eighth
+/// of the map in.
+fn edge_weight(i: usize) -> f32 {
+    let band = MAP_SIZE / 8;
+    smoothstep(0.0, band as f32, i.min(MAP_SIZE - 1 - i) as f32)
+}
+
+/// One hull of [`HullMapUniforms`] (`hull_map.wgsl`, `Hull`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct HullUniforms {
+    pub frame: [f32; 4],
+    pub size: [f32; 4],
+    pub motion: [f32; 4],
+    pub extra: [f32; 4],
+    pub texels: [u32; 4],
+}
+
+/// The GPU build's uniform block (`hull_map.wgsl`, `Params`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct HullMapUniforms {
+    pub map: [f32; 4],
+    pub hulls: [HullUniforms; MAX_HULLS],
+}
+
+/// The CPU's view of a frame's hull map: its texels evaluated where asked (the particles'
+/// sea surface near the hulls), each hull's lattice point at most once per frame, so a
+/// query reads exactly what the GPU's map holds at level 0 without building all of it.
+/// Kept between frames ([`Self::update`] reuses its lists).
+#[derive(Debug, Default)]
+pub(crate) struct HullField {
+    pub layout: MapLayout,
+    set: bool,
+    /// Each hull's lattice from `starts[k]`, row-major (`NaN`: not evaluated yet).
+    memo: std::cell::RefCell<Vec<[f32; 3]>>,
+    starts: Vec<usize>,
+}
+
+impl HullField {
+    /// Lays out this frame's map (`false`: no hulls in range, nothing to draw or query).
+    pub fn update(&mut self, state: &HullWaterState, camera: Vec3) -> bool {
+        self.set = self.layout.plan(state, camera);
+        self.starts.clear();
+        let memo = self.memo.get_mut();
+        memo.clear();
+        if self.set {
+            for p in &self.layout.hulls {
+                self.starts.push(memo.len());
+                let (ni, nj) = p.lattice_size();
+                memo.resize(memo.len() + ni * nj, [f32::NAN; 3]);
+            }
+        }
+        self.set
+    }
+
+    /// Clears the field (no map this frame).
+    pub fn clear(&mut self) {
+        self.set = false;
+    }
+
+    /// Texel `(i, j)` of level 0.
+    fn texel(&self, memo: &mut [[f32; 3]], i: usize, j: usize) -> [f32; 3] {
+        let layout = &self.layout;
+        layout.texel_with(i, j, |k, i, j| {
+            let p = &layout.hulls[k];
+            let ni = p.lattice_size().0;
+            let slot = &mut memo[self.starts[k] + (j - p.j0) / STEP * ni + (i - p.i0) / STEP];
+            if slot[0].is_nan() {
+                *slot = layout.lattice(k, i, j);
+            }
+            *slot
+        })
+    }
+
+    /// Bilinear sample of level 0 at render-frame (x, z); zero outside the map or without
+    /// one.
+    pub fn sample(&self, x: f32, z: f32) -> [f32; 3] {
+        if !self.set {
+            return [0.0; 3];
+        }
+        let l = &self.layout;
+        let u = (x - l.origin.x) / l.texel;
+        let v = (z - l.origin.y) / l.texel;
+        let max = (MAP_SIZE - 1) as f32;
+        if !(0.0..=max).contains(&u) || !(0.0..=max).contains(&v) {
+            return [0.0; 3];
+        }
+        let (i, j) = (
+            (u.floor() as usize).min(MAP_SIZE - 2),
+            (v.floor() as usize).min(MAP_SIZE - 2),
+        );
+        let (fu, fv) = (u - i as f32, v - j as f32);
+        let memo = &mut self.memo.borrow_mut();
+        let a = self.texel(memo, i, j);
+        let b = self.texel(memo, i + 1, j);
+        let c = self.texel(memo, i, j + 1);
+        let d = self.texel(memo, i + 1, j + 1);
+        std::array::from_fn(|k| {
+            let top = a[k] + (b[k] - a[k]) * fu;
+            let bottom = c[k] + (d[k] - c[k]) * fu;
+            top + (bottom - top) * fv
+        })
+    }
+
+    /// Height (m) at render-frame (x, z).
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        self.sample(x, z)[0]
+    }
+}
+
+/// The whole map on the CPU, round the hull nearest the camera, or `None` without hulls in
+/// range: the reference of the GPU's build and of [`HullField`] (tests).
+#[cfg(test)]
+pub(crate) fn build_map(state: &HullWaterState, camera: Vec3) -> Option<HullMap> {
+    let mut field = HullField::default();
+    if !field.update(state, camera) {
         return None;
     }
-    // Fade to nothing over the outer eighth of the map (no step at its edge).
-    let band = MAP_SIZE / 8;
-    let weight = |i: usize| smoothstep(0.0, band as f32, i.min(MAP_SIZE - 1 - i) as f32);
-    let edge: Vec<f32> = (0..MAP_SIZE).map(weight).collect();
-    for (j, row) in data.chunks_exact_mut(MAP_SIZE).enumerate() {
-        let wj = edge[j];
-        let columns: Box<dyn Iterator<Item = usize>> = if wj < 1.0 {
-            Box::new(0..MAP_SIZE)
-        } else {
-            Box::new((0..band).chain(MAP_SIZE - band..MAP_SIZE))
-        };
-        for i in columns {
-            let f = wj * edge[i];
-            for c in &mut row[i][..3] {
-                *c *= f;
-            }
+    let memo = &mut field.memo.borrow_mut().clone();
+    let mut data = vec![[0.0f32; 4]; MAP_SIZE * MAP_SIZE];
+    for j in 0..MAP_SIZE {
+        for i in 0..MAP_SIZE {
+            let [h, f, a] = field.texel(memo, i, j);
+            data[j * MAP_SIZE + i] = [h, f, a, 0.0];
         }
     }
     let mips = mip_chain(&data);
     Some(HullMap {
-        origin,
-        texel,
+        origin: field.layout.origin,
+        texel: field.layout.texel,
         data,
         mips,
     })
 }
 
-/// Water pouring off the deck edges of hulls that have just surfaced (particle groups,
-/// one per hull; with `particles` on): streams falling from both sides of the casing for
-/// the first seconds, thinning as the deck drains.
+/// Water pouring off the deck edges of hulls that have just surfaced (particle groups added
+/// to `out`, one per hull; with `particles` on): streams falling from both sides of the
+/// casing for the first seconds, thinning as the deck drains.
 pub(crate) fn drain(
     state: &HullWaterState,
     density: f32,
     camera: Vec3,
     surface: &dyn Fn(f32, f32) -> f32,
-) -> Vec<Vec<Particle>> {
-    let mut out = Vec::new();
+    out: &mut ParticleGroups,
+) {
     for (index, h) in state.hulls.iter().enumerate() {
         let t = h.crossing_age;
         if !(0.0..10.0).contains(&t) || h.deck <= 0.0 {
@@ -680,7 +909,7 @@ pub(crate) fn drain(
         let fwd = heading_forward(h.heading);
         let side = Vec2::new(-fwd.y, fwd.x);
         let bow = Vec2::new(h.position.x, h.position.z) + fwd * (0.5 * h.length);
-        let mut group = Vec::new();
+        let group = out.start();
         let life = 1.2;
         let interval = 0.025 / density.max(0.1);
         let count = (life / interval).ceil() as u32 + 1;
@@ -713,11 +942,8 @@ pub(crate) fn drain(
             p.rotation = TAU * r(4);
             group.push(p);
         }
-        if !group.is_empty() {
-            out.push(group);
-        }
+        out.finish();
     }
-    out
 }
 
 #[cfg(test)]
@@ -1177,7 +1403,9 @@ mod tests {
             ..boat()
         };
         let state = HullWaterState::from_frame(&HullWaterFrame { hulls: &[h] });
-        let g = drain(&state, 1.0, h.position, &flat);
+        let mut g = ParticleGroups::default();
+        drain(&state, 1.0, h.position, &flat, &mut g);
+        let g = g.as_slice();
         assert_eq!(g.len(), 1);
         assert!(g[0].len() > 10);
         let late = HullWater {
@@ -1185,6 +1413,8 @@ mod tests {
             ..boat()
         };
         let state = HullWaterState::from_frame(&HullWaterFrame { hulls: &[late] });
-        assert!(drain(&state, 1.0, h.position, &flat).is_empty());
+        let mut g = ParticleGroups::default();
+        drain(&state, 1.0, h.position, &flat, &mut g);
+        assert!(g.as_slice().is_empty());
     }
 }

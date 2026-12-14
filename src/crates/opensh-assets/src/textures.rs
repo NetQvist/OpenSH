@@ -7,12 +7,12 @@
 //! Decoded images are cached by their source, so shared textures are decoded once while they
 //! stay in the cache; the cache is capped by bytes ([`TEXTURE_CACHE_BYTES`], least recently
 //! used out first), so a long session does not keep every texture it ever drew. A texture
-//! dropped from the cache but still held by a model is handed out again (one copy, not a
-//! second decode), so models built from the same library share their images and a scene
-//! uploads each one once.
+//! still held by a model is handed out again by any library of the process (one copy, not a
+//! second decode), even after it left the cache it was decoded through, so models built
+//! from different caches share their images and a scene uploads each one once.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use opensh_formats::{scene, tga};
 use opensh_vfs::Vfs;
@@ -56,22 +56,74 @@ pub enum TextureSource {
     },
 }
 
+/// A texture a material asks for, for [`TextureLibrary::prefetch`] (the arguments of
+/// [`TextureLibrary::resolve_with_file_copy`]).
+#[derive(Debug, Clone, Copy)]
+pub struct TextureRequest<'a> {
+    /// The name as written in the material.
+    pub name: &'a str,
+    /// The `.dat` of the material.
+    pub dat_path: &'a str,
+    /// The texture stored right after the material, if any.
+    pub embedded: Option<&'a [u8]>,
+    /// The same name embedded elsewhere in the same `.dat`, if any.
+    pub file_copy: Option<&'a [u8]>,
+}
+
+/// How to read a located texture's bytes.
+#[derive(Debug)]
+enum Fetch<'a> {
+    /// Stored in the model file at hand.
+    Bytes(&'a [u8]),
+    /// A file, by virtual path.
+    File(String),
+    /// Embedded in another `.dat` under `name` (lower case).
+    Embedded { dat: String, name: String },
+}
+
+impl Fetch<'_> {
+    /// The texture's file bytes (`None` if they cannot be read).
+    fn bytes(&self, vfs: &Vfs) -> Option<Vec<u8>> {
+        match self {
+            Fetch::Bytes(b) => Some(b.to_vec()),
+            Fetch::File(path) => vfs.read(path).ok(),
+            Fetch::Embedded { dat, name } => {
+                let data = vfs.read(dat).ok()?;
+                let found = scene::embedded_textures(&data).ok()?;
+                found
+                    .into_iter()
+                    .find(|(n, _)| n.to_lowercase() == *name)
+                    .map(|(_, b)| b.to_vec())
+            }
+        }
+    }
+}
+
+/// Decodes a texture's bytes (`None`, logged, if they do not decode).
+fn decode(source: &TextureSource, name: &str, bytes: Option<Vec<u8>>) -> Option<TextureAsset> {
+    let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::TEXTURES);
+    match tga::decode(&bytes?) {
+        Ok(img) => Some(TextureAsset {
+            name: name.to_string(),
+            width: img.width,
+            height: img.height,
+            rgba: img.rgba,
+        }),
+        Err(e) => {
+            tracing::warn!("texture {name} ({source:?}) does not decode: {e}");
+            None
+        }
+    }
+}
+
 /// Resolves and caches textures for all models.
 #[derive(Debug)]
 pub struct TextureLibrary {
     decoded: ByteLru<TextureSource, Arc<TextureAsset>>,
-    /// Every texture decoded, while anyone holds it (entries whose texture is gone are
-    /// pruned as the map grows).
-    live: HashMap<TextureSource, Weak<TextureAsset>>,
-    /// `live`'s length after its last pruning.
-    live_pruned: usize,
     /// Sources that did not decode (not tried again).
     failed: HashSet<TextureSource>,
     /// Textures decoded so far.
     decoded_total: usize,
-    /// Lower-case texture name → `.dat` that embeds it (first in path order); built on
-    /// first use, shared with the libraries [`TextureLibrary::fork`] made.
-    embedded_index: Arc<OnceLock<HashMap<String, String>>>,
     /// Names that could not be resolved (lower case), for reporting.
     missing: Vec<String>,
 }
@@ -80,24 +132,19 @@ impl Default for TextureLibrary {
     fn default() -> Self {
         Self {
             decoded: ByteLru::new(TEXTURE_CACHE_BYTES),
-            live: HashMap::new(),
-            live_pruned: 0,
             failed: HashSet::new(),
             decoded_total: 0,
-            embedded_index: Arc::default(),
             missing: Vec::new(),
         }
     }
 }
 
 impl TextureLibrary {
-    /// An empty library sharing this one's embedded-texture index (built once by whichever
-    /// first needs it), for a worker thread's cache ([`crate::AssetCache::fork`]).
+    /// An empty library, for a worker thread's cache ([`crate::AssetCache::fork`]); the
+    /// embedded-texture index and the held textures are shared by every library of the
+    /// process anyway.
     pub fn fork(&self) -> Self {
-        Self {
-            embedded_index: self.embedded_index.clone(),
-            ..Self::default()
-        }
+        Self::default()
     }
 
     /// An empty library.
@@ -130,16 +177,80 @@ impl TextureLibrary {
         embedded: Option<&[u8]>,
         file_copy: Option<&[u8]>,
     ) -> Option<Arc<TextureAsset>> {
+        let Some((source, fetch)) = self.locate(vfs, name, dat_path, embedded, file_copy) else {
+            let lower = name.to_lowercase();
+            if !name.is_empty() && !self.missing.contains(&lower) {
+                tracing::warn!("texture not found: {name} (for {dat_path})");
+                self.missing.push(lower);
+            }
+            return None;
+        };
+        if let Some(known) = self.known(vfs, &source) {
+            return known;
+        }
+        let decoded = decode(&source, name, fetch.bytes(vfs));
+        self.store(vfs, source, decoded)
+    }
+
+    /// Decodes the textures of `requests` not decoded yet on up to all cores (each worker
+    /// reading and decoding the next one) and adds them in request order, so the
+    /// [`Self::resolve_with_file_copy`] calls that follow find them: for a model with many
+    /// large textures (a boat's room) whose builder resolves them one at a time. Returns
+    /// the textures found; hold them while the model is built (the byte cap may drop them
+    /// from the cache, a held one is still handed out). Names that do not resolve are
+    /// skipped here (the resolve logs them).
+    pub fn prefetch(
+        &mut self,
+        vfs: &Vfs,
+        requests: &[TextureRequest<'_>],
+    ) -> Vec<Arc<TextureAsset>> {
+        let mut held = Vec::new();
+        let mut todo: Vec<(TextureSource, &str, Fetch<'_>)> = Vec::new();
+        for r in requests {
+            let Some((source, fetch)) =
+                self.locate(vfs, r.name, r.dat_path, r.embedded, r.file_copy)
+            else {
+                continue;
+            };
+            match self.known(vfs, &source) {
+                Some(Some(t)) => held.push(t),
+                Some(None) => {}
+                None if todo.iter().any(|(s, _, _)| *s == source) => {}
+                None => todo.push((source, r.name, fetch)),
+            }
+        }
+        let threads = opensh_core::parallel::all_cores();
+        let decoded = opensh_core::parallel::map(todo.len(), threads, |i| {
+            let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::TEXTURES);
+            let (source, name, fetch) = &todo[i];
+            decode(source, name, fetch.bytes(vfs))
+        });
+        for ((source, _, _), t) in todo.into_iter().zip(decoded) {
+            held.extend(self.store(vfs, source, t));
+        }
+        held
+    }
+
+    /// Where the texture `name` of a material of the `.dat` at `dat_path` comes from
+    /// (`embedded`: stored after the material; `file_copy`: the same name embedded
+    /// elsewhere in the file), without reading or decoding it; `None` if nothing has it.
+    fn locate<'b>(
+        &self,
+        vfs: &Vfs,
+        name: &str,
+        dat_path: &str,
+        embedded: Option<&'b [u8]>,
+        file_copy: Option<&'b [u8]>,
+    ) -> Option<(TextureSource, Fetch<'b>)> {
         if name.is_empty() {
             return None;
         }
-        let lower = name.to_lowercase();
         if let Some(bytes) = embedded.filter(|b| !b.is_empty()) {
             let source = TextureSource::Embedded {
                 dat: opensh_vfs::normalise(dat_path),
-                name: lower,
+                name: name.to_lowercase(),
             };
-            return self.decode_cached(source, name, || Some(bytes.to_vec()));
+            return Some((source, Fetch::Bytes(bytes)));
         }
         // The name as stored, then without blanks round its stem (a mod iceberg names
         // `iceberg .tga`, the file is `iceberg.tga`; `notes/formats/dat/README.md`, "External texture lookup").
@@ -147,26 +258,21 @@ impl TextureLibrary {
         let names = std::iter::once(name).chain(tidy.as_deref().filter(|t| *t != name));
         for candidate in names {
             if let Some(found) = self.lookup(vfs, candidate, dat_path, file_copy) {
-                return found;
+                return Some(found);
             }
-        }
-        if !self.missing.contains(&lower) {
-            tracing::warn!("texture not found: {name} (for {dat_path})");
-            self.missing.push(lower);
         }
         None
     }
 
     /// Looks `name` up as a file (the model's folder, the texture folders), then in the
-    /// embedded index. `None` if no source has it; `Some(None)` if one does but it fails
-    /// to decode.
-    fn lookup(
-        &mut self,
+    /// embedded index; `None` if no source has it.
+    fn lookup<'b>(
+        &self,
         vfs: &Vfs,
         name: &str,
         dat_path: &str,
-        file_copy: Option<&[u8]>,
-    ) -> Option<Option<Arc<TextureAsset>>> {
+        file_copy: Option<&'b [u8]>,
+    ) -> Option<(TextureSource, Fetch<'b>)> {
         let lower = name.to_lowercase();
         let dir = dat_path.rsplit_once(['/', '\\']).map_or("", |(d, _)| d);
         let mut folders = vec![dir];
@@ -177,29 +283,22 @@ impl TextureLibrary {
             {
                 let source = TextureSource::Embedded {
                     dat: opensh_vfs::normalise(dat_path),
-                    name: lower.clone(),
+                    name: lower,
                 };
-                return Some(self.decode_cached(source, name, || Some(bytes.to_vec())));
+                return Some((source, Fetch::Bytes(bytes)));
             }
             let path = format!("{folder}/{name}");
             if vfs.exists(&path) {
                 let source = TextureSource::File(opensh_vfs::normalise(&path));
-                return Some(self.decode_cached(source, name, || vfs.read(&path).ok()));
+                return Some((source, Fetch::File(path)));
             }
         }
-        let dat = self.embedded_index(vfs).get(&lower).cloned()?;
+        let dat = embedded_index(vfs).get()?.get(&lower).cloned()?;
         let source = TextureSource::Embedded {
             dat: dat.clone(),
             name: lower.clone(),
         };
-        Some(self.decode_cached(source, name, || {
-            let data = vfs.read(&dat).ok()?;
-            let found = scene::embedded_textures(&data).ok()?;
-            found
-                .into_iter()
-                .find(|(n, _)| n.to_lowercase() == lower)
-                .map(|(_, b)| b.to_vec())
-        }))
+        Some((source, Fetch::Embedded { dat, name: lower }))
     }
 
     /// Texture names that could not be resolved so far (lower case).
@@ -223,79 +322,144 @@ impl TextureLibrary {
         self.decoded.set_capacity(bytes);
     }
 
-    fn decode_cached(
-        &mut self,
-        source: TextureSource,
-        name: &str,
-        bytes: impl FnOnce() -> Option<Vec<u8>>,
-    ) -> Option<Arc<TextureAsset>> {
-        if let Some(hit) = self.decoded.get(&source) {
-            return Some(hit);
+    /// A texture already decoded from `source` (`Some(None)`: it failed before and is not
+    /// tried again); `None` if it must be decoded.
+    fn known(&mut self, vfs: &Vfs, source: &TextureSource) -> Option<Option<Arc<TextureAsset>>> {
+        if let Some(hit) = self.decoded.get(source) {
+            return Some(Some(hit));
         }
-        if let Some(held) = self.live.get(&source).and_then(Weak::upgrade) {
+        if let Some(held) = live_get(vfs, source) {
             let bytes = held.rgba.len();
-            self.decoded.insert(source, held.clone(), bytes);
-            return Some(held);
+            self.decoded.insert(source.clone(), held.clone(), bytes);
+            return Some(Some(held));
         }
-        if self.failed.contains(&source) {
-            return None;
-        }
-        let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::TEXTURES);
-        let result = bytes().and_then(|b| match tga::decode(&b) {
-            Ok(img) => Some(Arc::new(TextureAsset {
-                name: name.to_string(),
-                width: img.width,
-                height: img.height,
-                rgba: img.rgba,
-            })),
-            Err(e) => {
-                tracing::warn!("texture {name} ({source:?}) does not decode: {e}");
-                None
-            }
-        });
-        match &result {
+        self.failed.contains(source).then_some(None)
+    }
+
+    /// Keeps a texture decoded from `source` (or notes that it failed).
+    fn store(
+        &mut self,
+        vfs: &Vfs,
+        source: TextureSource,
+        decoded: Option<TextureAsset>,
+    ) -> Option<Arc<TextureAsset>> {
+        match decoded {
             Some(t) => {
+                let _tag = opensh_memtrack::scope(opensh_memtrack::Tag::TEXTURES);
+                let t = Arc::new(t);
                 self.decoded_total += 1;
-                self.remember(&source, t);
-                self.decoded.insert(source, t.clone(), t.rgba.len());
+                live_put(vfs, &source, &t);
+                let bytes = t.rgba.len();
+                self.decoded.insert(source, t.clone(), bytes);
+                Some(t)
             }
             None => {
                 self.failed.insert(source);
+                None
             }
         }
-        result
     }
+}
 
-    /// Notes `t` as live under `source`; drops the entries of textures no one holds any
-    /// more whenever the map has doubled since the last time.
-    fn remember(&mut self, source: &TextureSource, t: &Arc<TextureAsset>) {
-        self.live.insert(source.clone(), Arc::downgrade(t));
-        if self.live.len() >= 2 * self.live_pruned.max(64) {
-            self.live.retain(|_, w| w.strong_count() > 0);
-            self.live_pruned = self.live.len();
-        }
-    }
+/// Lower-case texture name → `.dat` that embeds it (first in path order), per data set
+/// (the roots, [`data_key`]): built once per process by whichever library first needs it
+/// (a scan of every `.dat`, most of a second on the mod packs), shared by all.
+type EmbeddedIndex = Arc<OnceLock<HashMap<String, String>>>;
 
-    /// Builds (once) the index of textures embedded in any `.dat`.
-    fn embedded_index(&self, vfs: &Vfs) -> &HashMap<String, String> {
-        self.embedded_index.get_or_init(|| {
-            let mut index = HashMap::new();
-            for e in vfs.files_with_extension("dat") {
-                let Ok(data) = vfs.read(&e.path) else {
-                    continue;
+/// The embedded-texture indexes by data set.
+static EMBEDDED: Mutex<Option<HashMap<String, EmbeddedIndex>>> = Mutex::new(None);
+
+/// The index of textures embedded in any `.dat` of `vfs`'s data (built on first need).
+fn embedded_index(vfs: &Vfs) -> EmbeddedIndex {
+    let cell = EMBEDDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_or_insert_with(HashMap::new)
+        .entry(data_key(vfs))
+        .or_default()
+        .clone();
+    cell.get_or_init(|| {
+        // Every file read and scanned on all cores, merged in path order (the first file
+        // keeps a name, as one by one).
+        let files: Vec<String> = vfs
+            .files_with_extension("dat")
+            .into_iter()
+            .map(|e| e.path.clone())
+            .collect();
+        let names =
+            opensh_core::parallel::map(files.len(), opensh_core::parallel::all_cores(), |i| {
+                let Ok(data) = vfs.read(&files[i]) else {
+                    return Vec::new();
                 };
-                let Ok(found) = scene::embedded_textures(&data) else {
-                    continue;
-                };
-                for (name, _) in found {
-                    index
-                        .entry(name.to_lowercase())
-                        .or_insert_with(|| opensh_vfs::normalise(&e.path));
-                }
+                scene::embedded_textures(&data).map_or_else(
+                    |_| Vec::new(),
+                    |found| found.into_iter().map(|(n, _)| n.to_lowercase()).collect(),
+                )
+            });
+        let mut index = HashMap::new();
+        for (path, names) in files.iter().zip(names) {
+            for name in names {
+                index
+                    .entry(name)
+                    .or_insert_with(|| opensh_vfs::normalise(path));
             }
-            tracing::debug!("embedded texture index: {} names", index.len());
-            index
-        })
+        }
+        tracing::debug!("embedded texture index: {} names", index.len());
+        index
+    });
+    cell
+}
+
+/// Every texture decoded in the process, while anyone holds it, by data set (the roots)
+/// and source: a model built through any cache (the world's, the rooms', the crews', a
+/// worker's) gets the copy another one holds instead of decoding it again, so the caches'
+/// byte caps only bound the textures no one holds. Entries whose texture is gone are
+/// pruned as the map grows.
+static LIVE: Mutex<LiveMap> = Mutex::new(LiveMap {
+    map: None,
+    pruned: 0,
+});
+
+/// The map behind [`LIVE`].
+struct LiveMap {
+    map: Option<HashMap<(String, TextureSource), Weak<TextureAsset>>>,
+    /// The map's length after its last pruning.
+    pruned: usize,
+}
+
+/// The data set's key in [`LIVE`].
+fn data_key(vfs: &Vfs) -> String {
+    let mut key = String::new();
+    for r in vfs.roots() {
+        key.push_str(&r.to_string_lossy());
+        key.push('|');
+    }
+    key
+}
+
+/// The texture decoded from `source` of `vfs`'s data that someone still holds.
+fn live_get(vfs: &Vfs, source: &TextureSource) -> Option<Arc<TextureAsset>> {
+    let live = LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    live.map
+        .as_ref()?
+        .get(&(data_key(vfs), source.clone()))
+        .and_then(Weak::upgrade)
+}
+
+/// Notes `t` as live under `source` of `vfs`'s data; drops the entries of textures no one
+/// holds any more whenever the map has doubled since the last time.
+fn live_put(vfs: &Vfs, source: &TextureSource, t: &Arc<TextureAsset>) {
+    let mut live = LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let LiveMap { map, pruned } = &mut *live;
+    let map = map.get_or_insert_with(HashMap::new);
+    map.insert((data_key(vfs), source.clone()), Arc::downgrade(t));
+    if map.len() >= 2 * (*pruned).max(64) {
+        map.retain(|_, w| w.strong_count() > 0);
+        *pruned = map.len();
     }
 }
 
@@ -310,7 +474,7 @@ fn tidy_name(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TextureLibrary, tidy_name};
+    use super::{TextureLibrary, TextureRequest, tidy_name};
     use std::sync::Arc;
 
     /// An uncompressed 32-bit 2×2 TGA.
@@ -342,6 +506,65 @@ mod tests {
         let _ = lib.resolve(&vfs, "a.tga", "data/x.dat", None).unwrap();
         assert_eq!(lib.decoded_count(), 3);
         drop(b);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prefetched_textures_are_the_ones_resolved() {
+        let root = std::env::temp_dir().join(format!("opensh-texpre-{}", std::process::id()));
+        let dir = root.join("data/Textures/TNormal/tex");
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["a", "b", "c"] {
+            std::fs::write(dir.join(format!("{n}.tga")), tga()).unwrap();
+        }
+        let vfs = opensh_vfs::Vfs::new([&root]).unwrap();
+        let embedded = tga();
+        let req = |name, embedded| TextureRequest {
+            name,
+            dat_path: "data/x.dat",
+            embedded,
+            file_copy: None,
+        };
+        let requests = [
+            req("a.tga", None),
+            req("b.tga", None),
+            req("a.tga", None),
+            req("e.tga", Some(&embedded[..])),
+            req("missing.tga", None),
+        ];
+        let mut lib = TextureLibrary::new();
+        lib.set_capacity(0);
+        let held = lib.prefetch(&vfs, &requests);
+        assert_eq!(held.len(), 3);
+        assert_eq!(lib.decoded_count(), 3);
+        // The resolves that follow decode nothing again, even past the zero-byte cap.
+        let a = lib.resolve(&vfs, "a.tga", "data/x.dat", None).unwrap();
+        let e = lib
+            .resolve(&vfs, "e.tga", "data/x.dat", Some(&embedded))
+            .unwrap();
+        assert!(Arc::ptr_eq(&a, &held[0]) && Arc::ptr_eq(&e, &held[2]));
+        assert!(
+            lib.resolve(&vfs, "missing.tga", "data/x.dat", None)
+                .is_none()
+        );
+        let _ = lib.resolve(&vfs, "c.tga", "data/x.dat", None).unwrap();
+        assert_eq!(lib.decoded_count(), 4);
+        drop(held);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn libraries_share_the_textures_someone_holds() {
+        let root = std::env::temp_dir().join(format!("opensh-texshare-{}", std::process::id()));
+        let dir = root.join("data/Textures/TNormal/tex");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.tga"), tga()).unwrap();
+        let vfs = opensh_vfs::Vfs::new([&root]).unwrap();
+        let (mut one, mut two) = (TextureLibrary::new(), TextureLibrary::new());
+        let a = one.resolve(&vfs, "a.tga", "data/x.dat", None).unwrap();
+        let again = two.resolve(&vfs, "a.tga", "data/x.dat", None).unwrap();
+        assert!(Arc::ptr_eq(&a, &again));
+        assert_eq!((one.decoded_count(), two.decoded_count()), (1, 0));
         let _ = std::fs::remove_dir_all(&root);
     }
 

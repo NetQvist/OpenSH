@@ -160,7 +160,8 @@ sets; `FresnelCoef` 10 in all; `ReflIntensity` 0.9 stock, 1.0 OAE/GWX; `ReflBias
 0.5 OAE, 0.027 GWX; `Fog` 300, 1000, 878016 in all. `EnvSim.Wind.WavesProperties`: four bands
 at wind 0, 4, 8, 15 m/s; stock `FresnelCoef` 5, 5, 5, 6 and `ReflIntensity` 0.9, 0.9, 0.9,
 0.8; OAE/GWX `FresnelCoef` 8, 8, 8, 10 (GWX 12) and `ReflIntensity` 1.0 (GWX 0.95 at
-15 m/s).
+15 m/s). The bands' `Scale` (X / Y / Z) and the `SeaFoam` keys per set, with the sea
+seen at those winds: `../observed/presentation/sea-state.md`.
 
 Our reading (Likely, fitted to the owner's screenshots of the original, 2026-12-11,
 `notes/observed/presentation/environment.md`, and to the wake and station views observed by an agent

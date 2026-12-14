@@ -62,13 +62,18 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   frame that draws it shows the sets of its own time (the worker keeps evaluating for the
   heights the effects and the world use).
   A foam threshold is set on the CPU too: the Jacobian quantile (4096 fixed points, all but
-  the smallest cascade) at the whitecap coverage of Monahan & O'Muircheartaigh (1980),
-  `3.84·10⁻⁶ U^3.41` (≈ 0.1 % at 5 m/s, 1 % at 10, 4 % at 15), faded in between 3 and 4 m/s
-  (no breaking below the onset wind of about 3 m/s; `ocean::WHITECAP_ONSET`, history). The
-  foam ramps in over a Jacobian range around the threshold of at most 0.12, narrowed to
-  the standard deviation of the sampled Jacobians: on a calm sea the Jacobian hardly
-  varies, and a fixed 0.12 ramp put lacy foam on most of the surface at 1–2 m/s. Winds of
-  10 and 15 m/s render as before (their spread exceeds 0.12).
+  the smallest cascade, each cascade averaged over a box of its cells about
+  `WHITECAP_TEXEL` = 4 m wide, as the shader reads it) at the whitecap coverage of the wind
+  (`ocean::whitecap_coverage`, *our fit* to the original, `notes/observed/presentation/sea-state.md`:
+  none up to 3.5 m/s (`WHITECAP_ONSET`), 0.4 % at 5 m/s, 2 % at 8, 4 % at 10, 6 % at 12,
+  9 % at 15, 13 % from 20; linear between; several times the open ocean's
+  `3.84·10⁻⁶ U^3.41` of Monahan & O'Muircheartaigh 1980, 1 % at 10 m/s and 4 % at 15, which drew
+  a few small specks where the original shows patches everywhere). The foam ramps in over a
+  Jacobian range around the threshold of at most 0.12, narrowed to the standard deviation of
+  the sampled Jacobians (on a calm sea the Jacobian hardly varies, and a fixed 0.12 ramp put
+  lacy foam on most of the surface at 1–2 m/s). The same samples give the axis the waves run
+  along (`FoamRamp::axis`, sign unknown: `atan2(⟨2 Dxz (Dxx + Dzz)⟩, ⟨Dxx² − Dzz²⟩)/2`),
+  along which the whitecaps are smeared and streaked.
 - **Geometry**: a camera-centred polar grid (`ocean::polar_grid`): a centre vertex and rings
   of `segments` vertices, radius growing geometrically from 0.25 m to `max_distance`
   (100 km), radial step 3× the angular one (grazing views foreshorten it). One mesh, no
@@ -155,12 +160,26 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     checked against the agent's daylight series (clear, low sun, night: the sea stays
     teal to dusky blue under an orange sun); light through thin wave crests (green, 0.3 of
     the earlier guess, stronger above the mean height and looking towards the sun);
-  - whitecaps where the Jacobian is below the threshold, broken up by three octaves of
-    tiling value noise (faded to their mean where a pixel covers their cells; even a
-    whitecap's core stays lacy, and far away about half covered, so no solid white sheets);
-    where the waves are filtered away, their average coverage instead; lit as a diffuse
-    surface (albedo 0.8), at most 75 % opaque. No foam memory over time yet (ADR 0015
-    Deferred);
+  - <a id="whitecaps"></a>**whitecaps** where the Jacobian of all but the smallest cascade is
+    below the threshold, the Jacobian read no finer than 4 m texels (`WHITECAP_TEXEL`:
+    whitecaps break on the larger waves' crests; read at full resolution they sat in rows
+    on every 8–15 m wave's crest). The fold is also read 6 m either side along the waves'
+    axis a mip coarser, at weight 0.6 (`WHITECAP_SMEAR`, `WHITECAP_SMEAR_WEIGHT`), so a
+    breaking crest's foam lies in a soft patch round it, longer along the waves (tens of
+    metres at 10 m/s, as the original's). Inside, the cover ramps in softly with the fold
+    (`smoothstep(0.1, 0.9)`) and is mottled by value noise in cells of about 4.2, 1.6 and
+    0.8 m, the middle octave in the turned frame of the smallest cascade's copy so no cell
+    edges line up (thin foam at 0.25 between thicker lumps; the earlier cut of three
+    axis-aligned octaves drew hard-edged white blocks). Above 10 m/s, foam streaks along
+    the wind over the wave faces round the whitecaps, up to three ramps beyond the fold:
+    the smallest cascade's noise averaged over 14 m along the axis, cut at 0.58–0.8,
+    strength `ocean::foam_streaks` (0 at 10 m/s to 1 at 17 m/s, *our fit*; Beaufort 7–8:
+    foam blown in streaks). Where the waves are filtered away, the average cover instead
+    (coverage × (1.6 + 2 × streaks): the smear and the streaks add to it). Lit as a diffuse
+    surface (albedo 0.8), at most 65 % opaque (`WHITECAP_OPACITY`: the original's whitecaps
+    are translucent grey-white, not solid). Cost: twelve texture reads per sea fragment (two
+    textures of two cascades, here and either side) and the streak noise above 10 m/s. No foam
+    memory over time and no spray off the crests yet (ADR 0015 Deferred);
   - sun shadows from the cascades (`sun_shadow`), on the sun glint, the body and the foam;
     the water body keeps 60 % of the sun's light under a hull's shadow (`BODY_SHADOW_LIGHT`,
     *our choice*: light entering the water round a shadow scatters under it, so a shadow on

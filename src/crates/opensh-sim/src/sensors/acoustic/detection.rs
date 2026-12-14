@@ -1,8 +1,10 @@
 //! Hydrophone and sonar detection per tick ([`update`]): a per-unit precompute, then for each
-//! listener a hydrophone pass and a sonar pass over every target, and the tracks (part of
+//! listener a hydrophone pass and a sonar pass over the targets within the set's reach (the
+//! broad phase, `crate::broad`) and those whose track is not idle, and the tracks (part of
 //! [`super`]).
 
 use super::*;
+use crate::broad::{IdSet, SweepIndex};
 
 /// Per-tick values every listener's passes read ([`update`]): the sea, the player, and
 /// per unit its contact class, operators, sensor factors and what it presents as a target
@@ -45,6 +47,40 @@ pub(crate) struct AcousticScratch {
     velocities: Vec<DVec3>,
     /// Decoys taken for boats this tick: (listener, decoy).
     taken: Vec<(UnitId, u32)>,
+    /// The targets by position (broad phase) and the ones a pass visits.
+    near: Near,
+    /// Per target: in water disturbed by depth charges.
+    stirred: Vec<bool>,
+}
+
+/// The broad phase of the acoustic passes: the targets by position, and the set of
+/// targets one pass visits.
+#[derive(Default)]
+pub(super) struct Near {
+    index: SweepIndex,
+    visit: IdSet,
+    /// Visit every target (`SimState::set_brute_force_pairs`).
+    brute: bool,
+}
+
+impl Near {
+    /// Fills the visit set for a listener at `from` with a set reaching `reach` (m; ≤ 0:
+    /// none): the targets not idle in `busy`, and those within reach.
+    fn gather(&mut self, n: usize, from: DVec3, reach: f64, busy: &IdSet) {
+        self.visit.reset(n);
+        if self.brute {
+            (0..n).for_each(|t| self.visit.insert(t));
+            return;
+        }
+        self.visit.union_with(busy);
+        if reach > 0.0 {
+            // `beyond`'s own margin, then the index's.
+            let r = reach * (1.0 + 1.0e-6) + 1.0e-6;
+            let visit = &mut self.visit;
+            self.index
+                .query(from.x, from.z, r, |t| visit.insert(t as usize));
+        }
+    }
 }
 
 /// The per-tick precompute of [`update`], filling the buffers of `buf`.
@@ -172,7 +208,15 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let mut buf = std::mem::take(&mut state.scratch.acoustic);
     let mut taken = std::mem::take(&mut buf.taken);
     taken.clear();
+    let mut near = std::mem::take(&mut buf.near);
+    let mut stirred = std::mem::take(&mut buf.stirred);
+    near.brute = state.scratch.brute_force;
     let h = hearing(state, &mut buf);
+    near.index
+        .rebuild(h.targets.iter().enumerate().filter_map(|(t, x)| {
+            let (b, ..) = x.as_ref()?;
+            Some((t as u32, b.position.x, b.position.z))
+        }));
     let (tick, n, player) = (h.tick, h.n, h.player);
     let acoustic = &mut state.sensors.acoustic;
     // Decoys in the water may be taken for the boat that launched them (`decoy`).
@@ -181,32 +225,22 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         .disturbances
         .retain(|(_, t)| (tick.0.saturating_sub(t.0)) as f64 * DT <= h.disturbance_time);
     let cfg = acoustic.config.clone();
+    crate::scratch::refill(
+        &mut stirred,
+        h.targets.iter().map(|x| {
+            x.as_ref()
+                .is_some_and(|(b, ..)| acoustic.disturbed(b.position, tick, h.disturbance_time))
+        }),
+    );
     for o in 0..n {
         let observer = UnitId(o as u32);
-        for table in [&mut acoustic.hydro[o], &mut acoustic.sonar[o]] {
-            if table.len() < n {
-                table.resize(n, Track::default());
-            }
-        }
+        acoustic.hydro.ensure(o, n);
+        acoustic.sonar.ensure(o, n);
         let alive = state.units[o].alive
             && !matches!(state.units[o].kind, UnitKind::Torpedo | UnitKind::Aircraft);
         let Some((ob, _, okeel, _)) = h.targets[o] else {
-            drop_all(
-                &mut acoustic.hydro[o],
-                observer,
-                tick,
-                alive,
-                cfg.hydrophone_decay,
-                events,
-            );
-            drop_all(
-                &mut acoustic.sonar[o],
-                observer,
-                tick,
-                alive,
-                cfg.sonar_decay,
-                events,
-            );
+            drop_all(&mut acoustic.hydro, o, tick, alive, cfg.hydrophone_decay);
+            drop_all(&mut acoustic.sonar, o, tick, alive, cfg.sonar_decay);
             continue;
         };
         let disturbed = acoustic.disturbed(ob.position, tick, h.disturbance_time);
@@ -227,9 +261,17 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             speed,
         };
         let hhealth = state.damage.system_health(observer, BoatSystem::Hydrophone) * h.operators[o];
-        hydrophone_pass(&h, &cfg, acoustic, decoys, &l, hhealth, events);
+        let ears = Ears {
+            near: &mut near,
+            stirred: &stirred,
+        };
+        hydrophone_pass(&h, &cfg, acoustic, decoys, &l, hhealth, ears, events);
         let shealth = state.damage.system_health(observer, BoatSystem::Sonar) * h.operators[o];
-        sonar_pass(&h, &cfg, acoustic, decoys, &l, shealth, &mut taken);
+        let ears = Ears {
+            near: &mut near,
+            stirred: &stirred,
+        };
+        sonar_pass(&h, &cfg, acoustic, decoys, &l, shealth, ears, &mut taken);
         // "Enemy is pinging us": the player hears an active sonar in range.
         let sset = active_sonar(acoustic, o, okeel);
         if let (Some(set), Some(p)) = (sset, player)
@@ -254,6 +296,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         state.sensors.decoys.note_taken(observer, decoy, tick);
     }
     buf.taken = taken;
+    buf.near = near;
+    buf.stirred = stirred;
     state.scratch.acoustic = buf;
 }
 
@@ -264,8 +308,16 @@ pub(super) fn active_sonar(acoustic: &AcousticState, o: usize, okeel: f64) -> Op
         .filter(|s| acoustic.sonar_active[o] && listening(s, okeel))
 }
 
-/// The hydrophone pass of one listener over every target: detection (or a decoy's lure),
-/// the track, and the player's sound-contact reports.
+/// What the passes share besides the hearing: the broad phase and the disturbed water.
+pub(super) struct Ears<'a> {
+    near: &'a mut Near,
+    /// Per target: in disturbed water.
+    stirred: &'a [bool],
+}
+
+/// The hydrophone pass of one listener over the targets in reach and those not idle:
+/// detection (or a decoy's lure), the track, and the player's sound-contact reports.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn hydrophone_pass(
     h: &Hearing,
     cfg: &AcousticConfig,
@@ -273,6 +325,7 @@ pub(super) fn hydrophone_pass(
     decoys: &crate::sensors::decoy::DecoyState,
     l: &Listener,
     hhealth: f64,
+    ears: Ears,
     events: &mut Vec<SimEvent>,
 ) {
     let (tick, n, player, seed) = (h.tick, h.n, h.player, h.seed);
@@ -283,13 +336,15 @@ pub(super) fn hydrophone_pass(
         .filter(|s| !h.deaf[o] && listening(s, okeel));
     // No range beats the set's own (`hydrophone_range`: every other factor ≤ 1).
     let hreach = hset.map_or(0.0, |s| s.max_range * cfg.hydrophone.range_factor);
-    for t in 0..n {
+    let (row, busy) = acoustic.hydro.pass(o);
+    ears.near.gather(n, ob.position, hreach, busy);
+    for t in ears.near.visit.iter() {
         let det = hset.filter(|_| t != o && !l.disturbed).and_then(|set| {
             let (tb, _, tk, noise) = h.targets[t]?;
             if beyond(&ob, &tb, hreach) {
                 return None;
             }
-            if acoustic.disturbed(tb.position, tick, h.disturbance_time) {
+            if ears.stirred[t] {
                 return None;
             }
             let g = geometry(&ob, okeel, &tb, tk);
@@ -327,21 +382,12 @@ pub(super) fn hydrophone_pass(
             });
             lure.map(|l| (l.time, l.position, l.velocity)).or(real)
         });
-        let gained = track_step(
-            &mut acoustic.hydro[o][t],
-            det,
-            tick,
-            &cfg.hydrophone,
-            cfg.hydrophone_decay,
-        );
+        let track = &mut row[t];
+        let gained = track_step(track, det, tick, &cfg.hydrophone, cfg.hydrophone_decay);
+        busy.set(t, !track.idle());
+        let track = &row[t];
         if gained && Some(observer) == player {
-            let view = describe(
-                cfg,
-                h.classes[t],
-                &ob,
-                UnitId(t as u32),
-                &acoustic.hydro[o][t],
-            );
+            let view = describe(cfg, h.classes[t], &ob, UnitId(t as u32), track);
             acoustic.reports.insert(
                 (observer.0, t as u32),
                 (view.speed, view.closing, view.range, tick),
@@ -353,15 +399,9 @@ pub(super) fn hydrophone_pass(
                     contact: view,
                 },
             });
-        } else if Some(observer) == player && acoustic.hydro[o][t].held {
+        } else if Some(observer) == player && track.held {
             // Re-report a held contact whose description changed.
-            let view = describe(
-                cfg,
-                h.classes[t],
-                &ob,
-                UnitId(t as u32),
-                &acoustic.hydro[o][t],
-            );
+            let view = describe(cfg, h.classes[t], &ob, UnitId(t as u32), track);
             let key = (observer.0, t as u32);
             let changed = acoustic.reports.get(&key).is_none_or(|&(s, c, r, at)| {
                 (s, c, r) != (view.speed, view.closing, view.range)
@@ -383,8 +423,9 @@ pub(super) fn hydrophone_pass(
     }
 }
 
-/// The active-sonar pass of one listener over every target: detection (or a decoy's echo
-/// taken for the boat, noted in `taken`) and the track.
+/// The active-sonar pass of one listener over the targets in reach and those not idle:
+/// detection (or a decoy's echo taken for the boat, noted in `taken`) and the track.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn sonar_pass(
     h: &Hearing,
     cfg: &AcousticConfig,
@@ -392,6 +433,7 @@ pub(super) fn sonar_pass(
     decoys: &crate::sensors::decoy::DecoyState,
     l: &Listener,
     shealth: f64,
+    ears: Ears,
     taken: &mut Vec<(UnitId, u32)>,
 ) {
     let (tick, seed) = (h.tick, h.seed);
@@ -402,13 +444,15 @@ pub(super) fn sonar_pass(
         .filter(|s| acoustic.sonar_active[o] && listening(s, okeel));
     // `sonar_range` never exceeds the set's own.
     let sreach = sset.map_or(0.0, |s| s.max_range * cfg.sonar.range_factor);
-    for (t, target) in h.targets.iter().enumerate() {
+    let (row, busy) = acoustic.sonar.pass(o);
+    ears.near.gather(h.n, ob.position, sreach, busy);
+    for t in ears.near.visit.iter() {
         let det = sset.filter(|_| t != o && !l.disturbed).and_then(|set| {
-            let (tb, td, tk, _) = (*target)?;
+            let (tb, td, tk, _) = h.targets[t]?;
             if beyond(&ob, &tb, sreach) {
                 return None;
             }
-            if acoustic.disturbed(tb.position, tick, h.disturbance_time) {
+            if ears.stirred[t] {
                 return None;
             }
             let g = geometry(&ob, okeel, &tb, tk);
@@ -461,13 +505,9 @@ pub(super) fn sonar_pass(
                 None => real,
             }
         });
-        track_step(
-            &mut acoustic.sonar[o][t],
-            det,
-            tick,
-            &cfg.sonar,
-            cfg.sonar_decay,
-        );
+        let track = &mut row[t];
+        track_step(track, det, tick, &cfg.sonar, cfg.sonar_decay);
+        busy.set(t, !track.idle());
     }
 }
 
@@ -538,19 +578,24 @@ pub(super) fn track_step(
     }
 }
 
+/// Clears the progress of every track of `observer`'s row and drops the contacts of a dead
+/// listener or those out of hearing for `decay` seconds (a listener that cannot listen).
+/// Idle tracks are left as they are (it would not change them).
 pub(super) fn drop_all(
-    row: &mut [Track],
-    _observer: UnitId,
+    table: &mut TrackTable,
+    observer: usize,
     tick: Tick,
     alive: bool,
     decay: f64,
-    _events: &mut [SimEvent],
 ) {
-    for t in row.iter_mut() {
+    let (row, busy) = table.pass(observer);
+    busy.retain(|k| {
+        let t = &mut row[k];
         t.progress = 0.0;
         if t.held && (!alive || (tick.0 - t.last_seen.0) as f64 * DT >= decay) {
             t.held = false;
             t.lost_at = Some(tick);
         }
-    }
+        !t.idle()
+    });
 }

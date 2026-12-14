@@ -39,6 +39,11 @@ pub enum Fetch {
         /// Fetch in metres (> 0).
         metres: f64,
     },
+    /// The sea of the original's look at this wind (fitted to observations of the original,
+    /// `notes/observed/presentation/sea-state.md`): `H_s` and peak wavelength from
+    /// [`observed_hs`] and [`observed_peak_wavelength`], JONSWAP shape (`γ = 3.3`). A young,
+    /// steep sea: shorter and higher waves than a fully developed sea of the same wind.
+    Observed,
 }
 
 /// The locally generated wind sea.
@@ -105,6 +110,20 @@ impl SeaState {
     }
 }
 
+impl SeaState {
+    /// The wind sea of the original's look ([`Fetch::Observed`]), no swell: the game's sea.
+    pub fn observed(speed: f64, direction: DVec2) -> Self {
+        Self {
+            wind: WindSea {
+                speed,
+                direction,
+                fetch: Fetch::Observed,
+            },
+            swell: None,
+        }
+    }
+}
+
 impl Default for SeaState {
     /// 5 m/s towards +x: the mission editor's default wind speed
     /// (`notes/manual/mission-editor/mission-parameters.md`).
@@ -144,6 +163,53 @@ pub fn jonswap_peak_period(u10: f64, fetch_m: f64) -> f64 {
 fn jonswap_peak_omega(u10: f64, fetch_m: f64) -> f64 {
     22.0 * (GRAVITY * GRAVITY / (u10 * fetch_m)).cbrt()
 }
+
+/// The observed sea per wind speed: `(U₁₀ m/s, H_s m, peak wavelength m)`, fitted to the
+/// original's sea at the observed wind steps (3, 10 and 15 m/s; between them interpolated,
+/// *our fit*; `notes/observed/presentation/sea-state.md`, `documentation/open-values.md`).
+const OBSERVED_SEA: [(f64, f64, f64); 8] = [
+    (1.0, 0.08, 10.0),
+    (3.0, 0.45, 18.0),
+    (5.0, 1.1, 32.0),
+    (8.0, 2.2, 50.0),
+    (10.0, 3.0, 65.0),
+    (12.0, 3.8, 76.0),
+    (15.0, 5.0, 95.0),
+    (20.0, 7.5, 130.0),
+];
+
+/// Linear interpolation in [`OBSERVED_SEA`]; below the first row `H_s ∝ U²` at its
+/// wavelength, above the last `H_s ∝ U²` and the wavelength `∝ U`.
+fn observed_row(u10: f64) -> (f64, f64) {
+    let u = u10.max(0.0);
+    let (u0, h0, l0) = OBSERVED_SEA[0];
+    if u <= u0 {
+        return (h0 * (u / u0).powi(2), l0);
+    }
+    for w in OBSERVED_SEA.windows(2) {
+        let ((ua, ha, la), (ub, hb, lb)) = (w[0], w[1]);
+        if u <= ub {
+            let t = (u - ua) / (ub - ua);
+            return (ha + t * (hb - ha), la + t * (lb - la));
+        }
+    }
+    let (un, hn, ln) = OBSERVED_SEA[OBSERVED_SEA.len() - 1];
+    (hn * (u / un).powi(2), ln * u / un)
+}
+
+/// Significant wave height of the observed sea ([`Fetch::Observed`]) at `U₁₀` (m/s), m.
+pub fn observed_hs(u10: f64) -> f64 {
+    observed_row(u10).0
+}
+
+/// Peak wavelength of the observed sea ([`Fetch::Observed`]) at `U₁₀` (m/s), m.
+pub fn observed_peak_wavelength(u10: f64) -> f64 {
+    observed_row(u10).1
+}
+
+/// Upper limit of the Mitsuyasu peak spreading exponent: the light winds' observed sea is
+/// older than its wind, and its crests do not get longer than a swell's.
+const OBSERVED_MAX_SPREADING: f64 = 25.0;
 
 /// Wavelength of a deep-water wave of period `t` seconds, m (`g T² / 2π`).
 pub fn deep_water_wavelength(period: f64) -> f64 {
@@ -285,6 +351,10 @@ impl DirectionalSpectrum {
                     let wp = jonswap_peak_omega(u, metres);
                     (wp > pm).then(|| (wp, jonswap_hs(u, metres)))
                 }
+                Fetch::Observed => {
+                    let (hs, wavelength) = observed_row(u);
+                    Some(((GRAVITY * TAU / wavelength).sqrt(), hs))
+                }
                 _ => None,
             };
             let (omega_p, gamma, alpha) = match limited {
@@ -301,7 +371,14 @@ impl DirectionalSpectrum {
                 gamma,
                 direction: unit(w.direction),
                 spreading: Spreading::Mitsuyasu {
-                    s_peak: 11.5 * (omega_p * u / GRAVITY).powf(-2.5),
+                    s_peak: {
+                        let s = 11.5 * (omega_p * u / GRAVITY).powf(-2.5);
+                        if w.fetch == Fetch::Observed {
+                            s.min(OBSERVED_MAX_SPREADING)
+                        } else {
+                            s
+                        }
+                    },
                 },
             });
         }

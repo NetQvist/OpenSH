@@ -94,6 +94,13 @@ impl Ui {
         })
     }
 
+    /// Drops every texture and font loaded (both stores start anew; what is drawn next loads
+    /// again). Pair it with [`gpu::GpuUi::release_all`]: the old texture ids are void.
+    pub fn unload_textures(&mut self) {
+        self.textures = TextureStore::default();
+        self.fonts = FontStore::default();
+    }
+
     /// Menu string `id` as the interface shows it: its first `;` alternative
     /// ([`format::first_alternative`]) without trailing blanks; empty when missing.
     pub fn menu_string(&self, id: u32) -> String {

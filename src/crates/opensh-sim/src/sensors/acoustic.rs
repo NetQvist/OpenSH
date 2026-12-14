@@ -20,7 +20,7 @@ use opensh_core::angle::{angle_diff, bearing_of, horizontal_hypot};
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
-use super::{KNOT, SensorEnvironment, Track};
+use super::{KNOT, SensorEnvironment, Track, TrackTable};
 use crate::command::{Command, Order};
 use crate::damage::{BoatSystem, HullProfile};
 use crate::event::{SimEvent, SimEventKind};
@@ -195,8 +195,8 @@ pub struct AcousticState {
     sonars: Vec<Option<AcousticSet>>,
     sonar_active: Vec<bool>,
     silent: Vec<bool>,
-    hydro: Vec<Vec<Track>>,
-    sonar: Vec<Vec<Track>>,
+    hydro: TrackTable,
+    sonar: TrackTable,
     /// Depth-charge explosions (position, tick) that still disturb the water.
     disturbances: Vec<(DVec3, Tick)>,
     last_pinged: Vec<Option<Tick>>,
@@ -213,8 +213,8 @@ impl AcousticState {
         self.sonars.push(s);
         self.sonar_active.push(false);
         self.silent.push(false);
-        self.hydro.push(Vec::new());
-        self.sonar.push(Vec::new());
+        self.hydro.push_row();
+        self.sonar.push_row();
         self.last_pinged.push(None);
     }
 
@@ -273,7 +273,7 @@ impl AcousticState {
     pub fn time_to_detect(&self, observer: UnitId, target: UnitId) -> Option<f64> {
         [&self.hydro, &self.sonar]
             .into_iter()
-            .filter_map(|t| t.get(observer.index())?.get(target.index())?.time_to_hold())
+            .filter_map(|t| t.get(observer.index(), target.index())?.time_to_hold())
             .min_by(f64::total_cmp)
     }
 
@@ -296,8 +296,8 @@ impl AcousticState {
     }
 }
 
-fn fix(table: &[Vec<Track>], observer: UnitId, target: UnitId) -> Option<Fix> {
-    let t = table.get(observer.index())?.get(target.index())?;
+fn fix(table: &TrackTable, observer: UnitId, target: UnitId) -> Option<Fix> {
+    let t = table.get(observer.index(), target.index())?;
     t.held.then_some(Fix {
         position: t.last_position,
         velocity: t.last_velocity,
@@ -396,13 +396,10 @@ fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut 
         {
             continue;
         }
-        let row = &mut state.sensors.acoustic.hydro[o];
-        if row.len() <= i {
-            row.resize(i + 1, Track::default());
-        }
-        row[i].progress = 1.0;
-        row[i].last_position = body.position;
-        row[i].last_velocity = body.forward() * body.speed;
+        let track = state.sensors.acoustic.hydro.track_mut(o, i);
+        track.progress = 1.0;
+        track.last_position = body.position;
+        track.last_velocity = body.forward() * body.speed;
     }
 }
 

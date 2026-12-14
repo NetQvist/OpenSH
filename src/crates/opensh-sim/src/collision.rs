@@ -16,6 +16,7 @@ mod save;
 
 use glam::{DVec2, DVec3};
 
+use crate::broad::SweepIndex;
 use crate::damage;
 use crate::event::{SimEvent, SimEventKind};
 use crate::scratch::refill;
@@ -148,23 +149,52 @@ fn overlap(a: &Shape, b: &Shape) -> Option<(DVec2, f64, f64)> {
 /// Finds and resolves this tick's collisions (after physics).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let mut scratch = std::mem::take(&mut state.scratch.collision);
-    let CollisionScratch { shapes, before } = &mut scratch;
+    let CollisionScratch {
+        shapes,
+        before,
+        index,
+        near,
+    } = &mut scratch;
     refill(shapes, state.ids().filter_map(|id| shape(state, id)));
     // Last tick's contacts, in id order (the pairs are found in that order).
     std::mem::swap(before, &mut state.collisions.pairs);
     state.collisions.pairs.clear();
-    for i in 0..shapes.len() {
-        for j in (i + 1)..shapes.len() {
-            let (a, b) = (&shapes[i], &shapes[j]);
-            let reach = a.half.length() + b.half.length();
-            if a.centre.distance_squared(b.centre) > reach * reach {
-                continue;
+    // The broad phase: the pairs of shapes within the largest two half-diagonals, in the
+    // order of a loop over every pair (every pair when comparing with the brute force).
+    index.rebuild(
+        shapes
+            .iter()
+            .enumerate()
+            .map(|(k, s)| (k as u32, s.centre.x, s.centre.y)),
+    );
+    // A NaN size (odd data) widens the search to every pair, as the full loop tests them.
+    let widest = shapes
+        .iter()
+        .map(|s| s.half.length())
+        .fold(0.0, |m: f64, h| {
+            if m.is_nan() || h.is_nan() {
+                f64::NAN
+            } else {
+                m.max(h)
             }
-            if let Some((normal, depth, vertical)) = overlap(a, b) {
-                let new = before.binary_search(&(a.id, b.id)).is_err();
-                state.collisions.pairs.push((a.id, b.id));
-                resolve(state, a, b, (normal, depth, vertical), new, events);
-            }
+        });
+    near.clear();
+    let reach = if state.scratch.brute_force {
+        f64::INFINITY
+    } else {
+        2.0 * widest
+    };
+    index.pairs(reach, near);
+    for &(i, j) in near.iter() {
+        let (a, b) = (&shapes[i as usize], &shapes[j as usize]);
+        let reach = a.half.length() + b.half.length();
+        if a.centre.distance_squared(b.centre) > reach * reach {
+            continue;
+        }
+        if let Some((normal, depth, vertical)) = overlap(a, b) {
+            let new = before.binary_search(&(a.id, b.id)).is_err();
+            state.collisions.pairs.push((a.id, b.id));
+            resolve(state, a, b, (normal, depth, vertical), new, events);
         }
     }
     state.scratch.collision = scratch;
@@ -177,6 +207,10 @@ pub(crate) struct CollisionScratch {
     shapes: Vec<Shape>,
     /// Last tick's contacts.
     before: Vec<(UnitId, UnitId)>,
+    /// The shapes by centre (broad phase).
+    index: SweepIndex,
+    /// The pairs of shapes near each other (indices into `shapes`).
+    near: Vec<(u32, u32)>,
 }
 
 fn velocity(state: &SimState, id: UnitId) -> DVec3 {

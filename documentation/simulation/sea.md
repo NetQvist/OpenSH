@@ -8,7 +8,9 @@ ADR 0015, `documentation/ocean.md`. Tests: `tests/sea.rs`; real data, measured a
 drawn sea: `tests/real_sea.rs` (`real_sea_heavy_motion`).
 
 **The sea.** `SimState::sea` (`sea::Sea`) holds the sea state, the field seed and the data's
-wave keys. Missions: `Sea::from_weather` = a fully developed wind sea at `U₁₀` = `WindSpeed`
+wave keys. Missions: `Sea::from_weather` = the observed wind sea (`SeaState::observed`: the
+original's young, steep sea, `H_s` 0.45 / 3.0 / 5.0 m and peak wavelength 18 / 65 / 95 m at
+3 / 10 / 15 m/s; `documentation/ocean.md` "Spectrum") at `U₁₀` = `WindSpeed`
 blowing towards `WindHeading` (from/to Unknown, ADR 0015; taken as "towards", `x` = sin,
 `z` = −cos of the compass heading); seed = `SimState::seed`. The slice scenario uses
 `SLICE_WEATHER` (5 m/s towards 180°, the game's stand-in). Default (`SimState::new`): not
@@ -109,39 +111,41 @@ offset to `UnitView` `position.y`, `pitch` and `roll`. `PlayerView::keel_depth` 
 calm depth. No offset while damage owns the pose (a sinking unit, a flooding ship).
 
 Numbers, stock classes from the data, stopped, head sea, bow-quartering sea (45° off the
-bow) and beam sea, seed 11, 240 s after 60 s (`real_sea_heavy_motion`; RMS / peak; heave m,
-pitch and roll °). Before: the hulls rode the cheap sampler's sea at the reference points
-with `Waves amplitude` 0.5 as a gain, the roll damping fixed. After: the current model.
+bow) and beam sea, seed 11, 240 s after 60 s, the observed sea (`real_sea_heavy_motion`;
+RMS / peak; heave m, pitch and roll °):
 
-| Wind (`H_s`, `T_p`) | Unit | Heave before → after | Pitch before → after | Roll before → after |
+| Wind (`H_s`, `T_p`) | Unit | Heave | Pitch | Roll |
 |---|---|---|---|---|
-| 10 m/s (2.25 m, 7.5 s) | VIIC head | 0.14/0.51 → 0.33/1.18 | 0.65/2.4 → 1.37/4.6 | 1.3/4.0 → 2.7/7.1 |
-| | VIIC beam | 0.37/1.33 → 0.76/2.72 | 0.56/1.4 → 1.18/3.0 | 3.9/12.7 → 5.7/18.3 |
-| | C2 (`KLS`) beam | 0.31/0.87 → 0.64/1.93 | 0.25/0.8 → 0.52/1.7 | 0.3/0.9 → 0.7/1.8 |
-| 15 m/s (5.05 m, 11.2 s; the storm) | VIIC head | 0.46/1.37 → 1.00/3.02 | 1.25/3.3 → 2.70/6.9 | 1.4/4.9 → 3.7/9.0 |
-| | VIIC bow-quarter | 0.72/2.20 → 1.54/4.77 | 1.25/3.8 → 2.61/7.8 | 3.3/9.8 → 5.7/15.2 |
-| | VIIC beam | 0.64/1.64 → 1.35/3.75 | 0.81/2.1 → 1.86/5.2 | 3.5/9.9 → 5.7/18.0 |
-| | Flower corvette beam | 0.75/2.07 → 1.59/4.99 | 0.72/1.9 → 1.76/5.4 | 5.2/12.7 → 6.2/15.0 |
-| | Clemson destroyer beam | 0.69/1.93 → 1.44/4.06 | 0.62/1.7 → 1.37/4.5 | 4.4/11.0 → 6.1/17.5 |
-| | C2 head / beam | 0.34/0.96 → 0.77/2.25 / 0.92/2.48 → 1.88/5.41 | 0.63/1.8 → 1.28/3.2 | beam 2.2/5.6 → 3.5/8.8 |
-| | King George V beam | 0.76/1.90 → 1.63/4.69 | 0.45/1.3 → 0.97/2.9 | 1.1/2.8 → 2.0/5.4 |
-| 20 m/s (8.98 m, 15 s; beyond the missions) | VIIC head | 1.16/3.36 → 2.42/6.64 | 1.63/4.9 → 3.66/8.6 | 1.6/5.0 → 4.1/9.9 |
-| | VIIC beam | 1.25/3.53 → 2.61/7.05 | 0.86/2.5 → 2.25/5.7 | 3.2/7.9 → 5.6/17.0 |
+| 10 m/s (3.0 m, 6.5 s) | VIIC head | 0.38/1.25 | 1.69/6.0 | 3.6/9.4 |
+| | VIIC beam | 1.07/3.99 | 1.93/4.9 | 7.5/24.2 |
+| | C2 (`KLS`) beam | 0.64/1.69 | 0.64/2.0 | 0.8/2.2 |
+| 15 m/s (5.0 m, 7.8 s; the storm) | VIIC head | 0.93/2.84 | 3.13/9.5 | 5.3/14.3 |
+| | VIIC bow-quarter | 1.29/3.61 | 2.71/7.9 | 7.6/19.9 |
+| | VIIC beam | 1.45/4.84 | 2.46/6.7 | 7.7/26.2 |
+| | Flower corvette beam | 1.36/4.60 | 2.40/6.6 | 4.0/10.6 |
+| | Clemson destroyer beam | 1.13/3.15 | 1.75/5.6 | 6.6/16.9 |
+| | C2 head / beam | 0.76/2.49 / 1.42/4.03 | 1.25/3.5 | beam 1.6/3.7 |
+| | King George V beam | 1.43/4.55 | 1.03/3.0 | 1.0/2.8 |
+| 20 m/s (7.5 m, 9.1 s; beyond the missions) | VIIC head | 1.79/5.50 | 4.83/13.8 | 6.5/16.2 |
+| | VIIC beam | 2.21/5.99 | 3.50/9.7 | 8.2/24.8 |
 
-At periscope depth (11, 12, 13 m) and deeper: before 0.05–0.35 m heave RMS and 0.2–0.6° pitch
-from the orbital motion; after exactly 0.
+At periscope depth (11, 12, 13 m) and deeper up to 15 m/s: no wave motion (exactly 0); at
+20 m/s a VIIC at Ahead Slow comes up awash (below) and moves a little (0.1 m heave RMS).
 
 Against the drawn sea (the full field, nearly every component, at the displaced points),
-15 m/s, VIIC: the water at midship the simulation uses is off by 0.12 m RMS (was 0.43 m: the
-cheap sampler); the drawn wave RMS at the hull is 1.1–1.4 m. The heave of the hull is about
-0.9 of the wave's, its pitch 2.7° RMS (head sea; peaks 7–8°), its roll 5.7° RMS beam on
-(peaks 15–18°). Green water: the drawn water stands over the fore deck (1.3 m above the
-waterline at 0.45 L) 25 % of the time head to sea at 15 m/s (was 9 %), 10 % at 10 m/s (2 %);
-over the C2's and the battleship's fore deck mark 24–26 % (their decks stand higher than this
-mark; the figure only compares the hulls). The VIIC's roll grows little above 10 m/s: its
-4.4 s roll period lies well below the peak period, where the slope of a fully developed sea
-no longer grows with the wind. Synthetic classes (`motion_grows_with_wind_and_long_ships_pitch_less`)
-give the same picture.
+15 m/s, VIIC: the water at midship the simulation uses is off by 0.17 m RMS (0.10 m at
+10 m/s); the drawn wave RMS at the hull is 1.0–1.3 m. The heave of the hull is about 0.8 of
+the wave's head to sea, its pitch 3.1° RMS (peaks 9–10°), its roll 7.7° RMS beam on (peaks
+about 26°). The observed sea's waves (65–95 m at 10–15 m/s) are about the VIIC's length, so
+she pitches and rolls more than in a fully developed sea of the same wind (200 m waves at
+15 m/s) and the sea comes over her deck more often. Green water: the drawn water stands over
+the fore deck (1.3 m above the waterline at 0.45 L) 30 % of the time head to sea at 15 m/s,
+19 % at 10 m/s (the original's 10 m/s pictures show the sea washing over the fore deck,
+`notes/observed/presentation/sea-state.md`); over the C2's and the battleship's fore deck
+mark 28–34 % (their decks stand higher than this mark; the figure only compares the hulls).
+At 10 m/s the waves' period (6.5 s) is near the VIIC's heave and pitch periods (5.2, 5.7 s):
+she rides the crests and now and then shows her keel. Synthetic classes in a fully developed
+sea (`motion_grows_with_wind_and_long_ships_pitch_less`) show the same trends.
 
 **Speed loss in waves** (surface ships and surfaced boats; statistical, every unit and tick,
 no point queries): the engines' maximum speed × `1 − 0.9·f·H_s²/L` (at most 60 % loss), `f` =
@@ -151,13 +155,15 @@ head to sea, 0.91 abeam, 0.98 before the sea; the VIIC loses about a third head 
 
 **Sensors** (`sensors.rs`; with a modelled sea only):
 - Sea state for the visual waves term = the WMO (Douglas) code of `H_s` (interpolated:
-  5 m/s 2.1, 10 m/s 3.8, 15 m/s 5.5), replacing the game's `SensorEnvironment::sea_state`.
+  5 m/s 2.8, 10 m/s 4.3, 15 m/s 5.5), replacing the game's `SensorEnvironment::sea_state`.
+  The crew's rough sea (`ROUGH_SEA_STATE` 4, `H_s` 2.5 m: guns unmanned without the class
+  data, `BadWeather` fatigue) starts at about 8.7 m/s.
 - Periscope: blind while washed: the drawn water at midship comes within 0.25 `H_s` of the
   head, and 1 s after (`simulation/sensors.md`, Periscopes, Own view); the head stands at
   the model's head above the reference point (housed head + extension × travel,
   "Periscopes" Head; the fallback guess only for a class without a model) and moves with
   the boat's depth only (a dived hull does not heave). Stock VIIC at 12 m on the gauge,
-  scope fully up: washed 0 % of the time at 10 m/s, 13 % at 15 m/s (13 m: 1.6 % and 43 %).
+  scope fully up: washed 0.6 % of the time at 10 m/s, 13 % at 15 m/s (13 m: 9.5 % and 45 %).
   The fallback head (1 m above calm water) is under water 0 / 0.5 / 17 % of the time at
   5 / 10 / 15 m/s (test `periscope_dips_in_a_high_sea`).
 - Broaching: a boat below the surface is seen while its tower top (the model's height above

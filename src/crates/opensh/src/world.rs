@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use glam::{DVec2, DVec3, Mat4, Quat, Vec3, Vec4};
 use opensh_app::sinking::{
-    DataSprite, DebrisSwimmer, apply_sprites, break_z, data_sprites, debris_models, load_halves,
+    DataSprite, DebrisSwimmer, apply_sprites, break_z, data_sprites, debris_kinds, load_halves,
     node_transforms,
 };
 use opensh_assets::{AssetCache, Model, UnitOptions, load_unit};
@@ -1527,9 +1527,10 @@ impl World {
     fn load_debris(&mut self, renderer: &mut Renderer, vfs: &Vfs) {
         let start = Instant::now();
         let mut scenes = Vec::new();
-        for d in debris_models(vfs, &mut self.cache) {
+        let kinds = debris_kinds(vfs, &mut self.cache, &crate::hazards::SWIMMER_NODES);
+        for d in &kinds.models {
             let mut importer = SceneImporter::new();
-            importer.add_model(&d, Mat4::IDENTITY);
+            importer.add_model(d, Mat4::IDENTITY);
             match renderer.upload_scene(&importer.finish()) {
                 Ok(s) => scenes.push(s),
                 Err(e) => tracing::warn!("debris upload failed: {e}"),
@@ -1537,7 +1538,7 @@ impl World {
         }
         self.sprites = data_sprites(vfs, &mut self.cache);
         apply_sprites(renderer, &self.sprites);
-        let men = crate::hazards::DebrisMen::load(vfs, &mut self.cache);
+        let men = crate::hazards::DebrisMen::with_links(vfs, &mut self.cache, kinds.swimmers);
         self.set_debris_men(renderer, men);
         tracing::info!(
             "sinking: {} debris kinds, {} data sprites in {:.2?}",

@@ -369,6 +369,14 @@ impl SimState {
         self.player_index = self.find_player();
     }
 
+    /// Makes every pairwise query (sensors, collisions, avoidance) test every pair
+    /// instead of using the spatial broad phase (`broad`). Same results, slower: the
+    /// reference the broad phase is checked against in tests. Not saved; off in a clone.
+    #[doc(hidden)]
+    pub fn set_brute_force_pairs(&mut self, on: bool) {
+        self.scratch.brute_force = on;
+    }
+
     fn find_player(&self) -> Option<UnitId> {
         self.units
             .iter()

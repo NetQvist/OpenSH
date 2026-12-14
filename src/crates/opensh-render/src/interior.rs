@@ -837,6 +837,7 @@ mod tests {
             flicker: Vec::new(),
             hidden: vec![(1, vec![3])],
             free_camera: None,
+            clickables: Vec::new(),
         };
         let figures = (1..=2)
             .map(|n| {

@@ -23,6 +23,7 @@ mod save;
 
 use glam::DVec2;
 
+use crate::broad::{IdSet, SweepIndex};
 use crate::command::{Command, Order};
 use crate::scratch::refill;
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
@@ -289,9 +290,12 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
         others,
         walls,
         extra,
+        near,
     } = &mut scratch;
     refill(hulls, state.ids().filter_map(|id| hull(state, id)));
     extra.clear();
+    near.built = false;
+    near.brute = state.scratch.brute_force;
     let tick = state.tick.0;
     for me in hulls.iter() {
         let i = me.id.index();
@@ -310,7 +314,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
             .unwrap_or(state.bodies[i].heading);
         let want_speed = row.want_speed.or(helm.ordered_speed);
         if (tick + i as u64).is_multiple_of(INTERVAL) {
-            neighbours(state, hulls, me, others);
+            neighbours(state, hulls, me, near, others);
             let speed = want_speed.unwrap_or(state.bodies[i].speed.max(0.0));
             let reach = speed.max(me.velocity.length()) * LOOK_AHEAD + NEIGHBOUR_MARGIN;
             barriers(state, me, reach, walls);
@@ -360,6 +364,20 @@ pub(crate) struct AvoidScratch {
     walls: Vec<Barrier>,
     /// Orders added (restored course and speed, avoiding orders).
     extra: Vec<Order>,
+    /// The hulls by position (broad phase).
+    near: Near,
+}
+
+/// The broad phase of [`neighbours`]: the hulls by position, built at the first decision of
+/// a tick, and the fastest hull's speed.
+#[derive(Default)]
+struct Near {
+    index: SweepIndex,
+    visit: IdSet,
+    fastest: f64,
+    built: bool,
+    /// Every hull is a candidate (`SimState::set_brute_force_pairs`).
+    brute: bool,
 }
 
 /// Remembers what the helmsmen want this tick.
@@ -378,12 +396,39 @@ fn note_wishes(state: &mut SimState, orders: &[Order]) {
 
 /// Fills `out` with the hulls near enough to matter to `me` (escorts hunting ignore
 /// hostile submarines).
-fn neighbours(state: &SimState, hulls: &[Hull], me: &Hull, out: &mut Vec<Hull>) {
+fn neighbours(state: &SimState, hulls: &[Hull], me: &Hull, near: &mut Near, out: &mut Vec<Hull>) {
     let side = state.units[me.id.index()].side;
     let hunting = state.asw.controls(me.id);
     let range = me.velocity.length() * LOOK_AHEAD + NEIGHBOUR_MARGIN;
-    let near = hulls
+    if !near.built {
+        near.built = true;
+        near.index.rebuild(
+            hulls
+                .iter()
+                .enumerate()
+                .map(|(k, h)| (k as u32, h.position.x, h.position.y)),
+        );
+        // A NaN speed searches everywhere.
+        near.fastest = hulls.iter().fold(0.0, |m: f64, h| {
+            let v = h.velocity.length();
+            if v.is_nan() { f64::INFINITY } else { m.max(v) }
+        });
+    }
+    // Every hull within the widest `r` below, in id order (`hulls` is).
+    near.visit.reset(hulls.len());
+    let radius = if near.brute {
+        f64::INFINITY
+    } else {
+        range + near.fastest * LOOK_AHEAD
+    };
+    let visit = &mut near.visit;
+    near.index.query(me.position.x, me.position.y, radius, |k| {
+        visit.insert(k as usize)
+    });
+    let near = near
+        .visit
         .iter()
+        .map(|k| &hulls[k])
         .filter(|o| o.id != me.id)
         .filter(|o| {
             !(hunting && o.submarine && crate::sensors::acoustic::hostile(side, o.hostile_side))

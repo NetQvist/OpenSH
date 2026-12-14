@@ -13,8 +13,10 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
   ship of more than 1.75 m draught. The data's `.zon` damage boxes are not used yet: they sit in the model's node
   space (`notes/formats/zon.md`), so they need the `.dat` node transforms first (not cheap;
   left for when the scene graph is available to the simulation).
-- *Detection*: broad phase by horizontal distance (sum of half-diagonals); separating axes
-  on the two rectangles plus the vertical overlap.
+- *Detection*: broad phase: the pairs of centres within twice the largest half-diagonal
+  (`broad::SweepIndex::pairs`, in the order of a loop over every pair), then the pair's own
+  horizontal distance (sum of its half-diagonals); separating axes on the two rectangles
+  plus the vertical overlap.
 - *Response*: the bodies are pushed apart along the axis of least overlap, by inverse mass
   (a vertical contact moves only the submarine: ships never heave). The closing velocity
   along that axis exchanges an inelastic impulse (restitution 0.1, *guess*), applied to each

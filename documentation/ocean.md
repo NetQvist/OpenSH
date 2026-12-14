@@ -28,12 +28,13 @@ SeaState (wind U₁₀ + direction + fetch, optional swell)
 |------|------------------|------------|
 | Fully developed wind sea | Pierson–Moskowitz 1964 | `α = 0.0081`, `β = 0.74`, `U₁₉.₅ = 1.026 U₁₀`, `ω_p = 0.877 g/U₁₉.₅` |
 | Fetch-limited wind sea | JONSWAP, Hasselmann et al. 1973 | `ω_p = 22 (g²/(U F))^⅓`, `γ = 3.3`, `σ = 0.07/0.09`, `α` set so that `H_s = 1.6·10⁻³ √(gF/U²) U²/g`; switches to PM once `ω_p ≤ ω_p,PM` |
+| Observed wind sea (`Fetch::Observed`, `SeaState::observed`: the game's sea) | JONSWAP shape, `H_s` and peak wavelength per wind from the table below (*our fit* to the original, `notes/observed/presentation/sea-state.md`) | `γ = 3.3`; `ω_p = √(g·2π/λ_p)`; `α` set so the spectrum carries `H_s`; Mitsuyasu spreading with `s_p` at most 25 |
 | Swell | JONSWAP shape | `H_s`, `T_p`, direction, `γ` (default 5), constant `s` (default 25) |
 | Spreading | `N(s) cos^{2s}(θ/2)`, Mitsuyasu et al. 1975 | `s_p = 11.5 (ω_p U/g)^{−2.5}`, `s ∝ (ω/ω_p)^5` below the peak and `(ω/ω_p)^{−2.5}` above |
 | Dispersion | deep water | `ω = √(g k)`, `g = 9.81` |
 
 Helpers: `pierson_moskowitz_hs/peak_period`, `jonswap_hs/peak_period`,
-`deep_water_wavelength`; `DirectionalSpectrum::{significant_height, peak_period, variance,
+`observed_hs`, `observed_peak_wavelength`, `deep_water_wavelength`; `DirectionalSpectrum::{significant_height, peak_period, variance,
 frequency_density, wavenumber_density}`.
 
 Reference values, all tested:
@@ -45,6 +46,29 @@ Reference values, all tested:
 | 10 m/s | 2.25 m | 7.5 s | 88 m |
 | 15 m/s (mission maximum) | 5.05 m | 11.2 s | 197 m |
 | 10 m/s, 100 km fetch | 1.62 m | 6.2 s | 61 m |
+
+**The observed sea** (`SeaState::observed`; what missions get, `simulation/sea.md`): the
+original's sea is a young, steep sea, higher and shorter than a fully developed one at the
+same wind (its 10 m/s sea shows steep faces and whitecaps, its 15 m/s sea hides a surfaced
+boat at 85 m from a 30 m eye). `H_s` and the peak wavelength are fitted at the observed
+wind steps (3, 10, 15 m/s) and interpolated linearly between the rows; below 1 m/s `H_s ∝ U²`
+at 10 m, above 20 m/s `H_s ∝ U²` and `λ_p ∝ U`. The rows between the steps are not
+observed (open). The wavelengths stay away from the VIIC's heave and pitch periods at the
+observed steps (5.2 and 5.7 s: 42 and 51 m; with 52 m at 10 m/s the hull rode the crests in
+resonance, keel out). The heights are above the Beaufort scale's probable heights for open
+seas (2 m at 10 m/s, 4 m at 15 m/s; `notes/history/weather-and-sea.md`): the observation
+wins (`instructions/provenance.md`).
+
+| Wind | `H_s` | Peak wavelength (`T_p`) | Fully developed (PM) |
+|------|-------|-------------------------|----------------------|
+| 1 m/s | 0.08 m | 10 m (2.5 s) | 0.02 m, 1 m |
+| 3 m/s (observed) | 0.45 m | 18 m (3.4 s) | 0.20 m, 8 m |
+| 5 m/s | 1.1 m | 32 m (4.5 s) | 0.56 m, 22 m |
+| 8 m/s | 2.2 m | 50 m (5.7 s) | 1.44 m, 56 m |
+| 10 m/s (observed) | 3.0 m | 65 m (6.5 s) | 2.25 m, 88 m |
+| 12 m/s | 3.8 m | 76 m (7.0 s) | 3.23 m, 126 m |
+| 15 m/s (observed) | 5.0 m | 95 m (7.8 s) | 5.05 m, 197 m |
+| 20 m/s | 7.5 m | 130 m (9.1 s) | 8.98 m, 351 m |
 
 ## Field (`field`)
 
@@ -184,7 +208,7 @@ ship motion is computed at high compression is a simulation decision (ADR 0015, 
 
 ## Tests
 
-- Run them with `cargo test -p opensh-ocean` (25 unit tests).
+- Run them with `cargo test -p opensh-ocean` (31 unit tests).
 - FFT: compared with a naive DFT (1D and 2D) for lengths 2–256; thread counts agree bit for
   bit.
 - Spectrum:
@@ -199,6 +223,9 @@ ship motion is computed at high compression is a simulation decision (ADR 0015, 
   - the cells reproduce the spectrum within 3 %;
   - one realisation is within 15 %;
   - `H_s` over seeds, for 3–15 m/s, is within 6 %.
+- The observed sea at 3, 10 and 15 m/s: the table's `H_s` and peak wavelength, the spectrum
+  and the drawn field (4 seeds, within 6 %) carrying them, higher and shorter than PM at 10
+  and 15 m/s, monotone in the wind (`observed_sea_per_wind_step`).
 - Direct sum equals the FFT at the nodes for `t` = 0, 13.25 s and 10⁷ s.
 - Tiling in space and time; far-from-origin queries; the date-line wrap with the default
   patches.

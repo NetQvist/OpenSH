@@ -41,6 +41,9 @@ struct Ocean {
     // w = weight of the middle cascade's slopes; [3] camera offset in the turned copy of
     // the smallest cascade (xy), its cos and sin.
     look: array<vec4<f32>, 4>,
+    // xy: unit axis the waves run along (sign unknown), z: strength of the foam streaks
+    // along the wind (ocean::foam_streaks), w unused.
+    wind: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> ocean: Ocean;
 // (Dx, h, Dz, dDx/dz), one layer per cascade, full mip chains.
@@ -121,6 +124,20 @@ const WATER_F0: f32 = 0.02;
 // Light through thin, sunlit wave crests (subsurface scattering, green-tinted).
 const CREST_COLOR: vec3<f32> = vec3<f32>(0.004, 0.030, 0.026);
 const FOAM_ALBEDO: f32 = 0.8;
+// Whitecaps (documentation/rendering/ocean.md "Whitecaps"): the fold is also looked up
+// this far (m) either side along the waves' axis, so a breaking crest's foam lies in a soft
+// patch round it, longer along the waves; the side looks count this much.
+const WHITECAP_SMEAR: f32 = 6.0;
+// Finest texel (m) the whitecaps' folds are read at (ocean::WHITECAP_TEXEL).
+const WHITECAP_TEXEL: f32 = 4.0;
+const WHITECAP_SMEAR_WEIGHT: f32 = 0.6;
+// Most a whitecap hides of the water under it (thin foam: the water shows through).
+const WHITECAP_OPACITY: f32 = 0.65;
+// Foam streaks along the wind (high winds): length (m) over which the streak noise is
+// averaged along the axis, and how far beyond the whitecaps (in foam ramps) the streaks
+// reach over the wave faces.
+const STREAK_LENGTH: f32 = 14.0;
+const STREAK_REACH: f32 = 3.0;
 // Slope variance of the sun's own disc (about 0.5 degrees): keeps the glint finite.
 const SUN_SLOPE_VARIANCE: f32 = 0.0001;
 // Steps of the reflected sky (the flattened reflection varies slowly; 8 instead of 12 pays
@@ -260,6 +277,57 @@ fn foam_octave(c: u32, period: i32, ref_xz: vec2<f32>, footprint: f32) -> f32 {
     let cell = 1.0 / (ocean.cascades[c].x * f32(period));
     let fade = clamp(footprint / cell - 0.5, 0.0, 1.0);
     return mix(tiled_noise(cascade_uv(c, ref_xz), period), 0.5, fade);
+}
+
+// The Jacobian of the foam cascades (ocean::foam_cascades) at `p` (reference x, z), each
+// cascade read at its mip level for `footprint` plus `bias`, and no finer than texels of
+// WHITECAP_TEXEL: whitecaps break on the larger waves' crests, not on every short wave's
+// (the CPU's threshold samples the same levels, ocean::foam_samples).
+fn foam_jacobian_at(p: vec2<f32>, footprint: f32, bias: f32) -> f32 {
+    let count = u32(ocean.params.x);
+    let foam_count = select(count, count - 1u, count > 1u);
+    var d = vec4<f32>(0.0);
+    var dxz = 0.0;
+    for (var c = 0u; c < foam_count; c++) {
+        let uv = cascade_uv(c, p);
+        let finest = max(round(log2(WHITECAP_TEXEL / ocean.cascades[c].w)), 0.0);
+        let lod = max(log2(footprint * ocean.cascades[c].x * ocean.params.y) + bias, finest);
+        d += textureSampleLevel(derivatives_tex, ocean_samp, uv, c, lod);
+        dxz += textureSampleLevel(displacement_tex, ocean_samp, uv, c, lod).w;
+    }
+    return (1.0 + d.z) * (1.0 + d.w) - dxz * dxz;
+}
+
+// Whitecap foam texture at `p`: value noise in cells of about 4.2, 1.6 and 0.8 m, the
+// middle octave in the turned frame of the smallest cascade's copy (so no cell edges line
+// up), each faded to its mean where the pixel covers its cells.
+fn whitecap_pattern(p: vec2<f32>, footprint: f32) -> f32 {
+    let count = max(u32(ocean.params.x), 1u);
+    let small = count - 1u;
+    let mid = select(0u, count - 2u, count > 1u);
+    let t = ocean.look[3];
+    let q = vec2<f32>(t.z * p.x - t.w * p.y, t.w * p.x + t.z * p.y);
+    let uv2 = q * (DETAIL_SCALE * ocean.cascades[small].x) + t.xy;
+    let cell2 = 1.0 / (DETAIL_SCALE * ocean.cascades[small].x * 24.0);
+    let turned = mix(tiled_noise(uv2, 24), 0.5, clamp(footprint / cell2 - 0.5, 0.0, 1.0));
+    return 0.45 * foam_octave(mid, 64, p, footprint) + 0.35 * turned
+        + 0.2 * foam_octave(small, 48, p, footprint);
+}
+
+// Streak noise at `p`: the smallest cascade's noise (cells about 1.6 m) averaged over
+// STREAK_LENGTH along `axis`, so it runs in long thin lines along the wind; faded to its
+// mean where the pixel covers the lines' width.
+fn streak_noise(p: vec2<f32>, axis: vec2<f32>, footprint: f32) -> f32 {
+    let small = max(u32(ocean.params.x), 1u) - 1u;
+    var sum = 0.0;
+    for (var i = 0; i < 5; i++) {
+        let s = (f32(i) / 4.0 - 0.5) * STREAK_LENGTH;
+        sum += tiled_noise(cascade_uv(small, p + axis * s), 24);
+    }
+    // The mean of five values has a smaller spread: stretched back round 0.5.
+    let n = 0.5 + 1.8 * (sum / 5.0 - 0.5);
+    let cell = 1.0 / (ocean.cascades[small].x * 24.0);
+    return mix(n, 0.5, clamp(footprint / cell - 0.5, 0.0, 1.0));
 }
 
 fn d_ggx(n_dot_h: f32, a2: f32) -> f32 {
@@ -852,10 +920,6 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     var der = vec4<f32>(0.0);
     var unresolved = 0.0;
     var total = 0.0;
-    // Foam folds come from all but the smallest cascade (ocean::foam_cascades).
-    let foam_count = select(count, count - 1u, count > 1u);
-    var foam_der = vec4<f32>(0.0);
-    var foam_dxz = 0.0;
     // Slope variance of the smallest cascade's ripples moved from the normal into the glint.
     var softened = 0.0;
     // Large-scale blend between the smallest cascade and its turned copy (world-anchored,
@@ -894,19 +958,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         der += g;
         unresolved += u_c;
         total += ocean.slope_variance[c * 4u + 3u].w;
-        if c + 1u == foam_count {
-            foam_der = der;
-            foam_dxz = disp.w;
-        }
     }
     // Share of the wave slopes this pixel no longer resolves (0 near, 1 far away).
     let filtered = clamp(unresolved / max(total, 1e-6), 0.0, 1.0);
-    // Foam texture: three octaves of value noise tiling with the two smallest cascades.
     let small = max(count, 1u) - 1u;
     let mid = max(count, 2u) - 2u;
-    let foam_pattern = 0.5 * foam_octave(small, 48, in.ref_xz, footprint)
-        + 0.3 * foam_octave(small, 16, in.ref_xz, footprint)
-        + 0.2 * foam_octave(mid, 32, in.ref_xz, footprint);
     // Wake foam pattern, tiling with the smallest cascade's patch (world-anchored): the
     // first layer of the animated foam (the others only where there is wake foam, below).
     let foam_patch_tiles = 1.0 / (ocean.cascades[small].x * WAKE_FOAM_TILE);
@@ -1000,7 +1056,6 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         n = normalize(n + v * (0.01 - n_dot_v_raw));
     }
     let n_dot_v = max(dot(n, v), 1e-4);
-    let jacobian = (1.0 + foam_der.z) * (1.0 + foam_der.w) - foam_dxz * foam_dxz;
 
     // Sun visibility at the surface (geometric normal up).
     var shadow = 0.0;
@@ -1102,19 +1157,39 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Dense where the fold is strong, lacy towards its edges.
     // Foam ramps in over ocean.micro.w around the threshold ocean.micro.y (both set on the
     // CPU so whitecaps cover the measured fraction of the sea for the wind).
-    let local = clamp((ocean.micro.y - jacobian) / max(ocean.micro.w, 1e-4) + 0.5, 0.0, 1.0);
+    let ramp = max(ocean.micro.w, 1e-4);
+    let fold = (ocean.micro.y - foam_jacobian_at(in.ref_xz, footprint, 0.0)) / ramp + 0.5;
+    // The fold a few metres either side along the waves (read a mip coarser: soft), so the
+    // foam of a breaking crest lies in a soft patch longer along the waves than across.
+    let axis = ocean.wind.xy;
+    let side = foam_jacobian_at(in.ref_xz + axis * WHITECAP_SMEAR, footprint, 1.0);
+    let side2 = foam_jacobian_at(in.ref_xz - axis * WHITECAP_SMEAR, footprint, 1.0);
+    let side_fold = (ocean.micro.y - min(side, side2)) / ramp + 0.5;
+    let local = clamp(max(fold, WHITECAP_SMEAR_WEIGHT * side_fold), 0.0, 1.0);
     // No foam at all where the surface is not folding: the brightest bits of the pattern
     // used to survive everywhere as small white cracks.
-    // Even the core of a whitecap stays broken up by the pattern (solid patches read as
-    // floating sheets from above).
-    // The pattern fades to its mean 0.5 far away: there the cover is about half, soft.
-    let lacy = smoothstep(0.65 - 0.3 * local, 0.95 - 0.3 * local, foam_pattern)
-        * smoothstep(0.1, 0.9, local);
-    let foam = clamp(mix(lacy, ocean.micro.z, filtered) * ocean.surface.z, 0.0, 1.0);
+    // Dense in the core, broken up towards the soft edges (solid patches read as floating
+    // sheets from above). The pattern fades to its mean 0.5 far away: there the cover is
+    // about half, soft.
+    let wpat = whitecap_pattern(in.ref_xz, footprint);
+    // Soft-edged patches, denser towards the fold's core, mottled throughout by the
+    // pattern (thin, translucent foam between thicker lumps).
+    let cover = smoothstep(0.1, 0.9, local);
+    let grain = smoothstep(0.2, 0.8, wpat + 0.35 * (local - 0.5));
+    var lacy = cover * mix(0.25, 1.0, grain);
+    // High winds: foam streaks along the wind over the wave faces round the whitecaps.
+    if ocean.wind.z > 0.0 {
+        let reach = clamp(fold / STREAK_REACH + 1.0, 0.0, 1.0);
+        let streak = smoothstep(0.58, 0.8, streak_noise(in.ref_xz, axis, footprint));
+        lacy = max(lacy, 0.7 * ocean.wind.z * reach * streak);
+    }
+    // Far away the mean cover: the whitecaps' coverage, more with their smear and streaks.
+    let far_cover = ocean.micro.z * (1.6 + 2.0 * ocean.wind.z);
+    let foam = clamp(mix(lacy, far_cover, filtered) * ocean.surface.z, 0.0, 1.0);
     // Foam lit as a diffuse surface, thinner (darker, more transparent) in the pattern's gaps.
-    let foam_light = FOAM_ALBEDO * (0.7 + 0.3 * foam_pattern) / PI
+    let foam_light = FOAM_ALBEDO * (0.7 + 0.3 * wpat) / PI
         * (e_sun * max(dot(n, l), 0.0) + e_sky);
-    color = mix(color, foam_light, foam * 0.75);
+    color = mix(color, foam_light, foam * WHITECAP_OPACITY);
     if wake.foam > 0.0 {
         // Wake foam: dense where strong, lacy towards its edges (the pattern decides which
         // bits survive), lit like the whitecaps.

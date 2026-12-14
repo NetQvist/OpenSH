@@ -211,3 +211,117 @@ fn gpu_ui_matches_cpu_raster() {
         .unwrap();
     assert_eq!(renderer.last_frame_stats().ui_draw_calls, 0);
 }
+
+/// An odd-sized sheet (odd edges at every level) of hashed colours and alphas, with fully
+/// transparent and opaque runs.
+fn odd_sheet() -> Texture {
+    let (w, h) = (75u32, 41u32);
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let n = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663))
+                .wrapping_mul(2_654_435_761);
+            let a = match (x / 9 + y / 7) % 4 {
+                0 => 0,
+                1 => 255,
+                _ => (n >> 24) as u8,
+            };
+            px.extend_from_slice(&[n as u8, (n >> 8) as u8, (n >> 16) as u8, a]);
+        }
+    }
+    Texture::from_rgba("odd", w, h, px)
+}
+
+/// Mip chains made on the GPU when a quad first minifies a texture (`GpuUi::add_mips`)
+/// draw as the chains uploaded from the store: the same image within one step, identical
+/// where nothing is minified, and only the minified texture holds a chain.
+#[test]
+fn gpu_mips_on_demand_match_uploaded_chains() {
+    let Some(mut renderer) = common::renderer() else {
+        return;
+    };
+    let mut store = TextureStore::default();
+    let odd = store.insert(odd_sheet());
+    let sheet = store.insert(sheet());
+    let (w, h) = (300u32, 160u32);
+    let img = |texture, src: Rect, dst: Rect| DrawCmd::Image {
+        texture,
+        src,
+        dst,
+        tint: [255; 4],
+        clip: None,
+    };
+    let magnified = DrawList {
+        cmds: vec![
+            img(
+                odd,
+                Rect::new(0.0, 0.0, 75.0, 41.0),
+                Rect::new(5.0, 5.0, 75.0, 41.0),
+            ),
+            img(
+                odd,
+                Rect::new(3.0, 2.0, 40.0, 30.0),
+                Rect::new(90.0, 5.0, 130.0, 97.5),
+            ),
+            img(
+                sheet,
+                Rect::new(0.0, 0.0, 64.0, 64.0),
+                Rect::new(230.0, 10.0, 64.0, 64.0),
+            ),
+        ],
+        ..DrawList::default()
+    };
+    let mut minified = magnified.clone();
+    minified.cmds.extend([
+        img(
+            odd,
+            Rect::new(0.0, 0.0, 75.0, 41.0),
+            Rect::new(10.0, 110.0, 60.0, 33.0),
+        ),
+        img(
+            odd,
+            Rect::new(0.0, 0.0, 75.0, 41.0),
+            Rect::new(80.0, 110.0, 21.0, 11.0),
+        ),
+        img(
+            odd,
+            Rect::new(75.0, 0.0, -75.0, 41.0),
+            Rect::new(110.0, 110.0, 7.3, 4.1),
+        ),
+        DrawCmd::Rotated {
+            texture: odd,
+            src: Rect::new(0.0, 0.0, 75.0, 41.0),
+            dst: Rect::new(150.0, 110.0, 30.0, 16.0),
+            pivot: [165.0, 118.0],
+            degrees: 33.0,
+            tint: [255, 220, 200, 230],
+            clip: None,
+        },
+    ]);
+    for (name, list) in [("magnified", &magnified), ("minified", &minified)] {
+        let mut full = GpuUi::with_full_chains();
+        let reference = render_image(&mut renderer, &mut full, list, &store, (w, h), [9, 9, 9])
+            .expect("gpu render");
+        let mut lazy = GpuUi::default();
+        let image = render_image(&mut renderer, &mut lazy, list, &store, (w, h), [9, 9, 9])
+            .expect("gpu render");
+        let d = common::diff(&reference, &image);
+        eprintln!(
+            "{name}: {d:?}; GPU bytes {} -> {}",
+            full.bytes(),
+            lazy.bytes()
+        );
+        let level0 = (75 * 41 + 64 * 64) * 4;
+        if name == "magnified" {
+            assert_eq!(reference.pixels, image.pixels, "{d:?}");
+            assert_eq!(lazy.bytes(), level0);
+        } else {
+            assert!(d.max <= 1, "{d:?}");
+            let odd_chain = store.get(odd).unwrap().size_bytes();
+            assert_eq!(lazy.bytes(), odd_chain + 64 * 64 * 4);
+        }
+        assert!(full.bytes() > lazy.bytes() || name == "minified");
+        full.release_all(&mut renderer);
+        lazy.release_all(&mut renderer);
+    }
+}

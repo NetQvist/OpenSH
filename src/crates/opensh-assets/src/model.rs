@@ -14,7 +14,7 @@ use std::sync::Arc;
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use opensh_formats::container::ObjectId;
 use opensh_formats::controllers::{self, Value};
-use opensh_formats::scene::{Mesh, Node, Scene};
+use opensh_formats::scene::{Mesh, Node, Scene, TextureRef};
 use opensh_vfs::Vfs;
 
 use crate::AssetError;
@@ -22,7 +22,7 @@ use crate::anim::{self, Clip, ClipBinding, Driver};
 use crate::crew::CrewSocket;
 use crate::frame;
 use crate::lru::ByteLru;
-use crate::textures::{TextureAsset, TextureLibrary};
+use crate::textures::{TextureAsset, TextureLibrary, TextureRequest};
 use crate::unit::LibraryIndex;
 
 /// Alpha handling of a material.
@@ -320,7 +320,8 @@ fn bounds_of<'p>(parts: impl Iterator<Item = &'p Part>) -> Option<(Vec3, Vec3)> 
 pub struct AssetCache {
     /// Texture resolution and decoded images.
     pub textures: TextureLibrary,
-    /// Parsed scene files, capped by their file size ([`SCENE_CACHE_BYTES`]).
+    /// Parsed scene files, capped by their parsed size ([`SCENE_CACHE_BYTES`],
+    /// `Scene::heap_bytes`).
     scenes: ByteLru<String, Arc<Scene>>,
     clips: HashMap<String, Arc<[Arc<Clip>]>>,
     /// Lower-case clip name → clip, over every `.anm` file (built on first use).
@@ -360,13 +361,13 @@ impl AssetCache {
         }
     }
 
-    /// Sets the caps: parsed scene files (by file size) and decoded textures (bytes).
+    /// Sets the caps: parsed scene files (by parsed size) and decoded textures (bytes).
     pub fn set_capacity(&mut self, scene_file_bytes: usize, texture_bytes: usize) {
         self.scenes.set_capacity(scene_file_bytes);
         self.textures.set_capacity(texture_bytes);
     }
 
-    /// File bytes of the parsed scenes held now.
+    /// Parsed bytes of the scenes held now (`Scene::heap_bytes`).
     pub fn scene_file_bytes(&self) -> usize {
         self.scenes.bytes()
     }
@@ -383,7 +384,8 @@ impl AssetCache {
             path: path.to_string(),
             source,
         })?);
-        self.scenes.insert(key, scene.clone(), data.len());
+        let bytes = scene.heap_bytes();
+        self.scenes.insert(key, scene.clone(), bytes);
         Ok(scene)
     }
 
@@ -436,13 +438,21 @@ impl AssetCache {
     }
 }
 
-/// Node-name prefixes of meshes that are never drawn as solid geometry (`notes/formats/dat/unit-assembly.md`,
-/// "Assembling a unit"): shadow volumes and reflection proxies. Some carry the visible flag.
-/// Default cap of the parsed scene files an [`AssetCache`] keeps, counted by file size.
-/// *Our choice*: enough for the equipment and library files that many models share; a
-/// model's own file is parsed again when it is needed after it fell out.
+/// Default cap of the parsed scene files an [`AssetCache`] keeps, counted by parsed size
+/// (`Scene::heap_bytes`; a file with embedded textures holds them twice over its file
+/// size while parsed). *Our choice*: enough for the equipment and library files that many
+/// models share; a model's own file is parsed again when it is needed after it fell out.
 pub const SCENE_CACHE_BYTES: usize = 24 << 20;
 
+/// Cap of each part (parsed scenes, decoded textures) of a cache that builds a few models
+/// once (the boat's rooms, its deck crew; [`AssetCache::set_capacity`]): what a model holds
+/// while it is built stays shared through the process-wide live map
+/// (`crate::textures`), so the cache itself only needs room for what is reused between
+/// files. *Our choice.*
+pub const FEW_MODELS_CACHE_BYTES: usize = 8 << 20;
+
+/// Node-name prefixes of meshes that are never drawn as solid geometry (`notes/formats/dat/unit-assembly.md`,
+/// "Assembling a unit"): shadow volumes and reflection proxies. Some carry the visible flag.
 const HIDDEN_PREFIXES: [&str; 3] = ["shd_", "reflect_", "pick_"];
 
 /// Controller classes whose target node is an effect, not solid geometry (`notes/formats/dat/README.md`).
@@ -538,6 +548,41 @@ impl<'a> ModelBuilder<'a> {
     /// The shared cache.
     pub fn cache(&mut self) -> &mut AssetCache {
         self.cache
+    }
+
+    /// Reads and decodes the textures the materials of the scene file at `path` name (base
+    /// textures and light maps) on up to all cores ahead of [`Self::add_file`], which then
+    /// finds them decoded: for a file with many large textures (a boat's room). Hold the
+    /// result until the model is built. Nothing with [`Self::set_geometry_only`].
+    pub fn prefetch_textures(&mut self, path: &str) -> Result<Vec<Arc<TextureAsset>>, AssetError> {
+        if self.geometry_only {
+            return Ok(Vec::new());
+        }
+        let scene = self.scene(path)?;
+        let mut ids: Vec<ObjectId> = scene
+            .nodes
+            .iter()
+            .flat_map(|n| n.materials.iter().copied())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let request = |t| texture_request(&scene, path, t);
+        let mut requests = Vec::new();
+        for id in ids {
+            let Some(m) = scene.material(id) else {
+                continue;
+            };
+            if let Some(t) = m.texture.as_ref().filter(|t| !t.name.trim().is_empty()) {
+                requests.push(request(t));
+            }
+            if let Some(map) = scene
+                .texture_maps_of(id)
+                .find(|t| t.kind.eq_ignore_ascii_case("selfillu"))
+            {
+                requests.push(request(&map.texture));
+            }
+        }
+        Ok(self.cache.textures.prefetch(self.vfs, &requests))
     }
 
     /// Adds every root of a scene file, each with its own transform under `base`.
@@ -1102,6 +1147,16 @@ fn placed_light_level(
 /// light maps at 512×512 once and name them again from other materials, while the low-res
 /// texture folder has 256×256 copies under the same names
 /// ([`crate::TextureLibrary::resolve_with_file_copy`]).
+/// What material texture `t` of `scene` (the `.dat` at `path`) asks the library for.
+fn texture_request<'a>(scene: &'a Scene, path: &'a str, t: &'a TextureRef) -> TextureRequest<'a> {
+    TextureRequest {
+        name: &t.name,
+        dat_path: path,
+        embedded: t.embedded.as_deref(),
+        file_copy: embedded_in_file(scene, &t.name),
+    }
+}
+
 fn embedded_in_file<'a>(scene: &'a Scene, name: &str) -> Option<&'a [u8]> {
     let materials = scene.materials.iter().filter_map(|m| m.texture.as_ref());
     let maps = scene.texture_maps.iter().map(|t| &t.texture);

@@ -179,7 +179,7 @@ pub fn hostile(a: Side, b: Side) -> bool {
 /// The player's (or any listener's) held sound contacts as the HUD reports them.
 pub fn sound_contacts(state: &SimState, observer: UnitId) -> Vec<SoundContactView> {
     let a = &state.sensors.acoustic;
-    let Some(row) = a.hydro.get(observer.index()) else {
+    let Some(row) = a.hydro.row(observer.index()) else {
         return Vec::new();
     };
     let from = state.bodies[observer.index()];

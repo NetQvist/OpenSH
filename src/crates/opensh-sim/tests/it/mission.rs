@@ -455,7 +455,10 @@ fn heavy_fog_limits_sighting_to_the_fog_range() {
         }
         s.sensors.holds(player, ship)
     };
-    assert!(sighted(400.0), "inside the fog");
+    // Inside the fog, clear of the sea's own loss: at the sample's 7 m/s wind the observed
+    // sea (Hs 1.8 m, sea state 3.5) takes the 500 m fog range down to about 390 m (waves and
+    // crest masking, `documentation/simulation/sensors.md`, "Range").
+    assert!(sighted(300.0), "inside the fog");
     assert!(!sighted(700.0), "beyond the fog");
     // The sample's light fog: 5 km.
     let f = mis::parse(SAMPLE.as_bytes()).unwrap();

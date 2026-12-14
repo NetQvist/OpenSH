@@ -92,6 +92,14 @@ impl Renderer {
             .add_texture(&self.ctx.device, &self.ctx.queue, levels)
     }
 
+    /// Gives a 2D interface texture uploaded with level 0 only its mip chain, made on the GPU
+    /// with the filter of `mipmap::generate` (for one drawn smaller than its size; the
+    /// interface uploads level 0 alone until then, `documentation/ui/gpu-backend.md`).
+    /// `false` (nothing done) for a stale handle, a rendered view or a texture with mips.
+    pub fn add_ui_mips(&mut self, handle: UiTextureHandle) -> bool {
+        self.ui.add_mips(&self.ctx.device, &self.ctx.queue, handle)
+    }
+
     /// Marks a 2D interface texture as a font atlas (or not): with
     /// [`crate::GraphicsSettings::crisp_text`] its glyphs are magnified with a one-pixel
     /// edge (`documentation/rendering/ui-scaling.md`). Only for atlases of opaque glyphs

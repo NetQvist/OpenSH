@@ -14,7 +14,7 @@ use std::f64::consts::FRAC_PI_2;
 
 use anyhow::{Context, Result};
 use glam::{DVec2, DVec3, Mat4, Quat, Vec3};
-use opensh_app::sinking::{DebrisSwimmer, debris_swimmers};
+use opensh_app::sinking::DebrisSwimmer;
 use opensh_assets::{AssetCache, Model, ModelBuilder};
 use opensh_campaign::{Campaign, CampaignTime};
 use opensh_render::import::SceneImporter;
@@ -139,9 +139,13 @@ pub struct DebrisMen {
 }
 
 impl DebrisMen {
-    /// Reads the links and, when any piece puts out a man, builds the men's models.
-    pub fn load(vfs: &Vfs, cache: &mut AssetCache) -> Self {
-        let per_kind = debris_swimmers(vfs, cache, &SWIMMER_NODES);
+    /// Builds the men's models when any piece puts out a man: `per_kind` are the links
+    /// (`opensh_app::sinking::debris_kinds`' swimmers for [`SWIMMER_NODES`]).
+    pub fn with_links(
+        vfs: &Vfs,
+        cache: &mut AssetCache,
+        per_kind: Vec<Vec<DebrisSwimmer>>,
+    ) -> Self {
         if per_kind.iter().all(Vec::is_empty) {
             return Self::default();
         }

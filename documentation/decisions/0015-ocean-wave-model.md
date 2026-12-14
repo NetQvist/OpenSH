@@ -1,7 +1,8 @@
 # 0015 — Ocean wave model: one spectral field for simulation and rendering
 
 **Status:** Accepted (2026-12-11); amended (2026-12-13): `Waves amplitude` no longer scales
-the hull motion (table in item 5).
+the hull motion (table in item 5); amended (2026-12-14): a mission's wind gives the observed
+sea, not a fully developed one (table in item 5).
 
 **Context:** The sea surface matters to gameplay as well as to the picture:
 - **Gameplay:** buoyancy and boat motion, deck wash and periscope dipping, sensor clutter,
@@ -102,9 +103,9 @@ parameter was fitted to it.
 
    | Original | OpenSH |
    |----------|--------|
-   | Mission `WindSpeed` | `U₁₀` directly (Likely; the manual says m/s) |
+   | Mission `WindSpeed` | `U₁₀` directly (Likely; the manual says m/s). The sea of that wind is the observed sea (`SeaState::observed`: `H_s` and peak wavelength fitted to the original's sea at 3, 10 and 15 m/s, `documentation/ocean.md` "Spectrum"; amended 2026-12-14): a fully developed sea drew the original's steep 10 m/s sea as flat ripples and let the boat ride the 200 m waves of 15 m/s where the original's is hidden by them |
    | Mission `WindHeading` | Becomes a direction vector in the simulation; from/to is Unknown until observed |
-   | `WavesProperties` bands | Not used for the surface shape; they are the original renderer's constants. The band thresholds may define a sea-state index for the sensor `Waves factor` rules (Open, simulation's decision) |
+   | `WavesProperties` bands | Not used for the surface shape; they are the original renderer's constants (`notes/observed/presentation/sea-state.md` lists them; meaning Unknown). The band thresholds may define a sea-state index for the sensor `Waves factor` rules (Open, simulation's decision) |
    | `Waves amplitude` | Loaded, not applied: the hulls follow the drawn sea in full (as a gain it halved the motion, so the hulls no longer rode the waves the player sees; amended 2026-12-13). Its meaning is Unknown |
    | `EnvData` `MaxWaveHeight` and `ChoppyWave` | Not adopted |
    | `SeaFoam` | Input for the deferred foam pass |

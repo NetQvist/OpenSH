@@ -22,8 +22,9 @@ The main thread then hands the cloud map (`Renderer::set_cloud_map`) and the foa
 the renderer, reads the funnel smoke look and opens the window.
 
 Reading a mission (`opensh_sim::mission::load_mission_with`) reads the combat libraries
-(guns, aircraft; `UnitCatalog::combat_libraries`) on a second thread while the units are
-built.
+(guns, aircraft; `UnitCatalog::combat_libraries`) on a second thread and the sensors'
+equipment tables and electronics library (`sensors::library::Equipment::read`, handed to
+`finish_scenario_with`) on a third while the units are built.
 
 ## The loading steps (`window/shell/loading.rs`, `Game::load_step`)
 
@@ -31,8 +32,9 @@ Each step runs in a redraw of the loading screen with a budget of about 40 ms
 (`LOAD_BUDGET`); a minimized window gets no redraws, so then the steps run from
 `about_to_wait` without drawing (before, the load stopped until the window was restored).
 
-1. A menu launch reads the mission on a worker (`Load::Reading`).
-2. The original HUD (once per run), the game (`Game::new`: weather, sea worker, simulation
+1. A menu launch reads the mission on a worker (`Load::Reading`); meanwhile the main
+   thread opens the land data and loads the original HUD (once per run), one per step.
+2. The original HUD (once per run, if not loaded yet), the game (`Game::new`: weather, sea worker, simulation
    thread paused, maps, log, an empty `World`, the land) and the first snapshot.
 3. At the first model step three kinds of work start, all on worker threads:
    - **Unit models** (`World::start_batch`, `world/batch.rs`): every model of a unit within
@@ -48,8 +50,13 @@ Each step runs in a redraw of the loading screen with a budget of about 40 ms
      the whole library again and the build was no faster than the serial one.
    - **Stations** (`crate::preload`): the HUD textures of the boat's stations decode on all
      cores, the boat's rooms build with their crews on another worker, the room scene's
-     upload prepared there too.
-   - **Debris** (`World::prefetch_debris`): the sinking debris library, its men in the water
+     upload prepared there too. A room's textures (dozens, many 2048²) are read and
+     decoded on all cores before the room is built (`ModelBuilder::prefetch_textures`,
+     `TextureLibrary::prefetch`: in request order, the same textures with any thread
+     count); on one thread they were most of the room's time.
+   - **Debris** (`World::prefetch_debris`): the sinking debris library (assembled once for
+     its pieces and their men in the water, `sinking::debris_kinds`; it was assembled
+     twice), its men in the water
      and the data's particle sprites build on the model loader's thread (`world::loader`)
      in the background; it is uploaded when it arrives (on the loading screen or in play) and
      is needed only when a ship sinks. Headless stills still load it with the first ship
@@ -97,12 +104,25 @@ main thread with the first ship (0.4–0.7 s), each worker cache scanning the li
 cloud map (GWX 1.2 s) and the scenario read before the renderer started. The earlier
 profile's 46 s OAE load was the same work on a machine at 84–100 % load from other builds.
 
-Now the longest path is the boat's room on its worker (OAE 1.75 s from the first model
-step: reading the room and its textures about 1 s, the crew 0.25 s, the view 0.13–0.31 s,
-the upload's mip chains 0.25–0.35 s) next to the models (1.0–1.3 s); before them, reading
-the mission (0.9–1.0 s on the mod packs: units 0.27 s, the electronics library of the
-sensors 0.22 s, combat libraries 0.29 s now beside the units).
+The boat's rooms (`interior: type … built in …` in the log, best of three; before the
+textures were decoded on all cores and the data's embedded-texture index was shared):
 
-**Open.** The room build could decode its textures on several threads (inside
-`ModelBuilder`); the sensors' electronics library could be read beside the units like the
-combat libraries; a menu launch reads the mission before anything else starts.
+| Room build | stock | OAE | GWX |
+|---|---|---|---|
+| Command room, before | 0.34 s | 2.07 s (textures 1.04, crew 0.64, view 0.38) | about 2 s |
+| Command room, now | 0.30–0.33 s (textures 0.10) | 0.94–1.25 s (textures 0.47–0.72) | 0.93–0.96 s (textures 0.37–0.41) |
+| Conning tower, now preloaded too | 0.09–0.10 s | 0.11–0.17 s | 0.13–0.14 s |
+
+A texture missing from the data (an OAE room names one) made the room's own cache scan
+every `.dat` of the data for embedded textures (about 0.5 s); the index is now one per data
+roots for the process and built on all cores. Reading the mission: OAE 1.0 → 0.7 s, GWX
+1.1 → 0.8 s (best of three; the electronics library beside the units). Playable, best of
+three, same mission and machine: stock 1.7 → 2.1 s (the conning tower now built too, and
+run-to-run noise of ±0.4 s), OAE 3.4 → 3.1 s, GWX 3.8 → 3.5 s. The longest path is now
+the model batch (0.9–1.4 s) beside the room (0.9–1.3 s) and the HUD's 2D upload; the
+crew's figures (0.2–0.36 s) and the room view (0.05–0.32 s) are serial on the room's worker.
+
+**Open.** The crew figures and the room view build serially after the room; the HUD
+textures still get their CPU mip chains while decoding (the GPU makes them now, `ui/gpu-backend.md`).
+A menu launch's overlap (land data and the HUD while the mission reads) was not timed
+separately.

@@ -43,6 +43,11 @@ pub(crate) struct Scratch {
     pub(crate) intercept: sensors::intercept::InterceptScratch,
     /// The men collapsing from foul air (`supplies::update`).
     pub(crate) supplies: supplies::SupplyScratch,
+    /// Every pairwise query tests every pair instead of using the broad phase
+    /// (`crate::broad`): the reference the broad phase is compared with in tests
+    /// ([`SimState::set_brute_force_pairs`](crate::state::SimState::set_brute_force_pairs)).
+    /// A setting, not a buffer; a cloned state starts without it.
+    pub(crate) brute_force: bool,
 }
 
 impl Clone for Scratch {

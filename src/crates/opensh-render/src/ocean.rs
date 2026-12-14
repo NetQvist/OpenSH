@@ -510,21 +510,50 @@ pub fn cox_munk_slope_variance(u: f32) -> f32 {
     0.003 + 5.12e-3 * u.max(0.0)
 }
 
-/// Fraction of the sea surface covered by whitecaps at wind speed `u` (m/s, at 10 m), from
-/// E. C. Monahan and I. O'Muircheartaigh, "Optimal power-law description of oceanic
-/// whitecap coverage dependence on wind speed", J. Phys. Oceanogr. 10 (1980):
-/// `3.84·10⁻⁶ U^3.41` (about 0.1 % at 5 m/s, 1 % at 10 m/s, 4 % at 15 m/s); at most 20 %.
-/// Waves do not break below about 3 m/s (the onset wind speed of whitecapping in the same
-/// observations), so the coverage fades in between [`WHITECAP_ONSET`] and 1 m/s above it.
+/// Share of the sea surface whose waves break into whitecaps at wind speed `u` (m/s, at
+/// 10 m): the original's sea, *our fit* to observations of the original stock game
+/// (`notes/observed/presentation/sea-state.md`: none at 3 m/s, white patches over a few per
+/// cent of the near sea at 10 m/s, white crests all over at 15 m/s), several times the
+/// open ocean's (Monahan & O'Muircheartaigh 1980, `3.84·10⁻⁶ U^3.41`: 1 % at 10 m/s, 4 %
+/// at 15 m/s). Linear between the rows of [`WHITECAP_COVERAGE`], none below
+/// [`WHITECAP_ONSET`], at most the last row's.
 pub fn whitecap_coverage(u: f32) -> f32 {
     let u = u.max(0.0);
-    let onset = ((u - WHITECAP_ONSET).clamp(0.0, 1.0)).powi(2);
-    (3.84e-6 * u.powf(3.41)).min(0.2) * onset
+    if u <= WHITECAP_ONSET {
+        return 0.0;
+    }
+    let mut prev = (WHITECAP_ONSET, 0.0);
+    for &(w, c) in &WHITECAP_COVERAGE {
+        if u <= w {
+            return prev.1 + (c - prev.1) * (u - prev.0) / (w - prev.0);
+        }
+        prev = (w, c);
+    }
+    prev.1
 }
 
 /// Wind speed (m/s at 10 m) below which there are no whitecaps (history: open-ocean
-/// observations put the onset of breaking at 3 to 4 m/s).
-pub const WHITECAP_ONSET: f32 = 3.0;
+/// observations put the onset of breaking at 3 to 4 m/s; the original shows none at 3 m/s).
+pub const WHITECAP_ONSET: f32 = 3.5;
+
+/// `(wind m/s, whitecap coverage)` above [`WHITECAP_ONSET`] (*our fit*, see
+/// [`whitecap_coverage`]).
+const WHITECAP_COVERAGE: [(f32, f32); 6] = [
+    (5.0, 0.004),
+    (8.0, 0.02),
+    (10.0, 0.04),
+    (12.0, 0.06),
+    (15.0, 0.09),
+    (20.0, 0.13),
+];
+
+/// Strength (0 … 1) of the foam streaks blown along the wind at wind speed `u` (m/s): none
+/// up to 10 m/s, full from 17 m/s (Beaufort 6 to 8: "foam blown in streaks along the
+/// wind", `notes/history/weather-and-sea.md`; the original's storm, 15 m/s, shows them).
+pub fn foam_streaks(u: f32) -> f32 {
+    let t = ((u - 10.0) / 7.0).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 
 /// Widest Jacobian range over which whitecap foam ramps in around the threshold.
 pub(crate) const FOAM_EDGE: f32 = 0.12;
@@ -535,6 +564,9 @@ pub(crate) const FOAM_EDGE: f32 = 0.12;
 pub(crate) struct FoamRamp {
     pub threshold: f32,
     pub edge: f32,
+    /// Unit `(x, z)` axis the waves run along (sign unknown), from the displacement
+    /// derivatives: the axis foam is smeared and streaked along.
+    pub axis: [f32; 2],
 }
 
 // ---- CPU preparation -------------------------------------------------------------------
@@ -677,6 +709,7 @@ pub(crate) fn foam_ramp(frame: &OceanFrame<'_>, coverage: f32) -> FoamRamp {
 const NO_FOAM: FoamRamp = FoamRamp {
     threshold: -1000.0,
     edge: FOAM_EDGE,
+    axis: [1.0, 0.0],
 };
 
 /// The displacement derivatives `(∂Dx/∂z, ∂Dx/∂x, ∂Dz/∂z)` of the [`foam_cascades`],
@@ -698,15 +731,34 @@ pub(crate) fn foam_samples(frame: &OceanFrame<'_>) -> Vec<[f32; 3]> {
                 let n = c.resolution as usize;
                 let cell = c.patch_size / n as f64;
                 let (cx, cz) = (x / cell, z / cell);
-                dxz += sample_periodic(c.displacement, n, cx, cz)[3];
-                let g = sample_periodic(c.derivatives, n, cx, cz);
-                dxx += g[2];
-                dzz += g[3];
+                // The shader reads the folds no finer than WHITECAP_TEXEL: a box of `b`
+                // cells, as its mip level of that texel.
+                let b = whitecap_box(cell);
+                let w = 1.0 / (b * b) as f32;
+                for (u, v) in (0..b * b).map(|i| (i % b, i / b)) {
+                    let ox = u as f64 - 0.5 * (b - 1) as f64;
+                    let oz = v as f64 - 0.5 * (b - 1) as f64;
+                    dxz += w * sample_periodic(c.displacement, n, cx + ox, cz + oz)[3];
+                    let g = sample_periodic(c.derivatives, n, cx + ox, cz + oz);
+                    dxx += w * g[2];
+                    dzz += w * g[3];
+                }
             }
             samples.push([dxz, dxx, dzz]);
         }
     }
     samples
+}
+
+/// Finest texel (m) whitecaps read the folds at (`ocean.wgsl` `WHITECAP_TEXEL`): the folds
+/// of the larger waves, which break, not of every short wave (read at full resolution,
+/// whitecaps sat in rows on the crests of the 8–15 m waves).
+pub(crate) const WHITECAP_TEXEL: f64 = 4.0;
+
+/// Cells per side of the box [`foam_samples`] averages a cascade of cell size `cell` over:
+/// its mip level whose texels are about [`WHITECAP_TEXEL`] (as the shader rounds it).
+fn whitecap_box(cell: f64) -> usize {
+    1 << ((WHITECAP_TEXEL / cell).log2().round().max(0.0) as u32)
 }
 
 /// [`foam_ramp`] from [`foam_samples`], blended towards `other`'s by its weight when given
@@ -721,6 +773,14 @@ pub(crate) fn foam_ramp_of(
         return NO_FOAM;
     }
     let jacobian = |[dxz, dxx, dzz]: [f32; 3]| (1.0 + dxx) * (1.0 + dzz) - dxz * dxz;
+    // The axis: for one wave along (cos θ, sin θ), ∂Dx/∂x ∝ cos²θ, ∂Dz/∂z ∝ sin²θ and
+    // ∂Dx/∂z ∝ cos θ sin θ, so ⟨dxx² − dzz²⟩ ∝ cos 2θ and ⟨2 dxz (dxx + dzz)⟩ ∝ sin 2θ.
+    let (mut c2, mut s2) = (0.0f64, 0.0f64);
+    let mut take = |[dxz, dxx, dzz]: [f32; 3]| {
+        c2 += f64::from(dxx * dxx - dzz * dzz);
+        s2 += f64::from(2.0 * dxz * (dxx + dzz));
+        jacobian([dxz, dxx, dzz])
+    };
     scratch.clear();
     match other {
         Some((b, w)) if b.len() == samples.len() => {
@@ -728,18 +788,24 @@ pub(crate) fn foam_ramp_of(
                 samples
                     .iter()
                     .zip(b)
-                    .map(|(p, q)| jacobian(std::array::from_fn(|i| p[i] + (q[i] - p[i]) * w))),
+                    .map(|(p, q)| take(std::array::from_fn(|i| p[i] + (q[i] - p[i]) * w))),
             );
         }
-        _ => scratch.extend(samples.iter().map(|&p| jacobian(p))),
+        _ => scratch.extend(samples.iter().map(|&p| take(p))),
     }
+    let theta = 0.5 * s2.atan2(c2);
+    let axis = [theta.cos() as f32, theta.sin() as f32];
     let jacobians = &mut scratch[..];
     let count = jacobians.len() as f32;
     let mean = jacobians.iter().sum::<f32>() / count;
     let std = (jacobians.iter().map(|j| (j - mean).powi(2)).sum::<f32>() / count).sqrt();
     let edge = std.clamp(1e-4, FOAM_EDGE);
     let threshold = quantile(jacobians, coverage);
-    FoamRamp { threshold, edge }
+    FoamRamp {
+        threshold,
+        edge,
+        axis,
+    }
 }
 
 /// The `coverage` quantile of `jacobians` (reordered), interpolated; below the lowest
@@ -1133,10 +1199,15 @@ mod tests {
         assert!((ramp.threshold - 0.25).abs() < 0.03, "{ramp:?}");
         assert_eq!(ramp.edge, FOAM_EDGE);
         assert!(foam_ramp(&frame, 0.0).threshold < -100.0);
-        assert!((whitecap_coverage(10.0) - 0.0099).abs() < 0.001);
+        // The waves run along x (only ∂Dx/∂x varies).
+        assert!(ramp.axis[0].abs() > 0.99, "{ramp:?}");
+        assert!((whitecap_coverage(10.0) - 0.04).abs() < 1e-6);
+        assert!((whitecap_coverage(15.0) - 0.09).abs() < 1e-6);
         assert!(whitecap_coverage(0.0) == 0.0);
-        assert!(whitecap_coverage(2.0) == 0.0 && whitecap_coverage(3.0) == 0.0);
-        assert!(whitecap_coverage(5.0) > 0.0008);
+        assert!(whitecap_coverage(2.0) == 0.0 && whitecap_coverage(3.5) == 0.0);
+        assert!(whitecap_coverage(5.0) > 0.003);
+        assert!(whitecap_coverage(30.0) == 0.13);
+        assert!(foam_streaks(10.0) == 0.0 && foam_streaks(17.0) == 1.0);
     }
 
     #[test]

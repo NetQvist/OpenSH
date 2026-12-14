@@ -162,18 +162,41 @@ fn root_of(model: &Model, mut n: usize) -> usize {
 /// The debris library's roots as separate models (parts relative to their root); empty
 /// when the data set has no debris library.
 pub fn debris_models(vfs: &Vfs, cache: &mut AssetCache) -> Vec<Model> {
+    debris_library(vfs, cache).map_or_else(Vec::new, |(model, kinds)| kind_models(&model, &kinds))
+}
+
+/// The debris kinds and the men in the water they put out, the library assembled once:
+/// [`debris_models`] and [`debris_swimmers`] together.
+#[derive(Debug, Default)]
+pub struct DebrisKinds {
+    /// The kinds' models ([`debris_models`]).
+    pub models: Vec<Model>,
+    /// The men each kind puts out ([`debris_swimmers`]).
+    pub swimmers: Vec<Vec<DebrisSwimmer>>,
+}
+
+/// [`debris_models`] and [`debris_swimmers`] with the library assembled once.
+pub fn debris_kinds(vfs: &Vfs, cache: &mut AssetCache, swimmer_nodes: &[&str]) -> DebrisKinds {
     let Some((model, kinds)) = debris_library(vfs, cache) else {
-        return Vec::new();
+        return DebrisKinds::default();
     };
-    let world = node_transforms(&model);
+    DebrisKinds {
+        swimmers: kind_swimmers(vfs, cache, &model, &kinds, swimmer_nodes),
+        models: kind_models(&model, &kinds),
+    }
+}
+
+/// The library's kinds (roots) as separate models.
+fn kind_models(model: &Model, kinds: &[usize]) -> Vec<Model> {
+    let world = node_transforms(model);
     kinds
-        .into_iter()
-        .map(|root| {
+        .iter()
+        .map(|&root| {
             let inv = world[root].inverse();
             let parts: Vec<Part> = model
                 .parts
                 .iter()
-                .filter(|p| root_of(&model, p.node) == root)
+                .filter(|p| root_of(model, p.node) == root)
                 .map(|p| Part {
                     transform: inv * p.transform,
                     ..p.clone()
@@ -207,9 +230,19 @@ pub fn debris_swimmers(
     cache: &mut AssetCache,
     swimmer_nodes: &[&str],
 ) -> Vec<Vec<DebrisSwimmer>> {
-    let Some((model, kinds)) = debris_library(vfs, cache) else {
-        return Vec::new();
-    };
+    debris_library(vfs, cache).map_or_else(Vec::new, |(model, kinds)| {
+        kind_swimmers(vfs, cache, &model, &kinds, swimmer_nodes)
+    })
+}
+
+/// The men in the water of each of the library's kinds ([`debris_swimmers`]).
+fn kind_swimmers(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    model: &Model,
+    kinds: &[usize],
+    swimmer_nodes: &[&str],
+) -> Vec<Vec<DebrisSwimmer>> {
     let (Ok(debris), Ok(lifeboats)) = (
         cache.scene(vfs, DEBRIS_LIBRARY),
         cache.scene(vfs, LIFEBOAT_LIBRARY),
@@ -248,7 +281,7 @@ pub fn debris_swimmers(
         let root = debris.name(root.id).unwrap_or("").trim().to_string();
         links.push((root, name.to_string(), variant as u8));
     }
-    let world = node_transforms(&model);
+    let world = node_transforms(model);
     kinds
         .iter()
         .map(|&root| {
@@ -259,7 +292,7 @@ pub fn debris_swimmers(
                 .filter(|(r, _, _)| r.eq_ignore_ascii_case(root_name))
                 .filter_map(|(_, node, variant)| {
                     let n = (0..model.nodes.len()).find(|&n| {
-                        root_of(&model, n) == root
+                        root_of(model, n) == root
                             && model.nodes[n].name.trim().eq_ignore_ascii_case(node)
                     })?;
                     Some(DebrisSwimmer {

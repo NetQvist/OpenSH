@@ -41,7 +41,7 @@ do not know the simulation or the campaign.
 | `opensh-assets` | lib, layer 1 | the one place converting original conventions to the engine frame (ADR 0011): `frame`, `model` (`ModelBuilder`, `Model`/`Part`/`MeshAsset`/`MaterialAsset`, normals, material mapping), `textures` (lookup order + decode cache), `unit` (`.eqp` mounting, library index, funnels from the `.sim`, paint-scheme textures; real-data group `real_units`), `anim` (keyframe clips from `.anm`/`.dat` in the engine frame, pivots, sampling, `ExtAnimCtl` binding to the node hierarchy, `Pose`), `interior` (submarine rooms: model, dials, hanging items, eye points from the camera library, room light and fog; real-data group `real_interior`), `crew` (crew figures assembled from the crew data, rosters, station sockets and their idle clips, body morphs baked to meshes; real-data group `real_crew`); `surfaces` (rudders and diving planes from the `.sim` node lists or node names, their hinges; real-data group `real_surfaces`); `AssetCache` shared across builds. All 64 stock ship/submarine units build in ~2.8 s single-threaded |
 | `opensh-world` | lib, layer 1 | the world from the original data (`world.md`): `TerrainDatabase` (one-degree cells decoded on demand, thread-safe, LRU `CellCache`), heights (provisional scale), coastlines (marching squares), sea regions, overview relief maps |
 | `opensh-render` | lib, layer 2 | wgpu renderer v1 (`documentation/rendering/README.md`): engine-neutral `SceneDesc`, generational handles, HDR forward pass (Lambert + GGX sun, hemispheric ambient, light maps, alpha-to-coverage masks), MSAA 4x, ACES tonemap, reverse-Z; headless `render_image` and window surfaces; Vulkan first |
-| `opensh-sim` | lib, layer 2 | deterministic fixed-step simulation (ADR 0013, 0016; `simulation/README.md`): `SimState` tables, 20 Hz ticks, orders → AI → physics → weapons → damage → sensors, events and snapshots; unit classes from `.sim`/`.cfg`, `.mis` missions, AI helmsmen; `pose` (`UnitPose`, the shown pose of a unit, and its rotation) and `orders` (hard over, periscope depth) shared by the game and its library crates |
+| `opensh-sim` | lib, layer 2 | deterministic fixed-step simulation (ADR 0013, 0016; `simulation/README.md`): `SimState` tables, 20 Hz ticks, orders → AI → physics → weapons → damage → sensors, events and snapshots; unit classes from `.sim`/`.cfg`, `.mis` missions, AI helmsmen; `pose` (`UnitPose`, the shown pose of a unit, and its rotation) and `orders` (hard over, periscope depth) shared by the game and its library crates; pairwise queries (sensors, collisions, avoidance) through a spatial broad phase (`broad`), the visual passes on several threads for many units (`simulation/core.md`, "Performance") |
 | `opensh-campaign` | lib, layer 3 | campaign world (`campaign/README.md`): the three campaign layers, random/scripted/land groups placed and dead-reckoned at a time and area (deterministic by seed), streaming in and out around the player, as the sim's mission types; depends on `opensh-sim` |
 | `opensh-gamesound` | lib, layer 3 | the game's sound and speech (ADR 0023, `game/sound.md`): `audio` (`GameAudio`: output, listener `Ears`, unit loops, event one-shots, beds, creaks, voice lines, music), `sound_map` (what plays when; `Vantage` → listening place), `unit_sounds` (a model's `.dsd` sound sources), `speech` (the crew's reports as text and voice), `music` (the situation), `events` (the event log), `messages` (the data's officer strings); knows no camera, window or renderer: the game hands in the `Ears` and the shown poses |
 | `opensh-ui` | lib, layer 3 | 2D interface from the original layout file (`ui/README.md`): item tree with per-page canvas (1024x768 / 1920x1080), ADR 0008 placement (centred screen pages, anchored HUD pieces), textures with mips and bitmap fonts, renderer-neutral draw list, CPU rasterizer (linear premultiplied, trilinear/bicubic), hover/click state and hit-testing; headless `page` example |
@@ -117,14 +117,37 @@ flank from the start, window 1280×720, Vulkan on a discrete GPU; MB):
 On Windows the private bytes count the GPU memory again (the driver commits it in the
 process), so the GPU side is most of them. GPU, GWX harbour: model and room textures 646,
 HUD textures 436 (every station's pages are uploaded behind the loading screen, RGBA8 with
-mips: OAE 414, GWX 388, stock 68), frame targets 314 (they grow with the window, the
+mips: OAE 414, GWX 388, stock 68; now 311 / 291 / 51 with the chains made on demand, below), frame targets 314 (they grow with the window, the
 square of the render scale and the MSAA count: here a 4× MSAA HDR target 121, its depth 60,
 the resolved HDR image 32, the shadow cascades 67, compose and bloom 26), meshes 105,
 terrain 84, sea and sky 31. Heap: decoded textures 90-130 (the asset caches' 24 MB each,
 the crew kit's 30), models 110 (rooms and crews kept for posing), parsed scene files 72-94
-(the caches' 24 MB each by file size), sea grids up to 90 (the grid sets blended ahead at
+(the caches' 24 MB each, then by file size; now by parsed size, below), sea grids up to 90 (the grid sets blended ahead at
 high compression, bounded), terrain tiles 60. Runs at 32× (OAE 10 min, GWX 5 min) level off
 after the first minute: no leak.
+
+**HUD and caches** (memtrack runs: OAE open sea `--campaign --at 54.2N,7.5E`, GWX and
+stock harbour `--at 54.32N,10.14E`, window 1280×720, after load; MB, before → now):
+
+| | OAE open sea | GWX harbour | stock harbour |
+|---|---|---|---|
+| private | 2,096 → 1,884 | 2,737 → 2,327 | 1,392 → 1,226 |
+| GPU allocated | 1,067 → 933 | 1,495 → 1,368 | 523 → 500 |
+| HUD textures on the GPU | 468 → 355 | 436 → 322 | 75 → 53 |
+| heap | 423 → 352 | 542 → 458 | 424 → 350 |
+| decoded textures (heap) | 64 → 46 | 108 → 83 | 60 → 40 |
+| parsed scene files (heap) | 47 → 0.1 | 91 → 42 | 71 → 22 |
+
+What changed: the 2D textures upload level 0 only and get their mip chain on the GPU when
+first drawn minified (`ui/gpu-backend.md`); the menu's textures are dropped when a game
+begins or resumes and read again when the menu opens (`Ui::unload_textures`,
+`GpuUi::release_all`; their CPU pixels are freed after upload); the scene cache is capped
+by parsed size (`Scene::heap_bytes`, about 3–10× the file size) instead of file size; the
+rooms' and crews' caches are 8 MB (`FEW_MODELS_CACHE_BYTES`) and emptied after the preload
+(textures still held by a model are found through the process-wide map of held textures,
+keyed by data roots, so no texture is decoded twice); the embedded-texture index is one per
+data roots for the process. Exit after 400 frames: OAE 2,033 / 927 / 452, GWX
+2,439 / 1,374 / 569, stock 1,531 / 494 / 450 (private / GPU / heap).
 
 Each image is decoded and uploaded once: a model's textures resolve through the
 `TextureLibrary`, which hands out a texture still held by some model even after it left

@@ -27,7 +27,7 @@ use glam::{Mat4, Vec3};
 use opensh_assets::crew::{
     self, CrewCues, CrewFigure, CrewKit, CrewSet, CrewSocket, CrewTimeline, Station,
 };
-use opensh_assets::{AssetCache, Model};
+use opensh_assets::{AssetCache, FEW_MODELS_CACHE_BYTES, Model};
 use opensh_audio::speaker::SpeechPlayer;
 use opensh_render::import::{CrewInstances, SceneImporter};
 use opensh_render::{DrawInstance, Renderer, UploadedScene};
@@ -217,9 +217,13 @@ impl Crews {
         let roster = label
             .map(|l| crew::read_roster(vfs, &crew::roster_path(l, 1)))
             .unwrap_or_default();
+        self.cache
+            .set_capacity(FEW_MODELS_CACHE_BYTES, FEW_MODELS_CACHE_BYTES);
         let mut crew = self
             .kit
             .crew_on(vfs, &mut self.cache, &sockets.sockets, &roster, |_| true);
+        // Built: the parsed files and decoded textures go (the figures hold theirs).
+        self.cache = self.cache.fork();
         crew.face_watch(&sockets.rest);
         let mut importer = SceneImporter::new();
         let mut instances = CrewInstances::add(&mut importer, &crew);

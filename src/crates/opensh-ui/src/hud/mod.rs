@@ -412,16 +412,25 @@ impl Hud {
 
     /// The textures not loaded yet that the pages of `stations` show ([`Self::pages_of`],
     /// [`Ui::preload_paths`]), with the damage sprites of boat type `boat_type` when the
-    /// crew page is among them: once they are added ([`Ui::add_preloaded`]), drawing those
-    /// stations loads nothing.
+    /// crew page is among them (and its seat portraits, named by the man): once they are
+    /// added ([`Ui::add_preloaded`]), drawing those stations loads nothing.
     pub fn preload_paths(&self, ui: &Ui, stations: &[Station], boat_type: usize) -> Vec<String> {
         let pages = self.pages_of(stations);
-        let damage = stations
+        let damage: Vec<_> = stations
             .iter()
             .filter_map(|s| self.stations.get(s))
             .filter_map(|v| v.damage.as_ref())
-            .flat_map(|d| d.picture_paths(boat_type));
-        ui.preload_paths(&pages, damage)
+            .collect();
+        let portraits = if damage.is_empty() {
+            Vec::new()
+        } else {
+            pages::seat_portrait_paths()
+        };
+        let extra = damage
+            .into_iter()
+            .flat_map(|d| d.picture_paths(boat_type))
+            .chain(portraits.iter().map(String::as_str));
+        ui.preload_paths(&pages, extra)
     }
 
     /// Takes the player's orders since the last call.

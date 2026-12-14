@@ -111,10 +111,18 @@ Per-frame memory: the `set_*` inputs (`set_effects`, `set_ships`, `set_combat`,
 `set_screws`, `set_launches`, `set_hull_water`) copy the caller's borrowed frame into the
 renderer's own copy of the previous frame, reusing its lists (`refill.rs`; nested lists such
 as wake trails and ship fires keep theirs too). The frame's working lists (draw items, draw
-order, instance transforms, batches, instance data, interior lamps and the particle
-builder's lists) live in `FrameScratch` and are cleared, not reallocated, each frame. The
-shadow cascades (at most four) and the derived effects of ships, screws and combat are still
-built per frame.
+order, instance transforms, batches, instance data, interior lamps, the hull map's layout
+and the CPU's queries of it, the frame's ready-made particle groups, the bow wash's lists
+and the particle builder's lists) live in `FrameScratch` and are cleared, not reallocated,
+each frame. The shadow cascades (at most four) and the derived effects of ships, screws and
+combat are still built per frame.
+
+The CPU's effects work in the sea effects and particles steps (the hull map, the bow wash
+and draining decks, the particles' generation, self-shadow, sort and upload) was most of
+the frame's encode stage; in the game (stock convoy mission from the bridge, about 3,250
+particles, release) it is about 0.6 ms a frame (`effects.md`, "Cost"; 3.1–4.2 ms before the
+hull map moved to the GPU and the wash and particles were reworked). The rest of the
+encode stage is recording the passes (0.3–1.5 ms there) and the submit (about 0.8 ms).
 
 ```
 build_batches (CPU) ─► shadow cascades ─► forward pass ──(MSAA resolve)──► effects ─► precipitation ─► exposure ─► bloom chain ─► tonemap pass ─► output
@@ -130,7 +138,9 @@ this one; the ui2d layer then samples its picture.
 
 The sea's grids of the frame's time are blended by a compute pass recorded before the
 shadow pass, in frames that draw the sea and only when the blend changed (`ocean.md`,
-"Upload").
+"Upload"). The hull map (`hulls-in-water.md`, "On the GPU") is built by a compute pass
+recorded in the sea effects step, before the passes, in frames with hulls in the water
+near the camera.
 
 **Hidden world** (`Renderer::set_world_hidden`, set by the game every frame): while an
 opaque full-screen page hides the main view (the navigation and attack maps: their chart or

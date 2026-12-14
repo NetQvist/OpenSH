@@ -16,7 +16,7 @@ use crate::Ui;
 use crate::state::UiState;
 use crate::tree::{NodeIndex, UiTree};
 
-pub(crate) use crew::Crew;
+pub(crate) use crew::{Crew, seat_portrait_paths};
 
 /// The first item under `under` whose `Text` is the string `text`.
 fn by_text(tree: &UiTree, under: NodeIndex, text: u32) -> Option<(NodeIndex, ItemId)> {

@@ -1,8 +1,8 @@
 # 2D interface: GPU backend and preloading
 
 ## GPU backend
-`opensh_ui::gpu::GpuUi` (one per renderer) uploads each `TextureStore` texture once with its
-mip chain (`Renderer::add_ui_texture`) and converts `DrawList::cmds` to
+`opensh_ui::gpu::GpuUi` (one per renderer) uploads each `TextureStore` texture once, level 0
+only (`Renderer::add_ui_texture`), and converts `DrawList::cmds` to
 `opensh_render::UiCommand`s for `Renderer::set_ui`; the renderer draws them into a
 screen-sized linear premultiplied layer and composites it after tonemapping
 (`documentation/rendering/ui-backend.md`, "2D interface"). Call `set` whenever the list changes; the
@@ -13,6 +13,26 @@ Catmull-Rom up, trilinear down, area-coverage edges, the same side extension) at
 renderer's defaults; the graphics options' other filters and crisp text are GPU only
 (`documentation/rendering/ui-scaling.md`). Font atlases fit for crisp text are marked in
 the `TextureStore` (`mark_text`) and passed on at upload (`Renderer::set_ui_texture_text`).
+
+**Mip chains on demand.** The shader samples the mips only where a quad minifies (more
+than one source texel per screen pixel); at 1:1 or larger it reads level 0 with the
+chosen filter (Smooth, Edges, Pixels alike). Most of the interface is drawn at its size
+or larger (the mod packs' 1920×1080 art at 1080 lines and up, the stock 1024×768 art
+from 768 lines), so a texture gets its chain only when a list first draws it smaller
+(`GpuUi::add_mips`, footprint above 1.0001; `Renderer::add_ui_mips`): the chain is made
+on the GPU from level 0 (`opensh-render` `pass/ui2d_mips.rs`, `ui2d_mips.wgsl`) with the
+CPU's filter (`mipmap::generate`: alpha-weighted, linear light, the same sRGB tables) in
+the same frame, before the layer is drawn, so the first minified frame already samples
+it. Decided per texture from how it is drawn, at any window size, UI scale or zoom (a
+chart zoomed out, a small window, a turned needle); no layout analysis. The look: real
+pages (`real_ui_gpu_mips_on_demand`, main menu, attack periscope, TDC on the three data
+sets) against the chains uploaded from the store: identical at 1920×1080 on stock, at
+most one step on a few pixels on the mod packs (mean ≤ 0.00005), at most one step at
+1280×720 where everything minifies (mean ≤ 0.014); the synthetic test
+(`gpu_mips_on_demand_match_uploaded_chains`) is identical. Memory at 1920×1080 (the
+pages' textures): stock 5.2 → 3.9 MB (main menu), OAE 101 → 76–78 MB (periscope, TDC),
+GWX 69–76 → 55–59 MB; at 1280×720 the mod packs' art minifies and gets its chains as
+it is shown. `GpuUi::with_full_chains` keeps the old way for comparisons.
 
 Headless: `cargo run --release -p opensh-ui --example page -- --data ../assets/stock --page
 background --page main --gpu --bench 100 --out ../tools/local/ui-gpu/main.png`.
@@ -52,7 +72,8 @@ mission's loading screen (`opensh/src/preload.rs`, `Game::load_step`):
   worker decodes them on all cores (`assets::decode_textures`, each thread takes the next
   file; ids in path order, independent of the thread count); `GameHud::finish_preload`
   adds them (`TextureStore::add_decoded`), loads the fonts, uploads every texture
-  (`GpuUi::upload`), frees their CPU pixels and makes the optics' mask. A HUD kept from an
+  (`GpuUi::upload`, level 0; chains come when a texture is first drawn minified, above),
+  frees their CPU pixels and makes the optics' mask. A HUD kept from an
   earlier mission has them already. Run-time pictures outside the layout (the recognition
   manual's silhouettes) still load when shown.
 - **Rooms.** `Interiors::prepare` hands the room cache and crew kit to the other worker,
@@ -90,6 +111,6 @@ navigation map 40–50 ms: its chart is drawn on the CPU).
 The navigation map's first open still scales its paper to the screen (now on several
 threads, about 10 ms; it was 70 ms) and draws its chart cells. Loading takes longer by
 what the main thread does (uploads; the decoding overlaps the models): about 0.4–0.8 s on
-stock, about 1 s on OAE and GWX (2–4 s while the machine was busy) (330 textures, 414 MB on the GPU; GWX 219 textures, 388 MB;
-stock 150, 68 MB). The HUD's GPU textures were already kept for the whole session, so this
+stock, about 1 s on OAE and GWX (2–4 s while the machine was busy) (330 textures, 311 MB on the GPU, 414 MB with every mip chain uploaded; GWX 219 textures, 291 MB (388 MB);
+stock 150, 51 MB (68 MB); the seat portraits of the crew page are among them). The HUD's GPU textures were already kept for the whole session, so this
 is what visiting every station used to leave loaded, now loaded at once.

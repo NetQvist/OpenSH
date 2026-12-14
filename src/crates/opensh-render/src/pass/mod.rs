@@ -25,6 +25,7 @@ pub(crate) mod shadow;
 pub(crate) mod terrain;
 pub(crate) mod tonemap;
 pub(crate) mod ui2d;
+pub(crate) mod ui2d_mips;
 
 use crate::batch::Batch;
 use crate::handle::Slots;

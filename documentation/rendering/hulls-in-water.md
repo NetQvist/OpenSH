@@ -3,8 +3,9 @@
 ## Hulls in the water
 
 The sea deforms round the hulls instead of being cut flat by them. Code: `src/hullwater.rs`
-(input types, the footprint, the map, the draining particles, unit tests), the map's
-texture and uniforms in `src/pass/ocean.rs` (bindings 6 and 7), the sampling in
+(input types, the footprint, the map's layout and the CPU's queries of it, the draining
+particles, unit tests), the map's texture and uniforms in `src/pass/ocean.rs` (bindings 6
+and 7), its build on the GPU in `src/pass/ocean/hull_map.rs` and `shaders/hull_map.wgsl`, the sampling in
 `shaders/ocean.wgsl` (`hull_map_at`), the call `Renderer::set_hull_water` (a separate
 per-frame call; the effects, draw and frame inputs are unchanged). Observations used:
 the low bow wave and foam hugging the hull (`notes/observed/presentation/wake.md`) and the pale patch of
@@ -23,8 +24,8 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   the hull nearest the camera, `clamp(3.2 L, 160, 420)` m across, its texels anchored to
   that hull (centred on it, not snapped to the render frame: a steady hull rasterises the
   same wherever the camera and the render origin are, `map_texels_follow_the_hull_not_the_camera_or_origin`),
-  faded to zero over its outer eighth. Built on the CPU each frame
-  (only the hulls' bounding boxes are rasterised) and uploaded once; no hulls, or no sea,
+  faded to zero over its outer eighth. Built on the GPU each frame ("On the GPU"; only
+  the hulls' bounding boxes are rasterised); no hulls, or no sea,
   or `EffectsSettings::wakes` off: the shader skips it (frames are byte-identical to frames
   without the call, `tests/it/gpu_hull_water.rs`).
 - **Under way** (damped as the deck goes under): a crest of height `A` heaped against the
@@ -77,7 +78,23 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
 - **Diving.** White water washing over the deck as it goes under, a shallow depression over
   the hull, the sea closing behind the tower with a swirl of foam and an inward ring; gone
   once the deck is about 6 m down.
-- **Ocean shader.** The map carries a full mip chain (2×2 box means, built on the CPU).
+- **On the GPU.** The CPU lays the map out each frame (`hullwater::MapLayout`: the hulls
+  in range, each with its stem and heading relative to the map's centre, its bow wave
+  height and the texels it reaches, about 1.3 KiB of uniforms); a compute pass recorded
+  before the forward pass (`hull_map.wgsl`, `build`) evaluates every hull's footprint on
+  the even texels round each texel and interpolates (the footprint's features are wider
+  than a few texels), sums the heights, keeps the most foam and aerated water of any hull
+  and fades the edge; then one dispatch per coarser level averages 2×2 texels of the level
+  below (`downsample`). The footprint is written twice, in `hullwater.rs`
+  (`hull_sample_amp`) and in the shader: keep both in step. The CPU's own reads of the
+  map (the particles' sea surface: hull wash, draining decks) go through
+  `hullwater::HullField`, which evaluates the same texels where asked, each lattice point
+  at most once per frame, so a query reads exactly what the map holds at level 0
+  (`hullwater::build_map`, the whole map on the CPU, is the tests' reference).
+  `gpu_hull_map_matches_the_cpu_reference` reads every level back: within the half
+  floats' rounding of the reference under way among other hulls, surfacing, just
+  surfaced, diving and for a fast destroyer.
+- **Ocean shader.** The map carries a full mip chain (2×2 box means, built on the GPU).
   The vertex stage adds the map's height at the displaced point from the mip level of the
   grid's spacing there (`log2(radial spacing / texel) − 1`, the radial spacing being three
   angular ones; `hullwater::mesh_lod`): far from the camera the coarse mesh draws the hull's waves
@@ -101,10 +118,11 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   negative: before) with `--ocean`; `--no-hull-water` leaves the sea flat for comparisons.
 - **Cost.** The footprint is evaluated on every second texel and interpolated, and each
   term only where it is not negligible (the steady waves inside the Kelvin wedge, a
-  crossing within its rings). One boat under way: about 0.7 ms of CPU (release); ten
-  large ships within the map, one surfacing: about 1.8 ms. Uploaded as 683 KiB of
-  `Rgba16Float` (with the mips); the shader adds five texture reads per sea fragment inside the map and
-  one per vertex. Stress frame (`tests/it/stress_render.rs`, 1920×1080, ten hulls): all
+  crossing within its rings). On the CPU the layout costs about 0.02 ms a frame (game,
+  convoy at the bridge, release); the map built on the CPU and uploaded with its mips
+  (683 KiB of `Rgba16Float`) took 1.0–1.4 ms there (one boat under way about 0.7 ms in
+  isolation, the half-float conversion 0.3 ms of it). The ocean shader adds five texture
+  reads per sea fragment inside the map and one per vertex. Stress frame (`tests/it/stress_render.rs`, 1920×1080, ten hulls): all
   effects 7.3 ms (1.7 ms CPU record) without, 12.9 ms (4.6 ms) with the hulls in the
   water on the test machine (whose timings varied by about 2 ms between runs).
 - **Not yet.** Hull shapes from the model's waterline (the footprint is a fixed boat-like

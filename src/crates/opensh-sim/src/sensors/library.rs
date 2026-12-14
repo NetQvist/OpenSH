@@ -702,6 +702,28 @@ fn read_basic(vfs: &Vfs) -> Option<Ini> {
         .ok()
 }
 
+/// The data's equipment tables (`Basic.cfg`) and electronics library, which do not depend
+/// on the mission: read on another thread while a mission's units are built
+/// (`mission::load_mission_with`), then handed to [`equip_with`].
+#[derive(Debug, Clone, Default)]
+pub struct Equipment {
+    basic: Ini,
+    table: EquipmentTable,
+    lib: ElectronicsLibrary,
+}
+
+impl Equipment {
+    /// Reads the tables and the library (the sets the tables name but the library lacks
+    /// resolved too).
+    pub fn read(vfs: &Vfs) -> Self {
+        let basic = read_basic(vfs).unwrap_or_default();
+        let table = EquipmentTable::parse(&basic);
+        let mut lib = ElectronicsLibrary::load(vfs);
+        lib.resolve_missing(vfs, &table.names());
+        Self { basic, table, lib }
+    }
+}
+
 /// Loads the libraries and fits the player's boat for `date` (`YYYYMMDD`) from its boat
 /// fit: [`SimState::fit`] when the game set one (a career patrol: the purchases), else the
 /// boat's default for the year (`BoatFit::year_default`). Also reads the data set's radar
@@ -709,10 +731,12 @@ fn read_basic(vfs: &Vfs) -> Option<Ini> {
 /// building a scenario (`mission::finish_scenario`); after the fit changes call
 /// [`refit`].
 pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
-    let basic = read_basic(vfs).unwrap_or_default();
-    let table = EquipmentTable::parse(&basic);
-    let mut lib = ElectronicsLibrary::load(vfs);
-    lib.resolve_missing(vfs, &table.names());
+    equip_with(vfs, state, date, Equipment::read(vfs));
+}
+
+/// [`equip`] with the tables and library read already.
+pub fn equip_with(vfs: &Vfs, state: &mut SimState, date: u32, equipment: Equipment) {
+    let Equipment { basic, table, lib } = equipment;
     state.sensors.warning.date = date;
     state.sensors.radar.family = super::radar::RadarFamily::load(vfs);
     state.sensors.warning.family = super::warning::WarningFamily::load(vfs, &lib);

@@ -91,6 +91,14 @@ fn seat_portrait(man: usize, officer: bool) -> String {
     format!("{}_0.tga", crate::assets::officer_face_stem(face, kind))
 }
 
+/// Every strip [`seat_portrait`] can name (the twelve faces), for preloading.
+pub(crate) fn seat_portrait_paths() -> Vec<String> {
+    (1..=3)
+        .flat_map(|face| (1..=4).map(move |kind| (face, kind)))
+        .map(|(face, kind)| format!("{}_0.tga", crate::assets::officer_face_stem(face, kind)))
+        .collect()
+}
+
 /// The crop of seat-portrait cell `cell` (fractions of the strip).
 fn seat_cell(cell: usize) -> [f32; 4] {
     let (w, h) = SEAT_CELL_SIZE;

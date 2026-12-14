@@ -206,11 +206,56 @@ No binoculars or other bridge object has a command. The `UZO camera` target per 
 | GWX | `UZO_Aufsatz` (a mesh holding `DMY_UZO` with the UZO mesh below it) in every tower but `Turm7c_4` (`Turm7c_4_uzo_High`) and the XXI (`UZO_Aufsatz`) |
 | OAE | the UZO mesh `<Turm7c_1_uzo_High>` (the name with its angle brackets) under an `UZO_Aufsatz` in every tower; XXI `UZO_Aufsatz`. `Turm7c_3`'s target id is not in its `.dat`. The mod's own towers (`Turm2B_n`, `Turm7c_6/8/9`, `Turm7f_1`, `Turm9c_4/5`) have no `.cam` |
 
+## Rooms
+
+| | |
+|-|-|
+| **Status** | Confirmed (bytes) for commands, cameras and targets; what each command leads to Likely (the tooltip text of the same object names it) |
+| **Provenance** | Byte inspection of the `.cam`/`.dat` pairs of `data/Interior` in all three sets, 2026-12-14 (`opensh-inspect scene --full --values`; the loaded rooms: `opensh` test `real_room_pick`); tooltip texts from the data's `Menu/en_menu.txt`. No observation of the original's room clicks exists. |
+
+Every room `.cam` holds `Focusable3DObj` objects (stock: command room 64 to 74, conning tower
+53 to 63, radio room 23; OAE and GWX command rooms up to 98). Many have no command (tooltip
+only: gauges, `FUEL` 1834, `WATER LEVEL` 1836). The objects with a command, stock (the same
+in types 2, 7, 9 and 21 unless said; type 7 also serves the VIIB):
+
+| Room | Command (tooltip) | `CamerasList` | Node |
+|------|-------------------|---------------|------|
+| command | `Navigation_map` (2153 NAVIGATION MAP), `Attack_map` (2154 ATTACK MAP) | 3 and 12 / 13 | `MAP_strategic_it1`, `MAP_tactical_it1` (the chart tables) |
+| command | `Crew_control` (2168 CREW/DAMAGE MANAGEMENT) | 4 (type 7), 3, 4 (9, 21), 3, 21 (2) | `MAP_blueprint_it1` |
+| command | `Captain log` (2167 CAPTAIN'S LOG) | 4 (7), 3, 4 (9), 3 (2, 21) | `Cpt_Log` |
+| command | `Obs_periscope_camera` (2158 OBSERVATION PERISCOPE) | 3, 4 (types 2, 7; type 9 and 21 have it in the conning tower) | the periscope column |
+| command | `Conning tower camera` (2157), `Interior aft camera` (2156 INTERIOR AFT), `Interior radio camera` (2155 HYDROPHONE/RADAR ROOM) | 3, 4 (some 3 only; radio also 21 in type 7) | the hatches `TRAPA_CTOWER`, `TRAPA_ENGINE`, `TRAPA_SONAR` |
+| command | `Maneuver officer` (2150 HELMSMAN), `Navigation officer` (2151 NAVIGATOR), `Weapons officer` (2152 WEAPON OFFICER); `AllowSelection` true | 3 | the mesh-less crew sockets `DMY_Soclu_CH`, `_N`, `_WP` (on the floor, about 1.56 m below camera 3's eye) |
+| command (type 2: radio room merged) | `Radio operator` (2164 RADIO MAN), `Sonar operator` (2165 SONAR MAN) | 8 | `DMY_Soclu_RA`, `_SN` |
+| command | `Fire_torpedo` (1801), `Toggle_TDC_autoupdate` (1844 AUTO UPDATE), `Toggle_open_close_torpedo_tube` (1845, `Param` the tube 0 to 5) | 13 | the weapons officer's panel |
+| command | `Get_depth_under_sub_keel` (1838) | 12 | the echo sounder's button |
+| command (type 2) | `Radar_rotate_left/right` (1841), `Sonar_rotate_left/right` (1839) | 23, 22 | |
+| conning tower | `Attack_map`, `Interior fore camera` (2161 COMMAND ROOM), `Conning deck camera` (2160 BRIDGE), `Conning tower periscope` (2171 ATTACK PERISCOPE), `Recognition_manual` (2169, type 2), `Obs_periscope_camera` (types 9, 21) | 15 | the hatch, the periscope head |
+| conning tower | `Periscope_camera` (2162 PERISCOPE VIEW), `Rise_whole_periscope` / `Lower_whole_periscope` (hidden) | 16 (the rise also 15 in types 9 and 21) | at the periscope |
+| conning tower | `Fire_torpedo`, `Toggle_TDC_autoupdate`, the tube switches | 15, 16 | |
+| radio | `Captains_log` (2167), `Radio operator`, `Sonar operator`, `Captains bed view` (2170 CAPTAIN'S BED), `Interior fore camera` (2161) | 8 (the log also 24) | |
+| radio | `Radar_toggle_on_off`, `_range`, `_sweep_focus` (1852 to 1854), `Sonar_ping` (1842) | 23, 22 | |
+
+So the cameras a click leads to: `Interior aft camera` camera 4, `Conning tower camera` 15
+(the conning tower's main eye), `Conning tower periscope` 16 (its periscope eye, from which
+`Periscope_camera` looks through), `Captains bed view` 24 (Likely: the names match the
+library's camera names and the tooltips the places).
+
+The packs (OAE, GWX): the command rooms of types 7 and 9 hold the radio room (its stock file
+empty); most objects add cameras 0 (the free camera) and 4 to their lists (OAE's camera 4
+moves freely); the officers' commands are spelt with `_` (`Maneuver_officer`); new commands
+with tooltips lead to the station views: `Navigator_view`, `Weapons_officer_view`,
+`Helmsman_view`, `Hydrophone_view`, `Radar_view` (cameras 12, 13, 21, 22, 23 by name; their
+objects sit on invisible pick meshes such as `Dummy_Pick_NO`, `Dummy_Pick_CE`);
+`Get_depth_under_sub_keel` and `Toggle_TDC_autoupdate` also answer at camera 3.
+
 ## Stock vs OAE vs GWX
 
 Same 13 classes. OAE has 9 `.cam` files with extra nodes (type 4) and names (2 empty files in OAE/GWX); targets outside the same-name `.dat` in OAE 8, GWX 8 files.
 
 ## Open questions
+- How the original shows a room's clickable object under the mouse (cursor, highlight, the
+  tooltip) and whether a click on an officer opens his orders: not observed.
 
 - `Focusable3DObj.Param` values and `Command` strings that are not command-table names (242 of 871).
 - Camera index meaning (0 and 4 are used without definition).

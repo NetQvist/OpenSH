@@ -29,8 +29,9 @@ pub(in crate::window) enum Mode {
 /// A mission on its way: the scenario (read on a worker thread for a menu launch), then
 /// the models (on this thread, a slice per frame).
 pub(in crate::window) enum Load {
-    /// The worker reads the mission.
-    Reading(mpsc::Receiver<Result<Loaded>>),
+    /// The worker reads the mission; `true` once the main thread has done what does not
+    /// need it (the land data, the original HUD).
+    Reading(mpsc::Receiver<Result<Loaded>>, bool),
     /// The scenario is ready (direct starts).
     Ready(Box<Loaded>),
     /// `Shell::game` loads its models.
@@ -247,6 +248,16 @@ impl Shell {
         if let Err(e) = self.renderer.set_ui(None) {
             tracing::warn!("clearing the menu layer: {e}");
         }
+        self.drop_menu_art();
+    }
+
+    /// Frees the front end's pictures and fonts (GPU and CPU) while a game runs; the menus
+    /// load what they draw again when they open (`documentation/architecture.md`, "Memory").
+    pub(in crate::window) fn drop_menu_art(&mut self) {
+        if let Some(f) = self.front.as_mut() {
+            f.ui.unload_textures();
+        }
+        self.gpu.release_all(&mut self.renderer);
     }
 
     /// New settings from the options pages: sound volumes, the display and graphics
@@ -406,6 +417,9 @@ impl Shell {
             h,
             museum.is_none().then_some([0, 0, 0]),
         )?;
+        // On the GPU now: the CPU copies go (nothing reads them again).
+        let gpu = &self.gpu;
+        front.ui.textures.release_pixels(|id| gpu.is_uploaded(id));
         let Some(run) = self.running.as_mut() else {
             return Ok(());
         };

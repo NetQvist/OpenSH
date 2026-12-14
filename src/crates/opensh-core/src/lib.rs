@@ -9,11 +9,13 @@
 //! | [`calendar`] | Gregorian dates as day counts from 1970-01-01 |
 //! | [`astro`] | Sun and moon positions from date, time and place |
 //! | [`visibility`] | Visibility at sea level from the mission's fog, precipitation and wind |
+//! | [`parallel`] | Work spread over the cores, results in a fixed order |
 
 pub mod angle;
 pub mod astro;
 pub mod calendar;
 pub mod coords;
+pub mod parallel;
 pub mod rng;
 pub mod units;
 pub mod visibility;

@@ -98,7 +98,7 @@ mod tests {
             in_view: true,
             eta: Some(12.5),
         };
-        a.tracks = vec![vec![Track::default(), t], Vec::new()];
+        a.tracks = vec![vec![Track::default(), t], Vec::new()].into();
         a.positions = vec![DVec3::ONE, DVec3::new(7.0, 0.0, 1.0)];
         let mut b = SensorState::default();
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);

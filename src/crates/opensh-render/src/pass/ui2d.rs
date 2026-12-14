@@ -79,12 +79,13 @@ struct Layer {
 }
 
 /// An interface texture: its bind group, and for an uploaded one the texture itself (to
-/// write new pixels into, [`Ui2dPass::write_texture`]).
+/// write new pixels into, [`Ui2dPass::write_texture`], or make its mips from,
+/// [`Ui2dPass::add_mips`]).
 #[derive(Debug)]
 struct UiTexture {
     group: wgpu::BindGroup,
-    /// The uploaded texture with one mip level; `None` for a rendered view or a mip chain.
-    single: Option<wgpu::Texture>,
+    /// The uploaded texture; `None` for a rendered view.
+    uploaded: Option<wgpu::Texture>,
     /// A font atlas: its glyphs get crisp text ([`Ui2dPass::set_text`]).
     text: bool,
 }
@@ -100,6 +101,7 @@ pub(crate) struct Ui2dPass {
     band_pipeline: wgpu::RenderPipeline,
     blur_pipeline: wgpu::RenderPipeline,
     sides_pipeline: wgpu::RenderPipeline,
+    mips: super::ui2d_mips::UiMips,
     textures: Slots<UiTextureKind, UiTexture>,
     /// Bound for draws of fills only.
     blank: wgpu::BindGroup,
@@ -315,6 +317,7 @@ impl Ui2dPass {
             band_pipeline,
             blur_pipeline,
             sides_pipeline,
+            mips: super::ui2d_mips::UiMips::new(device),
             textures: Slots::default(),
             blank,
             placeholder,
@@ -393,7 +396,9 @@ impl Ui2dPass {
             (w, h),
             wgpu::TextureFormat::Rgba8UnormSrgb,
             levels.len() as u32,
-            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
         );
         for (i, l) in levels.iter().enumerate() {
             queue.write_texture(
@@ -426,10 +431,9 @@ impl Ui2dPass {
                 ),
             }],
         });
-        let single = (levels.len() == 1).then_some(texture);
         Ok(self.textures.insert(UiTexture {
             group,
-            single,
+            uploaded: Some(texture),
             text: false,
         }))
     }
@@ -445,7 +449,12 @@ impl Ui2dPass {
         (width, height): (u32, u32),
         pixels: &[u8],
     ) -> bool {
-        let Some(texture) = self.textures.get(handle).and_then(|t| t.single.as_ref()) else {
+        let Some(texture) = self
+            .textures
+            .get(handle)
+            .and_then(|t| t.uploaded.as_ref())
+            .filter(|t| t.mip_level_count() == 1)
+        else {
             return false;
         };
         let size = texture.size();
@@ -486,9 +495,64 @@ impl Ui2dPass {
         });
         self.textures.insert(UiTexture {
             group,
-            single: None,
+            uploaded: None,
             text: false,
         })
+    }
+
+    /// Gives an uploaded single-level texture its full mip chain, made on the GPU from level
+    /// 0 (`ui2d_mips`): a new texture with the chain replaces it under the same handle.
+    /// `false` (nothing done) for a stale handle, a rendered view or a texture with mips.
+    pub fn add_mips(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        handle: UiTextureHandle,
+    ) -> bool {
+        let Some(t) = self.textures.get_mut(handle) else {
+            return false;
+        };
+        let Some(old) = t.uploaded.as_ref().filter(|t| t.mip_level_count() == 1) else {
+            return false;
+        };
+        let size = old.size();
+        let levels = 32 - size.width.max(size.height).leading_zeros();
+        if levels <= 1 {
+            return false;
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ui2d texture"),
+            size,
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[super::ui2d_mips::RAW_FORMAT],
+            texture_binding_view_dimension: None,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("ui2d mips"),
+        });
+        encoder.copy_texture_to_texture(old.as_image_copy(), texture.as_image_copy(), size);
+        self.mips.record(device, &mut encoder, &texture);
+        queue.submit([encoder.finish()]);
+        t.group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ui2d texture"),
+            layout: &self.texture_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(
+                    &texture.create_view(&Default::default()),
+                ),
+            }],
+        });
+        t.uploaded = Some(texture);
+        // Draws of it bind the new group.
+        self.touch();
+        true
     }
 
     /// Redraws the layer on the next recording even without a new [`Self::set`] (a

@@ -81,3 +81,60 @@ fn real_ui_gpu_matches_cpu() {
         }
     }
 }
+
+/// The pages drawn with mip chains made on the GPU when first minified (the game's way)
+/// look as with every chain uploaded from the store, at a size that magnifies the art and
+/// one that minifies it; the GPU memory each way is printed.
+#[test]
+#[ignore]
+fn real_ui_gpu_mips_on_demand() {
+    let Some(mut renderer) = common::renderer() else {
+        return;
+    };
+    for (label, vfs) in data_sets() {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        for &(stem, names) in SCREENS {
+            let pages: Vec<_> = names
+                .iter()
+                .map(|n| ui.tree.find_page(n).expect("page"))
+                .collect();
+            for (w, h) in [(1920u32, 1080u32), (1280, 720)] {
+                let mut state = UiState::default();
+                for &p in &pages {
+                    state.hide_modal_groups(&ui.tree, p);
+                }
+                let list = ui.draw(&pages, Viewport::new(w, h), &state, &Default::default());
+                let mut full = GpuUi::with_full_chains();
+                let reference = render_image(
+                    &mut renderer,
+                    &mut full,
+                    &list,
+                    &ui.textures,
+                    (w, h),
+                    [0; 3],
+                )
+                .expect("gpu render");
+                let mut lazy = GpuUi::default();
+                let image = render_image(
+                    &mut renderer,
+                    &mut lazy,
+                    &list,
+                    &ui.textures,
+                    (w, h),
+                    [0; 3],
+                )
+                .expect("gpu render");
+                let d = common::diff(&reference, &image);
+                println!(
+                    "[{label}] {stem} {w}x{h}: {d:?}; GPU {:.1} -> {:.1} MB",
+                    full.bytes() as f64 / 1e6,
+                    lazy.bytes() as f64 / 1e6
+                );
+                assert!(d.max <= 1, "[{label}] {stem} {w}x{h}: {d:?}");
+                assert!(lazy.bytes() <= full.bytes());
+                full.release_all(&mut renderer);
+                lazy.release_all(&mut renderer);
+            }
+        }
+    }
+}

@@ -267,7 +267,11 @@ has none:
   heading there (the water climbing the stem as the bow drives into a front face; none on
   a back face), × the sea's rise there above the hull's mean waterline (the sea at −L/4,
   0, L/4), `smoothstep(0, 0.4 m)`, × `smoothstep(2, 7 m/s, U)` (*guesses*), 500/s: bursts
-  come with the sea, not on a timer. Three kinds (*our choice*): 76 % streaks of droplets
+  come with the sea, not on a timer. The gate reads the sea along the stem's track every
+  0.1 m and interpolates (`wake::SeaTrack`; the slots are 1–3 cm apart, and reading the sea
+  three times per slot was most of the wash's cost): within 3 mm of the sea on metre-long
+  ripples (`the_sea_along_the_track_is_the_sea`), the gate within 1 % of reading every
+  slot. Three kinds (*our choice*): 76 % streaks of droplets
   (0.3–0.6 m wide, drawn stretched along their velocity over 0.07 s of flight, the
   droplet-streak sprite, opacity 0.95 × gate), 18 % fans of water (0.9–1.6 m wide spray
   sprites stretched over 0.12 s of flight, opacity 0.75, breaking up by 0.7 of the life)
@@ -338,7 +342,9 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
   g = 0.6) for thin spray and mist; per-group **self-shadow**: the coverage of up to 64
   puffs between each puff and the sun (and above it, for the sky) gives a transmittance
   (after "Opacity shadow maps", Kim and Neumann 2001; white spray shadows weakly, black
-  smoke strongly); **aerial perspective** per group from the CPU atmosphere model
+  smoke strongly; the sums run for eight puffs side by side, each in the same order as
+  one at a time, so the compiler vectorises them and the result is the same to the bit);
+  **aerial perspective** per group from the CPU atmosphere model
   (`sky::aerial`, same as the ocean's 8 steps). HDR emission makes bloom and the
   auto-exposure react to fire and flashes.
 - **Soft particles** (T. Lorach, "Soft Particles", NVIDIA 2007): no depth attachment; each
@@ -392,6 +398,20 @@ field (a third noise scale, the bow arms) and the trail's large patches: the vie
 at 17 kn from the quarter, 1920×1080, second frame with readback, best of four, before /
 after 3.9 / 4.7 ms (the GPU about 15 % busy with other work; within its noise, at most
 about 0.8 ms).
+
+In the game (stock, the convoy mission at 17:00 from the bridge and in a storm, 1920×1080,
+about 3,250 particles, release, CPU ms per frame, best of three runs of 1,200 frames each
+on a machine shared with other work): the hull map 1.0–1.4 → 0.02 (built on the GPU,
+`hulls-in-water.md`, "On the GPU"), the hull wash and draining decks 1.2–1.6 → 0.09
+(`SeaTrack`), the particle build and upload 0.9–1.2 → 0.45 (self-shadow in lanes,
+the draw order sorted as distance and index instead of whole particles, the ready-made
+groups and working lists kept between frames: `ParticleGroups`, `WashScratch`,
+`ParticleBuffers`); the renderer's encode stage 5.9 → 1.9 ms at the bridge and 5.0 → 1.7 ms
+in the storm, the main thread's allocations 3,100–3,250 → 2,500–2,650 a frame (the render
+stage's 1,570 → 1,040; 5.1 → 2.7 MB a frame). The frame then waits about 4 ms in the
+present for the display's 120 Hz. Pictures of the wakes, the bow from close by, a deck
+just surfaced and diving, smoke and a sinking ship in a calm sea and a storm were
+byte-identical before and after.
 
 **Screenshots**: `cargo run --release -p opensh-render --example effects_shot --
 ../tools/local/effects` writes wakes (high, low, sunset, bow, stern views, each also

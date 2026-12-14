@@ -4,8 +4,9 @@
 
 use super::*;
 use crate::batch::Batches;
-use crate::effects::particles::{ParticleBuffers, ParticleRaw, ParticleSources};
-use crate::hullwater::HullMap;
+use crate::effects::particles::{ParticleBuffers, ParticleGroups, ParticleRaw, ParticleSources};
+use crate::effects::wake::WashScratch;
+use crate::hullwater::HullField;
 use crate::shadow::Cascade;
 
 /// Per-frame working lists, kept between frames so a steady scene allocates nothing.
@@ -17,10 +18,16 @@ pub(super) struct FrameScratch {
     pub(super) batches: Batches,
     /// Particle building.
     particles: ParticleBuffers,
+    /// The frame's ready-made particle groups (gunfire, screws, launches, draining decks,
+    /// bow wash) and the bow wash's lists.
+    groups: ParticleGroups,
+    wash: WashScratch,
     /// Interior lamps as point lights.
     lamps: Vec<sinking::FireLight>,
     /// The instance buffer's contents.
     instances: Vec<InstanceRaw>,
+    /// The hull map's layout and the CPU's queries of it.
+    hull_field: HullField,
 }
 
 /// What the preparation steps of one frame share.
@@ -40,14 +47,15 @@ pub(super) struct FrameView<'a> {
 }
 
 /// What the sea effects step hands on: the damaged ships' and screws' derived effects
-/// and the hull map, which the particles step reads.
+/// and whether there is a hull map (`FrameScratch::hull_field`), which the particles step
+/// reads.
 #[derive(Debug, Default)]
 pub(super) struct SeaEffects {
     /// Wakes packed into the ocean's uniforms.
     pub wakes: u32,
     pub ships: sinking::Derived,
     pub screws: screws::Derived,
-    pub hull_map: Option<HullMap>,
+    pub hull_map: bool,
 }
 
 impl Renderer {
@@ -122,8 +130,14 @@ impl Renderer {
     }
 
     /// Wakes, damaged ships' and screws' sea patches into the ocean's uniforms, and the
-    /// height and foam map round the nearest hull in the water.
-    pub(super) fn prepare_sea_effects(&mut self, v: &FrameView<'_>) -> SeaEffects {
+    /// height and foam map round the nearest hull in the water (laid out here, built by a
+    /// compute pass recorded into `encoder`).
+    pub(super) fn prepare_sea_effects(
+        &mut self,
+        v: &FrameView<'_>,
+        scratch: &mut FrameScratch,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> SeaEffects {
         let camera = v.camera;
         let fx = v.fx;
         let queue = &self.ctx.queue;
@@ -179,13 +193,16 @@ impl Renderer {
         self.ocean
             .write_wakes(queue, &wake_uniforms, wakes + patches);
         // Hulls in the water: the height and foam map round the nearest hull.
+        let field = &mut scratch.hull_field;
         let hull_map = if v.ocean && fx.wakes && !self.hull_water.is_empty() {
-            hullwater::build_map(&self.hull_water, camera.position)
+            field.update(&self.hull_water, camera.position)
         } else {
-            None
+            field.clear();
+            false
         };
         self.ocean
-            .write_hull_map(queue, hull_map.as_ref(), camera.position);
+            .write_hull_map(queue, hull_map.then_some(&field.layout), camera.position);
+        self.ocean.record_hull_map(encoder);
         SeaEffects {
             wakes,
             ships,
@@ -204,7 +221,7 @@ impl Renderer {
     ) {
         let camera = v.camera;
         let fx = v.fx;
-        let mut combat = if fx.particles && !self.combat.is_empty() {
+        let combat = if fx.particles && !self.combat.is_empty() {
             let view = combat::View {
                 camera: camera.position,
                 per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height as f32,
@@ -213,40 +230,44 @@ impl Renderer {
         } else {
             combat::Derived::default()
         };
+        let groups = &mut scratch.groups;
+        groups.clear();
         if fx.particles {
-            combat.groups.append(&mut sea.screws.groups);
+            groups.extend_from(&combat.groups);
+            groups.extend_from(&sea.screws.groups);
             if !v.indoor && !self.launches.is_empty() {
                 let density = fx.particle_density;
-                combat
-                    .groups
-                    .extend(launch::particles(&self.launches, density));
+                groups.extend_from(&launch::particles(&self.launches, density));
             }
         }
         // The sea surface with the hull map's heave, for water pouring and heaping.
         let ocean = &self.ocean;
         let level = ocean.sea_level().unwrap_or(0.0);
-        let map = sea.hull_map.as_ref();
+        let map = sea.hull_map.then_some(&scratch.hull_field);
         let sea_surface = move |x: f32, z: f32| {
             ocean.surface_height(x, z).unwrap_or(level) + map.map_or(0.0, |m| m.height(x, z))
         };
         // Water pouring off the decks of hulls that have just surfaced.
         if v.ocean && fx.wakes && fx.particles && !self.hull_water.is_empty() {
-            combat.groups.extend(hullwater::drain(
+            hullwater::drain(
                 &self.hull_water,
                 fx.particle_density,
                 camera.position,
                 &sea_surface,
-            ));
+                groups,
+            );
         }
         // White water heaped along surface hulls and spray at their stems ("Wakes").
         if v.ocean && fx.wakes && fx.particles && !v.indoor && !self.effects.wakes.is_empty() {
-            combat.groups.extend(wake::wash(
+            wake::wash(
                 &self.effects.wakes,
                 self.effects.time,
                 fx.particle_density,
                 camera.position,
                 &sea_surface,
-            ));
+                groups,
+                &mut scratch.wash,
+            );
         }
         let lights = &mut sea.ships.lights;
         if !combat.lights.is_empty() {
@@ -272,7 +293,7 @@ impl Renderer {
                     time,
                     ship_smoke: &sea.ships.smoke,
                     ships: &sea.ships.particles,
-                    extra: &combat.groups,
+                    extra: scratch.groups.as_slice(),
                     density: fx.particle_density,
                     camera: camera.position,
                     lighting: v.lighting,

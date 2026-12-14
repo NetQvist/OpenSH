@@ -26,6 +26,7 @@ use crate::data::{self, DataError, UnitCatalog};
 use crate::physics::{KNOT, Propulsion, ShipParams, SubmarineParams};
 use crate::sea;
 use crate::sensors::daylight::SkyClock;
+use crate::sensors::library::Equipment;
 use crate::state::{Body, ClassId, ClassParams, Side, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{TICKS_PER_SECOND, Tick};
 use crate::weapons::{self, SubmarineFit};
@@ -172,9 +173,10 @@ pub fn load_mission_with(
     })?;
     let file = mis::parse(&bytes).map_err(|e| MissionError::Invalid(format!("{path}: {e}")))?;
     let year = file.header.year;
-    // The combat libraries (guns, aircraft; kept by the catalogue) read on another thread
-    // while the units are built: they do not depend on the units.
-    let mut scenario = std::thread::scope(|s| {
+    // The combat libraries (guns, aircraft; kept by the catalogue) and the sensors'
+    // equipment tables and electronics library read on two other threads while the units
+    // are built: they do not depend on the units.
+    let (mut scenario, equipment) = std::thread::scope(|s| {
         let prefetch = std::thread::Builder::new()
             .name("combat libraries".into())
             .spawn_scoped(s, || {
@@ -183,12 +185,18 @@ pub fn load_mission_with(
         if let Err(e) = prefetch {
             tracing::debug!("combat libraries read in turn: {e}");
         }
-        build_scenario(
+        let equipment = std::thread::Builder::new()
+            .name("electronics".into())
+            .spawn_scoped(s, || Equipment::read(vfs))
+            .inspect_err(|e| tracing::debug!("electronics read in turn: {e}"))
+            .ok();
+        let scenario = build_scenario(
             &file,
             seed,
             |name| catalog.load(vfs, name),
             |name| submarine_fit(vfs, name, year),
-        )
+        );
+        (scenario, equipment.and_then(|h| h.join().ok()))
     });
     scenario.state.sea.set_config(sea::WaveConfig::load(vfs));
     localise_clock(&mut scenario);
@@ -214,7 +222,8 @@ pub fn load_mission_with(
     let (guns, air) = catalog.combat_libraries(vfs);
     scenario.state.guns.library = Some(guns);
     scenario.state.air.library = Some(air);
-    finish_scenario(vfs, &mut scenario.state, date, crew_rating);
+    let equipment = equipment.unwrap_or_else(|| Equipment::read(vfs));
+    finish_scenario_with(vfs, &mut scenario.state, date, crew_rating, equipment);
     crate::hazards::add_mission_fields(&mut scenario.state, &bytes, i64::from(date));
     let r = &scenario.report;
     tracing::info!(
@@ -312,6 +321,17 @@ pub fn class_cfg_number(vfs: &Vfs, catalog: &UnitCatalog, class: &str, key: &str
 /// player's crew for `crew_rating` (`crew::load_player_crew`; a boat whose roster does
 /// not load sails without a crew, with a warning).
 pub fn finish_scenario(vfs: &Vfs, state: &mut SimState, date: u32, crew_rating: i64) {
+    finish_scenario_with(vfs, state, date, crew_rating, Equipment::read(vfs));
+}
+
+/// [`finish_scenario`] with the sensors' equipment tables and library read already.
+pub fn finish_scenario_with(
+    vfs: &Vfs,
+    state: &mut SimState,
+    date: u32,
+    crew_rating: i64,
+    equipment: Equipment,
+) {
     let settings = crate::realism::RealismSettings::load(vfs).unwrap_or_else(|e| {
         tracing::debug!(error = %e, "realism settings not loaded; stock presets");
         crate::realism::RealismSettings::default()
@@ -319,7 +339,7 @@ pub fn finish_scenario(vfs: &Vfs, state: &mut SimState, date: u32, crew_rating: 
     state.set_realism(settings.preset(crate::realism::Preset::Normal));
     crate::guns::equip(vfs, state, date);
     crate::asw::equip(vfs, state, date);
-    crate::sensors::library::equip(vfs, state, date);
+    crate::sensors::library::equip_with(vfs, state, date, equipment);
     crate::air::equip(vfs, state, date);
     crate::fire::equip(vfs, state);
     crate::damage::keel::equip(vfs, state);

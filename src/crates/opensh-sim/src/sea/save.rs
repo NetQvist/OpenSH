@@ -20,8 +20,12 @@ fn save_state(st: &SeaState, s: &mut DocSection, key: &str) {
     st.wind.speed.save(s, &k("wind_speed"));
     st.wind.direction.save(s, &k("wind_direction"));
     match st.wind.fetch {
-        Fetch::FullyDeveloped => Option::<f64>::None.save(s, &k("fetch")),
+        Fetch::FullyDeveloped | Fetch::Observed => Option::<f64>::None.save(s, &k("fetch")),
         Fetch::Limited { metres } => Some(metres).save(s, &k("fetch")),
+    }
+    // Absent in older saves (a fully developed sea).
+    if st.wind.fetch == Fetch::Observed {
+        true.save(s, &k("observed"));
     }
     match &st.swell {
         None => {
@@ -46,6 +50,10 @@ fn load_state(s: &DocSection, key: &str) -> Result<SeaState, SaveError> {
     direction.load(s, &k("wind_direction"))?;
     let mut fetch: Option<f64> = None;
     fetch.load(s, &k("fetch"))?;
+    let mut observed = false;
+    if s.get(&k("observed")).is_some() {
+        observed.load(s, &k("observed"))?;
+    }
     let swell = if opensh_save::persist::raw(s, &k("swell"))?.is_empty() {
         None
     } else {
@@ -62,7 +70,11 @@ fn load_state(s: &DocSection, key: &str) -> Result<SeaState, SaveError> {
         wind: WindSea {
             speed,
             direction,
-            fetch: fetch.map_or(Fetch::FullyDeveloped, |metres| Fetch::Limited { metres }),
+            fetch: match fetch {
+                Some(metres) => Fetch::Limited { metres },
+                None if observed => Fetch::Observed,
+                None => Fetch::FullyDeveloped,
+            },
         },
         swell,
     })
@@ -107,7 +119,7 @@ mod tests {
 
     #[test]
     fn sea_round_trip_and_rebuild() {
-        let mut state = SeaState::wind(9.0, DVec2::new(0.6, 0.8));
+        let mut state = SeaState::observed(9.0, DVec2::new(0.6, 0.8));
         state.swell = Some(Swell::new(1.5, 11.0, DVec2::Y));
         let a = Sea::new(
             state,

@@ -18,7 +18,7 @@ use glam::{DVec2, Vec2, Vec3};
 
 use std::f32::consts::TAU;
 
-use super::particles::{Particle, emitted, smoothstep};
+use super::particles::{Particle, ParticleGroups, emitted, smoothstep};
 use super::sprites::SpriteLayer;
 use super::{OwnedWake, WakeKind, WakeStrip, hash_triple, heading_forward, rand3};
 use crate::sinking::{MAX_PATCHES, Patch};
@@ -685,40 +685,81 @@ const MAX_WASH_HULLS: usize = 8;
 /// there at 1080 lines.
 const WASH_RANGE: f32 = 1500.0;
 
-/// The spray at the stems of the surface hulls under way as particle groups, one per hull
-/// (the nearest [`MAX_WASH_HULLS`] within [`WASH_RANGE`]; see [`hull_wash`]).
+/// The working lists of [`wash`], kept between frames.
+#[derive(Debug, Default)]
+pub(crate) struct WashScratch {
+    /// Hulls under way in range: index, distance.
+    near: Vec<(usize, f32)>,
+    /// The sea along a stem's track ([`bow_bursts`]).
+    track: SeaTrack,
+}
+
+/// The spray at the stems of the surface hulls under way as particle groups added to `out`,
+/// one per hull (the nearest [`MAX_WASH_HULLS`] within [`WASH_RANGE`]; see [`hull_wash`]).
 pub(crate) fn wash(
     wakes: &[OwnedWake],
     time: f64,
     density: f32,
     camera: Vec3,
     surface: &dyn Fn(f32, f32) -> f32,
-) -> Vec<Vec<Particle>> {
-    let mut near: Vec<(usize, &OwnedWake, f32)> = wakes
-        .iter()
-        .enumerate()
-        .filter(|(_, w)| matches!(w.kind, WakeKind::Hull) && w.speed > 1.0)
-        .map(|(i, w)| {
-            let d = Vec2::new(w.position.x - camera.x, w.position.z - camera.z).length();
-            // Distance to the nearest point of the hull, roughly.
-            (
-                i,
-                w,
-                (d - 0.5 * w.length).max(0.0).hypot(camera.y - w.position.y),
-            )
-        })
-        .filter(|(_, _, d)| *d < WASH_RANGE)
-        .collect();
-    near.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
+    out: &mut ParticleGroups,
+    scratch: &mut WashScratch,
+) {
+    let near = &mut scratch.near;
+    near.clear();
+    near.extend(
+        wakes
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| matches!(w.kind, WakeKind::Hull) && w.speed > 1.0)
+            .map(|(i, w)| {
+                let d = Vec2::new(w.position.x - camera.x, w.position.z - camera.z).length();
+                // Distance to the nearest point of the hull, roughly.
+                (
+                    i,
+                    (d - 0.5 * w.length).max(0.0).hypot(camera.y - w.position.y),
+                )
+            })
+            .filter(|(_, d)| *d < WASH_RANGE),
+    );
+    near.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
     near.truncate(MAX_WASH_HULLS);
-    near.into_iter()
-        .map(|(i, w, _)| {
-            let mut group = Vec::new();
-            hull_wash(w, i as u32, time, density, surface, &mut group, None);
-            group
-        })
-        .filter(|g| !g.is_empty())
-        .collect()
+    for &(i, _) in near.iter() {
+        let group = out.start();
+        hull_wash(
+            &wakes[i],
+            i as u32,
+            time,
+            density,
+            surface,
+            group,
+            &mut scratch.track,
+            None,
+        );
+        out.finish();
+    }
+}
+
+/// [`wash`] into groups of its own (tests).
+#[cfg(test)]
+fn wash_groups(
+    wakes: &[OwnedWake],
+    time: f64,
+    density: f32,
+    camera: Vec3,
+    surface: &dyn Fn(f32, f32) -> f32,
+) -> Vec<Vec<Particle>> {
+    let mut out = ParticleGroups::default();
+    wash(
+        wakes,
+        time,
+        density,
+        camera,
+        surface,
+        &mut out,
+        &mut WashScratch::default(),
+    );
+    out.as_slice().to_vec()
 }
 
 /// Waterline half breadth `x` metres behind the stem (as the ocean shader's side wash).
@@ -734,6 +775,7 @@ fn half_breadth(w: &OwnedWake, x: f32) -> f32 {
 /// `1.2 U²/2g`, at most half the beam) and the bow bursts when the stem meets a crest. The
 /// white water along the hull is the sea's own foam and the raised water of the hull map,
 /// laid on the surface, not particles. Stateless (emission slots).
+#[allow(clippy::too_many_arguments)]
 fn hull_wash(
     w: &OwnedWake,
     index: u32,
@@ -741,6 +783,7 @@ fn hull_wash(
     density: f32,
     surface: &dyn Fn(f32, f32) -> f32,
     out: &mut Vec<Particle>,
+    track: &mut SeaTrack,
     mut keys: Option<&mut Vec<u64>>,
 ) {
     // Each puff's identity (kind, slot), for following it from frame to frame (tests).
@@ -798,7 +841,7 @@ fn hull_wash(
         p.rotation = TAU * r(5);
         emit(5 << 32 | u64::from(k), p);
     }
-    bow_bursts(w, seed, time, rate, strength, surface, &mut emit);
+    bow_bursts(w, seed, time, rate, strength, surface, track, &mut emit);
 }
 
 /// Seconds a bow burst's droplets live at most (the data's bow spray generators: `Life`
@@ -816,6 +859,52 @@ const BURST_SLAM: (f32, f32) = (0.25, 1.2);
 /// particles (`Size` 0.2–0.3 m, rates 500–2000 a second, white, opaque early in life).
 const BURST_FANS: f32 = 0.18;
 const BURST_VEIL: f32 = 0.06;
+/// Spacing (m) of the sea's heights read along the stem's track for the bursts' gate,
+/// linearly interpolated in between ([`SeaTrack`]): the slots are a centimetre or two apart
+/// along the track, and the sea's finest waves bend it over decimetres (interpolating over
+/// 0.1 m moves the gate by well under 1 %, and reads the sea 10–20 times less often).
+const TRACK_STEP: f32 = 0.1;
+/// Half the base (m) of the sea's slope ahead of the stem in the bursts' gate.
+const SLOPE_BASE: f32 = 1.5;
+
+/// The sea's height along a line (a stem's track), read every `step` metres and linearly
+/// interpolated in between; kept between frames.
+#[derive(Debug, Default)]
+pub(crate) struct SeaTrack {
+    heights: Vec<f32>,
+    /// Distance behind the start of the first height, and the spacing (m).
+    from: f32,
+    step: f32,
+}
+
+impl SeaTrack {
+    /// Reads `surface` along `start − dir · d` for `d` from `from` to at least `to`.
+    fn fill(
+        &mut self,
+        surface: &dyn Fn(f32, f32) -> f32,
+        start: Vec2,
+        dir: Vec2,
+        (from, to): (f32, f32),
+        step: f32,
+    ) {
+        let points = ((to - from) / step).ceil() as usize + 2;
+        self.from = from;
+        self.step = step;
+        self.heights.clear();
+        self.heights.extend((0..points).map(|n| {
+            let p = start - dir * (n as f32 * step + from);
+            surface(p.x, p.y)
+        }));
+    }
+
+    /// The height `d` m along the line (clamped to the part read).
+    fn at(&self, d: f32) -> f32 {
+        let h = &self.heights;
+        let u = ((d - self.from) / self.step).clamp(0.0, (h.len() - 1) as f32);
+        let n = (u.floor() as usize).min(h.len() - 2);
+        h[n] + (h[n + 1] - h[n]) * (u - n as f32)
+    }
+}
 
 /// Bursts of spray at the stem as the bow slams into a wave crest (observed: the owner,
 /// 2026-12-13, screenshots at flank in a light to moderate sea: white spray thrown up
@@ -833,6 +922,7 @@ const BURST_VEIL: f32 = 0.06;
 /// little in its life): the water climbing the stem (`U ×` the slope of the sea ahead of
 /// it) and the sea's rise there above the hull's mean waterline, so bursts come with the
 /// sea, not on a timer, and never pop.
+#[allow(clippy::too_many_arguments)]
 fn bow_bursts(
     w: &OwnedWake,
     seed: u32,
@@ -840,6 +930,7 @@ fn bow_bursts(
     rate: f32,
     strength: f32,
     surface: &dyn Fn(f32, f32) -> f32,
+    track: &mut SeaTrack,
     emit: &mut dyn FnMut(u64, Particle),
 ) {
     let v = w.speed;
@@ -865,15 +956,23 @@ fn bow_bursts(
     let (interval, count) = (0.002 / rate, (BURST_LIFE * rate / 0.002).ceil() as u32 + 1);
     let width = w.beam.min(9.0);
     let scale = (width / 6.0).clamp(0.6, 1.5);
+    // The sea along the stem's track, from the slope's base ahead of the stem to behind
+    // where the oldest particle was thrown.
+    track.fill(
+        surface,
+        bow,
+        fwd,
+        (-SLOPE_BASE, v * BURST_LIFE + SLOPE_BASE),
+        TRACK_STEP,
+    );
     for (k, a) in emitted(time, interval, BURST_LIFE, count) {
         let r = |j| rand3(seed ^ 0x6275_7273, k, j);
         // Where the stem was when this particle was thrown.
         let thrown = bow - fwd * (v * a);
-        let here = surface(thrown.x, thrown.y);
+        let here = track.at(v * a);
         let rise = here - mean;
-        let ahead = thrown + fwd * 1.5;
-        let behind = thrown - fwd * 1.5;
-        let slope = (surface(ahead.x, ahead.y) - surface(behind.x, behind.y)) / 3.0;
+        let slope =
+            (track.at(v * a - SLOPE_BASE) - track.at(v * a + SLOPE_BASE)) / (2.0 * SLOPE_BASE);
         let slam = smoothstep(BURST_SLAM.0, BURST_SLAM.1, v * slope);
         let gate = slam * smoothstep(BURST_RISE.0, BURST_RISE.1, rise) * drive;
         if gate <= 0.01 {
@@ -1116,7 +1215,7 @@ mod tests {
     fn wash_rises_with_speed_and_is_stable() {
         let flat = |_: f32, _: f32| 0.0;
         let top = |speed: f32| {
-            let g = wash(&[hull(speed)], 100.0, 1.0, Vec3::ZERO, &flat);
+            let g = wash_groups(&[hull(speed)], 100.0, 1.0, Vec3::ZERO, &flat);
             g.iter()
                 .flatten()
                 .filter(|p| p.opacity > 0.05)
@@ -1130,9 +1229,9 @@ mod tests {
             top(5.7),
             top(7.7)
         );
-        assert!(wash(&[hull(0.5)], 100.0, 1.0, Vec3::ZERO, &flat).is_empty());
-        let a = wash(&[hull(6.0)], 50.0, 1.0, Vec3::ZERO, &flat);
-        let b = wash(&[hull(6.0)], 50.0, 1.0, Vec3::ZERO, &flat);
+        assert!(wash_groups(&[hull(0.5)], 100.0, 1.0, Vec3::ZERO, &flat).is_empty());
+        let a = wash_groups(&[hull(6.0)], 50.0, 1.0, Vec3::ZERO, &flat);
+        let b = wash_groups(&[hull(6.0)], 50.0, 1.0, Vec3::ZERO, &flat);
         assert_eq!(a.len(), 1);
         assert!(
             a[0].iter()
@@ -1525,7 +1624,17 @@ mod tests {
         let bow = Vec2::new(w.position.x, w.position.z) + fwd * (0.5 * w.length);
         let bursts = |surface: &dyn Fn(f32, f32) -> f32| {
             let (mut ps, mut keys) = (Vec::new(), Vec::new());
-            hull_wash(&w, 0, 100.0, 1.0, surface, &mut ps, Some(&mut keys));
+            let mut track = SeaTrack::default();
+            hull_wash(
+                &w,
+                0,
+                100.0,
+                1.0,
+                surface,
+                &mut ps,
+                &mut track,
+                Some(&mut keys),
+            );
             keys.iter()
                 .zip(&ps)
                 .filter(|(k, _)| **k >> 32 == 6)
@@ -1566,5 +1675,26 @@ mod tests {
             (1.0 - d / 15.0).max(0.0)
         };
         assert!(bursts(&behind).len() < ps.len() / 10);
+    }
+
+    #[test]
+    fn the_sea_along_the_track_is_the_sea() {
+        // A sea with metre-long ripples on longer waves: the interpolated track stays
+        // within a few millimetres of the surface it was read from.
+        let sea = |x: f32, z: f32| {
+            0.8 * (0.21 * x + 0.13 * z).sin()
+                + 0.3 * (0.9 * x - 0.7 * z + 1.0).sin()
+                + 0.05 * (6.3 * x + 2.3 * z).sin()
+        };
+        let (start, dir) = (Vec2::new(12.0, -40.0), heading_forward(0.7));
+        let mut track = SeaTrack::default();
+        track.fill(&sea, start, dir, (-SLOPE_BASE, 20.0), TRACK_STEP);
+        let mut worst = 0.0f32;
+        for k in 0..2000 {
+            let d = -SLOPE_BASE + k as f32 * 0.0107;
+            let p = start - dir * d;
+            worst = worst.max((track.at(d) - sea(p.x, p.y)).abs());
+        }
+        assert!(worst < 0.005, "{worst} m");
     }
 }

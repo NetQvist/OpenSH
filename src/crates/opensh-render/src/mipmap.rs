@@ -84,6 +84,13 @@ static SRGB: LazyLock<SrgbTables> = LazyLock::new(|| {
     }
 });
 
+/// The sRGB tables the GPU's interface mips use (`pass::ui2d_mips`): the linear value of
+/// each code, and for each code k < 255 the least linear value that encodes above k.
+pub(crate) fn srgb_tables() -> (&'static [f32; 256], &'static [f32; 255]) {
+    let t = &*SRGB;
+    (&t.decode, &t.up)
+}
+
 /// [`linear_to_srgb`] by table: the same code for every input, about four times faster.
 fn linear_to_srgb_fast(v: f32) -> u8 {
     // NaN too, which the formula turns into 0.

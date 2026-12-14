@@ -31,6 +31,7 @@ mod real_propellers;
 mod real_recognition;
 mod real_refit;
 mod real_repair;
+mod real_room_pick;
 mod real_saves;
 mod real_seabed;
 mod real_speech;

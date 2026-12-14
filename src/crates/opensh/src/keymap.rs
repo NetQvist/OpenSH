@@ -126,6 +126,18 @@ pub fn implemented(name: &str) -> bool {
         || op(name).is_some()
 }
 
+/// What command `name` (any case) does given without a key (a click on a room's object
+/// that carries it, `crate::room_pick`): the handler's chord, orders or a game operation.
+pub fn command_resolved(name: &str) -> Option<Resolved> {
+    let name = name.trim().to_ascii_lowercase();
+    Some(match (canonical(&name), orders(&name), op(&name)) {
+        (Some(k), _, _) => Resolved::Key(k),
+        (None, Some(o), _) => Resolved::Orders(o),
+        (None, None, Some(o)) => Resolved::Op(o),
+        _ => return None,
+    })
+}
+
 /// What a chord does after the table.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Resolved {
@@ -838,11 +850,8 @@ impl KeyMap {
                     .extend(c.keys.iter().map(|&b| (axis, sign, fast, b)));
                 continue;
             }
-            let resolved = match (canonical(&name), orders(&name), op(&name)) {
-                (Some(k), _, _) => Resolved::Key(k),
-                (None, Some(o), _) => Resolved::Orders(o),
-                (None, None, Some(o)) => Resolved::Op(o),
-                _ => continue,
+            let Some(resolved) = command_resolved(&name) else {
+                continue;
             };
             if let Resolved::Key(k) = resolved
                 && !c.keys.iter().any(|b| b.chord == k && b.mouse.is_none())

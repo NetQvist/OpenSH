@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use anyhow::{Result, anyhow};
 use glam::Mat4;
-use opensh_app::sinking::{DataSprite, data_sprites, debris_models};
+use opensh_app::sinking::{DataSprite, data_sprites, debris_kinds};
 use opensh_assets::unit::EquipmentEntry;
 use opensh_assets::{AssetCache, UnitOptions};
 use opensh_render::SceneUpload;
@@ -115,20 +115,24 @@ impl Loader {
 /// prepares its upload.
 pub(super) fn run(vfs: &Vfs, cache: &mut AssetCache, options: &UnitOptions, job: Job) -> Done {
     match job {
-        Job::Debris => Done::Debris {
-            scenes: debris_models(vfs, cache)
-                .iter()
-                .filter_map(|d| {
-                    let mut importer = SceneImporter::new();
-                    importer.add_model(d, Mat4::IDENTITY);
-                    SceneUpload::prepare(importer.finish())
-                        .inspect_err(|e| tracing::warn!("debris: {e}"))
-                        .ok()
-                })
-                .collect(),
-            sprites: data_sprites(vfs, cache),
-            men: crate::hazards::DebrisMen::load(vfs, cache),
-        },
+        Job::Debris => {
+            let kinds = debris_kinds(vfs, cache, &crate::hazards::SWIMMER_NODES);
+            Done::Debris {
+                scenes: kinds
+                    .models
+                    .iter()
+                    .filter_map(|d| {
+                        let mut importer = SceneImporter::new();
+                        importer.add_model(d, Mat4::IDENTITY);
+                        SceneUpload::prepare(importer.finish())
+                            .inspect_err(|e| tracing::warn!("debris: {e}"))
+                            .ok()
+                    })
+                    .collect(),
+                sprites: data_sprites(vfs, cache),
+                men: crate::hazards::DebrisMen::with_links(vfs, cache, kinds.swimmers),
+            }
+        }
         job => {
             let (slot, label, built) = build(vfs, cache, options, job);
             Done::Model {

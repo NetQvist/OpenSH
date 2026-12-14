@@ -14,6 +14,8 @@
 //!   patterns.
 //! - the room's [`FreeCamera`] (how the free camera moves) and, built on demand, a
 //!   [`RoomCollider`] that keeps a moving eye inside the room.
+//! - [`Clickable`]s: the room's clickable objects (`.cam` `Focusable3DObj`) with their
+//!   bounds, pick meshes included.
 //!
 //! [`InteriorPose`] turns a state and the hull's attitude into node transforms each frame.
 
@@ -30,7 +32,7 @@ mod collide;
 pub use collide::RoomCollider;
 
 use crate::anim::Pose;
-use crate::model::{AlphaMode, AssetCache, Model, ModelBuilder, srgb_to_linear};
+use crate::model::{AlphaMode, AssetCache, Focusable, Model, ModelBuilder, srgb_to_linear};
 use crate::{AssetError, frame};
 
 /// The main view of each room, by camera index: the command room looking forward (3; the
@@ -495,6 +497,19 @@ pub struct RoomFog {
     pub color: Vec3,
 }
 
+/// A clickable object of a room (`.cam` `Focusable3DObj`, `notes/formats/cam.md`): what it
+/// does and where it is, room space at rest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clickable {
+    /// The data's object: its node, command, tooltip and the cameras it is active in.
+    pub focusable: Focusable,
+    /// Bounds of the node's geometry, its invisible pick meshes included (`pick_…`, not
+    /// drawn); `None` for a mesh-less node (the officers' crew sockets).
+    pub bounds: Option<(Vec3, Vec3)>,
+    /// The node's origin.
+    pub position: Vec3,
+}
+
 /// A loaded room.
 #[derive(Debug, Clone)]
 pub struct Interior {
@@ -529,6 +544,8 @@ pub struct Interior {
     /// The room's free camera from the library ([`Room::free_camera_index`]), if the
     /// library has it with its `FreeMove`.
     pub free_camera: Option<FreeCamera>,
+    /// Clickable objects (`.cam` `Focusable3DObj`), in `.cam` order.
+    pub clickables: Vec<Clickable>,
 }
 
 impl Interior {
@@ -542,7 +559,11 @@ impl Interior {
         let dat = room_path(boat, room, "dat");
         let scene = cache.scene(vfs, &dat)?;
         let mut builder = ModelBuilder::new(vfs, cache);
+        // The room's many large textures read and decoded on all cores first (most of the
+        // room's load time on one thread); the build then finds them decoded.
+        let prefetched = builder.prefetch_textures(&dat)?;
         builder.add_file(&dat, Mat4::IDENTITY)?;
+        drop(prefetched);
         let index: HashMap<ObjectId, usize> = scene
             .nodes
             .iter()
@@ -659,6 +680,7 @@ impl Interior {
         let library = CameraLibrary::load(vfs, builder.cache());
         let mut eyes = Vec::new();
         let mut hidden = Vec::new();
+        let mut focusables = Vec::new();
         if let Some(cam) = optional_scene(vfs, builder.cache(), &room_path(boat, room, "cam")) {
             for c in &cam.controllers {
                 let Some(node) = node_of(c.target) else {
@@ -675,12 +697,32 @@ impl Interior {
                         let cams = int_list(t.get("CamerasList"));
                         hidden.push((node, cams));
                     }
+                    "Focusable3DObj" => focusables.push(Focusable {
+                        node,
+                        command: t
+                            .get("Command")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_string(),
+                        tooltip: t.get("Tooltip").and_then(Value::as_i32).unwrap_or(0),
+                        cameras: int_list(t.get("CamerasList")),
+                    }),
                     _ => {}
                 }
             }
         }
 
         let mut model = builder.finish();
+        // Before the pick meshes go: they are what the clicks hit.
+        let mut clickables: Vec<Clickable> = focusables
+            .into_iter()
+            .map(|f| Clickable {
+                bounds: model.subtree_bounds(f.node),
+                position: world[f.node].w_axis.truncate(),
+                focusable: f,
+            })
+            .collect();
         model.parts.retain(|p| !is_helper(&p.name));
         let billboards: Vec<usize> = model
             .parts
@@ -707,6 +749,13 @@ impl Interior {
         for l in &mut lamps {
             l.position -= origin;
         }
+        for c in &mut clickables {
+            c.position -= origin;
+            if let Some((lo, hi)) = &mut c.bounds {
+                *lo -= origin;
+                *hi -= origin;
+            }
+        }
         let free_camera = library.free_camera(room.free_camera_index());
         Ok(Interior {
             boat: boat.to_string(),
@@ -723,6 +772,7 @@ impl Interior {
             fog,
             flicker,
             hidden,
+            clickables,
         })
     }
 
@@ -1428,6 +1478,7 @@ mod tests {
             flicker: Vec::new(),
             hidden: Vec::new(),
             free_camera: None,
+            clickables: Vec::new(),
         }
     }
 

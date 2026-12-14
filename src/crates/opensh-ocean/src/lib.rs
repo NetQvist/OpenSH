@@ -26,7 +26,9 @@ pub mod surface;
 mod trig;
 
 pub use field::{CascadeConfig, CascadeGrids, FieldGrids, OceanError, OceanParams, WaveField};
-pub use spectrum::{DirectionalSpectrum, Fetch, SeaState, Swell, WindSea};
+pub use spectrum::{
+    DirectionalSpectrum, Fetch, SeaState, Swell, WindSea, observed_hs, observed_peak_wavelength,
+};
 pub use surface::{SamplerBudget, SurfaceAt, SurfaceSample, SurfaceSampler};
 
 #[cfg(test)]

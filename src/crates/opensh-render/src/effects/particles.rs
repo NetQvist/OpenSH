@@ -878,46 +878,139 @@ fn ship_particles(
     }
 }
 
+/// The puffs of a group that shade the others ([`group_light`]), one list per field.
+#[derive(Debug, Default)]
+pub(crate) struct Occluders {
+    index: Vec<usize>,
+    x: Vec<f32>,
+    y: Vec<f32>,
+    z: Vec<f32>,
+    radius2: Vec<f32>,
+    coverage: Vec<f32>,
+}
+
+/// Puffs lit together in [`group_light`] (independent sums side by side, which the
+/// compiler turns into vector instructions; each sum adds its terms in the same order as
+/// one puff at a time, so the result is the same to the bit).
+const LANES: usize = 8;
+
 /// Self-shadowing inside one group: summed coverage of the puffs between each puff and
-/// the sun, and above it (sky), turned into transmittances.
-fn group_light(group: &[Particle], sun: Vec3) -> Vec<(f32, f32)> {
+/// the sun, and above it (sky), turned into transmittances, one `(sun, sky)` per puff
+/// passed to `out` in order.
+fn group_light(group: &[Particle], sun: Vec3, occ: &mut Occluders, mut out: impl FnMut(f32, f32)) {
     // Occluders: large groups use every k-th puff with k times the weight (fixed order,
     // deterministic), so the cost stays O(n · 64).
     let stride = group.len().div_ceil(MAX_OCCLUDERS).max(1);
-    let occluders: Vec<(usize, Vec3, f32, f32)> = group
-        .iter()
-        .enumerate()
-        .step_by(stride)
-        .map(|(j, q)| {
-            let coverage = q.opacity * q.occlusion * q.extinction * stride as f32;
-            (j, q.pos, (0.5 * q.size).powi(2), coverage)
-        })
-        .filter(|o| o.3 > 0.0)
-        .collect();
-    group
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let (mut od_sun, mut od_up) = (0.0, 0.0);
-            for &(j, pos, r2, coverage) in &occluders {
-                if i == j {
-                    continue;
-                }
-                let v = pos - p.pos;
-                let len2 = v.length_squared();
-                for (dir, od) in [(sun, &mut od_sun), (Vec3::Y, &mut od_up)] {
-                    let along = v.dot(dir);
-                    if along > 0.0 {
-                        let perp2 = (len2 - along * along).max(0.0);
-                        if perp2 < r2 {
-                            *od += coverage * (1.0 - perp2 / r2);
-                        }
-                    }
-                }
+    let Occluders {
+        index,
+        x,
+        y,
+        z,
+        radius2,
+        coverage,
+    } = occ;
+    for v in [&mut *x, &mut *y, &mut *z, &mut *radius2, &mut *coverage] {
+        v.clear();
+    }
+    index.clear();
+    for (j, q) in group.iter().enumerate().step_by(stride) {
+        let c = q.opacity * q.occlusion * q.extinction * stride as f32;
+        if c > 0.0 {
+            index.push(j);
+            x.push(q.pos.x);
+            y.push(q.pos.y);
+            z.push(q.pos.z);
+            radius2.push((0.5 * q.size).powi(2));
+            coverage.push(c);
+        }
+    }
+    for (first, chunk) in group.chunks(LANES).enumerate() {
+        let first = first * LANES;
+        let lane = |f: fn(&Particle) -> f32| {
+            std::array::from_fn::<f32, LANES, _>(|l| chunk.get(l).map_or(0.0, f))
+        };
+        let (px, py, pz) = (lane(|p| p.pos.x), lane(|p| p.pos.y), lane(|p| p.pos.z));
+        let (mut od_sun, mut od_up) = ([0.0f32; LANES], [0.0f32; LANES]);
+        for o in 0..index.len() {
+            let (ox, oy, oz, r2, c) = (x[o], y[o], z[o], radius2[o], coverage[o]);
+            // (The puff itself is no occluder of its own: its radius² zero there.)
+            let mut r2s = [r2; LANES];
+            if let Some(own) = r2s.get_mut(index[o].wrapping_sub(first)) {
+                *own = 0.0;
             }
-            ((-od_sun).exp(), (-0.4 * od_up).exp().max(0.3))
-        })
-        .collect()
+            for l in 0..LANES {
+                let (vx, vy, vz) = (ox - px[l], oy - py[l], oz - pz[l]);
+                let len2 = vx * vx + vy * vy + vz * vz;
+                // Towards the sun.
+                let along = vx * sun.x + vy * sun.y + vz * sun.z;
+                let perp2 = len2 - along * along;
+                let perp2 = if perp2 > 0.0 { perp2 } else { 0.0 };
+                let term = c * (1.0 - perp2 / r2);
+                od_sun[l] += if along > 0.0 && perp2 < r2s[l] {
+                    term
+                } else {
+                    0.0
+                };
+                // Straight up.
+                let perp2 = len2 - vy * vy;
+                let perp2 = if perp2 > 0.0 { perp2 } else { 0.0 };
+                let term = c * (1.0 - perp2 / r2);
+                od_up[l] += if vy > 0.0 && perp2 < r2s[l] {
+                    term
+                } else {
+                    0.0
+                };
+            }
+        }
+        for l in 0..chunk.len() {
+            out((-od_sun[l]).exp(), (-0.4 * od_up[l]).exp().max(0.3));
+        }
+    }
+}
+
+/// Particle groups kept between frames: started and filled each frame, cleared, not freed.
+#[derive(Debug, Default)]
+pub(crate) struct ParticleGroups {
+    groups: Vec<Vec<Particle>>,
+    len: usize,
+}
+
+impl ParticleGroups {
+    /// Forgets the groups (keeping their lists).
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    /// Starts a group: an empty list to fill (end it with [`Self::finish`]).
+    pub fn start(&mut self) -> &mut Vec<Particle> {
+        if self.len == self.groups.len() {
+            self.groups.push(Vec::new());
+        }
+        self.len += 1;
+        let group = &mut self.groups[self.len - 1];
+        group.clear();
+        group
+    }
+
+    /// Ends the group last started, dropping it if it stayed empty.
+    pub fn finish(&mut self) {
+        if self.len > 0 && self.groups[self.len - 1].is_empty() {
+            self.len -= 1;
+        }
+    }
+
+    /// Adds copies of `groups` (the empty ones left out).
+    pub fn extend_from(&mut self, groups: &[Vec<Particle>]) {
+        for g in groups {
+            self.start().extend_from_slice(g);
+            self.finish();
+        }
+    }
+
+    /// The groups of this frame.
+    pub fn as_slice(&self) -> &[Vec<Particle>] {
+        &self.groups[..self.len]
+    }
 }
 
 /// All particles of the frame, lit, with aerial perspective, sorted back to front and
@@ -1011,7 +1104,10 @@ pub(crate) struct ParticleBuffers {
     /// Per particle: sun transmittance, sky visibility, air in-scattering and transmittance.
     lights: Vec<(f32, f32, Vec3, Vec3)>,
     group: Vec<Particle>,
-    sorted: Vec<(f32, ParticleRaw)>,
+    occluders: Occluders,
+    /// The packed particles drawn and, by distance, their draw order.
+    packed: Vec<ParticleRaw>,
+    order: Vec<(f32, u32)>,
     /// The result of the last build.
     pub out: Vec<ParticleRaw>,
 }
@@ -1037,7 +1133,9 @@ pub(crate) fn build_into<'b>(
         particles,
         lights,
         group,
-        sorted,
+        occluders,
+        packed,
+        order,
         out,
     } = buffers;
     particles.clear();
@@ -1064,11 +1162,9 @@ pub(crate) fn build_into<'b>(
             }
             _ => (Vec3::ZERO, Vec3::ONE),
         };
-        lights.extend(
-            group_light(group, sun)
-                .into_iter()
-                .map(|(sun_t, sky_v)| (sun_t, sky_v, inscatter, through)),
-        );
+        group_light(group, sun, occluders, |sun_t, sky_v| {
+            lights.push((sun_t, sky_v, inscatter, through));
+        });
         particles.append(group);
     };
     for e in &state.points {
@@ -1116,35 +1212,38 @@ pub(crate) fn build_into<'b>(
         group.extend_from_slice(g);
         flush(group, particles);
     }
-    sorted.clear();
-    sorted.extend(
+    packed.clear();
+    packed.extend(
         particles
             .iter()
             .zip(lights.iter())
             .filter(|(p, _)| p.opacity > 1e-3 && p.size > 0.0 && p.pos.is_finite())
-            .map(|(p, &(sun_t, sky_v, inscatter, through))| {
-                let dist = p.pos.distance(camera);
-                let raw = ParticleRaw {
-                    center_size: p.pos.extend(p.size).to_array(),
-                    albedo_opacity: p.albedo.extend(p.opacity.min(1.0)).to_array(),
-                    emissive_rotation: p.emissive.extend(p.rotation).to_array(),
-                    through_layer: through.extend(p.layer.index()).to_array(),
-                    inscatter_soft: inscatter.extend(0.35 * p.size).to_array(),
-                    light: [sun_t, sky_v, p.forward, p.occlusion],
-                    streak: p.streak.extend(p.edge_fade).to_array(),
-                    sheet: p.sheet.extend(0.0).to_array(),
-                };
-                (dist, raw)
+            .map(|(p, &(sun_t, sky_v, inscatter, through))| ParticleRaw {
+                center_size: p.pos.extend(p.size).to_array(),
+                albedo_opacity: p.albedo.extend(p.opacity.min(1.0)).to_array(),
+                emissive_rotation: p.emissive.extend(p.rotation).to_array(),
+                through_layer: through.extend(p.layer.index()).to_array(),
+                inscatter_soft: inscatter.extend(0.35 * p.size).to_array(),
+                light: [sun_t, sky_v, p.forward, p.occlusion],
+                streak: p.streak.extend(p.edge_fade).to_array(),
+                sheet: p.sheet.extend(0.0).to_array(),
             }),
     );
-    if sorted.len() > MAX_PARTICLES {
-        sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
-        sorted.truncate(MAX_PARTICLES);
+    order.clear();
+    order.extend(packed.iter().enumerate().map(|(k, raw)| {
+        let pos = Vec3::from_slice(&raw.center_size[..3]);
+        (pos.distance(camera), k as u32)
+    }));
+    // (Equal distances keep their generation order.)
+    let near_first = |a: &(f32, u32), b: &(f32, u32)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+    if order.len() > MAX_PARTICLES {
+        order.select_nth_unstable_by(MAX_PARTICLES, near_first);
+        order.truncate(MAX_PARTICLES);
     }
-    // Back to front (stable: equal distances keep their generation order).
-    sorted.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // Back to front.
+    order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     out.clear();
-    out.extend(sorted.drain(..).map(|(_, raw)| raw));
+    out.extend(order.iter().map(|&(_, k)| packed[k as usize]));
     out
 }
 
@@ -1436,7 +1535,10 @@ mod tests {
             pos: Vec3::new(0.0, 4.0, 0.0),
             ..a
         };
-        let l = group_light(&[a, b], Vec3::Y);
+        let mut l = Vec::new();
+        group_light(&[a, b], Vec3::Y, &mut Occluders::default(), |s, k| {
+            l.push((s, k))
+        });
         assert!(l[0].0 < 0.5 && (l[1].0 - 1.0).abs() < 1e-6, "{l:?}");
     }
 

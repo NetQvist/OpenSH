@@ -93,8 +93,8 @@ mod tests {
             last_position: DVec3::new(1.0, 2.0, 3.0),
             ..Track::default()
         };
-        a.hydro = vec![vec![t], Vec::new()];
-        a.sonar = vec![Vec::new(), vec![Track::default(), t]];
+        a.hydro = vec![vec![t], Vec::new()].into();
+        a.sonar = vec![Vec::new(), vec![Track::default(), t]].into();
         a.disturbances = vec![(DVec3::new(5.0, -30.0, 9.0), Tick(100))];
         a.last_pinged = vec![None, Some(Tick(42))];
         a.reports

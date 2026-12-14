@@ -54,7 +54,45 @@ Contacts gained and lost over the run are unchanged in every set (stock 1837/288
   gained are evaluated every tick (detection times unchanged). In a convoy by day nearly
   every pair is in sight, so the re-check carries most of the gain.
 - **Acoustic sensors:** pairs beyond the set's own maximum range skip the exact geometry;
-  no set is cloned per tick; target velocities once per tick. Exact.
+  no set is cloned per tick; target velocities and disturbed water once per tick. Exact.
+- **Spatial broad phase** (`broad`): no pairwise query loops over every pair. A
+  `SweepIndex` (points sorted along x, rebuilt each tick into a scratch buffer) returns a
+  superset of the units within a radius; the caller keeps its exact test and gathers ids in
+  an `IdSet` iterated in id order (or sorts the pairs), so contacts, events and random draws
+  come in the same order. Visual sensors query the widest range any target shown could have
+  against the observer (the culling bound below, from the largest terms over the targets);
+  hydrophone and sonar the set's maximum range; collisions the pairs within twice the
+  largest half-diagonal; avoidance the neighbour range with the fastest hull's look-ahead.
+  A sensor pass also visits every target whose track is not idle (`sensors::TrackTable`
+  keeps the set per observer; an idle track out of reach would not change), so contacts
+  being lost and progress fading are handled as before. The visual culling bound includes
+  the fog term (the range is at most the visibility blend of the bound), which cuts most
+  pairs in fog. `SimState::set_brute_force_pairs` runs every pair: tests `broad` (270
+  synthetic units, dusk and night, fog, units jumping out of reach, collisions) and
+  `real_broad` (the convoy mission alone for 5 min and with three copies of its ships for
+  1 min) compare the events of every tick and the final state; the save text and every
+  event over 10 min of the convoy (and 2 min of 161 units) are identical to the build
+  before the change.
+- **Visual passes on threads:** from 256 units the observers' passes run on up to 8 threads
+  (64 observers each, scoped threads started per tick); each writes only its observers'
+  rows and its own events, joined in observer order, so the results do not depend on the
+  thread count. Below 256 a thread's start costs about what it saves, and on a fully loaded
+  machine a started thread that waits for a core stalls the tick.
+
+Scaling, `sim_scale_n` (local harness: copies of the convoy's ships 4 km apart, stock,
+median tick of 2000, mean µs per system; contended machine, before and after alternately):
+
+| Units | Tick before → after (µs) | × real time | Sensors | Collision |
+|---|---|---|---|---|
+| 41 | 152–154 → 95–151 | 330 → 340–530 | 59–63 → 41–69 | 4–5 → 2–3 |
+| 81 | 309–448 → 322–388 | 110–160 → 130–155 | 209–252 → 163–230 | 10–13 → 5–7 |
+| 161 | 1726–1832 → 970–990 | 27–29 → 51–52 | 1099–1582 → 426–474 | 44–51 → 11–12 |
+| 321 | 5994–6138 → 1364–1415 | 8 → 35–37 | 5811–7141 → 616–851 | 207–250 → 21–23 |
+
+At 321 units one thread gives 1718–1772 µs (sensors 1179–1245). Physics is now the
+largest system from 161 units on (≈ 1.9 µs per unit, linear). `stress_sim_tick_41_units`
+(stock): 249–273 → 212–263 µs per tick, sensors 72–80 → 47–54 µs; contacts gained and
+lost unchanged (1289/96).
 - **Per-tick allocations:** the systems' per-unit lists (visual and acoustic terms, the
   tick's orders, the warning receivers' emitters, a torpedo's targets, the shells landing,
   a convoy's members on station, the AI's evasions and runners, the alarm's ships and
