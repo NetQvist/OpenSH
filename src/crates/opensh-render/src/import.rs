@@ -216,6 +216,11 @@ impl SceneImporter {
 /// The vertices and triangles of submesh `index` of `mesh`, compacted to the vertices it
 /// uses (vertex order: first use); `None` without triangles.
 pub fn submesh_data(mesh: &MeshAsset, index: usize, label: &str) -> Option<MeshData> {
+    submesh_parts(mesh, index, label).map(|(_, data)| data)
+}
+
+/// [`submesh_data`] with its vertex order: per compacted vertex its vertex in `mesh`.
+fn submesh_parts(mesh: &MeshAsset, index: usize, label: &str) -> Option<(Vec<u32>, MeshData)> {
     let sub = *mesh.submeshes.get(index)?;
     let first = (sub.first_index as usize).min(mesh.indices.len());
     let end = (sub.first_index as usize)
@@ -236,6 +241,7 @@ pub fn submesh_data(mesh: &MeshAsset, index: usize, label: &str) -> Option<MeshD
         .min(mesh.uv0.len())
         .min(mesh.uv1.as_ref().map_or(usize::MAX, Vec::len));
     let mut remap: HashMap<u32, u32> = HashMap::new();
+    let mut order = Vec::new();
     let mut out = MeshData {
         label: format!("{label}#{index}"),
         positions: Vec::new(),
@@ -256,6 +262,7 @@ pub fn submesh_data(mesh: &MeshAsset, index: usize, label: &str) -> Option<MeshD
         for &v in tri {
             let next = out.positions.len() as u32;
             let new = *remap.entry(v).or_insert_with(|| {
+                order.push(v);
                 let v = v as usize;
                 out.positions.push(mesh.positions[v]);
                 out.normals.push(mesh.normals[v]);
@@ -271,7 +278,7 @@ pub fn submesh_data(mesh: &MeshAsset, index: usize, label: &str) -> Option<MeshD
     if out.indices.is_empty() {
         return None;
     }
-    Some(out)
+    Some((order, out))
 }
 
 /// The GPU frames of a vertex morph ([`crate::Renderer::add_morph`]): per frame the
@@ -330,6 +337,8 @@ pub struct CrewInstances {
     figures: Vec<ModelInstances>,
     /// Per figure: its animated meshes.
     meshes: Vec<FigureMeshes>,
+    /// The vertices of the mesh being written (kept between writes).
+    scratch: Vec<crate::gpu::Vertex>,
 }
 
 /// A figure's own meshes: the body (posed from the baked clips, blended in cross-fades)
@@ -351,20 +360,68 @@ struct FigureMeshes {
 type BodyKey = (usize, usize, u32, Option<(usize, u32)>);
 
 /// One animated mesh: per written submesh (index into the mesh asset's submeshes) its
-/// scene mesh, and after the upload its handle.
+/// scene mesh and vertex order ([`submesh_parts`]: per scene vertex its vertex in the
+/// mesh asset, the same for every pose), and after the upload its handle.
 #[derive(Debug, Clone, Default)]
 struct Dynamic {
     submeshes: Vec<(usize, usize)>,
+    orders: Vec<Vec<u32>>,
     handles: Vec<MeshHandle>,
+}
+
+/// A posed mesh's vertex attributes, in the mesh asset's vertex order (the topology,
+/// submeshes and uvs of the mesh the [`Dynamic`] was added with).
+#[derive(Debug, Clone, Copy)]
+struct Posed<'a> {
+    positions: &'a [Vec3],
+    normals: &'a [Vec3],
+    uv0: &'a [glam::Vec2],
+    uv1: Option<&'a [glam::Vec2]>,
+}
+
+impl<'a> Posed<'a> {
+    fn of(mesh: &'a MeshAsset) -> Self {
+        Posed {
+            positions: &mesh.positions,
+            normals: &mesh.normals,
+            uv0: &mesh.uv0,
+            uv1: mesh.uv1.as_deref(),
+        }
+    }
+
+    /// The interleaved vertex of mesh vertex `v` (uv1 falls back to uv0, as
+    /// `gpu::interleave`); `None` when missing or not finite (`MeshData::validate`).
+    fn vertex(&self, v: u32) -> Option<crate::gpu::Vertex> {
+        let v = v as usize;
+        let (p, n, uv0) = (
+            *self.positions.get(v)?,
+            *self.normals.get(v)?,
+            *self.uv0.get(v)?,
+        );
+        let uv1 = match self.uv1 {
+            Some(uv1) => *uv1.get(v)?,
+            None => uv0,
+        };
+        (p.is_finite() && n.is_finite()).then(|| crate::gpu::Vertex {
+            position: p.to_array(),
+            normal: n.to_array(),
+            uv0: uv0.to_array(),
+            uv1: uv1.to_array(),
+        })
+    }
 }
 
 impl Dynamic {
     fn add(importer: &mut SceneImporter, mesh: Option<&MeshAsset>, label: &str) -> Self {
-        let submeshes = mesh.map_or_else(Vec::new, |m| importer.add_mesh_unshared(m, label));
-        Dynamic {
-            submeshes,
-            handles: Vec::new(),
+        let mut out = Dynamic::default();
+        let Some(m) = mesh else { return out };
+        for i in 0..m.submeshes.len() {
+            if let Some((order, data)) = submesh_parts(m, i, label) {
+                out.submeshes.push((i, importer.scene.add_mesh(data)));
+                out.orders.push(order);
+            }
         }
+        out
     }
 
     fn bind(&mut self, meshes: &[MeshHandle]) {
@@ -391,15 +448,44 @@ impl Dynamic {
         }
     }
 
-    /// Rewrites the meshes from `mesh` (same topology as when added).
-    fn write(&self, renderer: &mut Renderer, mesh: &MeshAsset, label: &str) {
-        for (&(sub, _), &h) in self.submeshes.iter().zip(&self.handles) {
-            if let Some(data) = submesh_data(mesh, sub, label)
-                && !renderer.write_mesh(h, &data)
-            {
+    /// Rewrites the meshes from a posed mesh (same topology as when added): each
+    /// submesh's vertices gathered in its kept order into `scratch`, as
+    /// [`submesh_data`] and [`Renderer::write_mesh`] would write them, without
+    /// compacting the submesh again.
+    fn write(
+        &self,
+        renderer: &mut Renderer,
+        mesh: Posed<'_>,
+        scratch: &mut Vec<crate::gpu::Vertex>,
+        label: &str,
+    ) {
+        for ((&(sub, _), &h), order) in self.submeshes.iter().zip(&self.handles).zip(&self.orders) {
+            let written = mesh
+                .gather(order, scratch)
+                .is_some_and(|bounds| renderer.write_mesh_vertices(h, scratch, bounds));
+            if !written {
                 tracing::debug!(label, sub, "crew mesh write refused");
             }
         }
+    }
+}
+
+impl Posed<'_> {
+    /// The vertices of a submesh in its kept order (`order`, [`submesh_parts`]) into
+    /// `out`, interleaved, and their bounds; `None` when a vertex is missing or not
+    /// finite.
+    fn gather(
+        &self,
+        order: &[u32],
+        out: &mut Vec<crate::gpu::Vertex>,
+    ) -> Option<crate::bounds::Aabb> {
+        out.clear();
+        for &v in order {
+            out.push(self.vertex(v)?);
+        }
+        Some(crate::bounds::Aabb::from_points(
+            out.iter().map(|v| Vec3::from_array(v.position)),
+        ))
     }
 }
 
@@ -434,7 +520,11 @@ impl CrewInstances {
                 }
             })
             .collect();
-        CrewInstances { figures, meshes }
+        CrewInstances {
+            figures,
+            meshes,
+            scratch: Vec::new(),
+        }
     }
 
     /// Number of scene instances the figures use.
@@ -505,9 +595,16 @@ impl CrewInstances {
                 let between = pose.between.map(|(n, b)| (n, b.to_bits()));
                 let key = (pose.key.0, pose.key.1, w.to_bits(), between);
                 if own.body_key != Some(key)
-                    && let Some(mesh) = pose.mesh()
+                    && let Some(rest) = pose.to.0.rest.as_deref()
+                    && let Some((positions, normals)) = pose.posed()
                 {
-                    own.body.write(renderer, &mesh, "crew body");
+                    let posed = Posed {
+                        positions: &positions,
+                        normals: &normals,
+                        ..Posed::of(&rest.mesh)
+                    };
+                    own.body
+                        .write(renderer, posed, &mut self.scratch, "crew body");
                     own.body_key = Some(key);
                     written += own.body.handles.len();
                 }
@@ -516,7 +613,9 @@ impl CrewInstances {
                 && let (Some(rig), Some(state)) = (&f.figure.face, f.face_state())
                 && own.face_key.as_ref() != Some(state)
             {
-                own.face.write(renderer, &rig.mesh(state), "crew face");
+                let mesh = rig.mesh(state);
+                own.face
+                    .write(renderer, Posed::of(&mesh), &mut self.scratch, "crew face");
                 own.face_key = Some(state.clone());
                 written += own.face.handles.len();
             }
@@ -530,6 +629,58 @@ mod tests {
     use super::*;
     use glam::{Vec2, Vec3, Vec4};
     use opensh_assets::{Part, Submesh};
+
+    /// A posed mesh written through the kept vertex order gives the vertices and bounds
+    /// that compacting it again and interleaving it gives (`submesh_data`, `write_mesh`).
+    #[test]
+    fn kept_vertex_order_writes_what_compacting_writes() {
+        let mesh = MeshAsset {
+            positions: (0..6).map(|i| Vec3::new(i as f32, 1.0, -2.0)).collect(),
+            normals: vec![Vec3::Y; 6],
+            uv0: (0..6).map(|i| Vec2::new(0.1 * i as f32, 0.5)).collect(),
+            uv1: Some((0..6).map(|i| Vec2::new(0.5, 0.2 * i as f32)).collect()),
+            // Shared and out-of-order vertices, a triangle naming a missing vertex.
+            indices: vec![4, 1, 2, 2, 1, 0, 5, 3, 2, 9, 0, 1],
+            submeshes: vec![
+                Submesh {
+                    material: 0,
+                    first_index: 0,
+                    index_count: 6,
+                },
+                Submesh {
+                    material: 1,
+                    first_index: 6,
+                    index_count: 6,
+                },
+            ],
+            bounds: (Vec3::ZERO, Vec3::ONE),
+        };
+        let mut posed = mesh.clone();
+        for (i, p) in posed.positions.iter_mut().enumerate() {
+            *p += Vec3::new(0.25, -0.5 * i as f32, 3.0);
+        }
+        for n in &mut posed.normals {
+            *n = Vec3::new(0.6, 0.8, 0.0);
+        }
+        let mut scratch = Vec::new();
+        for sub in 0..2 {
+            let (order, _) = submesh_parts(&mesh, sub, "t").expect("submesh");
+            let bounds = Posed::of(&posed)
+                .gather(&order, &mut scratch)
+                .expect("gathered");
+            let data = submesh_data(&posed, sub, "t").expect("submesh");
+            let want = crate::gpu::interleave(&data);
+            assert_eq!(
+                bytemuck::cast_slice::<_, u8>(&scratch),
+                bytemuck::cast_slice::<_, u8>(&want)
+            );
+            assert_eq!(bounds, data.bounds());
+        }
+        // A position that is not finite is refused, as `MeshData::validate` refuses it.
+        posed.positions[1].x = f32::NAN;
+        let (order, _) = submesh_parts(&mesh, 0, "t").expect("submesh");
+        assert!(Posed::of(&posed).gather(&order, &mut scratch).is_none());
+    }
 
     #[test]
     fn splits_submeshes_and_shares_meshes() {

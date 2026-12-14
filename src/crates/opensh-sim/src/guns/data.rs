@@ -99,10 +99,31 @@ impl AmmoDamage {
     }
 }
 
-/// Effect of the torpedo warhead on the `AmmoDamageInfo` scale (stock `Torpedo.zon`: MinEF
-/// 120, MaxEF 180 for every torpedo; *data*). Converts effects to the damage model's
-/// charge scale, where the same torpedo is `damage::REFERENCE_CHARGE` (2000).
+/// Effect of the torpedo warhead on the `AmmoDamageInfo` scale when the data has no
+/// torpedo record: the stock record (`Torpedo.zon`: MinEF 120, MaxEF 180 for every
+/// torpedo). The set's own value is read at load ([`load_torpedo_effect`],
+/// `damage::EffectScale`; GWX 114..155).
 pub const TORPEDO_EFFECT: f64 = 150.0;
+
+/// The torpedoes' damage records (`AmmoDamageInfo`).
+pub const TORPEDO_ZON: &str = "data/Library/Torpedo.zon";
+
+/// The data's torpedo effect: the mean effect of the `AmmoDamageInfo` records of
+/// [`TORPEDO_ZON`] (all torpedoes share one record in all three sets: stock and OAE
+/// 120..180, GWX 114..155). `None` without the file or a record.
+pub fn load_torpedo_effect(vfs: &Vfs) -> Option<f64> {
+    let bytes = vfs.read(TORPEDO_ZON).ok()?;
+    let zon = Scene::parse(&bytes).ok()?;
+    let effects: Vec<f64> = zon
+        .controllers
+        .iter()
+        .filter(|c| c.class == "AmmoDamageInfo")
+        .filter_map(|c| tree(c).map(|t| ammo_damage(&t, "")))
+        .filter(|d| d.max_effect > 0.0)
+        .map(|d| d.mean_effect())
+        .collect();
+    (!effects.is_empty()).then(|| effects.iter().sum::<f64>() / effects.len() as f64)
+}
 
 /// A shell type.
 #[derive(Debug, Clone, PartialEq)]

@@ -288,6 +288,38 @@ fn real_campaign_air_biscay_1943() {
             "{label}: 24 h at 46N 8W: {} patrols launched ({night} at night): {by:?}",
             launches.len()
         );
+        // The same day in medium fog: in GWX the bases send nothing (mod-pack documentation);
+        // with a radio message every hour and the boat detected at the start the enemy's
+        // probability is higher (*data*: the file's increases), never lower.
+        let run = |fog: i64, radio: bool| {
+            let mut p = AirPatrols::new(1);
+            p.fog_level = fog;
+            // The profile's grounding level: GWX's manual only.
+            p.grounding_fog_level = (label == "gwx").then_some(2);
+            p.update(&cover, t0, target, 2);
+            if radio {
+                p.player_detected(&cover, 2);
+            }
+            let mut n = 0;
+            for m in (15..=24 * 60).step_by(15) {
+                if radio && m % 60 == 0 {
+                    p.radio_message_sent(&cover, 2);
+                }
+                n += p
+                    .update(&cover, t0.plus_minutes(f64::from(m)), target, 2)
+                    .len();
+            }
+            n
+        };
+        let (fog, loud) = (run(2, false), run(0, true));
+        println!("{label}: in medium fog {fog} patrols; radioing hourly {loud}");
+        if label == "gwx" {
+            assert_eq!(fog, 0, "{label}: no air base launches in medium fog");
+        }
+        assert!(
+            loud >= launches.len(),
+            "{label}: radio messages raise the sessions"
+        );
         let mods_air = (0..24)
             .flat_map(|h| {
                 campaign.spawns_in(
@@ -401,5 +433,68 @@ fn real_campaign_air_biscay_1943() {
             arrived.is_some(),
             "{label}: the patrol reaches the boat's area"
         );
+    });
+}
+
+/// Air sessions by place and year, no radio and no detection, a surfaced boat, the mean
+/// over five seeds of the patrols launched per day, against the owner's estimates from play
+/// (2026-12-14, stock): the Bay of Biscay rare in 1939–41 (0–2 a day) and busy in 1943
+/// (about 3–6), the mid-Atlantic almost none in 1940–42, the Channel, the approaches to
+/// Britain and Gibraltar busy from the start.
+#[test]
+#[ignore]
+fn real_campaign_air_by_place_and_year() {
+    use opensh_campaign::{AirCover, AirPatrols};
+    use opensh_core::coords::WorldPos;
+
+    let places = [
+        ("Biscay", -8.0, 46.0),
+        ("mid-Atlantic", -30.0, 50.0),
+        ("Channel", -1.5, 50.0),
+        ("NW approaches", -9.0, 56.5),
+        ("Gibraltar", -7.0, 36.0),
+    ];
+    let days = ["1939-10-01", "1941-06-01", "1943-06-01"];
+    par_sets(|label, vfs| {
+        let campaign = load(label, vfs);
+        let cover = AirCover::load(vfs, &campaign);
+        let mut table: BTreeMap<(&str, &str), f64> = BTreeMap::new();
+        for (name, lon, lat) in places {
+            let target = WorldPos::from_geo(GeoPos::new(lon, lat, 0.0));
+            for day in days {
+                let t0 = CampaignTime::parse(&format!("{day}T00:00")).unwrap();
+                let mut n = 0usize;
+                for seed in 1..=5u64 {
+                    let mut p = AirPatrols::new(seed);
+                    p.update(&cover, t0, target, 2);
+                    for m in (15..=24 * 60).step_by(15) {
+                        n += p
+                            .update(&cover, t0.plus_minutes(f64::from(m)), target, 2)
+                            .len();
+                    }
+                }
+                table.insert((name, day), n as f64 / 5.0);
+            }
+        }
+        for (name, ..) in places {
+            println!(
+                "{label}: {name:14} {}",
+                days.iter()
+                    .map(|d| format!("{d}: {:4.1}/day", table[&(name, *d)]))
+                    .collect::<Vec<_>>()
+                    .join("  ")
+            );
+        }
+        if label != "stock" {
+            return;
+        }
+        // The owner's estimates are stock's (close enough: within half an aircraft).
+        let at = |p: &str, d: &str| table[&(p, d)];
+        assert!(at("Biscay", "1939-10-01") <= 2.5 && at("Biscay", "1941-06-01") <= 2.5);
+        assert!((2.5..=6.5).contains(&at("Biscay", "1943-06-01")));
+        assert!(at("mid-Atlantic", "1939-10-01") <= 0.5 && at("mid-Atlantic", "1941-06-01") <= 0.5);
+        for p in ["Channel", "NW approaches", "Gibraltar"] {
+            assert!(at(p, "1939-10-01") >= 1.0, "{p} busy from the start");
+        }
     });
 }

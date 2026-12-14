@@ -3,7 +3,13 @@
 | | |
 |-|-|
 | **Status** | The owner's description of the original (no screenshots); interpretation marked "(our note)" |
-| **Provenance** | The owner, 2026-12-13, describing play of the original in all three sets (stock, OAE, GWX), relayed by the coordinator. No figures beyond those quoted. |
+| **Provenance** | The owner, 2026-12-13, describing play of the original in all three sets (stock, OAE, GWX), relayed by the coordinator. No figures beyond those quoted. The owner, 2026-12-14, answering the campaign questions for stock unless a pack is named (last section), with every file value quoted checked against the data of stock, OAE and GWX. |
+
+The agents' observations of the original (the observation set, checked 2026-12-14) hold no
+campaign patrol yet: no air attack counts, radio messages, contact reports, other boats,
+resupply or patrol ends (its list's open items are the map, motion, looks and damage
+control). Until they do, this account and the packs' audited documents
+(`notes/content/mods/`) are the only behaviour sources for the campaign world (our note).
 
 Implemented in `opensh-campaign::world`, `opensh_sim::land` and the game's campaign patrol
 (`documentation/campaign/living-world.md`, "The living world"). Where this account settles a value, it
@@ -76,3 +82,96 @@ replaces our guess; the rest stays in `documentation/open-values.md`.
 - (our note) The packs reuse 566 for their scuttling line ("Scuttling charges set! ..."), so
   a pack's surrender warning reads as their data has it; 102, 545, 546, 568 are the same
   in all three sets.
+
+## Campaign answers (the owner, 2026-12-14)
+
+For stock unless a pack is named. Items the owner called estimates are marked *estimate*
+(they rank below data). File values he quoted were checked against `data/Cfg` and the menu
+string table of all three sets (stock, OAE, GWX: `AirStrike.cfg`, `Contacts.cfg`, `Sim.cfg`,
+`Basic.cfg`, `Flotilla.cfg`, `en_menu.txt`, `Campaigns/Campaign/messages_en.txt`, the land
+layer's naval bases; one file each per set).
+
+### What stock does not have
+- No intercept orders, no wolfpack gathering, assembly or attack messages, no grid-change
+  request, no reports of other boats sinking ships. (Our note: stock's menu table lacks
+  the grid-change answers 2919–2925 and the pack lines 4863–4892; it has no line for
+  another boat's sinking. The packs' lines exist in both packs.)
+
+### Aircraft
+- `AirStrike.cfg`: Maximum Aircraft Range 2500 km; Default Air Strike Probability 10;
+  increases 30 (radio), 50 (friendly, contact report), 50 (detection); Atenuation Factor
+  10 per session; Logic Steps Between Air Sessions 10 (× 90 s = 15 min); Night Modifier
+  0.5; base ratings 0.2 / 0.35 / 0.5 / 0.7 / 1. **Verified**: stock's file holds exactly
+  these. (OAE: 1500 km, 30, 20 / 10 / 40, 10, 100 steps, night 0.3, 0.1 / 0.2 / 0.35 / 0.7
+  / 1.0; GWX: 2000 km, 35, 25 / 50 / 40, 10, 20 steps, night 0.2, 0.2 / 0.6 / 1.4 / 2.4 /
+  3.0.)
+- The file's comment describes the session: bases in range, each base's coverage of a
+  10 km circle round the boat × current probability × night × competence × a
+  close-to-airbase factor; more aircraft for a large target. **Verified** (the comment's
+  steps 1–3.4).
+- A contact report brings friendly aircraft, not enemy ones.
+- Fog and rain: no modifier in the file (**verified**: no fog or weather key in any set's
+  file); in fog aircraft often do not find the boat (sighting, not launching).
+- *Estimates* from play: the Bay of Biscay rare in 1939–41 (0–2 a day), about 3–6 a day
+  in 1943; the mid-Atlantic almost none in 1940–42; Britain, the Channel and Gibraltar
+  busy from the start; aircraft arrive about 20–60 minutes after a trigger plus their
+  flight time.
+
+### Contact reports and radio
+- After the player's report headquarters answers "Contact report received. Good work!"
+  (string 4196) within a few minutes (*estimate*); the player's own message is 4195.
+  **Verified**: stock 4195 "Contact Reported. %s %s , %s , Course %s, Speed %d KTS!",
+  4196 as quoted; the packs reword 4196 ("Contact report logged and plotted. ... Attack if
+  possible. Good hunting.").
+- `Contacts.cfg`: Display Range To Important Radio Contacts 1500 km, decay 172800 s;
+  Opportunity 300 km, decay 32400 s; Single / Small / Medium / Large min sizes 1 / 3 / 7 /
+  13. **Verified** for stock (OAE 500 km / 28800 s, 200 km / 21600 s, 1 / 4 / 8 / 16;
+  GWX 750 km / 28800 s, 250 km / 21600 s, 1 / 4 / 8 / 16).
+- Single ships are reported. Texts 4202 (convoy) and 4203 (task force). **Verified**:
+  4202 "Convoy sighted.|Estimated speed %d knots.|Estimated course %d degrees.", 4203 the
+  same for a task force, in all three sets.
+- Contact reports while submerged: unsure (we keep refusing them until a recording shows
+  otherwise).
+
+### Resupply and docking
+- Messages 4607–4611 and 4615; the escort 4612 / 4613. **Verified** (all sets: "We should
+  move beside to supply boat!", "Transferring supplies!", "Re-supply operation on going!",
+  "... interrupted!", "... completed!", "We're docking, sir!"; "The escort is ready,
+  sir!", "We must follow the escort, sir!").
+- No distances in the files (**verified**: the naval base unit cfg is a 1 × 1 m point, and
+  the flotilla departure points sit on their bases' land-layer units in all three sets, most
+  within a few metres, a few up to 8.6 km off). *Estimates*: a supply ship or tanker alongside within about
+  300 m at 2 kn or less; a port inside the harbour area, well within 3 km.
+- Moving away or enemies arriving interrupts ("interrupted", 4610).
+- A tanker gives fuel to full, torpedoes back to the loadout (the same types), deck and
+  flak ammunition; no repairs, no crew. Weather does not stop it (*estimate*).
+
+### Shore defences
+- `Sim.cfg` `[AI Cannons]` max range 6000 m, error 3°, wait 12 s; `[AI AA guns]` 1000 m,
+  5°, 7 s, scaled by crew rating. **Verified** for stock (OAE 20 000 m, 4°, 6 s and
+  2500 m, 5°, 4 s; GWX 31 000 m, 3°, 6 s and 3500 m, 5°, 6 s). Our land defences read
+  these per set (`documentation/simulation/land-defences.md`).
+- *Estimates*: by day they open up to about 6 km once they have seen the boat; at night
+  only once spotted (about 1–2 km, or within searchlight range, 2000 m). (Our note: the
+  sites see by the AI visual set; at night a hull's silhouette out to the visual model's
+  3 km, a value fitted to an observation, which ranks above the estimate.)
+
+### Ending patrols and careers
+- A patrol can end at any friendly base open at that date (*estimate*); the boat and
+  flotilla stay; the next patrol leaves from the flotilla's base.
+- Leaving while hunted is a surrender (566 / 568); its career effect is unknown.
+- `Flotilla.cfg` bases with dates, e.g. the 1st Flotilla at Wilhelmshaven to 1940/7, at
+  Brest from 1940/8. **Verified** (stock: Wilhelmshaven 1939/6–1940/7, Brest
+  1940/8–1944/9).
+- The campaign's messages broadcast new bases, e.g. 19400828 Brest. **Verified** (stock
+  `messages_en.txt`: 1940-08-28 12:00 "A new submarine base is available for operations in
+  Brest.", from BdU; the land layer's Brest naval base enters on 19400828).
+- No personal "flotilla moved" message; the player may return to the old or the new base.
+- Transfers: no waiting period in patrols or months in stock; refused only for lack of
+  renown ("Not enough renown!", 48) or when the flotilla cannot take the captain on the
+  date ("Transfer not possible!", 721: not founded yet or no boat of his type); a
+  disbanded flotilla gives 57. **Verified** the strings (all sets). **Mismatch**: stock's
+  `Basic.cfg` `[TIME]` does have `NbPatrolsInFlotilla=3` and `NbMonthsInFlotilla=6` (OAE
+  and GWX 1 and 0). The keys' meaning is our reading; the owner's account of play is the
+  behaviour, so stock applies no waiting period (profile `[CAREER] TransferService=false`)
+  and the packs keep the reading.

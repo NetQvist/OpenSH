@@ -36,11 +36,6 @@ pub const ZONES_CFG: &str = "data/Zones.cfg";
 /// The 2D compartment category of keel zones (`Zones.cfg` `Category`).
 pub const KEEL_CATEGORY: &str = "Keel";
 
-/// Effect units of the damage model's reference charge
-/// ([`super::REFERENCE_CHARGE`]): the data's torpedo effect, `AmmoDamageInfo` `MinEF` ..
-/// `MaxEF` of the stock torpedoes, about 150 (`notes/formats/zon.md`).
-pub const REFERENCE_EFFECT: f64 = 150.0;
-
 /// One keel zone of `Zones.cfg`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeelZone {
@@ -59,6 +54,8 @@ pub struct KeelZone {
 pub struct KeelTable {
     /// Keel zones by id (`[Zones List]` index).
     pub zones: HashMap<u32, KeelZone>,
+    /// The set's effect scale (the torpedo's record; [`Self::load`] reads it).
+    pub scale: super::EffectScale,
 }
 
 impl KeelTable {
@@ -111,14 +108,17 @@ impl KeelTable {
     }
 
     /// Reads `data/Zones.cfg`; missing: no keel zones (no ship breaks by the keel rule).
+    /// Also reads the set's effect scale ([`super::EffectScale::load`]).
     pub fn load(vfs: &Vfs) -> Self {
-        match vfs.read(ZONES_CFG) {
+        let mut table = match vfs.read(ZONES_CFG) {
             Ok(bytes) => Self::parse(&bytes),
             Err(e) => {
                 tracing::debug!(error = %e, "zones file not read; no keel zones");
                 Self::default()
             }
-        }
+        };
+        table.scale = super::EffectScale::load(vfs);
+        table
     }
 }
 
@@ -177,6 +177,8 @@ pub struct KeelData {
     pub sections: Vec<SectionSpan>,
     /// Model z where the halves meet (`None` without both).
     pub break_z: Option<f64>,
+    /// The set's effect scale: charges to the zones' effect units.
+    pub scale: super::EffectScale,
 }
 
 impl KeelData {
@@ -194,8 +196,9 @@ impl KeelData {
             .enumerate()
             .filter_map(|(i, b)| {
                 let z = self.zones.get(&b.zone)?;
-                let e = super::explosion_effect(charge, b.distance(point)) * REFERENCE_EFFECT
-                    / super::REFERENCE_CHARGE;
+                let e = self
+                    .scale
+                    .effect(super::explosion_effect(charge, b.distance(point)));
                 Some((i, e * z.multiplier / z.hit_points))
             })
             .max_by(|a, b| a.1.total_cmp(&b.1))
@@ -289,8 +292,9 @@ impl KeelState {
             let Some(z) = data.zones.get(&b.zone) else {
                 continue;
             };
-            let e = super::explosion_effect(charge, b.distance(point)) * REFERENCE_EFFECT
-                / super::REFERENCE_CHARGE;
+            let e = data
+                .scale
+                .effect(super::explosion_effect(charge, b.distance(point)));
             *t += e * z.multiplier / z.hit_points;
             most = most.max(*t);
         }
@@ -349,6 +353,7 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, ids: &[UnitId]) {
         .table
         .get_or_insert_with(|| Arc::new(KeelTable::load(vfs)))
         .clone();
+    state.damage.scale = table.scale;
     for &id in ids {
         if state.units[id.index()].kind != UnitKind::Ship {
             continue;
@@ -368,7 +373,10 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, ids: &[UnitId]) {
 
 /// The keel data of a model (`data/…/<unit>.dat`); empty without a `.zon` or keel zones.
 pub fn keel_of(vfs: &Vfs, table: &KeelTable, model: &str) -> KeelData {
-    let mut out = KeelData::default();
+    let mut out = KeelData {
+        scale: table.scale,
+        ..KeelData::default()
+    };
     let Some(stem) = model.strip_suffix(".dat") else {
         return out;
     };
@@ -574,6 +582,7 @@ mod tests {
             zones: t.zones.clone(),
             sections: Vec::new(),
             break_z: Some(0.0),
+            scale: Default::default(),
         };
         // A torpedo 4 m down at the side over the box: 150 × 5 / 120 ≫ 1.
         assert!(data.breaks(DVec3::new(9.0, -4.0, -10.0), 2000.0));
@@ -598,6 +607,7 @@ mod tests {
             zones: t.zones,
             sections: Vec::new(),
             break_z: None,
+            scale: Default::default(),
         };
         let mut k = KeelState::default();
         k.on_spawn();

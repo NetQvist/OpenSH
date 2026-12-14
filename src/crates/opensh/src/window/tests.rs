@@ -135,6 +135,7 @@ pub(in crate::window) mod mission_reset_tests {
             modifiers: (false, false),
             frame_interval: None,
             next_frame: None,
+            mod_options: profile.mod_options_page(),
         })
     }
 

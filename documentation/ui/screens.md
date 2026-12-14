@@ -44,7 +44,7 @@ class from its configuration year to the mission year (ours), "Realism N%", Star
 `Realism` (17 switches, presets applied at once, percentage, descriptions on hover,
 Accept after "Are you sure?" (Yes keeps the switches and leaves); observed; ticked labels
 keep the normal colour, only the tick shows the check), `Options` (three language selectors) → `Video` (check boxes, particle
-slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB) / `Controls` / `Graphics`, `Credits`
+slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB) / `Controls` / `Graphics` / `Mod options`, `Credits`
 (blank), `Stub` page for multiplayer.
 
 `screens::controls` (OpenSH's own page, *ours*: the original's options have no key
@@ -72,6 +72,13 @@ the window: the monitor's resolutions, the MSAA counts, adaptive vsync, HDR outp
 row is shown only where the surface offers it), stopping at the ends; Defaults (OpenSH's);
 Apply changes emits `SettingsChanged` (keys: `game/settings.md`, "Graphics"); the status
 line notes a row's meaning. English labels (the data has no strings).
+`screens::mod_options` (OpenSH's own page, *ours*: the packs bring a launcher of their
+own): "Mod options" right of "Graphics", shown only when the data set has optional mods
+(`FrontEndData::mod_options`, `ModOptionsData`); built the same way, one row per option
+(`[x]` on, `[  ]` off, `[-]` not installed), On / Off for the selected row (turning one on
+turns the others of its exclusive group off, `mod_options::toggle`), None, Apply changes
+(`SettingsChanged` with `Settings::mod_options`); the status line shows the row's
+description. Behaviour: `game/front-end.md`, "Mod options".
 Items under a page with no rectangle of its own are placed on its canvas
 (`UiTree::push_item`).
 

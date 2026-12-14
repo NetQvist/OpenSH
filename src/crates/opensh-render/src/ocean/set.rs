@@ -10,11 +10,10 @@
 //! blends the two sets around the shown time into the textures the ocean samples (the box
 //! filter is linear, so the blend of the mips is the mip of the blend, up to rounding).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use glam::DVec2;
-use wgpu::util::DeviceExt;
 
 use super::{
     FoamRamp, HeightProbe, MAX_OCEAN_CASCADES, OceanFrame, OceanInputError, PreparedCascade,
@@ -49,16 +48,70 @@ impl OceanTexels {
 }
 
 /// What builds [`OceanSet`]s for a renderer on another thread
-/// ([`crate::Renderer::ocean_uploader`]): its device and the ocean's texel format.
+/// ([`crate::Renderer::ocean_uploader`]): its device and queue, the ocean's texel format
+/// and the renderer's pool of set buffers ([`SetPool`]).
 #[derive(Debug, Clone)]
 pub struct OceanUploader {
     device: wgpu::Device,
+    queue: wgpu::Queue,
     texels: OceanTexels,
+    pool: SetPool,
 }
 
+/// The GPU buffers of dropped [`OceanSet`]s, kept for the next sets (shared by a
+/// renderer's uploaders). The sea worker makes a set every frame or two; a buffer
+/// created and freed for each (8.4 MB at 4 × 256² `f32`) cost the render thread about
+/// 1 ms a frame in the device's maintenance (`documentation/rendering/frame-cost.md`).
+pub(crate) type SetPool = Arc<Mutex<Vec<wgpu::Buffer>>>;
+
+/// Most buffers [`SetPool`] keeps: a set is dropped about as often as one is made, so a
+/// few spare buffers cover the sea worker's pace.
+const POOL_MAX: usize = 4;
+
+/// Bytes per `write_buffer` when filling a set's buffer: chunks the allocator places in
+/// its shared staging blocks (one staging allocation of the whole set was freed after
+/// every set, like the buffer itself).
+const WRITE_CHUNK: usize = 1 << 20;
+
 impl OceanUploader {
-    pub(crate) fn new(device: wgpu::Device, texels: OceanTexels) -> Self {
-        Self { device, texels }
+    pub(crate) fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        texels: OceanTexels,
+        pool: SetPool,
+    ) -> Self {
+        Self {
+            device,
+            queue,
+            texels,
+            pool,
+        }
+    }
+
+    /// A buffer of `size` bytes holding `bytes`: one from the pool when it has one of that
+    /// size, else a new one. Filled through the queue (applied before the next
+    /// submission, after every earlier one: a pooled buffer an earlier frame read is
+    /// safe to fill again).
+    fn buffer(&self, bytes: &[u8]) -> wgpu::Buffer {
+        let size = bytes.len() as u64;
+        let pooled = {
+            let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+            let at = pool.iter().position(|b| b.size() == size);
+            at.map(|i| pool.swap_remove(i))
+        };
+        let buffer = pooled.unwrap_or_else(|| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("ocean grid set"),
+                size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        for (i, chunk) in bytes.chunks(WRITE_CHUNK).enumerate() {
+            self.queue
+                .write_buffer(&buffer, (i * WRITE_CHUNK) as u64, chunk);
+        }
+        buffer
     }
 
     /// The texel format the sets are packed in.
@@ -91,6 +144,8 @@ pub struct OceanSet {
     /// Texels of every `(cascade, grid, level)` in that order ([`texel_offset`]); `None`
     /// only while the set is prepared.
     pub(crate) buffer: Option<wgpu::Buffer>,
+    /// Where the buffer goes when the set is dropped.
+    pool: Option<SetPool>,
     pub(crate) stats: SetStats,
     pub(crate) probe: HeightProbe,
     /// The foam ramp's samples ([`foam_samples`]), for the ramp of a blend.
@@ -167,6 +222,18 @@ pub(crate) fn texel_offset(resolution: u32, cascade: usize, grid: usize, level: 
 /// Source of [`OceanSet`] ids.
 static NEXT_SET: AtomicU64 = AtomicU64::new(1);
 
+impl Drop for OceanSet {
+    /// Gives the buffer back to the renderer's pool ([`SetPool`], up to [`POOL_MAX`]).
+    fn drop(&mut self) {
+        if let (Some(buffer), Some(pool)) = (self.buffer.take(), self.pool.take()) {
+            let mut pool = pool.lock().unwrap_or_else(|e| e.into_inner());
+            if pool.len() < POOL_MAX {
+                pool.push(buffer);
+            }
+        }
+    }
+}
+
 impl OceanSet {
     /// Prepares `frame`'s grids (its origin and sea level are not used) and copies them
     /// to the GPU, with the mixed moments against `prev` (the set built before, which a
@@ -177,15 +244,8 @@ impl OceanSet {
         prev: Option<&OceanSet>,
     ) -> Result<Self, OceanInputError> {
         let (bytes, mut set) = Self::prepare(frame, uploader.texels)?;
-        set.buffer = Some(
-            uploader
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("ocean grid set"),
-                    contents: &bytes,
-                    usage: wgpu::BufferUsages::STORAGE,
-                }),
-        );
+        set.buffer = Some(uploader.buffer(&bytes));
+        set.pool = Some(Arc::clone(&uploader.pool));
         if let Some(p) = prev.filter(|p| {
             (p.resolution, p.count, p.texels) == (set.resolution, set.count, set.texels)
         }) {
@@ -250,6 +310,7 @@ impl OceanSet {
             resolution: n,
             count,
             buffer: None,
+            pool: None,
             stats,
             probe,
             foam_samples: samples,

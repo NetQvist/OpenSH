@@ -58,10 +58,13 @@
 - **Getting home** (ending a patrol, being sent to another flotilla
   or base, the orders' grid and whether it was reached feed renown and promotions): the
   tracker ends the patrol at the orders' base; given the flotilla's bases
-  (`PatrolTracker::with_bases`, the game does), a boat at sea when its flotilla moves is
-  sent to the new base (`PatrolEvent::SentHome`, a headquarters line "The flotilla has
-  moved. Return to <base>."; the old base no longer ends the patrol), and the patrol record
-  names the base it came home to. Transfers to another flotilla: "Between patrols".
+  (`PatrolTracker::with_bases`, the game does), a boat at sea when its flotilla moves gets
+  the new base as its orders' base (`PatrolEvent::SentHome`, no message of ours: the
+  campaign's radio messages announce new bases, e.g. Brest on 1940-08-28), and the old base
+  still ends the patrol (`PatrolTracker::old_base`; the owner, 2026-12-14: no personal
+  "flotilla moved" message, the player may return to the old or the new base); the boat
+  and the flotilla stay, the next patrol leaves from the flotilla's base, and the patrol
+  record names the base it came home to. Transfers to another flotilla: "Between patrols".
 - **Renown accounting** (sunk tonnage, warship bonuses, orders
   carried out, losses with their deductions, from the data's rules):
   `RenownAccount::of(rules, kills, objectives, lost)` gives the patrol's renown item by
@@ -126,9 +129,10 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   "Leaving a mission"). Leaving a career patrol at sea, abandoned or surrendered, records
   nothing in the career (the career save stays as last written); whether a surrender has
   a lasting career effect in the original is open (`open-values.md`).
-- **Ending at a port**: docked at a home base or a foreign port (`living-world.md`,
-  "Resupply"), `EndAtPort` ends the patrol there as at home: the record names the port, the
-  next orders follow the career's base rules (the flotilla's base for the date).
+- **Ending at a port**: docked at a home base or a foreign port open on the date
+  (`living-world.md`, "Resupply"; the owner, 2026-12-14: any friendly base), `EndAtPort`
+  ends the patrol there as at home: the record names the port, the next orders follow the
+  career's base rules (the flotilla's base for the date).
 - **Headquarters' replies** (`hq::replies`, packs): as a sinking is counted, a line for a
   new tonnage category of the patrol (20 000 … 100 000 t, 4838–4842), else for a single
   sinking over 15 000 / 10 000 / 2 000 t (4843–4850, rolled), or "only sink hostile ships"
@@ -243,10 +247,16 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
 - **Awards** (`awards`): the captain's decorations by `[PLAYER_RENOWN] MedalScore0..6`
   (`Career::decorate`, logged), and the aces list (`Aces`, `data/Cfg/UboatAces.cfg`:
   `standings(date, captain, tonnage)` puts the captain among them by tonnage to the date).
-- **Office** (`office`): transfers (`transfer_targets`: active flotillas; `check_transfer`:
-  `[TIME] NbPatrolsInFlotilla` patrols and `NbMonthsInFlotilla` months in the flotilla,
-  *ours* reading; refused with string 92), `request_transfer` and `move_to` (new orders at
-  the new base), a disbanded flotilla moves the career to the first active one
+- **Office** (`office`): transfers (`transfer_targets`: every other flotilla;
+  `check_transfer`, the owner, 2026-12-14: refused only when the flotilla cannot take the
+  captain on the date, "Transfer not possible!" 721: not founded yet or disbanded, no base
+  on the date, or no boat of his type among its entries so far; or for renown, "Not
+  enough renown!" 48: less than the flotilla's entry's `PlayerStartRenown`, *ours*
+  reading; where the profile's `[CAREER] TransferService` is on (the packs), also `[TIME]
+  NbPatrolsInFlotilla` patrols and `NbMonthsInFlotilla` months in the flotilla, *ours*
+  reading, "Request denied" 92; off in stock, whose file has 3 and 6 but no waiting period
+  in play), `request_transfer` and `move_to` (new orders at the new base), a disbanded
+  flotilla moves the career to the first active one
   (`disbanded_to`, string 57).
 - **Captain's log** (`Career::log`): dated `LogEvent`s (started, patrol ended, rank,
   decorated, bought, enlisted, dismissed, qualified, promoted, medal, lost, crew earned,

@@ -10,12 +10,15 @@ layers' own air groups (RND/SCR category 1, mods only) are streamed like sea gro
 |------|------|
 | Air bases | Every layer unit of `Type` 406 (`LargeAirBaseGB` ...; land layer), with its `CrewRating` as the base rating (Poor..Elite) and its entry/exit window (*data*). Side on the date from `DefSide.cfg`. |
 | Squadrons | The base class's unit cfg `[AirGroup N]` lists (`StartDate`..`EndDate`, `Squadron<k>Class`, `Squadron<k>No`; *data*). The aircraft classes give the radius of action and the anti-submarine loadout (`opensh_sim::air`). |
-| Sessions | Every `Logic Steps Between Air Sessions` × 90 s (stock 15 min, OAE 150 min, GWX 30 min; *data*). Each live enemy base rolls once: chance = coverage × strike probability × night × base rating × close-to-base (*data*: the file's algorithm). Coverage = 1 − distance / radius of its best anti-submarine type that reaches the boat, close-to-base = 1 − distance / `Maximum Aircraft Range` (both *guesses*: the formulas are not in the data). Night = the sun more than 6° under the horizon at the boat (OpenSH choice). |
-| Probability | `Default Air Strike Probability` (stock 10 %) plus increases on radio messages (`radio_message_sent`), on detection (`player_detected`) and for the friendly side on contact reports (`contact_report_sent`), falling back by `Atenuation Factor` per session (*data*). |
+| Sessions | Every `Logic Steps Between Air Sessions` × 90 s (stock 15 min, OAE 150 min, GWX 30 min; *data*). Each live enemy base rolls once: chance = coverage × strike probability × night × base rating × close-to-base (*data*: the file's algorithm). Coverage = (1 − distance / radius of its best anti-submarine type that reaches the boat)² (`COVERAGE_POWER`), close-to-base = 1 − distance / `Maximum Aircraft Range` (*ours*: the formulas are not in the data; the square fitted to the owner's estimates from play, below). Night = the sun more than 6° under the horizon at the boat (OpenSH choice). |
+| Probability | `Default Air Strike Probability` (stock 10 %) plus increases on radio messages (`radio_message_sent`), on detection (`player_detected`) and for the friendly side on contact reports (`contact_report_sent`), falling back by `Atenuation Factor` per session (*data*). The game calls them (`WorldRun`): every message the player sends (status, weather and grid requests sent surfaced, contact reports), each contact report, and each time an enemy comes to hold the boat (`campaign/living-world.md`, "Radio and the air sessions"). |
+| Fog | GWX only (the profile's `[CAMPAIGN WORLD] GroundingFogLevel=2`, `AirPatrols::grounding_fog_level`): from medium fog at the boat the sessions launch nothing; the layers' own air groups still fly (mod-pack documentation, `gwx/kc-manual`: "aircraft do not fly from airbases in medium fog"). Stock and OAE: no fog term (the file has none; the owner, 2026-12-14: in fog aircraft fly but often do not find the boat, which is the sim's sighting). The game sets `AirPatrols::fog_level` before each update. |
+| Take-off | The aircraft leaves its base 15–45 minutes after the session (`TAKEOFF_DELAY_MIN`, rolled; *ours*, fitted to the owner's estimate: arrivals about 20–60 minutes after a trigger plus the flight). Launches waiting for take-off are held in `AirPatrols::pending` (not saved). |
+| Friendly aircraft | A contact report (`contact_report_sent(&cover, side, at)`) raises the friendly side's probability and, while that increase lasts, runs the friendly bases' sessions at the reported ships (the owner, 2026-12-14: a contact report brings friendly aircraft). The simulation's aircraft attack submarines only, so they search there and fly home. |
 | Launch | One aircraft of a type that reaches the boat, chosen by squadron size, with a search point inside the 10 km detection area around the boat (*data*: the file's 10 km). `AirLaunch::to_mis_group()` gives a `MisGroup`: the aircraft at the base at 300 m heading for the search point (one waypoint; then the sim's expanding-square search, attack, and the flight home on fuel) and the base itself (`Type` 406: not spawned; the sim adds it to `air.bases` once, the aircraft's home). |
 
-Not modelled: more aircraft for a large target (step 3.4 of the file), friendly strikes on
-reported ships, weather.
+Not modelled: more aircraft for a large target (step 3.4 of the file), the friendly
+aircraft's attack on the reported ships, weather other than fog (wind, rain, a storm).
 
 ### Carriers
 
@@ -42,7 +45,9 @@ API for the game:
    &launch.to_mis_group(), launch.at.date_code())`. The aircraft lands at its base by itself
    (`AircraftLanded`, removed by the sim); the game removes aircraft that fly beyond its
    streaming radius with `remove_units` like sea groups.
-4. Call `radio_message_sent`, `player_detected`, `contact_report_sent` on those events.
+4. Call `radio_message_sent`, `player_detected`, `contact_report_sent` on those events, set
+   `grounding_fog_level` from the profile once and `fog_level`
+   (`opensh::campaign::world::fog_level`) before each update.
 
 Numbers (`tests/it/real_campaign.rs`, `real_campaign_air_biscay_1943`, a boat at 46 N 8 W, 24 h, seed 1):
 
@@ -52,15 +57,28 @@ Numbers (`tests/it/real_campaign.rs`, `real_campaign_air_biscay_1943`, a boat at
 | Aircraft types named by squadrons | 12 | 28 | 59 |
 | Sessions | every 15 min, 10 %, night × 0.5 | every 150 min, 30 %, night × 0.3 | every 30 min, 35 %, night × 0.2 |
 | Allied bases with an anti-submarine type that reaches the boat | 7 (851..1544 km; Sunderland, Liberator, Wellington, Catalina) | 3 (1243..1569 km; 2 Catalinas, 2 Wellingtons each) | several (the first launch came from 595 km) |
-| Patrols launched in 24 h | 6 (2 at night) | 0 | 11 (0 at night; Wellington, Liberator, Catalina, Mosquito) |
+| Patrols launched in 24 h | 2 (1 at night; Sunderland) | 0 | 3 (0 at night; Liberator, Catalina) |
+| The same day in medium fog / radioing hourly and detected at the start | 2 (no fog term) / 10 | 0 / 0 | 0 / 14 |
 | The layers' own air groups within 500 km in the day | 0 | 34 | 18 |
-| First patrol flown in the sim | Sunderland, 851 km out: over the boat after 3.0 h, attacks, the boat is lost; lands at its base after 6.1 h | - | Wellington, 595 km out: over the boat after 2.0 h, attacks, the boat survives; lands after 4.2 h |
+| First patrol flown in the sim | Sunderland, 851 km out: over the boat after 3.0 h, attacks, the boat survives; lands at its base after 6.1 h | - | Liberator, 1217 km out: over the boat after 3.2 h, attacks, the boat survives; lands after 6.5 h |
+
+By place and year (`real_campaign_air_by_place_and_year`: mean patrols launched per day over
+five seeds, no radio, no detection; the owner's estimates from play are stock's, 2026-12-14:
+the Bay of Biscay 0–2 a day in 1939–41 and about 3–6 in 1943, the mid-Atlantic almost none
+in 1940–42, the Channel, the approaches to Britain and Gibraltar busy from the start):
+
+| 1939-10 / 1941-06 / 1943-06 | stock | OAE | GWX |
+|-|-|-|-|
+| Biscay (46 N 8 W) | 0.0 / 2.2 / 5.0 | 0.0 / 0.2 / 0.0 | 0.0 / 0.0 / 4.6 |
+| Mid-Atlantic (50 N 30 W) | 0.0 / 0.0 / 0.2 | 0 / 0 / 0 | 0.0 / 0.0 / 2.8 |
+| Channel (50 N 1.5 W) | 2.0 / 5.6 / 15.4 | 0.2 / 1.8 / 1.2 | 2.6 / 2.4 / 20.4 |
+| North-western approaches (56.5 N 9 W) | 1.4 / 3.6 / 8.8 | 0.4 / 3.4 / 1.4 | 2.4 / 1.2 / 25.0 |
+| Gibraltar (36 N 7 W) | 4.4 / 0.8 / 4.6 | 1.0 / 1.0 / 2.2 | 4.0 / 15.8 / 33.2 |
 
 History (`notes/history/aircraft.md`): from 13 April 1943 about 75 long-range radar aircraft
 patrolled the bay (Operation Derange), and patrols went on June to September 1943; boats
 crossed submerged by day and surfaced at night in some reports
-(`uboat-crew-and-patrols.md`). Six to eleven aircraft a day sent at one boat plus the mods'
-own air groups is in that range. Stock has no air base nearer than 851 km (the coastal bases in Cornwall
+(`uboat-crew-and-patrols.md`). Stock has no air base nearer than 851 km (the coastal bases in Cornwall
 are about 550 km away), and OAE's bases near the bay hold only two
 aircraft each and its 150 min sessions with the 1500 km close-to-base term give nearly
 nothing: in OAE the bay's air cover comes from its layers' own air groups.

@@ -503,6 +503,19 @@ pub struct Settings {
     pub academy: crate::screens::academy::AcademyRecords,
     /// OpenSH's map options (`[Maps]`).
     pub maps: MapOptions,
+    /// The chosen optional mods (`[ModOptions]`, the mod options page).
+    pub mod_options: ModSelection,
+}
+
+/// The chosen optional mods (`[ModOptions]` of the settings file; the mod options page,
+/// [`crate::screens::mod_options`]), applied as mod layers at the next start.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ModSelection {
+    /// The folder of optional-mod folders (`Folder=`; `None`: the profile's folder inside
+    /// the data root).
+    pub folder: Option<String>,
+    /// The chosen options' names by data profile id (`gwx=A|B`), bottom layer first.
+    pub chosen: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// OpenSH's own map options (`[Maps]` of the settings file; no page edits them yet).

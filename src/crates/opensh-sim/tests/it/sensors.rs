@@ -227,6 +227,14 @@ fn real_sensors_visual_config() {
         };
         assert_eq!(c.periscope_range, range, "{label}");
         assert!((c.ai_min_height - min_height).abs() < 1e-6, "{label}");
+        // The aircraft's eyes: the `AI_Visual` set's `MaxRange`, which the packs raise
+        // (not the stock constant).
+        let aircraft = match label {
+            "gwx" => 17_000.0,
+            "oae" => 9000.0,
+            _ => 8000.0,
+        };
+        assert_eq!(c.aircraft_range, aircraft, "{label}");
     }
 }
 

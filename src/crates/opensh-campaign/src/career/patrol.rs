@@ -140,7 +140,8 @@ pub enum PatrolEvent {
     Radio(RadioMessage),
     /// Entered the base: the patrol is over.
     EnteredBase,
-    /// The flotilla moved while the boat was at sea: headquarters names the new base.
+    /// The flotilla moved while the boat was at sea: the orders name its new base (no
+    /// message to the boat: the campaign's own radio messages announce the move).
     SentHome(String),
 }
 
@@ -170,6 +171,10 @@ pub struct PatrolTracker {
     /// The flotilla's bases by date ([`PatrolTracker::with_bases`]): a boat at sea when its
     /// flotilla moves is sent home to the new base. Empty: the orders' base.
     pub bases: Vec<Base>,
+    /// The orders' base before the flotilla moved (its departure point): coming home there
+    /// ends the patrol too (the owner, 2026-12-14: the player may return to the old or
+    /// the new base).
+    pub old_base: Option<(f64, f64)>,
     last: Option<CampaignTime>,
     was_inside: bool,
     radio: RadioSchedule,
@@ -190,6 +195,7 @@ impl PatrolTracker {
             radio_log: Vec::new(),
             ended: None,
             bases: Vec::new(),
+            old_base: None,
             last: None,
             was_inside: false,
             radio,
@@ -204,8 +210,9 @@ impl PatrolTracker {
 
     /// Sends the boat home to the flotilla's base at `now` when it is another one than the
     /// orders' base (the flotilla moved while the boat was at sea): the orders' base and
-    /// departure point change, and headquarters says so. The owner (2026-12-13): getting
-    /// home includes being sent to another base.
+    /// departure point change; the old base still ends the patrol. No message of our own:
+    /// the campaign's radio messages announce new bases (the owner, 2026-12-14: no personal
+    /// "flotilla moved" message; the player may return to the old or the new base).
     fn follow_base(&mut self, now: CampaignTime, out: &mut Vec<PatrolEvent>) {
         let ym = year_month_of(now);
         let Some(b) = self.bases.iter().find(|b| b.from <= ym && ym <= b.to) else {
@@ -215,13 +222,12 @@ impl PatrolTracker {
             return;
         }
         let o = &mut self.orders;
+        self.old_base.get_or_insert(o.departure);
         o.base_name = b.name.clone();
         o.base_string = b.string;
         o.departure = b.departure;
         o.heading = b.heading;
-        let text = format!("The flotilla has moved. Return to {}.", b.name);
-        self.radio_log.push((now, text.clone()));
-        out.push(PatrolEvent::SentHome(text));
+        out.push(PatrolEvent::SentHome(b.name.clone()));
     }
 
     /// The objective lines and whether each is done: reach the grid, patrol it.
@@ -288,11 +294,15 @@ impl PatrolTracker {
             self.follow_base(now, &mut out);
         }
         let base = WorldPos::from_geo(self.orders.departure_geo());
-        let d = WorldPos::from_geo(pos).horizontal_distance(base);
+        let here = WorldPos::from_geo(pos);
+        let d = here.horizontal_distance(base);
         if d > 2.0 * BASE_RADIUS_M {
             self.left_base = true;
         }
-        if self.left_base && surfaced && d <= BASE_RADIUS_M {
+        let at_old = self.old_base.is_some_and(|(x, y)| {
+            here.horizontal_distance(WorldPos::from_mission(x, y, 0.0)) <= BASE_RADIUS_M
+        });
+        if self.left_base && surfaced && (d <= BASE_RADIUS_M || at_old) {
             self.phase = PatrolPhase::InBase;
             self.ended = Some(now);
             out.push(PatrolEvent::EnteredBase);
@@ -481,6 +491,7 @@ impl opensh_save::Persist for PatrolTracker {
         self.ended.save(s, &k("ended"));
         self.last.save(s, &k("last"));
         self.was_inside.save(s, &k("was_inside"));
+        self.old_base.save(s, &k("old_base"));
         let o = &self.orders;
         o.base_name.save(s, &k("base.name"));
         o.base_string.save(s, &k("base.string"));
@@ -506,6 +517,8 @@ impl opensh_save::Persist for PatrolTracker {
         self.ended.load(s, &k("ended"))?;
         self.last.load(s, &k("last"))?;
         self.was_inside.load(s, &k("was_inside"))?;
+        // Older saves have none.
+        let _ = self.old_base.load(s, &k("old_base"));
         let o = &mut self.orders;
         o.base_name.load(s, &k("base.name"))?;
         o.base_string.load(s, &k("base.string"))?;

@@ -560,6 +560,19 @@ impl BodyPose<'_> {
     /// The posed mesh; `None` if the pose does not fit the rest body.
     pub fn mesh(&self) -> Option<MeshAsset> {
         let rest = self.to.0.rest.as_ref()?;
+        rest.mesh_for(&self.stored_positions()?)
+    }
+
+    /// The posed mesh's positions and normals ([`BodyRest::posed`]: in the rest body's
+    /// built vertex order; its uvs and triangles are the rest's); `None` as [`Self::mesh`].
+    pub fn posed(&self) -> Option<(Vec<Vec3>, Vec<Vec3>)> {
+        let rest = self.to.0.rest.as_ref()?;
+        rest.posed(&self.stored_positions()?)
+    }
+
+    /// The pose's stored positions: the baked frame, towards the next one between baked
+    /// frames, from the earlier pose during a cross-fade.
+    fn stored_positions(&self) -> Option<Vec<Vec3>> {
         let mut positions = self.to.0.positions(self.to.1)?;
         if let Some((next, w)) = self.between
             && let Some(q) = self.to.0.positions(next)
@@ -577,7 +590,7 @@ impl BodyPose<'_> {
                 *p = q.lerp(*p, w);
             }
         }
-        rest.mesh_for(&positions)
+        Some(positions)
     }
 }
 

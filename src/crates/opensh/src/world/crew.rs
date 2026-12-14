@@ -284,6 +284,33 @@ impl Crews {
         self.draw(renderer, world, &input, frame, out);
     }
 
+    /// Records the frame for the player's bridge watch and gun crews ([`Self::record`])
+    /// while no view shows the world (a room, a full-screen page): no posing or mesh
+    /// writes; [`Self::draw_player`] brings them up to the game's time when seen again.
+    pub fn record_player(
+        &mut self,
+        snap: &Snapshot,
+        poses: &[UnitPose],
+        guns: &GunAims,
+        time: f64,
+    ) {
+        let Some(p) = &snap.player else { return };
+        let (Some(boat), Some(pose)) = (
+            snap.units.get(p.id.index()).filter(|u| u.id == p.id),
+            poses.iter().find(|q| q.id == p.id),
+        ) else {
+            return;
+        };
+        self.record(&CrewInput {
+            boat,
+            pose,
+            surfaced: p.surfaced,
+            crew: p.crew.as_ref(),
+            guns: Some(guns),
+            time,
+        });
+    }
+
     /// Frees the uploaded figures.
     pub fn release(&mut self, renderer: &mut Renderer) {
         if let Some(b) = self.boat.take() {

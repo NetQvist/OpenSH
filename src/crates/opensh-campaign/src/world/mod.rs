@@ -34,13 +34,38 @@ pub use land::site_specs;
 pub(crate) use orders::line as roll_line;
 pub use orders::{InterceptOrder, OrderEvent, Pack, WorldOrders};
 pub use reports::{
-    ContactKind, ContactReport, ContactReports, FriendlyBoat, RadioContacts, ReportScan, Reporter,
-    nearest_contact_line, nearest_radio_contact,
+    ContactKind, ContactReport, ContactReports, ContactSize, ContactSizes, FriendlyBoat,
+    RadioContacts, ReportScan, Reporter, nearest_contact_line, nearest_radio_contact,
 };
 pub use resupply::{
-    DockKind, DockRefusal, ResupplyRules, ResupplyState, SupplyPoint, TankerSupply, is_tanker,
-    supply_points,
+    DockKind, DockRefusal, OperationStep, ResupplyRules, ResupplyState, SupplyPoint, TankerSupply,
+    is_tanker, supply_points,
 };
+
+/// The living world's per-set switches the data cannot express (the profile's
+/// `[CAMPAIGN WORLD]`, `[REPORTS] ContactReportInterval` and `[RESUPPLY] PackTanker`; read by
+/// the game, `opensh::profile::world_rules`). The defaults are stock's (the owner,
+/// 2026-12-14: no intercept orders, no wolfpack messages, no reports of other boats'
+/// sinkings, aircraft not grounded by fog, no pack U-tanker rules).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct WorldRules {
+    /// Headquarters orders the boat to intercept a reported convoy or task force
+    /// ([`WorldOrders::intercept`]).
+    pub intercept_orders: bool,
+    /// A pack gathers on an order's contact with headquarters' pack lines
+    /// ([`WorldOrders::packs`]; the packs' lines 4863–4892).
+    pub wolfpacks: bool,
+    /// The other boats' sinkings are radioed (ours: the data has no line for them).
+    pub boat_kill_reports: bool,
+    /// Least minutes between two of the player's contact reports (the packs' wolfpack
+    /// rule); `None`: no limit.
+    pub contact_report_interval_min: Option<f64>,
+    /// From this mission fog level at the boat the air bases send no aircraft
+    /// (`crate::air::AirPatrols::grounding_fog_level`; GWX's manual); `None`: never.
+    pub grounding_fog_level: Option<i64>,
+    /// The packs' U-tanker rules ([`ResupplyRules::pack_tanker`]).
+    pub pack_tanker: bool,
+}
 
 /// A group key packed into one number (layer, template index, instance): the form the
 /// world's saved state and the land sites' tags use.
@@ -81,14 +106,43 @@ pub mod text_ids {
     pub const CONTINUE: u32 = 575;
     /// "Return to base".
     pub const RETURN: u32 = 576;
-    /// GWX: "Radio contact report received! %s %s, %s, Course %s, Speed %d KTS!".
+    /// "Radio Report Received! %s %s, %s, Course %s, Speed %d KTS!" (all sets; GWX "Radio
+    /// contact report received! ..."): a report heard.
     pub const REPORT_RECEIVED: u32 = 816;
-    /// "Contact Reported. %s %s , %s , Course %s, Speed %d KTS!" (all sets).
+    /// "Contact Reported. %s %s , %s , Course %s, Speed %d KTS!" (all sets): the player's
+    /// own report (the owner, 2026-12-14).
     pub const REPORTED: u32 = 4195;
+    /// Stock: "Contact report received. Good work!", headquarters' answer to the player's
+    /// report (the owner, 2026-12-14); the packs reword it ("Contact report logged and
+    /// plotted. ... Attack if possible.").
+    pub const REPORT_ACKNOWLEDGED: u32 = 4196;
+    /// "%s. Position %s" (all sets).
+    pub const POSITION: u32 = 4201;
     /// "Convoy sighted.|Estimated speed %d knots.|Estimated course %d degrees."
     pub const CONVOY_SIGHTED: u32 = 4202;
     /// "Task Force sighted.|..."
     pub const TASK_FORCE_SIGHTED: u32 = 4203;
+    /// "Ship" (a single contact's name; all sets).
+    pub const SHIP: u32 = 4255;
+    /// "Small Convoy".
+    pub const SMALL_CONVOY: u32 = 4256;
+    /// "Convoy".
+    pub const CONVOY: u32 = 4257;
+    /// "Large Convoy".
+    pub const LARGE_CONVOY: u32 = 4258;
+    /// "Task Force".
+    pub const TASK_FORCE: u32 = 4261;
+    /// "We should move beside to supply boat!" (the crew, near a supply point but not
+    /// alongside; all sets).
+    pub const MOVE_BESIDE: u32 = 4607;
+    /// "Transferring supplies!".
+    pub const TRANSFERRING: u32 = 4608;
+    /// "Re-supply operation on going!".
+    pub const SUPPLY_ONGOING: u32 = 4609;
+    /// "Re-supply operation interrupted!".
+    pub const SUPPLY_INTERRUPTED: u32 = 4610;
+    /// "Re-supply operation completed!".
+    pub const SUPPLY_COMPLETED: u32 = 4611;
     /// "We're docking!" (the crew; GWX "We're docking!", stock "We're docking, sir!").
     pub const DOCKING: u32 = 4615;
     /// Packs: "Repairs and refuelling at U-Tanker finished. %1.0f Torpedoes loaded."

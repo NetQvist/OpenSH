@@ -294,15 +294,30 @@ pub fn refit(state: &mut SimState, id: UnitId) -> usize {
     state.weapons.restock(id, usize::MAX)
 }
 
+/// Stock's U-tanker supply (the owner, 2026-12-14): [`replenish`] and every empty reserve
+/// place loaded with the loadout's torpedoes; no repairs. Returns the torpedoes taken aboard
+/// (the deck and flak ammunition: [`rearm_guns`]).
+pub fn tanker_refill(state: &mut SimState, id: UnitId) -> usize {
+    replenish(state, id);
+    state.weapons.restock(id, usize::MAX)
+}
+
+/// The player's deck and flak guns stocked again for `date` (`YYYYMMDD`) from the data's
+/// `[SUBMARINE_AMMOn]` rows, as at a patrol's start (a port's refit, a U-tanker).
+pub fn rearm_guns(vfs: &opensh_vfs::Vfs, state: &mut SimState, id: UnitId, date: u32) {
+    crate::guns::stock::stock_player(vfs, state, id, date);
+}
+
 /// Tops a boat up from a U-tanker alongside: fuel up to `fuel` (a share of the tanks; never
-/// down), up to `torpedoes` reloads into the empty reserve places, and `repair` (0..1) of
-/// the hull's damage made good. Returns the torpedoes taken aboard (`opensh_campaign::world`,
+/// down), up to `torpedoes` air torpedoes into the empty places among the first four of
+/// the bow room's store (`WeaponsState::restock_tanker`), and `repair` (0..1) of the hull's
+/// damage made good. Returns the torpedoes taken aboard (`opensh_campaign::world`,
 /// resupply; `documentation/campaign/living-world.md`, "Resupply").
 pub fn top_up(state: &mut SimState, id: UnitId, fuel: f64, torpedoes: usize, repair: f64) -> usize {
     let row = state.supplies.row_mut(id);
     row.fuel = row.fuel.max(fuel.clamp(0.0, 1.0));
     state.damage.repair_hull(id, repair);
-    state.weapons.restock(id, torpedoes)
+    state.weapons.restock_tanker(id, torpedoes)
 }
 
 /// The per-tick buffers of [`update`] (`crate::scratch`).
@@ -616,13 +631,13 @@ mod tests {
         assert_eq!(top_up(&mut s, id, 0.3, 3, 0.25), 3);
         assert_eq!(s.supplies.fuel(id), 0.3);
         assert_eq!(s.weapons.reserves(id), (4, 0));
-        // Never down; only the empty places.
+        // Never down; only the empty places among the bow store's first four.
         s.supplies.set_fuel(id, 0.6);
-        assert_eq!(top_up(&mut s, id, 0.3, 4, 0.25), 1);
+        assert_eq!(top_up(&mut s, id, 0.3, 4, 0.25), 0);
         assert_eq!(s.supplies.fuel(id), 0.6);
-        // A port: everything full.
+        // A port: everything full (the fifth bow place too).
         s.supplies.set_fuel(id, 0.2);
-        assert_eq!(refit(&mut s, id), 0);
+        assert_eq!(refit(&mut s, id), 1);
         assert_eq!(s.supplies.fuel(id), 1.0);
     }
 }

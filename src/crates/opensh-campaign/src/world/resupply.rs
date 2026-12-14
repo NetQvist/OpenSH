@@ -20,7 +20,21 @@
 //! - U-tankers: submarines of the U-tanker classes ([`is_tanker`]) of the player's side
 //!   ([`DockKind::Tanker`]), met as units in the simulation.
 //!
-//! Docking ranges, the speed limit and the weather limit are ours (`open-values.md`).
+//! Docking (the owner, 2026-12-14, estimates; no data holds a distance or speed: the naval
+//! base unit is a 1 × 1 m point at the flotilla's departure point, searched): alongside a
+//! U-tanker or supply ship within about 300 m at 2 kn or less, in port inside the harbour
+//! (well within 3 km: ours 1.5 km). The supply then takes [`SUPPLY_MINUTES`] (ours) and is
+//! interrupted when the boat moves off, dives or the enemy has her detected (the data's
+//! crew lines 4607–4611, 4615).
+//!
+//! What a U-tanker gives: stock's rule (the owner, 2026-12-14; stock has no U-tankers, the
+//! rule stands for any set without its own): fuel full, the torpedo reserve back to the
+//! loadout (the same types), deck and flak ammunition; no repairs, no crew, in any weather.
+//! The packs' documented rules (profile `[RESUPPLY] PackTanker`, [`ResupplyRules::pack`]):
+//! 1–4 air torpedoes into the first four places of the bow room's reserve, some hull
+//! repair, fuel up to 30 %, not in wind above 10 m/s or heavy fog, again after two weeks,
+//! not for types II and XXI (mod-pack documentation, clean-room rewrite,
+//! `oae/hsie-patch-v16b1`, `gwx/kc-manual`).
 
 use opensh_core::coords::WorldPos;
 
@@ -72,14 +86,19 @@ impl DockKind {
         matches!(self, DockKind::Base | DockKind::ForeignPort)
     }
 
-    /// Docking distance (map metres). *Guess*: alongside a tanker; inside a harbour's
-    /// basin for a port (the base point lies in the harbour).
+    /// Docking distance (map metres): alongside a U-tanker or supply ship within about
+    /// 300 m (the owner, 2026-12-14, estimate); inside the harbour for a port (the owner:
+    /// "well within 3 km"; ours 1.5 km about the base point, which lies in the harbour).
     pub fn range_m(self) -> f64 {
         match self {
-            DockKind::Tanker => 500.0,
-            DockKind::SupplyShip => 1000.0,
-            DockKind::Base | DockKind::ForeignPort => 3000.0,
+            DockKind::Tanker | DockKind::SupplyShip => 300.0,
+            DockKind::Base | DockKind::ForeignPort => 1500.0,
         }
+    }
+
+    /// A supply point at sea (the crew asks to move beside it when near).
+    pub fn at_sea(self) -> bool {
+        matches!(self, DockKind::Tanker | DockKind::SupplyShip)
     }
 }
 
@@ -178,33 +197,63 @@ impl DockRefusal {
 /// The resupply rules.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResupplyRules {
-    /// Torpedoes a U-tanker hands over, fewest and most (the owner: 1–4).
+    /// The packs' U-tanker rules (profile `[RESUPPLY] PackTanker`); off: stock's (fuel
+    /// full, the reserve back to the loadout, ammunition; no repairs, any weather).
+    pub pack_tanker: bool,
+    /// Packs: torpedoes a U-tanker hands over, fewest and most (mod-pack documentation:
+    /// 1–4 air torpedoes into the first four places of the bow room's reserve).
     pub tanker_torpedoes: (u32, u32),
-    /// Share of the hull damage a U-tanker's crew repairs. *Guess* ("some hull repair").
+    /// Packs: share of the hull damage a U-tanker's crew repairs. *Guess* ("some hull
+    /// repair"; the documents: hull integrity, not equipment).
     pub tanker_repair: f64,
-    /// Fuel after a U-tanker supply, at least (share of capacity; the owner: up to 30 %).
+    /// Packs: fuel after a U-tanker supply, at least (share of capacity; the documents: up
+    /// to 30 %).
     pub tanker_fuel: f64,
-    /// Days before a boat may be supplied by a U-tanker again (the owner: about two weeks).
+    /// Packs: days before a boat may be supplied by a U-tanker again (the documents: two
+    /// weeks).
     pub tanker_days: f64,
-    /// Wind above which a U-tanker cannot supply (m/s), when the boat has no deck-work limit
-    /// of its own. *Guess* (Beaufort 5).
+    /// Packs: wind above which a U-tanker cannot supply (m/s; mod-pack documentation,
+    /// clean-room rewrite, `oae/hsie-patch-v16b1`, `gwx/kc-manual`: "wind speed of 10 m/s
+    /// or less").
     pub max_wind: f64,
-    /// Highest speed for docking (knots). *Guess*.
+    /// Packs: highest mission fog level at which a U-tanker supplies (0 none .. 3 heavy;
+    /// the documents: not in heavy fog).
+    pub max_fog_level: i64,
+    /// Highest speed for docking (knots; the owner, 2026-12-14, estimate: 2 kn or less).
     pub max_speed_kn: f64,
 }
 
 impl Default for ResupplyRules {
+    /// Stock's rules.
     fn default() -> Self {
         ResupplyRules {
+            pack_tanker: false,
             tanker_torpedoes: (1, 4),
             tanker_repair: 0.25,
             tanker_fuel: 0.30,
             tanker_days: 14.0,
             max_wind: 10.0,
-            max_speed_kn: 3.0,
+            max_fog_level: 2,
+            max_speed_kn: 2.0,
         }
     }
 }
+
+impl ResupplyRules {
+    /// The packs' U-tanker rules.
+    pub fn pack() -> Self {
+        ResupplyRules {
+            pack_tanker: true,
+            ..Self::default()
+        }
+    }
+}
+
+/// Minutes a supply takes once docked. *Ours* (no source): a transfer the enemy can break off.
+pub const SUPPLY_MINUTES: i64 = 30;
+/// Within this distance of a supply point at sea, but not alongside or too fast, the crew
+/// says "We should move beside the supply boat!" (4607) once (map metres). *Ours*.
+pub const APPROACH_M: f64 = 2000.0;
 
 /// True for the boat types a U-tanker cannot supply (types II and XXI; *data*: the packs'
 /// line 4833), by the class name's type (`SSTypeIIB`, `SSTypeXXI`).
@@ -227,12 +276,15 @@ pub fn tanker_refuses_type(boat_class: &str) -> bool {
 /// What a U-tanker hands over.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TankerSupply {
-    /// Torpedoes.
-    pub torpedoes: u32,
+    /// Torpedoes (the packs' 1–4 into the bow places); `None`: the reserve back to the
+    /// loadout (stock's rule).
+    pub torpedoes: Option<u32>,
     /// Share of the hull damage repaired.
     pub repair: f64,
     /// Fuel after, at least (share of capacity).
     pub fuel: f64,
+    /// Deck and flak ammunition back to the loadout.
+    pub ammunition: bool,
 }
 
 impl TankerSupply {
@@ -263,6 +315,23 @@ pub struct ResupplyState {
     /// The place the boat lies stopped beside and since when: the prompt comes after
     /// [`DOCK_MINUTES`] there.
     pub alongside: Option<(String, CampaignTime)>,
+    /// The supply under way: the point and when it is done ([`SUPPLY_MINUTES`]).
+    pub operation: Option<(String, CampaignTime)>,
+    /// The point the crew last asked to move beside (4607; not saved).
+    pub asked_beside: Option<String>,
+}
+
+/// How a supply under way goes on ([`ResupplyState::operation_step`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperationStep {
+    /// None under way.
+    Idle,
+    /// Still going.
+    Going,
+    /// Done: hand over now (the point's name).
+    Completed(String),
+    /// Broken off (the boat moved off, dived, or the enemy has her).
+    Interrupted,
 }
 
 /// Minutes stopped beside a supply point before the dock prompt. *Guess* (one streaming
@@ -300,20 +369,23 @@ impl ResupplyState {
         }
     }
 
-    /// Whether a U-tanker supplies the boat of `boat_class` at `t` in `wind` m/s, with the
-    /// boat's deck-work wind limit `deck_limit` (its `StormConditions`, *data*) if any.
+    /// Whether a U-tanker supplies the boat of `boat_class` at `t` in `wind` m/s and at
+    /// mission fog level `fog_level` (0..3).
     pub fn tanker_check(
         &self,
         rules: &ResupplyRules,
         t: CampaignTime,
         wind: f64,
-        deck_limit: Option<f64>,
+        fog_level: i64,
         boat_class: &str,
     ) -> Result<(), DockRefusal> {
+        if !rules.pack_tanker {
+            return Ok(());
+        }
         if tanker_refuses_type(boat_class) {
             return Err(DockRefusal::BoatType);
         }
-        if wind > deck_limit.unwrap_or(rules.max_wind) {
+        if wind > rules.max_wind || fog_level > rules.max_fog_level {
             return Err(DockRefusal::Weather);
         }
         if self
@@ -325,23 +397,81 @@ impl ResupplyState {
         Ok(())
     }
 
-    /// Takes a U-tanker supply at `t`: what it hands over (the torpedoes rolled, 1–4).
+    /// Takes a U-tanker supply at `t`: what it hands over (the packs: the torpedoes
+    /// rolled, 1–4; stock: everything back to the loadout but repairs).
     pub fn take_tanker(&mut self, rules: &ResupplyRules, t: CampaignTime) -> TankerSupply {
+        if !rules.pack_tanker {
+            self.last_tanker = Some(t);
+            self.supplies += 1;
+            return TankerSupply {
+                torpedoes: None,
+                repair: 0.0,
+                fuel: 1.0,
+                ammunition: true,
+            };
+        }
         let (lo, hi) = rules.tanker_torpedoes;
         let span = u64::from(hi.saturating_sub(lo)) + 1;
         let roll = Roll::new(self.seed, Purpose::Tanker, &[t.0 as u64]);
         self.last_tanker = Some(t);
         self.supplies += 1;
         TankerSupply {
-            torpedoes: lo + (roll.u64(0) % span) as u32,
+            torpedoes: Some(lo + (roll.u64(0) % span) as u32),
             repair: rules.tanker_repair,
             fuel: rules.tanker_fuel,
+            ammunition: false,
         }
     }
 
     /// Takes a port's full refit.
     pub fn take_port(&mut self) {
         self.supplies += 1;
+    }
+
+    /// Starts the supply at the docked point `name` at `t`.
+    pub fn start_operation(&mut self, name: &str, t: CampaignTime) {
+        self.operation = Some((name.to_string(), t.plus_minutes(SUPPLY_MINUTES as f64)));
+    }
+
+    /// The supply under way at `t`, with the boat still beside `beside` (stopped,
+    /// surfaced) and `threatened` (the enemy has her detected).
+    pub fn operation_step(
+        &mut self,
+        beside: Option<&str>,
+        threatened: bool,
+        t: CampaignTime,
+    ) -> OperationStep {
+        let Some((name, done)) = self.operation.clone() else {
+            return OperationStep::Idle;
+        };
+        if threatened || beside != Some(name.as_str()) {
+            self.operation = None;
+            // A new prompt once the boat lies beside a point again.
+            self.docked_at = None;
+            self.alongside = None;
+            return OperationStep::Interrupted;
+        }
+        if t >= done {
+            self.operation = None;
+            return OperationStep::Completed(name);
+        }
+        OperationStep::Going
+    }
+
+    /// The crew's "We should move beside the supply boat!" (4607): true once per point when
+    /// the boat comes near one at sea (`near`) without lying beside it.
+    pub fn ask_beside(&mut self, near: Option<&str>, beside: bool) -> bool {
+        match near {
+            Some(n) if !beside && self.asked_beside.as_deref() != Some(n) => {
+                self.asked_beside = Some(n.to_string());
+                true
+            }
+            Some(_) => false,
+            None => {
+                self.asked_beside = None;
+                false
+            }
+        }
     }
 }
 
@@ -364,51 +494,116 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tanker_rules() {
+    fn stock_tankers_refill_everything_but_repair_in_any_weather() {
         let rules = ResupplyRules::default();
         let mut s = ResupplyState::new(5);
         let t = CampaignTime::from_codes(19420601, 1200).unwrap();
-        assert_eq!(s.tanker_check(&rules, t, 4.0, None, "SSTypeVIIC"), Ok(()));
-        assert_eq!(
-            s.tanker_check(&rules, t, 11.0, None, "SSTypeVIIC"),
-            Err(DockRefusal::Weather)
-        );
-        assert_eq!(
-            s.tanker_check(&rules, t, 8.0, Some(7.0), "SSTypeVIIC"),
-            Err(DockRefusal::Weather)
-        );
-        assert_eq!(
-            s.tanker_check(&rules, t, 0.0, None, "SSTypeIIB"),
-            Err(DockRefusal::BoatType)
-        );
-        assert_eq!(
-            s.tanker_check(&rules, t, 0.0, None, "SSTypeXXI"),
-            Err(DockRefusal::BoatType)
-        );
-        assert_eq!(s.tanker_check(&rules, t, 0.0, None, "SSTypeXXIII"), Ok(()));
-        assert_eq!(s.tanker_check(&rules, t, 0.0, None, "SSTypeIXC"), Ok(()));
+        assert_eq!(s.tanker_check(&rules, t, 20.0, 3, "SSTypeIIB"), Ok(()));
         let got = s.take_tanker(&rules, t);
-        assert!((1..=4).contains(&got.torpedoes));
+        assert_eq!(
+            got,
+            TankerSupply {
+                torpedoes: None,
+                repair: 0.0,
+                fuel: 1.0,
+                ammunition: true
+            }
+        );
+        assert_eq!(
+            s.tanker_check(&rules, t.plus_minutes(60.0), 0.0, 0, "SSTypeVIIC"),
+            Ok(())
+        );
+        assert_eq!(
+            (DockKind::Tanker.range_m(), rules.max_speed_kn),
+            (300.0, 2.0)
+        );
+    }
+
+    #[test]
+    fn a_supply_takes_its_time_and_is_interrupted() {
+        let mut s = ResupplyState::new(1);
+        let t = CampaignTime::from_codes(19420601, 1200).unwrap();
+        assert_eq!(
+            s.operation_step(Some("UT-1"), false, t),
+            OperationStep::Idle
+        );
+        s.docked_at = Some("UT-1".into());
+        s.start_operation("UT-1", t);
+        assert_eq!(
+            s.operation_step(Some("UT-1"), false, t.plus_minutes(10.0)),
+            OperationStep::Going
+        );
+        assert_eq!(
+            s.operation_step(Some("UT-1"), false, t.plus_minutes(SUPPLY_MINUTES as f64)),
+            OperationStep::Completed("UT-1".into())
+        );
+        s.start_operation("UT-1", t);
+        assert_eq!(
+            s.operation_step(None, false, t.plus_minutes(5.0)),
+            OperationStep::Interrupted
+        );
+        assert!(s.docked_at.is_none());
+        s.start_operation("UT-1", t);
+        assert_eq!(
+            s.operation_step(Some("UT-1"), true, t.plus_minutes(5.0)),
+            OperationStep::Interrupted,
+            "an enemy breaks it off"
+        );
+        assert!(s.ask_beside(Some("UT-1"), false));
+        assert!(!s.ask_beside(Some("UT-1"), false), "once");
+        assert!(!s.ask_beside(None, false));
+        assert!(s.ask_beside(Some("UT-1"), false));
+    }
+
+    #[test]
+    fn tanker_rules() {
+        let rules = ResupplyRules::pack();
+        let mut s = ResupplyState::new(5);
+        let t = CampaignTime::from_codes(19420601, 1200).unwrap();
+        assert_eq!(s.tanker_check(&rules, t, 4.0, 0, "SSTypeVIIC"), Ok(()));
+        assert_eq!(
+            s.tanker_check(&rules, t, 11.0, 0, "SSTypeVIIC"),
+            Err(DockRefusal::Weather)
+        );
+        assert_eq!(
+            s.tanker_check(&rules, t, 10.5, 0, "SSTypeVIIC"),
+            Err(DockRefusal::Weather)
+        );
+        assert_eq!(
+            s.tanker_check(&rules, t, 2.0, 3, "SSTypeVIIC"),
+            Err(DockRefusal::Weather),
+            "heavy fog"
+        );
+        assert_eq!(s.tanker_check(&rules, t, 10.0, 2, "SSTypeVIIC"), Ok(()));
+        assert_eq!(
+            s.tanker_check(&rules, t, 0.0, 0, "SSTypeIIB"),
+            Err(DockRefusal::BoatType)
+        );
+        assert_eq!(
+            s.tanker_check(&rules, t, 0.0, 0, "SSTypeXXI"),
+            Err(DockRefusal::BoatType)
+        );
+        assert_eq!(s.tanker_check(&rules, t, 0.0, 0, "SSTypeXXIII"), Ok(()));
+        assert_eq!(s.tanker_check(&rules, t, 0.0, 0, "SSTypeIXC"), Ok(()));
+        let got = s.take_tanker(&rules, t);
+        assert!((1..=4).contains(&got.torpedoes.unwrap()));
         assert_eq!((got.repair, got.fuel), (0.25, 0.30));
         let later = t.plus_minutes(13.0 * 24.0 * 60.0);
         assert_eq!(
-            s.tanker_check(&rules, later, 0.0, None, "SSTypeVIIC"),
+            s.tanker_check(&rules, later, 0.0, 0, "SSTypeVIIC"),
             Err(DockRefusal::Repeated)
         );
         assert_eq!(
-            s.tanker_check(
-                &rules,
-                t.plus_minutes(14.0 * 1440.0),
-                0.0,
-                None,
-                "SSTypeVIIC"
-            ),
+            s.tanker_check(&rules, t.plus_minutes(14.0 * 1440.0), 0.0, 0, "SSTypeVIIC"),
             Ok(())
         );
         // The torpedoes over many supplies cover 1..=4.
         let mut seen = [false; 5];
         for k in 0..64 {
-            seen[s.take_tanker(&rules, t.plus_minutes(k as f64)).torpedoes as usize] = true;
+            seen[s
+                .take_tanker(&rules, t.plus_minutes(k as f64))
+                .torpedoes
+                .unwrap() as usize] = true;
         }
         assert_eq!(seen, [false, true, true, true, true]);
         assert!(is_tanker("Resupply Uboat") && is_tanker("sstypexiv") && !is_tanker("SSTypeVIIC"));
@@ -439,9 +634,10 @@ mod tests {
             "Dock at: Cadiz (Continue mission / Return to base)"
         );
         let s = TankerSupply {
-            torpedoes: 3,
+            torpedoes: Some(3),
             repair: 0.25,
             fuel: 0.3,
+            ammunition: false,
         };
         assert_eq!(
             s.text(&texts, 2),

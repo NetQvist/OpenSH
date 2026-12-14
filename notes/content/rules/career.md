@@ -93,8 +93,8 @@ by step (Likely; four steps). The nine crew ranks and their experience threshold
 |-----|------:|----:|----:|---------|
 | `TransferFlotilla` | 1 | 5 | 1 | Unknown (flag or count; the manual: a transfer may be requested at any time, approved only for a valuable commander) |
 | `NbDaysInBase` | 28 | 21 | 20 | default days spent in base between patrols |
-| `NbPatrolsInFlotilla` | 3 | 1 | 1 | patrols before a transfer is considered (Likely) |
-| `NbMonthsInFlotilla` | 6 | 0 | 0 | months in a flotilla before a transfer is considered (Likely) |
+| `NbPatrolsInFlotilla` | 3 | 1 | 1 | patrols before a transfer is considered (Unknown: the owner, 2026-12-14, knows no waiting period in stock, whose value is 3; `notes/observed/career/campaign-world.md`) |
+| `NbMonthsInFlotilla` | 6 | 0 | 0 | months in a flotilla before a transfer is considered (Unknown: as above, stock's 6 not seen in play) |
 
 Manual says "minimum two weeks of game time in base"; data: 28 days (4 weeks) for every boat
 (`DaysSpentInBase=28`, `boats.md`), each refit adds days (`DaysSpent` per item, 1 to 3

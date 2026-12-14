@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Survey. "Stated" items are documented behaviour; values are checked against the GWX data where the data holds it (the data wins) |
-| **Provenance** | Mod-pack documentation (clean-room rewrite, `gwx/gwx3-legacy/manual`, `gwx/gwx3-legacy/changelog`, `gwx/kc-manual`, `gwx/kc-revised-game-manual`, `gwx/kc-gui-guide`), read 2026-12-12 under ADR 0020 (all fingerprints matching); the mission, ship and aircraft lists and the history chapters were skimmed only. Compared with the GWX data notes (`../rules/career.md`, `../rules/crew.md`, `../rules/realism.md`, `notes/formats/menu-ini/README.md`). Our own words throughout. |
+| **Provenance** | Mod-pack documentation (clean-room rewrite, `gwx/gwx3-legacy/manual`, `gwx/gwx3-legacy/changelog`, `gwx/kc-manual`, `gwx/kc-revised-game-manual`, `gwx/kc-gui-guide`), read 2026-12-12 under ADR 0020 (all fingerprints matching); the mission, ship and aircraft lists and the history chapters were skimmed only. `gwx/mod-enabler` read 2026-12-14 (the optional mods' folder layout). Compared with the GWX data notes (`../rules/career.md`, `../rules/crew.md`, `../rules/realism.md`, `notes/formats/menu-ini/README.md`). Our own words throughout. |
 | **Files** | `data/Cfg/Main.cfg`, `Basic.cfg`, `GameplaySettings.cfg`, `Sensors.cfg`, `Commands_*.cfg`, the menu layout, unit and campaign files. The KC edition's executable-patch settings (an options selector and its settings file) and its launcher are **not** part of the data set in `assets/gwx`. |
 
 Columns as in `oae-behaviour.md`: **Data**, **OpenSH** (*data*, *profile*, *done*, *partial*,
@@ -20,6 +20,7 @@ that edition (all on except the torpedo failure model); the GWX profile follows 
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
 | Optional mods off by default (16 km atmosphere, light harbour traffic, open hatch, damage effects, integrated orders, regional campaigns) | L | layers a user adds | data (`--mod` layers, ADR 0019) | S |
+| The KC edition's 15 optional mods (names and effects in section 6), enabled with the mod enabler from a `MODS` folder in the game folder, each mod folder holding game-style folders, later enabled wins (gwx/mod-enabler) | KC | none in our data set (no mod folders) | done: profile catalogue `[MOD OPTION LIST]` in `gwx.ini`, the "Mod options" page, layers at the next start (`documentation/game/front-end.md`, "Mod options"); exclusive groups ours | S |
 | Presets: `[Hard]` gains realistic sinking time; `[Realistic]` without map-update and noise-meter switches | – | `GameplaySettings.cfg` | data | D |
 | The stock hull-integrity percentage not shown (L); a coloured ring grey 90–100 %, yellow 60–89 %, red below (KC), coloured only with the launcher's "Hull Integrity %" text setting on Show (Hide: the ring stays grey; KC recommends Show); no realism switch is tied to it | L, KC | layout: a paper mask with a ring cut out over the hull text (item `0x…0406`, GWX only) (D) | done: with the mask the hull text takes the band's colour, as with Show (`documentation/game/hud.md`) | S, D |
 | AI lookouts without "night vision"; detection by speed, size, aspect, range, platform stability, crew rating and light | L | `Sensors.cfg`, unit sensors | done in form (the sensor model has these terms) | S |
@@ -93,6 +94,9 @@ of the original decides (`documentation/open-values.md`).
 | Longer boat ranges (+25 %, Type II +33 %) | L, KC | unit cfgs | data | S |
 | Engine upgrades give no speed | L | upgrade data | data | S |
 | Wolfpack contact reports, headquarters replies, patrol-grid change, abandon / surrender, U-tanker resupply, "smoke on the horizon" | KC | menu strings 2919–2925, 2905, 4809, 4838–4850, 4863–4892 (D) | done; "smoke on the horizon" by **profile** `[REPORTS] SmokeRange` with the pack's voice file (`documentation/campaign/living-world.md`, `careers.md` "Requests and outcomes at sea") | S |
+| Wolfpack (KC manual 7.13): as OAE's (the same patch), but contact reports "about hourly, minimum interval about 25 minutes"; headquarters orders the attack when dark and no fog; no pack boats in 1939; from 1943 more lost on the way; north and south Atlantic only, not near land; higher wind, more late arrivals | KC | menu strings 4863–4892 (D) | done in part, as OAE (`documentation/campaign/living-world.md`): **profile** `[REPORTS] ContactReportInterval=25` | S |
+| U-tanker (KC manual 7.9): 1–4 G7a into the first 4 places of the bow room's internal store, some hull repair (not equipment), fuel up to 30 %; not in heavy fog, wind at most 10 m/s; again after 2 weeks; not at ports | KC | menu strings 4830–4833 (D) | done (`documentation/campaign/living-world.md`, "Resupply") | S |
+| Air bases send no aircraft in medium fog; the layers' scripted aircraft fly in all weather (KC manual 8.9, the visibility report) | KC | – | done for GWX only: **profile** `[CAMPAIGN WORLD] GroundingFogLevel=2` (`AirPatrols::grounding_fog_level`, `documentation/campaign/air-patrols.md`); stock's file has no fog term and the owner (2026-12-14) knows none in stock | S |
 
 ## Interface and keys
 | Behaviour | Ed. | Data | OpenSH | Conf. |

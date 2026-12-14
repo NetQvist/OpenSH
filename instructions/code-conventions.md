@@ -20,6 +20,11 @@ add it here in the same change; remove rules that no longer hold.
   pictures, sound or text belongs in a library crate.
 - Per-set differences (ADR 0019): lower crates never branch on the profile; the executable
   passes values down (`shared-code.md`, `profile`).
+- Values the data carries are read from the data at load (through the mod layers), never
+  copied into the code as constants, even when a note or the owner quotes the number: a
+  mod pack or an edited file must change the game. Constants are only for values with no
+  data source (our own or observed), named and listed in `documentation/open-values.md`.
+  When touching code that holds a copy of a data value, switch it to the data.
 - Video playback, multiplayer and the mission editor are not built unless the owner asks,
   but nothing may block them: the simulation stays deterministic with commands in and
   snapshots out (multiplayer), missions load as data through one path that a writer could
@@ -129,4 +134,15 @@ provided what is shown is rebuilt from the game's state when it is seen.
   microseconds, and on a loaded machine a started thread that waits for a core stalls the
   caller (the sensors' tick, `documentation/simulation/core.md`, "Performance"). Load-time
   work may still use `std::thread::scope`.
+- Data derived from a fixed topology is derived once, not per write: an animated mesh keeps
+  its submeshes' vertex order from the upload and gathers each pose into a reused list
+  (`import::CrewInstances`), instead of rebuilding a whole mesh and compacting it again.
+- Presentation work for what no view shows is skipped at its source, not culled after it
+  was built: the bridge watch and the world's morphs while a room or a full-screen page
+  covers the main view and no inset shows the world (`Scene3d::world_seen`), with the
+  state still recorded ("Camera state never feeds world state").
+- Profile the game with `--perf-log` in a window (per-stage CPU, per-pass GPU) before and
+  after, alternating the two builds on the same scene, and compare the CPU work
+  (`cpu_ms − present_ms − gpu_wait_ms`): in a window the present may wait for the display
+  (`documentation/rendering/frame-cost.md`).
 - Measured costs and timing tests: `test-speed.md`.

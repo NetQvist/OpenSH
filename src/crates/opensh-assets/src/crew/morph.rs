@@ -137,6 +137,20 @@ impl BodyRest {
     /// The built mesh for stored positions (engine frame): positions remapped, normals
     /// from the shape.
     pub fn mesh_for(&self, positions: &[Vec3]) -> Option<MeshAsset> {
+        let (positions, normals) = self.posed(positions)?;
+        let bounds = bounds_of(&positions).unwrap_or(self.mesh.bounds);
+        Some(MeshAsset {
+            positions,
+            normals,
+            bounds,
+            ..(*self.mesh).clone()
+        })
+    }
+
+    /// The built mesh's positions and normals for stored positions (engine frame), in
+    /// the built mesh's vertex order: [`Self::mesh_for`] without the rest of the mesh,
+    /// whose uvs, indices and submeshes are [`Self::mesh`]'s.
+    pub fn posed(&self, positions: &[Vec3]) -> Option<(Vec<Vec3>, Vec<Vec3>)> {
         if positions.len() != self.count() {
             return None;
         }
@@ -147,15 +161,7 @@ impl BodyRest {
                 .map(|&r| v[r as usize])
                 .collect::<Vec<_>>()
         };
-        let positions = pick(positions);
-        let normals = pick(&normals);
-        let bounds = bounds_of(&positions).unwrap_or(self.mesh.bounds);
-        Some(MeshAsset {
-            positions,
-            normals,
-            bounds,
-            ..(*self.mesh).clone()
-        })
+        Some((pick(positions), pick(&normals)))
     }
 
     /// Bytes held.

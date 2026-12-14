@@ -62,7 +62,6 @@ use opensh_core::angle::horizontal;
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
-use crate::damage::REFERENCE_CHARGE;
 use crate::event::{SimEvent, SimEventKind};
 use crate::guns::{AmmoKind, GunLibrary, GunParams, GunRole};
 use crate::physics::SubmarineParams;
@@ -819,7 +818,7 @@ fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                         position: point,
                     },
                 });
-                let charge = s.effect * REFERENCE_CHARGE / crate::guns::data::TORPEDO_EFFECT;
+                let charge = state.damage.scale.charge(s.effect);
                 crate::damage::shell_hit(state, t, point, charge, s.penetration, s.area, events);
             }
             _ => events.push(SimEvent {

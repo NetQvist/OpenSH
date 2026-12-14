@@ -40,6 +40,10 @@ vary by ±20 %):
 Contacts gained and lost over the run are unchanged in every set (stock 1837/288, OAE
 1265/79, GWX 1238/10).
 
+In the game (the same convoy at night in a storm, all three sets, the window's
+performance log; `rendering/frame-cost.md`) the simulation thread's tick is 0.27 ms at 20
+ticks a second and a snapshot 0.10 ms, off the render thread.
+
 - **Hull waves** (Physics → "Sea"): the three stations of a hull are evaluated in one pass
   over the components, one SIMD lane per point (`SurfaceAt::height_slope4`, only height and
   slope), bit-identical to three full samples; the per-tick rotation of the components runs

@@ -126,6 +126,7 @@ fn gpu_ocean_blend_matches_the_cpu_blend() {
     // One set alone: byte for byte the CPU-prepared frame.
     r.set_ocean(Some(&frame(&ga))).unwrap();
     let cpu = render(&mut r);
+    let first = cpu.clone();
     r.set_ocean_blend(Some(OceanBlend::single(Arc::clone(&sa), ORIGIN, 0.0)))
         .unwrap();
     assert_eq!(cpu, render(&mut r), "one set differs from the CPU path");
@@ -153,6 +154,14 @@ fn gpu_ocean_blend_matches_the_cpu_blend() {
             );
         }
     }
+    // The buffers of dropped sets are filled again for later ones (`ocean::set::SetPool`):
+    // a set built into a buffer that held other grids shows exactly its own.
+    let other = OceanSet::build(&frame(&gb), &uploader, None).unwrap();
+    drop(other);
+    let again = Arc::new(OceanSet::build(&frame(&ga), &uploader, None).unwrap());
+    r.set_ocean_blend(Some(OceanBlend::single(again, ORIGIN, 0.0)))
+        .unwrap();
+    assert_eq!(first, render(&mut r), "a set in a reused buffer differs");
 }
 
 #[test]

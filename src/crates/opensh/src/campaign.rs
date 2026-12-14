@@ -161,7 +161,18 @@ impl PatrolStreamer {
             } else if r == career::PatrolRequest::NearestContact {
                 self.nearest_contact(state);
             } else if let Some(run) = self.career.as_mut() {
+                // A message to headquarters goes out on the surface and raises the enemy's
+                // air strike probability (*data*, `AirStrike.cfg`).
+                let transmits = matches!(
+                    r,
+                    career::PatrolRequest::StatusReport
+                        | career::PatrolRequest::WeatherReport
+                        | career::PatrolRequest::NewGrid
+                );
                 run.request(r, state, self.start.time);
+                if transmits && player_surfaced(state) {
+                    self.world.radio_sent();
+                }
             }
         }
         let struck = self.world.take_struck();
@@ -471,10 +482,19 @@ impl PatrolStreamer {
                 (d <= reach).then_some((*key, ids, d))
             })
             .min_by(|a, b| a.2.total_cmp(&b.2));
+        let sizes = self.world.orders.contacts.sizes;
         let report = near.and_then(|(key, ids, _)| {
-            group_report(state, key, ids, t, Reporter::Boat("own boat".into()))
+            group_report(
+                state,
+                key,
+                ids,
+                t,
+                Reporter::Boat("own boat".into()),
+                &sizes,
+            )
         });
-        self.world.player_report(t, centre, report.as_ref());
+        self.world
+            .player_report(t, centre, report.as_ref(), player_surfaced(state));
     }
 
     /// The AI boats' shadowing reports (`opensh_sim::ai::boats`): each names the group of
@@ -491,7 +511,8 @@ impl PatrolStreamer {
                 continue;
             };
             let boat = state.units[r.boat.index()].name.clone();
-            if let Some(report) = group_report(state, key, ids, t, Reporter::Boat(boat)) {
+            let sizes = self.world.orders.contacts.sizes;
+            if let Some(report) = group_report(state, key, ids, t, Reporter::Boat(boat), &sizes) {
                 self.world.boat_report(t, centre, &report);
             }
         }
@@ -511,17 +532,26 @@ fn group_mean(state: &SimState, ids: &[UnitId]) -> Option<glam::DVec3> {
     (!alive.is_empty()).then(|| alive.iter().copied().sum::<glam::DVec3>() / alive.len() as f64)
 }
 
+/// True when the player's boat is alive and surfaced (the radio sends on the surface).
+fn player_surfaced(state: &SimState) -> bool {
+    state
+        .player()
+        .filter(|p| state.units[p.index()].alive)
+        .is_some_and(|p| opensh_sim::physics::SubmarineParams::surfaced(&state.bodies[p.index()]))
+}
+
 /// A contact report of the group `key` in play (its live ships `ids`) at `t` by
-/// `reporter`: kind by its merchants and warships, its mean position, the first ship's
-/// course and speed (`None` when none is afloat).
+/// `reporter`: kind and size by its ships and warships and the data's `sizes`, its mean
+/// position, the first ship's course and speed (`None` when none is afloat).
 fn group_report(
     state: &SimState,
     key: GroupKey,
     ids: &[UnitId],
     t: CampaignTime,
     reporter: opensh_campaign::world::Reporter,
+    sizes: &opensh_campaign::world::ContactSizes,
 ) -> Option<opensh_campaign::world::ContactReport> {
-    use opensh_campaign::world::{ContactKind, ContactReport, pack_key};
+    use opensh_campaign::world::{ContactReport, pack_key};
     use opensh_sim::state::ShipCategory;
     let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
     let alive: Vec<UnitId> = ids
@@ -540,14 +570,7 @@ fn group_report(
             .filter(|id| state.class_of(**id).category() == c)
             .count()
     };
-    let (merchants, warships) = (count(ShipCategory::Merchant), count(ShipCategory::Warship));
-    let kind = if merchants >= 5 && warships >= 1 {
-        ContactKind::Convoy
-    } else if warships >= 2 && merchants == 0 {
-        ContactKind::TaskForce
-    } else {
-        ContactKind::Ships
-    };
+    let (kind, size) = sizes.classify(alive.len(), count(ShipCategory::Warship));
     let b = state.bodies[first.index()];
     let position = origin.offset(mean);
     Some(ContactReport {
@@ -560,6 +583,7 @@ fn group_report(
         speed_kn: b.speed * 3600.0 / 1852.0,
         kind,
         ships: alive.len(),
+        size,
         reporter,
     })
 }

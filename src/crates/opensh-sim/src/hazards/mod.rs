@@ -625,8 +625,7 @@ fn mines(state: &mut SimState, id: UnitId, hull: &Hull, events: &mut Vec<SimEven
                 position: mine.position,
                 // On the torpedo scale, as a depth charge's (the damage comes from the
                 // blast above).
-                strength: effect * crate::damage::REFERENCE_CHARGE
-                    / crate::guns::data::TORPEDO_EFFECT,
+                strength: state.damage.scale.charge(effect),
             },
         });
         tracing::debug!(unit = id.0, field = f, "mine set off");

@@ -51,9 +51,16 @@ never from how the packs patch the original program.
   vectors follow the water, not its crests and glints, which TAA therefore smooths less
   (`rendering/temporal.md`); HDR output is not yet checked on an HDR display.
 - **Campaign world** (`campaign/living-world.md`, "The living world"; air patrols, shore batteries and
-  flak, contact reports, intercept orders with packs, U-tanker and port resupply, other
-  boats attacking, ending a patrol at a port, the career requests): the end-of-patrol
-  rule and the AI boats' tactics are our own.
+  flak, contact reports, intercept orders with packs in the packs only, U-tanker and port
+  resupply, other boats attacking, ending a patrol at a port, the career requests): the
+  owner's answers (2026-12-14) set stock's rules, with estimates for the docking distances
+  and the air traffic; the supply's duration, the air coverage formula and the AI boats'
+  tactics are our own; the friendly aircraft a contact report brings only search (the
+  simulation's aircraft attack no ships); more aircraft for a large target, the data's
+  "Re-supply operation on going!" (4609) and the harbour escort lines (4612–4614) are not
+  used; of the packs' documented wolfpack rules, late or lost headquarters messages, pack
+  boats lost on the way from 1943, the open-ocean limit and wind delays are missing; no
+  observation of the original's campaign world yet.
 - **Hazards and aftermath:** ships take lifeboats aboard only in passing (our rule, slow
   ships of the sunk ship's side within reach; none steers for them), and men in the water are
   never picked up (they float and drift with their debris; the data gives them no swimming).
@@ -75,8 +82,11 @@ never from how the packs patch the original program.
 ## GWX (on top of the shared gaps)
 - Partial: the push of near depth charges has a guessed size (no number in the pack's data
   or documents).
-- Interface and content: the pack's launcher and
-  options selector (optional mods need layers added by hand); some naval-grid squares guessed.
+- Interface and content: the optional mods have OpenSH's "Mod options" page
+  (`game/front-end.md`) but no data of their own in our data set (no mod folders, no
+  selector data): the catalogue comes from the documents, the folders from the player's
+  install; the launcher's other settings (Commander tool) are not offered; some naval-grid
+  squares guessed.
 
 ## Done for OAE and GWX
 OAE's moon light multiplier (the drawn moonlight) and night fog distances by moon phase (the

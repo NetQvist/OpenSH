@@ -270,13 +270,18 @@ fn real_world_land_defences() {
     });
 }
 
-/// Four days at each of three places and dates (the western approaches in 1941, the North
-/// Atlantic convoy routes in 1942 and 1943): the contact reports the boat hears (by whom),
-/// the friendly boats near, the intercept orders and their packs.
+/// Four days at each of four places and dates (west of Biscay in 1939, the western
+/// approaches in 1941, the North Atlantic convoy routes in 1942 and 1943): the contact
+/// reports the boat hears (by whom), the friendly boats near, the intercept orders and their
+/// packs. The data's contact sizes name the reports, single ships included (the owner,
+/// 2026-12-14); no orders or packs in stock (the profile's `[CAMPAIGN WORLD]`, the owner);
+/// in the packs no pack boats in 1939 and the pack's attack only in the dark (mod-pack
+/// documentation).
 #[test]
 #[ignore]
 fn real_world_reports_and_orders() {
     let places = [
+        ("1939-11-01T00:00", GeoPos::new(-15.0, 48.0, 0.0)),
         ("1941-06-01T00:00", GeoPos::new(-25.0, 52.0, 0.0)),
         ("1942-10-01T00:00", GeoPos::new(-30.0, 55.0, 0.0)),
         ("1943-03-10T00:00", GeoPos::new(-35.0, 50.0, 0.0)),
@@ -287,8 +292,22 @@ fn real_world_reports_and_orders() {
         let texts = WorldTexts::load(vfs, "en");
         let contacts = RadioContacts::load(vfs);
         println!("{label}: radio contacts {contacts:?}");
+        let sizes = contacts.sizes;
+        let expected = if label == "stock" {
+            (1, 3, 7, 13)
+        } else {
+            (1, 4, 8, 16)
+        };
+        assert_eq!(
+            (sizes.single, sizes.small, sizes.medium, sizes.large),
+            expected,
+            "{label}: Contacts.cfg sizes"
+        );
+        // The profile's switches (`profiles/<set>.ini` `[CAMPAIGN WORLD]`).
+        let orders_on = label != "stock";
         let (mut made, mut hq, mut boats, mut friends_max, mut packs, mut issued) =
             (0, 0, 0, 0, 0, 0);
+        let mut singles = 0;
         let mut first_boat = None;
         for (date, at) in places {
             let t0 = CampaignTime::parse(date).unwrap();
@@ -296,11 +315,24 @@ fn real_world_reports_and_orders() {
             reports.contacts = contacts;
             let mut orders = WorldOrders::new(1);
             orders.contacts = contacts;
+            orders.intercept = orders_on;
+            orders.packs = orders_on;
             for step in 0..4 * 24 * 2 {
                 let t = t0.plus_minutes(30.0 * f64::from(step));
                 let scan = reports.update(&campaign, t, at, 2);
                 friends_max = friends_max.max(scan.friends.len());
                 for r in &scan.reports {
+                    assert!(r.ships >= sizes.single, "{label}: an empty contact radioed");
+                    if r.ships < sizes.small {
+                        singles += 1;
+                    }
+                    assert_eq!(r.size, sizes.size(r.ships));
+                    let word = r.kind_word(&texts);
+                    assert!(
+                        (4255..=4261).any(|i| texts.get(i).as_deref() == Some(word.as_str())),
+                        "{label}: {word} is not the data's"
+                    );
+                    assert!(r.text(&texts).contains(&word));
                     match r.reporter {
                         Reporter::Headquarters => hq += 1,
                         Reporter::Boat(_) => {
@@ -317,7 +349,21 @@ fn real_world_reports_and_orders() {
                 // The reported group stays where it was reported (out of the boat's sight):
                 // an order stands until it lapses.
                 let last = orders.open().map(|o| WorldPos(o.last_known));
-                let _ = orders.update(t, WorldPos::from_geo(at), |_| last, &texts);
+                for e in orders.update(t, WorldPos::from_geo(at), |_| last, 0, &texts) {
+                    if matches!(e, opensh_campaign::world::OrderEvent::Pack(_)) {
+                        let o = orders.orders.last().unwrap();
+                        assert!(
+                            opensh_campaign::air::is_night(t, WorldPos(o.last_known).to_geo()),
+                            "{label} {t}: the pack's attack ordered by day"
+                        );
+                    }
+                }
+            }
+            if t0.ymd_hm().0 < 1940 {
+                assert!(
+                    orders.orders.iter().all(|o| o.pack.boats.is_empty()),
+                    "{label}: pack boats in 1939"
+                );
             }
             made += reports.made;
             issued += orders.orders.len();
@@ -326,11 +372,15 @@ fn real_world_reports_and_orders() {
             }
         }
         println!(
-            "{label}: 3 x 4 days: {made} reports ({hq} by headquarters, {boats} by boats), up to {friends_max} friendly boats in reach, {issued} orders, largest pack {packs}; first by a boat: {first_boat:?}; {:.2?}",
+            "{label}: 3 x 4 days: {made} reports ({singles} single contacts; {hq} by headquarters, {boats} by boats), up to {friends_max} friendly boats in reach, {issued} orders, largest pack {packs}; first by a boat: {first_boat:?}; {:.2?}",
             started.elapsed()
         );
         assert!(made > 0, "{label}: no contact report");
-        assert!(issued > 0, "{label}: no intercept order");
+        if orders_on {
+            assert!(issued > 0, "{label}: no intercept order");
+        } else {
+            assert_eq!(issued, 0, "{label}: no intercept orders in stock");
+        }
         if label != "stock" {
             assert!(friends_max > 0, "{label}: no friendly boat");
         }
@@ -371,5 +421,93 @@ fn real_world_supply_points() {
             assert!(n(DockKind::Tanker) > 0, "{label}: no U-tanker");
             assert!(n(DockKind::ForeignPort) > 0, "{label}: no foreign port");
         }
+    });
+}
+
+/// A U-tanker's torpedoes on a real Type VIIC of 1942 with an empty bow store: four air
+/// torpedoes (the fit's `G7a` kind) into the first four places, nothing elsewhere (mod-pack
+/// documentation, `opensh_sim::weapons::WeaponsState::restock_tanker`).
+#[test]
+#[ignore]
+fn real_world_tanker_supply() {
+    use opensh_sim::UnitId;
+    use opensh_sim::state::{ClassParams, UnitClass};
+    use opensh_sim::weapons::{TANKER_PLACES, WeaponsState};
+    par_sets(|label, vfs| {
+        let mut fit = mission::submarine_fit(vfs, "SSTypeVIIC", 1942).expect("VIIC fit");
+        let air = fit
+            .kinds
+            .iter()
+            .position(|k| k.name.to_ascii_lowercase().starts_with("g7a"))
+            .unwrap_or_else(|| panic!("{label}: no G7a in the VIIC's fit"));
+        let ClassParams::Torpedo(g7a) = &fit.kinds[air].params else {
+            panic!("{label}: not a torpedo");
+        };
+        let g7a = g7a.type_index;
+        fit.fore_reserve.clear();
+        let mut w = WeaponsState::default();
+        w.register_fit("SSTypeVIIC", fit);
+        let boat = UnitClass {
+            name: "SSTypeVIIC".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(Default::default()),
+        };
+        w.on_spawn(UnitId(0), &boat);
+        let before = w.reserves(UnitId(0));
+        assert_eq!(w.restock_tanker(UnitId(0), 4), TANKER_PLACES);
+        let stores = w.stores(UnitId(0));
+        println!(
+            "{label}: VIIC stores {before:?} -> {:?}, bow store {:?} (G7a type {g7a})",
+            w.reserves(UnitId(0)),
+            stores.fore_reserve
+        );
+        assert!(
+            stores.fore_reserve[..TANKER_PLACES]
+                .iter()
+                .all(|p| *p == Some(g7a))
+        );
+        assert!(
+            stores.fore_reserve[TANKER_PLACES..]
+                .iter()
+                .all(Option::is_none)
+        );
+        assert_eq!(w.reserves(UnitId(0)).0, before.0 + TANKER_PLACES);
+    });
+}
+
+/// Stock's U-tanker rule on a real Type VIIC of 1942 (the owner, 2026-12-14): fuel full,
+/// the deck and flak guns stocked as at the start, no repairs.
+#[test]
+#[ignore]
+fn real_world_stock_tanker_refill() {
+    par_sets(|label, vfs| {
+        let t = CampaignTime::parse("1942-06-01T12:00").unwrap();
+        let mut state = boat_at(vfs, GeoPos::new(-30.0, 30.0, 0.0), t);
+        let id = state.player().unwrap();
+        let rounds = |s: &SimState| -> u32 { s.guns.mounts(id).iter().map(|m| m.rounds()).sum() };
+        let stocked = rounds(&state);
+        let hull = state.damage.integrity(id);
+        let guns: Vec<_> = state
+            .guns
+            .mounts(id)
+            .iter()
+            .map(|m| m.gun.clone())
+            .collect();
+        state.guns.set_mounts(id, guns);
+        state.supplies.set_fuel(id, 0.2);
+        let loaded = opensh_sim::supplies::tanker_refill(&mut state, id);
+        opensh_sim::supplies::rearm_guns(vfs, &mut state, id, t.date_code());
+        println!(
+            "{label}: stock U-tanker rule: {loaded} torpedoes, fuel {:.2}, rounds {} (stocked {stocked})",
+            state.supplies.fuel(id),
+            rounds(&state)
+        );
+        assert_eq!(state.supplies.fuel(id), 1.0);
+        assert_eq!(
+            rounds(&state),
+            stocked,
+            "{label}: guns stocked as at the start"
+        );
+        assert_eq!(state.damage.integrity(id), hull);
     });
 }

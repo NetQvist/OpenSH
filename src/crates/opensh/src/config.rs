@@ -14,7 +14,8 @@ use opensh_formats::ini::{Comments, Ini};
 use opensh_sim::realism::KEYS;
 use opensh_ui::hud::{SpottedKind, SpottingChoice};
 use opensh_ui::settings::{
-    AntiAliasing, FullScreenMode, GraphicsOptions, RealismModel, Settings, ShadowQuality,
+    AntiAliasing, FullScreenMode, GraphicsOptions, ModSelection, RealismModel, Settings,
+    ShadowQuality,
 };
 
 /// File name inside the configuration folder.
@@ -173,6 +174,17 @@ pub fn to_text(s: &Settings) -> String {
     // OpenSH's map options, written only when set.
     if s.maps.attack_aids {
         out += "\n[Maps]\nAttackAids=1\n";
+    }
+    // The chosen optional mods: `Folder=`, `<data profile>=<name>|<name>`.
+    let m = &s.mod_options;
+    if m.folder.is_some() || !m.chosen.is_empty() {
+        out += "\n[ModOptions]\n";
+        if let Some(f) = &m.folder {
+            out += &format!("Folder={f}\n");
+        }
+        for (profile, names) in &m.chosen {
+            out += &format!("{profile}={}\n", names.join("|"));
+        }
     }
     // Academy certificates: `<profile>=<per course grade:score or ->`.
     if !s.academy.0.is_empty() {
@@ -394,6 +406,7 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
             }
         }
     }
+    s.mod_options = mod_selection_of(&ini);
     for k in SpottedKind::ALL {
         if let Some(v) = ini.get("Spotting", kind_key(k)).map(str::trim) {
             let c = SpottingChoice::ALL
@@ -403,6 +416,39 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
         }
     }
     s
+}
+
+/// The `[ModOptions]` section: the folder and the chosen optional mods per data profile.
+fn mod_selection_of(ini: &Ini) -> ModSelection {
+    let mut m = ModSelection::default();
+    let Some(sec) = ini.section("ModOptions") else {
+        return m;
+    };
+    for (k, v) in sec.pairs() {
+        let (k, v) = (k.trim(), v.trim());
+        if k.eq_ignore_ascii_case("Folder") {
+            m.folder = (!v.is_empty()).then(|| v.to_string());
+        } else if !k.is_empty() {
+            let names: Vec<String> = v
+                .split('|')
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_string)
+                .collect();
+            if !names.is_empty() {
+                m.chosen.insert(k.to_ascii_lowercase(), names);
+            }
+        }
+    }
+    m
+}
+
+/// The optional-mod choice of the settings file at `path` (empty when there is none), read
+/// before the data is laid out (`crate::session::open_data`).
+pub fn mod_selection(path: Option<&Path>) -> ModSelection {
+    path.and_then(|p| std::fs::read(p).ok())
+        .map(|b| mod_selection_of(&Ini::parse(&b, Comments::LineOnly)))
+        .unwrap_or_default()
 }
 
 /// The sound bus volumes for the settings (`documentation/audio.md`: General → master,
@@ -498,6 +544,25 @@ mod tests {
         assert_eq!(back.spotting, s.spotting);
         let odd = from_text(b"[Spotting]\nWarship=sideways\n", back.clone());
         assert_eq!(odd.spotting.get(SpottedKind::Warship), None);
+    }
+
+    #[test]
+    fn mod_options_round_trip() {
+        let mut s = Settings::default();
+        assert!(!to_text(&s).contains("[ModOptions]"));
+        s.mod_options.folder = Some("D:/mods".into());
+        s.mod_options.chosen.insert(
+            "gwx".into(),
+            vec!["No Harbour Lights".into(), "No Swastikas".into()],
+        );
+        let back = from_text(to_text(&s).as_bytes(), Settings::default());
+        assert_eq!(back.mod_options, s.mod_options);
+        let m = mod_selection_of(&Ini::parse(
+            b"[ModOptions]\nGWX= A | | B \noae=\n",
+            Comments::LineOnly,
+        ));
+        assert_eq!(m.chosen.get("gwx").unwrap(), &["A", "B"]);
+        assert!(!m.chosen.contains_key("oae") && m.folder.is_none());
     }
 
     #[test]

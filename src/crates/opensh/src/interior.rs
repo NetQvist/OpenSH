@@ -529,6 +529,11 @@ impl Interiors {
     }
 
     /// The room shown, if a place is.
+    /// A room is shown (its frame replaces the world's, [`Self::frame`]).
+    pub fn is_shown(&self) -> bool {
+        self.place.is_some() && self.shown.is_some_and(|i| self.rooms.get(i).is_some())
+    }
+
     fn shown_mut(&mut self) -> Option<&mut Loaded> {
         self.place?;
         self.rooms.get_mut(self.shown?)

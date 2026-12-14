@@ -108,6 +108,9 @@ pub(super) struct SceneInput<'a> {
     pub(super) dt: Option<f32>,
     /// The sound station's dial and knob (the radio room's hydrophone dials show them).
     pub(super) hydrophone: &'a crate::hydrophone::HydrophoneStation,
+    /// The main view shows the outside world: no room and no opaque full-screen page
+    /// over it (the event camera's inset shows it too, [`Scene3d::world_seen`]).
+    pub(super) world_shown: bool,
 }
 
 /// What [`Scene3d::build`] leaves for [`Scene3d::compose`] besides its own instances.
@@ -280,6 +283,12 @@ impl Scene3d {
         }
     }
 
+    /// Whether a view of the frame shows the outside world: the main view (no room, no
+    /// full-screen page) or the event camera's inset (which sees it from a room too).
+    fn world_seen(&self, input: &SceneInput<'_>) -> bool {
+        (input.world_shown && !self.interiors.is_shown()) || self.event_cam.is_open()
+    }
+
     /// Builds the frame's world: models of units seen for the first time, propellers,
     /// sinking ships, screws, launches, combat, the draw list (units, weapons, hazards,
     /// land sites, crews, land), effects and the sea; the renderer gets each part's frame.
@@ -374,18 +383,21 @@ impl Scene3d {
             },
             &mut self.instances,
         );
-        // The flags, pennants and figures that wave (`world::morphs`).
-        self.world.pose_morphs(
-            renderer,
-            &snap.units,
-            poses,
-            frame,
-            crate::world::morphs::MorphDrive {
-                fittings: crate::world::fittings::FittingsPose::of(snap).as_ref(),
-                aims: Some(&self.gun_aims),
-                now: time,
-            },
-        );
+        // The flags, pennants and figures that wave (`world::morphs`), while a view shows
+        // the world (their poses are functions of the time: nothing to catch up).
+        if self.world_seen(input) {
+            self.world.pose_morphs(
+                renderer,
+                &snap.units,
+                poses,
+                frame,
+                crate::world::morphs::MorphDrive {
+                    fittings: crate::world::fittings::FittingsPose::of(snap).as_ref(),
+                    aims: Some(&self.gun_aims),
+                    now: time,
+                },
+            );
+        }
         self.draw_more(renderer, vfs, input);
         // The event camera also sees the own boat hidden in a first-person view.
         let hidden_world = (frame.hidden.is_some() && self.event_cam.is_open()).then(|| {
@@ -526,18 +538,23 @@ impl Scene3d {
         });
         self.world
             .draw_land_sites(&snap.land, frame, Some(&self.gun_aims), &mut self.instances);
-        // The player's bridge watch and gun crews (`world::crew`).
-        self.crews.draw_player(
-            renderer,
-            vfs,
-            &self.world,
-            snap,
-            poses,
-            &self.gun_aims,
-            frame,
-            time,
-            &mut self.instances,
-        );
+        // The player's bridge watch and gun crews (`world::crew`): while no view shows
+        // the world they only record the game (no posing or mesh writes).
+        if self.world_seen(input) {
+            self.crews.draw_player(
+                renderer,
+                vfs,
+                &self.world,
+                snap,
+                poses,
+                &self.gun_aims,
+                frame,
+                time,
+                &mut self.instances,
+            );
+        } else {
+            self.crews.record_player(snap, poses, &self.gun_aims, time);
+        }
         if let Some(land) = self.land.as_mut() {
             let _tag = crate::memory::scope(crate::memory::Tag::LAND);
             let _perf = crate::perf::scope(crate::perf::Stage::Land);

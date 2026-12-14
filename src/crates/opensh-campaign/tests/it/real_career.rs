@@ -454,3 +454,77 @@ fn real_career_start_recruits() {
         }
     }
 }
+
+/// Transfers on the data (the owner, 2026-12-14): a captain starting in the first flotilla
+/// is refused only by a flotilla that cannot take him on the date (`Transfer not
+/// possible!`, 721: not founded yet, disbanded or without his boat type) or for renown
+/// (`Not enough renown!`, 48); with the service keys off (stock's profile) no waiting
+/// period, with them on (the packs' profiles) `[TIME] NbPatrolsInFlotilla` patrols first.
+#[test]
+#[ignore]
+fn real_career_transfers() {
+    use opensh_campaign::office::TransferRefusal;
+    for (label, vfs) in data_sets() {
+        let mut data = CareerData::load(&vfs);
+        println!(
+            "{label}: Basic.cfg [TIME] NbPatrolsInFlotilla={} NbMonthsInFlotilla={}",
+            data.rules.patrols_in_flotilla, data.rules.months_in_flotilla
+        );
+        data.rules.transfer_service = false;
+        // A new career from every starting entry of the starting flotillas.
+        let mut by: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
+        let mut careers = Vec::new();
+        for f in data
+            .flotillas
+            .flotillas
+            .iter()
+            .take(data.flotillas.starting)
+        {
+            for (i, _) in f.entries.iter().enumerate().filter(|(_, e)| e.starting) {
+                let Some(c) = data.new_career("Test", f.index, i, Vec::new(), 1) else {
+                    continue;
+                };
+                for to in data.transfer_targets(&c) {
+                    let key = match data.check_transfer(&c, to) {
+                        Ok(()) => "approved".to_string(),
+                        Err(r) => format!("{} {r:?}", r.string()),
+                    };
+                    by.entry(key).or_default().push((f.index, to));
+                }
+                careers.push(c);
+            }
+        }
+        println!(
+            "{label}: transfers asked from {} new careers: {:?}",
+            careers.len(),
+            by.iter().map(|(k, v)| (k, v.len())).collect::<Vec<_>>()
+        );
+        assert!(
+            by.contains_key("approved"),
+            "{label}: no flotilla takes anyone"
+        );
+        assert!(
+            by.keys().any(|k| k.starts_with("721")),
+            "{label}: every flotilla takes everyone"
+        );
+        assert!(
+            by.keys()
+                .all(|k| k == "approved" || k.starts_with("721") || k.starts_with("48")),
+            "{label}: {by:?}"
+        );
+        let (from, ok) = by["approved"][0];
+        let c = careers
+            .iter()
+            .find(|c| c.flotilla == from && data.check_transfer(c, ok).is_ok())
+            .expect("the approved career");
+        // With the service keys applied, a new captain waits where the data asks it.
+        data.rules.transfer_service = true;
+        let r = data.check_transfer(c, ok);
+        if data.rules.patrols_in_flotilla > 0 {
+            assert!(
+                matches!(r, Err(TransferRefusal::TooFewPatrols { .. })),
+                "{label}: {r:?}"
+            );
+        }
+    }
+}

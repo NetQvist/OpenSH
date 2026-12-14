@@ -61,9 +61,10 @@ pub(crate) const PERISCOPE_MARGIN: f64 = 0.5;
 const SUBMARINE_SILHOUETTE: f64 = 2.5;
 /// Visible height of a ship's silhouette as a share of its mast height.
 const SHIP_SILHOUETTE: f64 = 0.4;
-/// An aircraft's visual range is capped at its visual set's range (m; *data*: the
-/// `AI_Visual` set of `AI_Sensors.dat`, `MaxRange` 8000, which every stock aircraft's
-/// `.sns` links).
+/// An aircraft's visual range is capped at its visual set's range (m): the stock
+/// `AI_Visual` set of `AI_Sensors.dat` (`MaxRange` 8000, which every stock aircraft's
+/// `.sns` links); only the fallback when the set's own value is missing
+/// ([`VisualConfig::aircraft_range`]).
 pub const AIRCRAFT_VISUAL_RANGE: f64 = 8000.0;
 /// Largest loss of range at the roughest sea (sea state 9), before the waves factor.
 const WAVES_MAX_LOSS: f64 = 0.5;
@@ -175,6 +176,9 @@ pub struct VisualConfig {
     /// `AI_Sensors.dat` (`MinHeight`; stock 0, OAE and GWX 0.1); it hides a periscope head
     /// just breaking the surface.
     pub ai_min_height: f64,
+    /// Longest range an aircraft's eyes see (m): the `AI_Visual` set of `AI_Sensors.dat`
+    /// (`MaxRange`, which every aircraft's `.sns` links; stock 8000).
+    pub aircraft_range: f64,
 }
 
 impl Default for VisualConfig {
@@ -200,6 +204,7 @@ impl Default for VisualConfig {
             nominal_range: 20_000.0,
             periscope_range: 6000.0,
             ai_min_height: 0.0,
+            aircraft_range: AIRCRAFT_VISUAL_RANGE,
         }
     }
 }
@@ -270,6 +275,11 @@ impl VisualConfig {
         }
         if let Some(h) = sensor_set_value(vfs, AI_SENSORS, "obj_Sensor", "AI_Visual", "MinHeight") {
             c.ai_min_height = h.max(0.0);
+        }
+        if let Some(r) = sensor_set_value(vfs, AI_SENSORS, "obj_Sensor", "AI_Visual", "MaxRange")
+            .filter(|r| r.is_finite() && *r > 0.0)
+        {
+            c.aircraft_range = r;
         }
         c
     }
@@ -1173,7 +1183,7 @@ fn observe(
     // The observer's own caps on the range.
     let mut cap = f64::INFINITY;
     if aircraft_observer {
-        cap = cap.min(AIRCRAFT_VISUAL_RANGE);
+        cap = cap.min(cfg.aircraft_range);
     }
     if through_periscope {
         cap = cap.min(cfg.periscope_range);
@@ -1273,7 +1283,7 @@ fn observe(
             }
             max *= if unlimited { 1.0 } else { s.masking } * lookout;
             if aircraft_observer {
-                max = max.min(AIRCRAFT_VISUAL_RANGE);
+                max = max.min(cfg.aircraft_range);
             }
             if through_periscope {
                 max = max.min(cfg.periscope_range);

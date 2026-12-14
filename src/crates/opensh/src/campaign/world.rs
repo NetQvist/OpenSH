@@ -60,6 +60,42 @@ const STRIKE_RADIUS_M: f64 = 120.0;
 /// A pack boat brought into the bubble starts this far from its convoy (m). *Guess*.
 const PACK_SPAWN_M: f64 = 6000.0;
 
+/// The living world's per-set switches of the running profile ([`set_world_rules`]; stock's
+/// until set).
+static WORLD_RULES: std::sync::RwLock<Option<world::WorldRules>> = std::sync::RwLock::new(None);
+
+/// Sets the living world's switches from the profile (`crate::profile::world_rules`):
+/// intercept orders, wolfpacks, the other boats' kill reports, the least interval between
+/// the player's contact reports, fog grounding the air bases, the U-tanker rules.
+pub fn set_world_rules(rules: world::WorldRules) {
+    if let Ok(mut v) = WORLD_RULES.write() {
+        *v = Some(rules);
+    }
+}
+
+fn world_rules() -> world::WorldRules {
+    WORLD_RULES.read().ok().and_then(|v| *v).unwrap_or_default()
+}
+
+/// Minutes until headquarters answers the player's contact report ("Contact report
+/// received. Good work!", 4196), least and most (rolled). *Ours*, from the owner's
+/// estimate (2026-12-14): "within a few minutes".
+pub const REPORT_REPLY_MIN: (f64, f64) = (1.0, 5.0);
+/// The boat must have been this far from where the patrol started before a home port
+/// offers to dock (map metres; *ours*: no dock prompt at the start in port).
+const LEFT_START_M: f64 = 5000.0;
+
+/// The mission fog level (0 none, 1 light, 2 medium, 3 heavy) of the weather at the
+/// player's boat: the level whose visibility is nearest (`opensh_sim::weather::levels_of`);
+/// 0 without a dynamic weather.
+pub fn fog_level(state: &SimState) -> i64 {
+    let Some(player) = state.player() else {
+        return 0;
+    };
+    opensh_sim::weather::conditions_at(state, state.bodies[player.index()].position)
+        .map_or(0, |c| opensh_sim::weather::levels_of(&c).fog)
+}
+
 /// A torpedo an AI U-boat fired, followed until it ends.
 #[derive(Debug, Clone, Copy)]
 struct AiTorpedo {
@@ -125,6 +161,20 @@ pub struct WorldRun {
     struck_new: Vec<UnitId>,
     /// Each AI boat's last shot (simulation seconds).
     last_shot: HashMap<UnitId, f64>,
+    /// The fog level at the boat at the last update ([`fog_level`]).
+    fog: i64,
+    /// An enemy had the boat detected at the last update (the air strike increase comes
+    /// once per detection).
+    detected: bool,
+    /// When the player's last contact report went out.
+    last_player_report: Option<CampaignTime>,
+    /// When headquarters answers the player's last contact report (4196).
+    report_reply: Option<CampaignTime>,
+    /// Where the patrol started, and whether the boat has left it ([`LEFT_START_M`]).
+    start_at: Option<WorldPos>,
+    left_start: bool,
+    /// The profile's switches.
+    world_rules: world::WorldRules,
     /// Class tonnage (unit cfg `Displacement`).
     tonnage: HashMap<String, f64>,
     next_report: f64,
@@ -146,16 +196,25 @@ impl WorldRun {
         let contacts = world::RadioContacts::load(vfs);
         let mut reports = ContactReports::new(seed);
         reports.contacts = contacts;
+        let rules = world_rules();
         let mut orders = WorldOrders::new(seed);
         orders.contacts = contacts;
+        orders.intercept = rules.intercept_orders;
+        orders.packs = rules.wolfpacks;
+        let mut patrols = AirPatrols::new(seed);
+        patrols.grounding_fog_level = rules.grounding_fog_level;
         let mut attacks = BoatAttacks::new(seed);
         attacks.rules.meet_m = contacts.long_range_m;
+        attacks.rules.sizes = contacts.sizes;
         WorldRun {
             cover: AirCover::load(vfs, campaign),
             texts: WorldTexts::load(vfs, lang),
             land: LandCatalog::build(vfs),
-            rules: ResupplyRules::default(),
-            patrols: AirPatrols::new(seed),
+            rules: ResupplyRules {
+                pack_tanker: rules.pack_tanker,
+                ..ResupplyRules::default()
+            },
+            patrols,
             aircraft: Vec::new(),
             reports,
             orders,
@@ -172,6 +231,13 @@ impl WorldRun {
             struck: Vec::new(),
             struck_new: Vec::new(),
             last_shot: HashMap::new(),
+            fog: 0,
+            detected: false,
+            last_player_report: None,
+            report_reply: None,
+            start_at: None,
+            left_start: false,
+            world_rules: rules,
             tonnage: HashMap::new(),
             next_report: 0.0,
             seed,
@@ -260,6 +326,23 @@ impl WorldRun {
     ) {
         let now = state.tick.seconds();
         let boat = WorldPos::from_geo(centre);
+        self.fog = fog_level(state);
+        // The enemy detecting the boat raises its air strike probability (*data*:
+        // `AirStrike.cfg` `Enemy Air Strike Probability Increase on Player Detection`),
+        // once per detection.
+        let detected = opensh_sim::attention::player_detected(state);
+        if detected && !self.detected {
+            self.patrols.player_detected(&self.cover, PLAYER_SIDE);
+        }
+        self.detected = detected;
+        if self.report_reply.is_some_and(|due| t >= due) {
+            self.report_reply = None;
+            let line = self.texts.or(
+                world::text_ids::REPORT_ACKNOWLEDGED,
+                "Contact report received. Good work!",
+            );
+            self.say(t, format!("BdU: {line}"));
+        }
         self.air(state, vfs, catalog, t, boat, radius_m);
         if now >= self.next_report {
             self.next_report = now + REPORT_INTERVAL;
@@ -282,7 +365,7 @@ impl WorldRun {
             self.abstract_attacks(vfs, catalog, &groups, t, in_bubble);
         }
         self.ai_fire(state);
-        self.dock(state, campaign, t, centre);
+        self.dock(state, campaign, vfs, t, centre);
         // Lying in port (a home base or a foreign port): the boat's harbour cue (GWX's
         // flag graph raises the flag on `UboatState InHarbor`).
         if let Some(player) = state.player() {
@@ -304,24 +387,60 @@ impl WorldRun {
         }
     }
 
-    /// A player's contact report of `report` (sent from the boat; `None`: nothing in
-    /// sight to report): headquarters' order and pack as for any report
-    /// ([`WorldOrders::on_report`]).
+    /// The player sent a radio message (a status, weather or grid request on the surface):
+    /// the enemy's air strike probability rises (*data*: `AirStrike.cfg` `Enemy Air Strike
+    /// Probability Increase on Radio Messages Sent`).
+    pub fn radio_sent(&mut self) {
+        self.patrols.radio_message_sent(&self.cover, PLAYER_SIDE);
+    }
+
+    /// A player's contact report of `report` (`None`: nothing in sight to report), sent
+    /// only `surfaced` and, in a set with a least interval between contact reports (the
+    /// profile's), not sooner after the last one. The message goes out in the data's words
+    /// ("Contact Reported. ...", 4195, then "Report sent!", 4811); headquarters' order and
+    /// pack follow as for any report ([`WorldOrders::on_report`]), else headquarters
+    /// answers within a few minutes ("Contact report received. Good work!", 4196;
+    /// [`REPORT_REPLY_MIN`]). As a radio message it raises the enemy's air strike
+    /// probability, as a contact report the friendly side's, whose aircraft then search at
+    /// the reported ships (*data*: `AirStrike.cfg`; the owner, 2026-12-14).
     pub fn player_report(
         &mut self,
         t: CampaignTime,
         centre: GeoPos,
         report: Option<&world::ContactReport>,
+        surfaced: bool,
     ) {
-        let Some(report) = report else {
-            let line = self.texts.or(4812, "Could not send report!");
+        let too_soon = self
+            .world_rules
+            .contact_report_interval_min
+            .is_some_and(|m| {
+                self.last_player_report
+                    .is_some_and(|last| (t.minutes_since(last) as f64) < m)
+            });
+        let Some(report) = report.filter(|_| surfaced && !too_soon) else {
+            let line = self
+                .texts
+                .or(world::text_ids::REPORT_FAILED, "Could not send report!");
             self.say(t, line);
             return;
         };
-        let sent = self.texts.or(4811, "Report sent!");
+        self.last_player_report = Some(t);
+        self.patrols.radio_message_sent(&self.cover, PLAYER_SIDE);
+        self.patrols
+            .contact_report_sent(&self.cover, PLAYER_SIDE, report.position);
+        let message = report.player_text(&self.texts);
+        self.say(t, message);
+        let sent = self.texts.or(world::text_ids::REPORT_SENT, "Report sent!");
         self.say(t, sent);
         let friends = self.friends.clone();
-        for e in self.orders.on_report(report, centre, &friends, &self.texts) {
+        let events = self.orders.on_report(report, centre, &friends, &self.texts);
+        if events.is_empty() {
+            let (lo, hi) = REPORT_REPLY_MIN;
+            let k = (t.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.seed;
+            let share = (k >> 11) as f64 / (1u64 << 53) as f64;
+            self.report_reply = Some(t.plus_minutes(lo + share * (hi - lo)));
+        }
+        for e in events {
             self.order_event(t, e);
         }
     }
@@ -364,8 +483,10 @@ impl WorldRun {
         );
         self.attacks = attacks;
         self.friends = friends;
-        for a in done {
-            self.say(t, a.text());
+        if self.world_rules.boat_kill_reports {
+            for a in done {
+                self.say(t, a.text());
+            }
         }
     }
 
@@ -400,7 +521,9 @@ impl WorldRun {
             ship.boat, ship.name, ship.tonnage
         );
         self.attacks.record(ship);
-        self.say(t, line);
+        if self.world_rules.boat_kill_reports {
+            self.say(t, line);
+        }
     }
 
     /// Follows the AI boats' torpedoes (call after every tick): one that ended beside a
@@ -556,7 +679,9 @@ impl WorldRun {
         group_at: impl Fn(u64) -> Option<WorldPos>,
     ) {
         let boat = WorldPos::from_geo(centre);
-        let events = self.orders.update(t, boat, &group_at, &self.texts);
+        let events = self
+            .orders
+            .update(t, boat, &group_at, self.fog, &self.texts);
         for e in events {
             self.order_event(t, e);
         }
@@ -587,6 +712,7 @@ impl WorldRun {
         radius_m: f64,
     ) {
         let carriers = carriers_at_sea(state, &self.cover);
+        self.patrols.fog_level = self.fog;
         let launches =
             self.patrols
                 .update_with_carriers(&self.cover, t, boat, PLAYER_SIDE, &carriers);
@@ -639,28 +765,47 @@ impl WorldRun {
         mission::remove_units(state, &far);
     }
 
-    /// Docking: the boat surfaced and stopped within reach of a supply point.
-    fn dock(&mut self, state: &mut SimState, campaign: &Campaign, t: CampaignTime, centre: GeoPos) {
+    /// Docking: the boat surfaced and stopped within reach of a supply point gets the dock
+    /// prompt, then the supply runs [`world::resupply::SUPPLY_MINUTES`] and is handed over
+    /// unless she moves off, dives or the enemy has her detected (the data's crew lines
+    /// 4607–4611, 4615; `documentation/campaign/living-world.md`, "Resupply").
+    fn dock(
+        &mut self,
+        state: &mut SimState,
+        campaign: &Campaign,
+        vfs: &Vfs,
+        t: CampaignTime,
+        centre: GeoPos,
+    ) {
         let Some(player) = state.player() else {
             return;
         };
         let body = state.bodies[player.index()];
-        if !opensh_sim::physics::SubmarineParams::surfaced(&body) {
-            return;
-        }
         let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
         let boat = origin.offset(body.position);
-        let mut points: Vec<SupplyPoint> = supply_points(
-            &campaign.spawns_in(t, &Area::around(centre, PORT_SCAN_M), self.seed),
-            PLAYER_SIDE,
-            PLAYER_ORIGIN,
-        )
-        .into_iter()
-        .filter(|p| p.kind != DockKind::Tanker)
-        .collect();
+        let start = *self.start_at.get_or_insert(boat);
+        if boat.horizontal_distance(start) > LEFT_START_M {
+            self.left_start = true;
+        }
+        let surfaced = opensh_sim::physics::SubmarineParams::surfaced(&body);
+        let mut points: Vec<SupplyPoint> = if surfaced {
+            supply_points(
+                &campaign.spawns_in(t, &Area::around(centre, PORT_SCAN_M), self.seed),
+                PLAYER_SIDE,
+                PLAYER_ORIGIN,
+            )
+            .into_iter()
+            .filter(|p| p.kind != DockKind::Tanker)
+            // No prompt in the port the patrol starts from before the boat has left it.
+            .filter(|p| self.left_start || !p.kind.ends_patrol())
+            .collect()
+        } else {
+            Vec::new()
+        };
         // U-tankers are units of the simulation.
         for (i, u) in state.units.iter().enumerate() {
-            if u.alive
+            if surfaced
+                && u.alive
                 && !u.player
                 && u.kind == UnitKind::Submarine
                 && u.side == Side::Axis
@@ -674,15 +819,51 @@ impl WorldRun {
                 });
             }
         }
+        let distance = |p: &SupplyPoint| p.position.horizontal_distance(boat);
         let near = points
             .iter()
-            .map(|p| (p, p.position.horizontal_distance(boat)))
-            .filter(|(p, d)| *d <= p.kind.range_m())
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(p, _)| p.clone());
+            .filter(|p| distance(p) <= p.kind.range_m())
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            .cloned();
         let stopped = body.speed.abs() <= self.rules.max_speed_kn * KNOT;
         let beside = near.as_ref().filter(|_| stopped).map(|p| p.name.as_str());
-        let due = self.resupply.beside(beside, t);
+        // Near a supply point at sea but not lying beside it: the crew says so, once.
+        let approaching = points
+            .iter()
+            .filter(|p| p.kind.at_sea() && distance(p) <= world::resupply::APPROACH_M)
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            .map(|p| p.name.clone());
+        if self
+            .resupply
+            .ask_beside(approaching.as_deref(), beside.is_some())
+        {
+            let line = self.texts.or(
+                world::text_ids::MOVE_BESIDE,
+                "We should move beside the supply boat!",
+            );
+            self.say(t, line);
+        }
+        match self.resupply.operation_step(beside, self.detected, t) {
+            world::OperationStep::Going => return,
+            world::OperationStep::Interrupted => {
+                let line = self.texts.or(
+                    world::text_ids::SUPPLY_INTERRUPTED,
+                    "Re-supply operation interrupted!",
+                );
+                self.say(t, line);
+                self.port = None;
+                return;
+            }
+            world::OperationStep::Completed(name) => {
+                if let Some(point) = points.iter().find(|p| p.name == name).cloned() {
+                    self.hand_over(state, vfs, player, &point, t);
+                }
+                return;
+            }
+            world::OperationStep::Idle => {}
+        }
+        // The enemy near: no docking begins.
+        let due = self.resupply.beside(beside.filter(|_| !self.detected), t);
         if self.resupply.docked_at.is_none() {
             self.port = None;
         }
@@ -699,35 +880,69 @@ impl WorldRun {
         }
         let prompt = world::resupply::dock_prompt(&self.texts, &point.name);
         self.say(t, prompt);
-        let boat_class = state.class_of(player).name.clone();
         if point.kind == DockKind::Tanker {
+            let boat_class = state.class_of(player).name.clone();
             let wind = opensh_sim::weather::wind_speed(state).unwrap_or(0.0);
-            let deck = opensh_sim::guns::storm_limit(state, player).map(|l| l.max_wind);
-            if let Err(why) = self
-                .resupply
-                .tanker_check(&self.rules, t, wind, deck, &boat_class)
+            if let Err(why) =
+                self.resupply
+                    .tanker_check(&self.rules, t, wind, self.fog, &boat_class)
             {
                 let text = why.text(&self.texts);
                 self.say(t, text);
                 return;
             }
-            let docking = self.texts.or(world::text_ids::DOCKING, "We're docking!");
-            self.say(t, docking);
+        }
+        let docking = self.texts.or(world::text_ids::DOCKING, "We're docking!");
+        self.say(t, docking);
+        let transferring = self
+            .texts
+            .or(world::text_ids::TRANSFERRING, "Transferring supplies!");
+        self.say(t, transferring);
+        self.resupply.start_operation(&point.name, t);
+    }
+
+    /// The supply at `point` is complete: what it gives goes aboard.
+    fn hand_over(
+        &mut self,
+        state: &mut SimState,
+        vfs: &Vfs,
+        player: UnitId,
+        point: &SupplyPoint,
+        t: CampaignTime,
+    ) {
+        let done = self.texts.or(
+            world::text_ids::SUPPLY_COMPLETED,
+            "Re-supply operation completed!",
+        );
+        self.say(t, done);
+        let date = t.date_code();
+        if point.kind == DockKind::Tanker {
             let got = self.resupply.take_tanker(&self.rules, t);
-            let loaded = opensh_sim::supplies::top_up(
-                state,
-                player,
-                got.fuel,
-                got.torpedoes as usize,
-                got.repair,
-            ) as u32;
-            let text = got.text(&self.texts, loaded);
+            let text = match got.torpedoes {
+                // The packs' U-tanker.
+                Some(n) => {
+                    let loaded = opensh_sim::supplies::top_up(
+                        state, player, got.fuel, n as usize, got.repair,
+                    ) as u32;
+                    got.text(&self.texts, loaded)
+                }
+                // Stock's rule: everything back to the loadout but repairs.
+                None => {
+                    let loaded = opensh_sim::supplies::tanker_refill(state, player);
+                    if got.ammunition {
+                        opensh_sim::supplies::rearm_guns(vfs, state, player, date);
+                    }
+                    format!(
+                        "Supplied by {}: {loaded} torpedoes loaded, fuel full, guns rearmed.",
+                        point.name
+                    )
+                }
+            };
             self.say(t, text);
         } else {
-            let docking = self.texts.or(world::text_ids::DOCKING, "We're docking!");
-            self.say(t, docking);
             self.resupply.take_port();
             let loaded = opensh_sim::supplies::refit(state, player);
+            opensh_sim::supplies::rearm_guns(vfs, state, player, date);
             self.say(
                 t,
                 format!(
@@ -744,6 +959,10 @@ impl WorldRun {
         use opensh_save::Persist;
         use opensh_save::persist::join;
         self.patrols.save(s, &join(key, "air"));
+        self.last_player_report
+            .save(s, &join(key, "last_player_report"));
+        self.report_reply.save(s, &join(key, "report_reply"));
+        self.left_start.save(s, &join(key, "left_start"));
         let ids: Vec<(u32, f64)> = self.aircraft.iter().map(|(id, d)| (id.0, *d)).collect();
         ids.save(s, &join(key, "aircraft"));
         self.reports.save(s, &join(key, "reports"));
@@ -774,6 +993,12 @@ impl WorldRun {
         use opensh_save::Persist;
         use opensh_save::persist::join;
         self.patrols.load(s, &join(key, "air"))?;
+        // Older saves have none.
+        let _ = self
+            .last_player_report
+            .load(s, &join(key, "last_player_report"));
+        let _ = self.report_reply.load(s, &join(key, "report_reply"));
+        let _ = self.left_start.load(s, &join(key, "left_start"));
         let mut ids: Vec<(u32, f64)> = Vec::new();
         ids.load(s, &join(key, "aircraft"))?;
         self.aircraft = ids.into_iter().map(|(id, d)| (UnitId(id), d)).collect();

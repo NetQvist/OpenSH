@@ -63,9 +63,6 @@ const APPROACH_LIMIT: f64 = 600.0;
 const NIGHT: f64 = 0.3;
 /// One star shell per escort this often while it hunts at night (s). *Guess.*
 const STAR_INTERVAL: f64 = 60.0;
-/// Star shells are fired at a datum at most this far away (m). *Data*: `Sim.cfg [AI
-/// Cannons] Max fire range` (6000 m stock).
-const STAR_RANGE: f64 = 6000.0;
 /// An escort investigating a datum holds off at [`DIRECT_RANGE`] and sweeps this long
 /// before closing it (s). *Guess* (the data's sonar needs minutes on a target:
 /// `documentation/simulation/sensors.md`, "Acoustic sensors").

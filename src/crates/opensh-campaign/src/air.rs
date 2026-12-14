@@ -49,6 +49,16 @@ pub const PATROL_HEIGHT: f64 = 300.0;
 pub const LOGIC_STEP_SECONDS: f64 = 90.0;
 /// Most sessions run in one update after a long jump in time (older ones are skipped).
 pub const MAX_SESSIONS_PER_UPDATE: i64 = 200;
+/// The coverage term is the share of the best striker's radius left over the target to
+/// this power. *Ours*, fitted to the owner's estimates from play (2026-12-14, stock: the
+/// Bay of Biscay 0–2 aircraft a day in 1939–41, about 3–6 in 1943; the mid-Atlantic
+/// almost none in 1940–42; the Channel, the approaches to Britain and Gibraltar busy from
+/// the start): `tests/it/real_campaign.rs`, `real_campaign_air_by_place_and_year`.
+pub const COVERAGE_POWER: i32 = 2;
+/// Minutes from an air session's launch decision to the aircraft leaving its base, least
+/// and most (rolled). *Ours*, fitted to the owner's estimate from play (2026-12-14, stock):
+/// aircraft arrive about 20–60 minutes after a trigger plus their flight time.
+pub const TAKEOFF_DELAY_MIN: (f64, f64) = (15.0, 45.0);
 
 /// `AirStrike.cfg` `[AirStrikeSettings]`.
 #[derive(Debug, Clone, PartialEq)]
@@ -461,12 +471,21 @@ impl AirCover {
         let coverage = self
             .strikers(base, date, distance_m)
             .iter()
-            .map(|(t, _)| 1.0 - distance_m / t.radius_m.max(1.0))
+            .map(|(t, _)| (1.0 - distance_m / t.radius_m.max(1.0)).powi(COVERAGE_POWER))
             .fold(0.0, f64::max);
         let close = 1.0 - distance_m / self.settings.max_range_m.max(1.0);
         let night = if night { self.settings.night } else { 1.0 };
         (coverage * (percent / 100.0) * night * self.settings.rating_modifier(base.rating) * close)
             .clamp(0.0, 1.0)
+    }
+}
+
+/// The other side of a war side (1 Allies, 2 Axis); 0 stays 0.
+fn enemy_of(side: i64) -> i64 {
+    match side {
+        1 => 2,
+        2 => 1,
+        _ => 0,
     }
 }
 
@@ -580,6 +599,21 @@ pub struct AirPatrols {
     /// Current increases of the strike probability (percent points) by base side
     /// (index 0 neutral, 1 Allies, 2 Axis).
     increase: [f64; 3],
+    /// The mission fog level at the boat (0..3; the game sets it before each update, not
+    /// saved).
+    pub fog_level: i64,
+    /// From this fog level the sessions launch nothing (not saved: the profile's
+    /// `[CAMPAIGN WORLD] GroundingFogLevel`; GWX 2, from its manual, mod-pack
+    /// documentation, clean-room rewrite, `gwx/kc-manual`: "aircraft do not fly from
+    /// airbases in medium fog"; `None` in stock and OAE: the data has no fog term and the
+    /// owner (2026-12-14) knows none: in fog aircraft fly but often do not find the boat).
+    pub grounding_fog_level: Option<i64>,
+    /// Where the player's last contact report placed the enemy: the friendly bases' sessions
+    /// search there while the friendly side's increase lasts (not saved).
+    pub friendly_target: Option<WorldPos>,
+    /// Launches decided, waiting for their take-off ([`TAKEOFF_DELAY_MIN`]; not saved: a
+    /// loaded patrol drops them).
+    pub pending: Vec<AirLaunch>,
 }
 
 opensh_save::persist_struct!(AirPatrols {
@@ -601,6 +635,10 @@ impl AirPatrols {
             seed,
             last: None,
             increase: [0.0; 3],
+            fog_level: 0,
+            grounding_fog_level: None,
+            friendly_target: None,
+            pending: Vec::new(),
         }
     }
 
@@ -614,12 +652,21 @@ impl AirPatrols {
         self.raise_enemies(player_side, cover.settings.detection_increase);
     }
 
-    /// The player sent a contact report: the friendly side's strike probability rises
-    /// (strikes on the reported ships are not modelled yet).
-    pub fn contact_report_sent(&mut self, cover: &AirCover, player_side: i64) {
+    /// The player sent a contact report of ships at `at`: the friendly side's strike
+    /// probability rises, and while it stands the friendly bases' sessions send aircraft
+    /// there (the owner, 2026-12-14: a contact report brings friendly aircraft; their
+    /// attack on ships is the simulation's, which has none yet).
+    pub fn contact_report_sent(&mut self, cover: &AirCover, player_side: i64, at: WorldPos) {
         if let Some(v) = self.increase.get_mut(player_side.clamp(0, 2) as usize) {
             *v += cover.settings.contact_increase;
         }
+        self.friendly_target = Some(at);
+    }
+
+    /// True when fog at the boat keeps the bases' aircraft down ([`Self::grounding_fog_level`]).
+    pub fn grounded(&self) -> bool {
+        self.grounding_fog_level
+            .is_some_and(|level| self.fog_level >= level)
     }
 
     fn raise_enemies(&mut self, player_side: i64, by: f64) {
@@ -671,15 +718,24 @@ impl AirPatrols {
         };
         self.last = Some(now);
         let first = (last + 1).max(now - MAX_SESSIONS_PER_UPDATE + 1);
-        let mut out = Vec::new();
         for session in first..=now {
             let ts = CampaignTime((session as f64 * every).round() as i64);
-            out.extend(self.session(cover, session, ts, target, player_side, &at_sea));
+            let mut new = self.session(cover, session, ts, target, player_side, &at_sea);
+            if self.increase[player_side.clamp(0, 2) as usize] > 0.0
+                && let Some(at) = self.friendly_target
+            {
+                new.extend(self.session(cover, session, ts, at, enemy_of(player_side), &[]));
+            }
+            self.pending.extend(new);
             for v in &mut self.increase {
                 *v = (*v - cover.settings.attenuation).max(0.0);
             }
         }
-        out
+        let (due, wait): (Vec<AirLaunch>, Vec<AirLaunch>) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|l| l.at <= t);
+        self.pending = wait;
+        due
     }
 
     fn session(
@@ -694,6 +750,9 @@ impl AirPatrols {
         let date = t.date_code();
         let night = is_night(t, target.to_geo());
         let mut out = Vec::new();
+        if self.grounded() {
+            return out;
+        }
         let land = cover
             .bases
             .iter()
@@ -735,9 +794,11 @@ impl AirPatrols {
             };
             let (de, dn) = pick.in_disc(DETECTION_RADIUS);
             let [e, n, _] = target.to_mission();
+            let (lo, hi) = TAKEOFF_DELAY_MIN;
+            let delay = lo + pick.unit(4) * (hi - lo);
             out.push(AirLaunch {
                 key: (session, i),
-                at: t,
+                at: t.plus_minutes(delay),
                 base: base.clone(),
                 side,
                 class: ty.class.clone(),
@@ -836,8 +897,8 @@ mod tests {
         assert!(near > far && far > 0.0);
         assert!((night - 0.5 * near).abs() < 1e-12);
         assert_eq!(c.launch_chance(b, 19430601, 1_800_000.0, 10.0, false), 0.0);
-        // Elite base, 100 km: 0.94 × 0.1 × 1 × 0.96 ≈ 0.09 per session.
-        assert!((near - 0.0902).abs() < 0.001, "{near}");
+        // Elite base, 100 km: 0.94² × 0.1 × 1 × 0.96 ≈ 0.085 per session.
+        assert!((near - 0.0848).abs() < 0.001, "{near}");
     }
 
     #[test]
@@ -919,5 +980,79 @@ mod tests {
                 .is_empty()
         );
         assert!(AirPatrols::new(5).update(&c, t, target, 2).is_empty());
+    }
+
+    #[test]
+    fn fog_grounds_the_bases_only_where_the_profile_says() {
+        let c = cover();
+        let target = WorldPos::from_geo(GeoPos::new(-7.0, 47.0, 0.0));
+        let t0 = CampaignTime::from_ymd_hm(1943, 6, 1, 0, 0).unwrap();
+        let run = |fog: i64, grounding: Option<i64>| {
+            let mut p = AirPatrols::new(5);
+            p.fog_level = fog;
+            p.grounding_fog_level = grounding;
+            p.update(&c, t0, target, 2);
+            (1..=48)
+                .flat_map(|h| p.update(&c, t0.plus_minutes(60.0 * f64::from(h)), target, 2))
+                .count()
+        };
+        // Stock and OAE: no fog term.
+        assert_eq!(run(3, None), run(0, None));
+        // GWX: from medium fog nothing.
+        assert!(run(1, Some(2)) > 0);
+        assert_eq!(run(2, Some(2)), 0);
+    }
+
+    #[test]
+    fn aircraft_take_off_a_while_after_the_session() {
+        let c = cover();
+        let target = WorldPos::from_geo(GeoPos::new(-7.0, 47.0, 0.0));
+        let t0 = CampaignTime::from_ymd_hm(1943, 6, 1, 0, 0).unwrap();
+        let mut p = AirPatrols::new(3);
+        p.update(&c, t0, target, 2);
+        let mut all = Vec::new();
+        for m in (15..=48 * 60).step_by(15) {
+            let t = t0.plus_minutes(f64::from(m));
+            let got = p.update(&c, t, target, 2);
+            assert!(got.iter().all(|l| l.at <= t));
+            all.extend(got);
+        }
+        assert!(!all.is_empty());
+        let every = c.settings.session_seconds / 60.0;
+        for l in &all {
+            let session = CampaignTime((l.key.0 as f64 * every).round() as i64);
+            let wait = l.at.minutes_since(session) as f64;
+            assert!(
+                (TAKEOFF_DELAY_MIN.0 - 1.0..=TAKEOFF_DELAY_MIN.1).contains(&wait),
+                "{wait}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_contact_report_brings_friendly_aircraft_to_the_contact() {
+        let mut c = cover();
+        // A German base 300 km from the reported ships.
+        c.bases[0].origin = "German".into();
+        c.bases[0].file_side = 2;
+        let ships = WorldPos::from_geo(GeoPos::new(-5.0, 47.3, 0.0));
+        let boat = WorldPos::from_geo(GeoPos::new(-5.0, 47.2, 0.0));
+        let t0 = CampaignTime::from_ymd_hm(1943, 6, 1, 10, 0).unwrap();
+        let run = |report: bool| {
+            let mut p = AirPatrols::new(7);
+            p.update(&c, t0, boat, 2);
+            if report {
+                p.contact_report_sent(&c, 2, ships);
+            }
+            (1..=48)
+                .flat_map(|q| p.update(&c, t0.plus_minutes(15.0 * f64::from(q)), boat, 2))
+                .collect::<Vec<_>>()
+        };
+        assert!(run(false).is_empty(), "no friendly aircraft unasked");
+        let sent = run(true);
+        assert!(!sent.is_empty());
+        assert!(sent.iter().all(
+            |l| l.side == 2 && l.search_at.horizontal_distance(ships) <= DETECTION_RADIUS + 1.0
+        ));
     }
 }

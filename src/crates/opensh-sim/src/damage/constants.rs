@@ -13,6 +13,48 @@ pub const SILENT_SEEPAGE_RATE: f64 = 0.0002;
 /// Charge of the stock torpedo warhead (`amun_Torpedo.Detonating.impulse`, `.sim`); the
 /// reference for all damage constants below.
 pub const REFERENCE_CHARGE: f64 = 2000.0;
+/// The data's damage scale against the damage model's charge: the torpedo's effect on the
+/// `AmmoDamageInfo` scale (*data*, `Torpedo.zon`) is one [`REFERENCE_CHARGE`]. Shells,
+/// mines and depth charges come in as effects and are converted with it; read per data
+/// set at load (`keel::equip_units`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EffectScale {
+    /// The torpedo's mean effect (stock and OAE 150, GWX 134.5).
+    pub torpedo_effect: f64,
+}
+
+impl Default for EffectScale {
+    /// The stock torpedo record ([`crate::guns::data::TORPEDO_EFFECT`]).
+    fn default() -> Self {
+        Self {
+            torpedo_effect: crate::guns::data::TORPEDO_EFFECT,
+        }
+    }
+}
+
+impl EffectScale {
+    /// Reads the set's torpedo record; the stock value without one (logged).
+    pub fn load(vfs: &opensh_vfs::Vfs) -> Self {
+        match crate::guns::data::load_torpedo_effect(vfs) {
+            Some(e) if e.is_finite() && e > 0.0 => Self { torpedo_effect: e },
+            _ => {
+                tracing::warn!("no torpedo damage record; the stock torpedo effect used");
+                Self::default()
+            }
+        }
+    }
+
+    /// An effect as a charge (damage-model units).
+    pub fn charge(&self, effect: f64) -> f64 {
+        effect * REFERENCE_CHARGE / self.torpedo_effect
+    }
+
+    /// A charge as an effect (`AmmoDamageInfo` units).
+    pub fn effect(&self, charge: f64) -> f64 {
+        charge * self.torpedo_effect / REFERENCE_CHARGE
+    }
+}
+
 /// Charge for a `TorpedoHit` with neither a matching `Explosion` event in the same tick nor
 /// a torpedo class impulse.
 pub const DEFAULT_TORPEDO_CHARGE: f64 = REFERENCE_CHARGE;
@@ -148,11 +190,16 @@ pub fn depth_charge_fall(damage: &crate::guns::data::AmmoDamage, distance: f64) 
 }
 
 /// Charge (damage-model units) a mine's blast of `effect` does to a ship `distance` m from
-/// its hull: the effect on the torpedo scale (`effect × REFERENCE_CHARGE /
-/// TORPEDO_EFFECT`, as shells) with the explosion falloff, nothing beyond `range` (the
+/// its hull: the effect on the torpedo scale ([`EffectScale::charge`], as
+/// shells) with the explosion falloff, nothing beyond `range` (the
 /// record's `MaxRadius`, *data*). Depth charges use [`ship_depth_charge_damage`].
-pub fn ship_depth_charge_effect(effect: f64, distance: f64, range: f64) -> f64 {
-    let charge = effect.max(0.0) * REFERENCE_CHARGE / crate::guns::data::TORPEDO_EFFECT;
+pub fn ship_depth_charge_effect(
+    scale: &EffectScale,
+    effect: f64,
+    distance: f64,
+    range: f64,
+) -> f64 {
+    let charge = scale.charge(effect.max(0.0));
     depth_charge_effect(charge, distance, range)
 }
 
@@ -166,12 +213,12 @@ pub fn ship_depth_charge_effect(effect: f64, distance: f64, range: f64) -> f64 {
 /// running over her own shallow pattern broke herself; under the record she clears it at
 /// attack speed, as escorts do in the original.
 pub fn ship_depth_charge_damage(
+    scale: &EffectScale,
     effect: f64,
     damage: &crate::guns::data::AmmoDamage,
     distance: f64,
 ) -> f64 {
-    effect.max(0.0) * REFERENCE_CHARGE / crate::guns::data::TORPEDO_EFFECT
-        * depth_charge_fall(damage, distance)
+    scale.charge(effect.max(0.0)) * depth_charge_fall(damage, distance)
 }
 
 /// Share of the class's `MaxDepth` (*data*) at which the sea starts to hurt a healthy hull.

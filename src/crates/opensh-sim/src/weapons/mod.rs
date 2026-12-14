@@ -450,6 +450,33 @@ struct Launcher {
     salvos: Vec<SalvoPreset>,
 }
 
+/// Places of the bow room's internal store a U-tanker loads ([`WeaponsState::restock_tanker`]).
+pub const TANKER_PLACES: usize = 4;
+
+/// The torpedo kind most common aboard a launcher (tubes and stores; ties to the first),
+/// `None` without kinds.
+fn common_kind(l: &Launcher) -> Option<usize> {
+    if l.kinds.is_empty() {
+        return None;
+    }
+    let mut count = vec![0usize; l.kinds.len()];
+    let aboard = l.tubes.iter().filter_map(|t| t.loaded).chain(
+        l.fore_reserve
+            .iter()
+            .chain(&l.aft_reserve)
+            .chain(&l.fore_external)
+            .chain(&l.aft_external)
+            .flatten()
+            .copied(),
+    );
+    for k in aboard {
+        if let Some(c) = count.get_mut(k) {
+            *c += 1;
+        }
+    }
+    (0..count.len()).max_by_key(|&k| (count[k], usize::MAX - k))
+}
+
 /// Weapons table: one row per unit.
 #[derive(Debug, Clone, Default)]
 pub struct WeaponsState {
@@ -614,29 +641,40 @@ impl WeaponsState {
         let Some(Some(l)) = self.launchers.get_mut(id.index()) else {
             return 0;
         };
-        if l.kinds.is_empty() {
+        let Some(kind) = common_kind(l) else {
             return 0;
-        }
-        let mut count = vec![0usize; l.kinds.len()];
-        let aboard = l.tubes.iter().filter_map(|t| t.loaded).chain(
-            l.fore_reserve
-                .iter()
-                .chain(&l.aft_reserve)
-                .chain(&l.fore_external)
-                .chain(&l.aft_external)
-                .flatten()
-                .copied(),
-        );
-        for k in aboard {
-            if let Some(c) = count.get_mut(k) {
-                *c += 1;
-            }
-        }
-        let kind = (0..count.len())
-            .max_by_key(|&k| (count[k], usize::MAX - k))
-            .unwrap_or(0);
+        };
         let mut put = 0;
         for place in l.fore_reserve.iter_mut().chain(l.aft_reserve.iter_mut()) {
+            if put == n {
+                break;
+            }
+            if place.is_none() {
+                *place = Some(kind);
+                put += 1;
+            }
+        }
+        put
+    }
+
+    /// A U-tanker's torpedoes: up to `n` into the empty places among the first
+    /// [`TANKER_PLACES`] of the bow room's internal store, of the boat's air (steam, `G7a`)
+    /// kind, else the kind most common aboard (mod-pack documentation, clean-room rewrite,
+    /// `oae/hsie-patch-v16b1`, `gwx/kc-manual`: "1-4 air torpedoes, loaded only into the
+    /// first 4 slots of the fore internal reserve"). Returns how many went in.
+    pub fn restock_tanker(&mut self, id: UnitId, n: usize) -> usize {
+        let Some(Some(l)) = self.launchers.get_mut(id.index()) else {
+            return 0;
+        };
+        let air = l
+            .kinds
+            .iter()
+            .position(|k| k.name.to_ascii_lowercase().starts_with("g7a"));
+        let Some(kind) = air.or_else(|| common_kind(l)) else {
+            return 0;
+        };
+        let mut put = 0;
+        for place in l.fore_reserve.iter_mut().take(TANKER_PLACES) {
             if put == n {
                 break;
             }
@@ -750,6 +788,51 @@ mod tests {
         assert_eq!(w.restock(UnitId(0), usize::MAX), 0);
         // A unit without tubes takes nothing.
         assert_eq!(w.restock(UnitId(1), 4), 0);
+    }
+
+    #[test]
+    fn a_tanker_loads_air_torpedoes_into_the_first_four_bow_places() {
+        let torpedo = |name: &str| UnitClass {
+            name: name.into(),
+            model: "torpedo.dat".into(),
+            params: ClassParams::Torpedo(TorpedoParams::default()),
+        };
+        let fit = SubmarineFit {
+            unit: "boat".into(),
+            class_name: "TestBoat".into(),
+            fore_tubes: 1,
+            aft_tubes: 0,
+            kinds: vec![torpedo("G7e_TII"), torpedo("G7a_TI")],
+            tubes: vec![Some(0)],
+            fore_reserve: vec![0],
+            aft_reserve: vec![],
+            fore_external: vec![],
+            aft_external: vec![],
+            fore_reload_seconds: 600.0,
+            aft_reload_seconds: 600.0,
+            transfer_seconds: 396.0,
+            salvos: Vec::new(),
+            slots: load::StoreSlots {
+                fore_intern: 6,
+                aft_intern: 2,
+                ..Default::default()
+            },
+        };
+        let boat = UnitClass {
+            name: "TestBoat".into(),
+            model: "boat.dat".into(),
+            params: ClassParams::Submarine(crate::physics::SubmarineParams::default()),
+        };
+        let mut w = WeaponsState::default();
+        w.register_fit("TestBoat", fit);
+        w.on_spawn(UnitId(0), &boat);
+        // Places 1..3 of the bow store take G7a (kind 1); 4, 5 and the stern stay empty.
+        assert_eq!(w.restock_tanker(UnitId(0), 4), 3);
+        let l = w.launchers[0].as_ref().unwrap();
+        assert_eq!(l.fore_reserve[..4], [Some(0), Some(1), Some(1), Some(1)]);
+        assert!(l.fore_reserve[4..].iter().all(Option::is_none));
+        assert_eq!(w.reserves(UnitId(0)), (4, 0));
+        assert_eq!(w.restock_tanker(UnitId(0), 4), 0);
     }
 
     #[test]

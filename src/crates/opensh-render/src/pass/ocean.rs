@@ -95,6 +95,8 @@ pub(crate) struct OceanPass {
     sampler: wgpu::Sampler,
     /// `F32` (`Rgba32Float`) when the adapter filters it, else `F16`.
     texels: OceanTexels,
+    /// The buffers of dropped grid sets, for the next ones (`ocean::set::SetPool`).
+    set_pool: crate::ocean::set::SetPool,
     settings: OceanSettings,
     mesh: Option<GridMesh>,
     textures: Option<OceanTextures>,
@@ -258,6 +260,7 @@ impl OceanPass {
             uniforms,
             sampler,
             texels,
+            set_pool: Default::default(),
             settings: OceanSettings::default(),
             mesh: None,
             textures: None,
@@ -469,8 +472,13 @@ impl OceanPass {
     }
 
     /// What builds grid sets for this pass on another thread.
-    pub fn uploader(&self, device: &wgpu::Device) -> OceanUploader {
-        OceanUploader::new(device.clone(), self.texels)
+    pub fn uploader(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> OceanUploader {
+        OceanUploader::new(
+            device.clone(),
+            queue.clone(),
+            self.texels,
+            std::sync::Arc::clone(&self.set_pool),
+        )
     }
 
     /// Shows one frame's grids (prepared at once on this thread), or with `None` turns the
@@ -478,12 +486,13 @@ impl OceanPass {
     pub fn set(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         frame: Option<&OceanFrame<'_>>,
     ) -> Result<(), OceanInputError> {
         let Some(frame) = frame else {
             return self.set_blend(None);
         };
-        let set = std::sync::Arc::new(OceanSet::build(frame, &self.uploader(device), None)?);
+        let set = std::sync::Arc::new(OceanSet::build(frame, &self.uploader(device, queue), None)?);
         self.set_blend(Some(OceanBlend::single(set, frame.origin, frame.sea_level)))
     }
 

@@ -25,7 +25,7 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                         position: point,
                     },
                 });
-                let charge = s.effect * REFERENCE_CHARGE / data::TORPEDO_EFFECT;
+                let charge = state.damage.scale.charge(s.effect);
                 let calibre = state
                     .guns
                     .mounts(s.shooter)

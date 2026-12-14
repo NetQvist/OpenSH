@@ -378,6 +378,24 @@ impl ProfileSettings {
         })
     }
 
+    /// Every key of a section over all layers, in first-appearance order (bottom layer
+    /// first), each with the value of the top layer that has it.
+    pub fn section_pairs(&self, section: &str) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for l in &self.layers {
+            let Some(s) = l.ini.section(section) else {
+                continue;
+            };
+            for (k, v) in s.pairs() {
+                match out.iter_mut().find(|(o, _)| o.eq_ignore_ascii_case(k)) {
+                    Some(slot) => slot.1 = v.to_string(),
+                    None => out.push((k.to_string(), v.to_string())),
+                }
+            }
+        }
+        out
+    }
+
     /// A number (`None` if missing or not a number).
     pub fn get_f64(&self, section: &str, key: &str) -> Option<Resolved<f64>> {
         let r = self.get(section, key)?;

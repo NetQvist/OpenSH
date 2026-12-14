@@ -209,7 +209,8 @@ fn the_renown_account() {
 }
 
 /// Getting home (the owner, 2026-12-13): the orders' grid reached or not feeds the
-/// renown, and a flotilla that moves while the boat is at sea sends it to the new base.
+/// renown, and a flotilla that moves while the boat is at sea gives it the new base, while
+/// the old one still ends the patrol (the owner, 2026-12-14), with no message of ours.
 #[test]
 fn a_moved_flotilla_sends_the_boat_to_its_new_base() {
     let d = data();
@@ -226,18 +227,22 @@ fn a_moved_flotilla_sends_the_boat_to_its_new_base() {
     t.update(now, sea, true, true);
     assert!(t.left_base);
     assert_eq!(t.orders.base_name, "Home");
-    // August: the flotilla is at Away; Home no longer ends the patrol.
+    // August: the flotilla is at Away.
     now = CampaignTime::parse("1940-08-03T08:00").unwrap();
+    let log = t.radio_log.len();
     let ev = t.update(now, sea, true, true);
     assert!(
         ev.iter()
             .any(|e| matches!(e, PatrolEvent::SentHome(m) if m.contains("Away"))),
         "{ev:?}"
     );
+    assert_eq!(t.radio_log.len(), log, "no flotilla-moved message of ours");
     assert_eq!(t.orders.base_name, "Away");
     assert_ne!(away_at(&t), home);
-    let ev = t.update(now.plus_minutes(60.0), home, true, true);
-    assert!(!ev.contains(&PatrolEvent::EnteredBase), "{ev:?}");
+    // The old base still ends it.
+    let mut back = t.clone();
+    let ev = back.update(now.plus_minutes(60.0), home, true, true);
+    assert!(ev.contains(&PatrolEvent::EnteredBase), "{ev:?}");
     let ev = t.update(now.plus_minutes(120.0), away_at(&t), true, true);
     assert!(ev.contains(&PatrolEvent::EnteredBase), "{ev:?}");
     let mut c = d.new_career("K", 0, 0, Vec::new(), 3).unwrap();

@@ -94,6 +94,9 @@ impl Game {
             self.update_sound(sound, &snap, &poses, &frame, time, dt);
         }
         self.fly_pennants(vfs, time);
+        // An open map's opaque full-screen image hides the 3D view: only the interface is
+        // drawn (the world, sea and effects still advance; `documentation/rendering/frame.md`).
+        let world_hidden = self.hud.ghud.is_some() && self.map.covers_view(w, h);
         let built = self.scene.build(
             renderer,
             vfs,
@@ -106,6 +109,7 @@ impl Game {
                 time,
                 dt,
                 hydrophone: &self.hydrophone,
+                world_shown: !world_hidden,
             },
         );
         if size.width == 0 || size.height == 0 {
@@ -123,9 +127,7 @@ impl Game {
             crate::periscope::scene_blur(&self.view, &s, size.height as f32)
         });
         renderer.set_scene_blur(blur);
-        // An open map's opaque full-screen image hides the 3D view: only the interface is
-        // drawn (the world, sea and effects still advance; `documentation/rendering/frame.md`).
-        renderer.set_world_hidden(self.hud.ghud.is_some() && self.map.covers_view(w, h));
+        renderer.set_world_hidden(world_hidden);
         let input = SceneInput {
             snap: &snap,
             poses: &poses,
@@ -135,6 +137,7 @@ impl Game {
             time,
             dt,
             hydrophone: &self.hydrophone,
+            world_shown: !world_hidden,
         };
         let desc = self.scene.compose(renderer, &input, built);
         // The temporal history (TAA, upscaling, motion blur) follows the render origin and

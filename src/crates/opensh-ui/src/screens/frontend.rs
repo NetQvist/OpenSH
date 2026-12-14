@@ -430,8 +430,9 @@ impl Screen for SingleMissions {
 }
 
 /// The OPTIONS page: three language selectors, links to video and sound, apply, and
-/// OpenSH's "Controls" and "Graphics" buttons to its key remapping page
-/// ([`super::controls`]) and graphics page ([`super::graphics`]).
+/// OpenSH's "Controls", "Graphics" and "Mod options" buttons to its key remapping page
+/// ([`super::controls`]), graphics page ([`super::graphics`]) and mod options page
+/// ([`super::mod_options`], only when the data set has optional mods).
 #[derive(Debug, Default)]
 pub struct Options {
     edit: Option<Settings>,
@@ -469,6 +470,9 @@ impl Screen for Options {
         super::graphics::show_items(cx, false);
         cx.state
             .set_text(ItemId(super::graphics::OPEN_BUTTON), "Graphics");
+        // OpenSH's mod options page (ours: the original's packs bring their own launcher).
+        super::mod_options::add_open_button(cx);
+        super::mod_options::show_items(cx, false);
         let settings = cx.data.settings.clone();
         let codes = [
             &settings.languages.text,
@@ -513,6 +517,9 @@ impl Screen for Options {
             }
             UiEvent::Clicked(id) if id.0 == super::graphics::OPEN_BUTTON => {
                 Nav::Push(Box::new(super::graphics::Graphics::default()))
+            }
+            UiEvent::Clicked(id) if id.0 == super::mod_options::OPEN_BUTTON => {
+                Nav::Push(Box::new(super::mod_options::ModOptions::default()))
             }
             UiEvent::Clicked(id) => match text_of(cx, id) {
                 Some(strings::VIDEO) => Nav::Push(Box::new(Video::default())),

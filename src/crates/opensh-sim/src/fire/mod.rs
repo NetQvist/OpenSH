@@ -30,9 +30,6 @@ use crate::rng::{Stream, unit_random};
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, TICKS_PER_SECOND, Tick};
 
-/// Effect units per charge unit: the torpedo's mean effect (150) over the damage model's
-/// reference charge (2000) (*data*, `guns::data::TORPEDO_EFFECT`).
-pub const EFFECT_PER_CHARGE: f64 = crate::guns::data::TORPEDO_EFFECT / damage::REFERENCE_CHARGE;
 /// Damage share of a fuel zone (bunker, oil cargo) from which a hit can ignite it: the
 /// stock big fire's start share (`FireBig` 30 %). *Data-derived guess.*
 pub const FUEL_START: f64 = 0.3;
@@ -483,6 +480,8 @@ pub(crate) fn hit(state: &mut SimState, unit: UnitId, position: DVec3, charge: f
     let Some(body) = state.bodies.get(i).copied() else {
         return;
     };
+    // Effect units per charge unit (*data*: the set's torpedo record, `damage::EffectScale`).
+    let scale = state.damage.scale;
     let Some(r) = state.fire.rows.get_mut(i) else {
         return;
     };
@@ -492,7 +491,7 @@ pub(crate) fn hit(state: &mut SimState, unit: UnitId, position: DVec3, charge: f
     let local = model_position(&body, position);
     let breach = position.y <= 1.0;
     for (k, z) in r.zones.iter().enumerate() {
-        let e = damage::explosion_effect(charge, z.distance(local)) * EFFECT_PER_CHARGE;
+        let e = scale.effect(damage::explosion_effect(charge, z.distance(local)));
         if e <= 0.0 {
             continue;
         }
@@ -780,7 +779,7 @@ impl IgnitionZone<'_> {
                     table.fuel_force
                 };
                 state.fire.rows[id.index()].cooked[k] = true;
-                let strength = self.z.hit_points * force / EFFECT_PER_CHARGE;
+                let strength = state.damage.scale.charge(self.z.hit_points * force);
                 events.push(SimEvent {
                     tick: state.tick,
                     kind: SimEventKind::CargoExploded {

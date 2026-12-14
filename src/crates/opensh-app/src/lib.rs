@@ -6,6 +6,7 @@
 //!   `--mod`/`OPENSH_MODS`).
 //! - [`profile`]: which data set it is (stock, OAE, GWX, unknown), and OpenSH's per-profile
 //!   settings for differences the data cannot express (ADR 0019).
+//! - [`mod_options`]: a data set's optional mods (catalogue, folders, layers at load).
 //! - [`image_io`]: writing screenshots (PNG / JPEG).
 //! - [`scene`]: building a renderer scene from a unit.
 //! - [`options`]: renderer options from command-line values.
@@ -30,6 +31,7 @@ pub mod help;
 pub mod hsie;
 pub mod image_io;
 pub mod logging;
+pub mod mod_options;
 pub mod options;
 pub mod profile;
 pub mod scene;

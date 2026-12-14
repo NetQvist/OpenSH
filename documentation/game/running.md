@@ -47,7 +47,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--yaw`, `--pitch`, `--distance`, `--focus <unit id>` | external camera |
 | `--width`, `--height`, `--backend`, `--msaa`, `--exit-after-frames`, `--show-controls` | as in the viewer; given on the command line, the size wins over the settings file's `[Video] Resolution` (`game/settings.md`) |
 | `--no-land` | no terrain and no harbours (open sea everywhere; a testing aid) |
-| `--start-hour <h>` | headless: start the mission at this hour (UTC, 0–23; a testing aid for night scenes) |
+| `--start-hour <h>` | start the mission at this hour (UTC, 0–23; headless and window; a testing aid for night scenes and profiling) |
 | `--star-shell <bearing>,<range>` | headless: a star shell fired over the boat at the start, at a true bearing (degrees) and range (m) from it (a testing aid for the night effects) |
 | `--searchlight <unit>` | headless: give that ship a searchlight at the start; it burns by the simulation's rule (dark, a held contact within reach; a testing aid for its look) |
 | `--time-frames N` | headless, with `--screenshot`: render N more frames and print the mean frame time (with readback) with the land and without it |

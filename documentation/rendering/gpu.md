@@ -28,6 +28,10 @@ graph (`GPU_PASSES`: shadow, reflect (`reflections.md`), forward with terrain, o
 sky, effects (with the motion vectors before the particles), precip, exposure, bloom, ui,
 tonemap, compose (the temporal pass and the compose pass), `temporal.md`), resolves the 11 stamps into one of 3 readback buffers and
 maps it after the submission; a later frame reads it after a non-blocking poll
-(`Renderer::gpu_times`, a frame or two old). A frame with no free buffer is not timed;
+(`Renderer::gpu_times`, a frame or two old). The poll runs the device's maintenance
+(freeing what finished submissions used, the queued writes' staging), which otherwise runs
+in the next submit: with timing on it shows in the `encode` stage, not in `present`
+(`frame-cost.md`). Not timed: the compute work recorded before the shadow pass (the sea's
+blend, the hull map) and the morphs' own submission. A frame with no free buffer is not timed;
 secondary views are not timed. `FrameStats::acquire_micros` (waiting for the swap-chain
 image) and `present_micros` (submit and present) complete `cpu_micros` for window frames.

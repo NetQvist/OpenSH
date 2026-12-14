@@ -125,9 +125,16 @@ ticks and poses, pendulum steps);
 figure its own body mesh and face mesh (`SceneImporter::add_mesh_unshared`, meshes only);
 each frame `update` writes the figure's transforms and points the body and head instances at
 those meshes (no new `DrawInstance` fields; hidden figures are scaled to nothing), `flush`
-rewrites them when the pose (baked frame, cross-fade weight) or the face changed
-(`Renderer::write_mesh`: same vertex count, `queue.write_buffer`, bounds updated; vertex
-buffers carry `COPY_DST`). Figures of the same look share the other meshes and textures (the
+rewrites them when the pose (baked frame, cross-fade weight) or the face changed (same
+vertex count, `queue.write_buffer`, bounds updated; vertex buffers carry `COPY_DST`). Each
+of a figure's meshes keeps its submeshes' vertex order from the upload (per scene vertex
+its vertex in the built mesh, as `submesh_data` compacts it), so a write gathers the posed
+positions and normals (`BodyPose::posed`, without building a whole mesh) and the rest
+body's uvs straight into one reused vertex list, the bytes and bounds `write_mesh` would
+write (test `kept_vertex_order_writes_what_compacting_writes`); before, each write built
+the posed mesh, cloned the rest's indices and uvs and compacted every submesh again
+through a hash map (on the bridge at night about 1.0–1.5 ms a frame for 4–5 bodies, now
+about 0.5 ms; `rendering/frame-cost.md`). Figures of the same look share the other meshes and textures (the
 `CrewKit` caches) (`documentation/rendering/animation.md`, "Crew figures"). Viewer:
 `--interior 7 --crew [--crew-time s] [--crew-cue alarm|shake|order|speak|fire]`.
 Outdoors the game draws the player boat's bridge watch and gun crews the same way

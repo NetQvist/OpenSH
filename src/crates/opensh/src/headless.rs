@@ -77,7 +77,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     let (vfs, profile) = crate::session::open_data(args)?;
     tracing::info!("data profile: {}", profile.profile.name);
     let loaded = match &args.menu_script {
-        Some(script) => match menu_launch(args, &vfs, script)? {
+        Some(script) => match menu_launch(args, &vfs, &profile, script)? {
             Some(loaded) => loaded,
             None => return Ok(()),
         },
@@ -369,11 +369,17 @@ fn set_camera(view: &mut View, mode: crate::view::ViewMode, zoomed: bool, snap: 
 /// Runs `--menu-script` on the front end (settings from `--config` if given, else the
 /// defaults) at the `--width`×`--height` screen; `shot:` steps render it on the GPU. The
 /// scenario of the launched mission, `None` when the script started none.
-pub fn menu_launch(args: &Args, vfs: &opensh_vfs::Vfs, script: &str) -> Result<Option<Loaded>> {
+pub fn menu_launch(
+    args: &Args,
+    vfs: &opensh_vfs::Vfs,
+    profile: &crate::profile::GameProfile,
+    script: &str,
+) -> Result<Option<Loaded>> {
     let steps = crate::menu::parse_script(script)?;
     let realism = crate::menu::realism_model(vfs);
     let settings = crate::config::load(args.config.as_deref(), &realism);
     let mut front = FrontEnd::open(vfs.roots(), settings, realism, false)?;
+    front.stack.data.mod_options = profile.mod_options_page();
     let size = (args.width, args.height);
     let mut gpu: Option<(Renderer, GpuUi)> = None;
     let mut modes = crate::modes::Modes::default();

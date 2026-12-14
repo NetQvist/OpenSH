@@ -249,7 +249,9 @@ walking (`opensh_render::interior`). The crew is a function of the game alone, a
 not seen does no animation work (`crew::CrewTimeline`): every frame the host records the
 game's cues and who should be at his seat (`record`: a comparison, kept when something the
 graphs read changed or an event came), seen or not (every loaded room; the bridge watch
-submerged, beyond 400 m or with the boat hidden); when the crew is drawn it is brought up to
+submerged, beyond 400 m or with the boat hidden, and while no view shows the world: a room
+or a full-screen map page over the main view without the event camera's inset,
+`Crews::record_player`); when the crew is drawn it is brought up to
 the game's time (`catch_up`) on a fixed lattice of game time, `CREW_TICK` = 0.1 s apart
 (`CrewFigure::tick`: graph, clip timeline, cross-fade bookkeeping, sweep and turns, walks;
 no clip sampling), each recorded cue at the first tick at or after it, and posed there

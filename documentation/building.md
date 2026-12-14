@@ -13,7 +13,9 @@ cargo run -p opensh -- --data <path to data root>
 No game data is included. Point `--data` (or `OPENSH_DATA`) at an original install or a mod
 pack root (`decisions/0003-data-roots-and-mods.md`). Mods go on top as layers: `--mod <dir>`
 (repeatable, later wins; or `OPENSH_MODS`), each laid out like a root (`<dir>/data/...`) and
-holding only the files it adds or replaces. The data set is detected (stock, OAE, GWX or
+holding only the files it adds or replaces. A pack's optional mods (GWX) are chosen on the
+options' "Mod options" page instead and laid on top of these at the next start
+(`game/front-end.md`, "Mod options"). The data set is detected (stock, OAE, GWX or
 unknown) and logged; OpenSH's per-profile settings are in `src/crates/opensh-app/profiles/`,
 and a user can override them with `profiles/<id>.ini` next to the settings file
 (`decisions/0019-data-profiles.md`).

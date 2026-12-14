@@ -396,6 +396,7 @@ impl FrontEnd {
             detected: false,
             keys: Vec::new(),
             display: Default::default(),
+            mod_options: Default::default(),
         };
         let stack = ScreenStack::new(&mut ui, data, Box::new(MainMenu));
         Ok(FrontEnd {

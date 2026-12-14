@@ -38,6 +38,26 @@ impl Renderer {
         true
     }
 
+    /// [`Self::write_mesh`] from vertices already interleaved and checked, with their
+    /// bounds (the crew's posed bodies, `import::CrewInstances::flush`).
+    pub(crate) fn write_mesh_vertices(
+        &mut self,
+        h: MeshHandle,
+        vertices: &[crate::gpu::Vertex],
+        bounds: Aabb,
+    ) -> bool {
+        let Some(gpu) = self.meshes.get_mut(h) else {
+            return false;
+        };
+        let bytes: &[u8] = bytemuck::cast_slice(vertices);
+        if bytes.len() as u64 != gpu.vertices.size() {
+            return false;
+        }
+        self.ctx.queue.write_buffer(&gpu.vertices, 0, bytes);
+        gpu.bounds = bounds;
+        true
+    }
+
     pub(super) fn add_mesh_raw(
         &mut self,
         label: &str,

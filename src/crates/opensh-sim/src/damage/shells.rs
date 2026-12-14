@@ -23,8 +23,8 @@ pub const SHELL_BELOW_WATER: f64 = 0.1;
 /// zone's `HitPoints` scale (*data*: the zones' `Multiplier` is 1 for every boat
 /// compartment in all three sets and no other hole or flooding factor exists), so an
 /// effect of 40 takes a fifth of a stock compartment (200 points).
-pub(super) fn shell_compartment_damage(charge: f64, share: f64) -> f64 {
-    share * charge * crate::guns::data::TORPEDO_EFFECT / REFERENCE_CHARGE * ZONE_HP_SCALE
+pub(super) fn shell_compartment_damage(scale: &EffectScale, charge: f64, share: f64) -> f64 {
+    share * scale.effect(charge) * ZONE_HP_SCALE
 }
 /// Height above a boat's waterline (m) under which a shell hit counts as at the waterline
 /// (it can open the compartment to the sea, [`shell_hole`]). *Guess* (the plating at the
@@ -45,7 +45,7 @@ pub const SHELL_WEAR_STOPGAP: f64 = 0.1;
 pub const SHELL_WATERLINE_BAND: f64 = 0.8;
 
 /// A shell hit (`guns`, `land`): `charge` on the damage model's scale (the `AmmoDamageInfo`
-/// effect × `REFERENCE_CHARGE / guns::data::TORPEDO_EFFECT`), `penetration` its `AP`
+/// effect through the data's [`EffectScale`]), `penetration` its `AP`
 /// (a boat's hull counts it only when that reaches the hull's armour), a hole of `hole_area` m² at
 /// `position` if it is within [`BREACH_MAX_HEIGHT`] of the sea, no critical roll and no
 /// girder rule. Ships take [`SHELL_STRUCTURE`] of the charge as structural damage; so do
@@ -108,6 +108,7 @@ pub(crate) fn shell_hit(
         // hull is hurt (the owner, 2026-12-12; 2026-12-13: stock shore batteries hurt the
         // hull, which the damage effect against 100 never allowed).
         let share = state.damage.hull_share(unit, penetration);
+        let scale = state.damage.scale;
         let row = &mut state.damage.rows[i];
         let pierced = share > 0.0;
         // A hit on the tower or the deck casing hurts the gear and the men there, not the
@@ -119,7 +120,7 @@ pub(crate) fn shell_hit(
         if pierced && hull.submarine && in_hull {
             // On the data's scale: the round's effect against the hull's points
             // (`HULL_POINT_HIT_POINTS`), held to the stopgap wear rate.
-            let effect = charge * crate::guns::data::TORPEDO_EFFECT / REFERENCE_CHARGE;
+            let effect = scale.effect(charge);
             let wear = share * effect * HULL_POINT_HIT_POINTS;
             let start = *row.shell_start.get_or_insert(tick);
             let minutes = (tick.0 - start.0) as f64 * DT / 60.0 + 1.0;
@@ -147,6 +148,7 @@ pub(crate) fn shell_hit(
                 charge,
                 share,
                 roll,
+                scale: state.damage.scale,
             };
             boat_shell_hit(row, unit, shell, tick, events);
         }
@@ -156,7 +158,7 @@ pub(crate) fn shell_hit(
         let opened = if hull.submarine {
             pierced
                 && position.y < SHELL_WATERLINE_HOLE
-                && shell_hole(row, c, shell_compartment_damage(charge, share))
+                && shell_hole(row, c, shell_compartment_damage(&scale, charge, share))
         } else if position.y < 0.0 && pierced && hole_area > 0.0 {
             let head = (-position.y).max(1.0);
             let pf = repair::pressure_factor(keel_of(row, &body));
@@ -296,7 +298,8 @@ pub(super) fn compartment_hit(
 }
 
 /// One shell on a boat for [`boat_shell_hit`]: compartment `c`, `height` above the sea,
-/// effective `charge`, the `share` through the hull's armour (0: none) and the item `roll`.
+/// effective `charge`, the `share` through the hull's armour (0: none), the item `roll`
+/// and the data's effect `scale`.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct BoatShell {
     c: usize,
@@ -304,6 +307,7 @@ pub(super) struct BoatShell {
     charge: f64,
     share: f64,
     roll: f64,
+    scale: EffectScale,
 }
 
 /// One shell on boat compartment `c` (see [`shell_hit`]) at `height` above the sea:
@@ -324,6 +328,7 @@ pub(super) fn boat_shell_hit(
         charge,
         share,
         roll,
+        scale,
     } = shell;
     // `share`: what gets through the hull's armour (0: nothing).
     let pierced = share > 0.0;
@@ -367,7 +372,7 @@ pub(super) fn boat_shell_hit(
     let limit = zone.hit_points * ZONE_HP_SCALE;
     if pierced && below {
         let was = row.zone_damage[c];
-        row.zone_damage[c] += shell_compartment_damage(charge, share);
+        row.zone_damage[c] += shell_compartment_damage(&scale, charge, share);
         report_compartment(row, unit, c, was, tick, events);
     }
     // Otherwise the pressure hull holds, or the round burst on the tower or the casing:
@@ -395,7 +400,7 @@ pub(super) fn boat_shell_hit(
         charge * SHELL_STRUCTURE
     };
     // The item's own armour (the zone's `Armor Level`) holds off light rounds.
-    let effect = charge * crate::guns::data::TORPEDO_EFFECT / REFERENCE_CHARGE;
+    let effect = scale.effect(charge);
     let amount = amount * row.penetration.share(row.equipment[k].armour, effect);
     if amount <= 0.0 {
         return;

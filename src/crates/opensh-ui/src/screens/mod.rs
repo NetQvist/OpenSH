@@ -17,6 +17,7 @@ pub mod controls;
 pub mod debrief;
 pub mod frontend;
 pub mod graphics;
+pub mod mod_options;
 pub mod museum;
 pub mod saves;
 
@@ -151,6 +152,8 @@ pub struct FrontEndData {
     pub keys: Vec<controls::KeyRow>,
     /// What the display and GPU offer the graphics page ([`graphics::DisplayCaps`]).
     pub display: graphics::DisplayCaps,
+    /// The data set's optional mods for the mod options page ([`mod_options`]).
+    pub mod_options: mod_options::ModOptionsData,
 }
 
 /// A modal message box (the layout's `Page message` group: title, text and up to four

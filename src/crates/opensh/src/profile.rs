@@ -8,7 +8,9 @@
 
 use std::path::Path;
 
+use anyhow::Result;
 use opensh_app::hsie::{HSIE_INI, Hsie};
+use opensh_app::mod_options::Catalogue;
 use opensh_app::profile::{self, GlobalTuning, Profile, ProfileSettings, Resolved, Source};
 use opensh_formats::controllers::{self, ControllerBody, Value};
 use opensh_formats::scene::Scene;
@@ -22,6 +24,7 @@ use opensh_sim::tuning::{
 };
 use opensh_sim::weapons::KNOT;
 use opensh_sim::{AttentionReason, SimEvent, SimEventKind, SimState, UnitKind};
+use opensh_ui::screens::mod_options::{ModOptionRow, ModOptionsData};
 use opensh_vfs::Vfs;
 
 use crate::periscope::{Optic, OpticSet};
@@ -33,6 +36,11 @@ pub struct GameProfile {
     pub profile: Profile,
     /// OpenSH's settings for it (built in, then the user's override file).
     pub settings: ProfileSettings,
+    /// The data set's optional mods (`opensh_app::mod_options`; filled by
+    /// [`GameProfile::apply_mod_options`]).
+    pub mod_options: Catalogue,
+    /// The optional mods laid over the data in this run, bottom first.
+    pub mod_applied: Vec<String>,
 }
 
 impl GameProfile {
@@ -43,7 +51,60 @@ impl GameProfile {
         let profile = profile::choose(vfs, forced.or(env.as_deref()));
         let user = settings_file.map(profile::user_dir);
         let settings = ProfileSettings::load(profile.id, user.as_deref());
-        GameProfile { profile, settings }
+        GameProfile {
+            profile,
+            settings,
+            mod_options: Catalogue::default(),
+            mod_applied: Vec::new(),
+        }
+    }
+
+    /// Finds the data set's optional mods and lays those the settings file chooses for this
+    /// profile (`[ModOptions]`) over `vfs` as mod layers (`documentation/game/front-end.md`,
+    /// "Mod options").
+    pub fn apply_mod_options(&mut self, vfs: &mut Vfs, settings_file: Option<&Path>) -> Result<()> {
+        let selection = crate::config::mod_selection(settings_file);
+        let roots = vfs.roots().to_vec();
+        let folder = selection.folder.as_deref().map(Path::new);
+        self.mod_options = Catalogue::load(&self.settings, &roots, folder);
+        let chosen = selection
+            .chosen
+            .get(self.profile.id.as_str())
+            .cloned()
+            .unwrap_or_default();
+        self.mod_applied = self.mod_options.apply(vfs, &chosen)?;
+        if !self.mod_options.options.is_empty() {
+            tracing::info!(
+                "mod options: {} listed, {} installed, applied: {:?}",
+                self.mod_options.options.len(),
+                self.mod_options
+                    .options
+                    .iter()
+                    .filter(|o| o.folder.is_some())
+                    .count(),
+                self.mod_applied
+            );
+        }
+        Ok(())
+    }
+
+    /// The mod options page's data.
+    pub fn mod_options_page(&self) -> ModOptionsData {
+        ModOptionsData {
+            profile: self.profile.id.as_str().to_string(),
+            options: self
+                .mod_options
+                .options
+                .iter()
+                .map(|o| ModOptionRow {
+                    name: o.name.clone(),
+                    description: o.description.clone(),
+                    group: o.group.clone(),
+                    installed: o.folder.is_some(),
+                })
+                .collect(),
+            applied: self.mod_applied.clone(),
+        }
     }
 }
 
@@ -262,6 +323,51 @@ pub fn report_rules(settings: &ProfileSettings) -> opensh_gamesound::events::Rep
         });
     }
     rules
+}
+
+/// The living world's per-set switches (`opensh_campaign::world::WorldRules`): profile
+/// `[CAMPAIGN WORLD]` `InterceptOrders`, `Wolfpacks`, `BoatKillReports`,
+/// `GroundingFogLevel`, `[REPORTS] ContactReportInterval` and `[RESUPPLY] PackTanker`
+/// (missing keys: stock's, off).
+pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldRules {
+    let flag = |section: &str, key: &str| {
+        settings.get_bool(section, key).is_some_and(|r| {
+            log_value(key, &r);
+            r.value
+        })
+    };
+    const WORLD: &str = "CAMPAIGN WORLD";
+    opensh_campaign::world::WorldRules {
+        intercept_orders: flag(WORLD, "InterceptOrders"),
+        wolfpacks: flag(WORLD, "Wolfpacks"),
+        boat_kill_reports: flag(WORLD, "BoatKillReports"),
+        contact_report_interval_min: settings
+            .get_f64("REPORTS", "ContactReportInterval")
+            .filter(|r| r.value > 0.0)
+            .map(|r| {
+                log_value("ContactReportInterval", &r);
+                r.value
+            }),
+        grounding_fog_level: settings
+            .get_i64(WORLD, "GroundingFogLevel")
+            .filter(|r| r.value > 0)
+            .map(|r| {
+                log_value("GroundingFogLevel", &r);
+                r.value
+            }),
+        pack_tanker: flag("RESUPPLY", "PackTanker"),
+    }
+}
+
+/// Whether `[TIME] NbPatrolsInFlotilla` / `NbMonthsInFlotilla` hold back a transfer:
+/// profile `[CAREER] TransferService` (missing: true, the data's keys applied).
+pub fn transfer_service(settings: &ProfileSettings) -> bool {
+    settings
+        .get_bool("CAREER", "TransferService")
+        .is_none_or(|r| {
+            log_value("TransferService", &r);
+            r.value
+        })
 }
 
 /// The profile section of OpenSH's compression rules the data cannot express (radio, fog,
@@ -980,6 +1086,24 @@ mod tests {
             (None, Some(20.0))
         );
         assert_eq!(reports(ProfileId::Stock).visibility_hidden_below, None);
+        // The living world: stock has no orders, packs, kill reports, fog grounding or
+        // pack U-tanker rules (the owner, 2026-12-14); the packs as their documents say.
+        let world = |id| world_rules(&ProfileSettings::built_in(id));
+        assert_eq!(
+            world(ProfileId::Stock),
+            opensh_campaign::world::WorldRules::default()
+        );
+        let (o, g) = (world(ProfileId::Oae), world(ProfileId::Gwx));
+        assert_eq!(o.contact_report_interval_min, Some(55.0));
+        assert_eq!(g.contact_report_interval_min, Some(25.0));
+        assert!(o.intercept_orders && o.wolfpacks && o.pack_tanker && !o.boat_kill_reports);
+        assert!(g.intercept_orders && g.wolfpacks && g.pack_tanker && !g.boat_kill_reports);
+        assert_eq!(
+            (o.grounding_fog_level, g.grounding_fog_level),
+            (None, Some(2))
+        );
+        let service = |id| transfer_service(&ProfileSettings::built_in(id));
+        assert!(!service(ProfileId::Stock) && service(ProfileId::Oae) && service(ProfileId::Gwx));
         let unknown = load_tuning(
             &vfs,
             &ProfileSettings::built_in(ProfileId::Unknown),

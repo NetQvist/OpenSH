@@ -107,12 +107,31 @@ pub struct CareerRules {
     pub patrols_in_flotilla: u32,
     /// `[TIME] NbMonthsInFlotilla`: months before a transfer is approved.
     pub months_in_flotilla: u32,
+    /// Whether `patrols_in_flotilla` / `months_in_flotilla` hold back a transfer (*ours*:
+    /// the reading of those keys; the profile's `[CAREER] TransferService`: off in stock,
+    /// where the owner (2026-12-14) knows no waiting period although its `Basic.cfg` has
+    /// the keys, 3 and 6). Set from the game's profile ([`set_transfer_service`]).
+    pub transfer_service: bool,
     /// `[PLAYER_RENOWN] RankLevel0..`: renown earned for each rank level.
     pub rank_levels: Vec<f64>,
     /// Boat types.
     pub boats: Vec<BoatType>,
     /// Default torpedo loads.
     pub loads: Vec<DefaultLoad>,
+}
+
+/// The running profile's `[CAREER] TransferService` ([`CareerRules::transfer_service`]);
+/// true until the game sets it.
+static TRANSFER_SERVICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Sets whether the service keys hold back transfers in the running profile (the game, at
+/// start-up from the profile's `[CAREER] TransferService`).
+pub fn set_transfer_service(on: bool) {
+    TRANSFER_SERVICE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn transfer_service() -> bool {
+    TRANSFER_SERVICE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Default for CareerRules {
@@ -128,6 +147,7 @@ impl Default for CareerRules {
             days_in_base: 28,
             patrols_in_flotilla: 3,
             months_in_flotilla: 6,
+            transfer_service: transfer_service(),
             rank_levels: vec![0.0, 5000.0, 15000.0, 25000.0],
             boats: Vec::new(),
             loads: Vec::new(),

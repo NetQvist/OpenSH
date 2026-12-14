@@ -94,6 +94,13 @@ with the earliest playable frame of three, seconds from the first log line:
 | Playable | 2.45 → 2.01 | 5.43 → 3.27 | 7.02 → 3.44 |
 | Start to the main menu (wall, best of 3) | 1.50 → 1.03 | 1.72 → 1.09 | 2.34 → 1.51 |
 
+Measured again with the code of the frame-cost work (`rendering/frame-cost.md`; same
+mission, start and machine, best of three; "Rooms in" is the stations' preload ready):
+mission read 0.20 / 0.53 / 0.56 s, models in 1.34 / 2.15 / 2.45 s, rooms in 1.64 / 2.45 /
+2.83 s, playable 1.72 / 2.58 / 2.91 s (stock / OAE / GWX), the same with the code before
+that work: no regression since the parallel loading, each set faster than the table's
+"after".
+
 ("Models in" before: the end of the serial model loads.) The model batch takes 0.31 s
 stock, 0.94–1.04 s OAE, 1.17–1.27 s GWX on 13–15 threads, 64–160 ms of it on the main
 thread (the GPU copies).

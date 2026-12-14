@@ -53,6 +53,7 @@ persist_struct!(ResupplyState {
     supplies,
     docked_at,
     alongside,
+    operation [if_saved],
 });
 
 #[cfg(test)]
@@ -94,7 +95,7 @@ mod tests {
                     assembled: true,
                 },
             }],
-            contacts: Default::default(),
+            ..Default::default()
         };
         round_trip(&o);
         let s = ResupplyState {
@@ -103,6 +104,8 @@ mod tests {
             supplies: 2,
             docked_at: Some("Cadiz".into()),
             alongside: Some(("Cadiz".into(), t)),
+            operation: Some(("Cadiz".into(), t.plus_minutes(30.0))),
+            ..Default::default()
         };
         round_trip(&s);
     }

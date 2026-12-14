@@ -53,7 +53,10 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   compute pass blends the two sets' buffers into the sampled textures (storage-written,
   every mip level and cascade, one dispatch per level), unless the same blend is already
   there. A set's buffer lives as long as the set (the worker holds up to eight sets ahead,
-  ≈ 8.4 MB each at 3 × 256² `Rgba32Float`). The box filter is linear, so the blend of
+  ≈ 8.4 MB each at 3 × 256² `Rgba32Float`); a dropped set's buffer goes back to the
+  renderer's pool (`SetPool`, up to four) and the next set is written into it through the
+  queue in 1 MiB pieces, so the sets made every frame or two allocate and free no GPU
+  memory (`rendering/frame-cost.md`; test: the end of `gpu_ocean_blend_matches_the_cpu_blend`). The box filter is linear, so the blend of
   the mips is the mip of the blend; the blend's variances follow exactly from the moments
   (`(1 − w)² E[a²] + 2w(1 − w) E[ab] + w² E[b²]`; sets not built one after the other: blended
   linearly), the foam threshold from the blended samples, the heights from the blended

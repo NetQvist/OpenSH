@@ -178,3 +178,32 @@ fn real_damage_one_hit_survey() {
         assert!(ships > 0 && lost > 0 && lost < ships);
     }
 }
+
+/// Real data: the effect scale (shells, mines and depth charges on the torpedo's scale) is
+/// the set's own torpedo record (`Torpedo.zon`), not the stock constant: GWX's lighter
+/// torpedoes (mostly 114..155, mean 134.8) make the same shell effect a larger charge than stock's (120..180).
+#[test]
+#[ignore]
+fn real_damage_effect_scale_from_the_torpedo_record() {
+    use opensh_sim::damage::{EffectScale, REFERENCE_CHARGE, keel::KeelTable};
+    for (label, vfs) in data_sets() {
+        let scale = EffectScale::load(&vfs);
+        // GWX: most records 114..155, a few others; their mean.
+        let expected = match label {
+            "gwx" => 1483.0 / 11.0,
+            _ => 0.5 * (120.0 + 180.0),
+        };
+        println!("{label}: torpedo effect {}", scale.torpedo_effect);
+        assert!((scale.torpedo_effect - expected).abs() < 1e-3, "{label}");
+        // One torpedo's effect is one reference charge, both ways.
+        assert!((scale.charge(expected) - REFERENCE_CHARGE).abs() < 1e-6);
+        assert!((scale.effect(REFERENCE_CHARGE) - expected).abs() < 1e-6);
+        // The keel table carries the same scale (loaded with the zones).
+        assert_eq!(KeelTable::load(&vfs).scale, scale, "{label}");
+        if label == "gwx" {
+            assert!(scale.charge(40.0) > EffectScale::default().charge(40.0));
+        } else {
+            assert_eq!(scale, EffectScale::default(), "{label}");
+        }
+    }
+}

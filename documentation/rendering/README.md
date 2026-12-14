@@ -34,6 +34,7 @@ bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compos
 | `sky.md` | Sky: physically based clear-sky atmosphere. | changing the sky. |
 | `weather.md` | Weather and night: API, mission keys, shading, values, cost, viewer. | changing rain, fog, clouds or night. |
 | `gpu.md` | Backends and adapters, GPU memory, GPU timing. | choosing backends or measuring GPU cost. |
+| `frame-cost.md` | The game's frame cost in heavy scenes: how to measure it, CPU by stage and GPU by pass before and after, what was wasteful, what is left. | profiling the game or making a frame cheaper. |
 | `screenshots.md` | Headless screenshots and their command lines. | making a render image from the command line. |
 | `ui-backend.md` | The 2D interface drawn by the renderer. | changing how UI draw lists reach the GPU. |
 | `ui-scaling.md` | Low-resolution art on large screens: the interface's filters, crisp text, sharpening, surface detail, texture filtering; measurements; the upscaled-cache and ML proposal; credits. | changing how 2D art or textures are magnified. |

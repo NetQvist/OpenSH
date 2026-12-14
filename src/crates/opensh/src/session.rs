@@ -102,18 +102,24 @@ pub fn open_vfs(roots: &[PathBuf]) -> Result<Vfs> {
 
 /// Opens the data the flags name: `--data` and `--mod` layers (else `OPENSH_DATA` and
 /// `OPENSH_MODS`), then chooses the profile (`--profile`, else `OPENSH_PROFILE`, else
-/// detected) and applies the data set's optics ([`crate::profile::read_optics`]).
+/// detected), lays the optional mods the settings file chooses on top
+/// ([`crate::profile::GameProfile::apply_mod_options`]) and applies the data set's optics ([`crate::profile::read_optics`]).
 pub fn open_data(args: &crate::cli::Args) -> Result<(Vfs, crate::profile::GameProfile)> {
-    let vfs = opensh_app::data::open_layers(&args.data, &args.mods)?;
+    let mut vfs = opensh_app::data::open_layers(&args.data, &args.mods)?;
     let settings_file = crate::config::path(args.config.as_deref());
-    let profile = crate::profile::GameProfile::choose(
+    let mut profile = crate::profile::GameProfile::choose(
         &vfs,
         args.profile.as_deref(),
         settings_file.as_deref(),
     );
+    profile.apply_mod_options(&mut vfs, settings_file.as_deref())?;
     crate::campaign::career::set_running_profile(profile.profile.id);
     crate::periscope::set_optics(crate::profile::read_optics(&vfs));
     opensh_gamesound::events::set_report_rules(crate::profile::report_rules(&profile.settings));
+    crate::campaign::world::set_world_rules(crate::profile::world_rules(&profile.settings));
+    opensh_campaign::career::set_transfer_service(crate::profile::transfer_service(
+        &profile.settings,
+    ));
     crate::station_eye::set_cameras(crate::station_eye::read_cameras(&vfs));
     Ok((vfs, profile))
 }

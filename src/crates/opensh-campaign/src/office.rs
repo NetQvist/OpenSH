@@ -12,19 +12,30 @@ use crate::flotilla::{Flotilla, year_month_of};
 use crate::refit::{Item, Offer, Refusal};
 use crate::time::CampaignTime;
 
-/// Why a transfer request is refused (`Request denied`, string 92; `Request approved` 93).
+/// Why a transfer request is refused (the owner, 2026-12-14: refused only for lack of
+/// renown or when the flotilla cannot take the captain at that date).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferRefusal {
-    /// The career is over or out of base.
+    /// The career is over or out of base (`Request denied`, 92).
     NoCareer,
-    /// No such flotilla, the same one, or it has no base on the date.
-    NoFlotilla,
-    /// Too few patrols in the present flotilla (`[TIME] NbPatrolsInFlotilla`).
+    /// No such flotilla or the same one, or it cannot take the captain on the date: not
+    /// founded yet or disbanded (no base on the date), or no boat of his type
+    /// (`Transfer not possible!`, 721).
+    NotPossible,
+    /// Less renown than the flotilla's entry on the date starts a captain with (its
+    /// `PlayerStartRenown`; *ours*: the reading of that key as the flotilla's standing)
+    /// (`Not enough renown!`, 48).
+    NotEnoughRenown {
+        /// Renown needed.
+        need: u32,
+    },
+    /// Too few patrols in the present flotilla (`[TIME] NbPatrolsInFlotilla`, where the
+    /// profile applies it; `Request denied`).
     TooFewPatrols {
         /// Patrols needed.
         need: u32,
     },
-    /// Too short a time in the present flotilla (`[TIME] NbMonthsInFlotilla`).
+    /// Too short a time in the present flotilla (`[TIME] NbMonthsInFlotilla`, likewise).
     TooSoon {
         /// Months needed.
         need: u32,
@@ -32,9 +43,13 @@ pub enum TransferRefusal {
 }
 
 impl TransferRefusal {
-    /// The data's menu string (`Request denied`).
+    /// The data's menu string.
     pub fn string(&self) -> u32 {
-        92
+        match self {
+            TransferRefusal::NotPossible => 721,
+            TransferRefusal::NotEnoughRenown { .. } => 48,
+            _ => 92,
+        }
     }
 }
 
@@ -119,27 +134,49 @@ impl CareerData {
         Ok(price)
     }
 
-    /// The flotillas the captain may ask to join on the career's date (active, not his own).
+    /// The flotillas the captain may ask to join (every other flotilla of the data; one
+    /// that cannot take him on the date answers `Transfer not possible!`).
     pub fn transfer_targets(&self, career: &Career) -> Vec<usize> {
-        let ym = year_month_of(career.date);
         self.flotillas
             .flotillas
             .iter()
-            .filter(|f| f.index != career.flotilla && active(f, ym))
+            .filter(|f| f.index != career.flotilla && !f.entries.is_empty())
             .map(|f| f.index)
             .collect()
     }
 
-    /// Whether a transfer to flotilla `to` would be approved now: the captain must have
-    /// served `[TIME] NbPatrolsInFlotilla` patrols and `NbMonthsInFlotilla` months in his
-    /// flotilla (*ours*: the reading of those keys; the manual: approved only for a valuable
-    /// commander).
+    /// Whether a transfer to flotilla `to` would be approved now: the flotilla is active on
+    /// the date and sails the captain's boat type by then, and he has its entry's
+    /// `PlayerStartRenown` (*ours*); where the profile applies them, `[TIME]
+    /// NbPatrolsInFlotilla` patrols and `NbMonthsInFlotilla` months served in his flotilla
+    /// (*ours*: the reading of those keys).
     pub fn check_transfer(&self, career: &Career, to: usize) -> Result<(), TransferRefusal> {
         if career.ended.is_some() || career.orders.is_none() {
             return Err(TransferRefusal::NoCareer);
         }
-        if !self.transfer_targets(career).contains(&to) {
-            return Err(TransferRefusal::NoFlotilla);
+        let ym = year_month_of(career.date);
+        let Some(f) = self
+            .flotillas
+            .get(to)
+            .filter(|f| f.index != career.flotilla && active(f, ym))
+        else {
+            return Err(TransferRefusal::NotPossible);
+        };
+        if !f
+            .entries
+            .iter()
+            .any(|e| e.from <= ym && e.boat.0 == career.boat.0)
+        {
+            return Err(TransferRefusal::NotPossible);
+        }
+        let need = f.entry_at(ym).map_or(0.0, |e| e.renown);
+        if career.renown < need {
+            return Err(TransferRefusal::NotEnoughRenown {
+                need: need.max(0.0) as u32,
+            });
+        }
+        if !self.rules.transfer_service {
+            return Ok(());
         }
         let patrols = career
             .patrols
@@ -225,27 +262,71 @@ mod tests {
     use crate::career::tests::data;
     use crate::radio::RadioSchedule;
 
-    #[test]
-    fn transfers_need_service_in_the_flotilla() {
+    /// The fixture with a second flotilla like the first.
+    fn two_flotillas() -> crate::career::CareerData {
         let mut d = data();
+        let mut f = d.flotillas.flotillas[0].clone();
+        f.index = 1;
+        f.string += 1;
+        d.flotillas.flotillas.push(f);
+        d
+    }
+
+    #[test]
+    fn transfers_are_refused_only_for_renown_or_a_flotilla_that_cannot_take_him() {
+        let mut d = two_flotillas();
+        d.rules.transfer_service = false;
+        let c = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
+        assert_eq!(d.transfer_targets(&c), vec![1]);
+        // Stock: no waiting period.
+        assert_eq!(d.check_transfer(&c, 1), Ok(()));
+        assert_eq!(d.check_transfer(&c, 0), Err(TransferRefusal::NotPossible));
+        // Not enough renown for the flotilla's entry.
+        let mut rich = d.clone();
+        for e in &mut rich.flotillas.flotillas[1].entries {
+            e.renown = c.renown + 1.0;
+        }
+        assert!(matches!(
+            rich.check_transfer(&c, 1),
+            Err(TransferRefusal::NotEnoughRenown { .. })
+        ));
+        // No boat of his type.
+        let mut other = d.clone();
+        for e in &mut other.flotillas.flotillas[1].entries {
+            e.boat.0 = 7;
+        }
+        assert_eq!(
+            other.check_transfer(&c, 1),
+            Err(TransferRefusal::NotPossible)
+        );
+        // Not founded yet.
+        let mut later = d.clone();
+        for b in &mut later.flotillas.flotillas[1].bases {
+            b.from += 1200;
+            b.to += 1200;
+        }
+        assert_eq!(
+            later.check_transfer(&c, 1),
+            Err(TransferRefusal::NotPossible)
+        );
+    }
+
+    #[test]
+    fn where_the_profile_applies_them_transfers_need_service() {
+        let mut d = two_flotillas();
+        d.rules.transfer_service = true;
         d.rules.patrols_in_flotilla = 1;
         d.rules.months_in_flotilla = 0;
         let mut c = d.new_career("K", 0, 0, Vec::new(), 1).unwrap();
-        let targets = d.transfer_targets(&c);
-        let Some(&to) = targets.first() else {
-            // The fixture's other flotilla is not active in 1939: nothing to ask for.
-            assert_eq!(d.check_transfer(&c, 1), Err(TransferRefusal::NoFlotilla));
-            return;
-        };
         assert_eq!(
-            d.check_transfer(&c, to),
+            d.check_transfer(&c, 1),
             Err(TransferRefusal::TooFewPatrols { need: 1 })
         );
         let o = c.orders.clone().unwrap();
         let t = PatrolTracker::new(o.clone(), RadioSchedule::default());
         d.finish_patrol(&mut c, &t, o.start.plus_minutes(3000.0), 1.0, false);
-        assert_eq!(d.request_transfer(&mut c, to), Ok(()));
-        assert_eq!(c.flotilla, to);
+        assert_eq!(d.request_transfer(&mut c, 1), Ok(()));
+        assert_eq!(c.flotilla, 1);
         assert!(
             c.log
                 .iter()
@@ -260,6 +341,8 @@ mod tests {
         let types = d.flotilla_types(&c);
         assert!(types.contains(&c.boat.0));
         assert!(d.flotilla_check(&c, Item::Boat((7, 0))).is_err());
-        assert_eq!(TransferRefusal::NoFlotilla.string(), 92);
+        assert_eq!(TransferRefusal::NotPossible.string(), 721);
+        assert_eq!(TransferRefusal::NotEnoughRenown { need: 1 }.string(), 48);
+        assert_eq!(TransferRefusal::NoCareer.string(), 92);
     }
 }

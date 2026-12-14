@@ -113,6 +113,7 @@ current**: add a row when a shared building block appears, change it when one mo
 | Menu string lines by id with printf-like filling (`%s`, `%d`, `%1.0f`), fallback text | `world::{WorldTexts, fill}` | `opensh-campaign` |
 | Resupply a boat: torpedoes into empty reserve places, part or all of the hull damage repaired | `WeaponsState::restock`, `DamageState::repair_hull` (with `supplies::replenish`) | `opensh-sim` |
 | How much of a shell gets through a boat's hull (its `AP` against armour × factor, threshold share) | `DamageState::hull_share` (equipment: `equipment::Penetration::share`) | `opensh-sim` |
+| A data effect (`AmmoDamageInfo`: shells, mines, depth charges) as a damage-model charge and back, on the set's own torpedo record (never a copied 150) | `damage::EffectScale` (`state.damage.scale`, read with the keel zones) | `opensh-sim` |
 | Searchlights burning now (ships' and shore, swept), for the picture | `searchlight::beams` → `CombatView::searchlights` → `opensh_render::SearchBeam` | `opensh-sim`, `opensh`, `opensh-render` |
 | A unit model's sound sources (`.dsd`: `SoundSource`, `AmbientVolume`, `ShipSound`) | `unit_sounds::parse_dsd` (move to `opensh-assets` when a second crate needs it) | `opensh-gamesound` |
 | A unit's shown pose (position, heading, pitch, roll), its rotation, a model point carried by it | `pose::{UnitPose, pose_rotation, pose_point}` (interpolation between snapshots: `opensh::interp`) | `opensh-sim` |

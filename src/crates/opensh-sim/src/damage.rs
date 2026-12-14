@@ -603,6 +603,9 @@ pub struct DamageState {
     rows: Vec<Row>,
     /// Keel zones and hull sections from the data ([`keel`]).
     pub keel: keel::KeelState,
+    /// The data's effect scale (the torpedo's record; set with the keel zones,
+    /// `keel::equip_units`).
+    pub scale: EffectScale,
 }
 
 /// Applies this tick's hits (from the event list: every event of this tick, also those a

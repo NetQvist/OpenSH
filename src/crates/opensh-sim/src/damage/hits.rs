@@ -123,6 +123,7 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
     // Depth charges: their damage comes from the charge's damage record and the rolled
     // effect (`asw::Detonation`), never from the impulse of the `Explosion`.
     let detonations = state.asw.detonations();
+    let scale = state.damage.scale;
     for (i, (position, strength)) in explosions.iter().enumerate() {
         let dc = shock_record(state, detonations, *position);
         // A depth charge (not a mine) damages ships by its record's taper too.
@@ -142,9 +143,11 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
                     boat_depth_charge_damage(effect, &record, distance)
                 }
                 Some((effect, record, _)) if charge_blast => {
-                    ship_depth_charge_damage(effect, &record, distance)
+                    ship_depth_charge_damage(&scale, effect, &record, distance)
                 }
-                Some((effect, _, range)) => ship_depth_charge_effect(effect, distance, range),
+                Some((effect, _, range)) => {
+                    ship_depth_charge_effect(&scale, effect, distance, range)
+                }
                 None => explosion_effect(*strength, distance),
             };
             if charge > 0.0 {

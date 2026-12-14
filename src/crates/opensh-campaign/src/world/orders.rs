@@ -14,8 +14,18 @@
 //!   group (`Contacts.cfg` `[ContactRange] Long`: stock 20 km, OAE and GWX 16 km), and
 //!   fails when it runs out or the group is gone;
 //! - the friendly boats within [`JOIN_RANGE_M`] of the contact join (the pack); each is
-//!   there after its distance at [`PACK_SPEED_KN`]; once all are there headquarters says
-//!   the pack has assembled. With no friendly boat near, headquarters says to attack alone.
+//!   there after its distance at [`PACK_SPEED_KN`]; once all are there headquarters waits
+//!   for dark and no fog at the contact, then says the pack has assembled and the attack
+//!   is on. With no friendly boat near, headquarters says to attack alone; before 1940
+//!   there are no pack boats. The dark-and-no-fog wait and the 1939 rule are the packs'
+//!   wolfpack rules (mod-pack documentation, clean-room rewrite, `oae/hsie-patch-v16b1`,
+//!   `gwx/kc-manual`: "no wolfpack boats in 1939", "BdU waits for good attack conditions
+//!   (dark and no fog) and orders the attack"; [`FIRST_PACK_YEAR`], [`ATTACK_FOG_LEVEL`]).
+//!
+//! Stock has neither (the owner, 2026-12-14: no intercept orders, no wolfpack gathering,
+//! assembly or attack messages): the game switches them by the profile's
+//! `[CAMPAIGN WORLD]` `InterceptOrders` / `Wolfpacks` ([`WorldOrders::intercept`],
+//! [`WorldOrders::packs`]; `super::WorldRules`).
 
 use opensh_core::coords::{GeoPos, WorldPos};
 
@@ -34,6 +44,11 @@ pub const JOIN_RANGE_M: f64 = 400_000.0;
 /// cruising speed surfaced.
 pub const PACK_SPEED_KN: f64 = 12.0;
 const KNOT_M_PER_MIN: f64 = opensh_core::units::NAUTICAL_MILE / 60.0;
+/// The first year with pack boats (mod-pack documentation: none in 1939).
+pub const FIRST_PACK_YEAR: i32 = 1940;
+/// The pack's attack is ordered only below this mission fog level at the boat (0 none,
+/// 1 light, 2 medium, 3 heavy; mod-pack documentation: "no fog").
+pub const ATTACK_FOG_LEVEL: i64 = 1;
 
 /// A boat of the pack on its way.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -115,6 +130,11 @@ pub struct WorldOrders {
     pub orders: Vec<InterceptOrder>,
     /// The data's radio contact settings (not saved: read with the data).
     pub contacts: RadioContacts,
+    /// Headquarters gives intercept orders (not saved: the profile's; false in stock).
+    pub intercept: bool,
+    /// A pack gathers on an order's contact, with headquarters' pack lines (not saved: the
+    /// profile's; false in stock). Without it an order comes alone.
+    pub packs: bool,
 }
 
 /// One of the data's lines in `ids`, rolled; `fallback` without them.
@@ -134,12 +154,15 @@ pub(crate) fn line(
 }
 
 impl WorldOrders {
-    /// Orders with the campaign seed.
+    /// Orders with the campaign seed, intercept orders and packs on (the game sets the
+    /// profile's switches).
     pub fn new(seed: u64) -> Self {
         WorldOrders {
             seed,
             orders: Vec::new(),
             contacts: RadioContacts::default(),
+            intercept: true,
+            packs: true,
         }
     }
 
@@ -177,7 +200,8 @@ impl WorldOrders {
             o.grid = report.grid.clone();
             return Vec::new();
         }
-        if self.open().is_some()
+        if !self.intercept
+            || self.open().is_some()
             || report.kind == ContactKind::Ships
             || WorldPos::from_geo(boat).horizontal_distance(report.position) > INTERCEPT_RANGE_M
         {
@@ -185,8 +209,10 @@ impl WorldOrders {
         }
         let t = report.at;
         let n = self.orders.len() as u64;
+        let packs = self.packs && t.ymd_hm().0 >= FIRST_PACK_YEAR;
         let mut boats: Vec<PackBoat> = friends
             .iter()
+            .filter(|_| packs)
             .filter_map(|f| {
                 let d = f.position.horizontal_distance(report.position);
                 (d <= JOIN_RANGE_M).then(|| PackBoat {
@@ -214,6 +240,10 @@ impl WorldOrders {
             "BdU: {}. Operate against it.",
             order.objective()
         ))];
+        if !self.packs {
+            self.orders.push(order);
+            return out;
+        }
         out.push(OrderEvent::Pack(if order.pack.boats.is_empty() {
             line(
                 texts,
@@ -241,12 +271,15 @@ impl WorldOrders {
     }
 
     /// Advances the open order at `t`: `boat` is the player's position, `group_at` the
-    /// reported group's position now (`None`: gone).
+    /// reported group's position now (`None`: gone), `fog_level` the mission fog level at
+    /// the boat (0..3; the pack's attack waits for less than [`ATTACK_FOG_LEVEL`] and for
+    /// the dark at the contact).
     pub fn update(
         &mut self,
         t: CampaignTime,
         boat: WorldPos,
         group_at: impl Fn(u64) -> Option<WorldPos>,
+        fog_level: i64,
         texts: &WorldTexts,
     ) -> Vec<OrderEvent> {
         let seed = self.seed;
@@ -263,6 +296,8 @@ impl WorldOrders {
         if !order.pack.assembled
             && !order.pack.boats.is_empty()
             && order.pack.boats.iter().all(|b| b.arrives <= t)
+            && fog_level < ATTACK_FOG_LEVEL
+            && crate::air::is_night(t, WorldPos(order.last_known).to_geo())
         {
             order.pack.assembled = true;
             out.push(OrderEvent::Pack(line(
@@ -302,6 +337,7 @@ mod tests {
             speed_kn: 8.0,
             kind,
             ships: 12,
+            size: super::super::ContactSize::Medium,
             reporter: super::super::Reporter::Headquarters,
         }
     }
@@ -331,16 +367,32 @@ mod tests {
         );
         // A second report while the order is open gives no new one.
         assert!(o.on_report(&r, boat, &[], &texts).is_empty());
-        // 24 nautical miles at 12 kn: there after 2 hours.
+        // 24 nautical miles at 12 kn: there after 2 hours; headquarters orders the attack
+        // in the dark without fog (the June night at 50 N falls after 21:30 UTC).
         let p = r.position;
         let far = WorldPos::from_geo(boat);
         assert!(
-            o.update(t0.plus_minutes(60.0), far, |_| Some(p), &texts)
+            o.update(t0.plus_minutes(60.0), far, |_| Some(p), 0, &texts)
                 .is_empty()
         );
-        let ev = o.update(t0.plus_minutes(121.0), far, |_| Some(p), &texts);
+        assert!(
+            o.update(t0.plus_minutes(121.0), far, |_| Some(p), 0, &texts)
+                .is_empty(),
+            "no attack order by day"
+        );
+        assert!(super::super::attacks::pack_at(&o, t0.plus_minutes(121.0)).is_empty());
+        assert!(
+            o.update(t0.plus_minutes(660.0), far, |_| Some(p), 2, &texts)
+                .is_empty(),
+            "no attack order in fog"
+        );
+        let ev = o.update(t0.plus_minutes(661.0), far, |_| Some(p), 0, &texts);
         assert!(matches!(&ev[0], OrderEvent::Pack(_)), "{ev:?}");
-        let ev = o.update(t0.plus_minutes(180.0), p, |_| Some(p), &texts);
+        assert_eq!(
+            super::super::attacks::pack_at(&o, t0.plus_minutes(661.0)).len(),
+            1
+        );
+        let ev = o.update(t0.plus_minutes(700.0), p, |_| Some(p), 0, &texts);
         assert!(matches!(&ev[0], OrderEvent::Done(_)));
         assert!(o.open().is_none() && o.objectives()[0].1);
     }
@@ -374,8 +426,42 @@ mod tests {
         assert_eq!(o.orders.len(), 1);
         let far = WorldPos::from_geo(boat);
         let p = far.offset(glam::DVec3::new(300_000.0, 0.0, 0.0));
-        let ev = o.update(t0.plus_minutes(49.0 * 60.0), far, |_| Some(p), &texts);
+        let ev = o.update(t0.plus_minutes(49.0 * 60.0), far, |_| Some(p), 0, &texts);
         assert!(matches!(&ev[0], OrderEvent::Failed(_)));
         assert!(o.open().is_none() && !o.objectives()[0].1);
+    }
+
+    #[test]
+    fn switched_off_there_are_no_orders_or_pack_lines() {
+        let t0 = CampaignTime::from_codes(19410601, 1200).unwrap();
+        let boat = GeoPos::new(0.0, 50.0, 0.0);
+        let r = report(t0, 100.0, ContactKind::Convoy);
+        let texts = WorldTexts::default();
+        let mut o = WorldOrders::new(1);
+        o.intercept = false;
+        assert!(o.on_report(&r, boat, &[], &texts).is_empty());
+        assert!(o.orders.is_empty());
+        let mut o = WorldOrders::new(1);
+        o.packs = false;
+        let ev = o.on_report(&r, boat, &[], &texts);
+        assert_eq!(ev.len(), 1, "{ev:?}");
+        assert!(o.orders[0].pack.boats.is_empty());
+    }
+
+    #[test]
+    fn there_are_no_pack_boats_in_1939() {
+        let t0 = CampaignTime::from_codes(19391101, 1200).unwrap();
+        let boat = GeoPos::new(0.0, 50.0, 0.0);
+        let r = report(t0, 100.0, ContactKind::Convoy);
+        let friend = FriendlyBoat {
+            group: 7,
+            name: "U-99".into(),
+            class: "SSTypeVIIC".into(),
+            position: r.position,
+        };
+        let mut o = WorldOrders::new(1);
+        let ev = o.on_report(&r, boat, &[friend], &WorldTexts::default());
+        assert!(o.orders[0].pack.boats.is_empty());
+        assert!(matches!(&ev[1], OrderEvent::Pack(s) if s.contains("own")));
     }
 }

@@ -52,7 +52,6 @@ pub use targeting::*;
 
 use crate::command::{Command, Order};
 use crate::crew::{Compartment, CrewCommand, System};
-use crate::damage::REFERENCE_CHARGE;
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::SubmarineParams;
 use crate::rng::{Stream, unit_random};

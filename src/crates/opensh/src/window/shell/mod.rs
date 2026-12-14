@@ -88,6 +88,8 @@ pub(in crate::window) struct Shell {
     pub(in crate::window) frame_interval: Option<Duration>,
     /// When the next frame is due under the frame cap.
     pub(in crate::window) next_frame: Option<Instant>,
+    /// The data set's optional mods for the mod options page.
+    pub(in crate::window) mod_options: opensh_ui::screens::mod_options::ModOptionsData,
 }
 
 impl Shell {
@@ -133,6 +135,7 @@ impl Shell {
                 )?;
                 f.stack.data.keys = self.key_map().rows();
                 f.stack.data.display = self.display_caps();
+                f.stack.data.mod_options = self.mod_options.clone();
                 f
             }
         };
@@ -867,6 +870,7 @@ pub fn run(args: &Args) -> Result<()> {
         modifiers: (false, false),
         frame_interval: None,
         next_frame: None,
+        mod_options: profile.mod_options_page(),
     };
     if let Some(loaded) = ready {
         shell.start_loading(None, Some(loaded))?;

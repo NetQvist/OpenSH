@@ -989,7 +989,7 @@ pub(crate) fn polar_grid(segments: u32, max_distance: f32) -> (Vec<[f32; 2]>, Ve
     (vertices, indices)
 }
 
-mod set;
+pub(crate) mod set;
 pub(crate) use set::texel_offset;
 pub use set::{OceanBlend, OceanSet, OceanTexels, OceanUploader};
 

@@ -154,12 +154,15 @@ pub(super) fn think_one(
         events,
     );
 
-    // Star shells over the datum at night.
+    // Star shells over the datum at night, at most the guns' reach away (*data*:
+    // `Sim.cfg [AI Cannons] Max fire range`, stock 6000 m, OAE 20 000 m, GWX 31 000 m).
+    let star_range = state.guns.ai.cannons.max_fire_range;
+    let row = &mut state.asw.rows[i];
     if ctx.night
         && row.mode != EscortMode::Patrol
         && s.stars > 0
         && tick >= row.next_star
-        && horizontal_hypot(row.datum - body.position) <= STAR_RANGE
+        && horizontal_hypot(row.datum - body.position) <= star_range
     {
         row.stars_fired += 1;
         row.next_star = Tick(tick.0 + (STAR_INTERVAL / DT) as u64);

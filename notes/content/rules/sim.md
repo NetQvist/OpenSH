@@ -42,7 +42,7 @@ coefficients in `Sensors.cfg` multiply into this (see `sensors.md`).
 | | `Decay Time For Opportunity Radio Contacts` | 32400 | s (9 h) | |
 | | `Decay Time For Imprecise Sensor Contacts` | 600 | s | e.g. hydrophone bearing-only contacts (Likely) |
 | | `Decay Time For Precise Sensor Contacts` | 60 | s | |
-| | `Single/Small/Medium/Large Contact Min Size` | 1 / 3 / 7 / 13 | units | group-size classes used for the contact report text ("single contact", "multiple contacts" in `Message_RA`) |
+| | `Single/Small/Medium/Large Contact Min Size` | 1 / 3 / 7 / 13 | units | group-size classes used for the contact report text ("single contact", "multiple contacts" in `Message_RA`); the menu strings name the classes in all three sets: 4255 `Ship`, 4256 `Small Convoy`, 4257 `Convoy`, 4258 `Large Convoy`, 4260 `Warship`, 4261 `Task Force` (the three `en_menu.txt`, read 2026-12-14; pairing the words with the size keys is our reading, Likely) |
 | `[ContactRange]` | `Short` / `Medium` / `Long` | 1000 / 3000 / 20000 | m | a contact is "short range" below 1000 m, "medium" below 3000 m, "long" below 20000 m; these are the three range words of the voice reports (`misc.md`) |
 | `[ContactSpeeds]` | `Merchant`, `Warship` (incl. U-boats), `Air`, `Convoy` | `0.1,8,12,35` / `0.1,8,19,35` / `0.1,8,19,35` / `0.1,8,12,35` | kt | thresholds: below value 1 stationary, below 2 slow, below 3 medium, below 4 fast, above the last very fast |
 

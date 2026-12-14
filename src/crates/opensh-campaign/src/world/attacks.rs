@@ -5,7 +5,8 @@
 //! layers that meets a hostile convoy (it sails in the convoy's own group as a shadower,
 //! *data*, or is within the data's long contact range of it, `Contacts.cfg`
 //! `[ContactRange] Long`), or a boat of the pack gathered by an intercept order once it has
-//! arrived, attacks with [`AttackRules::chance`] once per [`AttackRules::interval_min`] and
+//! arrived and headquarters has ordered the attack (in the dark: mod-pack documentation),
+//! attacks with [`AttackRules::chance`] once per [`AttackRules::interval_min`] and
 //! sinks one or two of the convoy's merchants (rolled from the seed). The ships sunk are
 //! kept by group and unit name ([`BoatAttacks::gone`]): a group that streams into the bubble
 //! later comes without them ([`BoatAttacks::strip`]); ships the player sinks go into the
@@ -24,7 +25,7 @@ use crate::spawn::SpawnGroup;
 use crate::time::CampaignTime;
 
 use super::pack_key;
-use super::reports::{ContactKind, FriendlyBoat, kind_of};
+use super::reports::{ContactKind, ContactSizes, FriendlyBoat, kind_of};
 
 /// The rules of the abstract attacks (all *guesses*).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -40,6 +41,8 @@ pub struct AttackRules {
     /// A boat this close to a convoy meets it (map metres; the game sets the data's long
     /// contact range).
     pub meet_m: f64,
+    /// The data's contact sizes, which tell a convoy (the game sets `Contacts.cfg`'s).
+    pub sizes: ContactSizes,
 }
 
 impl Default for AttackRules {
@@ -50,6 +53,7 @@ impl Default for AttackRules {
             ships: (1, 2),
             max_attacks: 3,
             meet_m: 20_000.0,
+            sizes: ContactSizes::default(),
         }
     }
 }
@@ -220,7 +224,7 @@ impl BoatAttacks {
             .iter()
             .filter(|g| {
                 g.category == GroupCategory::Sea
-                    && kind_of(g) == ContactKind::Convoy
+                    && kind_of(g, &self.rules.sizes).0 == ContactKind::Convoy
                     && !in_bubble(pack_key(g.key))
                     && g.units
                         .get(g.command)
@@ -250,8 +254,15 @@ impl BoatAttacks {
                 meets.push((f.name.clone(), key));
             }
         }
+        // The pack attacks in the dark (mod-pack documentation: headquarters orders the
+        // attack when it is dark and there is no fog; the fog is the order's,
+        // `super::orders`).
         for p in pack {
-            if !meets.iter().any(|(n, _)| *n == p.name) {
+            let dark = convoys
+                .iter()
+                .find(|g| pack_key(g.key) == p.group)
+                .is_some_and(|g| crate::air::is_night(t, g.geo()));
+            if dark && !meets.iter().any(|(n, _)| *n == p.name) {
                 meets.push((p.name.clone(), p.group));
             }
         }
@@ -324,10 +335,12 @@ impl BoatAttacks {
     }
 }
 
-/// The boats of an open order's pack that have arrived at its convoy by `t`.
+/// The boats of an open order's pack that have arrived at its convoy by `t`, once
+/// headquarters has ordered the attack (the pack assembled, `super::orders`).
 pub fn pack_at(orders: &super::WorldOrders, t: CampaignTime) -> Vec<PackAttacker> {
     orders
         .open()
+        .filter(|o| o.pack.assembled)
         .map(|o| {
             o.pack
                 .boats
@@ -380,7 +393,7 @@ mod tests {
         );
         let convoy = groups
             .iter()
-            .find(|g| kind_of(g) == ContactKind::Convoy)
+            .find(|g| kind_of(g, &ContactSizes::default()).0 == ContactKind::Convoy)
             .unwrap();
         assert_eq!(a.strip(convoy).units.len(), convoy.units.len() - sunk);
         assert_eq!(a.tally()[0].ships as usize, sunk);
