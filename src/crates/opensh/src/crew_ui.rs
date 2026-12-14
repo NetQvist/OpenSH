@@ -7,6 +7,7 @@
 //! (Enter, or the row's button: men from the quarters until it works) or **Rest** (Delete,
 //! a right click or the row's button: its crew to the quarters), sent as `Command::Crew`.
 
+use crate::text_ids as tx;
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
 use opensh_sim::Command;
 use opensh_sim::crew::{Compartment, CrewCommand, CrewView, EfficiencyLevel};
@@ -218,29 +219,16 @@ pub fn draw(
     c.text(w - pad - hw, y, &hull, TEXT, scale);
     y += line;
     let Some(crew) = player.crew.as_ref() else {
-        c.text(pad, y, "No crew data for this boat.", DIM, scale);
+        c.text(pad, y, messages.text(tx::NO_CREW), DIM, scale);
         return buttons;
     };
-    c.text(
-        pad,
-        y,
-        "Click or Up/Down: select   Enter/Man: man it   Del/right click/Rest: to quarters   F7/Esc: close",
-        DIM,
-        scale,
-    );
+    c.text(pad, y, messages.text(tx::CREW_HELP), DIM, scale);
     y += line;
     // Columns (in glyph cells).
     let col = |n: i32| pad + n * g;
-    let headers = [
-        (0, "COMPARTMENT"),
-        (17, "MEN"),
-        (24, "EFFICIENCY"),
-        (44, "FATIGUE"),
-        (56, "DAMAGE"),
-        (64, "FLOODING"),
-    ];
-    for (x, t) in headers {
-        c.text(col(x), y, t, DIM, scale);
+    let headers = [0, 17, 24, 44, 56, 64];
+    for (k, x) in (0u32..).zip(headers) {
+        c.text(col(x), y, messages.text(tx::CREW_COLUMNS + k), DIM, scale);
     }
     y += line;
     let bar_h = (g / 2).max(3);
@@ -291,8 +279,8 @@ pub fn draw(
         // Row buttons at the right edge.
         let mut bx = w - pad;
         for (label, action) in [
-            ("Rest", CrewAction::ToQuarters(comp)),
-            ("Man", CrewAction::Man(comp)),
+            (messages.text(tx::REST), CrewAction::ToQuarters(comp)),
+            (messages.text(tx::MAN), CrewAction::Man(comp)),
         ] {
             let bw = OverlayCanvas::text_width(label, scale) as i32 + g;
             bx -= bw + 4 * scale as i32;
@@ -316,7 +304,7 @@ pub fn draw(
     }
     // Systems.
     y += line / 2;
-    c.text(col(0), y, "SYSTEMS", DIM, scale);
+    c.text(col(0), y, messages.text(tx::SYSTEMS), DIM, scale);
     y += line;
     let mut x = col(0);
     let cell = SYSTEM_CELLS * g;
@@ -326,7 +314,7 @@ pub fn draw(
         } else if *health < 0.999 {
             (format!("{:.0}%", health * 100.0), WARN)
         } else {
-            ("OK".to_string(), GOOD)
+            (messages.text(tx::OK).to_string(), GOOD)
         };
         c.text(x, y, messages.system(*system), TEXT, scale);
         c.text(x + 19 * g, y, &state, color, scale);
@@ -340,14 +328,15 @@ pub fn draw(
         y += line;
     }
     let ashore = if crew.ashore > 0 {
-        format!("   ({} ashore)", crew.ashore)
+        messages.line(tx::ASHORE, &[&crew.ashore.to_string()])
     } else {
         String::new()
     };
+    let aboard = messages.line(tx::MEN_ABOARD, &[&crew.members.len().to_string()]);
     c.text(
         col(0),
         y + line / 2,
-        &format!("{} men aboard{ashore}", crew.members.len()),
+        &format!("{aboard}{ashore}"),
         DIM,
         scale,
     );

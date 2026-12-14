@@ -130,7 +130,10 @@ impl MapState {
             .and_then(|i| self.patterns.get(i))
             .filter(|p| !p.is_empty())
         else {
-            return MapOutput::report(format!("Not available in OpenSH yet: Pattern {n}"));
+            return MapOutput::report(
+                self.messages
+                    .line(crate::text_ids::NO_PATTERN, &[&n.to_string()]),
+            );
         };
         let Some(o) = self.own else {
             return MapOutput::default();

@@ -4,6 +4,8 @@
 use opensh_render::overlay::{GLYPH, OverlayCanvas};
 
 use super::*;
+use crate::text_ids as tx;
+use opensh_gamesound::messages::Messages;
 
 /// Panel width in characters.
 const PANEL_COLUMNS: i32 = 36;
@@ -128,12 +130,12 @@ fn roman(n: u8) -> &'static str {
     R.get(n as usize).copied().unwrap_or("?")
 }
 
-/// The validity word of a solution.
-pub fn solution_flag(s: &Solution) -> (&'static str, bool) {
+/// The validity word of a solution (a line id) and whether it is valid.
+pub fn solution_flag(s: &Solution) -> (u32, bool) {
     match (s.gyro_ok, s.range_ok) {
-        (true, true) => ("VALID", true),
-        (false, _) => ("GYRO LIMIT", false),
-        (true, false) => ("OUT OF RANGE", false),
+        (true, true) => (tx::VALID, true),
+        (false, _) => (tx::GYRO_LIMIT, false),
+        (true, false) => (tx::OUT_OF_RANGE, false),
     }
 }
 
@@ -141,7 +143,12 @@ pub fn solution_flag(s: &Solution) -> (&'static str, bool) {
 /// snapshot (`TubeView::solution`: its own mouth, facing and torpedo); without one, tubes
 /// that fire the same way with the same torpedo as the TDC's reference tube share its
 /// solution. A salvo adds its fan offset.
-pub fn tube_rows(player: &PlayerView, t: &TdcView, fire: &FireControl) -> Vec<(u8, String, bool)> {
+pub fn tube_rows(
+    player: &PlayerView,
+    t: &TdcView,
+    fire: &FireControl,
+    m: &Messages,
+) -> Vec<(u8, String, bool)> {
     let salvo_tubes: Vec<u8> = if t.tdc.salvo {
         t.tdc.firing_tubes(player.tubes.len())
     } else {
@@ -174,21 +181,19 @@ pub fn tube_rows(player: &PlayerView, t: &TdcView, fire: &FireControl) -> Vec<(u
                 if tube.stern { "S" } else { "B" }
             );
             if tube.reload_stopped {
+                let secs = format!("{:.0}", tube.reload_seconds);
                 return (
                     tube.index,
-                    format!("{head} reload stopped ({:.0} s)", tube.reload_seconds),
+                    m.line(tx::TUBE_RELOAD_STOPPED, &[&head, &secs]),
                     false,
                 );
             }
             if tube.reload_seconds > 0.0 {
-                return (
-                    tube.index,
-                    format!("{head} reload {:.0} s", tube.reload_seconds),
-                    false,
-                );
+                let secs = format!("{:.0}", tube.reload_seconds);
+                return (tube.index, m.line(tx::TUBE_RELOAD, &[&head, &secs]), false);
             }
             if tube.loaded.is_none() {
-                return (tube.index, format!("{head} empty"), false);
+                return (tube.index, m.line(tx::TUBE_EMPTY, &[&head]), false);
             }
             let same = reference.is_some_and(|r| r.stern == tube.stern && r.loaded == tube.loaded);
             let solution = tube.solution.or(t.solution.filter(|_| same));
@@ -199,19 +204,22 @@ pub fn tube_rows(player: &PlayerView, t: &TdcView, fire: &FireControl) -> Vec<(u
                     (
                         tube.index,
                         format!(
-                            "{head} {name:<7} {:+6.1} {:>4.0}s {flag}",
+                            "{head} {name:<7} {:+6.1} {:>4.0}s {}",
                             wrap_angle(s.gyro + offset).to_degrees(),
-                            s.run_time
+                            s.run_time,
+                            m.text(flag)
                         ),
                         ok,
                     )
                 }
-                None if same || tube.torpedo_speed.is_some() => {
-                    (tube.index, format!("{head} {name:<7} no solution"), false)
-                }
+                None if same || tube.torpedo_speed.is_some() => (
+                    tube.index,
+                    m.line(tx::TUBE_NO_SOLUTION, &[&head, &format!("{name:<7}")]),
+                    false,
+                ),
                 None => (
                     tube.index,
-                    format!("{head} {name:<7} select to solve"),
+                    m.line(tx::TUBE_SELECT, &[&head, &format!("{name:<7}")]),
                     false,
                 ),
             }
@@ -257,11 +265,11 @@ pub fn draw_panel(
     };
     draw_notepad(&mut wr, input);
     let Some(t) = player.tdc else {
-        wr.text("No TDC on this boat", DIM);
+        wr.text(input.attack.messages.text(tx::NO_TDC), DIM);
         return wr.buttons;
     };
     draw_dials(&mut wr, input, &t);
-    draw_patterns(&mut wr, player, &t);
+    draw_patterns(&mut wr, player, &t, &input.attack.messages);
     draw_tubes(&mut wr, input, player, &t);
     wr.buttons
 }
@@ -270,25 +278,27 @@ pub fn draw_panel(
 /// send and reset buttons.
 fn draw_notepad(wr: &mut Writer<'_>, input: &PanelInput<'_>) {
     let note = &input.attack.notepad;
-    wr.text("NOTEPAD", TITLE);
-    wr.buttons_right(&[("Manual", AttackAction::BookToggle)]);
+    let m = &input.attack.messages;
+    wr.text(m.text(tx::NOTEPAD), TITLE);
+    wr.buttons_right(&[(m.text(tx::MANUAL), AttackAction::BookToggle)]);
     wr.next();
+    let ship = m.text(tx::SHIP_LABEL);
     let ship = match (note.ship.and_then(|i| input.attack.book.get(i)), note.mast) {
-        (Some(p), Some(m)) => format!("Ship  {} (mast {m:.1} m)", p.class),
-        (None, Some(m)) => format!("Ship  ? (mast {m:.1} m)"),
-        _ => "Ship  -".to_string(),
+        (Some(p), Some(h)) => format!("{ship} {} ({} {h:.1} m)", p.class, m.text(tx::MAST_LABEL)),
+        (None, Some(h)) => format!("{ship} ? ({} {h:.1} m)", m.text(tx::MAST_LABEL)),
+        _ => format!("{ship} -"),
     };
     wr.text(&ship, TEXT);
     wr.next();
     let r = note.range.map_or("-".into(), range_text);
-    wr.text(&format!("Range {r}"), TEXT);
+    wr.text(&format!("{} {r}", m.text(tx::RANGE_LABEL)), TEXT);
     wr.buttons_right(&[
         ("-", AttackAction::StepRange(-100.0)),
         ("+", AttackAction::StepRange(100.0)),
     ]);
     wr.next();
     let a = note.aob.map_or("-".into(), aob_text);
-    wr.text(&format!("AOB   {a}"), TEXT);
+    wr.text(&format!("{} {a}", m.text(tx::AOB_LABEL)), TEXT);
     wr.buttons_right(&[
         ("-", AttackAction::StepAob(-5f64.to_radians())),
         ("+", AttackAction::StepAob(5f64.to_radians())),
@@ -298,21 +308,21 @@ fn draw_notepad(wr: &mut Writer<'_>, input: &PanelInput<'_>) {
     let s = note
         .speed
         .map_or("-".into(), |s| format!("{:.1} kn", s * MS_TO_KNOTS));
-    wr.text(&format!("Speed {s}"), TEXT);
+    wr.text(&format!("{} {s}", m.text(tx::SPEED_LABEL)), TEXT);
     wr.buttons_right(&[
         ("-", AttackAction::StepSpeed(-0.5 / MS_TO_KNOTS)),
         ("+", AttackAction::StepSpeed(0.5 / MS_TO_KNOTS)),
     ]);
     wr.next();
-    let clock = if note.clock_running() {
-        "Stop"
+    let clock = m.text(if note.clock_running() {
+        tx::CLOCK_STOP
     } else {
-        "Clock"
-    };
+        tx::CLOCK
+    });
     wr.buttons_left(&[
-        ("Stadi", AttackAction::StadimeterStart),
+        (m.text(tx::STADI), AttackAction::StadimeterStart),
         (clock, AttackAction::Clock),
-        ("Send", AttackAction::Send),
+        (m.text(tx::SEND), AttackAction::Send),
         ("X", AttackAction::Reset),
     ]);
     wr.next();
@@ -323,65 +333,52 @@ fn draw_notepad(wr: &mut Writer<'_>, input: &PanelInput<'_>) {
 /// and spread.
 fn draw_dials(wr: &mut Writer<'_>, input: &PanelInput<'_>, t: &TdcView) {
     let snap = input.snap;
+    let m = &input.attack.messages;
     let lock = t
         .tdc
         .lock
         .and_then(|id| snap.units.get(id.index()))
-        .map_or("no lock".to_string(), |u| format!("lock {}", u.name));
+        .map_or(m.text(tx::NO_LOCK).to_string(), |u| {
+            m.line(tx::LOCKED_ON, &[&u.name])
+        });
     wr.text(&format!("TDC  {lock}"), TITLE);
     wr.next();
-    wr.text(
-        &format!(
-            "Brg {:05.1}  Rng {:.1} hm",
-            t.tdc.bearing.to_degrees().rem_euclid(360.0),
-            t.tdc.range / 100.0
-        ),
-        TEXT,
-    );
+    let bearing = format!("{:05.1}", t.tdc.bearing.to_degrees().rem_euclid(360.0));
+    let range = format!("{:.1}", t.tdc.range / 100.0);
+    wr.text(&m.line(tx::TDC_BEARING, &[&bearing, &range]), TEXT);
     wr.next();
-    wr.text(
-        &format!(
-            "AOB {}  Spd {:.1} kn",
-            aob_text(t.aob),
-            t.tdc.target_speed * MS_TO_KNOTS
-        ),
-        TEXT,
-    );
+    let speed = format!("{:.1}", t.tdc.target_speed * MS_TO_KNOTS);
+    wr.text(&m.line(tx::TDC_AOB, &[&aob_text(t.aob), &speed]), TEXT);
     wr.next();
     let torpedo = t
         .torpedo_speed
         .map_or("-".to_string(), |v| format!("{:.0} kn", v * MS_TO_KNOTS));
+    let setting = (input.fire.speed + 1).to_string();
+    let depth = format!("{:.0}", t.tdc.depth);
     wr.text(
-        &format!(
-            "Torp {torpedo} set {}  Dp {:.0} m",
-            input.fire.speed + 1,
-            t.tdc.depth
-        ),
+        &m.line(tx::TDC_TORPEDO, &[&torpedo, &setting, &depth]),
         TEXT,
     );
     wr.next();
+    let pistol = format!(
+        "{} {}",
+        m.text(tx::PISTOL),
+        m.text(if t.tdc.pistol == Pistol::Impact {
+            tx::PISTOL_IMPACT
+        } else {
+            tx::PISTOL_MAGNETIC
+        })
+    );
     wr.buttons_left(&[
-        ("Spd", AttackAction::NextSpeedSetting),
-        ("Dp-", AttackAction::StepDepth(-1.0)),
-        ("Dp+", AttackAction::StepDepth(1.0)),
-        (
-            if t.tdc.pistol == Pistol::Impact {
-                "Pistol I"
-            } else {
-                "Pistol M"
-            },
-            AttackAction::TogglePistol,
-        ),
+        (m.text(tx::SPD), AttackAction::NextSpeedSetting),
+        (m.text(tx::DEPTH_UP), AttackAction::StepDepth(-1.0)),
+        (m.text(tx::DEPTH_DOWN), AttackAction::StepDepth(1.0)),
+        (&pistol, AttackAction::TogglePistol),
     ]);
     wr.next();
-    wr.text(
-        &format!(
-            "{}  spread {:.0} deg",
-            if t.tdc.salvo { "SALVO" } else { "SINGLE" },
-            t.tdc.spread.to_degrees()
-        ),
-        TEXT,
-    );
+    let mode = m.text(if t.tdc.salvo { tx::SALVO } else { tx::SINGLE });
+    let spread = format!("{:.0}", t.tdc.spread.to_degrees());
+    wr.text(&m.line(tx::SPREAD_LINE, &[mode, &spread]), TEXT);
     wr.buttons_right(&[
         ("S/S", AttackAction::Salvo(!t.tdc.salvo)),
         ("-", AttackAction::StepSpread(-1f64.to_radians())),
@@ -391,22 +388,16 @@ fn draw_dials(wr: &mut Writer<'_>, input: &PanelInput<'_>, t: &TdcView) {
 }
 
 /// The pattern dials: only while a FaT or LuT torpedo is loaded (the LuT row for LuT only).
-fn draw_patterns(wr: &mut Writer<'_>, player: &PlayerView, t: &TdcView) {
+fn draw_patterns(wr: &mut Writer<'_>, player: &PlayerView, t: &TdcView, m: &Messages) {
     let guidance = |g: GuidanceKind| player.tubes.iter().any(|t| t.guidance == Some(g));
     let (fat, lut) = (guidance(GuidanceKind::Fat), guidance(GuidanceKind::Lut));
     let p = t.tdc.pattern;
     if fat || lut {
-        let run = p
-            .straight_run
-            .map_or("auto".to_string(), |r| format!("{r:.0} m"));
-        let leg = p.leg.map_or("auto".to_string(), |l| format!("{l:.0} m"));
-        wr.text(
-            &format!(
-                "FaT/LuT run {run} leg {leg} {}",
-                if p.starboard { "S" } else { "P" }
-            ),
-            DIM,
-        );
+        let auto = || m.text(tx::AUTO).to_string();
+        let run = p.straight_run.map_or_else(auto, |r| format!("{r:.0} m"));
+        let leg = p.leg.map_or_else(auto, |l| format!("{l:.0} m"));
+        let side = if p.starboard { "S" } else { "P" };
+        wr.text(&m.line(tx::PATTERN_LINE, &[&run, &leg, side]), DIM);
         wr.next();
         wr.buttons_left(&[
             ("R-", AttackAction::StepStraightRun(-100.0)),
@@ -420,14 +411,9 @@ fn draw_patterns(wr: &mut Writer<'_>, player: &PlayerView, t: &TdcView) {
         wr.next();
     }
     if lut {
-        wr.text(
-            &format!(
-                "LuT gyro2 {:+.0}  angle {:.0}",
-                p.second_gyro.to_degrees(),
-                p.angle.to_degrees()
-            ),
-            DIM,
-        );
+        let gyro = format!("{:+.0}", p.second_gyro.to_degrees());
+        let angle = format!("{:.0}", p.angle.to_degrees());
+        wr.text(&m.line(tx::LUT_LINE, &[&gyro, &angle]), DIM);
         wr.buttons_right(&[
             ("G-", AttackAction::StepSecondGyro(-5f64.to_radians())),
             ("G+", AttackAction::StepSecondGyro(5f64.to_radians())),
@@ -442,9 +428,10 @@ fn draw_patterns(wr: &mut Writer<'_>, player: &PlayerView, t: &TdcView) {
 /// reference tube's solution, the salvo in progress, LOCK and FIRE.
 fn draw_tubes(wr: &mut Writer<'_>, input: &PanelInput<'_>, player: &PlayerView, t: &TdcView) {
     let (x, w, line, scale) = (wr.x, wr.w, wr.line_h(), wr.scale);
-    wr.text("TUBE     TORPEDO  GYRO  TIME", DIM);
+    let m = &input.attack.messages;
+    wr.text(m.text(tx::TUBE_HEADER), DIM);
     wr.next();
-    for (index, text, ok) in tube_rows(player, t, input.fire) {
+    for (index, text, ok) in tube_rows(player, t, input.fire, m) {
         let color = if ok { GOOD } else { TEXT };
         let row_y = wr.y - 3 * scale as i32;
         wr.text(&text, color);
@@ -465,34 +452,30 @@ fn draw_tubes(wr: &mut Writer<'_>, input: &PanelInput<'_>, player: &PlayerView, 
     let summary = match t.solution {
         Some(s) => {
             let (flag, ok) = solution_flag(&s);
+            let gyro = format!("{:+06.1}", s.gyro.to_degrees());
+            let time = format!("{:.0}", s.run_time);
             (
-                format!(
-                    "GYRO {:+06.1}  T {:.0} s  {flag}",
-                    s.gyro.to_degrees(),
-                    s.run_time
-                ),
+                m.line(tx::GYRO_SUMMARY, &[&gyro, &time, m.text(flag)]),
                 if ok { GOOD } else { WARN },
             )
         }
-        None if t.torpedo_speed.is_none() => ("GYRO ---  tube not ready".into(), WARN),
-        None => ("GYRO ---  no solution".into(), WARN),
+        None if t.torpedo_speed.is_none() => (m.text(tx::GYRO_NOT_READY).into(), WARN),
+        None => (m.text(tx::GYRO_NO_SOLUTION).into(), WARN),
     };
     wr.text(&summary.0, summary.1);
     wr.next();
     if player.salvo_pending > 0 {
-        wr.text(
-            &format!("SALVO IN PROGRESS ({} to go)", player.salvo_pending),
-            WARN,
-        );
+        let left = player.salvo_pending.to_string();
+        wr.text(&m.line(tx::SALVO_GOING, &[&left]), WARN);
         wr.next();
     }
     let locked = t.tdc.lock.is_some();
     wr.buttons_left(&[
         (
-            if locked { "UNLOCK" } else { "LOCK" },
+            m.text(if locked { tx::UNLOCK } else { tx::LOCK }),
             AttackAction::ToggleLock,
         ),
-        ("FIRE", AttackAction::Fire),
+        (m.text(tx::FIRE), AttackAction::Fire),
     ]);
     wr.next();
 }

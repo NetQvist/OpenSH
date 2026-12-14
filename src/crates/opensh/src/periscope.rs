@@ -17,6 +17,8 @@
 //!   bearing readout, the lock marker and the stadimeter line on the overlay canvas, then
 //!   the mask around the optic straight into the finished image ([`apply_mask`]).
 
+use crate::text_ids as tx;
+use opensh_gamesound::messages::Messages;
 use std::f64::consts::TAU;
 
 use opensh_render::RgbaImage;
@@ -333,7 +335,7 @@ fn target_kind(snap: &Snapshot, c: &ContactView) -> bool {
 }
 
 /// Why the optic shows nothing, if it does.
-pub fn blind_reason(view: &View, snap: &Snapshot) -> Option<&'static str> {
+pub fn blind_reason(view: &View, snap: &Snapshot) -> Option<u32> {
     let p = snap.player.as_ref()?;
     let scope = match view.mode {
         ViewMode::ObsPeriscope => 1,
@@ -342,12 +344,12 @@ pub fn blind_reason(view: &View, snap: &Snapshot) -> Option<&'static str> {
     let mast = p.periscopes[scope];
     let has_scopes = p.depths.periscope > 0.0;
     match view.mode {
-        ViewMode::Uzo if !p.surfaced => Some("UZO: the boat is submerged"),
+        ViewMode::Uzo if !p.surfaced => Some(tx::UZO_SUBMERGED),
         ViewMode::Periscope | ViewMode::ObsPeriscope if has_scopes && !mast.working => {
-            Some("periscope out of action")
+            Some(tx::PERISCOPE_BROKEN)
         }
         ViewMode::Periscope | ViewMode::ObsPeriscope if has_scopes && mast.extension <= 0.0 => {
-            Some("periscope lowered (Page Up raises it)")
+            Some(tx::PERISCOPE_LOWERED)
         }
         _ => None,
     }
@@ -358,7 +360,7 @@ pub fn blind_reason(view: &View, snap: &Snapshot) -> Option<&'static str> {
 /// dark, it shows the water from the head's real height (the renderer's under-water look),
 /// with this note. *Open value*: the original's view of a head under water is not
 /// observed (`documentation/open-values.md`).
-pub fn awash_note(view: &View, snap: &Snapshot) -> Option<&'static str> {
+pub fn awash_note(view: &View, snap: &Snapshot) -> Option<u32> {
     let p = snap.player.as_ref()?;
     let boat = snap.units.get(p.id.index())?;
     let washed = match view.mode {
@@ -369,7 +371,7 @@ pub fn awash_note(view: &View, snap: &Snapshot) -> Option<&'static str> {
     (view.mode.periscope()
         && blind_reason(view, snap).is_none()
         && (washed || boat.position.y + view.periscope_height < 0.0))
-        .then_some("periscope head under water")
+        .then_some(tx::PERISCOPE_AWASH)
 }
 
 /// The periscope in use shakes: the boat is faster than the data set's blur speed (OAE
@@ -423,36 +425,44 @@ pub struct OpticMarks<'a> {
     pub stadimeter: Option<f64>,
     /// Mast height for the stadimeter readout (metres), if known.
     pub mast: Option<f64>,
-    /// Why the optic is dark, if it is.
-    pub blind: Option<&'static str>,
+    /// Why the optic is dark, if it is (a line id).
+    pub blind: Option<u32>,
     /// The view shakes and blurs (`view_blurred`).
     pub blurred: bool,
     /// The head is under the water (`awash_note`): the scene shows, with this note.
-    pub awash: Option<&'static str>,
+    pub awash: Option<u32>,
 }
 
-/// Draws the reticle, bearing scale, readout, lock marker and stadimeter line.
-pub fn draw_optic(c: &mut OverlayCanvas, g: &OpticGeometry, optic: &Optic, m: &OpticMarks<'_>) {
+/// Draws the reticle, bearing scale, readout, lock marker and stadimeter line (the words:
+/// `words`).
+pub fn draw_optic(
+    c: &mut OverlayCanvas,
+    g: &OpticGeometry,
+    optic: &Optic,
+    m: &OpticMarks<'_>,
+    words: &Messages,
+) {
     let h = f64::from(c.height());
     let t = ((h / 720.0).round() as u32).max(1);
     let text_scale = if h >= 900.0 { 2 } else { 1 };
     if let Some(reason) = m.blind {
-        centred_text(c, g.cx, g.cy, reason, SCALE_TEXT, text_scale);
+        centred_text(c, g.cx, g.cy, words.text(reason), SCALE_TEXT, text_scale);
         return;
     }
     draw_reticle(c, g, optic, m.magnification, t, text_scale);
     if m.blurred {
         let y = g.cy + 0.6 * g.radius;
-        centred_text(c, g.cx, y, "view blurred: too fast", SCALE_TEXT, text_scale);
+        let note = words.text(tx::VIEW_BLURRED);
+        centred_text(c, g.cx, y, note, SCALE_TEXT, text_scale);
     }
     if let Some(note) = m.awash {
         let y = g.cy + 0.7 * g.radius;
-        centred_text(c, g.cx, y, note, SCALE_TEXT, text_scale);
+        centred_text(c, g.cx, y, words.text(note), SCALE_TEXT, text_scale);
     }
     if !optic.binocular || optic.reticle != Reticle::Cross {
         draw_bearing_scale(c, g, m.relative, t, text_scale);
     }
-    draw_lock(c, g, m, t, text_scale);
+    draw_lock(c, g, m, words.text(tx::LOCK), t, text_scale);
     if let Some(elevation) = m.stadimeter {
         let y = g.y_at(elevation);
         let half = g.half_chord(y);
@@ -468,12 +478,12 @@ pub fn draw_optic(c: &mut OverlayCanvas, g: &OpticGeometry, optic: &Optic, m: &O
         let range = m
             .mast
             .and_then(|mast| stadimeter_range(mast, elevation))
-            .map_or("identify the target first".to_string(), |r| {
-                format!("range {r:.0} m")
+            .map_or(words.text(tx::IDENTIFY_FIRST).to_string(), |r| {
+                words.line(tx::STADIMETER_RANGE, &[&format!("{r:.0}")])
             });
-        let label = format!(
-            "STADIMETER {:.2} deg  {range}  (click / Enter: accept, Esc: cancel)",
-            elevation.to_degrees()
+        let label = words.line(
+            tx::STADIMETER,
+            &[&format!("{:.2}", elevation.to_degrees()), &range],
         );
         centred_text(
             c,
@@ -485,11 +495,13 @@ pub fn draw_optic(c: &mut OverlayCanvas, g: &OpticGeometry, optic: &Optic, m: &O
         );
     }
     // Readout under the optic: true and relative bearing, magnification.
-    let readout = format!(
-        "BRG {:05.1}  REL {:05.1}  {:.1}x",
-        m.view_bearing.to_degrees().rem_euclid(360.0),
-        m.relative.to_degrees().rem_euclid(360.0),
-        m.magnification
+    let readout = words.line(
+        tx::BEARING_LINE,
+        &[
+            &format!("{:05.1}", m.view_bearing.to_degrees().rem_euclid(360.0)),
+            &format!("{:05.1}", m.relative.to_degrees().rem_euclid(360.0)),
+            &format!("{:.1}", m.magnification),
+        ],
     );
     let y = (g.cy + g.radius + 6.0).min(h - f64::from(GLYPH * text_scale) - 2.0);
     let w = OverlayCanvas::text_width(&readout, text_scale) as f64;
@@ -626,7 +638,14 @@ fn draw_bearing_scale(c: &mut OverlayCanvas, g: &OpticGeometry, relative: f64, t
 }
 
 /// Brackets around the locked contact (assumed on the horizon at the aim's height).
-fn draw_lock(c: &mut OverlayCanvas, g: &OpticGeometry, m: &OpticMarks<'_>, t: u32, ts: u32) {
+fn draw_lock(
+    c: &mut OverlayCanvas,
+    g: &OpticGeometry,
+    m: &OpticMarks<'_>,
+    label: &str,
+    t: u32,
+    ts: u32,
+) {
     let Some(lock) = m
         .snap
         .player
@@ -658,7 +677,7 @@ fn draw_lock(c: &mut OverlayCanvas, g: &OpticGeometry, m: &OpticMarks<'_>, t: u3
         let vy = if py == y0 { py } else { py - arm as i32 };
         c.fill_rect(px, vy, t + 1, arm, LOCK);
     }
-    c.text(x0, y0 - (GLYPH * ts) as i32 - 3, "LOCK", LOCK, ts);
+    c.text(x0, y0 - (GLYPH * ts) as i32 - 3, label, LOCK, ts);
 }
 
 fn centred_text(c: &mut OverlayCanvas, x: f64, y: f64, text: &str, color: [u8; 4], scale: u32) {

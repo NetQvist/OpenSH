@@ -257,6 +257,7 @@ mod tests {
             vfs: Vfs::default(),
             tree: UiTree::new(MenuLayout::parse(b""), CanvasPolicy::Auto),
             strings: StringTable::parse(b""),
+            own: StringTable::default(),
             textures: TextureStore::default(),
             fonts: FontStore::default(),
         };

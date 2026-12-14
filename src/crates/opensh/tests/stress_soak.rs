@@ -1,0 +1,2002 @@
+//! Career patrol soak (`#[ignore]`; `documentation/game/tests.md`, "Soak"; driven by
+//! `tools/soak.py`, `tools/README.md`).
+//!
+//! One run per process: a new career of one data set at a start year, headless, from the
+//! berth through the patrol grid and back to the base, then the career pages and the next
+//! patrol's load. A scripted captain (`Pilot`) gives the orders the headless scripts support
+//! (`--script`: telegraph, course, depth, crash, surface, `fire <tube> bearing=`): it sails
+//! round the land by sounding ahead, attacks the hostile ships it sees with torpedoes, dives
+//! from aircraft and lies beside a U-tanker it meets; it sends the radio reports the set
+//! offers. Checked and summed up: no panic, no stuck state (the clock advances, orders are
+//! carried out, the patrol ends), save → load → continue gives the same state at several
+//! points, the heap does not grow with the hours, every `warn!` and `error!` (classified),
+//! and the wall time per simulated hour.
+//!
+//! A separate binary: it installs the tracking allocator (`opensh_memtrack`) and sets the
+//! data set's process-wide rules (profile, world rules, careers folder), so each run needs a
+//! process of its own.
+//!
+//! Environment: `OPENSH_SOAK_RUN` = `<set>:<year>:<seed>` (default `stock:1940:1`; the set's
+//! root from `OPENSH_DATA`, `OPENSH_DATA_OAE` or `OPENSH_DATA_GWX`); optional
+//! `OPENSH_SOAK_MAX_DAYS` (simulated days before the run counts as stuck, default 40),
+//! `OPENSH_SOAK_STATION_HOURS` (the orders' hours on station, default the data's),
+//! `OPENSH_SOAK_OUT` (a folder for the summary file, else none). The last stdout line starting
+//! `SOAK ` is the machine-readable summary.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+use clap::Parser as _;
+use opensh::campaign::career::{BoardReader, PatrolBoard, PatrolRequest, SharedBoard};
+use opensh::menu::{FrontEnd, Launch, parse_script, realism_model, run_script};
+use opensh::recognition_ui::RecognitionBook;
+use opensh::saves::{self, Source};
+use opensh::session::{Loaded, MissionInfo, Session};
+use opensh_campaign::career::{CareerData, PatrolPhase};
+use opensh_core::coords::{GeoPos, WorldPos};
+use opensh_gamesound::events::EventLog;
+use opensh_gamesound::messages::Messages;
+use opensh_memtrack::{Tracking, mb, report};
+use opensh_sim::{Side, SimState, Snapshot, TICKS_PER_SECOND, UnitKind};
+use opensh_ui::screens::career::{CareerLaunch, CareerStart, set_careers_dir};
+use opensh_vfs::Vfs;
+
+#[global_allocator]
+static ALLOC: Tracking = Tracking;
+
+/// Simulated seconds between two decisions of the pilot.
+const STEP_S: u64 = 10;
+/// Simulated seconds both runs go on after a save is loaded before they are compared.
+const CHECK_S: u64 = 600;
+/// The boat sails on the surface at this telegraph between the base and the grid.
+const TRANSIT: &str = "full";
+/// Land within this of the boat on the way to the goal (m) makes the pilot plan a route.
+const ROUTE_M: f64 = 40_000.0;
+/// The route planner's reach round the boat (m) and its cell (m).
+const PLAN_M: f64 = 250_000.0;
+const PLAN_CELL_M: f64 = 800.0;
+/// Least water (m) the pilot steers over at sea, and in the harbour near the base.
+const SEA_DEPTH_M: f64 = 15.0;
+const HARBOUR_DEPTH_M: f64 = 7.0;
+/// How far ahead the pilot sounds (m) at sea, and near the base.
+const LOOKAHEAD_M: f64 = 6000.0;
+const HARBOUR_LOOKAHEAD_M: f64 = 1200.0;
+/// Hostile ships within this range are attacked (m).
+const ENGAGE_M: f64 = 12_000.0;
+/// Torpedoes are fired inside this range (m).
+const FIRE_M: f64 = 2500.0;
+/// Most targets per patrol, and torpedoes per target.
+const MAX_TARGETS: usize = 3;
+const SHOTS_PER_TARGET: u32 = 3;
+/// An attack is given up after this long (s).
+const ATTACK_LIMIT_S: f64 = 2.0 * 3600.0;
+/// Hostile aircraft within this range send the boat down (m), for this long (s).
+const AIR_DIVE_M: f64 = 7000.0;
+const DIVE_S: f64 = 20.0 * 60.0;
+/// An escort within this range sends the boat down (m).
+const ESCORT_DIVE_M: f64 = 3000.0;
+/// The boat goes to periscope depth inside this range of her target (m).
+const SUBMERGE_M: f64 = 5000.0;
+/// A U-tanker within this range is visited once (m).
+const TANKER_M: f64 = 40_000.0;
+/// Progress window for the stuck check (s), and the least distance made good in it (m).
+const STUCK_WINDOW_S: f64 = 3.0 * 3600.0;
+const STUCK_MIN_M: f64 = 1500.0;
+
+// ---------------------------------------------------------------------------------------
+// Warnings: every `warn!`/`error!` of the run, caught by a tracing layer.
+
+/// Simulated seconds now (for the warnings' time stamps).
+static SIM_SECONDS: AtomicU64 = AtomicU64::new(0);
+/// Wall time the scripted captain has taken so far (ns): not the game's.
+static PILOT_NS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone)]
+struct Caught {
+    level: tracing::Level,
+    target: String,
+    text: String,
+    at_s: u64,
+}
+
+static CAUGHT: Mutex<Vec<Caught>> = Mutex::new(Vec::new());
+
+struct Catch;
+
+struct Fields(String);
+
+impl tracing::field::Visit for Fields {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            let _ = write!(self.0, "{value:?}");
+        } else {
+            let _ = write!(self.0, " {}={value:?}", field.name());
+        }
+    }
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Catch {
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        let level = *event.metadata().level();
+        if level > tracing::Level::WARN {
+            return;
+        }
+        let mut f = Fields(String::new());
+        event.record(&mut f);
+        if let Ok(mut c) = CAUGHT.lock() {
+            c.push(Caught {
+                level,
+                target: event.metadata().target().to_string(),
+                text: f.0,
+                at_s: SIM_SECONDS.load(Ordering::Relaxed),
+            });
+        }
+    }
+}
+
+fn install_catch() {
+    use tracing_subscriber::layer::SubscriberExt as _;
+    use tracing_subscriber::util::SubscriberInitExt as _;
+    let fmt = tracing_subscriber::fmt::layer()
+        .with_writer(std::io::stderr)
+        .with_filter(tracing_subscriber::filter::LevelFilter::INFO);
+    let _ = tracing_subscriber::registry()
+        .with(Catch)
+        .with(fmt)
+        .try_init();
+}
+
+use tracing_subscriber::Layer as _;
+
+/// A warning's text with its numbers and quoted names folded, for grouping.
+fn shape(text: &str) -> String {
+    let mut out = String::new();
+    let mut quoted = None;
+    let mut digits = false;
+    for c in text.chars() {
+        if let Some(q) = quoted {
+            if c == q {
+                quoted = None;
+                out.push(c);
+            }
+            continue;
+        }
+        if c == '`' || c == '"' {
+            quoted = Some(c);
+            out.push(c);
+            out.push('…');
+            continue;
+        }
+        if c.is_ascii_digit() {
+            if !digits {
+                out.push('#');
+            }
+            digits = true;
+            continue;
+        }
+        digits = false;
+        out.push(c);
+    }
+    out
+}
+
+/// The class of a warning: missing text, missing data, failed load, or other.
+fn class_of(c: &Caught) -> &'static str {
+    let t = c.text.to_ascii_lowercase();
+    if c.level == tracing::Level::ERROR {
+        "error"
+    } else if t.contains("string")
+        || t.contains("message id")
+        || t.contains("no text")
+        || t.contains("text id")
+        || t.contains("resolves to nothing")
+    {
+        "missing-text"
+    } else if t.contains("fail") || t.contains("cannot") || t.contains("could not") {
+        "failed-load"
+    } else if t.contains("missing")
+        || t.contains("not found")
+        || t.contains("no ")
+        || t.contains("unknown")
+    {
+        "missing-data"
+    } else {
+        "other"
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The run's settings.
+
+#[derive(Debug, Clone)]
+struct RunSpec {
+    set: String,
+    year: i32,
+    seed: u64,
+    max_days: f64,
+    station_hours: Option<u32>,
+}
+
+fn spec() -> RunSpec {
+    let run = std::env::var("OPENSH_SOAK_RUN").unwrap_or_else(|_| "stock:1940:1".into());
+    let parts: Vec<&str> = run.split(':').collect();
+    let num = |k: &str| {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+    };
+    RunSpec {
+        set: parts.first().copied().unwrap_or("stock").to_string(),
+        year: parts.get(1).and_then(|y| y.parse().ok()).unwrap_or(1940),
+        seed: parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(1),
+        max_days: num("OPENSH_SOAK_MAX_DAYS").unwrap_or(40.0),
+        station_hours: num("OPENSH_SOAK_STATION_HOURS").map(|h| h as u32),
+    }
+}
+
+fn root_of(set: &str) -> Option<PathBuf> {
+    let var = match set {
+        "stock" => "OPENSH_DATA",
+        "oae" => "OPENSH_DATA_OAE",
+        "gwx" => "OPENSH_DATA_GWX",
+        _ => return None,
+    };
+    opensh_testkit::data_root(var)
+}
+
+/// The first flotilla entry where a career can start in `year` (else the latest before it).
+fn career_start(data: &CareerData, year: i32) -> Option<CareerStart> {
+    let mut best: Option<(i32, usize, usize)> = None;
+    let pickable = match data.flotillas.starting {
+        0 => data.flotillas.flotillas.len(),
+        n => n,
+    };
+    for (f, fl) in data.flotillas.flotillas.iter().enumerate().take(pickable) {
+        for (i, e) in fl.entries.iter().enumerate() {
+            if !e.starting {
+                continue;
+            }
+            let y = e.from.div_euclid(12);
+            let rank = if y == year {
+                0
+            } else if y < year {
+                year - y
+            } else {
+                100 + y - year
+            };
+            if best.is_none_or(|(r, ..)| rank < r) {
+                best = Some((rank, f, i));
+            }
+        }
+    }
+    let (_, f, i) = best?;
+    let fl = &data.flotillas.flotillas[f];
+    let e = &fl.entries[i];
+    let base = fl.base_at(e.from)?;
+    Some(CareerStart {
+        flotilla: f,
+        flotilla_string: fl.string,
+        entry: i,
+        year: e.from.div_euclid(12),
+        month: e.from.rem_euclid(12) as u32 + 1,
+        boat: data.rules.boat_name(e.boat),
+        class: String::new(),
+        base_string: base.string,
+        base_name: base.name.clone(),
+        departure: base.departure,
+        heading: base.heading,
+        grid: None,
+        pool: Vec::new(),
+        renown: e.renown,
+    })
+}
+
+// ---------------------------------------------------------------------------------------
+// Positions.
+
+/// Mission-frame (x, z) of a geographic position.
+fn frame_of(state: &SimState, g: GeoPos) -> (f64, f64) {
+    let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+    let d = origin.delta_to(WorldPos::from_geo(g));
+    (d.x, d.z)
+}
+
+fn geo_of(state: &SimState, x: f64, z: f64) -> GeoPos {
+    let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+    origin
+        .offset(glam::DVec3::new(x, 0.0, z))
+        .wrapped()
+        .to_geo()
+}
+
+/// Compass course (degrees) from (x, z) to (tx, tz): north is −z.
+fn course_to((x, z): (f64, f64), (tx, tz): (f64, f64)) -> f64 {
+    (tx - x).atan2(-(tz - z)).to_degrees().rem_euclid(360.0)
+}
+
+fn step_along((x, z): (f64, f64), course_deg: f64, d: f64) -> (f64, f64) {
+    let h = course_deg.to_radians();
+    (x + h.sin() * d, z - h.cos() * d)
+}
+
+fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+fn angle_diff(a: f64, b: f64) -> f64 {
+    (a - b + 540.0).rem_euclid(360.0) - 180.0
+}
+
+/// The water along a course is at least `least` deep for `range` metres.
+fn clear(state: &SimState, from: (f64, f64), course: f64, range: f64, least: f64) -> bool {
+    let step = (range / 12.0).max(100.0);
+    let mut d = step;
+    while d <= range + 1.0 {
+        let p = step_along(from, course, d);
+        if state.seabed.depth_at(p.0, p.1).is_some_and(|w| w < least) {
+            return false;
+        }
+        d += step;
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------------------
+// The scripted captain.
+
+#[derive(Debug, Clone, PartialEq)]
+enum Mode {
+    Transit,
+    Attack {
+        target: u32,
+        since: f64,
+    },
+    Dived {
+        until: f64,
+    },
+    Tanker {
+        unit: u32,
+        since: f64,
+    },
+    /// Aground: astern until then.
+    Backing {
+        until: f64,
+    },
+}
+
+#[derive(Debug, Clone, Default)]
+struct Counts {
+    attacks: usize,
+    torpedoes: usize,
+    dives: usize,
+    evasions: usize,
+    tanker_visits: usize,
+    tows: usize,
+    groundings: usize,
+    reports_sent: usize,
+    orders_late: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct Pilot {
+    mode: Mode,
+    counts: Counts,
+    shots: BTreeMap<u32, u32>,
+    last_shot: f64,
+    tankers_seen: Vec<u32>,
+    /// (time, position) samples for the stuck check.
+    track: Vec<(f64, (f64, f64))>,
+    /// Ordered course and when (for the order check).
+    course: Option<(f64, f64)>,
+    telegraph: String,
+    depth_order: Option<(f64, f64)>,
+    next_report: f64,
+    loiter: usize,
+    /// Out of the harbour (past the base's departure point).
+    left: bool,
+    /// The planned route round the land (frame points), its goal and when it was made.
+    route: Vec<(f64, f64)>,
+    route_goal: (f64, f64),
+    route_at: f64,
+    /// The last point steered for (trace).
+    target: (f64, f64),
+}
+
+impl Pilot {
+    fn new() -> Self {
+        Pilot {
+            mode: Mode::Transit,
+            counts: Counts::default(),
+            shots: BTreeMap::new(),
+            last_shot: -1e9,
+            tankers_seen: Vec::new(),
+            track: Vec::new(),
+            course: None,
+            telegraph: String::new(),
+            depth_order: None,
+            next_report: 6.0 * 3600.0,
+            loiter: 0,
+            left: false,
+            route: Vec::new(),
+            route_goal: (0.0, 0.0),
+            route_at: -1e9,
+            target: (0.0, 0.0),
+        }
+    }
+
+    /// The orders for now (script text) and the requests for the board.
+    fn decide(
+        &mut self,
+        state: &SimState,
+        board: &PatrolBoard,
+        home: GeoPos,
+        start_at: (f64, f64),
+    ) -> (String, Vec<PatrolRequest>, Option<(f64, f64)>) {
+        let now = state.tick.seconds();
+        let mut orders: Vec<String> = Vec::new();
+        let mut requests = Vec::new();
+        let mut tow = None;
+        let Some(boat) = state.player().filter(|p| state.units[p.index()].alive) else {
+            return (String::new(), requests, None);
+        };
+        let body = &state.bodies[boat.index()];
+        let here = (body.position.x, body.position.z);
+        let heading = body.heading.to_degrees().rem_euclid(360.0);
+        let snap = Snapshot::capture(state);
+        let player = snap.player.as_ref();
+        let keel = player.map_or(0.0, |p| p.keel_depth);
+        let surfaced = opensh_sim::physics::SubmarineParams::surfaced(body);
+
+        // Order checks: a course ordered 10 minutes ago is steered (unless dived slow or the
+        // rudder is wrecked); a crash dive gets below 15 m in 4 minutes; a surface order
+        // surfaces in 15 minutes.
+        if let Some((c, at)) = self.course
+            && now - at > 600.0
+            && now - at < 600.0 + STEP_S as f64
+            && angle_diff(heading, c).abs() > 15.0
+            && body.speed.abs() > 1.0
+        {
+            self.counts.orders_late.push(format!(
+                "{:.0}s course {c:.0} ordered at {at:.0}s, heading {heading:.0}",
+                now
+            ));
+        }
+        if let Some((d, at)) = self.depth_order {
+            let late = if d > 0.0 { 240.0 } else { 900.0 };
+            if now - at > late && now - at < late + STEP_S as f64 {
+                let ok = if d > 0.0 { keel > d * 0.7 } else { surfaced };
+                if !ok {
+                    self.counts.orders_late.push(format!(
+                        "{now:.0}s depth {d:.0} ordered at {at:.0}s, keel {keel:.1}"
+                    ));
+                }
+            }
+        }
+
+        // Aground: astern, then on by the soundings.
+        // Dived onto the floor: up 10 m and on.
+        if state.seabed.in_contact(boat) && !surfaced && keel > 15.0 {
+            let d = (keel - 10.0).max(12.0);
+            if self.depth_order.is_none_or(|(o, _)| (o - d).abs() > 3.0) {
+                self.counts.groundings += 1;
+                orders.push(format!("depth {d:.0}"));
+                self.depth_order = Some((d, now));
+            }
+        } else if state.seabed.in_contact(boat) && !matches!(self.mode, Mode::Backing { .. }) {
+            self.counts.groundings += 1;
+            self.mode = Mode::Backing { until: now + 120.0 };
+        }
+        if let Mode::Backing { until } = self.mode {
+            if now < until {
+                self.set_telegraph(&mut orders, "full-astern");
+                return (orders.join("; "), requests, None);
+            }
+            self.mode = Mode::Transit;
+        }
+
+        // Hostile aircraft near: down.
+        let air_near = snap.contacts.iter().any(|c| {
+            c.range < AIR_DIVE_M
+                && snap.units.get(c.target.index()).is_some_and(|u| {
+                    u.kind == UnitKind::Aircraft && u.side == Side::Allies && u.alive
+                })
+        });
+        if air_near && surfaced && !matches!(self.mode, Mode::Dived { .. }) {
+            self.mode = Mode::Dived {
+                until: now + DIVE_S,
+            };
+            self.counts.dives += 1;
+            // A crash dive over deep water; over the shelf to 20 m above the floor.
+            let floor = state.seabed.depth_at(here.0, here.1).unwrap_or(1000.0);
+            if floor > 150.0 {
+                orders.push("crash".into());
+                self.depth_order = Some((40.0, now));
+            } else {
+                let d = (floor - 20.0).clamp(12.0, 60.0);
+                orders.push(format!("depth {d:.0}"));
+                self.depth_order = Some((d, now));
+            }
+        }
+        // An escort close: down to 50 m (less over a shallow floor) for a while. During an
+        // attack (at periscope depth) only one about to pass over the boat.
+        let class_of = |id: opensh_sim::UnitId| state.class_of(id).category();
+        let escort_range = if matches!(self.mode, Mode::Attack { .. }) {
+            1200.0
+        } else {
+            ESCORT_DIVE_M
+        };
+        let escort_near = snap.contacts.iter().any(|c| {
+            c.range < escort_range
+                && snap.units.get(c.target.index()).is_some_and(|u| {
+                    u.side == Side::Allies
+                        && u.alive
+                        && class_of(c.target) == opensh_sim::state::ShipCategory::Warship
+                })
+        });
+        if escort_near && !matches!(self.mode, Mode::Dived { .. }) {
+            self.mode = Mode::Dived {
+                until: now + DIVE_S,
+            };
+            self.counts.evasions += 1;
+            let floor = state.seabed.depth_at(here.0, here.1).unwrap_or(1000.0);
+            let d = (floor - 20.0).clamp(15.0, 50.0);
+            orders.push(format!("depth {d:.0}"));
+            self.depth_order = Some((d, now));
+        }
+        if let Mode::Dived { until } = self.mode {
+            if now >= until && !air_near && !escort_near {
+                self.mode = Mode::Transit;
+                orders.push("surface".into());
+                self.depth_order = Some((0.0, now));
+            } else {
+                if air_near || escort_near {
+                    self.mode = Mode::Dived {
+                        until: now + DIVE_S,
+                    };
+                }
+                self.set_telegraph(&mut orders, "standard");
+                return (orders.join("; "), requests, None);
+            }
+        }
+
+        // Radio reports (the set's offers), every 12 hours surfaced.
+        if surfaced && now >= self.next_report {
+            self.next_report = now + 12.0 * 3600.0;
+            requests.push(PatrolRequest::StatusReport);
+            requests.push(PatrolRequest::WeatherReport);
+            requests.push(PatrolRequest::NearestContact);
+            self.counts.reports_sent += 3;
+        }
+
+        // A U-tanker near: lie beside it once.
+        if self.mode == Mode::Transit
+            && let Some((id, _)) = state
+                .units
+                .iter()
+                .enumerate()
+                .filter(|(i, u)| {
+                    u.alive
+                        && !u.removed
+                        && !u.player
+                        && u.kind == UnitKind::Submarine
+                        && u.side == Side::Axis
+                        && opensh_campaign::world::is_tanker(
+                            &state.classes[u.class.0 as usize].name,
+                        )
+                        && !self.tankers_seen.contains(&(*i as u32))
+                })
+                .map(|(i, _)| {
+                    let b = &state.bodies[i];
+                    (i as u32, dist(here, (b.position.x, b.position.z)))
+                })
+                .filter(|(_, d)| *d < TANKER_M)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+        {
+            self.tankers_seen.push(id);
+            self.counts.tanker_visits += 1;
+            self.mode = Mode::Tanker {
+                unit: id,
+                since: now,
+            };
+        }
+        if let Mode::Tanker { unit, since } = self.mode.clone() {
+            let u = &state.units[unit as usize];
+            let b = &state.bodies[unit as usize];
+            let there = (b.position.x, b.position.z);
+            let d = dist(here, there);
+            if !u.alive || u.removed || now - since > 4.0 * 3600.0 {
+                self.mode = Mode::Transit;
+            } else if d > 250.0 {
+                let c = course_to(here, there);
+                self.steer(&mut orders, now, c);
+                self.set_telegraph(&mut orders, if d > 3000.0 { TRANSIT } else { "slow" });
+                return (orders.join("; "), requests, None);
+            } else {
+                self.set_telegraph(&mut orders, "stop");
+                if now - since > 3.0 * 3600.0 {
+                    self.mode = Mode::Transit;
+                }
+                return (orders.join("; "), requests, None);
+            }
+        }
+
+        // Hostile ships: attack (a few per patrol).
+        if self.mode == Mode::Transit && self.shots.len() < MAX_TARGETS {
+            let target = snap
+                .contacts
+                .iter()
+                .filter(|c| c.range < ENGAGE_M)
+                .filter(|c| {
+                    snap.units.get(c.target.index()).is_some_and(|u| {
+                        u.kind == UnitKind::Ship && u.side == Side::Allies && u.alive
+                    }) && class_of(c.target) == opensh_sim::state::ShipCategory::Merchant
+                })
+                .filter(|c| !self.shots.contains_key(&c.target.0))
+                .min_by(|a, b| a.range.total_cmp(&b.range));
+            if let Some(c) = target {
+                self.shots.insert(c.target.0, 0);
+                self.counts.attacks += 1;
+                self.mode = Mode::Attack {
+                    target: c.target.0,
+                    since: now,
+                };
+                requests.push(PatrolRequest::ContactReport);
+            }
+        }
+        if let Mode::Attack { target, since } = self.mode.clone() {
+            let u = &state.units[target as usize];
+            let shots = self.shots.get(&target).copied().unwrap_or(0);
+            let in_contact = snap.contacts.iter().any(|c| c.target.0 == target);
+            if !u.alive
+                || u.removed
+                || shots >= SHOTS_PER_TARGET
+                || now - since > ATTACK_LIMIT_S
+                || (!in_contact && now - since > 600.0)
+            {
+                self.mode = Mode::Transit;
+            } else {
+                let b = &state.bodies[target as usize];
+                let there = (b.position.x, b.position.z);
+                let v = (b.heading.sin() * b.speed, -b.heading.cos() * b.speed);
+                let range = dist(here, there);
+                let tube = player.and_then(|p| {
+                    p.tubes
+                        .iter()
+                        .find(|t| t.loaded.is_some() && !t.stern && t.reload_seconds <= 0.0)
+                });
+                if range < FIRE_M && now - self.last_shot > 90.0 {
+                    if let Some(t) = tube {
+                        let speed = t.torpedo_speed.unwrap_or(15.0).max(5.0);
+                        let aim = lead(here, there, v, speed);
+                        orders.push(format!("fire {} bearing={aim:.1} depth=3", t.index));
+                        self.last_shot = now;
+                        self.counts.torpedoes += 1;
+                        *self.shots.entry(target).or_default() += 1;
+                    } else if player.is_some_and(|p| {
+                        p.tubes
+                            .iter()
+                            .all(|t| t.loaded.is_none() && t.reload_seconds <= 0.0)
+                    }) {
+                        // Out of torpedoes.
+                        self.shots.insert(target, SHOTS_PER_TARGET);
+                    }
+                    self.set_telegraph(&mut orders, "slow");
+                    let c = course_to(here, there);
+                    self.steer(&mut orders, now, c);
+                } else if range < SUBMERGE_M {
+                    // Close in at periscope depth.
+                    if surfaced && self.depth_order.is_none_or(|(d, _)| d <= 0.0) {
+                        orders.push("periscope".into());
+                        self.depth_order = Some((11.0, now));
+                    }
+                    let aim = lead(here, there, v, 3.5);
+                    self.steer(&mut orders, now, aim);
+                    self.set_telegraph(&mut orders, "standard");
+                } else {
+                    // Run to where the target will be.
+                    let aim = lead(here, there, v, 8.0);
+                    self.steer(&mut orders, now, aim);
+                    self.set_telegraph(&mut orders, "flank");
+                }
+                return (orders.join("; "), requests, None);
+            }
+        }
+
+        // Transit: out of the harbour by the base's departure point, the grid while
+        // outbound and on station, the base when ordered home.
+        let exit = frame_of(state, home);
+        if !self.left && (dist(here, exit) < 1500.0 || dist(here, start_at) > 25_000.0) {
+            self.left = true;
+        }
+        let near_home = dist(here, start_at) < 15_000.0 || dist(here, exit) < 10_000.0;
+        let goal = if !self.left {
+            exit
+        } else {
+            match board.phase {
+                PatrolPhase::Outbound | PatrolPhase::OnStation => match &board.goal {
+                    Some(sq) => {
+                        // Deep points of the square, nearest the centre first: the way in
+                        // goes to the first, the patrol moves on to the next every 3 hours.
+                        let points = deep_points(state, sq);
+                        if points.is_empty() {
+                            frame_of(state, sq.centre())
+                        } else if board.phase == PatrolPhase::OnStation {
+                            let k = ((now / (3.0 * 3600.0)) as usize + self.loiter)
+                                % points.len().min(4);
+                            points[k]
+                        } else {
+                            points[0]
+                        }
+                    }
+                    None => here,
+                },
+                PatrolPhase::Returning | PatrolPhase::InBase => exit,
+            }
+        };
+        let want = course_to(here, goal);
+        let (least, ahead) = if near_home {
+            (HARBOUR_DEPTH_M, HARBOUR_LOOKAHEAD_M)
+        } else {
+            (SEA_DEPTH_M, LOOKAHEAD_M)
+        };
+        // In shallow water already: what is under the boat (less a margin) will do.
+        let least = match state.seabed.depth_at(here.0, here.1) {
+            Some(w) => least.min(w * 0.9).max(4.0),
+            None => least,
+        };
+        // Land between here and the goal: round it by a planned route.
+        let target = if clear(state, here, want, ROUTE_M.min(dist(here, goal)), least) {
+            self.route.clear();
+            goal
+        } else {
+            self.waypoint(state, here, goal, least, now)
+        };
+        self.target = target;
+        let towards = course_to(here, target);
+        let course = [
+            0.0, 20.0, -20.0, 40.0, -40.0, 60.0, -60.0, 90.0, -90.0, 120.0, -120.0, 150.0, -150.0,
+            180.0,
+        ]
+        .iter()
+        .map(|o| (towards + o).rem_euclid(360.0))
+        .find(|c| clear(state, here, *c, ahead.min(dist(here, target)), least))
+        .unwrap_or(towards);
+        // A hull close ahead (harbour traffic, a convoy): stop in the harbour, else turn
+        // away from it.
+        let reach = if near_home { 900.0 } else { 500.0 };
+        let ahead_hull = state
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| {
+                u.alive
+                    && !u.removed
+                    && !u.player
+                    && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
+            })
+            .map(|(i, _)| {
+                let b = &state.bodies[i];
+                let p = (b.position.x, b.position.z);
+                (dist(here, p), course_to(here, p))
+            })
+            .filter(|(d, c)| *d < reach && angle_diff(*c, heading).abs() < 60.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let course = match ahead_hull {
+            Some((_, c)) if !near_home => {
+                let away = if angle_diff(c, heading) > 0.0 {
+                    -70.0
+                } else {
+                    70.0
+                };
+                (heading + away).rem_euclid(360.0)
+            }
+            _ => course,
+        };
+        self.steer(&mut orders, now, course);
+        // Slow near the land: the way ahead shoals within 2 km, or the harbour.
+        let shoal = !clear(state, here, heading, 2000.0, least);
+        let slow = near_home || shoal;
+        let telegraph = if ahead_hull.is_some() && near_home {
+            "stop"
+        } else if slow {
+            "standard"
+        } else {
+            TRANSIT
+        };
+        self.set_telegraph(&mut orders, telegraph);
+        if !surfaced && keel > 5.0 && self.depth_order.is_none_or(|(d, _)| d != 0.0) {
+            orders.push("surface".into());
+            self.depth_order = Some((0.0, now));
+        }
+
+        // Stuck: too little made good in the window (aground in a bay, or circling): a tow
+        // along the wanted course to deep water.
+        self.track.push((now, here));
+        self.track.retain(|(t, _)| now - t <= STUCK_WINDOW_S);
+        if let Some((t0, p0)) = self.track.first()
+            && now - t0 >= STUCK_WINDOW_S - STEP_S as f64
+            && dist(*p0, here) < STUCK_MIN_M
+        {
+            let mut d = 2000.0;
+            while d < 60_000.0 {
+                let p = step_along(here, want, d);
+                if state.seabed.depth_at(p.0, p.1).is_none_or(|w| w > 25.0) {
+                    tow = Some(p);
+                    break;
+                }
+                d += 2000.0;
+            }
+            self.track.clear();
+            self.counts.tows += 1;
+            self.loiter += 1;
+        }
+        (orders.join("; "), requests, tow)
+    }
+
+    /// The point of the planned route to steer for: replanned every 20 minutes, for a new
+    /// goal, or when the boat is off it; the farthest route point within sight over water.
+    fn waypoint(
+        &mut self,
+        state: &SimState,
+        here: (f64, f64),
+        goal: (f64, f64),
+        least: f64,
+        now: f64,
+    ) -> (f64, f64) {
+        let near = |r: &[(f64, f64)]| {
+            r.iter()
+                .enumerate()
+                .min_by(|a, b| dist(*a.1, here).total_cmp(&dist(*b.1, here)))
+                .map(|(i, p)| (i, dist(*p, here)))
+        };
+        let stale = now - self.route_at > 1200.0
+            || dist(goal, self.route_goal) > 1000.0
+            || near(&self.route).is_none_or(|(_, d)| d > 4000.0);
+        if stale {
+            self.route = plan(state, here, goal, least);
+            self.route_goal = goal;
+            self.route_at = now;
+        }
+        let Some((i, _)) = near(&self.route) else {
+            return goal;
+        };
+        // At least two cells on (the route's cells are checked at their centres only).
+        let mut best = self.route[(i + 2).min(self.route.len() - 1)];
+        for p in self.route.iter().skip(i + 3).take(30) {
+            let c = course_to(here, *p);
+            if clear(state, here, c, dist(here, *p), least * 0.5) {
+                best = *p;
+            } else {
+                break;
+            }
+        }
+        best
+    }
+
+    fn steer(&mut self, orders: &mut Vec<String>, now: f64, course: f64) {
+        let changed = self
+            .course
+            .is_none_or(|(c, _)| angle_diff(c, course).abs() > 2.0);
+        if changed {
+            orders.push(format!("course {course:.1}"));
+            self.course = Some((course, now));
+        }
+    }
+
+    fn set_telegraph(&mut self, orders: &mut Vec<String>, t: &str) {
+        if self.telegraph != t {
+            orders.push(format!("telegraph {t}"));
+            self.telegraph = t.to_string();
+        }
+    }
+}
+
+/// Points of a 7 × 7 net over the square with more than 40 m of water, nearest the centre
+/// first (frame coordinates).
+fn deep_points(state: &SimState, sq: &opensh_campaign::grid::GridSquare) -> Vec<(f64, f64)> {
+    let (w, h) = (sq.east - sq.west, sq.north - sq.south);
+    let c = frame_of(state, sq.centre());
+    let mut out: Vec<(f64, f64)> = (0..49)
+        .map(|k| {
+            let g = GeoPos::new(
+                sq.west + w * (0.5 + f64::from(k % 7)) / 7.0,
+                sq.north - h * (0.5 + f64::from(k / 7)) / 7.0,
+                0.0,
+            );
+            frame_of(state, g)
+        })
+        .filter(|p| state.seabed.depth_at(p.0, p.1).is_none_or(|d| d > 40.0))
+        .collect();
+    out.sort_by(|a, b| dist(*a, c).total_cmp(&dist(*b, c)));
+    out
+}
+
+/// A route from `here` towards `goal` over water at least `least` deep: A* on a grid of
+/// [`PLAN_CELL_M`] cells within [`PLAN_M`] of the boat, ending at the goal or at the
+/// border cell that leaves the least way to it. Unknown depths count as water. Empty when
+/// there is none.
+fn plan(state: &SimState, here: (f64, f64), goal: (f64, f64), least: f64) -> Vec<(f64, f64)> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let cell = PLAN_CELL_M;
+    let n = (PLAN_M / cell) as i64;
+    let side = (2 * n + 1) as usize;
+    let at = |i: i64, j: i64| (here.0 + i as f64 * cell, here.1 + j as f64 * cell);
+    let index = |i: i64, j: i64| ((j + n) as usize) * side + (i + n) as usize;
+    let mut water: Vec<Option<bool>> = vec![None; side * side];
+    let mut is_water = |i: i64, j: i64| -> bool {
+        let k = index(i, j);
+        *water[k].get_or_insert_with(|| {
+            let p = at(i, j);
+            state.seabed.depth_at(p.0, p.1).is_none_or(|w| w >= least)
+        })
+    };
+    let goal_in = (goal.0 - here.0).abs() <= PLAN_M && (goal.1 - here.1).abs() <= PLAN_M;
+    let gi = (((goal.0 - here.0) / cell).round() as i64).clamp(-n, n);
+    let gj = (((goal.1 - here.1) / cell).round() as i64).clamp(-n, n);
+    let h = |i: i64, j: i64| dist(at(i, j), goal);
+    let mut cost = vec![f64::INFINITY; side * side];
+    let mut from = vec![usize::MAX; side * side];
+    let mut open = BinaryHeap::new();
+    cost[index(0, 0)] = 0.0;
+    open.push((Reverse((h(0, 0) * 10.0) as i64), 0i64, 0i64));
+    let mut end = None;
+    while let Some((_, i, j)) = open.pop() {
+        let k = index(i, j);
+        let border = i.abs() == n || j.abs() == n;
+        if (goal_in && i == gi && j == gj) || (!goal_in && border) {
+            end = Some(k);
+            break;
+        }
+        for (di, dj) in [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (1, -1),
+            (-1, 1),
+            (-1, -1),
+        ] {
+            let (a, b) = (i + di, j + dj);
+            // The cells round the boat count as water (a narrow harbour at this scale).
+            let close = a.abs() <= 2 && b.abs() <= 2;
+            if a.abs() > n || b.abs() > n || !(close || is_water(a, b)) {
+                continue;
+            }
+            let step = if di != 0 && dj != 0 {
+                cell * std::f64::consts::SQRT_2
+            } else {
+                cell
+            };
+            let c = cost[k] + step;
+            let kb = index(a, b);
+            if c < cost[kb] {
+                cost[kb] = c;
+                from[kb] = k;
+                open.push((Reverse(((c + h(a, b)) * 10.0) as i64), a, b));
+            }
+        }
+    }
+    let Some(mut k) = end else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    while k != usize::MAX {
+        let (i, j) = ((k % side) as i64 - n, (k / side) as i64 - n);
+        out.push(at(i, j));
+        k = from[k];
+    }
+    out.reverse();
+    out
+}
+
+/// The compass course (degrees) to meet a target at `there` moving with `v` (m/s) from
+/// `here` at `speed` (else straight at it).
+fn lead(here: (f64, f64), there: (f64, f64), v: (f64, f64), speed: f64) -> f64 {
+    let r = (there.0 - here.0, there.1 - here.1);
+    let a = v.0 * v.0 + v.1 * v.1 - speed * speed;
+    let b = 2.0 * (r.0 * v.0 + r.1 * v.1);
+    let c = r.0 * r.0 + r.1 * r.1;
+    let disc = b * b - 4.0 * a * c;
+    let t = if a.abs() < 1e-9 {
+        -c / b
+    } else if disc >= 0.0 {
+        let s = disc.sqrt();
+        let (t1, t2) = ((-b - s) / (2.0 * a), (-b + s) / (2.0 * a));
+        [t1, t2]
+            .into_iter()
+            .filter(|t| *t > 0.0)
+            .fold(f64::NAN, f64::min)
+    } else {
+        f64::NAN
+    };
+    let p = if t.is_finite() && t > 0.0 {
+        (there.0 + v.0 * t, there.1 + v.1 * t)
+    } else {
+        there
+    };
+    course_to(here, p)
+}
+
+// ---------------------------------------------------------------------------------------
+// Loading as the game does.
+
+/// The scenario made ready to run as the headless runs and the window do: weather, sea,
+/// visibility, sea floor, the data set's tuning, the torpedo date; then the session with the
+/// message log and the recognition manual.
+fn session_of(
+    vfs: &Vfs,
+    profile: &opensh::profile::GameProfile,
+    land: Option<&std::sync::Arc<opensh::land::LandData>>,
+    loaded: Loaded,
+) -> Session {
+    let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
+    let weather = opensh::sea::scenario_weather(scenario.weather, own_weather, None);
+    let info = MissionInfo::of(&scenario).unwrap();
+    let sea_type = opensh::sky::sea_type(vfs, &info);
+    opensh::sky::start_weather(&mut scenario.state, weather, &info, sea_type);
+    let visibility = opensh::sky::sensor_visibility(&weather, &info, sea_type);
+    if !opensh::sky::is_restored(&scenario.state) {
+        scenario.state.sensors.environment.visibility = visibility;
+    }
+    scenario.state.sea.prepare();
+    opensh::seabed::install(&mut scenario.state, land);
+    let limits = opensh::profile::CompressionLimits::load(vfs, &profile.settings);
+    scenario.state.set_tuning(opensh::profile::load_tuning(
+        vfs,
+        &profile.settings,
+        &limits,
+    ));
+    let mut session = Session::new(scenario).unwrap();
+    session.state.weapons.config.date = Some(session.info.date_yyyymmdd());
+    session.patrol = loaded.patrol;
+    session.log = EventLog::new(Messages::load(vfs, "en"));
+    session.log.set_visibility(visibility);
+    session.attack.book = RecognitionBook::load(vfs, "en");
+    session.attack.messages = session.log.messages().clone();
+    session
+}
+
+fn board_of(session: &Session) -> SharedBoard {
+    session
+        .patrol
+        .as_ref()
+        .and_then(|p| p.board())
+        .expect("a career patrol has a board")
+}
+
+/// One pilot step: decide, post the requests, tow if stuck, run [`STEP_S`].
+fn step(session: &mut Session, pilot: &mut Pilot, home: GeoPos, start_at: (f64, f64)) {
+    let shared = board_of(session);
+    let board = shared.lock().unwrap().clone();
+    let t0 = Instant::now();
+    let (text, requests, tow) = pilot.decide(&session.state, &board, home, start_at);
+    PILOT_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    if std::env::var_os("OPENSH_SOAK_TRACE").is_some()
+        && let Some(p) = session.state.player()
+    {
+        let b = &session.state.bodies[p.index()];
+        let g = geo_of(&session.state, b.position.x, b.position.z);
+        println!(
+            "trace {:.0}s {:.4}N {:.4}E {:.1}km hdg {:.0} {:.1}kn depth {:.1} {:?} {:?} route {} end {:?} target {:.1}km at {:.0} | {text}",
+            session.state.tick.seconds(),
+            g.lat,
+            g.lon,
+            dist((b.position.x, b.position.z), start_at) / 1000.0,
+            b.heading.to_degrees().rem_euclid(360.0),
+            b.speed * 1.943_844,
+            b.depth(),
+            pilot.mode,
+            board.phase,
+            pilot.route.len(),
+            pilot.route.last().map(|p| {
+                let g = geo_of(&session.state, p.0, p.1);
+                (g.lat as f32, g.lon as f32)
+            }),
+            dist((b.position.x, b.position.z), pilot.target) / 1000.0,
+            course_to((b.position.x, b.position.z), pilot.target),
+        );
+    }
+    if !requests.is_empty() {
+        let reader = BoardReader::new(shared);
+        for r in requests {
+            reader.request(r);
+        }
+    }
+    if let Some((x, z)) = tow
+        && let Some(p) = session.state.player()
+    {
+        let b = &mut session.state.bodies[p.index()];
+        b.position.x = x;
+        b.position.z = z;
+    }
+    let mut script = if text.is_empty() {
+        Vec::new()
+    } else {
+        opensh::script::parse(&text).unwrap_or_else(|e| panic!("pilot script `{text}`: {e}"))
+    };
+    for e in &mut script {
+        e.at = session.state.tick;
+    }
+    session.run(&script, STEP_S * u64::from(TICKS_PER_SECOND), |_| 0.0);
+    SIM_SECONDS.store(session.state.tick.seconds() as u64, Ordering::Relaxed);
+}
+
+// ---------------------------------------------------------------------------------------
+// Save → load → continue.
+
+/// Saves the running patrol, loads it into a second session, runs both [`CHECK_S`] with the
+/// same pilot, and returns the differences (empty: the same).
+fn round_trip(
+    vfs: &Vfs,
+    profile: &opensh::profile::GameProfile,
+    land: Option<&std::sync::Arc<opensh::land::LandData>>,
+    session: &mut Session,
+    pilot: &mut Pilot,
+    home: GeoPos,
+    start_at: (f64, f64),
+) -> Result<Vec<String>, String> {
+    let save_profile = opensh::campaign::career::save_profile(vfs);
+    let body = saves::capture(&session.state, session.patrol.as_ref(), true)
+        .map_err(|e| format!("capture: {e}"))?;
+    let text = saves::compose(&Source::Career, "soak", &body, &save_profile);
+    let file = saves::parse(&text, &save_profile).map_err(|e| format!("parse: {e}"))?;
+    let loaded = saves::rebuild(vfs, &file).map_err(|e| format!("rebuild: {e:#}"))?;
+    let mut other = session_of(vfs, profile, land, loaded);
+    // The restored game goes on from the save: the weather and the sea as saved.
+    let mut copy = pilot.clone();
+    // Caches the simulation fills again as it runs (the sea floor samples, the air bases
+    // of the next streaming step) may differ right after loading; what counts is the state
+    // after running on. The first differences are kept for the report.
+    let first = opensh_sim::save::differences(&session.state, &other.state);
+    let end = session.state.tick.0 + CHECK_S * u64::from(TICKS_PER_SECOND);
+    while session.state.tick.0 < end {
+        step(session, pilot, home, start_at);
+        step(&mut other, &mut copy, home, start_at);
+    }
+    let mut diff = opensh_sim::save::differences(&session.state, &other.state);
+    let (na, nb) = (session.state.units.len(), other.state.units.len());
+    if na != nb {
+        let (long, short) = if na > nb {
+            (&session.state, &other.state)
+        } else {
+            (&other.state, &session.state)
+        };
+        let extra: Vec<String> = long.units[short.units.len()..]
+            .iter()
+            .map(|u| {
+                format!(
+                    "{} ({:?} {})",
+                    u.name, u.kind, long.classes[u.class.0 as usize].name
+                )
+            })
+            .collect();
+        diff.insert(
+            0,
+            format!(
+                "units {na} (saved run) vs {nb} (loaded run); only in the {} run: {}",
+                if na > nb { "saved" } else { "loaded" },
+                extra.join(", ")
+            ),
+        );
+    }
+    let (a, b) = (
+        format!("{:?}", Snapshot::capture(&session.state)),
+        format!("{:?}", Snapshot::capture(&other.state)),
+    );
+    if diff.is_empty() && a != b {
+        let at = a
+            .bytes()
+            .zip(b.bytes())
+            .position(|(x, y)| x != y)
+            .unwrap_or(0);
+        diff.push(format!(
+            "snapshots differ at byte {at}: …{}… vs …{}…",
+            &a[at.saturating_sub(80)..(at + 80).min(a.len())],
+            &b[at.saturating_sub(80)..(at + 80).min(b.len())]
+        ));
+    }
+    let (pa, pb) = (
+        session.patrol.as_ref().map(|p| p.stats()),
+        other.patrol.as_ref().map(|p| p.stats()),
+    );
+    if pa != pb {
+        diff.push(format!("streaming: {pa:?} vs {pb:?}"));
+    }
+    let (ba, bb) = (
+        board_of(session).lock().unwrap().phase,
+        board_of(&other).lock().unwrap().phase,
+    );
+    if ba != bb {
+        diff.push(format!("patrol phase: {ba:?} vs {bb:?}"));
+    }
+    if !diff.is_empty() {
+        diff.insert(0, format!("after {CHECK_S} s:"));
+        if !first.is_empty() {
+            diff.push("right after loading:".into());
+            diff.extend(first.into_iter().take(4));
+        }
+    }
+    Ok(diff)
+}
+
+// ---------------------------------------------------------------------------------------
+// The run.
+
+/// A save → load check: its point, the simulated time (s), the differences or the error.
+type Check = (&'static str, f64, Result<Vec<String>, String>);
+
+#[derive(Debug, Default)]
+struct Hour {
+    /// Wall time of the game (the captain's own time taken out).
+    wall_s: f64,
+    /// The captain's wall time.
+    pilot_s: f64,
+    units: usize,
+    /// Units in the state, the removed ones too.
+    rows: usize,
+    heap: usize,
+}
+
+#[test]
+#[ignore = "needs a data set; tools/soak.py runs the matrix"]
+fn stress_soak_career_patrol() {
+    install_catch();
+    let spec = spec();
+    let Some(root) = root_of(&spec.set) else {
+        eprintln!("skipped: no data root for `{}`", spec.set);
+        return;
+    };
+    let label = format!("{}:{}:{}", spec.set, spec.year, spec.seed);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| soak(&spec, &root)));
+    let summary = match &outcome {
+        Ok(s) => s.clone(),
+        Err(p) => {
+            let msg = p
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default();
+            let mut s = Summary::default();
+            s.problems.push(format!("PANIC: {msg}"));
+            s
+        }
+    };
+    let text = summary.render(&label);
+    println!("{text}");
+    if let Some(dir) = std::env::var_os("OPENSH_SOAK_OUT") {
+        let dir = PathBuf::from(dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let name = label.replace(':', "-");
+        let _ = std::fs::write(dir.join(format!("{name}.txt")), &text);
+    }
+    if let Err(p) = outcome {
+        std::panic::resume_unwind(p);
+    }
+    assert!(
+        summary.problems.is_empty(),
+        "{label}: {} problems",
+        summary.problems.len()
+    );
+}
+
+#[derive(Debug, Default, Clone)]
+struct Summary {
+    lines: Vec<String>,
+    problems: Vec<String>,
+    warnings: Vec<String>,
+    key: BTreeMap<&'static str, String>,
+}
+
+impl Summary {
+    fn render(&self, label: &str) -> String {
+        let mut out = format!("== soak {label}\n");
+        for l in &self.lines {
+            let _ = writeln!(out, "  {l}");
+        }
+        let _ = writeln!(out, "  warnings ({}):", self.warnings.len());
+        for w in &self.warnings {
+            let _ = writeln!(out, "    {w}");
+        }
+        let _ = writeln!(out, "  problems ({}):", self.problems.len());
+        for p in &self.problems {
+            let _ = writeln!(out, "    {p}");
+        }
+        let kv: Vec<String> = self.key.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let _ = writeln!(
+            out,
+            "SOAK {label} problems={} warnings={} {}",
+            self.problems.len(),
+            self.warnings.len(),
+            kv.join(" ")
+        );
+        out
+    }
+}
+
+fn soak(spec: &RunSpec, root: &Path) -> Summary {
+    let mut sum = Summary::default();
+    let wall = Instant::now();
+    let tmp = std::env::temp_dir().join(format!(
+        "opensh-soak-{}-{}-{}-{}",
+        spec.set,
+        spec.year,
+        spec.seed,
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&tmp);
+    set_careers_dir(Some(tmp.join("careers")));
+    let _ = std::fs::create_dir_all(tmp.join("careers"));
+    // The game's data opening (profile, world rules, optics), with a settings file of its
+    // own (none: the defaults), never the user's.
+    let args = opensh::cli::Args::try_parse_from([
+        "opensh".into(),
+        "--data".into(),
+        root.as_os_str().to_owned(),
+        "--config".into(),
+        tmp.join("settings.ini").into_os_string(),
+    ])
+    .unwrap();
+    let (vfs, profile) = opensh::session::open_data(&args).unwrap();
+    let heap_base = report().total;
+
+    // A new career at the year's first flotilla entry, launched as the menus launch it.
+    let data = CareerData::load(&vfs);
+    let start = career_start(&data, spec.year).expect("a career start for the year");
+    sum.lines.push(format!(
+        "career: flotilla {} entry {} ({}-{:02}), {} from {}",
+        start.flotilla, start.entry, start.year, start.month, start.boat, start.base_name
+    ));
+    let model = realism_model(&vfs);
+    let realism = opensh::config::defaults(&model).realism;
+    let launch = Launch::Career(CareerLaunch {
+        start,
+        realism,
+        career: None,
+        captain: format!("Soak {}", spec.seed),
+        language: "en".into(),
+    });
+    let t_load = Instant::now();
+    let mut loaded = launch
+        .load(&vfs, spec.seed)
+        .expect("the career patrol loads");
+    let land = opensh::land::LandData::open(&vfs);
+    let run = loaded
+        .patrol
+        .as_mut()
+        .and_then(|p| p.career_mut())
+        .expect("career run");
+    if let Some(h) = spec.station_hours {
+        run.tracker.orders.station_hours = h;
+    }
+    let orders = run.tracker.orders.clone();
+    let save_file = run.save_path().map(Path::to_path_buf);
+    let home = orders.departure_geo();
+    let mut session = session_of(&vfs, &profile, land.as_ref(), loaded);
+    let load_s = t_load.elapsed().as_secs_f64();
+    let start_at = {
+        let p = session.state.player().expect("player");
+        let b = &session.state.bodies[p.index()];
+        (b.position.x, b.position.z)
+    };
+    let grid_d = board_of(&session)
+        .lock()
+        .unwrap()
+        .goal
+        .as_ref()
+        .map_or(0.0, |g| {
+            dist(start_at, frame_of(&session.state, g.centre()))
+        });
+    sum.lines.push(format!(
+        "patrol {}: {} to grid {} ({:.0} km) from {}, leaving {}; loaded in {load_s:.1} s",
+        orders.number,
+        orders.boat_name,
+        orders.grid,
+        grid_d / 1000.0,
+        orders.base_name,
+        orders.start
+    ));
+    let exit = frame_of(&session.state, home);
+    sum.lines.push(format!(
+        "berth {:?}; departure point {:.1} km at {:.0}°",
+        session.patrol.as_ref().map(|p| p.start().at),
+        dist(start_at, exit) / 1000.0,
+        course_to(start_at, exit)
+    ));
+    sum.key.insert("grid", orders.grid.clone());
+
+    if std::env::var_os("OPENSH_SOAK_MAP").is_some() {
+        print_map(&session.state, start_at, frame_of(&session.state, home));
+        let goal = board_of(&session)
+            .lock()
+            .unwrap()
+            .goal
+            .as_ref()
+            .map(|g| frame_of(&session.state, g.centre()))
+            .unwrap();
+        let route = plan(&session.state, start_at, goal, HARBOUR_DEPTH_M);
+        println!(
+            "goal {:?} course {:.0}; route {} cells, end {:?}",
+            goal,
+            course_to(start_at, goal),
+            route.len(),
+            route.last().map(|p| geo_of(&session.state, p.0, p.1))
+        );
+        for row in (-60i64..=60).step_by(2) {
+            let mut line = String::new();
+            for col in (-60i64..=60).step_by(1) {
+                let p = (
+                    start_at.0 + col as f64 * 2000.0,
+                    start_at.1 + row as f64 * 2000.0,
+                );
+                let on = route.iter().any(|q| dist(*q, p) < 1200.0);
+                line.push(if on {
+                    '*'
+                } else {
+                    match session.state.seabed.depth_at(p.0, p.1) {
+                        None => '?',
+                        Some(w) if w < 7.0 => '#',
+                        Some(_) => ' ',
+                    }
+                });
+            }
+            println!("P{line}|");
+        }
+    }
+    let mut pilot = Pilot::new();
+    let mut hours: Vec<Hour> = Vec::new();
+    let mut profiles: Vec<(f64, Vec<(&'static str, f64)>)> = Vec::new();
+    let mut hour_wall = Instant::now();
+    let mut checks: Vec<Check> = Vec::new();
+    let mut checked: Vec<&'static str> = Vec::new();
+    let mut phases: Vec<(PatrolPhase, f64)> = vec![(PatrolPhase::Outbound, 0.0)];
+    let mut last_tick = session.state.tick;
+    let max_s = spec.max_days * 86_400.0;
+    let mut max_integrity_loss: f64 = 0.0;
+    let mut track_km: Vec<f64> = Vec::new();
+    // What happened to each ship last (events naming it), for the sinkings' causes.
+    let mut seen_events = session.events.len();
+    let mut history: HashMap<u32, Vec<String>> = HashMap::new();
+    let mut sinkings: Vec<String> = Vec::new();
+    // The boat's last events other than its damage reports, for the cause of a loss.
+    let mut boat_events: Vec<String> = Vec::new();
+    loop {
+        step(&mut session, &mut pilot, home, start_at);
+        for e in &session.events[seen_events.min(session.events.len())..] {
+            use opensh_sim::SimEventKind as K;
+            if matches!(
+                e.kind,
+                K::ContactGained { .. }
+                    | K::ContactLost { .. }
+                    | K::Pinged { .. }
+                    | K::SoundContact { .. }
+                    | K::SonarEcho { .. }
+                    | K::RadarContact { .. }
+                    | K::RadarSignal { .. }
+                    | K::Attention { .. }
+            ) {
+                continue;
+            }
+            let text = format!("{:.0}s {:?}", e.tick.seconds(), e.kind);
+            if let K::Sunk { unit } = e.kind {
+                let u = &session.state.units[unit.index()];
+                if !u.player && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine) {
+                    let h = history.remove(&unit.0).unwrap_or_default();
+                    sinkings.push(format!(
+                        "{} ({}) at {text}; before: {}",
+                        u.name,
+                        session.state.classes[u.class.0 as usize].name,
+                        h.join(" / ")
+                    ));
+                }
+                continue;
+            }
+            let boat = session.state.player().map(|p| p.0);
+            let ids = unit_ids(&text);
+            if boat.is_some_and(|b| ids.contains(&b))
+                && !matches!(
+                    e.kind,
+                    K::Damaged { .. }
+                        | K::CompartmentDamaged { .. }
+                        | K::CompartmentDestroyed { .. }
+                        | K::CompartmentRepaired { .. }
+                        | K::SystemDamaged { .. }
+                        | K::FloodingChanged { .. }
+                        | K::FireStarted { .. }
+                        | K::FireOut { .. }
+                        | K::OrderAcknowledged { .. }
+                )
+            {
+                boat_events.push(text.chars().take(200).collect());
+                if boat_events.len() > 10 {
+                    boat_events.remove(0);
+                }
+            }
+            for id in ids {
+                let h = history.entry(id).or_default();
+                h.push(text.chars().take(160).collect());
+                if h.len() > 4 {
+                    h.remove(0);
+                }
+            }
+        }
+        seen_events = session.events.len();
+        let now = session.state.tick.seconds();
+        assert!(
+            session.state.tick > last_tick,
+            "the clock stopped at {now} s"
+        );
+        last_tick = session.state.tick;
+        let board = board_of(&session).lock().unwrap().clone();
+        if phases.last().is_some_and(|(p, _)| *p != board.phase) {
+            phases.push((board.phase, now));
+        }
+        if let Some(p) = session.state.player() {
+            max_integrity_loss = max_integrity_loss.max(1.0 - session.state.damage.integrity(p));
+        }
+        // An hour of simulated time: wall time, units, heap.
+        if now as u64 / 3600 > hours.len() as u64 {
+            let d = session.state.player().map_or(0.0, |p| {
+                let b = &session.state.bodies[p.index()];
+                dist((b.position.x, b.position.z), start_at)
+            });
+            track_km.push(d / 1000.0);
+            let pilot_s = PILOT_NS.swap(0, Ordering::Relaxed) as f64 * 1e-9;
+            hours.push(Hour {
+                wall_s: (hour_wall.elapsed().as_secs_f64() - pilot_s).max(0.0),
+                pilot_s,
+                units: session.state.units.iter().filter(|u| !u.removed).count(),
+                rows: session.state.units.len(),
+                heap: report().total.saturating_sub(heap_base),
+            });
+            // Where a tick's time goes, every 12 hours (on a copy; not in the hour's time).
+            if hours.len() % 12 == 2 {
+                profiles.push((now / 3600.0, profile_systems(&session.state)));
+            }
+            hour_wall = Instant::now();
+        }
+        if board.ended.is_some() {
+            break;
+        }
+        if now > max_s {
+            sum.problems.push(format!(
+                "STUCK: the patrol did not end in {:.0} days (phase {:?}, objectives {:?})",
+                spec.max_days, board.phase, board.objectives
+            ));
+            break;
+        }
+        // Save → load → continue at the points of the patrol.
+        let here = session
+            .state
+            .player()
+            .map(|p| {
+                let b = &session.state.bodies[p.index()];
+                (b.position.x, b.position.z)
+            })
+            .unwrap_or(start_at);
+        let point = if !checked.contains(&"left harbour") && dist(here, start_at) > 20_000.0 {
+            Some("left harbour")
+        } else if !checked.contains(&"on station") && board.phase == PatrolPhase::OnStation {
+            Some("on station")
+        } else if !checked.contains(&"attacking") && matches!(pilot.mode, Mode::Attack { .. }) {
+            Some("attacking")
+        } else if !checked.contains(&"dived") && matches!(pilot.mode, Mode::Dived { .. }) {
+            Some("dived")
+        } else if !checked.contains(&"returning")
+            && board.phase == PatrolPhase::Returning
+            && now - phases.last().map_or(0.0, |p| p.1) > 3600.0
+        {
+            Some("returning")
+        } else {
+            None
+        };
+        if let Some(point) = point {
+            checked.push(point);
+            let r = round_trip(
+                &vfs,
+                &profile,
+                land.as_ref(),
+                &mut session,
+                &mut pilot,
+                home,
+                start_at,
+            );
+            checks.push((point, now, r));
+            // The check's own time is not the run's.
+            hour_wall = Instant::now();
+            PILOT_NS.store(0, Ordering::Relaxed);
+        }
+    }
+    let sim_s = session.state.tick.seconds();
+    let board = board_of(&session).lock().unwrap().clone();
+
+    // The patrol.
+    let phase_text: Vec<String> = phases
+        .iter()
+        .map(|(p, t)| format!("{p:?}@{:.1}h", t / 3600.0))
+        .collect();
+    sum.lines.push(format!(
+        "simulated {:.1} days in {:.0} s wall; phases {}",
+        sim_s / 86_400.0,
+        wall.elapsed().as_secs_f64(),
+        phase_text.join(" ")
+    ));
+    sum.key.insert("days", format!("{:.2}", sim_s / 86_400.0));
+    let step = (track_km.len() / 24).max(1);
+    let track: Vec<String> = track_km
+        .iter()
+        .step_by(step)
+        .map(|d| format!("{d:.0}"))
+        .collect();
+    sum.lines.push(format!(
+        "km from the berth every {step} h: {}",
+        track.join(" ")
+    ));
+    let c = &pilot.counts;
+    let world = session.patrol.as_ref().map(|p| p.world().stats);
+    let stream = session.patrol.as_ref().map(|p| p.stats());
+    sum.lines.push(format!(
+        "pilot: {} attacks, {} torpedoes, {} dives from aircraft, {} from escorts, {} tanker visits, {} groundings, {} tows, {} reports asked; worst hull loss {:.0} %",
+        c.attacks,
+        c.torpedoes,
+        c.dives,
+        c.evasions,
+        c.tanker_visits,
+        c.groundings,
+        c.tows,
+        c.reports_sent,
+        max_integrity_loss * 100.0
+    ));
+    sum.key.insert("attacks", c.attacks.to_string());
+    sum.key.insert("torpedoes", c.torpedoes.to_string());
+    sum.key.insert("dives", c.dives.to_string());
+    sum.key.insert("evasions", c.evasions.to_string());
+    sum.key.insert("tows", c.tows.to_string());
+    sum.key.insert("groundings", c.groundings.to_string());
+    if let Some(w) = world {
+        sum.lines.push(format!(
+            "world: {} aircraft launched, {} land sites, {} reports, {} orders, {} supplies",
+            w.aircraft, w.land_sites, w.reports, w.orders, w.supplies
+        ));
+        sum.key.insert("aircraft", w.aircraft.to_string());
+        sum.key.insert("supplies", w.supplies.to_string());
+    }
+    if let Some(s) = stream {
+        sum.lines.push(format!(
+            "streaming: {} updates, {} groups in / {} out, {} units spawned / {} removed, {} units in the state",
+            s.updates,
+            s.groups_entered,
+            s.groups_left,
+            s.units_spawned,
+            s.units_removed,
+            session.state.units.len()
+        ));
+    }
+    sum.lines.push(format!(
+        "radio: {} messages; objectives {:?}",
+        board.radio.len(),
+        board.objectives
+    ));
+    for l in &c.orders_late {
+        sum.problems.push(format!("ORDER LATE: {l}"));
+    }
+    let kills = board.ended.as_ref().map_or(0, |e| e.record.kills.len());
+    for k in &sinkings {
+        sum.lines.push(format!("sunk: {k}"));
+    }
+    sum.key.insert("kills", kills.to_string());
+
+    // Determinism.
+    let mut same = 0;
+    for (point, at, r) in &checks {
+        match r {
+            Ok(d) if d.is_empty() => same += 1,
+            Ok(d) => sum.problems.push(format!(
+                "DETERMINISM at {point} ({:.1} h): {}",
+                at / 3600.0,
+                d.iter().take(12).cloned().collect::<Vec<_>>().join(" | ")
+            )),
+            Err(e) => sum
+                .problems
+                .push(format!("SAVE at {point} ({:.1} h): {e}", at / 3600.0)),
+        }
+    }
+    let names: Vec<&str> = checks.iter().map(|c| c.0).collect();
+    sum.lines.push(format!(
+        "save/load: {same} of {} round trips identical ({})",
+        checks.len(),
+        names.join(", ")
+    ));
+    sum.key
+        .insert("roundtrips", format!("{same}/{}", checks.len()));
+
+    // Time per simulated hour.
+    if hours.len() >= 4 {
+        let per_unit: Vec<f64> = hours.iter().map(|h| h.wall_s).collect();
+        let n = per_unit.len();
+        let q = n / 4;
+        let mean = |s: &[f64]| s.iter().sum::<f64>() / s.len().max(1) as f64;
+        let (first, last) = (
+            mean(&per_unit[1..q.max(2)]),
+            mean(&per_unit[n - q.max(1)..]),
+        );
+        let mut sorted = per_unit.clone();
+        sorted.sort_by(f64::total_cmp);
+        let median = sorted[n / 2];
+        let worst = sorted[n - 1];
+        let units_first = hours[1..q.max(2)].iter().map(|h| h.units).sum::<usize>() as f64
+            / (q.max(2) - 1) as f64;
+        let units_last =
+            hours[n - q.max(1)..].iter().map(|h| h.units).sum::<usize>() as f64 / q.max(1) as f64;
+        for (at, p) in [profiles.first(), profiles.last()].into_iter().flatten() {
+            let total: f64 = p.iter().map(|(_, ms)| ms).sum();
+            let top: Vec<String> = p
+                .iter()
+                .take(6)
+                .map(|(name, ms)| format!("{name} {ms:.2}"))
+                .collect();
+            sum.lines.push(format!(
+                "a tick at {at:.0} h: {total:.2} ms; {}",
+                top.join(", ")
+            ));
+        }
+        let pilot = hours.iter().map(|h| h.pilot_s).sum::<f64>() / n as f64;
+        let (rows_first, rows_last) = (hours[1].rows, hours[n - 1].rows);
+        sum.lines.push(format!(
+            "time per simulated hour (the game; the captain {pilot:.2} s more): median {median:.2} s, worst {worst:.2} s, first quarter {first:.2} s ({units_first:.0} units in play, {rows_first} in the state), last quarter {last:.2} s ({units_last:.0} units in play, {rows_last} in the state)"
+        ));
+        sum.key.insert("s_per_hour", format!("{median:.2}"));
+        // Flat: the last quarter not more than twice the first for a similar traffic.
+        let per_unit_first = first / units_first.max(1.0);
+        let per_unit_last = last / units_last.max(1.0);
+        if last > 2.0 * first.max(0.05) && per_unit_last > 2.0 * per_unit_first {
+            sum.problems.push(format!(
+                "SLOWER: {first:.2} → {last:.2} s per simulated hour ({units_first:.0} → {units_last:.0} units)"
+            ));
+        }
+        // Memory: the heap's growth over the second half (MB per simulated day).
+        let half = &hours[n / 2..];
+        let (h0, h1) = (half[0].heap, half[half.len() - 1].heap);
+        let days = half.len() as f64 / 24.0;
+        let growth = (mb(h1) - mb(h0)) / days.max(1e-9);
+        let peak = hours.iter().map(|h| h.heap).max().unwrap_or(0);
+        sum.lines.push(format!(
+            "heap: {:.1} MB after the first hour, {:.1} MB at the end, peak {:.1} MB; second half {growth:+.1} MB/day; private {:.1} MB",
+            mb(hours[0].heap),
+            mb(hours[n - 1].heap),
+            mb(peak),
+            opensh_memtrack::private_bytes().map_or(0.0, mb)
+        ));
+        sum.key
+            .insert("heap_mb", format!("{:.0}", mb(hours[n - 1].heap)));
+        sum.key.insert("heap_mb_per_day", format!("{growth:+.1}"));
+        // Growth beyond the traffic: the heap per unit in play (plus a fixed share for
+        // the rest), first quarter against the last, over runs of two days or more.
+        let per = |hs: &[Hour]| {
+            hs.iter()
+                .map(|h| h.heap as f64 / (h.units as f64 + 50.0))
+                .sum::<f64>()
+                / hs.len().max(1) as f64
+        };
+        let (pf, pl) = (per(&hours[1..q.max(2)]), per(&hours[n - q.max(1)..]));
+        sum.lines.push(format!(
+            "heap per unit in play (+50): first quarter {:.2} MB, last quarter {:.2} MB",
+            mb(pf as usize),
+            mb(pl as usize)
+        ));
+        if n >= 48 && pl > 1.5 * pf && mb(hours[n - 1].heap) - mb(hours[1].heap) > 20.0 {
+            sum.problems.push(format!(
+                "MEMORY: the heap grows beyond the traffic ({growth:+.1} MB per simulated day in the second half)"
+            ));
+        }
+        let log = session.log.len();
+        sum.lines.push(format!(
+            "session: {} events kept, {log} log lines",
+            session.events.len()
+        ));
+    }
+
+    // The end, the career pages and the next patrol.
+    match &board.ended {
+        Some(end) => {
+            sum.lines.push(format!(
+                "report: {}",
+                end.record.report().replace('\n', " / ")
+            ));
+            let how = if end.career_over.is_some() || end.record.hull <= 0.0 {
+                "lost"
+            } else {
+                "home"
+            };
+            sum.key.insert("ended", how.into());
+            if how == "lost" {
+                let p = session
+                    .state
+                    .player()
+                    .map(|p| session.state.bodies[p.index()].position);
+                let at = p.map(|p| geo_of(&session.state, p.x, p.z));
+                sum.problems.push(format!(
+                    "LOST at {:.1} h at {at:?}; last log lines: {}",
+                    sim_s / 3600.0,
+                    session
+                        .log
+                        .recent(25)
+                        .map(|(t, l)| format!("{:.0}s {l}", t.seconds()))
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                ));
+                sum.lines
+                    .push(format!("boat's last events: {}", boat_events.join(" / ")));
+            }
+            if let Some(save) = &save_file
+                && end.career_over.is_none()
+                && how == "home"
+            {
+                pages(&mut sum, root, save, &vfs, spec.seed);
+            }
+        }
+        None => {
+            sum.key.insert("ended", "no".into());
+        }
+    }
+
+    // Warnings, grouped by shape.
+    let caught = CAUGHT.lock().unwrap().clone();
+    let mut groups: BTreeMap<(String, &'static str, String), (usize, Caught)> = BTreeMap::new();
+    for c in &caught {
+        let k = (c.target.clone(), class_of(c), shape(&c.text));
+        groups.entry(k).or_insert((0, c.clone())).0 += 1;
+    }
+    let mut by_class: HashMap<&'static str, usize> = HashMap::new();
+    for ((target, class, _), (n, first)) in &groups {
+        *by_class.entry(class).or_default() += n;
+        sum.warnings.push(format!(
+            "[{class}] {n}× {target}: {} (first at {:.1} h)",
+            first.text,
+            first.at_s as f64 / 3600.0
+        ));
+    }
+    let mut classes: Vec<String> = by_class.iter().map(|(k, v)| format!("{k}:{v}")).collect();
+    classes.sort();
+    sum.key.insert("warn_classes", classes.join(","));
+    let _ = std::fs::remove_dir_all(&tmp);
+    sum
+}
+
+/// The simulation's systems' wall time per tick (ms), slowest first: 200 ticks of a copy
+/// of `state` without orders.
+fn profile_systems(state: &SimState) -> Vec<(&'static str, f64)> {
+    struct Probe {
+        at: Instant,
+        times: Vec<(&'static str, f64)>,
+    }
+    impl opensh_sim::StepProbe for Probe {
+        fn after(&mut self, system: &'static str) {
+            let ms = self.at.elapsed().as_secs_f64() * 1000.0;
+            match self.times.iter_mut().find(|(n, _)| *n == system) {
+                Some((_, t)) => *t += ms,
+                None => self.times.push((system, ms)),
+            }
+            self.at = Instant::now();
+        }
+    }
+    const TICKS: u32 = 200;
+    let mut copy = state.clone();
+    let mut events = Vec::new();
+    let mut probe = Probe {
+        at: Instant::now(),
+        times: Vec::new(),
+    };
+    for _ in 0..TICKS {
+        events.clear();
+        probe.at = Instant::now();
+        opensh_sim::step_probed(&mut copy, &[], &mut events, &mut probe);
+    }
+    let mut out: Vec<(&'static str, f64)> = probe
+        .times
+        .into_iter()
+        .map(|(n, t)| (n, t / f64::from(TICKS)))
+        .collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    out
+}
+
+/// The unit ids named in an event's debug text (`UnitId(7)`).
+fn unit_ids(text: &str) -> Vec<u32> {
+    text.match_indices("UnitId(")
+        .filter_map(|(i, m)| {
+            let rest = &text[i + m.len()..];
+            rest[..rest.find(')')?].parse().ok()
+        })
+        .collect()
+}
+
+/// The career pages after the patrol (the history, the office), drawn, and the next
+/// patrol started from the office and loaded.
+fn pages(sum: &mut Summary, root: &Path, save: &Path, vfs: &Vfs, seed: u64) {
+    const SIZE: (u32, u32) = (1600, 900);
+    let model = realism_model(vfs);
+    let mut fe = match FrontEnd::open(
+        &[root.to_path_buf()],
+        opensh::config::defaults(&model),
+        model,
+        false,
+    ) {
+        Ok(f) => f,
+        Err(e) => {
+            sum.problems.push(format!("PAGES: the front end: {e:#}"));
+            return;
+        }
+    };
+    fe.after_patrol(Some(save));
+    let first = fe.stack.current().to_string();
+    let _ = fe.draw(SIZE.0, SIZE.1);
+    let out = run_script(
+        &mut fe,
+        &parse_script("key:escape; click:Mission; click:4010").unwrap(),
+        SIZE,
+        |_, _| Ok(()),
+    );
+    let _ = fe.draw(SIZE.0, SIZE.1);
+    match out {
+        Ok(out) => match out.launch {
+            Some(l @ Launch::Career(_)) => match l.load(vfs, seed) {
+                Ok(next) => {
+                    let n = next
+                        .patrol
+                        .as_ref()
+                        .and_then(|p| p.career())
+                        .map(|r| (r.tracker.orders.number, r.tracker.orders.grid.clone()));
+                    sum.lines
+                        .push(format!("pages: {first} → office → next patrol {n:?} loads"));
+                }
+                Err(e) => sum.problems.push(format!("PAGES: the next patrol: {e:#}")),
+            },
+            other => sum.problems.push(format!(
+                "PAGES: from {first} no next patrol ({:?}; actions {:?})",
+                other.map(|l| l.describe()),
+                out.actions
+            )),
+        },
+        Err(e) => sum.problems.push(format!("PAGES: {e:#}")),
+    }
+}
+
+/// A chart of the water round the base (`OPENSH_SOAK_MAP`): 30 km each way in 500 m
+/// cells, `#` land, `:` under 7 m, `.` under 15 m, ` ` deeper, `B` the berth, `D` the
+/// departure point.
+fn print_map(state: &SimState, start: (f64, f64), exit: (f64, f64)) {
+    let cell = 500.0;
+    let n = 60;
+    for row in 0..=2 * n {
+        let mut line = String::new();
+        for col in 0..=2 * n {
+            let x = start.0 + f64::from(col - n) * cell;
+            let z = start.1 + f64::from(row - n) * cell;
+            let c = if dist((x, z), start) < cell * 0.75 {
+                'B'
+            } else if dist((x, z), exit) < cell * 0.75 {
+                'D'
+            } else {
+                match state.seabed.depth_at(x, z) {
+                    None => '?',
+                    Some(w) if w <= 0.0 => '#',
+                    Some(w) if w < 7.0 => ':',
+                    Some(w) if w < 15.0 => '.',
+                    Some(_) => ' ',
+                }
+            };
+            line.push(c);
+        }
+        println!("|{line}|");
+    }
+}

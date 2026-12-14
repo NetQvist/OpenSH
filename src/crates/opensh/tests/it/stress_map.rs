@@ -97,7 +97,7 @@ fn stress_map_frame() {
         any = true;
         let vfs = open_vfs(&[root]).unwrap();
         let mut session = Session::new(load_scenario(&vfs, None, "slice", 1).unwrap()).unwrap();
-        let mut map = MapState::new(&session.info, Some(&vfs), Messages::load(&vfs));
+        let mut map = MapState::new(&session.info, Some(&vfs), Messages::load(&vfs, "en"));
         let mut snap = Snapshot::capture(&session.state);
         map.update(&snap);
         map.open(MapScreen::Navigation);

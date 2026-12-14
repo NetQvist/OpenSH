@@ -454,9 +454,7 @@ impl FrontEnd {
     pub fn dock_prompt(&mut self, model: DebriefModel, port: &str) {
         let line = self
             .ui
-            .strings
-            .get(opensh_campaign::world::text_ids::DOCK_AT)
-            .unwrap_or("Dock at: %s")
+            .menu_string(opensh_campaign::world::text_ids::DOCK_AT)
             .replacen("%s", port, 1);
         let mut data = std::mem::take(&mut self.stack.data);
         data.game_running = true;
@@ -491,6 +489,7 @@ impl FrontEnd {
         let lang = &settings.languages.text;
         if *lang != self.stack.data.settings.languages.text || self.stack.data.missions.is_empty() {
             self.ui.strings = opensh_ui::assets::load_strings(&self.ui.vfs, lang);
+            self.ui.own = opensh_assets::language::load_own(&self.ui.vfs, lang);
             self.stack.data.missions = list_single_missions(&self.ui.vfs, lang);
         }
         self.stack.data.settings = settings.clone();

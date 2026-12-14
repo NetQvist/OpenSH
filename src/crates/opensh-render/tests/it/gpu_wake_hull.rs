@@ -167,6 +167,7 @@ fn gpu_hull_wash_hugs_the_hull_in_a_choppy_sea() {
         length: LENGTH,
         kind: WakeKind::Hull,
         hull_strip: None,
+        bow_spray: None,
         trail: &[],
     }];
     r.set_effects(Some(&EffectsFrame {

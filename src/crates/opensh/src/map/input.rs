@@ -1,6 +1,8 @@
 //! Keys, mouse and the tool buttons of the maps.
 
+use crate::text_ids as tx;
 use glam::DVec2;
+use opensh_gamesound::messages::Messages;
 use opensh_sim::Command;
 use opensh_sim::tdc::TdcCommand;
 use opensh_ui::hud::MapTool;
@@ -28,13 +30,13 @@ pub(super) enum Button {
 }
 
 impl Button {
-    pub(super) fn label(self) -> &'static str {
+    pub(super) fn label(self, m: &Messages) -> &str {
         match self {
             Button::ZoomIn => "+",
             Button::ZoomOut => "-",
-            Button::Centre => "Boat",
-            Button::Tool(t) => t.name(),
-            Button::SendToTdc => "To TDC",
+            Button::Centre => m.text(tx::BOAT),
+            Button::Tool(t) => m.text(t.text_id()),
+            Button::SendToTdc => m.text(tx::TO_TDC),
         }
     }
 }
@@ -205,7 +207,7 @@ impl MapState {
     /// button instead of the notepad's tick).
     pub(super) fn send_to_tdc(&mut self) -> MapOutput {
         let Some(m) = self.last_measurement else {
-            return MapOutput::report("Nothing measured to send to the TDC".into());
+            return MapOutput::report(self.messages.text(tx::NOTHING_MEASURED).into());
         };
         let near_boat = |from: DVec2| {
             self.own
@@ -218,15 +220,14 @@ impl MapState {
                 bearing,
             } if near_boat(from) => (
                 vec![TdcCommand::Bearing(bearing), TdcCommand::Range(range)],
-                format!(
-                    "TDC: bearing {:03.0}, range {}",
-                    deg(bearing),
-                    distance_text(range)
+                self.messages.line(
+                    tx::TDC_RANGE_BEARING,
+                    &[&format!("{:03.0}", deg(bearing)), &distance_text(range)],
                 ),
             ),
             Measurement::AngleOnBow(a) => (
                 vec![TdcCommand::AngleOnBow(a)],
-                format!("TDC: angle on bow {}", aob_text(a)),
+                self.messages.line(tx::TDC_AOB_SENT, &[&aob_text(a)]),
             ),
             Measurement::Speed { speed, course } => {
                 // The measured course becomes the TDC's target course through the AOB at
@@ -240,18 +241,17 @@ impl MapState {
                 }
                 (
                     orders,
-                    format!(
-                        "TDC: target speed {:.1} kn, course {:03.0}",
-                        speed * MS_TO_KNOTS,
-                        deg(course)
+                    self.messages.line(
+                        tx::TDC_SPEED_SENT,
+                        &[
+                            &format!("{:.1}", speed * MS_TO_KNOTS),
+                            &format!("{:03.0}", deg(course)),
+                        ],
                     ),
                 )
             }
             _ => {
-                return MapOutput::report(
-                    "Only a line from the boat, an angle on bow or a speed can go to the TDC"
-                        .into(),
-                );
+                return MapOutput::report(self.messages.text(tx::CANNOT_SEND).into());
             }
         };
         MapOutput {
@@ -459,7 +459,7 @@ impl MapState {
         let h = Canvas::text_height(scale) + 2 * pad;
         let widths: Vec<i32> = buttons
             .iter()
-            .map(|b| Canvas::text_width(b.label(), scale) + 2 * pad)
+            .map(|b| Canvas::text_width(b.label(&self.messages), scale) + 2 * pad)
             .collect();
         let total: i32 = widths.iter().sum::<i32>() + (buttons.len() as i32 - 1) * 2;
         let mut x = width as i32 - total - 4;

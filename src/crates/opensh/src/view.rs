@@ -155,19 +155,22 @@ impl ViewMode {
         }
     }
 
-    /// Name for the HUD.
-    pub fn name(self) -> &'static str {
+    /// The line naming the view on the HUD (the data's camera names, the orbit and the free
+    /// camera both `EXTERNAL VIEW` as in [`View::title_string`]; OpenSH's own for the remote
+    /// camera).
+    pub fn text_id(self) -> u32 {
+        use crate::text_ids as t;
         match self {
-            Self::External => "external",
-            Self::Bridge => "bridge",
-            Self::Periscope => "attack periscope",
-            Self::ObsPeriscope => "observation periscope",
-            Self::Uzo => "UZO",
-            Self::DeckGun => "deck gun",
-            Self::Flak => "flak gun",
-            Self::Free => "free camera",
-            Self::Ship => "ship camera",
-            Self::Remote => "remote camera",
+            Self::External => t::EXTERNAL_VIEW,
+            Self::Bridge => t::BRIDGE_VIEW,
+            Self::Periscope => t::ATTACK_PERISCOPE_VIEW,
+            Self::ObsPeriscope => t::OBS_PERISCOPE_VIEW,
+            Self::Uzo => t::UZO_VIEW,
+            Self::DeckGun => t::DECK_GUN_VIEW,
+            Self::Flak => t::FLAK_VIEW,
+            Self::Free => t::EXTERNAL_VIEW,
+            Self::Ship => t::SHIP_CAMERA_VIEW,
+            Self::Remote => t::REMOTE_CAMERA,
         }
     }
 
@@ -1442,7 +1445,7 @@ mod tests {
         assert_eq!(ship.title_string(), Some(3714));
         assert_eq!(View::default().title_string(), None);
         assert_eq!(ViewMode::parse("ship"), Some(ViewMode::Ship));
-        assert_eq!(ViewMode::Ship.name(), "ship camera");
+        assert_eq!(ViewMode::Ship.text_id(), crate::text_ids::SHIP_CAMERA_VIEW);
     }
 
     #[test]

@@ -10,9 +10,9 @@ above the highest layer it depends on):
  layer 4   opensh  (bin + lib: the game, window loop, headless runner)     opensh-viewer (bin)
               |  depends on every crate below except opensh-inspect, opensh-testkit
  layer 3   opensh-campaign      opensh-gamesound      opensh-ui        opensh-app
-              (sim, save,         (sim, audio, assets,  (core, formats,  (assets, core, formats, memtrack,
-               core, formats,      core, formats, vfs)   render, vfs)     ocean, render, vfs, world)
-               vfs)
+              (sim, save, assets, (sim, audio, assets,  (assets, core,   (assets, core, formats, memtrack,
+               core, formats,      core, formats, vfs)   formats, render, ocean, render, vfs, world)
+               vfs)                                      vfs)
  layer 2   opensh-sim                              opensh-render
               (assets, core, formats,                 (assets, core)
                ocean, save, vfs)

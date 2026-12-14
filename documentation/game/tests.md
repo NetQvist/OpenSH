@@ -91,3 +91,28 @@
   one-shot upload) and is freed on release;
   headless stills of a campaign start off Lorient from the bridge and outside
   (`tools/local/game/land_harbour_*.jpg`, frame times printed).
+
+## Soak
+
+`tests/stress_soak.rs` (`stress_soak_career_patrol`, `#[ignore]`; a binary of its own: it
+installs the tracking allocator and sets the set's process-wide rules, so one run per
+process) plays a new career's first patrol headless: the career launched as the menus
+launch it (the first flotilla entry of the year, `OPENSH_SOAK_RUN=<set>:<year>:<seed>`),
+the scenario made ready as the headless runs and the window do (weather, sea, sea floor,
+tuning, message log), then a scripted captain giving `--script` orders every 10 simulated
+seconds: an A* route over water round the land (800 m cells, 250 km), astern when aground,
+torpedo attacks on merchants (closing at periscope depth, `fire <tube> bearing=` on the lead
+course), a turn away from a hull close ahead (a stop in the harbour), a dive from aircraft
+(a crash dive over deep water, 20 m above the floor over the shelf) and 50 m from escorts,
+the patrol grid kept on its points with more than 40 m of water, a visit to a U-tanker in reach, the
+radio reports the set offers; a boat stuck for 3 hours is towed on (counted). After the
+patrol: the history and office pages drawn and the next patrol loaded from the office.
+Checks: no panic, the clock advances, depth and course orders carried out, the patrol ends
+within `OPENSH_SOAK_MAX_DAYS`; save → load → continue at up to five points (left harbour,
+on station, attacking, dived, returning) compared table by table after 10 minutes of both;
+the heap per unit in play (first against last quarter); the wall time per simulated hour;
+every `warn!`/`error!` grouped and classified (missing text, missing data, failed load,
+other); each ship sunk with the last events that named it (for the causes of kills the
+career credits). `tools/soak.py` builds it and runs the matrix in parallel with a summary table
+(`tools/README.md`).
+

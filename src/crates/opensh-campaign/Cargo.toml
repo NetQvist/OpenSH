@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 glam.workspace = true
+opensh-assets.workspace = true
 opensh-core.workspace = true
 opensh-formats.workspace = true
 opensh-save.workspace = true

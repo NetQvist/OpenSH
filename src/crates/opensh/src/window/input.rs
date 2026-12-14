@@ -503,10 +503,21 @@ impl Game {
             }
             KeyOp::Camera(c) => self.go_to_eye_point(c),
             KeyOp::Hydrophone(turn) => self.hydrophone_turn(turn),
-            KeyOp::NewGrid => self.game_op(GameOp::Request {
-                request: crate::campaign::career::PatrolRequest::NewGrid,
-                order: "Request new grid".into(),
-            }),
+            KeyOp::NewGrid => {
+                // The packs' line for the request, else OpenSH's own (stock has none).
+                use crate::text_ids as tx;
+                let m = self.log.messages();
+                let id = if m.has(tx::REQUEST_GRID) {
+                    tx::REQUEST_GRID
+                } else {
+                    tx::OWN_REQUEST_GRID
+                };
+                let order = m.text(id);
+                self.game_op(GameOp::Request {
+                    request: crate::campaign::career::PatrolRequest::NewGrid,
+                    order: order.to_string(),
+                })
+            }
             KeyOp::MinimumCompression => self.toggle_minimum(),
             KeyOp::Pennants => self.toggle_pennants(),
             KeyOp::Zoom(step) => {
@@ -560,10 +571,15 @@ impl Game {
         let Some(sound) = sound else {
             return;
         };
+        use crate::text_ids as tx;
+        let m = self.log.messages();
         let text = match step {
-            None if sound.toggle_mute() => "Sound off".to_string(),
-            None => "Sound on".to_string(),
-            Some(d) => format!("Volume {:.0} %", sound.step_volume(d) * 100.0),
+            None if sound.toggle_mute() => m.text(tx::SOUND_OFF).to_string(),
+            None => m.text(tx::SOUND_ON).to_string(),
+            Some(d) => m.line(
+                tx::VOLUME,
+                &[&format!("{:.0} %", sound.step_volume(d) * 100.0)],
+            ),
         };
         if let Some(snap) = self.link.latest() {
             self.log.push(snap.tick, text);

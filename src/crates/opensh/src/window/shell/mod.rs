@@ -238,12 +238,12 @@ impl Shell {
     /// A menu line of the data over OpenSH's own (`opensh_formats::lines`; rare: save and
     /// load messages).
     pub(in crate::window) fn menu_string(&self, id: u32) -> String {
-        let table = self
+        let (table, own) = self
             .front
             .as_ref()
-            .map(|f| f.ui.strings.clone())
+            .map(|f| (f.ui.strings.clone(), f.ui.own.clone()))
             .unwrap_or_default();
-        opensh_formats::lines::LineTable::new(table, Default::default())
+        opensh_formats::lines::LineTable::new(table, own)
             .text(id)
             .to_string()
     }
@@ -776,12 +776,7 @@ pub fn run(args: &Args) -> Result<()> {
             .and_then(|p| crate::campaign::career::careers_dir(Some(p))),
     );
     opensh_ui::screens::saves::set_saves_dir(crate::saves::saves_dir(config.as_deref()));
-    let settings = crate::config::load_for(
-        config.as_deref(),
-        &realism,
-        &profile.settings,
-        crate::keymap::data_language(&vfs),
-    );
+    let settings = crate::config::load_for(config.as_deref(), &realism, &profile.settings, &vfs);
     let in_menu = args.starts_in_menu();
     // Read on worker threads while the sound and the GPU start: the data's cloud map and
     // foam frames, and a direct start's scenario (its errors end the run before the
@@ -892,6 +887,5 @@ pub fn run(args: &Args) -> Result<()> {
 /// The settings' speech language (`[Languages] Voice`): German for `de` (or `ge`, the
 /// data's file suffix), else English.
 pub(in crate::window) fn german_voice(s: &Settings) -> bool {
-    let v = s.languages.voice.trim().to_ascii_lowercase();
-    matches!(v.as_str(), "de" | "ge" | "german" | "deutsch")
+    opensh_formats::language::code(&s.languages.voice) == Some("de")
 }

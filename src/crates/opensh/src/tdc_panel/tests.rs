@@ -222,14 +222,24 @@ fn tube_rows_share_and_fan() {
     let snap = snapshot(Some(t));
     let p = snap.player.as_ref().unwrap();
     let fire = FireControl::default();
-    let rows = tube_rows(p, &t, &fire);
+    let rows = tube_rows(
+        p,
+        &t,
+        &fire,
+        &opensh_gamesound::messages::Messages::default(),
+    );
     assert_eq!(rows.len(), 5);
     assert!(rows[0].2 && rows[1].2, "{rows:?}");
     assert!(rows[4].1.contains("select"), "stern tube: {}", rows[4].1);
     t.tdc.salvo = true;
     t.tdc.salvo_tubes = 0b11;
     t.tdc.spread = 0.1;
-    let rows = tube_rows(p, &t, &fire);
+    let rows = tube_rows(
+        p,
+        &t,
+        &fire,
+        &opensh_gamesound::messages::Messages::default(),
+    );
     assert!(rows[0].1.contains("+8.6"), "{}", rows[0].1);
     assert!(rows[1].1.contains("+14.3"), "{}", rows[1].1);
     let mut c = OverlayCanvas::new(600, 700);

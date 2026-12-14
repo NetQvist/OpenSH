@@ -105,7 +105,10 @@ impl Shell {
                         self.land_data();
                         false
                     } else {
-                        if self.spare_hud.is_none() && !self.args.overlay_hud {
+                        let lang = &self.settings.languages.text;
+                        if self.spare_hud.as_ref().is_none_or(|h| h.lang != *lang)
+                            && !self.args.overlay_hud
+                        {
                             self.spare_hud = self.load_hud();
                         }
                         true
@@ -123,8 +126,8 @@ impl Shell {
                     None
                 } else {
                     match self.spare_hud.take() {
-                        Some(h) => Some(h),
-                        None => self.load_hud(),
+                        Some(h) if h.lang == self.settings.languages.text => Some(h),
+                        _ => self.load_hud(),
                     }
                 };
                 let mut loaded = *loaded;
@@ -139,6 +142,7 @@ impl Shell {
                     self.size,
                     ghud,
                     self.orders.take(),
+                    &self.settings.languages.text,
                 )?;
                 let mut game = game;
                 game.link.set_limits(self.limits);

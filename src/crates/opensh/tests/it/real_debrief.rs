@@ -27,7 +27,7 @@ fn session(root: &PathBuf, path: &str) -> Option<(Session, opensh_vfs::Vfs)> {
         return None;
     }
     let mut s = Session::new(load_scenario(&vfs, Some(path), "slice", 3).unwrap()).unwrap();
-    s.log = EventLog::new(Messages::load(&vfs));
+    s.log = EventLog::new(Messages::load(&vfs, "en"));
     s.log.observe(&Snapshot::capture(&s.state));
     Some((s, vfs))
 }

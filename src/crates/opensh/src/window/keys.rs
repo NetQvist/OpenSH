@@ -56,15 +56,20 @@ pub(super) fn gun_station(flak: bool) -> opensh_sim::guns::GunStation {
 pub(super) fn gun_refusal(
     g: crate::guns_ui::GunAction,
     stations: &[opensh_sim::guns::StationView],
+    m: &opensh_gamesound::messages::Messages,
 ) -> String {
     use crate::guns_ui::GunAction as G;
+    use crate::text_ids as tx;
     if !stations.iter().any(|v| v.station == g.station()) {
-        return "We have no such gun, sir!".into();
+        return m.text(tx::NO_SUCH_GUN).into();
     }
     match g {
-        G::Target(_) => "No target in view, sir!".into(),
-        G::NextAmmo(_) => "No more ammunition!".into(),
-        _ => format!("Cannot do that: {g:?}"),
+        G::Target(_) => m.text(tx::NO_TARGET_IN_VIEW).into(),
+        G::NextAmmo(_) => m.text(tx::NO_MORE_AMMUNITION).into(),
+        _ => {
+            tracing::debug!("gun order refused: {g:?}");
+            m.text(tx::CANNOT_DO).into()
+        }
     }
 }
 

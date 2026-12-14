@@ -89,6 +89,9 @@ pub struct Wake<'a> {
     /// A surface hull's wake strip from its data (`None`: the size rule;
     /// `documentation/rendering/effects/wakes.md`, "Wakes"); ignored for other kinds.
     pub hull_strip: Option<HullStrip>,
+    /// A surface hull's bow spray from its class's generators (`None`: the defaults;
+    /// `documentation/rendering/effects/wakes.md`, "Hull wash"); ignored for other kinds.
+    pub bow_spray: Option<BowSpray>,
     /// Recent track, newest first: hull-centre positions with their age. Empty = a straight
     /// track along the current heading at the current speed. Points older than the wake's
     /// lifetime are ignored; at most [`MAX_TRAIL_POINTS`] are used.
@@ -154,6 +157,20 @@ pub struct HullStrip {
     pub opacity: Option<[f32; 2]>,
     /// The class's flank speed (m/s); 0 = unknown (the opacity then follows the speed alone).
     pub max_speed: f32,
+}
+
+/// A surface hull's bow spray from its class's data: the spray generators at its stem (the
+/// foremost `FastParticleGenerator`s of the unit's `.val`; `notes/formats/val.md`, "Spray
+/// generators"), for the bursts as the bow slams into a crest.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BowSpray {
+    /// How far (m) the stem's generators lie ahead of the wake's position (the hull's
+    /// centre); at most half the hull's length is taken.
+    pub forward: f32,
+    /// Seconds a particle lives at most (their `Life`).
+    pub life: f32,
+    /// Particles a second they throw together (their `Creation.Rate`).
+    pub rate: f32,
 }
 
 /// A short-lived event at a point.
@@ -516,6 +533,7 @@ pub(crate) struct OwnedWake {
     pub length: f32,
     pub kind: WakeKind,
     pub hull_strip: Option<HullStrip>,
+    pub bow_spray: Option<BowSpray>,
     pub trail: Vec<TrailPoint>,
 }
 
@@ -551,6 +569,13 @@ impl EffectsState {
                         && s.opacity
                             .is_none_or(|o| o[0].is_finite() && o[1].is_finite())
                 })
+                && w.bow_spray.is_none_or(|b| {
+                    b.forward.is_finite()
+                        && b.life.is_finite()
+                        && b.life > 0.0
+                        && b.rate.is_finite()
+                        && b.rate >= 0.0
+                })
                 && match w.kind {
                     WakeKind::Hull => true,
                     WakeKind::Submerged { depth } => depth.is_finite(),
@@ -582,6 +607,7 @@ impl EffectsState {
                 length: w.length,
                 kind: w.kind,
                 hull_strip: w.hull_strip,
+                bow_spray: w.bow_spray,
                 trail: refill::refilled(
                     trail,
                     w.trail
@@ -723,6 +749,7 @@ mod tests {
                 length: 60.0,
                 kind: WakeKind::Hull,
                 hull_strip: None,
+                bow_spray: None,
                 trail: &trail,
             },
             Wake {
@@ -733,6 +760,7 @@ mod tests {
                 length: 60.0,
                 kind: WakeKind::Hull,
                 hull_strip: None,
+                bow_spray: None,
                 trail: &[],
             },
         ];

@@ -74,6 +74,9 @@ pub struct Ui {
     pub tree: UiTree,
     /// Menu strings of the chosen language.
     pub strings: StringTable,
+    /// OpenSH's own lines of the chosen language with a data or mod layer's overrides
+    /// (`opensh_assets::language::load_own`).
+    pub own: StringTable,
     /// Textures loaded so far (also the atlases of fonts).
     pub textures: TextureStore,
     /// Fonts loaded so far.
@@ -85,9 +88,11 @@ impl Ui {
     pub fn load(vfs: Vfs, lang: &str, policy: CanvasPolicy) -> Result<Ui, UiError> {
         let layout = MenuLayout::parse(&vfs.read(LAYOUT_PATH)?);
         let strings = assets::load_strings(&vfs, lang);
+        let own = opensh_assets::language::load_own(&vfs, lang);
         Ok(Ui {
             tree: UiTree::new(layout, policy),
             strings,
+            own,
             vfs,
             textures: TextureStore::default(),
             fonts: FontStore::default(),
@@ -102,11 +107,15 @@ impl Ui {
     }
 
     /// Menu string `id` as the interface shows it: its first `;` alternative
-    /// ([`format::first_alternative`]) without trailing blanks; empty when missing.
+    /// ([`format::first_alternative`]) without trailing blanks, else OpenSH's own line
+    /// (`opensh_formats::lines`, ids from 90000); empty when neither has it.
     pub fn menu_string(&self, id: u32) -> String {
-        format::first_alternative(self.strings.get(id).unwrap_or(""))
-            .trim_end()
-            .to_string()
+        match self.strings.get(id) {
+            Some(s) => format::first_alternative(s).trim_end().to_string(),
+            None => opensh_formats::lines::own_line(&self.own, id)
+                .unwrap_or("")
+                .to_string(),
+        }
     }
 
     /// The bitmaps not loaded yet that the items under `pages` can show (each material

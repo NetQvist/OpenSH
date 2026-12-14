@@ -34,37 +34,41 @@ pub enum Tool {
 }
 
 impl Tool {
-    /// Short name for the tool strip and the help line.
-    pub fn name(self) -> &'static str {
+    /// The line naming the tool on the strip and the help line (the data's map tool
+    /// names; OpenSH's own for pan and the timed speed).
+    pub fn text_id(self) -> u32 {
+        use crate::text_ids as t;
         match self {
-            Tool::Pan => "Pan",
-            Tool::Mark => "Mark",
-            Tool::Ruler => "Line",
-            Tool::Compass => "Circle",
-            Tool::Course => "Course",
-            Tool::Protractor => "AOB",
-            Tool::Speed => "Speed",
-            Tool::Delete => "Erase",
+            Tool::Pan => t::PAN,
+            Tool::Mark => t::MARKER,
+            Tool::Ruler => t::RULER,
+            Tool::Compass => t::COMPASS,
+            Tool::Course => t::PLOT_COURSE,
+            Tool::Protractor => t::PROTRACTOR,
+            Tool::Speed => t::SPEED_TOOL,
+            Tool::Delete => t::ERASER,
         }
     }
 
-    /// What to do next with the tool, given the points placed so far.
-    pub fn hint(self, placed: usize) -> &'static str {
-        match (self, placed) {
-            (Tool::Pan, _) => "drag to pan, wheel to zoom",
-            (Tool::Mark, _) => "click to drop a mark",
-            (Tool::Ruler, 0) => "click the start of the line",
-            (Tool::Ruler, _) => "click the end of the line",
-            (Tool::Compass, 0) => "click the centre of the circle",
-            (Tool::Compass, _) => "click a point on the circle",
-            (Tool::Course, _) => "click to add a waypoint (Ctrl+Z removes the last)",
-            (Tool::Protractor, 0) => "click the target",
-            (Tool::Protractor, 1) => "click a point ahead of the target on its course",
-            (Tool::Protractor, _) => "click own boat (the line of sight)",
-            (Tool::Speed, 0) => "click the target's position to start the timer",
-            (Tool::Speed, _) => "wait, then click the target's new position",
-            (Tool::Delete, _) => "click a drawing or waypoint to remove it",
-        }
+    /// The line saying what to do next with the tool, given the points placed so far
+    /// (OpenSH's own, [`crate::text_ids::HINTS`]).
+    pub fn hint_id(self, placed: usize) -> u32 {
+        crate::text_ids::HINTS
+            + match (self, placed) {
+                (Tool::Pan, _) => 0,
+                (Tool::Mark, _) => 1,
+                (Tool::Ruler, 0) => 2,
+                (Tool::Ruler, _) => 3,
+                (Tool::Compass, 0) => 4,
+                (Tool::Compass, _) => 5,
+                (Tool::Course, _) => 6,
+                (Tool::Protractor, 0) => 7,
+                (Tool::Protractor, 1) => 8,
+                (Tool::Protractor, _) => 9,
+                (Tool::Speed, 0) => 10,
+                (Tool::Speed, _) => 11,
+                (Tool::Delete, _) => 12,
+            }
     }
 }
 

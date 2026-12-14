@@ -34,7 +34,7 @@ game, all on one renderer and one sound output.
   for the mission year). `ResumeGame` (GO TO GAME) returns to the paused mission.
   `SettingsChanged` applies the sound volumes (General → master, Music → music, FX →
   effects and ambience, Speech → speech, music off → 0), full screen (borderless) and the
-  menu text language (strings and mission list reload), and saves the settings file;
+  menu text language (strings, OpenSH's own lines and mission list reload; `languages.md`), and saves the settings file;
   realism applies at the next start. `Quit` (EXIT GAME, confirmed) closes the window.
 - **Escape in the game** (when no station, map, manual or help uses it) pauses the
   simulation and opens the main menu with GO TO GAME; GO TO GAME resumes (time runs

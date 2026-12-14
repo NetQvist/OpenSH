@@ -13,6 +13,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `running.md` | Running: command line, scenarios, options. | starting the game or adding a flag. |
 | `front-end.md` | Front end: menus, loading screen, game screen; naval academy, museum. | touching the menus before a mission. |
 | `settings.md` | Settings file. | adding a persisted setting. |
+| `languages.md` | Text, speech and keyboard languages: what a set offers, defaults, which files switch, OpenSH's German table, fonts. | touching a per-language file or OpenSH's own strings. |
 | `threads.md` | Threads (ADR 0010). | touching the sim/render threads or their hand-off. |
 | `loading.md` | Start-up and mission loading: what runs on which thread, load times. | changing what loads before a mission starts or how. |
 | `rendering.md` | How the game feeds the renderer: models, effects, sea, sky, weather, land, cameras. | connecting a sim value to something drawn. |

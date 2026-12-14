@@ -35,6 +35,7 @@ use opensh_sim::{SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 
 use crate::sea::SeaGrids;
 use crate::world::{HullShape, TORPEDO_HALF};
+use opensh_app::ship_spray::BowSpray;
 use opensh_sim::pose::UnitPose;
 use opensh_sim::pose::pose_point;
 
@@ -369,6 +370,9 @@ pub struct WakeSpec {
     pub kind: WakeKind,
     /// A surface hull's wake strip from its class's data (`None`: the renderer's size rule).
     pub hull_strip: Option<HullStrip>,
+    /// A surface hull's bow spray from its class's generators (`None`: the renderer's
+    /// defaults).
+    pub bow_spray: Option<opensh_render::BowSpray>,
 }
 
 impl EffectsBuffers {
@@ -385,6 +389,7 @@ impl EffectsBuffers {
                 length: w.length,
                 kind: w.kind,
                 hull_strip: w.hull_strip,
+                bow_spray: w.bow_spray,
                 trail: self.trails.get(*trail).map_or(&[], Vec::as_slice),
             })
             .collect();
@@ -411,6 +416,9 @@ pub struct HullStrips {
     /// The classes looked at so far: their strip, `None` without one (the renderer's size
     /// rule).
     read: HashMap<String, Option<HullStrip>>,
+    /// The classes looked at so far: their bow spray generators
+    /// (`opensh_app::ship_spray`), `None` without any (the renderer's defaults).
+    bows: HashMap<String, Option<BowSpray>>,
 }
 
 impl HullStrips {
@@ -431,6 +439,7 @@ impl HullStrips {
         Self {
             flank,
             read: HashMap::new(),
+            bows: HashMap::new(),
         }
     }
 
@@ -458,12 +467,24 @@ impl HullStrips {
                 })
                 .flatten();
             self.read.insert(class.to_owned(), strip);
+            let bow = matches!(kind, UnitKind::Ship | UnitKind::Submarine)
+                .then(|| {
+                    opensh_app::ship_spray::bow_spray(&opensh_app::ship_spray::read(vfs, model))
+                })
+                .flatten();
+            tracing::debug!("bow spray of {class} from the data: {bow:?}");
+            self.bows.insert(class.to_owned(), bow);
         }
     }
 
     /// The strip of `class` (its name as in the units), if read and in the data.
     pub fn get(&self, class: &str) -> Option<HullStrip> {
         self.read.get(class).copied().flatten()
+    }
+
+    /// The bow spray generators of `class` (model frame), if read and in the data.
+    pub fn bow(&self, class: &str) -> Option<BowSpray> {
+        self.bows.get(class).copied().flatten()
     }
 }
 
@@ -1072,6 +1093,19 @@ impl EffectsTracker {
             let strip_of = |kind: WakeKind, beam: f32| {
                 class_strip.filter(|_| kind == WakeKind::Hull && beam >= 0.8 * unit_beam)
             };
+            // Its bow spray generators likewise, placed ahead of the wake's point `at`.
+            let class_bow = self.hull_strips.bow(&u.class);
+            let bow_of = |kind: WakeKind, at: DVec3, beam: f32| {
+                class_bow
+                    .filter(|_| kind == WakeKind::Hull && beam >= 0.8 * unit_beam)
+                    .map(|b| opensh_render::BowSpray {
+                        forward: (pose_point(pose, b.position) - at)
+                            .dot(heading_vector(pose.heading))
+                            as f32,
+                        life: b.life,
+                        rate: b.rate,
+                    })
+            };
             // A wake whose trail starts at `since` (simulation seconds).
             let wake_since = |kind: WakeKind,
                               at: DVec3,
@@ -1089,6 +1123,7 @@ impl EffectsTracker {
                         length,
                         kind,
                         hull_strip: strip_of(kind, beam),
+                        bow_spray: bow_of(kind, at, beam),
                     },
                     out.trails.len() - 1,
                 ));
@@ -1105,6 +1140,7 @@ impl EffectsTracker {
                             length,
                             kind,
                             hull_strip: strip_of(kind, beam),
+                            bow_spray: bow_of(kind, at, beam),
                         },
                         out.trails.len() - 1,
                     ));
@@ -1292,6 +1328,7 @@ impl EffectsTracker {
                     length: 2.0 * TORPEDO_HALF.z,
                     kind: s.kind,
                     hull_strip: None,
+                    bow_spray: None,
                 },
                 out.trails.len() - 1,
             ));

@@ -74,7 +74,7 @@ impl MapState {
                 station: GunStation::Deck,
                 site: Some(site),
             })],
-            reports: vec!["Deck gun: land target designated".into()],
+            reports: vec![self.messages.text(crate::text_ids::LAND_TARGET).into()],
         })
     }
 

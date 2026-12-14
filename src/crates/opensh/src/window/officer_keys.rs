@@ -24,10 +24,8 @@ impl Game {
             return;
         };
         if p.realism.no_weapon_officer_assist {
-            self.log.push(
-                snap.tick,
-                "Weapons officer: no assistance at this realism setting.".into(),
-            );
+            let line = self.log.messages().text(crate::text_ids::NO_OFFICER_ASSIST);
+            self.log.push(snap.tick, line.into());
             self.hud.dirty = true;
             return;
         }
@@ -95,7 +93,8 @@ impl Game {
                 let man = G::Man(gun, Some(true));
                 if !stations.iter().any(|v| v.station == gun) {
                     if let Some(t) = tick {
-                        self.log.push(t, keys::gun_refusal(man, &stations));
+                        let line = keys::gun_refusal(man, &stations, self.log.messages());
+                        self.log.push(t, line);
                     }
                     return;
                 }

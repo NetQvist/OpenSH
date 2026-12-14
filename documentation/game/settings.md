@@ -7,9 +7,10 @@ profile), as a small INI file written by the game, never in a data root or the o
 install. Location, first match: `--config <file>`, `OPENSH_CONFIG` (a file path),
 `%APPDATA%\OpenSH\settings.ini` (Windows), `$XDG_CONFIG_HOME/opensh/settings.ini`,
 `$HOME/.config/opensh/settings.ini`. Sections `[Languages]` (`Text`, `Voice`, `Keyboard`:
-`en`/`de`/`fr`; without a `Voice` entry the data profile's `[LANGUAGES] DefaultVoice`: German on
-OAE (German speech only) and GWX, English on stock; without a `Keyboard` entry the data's
-keyboard language, `game/controls.md`), `[Video]` (`EventCamera`, `FullScreen`, `VSync`, `HighTextures` 0/1,
+`en`/`de`/`fr`, the options page offering those the set has; without a `Text` entry the
+data's own text language, without a `Voice` entry the data profile's `[LANGUAGES]
+DefaultVoice` (German on OAE, German speech only, and GWX, English on stock), without a
+`Keyboard` entry the data's keyboard language: `game/languages.md`), `[Video]` (`EventCamera`, `FullScreen`, `VSync`, `HighTextures` 0/1,
 `ParticleDensity` 0..100: `VSync` and `ParticleDensity` apply at once, `FullScreen` too;
 `HighTextures` is kept but changes nothing: graphics settings are OpenSH's own, not the
 original's options, and the textures are never reduced (no lower mip levels or size caps);

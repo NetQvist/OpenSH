@@ -205,10 +205,12 @@ impl Game {
                         b.request(crate::campaign::career::PatrolRequest::StatusReport);
                         continue;
                     }
+                    let m = self.log.messages();
                     let text = if c == P::SendStatusReport {
-                        "Status report sent to headquarters.".to_string()
+                        m.text(crate::text_ids::STATUS_SENT).to_string()
                     } else {
-                        format!("Contact report sent: {} contacts.", snap.contacts.len())
+                        let n = snap.contacts.len().to_string();
+                        m.line(crate::text_ids::CONTACT_SENT, &[&n])
                     };
                     self.hud.radio.push(opensh_ui::hud::LogLine {
                         time: (t.hour, t.minute),
@@ -484,7 +486,7 @@ impl Game {
                 drawn = img;
                 Some(&drawn)
             } else if let Some(scale) = self.hud.radar_page
-                && let Some(img) = crate::radar_page::draw(snap, scale, w, h)
+                && let Some(img) = crate::radar_page::draw(snap, self.log.messages(), scale, w, h)
             {
                 drawn = img;
                 Some(&drawn)
@@ -513,6 +515,7 @@ impl Game {
                     let scale = if h >= 700 { 2 } else { 1 };
                     self.hud.buttons = crate::recognition_ui::draw_book(
                         &mut c,
+                        self.log.messages(),
                         &self.attack.book,
                         self.attack.notepad.ship,
                         rect,
@@ -520,7 +523,7 @@ impl Game {
                     );
                 }
                 if self.hud.help {
-                    hud::draw_help(&mut c, 2, (f64::from(h) * 0.83) as i32);
+                    hud::draw_help(&mut c, self.log.messages(), 2, (f64::from(h) * 0.83) as i32);
                 }
                 self.draw_debug_panel(&mut c, snap);
                 renderer.set_overlay(Some(c.image()));

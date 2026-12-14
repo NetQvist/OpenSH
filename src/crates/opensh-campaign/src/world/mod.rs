@@ -23,7 +23,7 @@ pub mod reports;
 pub mod resupply;
 mod save;
 
-use opensh_formats::lines::{LineTable, OWN_TABLE_PATH};
+use opensh_formats::lines::LineTable;
 use opensh_formats::menu::StringTable;
 use opensh_vfs::Vfs;
 
@@ -183,6 +183,27 @@ pub mod text_ids {
     /// OpenSH's own: the intercept objective, by kind (convoy, task force, ships; +0 … +2;
     /// the grid).
     pub const OWN_INTERCEPT: u32 = 90204;
+    /// OpenSH's own: another boat attacked a convoy (boat, grid, ships, tons; +0 one ship,
+    /// +1 more).
+    pub const OWN_BOAT_ATTACK: u32 = 90210;
+    /// OpenSH's own: another boat sank a ship (boat, ship, tons).
+    pub const OWN_BOAT_KILL: u32 = 90212;
+    /// OpenSH's own: an intercept objective done (the objective).
+    pub const OWN_OBJECTIVE_DONE: u32 = 90213;
+    /// OpenSH's own: an intercept objective failed (the objective).
+    pub const OWN_OBJECTIVE_FAILED: u32 = 90214;
+    /// OpenSH's own: supplied by stock's U-tanker (the tanker, torpedoes loaded).
+    pub const OWN_SUPPLIED: u32 = 90215;
+    /// OpenSH's own: refitted in a port (the port, torpedoes loaded).
+    pub const OWN_REFIT: u32 = 90216;
+    /// OpenSH's own: a request this set does not offer.
+    pub const OWN_NO_REQUEST: u32 = 90217;
+    /// OpenSH's own: the crew of an abandoned boat picked up by a U-boat.
+    pub const OWN_CREW_RESCUED: u32 = 90218;
+    /// OpenSH's own: the crew of an abandoned boat taken prisoner.
+    pub const OWN_CREW_CAPTURED: u32 = 90219;
+    /// Headquarters' name as a radio sender (all sets).
+    pub const BDU: u32 = 4193;
 }
 
 /// The world's message lines: the set's strings over OpenSH's own
@@ -194,20 +215,11 @@ pub struct WorldTexts {
 }
 
 impl WorldTexts {
-    /// Reads `data/Menu/<lang>_menu.txt` (English if that language is missing; empty if
-    /// neither is there) and the data's or a mod's own-line overrides.
+    /// The set's lines in `lang` over OpenSH's own (`opensh_assets::language::load_lines`:
+    /// a language the set lacks is English).
     pub fn load(vfs: &Vfs, lang: &str) -> Self {
-        let table = [lang, "en"]
-            .iter()
-            .find_map(|l| vfs.read(&format!("data/Menu/{l}_menu.txt")).ok())
-            .map(|b| StringTable::parse(&b))
-            .unwrap_or_default();
-        let own = vfs
-            .read(OWN_TABLE_PATH)
-            .map(|b| StringTable::parse(&b))
-            .unwrap_or_default();
         WorldTexts {
-            lines: LineTable::new(table, own),
+            lines: opensh_assets::language::load_lines(vfs, lang),
         }
     }
 

@@ -7,6 +7,8 @@
 //! gun view at a battery or harbour and give the order); without any the station is left to
 //! fire at will at what it sees.
 
+use crate::text_ids as tx;
+use opensh_gamesound::messages::Messages;
 use opensh_sim::guns::{
     AimPoint, AirPriority, AmmoKind, DECK_ENGAGE_RANGES, FLAK_ENGAGE_RANGES, FireMode, GunCommand,
     GunStation, StationView,
@@ -396,11 +398,11 @@ pub fn panel(station: Option<&StationView>, view: &crate::view::View) -> GunPane
 /// ammunition and rounds left (kinds with none aboard are left out, as the page shows them
 /// dark: observed by an agent playing the original stock game (2026-12-12), the deck gun's
 /// page with no AA rounds aboard).
-pub fn station_line(v: &StationView) -> String {
-    let station = match v.station {
-        GunStation::Deck => "Deck gun",
-        GunStation::Flak => "Flak",
-    };
+pub fn station_line(v: &StationView, m: &Messages) -> String {
+    let station = m.text(match v.station {
+        GunStation::Deck => tx::DECK_GUN,
+        GunStation::Flak => tx::FLAK_GUN,
+    });
     let rounds: Vec<String> = v
         .rounds
         .iter()
@@ -409,16 +411,16 @@ pub fn station_line(v: &StationView) -> String {
         .collect();
     format!(
         "{station}: {}{}, {}{}, {}",
-        if v.manned { "manned" } else { "not manned" },
+        m.text(if v.manned { tx::MANNED } else { tx::NOT_MANNED }),
         if v.ready || !v.manned {
             ""
         } else {
-            " (not ready)"
+            m.text(tx::NOT_READY)
         },
-        match v.mode {
-            FireMode::Hold => "hold fire",
-            FireMode::FireAtWill => "fire at will",
-        },
+        m.text(match v.mode {
+            FireMode::Hold => tx::HOLD_FIRE,
+            FireMode::FireAtWill => tx::FIRE_AT_WILL,
+        }),
         v.ammo
             .map_or(String::new(), |a| format!(", {}", ammo_name(a))),
         rounds.join(" / ")
@@ -475,7 +477,7 @@ mod tests {
         s.ammo = Some(AmmoKind::HighExplosive);
         assert_eq!(panel(Some(&s), &view).shells, [2, 0, 1, 0]);
         // The text line leaves the empty kind out.
-        let line = station_line(&s);
+        let line = station_line(&s, &Messages::default());
         assert!(
             line.contains("AP 120 / AA 40") && !line.contains("HE 0"),
             "{line}"

@@ -101,6 +101,7 @@ pub mod sonar_watch;
 pub mod spotting;
 pub mod station_eye;
 pub mod tdc_panel;
+pub mod text_ids;
 pub mod view;
 pub mod window;
 pub mod world;

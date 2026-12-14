@@ -252,6 +252,7 @@ mod tests {
             strings: StringTable::parse(
                 b"2670=Engage target!\r\n2673=WARSHIP SPOTTED!\r\n2674=MERCHANT SPOTTED!\r\n",
             ),
+            own: StringTable::default(),
             textures: TextureStore::default(),
             fonts: FontStore::default(),
         }

@@ -30,12 +30,15 @@ use opensh_formats::menu::ItemKind;
 
 use super::career_desk::career_desk;
 use super::frontend::{MainMenu, Realism, Sound, Stub, Video, profile_line, profile_text, text_of};
+use super::own;
 use super::{Action, Dialog, Nav, Screen, ScreenCtx};
 use crate::format::{Arg, format};
 use crate::state::UiEvent;
 
 /// Menu strings of the career pages.
 pub mod strings {
+    /// "Reach grid %s" (a patrol's first objective).
+    pub const REACH_GRID: u32 = 4212;
     /// CONTINUE CAREER.
     pub const CONTINUE: u32 = 899;
     /// NEW CAREER.
@@ -571,7 +574,10 @@ impl Screen for PatrolStartPage {
         Self::show_realism(cx);
         let s = &self.start;
         let (lon, lat) = s.departure_degrees();
-        let departure = format!("Long {}, Lat {}", dm(lon, 'E', 'W'), dm(lat, 'N', 'S'));
+        let departure = format(
+            &cx.string(own::DEPARTURE),
+            &[Arg::from(&dm(lon, 'E', 'W')), Arg::from(&dm(lat, 'N', 'S'))],
+        );
         let base = cx
             .ui
             .strings
@@ -1077,11 +1083,12 @@ impl PatrolHistory {
         let mark = |b: bool| {
             if b { cx.string(4221) } else { cx.string(4220) }
         };
+        let grid = [Arg::from(&p.grid)];
         text.push_str(&format!(
-            "|Reach grid {}: {}|Patrol grid {}: {}",
-            p.grid,
+            "|{}: {}|{}: {}",
+            format(&cx.string(strings::REACH_GRID), &grid),
             mark(p.objectives.0),
-            p.grid,
+            format(&cx.string(own::PATROL_GRID), &grid),
             mark(p.objectives.1)
         ));
         text
@@ -1183,23 +1190,30 @@ impl LoadCareerPage {
                     cx.string(c.flotilla_string),
                     c.boat,
                 );
+                let patrol = cx.string(own::CAREER_PATROL);
                 for p in &c.patrols {
-                    t.push_str(&format!(
-                        "|Patrol {}: {} - {}/{}, {} ships, {:.0} t, renown {:.0}",
-                        p.number,
-                        p.grid,
-                        p.end.1,
-                        p.end.0,
-                        p.merchants.0 + p.warships.0,
-                        p.merchants.1 + p.warships.1,
-                        p.renown
+                    t.push('|');
+                    t.push_str(&format(
+                        &patrol,
+                        &[
+                            Arg::from(i64::from(p.number)),
+                            Arg::from(&p.grid),
+                            Arg::from(i64::from(p.end.1)),
+                            Arg::from(i64::from(p.end.0)),
+                            Arg::from(i64::from(p.merchants.0 + p.warships.0)),
+                            Arg::from(p.merchants.1 + p.warships.1),
+                            Arg::from(p.renown),
+                        ],
                     ));
                 }
                 if let Some(n) = &c.next {
-                    t.push_str(&format!(
-                        "|Next patrol: grid {} from {}",
-                        n.grid.as_deref().unwrap_or("-"),
-                        n.base_name
+                    t.push('|');
+                    t.push_str(&format(
+                        &cx.string(own::NEXT_PATROL),
+                        &[
+                            Arg::from(n.grid.as_deref().unwrap_or("-")),
+                            Arg::from(&n.base_name),
+                        ],
                     ));
                 }
                 t
@@ -1245,7 +1259,10 @@ impl Screen for LoadCareerPage {
                     tag: "delete career",
                     title: cx.string(office_strings::DELETE),
                     text: cx.string(office_strings::SURE),
-                    buttons: vec!["Yes".into(), "No".into()],
+                    buttons: vec![
+                        cx.string(super::frontend::strings::YES),
+                        cx.string(super::frontend::strings::NO),
+                    ],
                 }),
                 _ => Nav::Stay,
             },

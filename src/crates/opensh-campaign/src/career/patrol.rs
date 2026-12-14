@@ -8,6 +8,23 @@ use crate::flotilla::{Base, year_month_of};
 use crate::grid::GridSquare;
 use crate::radio::{RadioMessage, RadioSchedule};
 use crate::time::CampaignTime;
+use crate::world::{WorldTexts, fill};
+
+/// Ids of the data's strings for a patrol's orders (`data/Menu/<lang>_menu.txt`, *data*).
+pub mod patrol_ids {
+    /// "Reach grid %s": the first objective.
+    pub const REACH_GRID: u32 = 4212;
+    /// "Patrol grid %s for %d hours": the second objective.
+    pub const PATROL_GRID: u32 = 4213;
+    /// The orders page's heading (the grid; a leading `|` line break).
+    pub const ORDERS: u32 = 4155;
+    /// An objective done.
+    pub const COMPLETE: u32 = 4221;
+    /// An objective not done yet.
+    pub const INCOMPLETE: u32 = 4220;
+    /// Headquarters' order home once the time on station is done.
+    pub const PATROL_DONE: u32 = 4199;
+}
 
 /// The orders of a patrol.
 #[derive(Debug, Clone, PartialEq)]
@@ -134,7 +151,8 @@ pub enum PatrolPhase {
 pub enum PatrolEvent {
     /// Arrived in the patrol grid.
     ReachedGrid(String),
-    /// The time on station is done; headquarters orders the boat home.
+    /// The time on station is done (the grid); headquarters orders the boat home (the
+    /// game logs [`patrol_ids::PATROL_DONE`]).
     StationComplete(String),
     /// A headquarters radio message.
     Radio(RadioMessage),
@@ -230,17 +248,22 @@ impl PatrolTracker {
         out.push(PatrolEvent::SentHome(b.name.clone()));
     }
 
-    /// The objective lines and whether each is done: reach the grid, patrol it.
-    pub fn objectives(&self) -> [(String, bool); 2] {
+    /// The objective lines and whether each is done: reach the grid, patrol it (the
+    /// set's lines [`patrol_ids::REACH_GRID`] and [`patrol_ids::PATROL_GRID`]).
+    pub fn objectives(&self, texts: &WorldTexts) -> [(String, bool); 2] {
+        let grid = self.orders.grid.clone();
         [
             (
-                format!("Reach grid {}", self.orders.grid),
+                fill(
+                    &texts.text(patrol_ids::REACH_GRID),
+                    std::slice::from_ref(&grid),
+                ),
                 self.reached.is_some(),
             ),
             (
-                format!(
-                    "Patrol grid {} for {} hours",
-                    self.orders.grid, self.orders.station_hours
+                fill(
+                    &texts.text(patrol_ids::PATROL_GRID),
+                    &[grid, self.orders.station_hours.to_string()],
                 ),
                 self.station_done.is_some(),
             ),
@@ -273,12 +296,7 @@ impl PatrolTracker {
             if self.station_minutes >= i64::from(self.orders.station_hours) * 60 {
                 self.station_done = Some(now);
                 self.phase = PatrolPhase::Returning;
-                let text = format!(
-                    "Patrol of {} done; head for {}.",
-                    self.orders.grid, self.orders.base_name
-                );
-                self.radio_log.push((now, text.clone()));
-                out.push(PatrolEvent::StationComplete(text));
+                out.push(PatrolEvent::StationComplete(self.orders.grid.clone()));
             }
         }
         self.was_inside = inside;

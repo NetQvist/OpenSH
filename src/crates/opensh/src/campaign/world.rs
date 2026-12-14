@@ -338,7 +338,7 @@ impl WorldRun {
         if self.report_reply.is_some_and(|due| t >= due) {
             self.report_reply = None;
             let line = self.texts.text(world::text_ids::REPORT_ACKNOWLEDGED);
-            self.say(t, format!("BdU: {line}"));
+            self.say(t, super::career::hq_line(&self.texts, &line));
         }
         self.air(state, vfs, catalog, t, boat, radius_m);
         if now >= self.next_report {
@@ -480,7 +480,8 @@ impl WorldRun {
         self.friends = friends;
         if self.world_rules.boat_kill_reports {
             for a in done {
-                self.say(t, a.text());
+                let line = a.text(&self.texts);
+                self.say(t, line);
             }
         }
     }
@@ -511,9 +512,13 @@ impl WorldRun {
             tonnage,
             at: t,
         };
-        let line = format!(
-            "{}: {} sunk, {:.0} tons.",
-            ship.boat, ship.name, ship.tonnage
+        let line = world::fill(
+            &self.texts.text(world::text_ids::OWN_BOAT_KILL),
+            &[
+                ship.boat.clone(),
+                ship.name.clone(),
+                format!("{:.0}", ship.tonnage),
+            ],
         );
         self.attacks.record(ship);
         if self.world_rules.boat_kill_reports {
@@ -689,9 +694,14 @@ impl WorldRun {
                 self.stats.orders += 1;
                 s
             }
-            OrderEvent::Pack(s) => format!("BdU: {s}"),
-            OrderEvent::Done(s) => format!("Objective complete: {s}"),
-            OrderEvent::Failed(s) => format!("Objective failed: {s}"),
+            OrderEvent::Pack(s) => super::career::hq_line(&self.texts, &s),
+            OrderEvent::Done(s) => {
+                world::fill(&self.texts.text(world::text_ids::OWN_OBJECTIVE_DONE), &[s])
+            }
+            OrderEvent::Failed(s) => world::fill(
+                &self.texts.text(world::text_ids::OWN_OBJECTIVE_FAILED),
+                &[s],
+            ),
         };
         self.say(t, text);
     }
@@ -916,9 +926,9 @@ impl WorldRun {
                     if got.ammunition {
                         opensh_sim::supplies::rearm_guns(vfs, state, player, date);
                     }
-                    format!(
-                        "Supplied by {}: {loaded} torpedoes loaded, fuel full, guns rearmed.",
-                        point.name
+                    world::fill(
+                        &self.texts.text(world::text_ids::OWN_SUPPLIED),
+                        &[point.name.clone(), loaded.to_string()],
                     )
                 }
             };
@@ -927,13 +937,11 @@ impl WorldRun {
             self.resupply.take_port();
             let loaded = opensh_sim::supplies::refit(state, player);
             opensh_sim::supplies::rearm_guns(vfs, state, player, date);
-            self.say(
-                t,
-                format!(
-                    "Refit at {}: {loaded} torpedoes loaded, fuel and air full, repairs done.",
-                    point.name
-                ),
+            let line = world::fill(
+                &self.texts.text(world::text_ids::OWN_REFIT),
+                &[point.name.clone(), loaded.to_string()],
             );
+            self.say(t, line);
         }
         self.stats.supplies += 1;
     }

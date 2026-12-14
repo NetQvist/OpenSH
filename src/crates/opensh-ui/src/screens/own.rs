@@ -1,0 +1,131 @@
+//! Ids of OpenSH's own menu lines (`src/crates/opensh-formats/strings/en_opensh.txt`, ids
+//! 90300–90499): the text of the pages only OpenSH has (graphics, controls, mod options)
+//! and of what no set's string table words. [`crate::Ui::menu_string`] resolves them after
+//! the set's own strings (`documentation/game/event-log.md`, "Where a line's text comes
+//! from").
+
+/// The graphics page's row labels, by [`super::graphics::Row`] (+0 … +19).
+pub const GRAPHICS_ROWS: u32 = 90300;
+/// The graphics page's row notes, by row (+0 … +19; rows without one use
+/// [`GRAPHICS_STEP`]).
+pub const GRAPHICS_NOTES: u32 = 90320;
+/// "Previous / Next change the value".
+pub const GRAPHICS_STEP: u32 = 90340;
+/// A setting off.
+pub const OFF: u32 = 90341;
+/// A setting on.
+pub const ON: u32 = 90342;
+/// Adaptive vertical sync.
+pub const ADAPTIVE: u32 = 90343;
+/// In a window.
+pub const WINDOWED: u32 = 90344;
+/// Borderless full screen.
+pub const BORDERLESS: u32 = 90345;
+/// Exclusive full screen.
+pub const EXCLUSIVE: u32 = 90346;
+/// The resolution follows the window.
+pub const WINDOW_SIZE: u32 = 90347;
+/// A frame cap (the number).
+pub const FPS: u32 = 90348;
+/// A frame cap from the settings file between the steps (the number).
+pub const FPS_CUSTOM: u32 = 90349;
+/// Anisotropic filtering off.
+pub const TRILINEAR: u32 = 90350;
+/// Anisotropic filtering (the factor).
+pub const ANISOTROPIC: u32 = 90351;
+/// A field of view (the degrees).
+pub const DEGREES: u32 = 90352;
+/// The interface filter: smooth.
+pub const SMOOTH: u32 = 90353;
+/// The interface filter: edges.
+pub const EDGES: u32 = 90354;
+/// The interface filter: pixels.
+pub const PIXELS: u32 = 90355;
+/// The HDR paper white (the nits).
+pub const NITS: u32 = 90356;
+/// A quality level: low.
+pub const LOW: u32 = 90357;
+/// A quality level: medium.
+pub const MEDIUM: u32 = 90358;
+/// A quality level: high.
+pub const HIGH: u32 = 90359;
+/// Upscaling: quality.
+pub const QUALITY: u32 = 90360;
+/// Upscaling: balanced.
+pub const BALANCED: u32 = 90361;
+/// Upscaling: performance.
+pub const PERFORMANCE: u32 = 90362;
+/// Status: no row selected.
+pub const SELECT_SETTING_FIRST: u32 = 90370;
+/// Status: how to change a setting.
+pub const SELECT_SETTING: u32 = 90371;
+/// Status: OpenSH's defaults restored.
+pub const GRAPHICS_DEFAULTS: u32 = 90372;
+/// Status: applied, but the display has no HDR.
+pub const APPLIED_NO_HDR: u32 = 90373;
+/// Status: applied.
+pub const APPLIED: u32 = 90374;
+/// The settings pages' defaults button.
+pub const DEFAULTS: u32 = 90375;
+/// The graphics page's title.
+pub const GRAPHICS_TITLE: u32 = 90376;
+/// The options page's button to the graphics page.
+pub const GRAPHICS_BUTTON: u32 = 90377;
+/// The controls page's title.
+pub const CONTROLS_TITLE: u32 = 90380;
+/// The controls page's button: change the key.
+pub const CHANGE_KEY: u32 = 90381;
+/// The controls page's button: clear the keys.
+pub const CLEAR: u32 = 90382;
+/// Status: how to change a key.
+pub const SELECT_COMMAND: u32 = 90383;
+/// Status: waiting for a key (the command).
+pub const PRESS_KEY: u32 = 90384;
+/// Status: a key taken from another command (the command).
+pub const TAKEN_FROM: u32 = 90385;
+/// Status: the data set's keys restored.
+pub const DATA_KEYS: u32 = 90386;
+/// Status: the keys saved.
+pub const KEYS_SAVED: u32 = 90387;
+/// Status: capturing a key cancelled.
+pub const CANCELLED: u32 = 90388;
+/// The options page's button to the controls page.
+pub const CONTROLS_BUTTON: u32 = 90389;
+/// The options page's button and the mod options page's name.
+pub const MOD_OPTIONS: u32 = 90400;
+/// The mod options page's title.
+pub const MOD_OPTIONS_TITLE: u32 = 90401;
+/// The mod options page's button: turn the selected mod on or off.
+pub const ON_OFF: u32 = 90402;
+/// The mod options page's button: no optional mod.
+pub const NO_MOD: u32 = 90403;
+/// A mod folder that is not installed (its name).
+pub const NOT_INSTALLED_ROW: u32 = 90404;
+/// A mod folder without a description.
+pub const MOD_FOLDER: u32 = 90405;
+/// A description of a mod folder that is not installed (the description).
+pub const NOT_INSTALLED: u32 = 90406;
+/// Status: how to choose mods.
+pub const SELECT_MOD: u32 = 90407;
+/// Status: no optional mod folders.
+pub const NO_MOD_FOLDERS: u32 = 90408;
+/// Status: no mod selected.
+pub const SELECT_MOD_FIRST: u32 = 90409;
+/// Status: another mod of the same group turned off (its name).
+pub const TURNED_OFF: u32 = 90410;
+/// Status: no optional mods chosen.
+pub const NO_MODS_CHOSEN: u32 = 90411;
+/// Status: saved, in effect.
+pub const SAVED_IN_EFFECT: u32 = 90412;
+/// Status: saved, in effect at the next start.
+pub const SAVED_NEXT_START: u32 = 90413;
+/// The departure point (longitude, latitude).
+pub const DEPARTURE: u32 = 90420;
+/// A patrol summary's grid objective (the grid).
+pub const PATROL_GRID: u32 = 90421;
+/// A saved career's patrol line (number, grid, month, year, ships, tons, renown).
+pub const CAREER_PATROL: u32 = 90422;
+/// A saved career's next patrol (grid, base).
+pub const NEXT_PATROL: u32 = 90423;
+/// The word before a boat's version in the boat header ("Type").
+pub const BOAT_TYPE: u32 = 90424;

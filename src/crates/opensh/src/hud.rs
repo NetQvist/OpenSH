@@ -9,15 +9,16 @@ use opensh_render::overlay::{GLYPH, OverlayCanvas};
 use opensh_sim::sensors::acoustic::ContactClass;
 use opensh_sim::{Snapshot, UnitKind};
 
-use crate::controls::{CONTROLS, FireControl, telegraph_name};
+use crate::controls::{FireControl, controls_list};
 use crate::crew_ui::{self, CrewButton, CrewScreen};
 use crate::periscope::{self, OpticGeometry, OpticMarks};
 use crate::recognition_ui;
 use crate::session::{MS_TO_KNOTS, MissionInfo, format_elapsed, format_utc};
 use crate::tdc_panel::{self, AttackUi, Button, PanelInput};
+use crate::text_ids as tx;
 use crate::view::{View, ViewMode};
 use opensh_gamesound::events::EventLog;
-use opensh_gamesound::messages::id;
+use opensh_gamesound::messages::{Messages, id, telegraph_id};
 
 const TEXT: [u8; 4] = [235, 235, 235, 255];
 const DIM: [u8; 4] = [160, 170, 180, 255];
@@ -66,43 +67,63 @@ fn range_text(metres: f64) -> String {
 
 /// The TDC line: lock, target data and the solution's gyro angle and run time. AOB as
 /// the dial shows it: degrees with S (starboard) or P (port).
-fn tdc_line(t: &opensh_sim::tdc::TdcView, snap: &Snapshot) -> String {
+fn tdc_line(t: &opensh_sim::tdc::TdcView, snap: &Snapshot, m: &Messages) -> String {
     let lock = t
         .tdc
         .lock
         .and_then(|id| snap.units.get(id.index()))
-        .map_or("no lock".to_string(), |u| format!("lock {}", u.name));
+        .map_or(m.text(tx::NO_LOCK).to_string(), |u| {
+            m.line(tx::LOCKED_ON, &[&u.name])
+        });
     let side = if t.aob >= 0.0 { "S" } else { "P" };
     let solution = match t.solution {
-        Some(s) => format!(
-            "gyro {:+.0}{}  run {:.0} s{}",
-            s.gyro.to_degrees(),
-            if s.gyro_ok { "" } else { " (limit!)" },
-            s.run_time,
-            if s.range_ok { "" } else { " (out of range!)" }
+        Some(s) => m.line(
+            tx::SOLUTION_LINE,
+            &[
+                &format!("{:+.0}", s.gyro.to_degrees()),
+                if s.gyro_ok {
+                    ""
+                } else {
+                    m.text(tx::GYRO_LIMIT_NOTE)
+                },
+                &format!("{:.0}", s.run_time),
+                if s.range_ok {
+                    ""
+                } else {
+                    m.text(tx::OUT_OF_RANGE_NOTE)
+                },
+            ],
         ),
-        None if t.torpedo_speed.is_none() => "tube not ready".into(),
-        None => "no solution".into(),
+        None if t.torpedo_speed.is_none() => m.text(tx::TUBE_NOT_READY).into(),
+        None => m.text(tx::NO_SOLUTION).into(),
     };
-    format!(
-        "TDC: {lock}  brg {:.0}  rng {}  AOB {:.0}{side}  spd {:.1} kn  {solution}",
-        deg(t.tdc.bearing),
-        range_text(t.tdc.range),
-        t.aob.abs().to_degrees(),
-        t.tdc.target_speed * MS_TO_KNOTS,
+    m.line(
+        tx::TDC_LINE,
+        &[
+            &lock,
+            &format!("{:.0}", deg(t.tdc.bearing)),
+            &range_text(t.tdc.range),
+            &format!("{:.0}{side}", t.aob.abs().to_degrees()),
+            &format!("{:.1}", t.tdc.target_speed * MS_TO_KNOTS),
+            &solution,
+        ],
     )
 }
 
 /// The status lines (one string per line; the first is the clock).
 pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
+    let m = h.log.messages();
     let mut lines = Vec::new();
     let seconds = h.snapshot.map_or(0.0, |s| s.tick.seconds());
     let compression = if h.paused {
-        "PAUSED".to_string()
+        m.text(tx::PAUSED).to_string()
     } else if (h.effective - f64::from(h.compression)).abs() > 0.1 * f64::from(h.compression)
         && h.effective > 0.0
     {
-        format!("x{} (running x{:.1})", h.compression, h.effective)
+        m.line(
+            tx::RUNNING,
+            &[&h.compression.to_string(), &format!("{:.1}", h.effective)],
+        )
     } else {
         format!("x{}", h.compression)
     };
@@ -112,7 +133,7 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
         format_elapsed(seconds)
     ));
     let Some(snap) = h.snapshot else {
-        lines.push("waiting for the simulation...".into());
+        lines.push(m.text(tx::WAITING).into());
         return lines;
     };
     match snap
@@ -126,37 +147,47 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
                 .map_or("-".to_string(), |c| format!("{:03.0}", deg(c)));
             let rudder = p.rudder.to_degrees();
             let rudder = if rudder.abs() < 0.5 {
-                "amidships".to_string()
+                m.text(tx::AMIDSHIPS).to_string()
             } else {
-                format!(
-                    "{:.0} {}",
-                    rudder.abs(),
-                    if rudder > 0.0 { "stbd" } else { "port" }
-                )
+                let side = if rudder > 0.0 {
+                    tx::STARBOARD
+                } else {
+                    tx::PORT
+                };
+                m.line(side, &[&format!("{:.0}", rudder.abs())])
             };
-            lines.push(format!(
-                "Speed {:.1} kn  Heading {:03.0}  Course {course}  Rudder {rudder}",
-                boat.speed * MS_TO_KNOTS,
-                deg(boat.heading)
+            lines.push(m.line(
+                tx::HELM_LINE,
+                &[
+                    &format!("{:.1}", boat.speed * MS_TO_KNOTS),
+                    &format!("{:03.0}", deg(boat.heading)),
+                    &course,
+                    &rudder,
+                ],
             ));
             lines.push(format!(
-                "Depth {:.1} m  Ordered {:.0} m  Telegraph: {}{}",
-                // `+ 0.0` turns −0.0 into 0.0.
-                p.keel_depth + 0.0,
-                p.ordered_depth,
-                telegraph_name(p.telegraph),
-                if boat.alive { "" } else { "  SINKING" }
+                "{}{}",
+                m.line(
+                    tx::DEPTH_LINE,
+                    &[
+                        // `+ 0.0` turns −0.0 into 0.0.
+                        &format!("{:.1}", p.keel_depth + 0.0),
+                        &format!("{:.0}", p.ordered_depth),
+                        m.text(telegraph_id(p.telegraph)),
+                    ],
+                ),
+                if boat.alive { "" } else { m.text(tx::SINKING) }
             ));
             let tubes = if p.tubes.is_empty() {
-                "none".to_string()
+                m.text(tx::NONE).to_string()
             } else {
                 p.tubes
                     .iter()
                     .map(|t| {
                         let state = match (&t.loaded, t.reload_seconds > 0.0) {
-                            (_, true) => format!("reload {:.0}s", t.reload_seconds),
-                            (Some(_), false) => "ready".to_string(),
-                            (None, false) => "empty".to_string(),
+                            (_, true) => m.line(tx::RELOAD, &[&format!("{:.0}", t.reload_seconds)]),
+                            (Some(_), false) => m.text(tx::READY).to_string(),
+                            (None, false) => m.text(tx::EMPTY).to_string(),
                         };
                         let mark = if t.index == h.fire.tube { ">" } else { " " };
                         format!("{mark}{}:{state}", t.index + 1)
@@ -166,17 +197,17 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
             };
             // In the optics the TDC panel shows the tubes and the TDC.
             if h.view.optic().is_none() {
-                lines.push(format!("Tubes {tubes}"));
-                lines.push(format!(
-                    "Torpedo: depth {:.0} m, speed setting {}, course = view bearing",
-                    h.fire.depth, h.fire.speed
+                lines.push(m.line(tx::TUBES, &[&tubes]));
+                lines.push(m.line(
+                    tx::TORPEDO_LINE,
+                    &[&format!("{:.0}", h.fire.depth), &h.fire.speed.to_string()],
                 ));
                 if let Some(t) = &p.tdc {
-                    lines.push(tdc_line(t, snap));
+                    lines.push(tdc_line(t, snap, m));
                 }
             }
         }
-        None => lines.push("no player boat".into()),
+        None => lines.push(m.text(tx::NO_PLAYER).into()),
     }
     let contacts: Vec<String> = snap
         .contacts
@@ -192,12 +223,11 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
         })
         .collect();
     lines.push(if contacts.is_empty() {
-        "Contacts: none".to_string()
+        m.text(tx::NO_CONTACTS).to_string()
     } else {
-        format!("Contacts: {}", contacts.join(" | "))
+        m.line(tx::CONTACTS, &[&contacts.join(" | ")])
     });
     if let Some(p) = snap.player.as_ref() {
-        let m = h.log.messages();
         if !p.sound_contacts.is_empty() {
             let sounds: Vec<String> = p
                 .sound_contacts
@@ -212,42 +242,52 @@ pub fn status_lines(h: &HudInput<'_>) -> Vec<String> {
                         "{class} {:03.0} {} {}",
                         deg(c.bearing),
                         m.range_class_word(c.range),
-                        if c.closing { "closing" } else { "opening" }
+                        m.text(if c.closing {
+                            id::CLOSING
+                        } else {
+                            id::MOVING_AWAY
+                        })
                     )
                 })
                 .collect();
-            lines.push(format!("Sound: {}", sounds.join(" | ")));
+            lines.push(m.line(tx::SOUND_CONTACTS, &[&sounds.join(" | ")]));
         }
-        if let Some(line) = electronics_line(p) {
+        if let Some(line) = electronics_line(p, m) {
             lines.push(line);
         }
         let crush = p
             .crush_depth
-            .map_or(String::new(), |c| format!("  crush {c:.0} m"));
+            .map_or(String::new(), |c| m.line(tx::CRUSH, &[&format!("{c:.0}")]));
         // The realism switch `NoNoiseMeter` hides the meter here too.
         let noise = if p.realism.no_noise_meter {
             String::new()
         } else {
-            format!("Noise {} {:.0}%", noise_meter(p.noise), p.noise * 100.0)
+            m.line(
+                tx::NOISE,
+                &[&noise_meter(p.noise), &format!("{:.0}%", p.noise * 100.0)],
+            )
         };
         lines.push(format!(
-            "{noise}{}  Battery {:.0}%{crush}",
+            "{noise}{}{}{crush}",
             if p.silent_running {
-                "  SILENT RUNNING"
+                m.text(tx::SILENT)
             } else {
                 ""
             },
-            p.battery * 100.0
+            m.line(tx::BATTERY, &[&format!("{:.0}%", p.battery * 100.0)])
         ));
     }
     let zoom = match h.view.mode {
         ViewMode::External | ViewMode::Free | ViewMode::Ship | ViewMode::Remote => String::new(),
         _ => format!(" {:.1}x", h.view.magnification()),
     };
-    lines.push(format!(
-        "View: {}{zoom}, bearing {:03.0}   F1 controls",
-        h.view.mode.name(),
-        deg(h.view_bearing)
+    lines.push(m.line(
+        tx::VIEW_LINE,
+        &[
+            m.text(h.view.mode.text_id()),
+            &zoom,
+            &format!("{:03.0}", deg(h.view_bearing)),
+        ],
     ));
     lines
 }
@@ -361,7 +401,7 @@ pub fn draw_with(
             blurred: periscope::view_blurred(h.view, snap),
             awash: periscope::awash_note(h.view, snap),
         };
-        periscope::draw_optic(&mut c, &g, optic, &marks);
+        periscope::draw_optic(&mut c, &g, optic, &marks, h.log.messages());
         (g, blind.is_some())
     });
     if let (Some(a), Some(snap), true) = (attack, h.snapshot, optic.is_some()) {
@@ -380,6 +420,7 @@ pub fn draw_with(
             let rect = ((width as i32 - bw) / 2, height as i32 - bh - 8, bw, bh);
             buttons.extend(recognition_ui::draw_book(
                 &mut c,
+                h.log.messages(),
                 &a.book,
                 a.notepad.ship,
                 rect,
@@ -403,7 +444,7 @@ pub fn draw_with(
         );
     }
     if help {
-        draw_help(&mut c, 2, height as i32);
+        draw_help(&mut c, h.log.messages(), 2, height as i32);
     }
     let mut image = c.image().clone();
     if let Some((g, blind)) = optic
@@ -418,10 +459,12 @@ pub fn draw_with(
     }
 }
 
-/// Draws the F1 controls list above `bottom` at up to `max_scale`.
-pub fn draw_help(c: &mut OverlayCanvas, max_scale: u32, bottom: i32) {
-    let cols_key = CONTROLS.iter().map(|(k, _)| k.len()).max().unwrap_or(0) + 3;
-    let cols_all = CONTROLS
+/// Draws the F1 controls list ([`crate::controls::controls_list`]) above `bottom` at up to
+/// `max_scale`.
+pub fn draw_help(c: &mut OverlayCanvas, m: &Messages, max_scale: u32, bottom: i32) {
+    let controls = controls_list(m);
+    let cols_key = controls.iter().map(|(k, _)| k.len()).max().unwrap_or(0) + 3;
+    let cols_all = controls
         .iter()
         .map(|(k, a)| {
             if k.is_empty() {
@@ -437,7 +480,7 @@ pub fn draw_help(c: &mut OverlayCanvas, max_scale: u32, bottom: i32) {
         let line = cell + 3 * s as i32;
         let pad = 6 * s as i32;
         let w = cols_all as i32 * cell + 2 * pad;
-        let h = (CONTROLS.len() as i32 + 2) * line + 2 * pad;
+        let h = (controls.len() as i32 + 2) * line + 2 * pad;
         (cell, line, pad, w, h)
     };
     let scale = (1..=max_scale.max(1))
@@ -452,9 +495,9 @@ pub fn draw_help(c: &mut OverlayCanvas, max_scale: u32, bottom: i32) {
     let y = ((bottom - h) / 2).max(0);
     c.fill_rect(x, y, w as u32, h as u32, [8, 12, 18, 225]);
     let mut ty = y + pad;
-    c.text(x + pad, ty, "Controls (F1 to close)", TITLE, scale);
+    c.text(x + pad, ty, m.text(tx::CONTROLS_TITLE), TITLE, scale);
     ty += line * 2;
-    for (key, action) in CONTROLS {
+    for (key, action) in &controls {
         if key.is_empty() {
             c.text(x + pad, ty, action, TITLE, scale);
         } else {
@@ -466,27 +509,28 @@ pub fn draw_help(c: &mut OverlayCanvas, max_scale: u32, bottom: i32) {
 }
 
 /// The radar, warning receiver and decoys in one line (boats with none: `None`).
-fn electronics_line(p: &opensh_sim::snapshot::PlayerView) -> Option<String> {
+fn electronics_line(p: &opensh_sim::snapshot::PlayerView, m: &Messages) -> Option<String> {
     use opensh_sim::sensors::warning::SignalTrend;
     let mut parts = Vec::new();
     if let Some(r) = &p.radar {
         let state = match (r.on, r.working) {
-            (false, _) => "off".to_string(),
-            (true, false) => "on (aerial under)".to_string(),
-            (true, true) => format!("{} contacts", r.contacts.len()),
+            (false, _) => m.text(tx::OFF).to_string(),
+            (true, false) => m.text(tx::AERIAL_UNDER).to_string(),
+            (true, true) => m.line(tx::N_CONTACTS, &[&r.contacts.len().to_string()]),
         };
-        parts.push(format!("Radar {}: {state}", r.name));
+        parts.push(m.line(tx::RADAR, &[&r.name, &state]));
     }
     if let Some(w) = &p.radar_warning {
         let heard = match (&w.heard, w.on, w.working) {
-            (_, false, _) => "off".to_string(),
-            (_, true, false) => "on (aerial under)".to_string(),
-            (None, true, true) => "quiet".to_string(),
+            (_, false, _) => m.text(tx::OFF).to_string(),
+            (_, true, false) => m.text(tx::AERIAL_UNDER).to_string(),
+            (None, true, true) => m.text(tx::QUIET).to_string(),
             (Some(h), true, true) => format!(
-                "RADAR SIGNALS{}",
+                "{}{}",
+                m.text(tx::RADAR_SIGNALS),
                 match h.trend {
-                    SignalTrend::Stronger => ", stronger",
-                    SignalTrend::Weaker => ", weaker",
+                    SignalTrend::Stronger => m.text(tx::STRONGER),
+                    SignalTrend::Weaker => m.text(tx::WEAKER),
                     SignalTrend::New | SignalTrend::Steady => "",
                 }
             ),
@@ -495,14 +539,14 @@ fn electronics_line(p: &opensh_sim::snapshot::PlayerView) -> Option<String> {
     }
     if let Some(d) = &p.decoys {
         parts.push(format!(
-            "Decoys {} left{}{}",
-            d.left,
+            "{}{}{}",
+            m.line(tx::DECOYS, &[&d.left.to_string()]),
             if d.active > 0 {
-                format!(", {} in the water", d.active)
+                m.line(tx::IN_THE_WATER, &[&d.active.to_string()])
             } else {
                 String::new()
             },
-            if d.ready { "" } else { " (not ready)" }
+            if d.ready { "" } else { m.text(tx::NOT_READY) }
         ));
     }
     (!parts.is_empty()).then(|| parts.join("  "))

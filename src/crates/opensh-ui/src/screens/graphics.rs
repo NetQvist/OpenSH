@@ -6,8 +6,8 @@
 //! HDR output and its paper white). Built on the
 //! options page like the controls page ([`super::controls`]): a copy of the saved careers
 //! list holds one row per setting ("label:  value"), copies of the page's buttons step the
-//! selected row's value (Previous, Next), restore the defaults and apply. The labels are
-//! English (the data has no strings for them). Apply emits `SettingsChanged`; the game
+//! selected row's value (Previous, Next), restore the defaults and apply. The labels and
+//! notes are OpenSH's own lines ([`super::own`]; the data has no strings for them). Apply emits `SettingsChanged`; the game
 //! applies everything at once, the MSAA count included.
 
 use opensh_formats::menu::ItemId;
@@ -16,7 +16,9 @@ use super::controls::{
     ListPage, OPEN_BUTTON_WIDTH, VISIBLE_ROWS, add_button_under_video, add_list_page,
 };
 use super::frontend::{strings, text_of};
+use super::own;
 use super::{Action, Nav, Screen, ScreenCtx};
+use crate::format::{Arg, format};
 use crate::settings::{
     AntiAliasing, FOV_MAX, FOV_MIN, FullScreenMode, GAMMA_RANGE, GraphicsOptions,
     PAPER_WHITE_RANGE, RENDER_SCALE_RANGE, Reflections, SHARPEN_MAX, ShadowQuality, UPSCALING,
@@ -157,50 +159,30 @@ impl Row {
         Row::PaperWhite,
     ];
 
-    fn label(self) -> &'static str {
-        match self {
-            Row::WindowMode => "Window mode",
-            Row::Resolution => "Resolution",
-            Row::VSync => "Vertical sync",
-            Row::FrameCap => "Frame rate limit",
-            Row::RenderScale => "Render scale",
-            Row::Gamma => "Brightness (gamma)",
-            Row::AntiAliasing => "Anti-aliasing",
-            Row::Anisotropy => "Texture filtering",
-            Row::Shadows => "Shadows",
-            Row::Reflections => "Sea reflections",
-            Row::Bloom => "Bloom",
-            Row::FieldOfView => "Field of view",
-            Row::Sharpen => "Sharpening",
-            Row::UiFilter => "Interface scaling",
-            Row::CrispText => "Crisp text",
-            Row::SurfaceDetail => "Surface detail",
-            Row::Upscaling => "Upscaling",
-            Row::MotionBlur => "Motion blur",
-            Row::Hdr => "HDR output",
-            Row::PaperWhite => "HDR paper white",
-        }
+    /// The row's label (OpenSH's own line).
+    fn label(self) -> u32 {
+        own::GRAPHICS_ROWS + self as u32
     }
 
-    /// A note on the status line when the row is selected.
-    fn note(self) -> &'static str {
+    /// A note on the status line when the row is selected (OpenSH's own line).
+    fn note(self) -> u32 {
         match self {
-            Row::Resolution => "Window size; in exclusive full screen the display mode",
-            Row::RenderScale => "Size of the 3D image; the interface stays sharp",
-            Row::AntiAliasing => "TAA: smoothest, slight softness; MSAA: geometry edges only",
-            Row::FrameCap => "Frames per second at most; Off: no limit",
-            Row::Upscaling => "Draws fewer pixels and rebuilds the picture over time",
-            Row::MotionBlur => "Blur along the motion of the camera and of objects",
-            Row::Hdr => "Brighter highlights on an HDR display (when it offers HDR)",
-            Row::PaperWhite => "Brightness of white and the interface in HDR (nits)",
-            Row::Anisotropy => "Sharper textures at grazing angles",
-            Row::FieldOfView => "Outside cameras (vertical); optics and rooms keep theirs",
-            Row::Sharpen => "Sharper 3D image (the interface is not sharpened)",
-            Row::UiFilter => "Smooth: as painted; Edges: cleaner lines; Pixels: blocky",
-            Row::CrispText => "Sharp letter edges on large screens",
-            Row::SurfaceDetail => "Relief from the textures close up (rivets, plates)",
-            Row::Reflections => "Ships and the coast mirrored in the sea; Low: half size",
-            _ => "Previous / Next change the value",
+            Row::Resolution
+            | Row::RenderScale
+            | Row::AntiAliasing
+            | Row::FrameCap
+            | Row::Upscaling
+            | Row::MotionBlur
+            | Row::Hdr
+            | Row::PaperWhite
+            | Row::Anisotropy
+            | Row::FieldOfView
+            | Row::Sharpen
+            | Row::UiFilter
+            | Row::CrispText
+            | Row::SurfaceDetail
+            | Row::Reflections => own::GRAPHICS_NOTES + self as u32,
+            _ => own::GRAPHICS_STEP,
         }
     }
 }
@@ -258,66 +240,76 @@ fn vsync(v: &VideoSettings) -> u8 {
     }
 }
 
-/// The text of a row's value.
-fn value_text(row: Row, v: &VideoSettings) -> String {
+/// The text of a row's value; `line` gives a menu line by id (OpenSH's own words; the
+/// anti-aliasing modes are named by their abbreviations).
+fn value_text(row: Row, v: &VideoSettings, line: &dyn Fn(u32) -> String) -> String {
     let g = &v.graphics;
-    let on = |b: bool| if b { "On" } else { "Off" }.to_string();
+    let n = |id: u32, n: &dyn std::fmt::Display| format(&line(id), &[Arg::from(&n.to_string())]);
+    let on = |b: bool| line(if b { own::ON } else { own::OFF });
+    let level = |name: &str| match name {
+        "Low" => line(own::LOW),
+        "Medium" => line(own::MEDIUM),
+        "High" => line(own::HIGH),
+        _ => line(own::OFF),
+    };
     match row {
-        Row::WindowMode => match window_mode(v) {
-            WindowMode::Windowed => "Windowed",
-            WindowMode::Borderless => "Borderless full screen",
-            WindowMode::Exclusive => "Exclusive full screen",
-        }
-        .into(),
+        Row::WindowMode => line(match window_mode(v) {
+            WindowMode::Windowed => own::WINDOWED,
+            WindowMode::Borderless => own::BORDERLESS,
+            WindowMode::Exclusive => own::EXCLUSIVE,
+        }),
         Row::Resolution => match v.resolution {
             Some((w, h)) => format!("{w} x {h}"),
-            None => "Window size".into(),
+            None => line(own::WINDOW_SIZE),
         },
-        Row::VSync => ["Off", "On", "Adaptive"][vsync(v) as usize].into(),
+        Row::VSync => line([own::OFF, own::ON, own::ADAPTIVE][vsync(v) as usize]),
         Row::FrameCap => match g.frame_cap {
-            0 => "Off".into(),
-            n if frame_caps().contains(&n) => format!("{n} fps"),
-            n => format!("{n} fps (custom)"),
+            0 => line(own::OFF),
+            c if frame_caps().contains(&c) => n(own::FPS, &c),
+            c => n(own::FPS_CUSTOM, &c),
         },
         Row::RenderScale => format!("{} %", g.render_scale),
         Row::Gamma => format!("{:.2}", g.gamma),
         Row::AntiAliasing => match g.anti_aliasing {
-            AntiAliasing::Off => "Off".into(),
+            AntiAliasing::Off => line(own::OFF),
             AntiAliasing::Fxaa => "FXAA".into(),
             AntiAliasing::Taa => "TAA".into(),
             a => format!("MSAA {}x", a.samples()),
         },
         Row::Anisotropy => match g.anisotropy {
-            1 => "Trilinear (off)".into(),
-            n => format!("Anisotropic {n}x"),
+            1 => line(own::TRILINEAR),
+            a => n(own::ANISOTROPIC, &a),
         },
-        Row::Shadows => g.shadows.key().into(),
-        Row::Reflections => crate::settings::reflections_key(g.reflections).into(),
+        Row::Shadows => level(g.shadows.key()),
+        Row::Reflections => level(crate::settings::reflections_key(g.reflections)),
         Row::Bloom => on(g.bloom),
-        Row::FieldOfView => format!("{} degrees", g.fov),
+        Row::FieldOfView => n(own::DEGREES, &g.fov),
         Row::Sharpen => match g.sharpen {
-            0 => "Off".into(),
-            n => format!("{n} %"),
+            0 => line(own::OFF),
+            p => format!("{p} %"),
         },
-        Row::UiFilter => match g.ui_filter {
-            UiFilter::Smooth => "Smooth",
-            UiFilter::Edges => "Edges",
-            UiFilter::Pixels => "Pixels",
-        }
-        .into(),
+        Row::UiFilter => line(match g.ui_filter {
+            UiFilter::Smooth => own::SMOOTH,
+            UiFilter::Edges => own::EDGES,
+            UiFilter::Pixels => own::PIXELS,
+        }),
         Row::CrispText => on(g.crisp_text),
         Row::SurfaceDetail => on(g.surface_detail),
         Row::Upscaling => match g.upscaling {
-            Upscaling::Off => "Off".into(),
+            Upscaling::Off => line(own::OFF),
             u => format!(
                 "{} ({} %)",
-                crate::settings::upscaling_key(u),
+                line(match u {
+                    Upscaling::Quality => own::QUALITY,
+                    Upscaling::Balanced => own::BALANCED,
+                    _ => own::PERFORMANCE,
+                }),
                 (100.0 / u.ratio()).round()
             ),
         },
         Row::MotionBlur => on(g.motion_blur),
         Row::Hdr => on(g.hdr),
-        Row::PaperWhite => format!("{} nits", g.paper_white),
+        Row::PaperWhite => n(own::NITS, &g.paper_white),
     }
 }
 
@@ -458,20 +450,25 @@ impl Graphics {
     fn refresh(&self, cx: &mut ScreenCtx<'_>) {
         let rows = Row::ALL
             .iter()
-            .map(|&r| format!("{}:  {}", r.label(), value_text(r, &self.edit)))
+            .map(|&r| {
+                let value = value_text(r, &self.edit, &|id| cx.string(id));
+                format!("{}:  {value}", cx.string(r.label()))
+            })
             .collect();
         let list = ItemId(ids::LIST);
         cx.state.set_rows(list, rows);
         cx.state.select_row(list, self.selected, VISIBLE_ROWS);
     }
 
-    fn status(cx: &mut ScreenCtx<'_>, text: &str) {
+    /// Shows menu line `id` on the status line.
+    fn status(cx: &mut ScreenCtx<'_>, id: u32) {
+        let text = cx.string(id);
         cx.state.set_text(ItemId(ids::STATUS), text);
     }
 
     fn step(&mut self, cx: &mut ScreenCtx<'_>, dir: i32) {
         let Some(row) = self.selected.and_then(|i| Row::ALL.get(i)) else {
-            Self::status(cx, "Select a setting first");
+            Self::status(cx, own::SELECT_SETTING_FIRST);
             return;
         };
         self.edit = step_row(*row, &self.edit, dir, &cx.data.display);
@@ -502,17 +499,18 @@ impl Screen for Graphics {
                 ],
             },
         );
-        super::controls::enter_list_page(cx, &ids::PAGE, "GRAPHICS");
+        let title = cx.string(own::GRAPHICS_TITLE);
+        super::controls::enter_list_page(cx, &ids::PAGE, &title);
         for (id, label) in [
-            (ids::PREV, "< Previous"),
-            (ids::NEXT, "Next >"),
-            (ids::DEFAULTS, "Defaults"),
+            (ids::PREV, format!("< {}", cx.string(strings::PREVIOUS))),
+            (ids::NEXT, format!("{} >", cx.string(strings::NEXT))),
+            (ids::DEFAULTS, cx.string(own::DEFAULTS)),
         ] {
             cx.state.set_text(ItemId(id), label);
         }
         self.edit = cx.data.settings.video.clone();
         self.refresh(cx);
-        Self::status(cx, "Select a setting, then Previous / Next");
+        Self::status(cx, own::SELECT_SETTING);
     }
 
     fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
@@ -531,7 +529,7 @@ impl Screen for Graphics {
                 self.edit.vsync = false;
                 self.edit.resolution = None;
                 self.refresh(cx);
-                Self::status(cx, "OpenSH's defaults (Apply to keep them)");
+                Self::status(cx, own::GRAPHICS_DEFAULTS);
             }
             UiEvent::Clicked(id)
                 if id.0 == ids::APPLY || text_of(cx, id) == Some(strings::APPLY) =>
@@ -541,9 +539,9 @@ impl Screen for Graphics {
                 Self::status(
                     cx,
                     if self.edit.graphics.hdr && !cx.data.display.hdr {
-                        "Applied; this display offers no HDR output"
+                        own::APPLIED_NO_HDR
                     } else {
-                        "Applied"
+                        own::APPLIED
                     },
                 );
             }

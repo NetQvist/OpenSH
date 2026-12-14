@@ -5,4 +5,5 @@
 
 mod real_mod_options;
 mod real_profile;
+mod real_ship_spray;
 mod real_sprites;

@@ -982,8 +982,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let rebuild = !((sea_wind - w.sea_built.0).abs() < SEA_STEP
         && signed_angle(w.sea_built.1, sea_heading).abs() < SEA_HEADING_STEP);
     let sea_state = rebuild.then(|| {
-        w.sea_built = (sea_wind, sea_heading);
-        w.sea_state()
+        w.sea_built = (sea_step(w.sea_built.0, sea_wind), sea_heading);
+        sea::sea_state(&Levels {
+            wind_speed: w.sea_built.0,
+            wind_heading_deg: sea_heading,
+            ..Levels::default()
+        })
     });
     // Write only what moved, so a fixed weather never overrides a caller's values.
     if applied.0.is_nan() || (visibility - applied.0).abs() > 1e-6 * applied.0.abs() {
@@ -1000,6 +1004,22 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         state.sea = sea::Sea::new(sea_state, seed, state.sea.config());
     }
     state.sensors.radar.clutter = clutter;
+}
+
+/// The sea wind (m/s) to build the simulation's sea for, from the `built` one and the
+/// weather's `now`: one [`SEA_STEP`] towards `now` once it has moved that far, so a
+/// growing or calming sea changes in even steps whatever the update interval; `now` itself
+/// after a jump of two steps or more (a restart, a hold, a forced change, a load) or with
+/// nothing built yet.
+fn sea_step(built: f64, now: f64) -> f64 {
+    let moved = now - built;
+    if !built.is_finite() || moved.abs() >= 2.0 * SEA_STEP {
+        now
+    } else if moved.abs() >= SEA_STEP {
+        built + SEA_STEP.copysign(moved)
+    } else {
+        built
+    }
 }
 
 /// Wind (m/s) from which radar sees sea clutter, and the wind of full clutter. *Guesses*

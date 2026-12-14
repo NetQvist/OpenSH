@@ -32,20 +32,7 @@ impl Report {
     fn order_text(&self, m: &Messages) -> String {
         let bearing = |b: u32| format!("{:03}", b % 360);
         match *self {
-            Self::Telegraph(t) => m
-                .text(match t {
-                    EngineOrder::Stop => id::ALL_STOP,
-                    EngineOrder::Slow => id::ALL_STOP + 1,
-                    EngineOrder::OneThird => id::ALL_STOP + 2,
-                    EngineOrder::Standard => id::ALL_STOP + 3,
-                    EngineOrder::Full => id::ALL_STOP + 4,
-                    EngineOrder::Flank => id::ALL_STOP + 5,
-                    EngineOrder::SlowAstern => id::BACK_SLOW,
-                    EngineOrder::HalfAstern => id::BACK_SLOW + 1,
-                    EngineOrder::FullAstern => id::BACK_SLOW + 2,
-                    EngineOrder::EmergencyAstern => id::BACK_SLOW + 3,
-                })
-                .into(),
+            Self::Telegraph(t) => m.text(telegraph_id(t)).into(),
             Self::SetSpeed(kn) => m.line(text::SET_SPEED, &[&kn.to_string()]),
             Self::CrashDive => m.text(id::CRASH_DIVE).into(),
             Self::BlowBallast => m.text(id::BLOW_BALLAST).into(),

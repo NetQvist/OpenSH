@@ -837,6 +837,13 @@ fn wash_groups(
 }
 
 /// Waterline half breadth `x` metres behind the stem (as the ocean shader's side wash).
+/// How far (m) the stem's spray starts ahead of the hull's centre: its class's bow spray
+/// generators ([`super::BowSpray::forward`], at most half the length), else half the length.
+fn stem_ahead(w: &OwnedWake) -> f32 {
+    let half = 0.5 * w.length;
+    w.bow_spray.map_or(half, |b| b.forward.clamp(0.0, half))
+}
+
 fn half_breadth(w: &OwnedWake, x: f32) -> f32 {
     let l = w.length;
     0.5 * w.beam
@@ -875,7 +882,8 @@ fn hull_wash(
     let l = w.length;
     let fwd = heading_forward(w.heading);
     let side = Vec2::new(-fwd.y, fwd.x);
-    let bow = Vec2::new(w.position.x, w.position.z) + fwd * (0.5 * l);
+    let stem = stem_ahead(w);
+    let bow = Vec2::new(w.position.x, w.position.z) + fwd * stem;
     let height = (1.2 * v * v / (2.0 * G)).min(0.5 * w.beam).min(4.0);
     let seed = hash_triple(w.length.to_bits(), w.beam.to_bits(), index);
     let at = |x: f32, y: f32| bow - fwd * x + side * y;
@@ -896,7 +904,7 @@ fn hull_wash(
         let size = (0.25 + 0.18 * height) * (0.7 + 0.6 * r(4)) * (1.0 + a);
         // Its front edge at the stem at the earliest.
         let x = v * a + 0.03 * l * r(2) + 0.5 * size;
-        let off = half_breadth(w, x) + 0.3 + (0.5 + 1.5 * r(3)) * a * up;
+        let off = half_breadth(w, x + 0.5 * l - stem) + 0.3 + (0.5 + 1.5 * r(3)) * a * up;
         let xz = at(x, sign * off);
         let mut p = Particle::new(
             Vec3::new(xz.x, surface(xz.x, xz.y) + y.max(0.0), xz.y),
@@ -918,9 +926,15 @@ fn hull_wash(
     bow_bursts(w, seed, time, rate, strength, surface, track, &mut emit);
 }
 
-/// Seconds a bow burst's droplets live at most (the data's bow spray generators: `Life`
-/// 1.5–2 s); most fall back to the sea sooner.
+/// Seconds a bow burst's droplets live at most for a hull without bow spray generators in
+/// its data (theirs: [`super::BowSpray::life`], 0.75–4 s; 2 s for the boats, the battleships and
+/// the small merchants, 1 s for the destroyers, escorts and light cruisers); most fall back
+/// to the sea sooner.
 const BURST_LIFE: f32 = 2.0;
+/// Particles a second the bow generators throw for which a burst emits 500 a second at
+/// full density: the Type VII's pair (500 each), on which the bursts' look was fitted. A
+/// hull's data scales its bursts' rate by its own over this.
+const BURST_RATE_REF: f32 = 1000.0;
 /// Rise of the sea at the stem above the hull's mean waterline (m) at which the bow
 /// starts throwing spray, and where the burst is full. *Guess*, fitted to the observer's
 /// screenshots (2026-12-13): bursts as the bow meets a crest in a light to moderate sea.
@@ -1015,7 +1029,11 @@ fn bow_bursts(
     let fwd = heading_forward(w.heading);
     let side = Vec2::new(-fwd.y, fwd.x);
     let centre = Vec2::new(w.position.x, w.position.z);
-    let bow = centre + fwd * (0.5 * l);
+    let bow = centre + fwd * stem_ahead(w);
+    let life = w.bow_spray.map_or(BURST_LIFE, |b| b.life);
+    let rate = rate
+        * w.bow_spray
+            .map_or(1.0, |b| (b.rate / BURST_RATE_REF).clamp(0.1, 4.0));
     // The hull's mean waterline: the sea along its middle half.
     let mean = [-0.25f32, 0.0, 0.25]
         .iter()
@@ -1027,7 +1045,7 @@ fn bow_bursts(
         / 3.0;
     // The faster the hull, the harder it meets the crest.
     let drive = smoothstep(2.0, 7.0, v) * strength;
-    let (interval, count) = (0.002 / rate, (BURST_LIFE * rate / 0.002).ceil() as u32 + 1);
+    let (interval, count) = (0.002 / rate, (life * rate / 0.002).ceil() as u32 + 1);
     let width = w.beam.min(9.0);
     let scale = (width / 6.0).clamp(0.6, 1.5);
     // The sea along the stem's track, from the slope's base ahead of the stem to behind
@@ -1036,10 +1054,10 @@ fn bow_bursts(
         surface,
         bow,
         fwd,
-        (-SLOPE_BASE, v * BURST_LIFE + SLOPE_BASE),
+        (-SLOPE_BASE, v * life + SLOPE_BASE),
         TRACK_STEP,
     );
-    for (k, a) in emitted(time, interval, BURST_LIFE, count) {
+    for (k, a) in emitted(time, interval, life, count) {
         let r = |j| rand3(seed ^ 0x6275_7273, k, j);
         // Where the stem was when this particle was thrown.
         let thrown = bow - fwd * (v * a);
@@ -1053,7 +1071,7 @@ fn bow_bursts(
             continue;
         }
         let kind = r(6);
-        let t = a / BURST_LIFE;
+        let t = a / life;
         if kind < BURST_VEIL {
             // A thin veil of mist, gone within a second.
             if a > 0.9 {
@@ -1173,6 +1191,7 @@ mod tests {
             length: 70.0,
             kind: WakeKind::Hull,
             hull_strip: None,
+            bow_spray: None,
             trail: Vec::new(),
         }
     }
@@ -1736,6 +1755,7 @@ mod tests {
                 strip,
             },
             hull_strip: None,
+            bow_spray: None,
             trail: (1..=40)
                 .map(|k| TrailPoint {
                     position: Vec2::new(0.0, -800.0 + 20.0 * k as f32),
@@ -1833,6 +1853,87 @@ mod tests {
             (1.0 - d / 15.0).max(0.0)
         };
         assert!(bursts(&behind).len() < ps.len() / 10);
+    }
+
+    #[test]
+    fn a_class_bow_generators_set_its_bursts() {
+        // A destroyer at 30 kn driving up a long slope of the sea (rising 0.08 m a metre
+        // ahead, over the hull's middle): the stem slams all along its track.
+        let plain = OwnedWake {
+            beam: 11.0,
+            length: 114.0,
+            ..hull(15.0)
+        };
+        let fwd = heading_forward(plain.heading);
+        let centre = Vec2::new(plain.position.x, plain.position.z);
+        let ramp = move |x: f32, z: f32| 0.08 * (Vec2::new(x, z) - centre).dot(fwd).max(0.0);
+        let bursts = |w: &OwnedWake| {
+            let crest = ramp;
+            let (mut ps, mut keys) = (Vec::new(), Vec::new());
+            let mut track = SeaTrack::default();
+            hull_wash(
+                w,
+                0,
+                100.0,
+                1.0,
+                &crest,
+                &mut ps,
+                &mut track,
+                Some(&mut keys),
+            );
+            keys.iter()
+                .zip(ps)
+                .filter(|(k, _)| **k >> 32 == 6)
+                .map(|(_, p)| p)
+                .collect::<Vec<Particle>>()
+        };
+        let with = |forward, life, rate| OwnedWake {
+            bow_spray: Some(super::super::BowSpray {
+                forward,
+                life,
+                rate,
+            }),
+            ..plain.clone()
+        };
+        // Data equal to the defaults (the stem at half the length, 2 s, the reference
+        // rate): the same burst.
+        let look = |ps: Vec<Particle>| {
+            ps.iter()
+                .map(|p| (p.pos, p.size, p.opacity, p.streak))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            look(bursts(&with(57.0, BURST_LIFE, BURST_RATE_REF))),
+            look(bursts(&plain))
+        );
+        // How far ahead of the hull's centre the burst's foremost and hindmost particles lie.
+        let along = |ps: &[Particle], w: &OwnedWake| {
+            let at = Vec2::new(w.position.x, w.position.z);
+            ps.iter()
+                .map(|p| (Vec2::new(p.pos.x, p.pos.z) - at).dot(fwd))
+                .fold((f32::MIN, f32::MAX), |(hi, lo), d| (hi.max(d), lo.min(d)))
+        };
+        let ahead = |ps: &[Particle], w: &OwnedWake| along(ps, w).0;
+        let behind = |ps: &[Particle], w: &OwnedWake| along(ps, w).1;
+        // The stock destroyers' bow generators: 2.7 m inside the stem, 1 s, two of 1000 a
+        // second. The burst starts there and is gone within the second: the particles left
+        // behind the stem by the hull's run lie within about 15 m of it, against about 19 m
+        // in 2 s (most fall back to the sea within 1.5 s).
+        let destroyer = with(54.3, 1.0, 2000.0);
+        let (old, new) = (bursts(&plain), bursts(&destroyer));
+        assert!(!old.is_empty() && !new.is_empty());
+        assert!(ahead(&new, &destroyer) < ahead(&old, &plain) - 1.0);
+        let (trail_new, trail_old) = (54.3 - behind(&new, &destroyer), 57.0 - behind(&old, &plain));
+        assert!(trail_new < 17.0, "{trail_new}");
+        assert!(trail_old > trail_new + 2.0, "{trail_old} {trail_new}");
+        // A merchant's slow, sparse bow spray (250 a second): far fewer particles.
+        let sparse = bursts(&with(57.0, BURST_LIFE, 250.0));
+        assert!(
+            sparse.len() * 3 < old.len(),
+            "{} {}",
+            sparse.len(),
+            old.len()
+        );
     }
 
     #[test]

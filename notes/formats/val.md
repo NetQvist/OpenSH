@@ -240,6 +240,43 @@ of `foam01` 0.62, standard deviation 0.23.
 | `DirtTileFactor` | f32 | 0..1 |
 | `DirtRotationAngle` | f32 | 0..65 |
 
+## Spray generators
+
+Read from the bytes of every ship and boat `.val` (`data/Sea`, `data/Submarine`) with its
+same-name `.dat` in all three sets (2026-12-14): each `FastParticleGenerator` targets a node of
+the `.dat` (named `…_siajB`, `…_siajF`, `…_siajF2`, and for boats `…_siajF01`, `…_siajF01_02`,
+`…_siajF02`); its place is the node's rest transform through its parents, lifted to the
+waterline as the model is. Stock 49 surface classes (47 with three generators, 2 with four),
+OAE 181, GWX 170 (two to four each); every class has the same layout (Confirmed over the three
+sets):
+
+- *Stern* (`siajB`): one generator on the centre line a few metres inside the stern, on the
+  waterline; `twirl_soft` particles (`Materials.dat`, tinted blue-green), `Life` 1–2 s, rates
+  500–600, `SpeedDirection` straight up or none: low churned water behind the screws.
+- *Bow* (`siajF` and `siajF2`, the boats' `siajF01…`): two or three generators on one point at
+  the stem, on the centre line (within 0.4 m; one OAE/GWX liner 3.7 m off it, a carrier
+  1–1.4 m), at the waterline (within 0.6 m on most; a few hulls 1–3 m below), 0–4 m aft of the
+  hull geometry's foremost point (median 1.3–1.9 m), 6–11 m on the battleships' and carriers'
+  raked stems: the stem at the waterline. Two OAE models put theirs about 30 m ahead of their
+  geometry (OpenSH clamps the bow to half the hull's length). The pair throws to port and to
+  starboard (`SpeedDirection` mirrored in x); the boats add one with no direction (foam at
+  the stem), the motor torpedo boats one thrown up the middle.
+- Particle types by `Material`: warships' bow `splash_vert01` (thrown up and out,
+  `SpeedDirection` (±0.8, 0.55–0.6), rate 1000 each, size 0.2–0.4 m); merchants' and small
+  craft's bow `splash_vert` (thrown flat, (±0.98…1, 0–0.2), rate 250–500, 0.3–0.4 m); the
+  boats' bow `bubble01_alpha` (thrown flat, rate 500, and the foam one at 2000).
+- Bow `Life` (the longest of the thrown ones; stock / OAE / GWX classes): 1 s destroyers,
+  escorts, corvettes, light cruisers (20 / 30 / 47); 1.5 s motor torpedo boats; 2 s the
+  boats, battleships, carriers, heavy cruisers and small merchants (13 / 67 / 67); 3 s and
+  4 s the larger merchants (14 / 80 / 46); 0.75 s one GWX class. `LifeScale` is 1 in every
+  one read.
+
+Rule (OpenSH, `opensh_app::ship_spray::bow_spray`): the bow's generators are the foremost
+one (least distance to the bow) when it lies ahead of the model's origin, with every
+generator within 0.5 m of it; their spray is that of those that throw (a non-zero
+`SpeedDirection`). It picks the `siajF` group in every class of the three sets; the only
+others it meets are two OAE/GWX dock models whose generators sit on a small boat inside.
+
 ## Stock vs OAE vs GWX
 
 Mods add classes (OAE 18, e.g. `WaterInteraction`, camera classes `CameraParams`, `CamUserData`, `FreeMove`) and some mod `.val` files contain extra nodes (type 4; OAE 55 / GWX 101 files), materials with small embedded textures (types 2/3, e.g. 32x32) and names. Targets not in the same-name `.dat`: OAE 72, GWX 113 files. One OAE body has a non-matching class header.
@@ -247,4 +284,6 @@ Mods add classes (OAE 18, e.g. `WaterInteraction`, camera classes `CameraParams`
 ## Open questions
 
 - Exact use of the speed/height windows (`FastGenSpeedControl`, `FastGenHeightControl`).
+  Bow generators' speed windows: warships 0.25 → 1, merchants 0.15 → 0.4 (shares of flank
+  speed, Likely); height windows about −0.3…−1.1 → 0.55…1.
 - How `BitmapParticles[].Name` relates to the `Material` link and texture files.

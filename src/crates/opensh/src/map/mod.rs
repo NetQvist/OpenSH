@@ -82,11 +82,11 @@ pub enum MapScreen {
 }
 
 impl MapScreen {
-    /// Title as the original's screen label (`notes/observed/ui/hud.md`).
-    pub fn title(self) -> &'static str {
+    /// Title as the original's screen label (`notes/observed/ui/hud.md`): the data's line.
+    pub fn title_id(self) -> u32 {
         match self {
-            MapScreen::Navigation => "NAVIGATION MAP",
-            MapScreen::Attack => "ATTACK MAP",
+            MapScreen::Navigation => crate::text_ids::NAVIGATION_MAP,
+            MapScreen::Attack => crate::text_ids::ATTACK_MAP,
         }
     }
 }

@@ -62,17 +62,22 @@ pub fn load(path: Option<&Path>, model: &RealismModel) -> Settings {
     load_over(path, defaults(model))
 }
 
-/// [`load`] with the data set's defaults: the profile's `[LANGUAGES] DefaultVoice` (OAE:
-/// German, the pack's only speech) when the file names no speech language, and the data's
-/// keyboard language (`keyboard`, `crate::keymap::data_language`) when it names none.
+/// [`load`] with the data set's defaults for what the file does not name: the data's text
+/// language (`opensh_assets::language::data_text_language`), the profile's `[LANGUAGES]
+/// DefaultVoice` (OAE: German, the pack's only speech), else the data's speech language,
+/// and the data's keyboard language (`crate::keymap::data_language`).
 pub fn load_for(
     path: Option<&Path>,
     model: &RealismModel,
     profile: &opensh_app::profile::ProfileSettings,
-    keyboard: Option<&str>,
+    vfs: &opensh_vfs::Vfs,
 ) -> Settings {
     let mut defaults = defaults(model);
-    if let Some(k) = keyboard {
+    defaults.languages.text = opensh_assets::language::data_text_language(vfs).into();
+    if let Some(v) = opensh_assets::language::data_voice_language(vfs) {
+        defaults.languages.voice = v.into();
+    }
+    if let Some(k) = crate::keymap::data_language(vfs) {
         defaults.languages.keyboard = k.to_string();
     }
     if let Some(v) = profile.get("LANGUAGES", "DefaultVoice") {
@@ -82,6 +87,14 @@ pub fn load_for(
         }
     }
     load_over(path, defaults)
+}
+
+/// The text language of a run without the front end (headless): the settings file's
+/// (`--config`), else the data's (`opensh_assets::language::data_text_language`).
+pub fn text_language(path: Option<&Path>, vfs: &opensh_vfs::Vfs) -> String {
+    let mut defaults = defaults(&crate::menu::realism_model(vfs));
+    defaults.languages.text = opensh_assets::language::data_text_language(vfs).into();
+    load_over(path, defaults).languages.text
 }
 
 fn load_over(path: Option<&Path>, defaults: Settings) -> Settings {
@@ -624,19 +637,26 @@ mod tests {
         let file = dir.join(FILE_NAME);
         let oae = ProfileSettings::built_in(ProfileId::Oae);
         let stock = ProfileSettings::built_in(ProfileId::Stock);
+        let no_data = opensh_vfs::Vfs::default();
         // No file: the set's default (OAE has German speech only).
         assert_eq!(
-            load_for(Some(&file), &model, &oae, None).languages.voice,
+            load_for(Some(&file), &model, &oae, &no_data)
+                .languages
+                .voice,
             "de"
         );
         assert_eq!(
-            load_for(Some(&file), &model, &stock, None).languages.voice,
+            load_for(Some(&file), &model, &stock, &no_data)
+                .languages
+                .voice,
             "en"
         );
         // The user's choice wins.
         std::fs::write(&file, "[Languages]\nVoice=en\n").unwrap();
         assert_eq!(
-            load_for(Some(&file), &model, &oae, None).languages.voice,
+            load_for(Some(&file), &model, &oae, &no_data)
+                .languages
+                .voice,
             "en"
         );
         std::fs::remove_dir_all(&dir).unwrap();

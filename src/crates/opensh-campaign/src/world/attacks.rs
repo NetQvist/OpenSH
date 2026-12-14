@@ -87,16 +87,19 @@ pub struct BoatAttack {
 }
 
 impl BoatAttack {
-    /// The radio line (ours: the data has no line for another boat's success).
-    pub fn text(&self) -> String {
+    /// The radio line (OpenSH's own, [`super::text_ids::OWN_BOAT_ATTACK`]: the data has no
+    /// line for another boat's success).
+    pub fn text(&self, texts: &super::WorldTexts) -> String {
         let tons: f64 = self.ships.iter().map(|s| s.tonnage).sum();
-        format!(
-            "{}: Convoy attacked in grid {}. {} ship{} sunk, {:.0} tons.",
-            self.boat,
-            self.grid,
-            self.ships.len(),
-            if self.ships.len() == 1 { "" } else { "s" },
-            tons
+        let id = super::text_ids::OWN_BOAT_ATTACK + u32::from(self.ships.len() != 1);
+        super::fill(
+            &texts.text(id),
+            &[
+                self.boat.clone(),
+                self.grid.clone(),
+                self.ships.len().to_string(),
+                format!("{tons:.0}"),
+            ],
         )
     }
 }
@@ -377,7 +380,11 @@ mod tests {
         assert_eq!(got.len(), 1, "{got:?}");
         let sunk = got[0].ships.len();
         assert!((1..=2).contains(&sunk));
-        assert!(got[0].text().contains("tons"));
+        assert!(
+            got[0]
+                .text(&super::super::WorldTexts::default())
+                .contains("tons")
+        );
         // Not again the same night; the convoy comes into the bubble without them.
         assert!(
             a.scan(

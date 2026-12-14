@@ -266,6 +266,7 @@ impl SeaEffects {
                 length: hull.length,
                 kind: WakeKind::Hull,
                 hull_strip: None,
+                bow_spray: None,
                 trail: &[],
             });
         }
@@ -384,6 +385,8 @@ pub struct SeaView {
     pub wake_foam: Option<Vec<opensh_render::scene::TextureData>>,
     /// The data's wake strip of the model (`None`: the renderer's size rule).
     pub wake_strip: Option<opensh_render::HullStrip>,
+    /// The data's bow spray generators of the model (`None`: the renderer's defaults).
+    pub bow_spray: Option<opensh_app::ship_spray::BowSpray>,
     /// Surfacing or diving (`--surfacing`, `--diving`).
     pub transit: Option<Transit>,
     /// The sea deforms round the hull (`--no-hull-water` clears it).
@@ -422,6 +425,7 @@ impl SeaView {
             sprites_applied: false,
             wake_foam: None,
             wake_strip: None,
+            bow_spray: None,
             transit: None,
             hull_water: true,
             hull_water_set: false,
@@ -517,6 +521,11 @@ impl SeaView {
         // The hull's wake takes the data's strip.
         for w in fx.wakes.iter_mut().filter(|w| w.kind == WakeKind::Hull) {
             w.hull_strip = self.wake_strip;
+            w.bow_spray = self.bow_spray.map(|b| opensh_render::BowSpray {
+                forward: b.forward_of(self.hull.centre),
+                life: b.life,
+                rate: b.rate,
+            });
         }
         if let Some(s) = self.screws.filter(|s| s.depth > 0.5) {
             // A submerged boat leaves no bow wave.

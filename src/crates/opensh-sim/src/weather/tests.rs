@@ -155,7 +155,7 @@ fn fixed_weather_never_changes_nor_overrides() {
 }
 
 #[test]
-fn the_sea_follows_the_wind_in_small_steps() {
+fn the_sea_follows_the_wind_in_whole_steps() {
     let mut w = DynamicWeather::new(levels(0, 0, 0, 3.0), WeatherRules::default());
     w.force(Tick(0), levels(0, 2, 1, 14.0));
     let mut s = state(5, w);
@@ -166,7 +166,11 @@ fn the_sea_follows_the_wind_in_small_steps() {
         events_seen += events.len();
         let now = s.sea.sea_state().unwrap().wind.speed;
         assert!(now >= last - 1e-12, "the sea only grows here");
-        assert!(now - last <= SEA_STEP + 0.01, "{last} -> {now}");
+        let step = now - last;
+        assert!(
+            step == 0.0 || (step - SEA_STEP).abs() < 1e-9,
+            "{last} -> {now}"
+        );
         if now != last {
             rebuilds += 1;
         }

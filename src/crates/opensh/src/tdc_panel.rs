@@ -10,6 +10,7 @@
 //!   angle, run time and a valid flag, salvo and spread, LOCK and FIRE; it returns the
 //!   clickable [`Button`]s. A plain readable stand-in for the art-styled panel of ADR 0008.
 
+use crate::text_ids as tx;
 use std::f64::consts::PI;
 
 use opensh_sim::snapshot::PlayerView;
@@ -482,7 +483,7 @@ impl AttackUi {
                         out.locked = Some(c.target);
                         self.target = Some(c.target);
                     }
-                    None => out.message = Some("No target in the crosshair".into()),
+                    None => out.message = Some(self.messages.text(tx::NO_TARGET_SELECTED).into()),
                 }
             }
             AttackAction::Lock => {}
@@ -515,15 +516,16 @@ impl AttackUi {
                     None => self.perfect_masthead_angle(snap, ctx.view_bearing),
                 };
                 let note = &mut self.notepad;
+                let m = &self.messages;
                 out.message = Some(match (note.mast, alpha) {
-                    (None, _) => "Identify the target first (recognition manual)".into(),
-                    (_, None) => "No target for the stadimeter".into(),
+                    (None, _) => m.text(tx::IDENTIFY_IN_MANUAL).into(),
+                    (_, None) => m.text(tx::NO_STADIMETER_TARGET).into(),
                     (Some(mast), Some(alpha)) => match stadimeter_range(mast, alpha) {
                         Some(r) => {
                             note.range = Some(r);
-                            format!("Stadimeter: range {}", range_text(r))
+                            m.line(tx::STADIMETER_DONE, &[&range_text(r)])
                         }
-                        None => "Stadimeter: put the line above the waterline".into(),
+                        None => m.text(tx::STADIMETER_BELOW).into(),
                     },
                 });
             }
@@ -532,10 +534,10 @@ impl AttackUi {
             }
             AttackAction::Send => {
                 if tdc.is_none() {
-                    out.message = Some("No TDC on this boat".into());
+                    out.message = Some(self.messages.text(tx::NO_TDC).into());
                 } else if let Some(target) = estimate_of {
                     out.commands.push(tdc_cmd(TdcCommand::Estimate(target)));
-                    out.message = Some("Target data sent to the TDC".into());
+                    out.message = Some(self.messages.text(tx::SENT_TO_TDC).into());
                 } else {
                     if tdc.is_some_and(|t| t.tdc.lock.is_none()) {
                         out.commands
@@ -550,7 +552,7 @@ impl AttackUi {
                     if let Some(s) = note.speed {
                         out.commands.push(tdc_cmd(TdcCommand::TargetSpeed(s)));
                     }
-                    out.message = Some("Target data sent to the TDC".into());
+                    out.message = Some(self.messages.text(tx::SENT_TO_TDC).into());
                 }
             }
             AttackAction::Reset => {
@@ -687,8 +689,8 @@ impl AttackUi {
                     NoteField::Speed => note.speed.map(TdcCommand::TargetSpeed),
                 };
                 match (tdc, cmd) {
-                    (None, _) => out.message = Some("No TDC on this boat".into()),
-                    (_, None) => out.message = Some("Nothing in the notepad to send".into()),
+                    (None, _) => out.message = Some(self.messages.text(tx::NO_TDC).into()),
+                    (_, None) => out.message = Some(self.messages.text(tx::NOTHING_TO_SEND).into()),
                     (Some(_), Some(c)) => {
                         if field == NoteField::Bearing {
                             out.commands.push(tdc_cmd(TdcCommand::OpticInput(false)));
@@ -780,14 +782,14 @@ impl AttackUi {
                     .and_then(|t| snap.units.get(t.index()))
                     .map(|u| u.class.clone());
                 out.message = Some(match class {
-                    None => "No target to identify".into(),
+                    None => self.messages.text(tx::NO_TARGET_TO_IDENTIFY).into(),
                     Some(c) => match self.book.find(&c) {
                         Some(page) => {
                             self.book.page = page;
                             self.book.open = true;
                             self.identify()
                         }
-                        None => format!("{c}: not in the recognition manual"),
+                        None => self.messages.line(tx::NOT_IN_MANUAL, &[&c]),
                     },
                 });
             }
@@ -802,12 +804,16 @@ impl AttackUi {
                 let note = &mut self.notepad;
                 note.ship = Some(self.book.page);
                 note.mast = Some(page.mast);
-                format!(
-                    "Identified as {}: mast {:.1} m, draught {:.1} m",
-                    page.class, page.mast, page.draught
+                self.messages.line(
+                    tx::IDENTIFIED_AS,
+                    &[
+                        &page.class,
+                        &format!("{:.1}", page.mast),
+                        &format!("{:.1}", page.draught),
+                    ],
                 )
             }
-            None => "The recognition manual is empty".into(),
+            None => self.messages.text(tx::MANUAL_EMPTY).into(),
         }
     }
 
@@ -830,10 +836,10 @@ impl AttackUi {
             .as_ref()
             .and_then(|p| snap.units.get(p.id.index()))
         else {
-            return "No boat".into();
+            return self.messages.text(tx::NO_BOAT).into();
         };
         let Some(range) = self.notepad.range else {
-            return "Speed clock: measure the range first".into();
+            return self.messages.text(tx::CLOCK_NEEDS_RANGE).into();
         };
         let bearing = snap
             .player
@@ -849,21 +855,24 @@ impl AttackUi {
         };
         let Some(first) = self.notepad.clock.take() else {
             self.notepad.clock = Some(now);
-            return "Speed clock started".into();
+            return self.messages.text(tx::CLOCK_STARTED).into();
         };
         let dt = now.time - first.time;
         let Some((speed, course)) = notepad::track_from_fixes(&first, &now, MIN_CLOCK_SECONDS)
         else {
             self.notepad.clock = Some(first);
-            return "Speed clock: wait longer before stopping".into();
+            return self.messages.text(tx::CLOCK_TOO_SOON).into();
         };
         let aob = notepad::aob(bearing, course);
         self.notepad.speed = Some(speed);
         self.notepad.aob = Some(aob);
-        format!(
-            "Speed clock: {:.1} kn, AOB {} over {dt:.0} s",
-            speed * MS_TO_KNOTS,
-            aob_text(aob)
+        self.messages.line(
+            tx::CLOCK_RESULT,
+            &[
+                &format!("{:.1}", speed * MS_TO_KNOTS),
+                &aob_text(aob),
+                &format!("{dt:.0}"),
+            ],
         )
     }
 }

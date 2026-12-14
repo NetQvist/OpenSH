@@ -207,7 +207,7 @@ fields it leaves to the rebuild):
 | `weapons`, `tdc` | torpedoes in the tubes and in the reload racks, reloads part-way, torpedoes running, the TDC's inputs, lock and solution |
 | `sensors`, `crew` | environment and sky clock, every observer's visual, hydrophone and sonar tracks, masts, radar, warning receiver, decoys and the enemy's radar intercepts; every man's fatigue, morale, health, post and the watch |
 | `weather` | the weather now, the change under way, its timer and the forced changes still to come (the weather does not jump on reload) |
-| `ai`, `convoy`, `air`, `fire`, `mission` | helmsmen's routes and alerts, convoys and their stations, aircraft and falling stores, fires and burning oil, the mission script's triggers, objectives and dormant groups |
+| `ai`, `convoy`, `air`, `fire`, `mission` | helmsmen's routes and alerts, convoys and their stations, aircraft and falling stores, the air bases and the date of the latest fit (a patrol adds them as groups stream in), fires and burning oil, the mission script's triggers, objectives and dormant groups |
 | `damage`, `guns`, `asw` | hull and equipment damage, repairs part-way, flooding; guns, reloads and shells; escorts' hunts, depth charges in the water |
 | `land` | the land defence sites near the boat (batteries, flak, searchlights; their guns' next round, target, rounds and hits) and their shells in flight |
 | `searchlights` | every ship's and shore searchlight (observer, mount node) and the contact it lights since when |
@@ -219,7 +219,7 @@ or `present=` (none).
 The game adds `[game map]` (the maps' marks, rulers, circles, protractor and speed tools and
 the plotted course) and `[game campaign]` (a campaign patrol's streaming: the groups present
 and their units, the next update; under `world.*` the living world: the air sessions'
-probability and last session, the aircraft in play, the contact reports' slots, the orders
+probability and last session and the launches waiting for take-off, the aircraft in play, the contact reports' slots, the orders
 and their packs, the resupply state with the last U-tanker supply, the other boats'
 attacks (`attacks`: their kills, the ships gone by group, each boat's last attack and count),
 the port docked at, the pack boats brought into play, its message log and counts,
@@ -255,6 +255,16 @@ selection, one without `[game crew]` starts the crew calm.
 
 Groups that joined a campaign patrol later are fitted again with the patrol's start
 date.
+
+**Starting a loaded game.** The game readies a loaded state as it readies a new one
+(`window/lifecycle.rs` `Game::new`), except what the save holds: a restored state
+(`sky::is_restored`, its clock has run) keeps its weather, sea and the sensors' visibility
+(`sky::start_weather` does nothing), and giving the sea floor its source again keeps the
+saved floor samples and contacts (`SeabedState::set_source` resets the rows only when it
+replaces a source). Ships that joined later are fitted again with the patrol's start date
+(the date each was fitted is not saved), so an escort's depth-charge launchers load as saved
+over the rebuilt set. The soak (`game/tests.md`, "Soak") checks this path: it readies the
+loaded state as the window does and compares it with the saved run after 10 minutes.
 
 **Tests.** `opensh-sim` `save::tests` (a synthetic scenario with changing weather saved
 mid-run, restored, run on: identical) and every subsystem's own round trip;

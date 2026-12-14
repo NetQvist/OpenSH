@@ -528,6 +528,18 @@ impl StringTable {
     pub fn is_empty(&self) -> bool {
         self.strings.is_empty()
     }
+
+    /// Adds the strings of `other` whose ids this table lacks (a fallback table).
+    pub fn fill_from(&mut self, other: &StringTable) {
+        for (id, text) in &other.strings {
+            self.strings.entry(*id).or_insert_with(|| text.clone());
+        }
+    }
+
+    /// The ids of the table (any order).
+    pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.strings.keys().copied()
+    }
 }
 
 #[cfg(test)]

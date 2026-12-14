@@ -513,11 +513,11 @@ impl MapState {
                 );
             }
             if screen == MapScreen::Attack && self.attack_aids {
-                let kind = match u.kind {
-                    UnitKind::Submarine => "Sub",
-                    UnitKind::Aircraft => "Aircraft",
-                    _ => "Ship",
-                };
+                let kind = self.messages.text(match u.kind {
+                    UnitKind::Submarine => crate::text_ids::SUB,
+                    UnitKind::Aircraft => crate::text_ids::AIRCRAFT,
+                    _ => crate::text_ids::SHIP,
+                });
                 let mut text = format!(
                     "{kind} {:03.0} {}",
                     deg(contact.bearing),
@@ -589,16 +589,21 @@ impl MapState {
                 2.0,
                 SOLUTION,
             );
-            let mut text = format!(
-                "gyro {:+.0}  run {}",
-                s.gyro.to_degrees(),
-                duration_text(s.run_time)
+            let m = &self.messages;
+            let mut text = m.line(
+                crate::text_ids::MAP_SOLUTION,
+                &[
+                    &format!("{:+.0}", s.gyro.to_degrees()),
+                    &duration_text(s.run_time),
+                ],
             );
             if !s.gyro_ok {
-                text.push_str("  GYRO LIMIT");
+                text.push_str("  ");
+                text.push_str(m.text(crate::text_ids::GYRO_LIMIT));
             }
             if !s.range_ok {
-                text.push_str("  OUT OF RANGE");
+                text.push_str("  ");
+                text.push_str(m.text(crate::text_ids::OUT_OF_RANGE));
             }
             c.label(
                 hit.x as i32 + 10,

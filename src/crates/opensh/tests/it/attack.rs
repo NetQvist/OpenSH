@@ -259,7 +259,7 @@ fn real_attack_slice_manual_hits_the_merchant() {
     let mut scenario = load_scenario(&vfs, None, "slice", 1).unwrap();
     scenario.state.tdc.config.manual_targeting = true;
     let mut session = Session::new(scenario).unwrap();
-    session.attack.book = RecognitionBook::load(&vfs);
+    session.attack.book = RecognitionBook::load(&vfs, "en");
     let snap = Snapshot::capture(&session.state);
     let merchant = snap
         .units

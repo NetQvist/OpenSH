@@ -18,6 +18,20 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-14 — loading a patrol undid parts of the saved state
+- What happened: the soak's save → load → continue checks found a loaded patrol drifting
+  from the saved one: the weather, sea and visibility were set up anew, `seabed::install`
+  wiped the restored floor samples, the air bases, the air date and the launches waiting for
+  take-off were not saved, and a ship that joined later came back with another
+  depth-charge fit (rebuilt with the patrol's start date) and refused to load.
+- Cause: the start-of-scenario preparation ran unchanged after a restore, and state added
+  by the campaign at run time (`spawn_group`, the air sessions) was not in any section.
+- Fix: `sky::is_restored` guards the weather and visibility; `SeabedState::set_source`
+  keeps rows unless it replaces a source; `AirState` saves bases and date; `AirPatrols`
+  saves `pending`; escort launchers load as saved.
+- Prevention / migrated to: run `tools/soak.py` (it checks five save points a patrol) after
+  touching saves, the scenario preparation or anything the campaign adds at run time.
+
 ### 2026-12-14 — a baseline run built half-edited sources
 - What happened: a background `cargo test` meant to measure the code before a change was
   still compiling when the first edits landed; it built a mix (a uniform struct grown on

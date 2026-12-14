@@ -1286,12 +1286,14 @@ impl BarracksPage {
         let date = date_text(cx, self.view.date);
         let id = cx.item(INFO);
         cx.set_text(id, date);
-        // `%s %s%s`: the name, "Type" (*ours*), the version (observed `U-2 TypeIIA`).
+        // `%s %s%s`: the name, "Type" (OpenSH's own line), the version (observed
+        // `U-2 TypeIIA`).
+        let word = cx.string(super::own::BOAT_TYPE);
         let line = format(
             &cx.string(BOAT_FORMAT),
             &[
                 Arg::from(&self.view.hull),
-                Arg::from("Type"),
+                Arg::from(&word),
                 Arg::from(&self.view.boat),
             ],
         );

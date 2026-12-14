@@ -9,7 +9,9 @@
 use opensh_formats::menu::{ItemId, ItemKind};
 
 use super::frontend::{profile_line, strings, text_of};
+use super::own;
 use super::{Action, Nav, Screen, ScreenCtx};
+use crate::format::{Arg, format};
 use crate::hud::find;
 use crate::state::UiEvent;
 
@@ -298,7 +300,8 @@ impl Controls {
         let label = self.rows[i].label(cx);
         let mut text = format!("{label}: {name}");
         for j in taken {
-            text += &format!(" (taken from {})", self.rows[j].label(cx));
+            let other = self.rows[j].label(cx);
+            text += &format(&cx.string(own::TAKEN_FROM), &[Arg::from(&other)]);
         }
         self.status(cx, text);
         self.refresh(cx);
@@ -316,17 +319,20 @@ impl Screen for Controls {
 
     fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
         add_items(cx);
-        enter_list_page(cx, &ids::PAGE, "CONTROLS");
+        let title = cx.string(own::CONTROLS_TITLE);
+        enter_list_page(cx, &ids::PAGE, &title);
         for (id, label) in [
-            (ids::CHANGE, "Change key"),
-            (ids::CLEAR, "Clear"),
-            (ids::DEFAULTS, "Defaults"),
+            (ids::CHANGE, own::CHANGE_KEY),
+            (ids::CLEAR, own::CLEAR),
+            (ids::DEFAULTS, own::DEFAULTS),
         ] {
-            cx.state.set_text(ItemId(id), label);
+            let text = cx.string(label);
+            cx.state.set_text(ItemId(id), text);
         }
         self.rows = cx.data.keys.clone();
         self.refresh(cx);
-        self.status(cx, "Select a command, then Change key".into());
+        let text = cx.string(own::SELECT_COMMAND);
+        self.status(cx, text);
     }
 
     fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
@@ -339,7 +345,8 @@ impl Screen for Controls {
                 if let Some(i) = self.selected {
                     self.capturing = true;
                     let label = self.rows[i].label(cx);
-                    self.status(cx, format!("Press the new key for {label} (Esc: cancel)"));
+                    let text = format(&cx.string(own::PRESS_KEY), &[Arg::from(&label)]);
+                    self.status(cx, text);
                 }
             }
             UiEvent::Clicked(id) if id.0 == ids::CLEAR => {
@@ -355,7 +362,8 @@ impl Screen for Controls {
                 }
                 self.capturing = false;
                 self.refresh(cx);
-                self.status(cx, "The data set's keys".into());
+                let text = cx.string(own::DATA_KEYS);
+                self.status(cx, text);
             }
             UiEvent::Clicked(id)
                 if id.0 == ids::APPLY || text_of(cx, id) == Some(strings::APPLY) =>
@@ -374,7 +382,8 @@ impl Screen for Controls {
                 if !changed.is_empty() {
                     cx.emit(Action::KeysChanged(changed));
                 }
-                self.status(cx, "Keys saved".into());
+                let text = cx.string(own::KEYS_SAVED);
+                self.status(cx, text);
             }
             _ => {}
         }
@@ -393,7 +402,8 @@ impl Screen for Controls {
     fn back(&mut self, cx: &mut ScreenCtx<'_>) -> Nav {
         if self.capturing {
             self.capturing = false;
-            self.status(cx, "Cancelled".into());
+            let text = cx.string(own::CANCELLED);
+            self.status(cx, text);
             return Nav::Stay;
         }
         Nav::Pop

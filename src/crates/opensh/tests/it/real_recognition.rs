@@ -42,7 +42,7 @@ fn real_recognition_manual_lists_only_ships() {
             continue;
         };
         let vfs = Vfs::new([root]).unwrap();
-        let book = RecognitionBook::load(&vfs);
+        let book = RecognitionBook::load(&vfs, "en");
         let pages = load_book(&vfs, "en");
         println!(
             "[{var}] recognition manual: {} pages, {} original pages",

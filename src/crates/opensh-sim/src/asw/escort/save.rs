@@ -5,13 +5,15 @@
 //! the dwell clock, the alarm point, the radar tracks, the launchers (ammunition) and the
 //! crew skill.
 //!
-//! Left out: the radar set (`Escort::radar`, from the data).
+//! Left out: the radar set (`Escort::radar`, from the data). The launchers load as saved,
+//! whatever the rebuilt fit has.
 
 use glam::DVec3;
-use opensh_save::persist::{join, load_option_with, load_slice, raw, save_option, save_slice};
+use opensh_save::persist::{join, load_option_with, load_vec_with, raw, save_option, save_slice};
 use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
 
 use super::{Escort, EscortMode, Phase, Run};
+use crate::asw::Launcher;
 use crate::asw::radar::RadarTrack;
 use crate::state::UnitId;
 use crate::time::Tick;
@@ -141,7 +143,14 @@ impl Persist for Escort {
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
         let k = |f: &str| join(key, f);
-        load_slice(s, &k("launchers"), &mut self.launchers)?;
+        // The launchers as saved (every field is): a ship that joined a campaign patrol is
+        // fitted again with the patrol's start date on loading, which may give another set.
+        load_vec_with(
+            s,
+            &k("launchers"),
+            &mut self.launchers,
+            Launcher::stock_rack,
+        )?;
         self.mode.load(s, &k("mode"))?;
         self.skill.0.load(s, &k("skill"))?;
         self.radar_tracks.load(s, &k("radar_tracks"))?;
@@ -185,6 +194,17 @@ mod tests {
     use super::super::Launcher;
     use super::*;
     use crate::save::round_trip;
+
+    #[test]
+    fn saved_launchers_replace_the_rebuilt_fit() {
+        let mut a = Escort::new(vec![Launcher::stock_rack(), Launcher::stock_thrower()]);
+        a.launchers[1].ammo = 7;
+        let mut doc = opensh_save::SaveDoc::default();
+        a.save(doc.section_mut("e"), "x");
+        let mut b = Escort::new(vec![Launcher::stock_rack()]);
+        b.load(doc.section("e").unwrap(), "x").unwrap();
+        assert_eq!(b.launchers, a.launchers);
+    }
 
     #[test]
     fn hunting_escort_round_trips() {

@@ -98,7 +98,11 @@ fn a_patrol_cycle() {
         t.update(now, sq.centre(), false, false);
     }
     assert_eq!(t.phase, PatrolPhase::Returning);
-    assert!(t.objectives().iter().all(|(_, d)| *d));
+    assert!(
+        t.objectives(&crate::world::WorldTexts::default())
+            .iter()
+            .all(|(_, d)| *d)
+    );
     t.add_kill(Kill {
         class: "NKLC".into(),
         name: "SS Test".into(),

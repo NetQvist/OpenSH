@@ -1,6 +1,7 @@
 //! Drawing the open map: the layers in order, the title, the tool cursor, the scale bar,
 //! the tool helper, OpenSH's tool strip and info panel, the compass rose.
 
+use crate::text_ids as tx;
 use std::time::Duration;
 
 use glam::DVec2;
@@ -305,7 +306,9 @@ impl MapState {
         let (true, Some(cursor)) = (self.tool_help, self.cursor) else {
             return;
         };
-        let text = self.tools.tool.hint(self.tools.pending.len());
+        let text = self
+            .messages
+            .text(self.tools.tool.hint_id(self.tools.pending.len()));
         let ts = self.text_scale();
         let font = self.art.font.as_ref();
         let w = chart_text_width(font, text, ts);
@@ -340,11 +343,25 @@ impl MapState {
                 c.rect_outline(x, y, w, h, PANEL_SELECTED);
             }
             let color = if selected { PANEL_SELECTED } else { PANEL_TEXT };
-            c.text(x + STRIP_PAD, y + STRIP_PAD, b.label(), color, STRIP_SCALE);
+            c.text(
+                x + STRIP_PAD,
+                y + STRIP_PAD,
+                b.label(&self.messages),
+                color,
+                STRIP_SCALE,
+            );
         }
         // Info panel under the strip, right-aligned.
-        let mut lines = vec![format!("{}  ({})", screen.title(), self.tools.tool.name())];
-        lines.push(self.tools.tool.hint(self.tools.pending.len()).to_string());
+        let m = &self.messages;
+        let mut lines = vec![format!(
+            "{}  ({})",
+            m.text(screen.title_id()),
+            m.text(self.tools.tool.text_id())
+        )];
+        lines.push(
+            m.text(self.tools.tool.hint_id(self.tools.pending.len()))
+                .to_string(),
+        );
         if let Some(cursor) = self.cursor {
             let q = p.cam.to_plane(cursor, p.size);
             let g = self.frame.geo(q);
@@ -355,7 +372,10 @@ impl MapState {
             );
             if let Some(own) = self.own {
                 let (r, b) = range_bearing(own.pos, q);
-                line.push_str(&format!("  brg {:03.0} rng {}", deg(b), distance_text(r)));
+                line.push_str(&m.line(
+                    tx::CURSOR_RANGE,
+                    &[&format!("{:03.0}", deg(b)), &distance_text(r)],
+                ));
             }
             lines.push(line);
         }
@@ -364,37 +384,44 @@ impl MapState {
             let dist = self.course.distance_to_end(own);
             let speed = self.own.map_or(0.0, |o| o.speed);
             lines.push(format!(
-                "Course: {} waypoints, {} to the end{}{}",
-                self.course.remaining().len(),
-                distance_text(dist),
+                "{}{}{}",
+                m.line(
+                    tx::COURSE_LINE,
+                    &[
+                        &self.course.remaining().len().to_string(),
+                        &distance_text(dist),
+                    ],
+                ),
                 if speed > 0.3 {
                     format!(", {}", duration_text(dist / speed))
                 } else {
                     String::new()
                 },
-                if self.course.following {
-                    ", following"
+                m.text(if self.course.following {
+                    tx::FOLLOWING
                 } else {
-                    ", not following (Ctrl+R)"
-                }
+                    tx::NOT_FOLLOWING
+                })
             ));
         }
         if screen == MapScreen::Attack
             && let Some(t) = snap.player.as_ref().and_then(|pl| pl.tdc.as_ref())
         {
-            lines.push(format!(
-                "TDC brg {:03.0} rng {} AOB {} spd {:.1} kn",
-                deg(t.tdc.bearing),
-                distance_text(t.tdc.range),
-                aob_text(t.aob),
-                t.tdc.target_speed * MS_TO_KNOTS
+            lines.push(m.line(
+                tx::MAP_TDC,
+                &[
+                    &format!("{:03.0}", deg(t.tdc.bearing)),
+                    &distance_text(t.tdc.range),
+                    &aob_text(t.aob),
+                    &format!("{:.1}", t.tdc.target_speed * MS_TO_KNOTS),
+                ],
             ));
         }
         if let Some(m) = self.last_measurement {
-            lines.push(format!(
-                "Measured: {}  (Ctrl+S: to TDC)",
-                measurement_text(m)
-            ));
+            lines.push(
+                self.messages
+                    .line(tx::MEASURED, &[&measurement_text(m, &self.messages)]),
+            );
         }
         let width = lines
             .iter()

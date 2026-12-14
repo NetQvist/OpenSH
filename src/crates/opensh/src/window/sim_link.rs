@@ -4,6 +4,7 @@
 //! publishes each frame ([`Game::drain`]).
 
 use super::*;
+use crate::text_ids as tx;
 
 /// The simulation thread and what the window keeps of its time.
 pub(super) struct SimLink {
@@ -134,7 +135,8 @@ impl Game {
             return;
         };
         let Some(player) = snap.player.as_ref() else {
-            self.log.push(snap.tick, "No boat to command".into());
+            let line = self.log.messages().text(tx::NO_BOAT_TO_COMMAND);
+            self.log.push(snap.tick, line.into());
             return;
         };
         let Some(boat) = snap.units.get(player.id.index()) else {
@@ -172,9 +174,11 @@ impl Game {
                     }
                     self.link.order(player.id, command);
                 }
-                None => self
-                    .log
-                    .push(snap.tick, gun_refusal(g, &self.scene.combat_view.stations)),
+                None => {
+                    let line =
+                        gun_refusal(g, &self.scene.combat_view.stations, self.log.messages());
+                    self.log.push(snap.tick, line);
+                }
             }
             return;
         }
@@ -188,8 +192,9 @@ impl Game {
         }
         let commands = to_commands(action, &at, &self.fire);
         if commands.is_empty() {
-            self.log
-                .push(snap.tick, format!("Cannot do that: {action:?}"));
+            tracing::debug!("order refused: {action:?}");
+            let line = self.log.messages().text(tx::CANNOT_DO);
+            self.log.push(snap.tick, line.into());
         }
         for command in commands {
             self.link.order(player.id, command);
@@ -230,13 +235,11 @@ impl Game {
         }
         if next > self.link.limits.render_3d && self.map.screen != Some(MapScreen::Navigation) {
             if let Some(snap) = self.link.latest() {
-                self.log.push(
-                    snap.tick,
-                    format!(
-                        "Time compression above x{} only on the navigation map (F5)",
-                        self.link.limits.render_3d
-                    ),
+                let line = self.log.messages().line(
+                    tx::COMPRESSION_MAP_ONLY,
+                    &[&self.link.limits.render_3d.to_string()],
                 );
+                self.log.push(snap.tick, line);
             }
             return;
         }
@@ -253,9 +256,10 @@ impl Game {
         limits.minimum_on = !limits.minimum_on;
         self.link.set_limits(limits);
         if let Some(snap) = self.link.latest() {
-            let state = if limits.minimum_on { "on" } else { "off" };
-            self.log
-                .push(snap.tick, format!("Time compression minimum x{m} {state}"));
+            let words = self.log.messages();
+            let state = words.text(if limits.minimum_on { tx::ON } else { tx::OFF });
+            let line = words.line(tx::COMPRESSION_MINIMUM, &[&m.to_string(), state]);
+            self.log.push(snap.tick, line);
         }
     }
 
@@ -269,16 +273,17 @@ impl Game {
         if self.scene.pennants_up || home {
             self.scene.pennants_changed = Some(tick.seconds());
         }
-        let text = if self.scene.pennants_up {
+        let id = if self.scene.pennants_up {
             self.scene.pennants_up = false;
-            "Pennants lowered"
+            tx::PENNANTS_LOWERED
         } else if home {
             self.scene.pennants_up = true;
-            "Pennants raised"
+            tx::PENNANTS_RAISED
         } else {
-            "Pennants can only be raised in base"
+            tx::PENNANTS_IN_BASE
         };
-        self.log.push(tick, text.into());
+        let line = self.log.messages().text(id);
+        self.log.push(tick, line.into());
     }
 
     /// The pennants to fly this frame: one per kill of the patrol while they are up, taken
@@ -412,7 +417,8 @@ impl Game {
             if let Some(snap) = self.link.interp.latest() {
                 let tick = snap.tick;
                 for text in s.new_radio {
-                    self.log.push(tick, format!("Radio: {text}"));
+                    let line = self.log.messages().line(tx::RADIO_LINE, &[&text]);
+                    self.log.push(tick, line);
                 }
             }
             if s.ended.is_some() {

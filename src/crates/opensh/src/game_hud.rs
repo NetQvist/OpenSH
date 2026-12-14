@@ -1422,6 +1422,9 @@ pub struct GameHud {
     pub hud: Hud,
     /// The original recognition manual's pages.
     pub book: Vec<BookPage>,
+    /// The text language it was loaded in (a HUD kept for the next mission is reused only
+    /// in the same language).
+    pub lang: String,
     gpu: GpuUi,
     mask: Option<UiTextureHandle>,
     under: Option<(UiTextureHandle, u32, u32)>,
@@ -1455,6 +1458,7 @@ impl GameHud {
             ui,
             hud,
             book,
+            lang: lang.to_string(),
             gpu: GpuUi::default(),
             mask: None,
             under: None,

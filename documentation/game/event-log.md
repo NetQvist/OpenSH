@@ -85,23 +85,51 @@ way and calls `EventLog::observe` for every published snapshot.
 
 ### Where a line's text comes from
 
-Code holds string ids only, never message text (`opensh_formats::lines::LineTable`, used by
+Code holds string ids only, never message text (`opensh_formats::lines::LineTable`, loaded
+for a text language by `opensh_assets::language::load_lines`, used by
 `opensh_gamesound::messages::Messages`, `opensh_campaign::world::WorldTexts` and the shell's
 menu lines). A line resolves in order:
 
-1. **The set's own string** (`data/Menu/en_menu.txt`, through the VFS), up to its first `;`
-   and without trailing blanks: the sets' authors comment after a `;` (the hydrophone lines
+1. **The set's own string** in the text language (`data/Menu/<lang>_menu.txt`, through the
+   VFS; an id it lacks from `en_menu.txt`; `game/languages.md`), up to its first `;` and
+   without trailing blanks: the sets' authors comment after a `;` (the hydrophone lines
    name their arguments there).
 2. **OpenSH's own table** for what only OpenSH reports (no set has an id for it: mines, nets,
    survivors, star shells, the sonar echo, deck fittings, periscope rules, the intercept
    orders, ...): `src/crates/opensh-formats/strings/en_opensh.txt`, same `[STRINGS]` form,
-   ids from 90000 (every set's table ends by 5020), built into the program. A data set or a
-   mod overrides any of its lines by id with a `data/Menu/en_opensh.txt`. Code names the ids
-   (`messages::own`, `world::text_ids::OWN_*`, `requests::text_ids::OWN_*`).
+   ids from 90000 (every set's table ends by 5020), built into the program, with our own
+   German translation `de_opensh.txt` (same ids). A data set or a mod overrides any line by
+   id with a `data/Menu/<lang>_opensh.txt` (`en_opensh.txt` for English). In German a line
+   resolves by id from the layer's German file, our German table, the layer's English file,
+   our English table: a missing German line is the English one. A set without German texts
+   shows the English own lines. Code names the ids
+   (`messages::own`, `world::text_ids::OWN_*`, `requests::text_ids::OWN_*`, and for UI text
+   `opensh::text_ids`, `screens::own`).
 3. **Nothing**: a line another set has but this one lacks (the packs' own lines in stock) is
    not shown and not said; the feature may still run. A line no table has is logged once
    (`warn`); debug builds and tests (`Messages::showing_ids`) show its bare id `#<id>`.
 
-Unit tests use small string tables in our own words or the bare ids; the real-data test
-`real_messages_every_report_resolves_or_is_silent_in_its_set` checks every report in every
-set.
+**UI text follows the same rule**: the text of pages, panels, HUD lines, maps, settings
+rows, the mod options page, the career pages, debrief, recognition manual, crew and radar
+pages, the TDC panel and notepad, and the F1 controls list. A set's line is used by its id
+wherever one says it (map tool names, TDC labels, camera names, telegraph orders, "Previous" /
+"Next", "Yes" / "No", the manual's data labels, map titles 3740 / 3741, which every set has);
+otherwise the text is an own line. OpenSH's own options (graphics, controls, mod options)
+are own lines. The F1 list is one own line per row, key and action split by a tab (a section
+title has an empty key); the sets' help text has no ids. Where a pack-only line has an own
+stand-in, the code takes the set's line if it has one (`Messages::has`), else the own one (the
+new-grid request). The code names the UI ids in `opensh::text_ids`,
+`opensh_ui::screens::own` (own lines of the menu screens; `Ui::menu_string` falls back to the
+own table) and `opensh_campaign::career::patrol_ids`.
+
+What stays in code: notation, not words (unit symbols m, km, kn, s, min, %, °, ×; acronyms
+TDC, AOB, UZO, FXAA, TAA, MSAA, AP / HE / AA / SS; the officers' role codes `WE:`, `RA:` in log
+lines; check marks and arrows; number formats), names the data never shows (layout item
+names, command and config keys, art keys), and developer text: the viewer and inspect tools,
+the perf and weather debug overlays, headless and `--perf-log` output, tracing logs, panic
+messages and test assertions.
+
+Unit tests use small string tables in our own words or the bare ids. The real-data tests
+`real_messages_every_report_resolves_or_is_silent_in_its_set` (every report) and
+`real_ui_text_ids_resolve_in_each_set` (every id constant of the code's text id modules, and
+every own line) check each set: a data id is missing only where another set has it.

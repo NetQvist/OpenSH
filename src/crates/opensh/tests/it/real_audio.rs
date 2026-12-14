@@ -67,7 +67,7 @@ fn render(
     scenario.state.set_sea_state(sea::sea_state(&weather));
     scenario.state.sea.prepare();
     let mut session = Session::new(scenario).unwrap();
-    session.log = EventLog::new(opensh_gamesound::messages::Messages::load(&vfs));
+    session.log = EventLog::new(opensh_gamesound::messages::Messages::load(&vfs, "en"));
     let output = Output::Offline {
         path: None,
         sample_rate: RATE,
@@ -175,7 +175,7 @@ fn real_audio_music_situations() {
     let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
     let scenario = load_scenario(&vfs, None, "escort", 1).unwrap();
     let mut session = Session::new(scenario).unwrap();
-    session.log = EventLog::new(opensh_gamesound::messages::Messages::load(&vfs));
+    session.log = EventLog::new(opensh_gamesound::messages::Messages::load(&vfs, "en"));
     let output = Output::Offline {
         path: None,
         sample_rate: RATE,

@@ -43,7 +43,7 @@ runs, EXIT asks "Quit game?"), `SingleMissionMenu` → `SingleMissions` (mission
 class from its configuration year to the mission year (ours), "Realism N%", Start) →
 `Realism` (17 switches, presets applied at once, percentage, descriptions on hover,
 Accept after "Are you sure?" (Yes keeps the switches and leaves); observed; ticked labels
-keep the normal colour, only the tick shows the check), `Options` (three language selectors) → `Video` (check boxes, particle
+keep the normal colour, only the tick shows the check), `Options` (three language selectors listing the languages the set has, `game/languages.md`) → `Video` (check boxes, particle
 slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB) / `Controls` / `Graphics` / `Mod options`, `Credits`
 (blank), `Stub` page for multiplayer.
 

@@ -198,6 +198,7 @@ fn stress_render_effects_cost() {
             length: 80.0 + (i % 4) as f32 * 20.0,
             kind: WakeKind::Hull,
             hull_strip: None,
+            bow_spray: None,
             trail: &[],
         })
         .collect();

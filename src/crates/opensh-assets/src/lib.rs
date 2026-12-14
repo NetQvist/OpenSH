@@ -14,6 +14,7 @@ pub mod doors;
 pub mod fittings;
 pub mod frame;
 pub mod interior;
+pub mod language;
 pub mod lru;
 pub mod masts;
 pub mod model;

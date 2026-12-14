@@ -177,12 +177,17 @@ impl SeabedState {
         self.rows.push(Row::default());
     }
 
-    /// Sets (or clears) the floor source; every unit samples again (and is exempt again if
-    /// it is below the new floor).
+    /// Sets (or clears) the floor source. Replacing a source: every unit samples again (and
+    /// is exempt again if it is below the new floor). Giving the first one keeps the rows: a
+    /// state restored from a save gets its floor back this way and goes on with its saved
+    /// samples and contacts (a fresh scenario's rows are unsampled anyway).
     pub fn set_source(&mut self, source: Option<Arc<dyn SeabedSource>>) {
+        let replacing = self.source.is_some();
         self.source = source;
-        for r in &mut self.rows {
-            *r = Row::default();
+        if replacing {
+            for r in &mut self.rows {
+                *r = Row::default();
+            }
         }
     }
 

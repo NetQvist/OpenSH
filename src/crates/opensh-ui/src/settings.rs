@@ -87,9 +87,10 @@ impl Default for Languages {
     }
 }
 
-/// The language codes the selectors offer, with the menu strings of their names
-/// (`English; voices` ... in the string table: 1871+, 1881+, 1901+).
-pub const LANGUAGE_CODES: [&str; 3] = ["en", "de", "fr"];
+/// The language codes in the data's order, with the menu strings of their names
+/// (`English; voices` ... in the string table: 1871+, 1881+, 1901+); the selectors offer
+/// those the set has (`opensh_formats::language`).
+pub const LANGUAGE_CODES: [&str; 3] = opensh_formats::language::CODES;
 
 /// Video settings page.
 #[derive(Debug, Clone, PartialEq)]

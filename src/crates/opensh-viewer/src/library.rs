@@ -39,6 +39,8 @@ pub struct LoadedModel {
     /// The data's wake strip for `--wake` (its `.val` `ShipWake` with the `.cfg`'s flank
     /// speed; `None`: the renderer's size rule).
     pub wake_strip: Option<opensh_render::HullStrip>,
+    /// The data's bow spray generators for `--wake` (`None`: the renderer's defaults).
+    pub bow_spray: Option<opensh_app::ship_spray::BowSpray>,
 }
 
 impl LoadedModel {
@@ -60,6 +62,7 @@ impl LoadedModel {
             gun_sprites: Vec::new(),
             wake_foam: Vec::new(),
             wake_strip: None,
+            bow_spray: None,
         }
     }
 }
@@ -165,6 +168,7 @@ impl ModelLoader {
                 gun_sprites: Vec::new(),
                 wake_foam: Vec::new(),
                 wake_strip: None,
+                bow_spray: None,
             });
         }
         let start = Instant::now();
@@ -216,6 +220,11 @@ impl ModelLoader {
             gun_sprites,
             wake_foam,
             wake_strip,
+            bow_spray: if self.wake {
+                opensh_app::ship_spray::bow_spray(&opensh_app::ship_spray::read(&self.vfs, path))
+            } else {
+                None
+            },
         })
     }
 }

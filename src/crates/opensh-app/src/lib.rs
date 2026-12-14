@@ -36,6 +36,7 @@ pub mod patch_settings;
 pub mod profile;
 pub mod scene;
 pub mod sea;
+pub mod ship_spray;
 pub mod sinking;
 pub mod splash;
 pub mod textures;

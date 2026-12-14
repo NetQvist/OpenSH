@@ -127,7 +127,7 @@ fn real_weapons_screen_strings() {
             continue;
         };
         let vfs = open_vfs(&[r]).unwrap();
-        let m = Messages::load(&vfs);
+        let m = Messages::load(&vfs, "en");
         let deck = m.text(id::DECK_ROUGH);
         let flak = m.text(id::FLAK_ROUGH);
         let transfer = m.text(id::TRANSFER_NOT_POSSIBLE);

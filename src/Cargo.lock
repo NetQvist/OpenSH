@@ -1710,6 +1710,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "glam",
+ "opensh-assets",
  "opensh-core",
  "opensh-formats",
  "opensh-save",
@@ -1837,6 +1838,7 @@ dependencies = [
  "anyhow",
  "clap",
  "opensh-app",
+ "opensh-assets",
  "opensh-core",
  "opensh-formats",
  "opensh-render",

@@ -30,7 +30,8 @@ macro_rules! preload_parts {
 impl Game {
     /// Starts a mission: weather and sea, the simulation thread (paused until
     /// [`Game::begin`]), maps, log and an empty world; waits for the first snapshot.
-    /// Models load with [`Game::load_step`].
+    /// Models load with [`Game::load_step`]. The log's lines and the recognition manual's
+    /// names are in the text language `lang`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         renderer: &mut Renderer,
@@ -42,6 +43,7 @@ impl Game {
         size: PhysicalSize<u32>,
         ghud: Option<GameHud>,
         orders: Option<OrdersModel>,
+        lang: &str,
     ) -> Result<Game> {
         let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
         if let Some(h) = args.start_hour {
@@ -63,7 +65,9 @@ impl Game {
         scenario.state.sea.prepare();
         // The sensors see as far as the picture shows (fog, rain, spray; headless the same).
         let visibility = crate::sky::sensor_visibility(&weather, &info, sea_type);
-        scenario.state.sensors.environment.visibility = visibility;
+        if !crate::sky::is_restored(&scenario.state) {
+            scenario.state.sensors.environment.visibility = visibility;
+        }
         // Dated torpedo failures follow the mission's (or the patrol's) date.
         scenario.state.weapons.config.date = Some(info.date_yyyymmdd());
         let mut view = start_view(args)?;
@@ -92,8 +96,8 @@ impl Game {
         let player_course = std::mem::take(&mut scenario.state.player_course);
         let sim = SimThread::spawn(scenario.state, compression, true, loaded.patrol)?;
         let hud_tag = crate::memory::scope(crate::memory::Tag::HUD);
-        let messages = Messages::load(vfs);
-        let book = RecognitionBook::load(vfs);
+        let messages = Messages::load(vfs, lang);
+        let book = RecognitionBook::load(vfs, lang);
         drop(hud_tag);
         let mut map = crate::memory::with_tag(crate::memory::Tag::MAP, || {
             MapState::new(&info, Some(vfs), messages.clone())

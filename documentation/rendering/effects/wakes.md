@@ -239,13 +239,13 @@ has none:
   the original stock game at 16–17 kn, nothing stands up from the foam along the sides
   (`notes/observed/presentation/wake.md`). (Upright sheets of foam sprites heaped along
   the waterline drew a misty grey bank beside the hull and were removed.) Drops thrown up
-  and out at the stem (up to `0.3` of `1.2 U²/2g`, gone in 1 s; small dense drops,
+  and out at the stem (the bursts' stem point, below; up to `0.3` of `1.2 U²/2g`, gone in 1 s; small dense drops,
   `(0.25 + 0.18 h)` m at opacity 0.6: larger, thinner puffs read from above as grey discs) and *bow bursts*
   (`wake::bow_bursts`): when the bow slams into a crest, a fast sheet of water is thrown up
   and outward from the stem, breaking into streaks of droplets, 2–4 m up, wider than the
   hull, falling back within about 1–2 s and left behind as the hull runs on (observed
-  screenshots; the data's bow spray generators: `Life` 1.5–2 s, `Size` 0.2–0.3 m growing
-  to 1.5 ×, rates 500–2000 a second, white and opaque early in life, emitting only within
+  screenshots; the data's bow spray generators: `Life` 0.75–4 s, `Size` 0.2–0.4 m growing
+  to 1.5 ×, rates 250–1000 a second each, white and opaque early in life, emitting only within
   a height window of the sea, `FastGenHeightControl`). Each particle flies ballistically:
   thrown up at `(5 + 4 r)·h` m/s and out to its side at `(1.5 + 3 r)·h` m/s (`h = 0.6 +
   0.5 slam`), a little forward with the bow, slowed by air drag (0.6/s), gone where it
@@ -253,8 +253,22 @@ has none:
   the slam, `smoothstep(0.25, 1.2 m/s, U × slope)` with `slope` the sea's slope along the
   heading there (the water climbing the stem as the bow drives into a front face; none on
   a back face), × the sea's rise there above the hull's mean waterline (the sea at −L/4,
-  0, L/4), `smoothstep(0, 0.4 m)`, × `smoothstep(2, 7 m/s, U)` (*guesses*), 500/s: bursts
-  come with the sea, not on a timer. The gate reads the sea along the stem's track every
+  0, L/4), `smoothstep(0, 0.4 m)`, × `smoothstep(2, 7 m/s, U)` (*guesses*): bursts
+  come with the sea, not on a timer. Each class's bow spray generators set the burst
+  (`opensh_app::ship_spray::bow_spray`, read at load with the wake strip, the game's
+  `effects::HullStrips` and the viewer's `--wake`; `Wake::bow_spray`; the rule and the
+  values per class: `notes/formats/val.md`, "Spray generators"): the stem point (the
+  foremost generators, 0–4 m inside the hull's foremost point, 6–11 m on raked battleship
+  and carrier stems; at most half the length ahead of the centre), the particles' longest
+  life (their `Life`: 1 s destroyers, escorts and light cruisers, 2 s the boats and
+  battleships, up to 4 s merchants), and the rate: 500/s × the generators' thrown rate over
+  1000/s (`BURST_RATE_REF`, the Type VII's pair, on which the look was fitted; destroyers
+  and battleships 2000, merchants 250–500). A hull without generators keeps half its
+  length, 2 s (`BURST_LIFE`) and 500/s. The particle type (`splash_vert01` warships,
+  `splash_vert` merchants, `bubble01_alpha` boats) does not change the look: the boat's
+  observed bursts are of white spray although its data's are bubbles. The stern's
+  generator (low churn, `twirl_soft`) is left to the trail's white wash: nothing stands up
+  from the water there in the observations. The gate reads the sea along the stem's track every
   0.1 m and interpolates (`wake::SeaTrack`; the slots are 1–3 cm apart, and reading the sea
   three times per slot was most of the wash's cost): within 3 mm of the sea on metre-long
   ripples (`the_sea_along_the_track_is_the_sea`), the gate within 1 % of reading every

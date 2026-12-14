@@ -55,7 +55,11 @@ impl Game {
                 {
                     if on_board.is_none() {
                         let t = self.info.time_at(snap.tick.seconds());
-                        let text = "Weather report sent to headquarters.".to_string();
+                        let text = self
+                            .log
+                            .messages()
+                            .text(crate::text_ids::WEATHER_SENT)
+                            .to_string();
                         self.hud.radio.push(opensh_ui::hud::LogLine {
                             time: (t.hour, t.minute),
                             role: String::new(),
@@ -111,10 +115,8 @@ impl Game {
                     .as_ref()
                     .is_some_and(|p| p.realism.no_weapon_officer_assist);
                 if refused {
-                    self.log.push(
-                        snap.tick,
-                        "Weapons officer: no assistance at this realism setting.".into(),
-                    );
+                    let line = self.log.messages().text(crate::text_ids::NO_OFFICER_ASSIST);
+                    self.log.push(snap.tick, line.into());
                 } else {
                     self.log.report(
                         snap.tick,
@@ -138,10 +140,8 @@ impl Game {
                 });
                 if refused {
                     if let Some(snap) = self.link.latest() {
-                        self.log.push(
-                            snap.tick,
-                            "Weapons officer: no assistance at this realism setting.".into(),
-                        );
+                        let line = self.log.messages().text(crate::text_ids::NO_OFFICER_ASSIST);
+                        self.log.push(snap.tick, line.into());
                     }
                 } else {
                     self.attack_action(AttackAction::Lock);
@@ -193,13 +193,20 @@ impl Game {
                 use opensh_gamesound::gramophone::GramophoneOrder as G;
                 self.gramophone = (self.gramophone.0.wrapping_add(1), Some(order));
                 if let Some(snap) = self.link.latest() {
-                    let text = match order {
-                        G::Play => "Gramophone: play",
-                        G::Stop => "Gramophone: stop",
-                        G::Next => "Gramophone: next record",
-                        G::Prev => "Gramophone: previous record",
+                    use crate::text_ids as tx;
+                    let k = match order {
+                        G::Play => 0,
+                        G::Stop => 1,
+                        G::Next => 2,
+                        G::Prev => 3,
                     };
-                    self.log.push(snap.tick, format!("RA: {text}"));
+                    let m = self.log.messages();
+                    let text = format!(
+                        "RA: {}: {}",
+                        m.text(tx::GRAMOPHONE),
+                        m.text(tx::GRAMOPHONE_ORDERS + k)
+                    );
+                    self.log.push(snap.tick, text);
                     self.hud.dirty = true;
                 }
             }
@@ -319,8 +326,11 @@ impl Game {
     /// Logs an order or button OpenSH does not carry out yet.
     pub(super) fn unavailable(&mut self, name: &str) {
         if let Some(snap) = self.link.latest() {
-            self.log
-                .push(snap.tick, format!("Not available in OpenSH yet: {name}"));
+            let line = self
+                .log
+                .messages()
+                .line(crate::text_ids::NOT_AVAILABLE, &[name]);
+            self.log.push(snap.tick, line);
         }
     }
 }

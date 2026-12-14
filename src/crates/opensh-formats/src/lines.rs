@@ -2,10 +2,12 @@
 //! (`documentation/game/event-log.md`, "Where a line's text comes from").
 //!
 //! Code holds string ids only, never message text. A line resolves, in order, to
-//! 1. the set's own string (`data/Menu/<lang>_menu.txt`);
-//! 2. OpenSH's own table for lines only OpenSH has ([`OWN_FIRST`] and up): the tracked
-//!    `strings/en_opensh.txt` of this crate, overridden by id by a `data/Menu/en_opensh.txt`
-//!    in the data or a mod layer;
+//! 1. the set's own string in the text language (`data/Menu/<lang>_menu.txt`; an id that
+//!    table lacks from the set's English table, `opensh_assets::language::load_menu_table`);
+//! 2. OpenSH's own table for lines only OpenSH has ([`OWN_FIRST`] and up), by id: a data or
+//!    mod layer's `data/Menu/<lang>_opensh.txt`, the tracked `strings/<lang>_opensh.txt` of
+//!    this crate (English and German), a layer's `data/Menu/en_opensh.txt`, the tracked
+//!    `strings/en_opensh.txt` ([`own_lines`]; loaded by `opensh_assets::language`): a line missing in the language is English;
 //! 3. nothing: the line is not shown (a set without the line has no such message). The first
 //!    miss of an id is logged once; [`LineTable::showing_ids`] (and debug builds) show the
 //!    bare id `#<id>` instead.
@@ -21,15 +23,57 @@ use crate::menu::StringTable;
 /// The first id of OpenSH's own lines; no set's string table goes past 5020.
 pub const OWN_FIRST: u32 = 90000;
 
-/// Where a data set or a mod may override OpenSH's own lines by id.
+/// Where a data set or a mod may override OpenSH's own English lines by id.
 pub const OWN_TABLE_PATH: &str = "data/Menu/en_opensh.txt";
 
 /// OpenSH's own lines (our words), built into the program.
 const OWN_TABLE: &[u8] = include_bytes!("../strings/en_opensh.txt");
 
+/// OpenSH's own lines in German (our translation), built into the program.
+const OWN_TABLE_DE: &[u8] = include_bytes!("../strings/de_opensh.txt");
+
+/// Where a data set or a mod may override OpenSH's own lines of `lang` by id.
+pub fn own_table_path(lang: &str) -> String {
+    let lang = crate::language::code(lang).unwrap_or(crate::language::ENGLISH);
+    format!("data/Menu/{lang}_opensh.txt")
+}
+
+/// OpenSH's own lines for `lang` over the built-in English ones, for [`LineTable::new`] and
+/// [`own_line`]: by id, a layer's `data/Menu/<lang>_opensh.txt` (`layer`), the built-in
+/// `<lang>` table, a layer's `data/Menu/en_opensh.txt` (`english_layer`); the built-in
+/// English table stays the last fallback of the lookups.
+pub fn own_lines(lang: &str, layer: StringTable, english_layer: StringTable) -> StringTable {
+    let lang = crate::language::code(lang).unwrap_or(crate::language::ENGLISH);
+    if lang == crate::language::ENGLISH {
+        return english_layer;
+    }
+    let mut own = layer;
+    if let Some(t) = built_in_for(lang) {
+        own.fill_from(t);
+    }
+    own.fill_from(&english_layer);
+    own
+}
+
+/// The built-in own table of a language (English, German), parsed once.
+pub fn built_in_for(lang: &str) -> Option<&'static StringTable> {
+    static DE: OnceLock<StringTable> = OnceLock::new();
+    match crate::language::code(lang)? {
+        "en" => Some(built_in()),
+        "de" => Some(DE.get_or_init(|| StringTable::parse(OWN_TABLE_DE))),
+        _ => None,
+    }
+}
+
 /// The shown part of a string table value: before the first `;`, trailing blanks trimmed.
 pub fn display_part(value: &str) -> &str {
     value.split(';').next().unwrap_or(value).trim_end()
+}
+
+/// OpenSH's own line `id`: a layer's override `own` (empty if none) over the built-in
+/// table; the shown part. For callers that keep the set's table apart (the menus).
+pub fn own_line(own: &StringTable, id: u32) -> Option<&str> {
+    own.get(id).or_else(|| built_in().get(id)).map(display_part)
 }
 
 /// The built-in own table, parsed once.
@@ -145,6 +189,55 @@ mod tests {
         assert!(!own.is_empty());
         for id in 0..OWN_FIRST {
             assert!(own.get(id).is_none(), "own id {id} below {OWN_FIRST}");
+        }
+    }
+
+    #[test]
+    fn german_own_lines_fall_back_to_english() {
+        let de = built_in_for("ge").expect("German own table");
+        let en = built_in();
+        assert!(
+            de.ids().all(|id| en.get(id).is_some()),
+            "German ids are English ids"
+        );
+        // A line missing in German (none in our table; a layer's file may lack one) is the
+        // English one; a layer's German line wins over ours.
+        let layer_de = StringTable::parse(b"[STRINGS]\r\n90000=Mod\r\n");
+        let english_layer = StringTable::parse(b"[STRINGS]\r\n90001=Mod EN\r\n");
+        let own = own_lines("de", layer_de, english_layer);
+        let t = LineTable::new(StringTable::default(), own);
+        assert_eq!(t.get(OWN_FIRST), Some("Mod"));
+        assert_eq!(
+            t.get(OWN_FIRST + 1),
+            de.get(OWN_FIRST + 1).map(display_part)
+        );
+        let english = LineTable::new(StringTable::default(), StringTable::default());
+        assert_eq!(english.get(OWN_FIRST), en.get(OWN_FIRST).map(display_part));
+        assert_eq!(own_table_path("de"), "data/Menu/de_opensh.txt");
+        assert!(built_in_for("fr").is_none());
+    }
+
+    #[test]
+    fn every_english_own_line_has_a_german_one() {
+        let de = built_in_for("de").expect("German own table");
+        let mut missing: Vec<u32> = built_in()
+            .ids()
+            .filter(|&id| de.get(id).is_none())
+            .collect();
+        missing.sort_unstable();
+        assert!(
+            missing.is_empty(),
+            "no German line (strings/de_opensh.txt): {missing:?}"
+        );
+        let fields = |s: &str| {
+            s.match_indices('%')
+                .map(|(i, _)| s[i..].chars().find(|c| c.is_ascii_alphabetic()))
+                .collect::<Vec<_>>()
+        };
+        for id in built_in().ids() {
+            let (e, d) = (built_in().get(id).unwrap(), de.get(id).unwrap());
+            assert_eq!(fields(e), fields(d), "{id}: fields differ");
+            assert!(!d.contains(';'), "{id}: a `;` cuts the line");
         }
     }
 }

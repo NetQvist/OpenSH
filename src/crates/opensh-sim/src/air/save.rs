@@ -2,14 +2,15 @@
 //! route and the waypoint flown for, search square, height, speed, fuel, damage, the
 //! stores still aboard, radar and its tracks, base, target and datum, the run in
 //! progress, attack count), the stores falling through the air and the homing torpedoes
-//! in the water.
+//! in the water, the air bases and the date of the latest fit (a campaign patrol adds the
+//! bases of the groups that stream in and fits them for the day they come,
+//! `mission::spawn_group`, which the rebuild does not repeat).
 //!
 //! Left out: the aircraft's parameter record (`Row::params`, shared data made by the
-//! rebuild), the scenario date, the libraries and the air bases (set from the data when
-//! the scenario is built; nothing changes them during play).
+//! rebuild) and the libraries.
 
 use glam::DVec3;
-use opensh_save::persist::{join, save_option};
+use opensh_save::persist::{join, load_slice, load_vec_with, save_option, save_slice};
 use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
 
 use super::data::{RadarSet, StoreParams};
@@ -224,12 +225,37 @@ persist_struct!(HomingRun {
     until,
 });
 
-persist_struct!(AirState {
-    rows [rows],
-    stores,
-    // Saves before the homing torpedoes have none.
-    homing [if_saved "n"],
-});
+impl Persist for AirState {
+    fn save(&self, s: &mut DocSection, key: &str) {
+        save_slice(s, &join(key, "rows"), &self.rows);
+        self.stores.save(s, &join(key, "stores"));
+        self.homing.save(s, &join(key, "homing"));
+        save_slice(s, &join(key, "bases"), &self.bases);
+        self.date.save(s, &join(key, "date"));
+    }
+
+    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
+        load_slice(s, &join(key, "rows"), &mut self.rows)?;
+        self.stores.load(s, &join(key, "stores"))?;
+        // Saves before the homing torpedoes have none.
+        let homing = join(key, "homing");
+        if s.get(&join(&homing, "n")).is_some() {
+            self.homing.load(s, &homing)?;
+        }
+        // Saves before the bases were saved keep the rebuilt scenario's.
+        let bases = join(key, "bases");
+        if s.get(&join(&bases, "n")).is_some() {
+            load_vec_with(s, &bases, &mut self.bases, || {
+                (crate::state::Side::Allies, DVec3::ZERO)
+            })?;
+        }
+        let date = join(key, "date");
+        if s.get(&date).is_some() {
+            self.date.load(s, &date)?;
+        }
+        Ok(())
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -294,11 +320,16 @@ mod tests {
             velocity: DVec3::new(50.0, -4.0, 0.1),
             params: StoreParams::stock_air_depth_charge(),
         });
+        a.bases
+            .push((crate::state::Side::Allies, DVec3::new(-5.0e5, 0.0, 2.0e5)));
+        a.date = 19_400_902;
         let mut b = AirState::default();
         b.rows.push(Row::default());
         b.rows.push(Row::default());
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
         assert_eq!(b.rows[1].stores, a.rows[1].stores);
         assert_eq!(b.stores, a.stores);
+        assert_eq!(b.bases, a.bases);
+        assert_eq!(b.date, a.date);
     }
 }

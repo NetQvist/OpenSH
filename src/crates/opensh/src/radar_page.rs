@@ -8,7 +8,9 @@
 //! the set's range, a half and a quarter of it (*guess*, `documentation/open-values.md`).
 
 use crate::map::draw::{Canvas, Rgba};
+use crate::text_ids as tx;
 use glam::DVec2;
+use opensh_gamesound::messages::Messages;
 use opensh_render::RgbaImage;
 use opensh_sim::Snapshot;
 
@@ -29,7 +31,13 @@ pub fn next_scale(index: usize) -> usize {
 
 /// The page at range scale `scale` (an index of [`SCALES`]) on a `width` × `height`
 /// screen; `None` without a player boat.
-pub fn draw(snap: &Snapshot, scale: usize, width: u32, height: u32) -> Option<RgbaImage> {
+pub fn draw(
+    snap: &Snapshot,
+    m: &Messages,
+    scale: usize,
+    width: u32,
+    height: u32,
+) -> Option<RgbaImage> {
     let player = snap.player.as_ref()?;
     let heading = snap
         .units
@@ -57,19 +65,27 @@ pub fn draw(snap: &Snapshot, scale: usize, width: u32, height: u32) -> Option<Rg
     let text_scale = if height >= 700 { 2 } else { 1 };
     let top = (centre.y - radius) as i32 - Canvas::text_height(text_scale) * 2;
     let Some(radar) = player.radar.as_ref() else {
-        centred(&mut c, centre.x, top, "NO RADAR FITTED", TEXT, text_scale);
+        centred(
+            &mut c,
+            centre.x,
+            top,
+            m.text(tx::NO_RADAR),
+            TEXT,
+            text_scale,
+        );
         return Some(c.into_image());
     };
     let range = radar.max_range * SCALES[scale % SCALES.len()];
-    let state = match (radar.on, radar.working) {
-        (false, _) => "OFF",
-        (true, false) => "NOT WORKING",
+    let state = m.text(match (radar.on, radar.working) {
+        (false, _) => tx::RADAR_OFF,
+        (true, false) => tx::NOT_WORKING,
         (true, true) => match radar.mode {
-            opensh_sim::sensors::radar::RadarMode::Sweep => "SWEEP",
-            opensh_sim::sensors::radar::RadarMode::Focus { .. } => "FOCUS",
+            opensh_sim::sensors::radar::RadarMode::Sweep => tx::SWEEP,
+            opensh_sim::sensors::radar::RadarMode::Focus { .. } => tx::FOCUS,
         },
-    };
-    let title = format!("{} {state}   RANGE {:.1} KM", radar.name, range / 1000.0);
+    });
+    let km = format!("{:.1}", range / 1000.0);
+    let title = m.line(tx::RADAR_TITLE, &[&radar.name, state, &km]);
     centred(&mut c, centre.x, top, &title, TEXT, text_scale);
     for k in 1..=4 {
         let label = format!("{:.1}", range * f64::from(k) / 4000.0);

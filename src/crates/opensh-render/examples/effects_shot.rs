@@ -56,6 +56,7 @@ impl Hull {
             length: self.length,
             kind,
             hull_strip: None,
+            bow_spray: None,
             trail,
         }
     }

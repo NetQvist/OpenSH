@@ -611,16 +611,90 @@ pub struct AirPatrols {
     /// Where the player's last contact report placed the enemy: the friendly bases' sessions
     /// search there while the friendly side's increase lasts (not saved).
     pub friendly_target: Option<WorldPos>,
-    /// Launches decided, waiting for their take-off ([`TAKEOFF_DELAY_MIN`]; not saved: a
-    /// loaded patrol drops them).
+    /// Launches decided, waiting for their take-off ([`TAKEOFF_DELAY_MIN`]; saved, so a
+    /// loaded patrol launches them as the saved one would).
     pub pending: Vec<AirLaunch>,
 }
 
 opensh_save::persist_struct!(AirPatrols {
     seed,
     last,
-    increase
+    increase,
+    pending [if_saved "n"],
 });
+
+/// A launch waiting for its take-off as saved: what [`AirLaunch::to_mis_group`] and the
+/// game use. The base keeps its name, class, origin, side, place and rating; its window
+/// and squadron lists, which the launch no longer needs, load empty.
+impl opensh_save::Persist for AirLaunch {
+    fn save(&self, s: &mut opensh_save::DocSection, key: &str) {
+        use opensh_save::persist::join;
+        self.key.save(s, &join(key, "key"));
+        self.at.0.save(s, &join(key, "at"));
+        self.base.name.save(s, &join(key, "base_name"));
+        self.base.class.save(s, &join(key, "base_class"));
+        self.base.origin.save(s, &join(key, "base_origin"));
+        self.base.file_side.save(s, &join(key, "base_side"));
+        self.base.position.0.save(s, &join(key, "base_position"));
+        self.base.rating.save(s, &join(key, "base_rating"));
+        self.side.save(s, &join(key, "side"));
+        self.class.save(s, &join(key, "class"));
+        self.unit_type.save(s, &join(key, "unit_type"));
+        self.search_at.0.save(s, &join(key, "search_at"));
+        self.chance.save(s, &join(key, "chance"));
+        self.carrier.save(s, &join(key, "carrier"));
+    }
+
+    fn load(
+        &mut self,
+        s: &opensh_save::DocSection,
+        key: &str,
+    ) -> Result<(), opensh_save::SaveError> {
+        use opensh_save::persist::join;
+        self.key.load(s, &join(key, "key"))?;
+        self.at.0.load(s, &join(key, "at"))?;
+        self.base.name.load(s, &join(key, "base_name"))?;
+        self.base.class.load(s, &join(key, "base_class"))?;
+        self.base.origin.load(s, &join(key, "base_origin"))?;
+        self.base.file_side.load(s, &join(key, "base_side"))?;
+        self.base.position.0.load(s, &join(key, "base_position"))?;
+        self.base.rating.load(s, &join(key, "base_rating"))?;
+        self.side.load(s, &join(key, "side"))?;
+        self.class.load(s, &join(key, "class"))?;
+        self.unit_type.load(s, &join(key, "unit_type"))?;
+        self.search_at.0.load(s, &join(key, "search_at"))?;
+        self.chance.load(s, &join(key, "chance"))?;
+        self.carrier.load(s, &join(key, "carrier"))
+    }
+}
+
+impl Default for AirLaunch {
+    fn default() -> Self {
+        Self {
+            key: (0, 0),
+            at: CampaignTime(0),
+            base: AirBase {
+                name: String::new(),
+                class: String::new(),
+                origin: String::new(),
+                file_side: 0,
+                position: WorldPos(glam::DVec3::ZERO),
+                rating: 0,
+                window: Window {
+                    entry: CampaignTime(0),
+                    exit: CampaignTime(0),
+                },
+                groups: Vec::new(),
+            },
+            side: 0,
+            class: String::new(),
+            unit_type: 0,
+            search_at: WorldPos(glam::DVec3::ZERO),
+            chance: 0.0,
+            carrier: None,
+        }
+    }
+}
 
 impl Default for AirPatrols {
     fn default() -> Self {
@@ -815,6 +889,33 @@ impl AirPatrols {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_launches_round_trip() {
+        use opensh_save::Persist;
+        let mut a = AirPatrols::new(7);
+        let mut l = AirLaunch {
+            key: (12, 3),
+            at: CampaignTime(1_000_000),
+            side: 1,
+            class: "Hudson".into(),
+            unit_type: 301,
+            search_at: WorldPos(glam::DVec3::new(5.0, 0.0, -9.5)),
+            chance: 0.25,
+            carrier: Some(40),
+            ..AirLaunch::default()
+        };
+        l.base.name = "Base".into();
+        l.base.position = WorldPos(glam::DVec3::new(-1.0, 0.0, 2.0));
+        l.base.rating = 2;
+        a.pending.push(l);
+        let mut doc = opensh_save::SaveDoc::default();
+        a.save(doc.section_mut("w"), "air");
+        let mut b = AirPatrols::new(0);
+        b.load(doc.section("w").unwrap(), "air").unwrap();
+        assert_eq!(b.pending, a.pending);
+        assert_eq!(b.seed, 7);
+    }
 
     const CFG: &str = "[AirStrikeSettings]\r\n; comment\r\nMaximum Aircraft Range=1500\t;[>0] km\r\n\
         Poor Airbase Modifier=0.1\r\nElite Airbase Modifier=3\r\nNight Modifier=0.3\r\n\

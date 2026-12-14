@@ -10,6 +10,8 @@
 //! `opensh_assets::TextureLibrary` when a page is first shown. Display names and
 //! nationalities are not available to the game yet (the pages show the class id).
 
+use crate::text_ids as tx;
+use opensh_gamesound::messages::{Messages, id};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -74,11 +76,11 @@ impl RecognitionBook {
     /// Builds the pages of the data's recognition manual: the classes and order of
     /// `opensh_ui::recognition::load_book` (Sea units with a silhouette; buoys, icebergs and
     /// other props have none), figures from the class data (classes that fail to load are
-    /// skipped with a debug log).
-    pub fn load(vfs: &Vfs) -> Self {
+    /// skipped with a debug log); the class names in the text language `lang`.
+    pub fn load(vfs: &Vfs, lang: &str) -> Self {
         let start = std::time::Instant::now();
         let catalog = UnitCatalog::build(vfs);
-        let pages: Vec<ShipPage> = opensh_ui::recognition::load_book(vfs, "en")
+        let pages: Vec<ShipPage> = opensh_ui::recognition::load_book(vfs, lang)
             .iter()
             .filter_map(|b| catalog.find(&b.class))
             .filter(|e| e.in_recognition_manual(vfs))
@@ -179,6 +181,7 @@ impl RecognitionBook {
 /// Draws the open book in the rectangle (`x`, `y`, `w`, `h`), returns its buttons.
 pub fn draw_book(
     c: &mut OverlayCanvas,
+    m: &Messages,
     book: &RecognitionBook,
     identified: Option<usize>,
     rect: (i32, i32, i32, i32),
@@ -192,15 +195,19 @@ pub fn draw_book(
     let line = g + 4 * scale as i32;
     let pad = 6 * scale as i32;
     let Some(page) = book.current() else {
-        c.text(x + pad, y + pad, "No ship data loaded", INK, scale);
+        c.text(x + pad, y + pad, m.text(tx::NO_SHIP_DATA), INK, scale);
         return buttons;
     };
     let ticked = identified == Some(book.page);
     let title = format!(
         "{}{}   ({} {}/{})",
         page.class,
-        if ticked { "  [IDENTIFIED]" } else { "" },
-        if page.merchant { "merchant" } else { "warship" },
+        if ticked { m.text(tx::IDENTIFIED) } else { "" },
+        m.text(if page.merchant {
+            id::MERCHANT
+        } else {
+            id::WARSHIP
+        }),
         book.page + 1,
         book.len()
     );
@@ -212,7 +219,7 @@ pub fn draw_book(
         ("X", AttackAction::BookOpen(false)),
         ("<", AttackAction::BookTurn(-1)),
         (">", AttackAction::BookTurn(1)),
-        ("ID", AttackAction::Identify),
+        (m.text(tx::IDENTIFY), AttackAction::Identify),
     ]
     .into_iter()
     .enumerate()
@@ -237,19 +244,43 @@ pub fn draw_book(
         if let Some(img) = book.silhouette(book.page) {
             blit_fit(c, img, (sil_x, sil_y, sil_w, sil_h));
         } else {
-            c.text(sil_x + pad, sil_y + pad, "(no silhouette)", INK, scale);
+            c.text(
+                sil_x + pad,
+                sil_y + pad,
+                m.text(tx::NO_SILHOUETTE),
+                INK,
+                scale,
+            );
         }
     }
     let ty = y + h - pad - data_lines * line + 4;
     let kn = page.max_speed * MS_TO_KNOTS;
+    let t = |id: u32| m.text(id);
     let rows = [
-        format!("Length {:.1} m    Beam {:.1} m", page.length, page.beam),
-        format!("Tonnage {:.0} t   Speed {kn:.0} kn", page.tonnage),
         format!(
-            "Draught {:.1} m   Mast {:.1} m{}",
+            "{} {:.1} m    {} {:.1} m",
+            t(tx::LENGTH),
+            page.length,
+            t(tx::BEAM),
+            page.beam
+        ),
+        format!(
+            "{} {:.0} t   {} {kn:.0} kn",
+            t(tx::TONNAGE),
+            page.tonnage,
+            t(tx::SPEED)
+        ),
+        format!(
+            "{} {:.1} m   {} {:.1} m{}",
+            t(tx::DRAFT),
             page.draught,
+            t(tx::MAST),
             page.mast,
-            if page.mast_estimated { " (est.)" } else { "" }
+            if page.mast_estimated {
+                t(tx::ESTIMATED)
+            } else {
+                ""
+            }
         ),
     ];
     for (i, r) in rows.iter().enumerate() {
@@ -315,7 +346,8 @@ mod tests {
         assert_eq!(estimated_mast(100.0), 23.0);
         let mut c = OverlayCanvas::new(400, 200);
         b.open = true;
-        let buttons = draw_book(&mut c, &b, Some(0), (10, 10, 380, 180), 1);
+        let m = Messages::default();
+        let buttons = draw_book(&mut c, &m, &b, Some(0), (10, 10, 380, 180), 1);
         assert_eq!(buttons.len(), 4);
     }
 }

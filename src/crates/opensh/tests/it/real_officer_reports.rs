@@ -86,7 +86,7 @@ fn real_officer_reports_commands_and_reports() {
             matches!(command_resolved("Watch_crew"), Some(Resolved::Orders(o)) if o.len() == 1),
             "{label}: Watch_crew"
         );
-        let m = Messages::load(vfs);
+        let m = Messages::load(vfs, "en");
         let mut s = mission::slice_scenario(vfs, 1).expect("slice").state;
         let boat = s.player().expect("player boat");
         let snap = Snapshot::capture(&s);

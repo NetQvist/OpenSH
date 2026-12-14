@@ -26,16 +26,25 @@ pub(super) fn angle_minutes(deg: f64, ns: [char; 2]) -> String {
     format!("{}o{:04.1}'{hemi}", (m / 60.0).floor(), m % 60.0)
 }
 
-pub(super) fn measurement_text(m: Measurement) -> String {
+pub(super) fn measurement_text(
+    m: Measurement,
+    words: &opensh_gamesound::messages::Messages,
+) -> String {
+    use crate::text_ids as tx;
     match m {
-        Measurement::RangeBearing { range, bearing, .. } => {
-            format!("{} at {:03.0}", distance_text(range), deg(bearing))
-        }
-        Measurement::Radius(r) => format!("radius {}", distance_text(r)),
-        Measurement::AngleOnBow(a) => format!("AOB {}", aob_text(a)),
-        Measurement::Speed { speed, course } => {
-            format!("{:.1} kn on {:03.0}", speed * MS_TO_KNOTS, deg(course))
-        }
+        Measurement::RangeBearing { range, bearing, .. } => words.line(
+            tx::AT_BEARING,
+            &[&distance_text(range), &format!("{:03.0}", deg(bearing))],
+        ),
+        Measurement::Radius(r) => words.line(tx::RADIUS, &[&distance_text(r)]),
+        Measurement::AngleOnBow(a) => words.line(tx::AOB_MEASURED, &[&aob_text(a)]),
+        Measurement::Speed { speed, course } => words.line(
+            tx::SPEED_ON,
+            &[
+                &format!("{:.1}", speed * MS_TO_KNOTS),
+                &format!("{:03.0}", deg(course)),
+            ],
+        ),
     }
 }
 

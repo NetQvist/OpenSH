@@ -50,6 +50,8 @@ pub mod text_ids {
     pub const RETURN_HOME: u32 = 4837;
     /// OpenSH's own: a grid request needs the boat surfaced.
     pub const OWN_SURFACE_TO_SEND: u32 = 90207;
+    /// OpenSH's own: the new grid's objective (the grid).
+    pub const OWN_NEW_GRID: u32 = 90208;
 }
 
 /// Which requests and outcomes a set offers (from its menu strings).
@@ -181,11 +183,14 @@ impl GridChange {
         false
     }
 
-    /// The objective line of the new grid, and whether it is done.
-    pub fn objective(&self) -> Option<(String, bool)> {
-        self.granted
-            .as_ref()
-            .map(|g| (format!("Patrol new grid {g}"), self.reached.is_some()))
+    /// The objective line of the new grid ([`text_ids::OWN_NEW_GRID`]), and whether it is
+    /// done.
+    pub fn objective(&self, texts: &WorldTexts) -> Option<(String, bool)> {
+        self.granted.as_ref().map(|g| {
+            let line =
+                crate::world::fill(&texts.text(text_ids::OWN_NEW_GRID), std::slice::from_ref(g));
+            (line, self.reached.is_some())
+        })
     }
 }
 
@@ -338,6 +343,9 @@ mod tests {
         let a = g.update(&r, t.plus_minutes(120.0), 1, draw, &pack);
         assert_eq!(a.as_deref(), Some("Go to grid BE12."));
         assert!(g.arrive(t.plus_minutes(600.0), true));
-        assert_eq!(g.objective(), Some(("Patrol new grid BE12".into(), true)));
+        assert_eq!(
+            g.objective(&WorldTexts::default()),
+            Some(("Patrol new grid BE12".into(), true))
+        );
     }
 }

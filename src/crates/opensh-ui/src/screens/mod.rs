@@ -19,6 +19,7 @@ pub mod frontend;
 pub mod graphics;
 pub mod mod_options;
 pub mod museum;
+pub mod own;
 pub mod saves;
 
 use opensh_formats::menu::{ItemId, ItemKind};
@@ -890,6 +891,7 @@ mod tests {
             vfs: Vfs::default(),
             tree: UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto),
             strings: StringTable::parse(b"10=Yes\r\n11=No\r\n1960=Quit game?\r\n"),
+            own: StringTable::default(),
             textures: TextureStore::default(),
             fonts: FontStore::default(),
         }

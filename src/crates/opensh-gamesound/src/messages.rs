@@ -3,7 +3,7 @@
 //! `Menu/en_menu.txt` (ids in [`id`]) over OpenSH's own table (ids in [`own`]); a line no
 //! table has is not shown ([`opensh_formats::lines`]).
 
-use opensh_formats::lines::{LineTable, OWN_TABLE_PATH};
+use opensh_formats::lines::LineTable;
 use opensh_formats::menu::StringTable;
 use opensh_formats::text::decode_cp1252;
 use opensh_sim::crew::{Compartment, CrewRefusal};
@@ -348,27 +348,17 @@ fn parse_ranges(bytes: &[u8]) -> Option<[f64; 3]> {
 }
 
 impl Messages {
-    /// Reads the string table, OpenSH's own-line overrides and `Contacts.cfg` from the
-    /// data roots (missing files give no lines and default ranges).
-    pub fn load(vfs: &Vfs) -> Self {
-        let strings = match vfs.read("data/Menu/en_menu.txt") {
-            Ok(b) => StringTable::parse(&b),
-            Err(e) => {
-                tracing::warn!("English string table not read: {e}");
-                StringTable::default()
-            }
-        };
-        let own = vfs
-            .read(OWN_TABLE_PATH)
-            .map(|b| StringTable::parse(&b))
-            .unwrap_or_default();
+    /// Reads the string table of the text language `lang` over OpenSH's own lines
+    /// (`opensh_assets::language::load_lines`: a language the set lacks is English) and `Contacts.cfg` from
+    /// the data roots (missing files give no lines and default ranges).
+    pub fn load(vfs: &Vfs, lang: &str) -> Self {
         let ranges = vfs
             .read("data/Cfg/Contacts.cfg")
             .ok()
             .and_then(|b| parse_ranges(&b))
             .unwrap_or(DEFAULT_RANGES);
         Self {
-            lines: LineTable::new(strings, own),
+            lines: opensh_assets::language::load_lines(vfs, lang),
             ranges,
         }
     }
@@ -649,6 +639,24 @@ pub fn bearing_digits(bearing: f64) -> String {
         "{:03}",
         bearing.to_degrees().rem_euclid(360.0).round() as u32 % 360
     )
+}
+
+/// The set's line naming engine order `t` (the telegraph echo, [`id::ALL_STOP`] and
+/// [`id::BACK_SLOW`]).
+pub fn telegraph_id(t: opensh_sim::EngineOrder) -> u32 {
+    use opensh_sim::EngineOrder as E;
+    match t {
+        E::Stop => id::ALL_STOP,
+        E::Slow => id::ALL_STOP + 1,
+        E::OneThird => id::ALL_STOP + 2,
+        E::Standard => id::ALL_STOP + 3,
+        E::Full => id::ALL_STOP + 4,
+        E::Flank => id::ALL_STOP + 5,
+        E::SlowAstern => id::BACK_SLOW,
+        E::HalfAstern => id::BACK_SLOW + 1,
+        E::FullAstern => id::BACK_SLOW + 2,
+        E::EmergencyAstern => id::BACK_SLOW + 3,
+    }
 }
 
 /// Replaces `%d`, `%03d`, `%s`, `%.0f`-style specifiers with `args` in order.

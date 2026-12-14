@@ -8,6 +8,7 @@
 
 use std::f64::consts::TAU;
 
+use opensh_gamesound::messages::Messages;
 use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::sensors::radar::{RadarCommand, RadarMode};
 use opensh_sim::snapshot::PlayerView;
@@ -389,171 +390,15 @@ pub fn fire_through_tdc(
     Some(tdc_fire_commands(at, &fc))
 }
 
-/// Short telegraph name for the HUD.
-pub fn telegraph_name(t: EngineOrder) -> &'static str {
-    match t {
-        EngineOrder::EmergencyAstern => "Emergency astern",
-        EngineOrder::FullAstern => "Full astern",
-        EngineOrder::HalfAstern => "Half astern",
-        EngineOrder::SlowAstern => "Slow astern",
-        EngineOrder::Stop => "All stop",
-        EngineOrder::Slow => "Ahead slow",
-        EngineOrder::OneThird => "Ahead 1/3",
-        EngineOrder::Standard => "Ahead standard",
-        EngineOrder::Full => "Ahead full",
-        EngineOrder::Flank => "Ahead flank",
-    }
+/// The F1 list (key, action), from the lines [`crate::text_ids::CONTROLS`] on; a line
+/// without a key is a section title. A set or a mod may reword them by id.
+pub fn controls_list(m: &Messages) -> Vec<(&str, &str)> {
+    (0..crate::text_ids::CONTROLS_LINES)
+        .map(|k| m.text(crate::text_ids::CONTROLS + k))
+        .filter(|l| !l.is_empty())
+        .map(|l| l.split_once('\t').unwrap_or(("", l)))
+        .collect()
 }
-
-/// Every control in window mode, shown by F1 (key, action). An empty key is a section title.
-pub const CONTROLS: &[(&str, &str)] = &[
-    ("", "Helm and engines"),
-    ("` (or ~)", "all stop"),
-    ("1 2 3 4 5", "ahead slow, 1/3, standard, full, flank"),
-    (
-        "6 7 8 9",
-        "slow astern, half astern, full astern, emergency astern",
-    ),
-    ("Up / Down", "telegraph one step ahead / astern"),
-    ("[ / ]", "hard to port / hard to starboard"),
-    ("'", "rudder amidships"),
-    (
-        "Left / Right",
-        "ordered course 10 deg port / starboard (Shift: 1 deg)",
-    ),
-    ("", "Depth"),
-    ("S or E", "surface"),
-    ("P", "periscope depth"),
-    ("D / Shift+D", "10 m deeper / shallower"),
-    ("A", "maintain current depth"),
-    ("C", "crash dive"),
-    ("", "Sensors and crew"),
-    ("Z", "rig for / secure from silent running"),
-    ("X", "raise / lower the snorkel (boats with one)"),
-    (
-        "PgUp / PgDn",
-        "raise / lower the periscope one step (Ctrl: all the way; the observation periscope at its station)",
-    ),
-    ("Del", "stop the periscope where it is"),
-    (
-        "Shift+H",
-        "sonar ping along the view bearing (boats with a sonar)",
-    ),
-    ("Shift+R", "radar on / off (boats with a radar)"),
-    (
-        "Ctrl+J",
-        "deploy a sonar decoy (submerged, boats with a launcher)",
-    ),
-    (
-        "F7",
-        "crew and damage (Up/Down or click: select, Enter: man, Del: rest)",
-    ),
-    ("", "Torpedoes"),
-    (
-        "Enter",
-        "fire along the TDC's solution (selected tube or salvo)",
-    ),
-    ("Y", "select the next tube"),
-    ("Home / End", "torpedo running depth +1 m / -1 m"),
-    ("Insert", "next torpedo speed setting"),
-    (
-        "L",
-        "lock the TDC on the target in the crosshair (again: unlock)",
-    ),
-    (
-        "N",
-        "recognition manual (Left/Right: page, Space: identify)",
-    ),
-    (
-        "Panel buttons",
-        "notepad, stadimeter, clock, send, TDC dials, tubes",
-    ),
-    ("", "Guns (at the deck gun F10 / flak F11)"),
-    (
-        "Space",
-        "engage the locked contact (else the one in view) and fire / hold fire",
-    ),
-    ("Shift+G", "man the gun / send the crew below"),
-    ("V", "next ammunition"),
-    ("Tab, wheel", "gun zoom (deck gun: its sight above 1x)"),
-    (
-        "F11 again; F / T / G",
-        "next flak gun; the flak gun / A01 / A02 position",
-    ),
-    ("", "Views"),
-    (
-        "F2",
-        "command room (no interior yet: camera around the focused unit)",
-    ),
-    (
-        "F12",
-        "free camera: arrows/numpad 8 2 4 6 move and turn, 7/1 or Home/End rise and sink, 9/3 tilt, Shift fast, Ctrl slow",
-    ),
-    (
-        "F3 / O",
-        "attack periscope 1.5x/6x / observation periscope 1x/4x",
-    ),
-    ("U", "UZO (bridge target optic, 7x; surfaced only)"),
-    ("F4 / B", "bridge / bridge binoculars"),
-    ("Left / Right", "in an optic: turn 1 deg (Shift: 10 deg)"),
-    (
-        "Tab",
-        "zoom (periscope low / high power, bridge binoculars, the ship camera's steps)",
-    ),
-    (
-        "= / -",
-        "course to the view's bearing / look along the boat's heading",
-    ),
-    (", / .", "focus the previous / next unit (external camera)"),
-    ("Left drag", "orbit / turn the view"),
-    (
-        "Mouse wheel",
-        "orbit distance; in bridge/periscope and the ship camera: zoom",
-    ),
-    ("", "Maps"),
-    ("F5 / F6", "navigation map / attack map (again: close)"),
-    (
-        "Left drag, wheel, Tab",
-        "pan, zoom at the cursor, zoom steps",
-    ),
-    ("Left click", "use the tool (tool strip at the top right)"),
-    (
-        "Right click or Esc",
-        "cancel the drawing, drop the tool, close",
-    ),
-    (
-        "Ctrl+W",
-        "plot course: click waypoints, the navigator follows",
-    ),
-    ("Ctrl+R", "return to the plotted course"),
-    ("Ctrl+M / L / K", "mark / line (range, bearing) / circle"),
-    ("Ctrl+P / T", "AOB protractor / timed speed (two fixes)"),
-    (
-        "Ctrl+E / Z / X",
-        "eraser / remove the last / clear drawings",
-    ),
-    (
-        "Ctrl+C / S",
-        "centre on the boat / send the measurement to the TDC",
-    ),
-    ("", "Time"),
-    (
-        "Numpad + / -",
-        "time compression up / down (above x32 on the F5 map only)",
-    ),
-    ("Backspace or Pause", "pause / resume"),
-    ("", "Sound"),
-    ("\\ or Numpad *", "sound off / on"),
-    ("Shift+PgUp / PgDn", "master volume up / down"),
-    ("", "Debug"),
-    (
-        "Shift+F12",
-        "marker poles over submerged boats and torpedoes",
-    ),
-    ("", "General"),
-    ("F1", "show / hide this list"),
-    ("Esc", "close this list, quit"),
-];
 
 #[cfg(test)]
 mod tests {

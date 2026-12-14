@@ -246,7 +246,8 @@ pub fn weather_index(w: &Weather) -> f32 {
 /// Starts the simulation's weather at `weather` (the scenario's own after `--wind`): the
 /// scenario's rules (a mission's header, a patrol's) are kept, the region is the sea type at
 /// the origin and the month the mission's (snow, the patrol's climate). Sets the sea, the
-/// sky's cover and the sensors' visibility (`SimState::set_weather`).
+/// sky's cover and the sensors' visibility (`SimState::set_weather`). Nothing for a state
+/// restored from a save ([`is_restored`]): it keeps its saved weather.
 pub fn start_weather(
     state: &mut opensh_sim::SimState,
     weather: opensh_sim::mission::Weather,
@@ -254,6 +255,10 @@ pub fn start_weather(
     sea_type: Option<i64>,
 ) {
     use opensh_sim::weather::DynamicWeather;
+    // A game loaded from a save goes on in its saved weather (and sea), not the start's.
+    if is_restored(state) {
+        return;
+    }
     let rules = state
         .weather
         .as_ref()
@@ -266,6 +271,12 @@ pub fn start_weather(
         w.force(at, levels);
     }
     state.set_weather(Some(w));
+}
+
+/// The state was restored from a save (its clock has run): its weather, sea and the
+/// sensors' visibility are the saved ones, which the start of a mission must not replace.
+pub fn is_restored(state: &opensh_sim::SimState) -> bool {
+    state.tick.0 > 0
 }
 
 /// Parses `--weather-at`: `t=<seconds>:<weather>` entries separated by `;`, the weather a

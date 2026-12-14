@@ -13,7 +13,9 @@ use super::controls::{
     ListPage, OPEN_BUTTON_WIDTH, VISIBLE_ROWS, add_button_under_video, add_list_page,
 };
 use super::frontend::{strings, text_of};
+use super::own;
 use super::{Action, Nav, Screen, ScreenCtx};
+use crate::format::{Arg, format};
 use crate::state::UiEvent;
 
 /// One optional mod as the page shows it.
@@ -107,7 +109,8 @@ pub(crate) fn add_open_button(cx: &mut ScreenCtx<'_>) {
         "Mod options",
         2.0 * (OPEN_BUTTON_WIDTH + 10.0),
     );
-    cx.state.set_text(ItemId(ids::OPEN), "Mod options");
+    let label = cx.string(own::MOD_OPTIONS);
+    cx.state.set_text(ItemId(ids::OPEN), label);
     let any = !cx.data.mod_options.options.is_empty();
     cx.state.set_visible(ItemId(ids::OPEN), any);
 }
@@ -136,7 +139,11 @@ impl ModOptions {
             .map(|o| {
                 let on = self.chosen.iter().any(|c| c.eq_ignore_ascii_case(&o.name));
                 match (o.installed, on) {
-                    (false, _) => format!("[-]  {}  (not installed)", o.name),
+                    (false, _) => {
+                        let name =
+                            format(&cx.string(own::NOT_INSTALLED_ROW), &[Arg::from(&o.name)]);
+                        format!("[-]  {name}")
+                    }
                     (true, true) => format!("[x]  {}", o.name),
                     (true, false) => format!("[  ]  {}", o.name),
                 }
@@ -151,22 +158,29 @@ impl ModOptions {
         cx.state.set_text(ItemId(ids::STATUS), text);
     }
 
+    /// Shows menu line `id` on the status line.
+    fn status_line(cx: &mut ScreenCtx<'_>, id: u32) {
+        let text = cx.string(id);
+        Self::status(cx, &text);
+    }
+
     fn row(&self, cx: &ScreenCtx<'_>) -> Option<ModOptionRow> {
         self.selected
             .and_then(|i| cx.data.mod_options.options.get(i))
             .cloned()
     }
 
-    fn describe(o: &ModOptionRow) -> String {
-        let mut s = if o.description.is_empty() {
-            "An optional mod folder".to_string()
+    fn describe(cx: &ScreenCtx<'_>, o: &ModOptionRow) -> String {
+        let s = if o.description.is_empty() {
+            cx.string(own::MOD_FOLDER)
         } else {
             o.description.clone()
         };
-        if !o.installed {
-            s = format!("Not installed: {s}");
+        if o.installed {
+            s
+        } else {
+            format(&cx.string(own::NOT_INSTALLED), &[Arg::from(&s)])
         }
-        s
     }
 }
 
@@ -192,9 +206,11 @@ impl Screen for ModOptions {
                 ],
             },
         );
-        super::controls::enter_list_page(cx, &ids::PAGE, "MOD OPTIONS");
-        cx.state.set_text(ItemId(ids::TOGGLE), "On / Off");
-        cx.state.set_text(ItemId(ids::NONE), "None");
+        let title = cx.string(own::MOD_OPTIONS_TITLE);
+        super::controls::enter_list_page(cx, &ids::PAGE, &title);
+        let (toggle, none) = (cx.string(own::ON_OFF), cx.string(own::NO_MOD));
+        cx.state.set_text(ItemId(ids::TOGGLE), toggle);
+        cx.state.set_text(ItemId(ids::NONE), none);
         let data = &cx.data.mod_options;
         self.chosen = cx
             .data
@@ -206,12 +222,12 @@ impl Screen for ModOptions {
             .unwrap_or_default();
         self.refresh(cx);
         let installed = cx.data.mod_options.options.iter().any(|o| o.installed);
-        Self::status(
+        Self::status_line(
             cx,
             if installed {
-                "Select a mod, then On / Off; Apply keeps it for the next start"
+                own::SELECT_MOD
             } else {
-                "No optional mod folders found (see the documentation)"
+                own::NO_MOD_FOLDERS
             },
         );
     }
@@ -221,31 +237,33 @@ impl Screen for ModOptions {
             UiEvent::Selected { item, row } if item.0 == ids::LIST => {
                 self.selected = (row < cx.data.mod_options.options.len()).then_some(row);
                 if let Some(o) = self.row(cx) {
-                    Self::status(cx, &Self::describe(&o));
+                    let text = Self::describe(cx, &o);
+                    Self::status(cx, &text);
                 }
             }
             UiEvent::Clicked(id) if id.0 == ids::TOGGLE => {
                 let Some(o) = self.row(cx) else {
-                    Self::status(cx, "Select a mod first");
+                    Self::status_line(cx, own::SELECT_MOD_FIRST);
                     return Nav::Stay;
                 };
                 if !o.installed {
-                    Self::status(cx, &Self::describe(&o));
+                    let text = Self::describe(cx, &o);
+                    Self::status(cx, &text);
                     return Nav::Stay;
                 }
                 let (on, off) = toggle(&cx.data.mod_options.options, &self.chosen, &o.name);
                 self.chosen = on;
                 self.refresh(cx);
-                if let Some(first) = off.first() {
-                    Self::status(cx, &format!("{first} turned off: only one of this kind"));
-                } else {
-                    Self::status(cx, &Self::describe(&o));
-                }
+                let text = match off.first() {
+                    Some(first) => format(&cx.string(own::TURNED_OFF), &[Arg::from(first)]),
+                    None => Self::describe(cx, &o),
+                };
+                Self::status(cx, &text);
             }
             UiEvent::Clicked(id) if id.0 == ids::NONE => {
                 self.chosen.clear();
                 self.refresh(cx);
-                Self::status(cx, "No optional mods (Apply to keep it)");
+                Self::status_line(cx, own::NO_MODS_CHOSEN);
             }
             UiEvent::Clicked(id)
                 if id.0 == ids::APPLY || text_of(cx, id) == Some(strings::APPLY) =>
@@ -266,12 +284,12 @@ impl Screen for ModOptions {
                         .iter()
                         .zip(&self.chosen)
                         .all(|(a, b)| a.eq_ignore_ascii_case(b));
-                Self::status(
+                Self::status_line(
                     cx,
                     if same {
-                        "Saved (in effect)"
+                        own::SAVED_IN_EFFECT
                     } else {
-                        "Saved: takes effect at the next start"
+                        own::SAVED_NEXT_START
                     },
                 );
             }

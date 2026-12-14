@@ -24,7 +24,12 @@ mod periscope_key_tests {
         // Delete gives no other order outside the crew screen.
         assert_eq!(key_action(KeyCode::Delete, false), None);
         assert_eq!(key_action(KeyCode::Delete, true), None);
-        assert!(crate::controls::CONTROLS.iter().any(|(k, _)| *k == "Del"));
+        let m = opensh_gamesound::messages::Messages::default();
+        assert!(
+            crate::controls::controls_list(&m)
+                .iter()
+                .any(|(k, _)| *k == "Del")
+        );
     }
 }
 
@@ -88,7 +93,7 @@ pub(in crate::window) mod mission_reset_tests {
         let limits = crate::profile::CompressionLimits::load(&vfs, &profile.settings);
         let tuning = crate::profile::load_tuning(&vfs, &profile.settings, &limits);
         let realism = crate::menu::realism_model(&vfs);
-        let settings = crate::config::load_for(None, &realism, &profile.settings, None);
+        let settings = crate::config::load_for(None, &realism, &profile.settings, &vfs);
         let output = Output::Offline {
             path: None,
             sample_rate: 22_050,

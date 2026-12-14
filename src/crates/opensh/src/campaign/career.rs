@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result};
 use opensh_app::profile::{self, ProfileId};
 use opensh_assets::pennants::PennantKind;
+use opensh_campaign::career::patrol_ids;
 use opensh_campaign::career::requests::{
     Abandon, AbandonFate, AbandonRules, CareerSwitches, GridChange, GridRules,
 };
@@ -34,7 +35,7 @@ use opensh_campaign::grid::GridSquare;
 use opensh_campaign::radio::{RadioSchedule, load_messages};
 use opensh_campaign::save::{self, SaveProfile};
 use opensh_campaign::time::CampaignTime;
-use opensh_campaign::world::WorldTexts;
+use opensh_campaign::world::{WorldTexts, fill, text_ids as world_ids};
 use opensh_core::coords::WorldPos;
 use opensh_formats::ini::{Comments, Ini};
 use opensh_sim::data::UnitCatalog;
@@ -178,6 +179,9 @@ pub struct PatrolBoard {
     pub requests: Vec<PatrolRequest>,
     /// Counts changes (pollers compare it).
     pub revision: u64,
+    /// The orders page's words: the heading (the grid) and an objective done / not done
+    /// (the set's lines, [`opensh_campaign::career::patrol_ids`]).
+    pub words: [String; 3],
 }
 
 /// The board shared between the simulation thread and the window.
@@ -280,7 +284,13 @@ impl CareerRun {
         let texts = WorldTexts::load(vfs, lang);
         let switches = CareerSwitches::from_texts(&texts);
         let board = Arc::new(Mutex::new(PatrolBoard {
-            objectives: tracker.objectives().to_vec(),
+            objectives: tracker.objectives(&texts).to_vec(),
+            words: [
+                patrol_ids::ORDERS,
+                patrol_ids::COMPLETE,
+                patrol_ids::INCOMPLETE,
+            ]
+            .map(|id| texts.text(id)),
             goal: tracker.square.clone(),
             switches,
             ..PatrolBoard::default()
@@ -358,7 +368,7 @@ impl CareerRun {
             opensh_sim::physics::SubmarineParams::surfaced(&state.bodies[p.index()])
         });
         let hull = player.map_or(0.0, |p| state.damage.integrity(p));
-        let no = || "No request".to_string();
+        let no = || self.texts.text(world_ids::OWN_NO_REQUEST);
         match req {
             PatrolRequest::NewGrid => {
                 let line = if self.switches.grid_change {
@@ -377,7 +387,7 @@ impl CareerRun {
                 } else {
                     self.texts.get(91).unwrap_or_else(no)
                 };
-                self.radio(t, format!("BdU: {line}"));
+                self.radio(t, hq_line(&self.texts, &line));
             }
             PatrolRequest::AbandonShip => {
                 if self.switches.abandon_ship
@@ -467,7 +477,7 @@ impl CareerRun {
             &self.texts,
         );
         if let Some(line) = answer {
-            self.radio(t, format!("BdU: {line}"));
+            self.radio(t, hq_line(&self.texts, &line));
         }
         if let Some(sq) = self
             .grid_change
@@ -479,8 +489,8 @@ impl CareerRun {
             let line = self
                 .texts
                 .get(opensh_campaign::career::requests::text_ids::RETURN_HOME)
-                .unwrap_or_else(|| format!("Patrol of grid {} complete. Return to base.", sq.name));
-            self.radio(t, format!("BdU: {line}"));
+                .unwrap_or_else(|| self.texts.text(patrol_ids::PATROL_DONE));
+            self.radio(t, hq_line(&self.texts, &line));
         }
         let (lines, fate) = self.abandon.update(
             &AbandonRules::default(),
@@ -505,11 +515,13 @@ impl CareerRun {
             }
             match fate {
                 AbandonFate::RescuedByUboat { .. } => {
-                    self.radio(t, "The crew was picked up by a U-boat.".into());
+                    let line = self.texts.text(world_ids::OWN_CREW_RESCUED);
+                    self.radio(t, line);
                     self.rescued(t);
                 }
                 AbandonFate::Captured { .. } => {
-                    self.radio(t, "The crew was taken prisoner.".into());
+                    let line = self.texts.text(world_ids::OWN_CREW_CAPTURED);
+                    self.radio(t, line);
                     self.end_as(t, 0.0, true, Some(CareerEnd::Captured));
                 }
             }
@@ -723,7 +735,13 @@ impl CareerRun {
         for e in &events {
             match e {
                 PatrolEvent::ReachedGrid(g) => tracing::info!("career: reached grid {g}"),
-                PatrolEvent::StationComplete(m) => tracing::info!("career: {m}"),
+                PatrolEvent::StationComplete(grid) => {
+                    tracing::info!("career: patrol of {grid} done");
+                    let line = self.texts.text(patrol_ids::PATROL_DONE);
+                    if !line.is_empty() {
+                        self.radio(t, hq_line(&self.texts, &line));
+                    }
+                }
                 PatrolEvent::Radio(m) => tracing::info!("career: radio: {}", m.text),
                 PatrolEvent::EnteredBase => tracing::info!("career: entered the base"),
                 PatrolEvent::SentHome(m) => tracing::info!("career: {m}"),
@@ -752,8 +770,8 @@ impl CareerRun {
 
     fn post(&self) {
         if let Ok(mut b) = self.board.lock() {
-            b.objectives = self.tracker.objectives().to_vec();
-            b.objectives.extend(self.grid_change.objective());
+            b.objectives = self.tracker.objectives(&self.texts).to_vec();
+            b.objectives.extend(self.grid_change.objective(&self.texts));
             b.objectives.extend(self.world_objectives.iter().cloned());
             if let Some(sq) = self
                 .grid_change
@@ -971,16 +989,25 @@ impl BoardReader {
     }
 }
 
+/// A headquarters radio line: the sender's name (the set's line) before `line`.
+pub(crate) fn hq_line(texts: &WorldTexts, line: &str) -> String {
+    match texts.get(world_ids::BDU) {
+        Some(sender) => format!("{sender}: {line}"),
+        None => line.to_string(),
+    }
+}
+
 /// The orders page of a board.
 pub fn orders_of(b: &PatrolBoard) -> opensh_ui::hud::OrdersModel {
     let grid = b.goal.as_ref().map_or("-", |g| g.name.as_str());
+    let [heading, done, open] = &b.words;
     opensh_ui::hud::OrdersModel {
-        briefing: format!("Mission Orders: Patrol grid {grid}"),
+        briefing: fill(heading.trim_start_matches('|'), &[grid.to_string()]),
         objectives: b.objectives.iter().map(|(t, _)| t.clone()).collect(),
         states: b
             .objectives
             .iter()
-            .map(|(_, d)| if *d { "Complete" } else { "Incomplete" }.to_string())
+            .map(|(_, d)| if *d { done } else { open }.clone())
             .collect(),
     }
 }

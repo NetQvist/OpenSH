@@ -389,6 +389,7 @@ mod tests {
             vfs: opensh_vfs::Vfs::default(),
             tree: UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto),
             strings: StringTable::parse(S),
+            own: StringTable::default(),
             textures: TextureStore::default(),
             fonts: FontStore::default(),
         };

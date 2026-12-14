@@ -910,22 +910,36 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         .as_ref()
         .is_some_and(|w| w.field_amplitude() > 0.0)
     {
-        local_visibility.extend(
-            state
-                .bodies
-                .iter()
-                .map(|b| crate::weather::visibility_at(state, b.position) * night.visibility_scale),
-        );
+        // Units streamed out of the patrol (`removed`) are never looked at.
+        local_visibility.extend(state.bodies.iter().zip(&state.units).map(|(b, u)| {
+            if u.removed {
+                env.visibility
+            } else {
+                crate::weather::visibility_at(state, b.position) * night.visibility_scale
+            }
+        }));
     }
     // `RealisticSensors` off: the player's own lookouts and periscope are not limited by
     // the weather (fog, rain, spray, waves; `documentation/simulation/sensors.md`,
     // "Realistic sensors").
     let realistic = state.realism.realistic_sensors;
-    refill(scope_eyes, state.ids().map(|id| periscope::eye(state, id)));
+    let scoped = |id: UnitId| {
+        let u = &state.units[id.index()];
+        u.kind == UnitKind::Submarine && !u.removed
+    };
+    refill(
+        scope_eyes,
+        state
+            .ids()
+            .map(|id| scoped(id).then(|| periscope::eye(state, id)).flatten()),
+    );
     // A periscope's feather by the sea where the boat is.
     refill(
         scopes,
         state.ids().map(|id| {
+            if !scoped(id) {
+                return None;
+            }
             let sea = local_sea::unit_sea_state(state, id).unwrap_or(env.sea_state);
             periscope::exposure(state, id, sea)
         }),
@@ -933,10 +947,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     // Star shells light the targets under them (`asw::AswState::illumination`).
     refill(
         flare,
-        state
-            .bodies
-            .iter()
-            .map(|b| state.asw.illumination(b.position, tick)),
+        state.bodies.iter().zip(&state.units).map(|(b, u)| {
+            if u.removed {
+                0.0
+            } else {
+                state.asw.illumination(b.position, tick)
+            }
+        }),
     );
     let night_visibility = state.tuning.night_visibility;
     // What each target shows, whoever looks.
@@ -944,6 +961,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         shown,
         (0..n).map(|t| {
             let info = &state.units[t];
+            if info.removed {
+                return None;
+            }
             let tb = &state.bodies[t];
             let (shape, top, masking) = if info.kind == UnitKind::Aircraft {
                 // An aircraft: its presented area at its height, never hidden by crests.

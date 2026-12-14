@@ -72,6 +72,9 @@ their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the
   a fixed-pitch face, else the width of the digit `0` (fitted), else 40 % of the line
   height. The fixed-pitch
   typewriter face matches the main-menu text width observed in screenshots of the original (`notes/observed/ui/front-end-menus.md`) to about 1 canvas px.
+  Typographic quotes no face has (cp1252 „ ‘ ’ “ ”, used by some German and French
+  strings) borrow the plain `"` / `'` glyphs (ours); a code without a glyph (the no-break
+  space) advances by a space (`game/languages.md`, "Fonts").
 - Not yet: MSDF fonts, procedural redraw of dials/needles (ADR 0008 preference 1 and 2).
 
 ## Headless tool

@@ -29,7 +29,7 @@ use opensh_sim::sensors::acoustic::{ContactClass, RangeClass, SoundContactView};
 use opensh_sim::sensors::periscope::{Scope, StopReason};
 use opensh_sim::snapshot::PlayerView;
 
-use crate::messages::{Messages, id};
+use crate::messages::{Messages, id, telegraph_id};
 use crate::unit_sounds::Listening;
 
 mod classify;

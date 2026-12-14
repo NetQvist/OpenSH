@@ -42,7 +42,7 @@ fn setup() -> Option<(Vfs, Session, MapState)> {
     let vfs = open_vfs(&[root]).unwrap();
     let mut session = Session::new(load_scenario(&vfs, None, "slice", 1).unwrap()).unwrap();
     hold_fire(&mut session);
-    let messages = Messages::load(&vfs);
+    let messages = Messages::load(&vfs, "en");
     session.log = EventLog::new(messages.clone());
     let start = Instant::now();
     let map = MapState::new(&session.info, Some(&vfs), messages);

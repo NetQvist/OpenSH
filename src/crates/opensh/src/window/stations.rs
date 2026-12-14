@@ -266,17 +266,15 @@ impl Game {
         }
         self.scene.interior_notice |= bit;
         if let Some(snap) = self.link.latest() {
-            let room = if bit == 1 {
-                "command room"
+            use crate::text_ids as tx;
+            let m = self.log.messages();
+            let room = m.text(if bit == 1 {
+                tx::COMMAND_ROOM
             } else {
-                "radio room"
-            };
-            self.log.push(
-                snap.tick,
-                format!(
-                    "No {room} interior for this boat: outside view of the boat (F12: free camera)"
-                ),
-            );
+                tx::RADIO_ROOM
+            });
+            let line = m.line(tx::NO_INTERIOR, &[room]);
+            self.log.push(snap.tick, line);
         }
     }
 

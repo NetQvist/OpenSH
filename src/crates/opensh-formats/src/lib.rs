@@ -28,6 +28,7 @@ pub mod bfd;
 pub mod container;
 pub mod controllers;
 pub mod ini;
+pub mod language;
 pub mod lines;
 pub mod menu;
 pub mod music;

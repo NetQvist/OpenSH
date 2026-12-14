@@ -38,15 +38,21 @@ fn real_weather_patrol_changes_within_the_data_limits() {
         let mut events = Vec::new();
         let (mut changes, mut fog_run, mut storm_run) = (0u64, 0u32, 0u32);
         let (mut longest_fog, mut longest_storm, mut storms, mut fogs) = (0, 0, 0, 0);
+        // The sea from the first update on: OAE draws the patrol's random start weather
+        // there (`weather::start`), which the sea takes at once.
+        weather::update(&mut s, &mut events);
         let mut sea = s.sea.sea_state().unwrap().wind.speed;
         let mut reports = 0;
         while s.tick.0 < end {
             weather::update(&mut s, &mut events);
             let w = s.weather.as_ref().unwrap();
             let now = s.sea.sea_state().unwrap().wind.speed;
+            // The built sea moves in whole steps (`weather::update`).
+            let moved = (now - sea).abs();
             assert!(
-                (now - sea).abs() <= SEA_STEP + 0.05,
-                "{set}: sea {sea} -> {now}"
+                moved < 1e-9 || (moved - SEA_STEP).abs() < 1e-9,
+                "{set}: sea {sea} -> {now} at tick {}",
+                s.tick.0
             );
             sea = now;
             if w.changes() != changes {

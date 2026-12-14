@@ -320,6 +320,20 @@ impl BitmapFont {
                 });
             }
         }
+        // The typographic quotes of the data's texts (German „ “ ‘ ’, GWX's ”, French ’)
+        // that no face of the data has: the plain marks (ours; a no-break space advances
+        // like any code without a glyph, by a space).
+        for (code, plain) in [
+            (0x84, b'"'),
+            (0x91, b'\''),
+            (0x92, b'\''),
+            (0x93, b'"'),
+            (0x94, b'"'),
+        ] {
+            if glyphs[code].is_none() {
+                glyphs[code] = glyphs[usize::from(plain)];
+            }
+        }
         let line_height = table.line_height() as f32;
         let mut widths: HashMap<u32, usize> = HashMap::new();
         for g in &table.glyphs {
@@ -449,16 +463,10 @@ pub fn crisp_text_atlas(pixels: &[u8]) -> bool {
     solid * 20 > covered
 }
 
-/// Loads the string table for `lang` (`data/Menu/<lang>_menu.txt`), falling back to `en`;
-/// empty if neither exists.
+/// Loads the string table for `lang` (`data/Menu/<lang>_menu.txt`, ids it lacks from the
+/// English table; `opensh_assets::language::load_menu_table`).
 pub fn load_strings(vfs: &Vfs, lang: &str) -> StringTable {
-    for l in [lang, "en"] {
-        if let Ok(bytes) = vfs.read(&format!("data/Menu/{l}_menu.txt")) {
-            return StringTable::parse(&bytes);
-        }
-    }
-    tracing::warn!(lang, "ui: no menu string table");
-    StringTable::default()
+    opensh_assets::language::load_menu_table(vfs, lang)
 }
 
 /// The path stem of the data's officer face pictures `Off0<a><b>` (no extension; `a` 1..3
@@ -502,6 +510,14 @@ mod tests {
         assert_eq!(img.rgba, vec![3, 2, 1, 0]);
         let img = decode_tga(tga(24, &[1, 2, 3])).expect("decodes");
         assert_eq!(img.rgba, vec![3, 2, 1, 255]);
+    }
+
+    #[test]
+    fn typographic_quotes_borrow_the_plain_marks() {
+        let f = font(vec![g(b'"', 0, 3, 8), g(b'\'', 4, 1, 8), g(0x93, 6, 4, 8)]);
+        assert_eq!(f.glyph(0x84), f.glyph(b'"'));
+        assert_eq!(f.glyph(0x92), f.glyph(b'\''));
+        assert_ne!(f.glyph(0x93), f.glyph(b'"'), "a face's own glyph stays");
     }
 
     #[test]

@@ -123,9 +123,10 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     session.patrol = loaded.patrol;
     {
         let _tag = crate::memory::scope(crate::memory::Tag::HUD);
-        session.log = EventLog::new(Messages::load(&vfs));
+        let lang = crate::config::text_language(args.config.as_deref(), &vfs);
+        session.log = EventLog::new(Messages::load(&vfs, &lang));
         session.log.set_visibility(visibility);
-        session.attack.book = RecognitionBook::load(&vfs);
+        session.attack.book = RecognitionBook::load(&vfs, &lang);
         session.attack.messages = session.log.messages().clone();
     }
     let script = match &args.script {
@@ -972,9 +973,7 @@ impl HudShot {
                 view.gun_zoom = usize::from(args.zoom);
             }
         }
-        let lang = crate::config::load(args.config.as_deref(), &crate::menu::realism_model(vfs))
-            .languages
-            .text;
+        let lang = crate::config::text_language(args.config.as_deref(), vfs);
         let start = Instant::now();
         let ghud = GameHud::load(vfs.roots(), &lang)?;
         tracing::info!("HUD loaded in {:.2?}", start.elapsed());
@@ -1092,7 +1091,7 @@ impl HudShot {
             _ => None,
         };
         let mut map = screen.map(|_| {
-            let mut m = MapState::new(&session.info, Some(vfs), Messages::load(vfs));
+            let mut m = MapState::new(&session.info, Some(vfs), session.log.messages().clone());
             m.seed_course(&session.state.player_course);
             m
         });
@@ -1127,7 +1126,12 @@ impl HudShot {
         self.ghud.set_under(renderer, under.as_ref());
         if args.show_controls {
             let mut c = opensh_render::overlay::OverlayCanvas::new(w, h);
-            hud::draw_help(&mut c, 2, (f64::from(h) * 0.83) as i32);
+            hud::draw_help(
+                &mut c,
+                session.log.messages(),
+                2,
+                (f64::from(h) * 0.83) as i32,
+            );
             renderer.set_overlay(Some(c.image()));
         }
         let layer = match optic {

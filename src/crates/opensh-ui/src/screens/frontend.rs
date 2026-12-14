@@ -9,6 +9,7 @@
 //! Items are found by their string id (`Text=`) where they have one, else by name or stock
 //! item id: the mods move and renumber some items but keep the string ids.
 
+use opensh_formats::language;
 use opensh_formats::menu::{ItemId, ItemKind};
 
 use super::{Action, Dialog, MissionLaunch, Nav, Screen, ScreenCtx};
@@ -47,6 +48,10 @@ pub mod strings {
     pub const FULL_OPTIONS: u32 = 1928;
     /// No.
     pub const NO: u32 = 11;
+    /// Previous (the settings pages' value buttons).
+    pub const PREVIOUS: u32 = 4021;
+    /// Next (the settings pages' value buttons).
+    pub const NEXT: u32 = 4022;
     /// EXIT GAME.
     pub const EXIT: u32 = 71;
     /// CREDITS.
@@ -436,6 +441,8 @@ impl Screen for SingleMissions {
 #[derive(Debug, Default)]
 pub struct Options {
     edit: Option<Settings>,
+    /// The languages each selector offers (texts, voices, keyboard): those the set has.
+    offered: [Vec<&'static str>; 3],
 }
 
 impl Options {
@@ -463,13 +470,15 @@ impl Screen for Options {
         // OpenSH's controls page (ours: the original has no key remapping).
         super::controls::add_open_button(cx);
         super::controls::show_items(cx, false);
+        let label = cx.string(super::own::CONTROLS_BUTTON);
         cx.state
-            .set_text(ItemId(super::controls::OPEN_BUTTON), "Controls");
+            .set_text(ItemId(super::controls::OPEN_BUTTON), label);
         // OpenSH's graphics page (ours: graphics settings of our own renderer).
         super::graphics::add_open_button(cx);
         super::graphics::show_items(cx, false);
+        let label = cx.string(super::own::GRAPHICS_BUTTON);
         cx.state
-            .set_text(ItemId(super::graphics::OPEN_BUTTON), "Graphics");
+            .set_text(ItemId(super::graphics::OPEN_BUTTON), label);
         // OpenSH's mod options page (ours: the original's packs bring their own launcher).
         super::mod_options::add_open_button(cx);
         super::mod_options::show_items(cx, false);
@@ -479,13 +488,39 @@ impl Screen for Options {
             &settings.languages.voice,
             &settings.languages.keyboard,
         ];
-        for ((id, first), code) in Self::selectors(cx).into_iter().zip(codes) {
+        // Only the languages the set has (a set without any: all three, as before).
+        let vfs = &cx.ui.vfs;
+        self.offered = [
+            opensh_assets::language::text_languages(vfs),
+            opensh_assets::language::voice_languages(vfs),
+            opensh_assets::language::keyboard_languages(vfs),
+        ]
+        .map(|l| {
+            if l.is_empty() {
+                LANGUAGE_CODES.to_vec()
+            } else {
+                l
+            }
+        });
+        for (((id, first), code), offered) in Self::selectors(cx)
+            .into_iter()
+            .zip(codes)
+            .zip(&self.offered)
+        {
             let Some(id) = id else { continue };
-            let rows = (0..LANGUAGE_CODES.len() as u32)
-                .map(|i| cx.string(first + i))
+            let rows = offered
+                .iter()
+                .filter_map(|c| LANGUAGE_CODES.iter().position(|l| l == c))
+                .map(|i| cx.string(first + i as u32))
                 .collect();
             cx.state.set_rows(id, rows);
-            let sel = LANGUAGE_CODES.iter().position(|c| c == code).unwrap_or(0);
+            // A language the set lacks shows as the one used instead: English, else the
+            // first offered.
+            let sel = [language::code(code), Some(language::ENGLISH)]
+                .into_iter()
+                .flatten()
+                .find_map(|c| offered.iter().position(|o| *o == c))
+                .unwrap_or(0);
             cx.state.select_row(id, Some(sel), 1);
         }
         // Mid-mission the text language is greyed: the HUD's texts are loaded at the
@@ -499,16 +534,16 @@ impl Screen for Options {
     fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
         match *event {
             UiEvent::Selected { item, row } => {
-                let code = LANGUAGE_CODES.get(row).copied().unwrap_or("en").to_string();
                 let sel = Self::selectors(cx);
+                let Some(slot) = sel.iter().position(|(id, _)| *id == Some(item)) else {
+                    return Nav::Stay;
+                };
+                let Some(code) = self.offered[slot].get(row).map(|c| c.to_string()) else {
+                    return Nav::Stay;
+                };
                 if let Some(e) = self.edit.as_mut() {
-                    if Some(item) == sel[0].0 {
-                        e.languages.text = code;
-                    } else if Some(item) == sel[1].0 {
-                        e.languages.voice = code;
-                    } else if Some(item) == sel[2].0 {
-                        e.languages.keyboard = code;
-                    }
+                    let l = &mut e.languages;
+                    *[&mut l.text, &mut l.voice, &mut l.keyboard][slot] = code;
                 }
                 Nav::Stay
             }
@@ -971,6 +1006,7 @@ mod tests {
             vfs: Vfs::default(),
             tree: UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto),
             strings: StringTable::parse(b"7=OPTIONS\r\n12=OK\r\n3034=Reset default action\r\n"),
+            own: StringTable::default(),
             textures: TextureStore::default(),
             fonts: FontStore::default(),
         }
