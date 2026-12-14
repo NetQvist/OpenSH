@@ -3,7 +3,9 @@
 //! the models: [`opensh_assets::pennants`]).
 //!
 //! The pennant models load when first flown (a few small meshes); each frame
-//! [`World::draw_list`](super::World::draw_list) puts the flown ones on the model's points.
+//! [`World::draw_list`](super::World::draw_list) puts the flown ones on the model's points,
+//! and [`World::pose_morphs`](super::World::pose_morphs) waves them: each pennant's own
+//! morph loop on game time ([`PennantModels::pose_morphs`], as the ships' flags).
 
 use std::collections::HashMap;
 
@@ -14,6 +16,8 @@ use opensh_render::import::SceneImporter;
 use opensh_render::{DrawInstance, Renderer, UploadedScene};
 use opensh_sim::state::UnitId;
 use opensh_vfs::Vfs;
+
+use super::morphs::MorphRigs;
 
 /// The pennants a frame flies.
 #[derive(Debug, Clone, Copy)]
@@ -29,8 +33,8 @@ pub struct PennantsPose<'a> {
 pub struct PennantModels {
     /// The library's pennant names (read once).
     names: Option<Vec<String>>,
-    /// Per name its uploaded model (`None`: it failed).
-    scenes: HashMap<String, Option<UploadedScene>>,
+    /// Per name its uploaded model and its morph (`None`: it failed).
+    scenes: HashMap<String, Option<(UploadedScene, MorphRigs)>>,
 }
 
 impl PennantModels {
@@ -65,8 +69,11 @@ impl PennantModels {
                 .map_err(anyhow::Error::from)
                 .and_then(|m| {
                     let mut importer = SceneImporter::new();
-                    importer.add_model(&m, Mat4::IDENTITY);
-                    Ok(renderer.upload_scene(&importer.finish())?)
+                    let placed = importer.add_model(&m, Mat4::IDENTITY);
+                    let mut rigs = MorphRigs::of(&m, &[], Vec::new(), &importer, &placed.parts);
+                    let scene = renderer.upload_scene(&importer.finish())?;
+                    rigs.upload(renderer, &scene);
+                    Ok((scene, rigs))
                 })
                 .inspect_err(|e| tracing::warn!("pennant {name}: {e:#}"))
                 .ok();
@@ -85,15 +92,25 @@ impl PennantModels {
         motion: impl Fn(usize) -> Mat4,
     ) {
         for ((node, point), name) in points.iter().zip(names) {
-            if let Some(Some(scene)) = self.scenes.get(name) {
+            if let Some(Some((scene, _))) = self.scenes.get(name) {
                 super::push_scene(out, scene, transform * motion(*node) * *point);
             }
         }
     }
 
+    /// Poses the loaded pennants' morphs at game time `now` (s): each its own loop (the
+    /// pennant meshes' tracks in the flag library), whether flown or not (a handful of
+    /// small meshes), so a pennant flown again waves from the game time then.
+    pub fn pose_morphs(&self, renderer: &mut Renderer, now: f64) {
+        for (_, rigs) in self.scenes.values().flatten() {
+            rigs.pose_loops(renderer, now);
+        }
+    }
+
     /// Frees the uploaded models.
     pub fn release(self, renderer: &mut Renderer) {
-        for s in self.scenes.into_values().flatten() {
+        for (s, mut rigs) in self.scenes.into_values().flatten() {
+            rigs.release(renderer);
             renderer.release_scene(s);
         }
     }

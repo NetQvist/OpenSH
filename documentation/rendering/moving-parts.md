@@ -234,19 +234,29 @@ hatches open, as the simulation has them (`simulation/fittings.md`; data:
 - **Checked**: `real_fittings_every_playable_boat` (every playable boat of the packs at two
   dates has the aerial, flag and deck crew with geometry that moves, lowered is the rest
   pose; stock none; GWX's 1944 VII/IX towers have an aerial node without a mesh; both packs'
-  VII and IX command rooms have hatches); headless stills of the OAE and GWX VIIC with the
-  aerial, flag and crew up and down (`--script "fitting aerial up; ..."`).
+  VII and IX command rooms have hatches); `real_fittings_tower_crews` (OAE 10, GWX 17 tower
+  figures play their clip, which fits their mesh and moves; stock none);
+  `real_morph_deck_crew_plays` (every OAE deck figure waves on the order, drawn always or
+  only now alike); the simulation's `real_fittings_graph_triggers_move_the_fittings`;
+  headless stills of the OAE and GWX VIIC with the aerial, flag and crew up and down
+  (`--script "fitting aerial up; ..."`).
 - **Waving**: once up, the flag waves by its hold clip's vertex morph and OAE's deck crew
-  play their own graphs (`CoD_…`: idle, pauses and waves) from the time they came up
+  play their own graphs (`CoD_…`: idle, pauses and waves) from the time they came up, fed
+  the simulation's wave (`simulation/fittings.md`, "Waving": ahead slow or one third
+  start it, hits, depth orders, guns, silent running and faster orders end it): the
+  figures finish their clip and wave on until it ends, then idle again
   (`rendering/animation.md`, "Vertex morphs"). GWX's deck crew stand in their modelled
   pose (the data gives them no animation).
-- **Not built**: the deck-crew graphs' cues (orders ahead slow and one third start a wave,
-  hits and orders end it); the figures play their idle branches only.
+- **Tower gun crews**: the figures modelled into some towers (`<P_20mmGB_CT1>`, linked by
+  the packs' AI boats' loadouts "Crew on Deck", "Uflak") play their gun's crew clip at the
+  lay of the boat's gun of that type (`rendering/animation.md`, "Vertex morphs").
 
 ## Pennants
 
 OAE's victory pennants: one per kill of the patrol, raised in base (game side
-`opensh/src/world/pennants.rs`; models `opensh_assets::pennants`).
+`opensh/src/world/pennants.rs`; models `opensh_assets::pennants`). They wave: each
+pennant's own morph track (the flag library's mesh track) loops on game time through the
+morph playback (`PennantModels::pose_morphs`, `rendering/animation.md`, "Vertex morphs").
 
 - **Models**: OAE's flag library holds a pennant per kill type and tonnage
   (`cargo_<t>`, `tanker_<t>`, `troop_<t>`, `war_<t>`, the generic `…_Ship` and `war_Plane`;
@@ -265,7 +275,8 @@ OAE's victory pennants: one per kill of the patrol, raised in base (game side
   periscope, so the pennants show with the periscope raised. The kills: the patrol board's
   `pennants` (the patrol tally; a save loaded mid-patrol takes the kind from the kill's kind
   until the class is looked up again). At most twelve.
-- **Checked**: `real_fittings_pennants` (OAE: a pennant for every kind; every playable boat
+- **Checked**: `real_fittings_pennants` (OAE: a pennant for every kind, each with an own
+  morph that moves; every playable boat
   but the XXI and VIIB has twelve points, all under a pennant line that rises; stock and GWX
   no pennant models); a headless still of the OAE VIIC with twelve pennants and the
   periscope up (`--pennants cargo:6850,tanker:9490,... --script "periscope up"`).

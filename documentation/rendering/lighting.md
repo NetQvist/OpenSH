@@ -22,7 +22,9 @@ Cascaded shadow maps for the sun (`opensh_render::shadow`, ADR 0009 "Lighting an
 - **Receivers** (`forward.wgsl` `sun_shadow`): cascade chosen by view depth; the position is
   offset along the normal by 0.75–2.25 shadow texels (more at grazing angles) against acne;
   3×3 PCF with a linear-filtering comparison sampler; fade to unshadowed over the last 15 %
-  of the range. No blending between cascades yet.
+  of the range. No blending between cascades yet. Under TAA the motion vectors pass keeps
+  each pixel's visibility and looks the same point up in the next frame's map, so the
+  history is rejected where a shadow moved (`temporal.md`, "Motion vectors").
 - Cost on the reference machine: 4 cascades × 58 draws for the Type VIIC; frame + readback
   ≈ 1.2 ms at 1280×720.
 

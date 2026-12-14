@@ -360,6 +360,8 @@ pub fn menu_launch(args: &Args, vfs: &opensh_vfs::Vfs, script: &str) -> Result<O
     let size = (args.width, args.height);
     let mut gpu: Option<(Renderer, GpuUi)> = None;
     let mut modes = crate::modes::Modes::default();
+    // As the window does with the main menu.
+    modes.preload_museum(vfs);
     let outcome = crate::menu::run_script(&mut front, &steps, size, |front, path| {
         let (renderer, gpu) = match &mut gpu {
             Some(g) => g,
@@ -609,8 +611,11 @@ fn screenshot(
         &snap.units,
         &poses,
         &frame,
-        fitting_pose.as_ref(),
-        snap.tick.seconds(),
+        crate::world::morphs::MorphDrive {
+            fittings: fitting_pose.as_ref(),
+            aims: Some(&gun_aims),
+            now: snap.tick.seconds(),
+        },
     );
     tracing::info!("morphs: {morphed} meshes blended");
     // Mines, nets and survivors (`hazards`).

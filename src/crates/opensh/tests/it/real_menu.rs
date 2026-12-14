@@ -208,3 +208,34 @@ fn real_menu_settings_survive_the_file() {
     let back = opensh::config::load(Some(&path), &model);
     assert_eq!(back, changed);
 }
+
+/// The museum's scene loaded ahead from the main menu (`opensh::modes::ScenePreload`):
+/// after a short stay on the menus the museum page finds it ready instead of waiting for
+/// the mission's load; a preload dropped at once (a mission started) stops cleanly.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_menu_museum_scene_preloads() {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    use opensh::modes::ScenePreload;
+    use opensh::museum_world::SceneStart;
+    for (label, vfs) in opensh_testkit::data_sets() {
+        // Without the preload: the page waits for the whole load.
+        let t = Instant::now();
+        SceneStart::load(&vfs, &Arc::new(AtomicBool::new(false))).expect("museum scene");
+        let cold = t.elapsed();
+        // Dropped at once: cancelled, nothing comes.
+        drop(ScenePreload::spawn(&vfs).expect("thread"));
+        // From the main menu: the player reaches the museum a few seconds later.
+        let preload = ScenePreload::spawn(&vfs).expect("thread");
+        std::thread::sleep(cold * 2 + Duration::from_millis(500));
+        let t = Instant::now();
+        let scene = preload.take(Some(Duration::from_secs(60)));
+        let warm = t.elapsed();
+        eprintln!("{label}: museum scene wait {cold:.2?} without the preload, {warm:.2?} with it");
+        assert!(scene.is_some(), "{label}: preloaded scene");
+        assert!(warm < Duration::from_millis(50), "{label}: {warm:?}");
+    }
+}

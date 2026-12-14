@@ -8,10 +8,14 @@
 //! `.val` names (*data*, [`super::data`]: 2 to 10 by the ship's lifeboat group; a ship
 //! without one launches none) beside its hull. A lifeboat drifts away from the wreck at its
 //! raft's mover speed for the mover's track time (*data*: OAE and GWX 325 m in 2 h; GWX's
-//! second raft 540 m), then is gone. The men in the water are not the simulation's: in the
-//! packs' data the debris pieces put them out where they land, so the game draws them with
-//! the debris (`opensh_app::sinking::debris_swimmers`). [`SurvivorKind::Swimmer`] stays for
-//! saves that hold men from before.
+//! second raft 540 m), then is gone; the wind sets it to leeward as it sets the debris
+//! ([`LEEWAY`], *ours*). A slow ship of the sunk ship's side that comes alongside takes a
+//! lifeboat aboard ([`rescue`], *ours*: neither the data nor the packs' documents have a
+//! rescue; the player's boat cannot help survivors, as the packs' documents say). The men
+//! in the water are not the simulation's: in the packs' data the debris pieces put them out
+//! where they land, so the game draws them with the debris, drifting with it
+//! (`opensh_app::sinking::debris_swimmers`). [`SurvivorKind::Swimmer`] stays for saves that
+//! hold men from before.
 
 use glam::DVec3;
 
@@ -30,6 +34,15 @@ pub const SWIMMER_LIFE: f64 = 1200.0;
 pub const LIFEBOAT_MODELS: u8 = 3;
 /// Survivors kept at most (the oldest go first).
 pub const MAX_SURVIVORS: usize = 96;
+/// Share of the wind a lifeboat drifts at to leeward, on top of its raft's mover. *Ours*:
+/// the debris' drift (`opensh_render::sinking`, 3 % of the wind), so the boats and the men
+/// in the water of the debris stay together.
+pub const LEEWAY: f64 = 0.03;
+/// A ship takes a lifeboat aboard only at or below this speed (m/s, about 8 kn). *Ours*.
+pub const RESCUE_SPEED: f64 = 4.0;
+/// A lifeboat this close to a rescuing ship's hull (m, from its side or end) is taken
+/// aboard. *Ours*.
+pub const RESCUE_REACH: f64 = 15.0;
 
 /// A lifeboat or a man in the water.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -121,6 +134,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         return;
     }
     let now = state.tick;
+    let wind = state.sea.sea_state().map_or(DVec3::ZERO, |s| {
+        let w = s.wind.direction * s.wind.speed;
+        DVec3::new(w.x, 0.0, w.y)
+    });
     let h = &mut state.hazards;
     let config = &h.config;
     h.survivors.retain(|s| {
@@ -128,7 +145,86 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         t <= s.life(config)
     });
     for s in &mut h.survivors {
-        s.position += s.push * DT;
+        let leeway = match s.kind {
+            SurvivorKind::Lifeboat => wind * LEEWAY,
+            SurvivorKind::Swimmer => DVec3::ZERO,
+        };
+        s.position += (s.push + leeway) * DT;
+    }
+    if now.0.is_multiple_of(u64::from(TICKS_PER_SECOND)) {
+        rescue(state, events);
+    }
+}
+
+/// Lifeboats taken aboard (*ours*, checked once a second): a living surface ship of the sunk
+/// ship's side, at most [`RESCUE_SPEED`], whose hull comes within [`RESCUE_REACH`] of the
+/// boat. Submarines take nobody (the player's boat cannot help survivors). One
+/// `SurvivorsRescued` per rescuer and sunk ship.
+fn rescue(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    if !state
+        .hazards
+        .survivors
+        .iter()
+        .any(|s| s.kind == SurvivorKind::Lifeboat)
+    {
+        return;
+    }
+    // Slow ships: id, side, centre, forward, half length, half beam.
+    let ships: Vec<_> = state
+        .ids()
+        .filter_map(|id| {
+            let u = &state.units[id.index()];
+            let b = &state.bodies[id.index()];
+            (u.kind == UnitKind::Ship && u.alive && !u.removed && b.speed.abs() <= RESCUE_SPEED)
+                .then(|| {
+                    let (length, beam) = state.class_of(id).length_beam();
+                    let f = b.forward();
+                    let forward = glam::DVec2::new(f.x, f.z).normalize_or_zero();
+                    let centre = glam::DVec2::new(b.position.x, b.position.z);
+                    (id, u.side, centre, forward, length / 2.0, beam / 2.0)
+                })
+        })
+        .collect();
+    if ships.is_empty() {
+        return;
+    }
+    let mut taken: Vec<(UnitId, UnitId, u32)> = Vec::new();
+    let units = &state.units;
+    state.hazards.survivors.retain(|s| {
+        if s.kind != SurvivorKind::Lifeboat {
+            return true;
+        }
+        let side = units.get(s.ship.index()).map(|u| u.side);
+        let p = glam::DVec2::new(s.position.x, s.position.z);
+        let by = ships.iter().find(|&&(_, ship_side, c, f, hl, hb)| {
+            let rel = p - c;
+            let along = (rel.dot(f).abs() - hl).max(0.0);
+            let across = (rel.perp_dot(f).abs() - hb).max(0.0);
+            Some(ship_side) == side && along.hypot(across) <= RESCUE_REACH
+        });
+        let Some(&(rescuer, ..)) = by else {
+            return true;
+        };
+        match taken
+            .iter_mut()
+            .find(|(r, sh, _)| *r == rescuer && *sh == s.ship)
+        {
+            Some(t) => t.2 += 1,
+            None => taken.push((rescuer, s.ship, 1)),
+        }
+        false
+    });
+    for (rescuer, ship, lifeboats) in taken {
+        let b = state.bodies[rescuer.index()];
+        events.push(SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::SurvivorsRescued {
+                rescuer,
+                ship,
+                position: DVec3::new(b.position.x, 0.0, b.position.z),
+                lifeboats,
+            },
+        });
     }
 }
 

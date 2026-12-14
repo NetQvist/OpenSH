@@ -6,24 +6,29 @@ The renderer's temporal options (`GraphicsSettings::post_aa = PostAa::Taa`,
 exactly as without them (no motion vectors, no jitter, no extra pass; checked byte for byte
 against the renderer before them). Code: `temporal.rs` (jitter, the per-view state, the
 instance matching), the previous positions of morphed meshes in `renderer/morph.rs`,
-`pass/velocity.rs` + `shaders/velocity.wgsl` (motion vectors),
+`pass/velocity.rs` + `shaders/velocity.wgsl` (motion vectors, temporal mask), the sea's
+motion in `shaders/ocean.wgsl` (`vs_motion`) with the previous frame's grids in
+`pass/ocean/grids.rs`, the particles' reactive output in `effects.wgsl` and `precip.wgsl`
+(`fs_reactive`),
 `pass/taa.rs` + `shaders/taa.wgsl` (the temporal pass), the motion blur in
 `shaders/compose.wgsl`.
 
 ## Frame
 
 ```
-3D passes (jittered) ─► tonemap ─► compose source ─┐
-depth ─► motion vectors (camera, then moved objects) ─┼─► temporal pass ─► history (output size) ─► compose ─► output
-                                  previous history ───┘     (also read by the next frame)          motion blur, sharpening, gamma, interface
+forward (jittered) ─► depth ─► motion vectors (camera, sea, moved objects) + temporal mask (shadow change)
+                    ─► effects, precipitation (+ their coverage into the mask) ─► … ─► tonemap ─► compose source ─┐
+                                    motion vectors, temporal mask, previous history ─────────────────────────────┼─► temporal pass ─► history (output size) ─► compose ─► output
+                                                                                                                   (also read by the next frame)          motion blur, sharpening, gamma, interface
 ```
 
 - Everything temporal runs on the tonemapped, display-encoded image (as the compose pass
   does), after exposure and bloom: the passes before it see a jittered but otherwise
   ordinary frame. Values are perceptual, so the neighbourhood statistics need no
   tonemapped weighting.
-- The motion vectors, the temporal pass and the compose pass are timed together in the GPU
-  timer's `compose` slot (`gpu.md`).
+- The motion vectors run right after the forward pass (timed in the GPU timer's `effects`
+  slot), so the particles can add their coverage to the temporal mask; the temporal pass
+  and the compose pass are timed together in the `compose` slot (`gpu.md`).
 
 ## Jitter
 
@@ -59,11 +64,28 @@ written):
    `vs_morph`, which takes each vertex's previous position from that copy (by vertex
    index). A mesh not blended since the last frame has not changed shape and is not drawn.
    Needs storage buffers in vertex shaders (else morphed meshes take the camera's motion).
-
-Not covered: the sea's own wave motion and the particles' own motion (both take the
-camera's motion; the history's clipping keeps them from ghosting, at the price of less
-smoothing there), and the shadows of moving objects on static ground (they take the
-ground's motion: a faint trail).
+4. **The sea's waves** (`ocean.wgsl`, `vs_motion`, drawn between 1 and 2 while the waves
+   change): each vertex of the sea's grid at this frame's displacement and at the previous
+   frame's for the same reference point, so a pixel follows the water seen there (alpha
+   0.5 marks it for the temporal pass). The previous frame's displacement is a copy of the
+   grids the ocean showed then (`pass/ocean/grids.rs`: every mip level of the displacement
+   array is copied before a new blend, only while motion vectors are on; about 1.4 MB per
+   256² cascade in `Rgba32Float`). A sea whose blend did not change since the previous
+   frame (paused) or was not drawn then has the camera's motion only. The water hardly
+   moves, though: its crests and glints run at the waves' phase speeds (about 10 m/s for
+   a 10 m/s wind), far faster than the water particles, so no single motion follows them;
+   the temporal pass keeps less of the history there (below).
+5. **Temporal mask** (`Rg8Unorm`, render size). *r, the shadow change*: the camera draw
+   keeps, per pixel, the sun's visibility (the cascade `frame.wgsl` picks, one filtered
+   comparison of 2 × 2 texels, offset towards the sun) at the point on the ray through the
+   pixel's centre at the depth seen there, with that depth (`Rg32Float`, two textures swapped every frame). The next frame looks the
+   point kept at the pixel's previous position up again in its own shadow map: the same
+   point in both maps, so the jitter does not change it (the visibility at the jittered
+   surface did, at every shadow edge, and rejected the history of still frames); only a
+   shadow that moved does. *g, the reactive mask*: under TAA the effects and precipitation
+   passes write their particles' coverage (also of additive ones) with `max` blending.
+   Particles have no previous positions (they are a closed-form function of their age,
+   rebuilt each frame in a varying order and count), so they keep the camera's motion.
 
 ## Temporal pass
 
@@ -85,6 +107,13 @@ ground's motion: a faint trail).
 - **Blend**: 0.1 × the samples' summed weight (about 1 at full resolution; less where an
   upscaled frame's samples fell far from the pixel), so a new frame counts by how near its
   samples lie. All of it on a cut, off screen, or before any history.
+- **Stale history the motion cannot tell**, from the 3×3's mask and the nearest surface's
+  motion: where the shadow change exceeds 0.15 (above rounding in the filtered lookup),
+  fully from 0.4, the new frame counts fully (history rejection on a shadow change; only
+  on surfaces with the camera's motion: still ground under a moving object's shadow);
+  where particles cover the pixel, 0.9 × their coverage (a reactive mask, as AMD FidelityFX
+  Super Resolution 2 publishes); on the moving sea at least 0.35, with the clipping box
+  halved.
 
 Each view keeps its own history (`TemporalView`): the main view and the secondary view
 (the event camera's inset, which writes its picture as a second target of the same pass).
@@ -127,33 +156,53 @@ untextured bars over a plain ground:
 | TAA after 32 frames | 1.09 |
 | Upscaling, Quality, after 64 frames | 1.85 |
 
-With the bars sliding about a pixel a frame for 24 frames, TAA stays closer to the same
-frame drawn still (2.15) than a frame without anti-aliasing does (2.65); the residue is
-the bars' shadows on the static ground. Images: `tools/local/gfx/` (local only).
+In motion: the last of 24 moving frames under TAA against the same last frame held still
+for 24 frames under TAA (what TAA converges to); "camera's motion only" is the same TAA
+without the sea's motion, the temporal mask and the sea's weighting:
+
+| Case | TAA | Camera's motion only | No AA |
+|------|-----|----------------------|-------|
+| Sea at 10 m/s wind, waves running (30 frames/s) | 0.78 | 1.98 | 0.66 |
+| Explosion and water column (particles) | 0.21 | 0.48 | 0.44 |
+| A block's shadow sliding 2 cm a frame over still ground | 0.13 | 0.82 | 0.20 |
+| Thin bars sliding about a pixel a frame (their shadows) | 2.04 | 2.15 | 2.65 |
+
+The sea's gain is the waves' larger blend and tighter box; the motion vectors that follow
+the water alone change it little (1.98 with them, 1.97 without), as the crests and glints
+outrun the water. With TAA off the frames are byte for byte the same as without these
+passes (checked against a build without them). Images: `tools/local/mvec/`,
+`tools/local/gfx/` (local only).
 
 ## Cost
 
-GPU time per frame from the pass timer, the demo scene over a 10 m/s wind sea under the
-sky (`stress_graphics_temporal_cost`, best of three runs of 60 frames, two sessions, RTX
-4090, GPU shared with other work so runs vary by up to 0.5 ms). "Post" is the `tonemap` and `compose` slots
-together (tonemap, motion vectors, temporal pass, compose pass):
+GPU time per frame from the pass timer, the demo scene over a 10 m/s wind sea whose waves
+run (a new blend every frame) and an explosion's particles, under the sky
+(`stress_graphics_temporal_cost`, best of three runs of 60 frames, RTX 4090, GPU shared
+with other work so runs vary by up to 0.5 ms). "Post" is the `effects`, `tonemap` and
+`compose` slots together (motion vectors and temporal mask, particles, tonemap, temporal
+pass, compose pass):
 
 | Case | 1920×1080 total | Post | 2560×1440 total | Post |
-|------|-----------------|----------------|-----------------|----------------|
-| MSAA 4×, direct (default) | 0.60–1.16 ms | 0.01–0.02 ms | 0.91 ms | 0.02 ms |
-| MSAA 1×, direct | 0.45 ms | 0.01 ms | 0.68 ms | 0.02 ms |
-| MSAA 1×, FXAA | 0.47 ms | 0.03 ms | 0.69 ms | 0.04 ms |
-| MSAA 1×, TAA | 0.52 ms | 0.08 ms | 0.82 ms | 0.14 ms |
-| MSAA 4×, TAA | 0.69 ms | 0.09 ms | 1.00–1.04 ms | 0.14 ms |
-| MSAA 1×, motion blur | 0.48 ms | 0.04 ms | 0.74 ms | 0.07 ms |
-| Upscaling Quality | 0.34 ms | 0.07 ms | 0.48 ms | 0.12 ms |
-| Upscaling Balanced | 0.32 ms | 0.07 ms | 0.45 ms | 0.11 ms |
-| Upscaling Performance | 0.28 ms | 0.07 ms | 0.39 ms | 0.11 ms |
+|------|-----------------|------|-----------------|------|
+| MSAA 4×, direct (default) | 0.61 ms | 0.02 ms | 0.90 ms | 0.02 ms |
+| MSAA 1×, direct | 0.46 ms | 0.02 ms | 0.65 ms | 0.02 ms |
+| MSAA 1×, FXAA | 0.47 ms | 0.03 ms | 0.69 ms | 0.05 ms |
+| MSAA 1×, TAA | 0.57 ms | 0.13 ms | 0.85 ms | 0.21 ms |
+| MSAA 4×, TAA | 0.72 ms | 0.13 ms | 1.07 ms | 0.21 ms |
+| MSAA 1×, motion blur | 0.53 ms | 0.08 ms | 0.78 ms | 0.13 ms |
+| Upscaling Quality | 0.44 ms | 0.13 ms | 0.61 ms | 0.18 ms |
+| Upscaling Balanced | 0.42 ms | 0.12 ms | 0.59 ms | 0.19 ms |
+| Upscaling Performance | 0.40 ms | 0.14 ms | 0.56 ms | 0.20 ms |
 
-The temporal pass and motion vectors cost about 0.07 ms at 1080p and 0.12 ms at 1440p. TAA
-with MSAA 1× costs about what MSAA 4× does on this light scene and smooths more (texture
-interiors, alpha-tested cut-outs), but softens the picture slightly and relies on clipping
-for the sea's own motion; the default stays MSAA 4× without TAA (the current look).
+The motion vectors and the temporal pass cost about 0.11 ms at 1080p and 0.19 ms at 1440p.
+Of that, the sea's motion (its grid drawn again, about 0.04 ms whatever the size), the
+temporal mask and the shadow change (one filtered shadow lookup each for this frame's
+point and the kept one) are about 0.045 ms at 1080p and 0.065 ms at 1440p, measured
+against the same frames without them. The copy of the previous frame's sea (about 4 MB for
+three cascades) runs before the timed passes. TAA with MSAA 1× costs a little less than MSAA 4× does on this
+light scene and smooths more (texture interiors, alpha-tested cut-outs), but softens the
+picture slightly and keeps less history on the moving sea and particles; the default
+stays MSAA 4× without TAA (the current look).
 
 ## Credits
 
@@ -164,4 +213,5 @@ for the sea's own motion; the default stays MSAA 4× without TAA (the current lo
   the five-tap Catmull-Rom history filter.
 - AMD FidelityFX Super Resolution 2 (MIT licence), its published algorithm description:
   upscaling by accumulating jittered samples in the output's grid, the jitter phase count,
-  the texture LOD bias. Our shaders are written from those descriptions, not copied.
+  the texture LOD bias, the reactive mask (particles and other surfaces without motion
+  vectors lower the history's weight). Our shaders are written from those descriptions, not copied.

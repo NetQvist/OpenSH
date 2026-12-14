@@ -221,9 +221,24 @@ with its target, keys and frame size) and `real_morph` (`opensh-assets/tests/it/
   figures (workers, a band, people waving, a motorcycle, a seagull of 64 positions and 36
   frames over 1.17 s), oarsmen and gun crews of the ship libraries. Rates: stock mostly 11
   frames/s, GWX mostly 25 frames/s. No key time is negative and every track starts at 0.
-- `MeshAnimation` nodes without a track in their file: OAE tower gun-crew nodes
-  (`_P_20mmGB_CT…`) and the figures of the deck-crew library below; their morphs come from
-  clips.
+- `SynchroMesh` (no properties; read 2026-12-14): the other controller on nodes whose own
+  track targets their mesh, in the library figures' files (harbour workers, the girls, the
+  guard, the fisherman, the motorcycle, the oarsmen, GWX's sails, the packs' lifeboat crews
+  `SitWave1`, `SitWave2`, `CryBaby1`). In `fetele.dat` five girls carry `SynchroMesh` and one
+  `MeshAnimation`, each with its own track. Counting both classes, the model folders hold
+  112 / 408 / 327 morphing parts (stock / OAE / GWX), 95 / 323 / 272 with their file's own
+  track (`MeshAnimation` alone: 73 / 58, 367 / 284, 268 / 215). Same dense layout.
+- `MeshAnimation` nodes without a track in their file: the packs' tower gun-crew nodes
+  (`_P_20mmGB_CT…`, `<P_20mmGB_CT…>`: OAE 10, GWX 17 figures in the towers `Turm2B_1`,
+  `Turm7c_5..7`, `Turm9_1`, `Turm9c_4`, which only the packs' AI boats IIB, VIIC/41 and IXB
+  link, by `.eqp` loadouts "Crew on Deck" and "Uflak" or in their base set) and the figures of the deck-crew library
+  below; their morphs come from clips. The tower figures' 440-position mesh is the crew
+  library's 20 mm crewman (`<P_20mmGB_AXA>` under the root `DMY_20mmGB` of
+  `Weapon_CREW.dat`, all three sets), whose clip `P_20mmGB` (29 keys over 4 s, a dense
+  morph of that node) the guns library's `ExtAnimCtl` names with −5..75 (the gun's
+  elevation); the clip's frames fit the tower figures (within 0.5 m of their stored shape at
+  0°; OpenSH reader `real_fittings_tower_crews`). That the tower figures play it is our
+  reading of the names (Likely).
 - The boats' raised flag (`FLG_Play` in the flag clip file; OAE and GWX) is a clip whose
   morph track names the flag node (`subs_flag` of the boat flag library): OAE 100 keys at
   0.0625 s (6.19 s) on 882 positions, GWX 419 keys at 0.02 s (8.36 s) on 3362 positions.

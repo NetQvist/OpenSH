@@ -1,5 +1,5 @@
 //! Vertex morphs of meshes (`#[ignore]`; group `real_morph`; `notes/formats/anm.md`, "Mesh
-//! morphs in `.dat` files"): every `MeshAnimation` node of the model files builds a morph
+//! morphs in `.dat` files"): every `MeshAnimation` or `SynchroMesh` node of the model files builds a morph
 //! base, and the ones whose file carries a track on their mesh decode it: frames that fit the
 //! mesh, a positive length, finite poses, and posed frames that differ from the stored mesh.
 //!
@@ -10,8 +10,9 @@ use std::collections::BTreeMap;
 
 use glam::Mat4;
 use opensh_assets::AssetCache;
+use opensh_assets::deck_crew::DeckRun;
 use opensh_assets::model::ModelBuilder;
-use opensh_assets::morph::MESH_ANIMATION_CLASS;
+use opensh_assets::morph::is_morph_class;
 use opensh_testkit::par_sets;
 
 /// Folders whose model files are surveyed.
@@ -42,11 +43,7 @@ fn real_morph_mesh_morphs_decode() {
                 let Ok(scene) = cache.scene(vfs, &e.path) else {
                     continue;
                 };
-                if !scene
-                    .controllers
-                    .iter()
-                    .any(|c| c.class == MESH_ANIMATION_CLASS)
-                {
+                if !scene.controllers.iter().any(|c| is_morph_class(&c.class)) {
                     continue;
                 }
                 let mut b = ModelBuilder::new(vfs, &mut cache);
@@ -95,7 +92,7 @@ fn real_morph_mesh_morphs_decode() {
             }
         }
         println!(
-            "{set}: {nodes} MeshAnimation parts, {own} with their file's morph \
+            "{set}: {nodes} morphing parts, {own} with their file's morph \
              ({} distinct, {:.1} MB), first frame = stored mesh within 1 cm in {first_is_rest}, \
              frames/s {rates:?}",
             seen.len(),
@@ -128,12 +125,19 @@ fn real_morph_deck_crew_plays() {
         for f in &figures {
             let name = &model.nodes[f.node].name;
             assert!(f.clips.iter().all(|c| c.binding.is_some()), "{set} {name}");
-            let mut p = f.player();
+            let mut p = f.player(0);
             let mut moved = false;
             let mut clips = std::collections::BTreeSet::new();
             for i in 0..600 {
                 let t = f64::from(i) * 0.1;
-                f.advance(&mut p, t);
+                f.advance(
+                    &mut p,
+                    DeckRun {
+                        epoch: 0,
+                        since: t,
+                        wave: None,
+                    },
+                );
                 let pose = f.pose(&p, t);
                 clips.extend(pose.clip.map(|c| f.clips[c].clip.name.clone()));
                 if let (Some(c), Some(b)) = (pose.clip, pose.body) {
@@ -148,6 +152,32 @@ fn real_morph_deck_crew_plays() {
                 bodies += 1;
                 assert!(moved, "{set} {name}: the body never moves");
             }
+            // The wave's order (ahead slow) from 5 s on: once the clips queued before it
+            // have played, the figure only waves (`cod_wi_…`), drawn always or only now.
+            assert_eq!(f.wave_cue.as_deref(), Some("Ahead_slow"), "{set} {name}");
+            let run = |t: f64| DeckRun {
+                epoch: 9,
+                since: t,
+                wave: (t >= 5.0).then_some(5.0),
+            };
+            let mut always = f.player(9);
+            for i in 0..=900 {
+                let t = f64::from(i) * 0.1;
+                f.advance(&mut always, run(t));
+                if t >= 40.0 {
+                    let c = f
+                        .pose(&always, t)
+                        .clip
+                        .map(|c| f.clips[c].clip.name.to_lowercase());
+                    assert!(
+                        c.as_deref().is_some_and(|c| c.starts_with("cod_wi")),
+                        "{set} {name} at {t}: {c:?}"
+                    );
+                }
+            }
+            let mut now = f.player(0);
+            f.advance(&mut now, run(90.0));
+            assert_eq!(f.pose(&always, 90.0), f.pose(&now, 90.0), "{set} {name}");
             println!("{set} {name}: {} clips, played {clips:?}", f.clips.len());
         }
         (set, Some((figures.len(), bodies)))

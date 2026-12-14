@@ -107,6 +107,14 @@ the sets that have them:
   `Dmy_Raft01`/`02`), crates, barrels, the life belt and the rowing boat; OAE adds a second
   `WaterInteraction` per node creating `&debris_water_explosion` (`particles.dat`). Stock
   has no lifeboat library, so its pieces put out nobody.
+- What moves (read 2026-12-14): the men in the water (`Dummy_Survivor`, `Dummy_Survivor2`)
+  and the rowing boat carry only a `FloatingObject` controller (with `Caustics` and
+  `WaterReflection` on the mesh): no mover track and no morph, so they float and do not swim.
+  The crew files' figures `SitWave1`, `SitWave2` and `CryBaby1` (454 stored positions each,
+  the same in both files and both packs) carry their own looping morph tracks: 9 keys over
+  7 s, 10 over 10 s and 11 over 8 s. No set has a rescue-ship class or any data for picking
+  survivors up (searched for "rescue" in all cfg files: only GWX's RAF air-sea rescue launch
+  roster entry and ship names).
 - The lifeboat sound: `LifeBoat&Debris.dsd` links `Particles.P33_#LifeBoat1` (a looping 3D
   sound, `LifeBoatM.wav`, volume 95, radii 5 / 30 m; `CameraInterior` 0, under water 0.95).
 

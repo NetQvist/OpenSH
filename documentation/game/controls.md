@@ -72,8 +72,40 @@ crew; the boat's model shows them (`rendering/moving-parts.md`, "Fittings"). The
 these keys replace OpenSH's own Shift+H (sonar ping) and Shift+D (10 m shallower). Enter and
 Space also serve the open screens (contact dialog, stadimeter, recognition manual, crew
 screen): where a set moved or replaced their command they reach such a screen first and only
-then do the set's command, so Enter no longer fires in the packs. Not bound (OpenSH has no
-such function): camera zoom steps.
+then do the set's command, so Enter no longer fires in the packs.
+**Camera zoom** (`View::zoom_step`, `View::cycle_zoom`): each camera steps through its
+library camera's `Optical.ZoomLevels` (`data/Library/Cameras.dat`,
+`notes/formats/controllers/dat-cameras.md`): `Cam_zoom_cycle` (Tab) the next level, back to
+the first after the last; `Cam_zoom_in` / `Cam_zoom_out` (OAE Ctrl+= / Ctrl+-; no key in
+stock and GWX, whose file comments them out) one level in or out, held at the ends;
+`Cam_wheel_zoom` (the wheel) the same. The periscopes, the UZO and the binoculars have their
+optic's low and high power (stock attack periscope 1.5× / 6×, observation 1× / 4×, as
+the manual's reticle table and the observed periscope; on the bridge the high power is the
+binoculars, as Tab and the wheel did before); the guns their levels (the deck gun above the
+first: its sight); the ship camera (`_Dummy_Cam_ObjectView`, camera 14: our reading of the
+camera that rides and orbits a unit) the packs' 1, 2, 3, 4× (narrowing the Graphics page's
+field), none in stock (the wheel there does nothing, observed); the rooms OpenSH's own
+steps 1, 1.75, 3×. The external and free cameras have no levels in any set (the wheel
+moves them). **The main block's `+` / `-`** (stock and both packs: `Heading_to_view`,
+`View_to_heading`): `=` orders the course to the view's compass bearing
+(`Action::CourseToView`, the navigator stops following a plotted course as for any helm
+order), `-` turns the view along the boat's heading (a first-person view over the bow, the
+ship camera from astern, the external and free cameras along the heading); they replace
+OpenSH's former `=` / `-` time compression. **`;`** (`Snorkel_depth`, a crew order, string
+1033 "Snorkel depth"): the snorkel raised and the boat to its depth (`Command::Snorkel`).
+**Commands with no key in any set** that do what OpenSH already does (the controls page
+lists them for binding): `Maintain_current_depth`, `Navigation_map`, `Attack_map`,
+`Captain_log`, `Radio_messages`, `Free_camera`, `Open_torpedo_tube`, `Close_torpedo_tube`,
+`WP_Fire_torpedo` as their stock-keyed twins; `Rig_for_silent_running` /
+`Secure_from_silent_running`, `Stop_periscope` / `Stop_obs_periscope`, `Activate_radar` /
+`Deactivate_radar`, `Man_the_deck_gun`, `Man_the_flak_gun`, `Man_the_deck_and_flak_guns`,
+`Knuckle_*` and `Double_knuckle_*` (hard over, as the chief's menu), `Lock_target` /
+`Unlock_target`, `Select_tube_1`..`6`, `WP_Target_nearest_*` / `WP_Target_recommended`
+(the weapons officer's solution), `WA_Target_nearest_*` / `WA_Target_recommended` (the
+watch officer's menu entries: lock and send), `Send_contact_report`, `Send_patrol_report`
+(the radio man's menu entries), `Return_to_course` (the navigator back on the plotted
+course). The commands still without a function: `documentation/missing.md`,
+"Keys".
 The table below lists the stock keys; the handler is written against them, and a pressed key is
 first turned into the stock chord of the command the set bound it to (a key the set moved away
 from an implemented command does nothing; Enter and Space always pass, the screens use them).
@@ -126,7 +158,9 @@ Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
 | Mouse on a room's clickable object (F2, F9, Shift+F2 and the eye points they lead to) | the data's hover cursor as on the bridge, and the object's tooltip text in the HUD's tooltip strip above the officers (also over the gauges, which have a tooltip only; *ours*: where the original shows it is not observed); a left click does what the object's command leads to: a station (the maps, crew screen, captain's log, periscopes, bridge, the other room), another eye point of the rooms (the command room's aft spot, the conning tower and its periscope, the captain's bunk; the packs' station views), the officer's orders, the recognition manual, a tube's door open / closed (the close-ups' tube switches), the radio room's radar switches (on/off, sweep/focus, range, turn the beam 10° left / right, *ours*) and ping, or the command's key (the firing lever, the TDC's auto update, the echo sounder, the periscope up / down). The hydrophone's turning buttons (type 2's `Sonar_rotate_left` / `_right`, GWX's `Sonar_rotate`) turn the sound station's dial 10° (*ours*); at the hydrophone's eye point its dial, hand wheel and volume knob turn by a drag (below). Only the objects the eye point's camera lists; at the free camera all. The eye points' commands (`Interior_aft_camera`, `Conning_tower_camera`, …) and the radio room's switches have no key in any set: bind them on the remapping page. Picked by a ray from the room's camera (`opensh::room_pick`, `documentation/game/interiors.md`, "Clickable objects") | yes (the data's clickable objects; their behaviour in the original not observed: the bridge's) |
 | Mouse on the TDC panel | notepad, stadimeter, clock, send, reset, TDC dials, tubes, LOCK, FIRE (Shift: coarse steps) | the original's station panels are mouse-driven |
 | F5 / F6 | navigation map / attack map (again: close); map keys and Ctrl+key tools in "Maps" | yes (F6 is the TDC station there, whose chart is the attack map) |
-| Tab, wheel | zoom | Tab yes |
+| Tab, wheel | zoom: the camera's next level (Tab, wrapping) / one level in or out (wheel; OAE also Ctrl+= / Ctrl+-), see "Camera zoom" above | yes (the data's `Cam_zoom_cycle`, `Cam_wheel_zoom`, `Cam_zoom_in`, `Cam_zoom_out`) |
+| `=` / `-` (main block) | course to the view's bearing / the view along the boat's heading | yes (the data's `Heading_to_view`, `View_to_heading`) |
+| `;` | snorkel depth (snorkel up) | yes (the data's `Snorkel_depth`) |
 | `,` / `.` | previous / next unit (external camera) | yes |
 | `Z` | silent running on / off | yes |
 | Shift+`H` | active sonar ping along the view bearing (sent even if the boat has no sonar; the snapshot does not say) | new |
@@ -139,7 +173,7 @@ Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
 | Shift+F5 / Shift+F9 | quick save / quick load (`saves/quicksave.patrol`; "Saving and loading") | new (the original has no quick keys; Shift+F5 and Shift+F9 are unbound in the command tables of all three sets) |
 | Ctrl+F9 | with `--debug`: the debug panel of weather and time on / off; its keys: `debug-panel.md` | new (F9 and Shift+F9 are bound or ours; Ctrl+F9 is unbound in the command tables of all three sets) |
 | Ctrl+Shift+F12 | performance overlay on / off (also in the menus) | new (F12, Ctrl+F12 and Shift+F12 are bound in the command tables of all three sets, Ctrl+Shift+F12 in none) |
-| Numpad `+`/`−` (also `=`/`-`) | time compression up / down (above ×32 only on the navigation map) | yes |
+| Numpad `+`/`−` | time compression up / down (above ×32 only on the navigation map) | yes |
 | Shift+`N` | OAE and GWX: the time-compression minimum (×128) on / off: contacts and the contact dialog no longer drop compression below it on the navigation map (`simulation/attention.md`); not in the data's command file (fixed key) | the packs' patch key |
 | Backspace or Pause | pause | yes (Backspace) |
 | `\` or Numpad `*` | sound off / on (message in the log) | new (both keys are unbound in the stock command table, `notes/content/rules/commands.md`) |

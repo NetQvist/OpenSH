@@ -257,6 +257,9 @@ pub struct View {
     pub ship_pitch: f32,
     /// Ship camera distance from the boat (metres).
     pub ship_distance: f32,
+    /// Ship camera zoom step (index into its library camera's zoom levels,
+    /// `station_eye::StationCameras::ship`).
+    pub ship_zoom: usize,
     /// Vertical field of view of the outside cameras (external, ship, free; radians): the
     /// Graphics page's setting. The optics and stations keep the data's.
     pub outside_fov: f32,
@@ -312,6 +315,7 @@ impl Default for View {
             ship_focus: None,
             ship_pitch: SHIP_START_PITCH,
             ship_distance: SHIP_DISTANCE,
+            ship_zoom: 0,
             outside_fov: DEFAULT_FOV_Y,
             stabilize: true,
         }
@@ -425,6 +429,73 @@ impl View {
         self.gun_zoom = (self.gun_zoom + 1) % self.gun_zoom_steps().max(1);
     }
 
+    /// The ship camera's zoom (its library camera's level at [`View::ship_zoom`]).
+    pub fn ship_magnification(&self) -> f32 {
+        station_eye::cameras().ship.zoom(self.ship_zoom)
+    }
+
+    /// The ship camera's vertical field: the outside cameras' field narrowed by its zoom.
+    fn ship_fov(&self) -> f32 {
+        let z = self.ship_magnification().max(1.0);
+        2.0 * ((self.outside_fov * 0.5).tan() / z).atan()
+    }
+
+    /// One zoom step in (`delta` > 0) or out of the active camera, held at its first and
+    /// last level (the data's `Cam_zoom_in` / `Cam_zoom_out`, the wheel's
+    /// `Cam_wheel_zoom`): a gun's levels, the ship camera's, an optic's low / high power
+    /// (on the bridge: the binoculars). The external and free cameras have no zoom levels
+    /// in the data.
+    pub fn zoom_step(&mut self, delta: i32) {
+        let step = |at: usize, levels: usize| {
+            let top = levels.max(1) - 1;
+            match delta.signum() {
+                1 => (at + 1).min(top),
+                -1 => at.saturating_sub(1).min(top),
+                _ => at.min(top),
+            }
+        };
+        match self.mode {
+            ViewMode::External | ViewMode::Free => {}
+            ViewMode::Ship => {
+                let n = station_eye::cameras().ship.zoom_levels.len();
+                self.ship_zoom = step(self.ship_zoom, n);
+            }
+            ViewMode::DeckGun | ViewMode::Flak => {
+                self.gun_zoom = step(self.gun_zoom, self.gun_zoom_steps());
+            }
+            _ if delta > 0 => self.zoomed = true,
+            _ if delta < 0 => self.zoomed = false,
+            _ => {}
+        }
+    }
+
+    /// The next zoom step of the active camera, back to the first after the last (the
+    /// data's `Cam_zoom_cycle`, Tab).
+    pub fn cycle_zoom(&mut self) {
+        match self.mode {
+            ViewMode::Ship => {
+                let n = station_eye::cameras().ship.zoom_levels.len().max(1);
+                self.ship_zoom = (self.ship_zoom + 1) % n;
+            }
+            ViewMode::DeckGun | ViewMode::Flak => self.cycle_gun_zoom(),
+            _ => self.zoomed = !self.zoomed,
+        }
+    }
+
+    /// Turns the view to look along the boat's heading (the data's `View_to_heading`):
+    /// a first-person view straight over the bow, the ship camera from astern, the
+    /// external and free cameras along `heading` (compass, radians).
+    pub fn look_ahead(&mut self, heading: f64) {
+        match self.mode {
+            ViewMode::Ship => self.ship_yaw = 0.0,
+            // The orbit's yaw 0 stands south of the target looking north; positive moves
+            // the camera east (see [`View::yaw`]): it looks along `heading` at `-heading`.
+            ViewMode::External => self.yaw = (-heading) as f32,
+            ViewMode::Free => self.free_yaw = heading.rem_euclid(TAU),
+            _ => self.look_towards(heading, heading),
+        }
+    }
+
     /// Takes the bridge, gun and UZO eye points from the player's boat model.
     pub fn set_eyes(&mut self, shape: &crate::world::HullShape) {
         self.uzo_eye = shape.uzo.map(|p| p.as_dvec3() + DVec3::Y * UZO_EYE_ABOVE);
@@ -514,6 +585,7 @@ impl View {
     pub fn enter_ship(&mut self) {
         self.mode = ViewMode::Ship;
         self.zoomed = false;
+        self.ship_zoom = 0;
         self.ship_on(None);
     }
 
@@ -630,14 +702,14 @@ impl View {
                     yaw: self.ship_yaw - boat.heading as f32,
                     pitch: self.ship_pitch,
                     distance: self.ship_distance,
-                    fov_y: self.outside_fov,
+                    fov_y: self.ship_fov(),
                 };
                 let eye = orbit.eye();
                 ViewFrame {
                     camera: Camera::look_at(
                         eye,
                         Vec3::ZERO,
-                        self.outside_fov,
+                        self.ship_fov(),
                         (self.ship_distance * 0.002).max(0.1),
                         FAR,
                     ),
@@ -821,18 +893,10 @@ impl View {
                 self.free_eye += view * f64::from(lines) * FREE_WHEEL_STEP;
                 self.free_eye.y = self.free_eye.y.clamp(FREE_HEIGHT.0, FREE_HEIGHT.1);
             }
-            // The wheel does nothing on the ship camera (the owner's account).
-            ViewMode::Ship => {}
-            ViewMode::DeckGun | ViewMode::Flak => {
-                let top = self.gun_zoom_steps().saturating_sub(1);
-                if lines > 0.0 {
-                    self.gun_zoom = (self.gun_zoom + 1).min(top);
-                } else if lines < 0.0 {
-                    self.gun_zoom = self.gun_zoom.saturating_sub(1);
-                }
-            }
-            _ if lines > 0.0 => self.zoomed = true,
-            _ if lines < 0.0 => self.zoomed = false,
+            // The data's `Cam_wheel_zoom`: the zoom levels; the ship camera has none in
+            // stock, where the wheel does nothing (the owner's account), the packs' four.
+            _ if lines > 0.0 => self.zoom_step(1),
+            _ if lines < 0.0 => self.zoom_step(-1),
             _ => {}
         }
     }
@@ -868,6 +932,54 @@ pub fn cycle(ids: &[UnitId], current: Option<UnitId>, forward: bool) -> Option<U
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoom_steps_hold_at_the_ends_and_tab_wraps() {
+        let mut v = View {
+            mode: ViewMode::Periscope,
+            ..View::default()
+        };
+        v.zoom_step(1);
+        assert!(v.zoomed);
+        v.zoom_step(1);
+        assert!(v.zoomed);
+        v.zoom_step(-1);
+        assert!(!v.zoomed);
+        v.mode = ViewMode::DeckGun;
+        let top = v.gun_zoom_steps() - 1;
+        for _ in 0..5 {
+            v.zoom_step(1);
+        }
+        assert_eq!(v.gun_zoom, top);
+        v.cycle_zoom();
+        assert_eq!(v.gun_zoom, 0);
+        // The stock ship camera has one level: nothing changes.
+        v.mode = ViewMode::Ship;
+        v.zoom_step(1);
+        v.cycle_zoom();
+        assert_eq!(v.ship_zoom, 0);
+        assert_eq!(v.ship_magnification(), 1.0);
+    }
+
+    #[test]
+    fn view_to_heading_looks_over_the_bow() {
+        let heading = 1.0;
+        let mut v = View {
+            mode: ViewMode::Uzo,
+            look: 2.5,
+            ..View::default()
+        };
+        v.look_ahead(heading);
+        assert!(v.look.abs() < 1e-9);
+        v.mode = ViewMode::External;
+        v.look_ahead(heading);
+        let f = v.frame(&[boat(heading)], Some(UnitId(0)));
+        assert!((f.bearing - heading).abs() < 1e-3, "{}", f.bearing);
+        v.mode = ViewMode::Ship;
+        v.look_ahead(heading);
+        let f = v.frame(&[boat(heading)], Some(UnitId(0)));
+        assert!((f.bearing - heading).abs() < 1e-3, "{}", f.bearing);
+    }
 
     fn boat(heading: f64) -> UnitPose {
         UnitPose {

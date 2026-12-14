@@ -293,7 +293,8 @@ Embedded `FreeMove` struct.
 
 #### `SynchroMesh`
 
-No properties.
+No properties. On nodes whose mesh plays its file's own morph track, like `MeshAnimation`
+(`notes/formats/anm.md`, "Mesh morphs in `.dat` files").
 
 139 bodies.
 

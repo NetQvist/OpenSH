@@ -58,6 +58,9 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   (`(1 − w)² E[a²] + 2w(1 − w) E[ab] + w² E[b²]`; sets not built one after the other: blended
   linearly), the foam threshold from the blended samples, the heights from the blended
   probes. Frames match the old CPU blend byte for byte (`gpu_ocean_blend_matches_the_cpu_blend`).
+  While motion vectors are on, a new blend first copies the displacement shown so far
+  (every level) into a texture of its own: the previous frame's sea, for the waves' motion
+  vectors (`ocean.wgsl` `vs_motion`, `temporal.md`, "Motion vectors").
   Frames that draw no sea (a room, a map over the view) upload and blend nothing; the next
   frame that draws it shows the sets of its own time (the worker keeps evaluating for the
   heights the effects and the world use).

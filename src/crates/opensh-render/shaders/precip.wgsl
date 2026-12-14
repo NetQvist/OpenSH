@@ -123,8 +123,8 @@ fn vs_main(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> 
     return out;
 }
 
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+// Premultiplied radiance and coverage.
+fn shade(in: VsOut) -> vec4<f32> {
     let dist = in.params.y;
     // Hidden by the scene in front (depth 0 = the sky).
     let depth = textureLoad(scene_depth, vec2<i32>(in.clip.xy), 0);
@@ -174,4 +174,22 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     return vec4<f32>(radiance * a, a);
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return shade(in);
+}
+
+// Under temporal anti-aliasing: the coverage also into the temporal mask's g (the reactive
+// mask, documentation/rendering/temporal.md), where the history counts less.
+struct ReactiveOut {
+    @location(0) color: vec4<f32>,
+    @location(1) mask: vec4<f32>,
+};
+
+@fragment
+fn fs_reactive(in: VsOut) -> ReactiveOut {
+    let c = shade(in);
+    return ReactiveOut(c, vec4<f32>(0.0, c.a, 0.0, 0.0));
 }

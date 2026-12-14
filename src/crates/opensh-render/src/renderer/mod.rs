@@ -444,6 +444,17 @@ impl Renderer {
         let terrain = TerrainPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let effects_pass = EffectsPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let precip = PrecipPass::new(device, forward.frame_layout(), samples);
+        let velocity = crate::pass::velocity::VelocityPass::new(
+            device,
+            forward.frame_layout(),
+            samples,
+            morph::supported(&ctx.adapter, device)
+                && ctx
+                    .adapter
+                    .get_downlevel_capabilities()
+                    .flags
+                    .contains(wgpu::DownlevelFlags::VERTEX_STORAGE),
+        );
         let cloud_view = Self::upload_data_texture_view(&ctx, &cloud_map(None, None));
         let cloud_sampler = create_sampler(device, wgpu::AddressMode::Repeat, 16);
 
@@ -547,16 +558,7 @@ impl Renderer {
             scratch: FrameScratch::default(),
             cull: crate::cull::CullSettings::default(),
             interior: None,
-            velocity: crate::pass::velocity::VelocityPass::new(
-                device,
-                samples,
-                morph::supported(&ctx.adapter, device)
-                    && ctx
-                        .adapter
-                        .get_downlevel_capabilities()
-                        .flags
-                        .contains(wgpu::DownlevelFlags::VERTEX_STORAGE),
-            ),
+            velocity,
             taa: crate::pass::taa::TaaPass::new(device),
             temporal: Default::default(),
             secondary_temporal: Default::default(),

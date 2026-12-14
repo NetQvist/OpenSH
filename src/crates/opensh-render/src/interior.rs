@@ -219,6 +219,22 @@ impl InteriorCamera {
             .unwrap_or(Self::ZOOM_STEPS[0]);
     }
 
+    /// The next of [`Self::ZOOM_STEPS`] above (`step` > 0) or below the current zoom, held
+    /// at the first and last (`Cam_zoom_in` / `Cam_zoom_out`).
+    pub fn step_zoom(&mut self, step: i32) {
+        let next = match step.signum() {
+            1 => Self::ZOOM_STEPS.into_iter().find(|&z| z > self.zoom + 1e-3),
+            -1 => Self::ZOOM_STEPS
+                .into_iter()
+                .rev()
+                .find(|&z| z < self.zoom - 1e-3),
+            _ => None,
+        };
+        if let Some(z) = next {
+            self.zoom = z;
+        }
+    }
+
     /// Multiplies the zoom by `factor` (mouse wheel), within the limits.
     pub fn zoom_by(&mut self, factor: f32) {
         if factor.is_finite() && factor > 0.0 {
@@ -779,6 +795,20 @@ fn add_halos(scene: &mut SceneDesc, lamps: usize) -> Vec<(usize, usize)> {
 mod tests {
     use super::*;
     use glam::Vec2;
+
+    #[test]
+    fn zoom_steps_in_and_out_hold_at_the_ends() {
+        let mut c = InteriorCamera::new(0);
+        c.step_zoom(-1);
+        assert_eq!(c.zoom, InteriorCamera::ZOOM_STEPS[0]);
+        c.step_zoom(1);
+        c.step_zoom(1);
+        c.step_zoom(1);
+        assert_eq!(c.zoom, InteriorCamera::MAX_ZOOM);
+        c.zoom = 2.0;
+        c.step_zoom(-1);
+        assert_eq!(c.zoom, 1.75);
+    }
 
     fn eye(yaw: Option<Vec2>, pitch: Option<Vec2>) -> Eye {
         Eye {

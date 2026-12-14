@@ -105,6 +105,7 @@ pub fn step_probed<P: StepProbe>(
     probe.after("convoy");
     damage::update(state, events);
     probe.after("damage");
+    crate::fittings::react_to_events(state, first, events);
     ai::alarm(state, first, events);
     probe.after("alarm");
     crate::fire::update(state, events);

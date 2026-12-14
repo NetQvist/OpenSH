@@ -7,7 +7,7 @@
 //! 2007), which also hides particles behind geometry. Premultiplied alpha; a particle's
 //! occlusion share makes it anything from "over" to additive.
 
-use super::{HDR_FORMAT, PassContext, uniform_entry};
+use super::{PassContext, particle_attachments, particle_targets, uniform_entry};
 use crate::effects::particles::ParticleRaw;
 use crate::effects::sprites::{SPRITE_LAYERS, SPRITE_SIZE, particle_sprites};
 use crate::gpu::EffectsUniforms;
@@ -19,6 +19,8 @@ use crate::scene::ColorSpace;
 pub(crate) struct EffectsPass {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+    /// The same, also writing the reactive mask (temporal anti-aliasing).
+    reactive: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
     sprite_texture: wgpu::Texture,
     sprites: wgpu::TextureView,
@@ -35,7 +37,7 @@ impl EffectsPass {
         frame_layout: &wgpu::BindGroupLayout,
         samples: u32,
     ) -> Self {
-        let (layout, pipeline) = effects_pipeline(device, frame_layout, samples);
+        let (layout, pipeline, reactive) = effects_pipeline(device, frame_layout, samples);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("effects uniforms"),
             size: std::mem::size_of::<EffectsUniforms>() as u64,
@@ -53,6 +55,7 @@ impl EffectsPass {
         Self {
             layout,
             pipeline,
+            reactive,
             uniforms,
             sprite_texture,
             sprites,
@@ -105,7 +108,8 @@ impl EffectsPass {
         frame_layout: &wgpu::BindGroupLayout,
         samples: u32,
     ) {
-        (self.layout, self.pipeline) = effects_pipeline(device, frame_layout, samples);
+        (self.layout, self.pipeline, self.reactive) =
+            effects_pipeline(device, frame_layout, samples);
     }
 
     /// Particles to draw this frame (the forward pass keeps its depth when > 0).
@@ -118,6 +122,7 @@ impl EffectsPass {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         cx: &PassContext<'_>,
+        reactive: Option<&wgpu::TextureView>,
         stats: &mut FrameStats,
     ) {
         if self.count == 0 {
@@ -147,18 +152,14 @@ impl EffectsPass {
         });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("effects"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &cx.targets.hdr,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
+            color_attachments: &particle_attachments(&cx.targets.hdr, reactive),
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(if reactive.is_some() {
+            &self.reactive
+        } else {
+            &self.pipeline
+        });
         pass.set_bind_group(0, cx.frame_bind_group, &[]);
         pass.set_bind_group(1, &bind_group, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
@@ -251,7 +252,11 @@ fn effects_pipeline(
     device: &wgpu::Device,
     frame_layout: &wgpu::BindGroupLayout,
     samples: u32,
-) -> (wgpu::BindGroupLayout, wgpu::RenderPipeline) {
+) -> (
+    wgpu::BindGroupLayout,
+    wgpu::RenderPipeline,
+    wgpu::RenderPipeline,
+) {
     let multisampled = samples > 1;
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("effects"),
@@ -295,34 +300,32 @@ fn effects_pipeline(
         bind_group_layouts: &[Some(frame_layout), Some(&layout)],
         immediate_size: 0,
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("effects"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &module,
-            entry_point: Some("vs_main"),
-            compilation_options: Default::default(),
-            buffers: &[Some(ParticleRaw::layout())],
-        },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleStrip,
-            cull_mode: None,
-            ..Default::default()
-        },
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &module,
-            entry_point: Some("fs_main"),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: HDR_FORMAT,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    });
-    (layout, pipeline)
+    let make = |entry, reactive| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("effects"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(ParticleRaw::layout())],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                targets: &particle_targets(reactive),
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    (layout, make("fs_main", false), make("fs_reactive", true))
 }

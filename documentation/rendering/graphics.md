@@ -55,8 +55,9 @@ The forward renderer resolves one MSAA HDR target before the effects, exposure a
 the horizon, and alpha-to-coverage on masked foliage and rigging. It does not smooth
 texture-interior aliasing or the particles. FXAA is the cheap post path: one pass on the
 finished image, no history. TAA (`temporal.md`) smooths everything over frames, textures
-and cut-outs included, and is the base of the upscaler; the sea's own wave motion and the
-particles have no motion vectors of their own, so there it leans on its clipping. The
+and cut-outs included, and is the base of the upscaler; on the moving sea and under
+particles it keeps less of the history (their shading changes faster than any motion
+vector follows), so it smooths less there. The
 default stays MSAA 4× without TAA (the current look; costs in `temporal.md`). SMAA is not
 built.
 
@@ -88,8 +89,8 @@ unchanged; with TAA the temporal pass writes the inset's picture, `temporal.md`)
 - The interface layer and the debug overlay are composited here at the output's resolution,
   so the 2D interface stays sharp at any render scale.
 - Code: `pass/compose.rs`, `shaders/compose.wgsl`; the renderer side
-  `renderer/graphics.rs`. The GPU timer's `compose` slot holds the motion vectors, the
-  temporal pass and the compose pass.
+  `renderer/graphics.rs`. The GPU timer's `compose` slot holds the temporal pass and the
+  compose pass; the motion vectors are in the `effects` slot.
 
 ## HDR output
 

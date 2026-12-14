@@ -15,6 +15,8 @@ pub(crate) struct TaaTargets<'a> {
     pub current: &'a wgpu::TextureView,
     /// Motion vectors at the render size.
     pub motion: &'a wgpu::TextureView,
+    /// The temporal mask at the render size.
+    pub mask: &'a wgpu::TextureView,
     /// The previous output.
     pub history: &'a wgpu::TextureView,
     /// This frame's output (the next frame's history).
@@ -43,6 +45,7 @@ impl TaaPass {
                 texture_entry(2, true),
                 sampler_entry(3),
                 uniform_entry(4, wgpu::ShaderStages::FRAGMENT),
+                texture_entry(5, true),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -145,6 +148,7 @@ impl TaaPass {
                     binding: 4,
                     resource: self.uniforms.as_entire_binding(),
                 },
+                view(5, t.mask),
             ],
         });
         let attachment = |v| {

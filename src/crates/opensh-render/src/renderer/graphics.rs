@@ -46,7 +46,8 @@ impl Renderer {
             .set_samples(device, self.forward.frame_layout(), samples);
         self.precip
             .set_samples(device, self.forward.frame_layout(), samples);
-        self.velocity.set_samples(device, samples);
+        self.velocity
+            .set_samples(device, self.forward.frame_layout(), samples);
         self.samples = samples;
         self.targets = None;
         self.temporal.reset();

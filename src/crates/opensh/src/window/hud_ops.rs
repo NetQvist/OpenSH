@@ -40,6 +40,13 @@ impl Game {
                 // went out (the data's weather summary, string 4128). On a career patrol
                 // the board sends it and headquarters acknowledges it on the radio
                 // (`PatrolRequest::WeatherReport`; "Report sent!" and the packs' reply).
+                // The boat's fittings react to the report (OAE's aerial goes up).
+                if let Some(me) = self.link.player_id() {
+                    self.link.order(
+                        me,
+                        opensh_sim::Command::Report(opensh_sim::command::RadioReport::Weather),
+                    );
+                }
                 let on_board = self.board.as_ref().inspect(|b| {
                     b.request(crate::campaign::career::PatrolRequest::WeatherReport);
                 });

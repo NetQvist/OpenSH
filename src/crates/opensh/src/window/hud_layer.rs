@@ -187,6 +187,16 @@ impl Game {
                         continue;
                     };
                     let t = self.info.time_at(snap.tick.seconds());
+                    // The boat's fittings react to the report (OAE's aerial goes up).
+                    if let Some(me) = self.link.player_id() {
+                        use opensh_sim::command::RadioReport;
+                        let report = if c == P::SendStatusReport {
+                            RadioReport::Patrol
+                        } else {
+                            RadioReport::Contact
+                        };
+                        self.link.order(me, opensh_sim::Command::Report(report));
+                    }
                     // On a career patrol headquarters answers a status report on the radio
                     // ("Report sent!" or "Could not send report!", the packs' reply).
                     if c == P::SendStatusReport

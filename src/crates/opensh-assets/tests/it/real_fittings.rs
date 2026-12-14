@@ -2,7 +2,9 @@
 //! `notes/formats/dat/unit-assembly.md`, "Fittings"): on every playable boat of the packs
 //! the radio aerial, the flag and the deck crew resolve to model nodes whose clips move
 //! them; the rooms' hatches likewise; stock has none. OAE's boats carry the twelve pennant
-//! points and its flag library a pennant for every kill type (`real_fittings_pennants`).
+//! points and its flag library a waving pennant for every kill type
+//! (`real_fittings_pennants`). The packs' towers' own gun crews play their gun's crew clip
+//! (`real_fittings_tower_crews`).
 //!
 //! Run: `cargo test -p opensh-assets --release --test it real_fittings -- --ignored
 //! --nocapture` with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set.
@@ -252,6 +254,19 @@ fn real_fittings_pennants() {
             let name = pennants::choose(&names, kind, 5000.0).expect("a pennant of each kind");
             let model = pennants::pennant_model(vfs, &mut cache, name).expect("pennant model");
             assert!(!model.parts.is_empty(), "{name}: no mesh");
+            // It waves by its own morph track (the game plays it in a loop).
+            let own = model
+                .morphs
+                .iter()
+                .find_map(|m| m.own.clone())
+                .unwrap_or_else(|| panic!("{name}: no own morph"));
+            assert!(own.duration() > 0.5, "{name}: {} s", own.duration());
+            let (a, _) = own.sample(own.looped(0.0));
+            let (b, _) = own.sample(own.looped(own.duration() * 0.5));
+            assert!(
+                a.iter().zip(&b).any(|(p, q)| p.distance(*q) > 0.005),
+                "{name}: the pennant does not move"
+            );
         }
         let mut points = Vec::new();
         for path in playable_boats(vfs) {
@@ -298,4 +313,106 @@ fn real_fittings_pennants() {
         println!("{set}: pennant points {points:?}");
         (set, ())
     });
+}
+
+/// The towers' own gun crews (`opensh_assets::tower_crew`): every tower figure
+/// `P_<gun>_CT<n>` of the packs' boats (the AI boats' loadouts "Crew on Deck", "Uflak", …
+/// link those towers) plays its gun's crew clip from the crew library, a lay clip whose
+/// frames fit the figure (the clip's frame at the gun's rest elevation lies near the
+/// figure's stored shape) and move with the elevation when the boat's gun names the clip;
+/// stock has none.
+#[test]
+#[ignore = "real data (OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX)"]
+fn real_fittings_tower_crews() {
+    let results = par_sets(|set, vfs| {
+        let mut cache = AssetCache::new();
+        let mut figures = 0;
+        let mut boats = Vec::new();
+        let models: Vec<String> = vfs
+            .files_in("data/Submarine")
+            .into_iter()
+            .filter(|e| {
+                let parts: Vec<&str> = e.path.split('/').collect();
+                e.extension() == "dat"
+                    && parts.len() == 4
+                    && parts[3].to_lowercase() == format!("{}.dat", parts[2].to_lowercase())
+            })
+            .map(|e| e.path.clone())
+            .collect();
+        for path in models {
+            let folder = path.split('/').nth(2).unwrap_or_default().to_string();
+            let eqp = format!(
+                "{}.eqp",
+                path.rsplit_once('.').map_or(path.as_str(), |(s, _)| s)
+            );
+            let mut loadouts: Vec<Option<String>> = vec![None];
+            if let Ok(b) = vfs.read(&eqp) {
+                for sec in Ini::parse(&b, Comments::Inline).sections {
+                    if let Some(l) = sec.get("Loadout").map(|l| l.trim().to_string())
+                        && !loadouts.contains(&Some(l.clone()))
+                    {
+                        loadouts.push(Some(l));
+                    }
+                }
+            }
+            for loadout in loadouts {
+                let options = UnitOptions {
+                    date: Some(DATES[0]),
+                    geometry_only: true,
+                    loadout: loadout.clone(),
+                    ..UnitOptions::default()
+                };
+                let Ok(model) = load_unit(vfs, &mut cache, &path, &options) else {
+                    continue;
+                };
+                let named = model
+                    .morphs
+                    .iter()
+                    .filter(|m| {
+                        opensh_assets::tower_crew::gun_of(&model.nodes[m.node].name).is_some()
+                    })
+                    .count();
+                let crews = opensh_assets::tower_crew::tower_crews(vfs, &mut cache, &model);
+                let at = format!("{set} {folder} {loadout:?}");
+                assert_eq!(crews.len(), named, "{at}: every figure plays");
+                let off = |a: &[glam::Vec3], b: &[glam::Vec3]| {
+                    a.iter()
+                        .zip(b)
+                        .map(|(p, q)| p.distance(*q))
+                        .fold(0.0f32, f32::max)
+                };
+                for c in &crews {
+                    let name = &model.nodes[model.morphs[c.part].node].name;
+                    let m = &c.morph;
+                    assert!(m.duration() > 1.0, "{at} {name}");
+                    let (rest, _) = m.sample(m.rest());
+                    let (zero, _) = m.sample(m.pose_at(c.time_at(0.0)));
+                    let (high, _) = m.sample(m.pose_at(m.duration() * 0.8));
+                    let d = off(&rest, &zero);
+                    assert!(d < 0.5, "{at} {name}: {d} m off its stored shape");
+                    assert!(
+                        off(&zero, &high) > 0.02,
+                        "{at} {name}: the clip does not move"
+                    );
+                }
+                if !crews.is_empty() {
+                    let driven = crews.iter().filter(|c| c.driver.is_some()).count();
+                    boats.push(format!(
+                        "{folder} {loadout:?}: {} ({driven} driven)",
+                        crews.len()
+                    ));
+                }
+                figures += crews.len();
+            }
+        }
+        if set == "stock" {
+            assert_eq!(figures, 0, "{set}");
+        } else {
+            assert!(figures > 0, "{set}: no tower gun crews");
+        }
+        (set, figures, boats)
+    });
+    for (set, n, boats) in results {
+        println!("{set}: {n} tower gun crew figures {boats:?}");
+    }
 }

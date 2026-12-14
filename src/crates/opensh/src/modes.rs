@@ -3,6 +3,8 @@
 //! drawn under the museum page). The screens themselves are in `opensh_ui::screens`
 //! (`academy`, `museum`); `documentation/game/README.md`, "Game modes".
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -33,6 +35,77 @@ pub struct Modes {
     pub exam: Option<usize>,
     /// The museum's 3D view, once shown.
     pub museum: Option<MuseumView>,
+    /// The museum's scene loading ahead of the museum page ([`Modes::preload_museum`]).
+    museum_preload: Option<ScenePreload>,
+}
+
+/// The museum mission's scene loading on a thread of its own ([`SceneStart`]; its units'
+/// models build on worker threads it starts). Dropped, it cancels: the load stops after
+/// its current step and the model builders not yet started build nothing.
+pub struct ScenePreload {
+    scene: Receiver<anyhow::Result<SceneStart>>,
+    cancel: Arc<AtomicBool>,
+    started: Instant,
+}
+
+impl std::fmt::Debug for ScenePreload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScenePreload")
+            .field("started", &self.started)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ScenePreload {
+    /// Starts loading the museum's scene on the data roots of `vfs` (the thread opens its
+    /// own file system); `None` (logged) if the thread cannot start.
+    pub fn spawn(vfs: &Vfs) -> Option<Self> {
+        let roots = vfs.roots().to_vec();
+        let (out, scene) = std::sync::mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let spawned = std::thread::Builder::new()
+            .name("museum-scene".into())
+            .spawn(move || {
+                let start = Vfs::new(roots)
+                    .map_err(|e| anyhow::anyhow!("opening the data: {e}"))
+                    .and_then(|vfs| SceneStart::load(&vfs, &flag));
+                let _ = out.send(start);
+            });
+        match spawned {
+            Ok(_) => Some(ScenePreload {
+                scene,
+                cancel,
+                started: Instant::now(),
+            }),
+            Err(e) => {
+                tracing::warn!("museum: scene thread: {e}");
+                None
+            }
+        }
+    }
+
+    /// The loaded scene, waiting up to `wait` for it (`None`: not yet, or it failed:
+    /// logged).
+    pub fn take(&self, wait: Option<Duration>) -> Option<SceneStart> {
+        let start = match wait {
+            Some(w) => self.scene.recv_timeout(w).ok()?,
+            None => self.scene.try_recv().ok()?,
+        };
+        match start {
+            Ok(s) => Some(s),
+            Err(e) => {
+                tracing::warn!("museum: scene: {e:#}");
+                None
+            }
+        }
+    }
+}
+
+impl Drop for ScenePreload {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 /// An exam's outcome from the mission's debriefing: the completed objectives' renown, the
@@ -93,33 +166,23 @@ type ModelRequest = (String, u32);
 type ModelReply = (ModelRequest, anyhow::Result<SceneDesc>);
 
 /// Loads the museum's scene ([`SceneStart`]: a mod pack's unit catalogue takes seconds)
-/// on a thread of its own and the models (a large one about a second) on a
-/// [`LoadWorker`]; the newest model request wins, older ones not started yet are skipped.
+/// on a thread of its own ([`ScenePreload`], usually started with the main menu) and the
+/// models (a large one about a second) on a [`LoadWorker`]; the newest model request
+/// wins, older ones not started yet are skipped.
 struct ModelLoader {
     models: LoadWorker<ModelRequest>,
     replies: Receiver<ModelReply>,
-    scene: Receiver<anyhow::Result<SceneStart>>,
+    /// The scene (`None`: its thread could not start).
+    scene: Option<ScenePreload>,
 }
 
 impl ModelLoader {
-    /// Starts the threads on the data roots of `vfs` (each opens its own file system).
-    fn spawn(vfs: &Vfs) -> Option<Self> {
+    /// Starts the threads on the data roots of `vfs` (each opens its own file system); the
+    /// scene's is `preload` if given (the first model does not wait for it).
+    fn spawn(vfs: &Vfs, preload: Option<ScenePreload>) -> Option<Self> {
         let roots = vfs.roots().to_vec();
         let (outbox, replies) = std::sync::mpsc::channel();
-        let (scene_out, scene) = std::sync::mpsc::channel();
-        // The scene on a thread of its own (the first model does not wait for it).
-        let scene_roots = roots.clone();
-        let scene_thread = std::thread::Builder::new()
-            .name("museum-scene".into())
-            .spawn(move || {
-                let start = Vfs::new(scene_roots)
-                    .map_err(|e| anyhow::anyhow!("opening the data: {e}"))
-                    .and_then(|vfs| SceneStart::load(&vfs));
-                let _ = scene_out.send(start);
-            });
-        if let Err(e) = scene_thread {
-            tracing::warn!("museum: scene thread: {e}");
-        }
+        let scene = preload.or_else(|| ScenePreload::spawn(vfs));
         // The file system and cache open on the thread, at the first request.
         let mut state: Option<(Vfs, AssetCache)> = None;
         let models = LoadWorker::spawn(
@@ -162,6 +225,8 @@ impl ModelLoader {
 /// framed in the page's open area.
 pub struct MuseumView {
     shown: museum::MuseumView,
+    /// When the page opened (the scene's wait is logged from it).
+    opened: Instant,
     /// The model drawn and what it shows (it stays until the next one arrives).
     scene: Option<(museum::MuseumView, UploadedScene)>,
     /// The model asked of the loader and when.
@@ -191,12 +256,13 @@ impl std::fmt::Debug for MuseumView {
 }
 
 impl MuseumView {
-    fn new(shown: museum::MuseumView, vfs: &Vfs) -> Self {
+    fn new(shown: museum::MuseumView, vfs: &Vfs, preload: Option<ScenePreload>) -> Self {
         MuseumView {
             shown,
+            opened: Instant::now(),
             scene: None,
             pending: None,
-            loader: ModelLoader::spawn(vfs),
+            loader: ModelLoader::spawn(vfs, preload),
             world: None,
             orbit: Orbit::frame(opensh_render::Aabb::EMPTY, 0.0, 0.0, DEFAULT_FOV_Y, 1.0),
             home_distance: 1.0,
@@ -238,15 +304,18 @@ impl MuseumView {
         let Some(loader) = &self.loader else {
             return;
         };
-        if self.world.is_none() {
-            let start = match wait {
-                Some(w) => loader.scene.recv_timeout(w).ok(),
-                None => loader.scene.try_recv().ok(),
-            };
-            match start.map(|s| s.and_then(|s| MuseumWorld::new(renderer, s))) {
-                Some(Ok(w)) => self.world = Some(w),
-                Some(Err(e)) => tracing::warn!("museum: scene: {e:#}"),
-                None => {}
+        if self.world.is_none()
+            && let Some(start) = loader.scene.as_ref().and_then(|p| p.take(wait))
+        {
+            match MuseumWorld::new(renderer, start) {
+                Ok(w) => {
+                    tracing::info!(
+                        "museum: scene shown {:.2?} after the page opened",
+                        self.opened.elapsed()
+                    );
+                    self.world = Some(w);
+                }
+                Err(e) => tracing::warn!("museum: scene: {e:#}"),
             }
         }
         let mut replies: Vec<ModelReply> = loader.replies.try_iter().collect();
@@ -430,9 +499,10 @@ impl Modes {
             }
             return None;
         };
+        let preload = &mut self.museum_preload;
         let v = self
             .museum
-            .get_or_insert_with(|| MuseumView::new(shown.clone(), vfs));
+            .get_or_insert_with(|| MuseumView::new(shown.clone(), vfs, preload.take()));
         v.shown = shown;
         v.aspect = aspect;
         v.request(renderer, vfs);
@@ -488,6 +558,21 @@ impl Modes {
         if let Some(v) = self.museum.take() {
             v.release(renderer);
         }
+    }
+
+    /// Starts loading the museum's scene in the background (the main menu shown, no game
+    /// running), so the museum page opens on it at once; nothing if it is loading or
+    /// shown already.
+    pub fn preload_museum(&mut self, vfs: &Vfs) {
+        if self.museum.is_none() && self.museum_preload.is_none() {
+            self.museum_preload = ScenePreload::spawn(vfs);
+        }
+    }
+
+    /// Stops the background load of the museum's scene (a mission starts loading): its
+    /// thread stops after its current step, the model builders not started do nothing.
+    pub fn cancel_museum_preload(&mut self) {
+        self.museum_preload = None;
     }
 }
 

@@ -19,6 +19,12 @@ how many boats and men there are, how long they drift or how fast. The packs' da
 boats' number per ship and their drift (`notes/content/units/library.md`, "Hazard models"); the
 lifeboat sound is a 30 m loop.
 
+Mod-pack documentation (clean-room rewrite, `oae/oae-edition-manual`), read 2026-12-14: the
+player cannot help survivors in boats and rafts, as the owner says. No approved document of
+either pack describes ships picking survivors up, how many there are or how long they stay;
+OAE's sound update lists new lifeboat sounds (`oae/sound-update`), and GWX's credits
+list an updated lifeboats-and-debris addition (`gwx/kc-dev-team-and-credits`).
+
 ## Mines
 
 - **Minefields guard harbour approaches and some channels.**

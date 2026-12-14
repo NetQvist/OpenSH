@@ -93,6 +93,52 @@ pub(super) fn texture_entry(binding: u32, filterable: bool) -> wgpu::BindGroupLa
     }
 }
 
+/// The colour targets of a particle pass (effects, precipitation): premultiplied over the
+/// HDR image and, when `reactive` (temporal anti-aliasing), the coverage into the temporal
+/// mask's g kept at its largest (the reactive mask, `documentation/rendering/temporal.md`).
+pub(super) fn particle_targets(reactive: bool) -> Vec<Option<wgpu::ColorTargetState>> {
+    let mut targets = vec![Some(wgpu::ColorTargetState {
+        format: HDR_FORMAT,
+        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        write_mask: wgpu::ColorWrites::ALL,
+    })];
+    if reactive {
+        let max = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Max,
+        };
+        targets.push(Some(wgpu::ColorTargetState {
+            format: crate::temporal::MASK_FORMAT,
+            blend: Some(wgpu::BlendState {
+                color: max,
+                alpha: max,
+            }),
+            write_mask: wgpu::ColorWrites::GREEN,
+        }));
+    }
+    targets
+}
+
+/// A particle pass's colour attachments: the HDR image, and the temporal mask when given.
+pub(super) fn particle_attachments<'a>(
+    hdr: &'a wgpu::TextureView,
+    reactive: Option<&'a wgpu::TextureView>,
+) -> Vec<Option<wgpu::RenderPassColorAttachment<'a>>> {
+    let load = |view| {
+        Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+        })
+    };
+    std::iter::once(hdr).chain(reactive).map(load).collect()
+}
+
 pub(super) fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,

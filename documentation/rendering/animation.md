@@ -95,20 +95,33 @@ cargo run --release -p opensh-viewer -- --data ../assets/stock --unit data/Subma
 
 ## Vertex morphs (`opensh_assets::morph`, `opensh_render` morph pass)
 
-Meshes whose node carries a `MeshAnimation` controller morph (`notes/formats/anm.md`, "Mesh
-morphs in `.dat` files"). Three drivers:
+Meshes whose node carries a `MeshAnimation` or `SynchroMesh` controller morph
+(`notes/formats/anm.md`, "Mesh morphs in `.dat` files"; `morph::is_morph_class`). Six drivers:
 
 - **Own loop**: the morph track of the mesh's own file (target = the mesh record), looped
   on game time from a phase by the node (*ours*: a ship's flags do not wave in step):
   nation flags, pennants, sails, harbour figures, oarsmen and gun crews of ship libraries.
+  OAE's victory pennants on the player's tower likewise (`PennantModels::pose_morphs`).
 - **Fitting**: the boat's raised flag plays the hold clip's morph (`FLG_Play`) while the
   flag is up and past its up clip (`FittingRig::wave_time`); the rest shape otherwise.
 - **Deck crew** (`opensh_assets::deck_crew`, OAE): each figure's graph (`CoD_…`) runs on the
-  crew's `GraphRunner` without cues; `DeckFigure::advance` replays its choices (clip ends,
-  seeded draws) from the seconds since the crew came up, so a figure drawn always or only
-  now shows the same. The clip's body morph goes to the GPU, its head and headgear tracks
+  crew's `GraphRunner`, fed the simulation's wave (`Fittings::deck_crew_clock`,
+  `simulation/fittings.md`, "Waving"): a run (`DeckRun`) starts when the crew comes up or
+  a wave ends, and the graph is given its wave order (`DeckFigure::wave_cue`, `Ahead_slow`)
+  when the wave starts. `DeckFigure::advance` replays the run's choices (clip ends, the
+  cue at its time, draws seeded per figure and run), so a figure drawn always or only now
+  shows the same. The clip's body morph goes to the GPU, its head and headgear tracks
   move their instances (bound without the rest correction, as the crew kit). GWX's deck
   crew has no animation in the data.
+- **Lifeboat crews** (OAE, GWX): the crew files' figures loop their own morph like the
+  first driver, posed by `HazardModels::pose_morphs` while a lifeboat is listed
+  (`game/sea-floor-and-hazards.md`, "Hazards").
+- **Tower gun crews** (`opensh_assets::tower_crew`, OAE and GWX): a tower figure
+  `P_<gun>_CT<n>` without a track of its own plays the crew library's clip `P_<gun>` (the
+  library figure `<P_<gun>_AXA>` under `DMY_<gun>`; *our reading* of the names) at the clip
+  time of the elevation of the unit's first gun of that type (`GunAims`), mapped by the
+  model's `ExtAnimCtl` naming the clip (`Model::ext_drivers`; 20 mm: −5..75°); without
+  that gun or driver, the clip's start (*ours*).
 
 | Item | Purpose |
 |------|---------|
@@ -297,13 +310,18 @@ order|speak|fire|surface|hit|tired` (`surface`: shaken surfaced; `hit`: the boat
   move it, the lids less than a blink) and the lip-sync tables load (stock 12 tables, 12784
   phrases; OAE 12766), with keys for the newly voiced equipment and rough-sea lines.
 - Unit: morph remap, octahedron normals, poses blending with the rest last, key thinning
-  (`morph`); deck-figure replay drawn always or only now, head tracks (`deck_crew`);
+  (`morph`); deck-figure replay drawn always or only now, head tracks, the wave order
+  starting a wave drawn always or only now (`deck_crew`); tower figure names
+  (`tower_crew`);
   `opensh-render` `gpu_morph_matches_the_cpu_reference` (compute pass vs `sample`, repeated
   pose dispatches nothing, rest, removal).
-- Real data (`real_morph`, `#[ignore]`): every `MeshAnimation` part of the model folders
-  builds a base and its own morph decodes, moves and stays finite (stock 73 parts, 58 own;
-  OAE 367 / 284; GWX 268 / 215); OAE's 9 deck figures play idle and wave clips with moving
-  bodies. `real_fittings_flag_waves`: every OAE/GWX boat's flag waves (frames stored/kept
+- Real data (`real_morph`, `#[ignore]`): every `MeshAnimation` or `SynchroMesh` part of the
+  model folders builds a base and its own morph decodes, moves and stays finite (stock 112
+  parts, 95 own; OAE 408 / 323; GWX 327 / 272; `MeshAnimation` alone gave 73 / 58, 367 / 284,
+  268 / 215); OAE's 9 deck figures play idle and wave clips with moving
+  bodies, and wave only once given the wave order. `real_fittings_tower_crews`: the packs'
+  tower gun crews' clips fit and move (OAE 10, GWX 17 figures); `real_fittings_pennants`:
+  every OAE pennant's own morph moves. `real_fittings_flag_waves`: every OAE/GWX boat's flag waves (frames stored/kept
   100/100, 419/210), only once up.
 - Real data (`real_anim`, `#[ignore]`): every clip of stock/OAE/GWX loads and samples finite
   (427 / 576 / 504 clips), pivot rule and first keys vs rest, every unit's bindings pose
@@ -313,8 +331,7 @@ order|speak|fire|surface|hit|tired` (`surface`: shaken surfaced; `hit`: the boat
 ## Not yet
 
 - Kind-0 scalar tracks on lights (bound by no `AnimationObject`).
-- Morph motion vectors (TAA); morphs on the CPU without compute shaders; the deck crew's
-  graph cues (orders, hits) and the tower gun crews' clip morphs.
+- Morph motion vectors (TAA); morphs on the CPU without compute shaders.
 - `MngExtAnim` semantics; crews of other boats; the graphs' `IsWatchActive` and timer
   conditions.
 - Decorations on the rank patches (the rosters give none).

@@ -634,6 +634,14 @@ impl Interiors {
         }
     }
 
+    /// One of the fixed zoom steps in (`step` > 0) or out, held at the ends (the data's
+    /// `Cam_zoom_in` / `Cam_zoom_out`).
+    pub fn step_zoom(&mut self, step: i32) {
+        if let Some(l) = self.shown_mut() {
+            l.camera.step_zoom(step);
+        }
+    }
+
     /// Zoom by wheel notches (positive: in).
     pub fn wheel(&mut self, notches: f32) {
         if let Some(l) = self.shown_mut() {

@@ -18,6 +18,18 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-14 — a baseline run built half-edited sources
+- What happened: a background `cargo test` meant to measure the code before a change was
+  still compiling when the first edits landed; it built a mix (a uniform struct grown on
+  the Rust side, not in the shader) and an unrelated test failed, which looked like a
+  regression of the old code. An experiment switch `VAR=` (empty) also counted as set.
+- Cause: the build reads the sources when it reaches the crate, not when it starts;
+  `std::env::var_os` is `Some("")` for an empty variable.
+- Fix: reverted, waited for the baseline, re-ran it; unset variables instead of emptying.
+- Prevention / migrated to: wait for a background build of a crate before editing it, or
+  measure the baseline from a `git worktree` of `HEAD` (same target dir, the dependencies
+  are reused).
+
 ### 2026-12-14 — moving the camera moved the crew
 - What happened: the crew in the rooms and on the bridge changed with the camera: men
   switched clips and turned when the eye came near or looked at them, their eyes followed

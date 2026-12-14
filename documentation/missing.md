@@ -21,38 +21,50 @@ never from how the packs patch the original program.
   the barracks of the other observed starts (VIIB 1939, IXC 1943, XXI; their crews, recruits
   and figure badges follow those pages by rule, `notes/observed/crew/crew-screen.md`), the dockyard's
   other tabs, the awards mode and the personnel files (no observations of them).
-- **Keys:** only commands OpenSH implements follow the data's table (camera zoom steps have
-  no function).
-- **Fittings:** OAE's crew on deck play their graphs' idle branches only (the orders that
-  start and end a wave are not fed); the graphs' other triggers (OAE's reports
-  raising the aerial; hits, guns, silent running and flank speed sending the deck crew
-  below) are not followed (`simulation/fittings.md`, `rendering/moving-parts.md`).
-- **Settings:** the motion vectors have no own motion for the sea's waves and the
-  particles (they take the camera's; TAA leans on its clipping there), and the shadows of
-  moving objects trail faintly under TAA (`rendering/temporal.md`); HDR output is not yet
-  checked on an HDR display.
+- **Keys:** only commands OpenSH implements follow the data's table. Keyed commands
+  still without a function (all sets unless named): `Console` (Scroll Lock),
+  `Focus_on_event_cam` (V), `Rise_obs_periscope` / `Lower_obs_periscope` (Insert / Delete:
+  OpenSH keeps its torpedo speed and periscope stop there), `Go_back_to_prev_cam` (the
+  packs' numpad 0 / Ins), OAE's `Propulsion_recharge` / `Propulsion_standard` (Shift+E /
+  Ctrl+E), `Report_weather` (Ctrl+W), `Report_nearest_visual_contact` (Ctrl+Q) and
+  `Radar_rotate` (wheel), GWX's `WP_Identify_target` (Shift+L); `Fire_gun` (Space) and
+  `Cam_wheel_zoom` (wheel) are done by OpenSH's own Space and wheel handling. Unkeyed ones
+  without a function: the officers' root menus, the TDC and torpedo setters
+  (`Set_TDC_*`, `Set_torpedo_*`, `Select_*_tube_index`, `Set_salvo_mode`,
+  `Set_spread_angle`), the gun crews' range and aim orders (`DGuns_*`, `AAGuns_*` but
+  fire / hold / target), the navigator's reports and search patterns, the gramophone, the
+  officers' damage / tube / range reports, the event-camera, replay, remote, museum and
+  network cameras and pages, the conning tower's and radio room's free cameras, the
+  hydrophone switches, `To_*` (menu movement) and `Cam_tight_toggle`.
+- **Settings:** the particles have no motion vectors of their own (TAA counts them by a
+  reactive mask instead, and motion blur does not streak them), and the sea's motion
+  vectors follow the water, not its crests and glints, which TAA therefore smooths less
+  (`rendering/temporal.md`); HDR output is not yet checked on an HDR display.
 - **Campaign world** (`campaign/living-world.md`, "The living world"; air patrols, shore batteries and
   flak, contact reports, intercept orders with packs, U-tanker and port resupply, other
   boats attacking, ending a patrol at a port, the career requests): the end-of-patrol
   rule and the AI boats' tactics are our own.
-- **Hazards and aftermath:** nobody picks up survivors, and a man in the water does not
-  move (stock has no survivors, as in the original: `notes/observed/combat/hazards.md`).
+- **Hazards and aftermath:** ships take lifeboats aboard only in passing (our rule, slow
+  ships of the sunk ship's side within reach; none steers for them), and men in the water are
+  never picked up (they float and drift with their debris; the data gives them no swimming).
+  No effect on the player (the packs' documents: the boat cannot help survivors). Stock has
+  no survivors, as in the original (`notes/observed/combat/hazards.md`).
 - **Stations:** Interiors: the control room, conning
   tower and radio room are the original's only walk-around rooms;
   the torpedo rooms, engines and quarters are 2D (the crew page's boxes, the weapons page).
 - **Crew:** some reports text only (the data has no voice line); the walking clip is the
   deck-gun crew's (the data has no other).
 - **Modes:** multiplayer, the mission editor and video playback (intro, tutorials) are out of
-  scope until asked for, kept possible (`instructions/code-conventions.md`); the
-  museum's scene still waits for the museum mission to load (about 0.5 s stock, 2–3 s in
-  the mod packs, `game/front-end.md`).
+  scope until asked for, kept possible (`instructions/code-conventions.md`).
 
 ## OAE (on top of the shared gaps)
 - Career: Far East (Monsun) relies on the data only.
-- Interface: the victory pennants do not wave (a vertex morph) and fly only on the
-  patrol's own kills (`rendering/moving-parts.md`, "Pennants").
+- Interface: the victory pennants fly only on the patrol's own kills
+  (`rendering/moving-parts.md`, "Pennants").
 
 ## GWX (on top of the shared gaps)
+- Fittings: the flag graph's raising in port (`UboatState InHarbor`) is not followed
+  (`simulation/fittings.md`).
 - Partial: the push of near depth charges has a guessed size (no number in the pack's data
   or documents).
 - Interface and content: the pack's launcher and

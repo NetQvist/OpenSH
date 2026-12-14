@@ -7,8 +7,9 @@ Module `hazards` (`src/crates/opensh-sim/src/hazards/`: `field` minefields and n
 (`notes/observed/combat/hazards.md`): minefields guard harbour approaches and
 channels, touching a mine does heavy damage and often sinks the boat; nets block entrances at
 depth, stop and damage the boat, the way past is the gap or over on the surface; a sinking
-ship puts out lifeboats and men in the water that drift for a while, atmosphere only (no
-pickup). Values: `open-values.md` (Hazards).
+ship puts out lifeboats and men in the water that drift for a while, atmosphere only (the
+boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). Values:
+`open-values.md` (Hazards).
 
 - *Fields* (`HazardState::add_field`, `fields()`): the missions' `[OrdnanceUnit N]`
   (`add_mission_fields`, the mission loader) and the campaign layers' ordnance in place at
@@ -69,13 +70,26 @@ pickup). Values: `open-values.md` (Hazards).
   ship models; other ships none; `HazardConfig::lifeboats_of`) beside its hull,
   alternating sides. A lifeboat moves straight away from the wreck at its raft's mover
   speed and is gone when the mover's track ends (*data*: 325 m in 7200 s, GWX's second raft
-  540 m); at most 96 at once. Event `SurvivorsLaunched { ship, position, lifeboats, seen }`
-  (`seen`: the player holds the ship as a contact). No pickup.
+  540 m); the wind sets it to leeward at `LEEWAY` (3 % of the modelled sea's wind, *ours*:
+  the debris' share, so the boats keep with the debris and its men); at most 96 at once.
+  Event `SurvivorsLaunched { ship, position, lifeboats, seen }` (`seen`: the player holds
+  the ship as a contact).
+- *Rescue* (`survivors::rescue`, once a second; *ours*: neither the data nor the packs'
+  documents have a rescue, and the packs' documents say the player's boat cannot help
+  survivors): a living surface ship of the sunk ship's side, at most `RESCUE_SPEED` (4 m/s),
+  whose hull box comes within `RESCUE_REACH` (15 m) of a lifeboat takes it aboard: the boat
+  goes, and per rescuer and sunk ship `SurvivorsRescued { rescuer, ship, position,
+  lifeboats }`. Ships do not steer for survivors (a convoy's slow ships take what lies in
+  their track); submarines take nobody. No effect on the player (no report: the data has no
+  line).
 - *Men in the water* are not the simulation's: in the packs' data the debris pieces put
   them out where they land (`debris.dat` `Over_Water_NN` nodes creating `Dummy_Survivor` /
   `Dummy_Survivor2`), and the debris is drawn on the render side, so the game draws each man
   beside the landed piece that links him (`opensh_app::sinking::debris_swimmers`,
-  `documentation/rendering/sinking.md`, "Hazards and survivors"). `SurvivorKind::Swimmer`
+  `documentation/rendering/sinking.md`, "Hazards and survivors"), drifting with it (3 % of
+  the wind) until the waterlogged piece is gone. The data gives a man no mover and no
+  animation (`FloatingObject` only), so he does not swim, and nobody picks him up.
+  `SurvivorKind::Swimmer`
   remains for older saves (they float for 20 min, *guess*).
 - *Aftermath*: a wreck rests on the floor (`damage`, "Sinking motion"; "Sea floor"); the oil
   slick and debris from `fire` stay; survivors as above.
@@ -104,7 +118,9 @@ held between 60 and 70 m with one `NetContact` and damage, a surfaced one passes
 without the models; the view lists mines and 12 net panels; save round trip; the cell
 generator is deterministic, fills half the squares at density 50 and lifts mines onto a
 shallow floor; a ship without a lifeboat group puts out only men; lifeboats drift 13-23 m in
-5 min, men stay; a ship in an unknown owner's field sets nothing off, in an Axis field laid
+5 min, men stay; a stopped Allied ship 30 m to starboard of an Allied wreck takes the two boats
+on that side aboard (one `SurvivorsRescued`), an Axis ship to port none; with a 10 m/s wind
+the boats are set 30 m to leeward in 100 s; a ship in an unknown owner's field sets nothing off, in an Axis field laid
 at 60 s nothing before then and a mine after. Real data (`tests/real_hazards.rs`, three sets): the models measure as
 above in all sets; mine records stock / GWX 200-320, 2 / 40 m, OAE 150-200, 10 / 40 m,
 square 20 m, mine and net visible under water; 46 OAE and 91 GWX ship models with 2-10
@@ -113,7 +129,8 @@ lifeboats, rafts 326 m / 7200 s (GWX second 540 m); every ordnance unit reads (c
 sets off a mine after 218-224 s: integrity stock 0.19, OAE 0.61, GWX 0.58; running on
 at 28 m without orders, three minutes later stock and GWX are lost (after a second mine) and
 OAE (0.22, two mines) is sinking past 83 m; into a net it is held 466 m north, speed 0, integrity 0.96-0.98; a sunk
-merchant (`NKLS_`) puts out 4 lifeboats in OAE and GWX, none in stock.
+merchant (`NKLS_`) puts out 4 lifeboats in OAE and GWX, none in stock; a stopped ship of its
+class and side put beside the first takes 2 of them aboard within 5 s.
 
 Point-blank survey (`real_hazards_point_blank_survey`: a mine hit is a
 depth charge at point-blank range): each set's ship charge (170–230) and mine at the boat's

@@ -312,6 +312,18 @@ fitting graph or clip (its towers' aerial meshes are static).
   `Weapons_officer`), shut only on its end order, never on diving. `DD_Interior.anm`
   `Hatch_Open` 2.5 s (the door turns 90° about X between 0.75 and 1.25 s), `Hatch_Close`
   1.5 s. No exterior hatch moves in any set.
+- **Other triggers** (the graphs' event branches, `GraphTriggers`): OAE's aerial also on
+  `Send_contact_report`, `Send_patrol_report`, `Report_weather`; OAE's deck crew down also
+  on `OnCollision`, `OnHitGreaterThan` (no argument), `UboatState TakingDamage`,
+  `Man_the_deck_gun`, `Man_the_flak_gun`, `Man_the_deck_and_flak_guns`,
+  `Rig_for_silent_running`, `Ahead_flank`, `Ahead_full`; the deck figures (`CoD_OF_1..3`,
+  `CoD_CR_1..6`, all alike) wave on `Ahead_slow` / `Ahead_one_third` until `OnCollision`,
+  `OnHitGreaterThan`, `TakingDamage` (a bare condition), the depth orders, the three gun
+  orders, `Rig_for_silent_running`, `Ahead_standard`, `Ahead_flank`, `Ahead_full` or
+  `Maneuver_officer_end`; GWX's flag also up on `UboatState InHarbor` / `InHarborNeutral`;
+  GWX's other fitting graphs only their own orders and the depth orders. OAE's deck-crew
+  graph's up and down states also play `PlayMsg` chat lines (the navigator's weather
+  lines).
 - **Officer keys**: the graphs' orders confirm the profiles' readings of the officer keys
   (OAE Maneuver = hatches, Navigation = crew, Weapons = flag, Radio = aerial; GWX Maneuver =
   crew, Weapons = hatches, Watch = flag, Radio = aerial).

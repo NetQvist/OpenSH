@@ -19,8 +19,16 @@ use crate::renderer::{DrawInstance, MaterialHandle, MeshHandle};
 
 /// The history's format (display-encoded values; above 1 only for HDR outputs).
 pub(crate) const HISTORY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-/// The motion vectors' format (rg: motion in uv, b: depth, a: an object's own motion).
+/// The motion vectors' format (rg: motion in uv, b: depth, a: own motion: 1 an object's,
+/// 0.5 the sea's waves, 0 the camera's only).
 pub(crate) const MOTION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// The temporal mask's format, at the render size (r: how much the sun's visibility changed
+/// since the previous frame at the surface seen then, for the history's rejection where a
+/// shadow moved; g: the particles' coverage, the reactive mask).
+pub(crate) const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
+/// The sun's visibility at each pixel's surface and that surface's depth (r, g), kept for
+/// the next frame's shadow change.
+pub(crate) const SUN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 /// Blend weight of a new frame whose samples lie at the pixels' centres (about the last
 /// ten frames count).
 pub(crate) const BLEND: f32 = 0.1;
@@ -84,6 +92,11 @@ pub(crate) struct VelocityUniforms {
     pub current: [[f32; 4]; 4],
     pub previous: [[f32; 4]; 4],
     pub reproject: [[f32; 4]; 4],
+    /// This frame's unjittered clip space → render space (the inverse of `current`).
+    pub inv_current: [[f32; 4]; 4],
+    /// The previous frame's unjittered clip space → this frame's render space (for points
+    /// fixed in the world).
+    pub unproject_previous: [[f32; 4]; 4],
     pub jitter: [f32; 4],
 }
 
@@ -138,6 +151,12 @@ pub(crate) struct TemporalTargets {
     output: (u32, u32),
     /// Motion vectors at the render size.
     pub motion: wgpu::TextureView,
+    /// The temporal mask at the render size (`MASK_FORMAT`), written by the motion vectors
+    /// and the particles.
+    pub mask: wgpu::TextureView,
+    /// The sun's visibility and depth per pixel (`SUN_FORMAT`): this frame's and the
+    /// previous frame's, swapped every frame.
+    sun: [wgpu::TextureView; 2],
     /// The tonemapped image the temporal pass reads, when the view has no compose source
     /// of its own (the secondary view).
     pub source: Option<wgpu::TextureView>,
@@ -166,6 +185,8 @@ pub(crate) struct TemporalView {
     targets: Option<TemporalTargets>,
     /// The history written last (index into the two).
     written: usize,
+    /// The sun's visibility written this frame (index into the two).
+    sun: usize,
     /// The history holds a picture of this view.
     valid: bool,
 }
@@ -230,6 +251,11 @@ impl TemporalView {
             render,
             output,
             motion: make("motion vectors", render, MOTION_FORMAT),
+            mask: make("temporal mask", render, MASK_FORMAT),
+            sun: [
+                make("sun visibility", render, SUN_FORMAT),
+                make("sun visibility", render, SUN_FORMAT),
+            ],
             source: source.map(|f| make("temporal source", render, f)),
             history: history.then(|| {
                 [
@@ -250,6 +276,12 @@ impl TemporalView {
     pub fn histories(&self) -> Option<(&wgpu::TextureView, &wgpu::TextureView)> {
         let h = self.targets.as_ref()?.history.as_ref()?;
         Some((&h[self.written], &h[1 - self.written]))
+    }
+
+    /// The sun's visibility to write this frame and the previous frame's.
+    pub fn sun(&self) -> Option<(&wgpu::TextureView, &wgpu::TextureView)> {
+        let s = &self.targets.as_ref()?.sun;
+        Some((&s[self.sun], &s[1 - self.sun]))
     }
 
     /// After the temporal pass ran: the written history becomes the one to read.
@@ -291,17 +323,19 @@ impl TemporalView {
             Vec2::ZERO
         };
         self.frame = self.frame.wrapping_add(1);
+        self.sun = 1 - self.sun;
         let view_proj = jitter_matrix(j, render) * current;
-        let (before_vp, reproject) = match previous {
+        let current_f64 = DMat4::from_cols_array(&current.to_cols_array().map(f64::from));
+        let (before_vp, reproject, unproject) = match previous {
             Some(p) => {
                 // A point fixed in the world: this frame's render space → the previous one's
                 // (the origin moved by `origin − p.origin`), then the previous projection.
-                let m = DMat4::from_cols_array(&p.view_proj.to_cols_array().map(f64::from))
-                    * DMat4::from_translation(origin - p.origin)
-                    * DMat4::from_cols_array(&current.to_cols_array().map(f64::from)).inverse();
-                (p.view_proj, m.as_mat4())
+                let before = DMat4::from_cols_array(&p.view_proj.to_cols_array().map(f64::from))
+                    * DMat4::from_translation(origin - p.origin);
+                let m = before * current_f64.inverse();
+                (p.view_proj, m.as_mat4(), before.inverse().as_mat4())
             }
-            None => (current, Mat4::IDENTITY),
+            None => (current, Mat4::IDENTITY, current.inverse()),
         };
         moving.clear();
         for list in self.now.values_mut() {
@@ -352,6 +386,8 @@ impl TemporalView {
                 current: current.to_cols_array_2d(),
                 previous: before_vp.to_cols_array_2d(),
                 reproject: reproject.to_cols_array_2d(),
+                inv_current: current_f64.inverse().as_mat4().to_cols_array_2d(),
+                unproject_previous: unproject.to_cols_array_2d(),
                 jitter: [j.x, j.y, render.0 as f32, render.1 as f32],
             },
             taa: TaaUniforms {

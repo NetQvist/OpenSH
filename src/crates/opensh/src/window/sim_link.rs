@@ -145,7 +145,7 @@ impl Game {
         }
         if matches!(
             action,
-            Action::Course(_) | Action::CourseStep(_) | Action::Rudder(_)
+            Action::Course(_) | Action::CourseStep(_) | Action::CourseToView | Action::Rudder(_)
         ) {
             // The player takes the helm: the navigator stops following the plotted course.
             self.map.course.take_helm();

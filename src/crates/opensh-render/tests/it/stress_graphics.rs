@@ -13,61 +13,100 @@ use opensh_render::{
 const W: u32 = 1920;
 const H: u32 = 1080;
 
-/// Mean GPU frame time (ms) and the tonemap and compose slots' (tonemap, motion vectors,
-/// temporal pass, compose) of `n` frames of the demo scene on a wind sea (10 m/s) under the
-/// sky.
+/// Mean GPU frame time (ms) and the effects, tonemap and compose slots' (particles, motion
+/// vectors, tonemap, temporal pass, compose) of `n` frames of the demo scene on a wind sea
+/// (10 m/s) under the sky.
 fn gpu_ms(r: &mut Renderer, settings: GraphicsSettings, n: u32) -> Option<(f32, f32)> {
-    gpu_ms_at(r, settings, n, (W, H)).map(|(t, l, _)| (t, l))
+    gpu_ms_at(r, settings, n, (W, H), false).map(|(t, l, _)| (t, l))
 }
 
-/// [`gpu_ms`] at a size; also the last frame's picture.
+/// [`gpu_ms`] at a size; also the last frame's picture. With `animate` the waves run (a
+/// blend of two grid sets 0.1 s apart, a new weight every frame) and an explosion's
+/// particles are drawn.
 fn gpu_ms_at(
     r: &mut Renderer,
     settings: GraphicsSettings,
     n: u32,
     (w, h): (u32, u32),
+    animate: bool,
 ) -> Option<(f32, f32, opensh_render::RgbaImage)> {
     use glam::DVec2;
-    use opensh_render::{OceanCascade, OceanFrame};
+    use opensh_render::{OceanBlend, OceanCascade, OceanFrame, OceanSet};
     r.set_graphics(settings);
     let sea = opensh_ocean::SeaState::wind(10.0, DVec2::new(0.8, -0.6));
     let field = opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1).ok()?;
-    let grids = field.evaluate(60.0, 8);
-    let ocean = OceanFrame {
-        cascades: grids
-            .cascades
-            .iter()
-            .map(|c| OceanCascade {
-                patch_size: c.patch_size,
-                resolution: c.resolution as u32,
-                displacement: &c.displacement,
-                derivatives: &c.derivatives,
-            })
-            .collect(),
-        origin: DVec2::new(1.0e6, 2.0e5),
-        sea_level: 0.0,
-        wind_speed: 10.0,
+    let origin = DVec2::new(1.0e6, 2.0e5);
+    let uploader = r.ocean_uploader();
+    let mut sets: Vec<std::sync::Arc<OceanSet>> = Vec::new();
+    for t in [60.0, 60.1] {
+        let grids = field.evaluate(t, 8);
+        let ocean = OceanFrame {
+            cascades: grids
+                .cascades
+                .iter()
+                .map(|c| OceanCascade {
+                    patch_size: c.patch_size,
+                    resolution: c.resolution as u32,
+                    displacement: &c.displacement,
+                    derivatives: &c.derivatives,
+                })
+                .collect(),
+            origin,
+            sea_level: 0.0,
+            wind_speed: 10.0,
+        };
+        let set = OceanSet::build(&ocean, &uploader, sets.last().map(|s| &**s)).ok()?;
+        sets.push(std::sync::Arc::new(set));
+    }
+    let show = |r: &mut Renderer, i: u32| {
+        let w = if animate { (i % 10) as f32 / 10.0 } else { 0.0 };
+        r.set_ocean_blend(Some(OceanBlend {
+            a: std::sync::Arc::clone(&sets[0]),
+            b: std::sync::Arc::clone(&sets[1]),
+            w,
+            origin,
+            sea_level: 0.0,
+        }))
     };
-    r.set_ocean(Some(&ocean)).ok()?;
+    show(r, 0).ok()?;
+    let points = [opensh_render::PointEffect {
+        kind: opensh_render::PointEffectKind::Explosion,
+        position: glam::Vec3::new(0.0, 6.0, -30.0),
+        age: 1.0,
+        strength: 1.0,
+        seed: 3,
+    }];
+    r.set_effects(
+        animate
+            .then(|| opensh_render::EffectsFrame {
+                time: 100.0,
+                points: &points,
+                ..Default::default()
+            })
+            .as_ref(),
+    );
     let mut scene = demo::demo_scene();
     scene.lighting = Lighting::daylight(sun_direction(135.0, 40.0), SkyDesc::default());
     let up = r.upload_scene(&scene).ok()?;
     let cam = Orbit::frame(up.bounds, 0.3, 0.15, DEFAULT_FOV_Y, w as f32 / h as f32)
         .camera(up.bounds.radius());
     let frame = up.frame(cam);
-    for _ in 0..5 {
+    for i in 0..5 {
+        show(r, i).ok()?;
         r.render_image(&frame, w, h).ok()?;
     }
     let (mut total, mut last, mut k) = (0.0, 0.0, 0);
     let mut img = None;
-    for _ in 0..n {
+    for i in 0..n {
+        show(r, i + 5).ok()?;
         img = Some(r.render_image(&frame, w, h).ok()?);
         if let Some(t) = r.gpu_times() {
             total += t.total;
-            last += t.passes[8] + t.passes[9];
+            last += t.passes[3] + t.passes[8] + t.passes[9];
             k += 1;
         }
     }
+    r.set_effects(None);
     r.release_scene(up);
     let img = img?;
     (k > 0).then(|| (total / k as f32, last / k as f32, img))
@@ -156,7 +195,7 @@ fn stress_graphics_temporal_cost() {
             for (name, s) in cases {
                 let mut best: Option<(f32, f32)> = None;
                 for _ in 0..3 {
-                    if let Some((total, last, img)) = gpu_ms_at(&mut r, s, 60, (w, h)) {
+                    if let Some((total, last, img)) = gpu_ms_at(&mut r, s, 60, (w, h), true) {
                         if best.is_none_or(|b| total < b.0) {
                             best = Some((total, last));
                         }
@@ -171,7 +210,7 @@ fn stress_graphics_temporal_cost() {
                 }
                 if let Some((total, last)) = best {
                     eprintln!(
-                        "{w}x{h} MSAA {samples}x, {name:>11}: GPU {total:.3} ms (tonemap+compose {last:.3} ms)"
+                        "{w}x{h} MSAA {samples}x, {name:>11}: GPU {total:.3} ms (effects+tonemap+compose {last:.3} ms)"
                     );
                 }
             }
@@ -250,7 +289,7 @@ fn stress_graphics_aa_and_scale_cost() {
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((total, last)) = best {
                 eprintln!(
-                    "{W}x{H} MSAA {samples}x, {name:>10}: GPU {total:.3} ms (tonemap+compose {last:.3} ms)"
+                    "{W}x{H} MSAA {samples}x, {name:>10}: GPU {total:.3} ms (effects+tonemap+compose {last:.3} ms)"
                 );
             }
         }

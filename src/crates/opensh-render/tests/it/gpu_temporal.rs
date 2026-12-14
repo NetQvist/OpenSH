@@ -292,3 +292,286 @@ fn gpu_temporal_msaa_switches_live_with_the_secondary_view() {
     let inset = r.read_secondary_view().unwrap().expect("a view is set");
     assert!(mean(&inset) > 5.0, "the TAA inset is blank");
 }
+
+/// With `OPENSH_GFX_SHOTS` set, writes `img` as a PPM to `tools/local/mvec/` (local only).
+fn shot_mvec(name: &str, img: &RgbaImage) {
+    if std::env::var_os("OPENSH_GFX_SHOTS").is_none() {
+        return;
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/local/mvec");
+    let _ = std::fs::create_dir_all(&dir);
+    let mut out = format!("P6\n{} {}\n255\n", img.width, img.height).into_bytes();
+    for p in img.pixels.chunks_exact(4) {
+        out.extend_from_slice(&p[..3]);
+    }
+    let _ = std::fs::write(dir.join(format!("{name}.ppm")), out);
+}
+
+const SEA_ORIGIN: glam::DVec2 = glam::DVec2::new(2_500_000.0, -700_000.0);
+/// Seconds between the grid sets (the sea worker's pace) and between frames.
+const SET_STEP: f64 = 0.1;
+const FRAME_STEP: f64 = 1.0 / 30.0;
+
+/// Grid sets of a 10 m/s sea every `SET_STEP` from 60 s, enough for `frames` frames.
+fn sea_sets(r: &Renderer, frames: u32) -> Vec<std::sync::Arc<opensh_render::OceanSet>> {
+    use opensh_render::{OceanCascade, OceanFrame, OceanSet};
+    let sea = opensh_ocean::SeaState::wind(10.0, glam::DVec2::new(0.8, -0.6));
+    let field =
+        opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1).expect("field");
+    let uploader = r.ocean_uploader();
+    let count = (f64::from(frames) * FRAME_STEP / SET_STEP).ceil() as usize + 2;
+    let mut sets: Vec<std::sync::Arc<OceanSet>> = Vec::new();
+    for i in 0..count {
+        let g = field.evaluate(60.0 + i as f64 * SET_STEP, 4);
+        let frame = OceanFrame {
+            cascades: g
+                .cascades
+                .iter()
+                .map(|c| OceanCascade {
+                    patch_size: c.patch_size,
+                    resolution: c.resolution as u32,
+                    displacement: &c.displacement,
+                    derivatives: &c.derivatives,
+                })
+                .collect(),
+            origin: SEA_ORIGIN,
+            sea_level: 0.0,
+            wind_speed: 10.0,
+        };
+        let set = OceanSet::build(&frame, &uploader, sets.last().map(|s| &**s)).unwrap();
+        sets.push(std::sync::Arc::new(set));
+    }
+    sets
+}
+
+/// Shows the sea of frame `k` (time `k · FRAME_STEP` after the first set).
+fn show_sea(r: &mut Renderer, sets: &[std::sync::Arc<opensh_render::OceanSet>], k: u32) {
+    let t = f64::from(k) * FRAME_STEP / SET_STEP;
+    let i = t.floor() as usize;
+    r.set_ocean_blend(Some(opensh_render::OceanBlend {
+        a: std::sync::Arc::clone(&sets[i]),
+        b: std::sync::Arc::clone(&sets[i + 1]),
+        w: (t - t.floor()) as f32,
+        origin: SEA_ORIGIN,
+        sea_level: 0.0,
+    }))
+    .unwrap();
+}
+
+/// 5 m above the sea, looking at it 40 m ahead, towards the low sun (glints).
+fn sea_camera() -> Camera {
+    Camera::look_at(
+        Vec3::new(0.0, 5.0, 0.0),
+        Vec3::new(8.0, 0.0, 40.0),
+        0.8,
+        0.5,
+        100_000.0,
+    )
+}
+
+fn sea_scene(r: &mut Renderer) -> UploadedScene {
+    r.upload_scene(&SceneDesc {
+        lighting: Lighting::daylight(
+            opensh_render::sky::sun_direction(170.0, 20.0),
+            opensh_render::SkyDesc::default(),
+        ),
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+#[test]
+fn gpu_temporal_moving_sea_keeps_its_sharpness() {
+    let Some(mut r) = renderer(1) else { return };
+    const N: u32 = 24;
+    let sets = sea_sets(&r, N);
+    let scene = sea_scene(&mut r);
+    let frame = scene.frame(sea_camera());
+    let d = r.graphics();
+    let taa = GraphicsSettings {
+        post_aa: PostAa::Taa,
+        ..d
+    };
+    // The waves run for N frames under TAA; the last frame against the same sea held
+    // still for as long (what TAA converges to), the same frame without anti-aliasing and
+    // a supersampled one (finer texture levels and less unresolved roughness than the
+    // others: shown for comparison only).
+    r.set_graphics(taa);
+    let mut moving = None;
+    for k in 0..N {
+        show_sea(&mut r, &sets, k);
+        moving = Some(r.render_image(&frame, W, H).unwrap());
+    }
+    let moving = moving.unwrap();
+    r.reset_temporal();
+    let still = frames(&mut r, &frame, N);
+    r.set_graphics(d);
+    let aliased = r.render_image(&frame, W, H).unwrap();
+    r.set_msaa_samples(4);
+    r.set_graphics(GraphicsSettings {
+        render_scale: 2.0,
+        ..d
+    });
+    let reference = r.render_image(&frame, W, H).unwrap();
+    let (e_moving, e_none) = (mad(&moving, &still), mad(&aliased, &still));
+    let (r_moving, r_still, r_none) = (
+        mad(&moving, &reference),
+        mad(&still, &reference),
+        mad(&aliased, &reference),
+    );
+    eprintln!(
+        "sea: moving vs still TAA {e_moving:.3} (no AA {e_none:.3}); to the reference: \
+         moving {r_moving:.3}, still {r_still:.3}, no AA {r_none:.3}"
+    );
+    for (name, img) in [
+        ("sea_moving_taa", &moving),
+        ("sea_still_taa", &still),
+        ("sea_no_aa", &aliased),
+        ("sea_reference", &reference),
+    ] {
+        shot_mvec(name, img);
+    }
+    // With the camera's motion alone it was 3 × the frame without AA (1.98 vs 0.66): the
+    // history smeared the crests and glints.
+    assert!(
+        e_moving < 1.3 * e_none,
+        "moving sea smears: {e_moving} vs {e_none}"
+    );
+}
+
+#[test]
+fn gpu_temporal_particle_burst_does_not_ghost() {
+    use opensh_render::{EffectsFrame, PointEffect, PointEffectKind};
+    let Some(mut r) = renderer(1) else { return };
+    const N: u32 = 24;
+    let sets = sea_sets(&r, 1);
+    show_sea(&mut r, &sets, 0);
+    let scene = sea_scene(&mut r);
+    let cam = Camera::look_at(
+        Vec3::new(0.0, 12.0, 0.0),
+        Vec3::new(0.0, 10.0, -120.0),
+        0.8,
+        0.5,
+        100_000.0,
+    );
+    let frame = scene.frame(cam);
+    let burst = |r: &mut Renderer, k: u32| {
+        let age = 0.4 + k as f32 * FRAME_STEP as f32;
+        let points = [
+            PointEffect {
+                kind: PointEffectKind::Explosion,
+                position: Vec3::new(-12.0, 4.0, -130.0),
+                age,
+                strength: 1.0,
+                seed: 4,
+            },
+            PointEffect {
+                kind: PointEffectKind::WaterColumn,
+                position: Vec3::new(14.0, 0.0, -140.0),
+                age: age + 0.3,
+                strength: 0.6,
+                seed: 5,
+            },
+        ];
+        r.set_effects(Some(&EffectsFrame {
+            time: 100.0 + f64::from(k) * FRAME_STEP,
+            wind: Vec3::new(4.0, 0.0, 0.0),
+            points: &points,
+            ..Default::default()
+        }));
+    };
+    let d = r.graphics();
+    r.set_graphics(GraphicsSettings {
+        post_aa: PostAa::Taa,
+        ..d
+    });
+    let mut moving = None;
+    for k in 0..N {
+        burst(&mut r, k);
+        moving = Some(r.render_image(&frame, W, H).unwrap());
+    }
+    let moving = moving.unwrap();
+    r.reset_temporal();
+    let still = frames(&mut r, &frame, N);
+    r.set_graphics(d);
+    let aliased = r.render_image(&frame, W, H).unwrap();
+    let (e_moving, e_none) = (mad(&moving, &still), mad(&aliased, &still));
+    eprintln!("burst: moving vs still TAA {e_moving:.3} (no AA vs still {e_none:.3})");
+    for (name, img) in [
+        ("burst_moving_taa", &moving),
+        ("burst_still_taa", &still),
+        ("burst_no_aa", &aliased),
+    ] {
+        shot_mvec(name, img);
+    }
+    assert!(
+        e_moving < e_none,
+        "the burst ghosts: {e_moving} vs {e_none}"
+    );
+}
+
+#[test]
+fn gpu_temporal_moving_shadow_does_not_trail() {
+    let Some(mut r) = renderer(1) else { return };
+    // A plain ground seen from above; a block above and behind the camera (out of view)
+    // casts its shadow into the middle of the picture and slides 2 cm a frame.
+    let mut s = SceneDesc {
+        lighting: Lighting::default(),
+        ..Default::default()
+    };
+    let ground = s.add_mesh(quad(Vec3::ZERO, Vec3::X * 20.0, -Vec3::Z * 20.0, 1.0));
+    let grey = s.add_material(MaterialDesc {
+        label: "ground".into(),
+        base_color_factor: Vec4::new(0.6, 0.6, 0.55, 1.0),
+        ..Default::default()
+    });
+    s.add_instance(ground, grey, Mat4::IDENTITY);
+    let block = s.add_mesh(cuboid(Vec3::splat(0.5)));
+    s.add_instance(
+        block,
+        grey,
+        Mat4::from_translation(Vec3::new(-2.4, 4.0, 2.67)),
+    );
+    let scene = r.upload_scene(&s).unwrap();
+    let cam = Camera::look_at(
+        Vec3::new(0.0, 3.0, 0.0),
+        Vec3::new(0.0, 0.0, -0.01),
+        0.8,
+        0.1,
+        100.0,
+    );
+    let at = |k: u32| {
+        let mut s = scene.clone();
+        let t = &mut s.instances[1].transform;
+        *t = Mat4::from_translation(Vec3::X * 0.02 * k as f32) * *t;
+        s
+    };
+    let d = r.graphics();
+    r.set_graphics(GraphicsSettings {
+        post_aa: PostAa::Taa,
+        ..d
+    });
+    let mut moving = None;
+    for k in 0..24 {
+        moving = Some(r.render_image(&at(k).frame(cam), W, H).unwrap());
+    }
+    let moving = moving.unwrap();
+    r.reset_temporal();
+    let end = at(23);
+    let still = frames(&mut r, &end.frame(cam), 24);
+    r.set_graphics(d);
+    let aliased = r.render_image(&end.frame(cam), W, H).unwrap();
+    let (e_moving, e_none) = (mad(&moving, &still), mad(&aliased, &still));
+    eprintln!("shadow: moving vs still TAA {e_moving:.3} (no AA vs still {e_none:.3})");
+    for (name, img) in [
+        ("shadow_moving_taa", &moving),
+        ("shadow_still_taa", &still),
+        ("shadow_no_aa", &aliased),
+    ] {
+        shot_mvec(name, img);
+    }
+    assert!(
+        e_moving < e_none,
+        "the shadow trails: {e_moving} vs {e_none}"
+    );
+}

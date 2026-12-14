@@ -13,6 +13,8 @@ impl Shell {
     ) -> Result<()> {
         self.leave_game();
         self.pending_game = None;
+        // The mission's load has the worker threads to itself.
+        self.modes.cancel_museum_preload();
         self.modes.exam = match &launch {
             Some(crate::menu::Launch::Mission(l)) => l.exam,
             _ => None,

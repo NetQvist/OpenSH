@@ -200,3 +200,71 @@ fn real_keys_tables() {
         );
     }
 }
+
+/// The commands of a set's English keyboard file OpenSH does not implement (neither
+/// itself nor through the profile's aliases), with their keys' help labels.
+fn unimplemented(vfs: &Vfs, a: &PackKeys) -> Vec<(String, Vec<String>)> {
+    let bytes = vfs.read("data/Cfg/Commands_en.cfg").expect("keyboard file");
+    let text = String::from_utf8_lossy(&bytes);
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix("Name=") {
+            out.push((name.trim().to_string(), Vec::new()));
+        } else if let (Some(key), Some(last)) = (line.strip_prefix("Key"), out.last_mut()) {
+            let label = key.split('"').nth(1).unwrap_or("").to_string();
+            last.1.push(label);
+        }
+    }
+    let aliased = |n: &str| {
+        a.aliases
+            .iter()
+            .any(|(from, _)| from.eq_ignore_ascii_case(n))
+    };
+    out.retain(|(n, _)| !opensh::keymap::implemented(&n.to_ascii_lowercase()) && !aliased(n));
+    out
+}
+
+#[test]
+#[ignore]
+fn real_keys_zoom_and_view_commands() {
+    use opensh::station_eye::read_cameras;
+    if let Some((vfs, a)) = vfs("OPENSH_DATA") {
+        let m = KeyMap::load(&vfs, "en", &a, None);
+        // `+` / `-` of the main block: course to the view, the view to the heading.
+        assert_eq!(
+            m.resolve(K::Equal, false, false, false),
+            Resolved::Orders(vec![Action::CourseToView])
+        );
+        assert_eq!(
+            m.resolve(K::Minus, false, false, false),
+            Resolved::Op(KeyOp::ViewToHeading)
+        );
+        assert_eq!(
+            m.resolve(K::Semicolon, false, false, false),
+            Resolved::Orders(vec![Action::Snorkel(Some(true))])
+        );
+        assert_eq!(read_cameras(&vfs).ship.zoom_levels, &[1.0]);
+        let rest = unimplemented(&vfs, &a);
+        eprintln!("stock: {} not implemented: {rest:?}", rest.len());
+    }
+    if let Some((vfs, a)) = vfs("OPENSH_DATA_OAE") {
+        let m = KeyMap::load(&vfs, "en", &a, None);
+        assert_eq!(
+            m.resolve(K::Equal, false, true, false),
+            Resolved::Op(KeyOp::Zoom(1))
+        );
+        assert_eq!(
+            m.resolve(K::Minus, false, true, false),
+            Resolved::Op(KeyOp::Zoom(-1))
+        );
+        // The pack's ship camera zooms in four steps.
+        assert_eq!(read_cameras(&vfs).ship.zoom_levels, &[1.0, 2.0, 3.0, 4.0]);
+        let rest = unimplemented(&vfs, &a);
+        eprintln!("oae: {} not implemented: {rest:?}", rest.len());
+    }
+    if let Some((vfs, a)) = vfs("OPENSH_DATA_GWX") {
+        assert_eq!(read_cameras(&vfs).ship.zoom_levels, &[1.0, 2.0, 3.0, 4.0]);
+        let rest = unimplemented(&vfs, &a);
+        eprintln!("gwx: {} not implemented: {rest:?}", rest.len());
+    }
+}

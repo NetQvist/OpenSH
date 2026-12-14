@@ -88,6 +88,15 @@ pub fn order_of(command: &Command) -> Vec<CrewOrder> {
         }
         Command::Guns(_) => one("Guns", "AnyWeapons", None),
         Command::SonarPing { .. } => one("Ping", "AnySonar", None),
+        Command::Report(r) => {
+            use opensh_sim::command::RadioReport;
+            let name = match r {
+                RadioReport::Contact => "Send_contact_report",
+                RadioReport::Patrol => "Send_patrol_report",
+                RadioReport::Weather => "Report_weather",
+            };
+            one(name, "AnyRadio", None)
+        }
         _ => Vec::new(),
     }
 }

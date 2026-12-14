@@ -49,6 +49,25 @@ struct OceanTextures {
     bind_group: wgpu::BindGroup,
 }
 
+/// The sea's own motion for the motion vectors (`documentation/rendering/temporal.md`,
+/// "Motion vectors"; `ocean.wgsl` `vs_motion`).
+#[derive(Debug)]
+struct SeaMotion {
+    /// Group 3 (the motion vectors' uniforms, the previous displacement, the depth) and the
+    /// pipeline layout, for single-sampled and multisampled depth.
+    layouts: [(wgpu::BindGroupLayout, wgpu::PipelineLayout); 2],
+    /// The pipeline for the MSAA count in use, made on first use.
+    pipeline: Option<wgpu::RenderPipeline>,
+    samples: u32,
+    /// The grids changed since the previous frame and that frame's are kept: draw it.
+    moving: bool,
+    /// The main view drew the sea: the next call starts a new frame.
+    frame_done: bool,
+    /// The sea was blended in this frame and in the previous one.
+    blended: bool,
+    blended_before: bool,
+}
+
 /// What the last [`OceanPass::set_blend`] set, for the per-frame uniforms.
 #[derive(Debug, Clone, Copy)]
 struct OceanState {
@@ -103,12 +122,15 @@ pub(crate) struct OceanPass {
     hull_map_written: bool,
     /// [`body_scale`] for the last lighting it was computed for.
     body_scale: Option<(Lighting, glam::Vec3, f32)>,
+    motion: SeaMotion,
 }
 
 impl OceanPass {
     /// Remakes the sea's pipeline for an MSAA count.
     pub fn set_samples(&mut self, device: &wgpu::Device, samples: u32) {
         self.pipeline = ocean_pipeline(device, &self.pipeline_layout, &self.module, samples);
+        self.motion.pipeline = None;
+        self.motion.samples = samples;
     }
 
     pub fn new(
@@ -169,6 +191,31 @@ impl OceanPass {
             immediate_size: 0,
         });
         let pipeline = ocean_pipeline(device, &pipeline_layout, &module, samples);
+        let motion_layouts = [false, true].map(|multisampled| {
+            let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("ocean motion"),
+                entries: &[
+                    uniform_entry(0, both),
+                    array(1, wgpu::ShaderStages::VERTEX),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: if multisampled { 3 } else { 2 },
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Depth,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("ocean motion"),
+                bind_group_layouts: &[Some(frame_layout), Some(&layout), None, Some(&group)],
+                immediate_size: 0,
+            });
+            (group, pipeline_layout)
+        });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ocean uniforms"),
             size: std::mem::size_of::<OceanUniforms>() as u64,
@@ -225,6 +272,15 @@ impl OceanPass {
             hull_map_view,
             hull_map_uniforms,
             hull_map_written: false,
+            motion: SeaMotion {
+                layouts: motion_layouts,
+                pipeline: None,
+                samples,
+                moving: false,
+                frame_done: false,
+                blended: false,
+                blended_before: false,
+            },
         }
     }
 
@@ -447,15 +503,26 @@ impl OceanPass {
         Ok(())
     }
 
-    /// Puts the shown blend into the textures the ocean samples (a frame that draws the
+    /// Puts the shown blend into the textures the ocean samples (a view that draws the
     /// sea calls it before the forward pass): records the blend of its sets' buffers into
-    /// `encoder`; nothing when the textures already hold it.
+    /// `encoder`; nothing when the textures already hold it. With `motion` (the view
+    /// draws motion vectors) a new blend keeps the previous frame's displacement for
+    /// [`Self::draw_motion`]; `main`: the main view, the frame's last (the secondary view
+    /// draws first).
     pub fn record_blend(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
+        motion: bool,
+        main: bool,
     ) {
+        let m = &mut self.motion;
+        if std::mem::take(&mut m.frame_done) {
+            m.blended_before = std::mem::take(&mut m.blended);
+            m.moving = false;
+        }
+        m.frame_done = main;
         let Some(blend) = self.blend.as_ref() else {
             return;
         };
@@ -477,8 +544,71 @@ impl OceanPass {
             self.textures = Some(OceanTextures { grids, bind_group });
         }
         let t = self.textures.as_mut().expect("made above");
-        t.grids
-            .show(device, queue, encoder, &self.blend_pipeline, blend);
+        let m = &mut self.motion;
+        // The previous frame's sea is worth keeping only if it was shown in that frame.
+        let keep = motion && m.blended_before;
+        if t.grids
+            .show(device, queue, encoder, &self.blend_pipeline, blend, keep)
+        {
+            m.moving = true;
+        }
+        m.blended = true;
+        if motion && m.pipeline.is_none() {
+            let multisampled = m.samples > 1;
+            m.pipeline = Some(motion_pipeline(
+                device,
+                &m.layouts[usize::from(multisampled)].1,
+                &self.module,
+                multisampled,
+            ));
+        }
+    }
+
+    /// Draws the sea's own motion into the open motion vectors pass (after the camera's
+    /// motion; `pass::velocity`): nothing unless the sea changed since the previous frame
+    /// and that frame's displacement is kept ([`Self::record_blend`] with `motion`).
+    /// Sets bind groups 1 and 3; group 0 is the frame's, as set by the caller.
+    pub fn draw_motion(
+        &self,
+        device: &wgpu::Device,
+        pass: &mut wgpu::RenderPass<'_>,
+        uniforms: &wgpu::Buffer,
+        depth: &wgpu::TextureView,
+    ) {
+        let m = &self.motion;
+        let (Some(mesh), Some(textures), Some(pipeline), true) =
+            (&self.mesh, &self.textures, &m.pipeline, m.moving)
+        else {
+            return;
+        };
+        let Some((_, previous)) = &textures.grids.previous else {
+            return;
+        };
+        let multisampled = m.samples > 1;
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ocean motion"),
+            layout: &m.layouts[usize::from(multisampled)].0,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(previous),
+                },
+                wgpu::BindGroupEntry {
+                    binding: if multisampled { 3 } else { 2 },
+                    resource: wgpu::BindingResource::TextureView(depth),
+                },
+            ],
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(1, &textures.bind_group, &[]);
+        pass.set_bind_group(3, &group, &[]);
+        pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+        pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..mesh.index_count, 0, 0..1);
     }
 
     /// Writes this frame's uniforms (camera offsets reduced in `f64`; the water look scaled
@@ -734,6 +864,62 @@ fn hull_map_texture(device: &wgpu::Device) -> (wgpu::Texture, wgpu::TextureView)
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     (texture, view)
+}
+
+/// The sea's motion vectors pipeline (`ocean.wgsl` `vs_motion`; into the motion vectors
+/// and, untouched, the temporal mask and the sun's visibility; the depth test in the
+/// shader).
+fn motion_pipeline(
+    device: &wgpu::Device,
+    pipeline_layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    multisampled: bool,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("ocean motion"),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_motion"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: 8,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x2],
+            })],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(if multisampled {
+                "fs_motion_ms"
+            } else {
+                "fs_motion"
+            }),
+            compilation_options: Default::default(),
+            targets: &[
+                Some(crate::temporal::MOTION_FORMAT.into()),
+                Some(wgpu::ColorTargetState {
+                    format: crate::temporal::MASK_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::empty(),
+                }),
+                Some(wgpu::ColorTargetState {
+                    format: crate::temporal::SUN_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::empty(),
+                }),
+            ],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// The sea's pipeline for an MSAA count.

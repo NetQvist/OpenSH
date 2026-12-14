@@ -102,7 +102,11 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   the gun range tables are worked out in parallel, the sensor sets the electronics library
   lacks are searched for once each, never the decoys, and the aircraft and gun libraries
   read only the node names of their models) and the models load on threads of their own;
-  until the scene arrives the model shows on a plain background. The scene's unit models
+  the scene starts loading when the main menu opens (`modes::ScenePreload`, no game
+  running; again after the museum is left, which frees it), so the page opens on it at
+  once; a mission starting cancels it (the load stops after its current step, the model
+  builders not yet started do nothing). Until the scene arrives (the museum opened within
+  the load's time) the model shows on a plain background. The scene's unit models
   and the particle sprites build on worker threads (one per model, started with the
   mission, `PreparedModel`) and the main thread uploads one per frame; the sea's first
   grids are not waited for. The units carry the mission's smoke, wakes and hull washes

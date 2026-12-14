@@ -50,6 +50,8 @@ pub enum Action {
     Course(f64),
     /// Change the ordered course (or the heading, if none) by degrees (positive = right).
     CourseStep(f64),
+    /// Steer to the view's compass bearing (the data's `Heading_to_view`).
+    CourseToView,
     /// Go to a keel depth in metres.
     Depth(f64),
     /// Change the ordered depth by metres (positive = deeper).
@@ -242,6 +244,7 @@ pub fn to_command(action: Action, at: &Instruments<'_>, fire: &FireControl) -> O
             .to_radians(),
         ),
         Action::Course(deg) => Command::Course(wrap_bearing(deg.to_radians())),
+        Action::CourseToView => Command::Course(wrap_bearing(at.view_bearing)),
         Action::CourseStep(deg) => {
             let base = at.player.ordered_course.unwrap_or(at.heading);
             Command::Course(wrap_bearing(base + deg.to_radians()))
@@ -499,11 +502,18 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("Left / Right", "in an optic: turn 1 deg (Shift: 10 deg)"),
     (
         "Tab",
-        "zoom (periscope low / high power, bridge binoculars)",
+        "zoom (periscope low / high power, bridge binoculars, the ship camera's steps)",
+    ),
+    (
+        "= / -",
+        "course to the view's bearing / look along the boat's heading",
     ),
     (", / .", "focus the previous / next unit (external camera)"),
     ("Left drag", "orbit / turn the view"),
-    ("Mouse wheel", "orbit distance; in bridge/periscope: zoom"),
+    (
+        "Mouse wheel",
+        "orbit distance; in bridge/periscope and the ship camera: zoom",
+    ),
     ("", "Maps"),
     ("F5 / F6", "navigation map / attack map (again: close)"),
     (
@@ -533,7 +543,7 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("", "Time"),
     (
         "Numpad + / -",
-        "time compression up / down (also = and -; above x32 on the F5 map only)",
+        "time compression up / down (above x32 on the F5 map only)",
     ),
     ("Backspace or Pause", "pause / resume"),
     ("", "Sound"),

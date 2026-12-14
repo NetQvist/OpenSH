@@ -389,13 +389,13 @@ impl Game {
             Resolved::Key(c) => self.chord_pressed(c, sound),
             Resolved::Orders(list) => {
                 for a in list {
-                    self.order(a);
+                    self.key_order(a);
                 }
                 GameSignal::None
             }
             Resolved::Then(list, c) => {
                 for a in list {
-                    self.order(a);
+                    self.key_order(a);
                 }
                 self.chord_pressed(c, sound)
             }
@@ -447,6 +447,14 @@ impl Game {
         signal
     }
 
+    /// An order of the key table: the attack stations' own through the attack station.
+    fn key_order(&mut self, action: crate::controls::Action) {
+        match action {
+            crate::controls::Action::Attack(a) => self.attack_action(a),
+            a => self.order(a),
+        }
+    }
+
     /// A game operation of the key table.
     fn key_op(&mut self, op: crate::keymap::KeyOp) {
         use crate::game_hud::GameOp;
@@ -474,6 +482,29 @@ impl Game {
             }),
             KeyOp::MinimumCompression => self.toggle_minimum(),
             KeyOp::Pennants => self.toggle_pennants(),
+            KeyOp::Zoom(step) => {
+                if self.scene.interiors.place().is_some() {
+                    self.scene.interiors.step_zoom(step.into());
+                } else {
+                    self.view.zoom_step(step.into());
+                }
+            }
+            KeyOp::ViewToHeading => {
+                let heading = self.link.latest().and_then(|s| {
+                    let id = s.player.as_ref()?.id;
+                    s.units.get(id.index()).map(|u| u.heading)
+                });
+                if let Some(h) = heading {
+                    self.view.look_ahead(h);
+                }
+            }
+            KeyOp::ReturnToCourse => self.game_op(GameOp::ReturnToCourse),
+            KeyOp::Officer(officer, order) => {
+                self.apply_hud(vec![opensh_ui::hud::HudCommand::OfficerOrder {
+                    officer,
+                    order: order.to_string(),
+                }]);
+            }
         }
     }
 

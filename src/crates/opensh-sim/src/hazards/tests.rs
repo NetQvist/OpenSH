@@ -463,3 +463,94 @@ fn ships_set_off_hostile_mines_inside_the_fields_window() {
     );
     assert!(w.state.hazards.blasts().iter().all(|b| b.position.x > 0.0));
 }
+
+/// A sunk cargo ship of [`CARGO_MODEL`] at the origin (heading north) that has put out its
+/// 4 lifeboats.
+fn sunk_cargo(w: &mut World) -> UnitId {
+    with_lifeboats(w);
+    let class = w.state.add_class(UnitClass {
+        name: "cargo".into(),
+        model: CARGO_MODEL.into(),
+        params: ClassParams::Ship(cargo()),
+    });
+    let ship = w.state.spawn(
+        "cargo",
+        UnitKind::Ship,
+        Side::Allies,
+        class,
+        false,
+        Body::default(),
+    );
+    w.state.units[ship.index()].alive = false;
+    w.run(1.0);
+    assert_eq!(w.state.hazards.survivors().len(), 4);
+    ship
+}
+
+/// A stopped cargo ship of `side` at `(x, 0)`, heading north.
+fn stopped_ship(w: &mut World, side: Side, x: f64) -> UnitId {
+    let class = w.state.add_class(UnitClass {
+        name: "rescuer".into(),
+        model: "data/Sea/Rescuer/Rescuer.dat".into(),
+        params: ClassParams::Ship(cargo()),
+    });
+    let body = Body {
+        position: DVec3::new(x, 0.0, 0.0),
+        ..Body::default()
+    };
+    w.state
+        .spawn("rescuer", UnitKind::Ship, side, class, false, body)
+}
+
+#[test]
+fn a_slow_ship_of_the_sunk_ships_side_takes_its_lifeboats_aboard() {
+    let mut w = World::new();
+    let ship = sunk_cargo(&mut w);
+    // The boats lie 13.5-28.5 m off either side; a stopped Allied ship 30 m to starboard
+    // (its side 21.5 m out) reaches the two on that side, an Axis ship to port none.
+    let friend = stopped_ship(&mut w, Side::Allies, 30.0);
+    stopped_ship(&mut w, Side::Axis, -30.0);
+    w.run(2.0);
+    let rescued: Vec<(UnitId, UnitId, u32)> = w
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::SurvivorsRescued {
+                rescuer,
+                ship,
+                lifeboats,
+                ..
+            } => Some((rescuer, ship, lifeboats)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rescued, vec![(friend, ship, 2)]);
+    let left = w.state.hazards.survivors();
+    assert_eq!(left.len(), 2);
+    assert!(left.iter().all(|s| s.position.x < 0.0), "{left:?}");
+    assert_eq!(HazardView::capture(&w.state).survivors.len(), 2);
+}
+
+#[test]
+fn lifeboats_drift_to_leeward() {
+    let mut w = World::new();
+    sunk_cargo(&mut w);
+    w.state.sea = crate::sea::Sea::new(
+        opensh_ocean::SeaState::wind(10.0, glam::DVec2::X),
+        1,
+        crate::sea::WaveConfig::default(),
+    );
+    let start: Vec<(DVec3, DVec3)> = w
+        .state
+        .hazards
+        .survivors()
+        .iter()
+        .map(|s| (s.position, s.push))
+        .collect();
+    w.run(100.0);
+    for (s, (p0, push)) in w.state.hazards.survivors().iter().zip(&start) {
+        // 3 % of 10 m/s for 100 s: 30 m east on top of the raft's own drift.
+        let set = s.position - *p0 - *push * 100.0;
+        assert!((set.x - 30.0).abs() < 0.5 && set.z.abs() < 0.5, "{set}");
+    }
+}

@@ -125,6 +125,69 @@ impl GraphClips {
     }
 }
 
+/// What raises and lowers a fitting in its graph: the event branches out of the idle
+/// state (raise) and out of the held state (lower), each as (condition, argument)
+/// (`Order`, `Crash_dive`; `OnCollision`, ``; …). The simulation maps them to its cues
+/// (`opensh_sim::fittings::FittingRules`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GraphTriggers {
+    /// Conditions that raise it (start it: the deck figures' wave).
+    pub raise: Vec<(String, String)>,
+    /// Conditions that lower it (end it).
+    pub lower: Vec<(String, String)>,
+}
+
+impl GraphTriggers {
+    /// Reads the triggers from the graph's shape: `Start` → idle; idle's event branches to
+    /// another state raise; from their target the first branches lead on (the up state's
+    /// clip) to the first state with event branches of its own, the held state (the
+    /// fittings' `Rotate`, `FlagPlay`, `Conditional`; the deck figures' `Winken`), whose
+    /// event branches to another state lower.
+    pub fn of(graph: &StateGraph) -> GraphTriggers {
+        let state = |id: i32| graph.state_index(id).map(|i| &graph.states[i]);
+        let events = |s: &crate::crew::graph::GraphState| -> Vec<(String, String)> {
+            s.branches
+                .iter()
+                .filter(|b| b.kind == KIND_EVENT && b.to != s.id)
+                .map(|b| {
+                    (
+                        b.condition_name().to_string(),
+                        b.condition_arg().to_string(),
+                    )
+                })
+                .collect()
+        };
+        let Some(idle) = graph
+            .states
+            .first()
+            .and_then(|s| s.branches.first())
+            .and_then(|b| state(b.to))
+        else {
+            return GraphTriggers::default();
+        };
+        let raise = events(idle);
+        let mut at = idle
+            .branches
+            .iter()
+            .find(|b| b.kind == KIND_EVENT && b.to != idle.id)
+            .and_then(|b| state(b.to));
+        let mut lower = Vec::new();
+        for _ in 0..graph.states.len() {
+            let Some(s) = at else { break };
+            if s.id == idle.id {
+                break;
+            }
+            let ev = events(s);
+            if !ev.is_empty() {
+                lower = ev;
+                break;
+            }
+            at = s.branches.first().and_then(|b| state(b.to));
+        }
+        GraphTriggers { raise, lower }
+    }
+}
+
 /// A fitting of a model, ready to pose.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FittingRig {

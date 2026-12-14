@@ -304,6 +304,7 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                 }
                 params.tower_top = model_tower_top(&m, params.ship.hull.length);
                 params.screws = model_screws(&m);
+                params.fittings = fitting_rules(vfs, &m);
             }
             // The packs' "Environmental" submarines (wreck, sea life) are no contacts.
             params.ship.contact = params.ship.unit_type != ENVIRONMENTAL_SUBMARINE;
@@ -382,6 +383,22 @@ fn signed_f(tree: &PropertyTree, path: &str) -> f64 {
 /// A positive float from a tree path (no prefix).
 fn tree_f(tree: &PropertyTree, path: &str) -> Option<f64> {
     UnitTree { tree, prefix: "" }.f(path)
+}
+
+/// The fitting triggers of a boat's model (`fittings::FittingRules::of_model`): its state
+/// graphs, the deck crew's figures included. The graphs are looked up only when the model
+/// has a fitting's or a deck figure's graph (the packs).
+fn fitting_rules(vfs: &Vfs, m: &opensh_assets::Model) -> crate::fittings::FittingRules {
+    let has = m.graphs.iter().any(|(_, g)| {
+        opensh_assets::fittings::FittingPart::of_graph(g).is_some()
+            || g.to_ascii_lowercase()
+                .starts_with(opensh_assets::deck_crew::DECK_FIGURE_GRAPH_PREFIX)
+    });
+    if !has {
+        return crate::fittings::FittingRules::default();
+    }
+    let mut cache = opensh_assets::AssetCache::new();
+    crate::fittings::FittingRules::of_model(vfs, &mut cache, m)
 }
 
 /// The geometry of a boat's assembled model (`None`: no model; the periscope fallbacks and
@@ -663,6 +680,7 @@ fn submarine_params(
         masts: Box::default(),
         tower_top: None,
         screws: None,
+        fittings: Default::default(),
     };
     params.handling = Box::new(SubmarineHandling::derive(&params));
     params

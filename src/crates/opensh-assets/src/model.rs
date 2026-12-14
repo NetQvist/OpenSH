@@ -262,6 +262,9 @@ pub struct Model {
     pub focusables: Vec<Focusable>,
     /// Parts whose mesh morphs (`MeshAnimation` nodes; [`crate::morph`]).
     pub morphs: Vec<crate::morph::PartMorph>,
+    /// Every `ExtAnimCtl` of the model: the clip it names and its value range, bound or
+    /// not (the gun crews' clips live in the crew library: `crate::tower_crew`).
+    pub ext_drivers: Vec<(String, Driver)>,
 }
 
 impl Model {
@@ -854,6 +857,17 @@ impl<'a> ModelBuilder<'a> {
     /// The finished model, with its animation clips bound.
     pub fn finish(mut self) -> Model {
         let mut seen = std::collections::HashSet::new();
+        for p in &self.pending {
+            if let Some(d) = p.driver
+                && !self
+                    .model
+                    .ext_drivers
+                    .iter()
+                    .any(|(n, _)| n.eq_ignore_ascii_case(&p.name))
+            {
+                self.model.ext_drivers.push((p.name.clone(), d));
+            }
+        }
         for p in std::mem::take(&mut self.pending) {
             let clip = self
                 .cache
@@ -1027,10 +1041,11 @@ impl<'a> ModelBuilder<'a> {
             _ => self.fallback_material(),
         };
         let built = Arc::new(build_mesh(mesh, &slots, fallback, light_channel));
-        // A morphing mesh (`MeshAnimation`) keeps what its tracks decode against.
+        // A morphing mesh (`MeshAnimation`, `SynchroMesh`) keeps what its tracks decode
+        // against.
         if scene
             .controllers_of(node.id)
-            .any(|c| c.class == crate::morph::MESH_ANIMATION_CLASS)
+            .any(|c| crate::morph::is_morph_class(&c.class))
             && let Some(base) = crate::morph::MorphBase::new(mesh, &slots, fallback, light_channel)
         {
             self.morph_bases.insert(key.clone(), Arc::new(base));

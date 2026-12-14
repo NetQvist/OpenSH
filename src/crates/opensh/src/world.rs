@@ -688,8 +688,10 @@ fn load_model(
     let fitting_rigs = opensh_assets::fittings::fitting_rigs(vfs, cache, &model);
     let fitting_rigs = fittings::FittingRigs::of(&model, fitting_rigs, &placed.parts);
     let deck = opensh_assets::deck_crew::deck_figures(vfs, cache, &model);
-    let morph_rigs =
+    let mut morph_rigs =
         morphs::MorphRigs::of(&model, fitting_rigs.rigs(), deck, &importer, &placed.parts);
+    let towers = opensh_assets::tower_crew::tower_crews(vfs, cache, &model);
+    morph_rigs.add_tower_crews(&model, towers, &importer);
     let pennant_points = opensh_assets::pennants::pennant_points(&model);
     let mut roles = Vec::new();
     let mut sink = SinkModel {

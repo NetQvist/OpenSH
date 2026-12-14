@@ -1,6 +1,7 @@
 //! Hazard models from the data (`#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX`, each skipped when unset): every set has the mine and the net panel;
-//! the sets with lifeboats have both rafts, their crews and both men in the water
+//! the sets with lifeboats have both rafts, their crews (with their figures' morph loops)
+//! and both men in the water
 //! (`opensh::hazards`; the sizes are printed), and some debris pieces put out men in the
 //! water (stock's none).
 
@@ -73,13 +74,27 @@ fn check_set(var: &str) {
         let s = size(n, &m);
         assert!(s.max_element() < 3.0, "{var}: {n} {s}");
     }
-    let crews = LIFEBOAT_CREWS
+    let crews: Vec<Model> = LIFEBOAT_CREWS
         .iter()
         .filter(|p| vfs.exists(p))
         .map(|p| file_model(&vfs, &mut cache, p).unwrap_or_else(|e| panic!("{var} {p}: {e:#}")))
-        .count();
-    println!("  {crews} lifeboat crew files");
-    assert!(crews >= 1, "{var}: no lifeboat crew");
+        .collect();
+    println!("  {} lifeboat crew files", crews.len());
+    assert!(!crews.is_empty(), "{var}: no lifeboat crew");
+    // The waving and weeping figures loop their file's own morph (played on game time,
+    // `HazardModels::pose_morphs`).
+    for crew in &crews {
+        let loops: Vec<f64> = crew
+            .morphs
+            .iter()
+            .filter_map(|m| m.own.as_ref().map(|o| o.duration()))
+            .collect();
+        println!("  crew morph loops: {loops:.1?} s");
+        assert!(
+            loops.len() >= 3 && loops.iter().all(|&d| d > 1.0),
+            "{var}: crew morphs {loops:?}"
+        );
+    }
     // The lifeboats' own loop: in the sound table, looping, and its file decodes.
     let files: std::sync::Arc<dyn opensh_audio::SoundFiles> = std::sync::Arc::new(vfs);
     let bank = opensh_audio::SoundBank::open(files.clone()).expect("sound table");

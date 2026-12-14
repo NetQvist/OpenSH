@@ -349,6 +349,29 @@ fn real_hazards_a_sinking_puts_out_lifeboats() {
                     opensh_sim::hazards::SurvivorKind::Swimmer => true,
                 });
             assert!(moved, "{label}: the lifeboats stay put");
+            // A stopped ship of the merchant's class and side beside the first lifeboat
+            // takes it aboard (*ours*: `hazards::survivors::rescue`).
+            let first = state.hazards.survivors()[0].position;
+            let (class, side) = {
+                let u = &state.units[ship.index()];
+                (u.class, u.side)
+            };
+            let body = opensh_sim::Body {
+                position: first,
+                heading: state.bodies[ship.index()].heading,
+                ..Default::default()
+            };
+            let rescuer = state.spawn("rescuer", UnitKind::Ship, side, class, false, body);
+            let before = state.hazards.survivors().len();
+            let rescued = run_until(&mut state, &mut events, 5.0, |_, ev| {
+                ev.iter().any(|e| {
+                    matches!(e.kind, SimEventKind::SurvivorsRescued { rescuer: r, ship: s, .. }
+                        if r == rescuer && s == ship)
+                })
+            });
+            let after = state.hazards.survivors().len();
+            eprintln!("{label}: lifeboats {before} -> {after} after the rescue");
+            assert!(rescued && after < before, "{label}: nobody was rescued");
         } else {
             assert_eq!(survivors, 0, "{label}: no lifeboat models, no survivors");
         }

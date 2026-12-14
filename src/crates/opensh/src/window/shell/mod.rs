@@ -154,6 +154,11 @@ impl Shell {
         } else {
             self.front()?.main_menu(running, summary);
         }
+        // The museum's scene loads meanwhile, so its page opens on it at once (not under
+        // a paused game: its threads keep the CPU).
+        if !running {
+            self.modes.preload_museum(&self.vfs);
+        }
         if let Some(s) = self.sound.as_mut() {
             s.enter_menu();
         }
@@ -410,6 +415,10 @@ impl Shell {
                 // A game paused under the menu uploads its sea again.
                 if let Some(g) = self.game.as_mut() {
                     g.scene.sea_upload.reset();
+                }
+                // Ready again for the next visit (the scene was freed with the page).
+                if self.game.is_none() && self.mode == Mode::Menu {
+                    self.modes.preload_museum(&self.vfs);
                 }
             }
             None => {}

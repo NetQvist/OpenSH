@@ -419,8 +419,7 @@ impl Game {
             KeyCode::Tab if self.scene.interiors.place().is_some() => {
                 self.scene.interiors.cycle_zoom();
             }
-            KeyCode::Tab if self.view.mode.gun() => self.view.cycle_gun_zoom(),
-            KeyCode::Tab => self.view.zoomed = !self.view.zoomed,
+            KeyCode::Tab => self.view.cycle_zoom(),
             // F12 then `,`: the ship camera, fixed on the boat (the owner, 2026-12-13).
             KeyCode::Comma if self.view.mode == ViewMode::Free => self.view.enter_ship(),
             // "No external view": the cameras stay on the boat (`enter_free_camera`).
@@ -507,8 +506,8 @@ impl Game {
                 self.fire.next_speed(SPEED_SETTINGS);
                 self.sync_tdc();
             }
-            KeyCode::NumpadAdd | KeyCode::Equal => self.set_compression(true),
-            KeyCode::NumpadSubtract | KeyCode::Minus => self.set_compression(false),
+            KeyCode::NumpadAdd => self.set_compression(true),
+            KeyCode::NumpadSubtract => self.set_compression(false),
             KeyCode::Backspace | KeyCode::Pause => self.link.toggle_pause(),
             KeyCode::Backslash | KeyCode::NumpadMultiply => self.sound_key(None, sound),
             KeyCode::PageUp if self.input.shift => self.sound_key(Some(VOLUME_STEP), sound),

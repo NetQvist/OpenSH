@@ -89,6 +89,7 @@ with the same node's `CameraParams.AngularAngle` (degrees):
 | `_Dummy_Cam_UZO` | 7 / 57.265 | 1, 6.6 / 60 | 7.1 / 50.75 |
 | `_Dummy_Cam_Binocular` | 7 / 91.8 | 8 / 90 | 8 / 50.75 |
 | deck gun, 37 mm, 20 mm sights | 1, 2, 4 (20 mm: 1, 2) / – | same | deck gun 1, 5 |
+| `_Dummy_Cam_ObjectView` chain (camera 14) | none | 1, 2, 3, 4 (on `Dummy_Cam_ObjectView3`, `MaxZoom` 4) | same as OAE |
 
 The stock periscope `CameraParams.Viewport` (Left 0.065, Right 0.642, Top 0.941, Bottom
 0.173 of the screen) is square at 4:3, so `AngularAngle` most likely spans the optic's

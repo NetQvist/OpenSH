@@ -3,7 +3,7 @@
 //! data" and "Mesh morphs in `.dat` files"; `documentation/rendering/animation.md`, "Vertex
 //! morphs").
 //!
-//! A node carrying a `MeshAnimation` controller has a morphing mesh. Its frames come from a
+//! A node carrying a `MeshAnimation` or `SynchroMesh` controller has a morphing mesh. Its frames come from a
 //! kind-5 track: in a `.dat` the track targets the node's mesh record directly and plays in a
 //! loop ([`own_track`]); a clip of an `.anm` file binds a track to the node by name (the
 //! packs' flag, `FLG_Play`; the deck crew's bodies). [`MorphBase`] decodes either against
@@ -25,6 +25,15 @@ use crate::model::{angle_weighted_normals, build_mesh};
 
 /// The controller class that marks a node whose mesh morphs.
 pub const MESH_ANIMATION_CLASS: &str = "MeshAnimation";
+/// The other controller class on morphing nodes: the library figures whose own track
+/// targets their mesh (harbour figures, oarsmen, sails, the lifeboat crews;
+/// `notes/formats/anm.md`, "Mesh morphs in `.dat` files").
+pub const SYNCHRO_MESH_CLASS: &str = "SynchroMesh";
+
+/// Whether a controller of `class` marks a node whose mesh morphs.
+pub fn is_morph_class(class: &str) -> bool {
+    class == MESH_ANIMATION_CLASS || class == SYNCHRO_MESH_CLASS
+}
 
 /// What a morph track decodes against: the stored mesh and, per vertex of the built mesh
 /// ([`build_mesh`] splits positions by UV), the stored position it shows.

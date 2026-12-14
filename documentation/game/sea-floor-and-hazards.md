@@ -64,7 +64,12 @@ mission's own come with the mission loader.
   each net's line, lifeboats with their crew and men in the water riding the waves (the
   sea's height at their point; a man's middle at the surface, *guess*); the men in the water
   of a sinking come with its debris pieces (`hazards::DebrisMen`, loaded with the debris;
-  `rendering/sinking.md`, "Hazards and survivors"). A model whose data
+  `rendering/sinking.md`, "Hazards and survivors"; they drift with their pieces). The crews'
+  waving and weeping figures (`SitWave1`, `SitWave2`, `CryBaby1`) play their file's own
+  morph loops (7-10 s) on game time while the view lists a lifeboat
+  (`HazardModels::pose_morphs`, from `World::pose_morphs`; `rendering/animation.md`,
+  "Vertex morphs"); every boat's crew of a file shares one pose. A lifeboat taken aboard by
+  a passing ship (`simulation/hazards.md`, "Rescue") is no longer listed. A model whose data
   `VisibleUnderWater` flag is false is left out below the surface (the mine and the net
   are true: a mine is seen through the periscope or from the bridge in clear water, its
   only sign). Not yet in the event camera's second view.
@@ -90,5 +95,6 @@ sir!" also seen through the binoculars.
 
 Tests: `tests/it/real_hazards.rs` (three sets): the mine (3.81 m across) and the net panel
 (87.39 × 37.84 m) load in all; OAE and GWX have both rafts, both men and 1 / 2 crew files;
-stock has no lifeboats; the packs' lifeboat sound is a looping table entry heard within
+stock has no lifeboats; each pack crew file has at least three morph loops longer than 1 s;
+the packs' lifeboat sound is a looping table entry heard within
 30 m and its file decodes (10.0 s OAE, 14.9 s GWX).

@@ -37,7 +37,7 @@ that names a data key are data.
 | `missions.md` | Missions: loading, mission script, slice scenario. | changing mission loading or scripted goals. |
 | `ai.md` | AI: behaviour, collision avoidance, ramming. | changing ship AI. |
 | `aircraft.md` | Aircraft in the sim, their homing torpedoes. | touching air patrols or attacks in the sim. |
-| `fittings.md` | Deck fittings the packs' keys work: radio aerial (radio reception and sending), hatches, flag, crew on deck. | touching those keys or what the radio needs to receive and send. |
+| `fittings.md` | Deck fittings the packs' keys work: radio aerial (radio reception and sending), hatches, flag, crew on deck; their graphs' other triggers (reports, hits, guns, telegraph orders) and the deck crew's wave. | touching those keys, the triggers or what the radio needs to receive and send. |
 | `guns.md` | Guns: deck and AA guns, AI gunnery, shell damage. | changing gunfire. |
 | `land-defences.md` | Land defences: coast batteries, flak sites and searchlights of the land layer; shooting at them. | touching coastal guns or the deck gun against land. |
 | `searchlights.md` | Searchlights. | touching searchlights. |

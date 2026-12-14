@@ -5,6 +5,10 @@
 //! caller's worker thread). A frame that draws the sea blends its two sets into the
 //! sampled textures, every mip level, unless the same blend is already there; the render
 //! thread copies no texels.
+//!
+//! For the motion vectors (`documentation/rendering/temporal.md`) the displacement shown
+//! before a new blend is first copied into a texture of its own (the previous frame's
+//! sea), only while motion vectors are on.
 
 use crate::ocean::{OceanBlend, OceanTexels, mip_levels, texel_offset};
 
@@ -117,6 +121,11 @@ pub(super) struct GpuGrids {
     pub(super) derivatives: wgpu::TextureView,
     pub(super) resolution: u32,
     pub(super) layers: u32,
+    /// The displacement texture (copied from for the previous frame's).
+    displacement_texture: wgpu::Texture,
+    /// The displacement before the last new blend (the previous frame's sea), every mip
+    /// level; made on first use.
+    pub(super) previous: Option<(wgpu::Texture, wgpu::TextureView)>,
     /// One bind group per mip level (its storage views).
     levels: Vec<wgpu::BindGroup>,
     /// The per-level uniform blocks.
@@ -150,7 +159,9 @@ impl GpuGrids {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: texels.format(),
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
                 texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
             })
@@ -198,6 +209,8 @@ impl GpuGrids {
             derivatives: view(&derivatives, None),
             resolution,
             layers,
+            displacement_texture: displacement,
+            previous: None,
             levels: level_groups,
             uniforms,
             sources: None,
@@ -207,7 +220,8 @@ impl GpuGrids {
     }
 
     /// Makes the sampled textures hold `blend` (recording the blend into `encoder`);
-    /// nothing when they already do.
+    /// nothing when they already do. With `keep_previous`, a new blend first copies the
+    /// displacement shown so far into [`Self::previous`]. Returns whether it did.
     pub(super) fn show(
         &mut self,
         device: &wgpu::Device,
@@ -215,17 +229,22 @@ impl GpuGrids {
         encoder: &mut wgpu::CommandEncoder,
         pipeline: &BlendPipeline,
         blend: &OceanBlend,
-    ) {
+        keep_previous: bool,
+    ) -> bool {
         let single = blend.is_single();
         let (a, b) = (&blend.a, if single { &blend.a } else { &blend.b });
         let w = if single { 0.0 } else { blend.w };
         let key = (a.id(), b.id(), w.to_bits());
         if self.shown == Some(key) {
-            return;
+            return false;
         }
         let (Some(buffer_a), Some(buffer_b)) = (&a.buffer, &b.buffer) else {
-            return;
+            return false;
         };
+        let kept = keep_previous && self.shown.is_some();
+        if kept {
+            self.copy_previous(device, encoder);
+        }
         let ids = (a.id(), b.id());
         if self.sources.as_ref().is_none_or(|(k, _)| *k != ids) {
             let group =
@@ -285,6 +304,52 @@ impl GpuGrids {
         }
         drop(pass);
         self.shown = Some(key);
+        kept
+    }
+
+    /// Records the copy of the displacement shown (every level) into [`Self::previous`].
+    fn copy_previous(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
+        let source = &self.displacement_texture;
+        let (texture, _) = self.previous.get_or_insert_with(|| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("ocean displacement (previous frame)"),
+                size: source.size(),
+                mip_level_count: source.mip_level_count(),
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: source.format(),
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+                texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
+            (texture, view)
+        });
+        for level in 0..source.mip_level_count() {
+            let size = (self.resolution >> level).max(1);
+            encoder.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: source,
+                    mip_level: level,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: level,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: self.layers,
+                },
+            );
+        }
     }
 }
 

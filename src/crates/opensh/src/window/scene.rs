@@ -375,8 +375,11 @@ impl Scene3d {
             &snap.units,
             poses,
             frame,
-            crate::world::fittings::FittingsPose::of(snap).as_ref(),
-            time,
+            crate::world::morphs::MorphDrive {
+                fittings: crate::world::fittings::FittingsPose::of(snap).as_ref(),
+                aims: Some(&self.gun_aims),
+                now: time,
+            },
         );
         self.draw_more(renderer, vfs, input);
         // The event camera also sees the own boat hidden in a first-person view.

@@ -8,7 +8,9 @@
 //! seated crews of the lifeboat crew files) and men in the water
 //! (`Dummy_Survivor`/`Survivor2`) in the mod packs only. A model that does not load is not
 //! drawn (logged once). The men in the water come with the debris: [`DebrisMen`] (drawn by
-//! the world beside the debris pieces that put them out).
+//! the world beside the debris pieces that put them out, drifting with them). The crews'
+//! waving and weeping figures play their file's own morph loop on game time
+//! ([`HazardModels::pose_morphs`]).
 
 use std::f64::consts::FRAC_PI_2;
 
@@ -117,6 +119,10 @@ pub struct HazardModels {
     net: Option<Piece>,
     lifeboats: Vec<Piece>,
     crews: Vec<Piece>,
+    /// The crews' morphing figures (per crew file, as `crews`).
+    crew_morphs: Vec<crate::world::morphs::MorphRigs>,
+    /// The last view listed a lifeboat (its crews are posed).
+    lifeboats_listed: bool,
     swimmers: Vec<Piece>,
 }
 
@@ -186,6 +192,20 @@ pub(crate) fn upload(renderer: &mut Renderer, model: &Model) -> Result<UploadedS
     Ok(renderer.upload_scene(&importer.finish())?)
 }
 
+/// Uploads `model` as a scene with its morphing meshes (their file's own loops) bound.
+fn upload_morphing(
+    renderer: &mut Renderer,
+    model: &Model,
+) -> Result<(UploadedScene, crate::world::morphs::MorphRigs)> {
+    let mut importer = SceneImporter::new();
+    let placed = importer.add_model(model, Mat4::IDENTITY);
+    let mut rigs =
+        crate::world::morphs::MorphRigs::of(model, &[], Vec::new(), &importer, &placed.parts);
+    let scene = renderer.upload_scene(&importer.finish())?;
+    rigs.upload(renderer, &scene);
+    Ok((scene, rigs))
+}
+
 /// A whole library file as one model (the lifeboat crews).
 pub fn file_model(vfs: &Vfs, cache: &mut AssetCache, path: &str) -> Result<Model> {
     let mut b = ModelBuilder::new(vfs, cache);
@@ -205,6 +225,10 @@ impl HazardModels {
         cache: &mut AssetCache,
         view: &HazardView,
     ) {
+        self.lifeboats_listed = view
+            .survivors
+            .iter()
+            .any(|s| s.kind == SurvivorKind::Lifeboat);
         if self.loaded
             || (view.mines.is_empty() && view.nets.is_empty() && view.survivors.is_empty())
         {
@@ -246,15 +270,23 @@ impl HazardModels {
             .iter()
             .filter_map(|n| piece(n, lib(cache, n), &zero, under(boat_file, n)))
             .collect();
-        self.crews = LIFEBOAT_CREWS
-            .iter()
-            .filter(|p| vfs.exists(p))
-            .filter_map(|p| piece(p, file_model(vfs, cache, p), &zero, true))
-            .collect();
         self.swimmers = SWIMMER_NODES
             .iter()
             .filter_map(|n| piece(n, lib(cache, n), &swim, under(boat_file, n)))
             .collect();
+        for path in LIFEBOAT_CREWS.iter().filter(|p| vfs.exists(p)) {
+            match file_model(vfs, cache, path).and_then(|m| upload_morphing(renderer, &m)) {
+                Ok((scene, rigs)) => {
+                    self.crews.push(Piece {
+                        scene,
+                        lift: 0.0,
+                        under: true,
+                    });
+                    self.crew_morphs.push(rigs);
+                }
+                Err(e) => tracing::info!("hazards: no {path} model: {e:#}"),
+            }
+        }
         tracing::info!(
             "hazard models: mine {}, net {}, {} lifeboats, {} crews, {} men in the water",
             self.mine.is_some(),
@@ -323,8 +355,22 @@ impl HazardModels {
         }
     }
 
+    /// Poses the lifeboat crews' figures at game time `now` (s; their file's own morph
+    /// loops) while the view lists a lifeboat. The renderer blends them with the units'
+    /// (`World::pose_morphs`).
+    pub fn pose_morphs(&self, renderer: &mut Renderer, now: f64) {
+        if self.lifeboats_listed {
+            for rigs in &self.crew_morphs {
+                rigs.pose_loops(renderer, now);
+            }
+        }
+    }
+
     /// Frees the uploaded models.
-    pub fn release(self, renderer: &mut Renderer) {
+    pub fn release(mut self, renderer: &mut Renderer) {
+        for rigs in &mut self.crew_morphs {
+            rigs.release(renderer);
+        }
         let all = self
             .mine
             .into_iter()

@@ -314,6 +314,9 @@ pub struct SubmarineParams {
     /// waterline (negative: below), the mean of the screws; `None` without propeller nodes.
     /// For checks of the hull's attitude (whether the screws leave the water in a dive).
     pub screws: Option<[f64; 2]>,
+    /// What raises and lowers the boat's fittings besides their own orders, from the
+    /// model's state graphs (`data::load_unit_class`; `fittings`).
+    pub fittings: crate::fittings::FittingRules,
 }
 
 /// Height of a submarine's tower top above its surfaced waterline (m) for a class whose

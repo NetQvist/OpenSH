@@ -7,6 +7,8 @@
 //! the render thread (three units); the sea comes from its own worker, the sky from the
 //! mission's sun and weather as in a mission (`crate::sky`).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
@@ -63,9 +65,17 @@ impl std::fmt::Debug for SceneStart {
 }
 
 impl SceneStart {
-    /// Loads the data set's museum mission and starts its weather.
-    pub fn load(vfs: &Vfs) -> Result<Self> {
+    /// Loads the data set's museum mission and starts its weather. `cancel` set stops the
+    /// load after its current step (an error) and the model builders not yet started.
+    pub fn load(vfs: &Vfs, cancel: &Arc<AtomicBool>) -> Result<Self> {
         let start = Instant::now();
+        let cancelled = || -> Result<()> {
+            if cancel.load(Ordering::Relaxed) {
+                anyhow::bail!("museum scene load cancelled");
+            }
+            Ok(())
+        };
+        cancelled()?;
         let mut scenario = opensh_sim::mission::load_mission(vfs, MUSEUM_MISSION, 0)
             .with_context(|| format!("loading {MUSEUM_MISSION}"))?;
         let weather = sea::scenario_weather(scenario.weather, true, None);
@@ -78,8 +88,9 @@ impl SceneStart {
             "museum: {MUSEUM_MISSION} loaded in {:.2?}",
             start.elapsed()
         );
+        cancelled()?;
         let date = info.date_yyyymmdd();
-        let built = spawn_builders(vfs, &scenario.state, date);
+        let built = spawn_builders(vfs, &scenario.state, date, cancel);
         Ok(SceneStart {
             state: scenario.state,
             weather,
@@ -94,8 +105,13 @@ impl SceneStart {
 /// Starts the worker threads that build the scene's unit models (one thread per distinct
 /// model; the main thread only uploads them) and the particle sprites; the pieces arrive
 /// on the returned channel as they finish. Threads that cannot start are logged; their
-/// units are then never drawn.
-fn spawn_builders(vfs: &Vfs, state: &SimState, date: u32) -> Receiver<Built> {
+/// units are then never drawn. A thread that starts after `cancel` is set builds nothing.
+fn spawn_builders(
+    vfs: &Vfs,
+    state: &SimState,
+    date: u32,
+    cancel: &Arc<AtomicBool>,
+) -> Receiver<Built> {
     let (out, built) = channel();
     let mut models: Vec<String> = Snapshot::capture(state)
         .units
@@ -112,9 +128,13 @@ fn spawn_builders(vfs: &Vfs, state: &SimState, date: u32) -> Receiver<Built> {
     for (name, model) in jobs {
         let out = out.clone();
         let roots = roots.clone();
+        let cancel = Arc::clone(cancel);
         let spawned = std::thread::Builder::new()
             .name(format!("museum-build {name}"))
             .spawn(move || {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
                 let Ok(vfs) = Vfs::new(roots) else { return };
                 let mut cache = AssetCache::new();
                 let piece = match model {

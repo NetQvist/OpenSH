@@ -17,7 +17,14 @@
 //   (disocclusion, moving water, particles) do not ghost;
 // - blended by the current reconstruction's weight: a new frame counts more where its
 //   samples lie close to the pixel's centre (that is the upscaling's accumulation), all of it
-//   on a cut, off screen or before any history.
+//   on a cut, off screen or before any history;
+// - on the moving sea a tighter box and more of the new frame (see `waves`);
+// - and more where the temporal mask says the history is stale although the motion is right
+//   (velocity.wgsl): where the sun's visibility at the still surface seen there changed
+//   since the previous frame (the shadow of a moving object over still ground: history
+//   rejection on a shadow change), and where particles cover the pixel (their coverage, a
+//   reactive mask as in AMD FidelityFX Super Resolution 2: particles have no motion vectors
+//   of their own).
 
 override SECOND_ENCODED: bool = true;
 
@@ -25,6 +32,15 @@ override SECOND_ENCODED: bool = true;
 // Gaussian of σ ≈ 0.35 px, about the pixel's own footprint (the 3.3 px wide Blackman-Harris
 // fit, k = 2.29, blurred texture detail visibly against a supersampled picture).
 const KERNEL: f32 = 4.0;
+// A change of the sun's visibility (0 … 1) from this much on starts to reject the history,
+// fully from SHADOW_FULL (below: rounding in the filtered lookup, 8-bit steps).
+const SHADOW_START: f32 = 0.15;
+const SHADOW_FULL: f32 = 0.4;
+// A fully covered pixel's blend weight from the reactive mask.
+const REACTIVE: f32 = 0.9;
+// The sea's waves: the clipping box's size (times the usual) and the least blend weight.
+const SEA_CLIP: f32 = 0.5;
+const SEA_BLEND: f32 = 0.35;
 
 struct Params {
     // xy: render size in pixels; zw: output size in pixels.
@@ -41,6 +57,8 @@ struct Params {
 @group(0) @binding(2) var history_tex: texture_2d<f32>;
 @group(0) @binding(3) var samp: sampler;
 @group(0) @binding(4) var<uniform> params: Params;
+// The temporal mask (render size; r: the shadow change, g: particle coverage).
+@group(0) @binding(5) var mask_tex: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -134,6 +152,9 @@ fn resolve(pos: vec2<f32>) -> vec3<f32> {
     var m2 = vec3<f32>(0.0);
     var nearest = -1.0;
     var motion = vec2<f32>(0.0);
+    var reactive = 0.0;
+    var shadow_change = 0.0;
+    var own = 0.0;
     for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
             let p = clamp(centre + vec2<i32>(dx, dy), vec2<i32>(0), last);
@@ -146,11 +167,15 @@ fn resolve(pos: vec2<f32>) -> vec3<f32> {
             let y = to_ycocg(c);
             m1 += y;
             m2 += y * y;
+            let mask = textureLoad(mask_tex, p, 0).rg;
+            shadow_change = max(shadow_change, mask.r);
+            reactive = max(reactive, mask.g);
             let mv = textureLoad(motion_tex, p, 0);
             // Reverse-Z: the nearest surface has the largest depth.
             if mv.b > nearest {
                 nearest = mv.b;
                 motion = mv.rg;
+                own = mv.a;
             }
         }
     }
@@ -162,14 +187,31 @@ fn resolve(pos: vec2<f32>) -> vec3<f32> {
     }
     let mean = m1 / 9.0;
     let sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3<f32>(0.0)));
-    let g = params.clip.x;
+    // The sea's waves (own motion 0.5): their shading changes faster than the water moves
+    // (the crests and glints run at the waves' phase speeds, the water particles that the
+    // motion follows hardly move), so a tighter box and a larger share of the new frame.
+    let waves = abs(own - 0.5) < 0.25;
+    var g = params.clip.x;
+    if waves {
+        g *= SEA_CLIP;
+    }
     let lo = mean - g * sigma;
     let hi = mean + g * sigma;
     let history = history_catmull_rom(prev_uv);
     let clipped = from_ycocg(clip_to_box(to_ycocg(history), lo, hi));
     // The reconstruction's weight in units of a full-resolution frame's (about 1 for
     // samples a pixel apart), so upscaled frames count by how near their samples fell.
-    let alpha = clamp(params.jitter.z * weight, 0.0, 1.0);
+    var alpha = clamp(params.jitter.z * weight, 0.0, 1.0);
+    // A stale history the motion cannot tell: a shadow that moved over still ground,
+    // particles.
+    var shadow = 0.0;
+    if own < 0.25 {
+        shadow = smoothstep(SHADOW_START, SHADOW_FULL, shadow_change);
+    }
+    if waves {
+        alpha = max(alpha, SEA_BLEND);
+    }
+    alpha = max(alpha, max(shadow, REACTIVE * reactive));
     return clamp(mix(clipped, current, alpha), vec3<f32>(0.0), vec3<f32>(params.clip.y));
 }
 

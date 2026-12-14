@@ -1401,3 +1401,95 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     }
     return vec4<f32>(wx_fog_ray(color, -v, dist), 1.0);
 }
+
+// ---- Motion vectors ---------------------------------------------------------------------
+// The sea's own motion for the temporal passes (documentation/rendering/temporal.md, "Motion
+// vectors"), drawn by the motion vectors pass (pass/velocity.rs) over the camera's motion:
+// each vertex of the grid at this frame's displacement and at the previous frame's (the
+// grids the ocean showed then, kept by pass/ocean/grids.rs) for the same reference point,
+// so a pixel follows the water particle seen there (the foam and the shading, which are
+// functions of the reference point, move with it); alpha 0.5 marks the sea's own motion
+// for the temporal pass (taa.wgsl, `waves`). Group 3: the motion vectors' uniforms
+// (velocity.wgsl `Params`), the previous displacement grids and the depth buffer.
+
+struct SeaMotion {
+    view_proj: mat4x4<f32>,
+    current: mat4x4<f32>,
+    previous: mat4x4<f32>,
+    // This frame's unjittered clip space → the previous frame's, for points fixed in the
+    // world.
+    reproject: mat4x4<f32>,
+    inv_current: mat4x4<f32>,
+    jitter: vec4<f32>,
+};
+@group(3) @binding(0) var<uniform> sea_motion: SeaMotion;
+@group(3) @binding(1) var previous_displacement_tex: texture_2d_array<f32>;
+@group(3) @binding(2) var motion_depth: texture_depth_2d;
+@group(3) @binding(3) var motion_depth_ms: texture_depth_multisampled_2d;
+
+struct MotionOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) current: vec4<f32>,
+    @location(1) previous: vec4<f32>,
+};
+
+// The surface point (relative to the camera) of a displaced reference point.
+fn sea_point(horizontal: vec2<f32>, height: f32) -> vec3<f32> {
+    let drop = dot(horizontal, horizontal) * ocean.surface.x;
+    let y = ocean.params.w + height - drop - frame.camera_pos.y;
+    return vec3<f32>(horizontal.x, y, horizontal.y);
+}
+
+@vertex
+fn vs_motion(@location(0) grid: vec2<f32>) -> MotionOut {
+    let count = u32(ocean.params.x);
+    let cells = ocean.params.y;
+    let spacing = grid_spacing(grid);
+    var d = vec3<f32>(0.0);
+    var before = vec3<f32>(0.0);
+    for (var c = 0u; c < count; c++) {
+        let lod = max(log2(spacing * ocean.cascades[c].x * cells) + 0.5, 0.0);
+        let uv = cascade_uv(c, grid);
+        d += textureSampleLevel(displacement_tex, ocean_samp, uv, c, lod).xyz;
+        before += textureSampleLevel(previous_displacement_tex, ocean_samp, uv, c, lod).xyz;
+    }
+    // The hulls' raised water as now in both (it moves with the hulls, slowly).
+    let hull = hull_map_at(grid + d.xz, hull_lod(spacing)).x;
+    let rel = sea_point(grid + d.xz, d.y + hull);
+    let rel_before = sea_point(grid + before.xz, before.y + hull);
+    let world = vec4<f32>(frame.camera_pos.xyz + rel, 1.0);
+    var clip = frame.view_proj * world;
+    if clip.w > 0.0 {
+        clip.z = max(clip.z, clip.w * 1e-7);
+    }
+    var out: MotionOut;
+    out.clip = clip;
+    out.current = sea_motion.current * world;
+    out.previous = sea_motion.reproject
+        * (sea_motion.current * vec4<f32>(frame.camera_pos.xyz + rel_before, 1.0));
+    return out;
+}
+
+fn sea_motion_at(in: MotionOut, d: f32) -> vec4<f32> {
+    // Reverse-Z: behind the kept surface (a small tolerance), not the sea.
+    if in.clip.z < d * 0.999 - 1e-7 {
+        discard;
+    }
+    var m = vec2<f32>(0.0);
+    if in.previous.w > 1e-6 && in.current.w > 1e-6 {
+        let now = in.current.xy / in.current.w;
+        let then = in.previous.xy / in.previous.w;
+        m = vec2<f32>(now.x - then.x, then.y - now.y) * 0.5;
+    }
+    return vec4<f32>(m, d, 0.5);
+}
+
+@fragment
+fn fs_motion(in: MotionOut) -> @location(0) vec4<f32> {
+    return sea_motion_at(in, textureLoad(motion_depth, vec2<i32>(in.clip.xy), 0));
+}
+
+@fragment
+fn fs_motion_ms(in: MotionOut) -> @location(0) vec4<f32> {
+    return sea_motion_at(in, textureLoad(motion_depth_ms, vec2<i32>(in.clip.xy), 0));
+}

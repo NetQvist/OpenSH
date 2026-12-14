@@ -266,6 +266,10 @@ pub struct StationCameras {
     pub flak: StationCamera,
     /// A 3.7 cm flak gun (`_Dummy_Cam_AA37mmGun`, camera 9).
     pub heavy_flak: StationCamera,
+    /// The ship camera (`_Dummy_Cam_ObjectView`, camera 14: it follows a unit and orbits
+    /// it, our reading of its `FollowParent` and `SphericalMove`); only its zoom levels are
+    /// used (the packs' 1, 2, 3, 4; stock none), the field is the Graphics page's.
+    pub ship: StationCamera,
 }
 
 /// The stock values (`data/Library/Cameras.dat`, decoded 2026-12-12).
@@ -298,6 +302,12 @@ pub const STOCK_CAMERAS: StationCameras = StationCameras {
         field_deg: 75.0,
         zoom_levels: &[1.0, 2.0, 4.0],
         pitch_deg: (-10.0, 70.0),
+        near: 0.1,
+    },
+    ship: StationCamera {
+        field_deg: 75.0,
+        zoom_levels: &[1.0],
+        pitch_deg: (-90.0, 90.0),
         near: 0.1,
     },
 };
@@ -338,6 +348,7 @@ pub fn read_cameras(vfs: &Vfs) -> StationCameras {
         ("_Dummy_Cam_DeckGunZoom", &mut set.deck_sight),
         ("_Dummy_Cam_AA20mmPortGun", &mut set.flak),
         ("_Dummy_Cam_AA37mmGun", &mut set.heavy_flak),
+        ("_Dummy_Cam_ObjectView", &mut set.ship),
     ] {
         apply_library(&scene, name, cam);
         tracing::debug!("station camera {name}: {cam:?}");

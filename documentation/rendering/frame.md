@@ -216,9 +216,13 @@ the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
      is used instead.
    - Blend (stub): premultiplied "over", no depth write, per-instance back-to-front order;
      no order-independent transparency. Drawn after the sky, so it blends over it.
+3b. **Motion vectors** (`shaders/velocity.wgsl`, `pass/velocity.rs`; `temporal.md`): only
+   with TAA, upscaling or motion blur, from the depth buffer (kept then): the camera's
+   motion, the sea's waves, the moved or morphed instances, and the temporal mask.
 4. **Effects** (`shaders/effects.wgsl`): billboard particles over the resolved HDR image,
-   soft against the forward pass's depth (kept only when particles or precipitation are
-   drawn); see "Effects". Skipped when there are no particles.
+   soft against the forward pass's depth (kept only when particles, precipitation or
+   motion vectors are drawn); see "Effects". Under TAA they also write their coverage
+   into the temporal mask (`temporal.md`). Skipped when there are no particles.
 4b. **Precipitation** (`shaders/precip.wgsl`, `pass/precip.rs`): rain streaks or snow flakes
    around the camera, generated on the GPU from the instance index; see "Weather and
    night". Skipped without precipitation.
@@ -231,10 +235,11 @@ the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
    (S. Hill: input/output matrices + RRT/ODT rational fit, without the fit's constant term, which cut every input below about 0.0035 to black: night hulls and the twilight sky vanished), written to an sRGB target. One pipeline per output format,
    created on first use. After the tone curve it composites the 2D interface layer
    (premultiplied "over", see "2D interface"), then the debug overlay.
-9. **Motion vectors and temporal pass** (`temporal.md`): only with TAA, upscaling or motion
-   blur. The motion vectors from the depth buffer (the camera) and the moved or morphed
-   instances; the temporal pass blends the tonemapped source with the reprojected history
-   at the output size.
+9. **Temporal pass** (`temporal.md`): only with TAA or upscaling. Blends the tonemapped
+   source with the reprojected history at the output size. Its motion vectors (from the
+   depth buffer for the camera, the sea's waves, the moved or morphed instances) and the
+   temporal mask (shadow changes, the particles' coverage) are drawn right after the
+   forward pass, before the effects, with TAA, upscaling or motion blur.
 10. **Compose** (`shaders/compose.wgsl`): only when the display settings need it (FXAA, TAA,
    upscaling, motion blur, a render scale or gamma other than 1; `graphics.md`). Then the 3D
    passes run at the render scale, the tonemap writes a display-encoded `Rgba8Unorm` source

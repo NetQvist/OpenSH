@@ -263,7 +263,8 @@ impl Renderer {
                 .prepare(device, queue, &camera, &frame.lighting, glow);
         // The sea's grids of this frame's time, blended on the GPU (only when it is drawn).
         if ocean {
-            self.ocean.record_blend(device, queue, encoder);
+            self.ocean
+                .record_blend(device, queue, encoder, post.motion, main);
         }
         let terrain = !indoor && self.terrain.prepare(device, queue, &camera, aspect);
         // Effects: wakes into the ocean's uniforms, particles into the effects pass. None
@@ -487,9 +488,37 @@ impl Renderer {
             stats,
         );
         mark(encoder, 3);
-        self.effects_pass.record(device, encoder, &cx, stats);
+        // Motion vectors (`documentation/rendering/temporal.md`) right after the forward
+        // pass: the particles then write their coverage into the temporal mask (the
+        // reactive mask) under temporal anti-aliasing.
+        let targets = post.motion.then(|| temporal.targets()).flatten();
+        if let (Some(t), Some(sun)) = (targets, temporal.sun()) {
+            let into = crate::pass::velocity::VelocityTargets {
+                motion: &t.motion,
+                mask: &t.mask,
+                sun,
+            };
+            self.velocity.record(
+                device,
+                encoder,
+                (cx.frame_bind_group, &cx.targets.depth),
+                into,
+                passes.ocean.then_some(&self.ocean),
+                &self.meshes,
+                &|m| {
+                    self.morphed
+                        .contains(&m)
+                        .then(|| self.morphs.previous(m))
+                        .flatten()
+                },
+                &self.moving,
+            );
+        }
+        let reactive = targets.filter(|_| post.temporal).map(|t| &t.mask);
+        self.effects_pass
+            .record(device, encoder, &cx, reactive, stats);
         mark(encoder, 4);
-        self.precip.record(device, encoder, &cx, stats);
+        self.precip.record(device, encoder, &cx, reactive, stats);
         mark(encoder, 5);
         self.exposure_pass
             .record(encoder, &cx, passes.auto_exposure, stats);
@@ -503,38 +532,20 @@ impl Renderer {
         self.tonemap
             .record(encoder, &cx, out.view, (out.format, post.encode));
         mark(encoder, 9);
-        // Motion vectors, the temporal pass, then the compose pass
-        // (`documentation/rendering/temporal.md`).
-        if post.motion
-            && let Some(t) = temporal.targets()
+        // The temporal pass, then the compose pass (`documentation/rendering/temporal.md`).
+        if post.temporal
+            && let (Some(t), Some((read, write))) = (targets, temporal.histories())
         {
-            self.velocity.record(
-                device,
-                encoder,
-                &cx.targets.depth,
-                &t.motion,
-                &self.meshes,
-                &|m| {
-                    self.morphed
-                        .contains(&m)
-                        .then(|| self.morphs.previous(m))
-                        .flatten()
-                },
-                &self.moving,
-            );
-            if post.temporal
-                && let Some((read, write)) = temporal.histories()
-            {
-                let targets = crate::pass::taa::TaaTargets {
-                    current: out.view,
-                    motion: &t.motion,
-                    history: read,
-                    output: write,
-                    picture: post.picture.map(|p| (p.view, p.format)),
-                };
-                self.taa
-                    .record(device, encoder, &targets, &self.linear_clamp);
-            }
+            let targets = crate::pass::taa::TaaTargets {
+                current: out.view,
+                motion: &t.motion,
+                mask: &t.mask,
+                history: read,
+                output: write,
+                picture: post.picture.map(|p| (p.view, p.format)),
+            };
+            self.taa
+                .record(device, encoder, &targets, &self.linear_clamp);
         }
         if let Some(f) = post.finish {
             self.compose.record(encoder, f.view, f.format);

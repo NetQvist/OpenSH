@@ -647,6 +647,17 @@ pub enum SimEventKind {
         /// The player's boat held a visual contact on the ship.
         seen: bool,
     },
+    /// A ship took lifeboats of a sunk ship aboard (`hazards::survivors`, *ours*).
+    SurvivorsRescued {
+        /// The ship that took them aboard.
+        rescuer: UnitId,
+        /// The sunk ship they came from.
+        ship: UnitId,
+        /// Where (the rescuer's position, sea level).
+        position: DVec3,
+        /// Lifeboats taken aboard.
+        lifeboats: u32,
+    },
     /// A mission message reached the player (`mission::script`: a message event).
     MissionMessage {
         /// The text (`|` = line break).

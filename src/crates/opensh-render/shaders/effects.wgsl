@@ -142,8 +142,14 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
     return out;
 }
 
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+// A shaded fragment: premultiplied radiance with the occlusion share as alpha, and the
+// coverage (also of additive particles, whose alpha is 0).
+struct Shaded {
+    color: vec4<f32>,
+    coverage: f32,
+};
+
+fn shade(in: VsOut) -> Shaded {
     let tex = textureSample(sprites, sprite_samp, in.uv, i32(in.through_layer.w + 0.5));
     let size = in.emissive_size.w;
     var a = tex.a * in.albedo_opacity.a;
@@ -205,8 +211,26 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
     if eye_underwater(view_dir) {
-        return vec4<f32>(rgb * a, a * in.light.w);
+        return Shaded(vec4<f32>(rgb * a, a * in.light.w), a);
     }
     // Weather fog between the particle and the eye (weather.wgsl).
-    return vec4<f32>(wx_fog_premultiplied(rgb * a, a, in.world), a * in.light.w);
+    return Shaded(vec4<f32>(wx_fog_premultiplied(rgb * a, a, in.world), a * in.light.w), a);
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return shade(in).color;
+}
+
+// Under temporal anti-aliasing: the coverage also into the temporal mask's g (the reactive
+// mask, documentation/rendering/temporal.md), where the history counts less.
+struct ReactiveOut {
+    @location(0) color: vec4<f32>,
+    @location(1) mask: vec4<f32>,
+};
+
+@fragment
+fn fs_reactive(in: VsOut) -> ReactiveOut {
+    let s = shade(in);
+    return ReactiveOut(s.color, vec4<f32>(0.0, s.coverage, 0.0, 0.0));
 }

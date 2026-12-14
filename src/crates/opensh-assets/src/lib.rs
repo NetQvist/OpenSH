@@ -21,6 +21,7 @@ pub mod morph;
 pub mod pennants;
 pub mod surfaces;
 pub mod textures;
+pub mod tower_crew;
 pub mod unit;
 
 pub use anim::{Clip, ClipBinding, Pose};

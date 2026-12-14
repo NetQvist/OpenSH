@@ -120,7 +120,10 @@ and bloom; at most 16,384, nearest kept; sorted back to front):
 - **Soft particles** (T. Lorach, "Soft Particles", NVIDIA 2007): no depth attachment; each
   fragment reads the forward pass's depth (sample 0 with MSAA; stored only when particles
   are drawn), rebuilds the scene distance and fades over 0.35 × size; also fades near the
-  camera. Premultiplied alpha with an occlusion share (1 = "over", 0 = additive).
+  camera. Premultiplied alpha with an occlusion share (1 = "over", 0 = additive). Under
+  TAA the pass also writes each fragment's coverage into the temporal mask (`fs_reactive`,
+  `max` blending; the precipitation likewise), the reactive mask by which the temporal
+  pass keeps less history there (`temporal.md`): particles have no motion vectors.
 - **World-fixed sheets** (`Particle::sheet`; no effect uses them at present): a quad spanned by `streak` (half-length, `v`) and
   `sheet` (half-height, `u` from the base at `−sheet`), not turned towards the camera at
   all; it fades as the view turns edge-on to it (`edge_fade`, `|n·view|` from 0.4 down to

@@ -103,5 +103,5 @@ debris kinds put out a man (`debris.dat`'s `Over_Water_NN` nodes whose `WaterInt
 creates `Dummy_Survivor` or `Dummy_Survivor2`; a link to an id no node has, as GWX's
 fifth small box, puts out nobody) and where round the piece, and the world draws each man
 beside a piece of that kind once it is in the water (`DebrisPiece::afloat`), turned with
-the piece and on the waves, until the piece is gone (`World::push_debris_men`). Stock's
+the piece, drifting with it (3 % of the wind) and on the waves, until the piece is gone (`World::push_debris_men`). Stock's
 pieces link nobody.

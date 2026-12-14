@@ -1,15 +1,27 @@
 //! Motion vectors pass (`documentation/rendering/temporal.md`, "Motion vectors";
-//! `shaders/velocity.wgsl`): after the forward pass, the camera's motion for every pixel from
-//! the depth buffer, then the moved instances over it with their own motion (morphed meshes
-//! with their vertices' too). Runs only when the display settings need motion vectors
-//! (temporal anti-aliasing, upscaling, motion blur).
+//! `shaders/velocity.wgsl`): right after the forward pass, the camera's motion for every
+//! pixel from the depth buffer (with the sun's visibility there into the temporal mask),
+//! the sea's own motion over it (`OceanPass::draw_motion`), then the moved instances with
+//! their own motion (morphed meshes with their vertices' too). Runs only when the display
+//! settings need motion vectors (temporal anti-aliasing, upscaling, motion blur).
 
 use super::uniform_entry;
 use crate::gpu::Vertex;
 use crate::handle::Slots;
+use crate::pass::ocean::OceanPass;
 use crate::renderer::{MeshHandle, MeshKind};
 use crate::resources::GpuMesh;
-use crate::temporal::{MOTION_FORMAT, MovingRaw, VelocityUniforms};
+use crate::temporal::{MASK_FORMAT, MOTION_FORMAT, MovingRaw, SUN_FORMAT, VelocityUniforms};
+
+/// What the motion vectors pass writes and reads besides the depth.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct VelocityTargets<'a> {
+    pub motion: &'a wgpu::TextureView,
+    /// The temporal mask (its shadow change; the particles add their coverage later).
+    pub mask: &'a wgpu::TextureView,
+    /// The sun's visibility per pixel: this frame's (written) and the previous frame's.
+    pub sun: (&'a wgpu::TextureView, &'a wgpu::TextureView),
+}
 
 #[derive(Debug)]
 pub(crate) struct VelocityPass {
@@ -40,8 +52,13 @@ type Pipelines = (
 );
 
 /// The layout and the pipelines for an MSAA count (the depth they read); the morph
-/// pipeline when `morph`.
-fn pipelines(device: &wgpu::Device, samples: u32, morph: bool) -> Pipelines {
+/// pipeline when `morph`. Group 0 is the frame's (`frame_layout`: the sun's shadow).
+fn pipelines(
+    device: &wgpu::Device,
+    frame_layout: &wgpu::BindGroupLayout,
+    samples: u32,
+    morph: bool,
+) -> Pipelines {
     let multisampled = samples > 1;
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("motion vectors"),
@@ -57,6 +74,16 @@ fn pipelines(device: &wgpu::Device, samples: u32, morph: bool) -> Pipelines {
                 },
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
         ],
     });
     let depth_type = if multisampled {
@@ -64,15 +91,14 @@ fn pipelines(device: &wgpu::Device, samples: u32, morph: bool) -> Pipelines {
     } else {
         "texture_depth_2d"
     };
-    let source =
-        include_str!("../../shaders/velocity.wgsl").replace("DEPTH_TEXTURE_TYPE", depth_type);
+    let source = with_frame!("velocity.wgsl").replace("DEPTH_TEXTURE_TYPE", depth_type);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("velocity.wgsl"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("motion vectors"),
-        bind_group_layouts: &[Some(&layout)],
+        bind_group_layouts: &[Some(frame_layout), Some(&layout)],
         immediate_size: 0,
     });
     let morph_layout = morph.then(|| {
@@ -93,15 +119,22 @@ fn pipelines(device: &wgpu::Device, samples: u32, morph: bool) -> Pipelines {
     let morph_pipeline_layout = morph_layout.as_ref().map(|m| {
         device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("motion vectors (morph)"),
-            bind_group_layouts: &[Some(&layout), Some(m)],
+            bind_group_layouts: &[Some(frame_layout), Some(&layout), Some(m)],
             immediate_size: 0,
         })
     });
+    // The camera's draw writes the mask and the sun's visibility; the objects keep them
+    // (their surfaces' are already there, from the depth).
     let make = |label,
                 vs,
                 fs,
                 buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
                 pipeline_layout: &wgpu::PipelineLayout| {
+        let mask = if fs == "fs_camera" {
+            wgpu::ColorWrites::ALL
+        } else {
+            wgpu::ColorWrites::empty()
+        };
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(pipeline_layout),
@@ -123,7 +156,19 @@ fn pipelines(device: &wgpu::Device, samples: u32, morph: bool) -> Pipelines {
                 module: &module,
                 entry_point: Some(fs),
                 compilation_options: Default::default(),
-                targets: &[Some(MOTION_FORMAT.into())],
+                targets: &[
+                    Some(MOTION_FORMAT.into()),
+                    Some(wgpu::ColorTargetState {
+                        format: MASK_FORMAT,
+                        blend: None,
+                        write_mask: mask,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: SUN_FORMAT,
+                        blend: None,
+                        write_mask: mask,
+                    }),
+                ],
             }),
             multiview_mask: None,
             cache: None,
@@ -160,8 +205,13 @@ fn pipelines(device: &wgpu::Device, samples: u32, morph: bool) -> Pipelines {
 impl VelocityPass {
     /// `morph`: whether morphed meshes get their vertices' motion (the device morphs and
     /// reads storage buffers in vertex shaders).
-    pub fn new(device: &wgpu::Device, samples: u32, morph: bool) -> Self {
-        let (layout, camera, object, morph) = pipelines(device, samples, morph);
+    pub fn new(
+        device: &wgpu::Device,
+        frame_layout: &wgpu::BindGroupLayout,
+        samples: u32,
+        morph: bool,
+    ) -> Self {
+        let (layout, camera, object, morph) = pipelines(device, frame_layout, samples, morph);
         Self {
             layout,
             camera,
@@ -178,9 +228,14 @@ impl VelocityPass {
     }
 
     /// Remakes the layout and pipelines for an MSAA count.
-    pub fn set_samples(&mut self, device: &wgpu::Device, samples: u32) {
+    pub fn set_samples(
+        &mut self,
+        device: &wgpu::Device,
+        frame_layout: &wgpu::BindGroupLayout,
+        samples: u32,
+    ) {
         (self.layout, self.camera, self.object, self.morph) =
-            pipelines(device, samples, self.morph.is_some());
+            pipelines(device, frame_layout, samples, self.morph.is_some());
     }
 
     /// Uploads the frame's uniforms and moved instances.
@@ -203,16 +258,17 @@ impl VelocityPass {
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&raw));
     }
 
-    /// Records the pass into `motion` (the frame's depth buffer kept by the forward pass);
-    /// `previous` gives a mesh whose morph changed since the last frame its previous
-    /// positions.
+    /// Records the pass into `targets` from the frame's depth buffer kept by the forward
+    /// pass; `frame` is the view's frame bind group; `ocean` draws the sea's own motion (when it moves); `previous` gives a mesh
+    /// whose morph changed since the last frame its previous positions.
     #[allow(clippy::too_many_arguments)]
     pub fn record<'a>(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        depth: &wgpu::TextureView,
-        motion: &wgpu::TextureView,
+        (frame, depth): (&wgpu::BindGroup, &wgpu::TextureView),
+        targets: VelocityTargets<'_>,
+        ocean: Option<&OceanPass>,
         meshes: &Slots<MeshKind, GpuMesh>,
         previous: &dyn Fn(MeshHandle) -> Option<&'a wgpu::Buffer>,
         moving: &[(MeshHandle, MovingRaw)],
@@ -229,24 +285,41 @@ impl VelocityPass {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(depth),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(targets.sun.1),
+                },
             ],
         });
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("motion vectors"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: motion,
+        let attachment = |view| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                     store: wgpu::StoreOp::Store,
                 },
-            })],
+            })
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("motion vectors"),
+            color_attachments: &[
+                attachment(targets.motion),
+                attachment(targets.mask),
+                attachment(targets.sun.0),
+            ],
             ..Default::default()
         });
-        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_bind_group(0, frame, &[]);
+        pass.set_bind_group(1, &bind_group, &[]);
         pass.set_pipeline(&self.camera);
         pass.draw(0..3, 0..1);
+        if let Some(ocean) = ocean {
+            ocean.draw_motion(device, &mut pass, &self.uniforms, depth);
+            // The sea's pipeline has a group 1 of its own: ours again.
+            pass.set_bind_group(1, &bind_group, &[]);
+        }
         if moving.is_empty() {
             return;
         }
@@ -271,7 +344,7 @@ impl VelocityPass {
                         }],
                     });
                     pass.set_pipeline(pipeline);
-                    pass.set_bind_group(1, &group, &[]);
+                    pass.set_bind_group(2, &group, &[]);
                 } else {
                     pass.set_pipeline(&self.object);
                 }

@@ -204,6 +204,16 @@ pub enum KeyOp {
     /// `Captains_bed_view` and the station views; no set binds a key to them, the remapping
     /// page can), as a click on the room's object that carries the command does.
     Camera(i32),
+    /// One zoom step of the active camera in (+1) or out (−1) (the data's `Cam_zoom_in` /
+    /// `Cam_zoom_out`; OAE Ctrl+= / Ctrl+-): its zoom levels from the camera library.
+    Zoom(i8),
+    /// Turn the view to look along the boat's heading (the data's `View_to_heading`, `-`).
+    ViewToHeading,
+    /// The navigator back on the plotted course (the data's `Return_to_course`).
+    ReturnToCourse,
+    /// An officer's order as his menu gives it (the officer, the menu entry's layout name):
+    /// the data's commands for orders the menus have (`Send_contact_report`, ...).
+    Officer(opensh_ui::hud::Officer, &'static str),
 }
 
 /// A turn of the sound station's controls ([`KeyOp::Hydrophone`]).
@@ -230,6 +240,7 @@ const OWN_COMMANDS: [(&str, SupplyReport, K); 3] = [
 /// The game operation of a command.
 fn op(name: &str) -> Option<KeyOp> {
     use crate::sonar_watch::SonarOrder;
+    use opensh_ui::hud::Officer;
     if let Some((_, r, _)) = OWN_COMMANDS.iter().find(|(n, _, _)| *n == name) {
         return Some(KeyOp::Report(*r));
     }
@@ -252,6 +263,22 @@ fn op(name: &str) -> Option<KeyOp> {
         "toggle_minimum_compression" => KeyOp::MinimumCompression,
         "raise_pennants" => KeyOp::Pennants,
         "radar_toggle_range" => KeyOp::RadarRange,
+        "cam_zoom_in" => KeyOp::Zoom(1),
+        "cam_zoom_out" => KeyOp::Zoom(-1),
+        "view_to_heading" => KeyOp::ViewToHeading,
+        // The weapons officer's own target and solution, as his menu's entries.
+        "wp_target_nearest_merchant"
+        | "wp_target_nearest_warship"
+        | "wp_target_nearest_ship"
+        | "wp_target_recommended" => KeyOp::OfficerSolution,
+        "send_contact_report" => KeyOp::Officer(Officer::Radio, "Send contact report"),
+        "send_patrol_report" => KeyOp::Officer(Officer::Radio, "Send patrol report"),
+        // The watch officer's targets, as his menu's entries.
+        "wa_target_nearest_merchant" => KeyOp::Officer(Officer::Watch, "Target nearest merchant"),
+        "wa_target_nearest_warship" => KeyOp::Officer(Officer::Watch, "Target nearest warship"),
+        "wa_target_nearest_ship" => KeyOp::Officer(Officer::Watch, "Target nearest ship"),
+        "wa_target_recommended" => KeyOp::Officer(Officer::Watch, "Target recommended"),
+        "return_to_course" => KeyOp::ReturnToCourse,
         "sonar_rotate_left" => {
             KeyOp::Hydrophone(HydrophoneTurn::Bearing(-crate::hydrophone::TURN_STEP_DEG))
         }
@@ -301,6 +328,17 @@ fn canonical(name: &str) -> Option<Chord> {
         "camera_on_next_unit" => (K::Period, false, false),
         "close_event_cam" => (K::Slash, false, false),
         "cam_zoom_cycle" => (K::Tab, false, false),
+        // Commands with no key in any set that do what a stock key does (the remapping
+        // page binds them).
+        "maintain_current_depth" => (K::KeyA, false, false),
+        "navigation_map" => (K::F5, false, false),
+        "attack_map" => (K::F6, false, false),
+        "captain_log" => (K::KeyK, false, false),
+        "radio_messages" => (K::KeyM, false, false),
+        "free_camera" => (K::F12, false, false),
+        "open_torpedo_tube" => (K::KeyQ, false, false),
+        "close_torpedo_tube" => (K::KeyW, false, false),
+        "wp_fire_torpedo" => (K::Enter, false, false),
         "rise_periscope" => (K::PageUp, false, false),
         "lower_periscope" => (K::PageDown, false, false),
         "rise_whole_periscope" => (K::PageUp, false, true),
@@ -347,6 +385,7 @@ fn canonical(name: &str) -> Option<Chord> {
 /// Pack commands with no handler key: the orders they give.
 fn orders(name: &str) -> Option<Vec<Action>> {
     use crate::guns_ui::GunAction as G;
+    use crate::tdc_panel::AttackAction;
     use opensh_sim::fittings::Fitting;
     use opensh_sim::guns::{FireMode, GunStation::Deck, GunStation::Flak};
     use opensh_sim::sensors::periscope::Scope;
@@ -373,6 +412,37 @@ fn orders(name: &str) -> Option<Vec<Action>> {
             step: -1.0,
         }],
         "toggle_tdc_autoupdate" => vec![Action::TdcAutoUpdate(None)],
+        // Stock's `;` (a crew order, string 1033 "Snorkel depth"): the snorkel raised,
+        // the boat to its depth (`Command::Snorkel`).
+        "snorkel_depth" => vec![Action::Snorkel(Some(true))],
+        // Stock's `+` (the main block's `=` key).
+        "heading_to_view" => vec![Action::CourseToView],
+        // Commands with no key in any set (the remapping page binds them).
+        "rig_for_silent_running" => vec![Action::SilentRunning(Some(true))],
+        "secure_from_silent_running" => vec![Action::SilentRunning(Some(false))],
+        "stop_periscope" => vec![Action::PeriscopeStop(Scope::Attack)],
+        "stop_obs_periscope" => vec![Action::PeriscopeStop(Scope::Observation)],
+        "activate_radar" => vec![Action::Radar(Some(true))],
+        "deactivate_radar" => vec![Action::Radar(Some(false))],
+        "man_the_deck_gun" => gun(vec![G::Man(Deck, Some(true))]),
+        "man_the_flak_gun" => gun(vec![G::Man(Flak, Some(true))]),
+        "man_the_deck_and_flak_guns" => {
+            gun(vec![G::Man(Deck, Some(true)), G::Man(Flak, Some(true))])
+        }
+        "knuckle_port" | "double_knuckle_port" => {
+            vec![Action::Rudder(-opensh_sim::orders::HARD_RUDDER_DEG)]
+        }
+        "knuckle_starboard" | "double_knuckle_starboard" => {
+            vec![Action::Rudder(opensh_sim::orders::HARD_RUDDER_DEG)]
+        }
+        "lock_target" => vec![Action::Attack(AttackAction::Lock)],
+        "unlock_target" => vec![Action::Attack(AttackAction::Unlock)],
+        "select_tube_1" => vec![Action::Attack(AttackAction::Tube(0))],
+        "select_tube_2" => vec![Action::Attack(AttackAction::Tube(1))],
+        "select_tube_3" => vec![Action::Attack(AttackAction::Tube(2))],
+        "select_tube_4" => vec![Action::Attack(AttackAction::Tube(3))],
+        "select_tube_5" => vec![Action::Attack(AttackAction::Tube(4))],
+        "select_tube_6" => vec![Action::Attack(AttackAction::Tube(5))],
         // The radio room's radar and sonar switches (no set binds a key to them).
         "radar_toggle_on_off" => vec![Action::Radar(None)],
         "radar_toggle_sweep_focus" => vec![Action::RadarFocusToggle],

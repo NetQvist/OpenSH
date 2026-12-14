@@ -3,6 +3,18 @@
 use crate::state::UnitId;
 pub use crate::tdc::TdcCommand;
 
+/// A radio report the boat sends (the graphs' `Send_contact_report`, `Send_patrol_report`,
+/// `Report_weather`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RadioReport {
+    /// A contact report.
+    Contact,
+    /// A patrol (status) report.
+    Patrol,
+    /// A weather report.
+    Weather,
+}
+
 /// Engine telegraph positions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum EngineOrder {
@@ -105,6 +117,9 @@ pub enum Command {
         /// Raise, open, muster (else lower, close, send below).
         up: bool,
     },
+    /// The radio man sends a report to headquarters (the game sends it; here it only moves
+    /// the fittings whose graphs react to it: OAE's aerial, `fittings`).
+    Report(RadioReport),
     /// A debug order from the game's debug panel: weather held, clock moved (`debug`).
     /// Addressed to the player's boat; acts on the whole scenario.
     Debug(crate::debug::DebugCommand),
