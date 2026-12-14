@@ -83,6 +83,8 @@ impl Renderer {
         let Some(view) = view else {
             if let Some(old) = self.secondary.take() {
                 self.ui.remove_texture(old.handle);
+                self.reflection
+                    .release(crate::pass::reflection::ReflectionSlot::Secondary);
             }
             return Ok(None);
         };

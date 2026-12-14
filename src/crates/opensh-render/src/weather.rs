@@ -423,6 +423,10 @@ pub struct NightSky {
     /// Apparent radius of the moon's disc (rad). Art direction like the sun's: the real
     /// moon is 0.0045 rad (0.26°); [`DEFAULT_MOON_RADIUS_DEG`] draws it twice as large.
     pub moon_angular_radius: f32,
+    /// Multiple of the moon's light on the scene (not its disc): 1 normally; a data set's
+    /// moon light multiplier under the sky's cover (`opensh_sim::sensors::factors::
+    /// NightLook::moon_light`, OAE).
+    pub moon_light_scale: f32,
 }
 
 /// Default apparent moon radius in degrees (twice the real moon, like the sun's disc).
@@ -436,6 +440,7 @@ impl NightSky {
             moon_direction: moon_direction.try_normalize().unwrap_or(Vec3::NEG_Y),
             celestial_to_world: celestial_rotation(latitude_deg, lst_deg),
             moon_angular_radius: DEFAULT_MOON_RADIUS_DEG.to_radians(),
+            moon_light_scale: 1.0,
         }
     }
 }
@@ -516,19 +521,21 @@ const TWILIGHT_END_DEG: (f32, f32) = (-12.5, -10.0);
 /// the sea, not the ambient or the water body), at most ([`twilight_sky_gain`]). *Our fit*:
 /// at 21:00 (sun 6.9° down) the original's sky is a bright blue-grey (86, 108, 120) over a
 /// dark near sea (36, 47, 54), its far sea reflecting that sky (76, 82, 89); our glow lit
-/// sky and sea alike.
-const TWILIGHT_SKY_GAIN: f32 = 4.0;
+/// sky and sea alike. The sea's reflection takes more of it (`ocean.wgsl`,
+/// `TWILIGHT_REFLECTION_*`); 4 before the far sea was fitted, raised to keep the sky's
+/// brightness as the brighter sea lowered the exposure.
+const TWILIGHT_SKY_GAIN: f32 = 5.0;
 
 /// The sky's gain on the twilight glow ([`TWILIGHT_SKY_GAIN`]) for a sun at `sun_y` (sine of
-/// its elevation): 1 down to 3° below the horizon, the full gain from 6.5° to 8°, back to 1
-/// by 10° (the original's 04:00 and 03:00 skies need none).
+/// its elevation): 1 down to 3° below the horizon, the full gain from 6.5° to 7.7°, back to
+/// 1 by 10° (the original's 04:00 and 03:00 skies need none).
 pub fn twilight_sky_gain(sun_y: f32) -> f32 {
     let e = sun_y.clamp(-1.0, 1.0).asin().to_degrees();
     let smooth = |a: f32, b: f32, x: f32| {
         let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     };
-    let bump = (1.0 - smooth(-6.5, -3.0, e)) * smooth(-10.0, -8.0, e);
+    let bump = (1.0 - smooth(-6.5, -3.0, e)) * smooth(-10.0, -7.7, e);
     1.0 + (TWILIGHT_SKY_GAIN - 1.0) * bump
 }
 
@@ -903,10 +910,11 @@ pub fn fill_hue(ambient_srgb: Vec3) -> Option<Vec3> {
 
 /// The direct sun `sun_color` (linear) along `to_sun` with the hue of the data's sunlight
 /// colour `sun_srgb` (the tables' `SunLightColor`, warm orange at 2°: stock Atlantic 221,
-/// 171, 130) blended in as the sun sinks below 12° ([`SUN_HUE`] of it, full from 4°): the
-/// atmosphere model's low sun is a deep red that turned the original's warm cream and
-/// brown hulls at sunrise and sunset (observed by an agent playing the original stock
-/// game, `notes/observed/presentation/daylight.md`: 117, 97, 78 lit at 05:00, 35, 24, 16 at
+/// 171, 130; a cool white at 15°) blended in as the sun sinks below [`SUN_HUE_FROM_DEG`]
+/// ([`SUN_HUE`] of it, full from [`SUN_HUE_FULL_DEG`]): the atmosphere model's low sun is a
+/// deep red that turned the original's warm cream and brown hulls at sunrise and sunset
+/// (observed by an agent playing the original stock game,
+/// `notes/observed/presentation/daylight.md`: 117, 97, 78 lit at 05:00, 35, 24, 16 at
 /// 20:00) bright orange-red. Same luminance; unchanged for a black colour.
 pub fn low_sun_hue(sun_color: Vec3, to_sun: Vec3, sun_srgb: Vec3) -> Vec3 {
     let e = to_sun
@@ -915,7 +923,7 @@ pub fn low_sun_hue(sun_color: Vec3, to_sun: Vec3, sun_srgb: Vec3) -> Vec3 {
         .clamp(-1.0, 1.0)
         .asin()
         .to_degrees();
-    let t = ((12.0 - e) / 8.0).clamp(0.0, 1.0);
+    let t = ((SUN_HUE_FROM_DEG - e) / (SUN_HUE_FROM_DEG - SUN_HUE_FULL_DEG)).clamp(0.0, 1.0);
     let w = SUN_HUE * t * t * (3.0 - 2.0 * t);
     let l = luma(sun_color);
     if w <= 0.0 || l <= 0.0 {
@@ -927,8 +935,19 @@ pub fn low_sun_hue(sun_color: Vec3, to_sun: Vec3, sun_srgb: Vec3) -> Vec3 {
     (sun_color / l).lerp(hue, w) * l
 }
 
-/// Share of the sunlight colour's hue a low sun takes ([`low_sun_hue`]). *Our fit*.
-const SUN_HUE: f32 = 0.7;
+/// Share of the sunlight colour's hue a low sun takes ([`low_sun_hue`]): all of it. *Our
+/// fit* to the daylight comparison (the sources above): with 0.7 from 12° the lit hulls at
+/// 05:00, 19:00 and 20:00 stayed warmer than the original's (148, 119, 89 against 117, 97,
+/// 78 at 05:00; 44, 23, 16 against 35, 24, 16 at 20:00).
+const SUN_HUE: f32 = 1.0;
+
+/// Sun elevation (degrees) below which a low sun starts to take the sunlight colour's hue
+/// ([`low_sun_hue`]). *Our fit* (above); the clear day from 07:00 on is above it.
+const SUN_HUE_FROM_DEG: f32 = 20.0;
+
+/// Sun elevation (degrees) from which a low sun takes [`SUN_HUE`] of the sunlight colour's
+/// hue ([`low_sun_hue`]).
+const SUN_HUE_FULL_DEG: f32 = 4.0;
 
 /// A colour's hue (sRGB in, linear out, luminance 1); `None` for black.
 fn unit_hue(srgb: Vec3) -> Option<Vec3> {
@@ -964,22 +983,24 @@ fn srgb_channel_to_linear(c: f32) -> f32 {
 }
 
 /// The least ambient multiplier of the fill light, per unit of [`Lighting::ambient_fill`]:
-/// with a share of 0.5 the ambient on objects is at least doubled, also under a full deck
-/// and at night, where the sun gives no fill (tuned on the daylight comparison with the
-/// original, `notes/observed/presentation/daylight.md`: the overcast hull about twice our
-/// physical ambient, the night hull just readable above black).
-const FILL_FLOOR: f32 = 2.0;
+/// with the game's share of 0.5 the ambient on objects is at least 1.7 times the physical,
+/// also under a full deck and at night, where the sun gives no fill (tuned on the daylight
+/// comparison with the original, `notes/observed/presentation/daylight.md`: the overcast
+/// hull about twice our physical ambient, the night hull just readable above black). The
+/// floors below were fitted at a share of 0.35 and scaled by 0.7 when the share became 0.5,
+/// so they stayed what they were.
+const FILL_FLOOR: f32 = 1.4;
 
 /// The fill floor's growth as the sun goes down (per unit of [`Lighting::ambient_fill`],
 /// full with the sun 12° below the horizon): the original's night hull stays readable
 /// against the sea (sRGB about 5, 8, 11 on a 7, 13, 17 sea), where our moonless sky light
 /// alone leaves it black.
-const NIGHT_FILL_FLOOR: f32 = 8.0;
+const NIGHT_FILL_FLOOR: f32 = 5.6;
 
 /// The fill floor's growth with the cloud cover (per unit of [`Lighting::ambient_fill`], full
 /// under a full deck). *Our fit*: the original's overcast hull is nearly as bright as its sky
 /// (74–82 under 84, 97, 107 at noon; `notes/observed/presentation/daylight.md`).
-const OVERCAST_FILL_FLOOR: f32 = 3.0;
+const OVERCAST_FILL_FLOOR: f32 = 2.1;
 
 /// The fill's least ambient on a vertical surface relative to the horizon sky's light
 /// (π × its radiance), per unit of [`Lighting::ambient_fill`]. *Our fit* to the daylight
@@ -988,7 +1009,7 @@ const OVERCAST_FILL_FLOOR: f32 = 3.0;
 /// of the sky's linear brightness at 03:00 and 04:00, brown-lit at dawn), where our
 /// physical ambient fell far faster than the sky at the horizon and hulls went black from
 /// 19:00 to 05:00. The water body follows the horizon the same way (`ocean::body_scale`).
-const HORIZON_FILL: f32 = 0.75;
+const HORIZON_FILL: f32 = 0.525;
 
 /// The frame's ambient multiplier on outdoor objects for the fill share `share`
 /// ([`Lighting::ambient_fill`]): the hemisphere ambient on a vertical surface,
@@ -1035,7 +1056,7 @@ pub fn object_fill(
 /// (31, 22, 15) as bright as a third of the sea's light, where ours was near black; at
 /// 21:00 (6.9° below) and 20:00 (1° above) ours already matched (observed by an agent
 /// playing the original stock game, `notes/observed/presentation/daylight.md`).
-const DAWN_FILL_FLOOR: f32 = 8.0;
+const DAWN_FILL_FLOOR: f32 = 5.6;
 
 /// How close the sun's height `sun_y` (sine of its elevation) is to the band just below the
 /// horizon where hulls take the dawn fill ([`DAWN_FILL_FLOOR`]): 1 from 3° to 1° below, 0
@@ -1173,7 +1194,7 @@ fn prepare(
     if let Some(n) = night {
         moon_dir = n.moon_direction.try_normalize().unwrap_or(Vec3::NEG_Y);
         let phase = moon_phase_brightness(moon_phase_angle_deg(sun, moon_dir));
-        moon_top = MOON_TINT * (sun_top * MOON_LIGHT_RATIO * phase);
+        moon_top = MOON_TINT * (sun_top * MOON_LIGHT_RATIO * phase * n.moon_light_scale.max(0.0));
         let unit = SkyDesc {
             sun_illuminance: Vec3::ONE,
             ..sky_desc
@@ -1637,6 +1658,26 @@ mod tests {
     }
 
     #[test]
+    fn the_moon_light_scale_scales_the_moonlight_only() {
+        let sun = sun_direction(0.0, -30.0);
+        let l = Lighting::daylight(sun, SkyDesc::default());
+        let full_moon = NightSky::new(sun_direction(180.0, 40.0), 50.0, 0.0);
+        let mut s = WeatherState {
+            night: Some(full_moon),
+            ..Default::default()
+        };
+        let (_, one) = s.prepare(&l);
+        s.night = Some(NightSky {
+            moon_light_scale: 3.2,
+            ..full_moon
+        });
+        let (_, more) = s.prepare(&l);
+        assert!((more.moon_light[0] / one.moon_light[0] - 3.2).abs() < 1e-3);
+        // The disc keeps its radiance.
+        assert_eq!(more.moon_light[3], one.moon_light[3]);
+    }
+
+    #[test]
     fn moonlight_brightens_the_night() {
         let sun = sun_direction(0.0, -30.0);
         let l = Lighting::daylight(sun, SkyDesc::default());
@@ -1784,6 +1825,9 @@ mod tests {
         assert_eq!(twilight_sky_gain(deg(-2.4)), 1.0);
         assert!((twilight_sky_gain(deg(-7.0)) - TWILIGHT_SKY_GAIN).abs() < 1e-4);
         assert!(twilight_sky_gain(deg(-9.5)) < 2.0);
+        // 03:00 (9.5° below) keeps the gain it had with the full gain 4 (about 1.47).
+        assert!((twilight_sky_gain(deg(-9.5)) - 1.47).abs() < 0.03);
+        assert!((twilight_sky_gain(deg(-7.7)) - TWILIGHT_SKY_GAIN).abs() < 1e-4);
         assert_eq!(twilight_sky_gain(deg(-11.0)), 1.0);
         // The dawn fill only just below the horizon.
         assert!(dawn_share(deg(-2.4)) > 0.99);
@@ -1809,6 +1853,17 @@ mod tests {
         assert!((luma(low) - luma(red)).abs() < 1e-4);
         assert!(low.x / low.z < red.x / red.z, "{low}");
         assert_eq!(low_sun_hue(red, Vec3::new(0.0, deg(30.0), 1.0), sun), red);
+        // All of the table's hue from 4° down, part of it at 12°, none from 20° up.
+        let hue = unit_hue(sun).unwrap();
+        assert!((low / luma(low) - hue).abs().max_element() < 1e-4, "{low}");
+        let mid = low_sun_hue(red, Vec3::new(0.0, deg(12.0), 1.0), sun);
+        assert!(
+            mid.x / mid.z < red.x / red.z && mid.x / mid.z > hue.x / hue.z,
+            "{mid}"
+        );
+        let up = |e: f32| Vec3::new(0.0, e.to_radians().sin(), e.to_radians().cos());
+        assert_eq!(low_sun_hue(red, up(20.5), sun), red);
+        assert_ne!(low_sun_hue(red, up(19.0), sun), red);
         assert_eq!(
             low_sun_hue(red, Vec3::new(0.0, deg(2.0), 1.0), Vec3::ZERO),
             red

@@ -99,8 +99,8 @@ impl ForwardPass {
     }
 
     /// Records the pass: `clear` is the background colour (ignored by the sky); `terrain`
-    /// and then `ocean` (prepared for this frame) are drawn after opaque and masked
-    /// geometry; `keep_depth`
+    /// and then `ocean` (prepared for this frame, with the view's reflection picture) are
+    /// drawn after opaque and masked geometry; `keep_depth`
     /// stores the depth buffer for a later pass (the effects' soft particles).
     #[allow(clippy::too_many_arguments)]
     pub fn record(
@@ -110,7 +110,7 @@ impl ForwardPass {
         clear: Vec3,
         sky: bool,
         terrain: Option<&TerrainPass>,
-        ocean: Option<&OceanPass>,
+        ocean: Option<(&OceanPass, &wgpu::BindGroup)>,
         keep_depth: bool,
         stats: &mut FrameStats,
     ) {
@@ -167,8 +167,8 @@ impl ForwardPass {
             if let Some(terrain) = terrain {
                 terrain.draw(pass, stats);
             }
-            if let Some(ocean) = ocean {
-                ocean.draw(pass, stats);
+            if let Some((ocean, reflection)) = ocean {
+                ocean.draw(pass, reflection, stats);
             }
             if sky {
                 pass.set_pipeline(&self.sky);

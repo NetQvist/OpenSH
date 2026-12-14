@@ -36,6 +36,10 @@ pub enum Target {
     /// Opens or closes this tube's outer door (`Toggle_open_close_torpedo_tube`, the tube
     /// its `Param`; tooltip 1845 "OPEN/CLOSE TUBE").
     TubeDoor(u8),
+    /// A part of the sound station the player turns by dragging it (a `.sim` dial with a
+    /// command: the bearing dial `Rotate hydrophone`, its hand wheel `Sonar_rotate`, the
+    /// knob `Change_hydrophone_volume`; `crate::hydrophone`). A click alone does nothing.
+    Hydrophone(crate::hydrophone::Grip),
 }
 
 /// What the mouse is over: what a click does (`None`: an object with a tooltip only, a
@@ -60,11 +64,13 @@ pub const CAMERA_CAPTAINS_BED: i32 = 24;
 /// and the captain's bunk): a click to one is the radio room's station.
 pub const RADIO_ROOM_CAMERAS: [i32; 4] = [8, 22, 23, CAMERA_CAPTAINS_BED];
 
-/// The commands clicks lead to but OpenSH does not do, with the reason (the real-data test
-/// allows exactly these): the hydrophone's turning buttons (stock `Sonar_rotate_left` /
-/// `_right`, GWX's `Sonar_rotate`): OpenSH has no hydrophone the player turns (the sound
-/// man listens all round, `crate::sonar_watch`; there is no listening bearing to turn).
-pub const NOT_DONE: [&str; 3] = ["sonar_rotate_left", "sonar_rotate_right", "sonar_rotate"];
+/// The tooltips of the sound station's grips (*ours*: the dials carry none): "HYDROPHONE"
+/// on the dial and its wheel (1839, the type 2 room's turning buttons' tooltip), "AMBIENT
+/// VOLUME" on the knob (1843).
+const GRIP_TOOLTIPS: [(crate::hydrophone::Grip, u32); 2] = [
+    (crate::hydrophone::Grip::Bearing, 1839),
+    (crate::hydrophone::Grip::Volume, 1843),
+];
 
 /// What a clickable object leads to: a tube switch its tube's door (the tube its `Param`),
 /// else what its command leads to ([`target_of_command`]).
@@ -101,7 +107,7 @@ pub fn eye_point_of_command(command: &str) -> Option<i32> {
 /// alike; the tooltip text of the same object, `Menu/en_menu.txt`, names the same place:
 /// `notes/formats/cam.md`, "Rooms"), else the command as its key gives it if the key table
 /// implements it (`crate::keymap::command_resolved`). The tube switches need their `Param`
-/// ([`target_of`]); the commands of [`NOT_DONE`] and the tooltip-only objects give `None`.
+/// ([`target_of`]); the tooltip-only objects give `None`.
 pub fn target_of_command(command: &str) -> Option<Target> {
     use Target::{Camera, Officer as O, Station as S};
     let name = command.trim().to_ascii_lowercase();
@@ -196,9 +202,35 @@ pub fn room_click(c: &Clickable) -> Option<RoomClick> {
     })
 }
 
-/// The room's clickable objects that lead somewhere or have a tooltip.
+/// The room's clickable objects that lead somewhere or have a tooltip, then the sound
+/// station's grips ([`dial_grips`]).
 pub fn room_clicks(room: &Interior) -> Vec<RoomClick> {
-    room.clickables.iter().filter_map(room_click).collect()
+    let mut clicks: Vec<RoomClick> = room.clickables.iter().filter_map(room_click).collect();
+    clicks.extend(dial_grips(room));
+    clicks
+}
+
+/// The room's dials the player turns at the sound station (a `.sim` dial with a hydrophone
+/// command and geometry), active at the hydrophone's eye point.
+pub fn dial_grips(room: &Interior) -> Vec<RoomClick> {
+    use crate::hydrophone::{CAMERA_HYDROPHONE, Grip};
+    room.dials
+        .iter()
+        .filter_map(|d| {
+            let grip = Grip::of_command(&d.command)?;
+            let (min, max) = d.bounds?;
+            Some(RoomClick {
+                target: Some(Target::Hydrophone(grip)),
+                tooltip: GRIP_TOOLTIPS
+                    .iter()
+                    .find(|(g, _)| *g == grip)
+                    .map_or(0, |t| t.1),
+                bounds: Aabb::new(min, max),
+                cameras: vec![CAMERA_HYDROPHONE],
+                figure: false,
+            })
+        })
+        .collect()
 }
 
 /// The nearest object with a target active at `eye_camera` (`None`: the free camera) under
@@ -320,8 +352,9 @@ mod tests {
         assert_eq!(target_of(&tube), Some(Target::TubeDoor(4)));
         tube.param = -1;
         assert_eq!(target_of(&tube), None);
-        for c in NOT_DONE {
-            assert_eq!(target_of_command(c), None, "{c}");
+        // The sound station's turning buttons turn its dial (`crate::hydrophone`).
+        for c in ["Sonar_rotate_left", "Sonar_rotate_right", "Sonar_rotate"] {
+            assert!(target_of_command(c).is_some(), "{c}");
         }
         assert_eq!(target_of_command(""), None);
     }

@@ -116,6 +116,9 @@ modelled needle and matches it.
 | 43, 44 | engine telegraphs port, starboard (11 steps, 45°–345°) | 0–10 |
 | 45, 46 | echo sounder coarse, fine | 0–1000, 0–100 |
 | 48–52 | torpedo tube switches 1–5 | 0–1 |
+| 47 | hydrophone bearing (the radio rooms; type 2's command room, and in GWX also types 7 and 9's): one with `Command` `Rotate hydrophone`, `CmdOnDrag`, 0..360 → 0..360 (the hand wheel); one without command, `DispVal` 0..3600, `RealVal` 0..360 (a fine scale, ten turns a circle) | 0–360 |
+| 54–61 | radar dials (radio rooms) | various |
+| 62 | radio-room dials by command: `Sonar_rotate` −180..180, `Change_hydrophone_volume` `DispVal` −150..150 over `RealVal` −1..1, `Radar_rotate` | various |
 
 `TextureChanger` on `GL_*` glass shifts the texture by 0.5 (a cracked-glass atlas; damage,
 Likely). Not used yet.

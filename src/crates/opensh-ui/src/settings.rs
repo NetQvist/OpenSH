@@ -267,6 +267,25 @@ pub fn ui_filter_from_key(word: &str) -> Option<UiFilter> {
         .find(|f| ui_filter_key(*f).eq_ignore_ascii_case(word))
 }
 
+/// Reflections of hulls and the coast in the sea (`documentation/rendering/reflections.md`).
+pub use opensh_render::Reflections;
+
+/// The settings file's word for a reflection quality (`Off`, `Low`, `High`).
+pub fn reflections_key(r: Reflections) -> &'static str {
+    match r {
+        Reflections::Off => "Off",
+        Reflections::Low => "Low",
+        Reflections::High => "High",
+    }
+}
+
+/// The reflection quality for a settings file word (any case).
+pub fn reflections_from_key(word: &str) -> Option<Reflections> {
+    [Reflections::Off, Reflections::Low, Reflections::High]
+        .into_iter()
+        .find(|r| reflections_key(*r).eq_ignore_ascii_case(word.trim()))
+}
+
 /// OpenSH's own graphics options (ours: graphics settings do not follow the original's;
 /// the assets always load at full quality, so there is no texture option). Saved in
 /// `[Video]` beside the original page's switches; full screen and vertical sync are the
@@ -303,6 +322,8 @@ pub struct GraphicsOptions {
     pub crisp_text: bool,
     /// Surface detail: relief from the models' textures close up.
     pub surface_detail: bool,
+    /// Reflections of hulls, buildings and the coast in the sea.
+    pub reflections: Reflections,
 }
 
 impl Default for GraphicsOptions {
@@ -324,6 +345,9 @@ impl Default for GraphicsOptions {
             ui_filter: UiFilter::Edges,
             crisp_text: true,
             surface_detail: false,
+            // Full size: the pass costs a few hundredths of a millisecond on a current GPU
+            // (`documentation/rendering/reflections.md`, "Cost").
+            reflections: Reflections::High,
         }
     }
 }

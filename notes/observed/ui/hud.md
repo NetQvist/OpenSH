@@ -27,6 +27,10 @@ screen (19:25:28), which has no bottom strip. It has four parts:
   sans font: COMMAND ROOM, RADIO ROOM, NAVIGATION MAP, ATTACK PERISCOPE, ATTACK MAP,
   CREW/DAMAGE MANAGEMENT, ORDERS (note: the torpedo-computer screen is titled ATTACK MAP).
 - Semi-transparent dark box on 3D scenes; plain text over paper screens.
+- The box hugs its text: on the navigation map at 1024×768 (observed by an agent playing the
+  original stock game, `navmap/z3_start_125km.png`, measured 2026-12-14) "NAVIGATION MAP"
+  sits in a box from x 46 to about 170 (124 px; the menu layout's box item is 200 px wide),
+  the text from about 49 to 167, so about 3 px in on each side.
 - **Shown for a few seconds after each change of station**, then gone (re-checked
   2026-12-13 on the top-left corner of all 26 shots): command room 19:24:26 and :28 there,
   :31 gone; navigation map :53 there, :56 gone; attack periscope 19:25:00 there, :05 gone

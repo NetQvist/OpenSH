@@ -1,4 +1,4 @@
-//! Wakes on the sea: the CPU side (`documentation/rendering/effects.md`, "Effects", "Wakes").
+//! Wakes on the sea: the CPU side (`documentation/rendering/effects/wakes.md`, "Effects", "Wakes").
 //!
 //! Each wake becomes a small record for the ocean shader (`shaders/ocean.wgsl`,
 //! `sample_wakes`): the bow position and heading for the analytic parts (Kelvin waves, bow
@@ -98,7 +98,7 @@ impl Default for WakeUniforms {
 /// Seconds the white foam strip of a surface hull lasts. The data gives one time per class
 /// in its wake strips (`notes/formats/val.md`, `ShipWake.TotalWakeTime`: 30 s for a 67 m
 /// boat, 60 s for a 115 m destroyer, 120 s for a 190 m battleship); this power law runs
-/// through those three (`documentation/rendering/effects.md`, "Wakes").
+/// through those three (`documentation/rendering/effects/wakes.md`, "Wakes").
 pub(crate) fn strip_time(length: f32) -> f32 {
     (30.0 * (length.max(1.0) / 67.0).powf(1.3)).clamp(15.0, 180.0)
 }
@@ -427,7 +427,7 @@ fn hermite(p1: Vec2, m1: Vec2, p2: Vec2, m2: Vec2, t: f32) -> Vec2 {
 }
 
 /// The stern's track (`stern_trail`: newest first) as a smooth curve, resampled for the
-/// shader (`documentation/rendering/effects.md`, "Wakes", "Trail curve"):
+/// shader (`documentation/rendering/effects/wakes.md`, "Wakes", "Trail curve"):
 /// 1. a cubic Hermite spline through the track samples with Bessel tangents
 ///    ([`bessel_tangents`]), densified to about a metre;
 /// 2. where the path's curvature changes, the hull's after body swings across its own
@@ -844,7 +844,7 @@ fn half_breadth(w: &OwnedWake, x: f32) -> f32 {
         * (1.0 - 0.35 * smoothstep(0.85 * l, l, x))
 }
 
-/// The spray a surface hull throws up at its stem (`documentation/rendering/effects.md`,
+/// The spray a surface hull throws up at its stem (`documentation/rendering/effects/wakes.md`,
 /// "Wakes", "Hull wash"): drops thrown up and out at the stem rising with speed (`0.3` of
 /// `1.2 U²/2g`, at most half the beam) and the bow bursts when the stem meets a crest. The
 /// white water along the hull is the sea's own foam and the raised water of the hull map,

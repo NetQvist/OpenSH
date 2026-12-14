@@ -368,7 +368,7 @@ fn render_gpu(
                 gpu.set_over(&mut renderer, list, &ui.textures, width, height, Some(bg))?;
                 renderer.render_image(&frame, width, height)?;
                 if let Some(t) = renderer.gpu_times().filter(|_| i >= 4) {
-                    ui_ms.push(t.passes[6]);
+                    ui_ms.push(t.passes[7]);
                 }
             }
             renderer.set_gpu_timing(false);

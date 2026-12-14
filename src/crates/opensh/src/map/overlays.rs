@@ -6,7 +6,7 @@ use opensh_sim::{Snapshot, UnitKind};
 
 use super::contacts::{KnownContact, group};
 use super::draw::Canvas;
-use super::font::{chart_text, chart_text_height, chart_text_width};
+use super::font::{chart_text, chart_text_height, chart_text_turned, chart_text_width};
 use super::palette::{
     AIRCRAFT, ATTACK_OWN, ATTACK_TORPEDO, ATTACK_TRACK, CARD, COURSE, COURSE_DONE, DEAD, DEEP_TINT,
     DRAW, DRAW_TEXT, LABEL_BACK, MOVING, OWN, OWN_MARK, PAPER, PENDING, RADAR_BEAM, RADAR_BLIP,
@@ -410,8 +410,9 @@ impl MapState {
     /// The compass card round the waypoint being laid, as observed
     /// (`navmap/w1_plotting_course.png`): a translucent grey disc about 45 px across the
     /// radius with the eight points written turned about (S at the top, N at the bottom,
-    /// E left, W right, SE top left), a dash at each point, a ring of small dots inside
-    /// and a larger dot between each two points.
+    /// E left, W right, SE top left), each label turned along the ring (S and N upright,
+    /// E and W on their sides, the others at 45°; [`card_label_angle`]), a dash at each
+    /// point, a ring of small dots inside and a larger dot between each two points.
     pub(super) fn compass_card(&self, c: &mut Canvas, s: DVec2, ts: f64) {
         let k = ts.max(1.0);
         let r = 45.0 * k;
@@ -428,15 +429,14 @@ impl MapState {
             .enumerate()
         {
             let d = dir(i as f64 * 45.0);
-            let w = chart_text_width(font, text, ts);
-            let h = chart_text_height(font, ts);
-            chart_text(
+            chart_text_turned(
                 c,
                 font,
-                s + d * 37.5 * k - DVec2::new(w, h) * 0.5,
+                s + d * 37.5 * k,
                 text,
                 ink,
                 ts,
+                card_label_angle(d),
             );
             let (inner, outer) = if i % 2 == 0 {
                 (21.0, 30.0)
@@ -668,5 +668,22 @@ impl MapState {
                 c.dashed_line(start, start + fwd_s * p.size.length(), 1.5, 10.0, 6.0, OWN);
             }
         }
+    }
+}
+
+/// The turn (radians clockwise) of a compass-card label at screen direction `d` from the
+/// card's centre (y down): along the ring, never upside down: the label's top outward on
+/// the upper half and at the sides (E turned a quarter left, W a quarter right), inward
+/// on the lower half (N upright; observed, `navmap/w1_plotting_course.png`).
+pub(super) fn card_label_angle(d: DVec2) -> f64 {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    // Clockwise from the screen's up, in (−π, π].
+    let theta = d.x.atan2(-d.y);
+    if theta > FRAC_PI_2 + 1e-9 {
+        theta - PI
+    } else if theta < -FRAC_PI_2 - 1e-9 {
+        theta + PI
+    } else {
+        theta
     }
 }

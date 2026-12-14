@@ -15,7 +15,14 @@
 //! OpenSH's own commands (no set has a key for them): the chief engineer's supply reports
 //! `Report_fuel_level` (Ctrl+Shift+F), `Report_co2_level` (Ctrl+Shift+O) and
 //! `Report_compressed_air_level` (Ctrl+Shift+A), the questions of his report dials
-//! ([`OWN_COMMANDS`]); their default chords are free in all three sets' files.
+//! ([`OWN_COMMANDS`]); their default chords are free in all three sets' files; and
+//! `Toggle_minimum_compression`, the packs' time compression minimum.
+//!
+//! The packs' fixed keys (keys a pack's patched game handles outside its keyboard file):
+//! the data profile's `[KEYS] Fixed=Command:Key, ...` puts them in the table as the
+//! command's keys where the set's file gives the command none (OAE Shift+M
+//! `Request_New_grid` and Shift+N `Toggle_minimum_compression`, GWX Shift+N), so the
+//! controls page lists them and `keys.ini` moves them like any other.
 //!
 //! The file's language follows the settings' keyboard language (`[Languages] Keyboard`,
 //! whose default is the data's own `Main.cfg [SETTINGS] KeybLanguage`, else its
@@ -175,16 +182,37 @@ pub enum KeyOp {
     /// `Report_nearest_…`, `Repeat_last_report`; `crate::sonar_watch`).
     Sonar(crate::sonar_watch::SonarOrder),
     /// Ask headquarters for a new patrol grid (GWX's `Request_New_grid`, no key in its
-    /// file; OAE's fixed Shift+M does the same).
+    /// file; OAE's fixed Shift+M, the profile's `[KEYS] Fixed`).
     NewGrid,
+    /// Raise or lower the victory pennants in base (OpenSH's `Raise_pennants`: OAE's help
+    /// file's "Raise pennants (only works in base)", whose Shift+K the pack's keyboard file
+    /// gives the flak; the profile's `[KEYS] Fixed` puts it on Ctrl+Shift+K).
+    Pennants,
+    /// Toggle the player's time compression minimum (`Toggle_minimum_compression`, the
+    /// packs' fixed Shift+N; `simulation/attention.md`).
+    MinimumCompression,
     /// The radar page's next range scale, opening the page if closed (the data's
     /// `Radar_toggle_range`, the radio room's switch; Ctrl+R on the page).
     RadarRange,
+    /// The sound station's dial turned this many degrees clockwise (the type 2 room's
+    /// `Sonar_rotate_left` / `_right` buttons, GWX's `Sonar_rotate` object, the
+    /// `Rotate_hydrophone` command; `crate::hydrophone`), or its volume knob by this much
+    /// (`Change_hydrophone_volume`).
+    Hydrophone(HydrophoneTurn),
     /// Go to a fixed eye point of the boat's rooms by its library camera (the data's
     /// `Interior_aft_camera`, `Conning_tower_camera`, `Conning_tower_periscope`,
     /// `Captains_bed_view` and the station views; no set binds a key to them, the remapping
     /// page can), as a click on the room's object that carries the command does.
     Camera(i32),
+}
+
+/// A turn of the sound station's controls ([`KeyOp::Hydrophone`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HydrophoneTurn {
+    /// The dial, degrees clockwise.
+    Bearing(f64),
+    /// The volume knob, a share of its travel.
+    Volume(f32),
 }
 
 /// OpenSH's own commands: name, what they do and their default chord (Ctrl+Shift with a
@@ -221,7 +249,18 @@ fn op(name: &str) -> Option<KeyOp> {
         }
         "repeat_last_report" => KeyOp::Sonar(SonarOrder::Repeat),
         "request_new_grid" => KeyOp::NewGrid,
+        "toggle_minimum_compression" => KeyOp::MinimumCompression,
+        "raise_pennants" => KeyOp::Pennants,
         "radar_toggle_range" => KeyOp::RadarRange,
+        "sonar_rotate_left" => {
+            KeyOp::Hydrophone(HydrophoneTurn::Bearing(-crate::hydrophone::TURN_STEP_DEG))
+        }
+        "sonar_rotate_right" | "sonar_rotate" | "rotate_hydrophone" => {
+            KeyOp::Hydrophone(HydrophoneTurn::Bearing(crate::hydrophone::TURN_STEP_DEG))
+        }
+        "change_hydrophone_volume" => {
+            KeyOp::Hydrophone(HydrophoneTurn::Volume(crate::hydrophone::VOLUME_STEP))
+        }
         _ => return crate::room_pick::eye_point_of_command(name).map(KeyOp::Camera),
     })
 }
@@ -252,6 +291,8 @@ fn canonical(name: &str) -> Option<Chord> {
         "a01gun_camera" => (K::KeyT, false, false),
         "a02gun_camera" => (K::KeyG, false, false),
         "toggle_radio_messages" => (K::KeyM, false, false),
+        // The sound station (`crate::hydrophone`).
+        "toggle_hydrophone_view" => (K::KeyH, false, false),
         "toggle_captain_log" => (K::KeyK, false, false),
         "recognition_manual" => (K::KeyN, false, false),
         "weapons_mng" => (K::KeyI, false, false),
@@ -777,19 +818,44 @@ pub fn data_language(vfs: &opensh_vfs::Vfs) -> Option<&'static str> {
     opensh_ui::settings::LANGUAGE_CODES.get(index).copied()
 }
 
-/// The data profile's key aliases (`[KEYS] Aliases=PackCommand:Command, ...`): a pack's
-/// command that does what a command OpenSH implements does.
-pub fn aliases(profile: &opensh_app::profile::ProfileSettings) -> Vec<(String, String)> {
-    profile
-        .get_list("KEYS", "Aliases")
-        .map(|r| r.value)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|a| {
-            let (from, to) = a.split_once(':')?;
-            Some((from.trim().to_string(), to.trim().to_string()))
-        })
-        .collect()
+/// The data profile's pack keys ([`aliases`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PackKeys {
+    /// `[KEYS] Aliases=PackCommand:Command, ...`: a pack's command that does what a command
+    /// OpenSH implements does, `(pack command, command)`.
+    pub aliases: Vec<(String, String)>,
+    /// `[KEYS] Fixed=Command:Key, ...`: the pack's fixed keys, `(command, key)`; a command
+    /// may be listed more than once.
+    pub fixed: Vec<(String, Binding)>,
+}
+
+/// The data profile's key aliases and fixed keys (`[KEYS]`).
+pub fn aliases(profile: &opensh_app::profile::ProfileSettings) -> PackKeys {
+    let pairs = |key: &str| -> Vec<(String, String)> {
+        profile
+            .get_list("KEYS", key)
+            .map(|r| r.value)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|a| {
+                let (from, to) = a.split_once(':')?;
+                Some((from.trim().to_string(), to.trim().to_string()))
+            })
+            .collect()
+    };
+    PackKeys {
+        aliases: pairs("Aliases"),
+        fixed: pairs("Fixed")
+            .into_iter()
+            .filter_map(|(name, key)| {
+                let b = parse_binding(&key);
+                if b.is_none() {
+                    tracing::warn!("[KEYS] Fixed: unreadable key {key} for {name}");
+                }
+                Some((name, b?))
+            })
+            .collect(),
+    }
 }
 
 /// The path of the overrides file beside the settings file.
@@ -802,17 +868,32 @@ pub fn overrides_path(settings_file: Option<&Path>) -> Option<std::path::PathBuf
 impl KeyMap {
     /// The table of a command file's text and the override file's text (`None`: none).
     pub fn build(commands: &str, overrides: Option<&str>) -> Self {
-        Self::build_with(commands, &[], overrides)
+        Self::build_with(commands, &PackKeys::default(), overrides)
     }
 
-    /// [`Self::build`] with the data profile's aliases (`[KEYS] Aliases`: a pack's
-    /// command that does what another command does, `(pack command, command)`).
-    pub fn build_with(
-        commands: &str,
-        aliases: &[(String, String)],
-        overrides: Option<&str>,
-    ) -> Self {
+    /// [`Self::build`] with the data profile's pack keys ([`PackKeys`]: aliases, a pack's
+    /// command that does what another command does; fixed keys).
+    pub fn build_with(commands: &str, pack: &PackKeys, overrides: Option<&str>) -> Self {
+        let aliases = &pack.aliases;
         let mut table = parse_commands(commands);
+        // The pack's fixed keys, where the set's file gives the command none.
+        for (name, key) in &pack.fixed {
+            let lower = name.to_ascii_lowercase();
+            match table.iter_mut().position(|c| c.name == lower) {
+                Some(i) if table[i].keys.is_empty() => {
+                    if !table[i].keys.contains(key) {
+                        table[i].keys.push(*key);
+                    }
+                }
+                Some(_) => {}
+                None => table.push(Command {
+                    name: lower,
+                    display: name.clone(),
+                    text: None,
+                    keys: vec![*key],
+                }),
+            }
+        }
         // OpenSH's own commands on their default chords unless a file binds them.
         for (name, _, key) in OWN_COMMANDS {
             if !table.iter().any(|c| c.name == name) {
@@ -915,7 +996,7 @@ impl KeyMap {
     pub fn load(
         vfs: &opensh_vfs::Vfs,
         lang: &str,
-        aliases: &[(String, String)],
+        aliases: &PackKeys,
         settings_file: Option<&Path>,
     ) -> Self {
         let read = |l: &str| vfs.read(&format!("data/Cfg/Commands_{l}.cfg")).ok();
@@ -1168,8 +1249,34 @@ mod tests {
 
     #[test]
     fn pack_keys_merge_and_alias() {
-        let aliases = [("Watch_officer".to_string(), "Rise_UZO".to_string())];
-        let m = KeyMap::build_with(FREE, &aliases, None);
+        let pack = PackKeys {
+            aliases: vec![("Watch_officer".to_string(), "Rise_UZO".to_string())],
+            fixed: vec![
+                (
+                    "Toggle_minimum_compression".to_string(),
+                    parse_binding("Shift+N").unwrap(),
+                ),
+                (
+                    "Request_New_grid".to_string(),
+                    parse_binding("Shift+M").unwrap(),
+                ),
+            ],
+        };
+        let m = KeyMap::build_with(FREE, &pack, None);
+        // The pack's fixed keys.
+        assert_eq!(
+            m.resolve(K::KeyN, true, false, false),
+            Resolved::Op(KeyOp::MinimumCompression)
+        );
+        assert_eq!(
+            m.resolve(K::KeyM, true, false, false),
+            Resolved::Op(KeyOp::NewGrid)
+        );
+        assert!(
+            m.rows()
+                .iter()
+                .any(|r| r.command == "Toggle_minimum_compression")
+        );
         // R: the radar page and a sweep.
         assert_eq!(
             m.resolve(K::KeyR, false, false, false),
@@ -1247,6 +1354,15 @@ mod tests {
             Some(Resolved::Orders(vec![Action::SonarPing]))
         );
         assert!(implemented("radar_toggle_sweep_focus"));
-        assert!(!implemented("sonar_rotate_left"));
+        assert_eq!(
+            command_resolved("Sonar_rotate_left"),
+            Some(Resolved::Op(KeyOp::Hydrophone(HydrophoneTurn::Bearing(
+                -crate::hydrophone::TURN_STEP_DEG
+            ))))
+        );
+        assert_eq!(
+            command_resolved("Toggle_hydrophone_view"),
+            Some(Resolved::Key(chord(K::KeyH, false, false)))
+        );
     }
 }

@@ -80,8 +80,8 @@ pub(in crate::window) struct Shell {
     pub(in crate::window) pending_game: Option<opensh_save::SaveDoc>,
     /// The academy exam running and the museum's 3D view (`crate::modes`).
     pub(in crate::window) modes: crate::modes::Modes,
-    /// The data profile's key aliases (`crate::keymap::aliases`).
-    pub(in crate::window) key_aliases: Vec<(String, String)>,
+    /// The data profile's key aliases and fixed keys (`crate::keymap::aliases`).
+    pub(in crate::window) key_aliases: crate::keymap::PackKeys,
     /// Shift and Ctrl held (the controls page's key capture).
     pub(in crate::window) modifiers: (bool, bool),
     /// The frame cap's shortest time between frames (`None`: no cap; `display.rs`).

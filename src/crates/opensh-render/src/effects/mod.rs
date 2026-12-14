@@ -1,4 +1,4 @@
-//! Visual effects input (`documentation/rendering/effects.md`, "Effects"; ADR 0009 "Ocean" and
+//! Visual effects input (`documentation/rendering/effects/README.md`, "Effects"; ADR 0009 "Ocean" and
 //! "Weather"): ship wakes and torpedo tracks on the sea, explosions and water columns, fire
 //! and smoke.
 //!
@@ -87,7 +87,7 @@ pub struct Wake<'a> {
     /// What makes the wake.
     pub kind: WakeKind,
     /// A surface hull's wake strip from its data (`None`: the size rule;
-    /// `documentation/rendering/effects.md`, "Wakes"); ignored for other kinds.
+    /// `documentation/rendering/effects/wakes.md`, "Wakes"); ignored for other kinds.
     pub hull_strip: Option<HullStrip>,
     /// Recent track, newest first: hull-centre positions with their age. Empty = a straight
     /// track along the current heading at the current speed. Points older than the wake's
@@ -141,7 +141,7 @@ pub struct WakeStrip {
 
 /// A surface hull's wake strip from its class's data (`ShipWake` of the unit's `.val`,
 /// `notes/formats/val.md`): what sizes and times its foam band and trail
-/// (`documentation/rendering/effects.md`, "Wakes").
+/// (`documentation/rendering/effects/wakes.md`, "Wakes").
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HullStrip {
     /// Seconds the white strip lasts (`TotalWakeTime`).
@@ -255,7 +255,7 @@ pub const FUNNEL_CURVE_KEYS: usize = 8;
 
 /// How funnel smoke looks ([`crate::Renderer::set_funnel_smoke`]): read from the data's
 /// funnel smoke generator by the caller; [`Default`] holds the stock generator's values
-/// (`documentation/rendering/effects.md`, "Funnel smoke").
+/// (`documentation/rendering/effects/particles.md`, "Funnel smoke").
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FunnelSmokeLook {
     /// Life of a puff (s).

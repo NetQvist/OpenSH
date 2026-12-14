@@ -31,7 +31,7 @@ const QUALIFICATION_STRING: u32 = 365;
 /// two jackets).
 const PORTRAITS: u32 = 6;
 /// The awards mode's medal choices (`Page barracks` radios): the menu string of each crew
-/// medal's choice (330 Iron Cross Second Class .. 337 U-Boat War Badge).
+/// medal's choice (330 Iron Cross Second Class .. 337 U-Boat War Badge, 338 Wound Badge).
 fn medal_choice(m: Medal) -> u32 {
     match m {
         Medal::IronCross2 => 330,
@@ -40,6 +40,7 @@ fn medal_choice(m: Medal) -> u32 {
         Medal::KnightsCross => 333,
         Medal::FrontClasp => 336,
         Medal::Badge => 337,
+        Medal::Wound => 338,
     }
 }
 /// The boat types' pictures in `Page Uboat` (II, VII, IX, XXI), by `[SUBMARINE]` type.
@@ -214,6 +215,12 @@ pub fn dockyard(data: &CareerData, c: &Career) -> DockyardView {
         picture: PICTURE_OF_TYPE.get(c.boat.0).copied().unwrap_or(1),
         tabs,
         tower: c.fit.tower,
+        guns: c
+            .fit
+            .guns
+            .iter()
+            .map(|(p, g)| (p.key().to_string(), *g))
+            .collect(),
         hull: c.hull.clone(),
         boat: c.boat_name.clone(),
         captain: c.captain.clone(),
@@ -229,7 +236,13 @@ fn type_name(t: usize) -> &'static str {
     ["II", "VII", "IX", "XXI"].get(t).copied().unwrap_or("?")
 }
 
-fn man_view(m: &Crewman, aboard: bool, price: Option<f64>) -> ManView {
+/// Man `m` of a career whose last patrol is number `patrol`.
+fn man_view(m: &Crewman, patrol: u32, aboard: bool, price: Option<f64>) -> ManView {
+    let held: Vec<Qualification> = m
+        .qualifications
+        .iter()
+        .filter_map(|q| Qualification::from_id(i64::from(*q)))
+        .collect();
     ManView {
         id: m.id,
         name: m.name.clone(),
@@ -246,6 +259,9 @@ fn man_view(m: &Crewman, aboard: bool, price: Option<f64>) -> ManView {
             .iter()
             .map(|q| QUALIFICATION_STRING + u32::from(*q))
             .collect(),
+        badge: Qualification::badge(&held, Compartment::from_id(m.compartment))
+            .map(|q| QUALIFICATION_STRING + q as u32),
+        wounded_last_patrol: patrol > 0 && m.wounded_at == Some(patrol),
         medals: m.medals.iter().map(|x| x.string()).collect(),
         aboard,
         wounded: m.wounded,
@@ -259,17 +275,22 @@ fn man_view(m: &Crewman, aboard: bool, price: Option<f64>) -> ManView {
 /// The barracks of a career.
 pub fn barracks(data: &CareerData, c: &Career) -> BarracksView {
     let b = &c.barracks;
+    let patrol = c.patrols.len() as u32;
     let counts = [Group::Sailor, Group::Petty, Group::Officer].map(|g| {
         let (min, max) = data.crew.size(c.boat.0, g);
         (b.count(g) as usize, min as usize, max as usize)
     });
     BarracksView {
         renown: c.renown,
-        men: b.men.iter().map(|m| man_view(m, true, None)).collect(),
+        men: b
+            .men
+            .iter()
+            .map(|m| man_view(m, patrol, true, None))
+            .collect(),
         recruits: b
             .recruits
             .iter()
-            .map(|m| man_view(m, false, Some(m.value())))
+            .map(|m| man_view(m, patrol, false, Some(m.value())))
             .collect(),
         counts,
         promotions: b.tokens.promotions,
@@ -426,7 +447,7 @@ pub fn logs(data: &CareerData, c: &Career) -> LogsView {
         .barracks
         .men
         .iter()
-        .map(|m| man_view(m, true, None))
+        .map(|m| man_view(m, c.patrols.len() as u32, true, None))
         .collect();
     let mut flotillas = vec![];
     if let Some(f) = data.flotillas.flotillas.get(c.flotilla) {

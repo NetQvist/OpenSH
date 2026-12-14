@@ -26,6 +26,14 @@ impl Renderer {
             &self.sky_luts,
             (&self.cloud_map, &self.cloud_sampler),
         );
+        self.reflection_frame_bind_group = Self::frame_bind_group(
+            &self.ctx.device,
+            self.forward.frame_layout(),
+            self.reflection.frame_buffer(),
+            &self.shadow,
+            &self.sky_luts,
+            (&self.cloud_map, &self.cloud_sampler),
+        );
     }
 
     pub(super) fn frame_bind_group(
@@ -232,7 +240,7 @@ impl Renderer {
 
     /// Replaces the foam pattern of wakes with the frames of its animation (the data's
     /// `foam01..12`, one size; at most 16 are kept), played at about 10 frames a second in
-    /// four layers (`documentation/rendering/effects.md`, "Cut foam"); empty restores the
+    /// four layers (`documentation/rendering/effects/wakes.md`, "Cut foam"); empty restores the
     /// procedural pattern.
     pub fn set_wake_foam_frames(&mut self, frames: &[TextureData]) -> Result<(), RenderError> {
         self.ocean

@@ -24,6 +24,8 @@ pub(super) struct Input {
     /// Whether the window shows the hover cursor, and whether that changed unseen by the
     /// shell (`Game::take_pointer_change`).
     pub(super) hover_cursor: (bool, bool),
+    /// The sound station's dial or knob held by the left button (`crate::hydrophone`).
+    pub(super) grip: Option<crate::hydrophone::Grip>,
 }
 
 impl Input {
@@ -40,6 +42,7 @@ impl Input {
             press_at: None,
             hover: None,
             hover_cursor: (false, false),
+            grip: None,
         }
     }
 
@@ -47,6 +50,7 @@ impl Input {
     fn lose_focus(&mut self) {
         self.dragging = false;
         self.press_at = None;
+        self.grip = None;
         self.shift = false;
         self.ctrl = false;
         self.held.clear();
@@ -95,6 +99,13 @@ impl Game {
             }
             None => {
                 self.input.dragging = true;
+                // On the sound station's dial or knob: the drag turns it.
+                if let Some(crate::room_pick::Target::Hydrophone(grip)) =
+                    self.input.hover.as_ref().and_then(|h| h.target.clone())
+                {
+                    self.input.grip = Some(grip);
+                    return;
+                }
                 self.input.press_at = Some(at);
             }
         }
@@ -104,6 +115,7 @@ impl Game {
     /// a clickable object of the bridge or a room does what it leads to.
     fn left_release(&mut self) {
         self.input.dragging = false;
+        self.input.grip = None;
         let (Some(from), Some(at)) = (self.input.press_at.take(), self.input.last_cursor) else {
             return;
         };
@@ -139,12 +151,14 @@ impl Game {
             }
             Target::RecognitionManual => self.attack_action(AttackAction::BookOpen(true)),
             Target::TubeDoor(tube) => self.order(Action::TubeDoorToggle(tube)),
+            // The station's dial and knob turn by a drag (`left_press`), not a click.
+            Target::Hydrophone(_) => {}
         }
     }
 
     /// Moves to a fixed eye point of the boat's rooms by its library camera, with the
     /// command room's station (the radio room's for its eyes; `crate::room_pick`).
-    fn go_to_eye_point(&mut self, camera: i32) {
+    pub(super) fn go_to_eye_point(&mut self, camera: i32) {
         self.set_station(if crate::room_pick::RADIO_ROOM_CAMERAS.contains(&camera) {
             Station::RadioRoom
         } else {
@@ -453,10 +467,13 @@ impl Game {
                 self.hud.dirty = true;
             }
             KeyOp::Camera(c) => self.go_to_eye_point(c),
+            KeyOp::Hydrophone(turn) => self.hydrophone_turn(turn),
             KeyOp::NewGrid => self.game_op(GameOp::Request {
                 request: crate::campaign::career::PatrolRequest::NewGrid,
                 order: "Request new grid".into(),
             }),
+            KeyOp::MinimumCompression => self.toggle_minimum(),
+            KeyOp::Pennants => self.toggle_pennants(),
         }
     }
 
@@ -545,7 +562,9 @@ impl Game {
                     && let Some(last) = self.input.last_cursor
                 {
                     let (dx, dy) = ((position.x - last.x) as f32, (position.y - last.y) as f32);
-                    if self.scene.interiors.place().is_some() {
+                    if let Some(grip) = self.input.grip {
+                        self.hydrophone_drag(grip, f64::from(dx), f64::from(dy));
+                    } else if self.scene.interiors.place().is_some() {
                         self.scene.interiors.drag(dx, dy);
                     } else {
                         self.view.drag(dx, dy);
@@ -561,6 +580,7 @@ impl Game {
                 };
                 if self.map.is_open() {
                     self.map.wheel(f64::from(lines));
+                } else if self.hydrophone_wheel(lines) {
                 } else if self.scene.interiors.place().is_some() {
                     self.scene.interiors.wheel(lines);
                 } else {

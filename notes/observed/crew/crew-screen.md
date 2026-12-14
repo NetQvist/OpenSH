@@ -69,6 +69,13 @@ IXC, XXI: three "Lieutenant Jr." valued 400, two qualification badges each; VIIB
 "Lieutenant Sr." valued 500 with three badges and two "Lieutenant Jr." 400 with two. No
 radioman badge among them. The petty officers' and sailors' tabs were not opened.
 
+**Badges on the figures** (the same pages, read 2026-12-14): each petty officer's figure
+carries one small qualification badge at its feet, bottom right (a star on the bridge, a gear
+in the engine rooms, the torpedo badge in the torpedo rooms; in the IXC's bow quarters the two
+gun crew petty officers' gunner and flak badges); the sailors' figures none; the portrait
+seats show no badge. Our note: the badge matches the man's compartment where he holds that
+qualification (the gun crews' quarters have no matching one).
+
 ## Interpretation (our note)
 - The VIIB bow torpedo room (1 + 14 = 15) matches the manual's 15 for the Type VII.
 - The layout file's crew page (`notes/content/rules/crew.md`) holds the **largest arrangement**:

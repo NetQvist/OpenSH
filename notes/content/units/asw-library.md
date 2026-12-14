@@ -20,6 +20,11 @@
 | Boat hydrophone (GHG) | `SensorType` 3 | 20000 | −300..0 | 10..150 | | sensor depth −500..−8; `RPMDetLevel` 0.25; `SweepArc` 16 |
 | Boat active set (S-Gerät) | `SensorType` 2 | 4000 | | 0..120 | | sensor depth ≤ −5; `SweepArc` 5; `Surface` 50 |
 
+The hydrophones' bearing window leaves a blind arc straight astern: stock `AI_Hydrophone`
+and every named `...P` set 0..135° either side (90° deaf astern); OAE and GWX narrow
+`AI_Hydrophone` to 0..130° (100° deaf astern) and keep the named sets at 135°
+(`real_asw_library`, 2026-12-14). A boat trailing an escort inside that arc is not heard.
+
 The data's sonar elevation window (90..100°) leaves a blind cone under the set: a target
 Δ metres below is out of the beam closer than Δ / tan 10° ≈ 5.7 Δ (264 m at 46 m).
 

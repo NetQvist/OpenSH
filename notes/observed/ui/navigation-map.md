@@ -109,7 +109,10 @@ The layout and what we fill in: `notes/content/world/naval-grid.md`.
 - The newest waypoint gets a grey translucent compass card round it (about 45 px radius),
   its eight points written turned about (S at the top, N at the bottom, E left, W right, SE
   top left), a dash at each point, a ring of small dots inside and a larger dot between each
-  two points; its flag and text are red while laid (`w1`).
+  two points; its flag and text are red while laid (`w1`). The labels are turned along the
+  ring and never stand upside down: S at the top and N at the bottom upright, E and W on
+  their sides with the letter's top outward, the four others at 45° (re-read from `w1`
+  enlarged, 2026-12-14).
 - A right click ends the plotting: "NA: Following plotted course!", then, the boat lying
   stopped, "CE: Ahead standard".
 - A drag starting on a waypoint with no tool pans the map; the waypoint stays.

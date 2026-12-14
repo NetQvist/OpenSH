@@ -79,7 +79,7 @@ impl Game {
             .hud
             .chronometer_start
             .map_or(0.0, |t| (now - t).clamp(0.0, 3599.0) as f32);
-        crate::game_hud::model(&HudContext {
+        let mut model = crate::game_hud::model(&HudContext {
             snapshot: snap,
             info: &self.info,
             station: self.station(),
@@ -99,7 +99,9 @@ impl Game {
             radio: &self.hud.radio,
             guns: &self.scene.combat_view.stations,
             attack_scale: Some(self.map.attack_scale_bar()),
-        })
+        });
+        model.hydrophone = self.hydrophone_manned().then(|| self.hydrophone.notes());
+        model
     }
 
     /// The crew page of the original HUD shows the crew model (else OpenSH's screen).
@@ -159,6 +161,8 @@ impl Game {
                         None => tracing::debug!("crew page: no compartment {to:?}"),
                     }
                 }
+                P::HydrophoneNextType => self.hydrophone_next_type(),
+                P::HydrophoneAccept => self.hydrophone_accept(),
                 P::BuryDead => {
                     self.order(Action::Crew(opensh_sim::crew::CrewCommand::BuryDead));
                 }

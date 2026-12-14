@@ -15,6 +15,10 @@
 // Group 0 (`frame`, `sun_shadow`, water helpers) comes from frame.wgsl and the atmosphere
 // model from atmosphere.wgsl, both prepended by the renderer.
 
+// The reflection pass's variant (src/pass/reflection.rs): the ground above the mean sea
+// only, without aerial perspective and fog (the sea's shading adds them along the path).
+override REFLECTION: bool = false;
+
 struct Terrain {
     // Per type: low, plain, slope layer.
     types: array<vec4<u32>, 16>,
@@ -127,6 +131,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let t0 = min(in.types.x, count - 1u);
     let t1 = min(in.types.y, count - 1u);
     let g_macro = vec4<f32>(dpdx(in.uv), dpdy(in.uv));
+    // The reflection pass (src/pass/reflection.rs): only the ground above the mean sea.
+    if REFLECTION && frame.camera_pos.y + in.rel.y < frame.water.z {
+        discard;
+    }
 
     // Height and slope rules (Terrain.cfg): low ground up to the height limit (a 1 m
     // blend), the slope layer between the two slope values (sine of the slope angle).
@@ -185,6 +193,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         if eye_underwater(-v) {
             return vec4<f32>(water_veil(color, -v, dist), 1.0);
         }
+    }
+    // The reflection pass leaves the air along the reflected path to the sea's shading.
+    if REFLECTION {
+        return vec4<f32>(color, 1.0);
     }
     // Aerial perspective: the sky model along the view ray from the camera.
     if frame.sun_illuminance.w > 0.5 {

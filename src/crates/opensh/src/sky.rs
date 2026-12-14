@@ -30,12 +30,42 @@ use opensh_vfs::Vfs;
 use crate::session::MissionInfo;
 
 /// The fill light on outdoor models (`Lighting::ambient_fill`): the ambient on a hull side
-/// turned away from the sun at least 0.35 of the direct sun's irradiance. Observed by an agent
+/// turned away from the sun at least 0.5 of the direct sun's irradiance. Observed by an agent
 /// playing the original stock game (2026-12-13, `notes/observed/presentation/daylight.md`):
 /// a hull side turned away from the morning sun is only a little darker than the lit
 /// side (sRGB about 101–115 against 114–121), where the physical sky alone leaves it at
-/// about a third.
-pub const OUTDOOR_FILL: f32 = 0.35;
+/// about a third. *Our fit* with [`OBJECT_SUN`] to the daylight comparison.
+pub const OUTDOOR_FILL: f32 = 0.5;
+
+/// The share of the direct sun on outdoor models (`Lighting::object_sun`, [`object_sun`];
+/// the sky, the sea and the land keep the full sun) with the sun [`LOW_SUN_RANGE`]`.1` or
+/// more above the horizon. *Our fit* to the daylight comparison (observed by an agent
+/// playing the original stock game, `notes/observed/presentation/daylight.md`): the
+/// original's sunlit hull shows about its paint's colour at every hour from 05 to 19
+/// (sRGB about 115–126) and its shaded side about 0.85 of that, a flat light, where the
+/// physical sun on our hulls (exposed for the same sky and sea) gave 150–172 with the sun
+/// 15–40° up, abeam.
+pub const OBJECT_SUN: f32 = 0.25;
+
+/// The share of the direct sun on outdoor models with the sun [`LOW_SUN_RANGE`]`.0` or less
+/// above the horizon. *Our fit*: there the fill is at its floor (the physical sun is weak),
+/// so the original's lit hull at 05:00 and 19:00 (117, 97, 78 and 122, 107, 88 at a sun 6°
+/// and 9.5° up) needs more of the sun than by day; the tables' sunlight also stays bright
+/// down to 2° while their ambient light falls (`notes/formats/env.md`).
+pub const LOW_SUN_OBJECT_SUN: f32 = 0.6;
+
+/// Sun elevations (degrees) over which [`object_sun`] goes from [`LOW_SUN_OBJECT_SUN`] to
+/// [`OBJECT_SUN`].
+pub const LOW_SUN_RANGE: (f32, f32) = (10.0, 15.0);
+
+/// The share of the direct sun on outdoor models for a sun elevation (degrees):
+/// [`LOW_SUN_OBJECT_SUN`] up to 10°, [`OBJECT_SUN`] from 15° (smooth between).
+pub fn object_sun(sun_elevation_deg: f32) -> f32 {
+    let (a, b) = LOW_SUN_RANGE;
+    let t = ((sun_elevation_deg - a) / (b - a)).clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    LOW_SUN_OBJECT_SUN + (OBJECT_SUN - LOW_SUN_OBJECT_SUN) * t
+}
 
 /// Exposure multiplier at night ([`night_exposure`]), on top of the auto-exposure. *Our fit*:
 /// at night the original's picture is about half as bright as ours was in sRGB everywhere
@@ -118,6 +148,7 @@ impl SunClock {
         self.elevation_deg = sky.sun.elevation_deg;
         self.lighting = Lighting {
             ambient_fill: OUTDOOR_FILL,
+            object_sun: object_sun(sky.sun.elevation_deg as f32),
             exposure: night_exposure(sky.sun.elevation_deg as f32),
             ..Lighting::daylight(sky.sun.direction(), SkyDesc::default())
         };
@@ -152,7 +183,8 @@ pub fn mission_weather(
 /// The renderer's weather for the simulation's weather now (`opensh_sim::weather`): the
 /// continuous conditions, so a change is drawn gradually. Cloud base between the decks'
 /// bases, fog layer from haze (400 m) to sea fog (200 m) as the fog thickens, wet surfaces
-/// fading in with the first rain.
+/// fading in with the first rain. The visibility drawn is the fog's × the night's factor
+/// (`WeatherView::night`, a data set's night fog distances), as the watch's.
 pub fn view_weather(v: &opensh_sim::weather::WeatherView) -> Weather {
     use opensh_render::{CloudKind, PrecipitationKind};
     let c = &v.conditions;
@@ -179,7 +211,7 @@ pub fn view_weather(v: &opensh_sim::weather::WeatherView) -> Weather {
         cloud_kind: kind,
         cloud_mix: mix,
         cloud_base_m: base,
-        visibility_m: vis as f32,
+        visibility_m: (vis * v.night.visibility_scale.max(0.01)) as f32,
         fog_height_m: opensh_render::weather::HAZE_HEIGHT_M
             + (opensh_render::weather::SEA_FOG_HEIGHT_M - opensh_render::weather::HAZE_HEIGHT_M)
                 * fogginess,
@@ -377,6 +409,8 @@ pub struct MissionSky {
     weather: Weather,
     world_origin: DVec3,
     water: Option<WaterTables>,
+    /// The drawn moonlight's multiple (`WeatherView::night`; 1 normally).
+    moon_light: f32,
 }
 
 impl MissionSky {
@@ -387,6 +421,7 @@ impl MissionSky {
             weather,
             world_origin: world_origin(&info),
             water: None,
+            moon_light: 1.0,
         }
     }
 
@@ -413,6 +448,13 @@ impl MissionSky {
         self.weather = weather;
     }
 
+    /// Follows the simulation's weather: the weather drawn ([`view_weather`]) and the
+    /// night's moonlight (`WeatherView::night`, a data set's moon light multiplier).
+    pub fn follow(&mut self, v: &opensh_sim::weather::WeatherView) {
+        self.weather = view_weather(v);
+        self.moon_light = v.night.moon_light.max(0.0) as f32;
+    }
+
     /// The sun's clock.
     pub fn sun(&mut self) -> &mut SunClock {
         &mut self.sun
@@ -427,7 +469,10 @@ impl MissionSky {
             origin: DVec2::new(at.x, at.z),
             ..self.weather
         }));
-        renderer.set_night_sky(Some(&self.sun.night_sky(seconds)));
+        renderer.set_night_sky(Some(&NightSky {
+            moon_light_scale: self.moon_light,
+            ..self.sun.night_sky(seconds)
+        }));
         let lighting = self.sun.lighting(seconds);
         if let Some(water) = &self.water {
             // Between the colour tables' weather types, blended (no pop as the deck turns).
@@ -459,6 +504,19 @@ mod tests {
             origin_lat_lon: (70.0, 20.0),
             clock_offset_h: 0,
         }
+    }
+
+    #[test]
+    fn the_object_sun_rises_towards_the_horizon() {
+        assert_eq!(object_sun(60.0), OBJECT_SUN);
+        assert_eq!(object_sun(15.0), OBJECT_SUN);
+        assert_eq!(object_sun(10.0), LOW_SUN_OBJECT_SUN);
+        assert_eq!(object_sun(-5.0), LOW_SUN_OBJECT_SUN);
+        let mid = object_sun(12.5);
+        assert!((mid - 0.5 * (OBJECT_SUN + LOW_SUN_OBJECT_SUN)).abs() < 1e-6);
+        assert!(object_sun(11.0) > object_sun(14.0));
+        // A flat light: the fill on a shaded side is above the direct sun on a lit one.
+        const { assert!(OUTDOOR_FILL > OBJECT_SUN) };
     }
 
     #[test]

@@ -144,8 +144,10 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   (observed); the labels count down while sailing (distance along what is left, time at
   the present speed: observed pairs fit one steady speed). While plotting, the newest
   waypoint's flag and text are red and a translucent compass card lies round it (about 45
-  px radius, the eight points turned about: S up, SE top left; a dash at each point, a ring
-  of small dots, a larger dot between points). A waypoint's flag is a 12 px staff with a
+  px radius, the eight points turned about: S up, SE top left, each label turned along the
+  ring, never upside down: S and N upright, E and W on their sides with the top outward,
+  the others at 45° (`overlays::card_label_angle`, `ChartFont::draw_turned`); a dash at each
+  point, a ring of small dots, a larger dot between points). A waypoint's flag is a 12 px staff with a
   hollow outlined pennant (observed). With the course tool a press on a waypoint drags it (*ours*); with no tool a
   drag pans, waypoints and all (observed).
 - **Marks**: a small black X with a red `Mark <n>` (string 2254), no time.
@@ -250,7 +252,7 @@ two-digit net at the far zooms, and the grid ends east of AG and AO (no AR, AS, 
 ours draws the regular bands everywhere (`tools/local/game/map2/sbs_z1.jpg`). The tool
 drawer's tab and buttons are the HUD's (it lowers on hover, as observed); friendly ships'
 blue symbols carry no fading line; the thin grey ellipse round the boat at the far zooms is
-not copied; the compass card's labels are written upright (the original turns them);
+not copied;
 Eraser, Clear map and Tool helper were not settled by the observation; the patrol-area
 marking, warship and stale contacts, sound bearings and grouping thresholds are not
 observed (the contact colours and the "No map contact update" option are: enemy red, own

@@ -67,10 +67,18 @@ and ` ` alike; a tube switch with its `Param`) to what a click does:
 | `Radar_toggle_on_off`, `Radar_toggle_sweep_focus`, `Radar_toggle_range`, `Radar_rotate_left` / `_right`, `Sonar_ping` (the radio room's switches) | the radar on or off; sweeping, or resting the beam where it points; the radar page's next range scale (the page opened if closed); the beam rested 10° (*ours*) left or right of where it rests or points; an active ping (`keymap`: commands of the key table with no key in any set) |
 | any other command the key table implements (`Fire_torpedo`, `Toggle_TDC_autoupdate`, `Get_depth_under_sub_keel`, `Rise_whole_periscope`, …) | what its key does (`keymap::command_resolved`) |
 
-Not done (`room_pick::NOT_DONE`, the only commands the real-data test allows to lead
-nowhere): the hydrophone's turning buttons (stock `Sonar_rotate_left` / `_right`, GWX's
-`Sonar_rotate`): OpenSH has no hydrophone the player turns (the sound man listens all round,
-`sonar_watch`). An eye point is shown as `Place::Camera(c)` of whichever room has camera
+The hydrophone's turning buttons (stock type 2's `Sonar_rotate_left` / `_right`, GWX's
+`Sonar_rotate`) turn the sound station's dial 10° left or right (`KeyOp::Hydrophone`, *ours*);
+every command of a clickable object leads somewhere (the real-data test checks all three
+sets). **Dial grips** (`room_pick::dial_grips`, `Target::Hydrophone`): the room's dials with
+a hydrophone command (`Rotate hydrophone`, `Sonar_rotate`, `Change_hydrophone_volume`: the
+radio rooms', and type 2's command room's, which holds its sound station; stock 8 grips, OAE
+and GWX 7; a dial without geometry is none; their box is the dial's subtree in the room's model,
+`Dial::bounds`) are click targets at the hydrophone's eye point (camera 22) only; a left drag
+on one turns the dial or sets the volume (`window::hydrophone`, `game/controls.md`). The
+room's dials show the station: dial type 47 and the `Rotate hydrophone` dial the bearing
+0–360°, `Sonar_rotate` −180..180°, `Change_hydrophone_volume` −1..1
+(`InteriorState::by_command`, checked before the type's value). An eye point is shown as `Place::Camera(c)` of whichever room has camera
 `c`, with the command room's station (the radio room's for 8, 22, 23, 24); the conning tower
 is not preloaded and loads on its first visit.
 

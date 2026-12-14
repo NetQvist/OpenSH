@@ -76,7 +76,7 @@ fn place(s: &mut SceneDesc, ship: &[(usize, usize, Vec<Mat4>)], pose: Mat4) {
 }
 
 /// 48 ships in 8 columns × 6 rows, 500 m apart, round the camera's position.
-fn convoy() -> SceneDesc {
+pub(crate) fn convoy() -> SceneDesc {
     let mut s = SceneDesc::default();
     let classes = ship_meshes(&mut s, 6);
     for row in 0..6 {
@@ -143,7 +143,7 @@ fn measure(r: &mut Renderer, s: &SceneDesc, cam: Camera, name: &str) {
                 && let Some(t) = r.gpu_times()
             {
                 shadow = shadow.min(t.passes[0]);
-                forward = forward.min(t.passes[1]);
+                forward = forward.min(t.passes[2]);
             }
         }
         let st = r.last_frame_stats();

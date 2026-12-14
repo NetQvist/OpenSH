@@ -50,7 +50,8 @@ cargo run -p opensh-inspect -- --data ../assets/stock scene <virtual path> --ful
 cargo run -p opensh-inspect -- crop <screenshot.png> ../tools/local/crop.png --rect 50,330,480,170 --scale 2
 ```
 Subcommands: `files`, `ini`, `records`, `scene`, `tga`, `crop` (`--help` for each);
-`scene --values` also prints each controller's property values or its keyframe keys. The
+`scene --values` also prints each controller's property values or its keyframe keys (the
+first few; `--keys` every key) and names each clip (`AnimationObject`). The
 simulation's class values per unit: `cargo run --release -p opensh-sim --example units --
 ../assets/stock [filter]`.
 

@@ -1,4 +1,4 @@
-//! Spray blown off the breaking crests in a storm (`documentation/rendering/effects.md`,
+//! Spray blown off the breaking crests in a storm (`documentation/rendering/effects/particles.md`,
 //! "Storm spray"): above [`SPRAY_ONSET`] the wind tears white spray off the highest crests
 //! near the camera and carries it downwind, where it falls back and thins out within
 //! [`SPRAY_LIFE`].

@@ -125,7 +125,7 @@ pub(super) fn key_action(code: KeyCode, shift: bool) -> Option<Action> {
 type KeyStage = fn(&mut Game, KeyCode, &mut Option<&mut GameAudio>) -> Option<GameSignal>;
 
 /// The stages a key press goes through, in order (the first that takes it wins).
-const KEY_STAGES: [KeyStage; 10] = [
+const KEY_STAGES: [KeyStage; 11] = [
     Game::modal_key,
     Game::shell_key,
     Game::station_key,
@@ -134,6 +134,7 @@ const KEY_STAGES: [KeyStage; 10] = [
     Game::map_key,
     Game::attack_stage_key,
     Game::gun_key,
+    Game::hydrophone_key,
     Game::order_key,
     Game::plain_key,
 ];
@@ -238,23 +239,6 @@ impl Game {
 
     /// The original HUD's station keys.
     fn station_key(&mut self, code: KeyCode, _: &mut Option<&mut GameAudio>) -> Option<GameSignal> {
-        // Shift+M: ask headquarters for a new patrol grid where the set offers the request
-        // (the register's OAE description names the key; its keyboard file and layout have
-        // neither key nor button, so the key is fixed; GWX's menu has the button too).
-        if code == KeyCode::KeyM
-            && self.input.shift
-            && !self.input.ctrl
-            && self
-                .board
-                .as_ref()
-                .is_some_and(|b| b.switches().grid_change)
-        {
-            self.patrol_request(
-                crate::campaign::career::PatrolRequest::NewGrid,
-                "Request new grid",
-            );
-            return Some(GameSignal::None);
-        }
         // Shift+F2: the command room's free camera, from the periscope column.
         if self.hud.ghud.is_some() && !self.input.ctrl && self.input.shift && code == KeyCode::F2 {
             self.set_station(Station::CommandRoom);
@@ -403,6 +387,8 @@ impl Game {
     ) -> Option<GameSignal> {
         match code {
             KeyCode::F1 => self.hud.help = !self.hud.help,
+            // The data's `Toggle_hydrophone_view`: the sound station (`crate::hydrophone`).
+            KeyCode::KeyH if !self.input.shift && !self.input.ctrl => self.toggle_hydrophone(),
             // Radar on/off: the data binds no key (`Radar_toggle_on_off`); ours.
             KeyCode::KeyR if self.input.shift => self.order(Action::Radar(None)),
             // The data's `Radar_view` / `Toggle_radar_view`: the radar page.
@@ -520,9 +506,6 @@ impl Game {
             KeyCode::Insert => {
                 self.fire.next_speed(SPEED_SETTINGS);
                 self.sync_tdc();
-            }
-            KeyCode::KeyN if self.input.shift && self.link.limits.minimum.is_some() => {
-                self.toggle_minimum()
             }
             KeyCode::NumpadAdd | KeyCode::Equal => self.set_compression(true),
             KeyCode::NumpadSubtract | KeyCode::Minus => self.set_compression(false),

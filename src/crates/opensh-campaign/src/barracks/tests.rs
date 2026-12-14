@@ -22,6 +22,7 @@ fn man(id: u32, grade: u8, experience: f64, compartment: i64) -> Crewman {
         medals: Vec::new(),
         compartment,
         wounded: false,
+        wounded_at: None,
         hp_bonus: 0.0,
         morale_bonus: 0.0,
         fatigue_bonus: 0.0,
@@ -187,6 +188,24 @@ fn medals_in_order_with_their_effects() {
     let before = c.barracks.man(3).unwrap().experience;
     c.crew_after_patrol(&r, 0.0, 0.0);
     assert_eq!(c.barracks.man(3).unwrap().experience - before, 5.0 * 1.25);
+}
+
+#[test]
+fn the_wound_badge_goes_to_the_men_wounded_on_the_last_patrol() {
+    let (mut c, r) = setup();
+    c.crew_returned(&[(3, Health::Wounded), (4, Health::Wounded)]);
+    c.crew_after_patrol(&r, 0.0, 0.0);
+    assert_eq!(c.barracks.tokens.medals_of(Medal::Wound), 2);
+    let m = c.barracks.man(3).unwrap();
+    assert!(!m.wounded, "healed in base");
+    assert_eq!(m.wounded_at, Some(c.patrols.len() as u32));
+    assert_eq!(c.award(&r, 5, Medal::Wound), Err(CrewRefusal::NotWounded));
+    assert_eq!(CrewRefusal::NotWounded.string(), Some(1760));
+    assert_eq!(c.award(&r, 3, Medal::Wound), Ok(()));
+    assert_eq!(c.award(&r, 3, Medal::Wound), Err(CrewRefusal::AlreadyHas));
+    assert_eq!(c.barracks.tokens.medals_of(Medal::Wound), 1);
+    assert_eq!(Medal::Wound.string(), 338);
+    assert_eq!(Medal::from_code(Medal::Wound.code()), Some(Medal::Wound));
 }
 
 #[test]

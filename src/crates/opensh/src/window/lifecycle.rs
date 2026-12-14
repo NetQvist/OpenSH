@@ -141,6 +141,7 @@ impl Game {
             lost_seen: None,
             spotting: crate::spotting::Spotting::default(),
             sonar: crate::sonar_watch::SonarWatch::default(),
+            hydrophone: crate::hydrophone::HydrophoneStation::default(),
             memory: crate::memory::Periodic::new(MEMORY_REPORT_INTERVAL),
             debug: crate::debug_weather::DebugPanel::new(args.debug, &info),
         };

@@ -426,6 +426,10 @@ pub struct CompartmentModel {
     /// Per figure: the man is dead (a click on him asks to bury the dead,
     /// [`PageCommand::BuryDead`]).
     pub dead: Vec<bool>,
+    /// Per figure: the qualification badge at his feet (the `QSmall` cell: 0 watchman ..
+    /// 8 repair, the menu strings 365.. order); empty or `None`: no badge. Portrait seats
+    /// show none (observed).
+    pub badges: Vec<Option<usize>>,
     /// Places in the box: the ones beyond the crew show the empty silhouette
     /// ([`LOOK_EMPTY`]); 0 shows none.
     pub capacity: usize,
@@ -561,6 +565,9 @@ pub struct HudModel {
     pub card: TargetCard,
     /// The weapons screen, shown over the station while `Some`.
     pub weapons: Option<WeaponsModel>,
+    /// The sound station's notepad (`Page interior`), shown while the player mans the
+    /// hydrophone.
+    pub hydrophone: Option<HydrophoneNotes>,
     /// The periscope (or UZO) is up and shows the view; false = covered.
     pub periscope_raised: bool,
     /// The periscope page's cover (`Cover`: a black sheet with a soft top edge) slid off
@@ -653,6 +660,7 @@ impl Default for HudModel {
             tdc: None,
             card: TargetCard::default(),
             weapons: None,
+            hydrophone: None,
             periscope_raised: true,
             periscope_cover: None,
             zoom: 1.5,
@@ -880,9 +888,22 @@ pub enum PageCommand {
     },
     /// Crew page: a dead man was clicked: bury the dead ("Bury dead crew?", string 400).
     BuryDead,
+    /// Hydrophone notepad: the next contact type (`Next type`).
+    HydrophoneNextType,
+    /// Hydrophone notepad: plot the bearing with its type on the map (`Accept`).
+    HydrophoneAccept,
     /// Crew page: a compartment's title was double-clicked: man it from the quarters
     /// ([`CompartmentModel::name`]; the owner, 2026-12-13, screenshots).
     ManStation(String),
+}
+
+/// The sound station's notepad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HydrophoneNotes {
+    /// The dial's bearing, whole degrees relative to the bow.
+    pub bearing_deg: i64,
+    /// The contact type picked: a menu string id (820 Unknown .. 823 Submarine).
+    pub type_string: u32,
 }
 
 /// The damage page (the crew screen's cutaway overlays, `data/Menu/cfg/game/damage_<n>.cfg`).

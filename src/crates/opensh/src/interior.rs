@@ -779,6 +779,16 @@ pub fn gauges(p: &PlayerView, boat: Option<&UnitView>, clock_hours: f64) -> Inte
     }
 }
 
+/// The rooms' hatches (the hatch order, `opensh_sim::fittings`): open, and the simulation
+/// seconds since they last changed at `now` (s); `None` while they never did.
+pub fn hatches_of(p: &PlayerView, now: f64) -> Option<(bool, f64)> {
+    use opensh_sim::fittings::Fitting;
+    let since = p.fittings.since(Fitting::Hatches, now);
+    since
+        .is_finite()
+        .then_some((p.fittings.hatches_open, since))
+}
+
 /// The hull's roll and pitch for the room's sway.
 pub fn hull_of(boat: Option<&UnitView>) -> HullAttitude {
     boat.map_or(

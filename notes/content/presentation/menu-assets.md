@@ -170,10 +170,26 @@ So the start-up sequence is logo, intro, then the menu loops the `.bik`; which o
 is inferred from the folder names only. The remaining `.wmv` videos (ten in stock, one per
 academy course and language) live under `NavalAcademy/` (see [../world/missions-and-misc.md](../world/missions-and-misc.md)).
 
+## `Menu/cfg/game/conning_barracks_<n>.cfg` (the dockyard's tower and guns)
+
+Read from the files (all three sets identical in keys and places), Likely, 2026-12-14. `<n>` is
+the conning tower's `[CONING_TYPE<n>]` index (13 towers). `[CT]`: the tower picture over the
+boat of `Page Uboat` (`Pos` x, y-up top, w, h on the 768 canvas; `Mat 0..2` with crops, the
+comments name 1 focused and 2 selected), `PozEmblem` (the emblem's place). `[M01]`, `[A01]`,
+`[A02]`, `[S01]`..`[S03]`: the gun positions, each `Nb` entries `k` with `GunIdx<k>` (an
+`[AMMO_TYPE]` index), `Pos<k>`, `Materials<k>` = 4 and `Mat<k> 0..3` / `Crop<k> 0..3` (three
+states from `damage/Guns.tga` / `Guns2.tga`, negative widths mirrored, and the fourth "for
+shadow": a light half-transparent silhouette); empty sections where the tower has no such
+position. The XXI's tower (12) leaves `Mat0 0` empty: its 2 cm turrets are part of the tower
+picture. `[ID<n>]` (damage compartments of the tower) as in `damage_<type>.cfg`. The page's
+gun items are named `M1`, `A01`, `A01_1`, `37`, `37_1`, `37_2` with silhouette items `<name>s`
+(no materials of their own; which item is which position is read from the names). Observed
+(the 1939 IIA's dockyard): the twin 2 cm right of the tower, where `[A01]` places it.
+
 ## Open questions
 - Which pages show which background at runtime (some backgrounds are referenced only through
   `Mat` entries), and the exact crop-to-sprite order of multi-state images.
-- What `Menu/cfg/game/conning_barracks_<n>` indexes (13 files for 4 boat types: layout per
-  boat/crew count?).
+- When the original draws a gun position's "for shadow" silhouette (an empty position on
+  offer?).
 - The OAE `OKA*` and `Angriffscheibe`/`Lagewinkelscheibe` art belongs to a modified TDC/attack
   screen; how these are selected (probably through the mod's own `menu_1024_768.ini`).

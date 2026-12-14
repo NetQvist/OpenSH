@@ -13,6 +13,10 @@ override ALPHA_MODE: u32 = 0u;
 // Mask only: the pipeline uses alpha-to-coverage (MSAA), so output a sharpened alpha instead
 // of discarding, which anti-aliases cut-out edges.
 override ALPHA_TO_COVERAGE: bool = false;
+// The reflection pass (src/pass/reflection.rs, documentation/rendering/reflections.md): the
+// view mirrored at sea level; geometry below the mean sea surface (frame.water.z) is cut
+// away and the fog is left to the sea's shading, which fogs the reflected path.
+override REFLECTION: bool = false;
 
 // Group 0 (`frame`, shadow map, `sun_shadow`) comes from frame.wgsl, prepended by the
 // renderer.
@@ -385,6 +389,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             discard;
         }
     }
+    if REFLECTION && in.world_pos.y < frame.water.z {
+        discard;
+    }
 
     var n = normalize(in.normal);
     if !front {
@@ -437,7 +444,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if n_dot_l > 0.0 {
         shadow = sun_shadow(in.world_pos, n, n_dot_l) * wx_cloud_shadow(in.world_pos, l);
     }
-    let direct = (diffuse + specular) * frame.sun_color.rgb * n_dot_l * shadow * sun_in_water
+    // Outdoors above water the sun's direct light on models is the art-directed share
+    // `frame.sun_color.w` (src/scene.rs `Lighting::object_sun`; 1 = physical).
+    let object_sun = mix(frame.sun_color.w, 1.0, max(under, frame.interior[0].w));
+    let direct = (diffuse + specular) * frame.sun_color.rgb * object_sun * n_dot_l * shadow
+        * sun_in_water
         + diffuse_color / PI * wx_moon_irradiance(in.world_pos, n)
             * mix(vec3<f32>(1.0), NIGHT_FILL_TINT, night_share())
         + fire_light(in.world_pos, n, v, lamp_diffuse, f0, a2);
@@ -507,7 +518,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             color = water_veil(color, dir, dist);
         }
     }
-    if !eye_underwater(normalize(in.world_pos - frame.camera_pos.xyz)) {
+    if !REFLECTION && !eye_underwater(normalize(in.world_pos - frame.camera_pos.xyz)) {
         color = wx_fog(color, in.world_pos);
     }
     if ALPHA_MODE == 2u {

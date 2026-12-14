@@ -64,7 +64,7 @@ period) where the original's sits low with the sea over the deck.
 Spray off the crests (2026-12-14, our note): the original's storm stills at 15 m/s (the
 user's, `storm.md`) show soft white over a few breaking crests, the daylight series' none
 that can be told from foam; none at 10 m/s. OpenSH throws spray off the highest crests
-from 11 m/s (`documentation/rendering/effects.md`, "Storm spray"): at 15 m/s faint wisps
+from 11 m/s (`documentation/rendering/effects/particles.md`, "Storm spray"): at 15 m/s faint wisps
 blown off crests near the boat and on far crests, none at 10 m/s.
 
 ## Open

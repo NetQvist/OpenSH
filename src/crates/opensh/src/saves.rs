@@ -426,6 +426,11 @@ impl opensh_save::Persist for SavedDrawing {
                 a.save(s, &k("a"));
                 b.save(s, &k("b"));
             }
+            Drawing::Bearing { from, to, label } => {
+                s.set(key, "bearing");
+                (from, to).save(s, &k("p"));
+                label.save(s, &k("label"));
+            }
         }
     }
 
@@ -459,6 +464,16 @@ impl opensh_save::Persist for SavedDrawing {
                 Drawing::Protractor(three.0, three.1, three.2)
             }
             "speed" => Drawing::Speed(fix("a")?, fix("b")?),
+            "bearing" => {
+                two.load(s, &k("p"))?;
+                let mut label = 0u32;
+                label.load(s, &k("label"))?;
+                Drawing::Bearing {
+                    from: two.0,
+                    to: two.1,
+                    label,
+                }
+            }
             other => return Err(s.bad(key, other)),
         };
         Ok(())
@@ -679,6 +694,11 @@ mod tests {
             Drawing::Circle(DVec2::ZERO, DVec2::X),
             Drawing::Protractor(DVec2::X, DVec2::Y, DVec2::NEG_ONE),
             Drawing::Speed(f(3.0, 1.0), f(7.0, 9.0)),
+            Drawing::Bearing {
+                from: DVec2::X,
+                to: DVec2::new(5.0, 6.0),
+                label: 821,
+            },
         ];
         map.course.waypoints = vec![DVec2::new(5.0, 6.0)];
         map.course.following = true;

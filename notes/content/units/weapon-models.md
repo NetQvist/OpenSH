@@ -33,7 +33,7 @@ frames `foam01..12`. The electric types have no surface strip. OpenSH reads the 
 half width and time per class (`opensh_sim::weapons::load_torpedo_classes`,
 `TorpedoParams::surface_wake`; real-data test `real_torpedoes_classes`: on the three steam
 models only, in every set) and draws it as a thin white line over the bubble track
-(`WakeKind::Bubbles { strip }`, `documentation/rendering/effects.md`); the bubble track's own width
+(`WakeKind::Bubbles { strip }`, `documentation/rendering/effects/README.md`); the bubble track's own width
 and times are *open values* fitted to `notes/observed/combat/torpedo-camera.md`.
 
 | Set | Body length (m) | Diameter (m) | Triangles per model |

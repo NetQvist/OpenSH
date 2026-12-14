@@ -190,6 +190,25 @@ impl Hud {
             .collect()
     }
 
+    /// The qualification badges shown on the crew page: the man (as [`Hud::crew_figures`]),
+    /// the badge's cell (the qualification) and its screen rectangle (after [`Hud::draw`]).
+    pub fn crew_badges(&self, ui: &Ui) -> Vec<((usize, usize), usize, Rect)> {
+        let (Some(crew), Some(page)) = (self.model.crew.as_ref(), self.crew_page()) else {
+            return Vec::new();
+        };
+        self.placed
+            .iter()
+            .filter_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                if !self.state.is_visible(id) {
+                    return None;
+                }
+                let man = page.man_at(crew, page.figure_of_badge(id)?)?;
+                Some((man, self.state.value(id), p.rect))
+            })
+            .collect()
+    }
+
     /// The crew page's boxes: model compartment and the frame's screen rectangle (after
     /// [`Hud::draw`]).
     pub fn crew_boxes(&self, ui: &Ui) -> Vec<(usize, Rect)> {

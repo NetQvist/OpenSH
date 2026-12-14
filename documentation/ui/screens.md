@@ -65,7 +65,7 @@ English (the data has no strings for them). The rows come from `FrontEndData::ke
 (`controls::{add_list_page, enter_list_page}`: the list, status line and button copies)
 with one row per setting ("label:  value", `graphics::Row`): window mode, resolution,
 vertical sync, frame rate limit, render scale, brightness (gamma), anti-aliasing, texture
-filtering, shadows, bloom, field of view, sharpening, interface scaling, crisp text,
+filtering, shadows, sea reflections, bloom, field of view, sharpening, interface scaling, crisp text,
 surface detail. "Previous" and "Next" step the selected row
 within what the display and GPU offer (`DisplayCaps` in `FrontEndData::display`, filled by
 the window: the monitor's resolutions, the MSAA counts, adaptive vsync), stopping at the
@@ -148,7 +148,11 @@ text) and carries out BUY, the barracks orders and TRANSFER, writing the save. S
   in `Info`, the boat line in `Nume` (`U-2 TypeIIA`), the six tab radios (`Uboats`,
   `ConningT`, `Weapons`, `Torpedoes`, `Equip`, `Specials`), the boat picture `Uboat` by
   type with the fitted conning tower over it (`ConningT`: `[CT]` of
-  `Menu/cfg/game/conning_barracks_<tower>.cfg`; the guns of that file are not drawn yet).
+  `Menu/cfg/game/conning_barracks_<tower>.cfg`) and the fitted guns (`gun_pictures`: per
+  position `M01`, `A01`, `A02`, `S01..S03` the items `M1`, `A01`, `A01_1`, `37`, `37_1`,
+  `37_2` take the entry of the tower file's section whose `GunIdx` is the fitted gun, its
+  first material, crop and place; none for an empty position or a gun the tower picture
+  carries, the XXI's; the silhouette items `<name>s` stay hidden; `notes/content/presentation/menu-assets.md`).
   On the U-boat tab `List` shows the boats the player has or can buy (observed: only the
   flotilla's boat), the own boat chosen; the header `RdType` `Type<version>` with the small
   picture `RdPict` (`Typ<n>_2`), the data sheet in `RdScroll` (the menu string from 850
@@ -168,7 +172,8 @@ text) and carries out BUY, the barracks orders and TRANSFER, writing the save. S
   binding (`hud::pages::Crew::show` in base) over a crew model of the career's men
   (`BarracksView::berths` without the damage-control team): petty officers and officers in
   the brown figure, only officers in the portrait seats (the data's `Off0<a><b>_0` strips,
-  `portrait_strip`: cell 0, +1 lit, 2 wounded). A man is dragged to another compartment
+  `portrait_strip`: cell 0, +1 lit, 2 wounded), each figure with his badge
+  (`ManView::badge`, the crew page's badges, `ui/hud.md`). A man is dragged to another compartment
   (`Screen::pointer`; dropped on a box: `CrewOrder::Assign`, his compartment at the next
   patrol; refused with the data's string when full); a click on him chooses him. The group
   radios (strings 82..84) choose the CREWMAN IN BASE list: the men ashore and the recruits
@@ -176,12 +181,13 @@ text) and carries out BUY, the barracks orders and TRANSFER, writing the save. S
   sailor's figure or an officer's face, up to three qualification badges, the value moved
   under RENOWN VALUE from the awards mode's count texts, *ours*), the scroll buttons move
   it; a click on a row chooses the man. The chosen man's file at the right (name, rank,
-  experience, patrols, value, qualifications, the wounded line; empty with nobody chosen,
+  experience, patrols, value, qualifications, the line "Was wounded on last patrol" (1766,
+  `ManView::wounded_last_patrol`); empty with nobody chosen,
   observed); Enlist works on a chosen recruit, Dismiss on a chosen man, both greyed
   otherwise. Awards opens the awards mode (Escape or Awards again closes it): the tabs
   Promotions / Medals / Qualifications (radios 1750..1752) with their pictures; the medal
-  choices (strings 330..337, the desk's `MedalView::choice`; the wound badge 338 is not
-  given) with the number to give beside each, the qualification choices (365..373), the
+  choices (strings 330..338, the desk's `MedalView::choice`, the wound badge 338 for a man
+  wounded on the last patrol) with the number to give beside each, the qualification choices (365..373), the
   promotions to give beside the tabs; a click on a man's figure (or the chosen man's
   name in his file) gives the chosen one (`CrewOrder::Promote`, `Award`, `Qualify`;
   refusals with the data's strings, 1761 when no medal is chosen).

@@ -255,6 +255,8 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
             view.look_towards(t.tdc.bearing, boat.heading);
         }
         session.attack.book.prepare(&vfs);
+        // Wake strips of classes whose first unit spawned during the run.
+        session.effects.stream_hull_strips(&vfs, &snap.units);
         // The sea the simulation has now (it follows the changing weather).
         let sea = sea::evaluate(
             session
@@ -570,6 +572,19 @@ fn screenshot(
         combat.beams.len()
     );
     combat.with_frame(|f| renderer.set_combat(Some(f)));
+    let pennants = flown_pennants(&mut world, &mut renderer, vfs, args.pennants.as_deref())?;
+    let pennant_pose = snap
+        .player
+        .as_ref()
+        .filter(|_| !pennants.is_empty())
+        .map(|p| crate::world::pennants::PennantsPose {
+            unit: p.id,
+            names: &pennants,
+        });
+    let fitting_pose = crate::world::fittings::FittingsPose::of(&snap).map(|mut f| {
+        f.pennants = (!pennants.is_empty(), f64::INFINITY);
+        f
+    });
     let mut instances = Vec::new();
     world.draw_list(
         &snap.units,
@@ -583,6 +598,8 @@ fn screenshot(
             ships: Some(&ships),
             debris: &debris,
             guns: Some(&gun_aims),
+            fittings: fitting_pose,
+            pennants: pennant_pose,
         },
         &mut instances,
     );
@@ -649,6 +666,9 @@ fn screenshot(
         None => mission_weather(weather, &session.info, sea_type),
     };
     let mut sky = MissionSky::new(session.info, sky_weather).with_water(vfs, sea_type);
+    if let Some(w) = &snap.weather {
+        sky.follow(w);
+    }
     let mut lighting = sky.apply(&mut renderer, snap.tick.seconds(), frame.origin);
     crate::combat::light_by_flares(&mut lighting, &combat_view, frame.origin);
     let w = sky.weather();
@@ -711,6 +731,8 @@ fn screenshot(
                             ships: Some(&ships),
                             debris: &debris,
                             guns: Some(&gun_aims),
+                            fittings: fitting_pose,
+                            pennants: pennant_pose,
                         },
                         &mut world_list,
                     );
@@ -776,7 +798,8 @@ fn screenshot(
             Ok(()) => {
                 let t = session.info.time_at(snap.tick.seconds());
                 let hours = f64::from(t.hour) + f64::from(t.minute) / 60.0 + t.second / 3600.0;
-                let gauges = crate::interior::gauges(p, Some(b), hours);
+                let mut gauges = crate::interior::gauges(p, Some(b), hours);
+                gauges.hatches = crate::interior::hatches_of(p, snap.tick.seconds());
                 let hull = crate::interior::hull_of(Some(b));
                 let night = sky.sun().sun_elevation_deg() < crate::game_hud::NIGHT_SUN_ELEVATION;
                 // The game from two seconds before: the crew placed then and run up to the
@@ -1085,3 +1108,38 @@ pub fn screenshot_path() -> PathBuf {
 }
 
 pub use opensh_app::image_io::save_image;
+
+/// The pennants `--pennants` asks for (`kind:tonnage` or `plane`, comma-separated),
+/// loaded.
+fn flown_pennants(
+    world: &mut World,
+    renderer: &mut Renderer,
+    vfs: &opensh_vfs::Vfs,
+    spec: Option<&str>,
+) -> Result<Vec<String>> {
+    use opensh_assets::pennants::PennantKind;
+    let mut names = Vec::new();
+    for item in spec.unwrap_or_default().split(',').map(str::trim) {
+        if item.is_empty() {
+            continue;
+        }
+        let (kind, tons) = item.split_once(':').unwrap_or((item, "0"));
+        let kind = match kind {
+            "cargo" => PennantKind::Cargo,
+            "tanker" => PennantKind::Tanker,
+            "troop" => PennantKind::Troop,
+            "war" => PennantKind::War,
+            "plane" => PennantKind::Plane,
+            other => anyhow::bail!("--pennants: unknown kind `{other}`"),
+        };
+        let tons: f64 = tons
+            .parse()
+            .with_context(|| format!("--pennants: bad tonnage `{tons}`"))?;
+        match world.pennant_for(vfs, kind, tons) {
+            Some(n) => names.push(n),
+            None => tracing::warn!("--pennants: the data has no pennant for {item}"),
+        }
+    }
+    world.prepare_pennants(renderer, vfs, &names);
+    Ok(names)
+}

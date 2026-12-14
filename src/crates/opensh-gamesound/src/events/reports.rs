@@ -121,7 +121,11 @@ impl EventLog {
                 one(Report::SpottedUs)
             }
             SimEventKind::SoundContact { observer, contact } if player(*observer) => {
-                one(Report::SoundContact(*contact))
+                if self.player_listening() {
+                    Vec::new()
+                } else {
+                    one(Report::SoundContact(*contact))
+                }
             }
             SimEventKind::Pinged { target, .. } if player(*target) => one(Report::Pinging),
             SimEventKind::RadarContact { observer, contact } if player(*observer) => {

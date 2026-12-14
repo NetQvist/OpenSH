@@ -1,4 +1,4 @@
-// Effects pass (documentation/rendering/effects.md, "Effects"): particles as camera-facing
+// Effects pass (documentation/rendering/effects/README.md, "Effects"): particles as camera-facing
 // billboards over the resolved HDR image. Group 0 (`frame`) comes from frame.wgsl, which
 // the renderer prepends; DEPTH_TEXTURE_TYPE is replaced by the depth binding's type
 // (multisampled or not).

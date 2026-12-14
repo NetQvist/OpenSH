@@ -174,6 +174,15 @@ impl Qualification {
     fn bit(self) -> u16 {
         1 << (self as u16)
     }
+
+    /// The qualification a man's crew figure shows (one badge per figure, observed on the
+    /// crew pages): the one his compartment counts when he holds it, else his first
+    /// (*ours*: the observed badges match the compartment where they can).
+    pub fn badge(held: &[Qualification], at: Option<Compartment>) -> Option<Qualification> {
+        at.map(Compartment::qualification)
+            .filter(|q| held.contains(q))
+            .or_else(|| held.iter().min().copied())
+    }
 }
 
 /// Rank group (roster `Type`).
@@ -776,7 +785,8 @@ pub fn efficiency(state: &SimState, unit: UnitId, system: System) -> f64 {
 }
 
 /// Speed of a torpedo-room system (reload) of the unit's crew: see
-/// [`EfficiencyLevel::reload_speed`]; 1.0 for a unit without a crew.
+/// [`EfficiencyLevel::reload_speed`] and [`under_manned_reload_speed`]; 1.0 for a unit
+/// without a crew.
 pub fn reload_speed(state: &SimState, unit: UnitId, system: System) -> f64 {
     let Some(crew) = state.crew.get(unit) else {
         return 1.0;
@@ -789,7 +799,29 @@ pub fn reload_speed(state: &SimState, unit: UnitId, system: System) -> f64 {
     if !crew.layout.has(c) {
         return 1.0;
     }
-    crew.status(c).level.reload_speed()
+    let status = crew.status(c);
+    match status.level {
+        EfficiencyLevel::None => {
+            under_manned_reload_speed(status.effect, crew.row(c).map(|r| r.intervals[0]))
+        }
+        level => level.reload_speed(),
+    }
+}
+
+/// Reload speed of a torpedo room below the data's `Interval1` (the None state) but with
+/// men in it: the Minimal speed scaled by the room's effect over `Interval1`, so the time
+/// grows with how many men are short; 0 with nobody working there (or no threshold).
+/// *Our choice*: the data gives the thresholds of the four states, no minimum crew for a
+/// reload; the original's Type IIA starts its careers with 5 men in an 11-place bow room
+/// (effect about 5 against `Interval1` 6.1, `notes/observed/crew/crew-screen.md`), which
+/// a game where None stopped the reload would leave unable to reload at all.
+pub fn under_manned_reload_speed(effect: f64, interval1: Option<f64>) -> f64 {
+    match interval1 {
+        Some(a) if a > 0.0 && effect > 0.0 => {
+            EfficiencyLevel::Minimal.reload_speed() * (effect / a).min(1.0)
+        }
+        _ => 0.0,
+    }
 }
 
 /// Applies a crew order to a unit's crew, between ticks (the refusal is also kept for the

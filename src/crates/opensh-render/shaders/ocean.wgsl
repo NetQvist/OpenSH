@@ -52,7 +52,7 @@ struct Ocean {
 @group(1) @binding(2) var derivatives_tex: texture_2d_array<f32>;
 @group(1) @binding(3) var ocean_samp: sampler;
 
-// Wakes (src/effects/wake.rs, documentation/rendering/effects.md "Effects"): 4 vec4 per wake and a
+// Wakes (src/effects/wake.rs, documentation/rendering/effects/README.md "Effects"): 4 vec4 per wake and a
 // polyline of trail points per wake, all relative to the camera.
 struct Wakes {
     // x: wake count (0 = none: every wake term is skipped), y: 1 = Kelvin waves, z: patch
@@ -87,6 +87,27 @@ struct Wakes {
 @group(1) @binding(6) var hull_map_tex: texture_2d<f32>;
 // xy: corner of the map relative to the camera (x, z), z: texel size (m), w: 1 = in use.
 @group(1) @binding(7) var<uniform> hull_map: vec4<f32>;
+
+// Reflections of objects (src/pass/reflection.rs, documentation/rendering/reflections.md):
+// the reflection pass's picture of the view mirrored at sea level (premultiplied colour,
+// alpha = covered; transparent where it shows sky) and its depth.
+struct Reflection {
+    // World -> clip of the mirrored view.
+    view_proj: mat4x4<f32>,
+    // x: 1 = a picture is drawn, y: projection p22, z: p32 (reverse-Z depth = p32 / d - p22
+    // at view depth d), w: largest distortion distance (m).
+    params: vec4<f32>,
+    // xyz: the mirrored eye.
+    eye: vec4<f32>,
+    // xyz: the mirrored eye's forward direction.
+    forward: vec4<f32>,
+    // xy: the picture's size, zw: the 3D image's size (px).
+    size: vec4<f32>,
+};
+@group(2) @binding(0) var<uniform> reflection: Reflection;
+@group(2) @binding(1) var reflection_tex: texture_2d<f32>;
+@group(2) @binding(2) var reflection_depth: texture_depth_2d;
+@group(2) @binding(3) var reflection_samp: sampler;
 // Texels along a side of the hull map (hullwater::MAP_SIZE).
 const HULL_MAP_SIZE: f32 = 256.0;
 
@@ -197,6 +218,27 @@ const NORMAL_BIAS: f32 = 1.0;
 // Elevation scale of the reflected sky ray (1 = a mirror); fitted to the original's grey
 // sea under a blue sky.
 const REFLECTION_FLATTEN: f32 = 0.5;
+// Share of the reflected sky taken from above the haze band at the horizon, per unit of the
+// twilight glow's extra gain (src/weather.rs twilight_sky_gain, full gain 5: all of it).
+// *Our fit* to the daylight comparison with the original (observed by an agent playing the
+// original stock game, notes/observed/presentation/daylight.md): at 21:00 its far sea
+// (76, 82, 89) is twice as bright as its dark horizon band (40, 56, 69) and about 0.6 of
+// the sky over it (86, 108, 120), as if the haze band were not reflected; by day the two
+// skies are alike.
+const TWILIGHT_REFLECTION_CLEAR: f32 = 0.25;
+// The reflection's extra gain on the twilight glow, grey, per unit of the sky's extra gain
+// (above): at the full gain the reflected glow 9 × where the dome's is 5 × (*our fit*, the
+// same 21:00 pictures: the far sea grey, about 0.6 of the sky over the band, where ours
+// reflected 0.3 of it in the band's blue).
+const TWILIGHT_REFLECTION_EXTRA: f32 = 1.0;
+// Share of the outdoor fill light's hue (frame.weather.fill_tint, the data's
+// `AmbientLightColor` by sun height) the water body's light takes at night (from the sun
+// 12° down; none with the sun up). *Our fit*: the original's night sea is navy (10, 18,
+// 24 near, 4, 8, 17 far) where the data's teal body colours alone left ours green-black.
+const BODY_NIGHT_HUE: f32 = 0.5;
+// Sine of the sun's depression (12°) from which the night is full (src/weather.rs
+// night_share).
+const NIGHT_FULL_SIN: f32 = 0.20791169;
 // Half-angle of the reflected rays' cone per unit of the glint roughness alpha (sqrt 2:
 // slope s.d. alpha / sqrt 2, doubled by the reflection).
 const REFLECTION_CONE: f32 = 1.41421356;
@@ -381,7 +423,14 @@ fn sky_radiance(dir: vec3<f32>, cone: f32) -> vec3<f32> {
     // Through the weather's fog as the sky pass draws it (sky.wgsl): reflected rays near
     // the horizon then carry the visible horizon's colour, not the dark far deck behind
     // the fog (thin dark lines on wave faces turned away at grazing views).
-    return wx_fog_ray(sky, dir, WX_FAR);
+    let fogged = wx_fog_ray(sky, dir, WX_FAR);
+    // Through the twilight glow's gain (frame.weather.cloud_map2.w, the gain minus 1) the
+    // reflection sees the bright sky over the dark haze band (TWILIGHT_REFLECTION_CLEAR).
+    let gain = frame.weather.cloud_map2.w;
+    let clear = clamp(gain * TWILIGHT_REFLECTION_CLEAR, 0.0, 1.0);
+    let glow = vec3<f32>(dot(frame.weather.night_sky.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)))
+        * gain * TWILIGHT_REFLECTION_EXTRA;
+    return mix(fogged, sky + glow, clear);
 }
 
 // Reflected light of a directional source (sun or moon) of irradiance `e` along unit `l`:
@@ -453,7 +502,7 @@ fn kelvin_slope(x: f32, y: f32, k0: f32, amp: f32, hull_len: f32, range: f32, fo
     return slope;
 }
 
-// Wake foam layers (documentation/rendering/effects.md "Cut foam"; the data's wake strips,
+// Wake foam layers (documentation/rendering/effects/wakes.md "Cut foam"; the data's wake strips,
 // notes/formats/val.md `ShipWake`): tile sizes relative to the first layer's
 // WAKE_FOAM_TILE (the data's layer sizes 2.0, 2.5, 1.5, 3.0), frame rates (frames a
 // second, `Layer1..4Speed`) and slow world drifts (tiles a second: the data's texture
@@ -580,7 +629,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             let s = kelvin_slope(x, y, k0, c.x, hull_len, c.y, footprint);
             out.slope += s.x * (-fwd) + s.y * side;
         }
-        // Foam laid by the hull (documentation/rendering/effects.md "Wakes", "Hull foam"):
+        // Foam laid by the hull (documentation/rendering/effects/wakes.md "Wakes", "Hull foam"):
         // a density in the hull's frame (x behind the stem, y across) from a thin wash line
         // at the stem, the bow wave's two arms opening outward behind the bow, a band
         // hugging the sides (thickest at the bow shoulders and along the quarter) and the
@@ -927,6 +976,72 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
     return water_fog(color, ray, dist);
 }
 
+// Distance (m) from the mirrored eye to what the reflection picture shows at `uv` along the
+// mirrored ray `dir` (unit), or a negative value where it shows nothing.
+fn reflection_distance(uv: vec2<f32>, dir: vec3<f32>) -> f32 {
+    let last = vec2<i32>(reflection.size.xy) - vec2<i32>(1);
+    let px = clamp(vec2<i32>(uv * reflection.size.xy), vec2<i32>(0), last);
+    let depth = textureLoad(reflection_depth, px, 0);
+    if depth <= 0.0 {
+        return -1.0;
+    }
+    let view_depth = reflection.params.z / (depth + reflection.params.y);
+    return view_depth / max(dot(dir, reflection.forward.xyz), 1e-3);
+}
+
+// The objects the sea reflects at surface point `p` (local) along the reflected ray `r`
+// (unit, from the shading normal), seen at screen position `frag` (px): the reflection
+// pass's picture read where the ray meets them (planar reflection, distorted by the
+// waves: the point `p + r d` projected into the mirrored view, `d` the distance from the
+// surface to the object seen in a flat sea), lit along that path by the air (aerial
+// perspective and the weather's fog; the camera's side of the path is the sea's own).
+// Premultiplied by its cover (alpha); zero where the ray leaves the picture.
+fn reflected_objects(p: vec3<f32>, r: vec3<f32>, frag: vec2<f32>) -> vec4<f32> {
+    let eye = reflection.eye.xyz;
+    let to_p = p - eye;
+    let eye_p = length(to_p);
+    // The flat sea's reflection of this pixel: the same screen position in the picture.
+    let uv0 = frag / reflection.size.zw;
+    let total0 = reflection_distance(uv0, to_p / eye_p);
+    var d = reflection.params.w;
+    if total0 > 0.0 {
+        d = clamp(total0 - eye_p, 0.0, reflection.params.w);
+    }
+    // (The mirrored view's matrix mirrors the point itself.)
+    let aim = p + r * d;
+    let q = reflection.view_proj * vec4<f32>(aim, 1.0);
+    if q.w <= 1e-4 {
+        return vec4<f32>(0.0);
+    }
+    let ndc = q.xy / q.w;
+    let uv = vec2<f32>(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y);
+    // Fade out over the picture's outer 2 % (the ray leaves the screen: the sky probe).
+    let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    let keep = clamp(edge / 0.02, 0.0, 1.0);
+    if keep <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let c = textureSampleLevel(reflection_tex, reflection_samp, uv, 0.0);
+    if c.a <= 1e-3 {
+        return vec4<f32>(0.0);
+    }
+    // The air between the surface and the object.
+    var seen = c.rgb / c.a;
+    let total = reflection_distance(uv, normalize(aim - eye));
+    var dist = d;
+    if total > 0.0 {
+        dist = max(total - eye_p, 0.0);
+    }
+    if frame.sun_illuminance.w > 0.5 {
+        let l = frame.sun_dir.xyz;
+        let s = integrate_scattering(EARTH_RADIUS + MIN_ALTITUDE, r.y, l.y, dot(r, l), dist, AERIAL_STEPS);
+        seen = seen * s.through + s.light * frame.sun_illuminance.rgb;
+    }
+    seen = wx_fog_ray(seen, r, dist);
+    let a = c.a * keep;
+    return vec4<f32>(seen * a, a);
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let count = u32(ocean.params.x);
@@ -1129,7 +1244,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // white lines at grazing views).
     let cone = REFLECTION_CONE * sqrt(a2) + 2.0 * normal_spread;
     let sky_r = sky_radiance(normalize(vec3<f32>(r.x, r.y * REFLECTION_FLATTEN, r.z)), cone);
-    let reflected = sky_r * fresnel;
+    // Hulls, buildings and the coast in front of the sky (the reflection pass's picture),
+    // the sky where it shows none.
+    var mirrored = sky_r;
+    if reflection.params.x > 0.5 {
+        let objects = reflected_objects(surface_pos, r, in.clip.xy);
+        mirrored = sky_r * (1.0 - objects.a) + objects.rgb;
+    }
+    let reflected = mirrored * fresnel;
     var glint = glint_of(n, v, l, a2, n_dot_v, e_sun)
         + GLINT_BROAD_WEIGHT * glint_of(n, v, l, a2 + GLINT_BROAD_A2, n_dot_v, e_sun);
     // The moon's glint (its light dimmed by the deck), and its light in the water body.
@@ -1174,8 +1296,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // grey-teal near the camera; at sunset the sea stays dusky blue under an orange sun).
     let e_body = e_sun_body * sun_up + e_moon * max(lm.y, 0.0) + e_sky;
     let e_grey = vec3<f32>(dot(e_body, vec3<f32>(0.2126, 0.7152, 0.0722)));
-    let body = BODY_GAIN * albedo / PI * mix(e_body, e_grey, BODY_NEUTRAL_LIGHT)
-        * (1.0 - 0.85 * sea_patch.oil);
+    var body_light = mix(e_body, e_grey, BODY_NEUTRAL_LIGHT);
+    if frame.weather.fill_tint.w > 0.5 {
+        // At night the body's light takes the ambient's (blue) hue.
+        let t = clamp(-l.y / NIGHT_FULL_SIN, 0.0, 1.0);
+        let night = t * t * (3.0 - 2.0 * t);
+        body_light *= mix(vec3<f32>(1.0), frame.weather.fill_tint.rgb, BODY_NIGHT_HUE * night);
+    }
+    let body = BODY_GAIN * albedo / PI * body_light * (1.0 - 0.85 * sea_patch.oil);
     let crest = clamp(disp.y / max(2.0 * ocean.surface.w, 0.05), 0.0, 1.0);
     let towards_sun = pow(clamp(dot(-v, l), 0.0, 1.0), 4.0);
     let through = CREST_COLOR * ocean.look[1].w * e_sun * crest * (0.2 + towards_sun);

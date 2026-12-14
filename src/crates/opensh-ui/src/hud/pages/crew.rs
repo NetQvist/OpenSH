@@ -133,12 +133,20 @@ struct Slot {
 const FIGURE: (f32, f32) = (16.0, 40.0);
 /// Figure step in a row (observed 20 px on the original's crew page).
 const FIGURE_STEP: f32 = 20.0;
+/// A figure's badge item id is the figure's less this (`0x277…` → `0x276…`).
+const BADGE_ID_STEP: u32 = 0x0010_0000;
+/// Where a figure's badge sits: from the figure's top left (canvas px; the layout's pairs:
+/// 8 right, 29.3..30 down, at his feet as observed) and its size.
+const BADGE_OFFSET: (f32, f32) = (8.0, 29.5);
+const BADGE_SIZE: f32 = 16.0;
 
 /// The crew and damage screen (`Page barracks` in its in-game use).
 #[derive(Debug, Default)]
 pub(crate) struct Crew {
     compartments: Vec<Compartment>,
     figures: Vec<ItemId>,
+    /// (figure, its qualification badge) for every figure item that has one.
+    badges: Vec<(ItemId, ItemId)>,
     hidden: Vec<ItemId>,
     /// Items of the page's other uses (the barracks in base: enlisting, awards, crewman
     /// details), hidden at sea.
@@ -367,6 +375,11 @@ impl Crew {
             .into_iter()
             .find(|s| s.item == item)
             .and_then(|s| Some((s.compartment, s.man?)))
+    }
+
+    /// The figure item whose qualification badge is item `badge`.
+    pub fn figure_of_badge(&self, badge: ItemId) -> Option<ItemId> {
+        self.badges.iter().find(|b| b.1 == badge).map(|b| b.0)
     }
 
     /// The boxes shown for `crew`: (model compartment, frame item).
@@ -635,6 +648,26 @@ impl Crew {
             state.set_visible(slot.item, true);
             state.set_value(slot.item, look);
             state.set_canvas_rect(slot.item, slot.rect);
+            // His qualification badge at his feet (hidden with the page's badges above).
+            let badge = slot
+                .man
+                .and_then(|k| m.badges.get(k).copied().flatten())
+                .zip(self.badges.iter().find(|b| b.0 == slot.item).map(|b| b.1));
+            if let Some((cell, b)) = badge {
+                state.set_visible(b, true);
+                state.set_value(b, cell);
+                state.set_canvas_rect(
+                    b,
+                    slot.rect.map(|r| {
+                        Rect::new(
+                            r.x + BADGE_OFFSET.0,
+                            r.y + BADGE_OFFSET.1,
+                            BADGE_SIZE,
+                            BADGE_SIZE,
+                        )
+                    }),
+                );
+            }
         }
         if let Some(i) = self.info {
             // At sea the boat line alone (observed `U-99 TypeVIIC`, no date).

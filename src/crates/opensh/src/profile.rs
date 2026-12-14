@@ -536,6 +536,9 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     }
     if let Some(g) = global.as_ref() {
         t.sensor_factors = sensor_factors(g);
+        if let Some(d) = t.sensor_factors.night_fog_distance.as_mut() {
+            d.day = day_fog_distances(vfs);
+        }
     }
     load_random_options(&mut t, settings);
     t.air = air_model(settings);
@@ -728,30 +731,66 @@ pub fn sensor_factors(g: &GlobalTuning) -> SensorFactors {
             });
         }
     }
-    if on("Switch crew visuals correction on or off")
-        && let Some(impact) = num("Impact full moon on light factor")
-    {
+    // The crew visuals switch: the moon on detection, the night's fog factors and fog
+    // distances. The moon light multiplier (what is drawn, "not so much detection") stands
+    // outside the switch in the file.
+    let visuals = on("Switch crew visuals correction on or off");
+    let impact = num("Impact full moon on light factor").filter(|_| visuals);
+    let multiplier = num("Moon light multiplier");
+    if impact.is_some() || multiplier.is_some() {
         f.moonlight = Some(Moonlight {
-            full_moon_impact: impact,
+            full_moon_impact: impact.unwrap_or(0.0),
             cloudy_share: num("Moon light intensity cloudy as % from clear wheather")
                 .unwrap_or(0.0),
             fade_elevation_deg: num("Start fading Moonlight degree above horizon").unwrap_or(0.0),
+            light_multiplier: multiplier.unwrap_or(1.0),
         });
-        let by_level = |moon: &str| -> Vec<f64> {
+    }
+    if impact.is_some() {
+        let by_level = |key: &str, moon: &str| -> Vec<f64> {
             (0..4)
-                .map_while(|i| num(&format!("Night visual fog factor {moon} {i}")))
+                .map_while(|i| num(&format!("{key} {moon} {i}")))
                 .collect()
         };
-        let (full_moon, new_moon) = (by_level("FM"), by_level("NM"));
+        let fog = "Night visual fog factor";
+        let (full_moon, new_moon) = (by_level(fog, "FM"), by_level(fog, "NM"));
         if !(full_moon.is_empty() && new_moon.is_empty()) {
             f.night_fog = Some(opensh_sim::sensors::factors::NightFog {
                 full_moon,
                 new_moon,
             });
         }
+        let zmax = "Night ObjectsRelativeZMax";
+        let (full_moon, new_moon) = (by_level(zmax, "FM"), by_level(zmax, "NM"));
+        if !(full_moon.is_empty() && new_moon.is_empty()) {
+            f.night_fog_distance = Some(opensh_sim::sensors::factors::NightFogDistance {
+                full_moon,
+                new_moon,
+                new_moon_impact: num("Impact new moon on ObjectsRelativeZMax").unwrap_or(1.0),
+                // The day's values come from the sky scene (`day_fog_distances`).
+                day: Vec::new(),
+            });
+        }
     }
     tracing::info!(?f, "sensor factors from the data's global tuning file");
     f
+}
+
+/// The day's fog distances for objects by fog level (`ObjectsRelativeZMax` of the sky
+/// scene's `EnvSim.FogDistances[]`, `notes/formats/env.md`), which the night's replace;
+/// empty (logged) without the scene.
+pub fn day_fog_distances(vfs: &Vfs) -> Vec<f64> {
+    match opensh_world::SeaConstants::load(vfs) {
+        Ok(sea) => sea
+            .fog_distances
+            .iter()
+            .map(|d| f64::from(d.objects.1))
+            .collect(),
+        Err(e) => {
+            tracing::warn!("night fog distances: no day fog distances: {e}");
+            Vec::new()
+        }
+    }
 }
 
 fn depth_effect(h: Option<f64>, s: Option<f64>, max: Option<f64>) -> Option<DepthEffect> {

@@ -69,6 +69,7 @@ pub mod guns_ui;
 pub mod hazards;
 pub mod headless;
 pub mod hud;
+pub mod hydrophone;
 pub mod interior;
 pub mod interp;
 pub mod keymap;

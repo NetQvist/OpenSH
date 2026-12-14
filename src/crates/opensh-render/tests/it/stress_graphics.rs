@@ -52,7 +52,7 @@ fn gpu_ms(r: &mut Renderer, settings: GraphicsSettings, n: u32) -> Option<(f32, 
         r.render_image(&frame, W, H).ok()?;
         if let Some(t) = r.gpu_times() {
             total += t.total;
-            last += t.passes[7];
+            last += t.passes[8];
             k += 1;
         }
     }

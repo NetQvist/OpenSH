@@ -68,6 +68,9 @@ pub(crate) struct Batches {
     pub batches: Vec<Batch>,
     /// Each shadow cascade's draw calls (opaque and masked casters in its volume).
     pub shadow: Vec<Vec<Batch>>,
+    /// The reflection pass's draw calls (opaque and masked instances in the mirrored
+    /// view; `documentation/rendering/reflections.md`).
+    pub reflection: Vec<Batch>,
 }
 
 impl Batches {
@@ -79,6 +82,7 @@ impl Batches {
             transforms,
             batches,
             shadow,
+            reflection,
         } = self;
         order.clear();
         order.extend(0..items.len());
@@ -95,6 +99,7 @@ impl Batches {
         });
         transforms.clear();
         shadow.iter_mut().for_each(Vec::clear);
+        reflection.clear();
         emit(order, items, transforms, batches, |it| it.in_view);
     }
 
@@ -127,6 +132,27 @@ impl Batches {
                 it.casts && it.key.pass != PassKind::Blend && keep(c, it)
             });
         }
+        (transforms.len() - start) as u32
+    }
+
+    /// Groups the opaque and masked items the reflection pass draws (`keep`) after the
+    /// view's and cascades' batches, in the order [`Self::build`] made. Items dropped for
+    /// their size in the view (`casts` false) stay out. Returns the instances drawn.
+    pub(crate) fn build_reflection(
+        &mut self,
+        items: &[DrawItem],
+        keep: impl Fn(&DrawItem) -> bool,
+    ) -> u32 {
+        let Self {
+            order,
+            transforms,
+            reflection,
+            ..
+        } = self;
+        let start = transforms.len();
+        emit(order, items, transforms, reflection, |it| {
+            it.casts && it.key.pass != PassKind::Blend && keep(it)
+        });
         (transforms.len() - start) as u32
     }
 }
@@ -256,5 +282,12 @@ mod tests {
         assert_eq!(built.shadow[0][0].instances, 2..4);
         assert!(built.shadow[1].is_empty());
         assert_eq!(built.transforms[2].w_axis.z, 1.0);
+        // The reflection's draws follow the cascades'; a new frame clears them.
+        let m = built.build_reflection(&items, |it| it.bounds.min.z < 0.5);
+        assert_eq!(m, 2);
+        assert_eq!(built.reflection.len(), 1);
+        assert_eq!(built.reflection[0].instances.len(), 2);
+        built.build(&items, Vec3::ZERO);
+        assert!(built.reflection.is_empty());
     }
 }

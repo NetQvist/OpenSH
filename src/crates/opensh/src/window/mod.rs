@@ -65,6 +65,7 @@ mod debug_weather;
 mod frame;
 mod hud_layer;
 mod hud_ops;
+mod hydrophone;
 mod input;
 mod keys;
 mod lifecycle;
@@ -160,6 +161,8 @@ struct Game {
     spotting: crate::spotting::Spotting,
     /// The sound man's standing order (follow a contact or sweep; `crate::sonar_watch`).
     sonar: crate::sonar_watch::SonarWatch,
+    /// The sound station: the dial, the knob and the notepad (`crate::hydrophone`).
+    hydrophone: crate::hydrophone::HydrophoneStation,
     /// Memory reports while the game runs (`crate::memory`).
     memory: crate::memory::Periodic,
     /// The debug panel of weather and time (`--debug`, Ctrl+F9; `crate::debug_weather`).

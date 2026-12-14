@@ -203,7 +203,7 @@ impl FrameUniforms {
             view_proj: camera.view_projection(aspect).to_cols_array_2d(),
             camera_pos: camera.position.extend(1.0).to_array(),
             sun_dir: sun.extend(0.0).to_array(),
-            sun_color: l.sun_color.extend(0.0).to_array(),
+            sun_color: l.sun_color.extend(l.object_sun.max(0.0)).to_array(),
             sky_color: l.sky_color.extend(l.ambient_fill.max(0.0)).to_array(),
             ground_color: l.ground_color.extend(0.0).to_array(),
             camera_forward: camera.forward().extend(0.0).to_array(),
@@ -471,6 +471,20 @@ mod tests {
                 + 8 * crate::effects::wake::MAX_WAKES
                 + 4 * crate::effects::wake::MAX_WAKES
         );
+    }
+
+    #[test]
+    fn the_object_sun_rides_in_the_sun_colour() {
+        let camera = Camera::look_at(Vec3::new(0.0, 2.0, 10.0), Vec3::ZERO, 1.0, 0.1, 100.0);
+        let physical = FrameUniforms::new(&camera, 1.5, &Lighting::default(), &[], 1);
+        assert_eq!(physical.sun_color[3], 1.0);
+        let l = Lighting {
+            object_sun: 0.25,
+            ..Lighting::default()
+        };
+        let u = FrameUniforms::new(&camera, 1.5, &l, &[], 1);
+        assert_eq!(u.sun_color[3], 0.25);
+        assert_eq!(u.sun_color[..3], physical.sun_color[..3]);
     }
 
     #[test]

@@ -190,8 +190,8 @@ water round the hull. No band like the one under way.
   *Hydrodynamics* §256), foam thickest at the bow wave's crest and along the quarter, broken
   streaks and patches thinning with distance from the hull and a turbulent wake behind the
   stern widening slowly; we follow that where the original's views leave it open
-  (`documentation/rendering/effects.md`, "Hull foam").
+  (`documentation/rendering/effects/wakes.md`, "Hull foam").
 - At flank the foam is a collar round the whole hull from the stem; the straight
   trail is narrow and its white gone within two hull lengths; the bow throws a short burst
-  of spray when it meets a crest (`documentation/rendering/effects.md`, "Wakes": the trail, the
+  of spray when it meets a crest (`documentation/rendering/effects/wakes.md`, "Wakes": the trail, the
   flank collar, *Bow bursts*).

@@ -92,3 +92,52 @@ fn real_crew_all_rosters_load() {
         eprintln!("{label}: 12 rosters in {:.2?}", start.elapsed());
     }
 }
+
+/// The stock Type IIA's tier-1 start crew has 5 men in its 11-place bow room (as the
+/// original's career start, `notes/observed/crew/crew-screen.md`): below the data's
+/// `Interval1` (the None state), yet it reloads, slower than a Minimal room
+/// (`crew::under_manned_reload_speed`); an empty room does not.
+#[test]
+#[ignore]
+fn real_crew_under_manned_iia_bow_room_reloads_slowly() {
+    use opensh_sim::crew::{System, reload_speed};
+    use opensh_sim::data::load_unit_class;
+    use opensh_sim::{Body, Side, SimState, UnitKind};
+    let Some((_, vfs)) = data_sets().into_iter().find(|(l, _)| *l == "stock") else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let mut state = SimState::new(1);
+    let class = state.add_class(load_unit_class(&vfs, "SSTypeIIA").expect("the IIA"));
+    let boat = state.spawn(
+        "IIA",
+        UnitKind::Submarine,
+        Side::Axis,
+        class,
+        true,
+        Body::default(),
+    );
+    let crew = load_crew(&vfs, "SSTypeIIA", 1).expect("tier 1");
+    let bow = crew.status(Compartment::BowTorpedo);
+    let row = crew.row(Compartment::BowTorpedo).expect("a row");
+    eprintln!(
+        "IIA bow room: {} men, effect {:.2}, {:?}, Interval1 {}",
+        bow.men, bow.effect, bow.level, row.intervals[0]
+    );
+    state.crew.assign(boat, crew);
+    let speed = reload_speed(&state, boat, System::BowReload);
+    let minimal = EfficiencyLevel::Minimal.reload_speed();
+    eprintln!("reload speed {speed:.3} (Minimal {minimal:.3})");
+    assert!(bow.men > 0);
+    if bow.level == EfficiencyLevel::None {
+        let want = minimal * bow.effect / row.intervals[0];
+        assert!((speed - want).abs() < 1e-9, "{speed} vs {want}");
+        assert!(speed > 0.0 && speed < minimal);
+    } else {
+        assert!(speed >= minimal);
+    }
+    assert_eq!(
+        opensh_sim::crew::under_manned_reload_speed(0.0, Some(6.1)),
+        0.0
+    );
+}

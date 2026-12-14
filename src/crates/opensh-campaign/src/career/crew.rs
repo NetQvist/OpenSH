@@ -185,6 +185,9 @@ impl Career {
         {
             return Err(CrewRefusal::NeedMedal(r));
         }
+        if medal == Medal::Wound && m.wounded_at != Some(self.patrols.len() as u32) {
+            return Err(CrewRefusal::NotWounded);
+        }
         if !self.barracks.tokens.take_medal(medal) {
             return Err(CrewRefusal::NoneToAward);
         }
@@ -243,10 +246,17 @@ impl Career {
 
     /// The crew's part of the end of a patrol: patrols and experience for the men aboard
     /// (decorated men gain `Experience` times more), the promotions and medals earned,
-    /// the wounded healed for the next patrol (*ours*: the stay in base is weeks long).
+    /// a wound badge for each man wounded (*ours*), the wounded healed for the next patrol
+    /// (*ours*: the stay in base is weeks long) and marked as wounded on it.
     pub fn crew_after_patrol(&mut self, rules: &BarracksRules, renown: f64, tonnage: f64) {
         let gain = patrol_experience(renown);
+        let patrol = self.patrols.len() as u32;
+        let mut wounded = 0;
         for m in &mut self.barracks.men {
+            if m.wounded {
+                m.wounded_at = Some(patrol);
+                wounded += 1;
+            }
             m.patrols += 1;
             let f = if m.medals.is_empty() {
                 1.0
@@ -259,7 +269,10 @@ impl Career {
         let promotions = rules.promotions_for(renown);
         self.barracks.tokens.promotions += promotions;
         let cap = self.barracks.men.len() as u32;
-        let earned = rules.medals_for(renown, tonnage, cap);
+        let mut earned = rules.medals_for(renown, tonnage, cap);
+        if wounded > 0 {
+            earned.push((Medal::Wound, wounded));
+        }
         for &(m, n) in &earned {
             self.barracks.tokens.add_medals(m, n);
         }

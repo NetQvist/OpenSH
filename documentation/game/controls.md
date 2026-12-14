@@ -33,7 +33,16 @@ Ctrl+K, Shift+K), `Report_depth_under_keel` / GWX's `Get_depth_under_sub_keel` (
 `Lower_whole_obs_periscope` (Shift+O / Ctrl+O: the observation periscope all the way up or
 down), `Toggle_TDC_autoupdate` (OAE Ctrl+T; stock and GWX have no key: the TDC page's auto
 update switch toggled, `Action::TdcAutoUpdate`), GWX's `Request_New_grid` (no key in its
-file; the same request as OAE's fixed Shift+M). **The hydrophone operator** (OAE Shift+S
+file, Shift+M commented out; OAE's Shift+M, below). **The packs' fixed keys** (keys the
+packs' patched game handles outside their keyboard files; the profile's `[KEYS] Fixed`, put
+on the command where the file gives it no key, so the controls page lists them and
+`keys.ini` moves them): OAE Shift+M `Request_New_grid` (its help file: "New GRID request")
+and Shift+N `Toggle_minimum_compression`, GWX Shift+N (the compression minimum,
+`simulation/attention.md`; OpenSH's own command name); OAE Ctrl+Shift+K `Raise_pennants`
+(OpenSH's own command: its help file's Shift+K "Raise pennants (only works in base)", whose
+key its keyboard file gives the flak's target, so Ctrl+Shift+K is *ours*; docked in a home
+base on a career patrol it raises or lowers the victory pennants,
+`rendering/moving-parts.md`, "Pennants"). **The hydrophone operator** (OAE Shift+S
 `Hydrophone_normal_sweep`, Shift+C `Follow_nearest_sound_contact`, Shift+W
 `Follow_nearest_warship_sound_contact`; `Report_nearest_sound_contact`,
 `Report_nearest_warship_sound_contact` and `Repeat_last_report` have no key in any set, the
@@ -47,13 +56,17 @@ one with the nearest range word, then the shortest distance. The order is not sa
 `Raise_radio_aerial` / `Lower_radio_aerial`, `Open_hatches` / `Close_hatches`, `Raise_flag` /
 `Lower_flag`, `Crew_on_deck` / `Crew_off_deck`): OAE's file comments its officer commands'
 keys (Shift/Ctrl+H "open/close hatches", Shift/Ctrl+D "crew on/off deck", Shift/Ctrl+F
-"raise/lower flags", Shift/Ctrl+U the UZO) and its documentation names Shift/Ctrl+V the D/F
-aerial; GWX puts the same six letters with Shift/Ctrl on the same six officer commands in
-another order without comments and is read by the letters (Likely): Shift / Ctrl with V
-aerial up / down, H hatches open / closed, F flag up / down, D crew on deck / below. They
-give `Command::Fitting` (`simulation/fittings.md`): with the aerial down the radio neither
-receives nor sends; hatches, flag and crew on deck need a surfaced boat ("Cannot … while
-submerged!") and are taken in when she leaves the surface. The officers answer in the log
+"raise/lower flags", Shift/Ctrl+U the UZO) and its help file names Shift/Ctrl+V the
+antenna and Shift/Ctrl+H the command room hatch; GWX puts the same six letters with
+Shift/Ctrl on the same six officer commands in another order without comments, and its
+help file (`data/Menu/en_help.txt`) names them: Shift / Ctrl with V the rotating D/F
+antenna up / down, H the interior hatches open / closed, F flag up / down, D crew on deck
+shown / hidden (its Shift/Ctrl+R "FuMo antenna" raise / lower are the file's continuous
+sweep and radar off, which OpenSH does). They
+give `Command::Fitting` (`simulation/fittings.md`): the aerial and the interior hatches work
+at any depth; the flag and crew on deck need a surfaced boat ("Cannot … while submerged!")
+and are taken in when she leaves the surface; a depth order takes in the aerial, flag and
+crew; the boat's model shows them (`rendering/moving-parts.md`, "Fittings"). The officers answer in the log
 (fallback texts: no set has a line). OAE's stations-column buttons "DF Antenna Up / Down",
 "Flag Up / Down" do the same, "Radar Up / Down" a continuous sweep / radar off. In the packs
 these keys replace OpenSH's own Shift+H (sonar ping) and Shift+D (10 m shallower). Enter and
@@ -104,12 +117,13 @@ Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
 | F2 / F3 / F4 | command room (the boat's interior, camera 3) / attack periscope / bridge view (surfaced only, see "Deck stations" below) | yes |
 | Shift+F2 | the command room's free camera (`Command_room_free_camera`): starts aft of the periscope column looking forward; the data's free-camera keys fly it through the room (Up/Down or numpad 8/2 forward/back along the view, Left/Right or numpad 4/6 turn, Ctrl+Left/Right or Left/Right while dragging strafe, Home/End or numpad 7/1 up/down, numpad 9/3 look up/down, Shift fast), mouse drag looks round, wheel and Tab zoom; it stays inside the room | yes (observed in the original stock game; moving and zooming: the owner, 2026-12-13) |
 | F9 | radio room (camera 8) | yes |
+| `H` (the data's `Toggle_hydrophone_view`) | the sound station: the radio room's eye point at the hydrophone (camera 22, `Hydrophone_view`); again: back to the radio room's view (the data's `GoBack`). While there (no map, page or crew screen over it) the player listens himself (`opensh::hydrophone`, "Hydrophone station" in `game/sound.md`): Left / Right turn the dial 1° (Shift: 10°), the wheel 2° a notch (Shift+wheel: the volume; OAE's `Sonar_rotate` and `Change_hydrophone_volume` are the wheel), a drag on the dial or its hand wheel turns it (0.5° a pixel, right or up clockwise), on the volume knob sets the volume; the room's dials follow. The interior page's notepad (`Page interior`, `Bloc notes`) shows the dial's bearing (relative, three digits) and a contact type (`Next type`: Unknown, Warship, Merchant, Submarine, strings 820–823); `Accept` plots the bearing from the boat on the maps as a dashed 10 km line with the type's word (a map drawing, erasable, saved). Meanwhile the sound man's automatic contact reports pause (`EventLog::set_player_listening`; his alarms go on) and resume when the player leaves. Steps, drag rates and the plot are *ours* | yes (key, eye point, layout; the controls' behaviour in the original not observed) |
 | Mouse drag / wheel / Tab in a room | look round inside the eye point's limits (the free camera: all round) / zoom (no move) / zoom steps 1, 1.75, 3× | yes (the owner, 2026-12-13) |
 | F12 | free camera (below); with the realism option "No external view" the ship camera on the boat instead (*our reading* of the option's text: only cameras tied to the boat) | yes |
 | `,` in the free camera / in the ship camera | the ship camera on the boat, starting on its starboard beam, bow to the right / the ship camera on the next live ship or boat, again on its starboard beam (`View::ship_on`); with "No external view" `,` and `.` do nothing | yes (observed: start side and stepping) |
 | `O` / `U` / `B` | observation periscope / UZO / bridge binoculars (UZO and binoculars surfaced only) | yes |
 | Mouse on the UZO in the bridge view (F4, not the binoculars) | the data's hover cursor (`Highlight` of `Menu/MouseCurs/Mouse.cfg`; the system's hand without it); a left click (press and release at most 4 px apart, *ours*; farther is a drag that looks round) switches to the UZO station as `U` does. The clickable object is the tower's own: the `Focusable3DObj` of the fitted tower's `.cam` with the command `UZO camera`, on the UZO's mesh node (`opensh::bridge_pick`; a tower without one in the data: the UZO's own bounds, *ours*, `documentation/game/interiors.md`), picked by a ray from the eye through the mouse against the node's bounds on the hull's current pose | yes (the owner, 2026-12-13; the data's clickable object) |
-| Mouse on a room's clickable object (F2, F9, Shift+F2 and the eye points they lead to) | the data's hover cursor as on the bridge, and the object's tooltip text in the HUD's tooltip strip above the officers (also over the gauges, which have a tooltip only; *ours*: where the original shows it is not observed); a left click does what the object's command leads to: a station (the maps, crew screen, captain's log, periscopes, bridge, the other room), another eye point of the rooms (the command room's aft spot, the conning tower and its periscope, the captain's bunk; the packs' station views), the officer's orders, the recognition manual, a tube's door open / closed (the close-ups' tube switches), the radio room's radar switches (on/off, sweep/focus, range, turn the beam 10° left / right, *ours*) and ping, or the command's key (the firing lever, the TDC's auto update, the echo sounder, the periscope up / down). Only the hydrophone's turning buttons do nothing (OpenSH has no hydrophone the player turns). Only the objects the eye point's camera lists; at the free camera all. The eye points' commands (`Interior_aft_camera`, `Conning_tower_camera`, …) and the radio room's switches have no key in any set: bind them on the remapping page. Picked by a ray from the room's camera (`opensh::room_pick`, `documentation/game/interiors.md`, "Clickable objects") | yes (the data's clickable objects; their behaviour in the original not observed: the bridge's) |
+| Mouse on a room's clickable object (F2, F9, Shift+F2 and the eye points they lead to) | the data's hover cursor as on the bridge, and the object's tooltip text in the HUD's tooltip strip above the officers (also over the gauges, which have a tooltip only; *ours*: where the original shows it is not observed); a left click does what the object's command leads to: a station (the maps, crew screen, captain's log, periscopes, bridge, the other room), another eye point of the rooms (the command room's aft spot, the conning tower and its periscope, the captain's bunk; the packs' station views), the officer's orders, the recognition manual, a tube's door open / closed (the close-ups' tube switches), the radio room's radar switches (on/off, sweep/focus, range, turn the beam 10° left / right, *ours*) and ping, or the command's key (the firing lever, the TDC's auto update, the echo sounder, the periscope up / down). The hydrophone's turning buttons (type 2's `Sonar_rotate_left` / `_right`, GWX's `Sonar_rotate`) turn the sound station's dial 10° (*ours*); at the hydrophone's eye point its dial, hand wheel and volume knob turn by a drag (below). Only the objects the eye point's camera lists; at the free camera all. The eye points' commands (`Interior_aft_camera`, `Conning_tower_camera`, …) and the radio room's switches have no key in any set: bind them on the remapping page. Picked by a ray from the room's camera (`opensh::room_pick`, `documentation/game/interiors.md`, "Clickable objects") | yes (the data's clickable objects; their behaviour in the original not observed: the bridge's) |
 | Mouse on the TDC panel | notepad, stadimeter, clock, send, reset, TDC dials, tubes, LOCK, FIRE (Shift: coarse steps) | the original's station panels are mouse-driven |
 | F5 / F6 | navigation map / attack map (again: close); map keys and Ctrl+key tools in "Maps" | yes (F6 is the TDC station there, whose chart is the attack map) |
 | Tab, wheel | zoom | Tab yes |

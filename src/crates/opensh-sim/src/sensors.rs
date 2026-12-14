@@ -876,24 +876,19 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     }
     let mut cfg = state.sensors.visual;
     // Moonlight (the data set's factor, `factors::Moonlight`; stock: the sky's own light),
-    // and the night's visual fog factor by fog level and moon (`factors::NightFog`).
-    if let (Some(m), Some(clock)) = (state.tuning.sensor_factors.moonlight, state.sensors.sky)
-        && let Some(light) = clock.light
+    // the night's visual fog factor by fog level and moon (`factors::NightFog`) and the
+    // night's fog distance (`factors::NightFogDistance`, the drawn fog's too:
+    // `factors::night_look`).
+    let night = factors::night_look(state);
+    if let Some(m) = state.tuning.sensor_factors.moonlight
+        && state.sensors.sky.is_some_and(|c| c.light.is_some())
     {
-        let w = m.weight(
-            light.moon_illuminated,
-            light.moon_elevation_deg,
-            clock.cloud_cover,
-        );
-        if let Some(night) = state.tuning.sensor_factors.night_fog.as_ref() {
-            let level = state.weather.as_ref().map_or_else(
-                || factors::fog_level_of(env.visibility),
-                |w| factors::fog_level_of(w.here().fog_visibility_m),
-            );
-            cfg.family_fog = night.factor(level, w, env.daylight, cfg.family_fog);
+        if let Some(fog) = state.tuning.sensor_factors.night_fog.as_ref() {
+            cfg.family_fog = fog.factor(night.fog_level, night.moon, env.daylight, cfg.family_fog);
         }
-        env.daylight = m.lit(env.daylight, w);
+        env.daylight = m.lit(env.daylight, night.moon);
     }
+    env.visibility *= night.visibility_scale;
     // Weather by position: the visibility at each unit (`weather::visibility_at`).
     local_visibility.clear();
     if state
@@ -905,7 +900,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             state
                 .bodies
                 .iter()
-                .map(|b| crate::weather::visibility_at(state, b.position)),
+                .map(|b| crate::weather::visibility_at(state, b.position) * night.visibility_scale),
         );
     }
     // `RealisticSensors` off: the player's own lookouts and periscope are not limited by

@@ -1,5 +1,5 @@
 //! The data's foam frames for the renderer's animated wake foam
-//! (`documentation/rendering/effects.md`, "Effects", "Cut foam"): `data/Misc/foam01..12.tga`,
+//! (`documentation/rendering/effects/wakes.md`, "Effects", "Cut foam"): `data/Misc/foam01..12.tga`,
 //! the frames the wake strips name (`notes/formats/val.md`, `ShipWake.LayerAnimation`).
 //! Without them the renderer keeps its procedural foam.
 

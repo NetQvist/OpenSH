@@ -151,7 +151,7 @@ to about 0.55 of the length, then fading to nothing by about 0.9 (decoded, 2026-
 OpenSH use: the game reads the strip of each ship and boat class (`opensh_app::wake_strip`,
 shared with the viewer) for its time, start width and opacity speeds; the renderer's band
 and trail widths, times and opacities follow them, and its strip time is fitted through
-these times where a hull has no strip (`documentation/rendering/effects.md`, "Wakes"); the
+these times where a hull has no strip (`documentation/rendering/effects/wakes.md`, "Wakes"); the
 viewer reads the controller (`opensh-viewer` `wake_data.rs`) and passes all the foam frames it names.
 
 The Type VIIC's strip in full (stock): `MaxWakeQuads` 20, `FollowShipDistance` −3,

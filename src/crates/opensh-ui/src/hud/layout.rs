@@ -15,7 +15,7 @@ use super::{
 use crate::Ui;
 use crate::format::{Arg, format};
 use crate::state::UiState;
-use crate::tree::{NodeIndex, UiTree};
+use crate::tree::{NodeIndex, Rect, UiTree};
 
 /// Orange of the newest log line and of changing readouts (the layout's highlight
 /// orange `0xE26522`, `notes/formats/menu-ini/README.md`).
@@ -34,6 +34,8 @@ pub(super) struct Items {
     /// The station title's group (`Title`: its dark box and text) and its text.
     pub title_group: Option<ItemId>,
     pub title: Option<ItemId>,
+    /// The title's dark box, sized to the text ([`TitleBox::fit`]).
+    pub title_box: Option<TitleBox>,
     pub messages: Option<NodeIndex>,
     pub msg_slider: Option<ItemId>,
     pub knots: Option<ItemId>,
@@ -99,6 +101,33 @@ fn readout(
     }
 }
 
+/// The station title's dark box (`Title`'s `Bkgr`): the layout gives it 200 of 1024
+/// canvas pixels whatever the title; the original draws it as wide as the text with the
+/// text's inset on both sides (observed: "NAVIGATION MAP" in a box from x 0.045 to 0.17
+/// of the screen, `notes/observed/ui/hud.md`, "Station title label").
+#[derive(Debug, Clone, Copy)]
+pub(super) struct TitleBox {
+    /// The box item.
+    pub id: ItemId,
+    /// Its layout rectangle (canvas).
+    pub rect: Rect,
+    /// The text's left inset in the box (canvas pixels).
+    pub inset: f32,
+    /// The widest box: the text item's own width plus the inset.
+    pub max_w: f32,
+    /// The text's font (layout id).
+    pub font: Option<u32>,
+}
+
+impl TitleBox {
+    /// The box rectangle for a title `width` font pixels wide: inset, text, inset (the
+    /// layout's own width while the font is not loaded).
+    pub fn fit(&self, width: Option<f32>) -> Rect {
+        let w = width.map_or(self.rect.w, |w| (w + 2.0 * self.inset).min(self.max_w));
+        Rect { w, ..self.rect }
+    }
+}
+
 /// The bits of a readout's value.
 fn bits(v: f32) -> u64 {
     u64::from(v.to_bits())
@@ -155,6 +184,18 @@ impl Hud {
         }
         if let Some(t) = it.title {
             st.set_text(t, ui.menu_string(title));
+        }
+        if let Some(b) = it.title_box
+            && self.title_age < TITLE_SECONDS
+        {
+            let text = ui.menu_string(title);
+            let width = b.font.and_then(|f| ui.fonts.get(f)).map(|f| {
+                crate::draw::text_lines(&text)
+                    .iter()
+                    .map(|l| f.line_width(l))
+                    .fold(0.0, f32::max)
+            });
+            st.set_canvas_rect(b.id, Some(b.fit(width)));
         }
         if let Some(g) = it.title_group {
             st.set_visible(g, self.title_age < TITLE_SECONDS);
@@ -335,6 +376,19 @@ pub(super) fn bind(
         .and_then(|n| tree.nodes[n].parent)
         .filter(|&g| g != page)
         .map(|g| tree.layout.items[g].id);
+    it.title_box = title.and_then(|t| {
+        let g = tree.nodes[t].parent.filter(|&g| g != page)?;
+        let b = find::child(tree, g, "Bkgr")?;
+        let (rect, text) = (tree.nodes[b].rect?, tree.nodes[t].rect?);
+        let inset = (text.x - rect.x).max(0.0);
+        Some(TitleBox {
+            id: tree.layout.items[b].id,
+            rect,
+            inset,
+            max_w: text.w + inset,
+            font: tree.layout.items[t].font,
+        })
+    });
     bind_messages(tree, page, hot, &mut it);
     let feedback = bind_feedback(tree, page, dials, hot, &mut it);
     bind_stealth(tree, page, &mut it);
@@ -632,19 +686,18 @@ fn same_place(tree: &UiTree, a: ItemId, b: ItemId) -> bool {
     overlap > 0.5 * ra.w.min(rb.w)
 }
 
-/// The visibility report's level for a visibility (metres; unknown: no fog). Bounds
-/// between the ranges GWX's strings 5014–5017 name (no fog; haze 10–14 km; medium fog
-/// 5–7 km; heavy fog 1.5–2.5 km), split halfway (ours). The high-winds variant (same text
-/// in both mods) comes from [`report_level`]. Levels: 0 no fog, 1 haze, 2 medium, 3 medium
-/// with high winds, 4 heavy.
+/// The visibility report's level for a visibility (metres; unknown: no fog): the mission
+/// fog level the visibility is nearest to (`opensh_core::visibility::nearest_fog_level`,
+/// the weather's and the sensors' table), so each mission level reads as its own name.
+/// GWX's strings 5014–5017 name them no fog, haze, medium fog, heavy fog. The high-winds
+/// variant (same text in both mods) comes from [`report_level`]. Levels: 0 no fog, 1 haze,
+/// 2 medium, 3 medium with high winds, 4 heavy.
 pub fn fog_level(visibility: Option<f32>) -> usize {
-    match visibility {
-        None => 0,
-        Some(v) if v >= 14_000.0 => 0,
-        Some(v) if v >= 8_500.0 => 1,
-        Some(v) if v >= 3_750.0 => 2,
-        Some(_) => 4,
-    }
+    /// The report level of each mission fog level (none, light, moderate, heavy).
+    const REPORT: [usize; 4] = [0, 1, 2, 4];
+    visibility.map_or(0, |v| {
+        REPORT[opensh_core::visibility::nearest_fog_level(f64::from(v)).min(REPORT.len() - 1)]
+    })
 }
 
 /// From this wind (m/s) a medium fog shows the report's high-winds level
@@ -823,16 +876,33 @@ mod tests {
     #[test]
     fn fog_levels_follow_visibility() {
         assert_eq!(fog_level(None), 0);
-        assert_eq!(fog_level(Some(20_000.0)), 0);
-        assert_eq!(fog_level(Some(12_000.0)), 1);
-        assert_eq!(fog_level(Some(6_000.0)), 2);
+        assert_eq!(fog_level(Some(30_000.0)), 0);
         assert_eq!(fog_level(Some(2_000.0)), 4);
     }
 
     #[test]
+    fn each_mission_fog_level_reads_as_its_own_name() {
+        let table = opensh_core::visibility::FOG_LEVEL_VISIBILITY_M;
+        let want = [0, 1, 2, 4];
+        for (level, v) in table.iter().enumerate() {
+            assert_eq!(
+                fog_level(Some(*v as f32)),
+                want[level],
+                "mission fog {level}"
+            );
+            let v = opensh_core::visibility::mission_visibility_m(level as i64, 0, 5.0, None, None);
+            assert_eq!(
+                fog_level(Some(v as f32)),
+                want[level],
+                "mission fog {level}, {v} m"
+            );
+        }
+    }
+
+    #[test]
     fn medium_fog_in_high_winds() {
-        assert_eq!(report_level(Some(6_000.0), Some(HIGH_WINDS)), 3);
-        assert_eq!(report_level(Some(6_000.0), Some(5.0)), 2);
+        assert_eq!(report_level(Some(10_000.0), Some(HIGH_WINDS)), 3);
+        assert_eq!(report_level(Some(10_000.0), Some(5.0)), 2);
         assert_eq!(report_level(Some(2_000.0), Some(15.0)), 4);
         assert_eq!(report_level(None, Some(15.0)), 0);
     }

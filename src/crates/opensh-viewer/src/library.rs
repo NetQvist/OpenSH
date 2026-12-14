@@ -36,6 +36,9 @@ pub struct LoadedModel {
     pub gun_sprites: Vec<opensh_app::sinking::DataSprite>,
     /// The data's wake foam frames for `--wake` (empty: the renderer's procedural foam).
     pub wake_foam: Vec<opensh_render::scene::TextureData>,
+    /// The data's wake strip for `--wake` (its `.val` `ShipWake` with the `.cfg`'s flank
+    /// speed; `None`: the renderer's size rule).
+    pub wake_strip: Option<opensh_render::HullStrip>,
 }
 
 impl LoadedModel {
@@ -56,6 +59,7 @@ impl LoadedModel {
             sink: None,
             gun_sprites: Vec::new(),
             wake_foam: Vec::new(),
+            wake_strip: None,
         }
     }
 }
@@ -160,6 +164,7 @@ impl ModelLoader {
                 sink: Some(parts),
                 gun_sprites: Vec::new(),
                 wake_foam: Vec::new(),
+                wake_strip: None,
             });
         }
         let start = Instant::now();
@@ -190,11 +195,17 @@ impl ModelLoader {
         } else {
             Vec::new()
         };
-        let wake_foam = if self.wake {
+        let (wake_foam, wake_strip) = if self.wake {
             let data = crate::wake_data::load(&self.vfs, &mut self.cache, path);
-            crate::wake_data::foam_frames(&self.vfs, data.as_ref())
+            let strip = data.as_ref().and_then(|d| {
+                d.hull_strip(opensh_app::wake_strip::cfg_flank_speed(&self.vfs, path)?)
+            });
+            (
+                crate::wake_data::foam_frames(&self.vfs, data.as_ref()),
+                strip,
+            )
         } else {
-            Vec::new()
+            (Vec::new(), None)
         };
         Ok(LoadedModel {
             scene,
@@ -204,6 +215,7 @@ impl ModelLoader {
             sink: None,
             gun_sprites,
             wake_foam,
+            wake_strip,
         })
     }
 }

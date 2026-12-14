@@ -1,4 +1,4 @@
-//! Effects pass (`documentation/rendering/effects.md`, "Effects"): the frame's particles
+//! Effects pass (`documentation/rendering/effects/README.md`, "Effects"): the frame's particles
 //! (explosions, spray, smoke, flames) as camera-facing billboards, drawn after the forward
 //! pass into the resolved HDR image, before exposure and bloom (so fire makes them react).
 //!

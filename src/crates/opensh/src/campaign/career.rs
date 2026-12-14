@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use opensh_app::profile::{self, ProfileId};
+use opensh_assets::pennants::PennantKind;
 use opensh_campaign::career::requests::{
     Abandon, AbandonFate, AbandonRules, CareerSwitches, GridChange, GridRules,
 };
@@ -171,6 +172,8 @@ pub struct PatrolBoard {
     pub port_foreign: bool,
     /// The requests and outcomes this data set offers.
     pub switches: CareerSwitches,
+    /// The patrol's kills as victory pennants (kind, tonnage), in order.
+    pub pennants: Vec<(PennantKind, f64)>,
     /// Requests not yet taken by the patrol.
     pub requests: Vec<PatrolRequest>,
     /// Counts changes (pollers compare it).
@@ -187,9 +190,12 @@ pub(crate) struct ClassFigures {
     pub tonnage: f64,
     /// `RenownAwarded`.
     pub renown: f64,
+    /// `UnitType` (the victory pennant's kind).
+    pub unit_type: Option<i32>,
 }
 
-/// A class's `[Unit] Displacement` and `RenownAwarded` from its cfg (0 when missing).
+/// A class's `[Unit] Displacement`, `RenownAwarded` and `UnitType` from its cfg (0, none
+/// when missing).
 pub(crate) fn class_figures(vfs: &Vfs, catalog: &UnitCatalog, class: &str) -> ClassFigures {
     catalog
         .find(class)
@@ -204,6 +210,9 @@ pub(crate) fn class_figures(vfs: &Vfs, catalog: &UnitCatalog, class: &str) -> Cl
             ClassFigures {
                 tonnage: v("Displacement"),
                 renown: v("RenownAwarded"),
+                unit_type: ini
+                    .get("Unit", "UnitType")
+                    .and_then(|v| v.trim().parse().ok()),
             }
         })
         .unwrap_or_default()
@@ -344,10 +353,9 @@ impl CareerRun {
         }
         let t = start.plus_minutes(state.tick.seconds() / 60.0);
         let player = state.player().filter(|p| state.units[p.index()].alive);
-        // The radio sends on the surface with its aerial up (`opensh_sim::fittings`).
+        // The radio sends on the surface.
         let surfaced = player.is_some_and(|p| {
             opensh_sim::physics::SubmarineParams::surfaced(&state.bodies[p.index()])
-                && opensh_sim::fittings::aerial_up(state, p)
         });
         let hull = player.map_or(0.0, |p| state.damage.integrity(p));
         let no = || "No request".to_string();
@@ -700,9 +708,8 @@ impl CareerRun {
             _ => 0.0,
         };
         let surfaced = opensh_sim::physics::SubmarineParams::surfaced(body);
-        // The radio receives near the surface with its aerial up (`opensh_sim::fittings`).
-        let can_listen = (surfaced || body.depth() <= periscope.max(0.0) + 1.0)
-            && opensh_sim::fittings::aerial_up(state, player);
+        // The radio receives near the surface.
+        let can_listen = surfaced || body.depth() <= periscope.max(0.0) + 1.0;
         let events = self.tracker.update(t, pos, surfaced, can_listen);
         let radio_before = self.tracker.radio_log.len();
         let hull = state.damage.integrity(player);
@@ -762,8 +769,30 @@ impl CareerRun {
                 b.radio = Arc::from(log.as_slice());
             }
             b.phase = self.tracker.phase;
+            b.pennants = self.pennants();
             b.revision += 1;
         }
+    }
+
+    /// The patrol's kills as pennants: the kind by the class's `UnitType`, else by the kill's
+    /// kind (a save loaded mid-patrol before the class was looked up again).
+    fn pennants(&self) -> Vec<(PennantKind, f64)> {
+        self.tracker
+            .kills
+            .iter()
+            .filter_map(|k| {
+                let by_type = self
+                    .figures
+                    .get(&k.class)
+                    .and_then(|f| PennantKind::of_unit_type(f.unit_type?));
+                let kind = by_type.or(match k.kind {
+                    KillKind::Merchant => Some(PennantKind::Cargo),
+                    KillKind::Warship | KillKind::Submarine => Some(PennantKind::War),
+                    KillKind::Other => None,
+                })?;
+                Some((kind, k.tonnage))
+            })
+            .collect()
     }
 
     /// Ends the patrol now (back in base, or `lost`): report, refit, next orders, save.
@@ -877,6 +906,14 @@ impl BoardReader {
     pub fn docked(&self) -> Option<bool> {
         let b = self.board.lock().ok()?;
         b.port.is_some().then_some(b.port_foreign)
+    }
+
+    /// The patrol's kills as victory pennants (kind, tonnage).
+    pub fn pennants(&self) -> Vec<(PennantKind, f64)> {
+        self.board
+            .lock()
+            .map(|b| b.pennants.clone())
+            .unwrap_or_default()
     }
 
     /// The port to show the dock prompt for: once each time the boat docks at a port where

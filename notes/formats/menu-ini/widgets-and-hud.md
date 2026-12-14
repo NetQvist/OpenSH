@@ -52,6 +52,13 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   13/14/40/41 chronometer hands, 15–33 TDC settings, 34 fuel, 35 compressed air, 36
   battery, 39 CO2, 42 notepad angle on bow. The mods keep the codes and add dials (OAE 140,
   GWX 152 in all), so binding by type works across sets. Likely.
+- **Interior page** (group `Page interior`, id 0x33000000; the key table's `Hydrophone_view`
+  names it as its `Page`, with string 3722 "HYDROPHONE"): one child `Bloc notes` (a notepad
+  at 738,767, 286×286, picture `notes.tga`) with `Type` (string 1999 "TYPE:"), `Type val`,
+  `Next type` (the right-arrow picture), `Bearing` (string 1998 "BEARING:"), `Bearing val`
+  and `Accept` (a crop of the periscope sheet). Same in all three sets. The type words are
+  most likely strings 820–823 (Unknown, Warship, Merchant, Submarine). Likely (names and
+  strings; the page's behaviour not observed).
 - **Throttle** (`DialVal=45,-15`, `RealVal=0,10`): the end angle below the start means a
   clockwise sweep through 0 (300°). The face's ten 30° segments have their dividers at
   45° + 30° k (measured on the rendered face): the needle at value `i + 0.5` sits in
@@ -155,7 +162,11 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   same left x, a ProgressBar under it, a box frame (`BB00`), a 32x40 leader slot, and
   `petsea01` figure BitmapArrays (16x40 cells, the looks) laid out in the box (the largest
   arrangement, see `notes/content/rules/crew.md`); `crew_sign` place markers and `QSmall`
-  badges at the places, `comp-2`/`Snorkel` compartment overlays on the cutaways, the
+  badges at the places (each figure `0x277…` has its badge `0x276…` with the same low id,
+  16x16, 8 px right and 29.3..30 px below the figure's top: at his feet; 9 cells, the
+  qualifications 365.. in order; the figures `0x273…` of the base list have `0x274…`, the
+  list rows three each `0x27066001..9`; all three sets, Likely 2026-12-14; observed one
+  badge per figure), `comp-2`/`Snorkel` compartment overlays on the cutaways, the
   cutaway BitmapArray (`Typ2/Typ7/Typ9/Typ21` states), `Info` (date, boat) and an unnamed
   text under it (hull integrity, string 589). Base-only: the Enlist/Dismiss/Awards
   buttons, the Radio rows, crewman detail texts, the title (string 18). Which items the

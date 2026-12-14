@@ -140,7 +140,7 @@ fn stress_render_ocean_cost() {
     );
 }
 
-/// Effects cost at 1920×1080 (`documentation/rendering/effects.md`, "Effects"): a sea with 10
+/// Effects cost at 1920×1080 (`documentation/rendering/effects/README.md`, "Effects"): a sea with 10
 /// wakes, 3 explosions/water columns and 5 smoke columns (funnels and fires) seen from
 /// 30 m; frame + readback with effects off, wakes only and everything, and the CPU record
 /// time (particle generation, self-shadow, aerial perspective, sort).

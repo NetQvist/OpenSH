@@ -89,6 +89,7 @@ impl Game {
         if let Some(sound) = sound {
             self.update_sound(sound, &snap, &poses, &frame, time, dt);
         }
+        self.fly_pennants(vfs, time);
         let built = self.scene.build(
             renderer,
             vfs,
@@ -100,6 +101,7 @@ impl Game {
                 info: &self.info,
                 time,
                 dt,
+                hydrophone: &self.hydrophone,
             },
         );
         if size.width == 0 || size.height == 0 {
@@ -128,6 +130,7 @@ impl Game {
             info: &self.info,
             time,
             dt,
+            hydrophone: &self.hydrophone,
         };
         let desc = self.scene.compose(renderer, &input, built);
         let _perf = crate::perf::scope(crate::perf::Stage::Render);
@@ -242,6 +245,10 @@ impl Game {
             self.map.is_open() || self.crew.open || self.attack.book.open,
             self.hud.page,
             self.scene.interiors.place(),
+        );
+        sound.set_headphones(
+            self.hydrophone_manned()
+                .then(|| self.hydrophone.headphones()),
         );
         let audio = AudioFrame {
             snapshot: snap,

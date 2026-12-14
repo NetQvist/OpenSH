@@ -83,6 +83,12 @@ pub(super) struct Scene3d {
     pub(super) event_cam_view: Option<opensh_render::SecondaryView>,
     /// The sun is below the night threshold (last frame).
     pub(super) night: bool,
+    /// The victory pennants are up (raised in base, `Raise_pennants`).
+    pub(super) pennants_up: bool,
+    /// The pennants flown on the player's boat (model names, point order).
+    pub(super) pennants: Vec<String>,
+    /// When the pennants were last raised or lowered (simulation seconds).
+    pub(super) pennants_changed: Option<f64>,
 }
 
 /// What one frame of the scene is built from.
@@ -98,6 +104,8 @@ pub(super) struct SceneInput<'a> {
     pub(super) time: f64,
     /// Wall time since the last frame (`None`: the first frame).
     pub(super) dt: Option<f32>,
+    /// The sound station's dial and knob (the radio room's hydrophone dials show them).
+    pub(super) hydrophone: &'a crate::hydrophone::HydrophoneStation,
 }
 
 /// What [`Scene3d::build`] leaves for [`Scene3d::compose`] besides its own instances.
@@ -139,6 +147,9 @@ impl Scene3d {
             event_cam_option: true,
             event_cam_view: None,
             night: false,
+            pennants_up: false,
+            pennants: Vec::new(),
+            pennants_changed: None,
         }
     }
 
@@ -287,6 +298,8 @@ impl Scene3d {
         self.world.set_focus(Some(frame.origin));
         self.world.stream(renderer, vfs, &snap.units);
         self.world.release_far(renderer, &snap.units);
+        // Wake strips of classes whose first unit appeared since (once per class).
+        self.effects.stream_hull_strips(vfs, &snap.units);
         drop(models_tag);
         if let Some(t0) = self.propeller_time {
             self.propellers.advance(&snap.units, time - t0);
@@ -326,6 +339,15 @@ impl Scene3d {
             modelled: &|name| world.weapon_modelled(name),
         });
         combat.with_frame(|f| renderer.set_combat(Some(f)));
+        self.world.prepare_pennants(renderer, vfs, &self.pennants);
+        let pennants = snap
+            .player
+            .as_ref()
+            .filter(|_| !self.pennants.is_empty())
+            .map(|p| crate::world::pennants::PennantsPose {
+                unit: p.id,
+                names: &self.pennants,
+            });
         self.world.draw_list(
             &snap.units,
             poses,
@@ -338,6 +360,12 @@ impl Scene3d {
                 ships: Some(&ships),
                 debris: &debris,
                 guns: Some(&self.gun_aims),
+                fittings: crate::world::fittings::FittingsPose::of(snap).map(|mut f| {
+                    let since = self.pennants_changed.map_or(f64::INFINITY, |t| time - t);
+                    f.pennants = (self.pennants_up, since.max(0.0));
+                    f
+                }),
+                pennants,
             },
             &mut self.instances,
         );
@@ -353,6 +381,8 @@ impl Scene3d {
                     ships: Some(&ships),
                     debris: &debris,
                     guns: Some(&self.gun_aims),
+                    fittings: crate::world::fittings::FittingsPose::of(snap),
+                    pennants: None,
                 },
             )
         });
@@ -554,6 +584,7 @@ impl Scene3d {
             info,
             time,
             dt,
+            hydrophone,
             ..
         } = *input;
         let mut lighting = self.sky.apply(renderer, time, frame.origin);
@@ -567,10 +598,10 @@ impl Scene3d {
         let indoor = snap.player.as_ref().map(|p| {
             let t = info.time_at(time);
             let hours = f64::from(t.hour) + f64::from(t.minute) / 60.0 + t.second / 3600.0;
-            (
-                crate::interior::gauges(p, boat, hours),
-                crate::interior::hull_of(boat),
-            )
+            let mut gauges = crate::interior::gauges(p, boat, hours);
+            gauges.hatches = crate::interior::hatches_of(p, snap.tick.seconds());
+            (gauges.by_type, gauges.by_command) = hydrophone.dial_values();
+            (gauges, crate::interior::hull_of(boat))
         });
         let room = match indoor {
             Some((gauges, hull)) => self

@@ -37,4 +37,5 @@ and `fire` goes through the TDC as the fire key does, as headless. Example:
 | `crew man\|rest <compartment>` | man a compartment / send its men to quarters; names `bridge radio command diesel electric bow-torpedo bow-quarters stern-quarters stern-torpedo deck-gun flak damage-control` |
 | `torpedo auto on\|off` | the weapons page's "Auto Loading" switch (`WeaponsCommand::AutoLoading`) |
 | `torpedo move <from> <to>` | drag a torpedo (`WeaponsCommand::Move`); places `tube:<n>` (from 0, bow first), `fore:<n>`, `aft:<n>` (room stores; the bow room's extra places last), `fore-deck:<n>`, `aft-deck:<n>` |
+| `fitting aerial\|hatches\|flag\|crew up\|down` | the fitting orders (`Command::Fitting`, `documentation/simulation/fittings.md`): radio aerial, interior hatches, flag, crew on deck |
 | `gun deck\|flak <order>` | guns (`Command::Guns`): `man`, `rest` (crew below), `fire` (fire at will), `hold`, `target` (the TDC's lock, else the contact within 15° of the view bearing), `clear`, `ammo ap\|he\|aa\|ss` |

@@ -1267,3 +1267,50 @@ fn real_ui_hud_periscope_lever() {
         }
     });
 }
+
+/// The station title's dark box is as wide as its text (observed: "NAVIGATION MAP" in a
+/// box from x 0.045 to 0.17 of the screen, about 125 of 1024 canvas pixels;
+/// `notes/observed/ui/hud.md`), not the layout's 200 pixels; a longer title gets a wider
+/// box.
+#[test]
+#[ignore]
+fn real_ui_hud_title_box_fits_its_text() {
+    par_runs(|run| {
+        let Run {
+            label,
+            mut ui,
+            mut hud,
+            ..
+        } = run;
+        let vp = Viewport::new(1024, 768);
+        let mut width = |station: Station| {
+            let mut m = cruising();
+            m.station = station;
+            // The first draw loads the fonts; the next update measures the title.
+            hud.update(&ui, m.clone());
+            hud.draw(&mut ui, vp);
+            hud.update(&ui, m);
+            hud.draw(&mut ui, vp);
+            let title = hud.item_named(&ui, "Title").expect("title");
+            // The `Title` group (or its `Title` text) holds the box.
+            let n = ui.tree.node(title).unwrap();
+            let bkgr_in = |g: usize| {
+                ui.tree.nodes[g]
+                    .children
+                    .iter()
+                    .copied()
+                    .find(|&c| ui.tree.layout.items[c].name.as_deref() == Some("Bkgr"))
+            };
+            let bkgr = bkgr_in(n)
+                .or_else(|| bkgr_in(ui.tree.nodes[n].parent.unwrap()))
+                .expect("the title's box");
+            let id = ui.tree.layout.items[bkgr].id;
+            hud.state().canvas_rect(id).expect("sized").w
+        };
+        let nav = width(Station::NavigationMap);
+        let crew = width(Station::Crew);
+        eprintln!("[{label}] title box: navigation map {nav:.0}, crew {crew:.0} canvas px");
+        assert!((110.0..=140.0).contains(&nav), "[{label}] {nav}");
+        assert!(crew > nav, "[{label}] {crew} vs {nav}");
+    });
+}

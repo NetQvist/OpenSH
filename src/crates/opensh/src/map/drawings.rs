@@ -53,6 +53,20 @@ impl MapState {
                 Drawing::Protractor(t, a, o) => {
                     protractor(c, ink, ink.line, to(t), to(a), to(o));
                 }
+                Drawing::Bearing {
+                    from,
+                    to: end,
+                    label,
+                } => {
+                    // A dashed line from where the boat was, the type's word at its end
+                    // (*ours*: the original's plot is not observed).
+                    let (sa, sb) = (to(from), to(end));
+                    c.dashed_line(sa, sb, 1.5, 6.0, 4.0, ink.line);
+                    let word = self.messages.text(label, "").trim().to_string();
+                    if !word.is_empty() {
+                        ink.write(c, sb + DVec2::new(4.0, -ink.height() * 0.5), &word);
+                    }
+                }
                 Drawing::Speed(a, b) => {
                     let (sa, sb) = (to(a.pos), to(b.pos));
                     c.line(sa, sb, 1.0, ink.line);

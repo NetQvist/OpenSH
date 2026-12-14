@@ -327,6 +327,9 @@ pub struct PlayerView {
     pub detection_time: Option<f64>,
     /// Held hydrophone contacts as the sound operator reports them.
     pub sound_contacts: Vec<sensors::acoustic::SoundContactView>,
+    /// What the hydrophone hears this tick by the acoustic model, held or not (the sound
+    /// station's headphones; `sensors::acoustic::HydrophoneSignal`).
+    pub hydrophone: Vec<sensors::acoustic::HydrophoneSignal>,
     /// The boat's radar (`None` without one).
     pub radar: Option<sensors::radar::RadarView>,
     /// The radar warning receiver (`None` without one): what it hears, no bearing.
@@ -393,6 +396,7 @@ impl Default for PlayerView {
             noise: 0.0,
             detection_time: None,
             sound_contacts: Vec::new(),
+            hydrophone: Vec::new(),
             radar: None,
             radar_warning: None,
             decoys: None,
@@ -539,6 +543,7 @@ impl Snapshot {
                 noise: player_noise(state, id),
                 detection_time: crate::attention::player_detection_time(state),
                 sound_contacts: sensors::acoustic::sound_contacts(state, id),
+                hydrophone: state.sensors.acoustic.heard().to_vec(),
                 radar: sensors::radar::view(state, id),
                 radar_warning: sensors::warning::view(state, id),
                 decoys: sensors::decoy::view(state, id),
@@ -562,10 +567,10 @@ impl Snapshot {
             player,
             contacts,
             depth_charges: state.asw.views(),
-            weather: state
-                .weather
-                .as_ref()
-                .map(|w| w.view(state.sea.sea_state())),
+            weather: state.weather.as_ref().map(|w| crate::weather::WeatherView {
+                night: crate::sensors::factors::night_look(state),
+                ..w.view(state.sea.sea_state())
+            }),
             hazards: crate::hazards::HazardView::capture(state),
             land: crate::land::LandSiteView::capture(state),
             clock_shift_s: crate::debug::clock_shift_s(state),

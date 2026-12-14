@@ -76,6 +76,20 @@ pub fn fog_level_visibility(fog: i64) -> f64 {
     FOG_LEVEL_VISIBILITY_M[fog.clamp(0, FOG_LEVEL_VISIBILITY_M.len() as i64 - 1) as usize]
 }
 
+/// The mission `Fog` level (0..3) whose visibility ([`FOG_LEVEL_VISIBILITY_M`]) is nearest
+/// to `visibility_m` on a log scale (unknown or not finite: 0).
+pub fn nearest_fog_level(visibility_m: f64) -> usize {
+    if !visibility_m.is_finite() {
+        return 0;
+    }
+    let d = |v: f64| (v.ln() - visibility_m.max(1.0).ln()).abs();
+    FOG_LEVEL_VISIBILITY_M
+        .iter()
+        .enumerate()
+        .min_by(|a, b| d(*a.1).total_cmp(&d(*b.1)))
+        .map_or(0, |(i, _)| i)
+}
+
 /// The precipitation intensity 0..1 of a mission `Precip` level (out of range clamped).
 pub fn precip_level_intensity(precip: i64) -> f64 {
     PRECIP_LEVEL_INTENSITY[precip.clamp(0, PRECIP_LEVEL_INTENSITY.len() as i64 - 1) as usize]
@@ -147,6 +161,18 @@ pub fn mission_visibility_m(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_fog_level_is_nearest_to_its_own_visibility() {
+        for (level, v) in FOG_LEVEL_VISIBILITY_M.iter().enumerate() {
+            assert_eq!(nearest_fog_level(*v), level);
+            assert_eq!(nearest_fog_level(v * 1.04), level, "{v}");
+            assert_eq!(nearest_fog_level(v * 0.96), level, "{v}");
+        }
+        assert_eq!(nearest_fog_level(50_000.0), 0);
+        assert_eq!(nearest_fog_level(100.0), 3);
+        assert_eq!(nearest_fog_level(f64::NAN), 0);
+    }
 
     #[test]
     fn fog_levels_map_to_their_visibility() {

@@ -455,7 +455,7 @@ fn hull_sample_amp(h: &HullWater, amp: f32, x: f32, y: f32) -> [f32; 3] {
         // screenshots) and on the stern wave's top.
         // (Only on the crest close against the side: spread out to where the heaped water
         // is a tenth of its height it drew a rounded white blob round the bow, the shader's
-        // hull foam does the rest: `documentation/rendering/effects.md`, "Hull foam".)
+        // hull foam does the rest: `documentation/rendering/effects/wakes.md`, "Hull foam".)
         let white = 0.8 * smoothstep(0.55, 0.85, bow / (amp + 1e-4)) * ahead
             + 0.4 * (stern / (0.45 * amp + 1e-4) - 0.7).clamp(0.0, 1.0);
         foam = foam.max(steady * white.min(1.0) * smoothstep(1.0, 4.0, u));

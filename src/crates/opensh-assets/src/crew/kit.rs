@@ -7,8 +7,6 @@ use super::*;
 #[derive(Debug, Default)]
 pub struct CrewKit {
     parts: Option<CrewParts>,
-    /// Graph name (lower case) → the decoded graph.
-    graphs: Option<HashMap<String, Arc<StateGraph>>>,
     figures: HashMap<(CrewLook, Gear), Arc<FigureModel>>,
     clips: HashMap<String, Option<Arc<BakedClip>>>,
     /// The rest body mesh of the first body file (raw), for baking.
@@ -55,51 +53,15 @@ impl CrewKit {
         self.clips.values().flatten().count()
     }
 
-    /// The state graph `name` (case-insensitive), if a library file holds it.
+    /// The state graph `name` (case-insensitive), if a library file holds it
+    /// ([`AssetCache::state_graph`]).
     pub fn graph(
         &mut self,
         vfs: &Vfs,
         cache: &mut AssetCache,
         name: &str,
     ) -> Option<Arc<StateGraph>> {
-        if self.graphs.is_none() {
-            let mut index = HashMap::new();
-            let paths: Vec<String> = vfs
-                .files_in("data/Library")
-                .into_iter()
-                .filter(|e| {
-                    e.size <= GRAPH_FILE_MAX_BYTES
-                        && matches!(e.extension().as_str(), "dat" | "sim")
-                })
-                .map(|e| e.path.clone())
-                .collect();
-            for path in paths {
-                let Ok(bytes) = vfs.read(&path) else { continue };
-                if !contains(&bytes, controllers::STATE_MACHINE_CLASS.as_bytes()) {
-                    continue;
-                }
-                let Ok(scene) = cache.scene(vfs, &path) else {
-                    continue;
-                };
-                for c in &scene.controllers {
-                    if c.class != controllers::STATE_MACHINE_CLASS {
-                        continue;
-                    }
-                    if let Ok(ControllerBody::StateMachine(body)) = controllers::decode(c)
-                        && let Some(g) = StateGraph::decode(&body)
-                    {
-                        index
-                            .entry(g.name.to_ascii_lowercase())
-                            .or_insert_with(|| Arc::new(g));
-                    }
-                }
-            }
-            self.graphs = Some(index);
-        }
-        self.graphs
-            .as_ref()?
-            .get(&name.to_ascii_lowercase())
-            .cloned()
+        cache.state_graph(vfs, name)
     }
 
     /// The baked clip `name` (any `.anm`), once per data set; `None` if there is no such
@@ -466,10 +428,6 @@ fn texture_ptr(m: &crate::MaterialAsset) -> *const crate::TextureAsset {
     m.base_texture
         .as_ref()
         .map_or(std::ptr::null(), Arc::as_ptr)
-}
-
-fn contains(hay: &[u8], needle: &[u8]) -> bool {
-    !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
 }
 
 /// Builds a figure model; also returns per part the file it came from (mesh sharing).

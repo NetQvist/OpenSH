@@ -4,7 +4,7 @@
 
 use opensh_formats::menu::{ItemId, ItemKind};
 
-use super::{Compartment, Crew, DESCRIPTION_INSET};
+use super::{BADGE_ID_STEP, Compartment, Crew, DESCRIPTION_INSET};
 use crate::Ui;
 use crate::hud::find;
 use crate::hud::pages::of_kind;
@@ -41,8 +41,8 @@ impl Crew {
             .filter_map(|(n, id)| compartment(ui, page, n, id, &bars, &frames))
             .collect();
         give_parked_seats(tree, &frames, &mut compartments);
-        // Figures: the `petsea01` arrays the engine places (parked at 0x0 size), and
-        // their qualification badges (`QSmall`), not drawn.
+        // Figures: the `petsea01` arrays the engine places (parked at 0x0 size); each
+        // figure's qualification badge (`QSmall`) shows with it.
         let arrays = of_kind(tree, page, ItemKind::BitmapArray);
         let mut figures: Vec<ItemId> = arrays
             .iter()
@@ -51,6 +51,7 @@ impl Crew {
             .collect();
         figures.sort_by_key(|i| i.0);
         let hidden = hidden_at_sea(tree, page, &figures, &compartments);
+        let badges = badges(tree, &figures, &compartments);
         let by_id = |low: u32| {
             let pid = tree.layout.items[page].id.0;
             let id = ItemId(pid & 0xFF00_0000 | low);
@@ -65,6 +66,7 @@ impl Crew {
             base_only: base_only(ui, page, &compartments, row_bottom),
             compartments,
             figures,
+            badges,
             hidden,
             // The top right block (observed: date, boat, hull integrity): `Info` and the
             // unnamed text below it (Likely).
@@ -230,8 +232,27 @@ fn give_parked_seats(
     }
 }
 
+/// Each figure's qualification badge: the `QSmall` array whose id is the figure's less
+/// [`BADGE_ID_STEP`] (the layout pairs every figure `0x277…` with a badge `0x276…`, all
+/// three sets).
+fn badges(
+    tree: &UiTree,
+    figures: &[ItemId],
+    compartments: &[Compartment],
+) -> Vec<(ItemId, ItemId)> {
+    figures
+        .iter()
+        .chain(compartments.iter().flat_map(|c| &c.places))
+        .filter_map(|&f| {
+            let b = ItemId(f.0.wrapping_sub(BADGE_ID_STEP));
+            let n = tree.node(b)?;
+            mat(tree, n).contains("qsmall").then_some((f, b))
+        })
+        .collect()
+}
+
 /// Not drawn at sea: parked arrays, the place markers (`crew_sign`, the layout's template
-/// places), the qualification badges (`QSmall`, no data in the model yet), the compartment
+/// places), the qualification badges (`QSmall`; the figures' own are shown with them), the compartment
 /// overlays and figures outside a box the binding found.
 fn hidden_at_sea(
     tree: &UiTree,

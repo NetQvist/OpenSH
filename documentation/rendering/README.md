@@ -15,16 +15,17 @@ bloom, histogram auto-exposure, ACES tonemap (a neutral curve indoors), a compos
 |------|--------|-----------|
 | `frame.md` | Conventions, scene API, frame and passes, secondary view. | Read first when touching the renderer, the scene API or pass order. |
 | `ocean.md` | Rendering the ocean surface (the wave model itself is `documentation/ocean.md`). | changing how the sea is drawn. |
+| `reflections.md` | Reflections of hulls, buildings and the coast in the sea: the planar reflection pass, its lookup, settings, cost. | changing what the sea mirrors. |
 | `terrain.md` | Terrain rendering. | changing land drawing. |
 | `under-water.md` | Under water: the water volume and its optics. | touching the submerged view. |
-| `effects.md` | Effects: input, wakes, Kelvin waves, particles, quality, cost. | changing wakes or explosions, smoke, water columns, fire. |
+| `effects/` | Effects: input and determinism (`README.md`), `wakes.md` (wakes, Kelvin waves, foam), `particles.md` (explosions, columns, smoke, fire, storm spray), `quality-cost.md` (quality, cost, game mapping). | changing wakes or explosions, smoke, water columns, fire. |
 | `hulls-in-water.md` | Hulls in the water: the sea deforms round the hulls. | changing how hulls meet the sea. |
 | `propeller-wash.md` | Propeller wash. | changing screw wash. |
 | `interiors.md` | Interiors: rooms, dials, interior camera and frame. | changing interior rendering. |
 | `animation.md` | Keyframe clips from controller tracks, poses, binding to model nodes, viewer playback. | touching model animation. |
 | `sinking.md` | Sinking ships. | changing how ships go down visually. |
 | `land-sites.md` | Land sites (batteries, flak, searchlights, structures) drawn with their models, turned to their heading. | changing how land sites are drawn. |
-| `moving-parts.md` | Gun mounts, the fitted conning tower, radar aerials, control surfaces, torpedo-tube doors, torpedo launches. | animating a model part or a torpedo launch; the career tower on the boat; turning radars. |
+| `moving-parts.md` | Gun mounts, the fitted conning tower, radar aerials, control surfaces, torpedo-tube doors, torpedo launches, the fittings (aerial, flag, deck crew, hatches), OAE's victory pennants. | animating a model part or a torpedo launch; the career tower on the boat; turning radars; fittings and pennants. |
 | `periscope.md` | Periscope masts and the eyepiece. | changing periscope raise/lower or the optic overlay. |
 | `gunfire.md` | Gunfire and air combat visuals. | changing muzzle flashes, tracers, shells, aircraft fire. |
 | `lighting.md` | Shadows, bloom, exposure, the fill light on outdoor models. | changing lighting or tonemapping. |

@@ -228,6 +228,11 @@ pub struct Args {
     /// line, `<kind>:ticked` with "Set as default action" ticked.
     #[arg(long)]
     pub spotting: Option<String>,
+    /// Headless: fly victory pennants on the player's boat in the screenshot, e.g.
+    /// `cargo:6850,tanker:9490,war:1250,troop:5760,plane` (a testing aid; the game raises
+    /// them in base, `documentation/rendering/moving-parts.md`, "Pennants").
+    #[arg(long)]
+    pub pennants: Option<String>,
 }
 
 /// The sound output the flags ask for (`headless` picks the default: off headless, the

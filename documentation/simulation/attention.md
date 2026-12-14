@@ -40,7 +40,8 @@ The game adds rules of its own on top (`opensh::profile::CompressionLimits`, app
 simulation thread and the window; profile `[COMPRESSION RULES]`, empty in stock):
 a headquarters radio message of a career patrol drops compression to `RadioMessage` (OAE
 16; `PatrolStreamer::after_tick` reports it); the player's minimum (`MinimumKey`, both
-packs 128, toggled by Shift+N, "Controls") keeps contacts (ships and aircraft) and the
+packs 128, toggled by Shift+N, the packs' fixed key on `Toggle_minimum_compression`,
+`game/controls.md`) keeps contacts (ships and aircraft) and the
 contact dialog from dropping compression below it while compression is at it or above,
 which is only on the navigation map; the contact dialog's rule (`DialogLaterCap`,
 `DialogResetHours`, OAE: `game/hud.md` "Contact dialog"); and the GWX fatigue rule

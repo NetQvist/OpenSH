@@ -191,6 +191,9 @@ pub struct EventLog {
     smoke_next: f64,
     /// Night (the sun below the game's night elevation): no smoke is seen.
     night: bool,
+    /// The player mans the hydrophone: the sound man's automatic contact reports pause
+    /// ([`EventLog::set_player_listening`]).
+    player_listening: bool,
 }
 
 /// The next [`EventLog::revision`] (process-wide, so a new log never repeats an old one's).
@@ -342,6 +345,21 @@ impl EventLog {
     /// Sets whether it is night (the game's sun clock): the smoke report is by day only.
     pub fn set_night(&mut self, night: bool) {
         self.night = night;
+    }
+
+    /// The player mans the hydrophone station (`true`) or has left it: while he listens
+    /// himself, the sound man makes no automatic sound-contact reports (new contacts and
+    /// changed ones; *our choice*, the original's way is not observed); his alarms
+    /// (pinging, depth charges, torpedoes) go on. Nothing is made up when the player leaves:
+    /// the contacts gained meanwhile are reported again only when their description
+    /// changes, as any held contact's.
+    pub fn set_player_listening(&mut self, listening: bool) {
+        self.player_listening = listening;
+    }
+
+    /// Whether the player mans the hydrophone ([`EventLog::set_player_listening`]).
+    pub fn player_listening(&self) -> bool {
+        self.player_listening
     }
 
     /// The visibility the watch officer sees by (m), if set: the mission's sea-level

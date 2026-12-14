@@ -382,6 +382,8 @@ pub struct SeaView {
     pub sprites_applied: bool,
     /// The data's wake foam frames, handed to the renderer at the first prepare.
     pub wake_foam: Option<Vec<opensh_render::scene::TextureData>>,
+    /// The data's wake strip of the model (`None`: the renderer's size rule).
+    pub wake_strip: Option<opensh_render::HullStrip>,
     /// Surfacing or diving (`--surfacing`, `--diving`).
     pub transit: Option<Transit>,
     /// The sea deforms round the hull (`--no-hull-water` clears it).
@@ -419,6 +421,7 @@ impl SeaView {
             ships_set: false,
             sprites_applied: false,
             wake_foam: None,
+            wake_strip: None,
             transit: None,
             hull_water: true,
             hull_water_set: false,
@@ -511,6 +514,10 @@ impl SeaView {
             clock,
             grids,
         );
+        // The hull's wake takes the data's strip.
+        for w in fx.wakes.iter_mut().filter(|w| w.kind == WakeKind::Hull) {
+            w.hull_strip = self.wake_strip;
+        }
         if let Some(s) = self.screws.filter(|s| s.depth > 0.5) {
             // A submerged boat leaves no bow wave.
             for w in &mut fx.wakes {

@@ -24,8 +24,8 @@ allocations by resource label (both `None` where the backend has no report);
 when the adapter has both (else neither, and `Renderer::set_gpu_timing(true)` returns
 `false`; the overlay then says so). Off by default: no query is written. On,
 `encode_frame` writes a timestamp before the shadow pass and after each pass of the frame
-graph (`GPU_PASSES`: shadow, forward with terrain, ocean and sky, effects, precip,
-exposure, bloom, ui, tonemap), resolves the 9 stamps into one of 3 readback buffers and
+graph (`GPU_PASSES`: shadow, reflect (`reflections.md`), forward with terrain, ocean and
+sky, effects, precip, exposure, bloom, ui, tonemap), resolves the 10 stamps into one of 3 readback buffers and
 maps it after the submission; a later frame reads it after a non-blocking poll
 (`Renderer::gpu_times`, a frame or two old). A frame with no free buffer is not timed;
 secondary views are not timed. `FrameStats::acquire_micros` (waiting for the swap-chain

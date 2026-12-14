@@ -90,7 +90,9 @@ during the mission) belong to the simulation; the renderer only draws the curren
   (1 + R / V), so a dark object keeps 2 % of its contrast at exactly `V`, the watch's range
   (`weather::drawn_fog`; between the clear day and level 1 log-log in the visibility). One
   table for picture and sensors: `opensh_core::visibility::FOG_LEVEL_VISIBILITY_M`, 20 /
-  12 / 10 / 2.1 km. Level 1 is observed (the original's fog 1 fades the sea to about 2 %
+  12 / 10 / 2.1 km; at night × the data set's night fog distance factor (OAE,
+  `WeatherView::night`, the watch's too; the fog layer's height follows the fog level
+  alone). Level 1 is observed (the original's fog 1 fades the sea to about 2 %
   contrast at 12 km); levels 2 and 3 follow the data's sea fog ends (`EnvSim.FogDistances[]`
   `SeaRelativeZMax`, stock 0.2 / 0.15 / 0.035, `notes/formats/env.md`), level 2 eased from
   9 to 10 km because the original's fog 1 and 2 look alike near the boat. `FOG_NEAR_RANGE`
@@ -146,7 +148,10 @@ during the mission) belong to the simulation; the renderer only draws the curren
   by that period); wet surfaces: darker diffuse, smoother (roughness
   towards 0.12).
 - **Night**: the moon's light (art-directed: 4·10⁻⁴ of the sun's top-of-atmosphere value ×
-  the phase law 10^(−0.4 (0.026|α| + 4·10⁻⁹ α⁴)), warm tint) lights objects, terrain and
+  the phase law 10^(−0.4 (0.026|α| + 4·10⁻⁹ α⁴)) × `NightSky::moon_light_scale`, warm tint;
+  the scale is 1 except where the data set has a moon light multiplier, OAE's 3.2 × the
+  sky's share by cloud cover, from the simulation's `WeatherView::night`,
+  `simulation/sensor-factors.md`; the disc keeps its radiance) lights objects, terrain and
   the sea (moon glint) and scatters in the same atmosphere model (8 steps); the disc has
   the real radiance (2.1·10⁻⁶ of the sun), Lommel–Seeliger shading from the true sun
   direction (so the phase is right), a few maria and earthshine. The moonless sky has an
@@ -164,9 +169,11 @@ during the mission) belong to the simulation; the renderer only draws the curren
   comparison's fitted position) is a blue-grey picture with the sky about 36, 50, 62, its
   22:00 (13° down) night (`notes/observed/presentation/daylight.md`). In the sky itself (the
   dome and its reflection in the sea, not the ambient, the water body or the water under the
-  surface) the glow is raised up to 4 × (`twilight_sky_gain`, `TWILIGHT_SKY_GAIN`, full from
-  6.5° to 8° below, none above 3° or below 10°; packed in `cloud_map2.w`): the original's
-  21:00 (sun 6.9° down) has a bright blue-grey sky (86, 108, 120) over a dark near sea.
+  surface) the glow is raised up to 5 × (`twilight_sky_gain`, `TWILIGHT_SKY_GAIN`, full from
+  6.5° to 7.7° below, none above 3° or below 10°; packed in `cloud_map2.w`): the original's
+  21:00 (sun 6.9° down) has a bright blue-grey sky (86, 108, 120) over a dark near sea and
+  a far sea reflecting that sky more brightly still (the sea's share: `ocean.md`, reflected
+  sky).
 - **Lightning**: not drawn. It was not seen in the original (no flash in the observed storm
   screenshots, no texture or string in the data), so it is left out until observed.
 
@@ -181,7 +188,7 @@ during the mission) belong to the simulation; the renderer only draws the curren
 | `OVERCAST_TINT` | 0.88, 1.00, 1.32 (linear) | observed in storm screenshots of the original |
 | `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 4·10⁻⁴; (1.4, 1.6, 2.0)·10⁻⁵; 4·10⁻⁷ | art direction tuned on observed screenshots of the original below at the auto-exposure limit of the time (`max_ev` 8; now 10, `lighting.md`); moon and blue lowered after the daylight comparison and the night bridge (the original shows no moonlit scene, near-grey night skies) |
 | `TWILIGHT_AT_4`, `TWILIGHT_FALL_PER_DEG`, `TWILIGHT_END_DEG` | 1.5·10⁻³, 1.35, −12.5…−10° | art direction (daylight comparison) |
-| `TWILIGHT_SKY_GAIN` | 4 (sun 6.5–8° down) | our fit (daylight comparison, 21:00) |
+| `TWILIGHT_SKY_GAIN` | 5 (sun 6.5–7.7° down) | our fit (daylight comparison, 21:00) |
 | `HAZE_DRAWN_SHARE`, `FOG_NEAR_SHARE` | 0.15, 0.3 | our fits (daylight comparison) |
 | `FOG_NEAR_RANGE` | 3 × the visibility | our fit (fog profile) |
 | `HAZE_OVER_HORIZON` | 1 | our fit (daylight comparison, fog) |

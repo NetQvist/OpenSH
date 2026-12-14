@@ -126,6 +126,17 @@ pub enum Drawing {
     Protractor(DVec2, DVec2, DVec2),
     /// A timed speed measurement.
     Speed(Fix, Fix),
+    /// A bearing plotted from the sound station's notepad (`crate::hydrophone`): a line
+    /// from the boat along the dial's bearing, with the contact type's word (a menu
+    /// string id).
+    Bearing {
+        /// The boat's position when plotted.
+        from: DVec2,
+        /// The line's far end.
+        to: DVec2,
+        /// The contact type (menu string 820–823).
+        label: u32,
+    },
 }
 
 impl Drawing {
@@ -141,6 +152,7 @@ impl Drawing {
                 segment_distance(p, t, a).min(segment_distance(p, t, o))
             }
             Drawing::Speed(a, b) => segment_distance(p, a.pos, b.pos),
+            Drawing::Bearing { from, to, .. } => segment_distance(p, from, to),
         }
     }
 
@@ -160,7 +172,7 @@ impl Drawing {
             Drawing::Speed(a, b) => {
                 speed_course(a, b).map(|(speed, course)| Measurement::Speed { speed, course })
             }
-            Drawing::Mark(_) => None,
+            Drawing::Mark(_) | Drawing::Bearing { .. } => None,
         }
     }
 }

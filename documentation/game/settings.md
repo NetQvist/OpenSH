@@ -52,6 +52,7 @@ malformed values keep the defaults; out-of-range ones are clamped.
 | `AntiAliasing` | `Off`, `FXAA`, `MSAA2`, `MSAA4`, `MSAA8` (`MSAA4`) | counts the GPU lacks are not offered; `--msaa` on the command line wins |
 | `Anisotropy` | 1, 2, 4, 8, 16 (16) | the models' texture samplers |
 | `Shadows` | `Off`, `Low`, `Medium`, `High` (`High`) | sun shadow cascades: off; 2 × 1024², 150 m; 3 × 2048², 250 m; 4 × 2048², 400 m |
+| `Reflections` | `Off`, `Low`, `High` (`High`) | hulls, buildings and the coast mirrored in the sea ("Sea reflections"); Low draws them at half size (`rendering/reflections.md`) |
 | `Bloom` | 0/1 (1) | glare around bright light |
 | `FieldOfView` | 30–90 degrees vertical (50) | the outside cameras (external orbit, ship camera, free camera); the optics, gun and bridge cameras use the data's, the rooms 75° |
 | `Sharpen` | 0–100 % (0) | contrast-adaptive sharpening of the 3D image; the page steps by 10 |

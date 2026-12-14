@@ -1,4 +1,4 @@
-# `.dat` unit assembly: hull halves, waterline, paint, mounts, periscopes, planes, tube doors, funnels, radar aerials
+# `.dat` unit assembly: hull halves, waterline, paint, mounts, periscopes, planes, tube doors, funnels, radar aerials, fittings, pennants
 
 Split by topic from the .dat note; status, provenance, file counts and open questions: [overview.md](overview.md).
 
@@ -273,3 +273,58 @@ place: OAE `NAGC_C2Appalachian` (`AGC1_Antena`), `NCA_Tuscaloosa`
 `NCVE_Attacker`, `NCVE_Bogue`, `NCVE_Casablanca` (`RadarSK…`, 12 s, 7 keys). The other ship
 tracks move their node (depth-charge drops, barrels). Stock ships have none;
 `AI_Sensors.dat` has no meshes.
+
+#### Fittings (Confirmed nodes, graphs and clips, read from the data 2026-12-14)
+The packs' radio aerial, flag, crew on deck, interior hatches and OAE's pennant line move by
+state graphs (`StateMachineClass` records in `data/Library` `.dat`/`.sim`; a model node names
+its graph in a `StateMachineCtl.GraphName`) that play clips of `data/Animations` on order
+events (OpenSH reader `inspect scene --keys`, real-data group `real_fittings`). Stock has no
+fitting graph or clip (its towers' aerial meshes are static).
+- **Graph shape** (all of them): `Start` → `Idle`; `Idle`'s `Order <command>` branch → an
+  up state whose branch plays the up clip → a held state (looping a clip, or none); its
+  `Order` branches → a down state playing the down clip → `Idle`. Every graph starts in
+  `Idle`, the model's rest pose being the lowered one.
+- **Aerial** (`DF_ANT`, on a tower node holding `<ant_df>`; the XXI's on its hull file):
+  raised by `Radio_operator` (OAE also `Send_contact_report`, `Send_patrol_report`,
+  `Report_weather`), lowered by `Crash_dive`, `Periscope_depth`, `Snorkel_depth`, `Dive`,
+  `Set_depth` and `Radio_operator_end`. Clips `DFA_All.anm`: OAE `DFA_Up` 7.0 s (up 1 m),
+  `DFA_Rot` 60 s loop (turning ±90°), `DFA_Dn` 6.2 s; GWX up 2 s, a 16 s hold, down 2 s.
+  GWX's 1944 VIIC, IXB, IXC and IXD2 towers have the node without a mesh.
+- **Flag** (`SubFLG`, on the library flag `GE_subFLG` that the `.eqp`'s `F01` mounts):
+  raised by OAE `Weapons_officer`, GWX `Watch_officer`; lowered on the depth orders and the
+  end order. `FLG_GE.anm`: `FLG_Up` holds 2 s (GWX 5.5 s), then the flag jumps up 5.79 m
+  out of the tower; `FLG_Dn` back at once; `FLG_Play` has no node tracks (the flag mesh
+  waves by a `MeshAnimation` vertex morph and a 2 × 2 animated texture).
+- **Crew on deck**: OAE `UCS_COD` (node `<a_cod>` with `Deckstau`, `Crew_Bug`, `Crew_Mitte`,
+  `Crew_Heck` in the boat file) raised by `Navigation_officer` (`UCS_CRW_Up`, at once),
+  lowered on collisions, hits, depth orders, manning the guns, silent running, flank and
+  full speed and the end order (`UCS_CRW_Dn`, 4 s); the figures are the boat file's
+  placements (record type 11) of the crew library's `COD_OF_01..03`, `COD_CR_01..06` (and
+  ropes), each with its own waving graph `CoD_…`; their materials name `_B` bump maps as
+  `selfillu` maps (as the crew folders' do). GWX `CREW_TYPE2`, `2D`, `7`, `7C`, `9`, `9D` on
+  `DMY_Crew` (XXI `DMY_Crew_on_deck`) over static `<Crew_On_Deck_TypeN>` meshes: up on
+  `Maneuver_officer` (`CREW_TYPE2D` `Navigation_officer`), down on the depth orders and the
+  end order, `CREW_UP_n` / `CREW_DOWN_n` jumps of about 2 m.
+- **Hatches** (`DD_Hatch`): only in the rooms (OAE and GWX VII and IX command rooms: two
+  `hatch_handle_ROT`, `hatch CR_RR_ROT`); open on the order (OAE `Maneuver_officer`, GWX
+  `Weapons_officer`), shut only on its end order, never on diving. `DD_Interior.anm`
+  `Hatch_Open` 2.5 s (the door turns 90° about X between 0.75 and 1.25 s), `Hatch_Close`
+  1.5 s. No exterior hatch moves in any set.
+- **Officer keys**: the graphs' orders confirm the profiles' readings of the officer keys
+  (OAE Maneuver = hatches, Navigation = crew, Weapons = flag, Radio = aerial; GWX Maneuver =
+  crew, Weapons = hatches, Watch = flag, Radio = aerial).
+
+#### Pennants (Confirmed models and points, read from the data 2026-12-14)
+OAE only. Its flag library (`SubsFlag.dat`) holds 61 pennant meshes (0.46 × 0.24 m, one
+`Pennants.tga` atlas, each with a `MeshAnimation`) named `cargo_<t>`, `tanker_<t>`,
+`troop_<t>`, `war_<t>` (tonnages 950–44 000), `cargo_Ship`, `war_Ship`, `tanker_Ship` and
+`war_Plane`. Its boats' `.eqp` list twelve empty entries `F02`..`F13` (comments "Pennant
+1".."Pennant 12"); the towers carry twelve points `cfg#F03_…`..`cfg#F14_…` (single
+underscore; the flags' are `cfg#F01__…`, `cfg#F02__…`) under the pennant line
+`…_tros` / `<pen_tros>`, a child of the attack periscope tube. None on the XXI and the first
+VIIB tower. The line's graphs `TROS` (II), `TRS_V` (VII, IX), `TRS_S`: up on
+`AAGuns_Update_target` (the flak's target key, Shift+K), down on the depth orders and
+`DGuns_Update_target`; `trs_Up` holds 12 s, then the line jumps 7.9 m up and turns 100°
+about X (`trs_v_Up` / `trs_s_Up` 90°, 8.2 / 7.3 m, unused by the graphs), so it hangs from
+the raised periscope's head (Likely: with the periscope housed it lies inside the tower); `trs_Dn` back at once. How the original picks a kill's pennant
+and how many it flies: Unknown.

@@ -174,6 +174,34 @@ pub struct SoundContactView {
     pub range: RangeClass,
 }
 
+/// A unit the player's hydrophone hears this tick, by the acoustic model (the sound
+/// station's headphones, `documentation/simulation/sensors.md`, "Player's hydrophone"):
+/// the target lies inside the set's arcs and depth window, in undisturbed water, within
+/// the effective range the model gives it. Not saved (made again every tick).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HydrophoneSignal {
+    /// The unit heard.
+    pub target: UnitId,
+    /// True bearing from the boat (compass radians).
+    pub bearing: f64,
+    /// Horizontal range (m).
+    pub range: f64,
+    /// The effective hydrophone range against it now (m; > `range`).
+    pub reach: f64,
+}
+
+impl HydrophoneSignal {
+    /// How far inside the effective range the target lies: 1 at the boat, 0 at the
+    /// range's edge.
+    pub fn margin(&self) -> f64 {
+        if self.reach > 0.0 {
+            (1.0 - self.range / self.reach).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+}
+
 /// What an observer knows of a target from one sensor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fix {
@@ -204,6 +232,8 @@ pub struct AcousticState {
     reports: BTreeMap<(u32, u32), (SpeedClass, bool, RangeClass, Tick)>,
     /// Manual pings on (pinger, target).
     pings: BTreeMap<(u32, u32), u32>,
+    /// What the player's hydrophone hears this tick ([`HydrophoneSignal`]).
+    heard: Vec<HydrophoneSignal>,
 }
 
 impl AcousticState {
@@ -275,6 +305,12 @@ impl AcousticState {
             .into_iter()
             .filter_map(|t| t.get(observer.index(), target.index())?.time_to_hold())
             .min_by(f64::total_cmp)
+    }
+
+    /// The units the player's hydrophone hears this tick, by the acoustic model (held or
+    /// not yet held); empty when it hears nothing (deaf, out of its depth, disturbed).
+    pub fn heard(&self) -> &[HydrophoneSignal] {
+        &self.heard
     }
 
     /// True if `observer` hears `target` on its hydrophone (contact held).

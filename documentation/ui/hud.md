@@ -146,12 +146,22 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   (cover/unit pages, name, silhouette via `UiState::set_image`, data with the units of
   strings 2027–2029, the select check; Prev/Next unit); notepad sheets on the optics
   (range: ship, mast, angle, range, measure button; angle on bow needle; speed: ship,
-  chronometer time, speed); crew page at sea (see below).
+  chronometer time, speed); crew page at sea (see below); the hydrophone's notepad
+  (`hud::hydrophone`: the data's `Page interior` group with its `Bloc notes`, shown while
+  `HudModel::hydrophone` is set, i.e. the player mans the sound station: `Bearing val` the
+  dial's relative bearing as three digits, `Type val` the type's string 820–823; `Next type`
+  and `Accept` give `PageCommand::HydrophoneNextType` / `HydrophoneAccept`,
+  `game/controls.md`).
 - Station title (`Title` group of `Page layout`: dark box and text): up for
   `hud::TITLE_SECONDS` (4 s) after each change of station (or of the shown title, e.g. the
   flak seat), then hidden (`Hud::tick` ages it; headless stills age it by the run's
   simulated time). Observed in screenshots of the original (`notes/observed/ui/hud.md`): there on the first shot after each switch, gone 3 to 5 s
-  later. It shares the top-left corner with the launched-torpedo icons (stock `Torp1` at
+  later. Its dark box (`Bkgr`, 200 canvas pixels wide in the layout) is drawn as wide as
+  the title's text with the text's inset (3 px) on both sides, at most the text item's
+  width (`layout::TitleBox`; observed: "NAVIGATION MAP" in a box from canvas x 46 to 170,
+  the text about 3 px in on both sides; `real_ui_hud_title_box_fits_its_text`). Our text
+  of that title is 131 canvas px wide in font 13 against about 118 in the original, so our
+  box is 137 (open: the original's title face or scale). It shares the top-left corner with the launched-torpedo icons (stock `Torp1` at
   canvas 52,7) and the mods' chart tabs (OAE), which then show alone. Real-data test
   `real_ui_hud_top_strip` (all three sets at 1024×768, 1920×1080, 2576×1022): the title
   and the station page's top-left items keep the centred canvas's x offset (the title
@@ -199,7 +209,11 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   20 px) from their own places, then the parked pool, then places other boxes leave
   unused. The page's dark `bb00` swatches (2x2 texels, `No stretch`) are stretched over
   their items (`UiState::set_image`): the boxes, the team's panel and the panels below the
-  row show dark as observed. A man is dragged to another box
+  row show dark as observed. Each figure shows the man's qualification badge at his feet
+  (`CompartmentModel::badges`, a `QSmall` cell: the figure's partner item `0x276…` for
+  figure `0x277…`, moved with a placed figure 8 px right and 29.5 px down; the game fills
+  it with `Qualification::badge`; seats show none; observed on the barracks pages).
+  `Hud::crew_badges` (tests). A man is dragged to another box
   (his figure follows the pointer with the sheet's light outline; a drop on the box's title,
   bar, frame or a figure in it sends `PageCommand::MoveCrewman{member, to}`, the game's
   `CrewCommand::MoveMember`, the simulation checking slots, depth and sea); a click on a
@@ -224,7 +238,7 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
   dived (715) or in rough water (404), and a man dragged back below leaves the gun. The
   base-only items (buttons, radio rows, crewman details, the title, the crew counts
   `TOTAL CREW` and their header `Min Max Crt`), place
-  markers, badges and compartment overlays are hidden. Matches the stock IIA
+  markers, the badges of figures without one and compartment overlays are hidden. Matches the stock IIA
   screen observed in screenshots of the original (`notes/observed/ui/stations.md`) except the items listed under gaps.
 - Damage page (`hud::damage`, over the crew page; `notes/content/rules/damage-page.md`): with
   `HudModel.damage` the crew page's overlay templates take the picture, crop and place of
@@ -410,7 +424,7 @@ the stock stations column and map strip observed in screenshots of the original 
 not bound. The compass tape on the optics and the attack-map target symbol
 (`maptarget.tga`, a translucent 479 px plate, meaning Unknown) are not bound beyond
 visibility. Crew page: the
-qualification badges and wound/fatigue marks have no model data (hidden); the damage
+wound/fatigue marks have no model data (hidden); the damage
 overlays of the bridge, deck gun and flak (template items for crew ids 0, 9, 10) have no
 cfg places for Types VII–XXI (hidden); the icons beside the clocks (`[ICON_DAMk]`,
 `[ICON_FLk]`) and the compartment/subsystem description panel (strings 502/503) are not
@@ -420,7 +434,9 @@ show their layout defaults, the lower info panel and six-slot grid draw empty; p
 leader seats are the layout's template. The radio page's lower list has no known use
 (left empty). OAE and GWX replace the stealth meter by a visibility report (`Fog_*` levels; GWX
 moves it into `Group messages`): one line by `HudModel.visibility`, the weather's
-sea-level visibility now (none: no fog; bounds halfway between GWX's ranges, ours), medium
+sea-level visibility now (none: no fog), as the mission fog level it is nearest to on a log
+scale (`opensh_core::visibility::nearest_fog_level`, the weather's and the sensors' table
+`FOG_LEVEL_VISIBILITY_M`: none, light → haze, moderate → medium, heavy → heavy), medium
 fog in a wind of 9 m/s or more (`HudModel.wind_speed`, `layout::HIGH_WINDS`, mod-pack
 documentation, OAE's weather meter) the `Fog_Medium_High_Winds` level
 (`layout::report_level`), never by noise. The packs rename the realism switch

@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 /// The passes timed, in frame-graph order (`Renderer::encode_frame`).
-pub const PASSES: [&str; 8] = [
-    "shadow", "forward", "effects", "precip", "exposure", "bloom", "ui", "tonemap",
+pub const PASSES: [&str; 9] = [
+    "shadow", "reflect", "forward", "effects", "precip", "exposure", "bloom", "ui", "tonemap",
 ];
 
 /// Timestamps per frame: one before the first pass, one after each.
@@ -206,7 +206,7 @@ mod tests {
         // 1 tick = 2 ns: 1e6 ticks = 2 ms.
         let ticks = [
             0, 1_000_000, 1_500_000, 1_500_000, 1_400_000, 2_000_000, 2_000_000, 2_000_000,
-            2_500_000,
+            2_500_000, 2_500_000,
         ];
         let t = times(&ticks, 2.0);
         assert_eq!(t.passes[0], 2.0);

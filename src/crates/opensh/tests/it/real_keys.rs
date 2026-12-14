@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use opensh::controls::Action;
-use opensh::keymap::{KeyMap, KeyOp, Resolved, aliases, data_language};
+use opensh::keymap::{KeyMap, KeyOp, PackKeys, Resolved, aliases, data_language};
 use opensh::sonar_watch::SonarOrder;
 use opensh_app::profile::{self, ProfileSettings};
 use opensh_sim::fittings::Fitting;
@@ -15,7 +15,7 @@ use opensh_sim::sensors::periscope::Scope;
 use opensh_vfs::Vfs;
 use winit::keyboard::KeyCode as K;
 
-fn vfs(var: &str) -> Option<(Vfs, Vec<(String, String)>)> {
+fn vfs(var: &str) -> Option<(Vfs, PackKeys)> {
     let Some(root) = std::env::var_os(var).map(PathBuf::from) else {
         eprintln!("skipped: {var} not set");
         return None;
@@ -41,8 +41,8 @@ fn fit(f: Fitting, up: bool) -> Resolved {
     Resolved::Orders(vec![Action::Fitting(f, up)])
 }
 
-/// The packs' officer keys by letter (OAE's comments; GWX read the same way): D crew on
-/// deck, H hatches, F flag, V the aerial, O the observation periscope all the way.
+/// The packs' officer keys by letter (OAE's comments, GWX's help file): D crew on deck,
+/// H the interior hatches, F flag, V the aerial, O the observation periscope all the way.
 fn assert_officer_keys(m: &KeyMap) {
     for (code, f) in [
         (K::KeyD, Fitting::CrewOnDeck),
@@ -140,6 +140,25 @@ fn real_keys_tables() {
             Resolved::Orders(vec![Action::TdcAutoUpdate(None)])
         );
         assert_officer_keys(&m);
+        // The pack's fixed keys (the profile's `[KEYS] Fixed`): Shift+M the new grid
+        // request, Shift+N the compression minimum; Shift+K stays the flak's target.
+        assert_eq!(
+            m.resolve(K::KeyM, true, false, false),
+            Resolved::Op(KeyOp::NewGrid)
+        );
+        assert_eq!(
+            m.resolve(K::KeyN, true, false, false),
+            Resolved::Op(KeyOp::MinimumCompression)
+        );
+        assert!(matches!(
+            m.resolve(K::KeyK, true, false, false),
+            Resolved::Orders(_)
+        ));
+        // Its help file's pennants, on Ctrl+Shift+K (ours).
+        assert_eq!(
+            m.resolve(K::KeyK, true, true, false),
+            Resolved::Op(KeyOp::Pennants)
+        );
     }
     if let Some((vfs, a)) = vfs("OPENSH_DATA_GWX") {
         let m = KeyMap::load(&vfs, "fr", &a, None);
@@ -160,6 +179,24 @@ fn real_keys_tables() {
             Resolved::Op(KeyOp::OfficerSolution)
         );
         assert_officer_keys(&m);
-        assert_officer_keys(&KeyMap::load(&vfs, "en", &a, None));
+        let en = KeyMap::load(&vfs, "en", &a, None);
+        assert_officer_keys(&en);
+        // Shift+N fixed; Shift+M not (the file keeps the grid request without a key).
+        assert_eq!(
+            en.resolve(K::KeyN, true, false, false),
+            Resolved::Op(KeyOp::MinimumCompression)
+        );
+        assert_eq!(
+            en.resolve(K::KeyM, true, false, false),
+            key(K::KeyM, true, false)
+        );
+    }
+    if let Some((vfs, a)) = vfs("OPENSH_DATA") {
+        // Stock: no fixed keys.
+        let m = KeyMap::load(&vfs, "en", &a, None);
+        assert_eq!(
+            m.resolve(K::KeyN, true, false, false),
+            key(K::KeyN, true, false)
+        );
     }
 }

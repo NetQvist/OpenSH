@@ -48,6 +48,7 @@ mod gpu;
 mod gpu_timer;
 mod pass;
 mod refill;
+mod reflection;
 mod renderer;
 mod resources;
 mod surface;
@@ -98,7 +99,7 @@ pub use effects::{
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
 pub use gpu_timer::{GpuTimes, PASSES as GPU_PASSES};
-pub use graphics::{GraphicsSettings, PostAa, UiFilter, VSync};
+pub use graphics::{GraphicsSettings, PostAa, Reflections, UiFilter, VSync};
 pub use hullwater::{HullWater, HullWaterFrame};
 pub use interior::{
     InteriorCamera, InteriorFog, InteriorFrame, InteriorInput, InteriorLamp, InteriorLook,

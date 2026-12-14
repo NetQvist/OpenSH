@@ -1,5 +1,5 @@
 //! Headless effects checks (`instructions/testing.md`, tier "gpu"; `documentation/
-//! documentation/rendering/effects.md`, "Effects"): effects off leave frames byte-identical, effects are
+//! documentation/rendering/effects/README.md`, "Effects"): effects off leave frames byte-identical, effects are
 //! deterministic and carry no hidden state between frames, wakes and fire show up. Every
 //! test skips cleanly when no GPU adapter is available.
 

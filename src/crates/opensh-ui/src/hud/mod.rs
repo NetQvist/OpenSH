@@ -34,6 +34,7 @@ mod dial_entry;
 mod dials;
 mod drag;
 pub mod find;
+mod hydrophone;
 mod input;
 pub mod instruments;
 mod layout;
@@ -57,9 +58,9 @@ pub use map_tool::MapTool;
 pub use model::{
     AttackCommand, AttackModel, CompartmentModel, CrewModel, DamageClock, DamageCommand,
     DamageCompartmentModel, DamageModel, DamageSystemModel, GunPanel, HudCommand, HudModel,
-    LogLine, Officer, OrdersModel, PageCommand, PatternModel, RecognitionEntry, RecognitionModel,
-    SharedList, StadimeterModel, Station, TargetCard, TdcModel, TdcSetting, Telegraph, TubeLamp,
-    TubeModel, WeaponsModel, WeaponsTube,
+    HydrophoneNotes, LogLine, Officer, OrdersModel, PageCommand, PatternModel, RecognitionEntry,
+    RecognitionModel, SharedList, StadimeterModel, Station, TargetCard, TdcModel, TdcSetting,
+    Telegraph, TubeLamp, TubeModel, WeaponsModel, WeaponsTube,
 };
 pub use model::{
     LOOK_DEAD, LOOK_EMPTY, LOOK_HIGHLIGHT, LOOK_OFFICER, LOOK_SAILOR, LOOK_WOUNDED, crew_look,
@@ -205,6 +206,8 @@ pub struct Hud {
     manual_view: Option<pages::Manual>,
     /// The weapons screen (`Page torpedo`).
     weapons_view: weapons::WeaponsPage,
+    /// The sound station's notepad (`Page interior`).
+    hydrophone_view: hydrophone::HydrophonePage,
     /// A torpedo being dragged on it.
     weapon_drag: Option<WeaponDrag>,
     /// A chart sheet or map tool being dragged (moved, its disc turned, its index slid).
@@ -270,6 +273,7 @@ impl Hud {
         }
         let manual_view = manual.map(|m| pages::Manual::bind(tree, m, &mut hot));
         let weapons_view = weapons::WeaponsPage::bind(tree, &mut hot);
+        let hydrophone_view = hydrophone::HydrophonePage::bind(tree, &mut hot);
         layout::bind_supply_gauges(tree, &mut hot);
         let spotting = layout
             .map(|p| spotting::SpottingDialog::bind(tree, p))
@@ -331,6 +335,7 @@ impl Hud {
             page_state: PageState::default(),
             manual_view,
             weapons_view,
+            hydrophone_view,
             captains_first: None,
             captains_lines: (0, 0),
             spotting,
@@ -406,6 +411,11 @@ impl Hud {
         {
             pages.push(w);
         }
+        if self.model.hydrophone.is_some()
+            && let Some(h) = self.hydrophone_view.page
+        {
+            pages.push(h);
+        }
         pages.extend(self.layout);
         pages
     }
@@ -422,7 +432,8 @@ impl Hud {
             .layout
             .into_iter()
             .chain(self.manual)
-            .chain(self.weapons_view.page);
+            .chain(self.weapons_view.page)
+            .chain(self.hydrophone_view.page);
         for p in station_pages.chain(rest) {
             if !out.contains(&p) {
                 out.push(p);
@@ -597,6 +608,7 @@ impl Hud {
             m.update(ui, &mut self.state, &model);
         }
         self.weapons_view.update(ui, &mut self.state, &model);
+        self.hydrophone_view.update(ui, &mut self.state, &model);
         self.spotting.apply(ui, &mut self.state);
         self.model = model;
         let pages = self.pages();

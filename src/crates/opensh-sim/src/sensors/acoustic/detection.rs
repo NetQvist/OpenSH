@@ -219,6 +219,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }));
     let (tick, n, player) = (h.tick, h.n, h.player);
     let acoustic = &mut state.sensors.acoustic;
+    acoustic.heard.clear();
     // Decoys in the water may be taken for the boat that launched them (`decoy`).
     let decoys = &state.sensors.decoys;
     acoustic
@@ -339,6 +340,7 @@ pub(super) fn hydrophone_pass(
     let (row, busy) = acoustic.hydro.pass(o);
     ears.near.gather(n, ob.position, hreach, busy);
     for t in ears.near.visit.iter() {
+        let mut signal = None;
         let det = hset.filter(|_| t != o && !l.disturbed).and_then(|set| {
             let (tb, _, tk, noise) = h.targets[t]?;
             if beyond(&ob, &tb, hreach) {
@@ -360,6 +362,14 @@ pub(super) fn hydrophone_pass(
             let r = hydrophone_range(cfg, l.env, set, l.speed, noise, hhealth) * fh;
             let real = acoustic_detection_time(&cfg.hydrophone, g.range, r)
                 .map(|time| (time, tb.position, h.velocities[t]));
+            if real.is_some() && Some(observer) == player {
+                signal = Some(HydrophoneSignal {
+                    target: UnitId(t as u32),
+                    bearing: g.bearing,
+                    range: g.range,
+                    reach: r,
+                });
+            }
             if !any_decoys {
                 return real;
             }
@@ -382,6 +392,9 @@ pub(super) fn hydrophone_pass(
             });
             lure.map(|l| (l.time, l.position, l.velocity)).or(real)
         });
+        if let Some(s) = signal {
+            acoustic.heard.push(s);
+        }
         let track = &mut row[t];
         let gained = track_step(track, det, tick, &cfg.hydrophone, cfg.hydrophone_decay);
         busy.set(t, !track.idle());

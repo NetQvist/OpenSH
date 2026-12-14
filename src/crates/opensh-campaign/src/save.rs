@@ -233,6 +233,10 @@ fn man_to_doc(m: &Crewman, s: &mut DocSection) {
         )
         .set("Compartment", m.compartment)
         .set("Wounded", u8::from(m.wounded))
+        .set(
+            "WoundedAt",
+            m.wounded_at.map_or(String::new(), |p| p.to_string()),
+        )
         .set("HpBonus", m.hp_bonus)
         .set("MoraleBonus", m.morale_bonus)
         .set("FatigueBonus", m.fatigue_bonus)
@@ -257,6 +261,7 @@ fn man_from_doc(id: u32, s: &DocSection) -> Crewman {
             .collect(),
         compartment: or(s, "Compartment", -1),
         wounded: or(s, "Wounded", 0u8) != 0,
+        wounded_at: s.parse_opt("WoundedAt").ok().flatten(),
         hp_bonus: or(s, "HpBonus", 0.0),
         morale_bonus: or(s, "MoraleBonus", 0.0),
         fatigue_bonus: or(s, "FatigueBonus", 0.0),
@@ -730,6 +735,7 @@ Crew=4,10,30
             medals: vec![Medal::Badge, Medal::IronCross2],
             compartment: 6,
             wounded: id == 2,
+            wounded_at: (id == 2).then_some(2),
             hp_bonus: 10.0,
             morale_bonus: 0.5,
             fatigue_bonus: 0.0,
@@ -744,7 +750,7 @@ Crew=4,10,30
         c.barracks.tier = 2;
         c.barracks.next_id = 4;
         c.barracks.tokens.promotions = 2;
-        c.barracks.tokens.medals = vec![(Medal::FrontClasp, 1)];
+        c.barracks.tokens.medals = vec![(Medal::FrontClasp, 1), (Medal::Wound, 1)];
         c.decorations.push(Decoration {
             index: 0,
             at: c.date,

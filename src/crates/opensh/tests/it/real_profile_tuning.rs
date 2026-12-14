@@ -79,6 +79,25 @@ fn real_profile_tuning_oae() {
         // Main.cfg's caps.
         assert_eq!(t.attention.enemy_detected, 8);
         assert_eq!(t.attention.order_completed, 8);
+        // The global tuning file's moon and night fog (one source for the watch and the
+        // picture, `sensors::factors::night_look`): the moon light multiplier 3.2, the
+        // night fog distances against the sky scene's day ones (0.8 / 0.45 / 0.25 / 0.05).
+        let f = &t.sensor_factors;
+        let m = f.moonlight.expect("moonlight");
+        assert_eq!((m.light_multiplier, m.full_moon_impact), (3.2, 0.6));
+        assert!((m.drawn_light(0.0) - 3.2).abs() < 1e-9);
+        assert!((m.drawn_light(0.5) - 3.2 * 0.6).abs() < 1e-9);
+        assert_eq!(m.drawn_light(1.0), 0.0);
+        let d = f.night_fog_distance.as_ref().expect("night fog distances");
+        assert_eq!(d.full_moon, [0.35, 0.30]);
+        assert_eq!(d.new_moon, [0.25, 0.20, 0.15, 0.09]);
+        assert_eq!(d.new_moon_impact, 1.0);
+        assert_eq!(d.day.len(), 4);
+        assert!((d.day[0] - 0.8).abs() < 1e-6 && (d.day[3] - 0.05).abs() < 1e-6);
+        // A dark clear night: a new moon 0.25 / 0.8 of the day's visibility, a full one 0.35 / 0.8.
+        assert!((d.visibility_scale(0, 0.0, 0.0) - 0.25 / 0.8).abs() < 1e-6);
+        assert!((d.visibility_scale(0, 1.0, 0.0) - 0.35 / 0.8).abs() < 1e-6);
+        assert_eq!(d.visibility_scale(0, 1.0, 1.0), 1.0);
     }
 }
 
@@ -109,5 +128,7 @@ fn real_profile_tuning_gwx() {
         );
         let b = t.bad_weather.expect("bad weather limits");
         assert_eq!((b.fog_intervals, b.storm_intervals), (3, 5));
+        // No global tuning file: no moon multiplier, no night fog distances.
+        assert!(t.sensor_factors.is_empty());
     }
 }

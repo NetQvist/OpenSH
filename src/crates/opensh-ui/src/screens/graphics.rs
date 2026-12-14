@@ -1,8 +1,8 @@
 //! The graphics page (OpenSH's own; graphics settings do not follow the original's options,
 //! and the assets always load at full quality, so there is no texture option): display
 //! (window mode, resolution, vertical sync, frame cap, render scale, gamma) and quality
-//! (anti-aliasing, anisotropic filtering, shadows, bloom, field of view, sharpening, the
-//! interface's filter, crisp text, surface detail). Built on the
+//! (anti-aliasing, anisotropic filtering, shadows, reflections, bloom, field of view,
+//! sharpening, the interface's filter, crisp text, surface detail). Built on the
 //! options page like the controls page ([`super::controls`]): a copy of the saved careers
 //! list holds one row per setting ("label:  value"), copies of the page's buttons step the
 //! selected row's value (Previous, Next), restore the defaults and apply. The labels are
@@ -18,7 +18,7 @@ use super::frontend::{strings, text_of};
 use super::{Action, Nav, Screen, ScreenCtx};
 use crate::settings::{
     AntiAliasing, FOV_MAX, FOV_MIN, FullScreenMode, GAMMA_RANGE, GraphicsOptions,
-    RENDER_SCALE_RANGE, SHARPEN_MAX, ShadowQuality, UiFilter, VideoSettings,
+    RENDER_SCALE_RANGE, Reflections, SHARPEN_MAX, ShadowQuality, UiFilter, VideoSettings,
 };
 use crate::state::UiEvent;
 
@@ -104,6 +104,8 @@ pub enum Row {
     Anisotropy,
     /// Shadows.
     Shadows,
+    /// Reflections of hulls and the coast in the sea.
+    Reflections,
     /// Bloom.
     Bloom,
     /// Field of view of the outside cameras.
@@ -120,7 +122,7 @@ pub enum Row {
 
 impl Row {
     /// The rows, top to bottom.
-    pub const ALL: [Row; 15] = [
+    pub const ALL: [Row; 16] = [
         Row::WindowMode,
         Row::Resolution,
         Row::VSync,
@@ -130,6 +132,7 @@ impl Row {
         Row::AntiAliasing,
         Row::Anisotropy,
         Row::Shadows,
+        Row::Reflections,
         Row::Bloom,
         Row::FieldOfView,
         Row::Sharpen,
@@ -149,6 +152,7 @@ impl Row {
             Row::AntiAliasing => "Anti-aliasing",
             Row::Anisotropy => "Texture filtering",
             Row::Shadows => "Shadows",
+            Row::Reflections => "Sea reflections",
             Row::Bloom => "Bloom",
             Row::FieldOfView => "Field of view",
             Row::Sharpen => "Sharpening",
@@ -170,6 +174,7 @@ impl Row {
             Row::UiFilter => "Smooth: as painted; Edges: cleaner lines; Pixels: blocky",
             Row::CrispText => "Sharp letter edges on large screens",
             Row::SurfaceDetail => "Relief from the textures close up (rivets, plates)",
+            Row::Reflections => "Ships and the coast mirrored in the sea; Low: half size",
             _ => "Previous / Next change the value",
         }
     }
@@ -261,6 +266,7 @@ fn value_text(row: Row, v: &VideoSettings) -> String {
             n => format!("Anisotropic {n}x"),
         },
         Row::Shadows => g.shadows.key().into(),
+        Row::Reflections => crate::settings::reflections_key(g.reflections).into(),
         Row::Bloom => on(g.bloom),
         Row::FieldOfView => format!("{} degrees", g.fov),
         Row::Sharpen => match g.sharpen {
@@ -358,6 +364,10 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
         Row::Shadows => {
             let rank = |q: ShadowQuality| q as u8 as f64;
             g.shadows = step(&ShadowQuality::ALL, g.shadows, dir, rank);
+        }
+        Row::Reflections => {
+            let list = [Reflections::Off, Reflections::Low, Reflections::High];
+            g.reflections = step(&list, g.reflections, dir, |r| r as u8 as f64);
         }
         Row::Bloom => g.bloom = dir > 0,
         Row::FieldOfView => {
@@ -551,6 +561,15 @@ mod tests {
         assert_eq!(next(&v, Row::UiFilter).graphics.ui_filter, UiFilter::Pixels);
         assert_eq!(prev(&v, Row::UiFilter).graphics.ui_filter, UiFilter::Smooth);
         assert!(next(&v, Row::SurfaceDetail).graphics.surface_detail);
+        // Reflections: high by default, down to low and off, then stays.
+        let low = prev(&v, Row::Reflections);
+        assert_eq!(low.graphics.reflections, Reflections::Low);
+        let none = prev(&prev(&low, Row::Reflections), Row::Reflections);
+        assert_eq!(none.graphics.reflections, Reflections::Off);
+        assert_eq!(
+            next(&v, Row::Reflections).graphics.reflections,
+            Reflections::High
+        );
         assert!(!prev(&v, Row::CrispText).graphics.crisp_text);
     }
 }

@@ -155,22 +155,42 @@ pub fn season_of(day_of_year: f64, north_m: f64) -> f64 {
     0.5 * (1.0 + (std::f64::consts::TAU * (day_of_year - deepest) / 365.25).cos())
 }
 
-/// Moonlight on the visual detection at night.
+/// Moonlight on the visual detection at night, and how much moonlight is drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Moonlight {
-    /// Share of the night's darkness loss a full moon takes away.
+    /// Share of the night's darkness loss a full moon takes away (0 without the crew
+    /// visuals switch: the moon then only changes what is drawn).
     pub full_moon_impact: f64,
     /// The moon's light under a cloudy sky, as a share of a clear sky's (an overcast sky
     /// passes none).
     pub cloudy_share: f64,
     /// Moon elevation (degrees) below which its light fades.
     pub fade_elevation_deg: f64,
+    /// The drawn moonlight under a clear sky, as a multiple of the set's own (the file's
+    /// "Moon light multiplier": "the amount of moonlight and not so much detection").
+    pub light_multiplier: f64,
 }
 
 /// Cloud cover below which the sky counts as clear, and from which overcast. *Our choice.*
 pub const MOON_CLOUD_LIMITS: (f64, f64) = (0.3, 0.85);
+/// Width of the cloud cover over which the sky's class blends into the next around each
+/// of [`MOON_CLOUD_LIMITS`], so a thickening deck dims the moon smoothly. *Our choice.*
+pub const MOON_CLOUD_BLEND: f64 = 0.1;
 
 impl Moonlight {
+    /// The share 0..1 of the moon's light that passes a sky of `cover`: 1 clear, the
+    /// cloudy share cloudy, 0 overcast (the file's three classes), blended across
+    /// [`MOON_CLOUD_BLEND`] around each limit.
+    pub fn sky_share(&self, cover: f64) -> f64 {
+        let step = |limit: f64| {
+            let t = ((cover - limit) / MOON_CLOUD_BLEND + 0.5).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let cloudy = self.cloudy_share.clamp(0.0, 1.0);
+        let (a, b) = (step(MOON_CLOUD_LIMITS.0), step(MOON_CLOUD_LIMITS.1));
+        1.0 + a * (cloudy - 1.0) - b * cloudy
+    }
+
     /// The moon's weight 0..1 with `illuminated` fraction, at `elevation_deg`, under
     /// `cover`.
     pub fn weight(&self, illuminated: f64, elevation_deg: f64, cover: f64) -> f64 {
@@ -182,14 +202,14 @@ impl Moonlight {
         } else {
             1.0
         };
-        let sky = if cover < MOON_CLOUD_LIMITS.0 {
-            1.0
-        } else if cover < MOON_CLOUD_LIMITS.1 {
-            self.cloudy_share.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        illuminated.clamp(0.0, 1.0) * height * sky
+        illuminated.clamp(0.0, 1.0) * height * self.sky_share(cover)
+    }
+
+    /// The drawn moonlight's multiple of the set's own under `cover`: the multiplier ×
+    /// the sky's share (the file: clear the multiplier, cloudy × the cloudy share,
+    /// overcast, rain and mist none). The phase and the moon's height are drawn already.
+    pub fn drawn_light(&self, cover: f64) -> f64 {
+        self.light_multiplier.max(0.0) * self.sky_share(cover)
     }
 
     /// Daylight as the visual model sees it under a moon of `weight`: the darkness
@@ -227,18 +247,111 @@ impl NightFog {
     }
 }
 
-/// The fog level (0..3) nearest to a visibility (m), as the weather's levels
-/// (`opensh_core::visibility::FOG_LEVEL_VISIBILITY_M`, nearest on a log scale).
-pub fn fog_level_of(visibility_m: f64) -> usize {
-    opensh_core::visibility::FOG_LEVEL_VISIBILITY_M
-        .iter()
-        .enumerate()
-        .min_by(|a, b| {
-            let d = |v: f64| (v.ln() - visibility_m.max(1.0).ln()).abs();
-            d(*a.1).total_cmp(&d(*b.1))
-        })
-        .map_or(0, |(i, _)| i)
+/// The night's fog distances by fog level and moon (the file's "Night
+/// ObjectsRelativeZMax FM <n>" / "NM <n>"; its comment: used at night instead of the day's
+/// `ObjectsRelativeZMax` of the sky scene's fog ranges, higher = more distant fog and a
+/// longer detection range; 0 = the day's value). Full-moon values exist for the light fog
+/// levels only.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct NightFogDistance {
+    /// Under a full moon, by fog level.
+    pub full_moon: Vec<f64>,
+    /// Under a new moon, by fog level (before [`NightFogDistance::new_moon_impact`]).
+    pub new_moon: Vec<f64>,
+    /// Factor on the new-moon values (the file's "Impact new moon on ObjectsRelativeZMax").
+    pub new_moon_impact: f64,
+    /// The day's `ObjectsRelativeZMax` by fog level (the sky scene's `EnvSim.FogDistances[]`,
+    /// `opensh_world::SeaConstants::fog_distances`).
+    pub day: Vec<f64>,
 }
+
+impl NightFogDistance {
+    /// The factor on the visibility at fog level `level` under a moon of weight `moon`
+    /// (0..1, [`Moonlight::weight`]) at `daylight`: the night's fog distance over the
+    /// day's (the new-moon value × its impact moved towards the full-moon one by the moon;
+    /// a level without a full-moon value keeps the new-moon one; a level without either or
+    /// without a day value keeps the day's), eased in by the darkness (1 − daylight), as
+    /// [`NightFog::factor`]. *Our reading*: the fog ranges are relative to one far
+    /// distance, so the visibility scales with them.
+    pub fn visibility_scale(&self, level: usize, moon: f64, daylight: f64) -> f64 {
+        let pick = |v: &[f64]| v.get(level).copied().filter(|x| *x > 0.0);
+        let Some(day) = pick(&self.day) else {
+            return 1.0;
+        };
+        let new = pick(&self.new_moon).map(|v| v * self.new_moon_impact.max(0.0));
+        let full = pick(&self.full_moon);
+        let night = match (new, full) {
+            (Some(n), Some(f)) => n + moon.clamp(0.0, 1.0) * (f - n),
+            (Some(n), None) => n,
+            (None, Some(f)) => day + moon.clamp(0.0, 1.0) * (f - day),
+            (None, None) => day,
+        };
+        let dark = 1.0 - daylight.clamp(0.0, 1.0);
+        1.0 + dark * (night / day - 1.0)
+    }
+}
+
+/// What the night does to the sight and to the picture now: one source for the visual
+/// sensors ([`crate::sensors::update`]) and the drawn sky (the snapshot's
+/// [`crate::weather::WeatherView`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NightLook {
+    /// The moon's weight 0..1 ([`Moonlight::weight`]; 0 without the set's moonlight).
+    pub moon: f64,
+    /// The fog level here (0..3, [`fog_level_of`]).
+    pub fog_level: usize,
+    /// The drawn moonlight's multiple of the set's own ([`Moonlight::drawn_light`]; 1
+    /// without).
+    pub moon_light: f64,
+    /// The factor on the visibility, the watch's and the drawn fog's
+    /// ([`NightFogDistance::visibility_scale`]; 1 without).
+    pub visibility_scale: f64,
+}
+
+impl NightLook {
+    /// Nothing changed (stock).
+    pub const NONE: NightLook = NightLook {
+        moon: 0.0,
+        fog_level: 0,
+        moon_light: 1.0,
+        visibility_scale: 1.0,
+    };
+}
+
+/// The night's look now: the moon from the sky clock's last light under its cloud cover,
+/// the fog level of the weather here (else of the sensors' visibility), the sky's
+/// daylight (before the moon's correction).
+pub fn night_look(state: &crate::state::SimState) -> NightLook {
+    let f = &state.tuning.sensor_factors;
+    let Some(m) = f.moonlight else {
+        return NightLook::NONE;
+    };
+    let Some(clock) = state.sensors.sky else {
+        return NightLook::NONE;
+    };
+    let cover = clock.cloud_cover;
+    let moon = clock.light.map_or(0.0, |l| {
+        m.weight(l.moon_illuminated, l.moon_elevation_deg, cover)
+    });
+    let env = &state.sensors.environment;
+    let fog_level = state.weather.as_ref().map_or_else(
+        || fog_level_of(env.visibility),
+        |w| fog_level_of(w.here().fog_visibility_m),
+    );
+    NightLook {
+        moon,
+        fog_level,
+        moon_light: m.drawn_light(cover),
+        visibility_scale: f
+            .night_fog_distance
+            .as_ref()
+            .map_or(1.0, |d| d.visibility_scale(fog_level, moon, env.daylight)),
+    }
+}
+
+/// The fog level (0..3) nearest to a visibility (m), as the weather's levels
+/// (shared with the HUD's visibility report).
+pub use opensh_core::visibility::nearest_fog_level as fog_level_of;
 
 /// The data set's sensor factors (`tuning::Tuning::sensor_factors`). `Default`: none
 /// (stock).
@@ -257,6 +370,8 @@ pub struct SensorFactors {
     pub moonlight: Option<Moonlight>,
     /// The night's visual fog factors (with the moonlight's switch).
     pub night_fog: Option<NightFog>,
+    /// The night's fog distances (with the moonlight's switch).
+    pub night_fog_distance: Option<NightFogDistance>,
     /// The enemy's sonar and hydrophones work this much better or worse per patrol: a
     /// factor in 1 ± this on their ranges, drawn from the patrol's seed (OAE's random sonar
     /// option; *our choice* of the form; 0: off).
@@ -275,6 +390,7 @@ impl SensorFactors {
             && self.thermal.is_none()
             && self.moonlight.is_none()
             && self.night_fog.is_none()
+            && self.night_fog_distance.is_none()
             && self.random_sonar == 0.0
     }
 
@@ -570,6 +686,62 @@ mod tests {
         assert!((n.factor(1, 0.5, 0.5, 1.0) - 1.0875).abs() < 1e-12);
         assert_eq!(fog_level_of(20_000.0), 0);
         assert_eq!(fog_level_of(500.0), 3);
+    }
+
+    #[test]
+    fn the_moon_passes_the_sky_by_its_class_blended_at_the_limits() {
+        let m = Moonlight {
+            full_moon_impact: 0.6,
+            cloudy_share: 0.6,
+            fade_elevation_deg: 50.0,
+            light_multiplier: 3.2,
+        };
+        assert_eq!(m.sky_share(0.0), 1.0);
+        assert!((m.sky_share(0.5) - 0.6).abs() < 1e-12);
+        assert_eq!(m.sky_share(1.0), 0.0);
+        // Halfway through each blend, halfway between the classes; no jump anywhere.
+        assert!((m.sky_share(0.3) - 0.8).abs() < 1e-12);
+        assert!((m.sky_share(0.85) - 0.3).abs() < 1e-12);
+        for i in 0..1000 {
+            let c = f64::from(i) / 1000.0;
+            assert!(
+                (m.sky_share(c + 0.001) - m.sky_share(c)).abs() < 0.02,
+                "{c}"
+            );
+        }
+        assert!((m.drawn_light(0.0) - 3.2).abs() < 1e-12);
+        assert!((m.weight(1.0, 25.0, 0.0) - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn night_fog_distance_scales_the_visibility_by_moon_and_darkness() {
+        let d = NightFogDistance {
+            full_moon: vec![0.35, 0.30],
+            new_moon: vec![0.25, 0.20, 0.15, 0.09],
+            new_moon_impact: 1.0,
+            day: vec![0.8, 0.45, 0.25, 0.05],
+        };
+        assert_eq!(d.visibility_scale(0, 1.0, 1.0), 1.0);
+        assert!((d.visibility_scale(0, 0.0, 0.0) - 0.3125).abs() < 1e-12);
+        assert!((d.visibility_scale(0, 1.0, 0.0) - 0.4375).abs() < 1e-12);
+        // Level 3 has no full-moon value: the new moon's, here more than the day's.
+        assert!((d.visibility_scale(3, 1.0, 0.0) - 1.8).abs() < 1e-12);
+        // Half dark, half moon at level 1: 1 + 0.5 × (0.25 / 0.45 − 1).
+        assert!(
+            (d.visibility_scale(1, 0.5, 0.5) - (1.0 + 0.5 * (0.25 / 0.45 - 1.0))).abs() < 1e-12
+        );
+        // Without the day's values nothing changes.
+        let none = NightFogDistance {
+            day: Vec::new(),
+            ..d.clone()
+        };
+        assert_eq!(none.visibility_scale(0, 0.0, 0.0), 1.0);
+        // The new moon's impact scales the new-moon values.
+        let half = NightFogDistance {
+            new_moon_impact: 0.5,
+            ..d
+        };
+        assert!((half.visibility_scale(2, 0.0, 0.0) - 0.3).abs() < 1e-12);
     }
 
     #[test]

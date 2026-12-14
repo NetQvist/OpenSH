@@ -289,6 +289,17 @@ fn crew_model(c: &HudContext<'_>, p: &opensh_sim::snapshot::PlayerView) -> Optio
                             .is_some_and(|mm| mm.health == Health::Dead)
                     })
                     .collect(),
+                // His qualification badge (`Qualification::badge`): the QSmall cell is
+                // the qualification's id.
+                badges: v
+                    .crew
+                    .iter()
+                    .map(|&i| {
+                        let mm = crew.members.get(usize::from(i))?;
+                        opensh_sim::crew::Qualification::badge(&mm.qualifications, mm.compartment)
+                            .map(|q| q as usize)
+                    })
+                    .collect(),
                 capacity: v.capacity as usize,
             })
             .collect(),

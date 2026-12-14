@@ -10,6 +10,7 @@ use crate::effects::spray;
 use crate::effects::wake::WashScratch;
 use crate::hullwater::HullField;
 use crate::pass::ocean::OceanPass;
+use crate::reflection::ReflectionView;
 use crate::shadow::Cascade;
 
 /// Per-frame working lists, kept between frames so a steady scene allocates nothing.
@@ -305,7 +306,7 @@ impl Renderer {
                 &mut scratch.wash,
             );
         }
-        // Spray blown off the crests in a storm (`effects.md`, "Storm spray").
+        // Spray blown off the crests in a storm (`effects/particles.md`, "Storm spray").
         if v.ocean && fx.particles && !v.indoor {
             crest_spray(
                 ocean,
@@ -357,14 +358,58 @@ impl Renderer {
         );
     }
 
+    /// The mirrored view of the reflection pass for a view of `camera` drawing a
+    /// `width`×`height` 3D image over the sea (`documentation/rendering/reflections.md`),
+    /// its draws (`scratch.batches.reflection`: opaque and masked instances above the sea
+    /// in its frustum) and its picture (`slot`). `None` (and no picture work) when
+    /// reflections are off, without a sea or with the camera under the waves.
+    pub(super) fn prepare_reflection(
+        &mut self,
+        camera: &Camera,
+        (width, height): (u32, u32),
+        slot: crate::pass::reflection::ReflectionSlot,
+        scratch: &mut FrameScratch,
+    ) -> Option<ReflectionView> {
+        let Some(size) = self.graphics.reflections.size(width, height) else {
+            self.reflection.release(slot);
+            return None;
+        };
+        let level = self.ocean.sea_level()?;
+        let p = camera.position;
+        let surface = self.ocean.surface_height(p.x, p.z).unwrap_or(level);
+        if p.y <= surface {
+            return None;
+        }
+        let view = ReflectionView::new(camera, width as f32 / height as f32, level)?;
+        let frustum = self
+            .cull
+            .frustum
+            .then(|| crate::cull::Frustum::from_matrix(view.view_proj));
+        scratch.batches.build_reflection(&scratch.items, |it| {
+            view.above(&it.bounds) && frustum.as_ref().is_none_or(|f| f.intersects(&it.bounds))
+        });
+        self.reflection.prepare(
+            &self.ctx.device,
+            &self.ctx.queue,
+            slot,
+            size,
+            &view,
+            (width, height),
+        );
+        Some(view)
+    }
+
     /// The frame uniform block (camera, light, shadows, weather, ship or lamp lights, the
-    /// water at the camera), the precipitation and the shadow cascades.
+    /// water at the camera), the precipitation and the shadow cascades; with `reflection`
+    /// also the reflection pass's block for the mirrored view.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn write_frame_uniforms(
         &mut self,
         v: &FrameView<'_>,
         cascades: &[Cascade],
         weather: WeatherUniforms,
         ships: &sinking::Derived,
+        reflection: Option<&ReflectionView>,
         scratch: &mut FrameScratch,
     ) {
         let camera = v.camera;
@@ -425,6 +470,19 @@ impl Renderer {
         self.camera_under_water =
             frame_uniforms.water[1] > 0.5 && camera.position.y < frame_uniforms.water[0];
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));
+        if let Some(r) = reflection {
+            // The mirrored view (`documentation/rendering/reflections.md`): its eye below the
+            // sea, no sun shadows (the cascades are fitted to the camera's view), the water
+            // volume's surface far below the eye (it is never "under water") with the mean
+            // sea level kept for the cut and the wet hulls.
+            let mut u = frame_uniforms;
+            u.view_proj = r.view_proj.to_cols_array_2d();
+            u.camera_pos = r.eye.extend(1.0).to_array();
+            u.camera_forward = r.forward.extend(0.0).to_array();
+            u.shadow_params[0] = 0.0;
+            u.water = [-1.0e30, 1.0, r.level, u.water[3]];
+            queue.write_buffer(self.reflection.frame_buffer(), 0, bytemuck::bytes_of(&u));
+        }
         self.shadow.write_cascades(queue, cascades);
     }
 
@@ -484,7 +542,7 @@ impl Renderer {
         } else {
             0.0
         };
-        // A flash filling the view overexposes it (`effects.md`, "White-out").
+        // A flash filling the view overexposes it (`effects/particles.md`, "White-out").
         tonemap_uniforms.post[2] =
             if self.effects_settings.particles && !(main && self.interior.is_some()) {
                 particles::flash_overexposure(&self.effects.points, &frame.camera)

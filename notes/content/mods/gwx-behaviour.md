@@ -57,7 +57,7 @@ of the original decides (`documentation/open-values.md`).
 | Equipment repair times × 60; flooding and compartment work unchanged; estimates in 1 h steps | KC | – | done: the pack's `hsie.ini` `Val1` = 60 (data) as `Tuning::equipment_repair_factor` on equipment repairs only, over OpenSH's stock pace (the owner, 2026-12-12: 15 s at 10 %, 45 s at 30 %, 1¾ min at 70 %, 2½ min at 95 %, so 15 min / 45 min / 1¾ h / 2½ h here, twice that with realistic repair); the 1 h steps: `[REPAIR] EstimateStep=3600` rounds the page's estimates up to whole hours (`documentation/simulation/damage.md` Damage control) | S |
 | Ships ramming the player's boat do 8× hull damage | KC | `hsie.ini` `Val17` = 8 | done: `Tuning::boat_collision_factor` from `hsie.ini` (profile stand-in `[REPAIR] BoatCollisionFactor=8` when the file is missing), on the boat's hull damage in any collision with a ship (`collision.rs`) | D |
 | Deck-gun hits do about half the damage; only hits at or below the waterline flood | L | zone and gun data | data in part | S |
-| Near depth charges move the boat up or down; heavy seas slow the boat | L | – | **profile** `[DIVING] ChargePush=3` (m at full jolt, a guess; `documentation/simulation/damage.md` Jolt); heavy seas: wave drag | S |
+| Near depth charges move the boat up or down; heavy seas slow the boat | L | – | **profile** `[DIVING] ChargePush=3` (m at full jolt, a guess; `documentation/simulation/damage.md` Jolt): searched 2026-12-14, no number in the GWX data (its `hsie.ini` has no such key), the KC documents or the GWX 3 manual, which says only that a charge below "may throw the boat temporarily to the surface" and one just above may drive her deeper; heavy seas: wave drag | S |
 | Player silent running at 2 kt; VIIC snorkel depth 12 m | L | unit cfgs | data | S |
 
 ## Detection
@@ -98,7 +98,7 @@ of the original decides (`documentation/open-values.md`).
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
 | Systems panel, extra dials, attack disc, night lighting | KC | layout | data (layout) | S |
-| Keys: Shift+R radar, Ctrl+Enter fires (Enter no longer does), Shift+N, ... | L, KC | `Commands_*.cfg` (en, de, fr) | data, read from the file in the keyboard language (`documentation/game/controls.md`): radar, snorkel, Shift/Ctrl+U UZO, Ctrl+C depth under keel, Ctrl+L the weapons officer's solution, Enter = ×1; Shift+N a fixed key; the officer keys have no function | S, D |
+| Keys: Shift+R radar, Ctrl+Enter fires (Enter no longer does), Shift+N, ... | L, KC | `Commands_*.cfg` (en, de, fr) | data, read from the file in the keyboard language (`documentation/game/controls.md`): radar, snorkel, Shift/Ctrl+U UZO, Ctrl+C depth under keel, Ctrl+L the weapons officer's solution, Enter = ×1; Shift+N the profile's fixed key (`[KEYS] Fixed`); the officer keys named by the pack's help file (`data/Menu/en_help.txt`: Shift/Ctrl+D show/hide crew on deck, F raise/lower flag, H open/close interior hatches, V fully raise/lower the rotating D/F antenna, R the FuMo antenna, U the UZO binoculars), mapped by the **profile** `[KEYS] Aliases` (`documentation/simulation/fittings.md`); its file keeps `Request_New_grid` without a key (Shift+M commented out) | S, D |
 
 ## Where the documents disagree
 - Periscope magnification: GWX 3 says up to 10×, KC 1.5× and 6×. The data's camera library decides

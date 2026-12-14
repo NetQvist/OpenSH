@@ -77,7 +77,13 @@ effects, thermal layers by region (polar, season, tropical: depth offset, amplit
 random every mean number of days, and the interior's ambient sound is lowered by up to 40 %
 when passing a layer); night visual fog factors by fog range and moon (full moon 0–1, new
 moon 0–3; its comment: used at night instead of `Sensors.cfg`'s visual fog factor, 0 = that
-value); escorts that have run out of depth charges give up after 60
+value); night fog distances by fog range and moon (`Night ObjectsRelativeZMax` full moon 0–1
+0.35 / 0.30, new moon 0–3 0.25 / 0.20 / 0.15 / 0.09, "Impact new moon on ObjectsRelativeZMax"
+1.0; its comment: used at night instead of the day's `ObjectsRelativeZMax` of the sky scene's
+fog ranges, higher = more distant fog and longer detection, 0 = the day's value); the moon light
+multiplier 3.2 stands outside the crew visuals switch (its comment: "the amount of moonlight and
+not so much detection"; clear the multiplier, cloudy × the cloudy share 0.60, overcast, rain and
+mist none); escorts that have run out of depth charges give up after 60
 attacks for 2 hours; minimum depth under keel for crash dive 4 m; and a year-of-war factor on enemy
 sensors (1939 1.0, 1940 1.0, 1941 0.9, 1942 0.8, 1943 0.5, 1944 0.3, 1945 0.1). OpenSH does not need
 any of it for the stock target; it documents what the OAE mod pack expects an extended engine to

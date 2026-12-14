@@ -443,6 +443,10 @@ pub struct WeatherView {
     pub changing: bool,
     /// Values held by the debug panel ([`held`]), if any.
     pub held: Option<HeldWeather>,
+    /// The night's look (the data set's moonlight and night fog distances,
+    /// `sensors::factors::night_look`; the snapshot fills it): the drawn moonlight's
+    /// multiple and the factor on the drawn fog's visibility, as the watch's.
+    pub night: crate::sensors::factors::NightLook,
 }
 
 /// What a save needs to resume the weather (the rules come from the scenario again).
@@ -729,6 +733,7 @@ impl DynamicWeather {
             month: self.month,
             changing: self.rules.changes() || !self.forced.is_empty() || self.held.is_some(),
             held: self.held,
+            night: crate::sensors::factors::NightLook::NONE,
         }
     }
 

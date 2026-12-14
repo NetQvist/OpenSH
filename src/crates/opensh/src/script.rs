@@ -21,6 +21,7 @@
 //! | `tdc <order>` | attack station: `lock`, `unlock`, `range <m>`, `aob <deg>[s\|p]`, `speed <kn>`, `mast <m>`, `stadimeter [deg]`, `clock`, `send`, `reset`, `fire`, `tube <n>`, `salvo <n,n,…>`, `single`, `spread <deg>`, `depth <m>`, `book`, `page <n>`, `identify` |
 //! | `torpedo auto on\|off` | the weapons page's "Auto Loading" switch |
 //! | `torpedo move <from> <to>` | drag a torpedo; places `tube:<n>` (tubes from 0, bow first), `fore:<n>`, `aft:<n>` (room stores, from 0; the bow room's extra places last), `fore-deck:<n>`, `aft-deck:<n>` (deck containers) |
+//! | `fitting aerial\|hatches\|flag\|crew up\|down` | the packs' fitting orders: raise / lower the radio aerial, open / shut the hatches, raise / lower the flag, muster / dismiss the crew on deck |
 //! | `gun deck\|flak <order>` | guns: `man`, `rest` (crew below), `fire` (fire at will), `hold`, `target` (the locked contact, else the one nearest the view bearing), `clear`, `ammo ap\|he\|aa\|ss` |
 //!
 //! Example: `t=0:telegraph full; t=0:course 90; t=30:periscope; t=60:fire 0 bearing=45`.
@@ -184,6 +185,21 @@ fn parse_order(s: &str) -> Result<Action> {
                 }
             }
             Action::Fire(spec)
+        }
+        "fitting" => {
+            use opensh_sim::fittings::Fitting;
+            let f = match words.next() {
+                Some("aerial") => Fitting::Aerial,
+                Some("hatches") => Fitting::Hatches,
+                Some("flag") => Fitting::Flag,
+                Some("crew") => Fitting::CrewOnDeck,
+                w => bail!("fitting: expected aerial, hatches, flag or crew, got {w:?}"),
+            };
+            match words.next() {
+                Some("up") => Action::Fitting(f, true),
+                Some("down") => Action::Fitting(f, false),
+                w => bail!("fitting: expected up or down, got {w:?}"),
+            }
         }
         "tdc" => Action::Attack(parse_attack(&mut words)?),
         "gun" => Action::Gun(parse_gun(&mut words)?),
@@ -444,6 +460,15 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn parses_fitting_orders() {
+        use opensh_sim::fittings::Fitting;
+        let s = parse("fitting aerial up; t=4:fitting crew down").unwrap();
+        assert_eq!(s[0].action, Action::Fitting(Fitting::Aerial, true));
+        assert_eq!(s[1].action, Action::Fitting(Fitting::CrewOnDeck, false));
+        assert!(parse("fitting mast up").is_err() && parse("fitting flag").is_err());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Effect particles on the CPU (`documentation/rendering/effects.md`, "Effects", "Particles"):
+//! Effect particles on the CPU (`documentation/rendering/effects/particles.md`, "Effects", "Particles"):
 //! explosions, water columns, splashes, funnel smoke and fires as camera-facing
 //! billboards.
 //!

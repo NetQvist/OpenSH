@@ -416,6 +416,7 @@ impl Args {
             });
         }
         sea.wake_foam = Some(loaded.wake_foam.clone());
+        sea.wake_strip = loaded.wake_strip;
         sea.clock = self.time;
         sea
     }

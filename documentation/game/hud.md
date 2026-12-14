@@ -143,8 +143,8 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   … Km!", 4809, or "No radio messages received!", 4810; `campaign/careers.md`); the
   packs label it "Abandon U-boat!" / "Abandon the boat!" (OAE `&Report contacts`, GWX
   `&Abandon`) and it posts `AbandonShip`. GWX's `&Request_New_grid` (2919) and the fixed
-  key Shift+M (the register's OAE description names it; OAE's layout and keyboard file
-  have neither button nor key) post `NewGrid`. Each is posted only where the set's
+  key Shift+M (OAE's help file names it; its layout and keyboard file have neither button
+  nor key: the profile's fixed key on `Request_New_grid`, `game/controls.md`) post `NewGrid`. Each is posted only where the set's
   `CareerSwitches` offers it (`campaign/careers.md`, "Requests and outcomes at sea");
   elsewhere the button logs "Not available". Surrender has no button or key: it is how
   leaving a mission ends while the enemy has the boat detected (`game/patrols.md`,

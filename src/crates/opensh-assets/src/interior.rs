@@ -244,6 +244,9 @@ pub struct Dial {
     pub log_factor: f32,
     /// Command the dial sends when dragged (empty for read-only instruments).
     pub command: String,
+    /// Bounds of the node's geometry (room space, like [`Clickable::bounds`]) for a dial
+    /// with a command (the hand wheels and knobs the player turns); `None` otherwise.
+    pub bounds: Option<(Vec3, Vec3)>,
 }
 
 impl Dial {
@@ -319,12 +322,29 @@ pub struct InteriorState {
     pub by_type: HashMap<i32, f32>,
     /// Raw values per dial node name (lower case).
     pub by_name: HashMap<String, f32>,
+    /// Raw values per dial command ([`Dial::command`], lower case, `_` for spaces: the
+    /// hydrophone's `rotate_hydrophone`, `sonar_rotate`, `change_hydrophone_volume`).
+    pub by_command: HashMap<String, f32>,
+    /// The hatches: open, and the simulation seconds since they last opened or closed
+    /// (the room's hatch clips play over that time; [`Interior::fittings`]); `None`: shut
+    /// as modelled.
+    pub hatches: Option<(bool, f64)>,
+}
+
+/// A dial command as [`InteriorState::by_command`] keys it: lower case, `_` for spaces.
+pub fn command_key(command: &str) -> String {
+    command.trim().to_ascii_lowercase().replace(' ', "_")
 }
 
 impl InteriorState {
     /// The value a dial shows, `None` for an [`DialRole::Other`] dial nobody set.
     pub fn value(&self, dial: &Dial) -> Option<f32> {
         if let Some(&v) = self.by_name.get(&dial.name.trim().to_lowercase()) {
+            return Some(v);
+        }
+        if !dial.command.is_empty()
+            && let Some(&v) = self.by_command.get(&command_key(&dial.command))
+        {
             return Some(v);
         }
         if let Some(&v) = self.by_type.get(&dial.kind) {
@@ -546,6 +566,9 @@ pub struct Interior {
     pub free_camera: Option<FreeCamera>,
     /// Clickable objects (`.cam` `Focusable3DObj`), in `.cam` order.
     pub clickables: Vec<Clickable>,
+    /// Moving fittings of the room (the hatches; [`crate::fittings`]), posed by
+    /// [`InteriorState::hatches`].
+    pub fittings: Vec<crate::fittings::FittingRig>,
 }
 
 impl Interior {
@@ -724,6 +747,9 @@ impl Interior {
                 focusable: f,
             })
             .collect();
+        for d in dials.iter_mut().filter(|d| !d.command.is_empty()) {
+            d.bounds = model.subtree_bounds(d.node);
+        }
         model.parts.retain(|p| !is_helper(&p.name));
         let billboards: Vec<usize> = model
             .parts
@@ -750,6 +776,10 @@ impl Interior {
         for l in &mut lamps {
             l.position -= origin;
         }
+        for (lo, hi) in dials.iter_mut().filter_map(|d| d.bounds.as_mut()) {
+            *lo -= origin;
+            *hi -= origin;
+        }
         for c in &mut clickables {
             c.position -= origin;
             if let Some((lo, hi)) = &mut c.bounds {
@@ -758,10 +788,13 @@ impl Interior {
             }
         }
         let free_camera = library.free_camera(room.free_camera_index());
+        // The hatches the hatch order opens (`DD_Hatch` graphs, the packs only).
+        let fittings = crate::fittings::fitting_rigs(vfs, cache, &model);
         Ok(Interior {
             boat: boat.to_string(),
             room,
             free_camera,
+            fittings,
             model,
             origin,
             eyes,
@@ -1009,6 +1042,17 @@ impl InteriorPose {
             let parent = world * local.inverse();
             self.pose.set_local(p.node, parent.inverse() * moved);
         }
+        let (open, since) = state.hatches.unwrap_or((false, f64::INFINITY));
+        for rig in &interior.fittings {
+            for n in rig.nodes() {
+                if let Some(&rest) = self.rest_local.get(n) {
+                    self.pose.set_local(n, rest);
+                }
+            }
+            for (n, local) in rig.locals(open, since) {
+                self.pose.set_local(n, local);
+            }
+        }
         self.pose.compose(&interior.model);
     }
 
@@ -1231,6 +1275,7 @@ fn dial_of(t: &PropertyTree, node: usize, scene: &Scene, id: ObjectId) -> Option
             .unwrap_or("")
             .trim()
             .to_string(),
+        bounds: None,
     })
 }
 
@@ -1372,6 +1417,7 @@ mod tests {
             real: Vec2::from(real),
             log_factor: 0.0,
             command: String::new(),
+            bounds: None,
         }
     }
 
@@ -1480,6 +1526,7 @@ mod tests {
             hidden: Vec::new(),
             free_camera: None,
             clickables: Vec::new(),
+            fittings: Vec::new(),
         }
     }
 

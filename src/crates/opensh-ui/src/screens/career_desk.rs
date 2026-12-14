@@ -63,6 +63,9 @@ pub struct DockyardView {
     pub tabs: [Vec<DockCategory>; 6],
     /// The fitted conning tower (`[CONING_TYPE<i>]`, its picture `conning_barracks_<i>`).
     pub tower: Option<u32>,
+    /// The fitted guns: (position key `M01`.., `[AMMO_TYPE<i>]` index); their pictures
+    /// over the boat come from the tower's file.
+    pub guns: Vec<(String, u32)>,
     /// The boat's name (`U-2`) and version (`IIA`).
     pub hull: String,
     pub boat: String,
@@ -89,6 +92,12 @@ pub struct ManView {
     pub patrols: u32,
     /// Menu strings of the qualifications.
     pub qualifications: Vec<u32>,
+    /// The qualification (menu string) his figure's badge shows in the compartment
+    /// pictures.
+    pub badge: Option<u32>,
+    /// Wounded on the last patrol (the file's "Was wounded on last patrol", string 1766;
+    /// the wound badge may be given).
+    pub wounded_last_patrol: bool,
     /// Menu strings of the medals.
     pub medals: Vec<u32>,
     /// Aboard (else ashore or a recruit).
@@ -430,27 +439,44 @@ const BOAT_ICONS: [&str; 4] = [
     "data/menu/data/Typ9_2.tga",
     "data/menu/data/Typ21_2.tga",
 ];
-/// The conning tower pictures over the boat (`[CT]` of
-/// `data/Menu/cfg/game/conning_barracks_<tower>.cfg`; positions y-up on the 768 canvas).
-fn tower_picture(cx: &ScreenCtx<'_>, tower: u32) -> Option<(String, [f32; 4], Rect)> {
+/// The gun pictures' items over the boat by gun position (`[M01]`.. of the tower's file):
+/// the gun and its silhouette item (`<name>s`, not drawn: the file's fourth material "for
+/// shadow"; where the original shows it is not observed). Read from the item names
+/// (`M1`, `A01`, `A01_1`, `37`, `37_1`, `37_2`; Likely).
+const GUN_ITEMS: [(&str, &str); 6] = [
+    ("M01", "M1"),
+    ("A01", "A01"),
+    ("A02", "A01_1"),
+    ("S01", "37"),
+    ("S02", "37_1"),
+    ("S03", "37_2"),
+];
+
+/// A picture of the tower's file `data/Menu/cfg/game/conning_barracks_<tower>.cfg`: the
+/// material, its crop and the place (positions y-up on the 768 canvas).
+pub type TowerPicture = (String, [f32; 4], Rect);
+
+fn tower_file(vfs: &opensh_vfs::Vfs, tower: u32) -> Option<opensh_formats::ini::Ini> {
     use opensh_formats::ini::{Comments, Ini};
-    let bytes = cx
-        .ui
-        .vfs
+    let bytes = vfs
         .read(&format!("data/Menu/cfg/game/conning_barracks_{tower}.cfg"))
         .ok()?;
-    let ini = Ini::parse(&bytes, Comments::Inline);
-    let s = ini.section("CT")?;
-    let nums = |k: &str| -> Option<Vec<f32>> {
-        s.get(k)?
+    Some(Ini::parse(&bytes, Comments::Inline))
+}
+
+/// The picture of section `s` keyed `Pos<k>`, `Mat<k> 0`, `Crop<k> 0` (`k` empty for the
+/// tower's `[CT]`, the entry's number in a gun position's section).
+fn section_picture(s: &opensh_formats::ini::Section, k: &str) -> Option<TowerPicture> {
+    let nums = |key: &str| -> Option<Vec<f32>> {
+        s.get(key)?
             .split(',')
             .map(|p| p.trim().parse::<f32>().ok())
             .collect()
     };
-    let pos = nums("Pos")?;
-    let crop = nums("Crop 0")?;
-    let path = s.get("Mat 0")?.trim().to_string();
-    if pos.len() < 4 || crop.len() < 4 {
+    let pos = nums(&format!("Pos{k}"))?;
+    let crop = nums(&format!("Crop{k} 0"))?;
+    let path = s.get(&format!("Mat{k} 0"))?.trim().to_string();
+    if path.is_empty() || pos.len() < 4 || crop.len() < 4 {
         return None;
     }
     Some((
@@ -458,6 +484,49 @@ fn tower_picture(cx: &ScreenCtx<'_>, tower: u32) -> Option<(String, [f32; 4], Re
         [crop[0], crop[1], crop[2], crop[3]],
         Rect::new(pos[0], 768.0 - pos[1], pos[2], pos[3]),
     ))
+}
+
+/// The conning tower picture over the boat (`[CT]` of the tower's file).
+fn tower_picture(cx: &ScreenCtx<'_>, tower: u32) -> Option<TowerPicture> {
+    section_picture(tower_file(&cx.ui.vfs, tower)?.section("CT")?, "")
+}
+
+/// The pictures of the fitted guns over the boat in the dockyard: per gun item of
+/// [`GUN_ITEMS`] (by name) the picture of the gun fitted on its position (`guns`: position
+/// key, `[AMMO_TYPE]` index) in tower `tower`'s file, `None` for an empty position or a
+/// gun the file does not draw.
+pub fn gun_pictures(
+    vfs: &opensh_vfs::Vfs,
+    tower: Option<u32>,
+    guns: &[(String, u32)],
+) -> Vec<(&'static str, Option<TowerPicture>)> {
+    let file = tower.and_then(|t| tower_file(vfs, t));
+    GUN_ITEMS
+        .iter()
+        .map(|&(pos, name)| {
+            let pic = file.as_ref().and_then(|f| {
+                let gun = guns.iter().find(|(p, _)| p == pos)?.1;
+                gun_picture(f, pos, gun)
+            });
+            (name, pic)
+        })
+        .collect()
+}
+
+/// The picture of gun `gun` (an `[AMMO_TYPE]` index) on position `pos` (`M01`..) of the
+/// tower's file: the entry `k` of the position's section whose `GunIdx<k>` is the gun.
+fn gun_picture(ini: &opensh_formats::ini::Ini, pos: &str, gun: u32) -> Option<TowerPicture> {
+    let s = ini.section(pos)?;
+    let n = s
+        .get("Nb")
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(8);
+    (0..n).find_map(|k| {
+        let idx = s.get(&format!("GunIdx{k}"))?.trim().parse::<u32>().ok()?;
+        (idx == gun)
+            .then(|| section_picture(s, &k.to_string()))
+            .flatten()
+    })
 }
 
 impl Dockyard {
@@ -550,6 +619,18 @@ impl Dockyard {
             cx.state.set_image(id, Some(path));
             cx.state.set_image_crop(id, Some(crop));
             cx.state.set_canvas_rect(id, Some(rect));
+        }
+        // The fitted guns over the boat (observed: the 1939 IIA's flak on its tower).
+        for (name, pic) in gun_pictures(&cx.ui.vfs, v.tower, &v.guns) {
+            let item = cx.item_named(name);
+            let shadow = cx.item_named(&format!("{name}s"));
+            cx.show(shadow, false);
+            cx.show(item, pic.is_some());
+            if let (Some(id), Some((path, crop, rect))) = (item, pic) {
+                cx.state.set_image(id, Some(path));
+                cx.state.set_image_crop(id, Some(crop));
+                cx.state.set_canvas_rect(id, Some(rect));
+            }
         }
         let boats = self.tab == BOAT_TAB;
         let names: Vec<String> = self
@@ -816,6 +897,7 @@ const FILE_RANK: u32 = 0x6700_0032;
 const FILE_EXPERIENCE: u32 = 0x6700_0030;
 const FILE_PATROLS: u32 = 0x6700_0034;
 const FILE_RENOWN: u32 = 0x6700_001F;
+/// "Was wounded on last patrol" (string 1766).
 const FILE_WOUNDED: u32 = 0x6700_0630;
 const FILE_QUALS: [(u32, u32); 3] = [
     (0x2706_0001, 0x6700_000C),
@@ -1040,6 +1122,15 @@ impl BarracksPage {
                             .collect(),
                         members: (0..n.min(usize::from(u16::MAX)) as u16).collect(),
                         dead: vec![false; n],
+                        badges: b
+                            .men
+                            .iter()
+                            .map(|&id| {
+                                man(id)?
+                                    .badge
+                                    .map(|q| q.saturating_sub(QUALIFICATION_STRING) as usize)
+                            })
+                            .collect(),
                         capacity: b.capacity,
                     }
                 })
@@ -1354,7 +1445,11 @@ impl BarracksPage {
             cx.set_text(id, t);
         }
         let id = cx.item(FILE_WOUNDED);
-        cx.show(id, m.as_ref().is_some_and(|m| m.wounded));
+        cx.show(
+            id,
+            m.as_ref()
+                .is_some_and(|m| m.wounded || m.wounded_last_patrol),
+        );
         for (k, (icon, label)) in FILE_QUALS.into_iter().enumerate() {
             let q = m.as_ref().and_then(|m| m.qualifications.get(k).copied());
             let (icon, label) = (cx.item(icon), cx.item(label));

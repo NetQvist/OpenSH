@@ -37,6 +37,7 @@ use crate::pass::exposure::ExposurePass;
 use crate::pass::forward::ForwardPass;
 use crate::pass::ocean::OceanPass;
 use crate::pass::precip::PrecipPass;
+use crate::pass::reflection::{ReflectionPass, ReflectionSlot};
 use crate::pass::shadow::ShadowPass;
 use crate::pass::terrain::TerrainPass;
 use crate::pass::tonemap::{TonemapInputs, TonemapPass};
@@ -247,6 +248,11 @@ pub struct FrameStats {
     pub shadow_instances: u32,
     /// Triangles submitted.
     pub triangles: u64,
+    /// Draw calls of the reflection pass (instanced draws and terrain tiles; 0 when
+    /// reflections are off or nothing is above the sea in the mirrored view).
+    pub reflection_draw_calls: u32,
+    /// Instances drawn into the reflection pass.
+    pub reflection_instances: u32,
     /// CPU time spent recording and submitting the frame (µs), excluding readback.
     pub cpu_micros: u64,
     /// Window frames: time waiting for the next swap-chain image (µs; the GPU or the
@@ -287,6 +293,10 @@ pub struct Renderer {
     /// The 2D interface layer ([`Self::set_ui`]).
     ui: Ui2dPass,
     ocean: OceanPass,
+    /// Reflections of objects in the sea (`documentation/rendering/reflections.md`).
+    reflection: ReflectionPass,
+    /// The frame group of the reflection pass (its mirrored view's uniforms).
+    reflection_frame_bind_group: wgpu::BindGroup,
     terrain: TerrainPass,
     effects_pass: EffectsPass,
     precip: PrecipPass,
@@ -402,7 +412,19 @@ impl Renderer {
         let tonemap = TonemapPass::new(device);
         let mut ui = Ui2dPass::new(device, &ctx.queue);
         ui.set_options(&ctx.queue, graphics.ui_filter, graphics.crisp_text);
-        let ocean = OceanPass::new(device, &ctx.queue, forward.frame_layout(), samples);
+        let reflection = ReflectionPass::new(
+            device,
+            &ctx.queue,
+            forward.frame_layout(),
+            forward.material_layout(),
+        );
+        let ocean = OceanPass::new(
+            device,
+            &ctx.queue,
+            forward.frame_layout(),
+            reflection.layout(),
+            samples,
+        );
         let terrain = TerrainPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let effects_pass = EffectsPass::new(device, &ctx.queue, forward.frame_layout(), samples);
         let precip = PrecipPass::new(device, forward.frame_layout(), samples);
@@ -420,6 +442,14 @@ impl Renderer {
             device,
             forward.frame_layout(),
             &frame_buffer,
+            &shadow,
+            &sky_luts,
+            (&cloud_view, &cloud_sampler),
+        );
+        let reflection_frame_bind_group = Self::frame_bind_group(
+            device,
+            forward.frame_layout(),
+            reflection.frame_buffer(),
             &shadow,
             &sky_luts,
             (&cloud_view, &cloud_sampler),
@@ -447,6 +477,8 @@ impl Renderer {
             graphics,
             ui,
             ocean,
+            reflection,
+            reflection_frame_bind_group,
             terrain,
             effects_pass,
             precip,

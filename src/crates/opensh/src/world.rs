@@ -50,9 +50,11 @@ mod batch;
 pub mod crew;
 pub mod doors;
 pub mod fitted;
+pub mod fittings;
 pub mod guns;
 mod loader;
 pub mod masts;
+pub mod pennants;
 pub mod surfaces;
 pub mod weapons;
 
@@ -374,6 +376,10 @@ struct LoadedModel {
     doors: Vec<doors::DoorRig>,
     /// Radar aerials that turn ([`aerials`]).
     aerials: Vec<aerials::AerialRig>,
+    /// The radio aerial, flag and deck crew that the fittings move ([`fittings`]).
+    fittings: fittings::FittingRigs,
+    /// The pennant points: node and rest model-space transform ([`pennants`]).
+    pennant_points: Vec<(usize, Mat4)>,
     /// Per scene instance (empty: every instance is drawn as is).
     roles: Vec<Role>,
     sink: SinkModel,
@@ -394,6 +400,8 @@ struct BuiltModel<S = SceneDesc> {
     surfaces: Vec<surfaces::SurfaceRig>,
     doors: Vec<doors::DoorRig>,
     aerials: Vec<aerials::AerialRig>,
+    fittings: fittings::FittingRigs,
+    pennant_points: Vec<(usize, Mat4)>,
     roles: Vec<Role>,
     sink: SinkModel,
     crew: Arc<crew::CrewSockets>,
@@ -507,6 +515,10 @@ pub struct DrawOptions<'a> {
     pub debris: &'a [DebrisPiece],
     /// The gun mounts' lays ([`guns::GunAims`]; `None`: guns at rest).
     pub guns: Option<&'a guns::GunAims>,
+    /// The player's fittings ([`fittings`]; `None`: every fitting at rest).
+    pub fittings: Option<fittings::FittingsPose>,
+    /// The pennants flown ([`pennants`]; `None`: none).
+    pub pennants: Option<pennants::PennantsPose<'a>>,
 }
 
 /// A model's index in [`World`]'s slots: resolved once per unit (and per weapon name), so
@@ -605,6 +617,8 @@ pub struct World {
     debris_men: (Vec<Vec<DebrisSwimmer>>, Vec<Option<ManModel>>),
     /// The data's particle sprites (handed to the renderer with the debris).
     sprites: Vec<DataSprite>,
+    /// The victory pennants' models ([`pennants`]).
+    pennants: pennants::PennantModels,
     cache: AssetCache,
     options: UnitOptions,
     /// The player's boat as the career fitted it ([`fitted`]); `None`: the class's dated
@@ -667,6 +681,9 @@ fn load_model(
     let door_rigs = doors::DoorRig::of(&model, tube_doors, &placed.parts);
     let found = opensh_assets::aerials::radar_aerials(vfs, cache, path, &model);
     let aerial_rigs = aerials::AerialRig::of(&model, found, &placed.parts);
+    let fitting_rigs = opensh_assets::fittings::fitting_rigs(vfs, cache, &model);
+    let fitting_rigs = fittings::FittingRigs::of(&model, fitting_rigs, &placed.parts);
+    let pennant_points = opensh_assets::pennants::pennant_points(&model);
     let mut roles = Vec::new();
     let mut sink = SinkModel {
         break_z: shape.centre.z,
@@ -727,6 +744,8 @@ fn load_model(
         surfaces: surface_rigs,
         doors: door_rigs,
         aerials: aerial_rigs,
+        fittings: fitting_rigs,
+        pennant_points,
         roles,
         sink,
         crew: Arc::new(crew::CrewSockets::of(&model)),
@@ -761,6 +780,8 @@ fn build_weapon(model: &Model, label: &str, start: Instant) -> BuiltModel {
         surfaces: Vec::new(),
         doors: Vec::new(),
         aerials: Vec::new(),
+        fittings: fittings::FittingRigs::default(),
+        pennant_points: Vec::new(),
         roles: Vec::new(),
         crew: Arc::default(),
     }
@@ -778,6 +799,8 @@ impl<S> BuiltModel<S> {
             surfaces: self.surfaces,
             doors: self.doors,
             aerials: self.aerials,
+            fittings: self.fittings,
+            pennant_points: self.pennant_points,
             roles: self.roles,
             sink: self.sink,
             crew: self.crew,
@@ -795,6 +818,8 @@ impl<S> BuiltModel<S> {
             surfaces: self.surfaces,
             doors: self.doors,
             aerials: self.aerials,
+            fittings: self.fittings,
+            pennant_points: self.pennant_points,
             roles: self.roles,
             sink: self.sink,
             crew: self.crew,
@@ -974,6 +999,7 @@ impl World {
             debris: None,
             debris_men: Default::default(),
             sprites: Vec::new(),
+            pennants: pennants::PennantModels::default(),
             cache: AssetCache::new(),
             options: UnitOptions {
                 date: Some(date),
@@ -1620,6 +1646,7 @@ impl World {
         }
         self.hazards.release(renderer);
         self.land_sites.release(renderer);
+        self.pennants.release(renderer);
         for s in [
             self.torpedo,
             self.fallback,
@@ -1629,6 +1656,21 @@ impl World {
         ] {
             renderer.release_scene(s);
         }
+    }
+
+    /// The pennant a kill of `kind` and `tonnage` flies (`None`: the data has none).
+    pub fn pennant_for(
+        &mut self,
+        vfs: &Vfs,
+        kind: opensh_assets::pennants::PennantKind,
+        tonnage: f64,
+    ) -> Option<String> {
+        self.pennants.choose(vfs, &mut self.cache, kind, tonnage)
+    }
+
+    /// Loads the pennant models of `names` not loaded yet.
+    pub fn prepare_pennants(&mut self, renderer: &mut Renderer, vfs: &Vfs, names: &[String]) {
+        self.pennants.prepare(renderer, vfs, &mut self.cache, names);
     }
 
     /// Number of distinct models loaded successfully.
@@ -1824,6 +1866,25 @@ impl World {
                             let clock = options.propellers.aerial_time(unit.id);
                             let a = &m.aerials;
                             aerials::pose_instances(out, first, rest, a, unit, clock, transform);
+                        }
+                        if let Some(f) = options
+                            .fittings
+                            .filter(|f| whole && f.unit == unit.id && !m.fittings.is_empty())
+                        {
+                            m.fittings.pose_instances(out, first, rest, &f);
+                        }
+                        if let Some(p) = options.pennants.filter(|p| whole && p.unit == unit.id) {
+                            let f = options.fittings.filter(|f| f.unit == unit.id);
+                            // The pennant line rides on the attack periscope.
+                            let ext = unit.periscopes;
+                            let motion = |node| {
+                                masts::lift_of(&m.masts, ext, node)
+                                    * f.map_or(Mat4::IDENTITY, |f| {
+                                        m.fittings.pennant_motion(node, &f)
+                                    })
+                            };
+                            self.pennants
+                                .push(out, &m.pennant_points, p.names, transform, motion);
                         }
                     }
                     // On its way from the model loader: nothing until it is in.

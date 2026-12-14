@@ -1,0 +1,62 @@
+# Attributions removed from the engine documentation: open values
+
+Part of [the index](README.md); same conventions.
+
+## `documentation/open-values.md`
+- (2026-12-12 list)
+- (2026-12-12)
+- (2026-12-13)
+- (owner, 2026-12-12)
+- (the owner)
+- (the owner, 2026-12-13)
+- (2026-12-12,
+- (2026-12-13,
+- (owner;
+- (the owner,
+- (the owner:
+- , 1942-01-01
+- , 2026-12-12
+- , 2026-12-13
+- , the owner 2026-12-13
+- , the owner, 2026-12-12
+- ; 9 m until 2026-12-13
+- ; the owner, 2026-12-12
+- ; the owner, 2026-12-13
+- Observed by an agent playing the original stock game
+- The owner:
+- an agent playing the original stock game
+- closed 2026-12-13
+- fitted to the owner
+- observed by an agent playing the original stock game
+- owner observed
+- owner's
+- refitted 2026-12-12 to
+- revised 2026-12-13
+- rule of thumb 2026-12-12
+- the agent's
+- the bar rule is still being investigated by the owner
+- the owner
+- the owner gave only words
+- the owner said
+- the owner says
+- the owner's
+- the owner's 2½
+- the owner's 3
+- the owner's account
+- the owner's ceiling
+- the owner's crew
+- the owner's depth
+- the owner's figures
+- the owner's filling
+- the owner's maintain
+- the owner's one
+- the owner's order
+- the owner's points
+- the owner's rule
+- the owner's rule of thumb
+- the owner's runs
+- the owner's screenshots
+- the owner's stock
+- the owner's table
+- the owner:
+

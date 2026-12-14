@@ -41,8 +41,12 @@ reload takes
 `load_time` *(data)* × 60 s *(fitted: stock 1.32 → 79 s with a fresh crew, the large late boat's 0.35
 → 21 s)* at the torpedo room's crew level, and 6 times as long with `RealisticReload` on
 (`weapons::REALISTIC_RELOAD_FACTOR`). The room's speed by efficiency level is
-`EfficiencyLevel::reload_speed`: High 1, Normal 2/3, Minimal 1/3, None 0 (nobody in the
-room: no reload). So the stock medium boat reloads a tube in 120 s at a Normal crew with the
+`EfficiencyLevel::reload_speed`: High 1, Normal 2/3, Minimal 1/3; a room below the data's
+`Interval1` (None) with men in it reloads at the Minimal speed × its effect / `Interval1`,
+slower the more men are short (`crew::under_manned_reload_speed`, *our choice*: the data
+gives no minimum crew for a reload, and the stock Type IIA starts its careers with 5 men,
+effect 6.0, in its 11-place bow room against `Interval1` 6.1, so it reloads at 0.33); an
+empty room does not reload. So the stock medium boat reloads a tube in 120 s at a Normal crew with the
 switch off (*observation*, `notes/observed/combat/sinking.md`: two tubes fired together reported
 ready after about 2 and 4 min; the anchor) and in about 8 min fresh, 12 min Normal, 24 min
 Minimal with it on (observed in play: fresh about 8 min, a tired room about

@@ -196,7 +196,8 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   `SpeedBoost`, `Energy`, `DaysSpent`). `CareerData::offers(career)` lists everything with
   its price now, whether it is fitted and why it is refused (`refit::Refusal`: not yet,
   does not fit, already fitted 1780, downgrade 1967, not enough renown 48, no room, not a
-  boat of the flotilla). `CareerData::buy(career, item)` changes the fit, the load or the
+  boat of the flotilla). The page draws the fitted tower and guns over the boat from the
+  tower's `conning_barracks_<tower>.cfg` (`ui/screens.md`, "Career pages"). `CareerData::buy(career, item)` changes the fit, the load or the
   boat, takes the renown, adds the item's days in the yard to the stay (the departure moves,
   *ours*) and writes the captain's log. A new boat takes its year's standard fit, its
   default load and a full crew (a new boat restarts the fits). A conning tower
@@ -223,14 +224,20 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   (500), holding exactly the qualifications their rank allows (2 and 3; never radioman), as
   observed; petty officers and sailors the same tiers (*ours*, their recruits not observed). Group sizes are `[SUBMARINE<n>]
   NrMin/Max Off/PO/Seamen`; ranks and experience `[CREW_0..8]`; promotions
-  `[PROMOTIONS] RenownStep0..3`; crew medals `[MEDALS_CREW]`. `Career::enlist`
+  `[PROMOTIONS] RenownStep0..3`; crew medals `[MEDALS_CREW]` and the wound badge (`Medal::Wound`,
+  string 338: only for a man wounded on the last patrol, else refused with the data's 1760;
+  one earned per man so wounded, *ours*). `Career::enlist`
   (price = the man's experience, *ours*), `dismiss`, `assign` (the compartment a man starts the next patrol in: the roster entry's
   compartment for the simulation's crew), `qualify` (once per patrol,
   rank limits, refusals with the data's strings 1772..1776), `promote`, `award` (medal
-  chains: badge before clasp; Iron Cross 2nd, 1st, German Cross, Knight's Cross).
+  chains: badge before clasp; Iron Cross 2nd, 1st, German Cross, Knight's Cross; the wound
+  badge by the last patrol's wounds). A man's figure shows one qualification badge
+  (`Qualification::badge`: his compartment's when he holds it, else his first; *ours*, fitted
+  to the observed pages).
   After a patrol (`crew_after_patrol`): every man aboard gains `5 + renown/100` experience
-  and a patrol (*ours*), the patrol earns promotions and medals (`Tokens`), the wounded
-  come back from hospital (`crew_returned`, from the simulation's crew health), the dead
+  and a patrol (*ours*), the patrol earns promotions and medals (`Tokens`), the men who came
+  back wounded are marked (`Crewman::wounded_at`, the file's "Was wounded on last patrol"
+  1766) and earn a wound badge each, the wounded come back from hospital (`crew_returned`, from the simulation's crew health), the dead
   are struck off and replaced from the recruits. In port every man is rested
   (`opensh/src/campaign/outfit.rs` `career_crew`).
 - **Awards** (`awards`): the captain's decorations by `[PLAYER_RENOWN] MedalScore0..6`
@@ -267,7 +274,7 @@ newer format, a damaged or cut-off file and a save of other data are refused.
 base). `[fit]` holds `Tower`, the gun positions and the slot keys; `[barracks]` `Tier`,
 `NextId`, `Promotions`, `Medals` (`<code>x<n>`); `[man <id>]` and `[recruit <id>]` each
 man (`Name`, `Grade`, `Experience`, `Patrols`, `Qualifications`, `Medals`, `Compartment`,
-`Wounded`, `HpBonus`, `MoraleBonus`, `FatigueBonus`, `QualifiedAt`, `Head`); `[awards]`
+`Wounded`, `WoundedAt`, `HpBonus`, `MoraleBonus`, `FatigueBonus`, `QualifiedAt`, `Head`); `[awards]`
 `Decoration<k>=index|time`; `[log]` `Entry<k>=time|kind|fields`. A save without them
 (older development files) gets the year's standard fit, a crew and recruits on load
 (`CareerData::complete`). A save

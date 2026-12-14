@@ -83,7 +83,8 @@ impl Group {
     }
 }
 
-/// Crew medals, in the order of their menu strings 1988..1997.
+/// Crew medals, in the order of their menu strings 1988..1997; the wound badge last
+/// (string 338, its own menu string as the awards mode's choice).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Medal {
     /// U-boat war badge (renown step).
@@ -98,22 +99,30 @@ pub enum Medal {
     IronCross1,
     /// Knight's Cross.
     KnightsCross,
+    /// Wound badge: only for a man wounded on the last patrol (the data's refusal 1760
+    /// `Crewman not wounded during last patrol`); one per man so wounded (*ours*).
+    Wound,
 }
 
 impl Medal {
     /// All crew medals.
-    pub const ALL: [Medal; 6] = [
+    pub const ALL: [Medal; 7] = [
         Medal::Badge,
         Medal::FrontClasp,
         Medal::GermanCross,
         Medal::IronCross2,
         Medal::IronCross1,
         Medal::KnightsCross,
+        Medal::Wound,
     ];
 
-    /// The medal's menu string (1988 U-Boat Badge .. 1993 Knight's Cross).
+    /// The medal's menu string (1988 U-Boat Badge .. 1993 Knight's Cross; 338 Wound
+    /// Badge).
     pub fn string(self) -> u32 {
-        1988 + self.code() as u32
+        match self {
+            Medal::Wound => 338,
+            m => 1988 + m.code() as u32,
+        }
     }
 
     /// Index (save files).
@@ -144,7 +153,7 @@ impl Medal {
             Medal::IronCross1 => Some(Medal::IronCross2),
             Medal::GermanCross => Some(Medal::IronCross1),
             Medal::KnightsCross => Some(Medal::GermanCross),
-            Medal::Badge | Medal::IronCross2 => None,
+            Medal::Badge | Medal::IronCross2 | Medal::Wound => None,
         }
     }
 }
@@ -170,6 +179,9 @@ pub struct Crewman {
     pub compartment: i64,
     /// Wounded on the last patrol (heals in base).
     pub wounded: bool,
+    /// The career's patrol count after the last patrol he came back wounded from (the
+    /// wound badge's condition, refusal 1760; the file's line 1766).
+    pub wounded_at: Option<u32>,
     /// Extra hit points from medals.
     pub hp_bonus: f64,
     /// Morale floor raised by medals.
@@ -290,6 +302,8 @@ pub enum CrewRefusal {
     NoneToAward,
     /// The medal before it is missing (1765 `Need to award %s medal first!`).
     NeedMedal(Medal),
+    /// The wound badge for a man not wounded on the last patrol (1760).
+    NotWounded,
 }
 
 impl CrewRefusal {
@@ -318,6 +332,7 @@ impl CrewRefusal {
             CrewRefusal::TooFewAfter(_) => 1779,
             CrewRefusal::TooManyAfter(_) => 1768,
             CrewRefusal::NeedMedal(_) => 1765,
+            CrewRefusal::NotWounded => 1760,
         })
     }
 }
@@ -435,6 +450,7 @@ pub fn from_roster(id: u32, e: &RosterEntry, head: i64) -> Crewman {
         medals: Vec::new(),
         compartment: e.compartment,
         wounded: false,
+        wounded_at: None,
         hp_bonus: 0.0,
         morale_bonus: 0.0,
         fatigue_bonus: 0.0,

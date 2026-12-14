@@ -70,6 +70,14 @@ experience); the thresholds in the manual are not given. The UI strings "Crewman
 least a patrol", "Already have the medal", "Need to award %s medal first" (en_menu ids 1763-1765)
 show that medals are an ordered chain.
 
+**Wound badge** (Likely, 2026-12-14, menu strings and layout of all three sets): no
+`[MEDALS_CREW]` key and no line in any cfg names it; the awards mode's seventh medal choice is
+string 338 `Wound Badge` (`Page barracks` radio `0x6700_1619`, beside the seventh medal
+picture `0x6700_0618`, a cell of `Menu/Data/Deco00.tga`), and two strings give its condition:
+1760 `Crewman not wounded during last patrol` (a refusal) and 1766 `Was wounded on last
+patrol` (the crewman file's line, item `0x6700_0630`). So it goes only to a man wounded on the
+last patrol; how many a patrol earns is not in the data.
+
 `medals.cfg` (stock, and every mod set): `[AWARDED_MEDAL_N]` for N = 0..19 with `Idx` and `Cantity`
 (counts 1,2,0,0,20,3,2, then 2 for the rest). Twenty medal kinds exist; the file is a state dump
 shipped as data (the player's decoration inventory; counts are test values, not rules).
@@ -165,6 +173,7 @@ moderately and shortens the stay in base to 20 days.
 - Meaning of `FirstRankRenown`/`SecondRankRenown`, `WrongShipSunk`, `MedalSettings`, `TransferFlotilla`.
 - Mapping of rank levels (0..3) to the player's rank names; `Rank=10` in `Main.cfg`.
 - Which 20 medals `medals.cfg` indexes and how the seven player decorations relate to them.
+- How many wound badges a patrol earns, and whether a man gets it more than once.
 - Naval Academy: which of levels 1 and 2 starts Average (see above); whether the realism
   percentage scales the exam's renown as it does a career's (GWX string 5018); whether a lost boat or an unfinished
   course fails the exam whatever the score (OpenSH: a lost boat fails).

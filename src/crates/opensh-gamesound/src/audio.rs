@@ -39,6 +39,7 @@ mod ambience;
 mod boat;
 mod crew;
 mod cues;
+mod headphones;
 mod loops;
 mod music;
 
@@ -47,6 +48,8 @@ use boat::BoatSounds;
 use crew::CrewVoices;
 pub use crew::{speech_index, speech_index_of};
 use cues::CueRouter;
+use headphones::HeadphoneVoices;
+pub use headphones::Headphones;
 use loops::LoopVoices;
 use music::{MusicState, load_music};
 
@@ -226,6 +229,8 @@ pub struct GameAudio {
     boat: BoatSounds,
     /// The music player and its situation.
     music: MusicState,
+    /// The sound station's headphones.
+    headphones: HeadphoneVoices,
 }
 
 /// The clocks, the pause and the time compression the mix follows.
@@ -411,6 +416,7 @@ impl GameAudio {
                 player: music,
                 director: MusicDirector::default(),
             },
+            headphones: HeadphoneVoices::default(),
         };
         game.apply_buses(0.0);
         Ok(Some(game))
@@ -496,6 +502,7 @@ impl GameAudio {
     fn forget_mission(&mut self) {
         self.stop_everything(0.3);
         self.loops.units.clear();
+        self.headphones.worn = None;
         self.listening = None;
         self.boat.dive = None;
         self.boat.surface_change = None;
@@ -580,6 +587,7 @@ impl GameAudio {
         self.update_units(frame);
         self.update_sinking(frame);
         self.update_lifeboats(frame);
+        self.update_headphones(frame);
         self.ambience.layer_quiet = frame
             .snapshot
             .player
@@ -609,6 +617,7 @@ impl GameAudio {
             s.voice = None;
         }
         self.loops.lifeboats.clear();
+        self.headphones.clear();
         self.crew.speaker.stop_all(&mut self.audio, fade);
         self.cues.limiter.clear();
     }

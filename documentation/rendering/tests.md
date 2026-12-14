@@ -8,6 +8,11 @@
   through the interface (within 2 levels per channel, following the picture each frame),
   draws a given world while the main frame is empty, rejects bad sizes;
   `tests/it/stress_secondary.rs` (`stress_secondary_cost`).
+- GPU `tests/it/gpu_reflection.rs` (`gpu_reflection_*`): a hull above the sea is mirrored
+  below the horizon (its mirror image centred on the mirrored middle), nothing changes
+  above the waterline or beside the hull, Low and the event camera's inset reflect too,
+  none from under the sea, Off pixel-identical; stress `tests/it/stress_reflection.rs`
+  (`stress_reflection_cost`); `reflections.md`.
 - GPU `gpu_upload`: a harbour-sized scene uploads in several steps, each under 4 ms; a zero budget still progresses; cancel frees partial uploads; result equals the one-shot upload.
 - Unit tests (CPU): camera (reverse-Z, orientation, framing at 4:3 / 16:9 / 21:9), bounds,
   mesh/texture/scene validation, mipmaps, primitives' winding, batching, handles, GPU struct

@@ -1,0 +1,145 @@
+# Rendering: effects, particles
+
+Part of [effects](README.md) (input types, determinism).
+
+**Particles** (CPU-built billboards, `effects` pass after the forward pass, before exposure
+and bloom; at most 16,384, nearest kept; sorted back to front):
+- Water column (below strength 1: shells, charges, crashes): ballistic spray (heights
+  0.3–1 × H, slower fall for drag; opaque and the white of the data's torpedo explosion
+  spray, 226, 233, 233), mist from the collapsing column drifting with the wind, a
+  base-surge ring.
+- *White curtain* (a torpedo's column, strength ≥ 1; `particles::curtain`): a wall of
+  white water standing from the sea to its top as one sheet, 80 × strength^0.66 puffs, half
+  a solid white body in the lower 55 % (soft puffs) and half streaks of falling water over
+  the whole height (droplet streaks stretched along the fall line). Each puff has its place
+  in the wall (a height share and a side offset growing with the height: a fan flaring to
+  `CURTAIN_FLARE` 0.22 × H each side at the top) and rises to it as
+  `1 − e^(−t/(0.4 s·(0.5 + 0.7 u)))`; the wall stands until `CURTAIN_HOLD` 1.7 s (+0–0.4 s),
+  then sags (0.45 g) and thins out by `CURTAIN_GONE` 3.2 s (+0–0.3 s), and its mist comes
+  as it falls (from 1.7 s, low, drifting, about 10 s). Lit as a wall of white water, from
+  all round: albedo 1.55–1.6 (`CURTAIN_WHITE`), no self-shadow. A white additive flash at
+  its foot for 0.8 s (the data's `$Splash_water` life; brightness 30, 0.35 H wide). *Our
+  fit* to the hits observed in the original stock game (`notes/observed/combat/sinking.md`,
+  "White curtain"): low at the hit, a fan above the masts 2 s later, a white wall about
+  60 m wide hiding the hull's side at 560 m (233 in sRGB, about the data's spray colour),
+  gone 3–4 s after the hit with a low grey haze left. The game's hit is three curtains
+  along the hull (`IMPACT_COLUMN` 2.5, about 61 m, and two of 1.5 at ±14 m). Was a
+  ballistic column (the drops reaching 61 m in 3.5 s and falling until 8 s), which read
+  as grey cloud puffs with the hull showing through.
+- Explosion: a 0.25 s additive flash (radiance 400); the *orange ball*: 24 puffs over
+  `FIREBALL_RADIUS` 6 m × ∛strength, a white core cooling within 0.15 s, then orange
+  (heat `0.5 e^(−t/1.8 s) + 0.5 e^(−t/0.15 s)`, `particles::fireball_heat`, glow 12 ×
+  heat^1.5), dark red by 3–4 s, gone by 4–5.5 s; *our fit* to the ship broken by a torpedo
+  observed in the original stock game ("Orange balls"): orange balls a few metres to a deck
+  house across with yellow cores among grey smoke at the break and along the hull, for
+  seconds (was 9 m, glow 80 and cooling within a second: a white-yellow ball filling the
+  optic); then rising black smoke lit from below while young; strength ≥ 0.5 also throws 5 × ∛strength
+  burning fragments on ballistic arcs (35–75°, 14–26 m/s × ∛strength), each a flame
+  trailing black puffs, burning 4–10 s where it falls (`particles::fragments`, *our fit* to
+  the observed C2 break). Underwater blast (`particles::underwater_blast`, at the given
+  point, never moved to the surface): a 0.3 s muffled glow (2 × the bubble wide, radiance 12; 120 and 3 × read as a sun under water in the escort stills, under water its
+  own light is not dimmed as daylight is: `effects.wgsl` splits lit and glow), a gas
+  bubble of 4.5 m × ∛strength pulsing with a 0.6 s × ∛strength period and rising
+  1.5 m/s for 2.5 periods, then 48 bubble puffs rising 0.6–1.8 m/s and spreading, bursting
+  at the sea level (`build_with`'s `sea_level`, the ocean's); over a blast shallower than
+  60 m a flat glowing sheet on the sea (half-width (bubble + 1.2 × depth) / 2, radiance
+  25 × e^(−depth / 12 m), 0.4 s): the flash seen from above (*guesses*). Dome
+  (`particles::dome`): a mound of spray 10 m × ∛strength high and 15 m wide rising in
+  0.5 s and slumping by 2.8 s, then white water spreading and fading (e^(−t/5 s)).
+  Funnel smoke: a thin wisp after the data's generator (`FunnelSmokeLook`, read by
+  `opensh_app::funnel_smoke` from the particle library's `#funnel_smoke`; the default is the
+  stock generator's): puffs every 0.12 s (`FUNNEL_INTERVAL`, ours) living the data's life
+  (stock 12 s × 0.7 = 8.4 s, ±10 %), born the funnel's width and growing along the data's size
+  curve (to about 2.4 ×), their opacity the data's (rate-weighted, × its opacity scale: stock
+  0.12) × 2.5 (`FUNNEL_OPACITY_GAIN`: we draw about a tenth of the data's 90 particles a
+  second) × the data's opacity curve (peak at 40 % of the life); colour the texture's mean ×
+  the colour key at that peak × the colour scale (stock: dark brown, linear 0.042, 0.022,
+  0.016). They climb 2.5–3.5 m/s (*fit to the observed wisps*), spread with √age and relax
+  from the ship's velocity to the wind in 0.6 s (`FUNNEL_INERTIA_S`; the data's inertia 0),
+  `x = x_e + w a + (v − w) τ (1 − e^(−a/τ))`. Fire:
+  additive flame tongues living 0.9 + 0.08 × size s and rising at 5 + 0.9 × size m/s (a
+  big fire's about 3 × its size tall: 20 m for an 8 m hold fire, *our fit* to the observed
+  burning C2), yellow-white over most of their life and orange only at the tip (glow 22,
+  `FLAME_GLOW`, *our fit* to the observed yellow-white cores), and a black column
+  (`FIRE_SMOKE_LIFE`, 60 s): puffs shoot up (4–6 m/s, decaying over 8 s), then
+  keep climbing at 2 m/s (`COLUMN_CLIMB`, *guess*: a buoyant plume; it used to level off
+  near 60 m and swell into one opaque ball), widen to about 7 × the fire's size, drift with
+  the wind and thin out (`e^(−a/18 s)`, gone over the last quarter of their life). A
+  source that went out (`SmokeEmitter::out_for` > 0) makes no new flames or puffs; the
+  column already in the air drifts off over its life, thinning `e^(−out/25 s)`. Fires among the effects' smoke
+  sources (burning oil on the sea) cast the same point light as a ship's fire
+  (`sinking::smoke_lights`, `rendering/sinking.md`) while particles are on (with their
+  flames drawn; `EffectsSettings::OFF` leaves the frame unchanged).
+- *White-out* (`PointEffectKind::Flash`, `particles::flash_overexposure`): a flash
+  overexposes the view by up to `FLASH_EV` 2.8 stops (the tonemap pass's exposure, after
+  the auto-exposure) as far as it fills it: the square of the share of the view's height a
+  disc of `FLASH_REACH` 45 m × ∛strength round it covers, fading as it leaves the view
+  (a wide screen's corner), saturating (`1 − e^(−6 Σ)`); full from 0.2 s to `FLASH_HOLD`
+  4 s, gone by `FLASH_GONE` 8 s. A camera, not the world: the binoculars or a periscope
+  trained on the flash 560 m off turn white (about 2.8 stops), the bridge's wide view
+  hardly changes (about 0.1), another camera looking away not at all; indoors none. The
+  game starts one with the last secondary blast of a break (`opensh::effects`,
+  `BREAK_FLASH`: 3.2 s after the break, about 5 s after the hit). *Our fit* to the hit
+  observed in the original stock game ("White-out"): 5 to 10 s after the impact the
+  binocular view was overexposed (the sea 96 → 228 in sRGB, the hull's paint 70 → 155, the
+  clear sky near white, the black smoke still dark: about 2.5 stops), not at the impact or
+  the break, normal again by 18 s; its cause is not known.
+- *Storm spray* (`effects::spray`; with `particles` and a sea): above `SPRAY_ONSET`
+  11 m/s (full at `SPRAY_FULL` 18 m/s; 0.63 at the original's storm, 15 m/s) the wind tears
+  white spray off the highest crests within `SPRAY_RANGE` 200 m of the camera and carries
+  it downwind: puffs of 0.8–2 m growing to about twice that, thrown up 1.5–3.5 m/s and
+  falling back (0.45 g), carried from the crest's speed to 0.55–0.8 of the wind (relaxing
+  over 0.4 s), stretched along their flight, opacity 0.6 × crest × strength, gone within
+  `SPRAY_LIFE` 1.8 s. A crest throws from 1.3 standard deviations of the sea's height up,
+  fully from 2.1 (about the highest 5 %). Stateless and anchored to the world: the sea is
+  cut into 12 m cells on a world lattice (the render origin's world position from the
+  ocean, in `f64`), each cell throwing at its own seeded slots every 0.7 s (÷ particle
+  density); a slot throws when a crest stood at the cell's point then, read from the sea
+  now where that crest has travelled since (downwind at the peak's phase speed,
+  `√(g λ/2π)` with λ = 76 σ, the observed sea's 19 `H_s`), so a puff fades in and out
+  with its crest and never pops (`a_puff_fades_in_and_out_and_flies_downwind`); the
+  camera only picks the cells near enough (`spray_is_anchored_to_the_world_not_the_camera`).
+  One read of the sea's displacement per slot (`OceanPass::displacement_at`, no height
+  search); shaded in blocks of 4 × 4 cells. *Our fit*: Beaufort 7–8 ("foam blown in
+  streaks", "edges of crests break into spindrift", 14–20 m/s, WMO sea-state code); the
+  original's storm at 15 m/s shows soft white over breaking crests, none is seen at
+  10 m/s (`notes/observed/presentation/sea-state.md`, `storm.md`). Cost: within the
+  frame-time noise (the storm mission from 40 m at 1920×1080, 3.4–3.5 ms with and
+  without). Not yet: foam lingering on the sea after a crest has passed (the sea's
+  whitecaps have no memory; ADR 0015 Deferred).
+- Lighting: sprite alpha = coverage, sprite grey = density detail; a sphere normal across
+  the billboard (wrapped Lambert) for volume; forward scattering (Henyey–Greenstein,
+  g = 0.6) for thin spray and mist; per-group **self-shadow**: the coverage of up to 64
+  puffs between each puff and the sun (and above it, for the sky) gives a transmittance
+  (after "Opacity shadow maps", Kim and Neumann 2001; white spray shadows weakly, black
+  smoke strongly; the sums run for eight puffs side by side, each in the same order as
+  one at a time, so the compiler vectorises them and the result is the same to the bit);
+  **aerial perspective** per group from the CPU atmosphere model
+  (`sky::aerial`, same as the ocean's 8 steps). HDR emission makes bloom and the
+  auto-exposure react to fire and flashes.
+- **Soft particles** (T. Lorach, "Soft Particles", NVIDIA 2007): no depth attachment; each
+  fragment reads the forward pass's depth (sample 0 with MSAA; stored only when particles
+  are drawn), rebuilds the scene distance and fades over 0.35 × size; also fades near the
+  camera. Premultiplied alpha with an occlusion share (1 = "over", 0 = additive).
+- **World-fixed sheets** (`Particle::sheet`; no effect uses them at present): a quad spanned by `streak` (half-length, `v`) and
+  `sheet` (half-height, `u` from the base at `−sheet`), not turned towards the camera at
+  all; it fades as the view turns edge-on to it (`edge_fade`, `|n·view|` from 0.4 down to
+  0.08).
+- **Stretched billboards** (tracers, falling stores, propeller wedges): the quad
+  runs along the particle's half-length axis and faces the camera around it, `size` wide;
+  on screen it is at least as long as it is wide (`max(|axis| sin θ, size/2)` each way, θ
+  between the axis and the line of sight; end-on a round dot). The sprite's `u` runs up
+  across the quad, `v` along it. An optional edge-on fade (`Particle::edge_fade`, the
+  instance's `streak.w`) lowers the opacity as θ falls below about 35° (not used by
+  tracers).
+- Sprites: six procedural 128² layers (puff, spray, flame, bubbles, glow, droplet streak: thin opaque filaments and fine drops in a slim ellipse, drawn stretched along a velocity) with mips,
+  made at start-up; each can be replaced by data textures
+  (`set_effect_sprite`, e.g. the data's shell splash for spray), each drawn by its
+  generator's `Blending` (`opensh_app::sinking::data_sprites`: 0 → `SpriteAlpha::Alpha`,
+  the texture's alpha is the coverage; 1 → `SpriteAlpha::Luminance`, additive, brightness
+  is the coverage; `notes/formats/controllers/README.md`). The bubble sprite (propeller wash,
+  blasts, torpedo and sinking bubbles) is the particle library's bubble texture; a 32-bit
+  TGA keeps its fourth byte as alpha even when its header declares none
+  (`notes/formats/tga.md`, "Alpha bits"; one mod pack's bubble texture is such a file and
+  drew as squares before).
+

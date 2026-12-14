@@ -275,6 +275,8 @@ impl MuseumWorld {
                 ships: None,
                 debris: &[],
                 guns: None,
+                fittings: None,
+                pennants: None,
             },
             &mut units,
         );
@@ -311,7 +313,7 @@ impl MuseumWorld {
         renderer.set_combat(None);
         renderer.set_screws(None);
         if let Some(w) = &snap.weather {
-            self.sky.set_weather(sky::view_weather(w));
+            self.sky.follow(w);
         }
         self.sky.apply(renderer, time, frame.origin)
     }

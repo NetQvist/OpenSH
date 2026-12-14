@@ -113,7 +113,8 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     slopes along the view, so the near, resolved water keeps the look's full rise), times the sky radiance along the reflected ray from the atmosphere
     model (`atmosphere.wgsl`, 8 steps) with its elevation scaled by 0.5
     (`REFLECTION_FLATTEN`): the original's sea carries its pale horizon colour, not the
-    deep blue of the upper sky (observed in screenshots of the original, `notes/observed/presentation/environment.md`, "Sea surface"; the flattening is our fit). No reflections of objects yet;
+    deep blue of the upper sky (observed in screenshots of the original, `notes/observed/presentation/environment.md`, "Sea surface"; the flattening is our fit). Hulls, buildings and the coast replace it where the
+    reflection pass's picture shows them (`reflections.md`);
   - the reflected sky is averaged over a cone around the reflected ray, half-angle
     `√2·α` (`REFLECTION_CONE`: slope s.d. `α/√2` of the glint's roughness, doubled by the
     reflection) plus twice the turn of the shading normal across the pixel (its screen
@@ -122,7 +123,14 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     (`wx_cloud_level_filtered`: edge `√(0.3² + (2.5σ)²)`, σ from the map's R² channel),
     so the result is the share of the footprint under cloud, not a threshold of its mean.
     The reflected sky also passes the weather's fog out to 200 km as the sky pass draws
-    it, so rays near the horizon carry the visible horizon's colour. Before (observed screenshots under broken cloud): one sharp ray per pixel through the
+    it, so rays near the horizon carry the visible horizon's colour. Through twilight
+    (the weather's `twilight_sky_gain` above 1) the reflection instead sees the sky over
+    the dark haze band, by `(gain − 1) / 4` (`TWILIGHT_REFLECTION_CLEAR`), and the glow's
+    luminance, grey, once more per unit of the extra gain (`TWILIGHT_REFLECTION_EXTRA`: 9 ×
+    the glow at the full gain where the dome takes 5 ×). *Our fit* to the daylight
+    comparison's 21:00 (`notes/observed/presentation/daylight.md`): the original's far sea
+    (76, 82, 89) is twice as bright as its horizon band and about 0.6 of the sky over it;
+    ours reflected the band (28, 41, 51), now 70, 81, 90. Before (observed screenshots under broken cloud): one sharp ray per pixel through the
     rippled normals turned the sea into a pixel-sharp mask of flat grey (cloud) and dark
     navy (gap) blotches at every distance, and dotted white lines at grazing views; the
     unfogged far deck behind the horizon drew thin dark lines on wave faces turned away
@@ -158,7 +166,11 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     stock game under overcast (near water about 0.15 of the horizon sky's linear
     brightness, R:G:B about 0.65:0.9:1; `notes/observed/presentation/wake.md`, "Sea") and
     checked against the agent's daylight series (clear, low sun, night: the sea stays
-    teal to dusky blue under an orange sun); light through thin wave crests (green, 0.3 of
+    teal to dusky blue under an orange sun). At night the body's light takes half the
+    outdoor fill's hue (`frame.weather.fill_tint`, the tables' `AmbientLightColor`, blue at
+    night; `BODY_NIGHT_HUE` 0.5, blended in as the sun sinks to 12° below): the original's
+    night sea is navy (10, 18, 24), the data's teal body colours alone left ours
+    green-black (7, 16, 19; now 5, 16, 23; *our fit*); light through thin wave crests (green, 0.3 of
     the earlier guess, stronger above the mean height and looking towards the sun);
   - <a id="whitecaps"></a>**whitecaps** where the Jacobian of all but the smallest cascade is
     below the threshold, the Jacobian read no finer than 4 m texels (`WHITECAP_TEXEL`:
@@ -180,7 +192,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     are translucent grey-white, not solid). Cost: twelve texture reads per sea fragment (two
     textures of two cascades, here and either side) and the streak noise above 10 m/s. No foam
     memory over time (ADR 0015 Deferred); the spray off the crests in a storm is drawn
-    as particles (`effects.md`, "Storm spray");
+    as particles (`effects/particles.md`, "Storm spray");
   - sun shadows from the cascades (`sun_shadow`), on the sun glint, the body and the foam;
     the water body keeps 60 % of the sun's light under a hull's shadow (`BODY_SHADOW_LIGHT`,
     *our choice*: light entering the water round a shadow scatters under it, so a shadow on
@@ -238,7 +250,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   67 m box at 150 m). Checked by eye: horizon haze matches the sky, no seams or visible
   tiling at the horizon, glitter path towards a low sun with the box's shadow on the water,
   whitecaps at 15 m/s, almost none at 5 m/s.
-- **Wakes** are part of the ocean shading (see "Effects"); a moving hull's lee and its wake damp the short ripples (`WAKE_CALM_DAMP`; `effects.md`, "Calm water beside the hull").
+- **Wakes** are part of the ocean shading (see "Effects"); a moving hull's lee and its wake damp the short ripples (`WAKE_CALM_DAMP`; `effects/wakes.md`, "Calm water beside the hull").
 - **Comparison with the original** (`tools/local/render/ocean/cmp_*.jpg`, observed shots
   of the original stock game, beside ours from similar views;
   `crop_side_before_after.jpg` the mid-distance speckle before and after): steep water,
@@ -246,7 +258,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   noon: 27,43,52 vs 32,51,58 near, 50,72,90 vs 46,66,76 at mid distance); our sky is a
   deeper blue and the weather haze whiter, so the far sea is brighter and bluer than the
   original's; at 7 m/s our whitecaps still show where the original has none.
-- **Not yet**: reflections of boats and the coast (screen-space/planar), refraction, foam
+- **Not yet**: refraction, foam
   persistence (wake foam is analytic, see "Effects"), GPU FFT, shallow water and
   shorelines, aerial perspective on other geometry, ocean on the `Background::Color` path
   reflects the flat `sky_color`.

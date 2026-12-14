@@ -134,7 +134,7 @@ pub(in crate::window) mod mission_reset_tests {
             source: None,
             pending_game: None,
             modes: crate::modes::Modes::default(),
-            key_aliases: Vec::new(),
+            key_aliases: Default::default(),
             modifiers: (false, false),
             frame_interval: None,
             next_frame: None,

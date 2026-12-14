@@ -23,6 +23,7 @@ pub fn renderer_graphics(g: &GraphicsOptions) -> GraphicsSettings {
         ui_filter: g.ui_filter,
         crisp_text: g.crisp_text,
         surface_detail: if g.surface_detail { 1.0 } else { 0.0 },
+        reflections: g.reflections,
     }
     .sanitized()
 }
@@ -100,6 +101,7 @@ mod tests {
         assert_eq!(d.surface_detail, 0.0);
         g.surface_detail = true;
         assert_eq!(renderer_graphics(&g).surface_detail, 1.0);
+        assert_eq!(d.reflections, opensh_render::Reflections::High);
         g.anti_aliasing = AntiAliasing::Fxaa;
         g.render_scale = 75;
         let r = renderer_graphics(&g);

@@ -228,9 +228,9 @@ pub struct EffectsTracker {
     /// Surface strips of the torpedo classes that leave one, by lower-case class name
     /// ([`EffectsTracker::set_torpedo_classes`]).
     strips: HashMap<String, WakeStrip>,
-    /// Wake strips of the ship and boat classes from their data, by lower-case class name
-    /// ([`EffectsTracker::set_hull_strips`]).
-    hull_strips: HashMap<String, HullStrip>,
+    /// Wake strips of the ship and boat classes from their data, read when a class's first
+    /// unit is seen ([`EffectsTracker::set_hull_strips`], [`EffectsTracker::stream_hull_strips`]).
+    hull_strips: HullStrips,
     /// Torpedo launches of the last seconds, oldest first (`crate::launch`).
     launches: Vec<crate::launch::Launch>,
     /// Patches of burning oil seen on the sea, by ship and spill time, with their index in
@@ -388,28 +388,86 @@ impl EffectsBuffers {
     }
 }
 
-/// The wake strips of the ship and boat classes of `state` that have units in it, by
-/// lower-case class name: their model's `.val` `ShipWake` (`notes/formats/val.md`) with
-/// the class's flank speed (`documentation/rendering/effects.md`, "Wakes").
-pub fn hull_strips(vfs: &opensh_vfs::Vfs, state: &SimState) -> HashMap<String, HullStrip> {
-    let used: HashSet<u32> = state.units.iter().map(|u| u.class.0).collect();
-    let strips: HashMap<String, HullStrip> = state
-        .classes
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| u32::try_from(*i).is_ok_and(|i| used.contains(&i)))
-        .filter_map(|(_, c)| {
-            let max_speed = match &c.params {
-                ClassParams::Ship(p) => p.propulsion.max_speed,
-                ClassParams::Submarine(p) => p.ship.propulsion.max_speed,
-                _ => return None,
-            };
-            let strip =
-                opensh_app::wake_strip::read(vfs, &c.model)?.hull_strip(max_speed as f32)?;
-            Some((c.name.to_ascii_lowercase(), strip))
-        })
-        .collect();
-    tracing::debug!("wake strips from the data: {strips:?}");
+/// The ship and boat classes' wake strips from the data, by class name: their model's
+/// `.val` `ShipWake` (`notes/formats/val.md`) with the class's flank speed
+/// (`documentation/rendering/effects/wakes.md`), each read once, when the class's first
+/// unit is seen (a class first met later in a campaign included).
+#[derive(Debug, Clone, Default)]
+pub struct HullStrips {
+    /// The flank speed (m/s) of each ship and boat class of the state at the start, by
+    /// lower-case class name; a class added later takes its `.cfg`'s
+    /// (`opensh_app::wake_strip::cfg_flank_speed`).
+    flank: HashMap<String, f32>,
+    /// The classes looked at so far: their strip, `None` without one (the renderer's size
+    /// rule).
+    read: HashMap<String, Option<HullStrip>>,
+}
+
+impl HullStrips {
+    /// The flank speeds of every ship and boat class of `state`; nothing read yet.
+    pub fn of(state: &SimState) -> Self {
+        let flank = state
+            .classes
+            .iter()
+            .filter_map(|c| {
+                let max_speed = match &c.params {
+                    ClassParams::Ship(p) => p.propulsion.max_speed,
+                    ClassParams::Submarine(p) => p.ship.propulsion.max_speed,
+                    _ => return None,
+                };
+                Some((c.name.to_ascii_lowercase(), max_speed as f32))
+            })
+            .collect();
+        Self {
+            flank,
+            read: HashMap::new(),
+        }
+    }
+
+    /// Reads the strips of the ship and boat classes in `units` (class name, kind, model
+    /// path) not looked at yet.
+    pub fn read<'a>(
+        &mut self,
+        vfs: &opensh_vfs::Vfs,
+        units: impl IntoIterator<Item = (&'a str, UnitKind, &'a str)>,
+    ) {
+        for (class, kind, model) in units {
+            if self.read.contains_key(class) {
+                continue;
+            }
+            let strip = matches!(kind, UnitKind::Ship | UnitKind::Submarine)
+                .then(|| {
+                    let flank = self
+                        .flank
+                        .get(&class.to_ascii_lowercase())
+                        .copied()
+                        .or_else(|| opensh_app::wake_strip::cfg_flank_speed(vfs, model))?;
+                    let strip = opensh_app::wake_strip::read(vfs, model)?.hull_strip(flank);
+                    tracing::debug!("wake strip of {class} from the data: {strip:?}");
+                    strip
+                })
+                .flatten();
+            self.read.insert(class.to_owned(), strip);
+        }
+    }
+
+    /// The strip of `class` (its name as in the units), if read and in the data.
+    pub fn get(&self, class: &str) -> Option<HullStrip> {
+        self.read.get(class).copied().flatten()
+    }
+}
+
+/// The wake strips of the ship and boat classes of `state`, read for the classes that have
+/// units in it (the rest when their first unit is seen, [`EffectsTracker::stream_hull_strips`]).
+pub fn hull_strips(vfs: &opensh_vfs::Vfs, state: &SimState) -> HullStrips {
+    let mut strips = HullStrips::of(state);
+    strips.read(
+        vfs,
+        state.units.iter().map(|u| {
+            let c = &state.classes[u.class.0 as usize];
+            (c.name.as_str(), u.kind, c.model.as_str())
+        }),
+    );
     strips
 }
 
@@ -656,8 +714,15 @@ impl EffectsTracker {
 
     /// Takes the ship and boat classes' wake strips (their `.val`'s `ShipWake`:
     /// [`hull_strips`]); a class without one gets the renderer's size rule.
-    pub fn set_hull_strips(&mut self, strips: HashMap<String, HullStrip>) {
+    pub fn set_hull_strips(&mut self, strips: HullStrips) {
         self.hull_strips = strips;
+    }
+
+    /// Reads the wake strips of the classes of `units` not read yet (a class whose first
+    /// unit spawned since; once per class).
+    pub fn stream_hull_strips(&mut self, vfs: &opensh_vfs::Vfs, units: &[UnitView]) {
+        self.hull_strips
+            .read(vfs, units.iter().map(|u| (&*u.class, u.kind, &*u.model)));
     }
 
     /// The wake of a torpedo of class `class`: the bubble track, with the class's surface
@@ -991,7 +1056,7 @@ impl EffectsTracker {
             };
             // The class's wake strip from the data, for a surface wake of (nearly) the whole
             // hull: not for a boat's tower alone or a periscope's feather.
-            let class_strip = self.hull_strips.get(&u.class.to_ascii_lowercase()).copied();
+            let class_strip = self.hull_strips.get(&u.class);
             let unit_beam = beam;
             let strip_of = |kind: WakeKind, beam: f32| {
                 class_strip.filter(|_| kind == WakeKind::Hull && beam >= 0.8 * unit_beam)

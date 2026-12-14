@@ -69,8 +69,8 @@ fn main() -> Result<()> {
         for i in 0..40 {
             let img = renderer.render_image(&frame, w, h)?;
             if let Some(t) = renderer.gpu_times().filter(|_| i >= 8) {
-                forward.push(t.passes[1]);
-                last.push(t.passes[7]);
+                forward.push(t.passes[2]);
+                last.push(t.passes[8]);
             }
             image = Some(img);
         }

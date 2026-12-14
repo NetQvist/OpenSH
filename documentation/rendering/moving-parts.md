@@ -1,4 +1,4 @@
-# Rendering: gun mounts, fitted tower, radar aerials, control surfaces, torpedo-tube doors, torpedo launches
+# Rendering: gun mounts, fitted tower, radar aerials, control surfaces, torpedo-tube doors, torpedo launches, fittings, pennants
 
 ## Gun mounts
 
@@ -203,3 +203,65 @@ renderer.set_launches(Some(&LaunchFrame { launches: &[LaunchVisual {
 - **Checked**: two unit tests (the patch grows into a burst, the stream follows; the
   torpedo still in the tube until the delay) and a still every 0.25 s for 2 s from ahead of
   and below the stock VIIC's bow (`tools/local/game/doors/launch_sheet.jpg`, local).
+
+## Fittings
+
+The packs' radio aerial, flag and crew on deck move on the player's boat, and the rooms'
+hatches open, as the simulation has them (`simulation/fittings.md`; data:
+`notes/formats/dat/unit-assembly.md`, "Fittings"). Stock has none.
+
+- **Rigs** (`opensh_assets::fittings`): every model node carrying a state graph
+  (`Model::graphs`, the nodes' `StateMachineCtl.GraphName`) whose name is a fitting's
+  (`FittingPart::of_graph`: `DF_ANT` aerial, `SubFLG` flag, OAE `UCS_COD` and GWX
+  `CREW_TYPE…` deck crew, `DD_Hatch` hatches, OAE `TROS`/`TRS_V`/`TRS_S` pennant line). The
+  graph (`AssetCache::state_graph`, from `data/Library`) gives the clips by its shape
+  (`GraphClips::of`): the up clip on the idle state's order branch, the loop held while up,
+  the down clip on the way back. The clips bind by node name in the graph node's subtree.
+  OAE's deck crew are the unit file's placements (record type 11) of the crew library's
+  figures under the deck-crew node, mounted at load (`unit::add_fitting_placements`; their
+  bump maps are not taken as light maps, as the crew kit's).
+- **Pose** (`FittingRig::locals`): up, the up clip from the change, then the loop (OAE's
+  aerial turning); lowered, the down clip from the change, else the up clip backwards; a
+  fitting that never changed rests as modelled (lowered). The time is the simulation's
+  (`Fittings::since`), so the clips run with time compression and whatever the camera does.
+  Game side `opensh/src/world/fittings.rs` moves the scene instances under each moved node,
+  on top of what moved them already (masts); only the player's boat (`DrawOptions::fittings`).
+  The rooms: `InteriorState::hatches` (open, seconds since), posed in `InteriorPose::update`.
+- **Times** (the packs' clips): OAE aerial up 7 s, turning ±90° on a 60 s loop, down 6.2 s;
+  GWX up 2 s, 16 s loop, down 2 s; the flag held 2 s (GWX 5.5 s) then up 5.79 m at once,
+  down at once; OAE's crew up at once, down after 4 s; GWX's crew at once; the hatches open
+  in 2.5 s and shut in 1.5 s.
+- **Checked**: `real_fittings_every_playable_boat` (every playable boat of the packs at two
+  dates has the aerial, flag and deck crew with geometry that moves, lowered is the rest
+  pose; stock none; GWX's 1944 VII/IX towers have an aerial node without a mesh; both packs'
+  VII and IX command rooms have hatches); headless stills of the OAE and GWX VIIC with the
+  aerial, flag and crew up and down (`--script "fitting aerial up; ..."`).
+- **Not built**: the flag's waving (a vertex morph, `MeshAnimation`) and the deck crew's own
+  waving graphs (`CoD_…`): the figures stand in their modelled pose.
+
+## Pennants
+
+OAE's victory pennants: one per kill of the patrol, raised in base (game side
+`opensh/src/world/pennants.rs`; models `opensh_assets::pennants`).
+
+- **Models**: OAE's flag library holds a pennant per kill type and tonnage
+  (`cargo_<t>`, `tanker_<t>`, `troop_<t>`, `war_<t>`, the generic `…_Ship` and `war_Plane`;
+  0.46 m long). A kill flies the pennant of its type (the class's `UnitType`: 101 tanker, 103
+  troop transport, other merchants cargo, warships and submarines war, aircraft `war_Plane`)
+  whose tonnage is nearest its own, else the type's generic one (*ours*).
+- **Points**: the towers' twelve `cfg#F03_…`..`cfg#F14_…` points under the pennant line
+  (`…_tros` / `<pen_tros>`, hung under the attack periscope), in number order (the `.eqp`'s
+  twelve empty entries `F02`..`F13` match none: *our reading*). The XXI and the early VIIB
+  tower have none.
+- **Raising**: Ctrl+Shift+K (`Raise_pennants`, OAE's profile `[KEYS] Fixed`; *ours*: the
+  pack's help file gives Shift+K, which its keyboard file binds to the flak's target and
+  whose order the line's graph raises on) toggles them, only docked at a home base on a
+  career patrol (`BoardReader::docked`); they are taken in when the boat leaves. The line's
+  clip holds 12 s, then swings the line up out of the tower; it flies from the attack
+  periscope, so the pennants show with the periscope raised. The kills: the patrol board's
+  `pennants` (the patrol tally; a save loaded mid-patrol takes the kind from the kill's kind
+  until the class is looked up again). At most twelve.
+- **Checked**: `real_fittings_pennants` (OAE: a pennant for every kind; every playable boat
+  but the XXI and VIIB has twelve points, all under a pennant line that rises; stock and GWX
+  no pennant models); a headless still of the OAE VIIC with twelve pennants and the
+  periscope up (`--pennants cargo:6850,tanker:9490,... --script "periscope up"`).

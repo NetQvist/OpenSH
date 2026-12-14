@@ -653,6 +653,7 @@ impl InteriorView {
                 ground_color: ambient * 0.8,
                 background: Background::Color(fog.map_or(Vec3::ZERO, |f| f.color * 0.5)),
                 ambient_fill: 0.0,
+                object_sun: 1.0,
                 exposure: 1.0,
             },
             lamps,
@@ -838,6 +839,7 @@ mod tests {
             hidden: vec![(1, vec![3])],
             free_camera: None,
             clickables: Vec::new(),
+            fittings: Vec::new(),
         };
         let figures = (1..=2)
             .map(|n| {

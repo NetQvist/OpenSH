@@ -92,6 +92,58 @@ impl ChartFont {
         self.draw(c, centre - size * 0.5, text, color, scale);
     }
 
+    /// Draws `text` centred on `centre` and turned by `angle` radians clockwise on the
+    /// screen (bilinear, as [`ChartFont::draw`]).
+    pub fn draw_turned(
+        &self,
+        c: &mut Canvas,
+        centre: DVec2,
+        text: &str,
+        color: Rgba,
+        scale: f64,
+        angle: f64,
+    ) {
+        let scale = scale.max(0.1);
+        let half = DVec2::new(self.width(text, scale), self.height(scale)) * 0.5;
+        let (sin, cos) = angle.sin_cos();
+        // Text space (from the text's centre) → screen, and back.
+        let turn = |t: DVec2| centre + DVec2::new(t.x * cos - t.y * sin, t.x * sin + t.y * cos);
+        let back = |p: DVec2| {
+            let d = p - centre;
+            DVec2::new(d.x * cos + d.y * sin, -d.x * sin + d.y * cos)
+        };
+        let mut x = -half.x;
+        for code in codes(text) {
+            if let Some(g) = self.metrics.glyph(code) {
+                let (gw, gh) = (f64::from(g.w), f64::from(g.h));
+                let t0 = DVec2::new(x, -half.y);
+                let corners = [
+                    t0,
+                    t0 + DVec2::new(gw * scale, 0.0),
+                    t0 + DVec2::new(0.0, gh * scale),
+                    t0 + DVec2::new(gw, gh) * scale,
+                ]
+                .map(turn);
+                let lo = corners.iter().fold(DVec2::INFINITY, |a, b| a.min(*b));
+                let hi = corners.iter().fold(DVec2::NEG_INFINITY, |a, b| a.max(*b));
+                for y in lo.y.floor() as i32..hi.y.ceil() as i32 {
+                    for px in lo.x.floor() as i32..hi.x.ceil() as i32 {
+                        let t = back(DVec2::new(f64::from(px) + 0.5, f64::from(y) + 0.5));
+                        let uv = (t - t0) / scale - 0.5;
+                        if uv.x < -0.5 || uv.y < -0.5 || uv.x > gw - 0.5 || uv.y > gh - 0.5 {
+                            continue;
+                        }
+                        let k = self.sample(f64::from(g.x) + uv.x, f64::from(g.y) + uv.y, g);
+                        if k > 0.0 {
+                            c.blend(px, y, color, k);
+                        }
+                    }
+                }
+            }
+            x += f64::from(self.metrics.advance(code)) * scale;
+        }
+    }
+
     fn glyph(
         &self,
         c: &mut Canvas,
@@ -173,6 +225,29 @@ pub fn chart_text(
     }
 }
 
+/// Text centred on `centre` and turned by `angle` radians clockwise in the chart font if
+/// loaded, else upright in the built-in face (which does not turn).
+pub fn chart_text_turned(
+    c: &mut Canvas,
+    font: Option<&ChartFont>,
+    centre: DVec2,
+    text: &str,
+    color: Rgba,
+    scale: f64,
+    angle: f64,
+) {
+    match font {
+        Some(f) => f.draw_turned(c, centre, text, color, scale, angle),
+        None => {
+            let size = DVec2::new(
+                chart_text_width(None, text, scale),
+                chart_text_height(None, scale),
+            );
+            chart_text(c, None, centre - size * 0.5, text, color, scale);
+        }
+    }
+}
+
 /// Width of `text` in the chart font if loaded, else the built-in face.
 pub fn chart_text_width(font: Option<&ChartFont>, text: &str, scale: f64) -> f64 {
     match font {
@@ -224,5 +299,44 @@ mod tests {
         };
         assert!(px(2, 3) > 200, "inside the glyph");
         assert_eq!(px(7, 7), 0, "outside");
+    }
+
+    #[test]
+    fn a_quarter_turned_label_lies_on_its_side() {
+        // One 2 × 6 glyph: upright it is tall, turned a quarter it is wide.
+        let table = off::Font {
+            flag: 0,
+            glyphs: vec![off::Glyph {
+                code: b'I',
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 6,
+            }],
+        };
+        let rgba = vec![255u8; 8 * 8 * 4];
+        let f = ChartFont::from_parts(&table, 8, 8, &rgba);
+        let extent = |angle: f64| {
+            let mut c = Canvas::new(32, 32, [0, 0, 0, 255]);
+            f.draw_turned(
+                &mut c,
+                DVec2::new(16.0, 16.0),
+                "I",
+                [255, 0, 0, 255],
+                2.0,
+                angle,
+            );
+            let (mut w, mut h) = (0, 0);
+            for y in 0..32u32 {
+                let row = (0..32u32)
+                    .filter(|&x| c.image().pixels[((y * 32 + x) * 4) as usize] > 128)
+                    .count();
+                w = w.max(row);
+                h += usize::from(row > 0);
+            }
+            (w, h)
+        };
+        assert_eq!(extent(0.0), (4, 12), "upright");
+        assert_eq!(extent(std::f64::consts::FRAC_PI_2), (12, 4), "on its side");
     }
 }

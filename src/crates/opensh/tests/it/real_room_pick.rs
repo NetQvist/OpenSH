@@ -2,8 +2,8 @@
 //! `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`; each set skipped if unset).
 //!
 //! Every room of every boat type (`data/Interior`): each `.cam` `Focusable3DObj` with a
-//! command leads somewhere (`room_pick::target_of`) in all three sets, but for the commands
-//! of `room_pick::NOT_DONE` (with their reason there); every object's tooltip resolves to
+//! command leads somewhere (`room_pick::target_of`) in all three sets (the sound station's
+//! turning buttons too); every object's tooltip resolves to
 //! a non-empty string of the set's `Menu/en_menu.txt` (the packs: but four ids their texts
 //! drop); an eye point a click leads to exists in the boat's rooms; and from a fixed eye
 //! the player stands at (the command room's 3 and 4, the radio room's 8; OAE's 4 is a free
@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 
 use glam::{Quat, Vec3};
-use opensh::room_pick::{NOT_DONE, SAME_DEPTH, Target, pick, room_click, target_of};
+use opensh::room_pick::{SAME_DEPTH, Target, pick, room_click, target_of};
 use opensh_assets::AssetCache;
 use opensh_assets::interior::{self, HullAttitude, Interior, Room};
 use opensh_render::Camera;
@@ -52,7 +52,6 @@ fn looking(eye: Vec3, at: Vec3) -> Camera {
 fn real_every_room_object_leads_somewhere() {
     let mut checked = 0;
     let mut hidden = Vec::new();
-    let mut undone = std::collections::BTreeSet::new();
     let mut tips = 0;
     let mut untold = std::collections::BTreeSet::new();
     for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
@@ -100,17 +99,13 @@ fn real_every_room_object_leads_somewhere() {
                         "{var} {boat} {:?}: {:?} ({}) at {:?} on {} -> {target:?}",
                         room.room, f.command, f.param, f.cameras, room.model.nodes[f.node].name
                     );
-                    // Every command leads somewhere but the listed ones.
-                    let name = f.command.trim().to_ascii_lowercase().replace(' ', "_");
-                    if target.is_none() {
-                        assert!(
-                            NOT_DONE.contains(&name.as_str()),
-                            "{var} {boat} {:?}: {:?} leads nowhere",
-                            room.room,
-                            f.command
-                        );
-                        undone.insert(name);
-                    }
+                    // Every command leads somewhere.
+                    assert!(
+                        target.is_some(),
+                        "{var} {boat} {:?}: {:?} leads nowhere",
+                        room.room,
+                        f.command
+                    );
                     let standing: Vec<i32> = STANDING_EYES
                         .into_iter()
                         .filter(|e| f.cameras.contains(e))
@@ -239,7 +234,7 @@ fn real_every_room_object_leads_somewhere() {
     assert!(hidden.len() * 10 < checked, "hidden: {hidden:?}");
     println!(
         "{checked} objects picked from their eyes; {} wholly behind others: {hidden:?}; \
-         {tips} tooltips resolved; commands not done: {undone:?}",
+         {tips} tooltips resolved",
         hidden.len()
     );
 }

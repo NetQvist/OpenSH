@@ -20,6 +20,7 @@ use opensh_vfs::Vfs;
 use crate::AssetError;
 use crate::anim::{self, Clip, ClipBinding, Driver};
 use crate::crew::CrewSocket;
+use crate::crew::graph::StateGraph;
 use crate::frame;
 use crate::lru::ByteLru;
 use crate::textures::{TextureAsset, TextureLibrary, TextureRequest};
@@ -251,6 +252,10 @@ pub struct Model {
     /// Crew sockets (`DMY_Soclu…` nodes with their station graph or driver clip;
     /// [`crate::crew`]).
     pub crew_sockets: Vec<CrewSocket>,
+    /// Nodes with a state graph (`StateMachineCtl.GraphName`) and the graph's name, in
+    /// node order: the crew sockets' and the moving fittings' (radio aerial, flag, deck
+    /// crew, hatches; [`crate::fittings`]).
+    pub graphs: Vec<(usize, String)>,
     /// Parts that extend: periscopes, masts, snorkel (`obj_Extensible`).
     pub extensibles: Vec<Extensible>,
     /// Clickable objects (units: from the `.cam` files of the unit and its equipment).
@@ -328,6 +333,9 @@ pub struct AssetCache {
     clips: HashMap<String, Arc<[Arc<Clip>]>>,
     /// Lower-case clip name → clip, over every `.anm` file (built on first use).
     anm_index: Option<Arc<HashMap<String, Arc<Clip>>>>,
+    /// Lower-case graph name → state graph, over the library's graph files (built on first
+    /// use).
+    graph_index: Option<Arc<HashMap<String, Arc<StateGraph>>>>,
     pub(crate) library: Option<Arc<LibraryIndex>>,
 }
 
@@ -338,6 +346,7 @@ impl Default for AssetCache {
             scenes: ByteLru::new(SCENE_CACHE_BYTES),
             clips: HashMap::new(),
             anm_index: None,
+            graph_index: None,
             library: None,
         }
     }
@@ -358,6 +367,7 @@ impl AssetCache {
         Self {
             textures: self.textures.fork(),
             anm_index: self.anm_index.clone(),
+            graph_index: self.graph_index.clone(),
             library: self.library.clone(),
             ..Self::default()
         }
@@ -434,10 +444,65 @@ impl AssetCache {
         self.anm_index.as_ref()?.get(&name.to_lowercase()).cloned()
     }
 
+    /// The state graph `name` (case-insensitive; `StateMachineClass` bodies of the small
+    /// `data/Library` `.dat`/`.sim` files), if the set has it.
+    pub fn state_graph(&mut self, vfs: &Vfs, name: &str) -> Option<Arc<StateGraph>> {
+        if self.graph_index.is_none() {
+            let mut index = HashMap::new();
+            let paths: Vec<String> = vfs
+                .files_in("data/Library")
+                .into_iter()
+                .filter(|e| {
+                    e.size <= GRAPH_FILE_MAX_BYTES
+                        && matches!(e.extension().as_str(), "dat" | "sim")
+                })
+                .map(|e| e.path.clone())
+                .collect();
+            for path in paths {
+                let Ok(bytes) = vfs.read(&path) else { continue };
+                let class = controllers::STATE_MACHINE_CLASS.as_bytes();
+                if !bytes.windows(class.len()).any(|w| w == class) {
+                    continue;
+                }
+                let Ok(scene) = self.scene(vfs, &path) else {
+                    continue;
+                };
+                for c in &scene.controllers {
+                    if c.class != controllers::STATE_MACHINE_CLASS {
+                        continue;
+                    }
+                    if let Ok(controllers::ControllerBody::StateMachine(body)) =
+                        controllers::decode(c)
+                        && let Some(g) = StateGraph::decode(&body)
+                    {
+                        index
+                            .entry(g.name.to_ascii_lowercase())
+                            .or_insert_with(|| Arc::new(g));
+                    }
+                }
+            }
+            self.graph_index = Some(Arc::new(index));
+        }
+        self.graph_index
+            .as_ref()?
+            .get(&name.to_ascii_lowercase())
+            .cloned()
+    }
+
     /// Number of parsed scene files held.
     pub fn scene_count(&self) -> usize {
         self.scenes.len()
     }
+}
+
+/// State graphs are small files; bigger library files are not scanned for them.
+const GRAPH_FILE_MAX_BYTES: u64 = 256 << 10;
+
+/// A `StateMachineCtl`'s `GraphName` (trimmed, non-empty).
+fn graph_name(c: &opensh_formats::scene::Controller) -> Option<String> {
+    let body = controllers::decode(c).ok()?;
+    let s = body.tree()?.get("GraphName")?.as_str()?.trim().to_string();
+    (!s.is_empty()).then_some(s)
 }
 
 /// Default cap of the parsed scene files an [`AssetCache`] keeps, counted by parsed size
@@ -490,6 +555,8 @@ pub struct ModelBuilder<'a> {
     texture_variant: u32,
     /// Resolve no textures ([`crate::UnitOptions::geometry_only`]).
     geometry_only: bool,
+    /// Take no bump maps (`_B` files) as light maps ([`Self::place_node`]).
+    no_bump_light_maps: bool,
     /// The first file added (the unit's own model) and its textured materials by stored
     /// diffuse grey and name: texture-less library materials take the host's texture
     /// (`notes/formats/dat/unit-assembly.md`, "Material slots of mounted equipment").
@@ -521,6 +588,7 @@ impl<'a> ModelBuilder<'a> {
             sources: HashMap::new(),
             texture_variant: 1,
             geometry_only: false,
+            no_bump_light_maps: false,
             host: None,
             host_slots: Vec::new(),
             unmapped: HashMap::new(),
@@ -614,6 +682,32 @@ impl<'a> ModelBuilder<'a> {
         let scene = self.scene(path)?;
         let parent = self.mount_node_index(mount);
         self.add_subtree(&scene, path, node, parent, Some(Mat4::IDENTITY));
+        Ok(())
+    }
+
+    /// Adds the subtree of node `node` of a scene file as a root with the local transform
+    /// `local` (a library object on its own: a pennant).
+    pub fn add_node(&mut self, path: &str, node: ObjectId, local: Mat4) -> Result<(), AssetError> {
+        let scene = self.scene(path)?;
+        self.add_subtree(&scene, path, node, None, Some(local));
+        Ok(())
+    }
+
+    /// Adds the subtree of node `node` of a scene file under model node `parent` with the
+    /// local transform `local` (a placement, record type 11, of a library node).
+    pub(crate) fn place_node(
+        &mut self,
+        path: &str,
+        node: ObjectId,
+        parent: usize,
+        local: Mat4,
+    ) -> Result<(), AssetError> {
+        let scene = self.scene(path)?;
+        // Placed crew figures name their bump maps (`_B` files) as `selfillu` maps, as the
+        // crew kit's do (`crew::kit`): no light maps.
+        self.no_bump_light_maps = true;
+        self.add_subtree(&scene, path, node, Some(parent), Some(local));
+        self.no_bump_light_maps = false;
         Ok(())
     }
 
@@ -799,6 +893,13 @@ impl<'a> ModelBuilder<'a> {
                 });
             }
         }
+        if let Some(graph) = scene
+            .controllers_of(id)
+            .filter(|c| c.class == crate::crew::STATE_CONTROLLER_CLASS)
+            .find_map(graph_name)
+        {
+            self.model.graphs.push((index, graph));
+        }
         if let Some(socket) = CrewSocket::from_scene(index, &name, &mut scene.controllers_of(id)) {
             self.model.crew_sockets.push(socket);
         }
@@ -958,6 +1059,7 @@ impl<'a> ModelBuilder<'a> {
             .texture_maps_of(id)
             .filter(|_| !self.geometry_only)
             .find(|t| t.kind.eq_ignore_ascii_case("selfillu"))
+            .filter(|t| !(self.no_bump_light_maps && is_bump_map(&t.texture.name)))
             .and_then(|t| {
                 self.cache.textures.resolve_with_file_copy(
                     self.vfs,
@@ -1335,6 +1437,12 @@ pub(crate) fn angle_weighted_normals(positions: &[Vec3], mesh: &Mesh) -> Vec<Vec
         .collect()
 }
 
+/// Whether a texture file name is a bump map (`<name>_B.<ext>`).
+fn is_bump_map(name: &str) -> bool {
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    stem.len() > 2 && stem.to_ascii_lowercase().ends_with("_b")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1461,6 +1569,12 @@ mod tests {
             height: 1,
             rgba: vec![0, 0, 0, 255, 255, 255, 255, 255],
         }
+    }
+
+    #[test]
+    fn bump_maps_are_b_files() {
+        assert!(is_bump_map("01_OFF_Body01_B.tga") && is_bump_map("hat_up_b.TGA"));
+        assert!(!is_bump_map("Hull_LM.tga") && !is_bump_map("b.tga"));
     }
 
     #[test]

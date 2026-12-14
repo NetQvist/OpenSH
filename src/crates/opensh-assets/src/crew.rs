@@ -49,7 +49,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use glam::{Mat4, Quat, Vec3};
-use opensh_formats::controllers::{self, ControllerBody, MorphFrames, Value};
+use opensh_formats::controllers::{self, MorphFrames, Value};
 use opensh_formats::ini::{Ini, Section};
 use opensh_formats::scene::{Controller, Mesh};
 use opensh_vfs::Vfs;
@@ -100,8 +100,6 @@ pub const BINOCULAR_FILES: [&str; 2] = [
     "data/Library/Binocular01.dat",
     "data/Library/HBinocular01.dat",
 ];
-/// State graphs are small files; bigger library files are not scanned for them.
-const GRAPH_FILE_MAX_BYTES: u64 = 256 << 10;
 /// Cross-fade between two clips (seconds). *Our choice*: long enough to hide a jump
 /// between poses, short against the clips (0.4–12 s).
 pub const FADE_SECONDS: f64 = 0.25;

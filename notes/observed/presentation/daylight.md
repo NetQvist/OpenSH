@@ -165,6 +165,73 @@ black silhouette 2, 2, 2 against 4–5, 7–8, 10–11) and the night sea's hue 
 8, 14, 14, the original navy 7, 15, 23); the sunlit hull at 05:00 and 20:00 still warmer
 than the original's.
 
+Third round (2026-12-14, same missions and measuring; `tools/local/sky2/`, local only:
+`nbase` before, `nfin` after), original / before / after, north view where they differ:
+
+| Case | Original | Before | After |
+|---|---|---|---|
+| 21:00 sea 30 px under the horizon | 76, 82, 89 | 28, 41, 51 | 70, 81, 90 |
+| 21:00 sea 290 px under / horizon contrast | 36, 47, 54 / 2.27 | 24, 39, 50 / 0.51 | 31, 42, 51 / 2.07 |
+| 21:00 sky (2° up) / horizon band | 86, 108, 120 / 40, 56, 69 | 83, 101, 121 / 48, 61, 76 | 84, 102, 121 / 47, 59, 74 |
+| 00:00 sea near / far | 10, 18, 24 / 4, 8, 17 | 7, 16, 19 / 6, 14, 16 | 5, 16, 23 / 5, 14, 20 |
+| 22:00 sea near | 10, 19, 24 | 11, 16, 17 | 10, 16, 20 |
+| 05:00 hull lit (north) | 117, 97, 78 | 148, 119, 89 | 143, 120, 99 |
+| 19:00 hull lit (south) | 122, 107, 88 | 145, 122, 91 | 139, 123, 107 |
+| 20:00 hull lit (south) | 35, 24, 16 | 44, 23, 16 | 37, 23, 17 |
+| 06:00 hull lit (north) | 121, 122, 115 | 175, 163, 136 | 172, 163, 144 |
+
+Changed: through twilight the sea's reflection sees the sky over the haze band and more of
+the glow, grey; the night water body in half the blue night ambient's hue; a sun below 20°
+in the data's sunlight hue, all of it from 4° (`documentation/rendering/ocean.md`,
+`lighting.md`, `weather.md`). Unchanged (no box mean moved by 3 levels or more): the clear
+day 07–18 h, overcast, rain, storm, the fog levels at noon, wind 10, 03:00 and the dawn hull
+at 04:00, 19:00 overcast, the 22:00 storm, and the 13 under-water views (identical). Moved
+a little with the low sun's hue: the sky and sea at 05, 06, 19 and 20 h and fog 1 at 06:00
+(a few levels cooler, towards the original). Still open: the 21:00 far sea is blue where
+the original's is grey; the night sea lacks the original's red (no data colour supplies
+it); the night hull; the lit hulls by day are about 1.4 × too bright throughout (not a
+low-sun matter; settled in the fourth round below).
+
+Fourth round (2026-12-14, same missions and measuring; `tools/local/sky2/` and
+`tools/local/hullbright/`, local only: `nfin` before, `hb3` after), the lit hull (the 20 % of
+the box farthest from the sea), original / before / after:
+
+| Case | Original | Before | After |
+|---|---|---|---|
+| 05:00 north (sun 6°) | 117, 97, 78 | 143, 120, 99 | 132, 109, 88 |
+| 06:00 north | 121, 122, 115 | 172, 163, 144 | 128, 126, 111 |
+| 07:00 north | 120, 122, 115 | 173, 168, 149 | 126, 128, 115 |
+| 08:00 north | 119, 121, 114 | 168, 167, 152 | 121, 128, 118 |
+| 10:00 north | 119, 122, 114 | 153, 157, 146 | 112, 125, 120 |
+| 12:00 north / south | 112, 116, 108 / 105, 109, 103 | 125, 132, 125 / 118, 125, 119 | 101, 117, 114 / 98, 115, 112 |
+| 14:00 south | 117, 119, 111 | 150, 154, 144 | 111, 125, 119 |
+| 16:00 south | 119, 121, 114 | 166, 166, 152 | 118, 127, 119 |
+| 18:00 south | 126, 128, 121 | 170, 162, 139 | 124, 123, 108 |
+| 19:00 south (sun 9.5°) | 122, 107, 88 | 139, 123, 107 | 120, 106, 91 |
+| 20:00 south (sun 1°) | 35, 24, 16 | 37, 23, 17 | 36, 22, 16 |
+| Fog 1 at 06:00 north | 124, 126, 119 | 169, 160, 141 | 125, 122, 108 |
+| Scattered clouds noon north | 107, 110, 103 | 126, 131, 125 | 89, 100, 100 |
+| Wind 10 noon north | 103, 110, 105 | 138, 143, 143 | 126, 135, 137 |
+
+The cause (our reading): the original's light on models is flat, its sunlit hull about the
+paint's own colour at every hour and its shaded side about 0.85 of that, where the physical
+sun on ours (exposed for the same sky and sea, which match) lit a face turned to it about
+twice as bright in linear light as the original's and left the shaded side at a third. Not the
+exposure (the sky and sea match) nor the materials (the hull's stored diffuse colour is
+white, specular level 51, gloss 128; the same curve shows the sky and the sea right). Changed: the direct sun on models a share of
+the physical (0.25 from 15° up, 0.6 at 10° and below) and the fill raised to half the
+sun's irradiance (`documentation/rendering/lighting.md`, "Fill light"). Unchanged (no box
+mean of the sky, the sea or the horizon contrast moved by 3 levels or more): every case's sky,
+sea and fog; the hulls at night, 03:00, 04:00, 21:00, overcast, rain and storm (identical);
+the 13 under-water views and the command room (identical). Moved a little the other way: the
+hulls looking into a low sun (19:00 north 34, 29, 25 against 27, 23, 20 before and the
+original's 23, 17, 13; 20:00 north 21, 12, 9 against 14, 8, 7 and 14, 8, 5). Still open:
+hulls looking into the sun by day stay dark (08:00 south 36, 40, 38 against 101, 113, 115:
+our exposure meter darkens for the glitter, the original's picture does not; at 07:00 and
+06:00 south the original shows no glitter at all); the noon hull a little bluer; the
+scattered-cloud noon hull darker; the overcast hull still brighter (92, 97, 99 against
+74–82).
+
 The clear day now has a crisp horizon over a dark teal sea; sunrise, sunset and the glitter's
 side by hour match; the glitter is a soft sheen, no longer a clipped column. Open: our 21:00
 sky is pinkish where the original's is blue; our 22:00 sky is still brighter (the twilight

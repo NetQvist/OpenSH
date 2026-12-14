@@ -1,7 +1,7 @@
 //! A unit's wake strip from the data: the first `ShipWake` controller of its `.val`
 //! (`notes/formats/val.md`), for the renderer's wake foam frames (the viewer) and the size,
 //! time and opacity of a hull's foam band and trail (the game and the viewer;
-//! `documentation/rendering/effects.md`, "Wakes").
+//! `documentation/rendering/effects/wakes.md`, "Wakes").
 
 use opensh_formats::controllers;
 use opensh_formats::scene::Scene;
@@ -78,6 +78,22 @@ pub fn val_path(dat_path: &str) -> Option<String> {
         .strip_suffix(".dat")
         .or_else(|| dat_path.strip_suffix(".DAT"))?;
     Some(format!("{stem}.val"))
+}
+
+/// The flank speed (m/s) of the unit whose model is `dat_path`: its `.cfg`'s `[Unit]`
+/// `MaxSpeed` (knots; the simulation prefers the `.sim`'s `Propulsion.max_speed`, which the
+/// model viewer does not read). `None` without a positive one.
+pub fn cfg_flank_speed(vfs: &Vfs, dat_path: &str) -> Option<f32> {
+    let stem = dat_path
+        .strip_suffix(".dat")
+        .or_else(|| dat_path.strip_suffix(".DAT"))?;
+    let bytes = vfs.read(&format!("{stem}.cfg")).ok()?;
+    let ini = opensh_formats::ini::Ini::parse(
+        &bytes,
+        opensh_formats::ini::Comments::for_extension("cfg"),
+    );
+    let knots = opensh_formats::ini::parse_f64_comma(ini.get("Unit", "MaxSpeed")?)?;
+    (knots.is_finite() && knots > 0.0).then_some((knots * opensh_core::units::KNOT) as f32)
 }
 
 /// Reads the wake strip of the unit whose model is `dat_path`; `None` when its `.val` is

@@ -653,6 +653,56 @@ impl OwnBoat {
     }
 }
 
+// The sound station's headphones (`documentation/game/sound.md`, "Hydrophone station").
+// The data gives the sounds (`_hyd` channels, `Ambient.Hydrophone`); how they are mixed
+// by bearing is *our choice* (the original's mix is not observed).
+
+/// Half-width of the hydrophone's listening beam (degrees): a contact this far off the
+/// dial's bearing is heard at 1/e of the full strength. *Our choice.*
+pub const HYDROPHONE_BEAM_DEG: f64 = 12.0;
+/// Share of the full strength heard from any other side (the array's side lobes). *Our
+/// choice.*
+pub const HYDROPHONE_SIDE_LOBE: f32 = 0.05;
+/// Off the beam the sound is also muffled: occlusion 1 − e^−(offset / this)² (degrees).
+/// *Our choice.*
+pub const HYDROPHONE_MUFFLE_DEG: f64 = 25.0;
+/// A contact at the edge of the model's range is heard at this share of one beside the
+/// boat. *Our choice.*
+pub const HYDROPHONE_FAINTEST: f32 = 0.15;
+/// The station's own bed (`Ambient.Hydrophone`, the table's hydrophone background) at the
+/// headphones' volume.
+pub const HYDROPHONE_BED: &str = "Ambient.Hydrophone";
+
+/// One contact's voice in the headphones.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HydrophoneMix {
+    /// Gain on top of the table's.
+    pub gain: f32,
+    /// Occlusion 0..1 (the mixer's low-pass, `opensh_audio::spatial::cutoff`).
+    pub occlusion: f32,
+    /// Pitch factor (faster screws turn faster).
+    pub pitch: f32,
+}
+
+/// A contact heard `offset` radians off the dial's bearing, `margin` inside the acoustic
+/// model's range (`opensh_sim::sensors::acoustic::HydrophoneSignal::margin`: 1 beside the
+/// boat, 0 at the edge), moving at `speed_share` of a fast ship (0..1), with the
+/// headphones at `volume`: louder and clearer on the beam and the nearer inside the
+/// range; muffled off the beam and far out; pitch 0.85 → 1.15 with speed.
+pub fn hydrophone_mix(offset: f64, margin: f64, speed_share: f32, volume: f32) -> HydrophoneMix {
+    let off = offset.abs().to_degrees();
+    let beam = (-(off / HYDROPHONE_BEAM_DEG).powi(2)).exp() as f32;
+    let beam = HYDROPHONE_SIDE_LOBE + (1.0 - HYDROPHONE_SIDE_LOBE) * beam;
+    let m = margin.clamp(0.0, 1.0) as f32;
+    let level = HYDROPHONE_FAINTEST + (1.0 - HYDROPHONE_FAINTEST) * m;
+    let muffle = 1.0 - (-(off / HYDROPHONE_MUFFLE_DEG).powi(2)).exp() as f32;
+    HydrophoneMix {
+        gain: volume.clamp(0.0, 1.0) * level * beam,
+        occlusion: (1.0 - (1.0 - muffle) * (1.0 - 0.5 * (1.0 - m))).clamp(0.0, 1.0),
+        pitch: 0.85 + 0.3 * speed_share.clamp(0.0, 1.0),
+    }
+}
+
 /// Effects and ambience bus factors at a time compression (*our choice*, like the
 /// original's attention rules lowering compression for events: full at 1×, thinned up to
 /// 8×, silent above; voice lines stay).
@@ -771,6 +821,24 @@ mod tests {
             land: Vec::new(),
             clock_shift_s: 0,
         }
+    }
+
+    #[test]
+    fn the_hydrophone_hears_best_on_its_bearing() {
+        let on = hydrophone_mix(0.0, 0.5, 0.5, 1.0);
+        let near = hydrophone_mix(8f64.to_radians(), 0.5, 0.5, 1.0);
+        let off = hydrophone_mix(90f64.to_radians(), 0.5, 0.5, 1.0);
+        assert!(
+            on.gain > near.gain && near.gain > 4.0 * off.gain,
+            "{on:?} {near:?} {off:?}"
+        );
+        assert!(on.occlusion < near.occlusion && near.occlusion < off.occlusion);
+        // Nearer inside the range: louder; the volume knob scales it; faster: higher.
+        assert!(hydrophone_mix(0.0, 0.9, 0.5, 1.0).gain > on.gain);
+        assert!((hydrophone_mix(0.0, 0.5, 0.5, 0.5).gain - 0.5 * on.gain).abs() < 1e-6);
+        assert!(hydrophone_mix(0.0, 0.5, 1.0, 1.0).pitch > on.pitch);
+        // At the range's edge still faintly heard.
+        assert!(hydrophone_mix(0.0, 0.0, 0.0, 1.0).gain > 0.1);
     }
 
     fn ctx(listening: Listening) -> CueContext {

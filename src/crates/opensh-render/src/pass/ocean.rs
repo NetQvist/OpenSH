@@ -108,6 +108,7 @@ impl OceanPass {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         frame_layout: &wgpu::BindGroupLayout,
+        reflection_layout: &wgpu::BindGroupLayout,
         samples: u32,
     ) -> Self {
         let texels = if device
@@ -157,7 +158,7 @@ impl OceanPass {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ocean"),
-            bind_group_layouts: &[Some(frame_layout), Some(&layout)],
+            bind_group_layouts: &[Some(frame_layout), Some(&layout), Some(reflection_layout)],
             immediate_size: 0,
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -637,13 +638,21 @@ impl OceanPass {
         self.state.as_ref().map(|s| s.sea_level)
     }
 
-    /// Draws the surface into the open forward pass (after [`Self::prepare`] returned true).
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, stats: &mut FrameStats) {
+    /// Draws the surface into the open forward pass (after [`Self::prepare`] returned true);
+    /// `reflection` is the reflection pass's picture for this view (group 2,
+    /// `pass::reflection`).
+    pub fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        reflection: &wgpu::BindGroup,
+        stats: &mut FrameStats,
+    ) {
         let (Some(mesh), Some(textures)) = (&self.mesh, &self.textures) else {
             return;
         };
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(1, &textures.bind_group, &[]);
+        pass.set_bind_group(2, reflection, &[]);
         pass.set_vertex_buffer(0, mesh.vertices.slice(..));
         pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..mesh.index_count, 0, 0..1);

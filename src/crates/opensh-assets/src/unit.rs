@@ -197,6 +197,7 @@ pub fn load_unit(
     add_own_turrets(&mut b, dat_path, &format!("{stem}.sim"));
     add_extensibles(&mut b, dat_path);
     add_focusables(&mut b, dat_path);
+    add_fitting_placements(&mut b, dat_path);
     let eqp_path = format!("{stem}.eqp");
     if !vfs.exists(&eqp_path) {
         return Ok(with_muzzles(b.finish()));
@@ -291,6 +292,56 @@ fn library(b: &mut ModelBuilder<'_>) -> Arc<LibraryIndex> {
             let index = Arc::new(LibraryIndex::build(b));
             b.cache().library = Some(index.clone());
             index
+        }
+    }
+}
+
+/// Adds the library nodes the unit file places (record type 11) under a fitting's node:
+/// OAE's crew on deck are placements of the crew-on-deck library's figures on the deck-crew
+/// node's dummies (`crate::fittings`; `notes/formats/dat/unit-assembly.md`, "Fittings").
+/// Other placements of unit files are not mounted.
+fn add_fitting_placements(b: &mut ModelBuilder<'_>, dat_path: &str) {
+    let Ok(scene) = b.scene(dat_path) else {
+        return;
+    };
+    if scene.instances.is_empty() {
+        return;
+    }
+    let fitting_nodes: Vec<usize> = b
+        .model()
+        .graphs
+        .iter()
+        .filter(|(_, g)| crate::fittings::FittingPart::of_graph(g).is_some())
+        .map(|(n, _)| *n)
+        .collect();
+    if fitting_nodes.is_empty() {
+        return;
+    }
+    let index = library(b);
+    for inst in &scene.instances {
+        let Some(parent) = b.node_from(dat_path, inst.parent) else {
+            continue;
+        };
+        if !fitting_nodes
+            .iter()
+            .any(|&f| b.model().is_descendant(parent, f))
+        {
+            continue;
+        }
+        let Some((path, node)) = index
+            .name_of(inst.target)
+            .and_then(|n| index.find(n))
+            .cloned()
+        else {
+            tracing::debug!(
+                "{dat_path}: placed node {} not in data/Library",
+                inst.target
+            );
+            continue;
+        };
+        let local = crate::frame::local_transform(inst.translation, inst.rotation);
+        if let Err(e) = b.place_node(&path, node, parent, local) {
+            tracing::debug!("{dat_path}: placing {path}: {e}");
         }
     }
 }

@@ -40,7 +40,8 @@ Plain CPU types (`opensh_render::scene`), no GPU needed to build them:
   metallic, double_sided }`; texture references are `TextureRef<T> { texture, address:
   Repeat | ClampToEdge }`, where `T` is a scene-local index (`usize`) or a `TextureHandle`.
 - `AlphaMode::Opaque | Mask { cutoff } | Blend`.
-- `Lighting { direction_to_sun, sun_color, sky_color, ground_color, background, exposure }`;
+- `Lighting { direction_to_sun, sun_color, sky_color, ground_color, background, ambient_fill,
+  object_sun, exposure }` (the last three art direction: `lighting.md`, "Fill light");
   `background` is `Background::Color(Vec3)` (cheap path) or `Background::Sky(SkyDesc {
   sun_illuminance, ground_albedo })`. `Lighting::daylight(direction_to_sun, SkyDesc)` derives
   sun colour, ambient and sky from the atmosphere model ("Sky"); `sky::sun_direction(azimuth,
@@ -120,7 +121,7 @@ combat are still built per frame.
 The CPU's effects work in the sea effects and particles steps (the hull map, the bow wash
 and draining decks, the particles' generation, self-shadow, sort and upload) was most of
 the frame's encode stage; in the game (stock convoy mission from the bridge, about 3,250
-particles, release) it is about 0.6 ms a frame (`effects.md`, "Cost"; 3.1–4.2 ms before the
+particles, release) it is about 0.6 ms a frame (`effects/quality-cost.md`, "Cost"; 3.1–4.2 ms before the
 hull map moved to the GPU and the wash and particles were reworked). The rest of the
 encode stage is recording the passes (0.3–1.5 ms there) and the submit (about 0.8 ms).
 
@@ -177,6 +178,9 @@ the cloud map (bindings 6, 7: RGBA8 with mips + repeat sampler).
 2. **Shadow cascades** (`shadow.rs`, `shaders/shadow.wgsl`): see "Shadows". One depth-only
    pass per cascade reuses the batches and the instance buffer; skipped entirely when
    shadows are off, the sun is below the horizon (`sun_color` zero) or nothing casts.
+2b. **Reflection** (`pass/reflection.rs`, `shaders/forward.wgsl` and `terrain.wgsl` with
+   `REFLECTION`): with reflections on and the camera above the sea, the view mirrored at sea
+   level into a picture the ocean reads (its group 2); see `reflections.md`.
 3. **Forward pass** (`shaders/forward.wgsl`): 6 pipeline variants (opaque/mask/blend ×
    culled/double-sided) selected by WGSL override constants. Bind group 0 = frame,
    1 = material (uniform, base texture + sampler, light map + sampler; a material without a

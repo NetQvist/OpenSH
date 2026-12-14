@@ -359,3 +359,26 @@ fn attack_map_draws_the_original_look_by_default() {
     // 100 m over the 50 px bar at the start (zoom 2 m per layout pixel).
     assert_eq!(m.attack_scale_bar(), (50.0, 100.0));
 }
+
+#[test]
+fn compass_card_labels_turn_along_the_ring() {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+    // Screen directions (y down) of the turned-about card: S top, W right, N bottom, E left.
+    let at = |deg: f64| {
+        let a = deg.to_radians();
+        DVec2::new(a.sin(), -a.cos())
+    };
+    let angle = |deg: f64| super::overlays::card_label_angle(at(deg));
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    assert!(close(angle(0.0), 0.0), "S upright");
+    assert!(close(angle(45.0), FRAC_PI_4), "SW");
+    assert!(close(angle(90.0), FRAC_PI_2), "W on its side, top outward");
+    assert!(close(angle(135.0), -FRAC_PI_4), "NW");
+    assert!(close(angle(180.0), 0.0), "N upright");
+    assert!(close(angle(225.0), FRAC_PI_4), "NE");
+    assert!(
+        close(angle(270.0), -FRAC_PI_2),
+        "E on its side, top outward"
+    );
+    assert!(close(angle(315.0), -FRAC_PI_4), "SE");
+}

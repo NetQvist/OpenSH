@@ -59,6 +59,31 @@ impl UiFilter {
     }
 }
 
+/// Reflections of hulls, buildings and the coast in the sea
+/// (`documentation/rendering/reflections.md`): a planar reflection pass at sea level whose
+/// picture the sea samples, distorted by the waves; the sky probe where it shows nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Reflections {
+    /// Only the sky is reflected (no extra pass).
+    #[default]
+    Off,
+    /// The reflection pass at half the 3D image's width and height.
+    Low,
+    /// The reflection pass at the 3D image's full size.
+    High,
+}
+
+impl Reflections {
+    /// The reflection picture's size for a 3D image of `width`×`height` (`None` when off).
+    pub fn size(self, width: u32, height: u32) -> Option<(u32, u32)> {
+        match self {
+            Reflections::Off => None,
+            Reflections::Low => Some((width.div_ceil(2).max(1), height.div_ceil(2).max(1))),
+            Reflections::High => Some((width.max(1), height.max(1))),
+        }
+    }
+}
+
 /// Smallest render scale (half the output's width and height).
 pub const MIN_RENDER_SCALE: f32 = 0.5;
 /// Largest render scale (twice the output's width and height: 4× supersampling).
@@ -89,6 +114,8 @@ pub struct GraphicsSettings {
     /// several pixels, the base texture's brightness shapes the surface (bump mapping from
     /// the texture; `documentation/rendering/ui-scaling.md`, "3D textures").
     pub surface_detail: f32,
+    /// Reflections of objects in the sea (off: the sea mirrors only the sky).
+    pub reflections: Reflections,
 }
 
 impl Default for GraphicsSettings {
@@ -102,6 +129,7 @@ impl Default for GraphicsSettings {
             ui_filter: UiFilter::Smooth,
             crisp_text: false,
             surface_detail: 0.0,
+            reflections: Reflections::Off,
         }
     }
 }
@@ -186,6 +214,15 @@ mod tests {
             ..d
         };
         assert_eq!(nan.sanitized().sharpen, 0.0);
+        // Reflections: half or full size, none when off; no compose pass either way.
+        assert_eq!(Reflections::Off.size(1280, 720), None);
+        assert_eq!(Reflections::Low.size(1281, 721), Some((641, 361)));
+        assert_eq!(Reflections::High.size(1280, 720), Some((1280, 720)));
+        let refl = GraphicsSettings {
+            reflections: Reflections::High,
+            ..d
+        };
+        assert!(!refl.needs_compose());
         // The interface's filter and crisp text need no compose pass.
         let ui = GraphicsSettings {
             ui_filter: UiFilter::Edges,

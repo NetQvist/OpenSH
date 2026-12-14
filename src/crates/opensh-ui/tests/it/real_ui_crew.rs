@@ -30,6 +30,18 @@ fn model() -> HudModel {
         members: men.iter().map(|m| m.0).collect(),
         dead: men.iter().map(|m| m.2).collect(),
         officers: Vec::new(),
+        // Badges: the diesel officer and the bow room's man (in the seats: none shown),
+        // a machinist and a medic.
+        badges: men
+            .iter()
+            .map(|m| match m.0 {
+                10 => Some(4),
+                11 => Some(5),
+                40 => Some(6),
+                32 => Some(7),
+                _ => None,
+            })
+            .collect(),
         capacity,
     };
     HudModel {
@@ -110,6 +122,7 @@ fn full_model(ui: &Ui) -> HudModel {
             members,
             dead: vec![false; men],
             officers: Vec::new(),
+            badges: Vec::new(),
             capacity,
         }
     };
@@ -300,6 +313,39 @@ fn real_ui_crew_top_row() {
         hud.update(&ui, m.clone());
         shot(&mut hud, &mut ui, label, "crew-page-full-drag");
         hud.handle(&ui, &Input::PointerUp { x: x1, y: y1 });
+    });
+}
+
+/// Each man's qualification badge at his figure's feet (the layout's `QSmall` partner of
+/// the figure, 8 px right and 29.5 down; observed one badge per figure), none on a
+/// portrait seat.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_ui_crew_badges_at_the_figures_feet() {
+    data::par_data_sets(|label, vfs| {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let mut hud = Hud::new(&ui);
+        hud.update(&ui, model());
+        hud.draw(&mut ui, Viewport::new(W, H));
+        shot(&mut hud, &mut ui, label, "crew-page-badges");
+        let figures = hud.crew_figures(&ui);
+        let mut badges = hud.crew_badges(&ui);
+        badges.sort_by_key(|b| b.0);
+        println!("[{label}] badges {badges:?}");
+        let cells: Vec<((usize, usize), usize)> = badges.iter().map(|b| (b.0, b.1)).collect();
+        assert_eq!(cells, [((0, 1), 5), ((2, 2), 7)], "[{label}]");
+        for (man, _, r) in &badges {
+            let f = figures
+                .iter()
+                .find(|f| f.0 == *man)
+                .map(|f| f.1)
+                .expect("his figure");
+            let s = f.w / 16.0;
+            assert!(
+                (r.x - f.x - 8.0 * s).abs() < 1.5 && (r.y - f.y - 29.5 * s).abs() < 1.5,
+                "[{label}] badge {r:?} at the feet of {f:?}"
+            );
+        }
     });
 }
 

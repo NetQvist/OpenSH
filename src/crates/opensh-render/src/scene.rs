@@ -368,6 +368,10 @@ pub struct Lighting {
     /// physical only; `documentation/rendering/lighting.md`, "Fill light"). The renderer
     /// turns it into the frame's ambient multiplier ([`crate::weather::object_fill`]).
     pub ambient_fill: f32,
+    /// Art-directed share of the direct sun on outdoor objects (1 = physical, the default):
+    /// the sun's direct light on models is scaled by it, the sky, the sea and the land keep
+    /// the full sun (`documentation/rendering/lighting.md`, "Fill light").
+    pub object_sun: f32,
     /// Exposure multiplier applied before tonemapping; with auto-exposure
     /// ([`crate::ExposureSettings`]) a manual adjustment on top of the metered exposure.
     pub exposure: f32,
@@ -383,6 +387,7 @@ impl Default for Lighting {
             ground_color: Vec3::new(0.12, 0.11, 0.10),
             background: Background::Color(Vec3::new(0.35, 0.45, 0.60)),
             ambient_fill: 0.0,
+            object_sun: 1.0,
             exposure: 1.0,
         }
     }

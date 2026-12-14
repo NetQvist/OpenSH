@@ -19,7 +19,7 @@ four times a second:
   is open), `render` (split into `gpu wait`: waiting for the swap-chain image, i.e. the GPU
   or the display's refresh; `encode`: recording the frame; `present`: submitting and
   presenting), `other` (everything else on the main thread).
-- **GPU frame** and time per pass (shadow, forward, effects, precip, exposure, bloom, ui,
+- **GPU frame** and time per pass (shadow, reflect, forward, effects, precip, exposure, bloom, ui,
   tonemap) from timestamp queries, a frame or two old; "no timestamp queries" where the
   device lacks them (`rendering/gpu.md`, "GPU timing").
 - **Simulation**: mean tick time and ticks per second on the simulation thread, snapshot

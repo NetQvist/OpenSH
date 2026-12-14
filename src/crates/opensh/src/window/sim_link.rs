@@ -259,6 +259,55 @@ impl Game {
         }
     }
 
+    /// Raises or lowers the victory pennants: only docked in a home base on a career
+    /// patrol (OAE's "only works in base"; `world::pennants`).
+    pub(super) fn toggle_pennants(&mut self) {
+        let Some(tick) = self.link.latest().map(|s| s.tick) else {
+            return;
+        };
+        let home = self.board.as_ref().and_then(|b| b.docked()) == Some(false);
+        if self.scene.pennants_up || home {
+            self.scene.pennants_changed = Some(tick.seconds());
+        }
+        let text = if self.scene.pennants_up {
+            self.scene.pennants_up = false;
+            "Pennants lowered"
+        } else if home {
+            self.scene.pennants_up = true;
+            "Pennants raised"
+        } else {
+            "Pennants can only be raised in base"
+        };
+        self.log.push(tick, text.into());
+    }
+
+    /// The pennants to fly this frame: one per kill of the patrol while they are up, taken
+    /// in when the boat leaves the base.
+    pub(super) fn fly_pennants(&mut self, vfs: &Vfs, time: f64) {
+        let home = self.board.as_ref().and_then(|b| b.docked()) == Some(false);
+        if self.scene.pennants_up && !home {
+            self.scene.pennants_up = false;
+            self.scene.pennants_changed = Some(time);
+        }
+        self.scene.pennants.clear();
+        if !self.scene.pennants_up {
+            return;
+        }
+        let kills = self
+            .board
+            .as_ref()
+            .map(|b| b.pennants())
+            .unwrap_or_default();
+        for (kind, tonnage) in kills {
+            if self.scene.pennants.len() >= opensh_assets::pennants::MAX_PENNANTS {
+                break;
+            }
+            if let Some(name) = self.scene.world.pennant_for(vfs, kind, tonnage) {
+                self.scene.pennants.push(name);
+            }
+        }
+    }
+
     /// Leaving the navigation map drops a compression above the 3D limit (×32) to it.
     pub(super) fn limit_compression_off_map(&mut self) {
         let cap = self.link.limits.render_3d.max(1);
@@ -292,11 +341,15 @@ impl Game {
         let mut spotted = Vec::new();
         // The sun clock of the last frame: the smoke report is by day only.
         self.log.set_night(self.scene.night);
+        // The player at the sound station listens himself: the sound man's automatic
+        // reports pause (`EventLog::set_player_listening`).
+        let listening = self.hydrophone_manned();
+        self.log.set_player_listening(listening);
         for p in self.link.sim.drain() {
             let gate = crate::spotting::GunGate::of(&p.snapshot, &p.combat);
             spotted.extend(self.spotting.on_events(&p.events, &p.snapshot, gate));
             self.log.observe(&p.snapshot);
-            if let Some(r) = self.sonar.observe(&p.snapshot) {
+            if !listening && let Some(r) = self.sonar.observe(&p.snapshot) {
                 self.log.report(p.snapshot.tick, r);
             }
             self.scene.effects.on_events(&p.events);
@@ -335,7 +388,7 @@ impl Game {
                 if let Some(sea) = w.sea {
                     self.scene.sea_state = sea;
                 }
-                self.scene.sky.set_weather(crate::sky::view_weather(w));
+                self.scene.sky.follow(w);
                 if let Some(sound) = sound.as_deref_mut() {
                     let (wind, precip) = crate::sky::sound_weather(w);
                     sound.set_weather(wind, precip);

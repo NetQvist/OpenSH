@@ -468,3 +468,39 @@ fn depth_called_every_ten_metres_and_on_maintain_depth() {
         [Report::CurrentDepth(42)]
     );
 }
+
+#[test]
+fn the_sound_man_pauses_while_the_player_listens() {
+    use opensh_sim::sensors::acoustic::{ContactClass, RangeClass, SoundContactView, SpeedClass};
+    let s = snap(0, player(EngineOrder::Stop, None, 20.0), 20.0, Vec::new());
+    let contact = SimEventKind::SoundContact {
+        observer: UnitId(0),
+        contact: SoundContactView {
+            target: UnitId(1),
+            bearing: 0.5,
+            class: ContactClass::Warship,
+            speed: SpeedClass::Fast,
+            closing: true,
+            range: RangeClass::Medium,
+        },
+    };
+    let mut log = EventLog::default();
+    log.set_player_listening(true);
+    log.extend(&[event(10, contact.clone())], Some(&s));
+    assert!(log.is_empty(), "{:?}", texts(&log, 4));
+    // The alarms go on.
+    log.extend(
+        &[event(
+            20,
+            SimEventKind::Pinged {
+                by: UnitId(1),
+                target: UnitId(0),
+            },
+        )],
+        Some(&s),
+    );
+    assert_eq!(log.len(), 1);
+    log.set_player_listening(false);
+    log.extend(&[event(30, contact)], Some(&s));
+    assert_eq!(log.len(), 2);
+}

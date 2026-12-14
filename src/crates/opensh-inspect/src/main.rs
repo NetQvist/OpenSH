@@ -53,6 +53,9 @@ enum Command {
         /// With `--full`: also print each controller's decoded property tree.
         #[arg(long)]
         values: bool,
+        /// With `--values`: print every key of a track, not only the first and last.
+        #[arg(long)]
+        keys: bool,
     },
     /// Show a TGA header and check that it decodes.
     Tga {
@@ -105,7 +108,12 @@ fn main() -> Result<()> {
         Command::Files { ext, dir } => files(&vfs, ext.as_deref(), dir.as_deref()),
         Command::Ini { path } => ini(&vfs, &path),
         Command::Records { path } => records(&vfs, &path),
-        Command::Scene { path, full, values } => scene(&vfs, &path, full, values),
+        Command::Scene {
+            path,
+            full,
+            values,
+            keys,
+        } => scene(&vfs, &path, full, values, keys),
         Command::Tga { path, png } => tga_info(&vfs, &path, png.as_deref()),
         Command::Crop { .. } => unreachable!("handled before the data root"),
     }
@@ -160,7 +168,7 @@ fn records(vfs: &Vfs, path: &str) -> Result<()> {
     Ok(())
 }
 
-fn scene(vfs: &Vfs, path: &str, full: bool, values: bool) -> Result<()> {
+fn scene(vfs: &Vfs, path: &str, full: bool, values: bool, keys: bool) -> Result<()> {
     let data = vfs.read(path)?;
     let s = Scene::parse(&data)?;
     let faces: usize = s.meshes.iter().map(|m| m.faces.len()).sum();
@@ -221,7 +229,7 @@ fn scene(vfs: &Vfs, path: &str, full: bool, values: bool) -> Result<()> {
                 c.data.len()
             );
             if values {
-                print_body(c);
+                print_body(c, keys);
             }
         }
     }
@@ -231,8 +239,9 @@ fn scene(vfs: &Vfs, path: &str, full: bool, values: bool) -> Result<()> {
     Ok(())
 }
 
-/// A controller's decoded body: a property tree's values, a track's keys (first and last).
-fn print_body(c: &opensh_formats::scene::Controller) {
+/// A controller's decoded body: a property tree's values, a track's keys (first and last, or
+/// all with `all_keys`).
+fn print_body(c: &opensh_formats::scene::Controller, all_keys: bool) {
     use opensh_formats::controllers::{ControllerBody, TrackKeys};
     match opensh_formats::controllers::decode(c) {
         Ok(ControllerBody::Tree(tree)) => {
@@ -241,28 +250,26 @@ fn print_body(c: &opensh_formats::scene::Controller) {
             }
         }
         Ok(ControllerBody::Track(t)) => {
-            let ends = |n: usize, first: String, last: String| {
-                println!("      {n} keys: {first} .. {last}");
-            };
+            fn keys_of<K: std::fmt::Debug>(k: &[K], all: bool) {
+                if all {
+                    println!("      {} keys:", k.len());
+                    for key in k {
+                        println!("        {key:?}");
+                    }
+                } else {
+                    println!("      {} keys: {:?} .. {:?}", k.len(), k[0], k[k.len() - 1]);
+                }
+            }
             match &t.keys {
-                TrackKeys::Position(k) if !k.is_empty() => ends(
-                    k.len(),
-                    format!("{:?}", k[0]),
-                    format!("{:?}", k[k.len() - 1]),
-                ),
-                TrackKeys::Rotation(k) if !k.is_empty() => ends(
-                    k.len(),
-                    format!("{:?}", k[0]),
-                    format!("{:?}", k[k.len() - 1]),
-                ),
-                TrackKeys::Scalar(k) if !k.is_empty() => ends(
-                    k.len(),
-                    format!("{:?}", k[0]),
-                    format!("{:?}", k[k.len() - 1]),
-                ),
+                TrackKeys::Position(k) if !k.is_empty() => keys_of(k, all_keys),
+                TrackKeys::Rotation(k) if !k.is_empty() => keys_of(k, all_keys),
+                TrackKeys::Scalar(k) if !k.is_empty() => keys_of(k, all_keys),
                 TrackKeys::Transform(_) => println!("      transform track"),
                 _ => println!("      empty or morph track"),
             }
+        }
+        Ok(ControllerBody::AnimationObject(a)) => {
+            println!("      clip {} ({} bindings)", a.name, a.bindings.len());
         }
         Ok(_) => {}
         Err(e) => println!("      undecoded: {e}"),

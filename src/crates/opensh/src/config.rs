@@ -193,7 +193,7 @@ fn graphics_text(g: &GraphicsOptions) -> String {
     format!(
         "FullScreenMode={mode}\nAdaptiveVSync={}\nFrameCap={}\nRenderScale={}\nGamma={:.2}\n\
          AntiAliasing={}\nAnisotropy={}\nShadows={}\nBloom={}\nFieldOfView={}\nSharpen={}\n\
-         UiFilter={}\nCrispText={}\nSurfaceDetail={}\n",
+         UiFilter={}\nCrispText={}\nSurfaceDetail={}\nReflections={}\n",
         flag(g.adaptive_vsync),
         g.frame_cap,
         g.render_scale,
@@ -206,7 +206,8 @@ fn graphics_text(g: &GraphicsOptions) -> String {
         g.sharpen,
         opensh_ui::settings::ui_filter_key(g.ui_filter),
         flag(g.crisp_text),
-        flag(g.surface_detail)
+        flag(g.surface_detail),
+        opensh_ui::settings::reflections_key(g.reflections)
     )
 }
 
@@ -264,6 +265,9 @@ fn read_graphics(ini: &Ini, g: &mut GraphicsOptions) {
     }
     if let Some(b) = v.get_bool("SurfaceDetail") {
         g.surface_detail = b;
+    }
+    if let Some(r) = word("Reflections").and_then(opensh_ui::settings::reflections_from_key) {
+        g.reflections = r;
     }
     *g = g.clone().sanitized();
 }
@@ -440,11 +444,12 @@ mod tests {
         g.ui_filter = opensh_ui::settings::UiFilter::Edges;
         g.crisp_text = false;
         g.surface_detail = true;
+        g.reflections = opensh_ui::settings::Reflections::Low;
         let back = from_text(to_text(&s).as_bytes(), Settings::default());
         assert_eq!(back.video.graphics, s.video.graphics);
         let odd = from_text(
             b"[Video]\nRenderScale=900\nAnisotropy=12\nAntiAliasing=SSAA\nFieldOfView=5\n\
-              Sharpen=300\nUiFilter=pixels\n",
+              Sharpen=300\nUiFilter=pixels\nReflections=low\n",
             Settings::default(),
         );
         let g = &odd.video.graphics;
@@ -452,6 +457,7 @@ mod tests {
         assert_eq!(g.anti_aliasing, AntiAliasing::Msaa4);
         assert_eq!(g.sharpen, 100);
         assert_eq!(g.ui_filter, opensh_ui::settings::UiFilter::Pixels);
+        assert_eq!(g.reflections, opensh_ui::settings::Reflections::Low);
         assert!(g.crisp_text, "missing keys keep the defaults");
     }
 

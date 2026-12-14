@@ -69,7 +69,7 @@
   the aircraft is alive (port engines, `_L0…`, the other way); the data's drawn blur quads
   (`fake_helix…`) stay as they are, and each propeller also gets a renderer `PropDisc`
   (hub, shaft axis, radius from the node's bounds).
-- **Effects** (`effects.rs`, renderer `effects` API, `rendering/effects.md`): built every frame from
+- **Effects** (`effects.rs`, renderer `effects` API, `rendering/effects/README.md`): built every frame from
   the interpolated poses and the sim events (`EffectsTracker`, owned by the session):
   - wakes: a hull wake (bow wave, stern wake, Kelvin arms; scaled by speed and the unit's
     length and beam from the snapshot, else the model's bounds) for ships and for a boat
@@ -244,7 +244,7 @@
 - **Sun and sky** (`sky.rs`): `opensh_core::astro::sky_state` for the mission start in UTC
   (a mission file's time is its zone's local clock, `MissionInfo::julian_at`) plus
   the elapsed time at the mission origin's latitude/longitude, turned into
-  `Lighting::daylight` with the outdoor fill light (`OUTDOOR_FILL`, `rendering/lighting.md`); recomputed every 10 simulated seconds, with the night sky
+  `Lighting::daylight` with the outdoor fill light (`OUTDOOR_FILL`) and the objects' share of the sun (`object_sun`, `rendering/lighting.md`, "Fill light"); recomputed every 10 simulated seconds, with the night sky
   (`NightSky`: the moon's direction, the stars turned by the local sidereal time). Auto-exposure as the renderer
   sets it (headless frames snap, window frames adapt). The simulation computes its own
   sensor daylight from the same `sky_state` (`simulation/sensors.md`, "Daylight"): the game passes

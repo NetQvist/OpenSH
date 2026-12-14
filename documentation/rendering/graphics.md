@@ -17,6 +17,7 @@ and textures are never capped.
 | Anisotropy | 1, 2, 4, 8, 16 on the material samplers | at once (samplers and every material's bind group remade) |
 | Sharpen | 0–1, contrast-adaptive sharpening of the 3D image in the compose pass (`ui-scaling.md`) | at once |
 | Surface detail | 0–1, relief from the base texture close up (forward pass, `ui-scaling.md`) | at once |
+| Reflections (`Reflections`) | `Off`, `Low` (half size), `High`: hulls and the coast mirrored in the sea (`reflections.md`) | at once (picture made on the next frame) |
 | Interface filter (`UiFilter`), crisp text | the 2D layer's magnifying filter and font edges (`ui-scaling.md`) | at once (layer redrawn) |
 | MSAA (`RendererOptions::msaa_samples`) | 1, 2, 4, 8 where the adapter supports the HDR and depth formats | renderer creation only |
 | Shadows (`ShadowSettings`) | cascades, map size, distance | at once (`lighting.md`) |
@@ -24,7 +25,7 @@ and textures are never capped.
 | Vertical sync (`WindowSurface::set_vsync_mode`, `VSync`) | `Off`, `On` (`Fifo`), `Adaptive` (`FifoRelaxed`, else `Fifo`) | at once (surface reconfigured) |
 
 `GraphicsSettings::default()` (no FXAA, scale 1, gamma 1, anisotropy 16, no sharpening or
-surface detail, Catmull-Rom interface, soft text) draws exactly the
+surface detail, no reflections, Catmull-Rom interface, soft text) draws exactly the
 frame without the compose pass, so headless and test images are unchanged; tools and tests
 never read the user's settings. The terrain and ocean samplers keep 16× anisotropy.
 

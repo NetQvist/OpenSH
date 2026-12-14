@@ -28,6 +28,10 @@ impl GameAudio {
 
     pub(super) fn update_beds(&mut self, listening: Listening) {
         let mut want = sound_map::beds(listening, self.ambience.weather.0, self.ambience.weather.1);
+        // The sound station's own background in the headphones.
+        if let Some(h) = self.headphones.worn {
+            want.push((sound_map::HYDROPHONE_BED, h.volume.clamp(0.0, 1.0)));
+        }
         // Below a thermal layer the interior's ambience is quieter (OAE's sensor factors).
         let quiet = self.ambience.layer_quiet.clamp(0.0, 1.0) as f32;
         if listening == Listening::Interior && quiet > 0.0 {

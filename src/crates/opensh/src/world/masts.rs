@@ -95,6 +95,14 @@ fn lifts(rigs: &[MastRig], extensions: [f64; 2]) -> impl Iterator<Item = (usize,
         })
 }
 
+/// The model-space move of model node `node` by the masts at the unit's periscope shares
+/// (identity when no raised mast carries it).
+pub(super) fn lift_of(rigs: &[MastRig], extensions: [f64; 2], node: usize) -> Mat4 {
+    rigs.iter()
+        .find(|r| r.carries(node))
+        .map_or(Mat4::IDENTITY, |r| r.transform(extensions[r.scope.index()]))
+}
+
 /// Raises the instances of a unit's masts drawn from `first` on (its model's instances in
 /// order) by the unit's periscope shares; `transform` is the unit's pose.
 pub(super) fn pose_instances(

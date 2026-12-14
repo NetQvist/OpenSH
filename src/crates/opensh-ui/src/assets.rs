@@ -389,6 +389,11 @@ impl FontStore {
             .as_ref()
     }
 
+    /// The font with layout id `id` if it is loaded (`None` before [`FontStore::load`]).
+    pub fn get(&self, id: u32) -> Option<&BitmapFont> {
+        self.fonts.get(&id).and_then(Option::as_ref)
+    }
+
     /// Loads every font of the layout (`[Fonts]`) not loaded yet, the atlases decoded in
     /// parallel ([`TextureStore::load_many`]).
     pub fn load_all(&mut self, vfs: &Vfs, layout: &MenuLayout, textures: &mut TextureStore) {

@@ -1,4 +1,4 @@
-//! Headless effects screenshots (`documentation/rendering/effects.md`, "Effects"): wakes of a fast
+//! Headless effects screenshots (`documentation/rendering/effects/README.md`, "Effects"): wakes of a fast
 //! and a slow hull, a submerged hull, the bubble tracks of a steam and an electric torpedo,
 //! a water column and an explosion through their lives, funnel smoke and a burning ship,
 //! then the cost of a busy frame at 1920×1080. Writes PNGs (transient comparison images).

@@ -16,7 +16,7 @@ use opensh_campaign::save;
 use opensh_campaign::time::CampaignTime;
 use opensh_formats::ini::{Comments, Ini};
 use opensh_sim::crew::data::{BASIC_CFG, BoatLayout, CrewRules};
-use opensh_sim::crew::{Compartment, Crew};
+use opensh_sim::crew::{Compartment, Crew, Qualification};
 use opensh_testkit::{data_sets, first_set};
 use opensh_world::overview::ReliefOverview;
 
@@ -352,6 +352,82 @@ fn real_career_first_patrol_mans_bow_torpedo_room() {
             status.level,
             status.level.reload_speed()
         );
+    }
+}
+
+/// The figures' qualification badges at career start as on the four observed barracks
+/// pages (stock): sailors none, a petty officer's (when he has one) his room's where he
+/// holds it (the watchman's star on the bridge, the engine and torpedo rooms' badges); the
+/// IIA shows one star, one gear, one torpedo badge and one radio badge; the IXC's bow
+/// quarters a gunner's and a flak gunner's badge.
+#[test]
+#[ignore]
+fn real_career_start_figure_badges() {
+    let Some((rules, _, rosters)) = stock_crew_data() else {
+        return;
+    };
+    for (name, t, year, _) in observed_starts() {
+        let b = Barracks::new_crew(&rosters, &rules, t, start_tier(year));
+        let badge = |m: &opensh_campaign::barracks::Crewman| {
+            let held: Vec<Qualification> = m
+                .qualifications
+                .iter()
+                .filter_map(|q| Qualification::from_id(i64::from(*q)))
+                .collect();
+            Qualification::badge(&held, Compartment::from_id(m.compartment))
+        };
+        let mut shown: BTreeMap<i64, Vec<Qualification>> = BTreeMap::new();
+        for m in b.men.iter().filter(|m| m.group() != Group::Officer) {
+            let q = badge(m);
+            if m.group() == Group::Sailor {
+                assert_eq!(q, None, "{name}: a sailor's badge");
+                continue;
+            }
+            let Some(q) = q else { continue };
+            shown.entry(m.compartment).or_default().push(q);
+            let room = Compartment::from_id(m.compartment);
+            if matches!(
+                room,
+                Some(
+                    Compartment::Bridge
+                        | Compartment::DieselEngines
+                        | Compartment::BowTorpedo
+                        | Compartment::SternTorpedo
+                )
+            ) {
+                assert_eq!(
+                    Some(q),
+                    room.map(Compartment::qualification),
+                    "{name}: {room:?}"
+                );
+            }
+        }
+        println!("{name}: petty officers' badges by room {shown:?}");
+        let room = |c: Compartment| shown.get(&(c.id() as i64)).cloned().unwrap_or_default();
+        if name.starts_with("IIA") {
+            assert_eq!(room(Compartment::Bridge), [Qualification::Watch], "{name}");
+            assert_eq!(
+                room(Compartment::DieselEngines),
+                [Qualification::Machinist],
+                "{name}"
+            );
+            assert_eq!(
+                room(Compartment::BowTorpedo),
+                [Qualification::Torpedoman],
+                "{name}"
+            );
+            assert_eq!(
+                room(Compartment::RadioRoom),
+                [Qualification::Radio],
+                "{name}"
+            );
+        }
+        if name.starts_with("IXC") {
+            let quarters = room(Compartment::BowQuarters);
+            for q in [Qualification::Gunner, Qualification::FlakGunner] {
+                assert!(quarters.contains(&q), "{name}: bow quarters {quarters:?}");
+            }
+        }
     }
 }
 

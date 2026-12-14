@@ -70,7 +70,7 @@ impl Renderer {
     }
 
     /// Sets (or with `None` clears) the effects drawn in every following frame: wakes on
-    /// the sea, explosions, water columns, smoke and fire (`documentation/rendering/effects.md`,
+    /// the sea, explosions, water columns, smoke and fire (`documentation/rendering/effects/README.md`,
     /// "Effects"). Call it each frame with that frame's state; it copies the input into the
     /// previous frame's buffers (entries with non-finite values are dropped). Nothing accumulates between calls: the picture
     /// is a function of this input alone, so headless frames are deterministic.

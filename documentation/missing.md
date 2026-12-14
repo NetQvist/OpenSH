@@ -15,15 +15,18 @@ never from how the packs patch the original program.
   (drifting fronts, `simulation/sensors.md` "Weather"); missing: one sea (wave field) for the
   whole scene. Ships slowing in storms is not built (unobserved; no set's data has a rule).
 - **Career between patrols, partial** (`campaign/careers.md` "Between patrols"): the dockyard,
-  barracks, awards, aces, transfer and captain's log work from the data with guessed rules
-  (`open-values.md`); missing: portraits of petty officers and seamen (the data has officer faces only), the
-  wound badge (no rule), the barracks' and crew page's qualification badges on the figures,
-  the dockyard's gun pictures over the boat (`conning_barracks` guns), the barracks' awards
-  mode and the personnel pages not checked against the original's (the barracks' list mode
-  and the dockyard's U-boat tab are, against one 1939 career).
+  barracks with its awards mode, aces, transfer and captain's log work from the data with
+  guessed rules (`open-values.md`); missing: portraits of petty officers and seamen (all three
+  sets have the twelve officer faces only); not compared with the original by rendering:
+  the barracks of the other observed starts (VIIB 1939, IXC 1943, XXI; their crews, recruits
+  and figure badges follow those pages by rule, `notes/observed/crew/crew-screen.md`), the dockyard's
+  other tabs, the awards mode and the personnel files (no observations of them).
 - **Keys:** only commands OpenSH implements follow the data's table (camera zoom steps have
-  no function). The fittings' keys (aerial, hatches, flag, crew on deck) work by rules of
-  our own and the boat's model does not show them (`simulation/fittings.md`).
+  no function).
+- **Fittings:** the flag does not wave (a vertex morph) and the packs' crew on deck stand
+  still (their own waving graphs are not played); the graphs' other triggers (OAE's reports
+  raising the aerial; hits, guns, silent running and flank speed sending the deck crew
+  below) are not followed (`simulation/fittings.md`, `rendering/moving-parts.md`).
 - **Settings:** the Graphics page has no temporal AA, upscalers, motion blur or HDR output
   (`rendering/graphics.md`, "Not built"); the MSAA count changes only on restart; a custom
   frame cap is set in the file only (`FrameCap`).
@@ -44,21 +47,22 @@ never from how the packs patch the original program.
   the mod packs, `game/front-end.md`).
 
 ## OAE (on top of the shared gaps)
-- Sensor factors (`simulation/sensor-factors.md`): the moon light multiplier (the drawn
-  moonlight) and the night fog distances by moon phase (the drawn fog) are not applied.
 - Career: Far East (Monsun) relies on the data only.
-- Interface: Shift+N and Shift+M are fixed keys (not in its keyboard file); the victory
-  pennants its documentation puts on Shift+K are not built (its keyboard file binds Shift+K
-  to the flak's "update target").
+- Interface: the victory pennants do not wave (a vertex morph) and fly only on the
+  patrol's own kills (`rendering/moving-parts.md`, "Pennants").
 
 ## GWX (on top of the shared gaps)
-- The pack's officer keys (Shift/Ctrl with D, H, F, V) are read as OAE's (crew on deck,
-  hatches, flag, aerial; Likely), not confirmed by the pack's file or documentation.
-- Partial: the push of near depth charges has a guessed size.
+- Partial: the push of near depth charges has a guessed size (no number in the pack's data
+  or documents).
 - Interface and content: the pack's launcher and
   options selector (optional mods need layers added by hand); some naval-grid squares guessed.
 
 ## Done for OAE and GWX
+OAE's moon light multiplier (the drawn moonlight) and night fog distances by moon phase (the
+watch's and the drawn visibility) from its global tuning file, one source
+(`simulation/sensor-factors.md`). The packs' fixed keys in the key table (OAE Shift+M and
+Shift+N, GWX Shift+N; `game/controls.md`); GWX's officer keys from its help file, the hatches
+interior ones in both packs (`simulation/fittings.md`).
 Values from both packs' `hsie.ini` read and applied: repair ×60, collision damage, diesel
 overload, periscope blur and auto-lower, snorkel wind limits, night visibility, torpedo
 failure periods, storm reload depth. Compression caps from each pack's `Main.cfg`, fatigue

@@ -150,9 +150,26 @@ impl Renderer {
             lighting,
             fx,
         };
+        let slot = if main {
+            ReflectionSlot::Main
+        } else {
+            ReflectionSlot::Secondary
+        };
+        let reflection = if ocean {
+            self.prepare_reflection(&camera, (width, height), slot, scratch)
+        } else {
+            None
+        };
         let mut sea = self.prepare_sea_effects(&v, scratch, encoder);
         self.prepare_particles(&v, &mut sea, scratch);
-        self.write_frame_uniforms(&v, &cascades, weather_uniforms, &sea.ships, scratch);
+        self.write_frame_uniforms(
+            &v,
+            &cascades,
+            weather_uniforms,
+            &sea.ships,
+            reflection.as_ref(),
+            scratch,
+        );
         let auto_exposure = self.write_post_uniforms(frame, view, bloom_levels, lighting.exposure);
         self.upload_instances(scratch);
         self.tonemap.prepare(&self.ctx.device, out.format);
@@ -168,6 +185,7 @@ impl Renderer {
             ..Default::default()
         };
         let passes = Passes {
+            reflection: reflection.is_some().then_some(slot),
             cascades: cascades.len(),
             clear,
             sky,
@@ -273,35 +291,55 @@ impl Renderer {
         mark(encoder, 0);
         self.shadow.record(encoder, &cx, passes.cascades, stats);
         mark(encoder, 1);
+        if let Some(slot) = passes.reflection {
+            self.reflection.record(
+                encoder,
+                &cx,
+                slot,
+                &self.reflection_frame_bind_group,
+                &batches.reflection,
+                passes.terrain.then_some(&self.terrain),
+                stats,
+            );
+        }
+        mark(encoder, 2);
+        let slot = if main {
+            ReflectionSlot::Main
+        } else {
+            ReflectionSlot::Secondary
+        };
+        let reflection = self
+            .reflection
+            .ocean_bind_group(slot, passes.reflection.is_some());
         self.forward.record(
             encoder,
             &cx,
             passes.clear,
             passes.sky,
             passes.terrain.then_some(&self.terrain),
-            passes.ocean.then_some(&self.ocean),
+            passes.ocean.then_some((&self.ocean, reflection)),
             self.effects_pass.count() > 0 || self.precip.count() > 0,
             stats,
         );
-        mark(encoder, 2);
-        self.effects_pass.record(device, encoder, &cx, stats);
         mark(encoder, 3);
-        self.precip.record(device, encoder, &cx, stats);
+        self.effects_pass.record(device, encoder, &cx, stats);
         mark(encoder, 4);
+        self.precip.record(device, encoder, &cx, stats);
+        mark(encoder, 5);
         self.exposure_pass
             .record(encoder, &cx, passes.auto_exposure, stats);
-        mark(encoder, 5);
-        self.bloom_pass.record(encoder, &cx, stats);
         mark(encoder, 6);
+        self.bloom_pass.record(encoder, &cx, stats);
+        mark(encoder, 7);
         if main {
             self.ui.record(encoder, stats);
         }
-        mark(encoder, 7);
+        mark(encoder, 8);
         self.tonemap.record(encoder, &cx, out.view, out.format);
         if let Some(f) = finish {
             self.compose.record(encoder, f.view, f.format);
         }
-        mark(encoder, 8);
+        mark(encoder, 9);
         if timed {
             self.gpu_timer.resolve(encoder);
         }
@@ -320,6 +358,8 @@ pub(super) struct FrameOutput<'a> {
 /// What the passes of a frame draw, decided by the preparation.
 #[derive(Debug, Clone, Copy)]
 struct Passes {
+    /// The reflection pass runs into this view's picture.
+    reflection: Option<ReflectionSlot>,
     /// Shadow cascades to render.
     cascades: usize,
     /// Background colour (when there is no sky).
