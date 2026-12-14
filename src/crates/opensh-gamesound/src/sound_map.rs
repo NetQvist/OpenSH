@@ -820,6 +820,7 @@ mod tests {
             hazards: Default::default(),
             land: Vec::new(),
             clock_shift_s: 0,
+            sea_scale: Default::default(),
         }
     }
 

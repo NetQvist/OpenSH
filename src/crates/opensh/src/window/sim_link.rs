@@ -357,6 +357,7 @@ impl Game {
             self.scene.ships.on_events(&p.events);
             self.scene.ships.observe(&p.snapshot);
             self.scene.event_cam.on_events(&p.events, &p.snapshot);
+            self.scene.remote_cam.on_events(&p.events, &p.snapshot);
             self.scene.crews.on_events(&p.events, &p.snapshot);
             self.scene
                 .combat

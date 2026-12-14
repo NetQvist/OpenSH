@@ -1531,6 +1531,7 @@ mod tests {
             contacts: Vec::new(),
             depth_charges: Vec::new(),
             weather: None,
+            sea_scale: Default::default(),
             hazards: Default::default(),
             land: Vec::new(),
             clock_shift_s: 0,

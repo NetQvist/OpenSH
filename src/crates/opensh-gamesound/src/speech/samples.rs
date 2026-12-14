@@ -54,10 +54,22 @@ impl Report {
 
     /// Tubes, torpedoes, hazards, guns and the weather.
     fn weapon_samples(v: &mut Vec<Report>) {
-        for t in 0..6 {
-            v.push(Self::FiringTube(t));
-            v.push(Self::TubeReady(t));
+        for t in 0..7 {
+            if t < 6 {
+                v.push(Self::FiringTube(t));
+                v.push(Self::TubeReady(t));
+            }
+            for state in [TubeState::Ready, TubeState::Loading, TubeState::Empty] {
+                v.push(Self::TubeStatus { tube: t, state });
+            }
         }
+        for aft in [false, true] {
+            v.push(Self::Solution(SolutionLine::Computing { aft }));
+            v.push(Self::Solution(SolutionLine::Cannot { aft }));
+        }
+        v.push(Self::Solution(SolutionLine::Ready));
+        v.push(Self::NoDamage { watch: false });
+        v.push(Self::NoDamage { watch: true });
         v.extend([
             Self::TorpedoRunning,
             Self::TorpedoImpact,
@@ -89,6 +101,12 @@ impl Report {
                 deck: false,
                 fire: false,
             },
+            Self::GunOrder(GunOrderLine::Range {
+                deck: true,
+                step: 1,
+            }),
+            Self::GunOrder(GunOrderLine::Aim(3)),
+            Self::GunOrder(GunOrderLine::Air(0)),
             Self::ShallowWaters,
             Self::DepthUnderKeel(18),
             Self::WeatherChange { worse: false },
@@ -213,6 +231,11 @@ impl Report {
             Self::RadarSignals { stronger: true },
             Self::DeployingDecoys,
             Self::DecoysNotAvailable,
+            Self::Propulsion { recharge: false },
+            Self::Propulsion { recharge: true },
+            Self::IdentifyingTarget,
+            Self::NearestVisual(Some((45, 2400))),
+            Self::NearestVisual(None),
             Self::DepthCharges,
             Self::EnemyEngaging,
             Self::Ramming,

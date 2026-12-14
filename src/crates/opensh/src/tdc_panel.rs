@@ -87,6 +87,15 @@ pub enum AttackAction {
     SalvoPreset(u8),
     /// Add a tube to the salvo or take it out.
     ToggleSalvoTube(u8),
+    /// Salvo on if off, else off (the data's `Set_salvo_mode`, no key in any set).
+    ToggleSalvo,
+    /// The boat's next salvo preset (after the last: the first; the data's
+    /// `Select_salvo_tube_index`).
+    NextSalvoPreset,
+    /// One value of the notepad to the TDC (the data's `Set_TDC_target_range`,
+    /// `Set_TDC_angle_on_bow`, `Set_TDC_target_speed`), or the view's bearing
+    /// (`Set_TDC_bearing`).
+    SendNote(NoteField),
     /// Salvo tubes as a mask (bit n = tube n); salvo mode on (off for an empty mask).
     SalvoTubes(u16),
     /// Salvo spread (radians).
@@ -125,6 +134,10 @@ pub enum AttackAction {
     BookPage(usize),
     /// Identify the target as the open page's class (mast height to the notepad).
     Identify,
+    /// The weapons officer identifies the card's ship (the lock, else the one under the
+    /// crosshair): the manual opens on its class's page and it is identified as there
+    /// (the data's `WP_Identify_target`).
+    IdentifyTarget,
     /// Open (true) or close the selected tube's door (`Q` / `W`): the weapons officer's
     /// report (observed: "Opening tube 1!"). Only a loaded tube opens (the owner,
     /// 2026-12-13): an empty tube gets "Tube N empty, sir!", one being reloaded "Tube N
@@ -135,6 +148,19 @@ pub enum AttackAction {
     WeaponsScreen(Option<bool>),
     /// The weapons screen's torpedo card: a `[TORPEDO_TYPEn]` index, `None` closes it.
     TorpedoCard(Option<u8>),
+}
+
+/// One value of the notepad ([`AttackAction::SendNote`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteField {
+    /// The view's bearing (not the notepad's).
+    Bearing,
+    /// The range.
+    Range,
+    /// The angle on the bow.
+    AngleOnBow,
+    /// The target's speed.
+    Speed,
 }
 
 impl AttackAction {
@@ -610,6 +636,43 @@ impl AttackUi {
                     out.commands.push(tdc_cmd(TdcCommand::Salvo(true)));
                 }
             }
+            AttackAction::ToggleSalvo => {
+                let on = tdc.is_some_and(|t| t.tdc.salvo);
+                out.commands.push(tdc_cmd(TdcCommand::Salvo(!on)));
+            }
+            AttackAction::NextSalvoPreset => {
+                if let Some(t) = tdc.filter(|t| !t.salvo_presets.is_empty()) {
+                    let n = t.salvo_presets.len();
+                    let at = t
+                        .salvo_presets
+                        .iter()
+                        .position(|p| t.tdc.salvo && p.mask() == t.tdc.salvo_tubes);
+                    let next = at.map_or(0, |i| (i + 1) % n);
+                    let mask = t.salvo_presets[next].mask();
+                    if mask != 0 {
+                        out.commands.push(tdc_cmd(TdcCommand::SalvoTubes(mask)));
+                        out.commands.push(tdc_cmd(TdcCommand::Salvo(true)));
+                    }
+                }
+            }
+            AttackAction::SendNote(field) => {
+                let cmd = match field {
+                    NoteField::Bearing => Some(TdcCommand::Bearing(ctx.view_bearing)),
+                    NoteField::Range => note.range.map(TdcCommand::Range),
+                    NoteField::AngleOnBow => note.aob.map(TdcCommand::AngleOnBow),
+                    NoteField::Speed => note.speed.map(TdcCommand::TargetSpeed),
+                };
+                match (tdc, cmd) {
+                    (None, _) => out.message = Some("No TDC on this boat".into()),
+                    (_, None) => out.message = Some("Nothing in the notepad to send".into()),
+                    (Some(_), Some(c)) => {
+                        if field == NoteField::Bearing {
+                            out.commands.push(tdc_cmd(TdcCommand::OpticInput(false)));
+                        }
+                        out.commands.push(tdc_cmd(c));
+                    }
+                }
+            }
             AttackAction::ToggleSalvoTube(t) => {
                 let mask = tdc.map_or(0, |t| t.tdc.salvo_tubes) ^ (1 << t.min(15));
                 out.commands.push(tdc_cmd(TdcCommand::SalvoTubes(mask)));
@@ -686,22 +749,42 @@ impl AttackUi {
                     self.book.page = p;
                 }
             }
-            AttackAction::Identify => {
-                out.message = Some(match self.book.current() {
-                    Some(page) => {
-                        let note = &mut self.notepad;
-                        note.ship = Some(self.book.page);
-                        note.mast = Some(page.mast);
-                        format!(
-                            "Identified as {}: mast {:.1} m, draught {:.1} m",
-                            page.class, page.mast, page.draught
-                        )
-                    }
-                    None => "The recognition manual is empty".into(),
+            AttackAction::Identify => out.message = Some(self.identify()),
+            AttackAction::IdentifyTarget => {
+                let class = self
+                    .card_target(ctx)
+                    .and_then(|t| snap.units.get(t.index()))
+                    .map(|u| u.class.clone());
+                out.message = Some(match class {
+                    None => "No target to identify".into(),
+                    Some(c) => match self.book.find(&c) {
+                        Some(page) => {
+                            self.book.page = page;
+                            self.book.open = true;
+                            self.identify()
+                        }
+                        None => format!("{c}: not in the recognition manual"),
+                    },
                 });
             }
         }
         out
+    }
+
+    /// Identifies the target as the open page's class: its mast height to the notepad.
+    fn identify(&mut self) -> String {
+        match self.book.current() {
+            Some(page) => {
+                let note = &mut self.notepad;
+                note.ship = Some(self.book.page);
+                note.mast = Some(page.mast);
+                format!(
+                    "Identified as {}: mast {:.1} m, draught {:.1} m",
+                    page.class, page.mast, page.draught
+                )
+            }
+            None => "The recognition manual is empty".into(),
+        }
     }
 
     /// The masthead angle of the target as a perfect stadimeter reading: the target's true

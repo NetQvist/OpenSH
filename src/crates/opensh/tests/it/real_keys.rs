@@ -268,3 +268,148 @@ fn real_keys_zoom_and_view_commands() {
         eprintln!("gwx: {} not implemented: {rest:?}", rest.len());
     }
 }
+
+/// The set's keyed commands OpenSH still does not implement (lower case).
+fn keyed_unimplemented(vfs: &Vfs, a: &PackKeys) -> Vec<String> {
+    unimplemented(vfs, a)
+        .into_iter()
+        .filter(|(_, keys)| !keys.is_empty())
+        .map(|(n, _)| n.to_ascii_lowercase())
+        .collect()
+}
+
+#[test]
+#[ignore]
+fn real_keys_last_keyed_commands() {
+    let op = |o| Resolved::Op(o);
+    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
+        let Some((vfs, a)) = vfs(var) else {
+            continue;
+        };
+        let m = KeyMap::load(&vfs, "en", &a, None);
+        let stock = var == "OPENSH_DATA";
+        let oae = var == "OPENSH_DATA_OAE";
+        let gwx = var == "OPENSH_DATA_GWX";
+        // Every set: V focuses the event camera (the handler's V).
+        assert_eq!(
+            m.resolve(K::KeyV, false, false, false),
+            key(K::KeyV, false, false),
+            "{var}"
+        );
+        // The packs' numpad 0: back to the station before; stock has no key.
+        let back = m.resolve(K::Numpad0, false, false, false);
+        if stock {
+            assert_eq!(back, key(K::Numpad0, false, false));
+        } else {
+            assert_eq!(back, op(KeyOp::PreviousCamera), "{var}");
+        }
+        // OAE's propulsion modes, weather and nearest visual contact, the radar wheel.
+        let oae_keys = [
+            ((K::KeyE, true, false), KeyOp::Propulsion(true)),
+            ((K::KeyE, false, true), KeyOp::Propulsion(false)),
+            ((K::KeyW, false, true), KeyOp::ReportWeather),
+            ((K::KeyQ, false, true), KeyOp::NearestVisual),
+        ];
+        for ((code, shift, ctrl), o) in oae_keys {
+            let r = m.resolve(code, shift, ctrl, false);
+            assert_eq!(r == op(o), oae, "{var} {code:?}: {r:?}");
+        }
+        assert_eq!(m.wheel_bound("radar_rotate", false, false), oae, "{var}");
+        // GWX's weapons officer identifies the target on Shift+L.
+        let l = m.resolve(K::KeyL, true, false, false);
+        assert_eq!(l == op(KeyOp::IdentifyTarget), gwx, "{var}: {l:?}");
+        // What is left keyed: the console and the observation periscope's Insert /
+        // Delete (OpenSH's own there), and Space / the wheel done by OpenSH's handling.
+        let mut rest = keyed_unimplemented(&vfs, &a);
+        rest.sort();
+        eprintln!("{var}: keyed, not implemented: {rest:?}");
+        for n in &rest {
+            assert!(
+                [
+                    "console",
+                    "rise_obs_periscope",
+                    "lower_obs_periscope",
+                    "fire_gun",
+                    "cam_wheel_zoom",
+                    "sonar_rotate",
+                    "change_hydrophone_volume",
+                    // OAE's sonar man's root menu, on the keys the whole observation
+                    // periscope also has (Shift+O / Ctrl+O), which win.
+                    "sonar_operator",
+                    "sonar_operator_end",
+                    // GWX's navigator's root menu (the officers' root menus are open).
+                    "navigation_officer",
+                    "navigation_officer_end",
+                ]
+                .contains(&n.as_str()),
+                "{var}: {n} has a key but no function"
+            );
+        }
+        assert!(rest.contains(&"console".to_string()), "{var}");
+    }
+}
+
+/// The periscope station's keys of the stock key file, in every set (the owner,
+/// 2026-12-14: align them with the file, PgUp / PgDn and Insert / Delete kept).
+#[test]
+#[ignore]
+fn real_keys_periscope_station() {
+    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
+        let Some((vfs, a)) = vfs(var) else {
+            continue;
+        };
+        let m = KeyMap::load(&vfs, "en", &a, None);
+        for (code, shift, ctrl) in [
+            (K::PageUp, false, false),
+            (K::PageDown, false, false),
+            (K::PageUp, false, true),
+            (K::PageDown, false, true),
+            (K::Tab, false, false),
+            (K::KeyL, false, false),
+            (K::Enter, false, false),
+            (K::KeyQ, false, false),
+            (K::KeyW, false, false),
+            (K::KeyY, false, false),
+            (K::KeyY, true, false),
+            (K::KeyY, false, true),
+            (K::KeyN, false, false),
+            (K::KeyI, false, false),
+            (K::KeyP, false, false),
+            (K::F3, false, false),
+            (K::KeyO, false, false),
+        ] {
+            let r = m.resolve(code, shift, ctrl, false);
+            // The packs move some of them (OAE's Enter: normal time); stock has them all.
+            if var == "OPENSH_DATA" {
+                assert_eq!(r, key(code, shift, ctrl), "{code:?} s{shift} c{ctrl}");
+            } else if r != key(code, shift, ctrl) {
+                eprintln!("{var} {code:?} s{shift} c{ctrl}: {r:?}");
+            }
+        }
+        // `=` Heading_to_view, `-` View_to_heading.
+        assert_eq!(
+            m.resolve(K::Equal, false, false, false),
+            Resolved::Orders(vec![opensh::controls::Action::CourseToView]),
+            "{var}"
+        );
+        assert_eq!(
+            m.resolve(K::Minus, false, false, false),
+            Resolved::Op(KeyOp::ViewToHeading),
+            "{var}"
+        );
+        // The arrows turn the optics: plain, Shift fast, Ctrl slow.
+        for code in [K::ArrowLeft, K::ArrowRight, K::ArrowUp, K::ArrowDown] {
+            for (shift, ctrl) in [(false, false), (true, false), (false, true)] {
+                assert!(
+                    m.optic_key(code, shift, ctrl),
+                    "{var} {code:?} s{shift} c{ctrl}"
+                );
+            }
+        }
+        let held: std::collections::HashSet<K> = [K::ArrowRight].into();
+        let (plain, _) = m.optic_turn(&held, false, false);
+        let (fast, _) = m.optic_turn(&held, true, false);
+        let (slow, _) = m.optic_turn(&held, false, true);
+        assert!(slow > 0.0 && slow < plain && plain < fast, "{var}");
+    }
+}

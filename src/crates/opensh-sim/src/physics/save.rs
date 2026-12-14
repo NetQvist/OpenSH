@@ -83,6 +83,9 @@ persist_struct!(Row {
     restart_wait,
     surface_dive,
     gauge_held,
+    standard_propulsion[if_saved],
+    storm_cap[if_saved],
+    sea_scale[if_saved],
 });
 
 impl Default for PendingOrder {

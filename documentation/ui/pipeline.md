@@ -66,9 +66,11 @@ their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the
 - Sampling never reads outside the quad's crop (no bleeding between sprite cells); quad
   edges are anti-aliased by pixel coverage.
 - Bitmap fonts: the atlas glyph rectangles (clamped to the atlas) drawn like any other
-  sprite. Metrics not in the files are ours: line height = tallest glyph; advance = glyph
-  width (+1 px for proportional faces, whose atlas packs glyphs 1 px apart); space = the
-  common width of a fixed-pitch face, else 40 % of the line height. The fixed-pitch
+  sprite. Metrics not in the files: line height = tallest glyph; advance = the glyph
+  rectangle's width, no letter spacing (fitted to the original's station titles:
+  `notes/observed/ui/hud.md`, "Station title label"); space = the common width of
+  a fixed-pitch face, else the width of the digit `0` (fitted), else 40 % of the line
+  height. The fixed-pitch
   typewriter face matches the main-menu text width observed in screenshots of the original (`notes/observed/ui/front-end-menus.md`) to about 1 canvas px.
 - Not yet: MSDF fonts, procedural redraw of dials/needles (ADR 0008 preference 1 and 2).
 

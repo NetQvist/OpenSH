@@ -1,0 +1,48 @@
+# HUD: map pages, sheets and slide-out panels
+
+## Map pages, sheets and slide-out panels
+- `map_view` (after `draw`, navigation and attack map): `chart`, the screen rectangle for
+  the game's chart (the page's night-filter area above the table art), and `tools`, the
+  original's tool buttons with their drawn rectangles (`None` = slid out); clicks on them
+  come as `HudCommand::MapTool(MapTool)`, the tool resolved once from the button's layout
+  name when the page binds (`MapTool::from_layout_name`: the stock names Zoom in/out,
+  Waypoints, Ruler, Range, Marks, Angle, Eraser, Clear map, Help; a name without a tool
+  comes as `HudCommand::UnknownMapButton(name)`). The game (`MapState::set_page`) drops its
+  own toolbar, fits its chart paper, scale bar and zoom (`Maps.cfg` layout pixels) to
+  `chart`, and maps each `MapTool` to its tools (`MapState::press_tool`) (`documentation/game/maps.md`, "Maps"). The chart itself is the game's CPU
+  image (its layers cached, a drag moves the marks layer), set under the page with
+  `GameHud::set_under` (borrowed, written into the same texture while the size stays) at
+  each redraw.
+- Chart sheets and map tools (`Hud::sheet_drag_*`, `hud::instruments`): a press on a
+  `Drag=true` picture that nothing clickable lies over (the packs' chart sheets,
+  protractor and nomograph on the map pages and the periscope pages; not the weapons and
+  crew pages, which drag their own) picks it up, brings it to the front
+  (`UiState::raise`: the node's subtree drawn last and hit first, `draw::front_order`) and
+  it follows the pointer (`UiState::set_node_offset`, per node: OAE gives several sheets
+  one item id) and stays where it was let go. A tool is an invisible `Drag=true` handle
+  with `Drag=true` parts: the handle (and a part no bigger than twice its area, GWX's wood)
+  is the grip; the tool's own picture lets a press through to the map, so the map tools
+  draw over it, as OAE's layout comments say. Protractor discs (`Kompass*.tga` or a name
+  with "protractor"): a press on the outer degree ring (from 0.8 of the radius) turns the
+  disc with the pointer about its centre (`UiState::set_turn`, drawn as `DrawCmd::Rotated`
+  for a `Display=2` picture); its reading at the top index (360 − turn) shows above it
+  while turning and comes from `Hud::protractor_reading`; the transparent corners are
+  not the disc. Nomograph (`*nomograph*.tga`): a red index line runs from the knots to the
+  minutes scale; a press within 10 picture pixels of a scale's line slides the line's
+  point there (on the km scale the line turns about its speed end, so the time follows),
+  and speed, time and the distance crossed (kn × min × 1.852 / 60 km) show beside it
+  (`Hud::nomograph`). The scales are those of the picture's marks
+  (`notes/content/presentation/menu-assets.md`); the line is drawn over the page, left out
+  while another sheet lies on the nomograph.
+- Slide-out panels (`hud::slides`): groups with `HorizSlide`/`VertSlide` start pushed off
+  by that amount and slide in while the pointer is over their visible sliver or open
+  extent, at the layout's `SlidingSpeed` (px/s) when `tick` is called, at once otherwise.
+  This collapses the stock stations column and map tool strip and the mods' extra panels
+  (attack disc, big compass, rudder/depth, GWX TDC dials), so the stock buttons are free.
+
+Gaps: the slide-out reading (collapsed by default, open on hover) is from the stock
+stations column and map strip observed in screenshots of the original
+(`notes/observed/ui/hud.md`, `notes/observed/ui/stations.md`); for the mods' panels it is
+Likely (nothing else in the layout toggles them); the OAE navigation map's pull-out handles
+are not bound. The attack-map target symbol (`maptarget.tga`, a translucent 479 px plate,
+meaning Unknown) is not bound beyond visibility.

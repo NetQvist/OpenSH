@@ -49,6 +49,43 @@ pub(super) const TUBE_READY: [&str; 6] = [
     "Tube_6_ready_sir",
 ];
 
+/// The voice line of a tube's state in the tube report: the numbered lines of tubes 1–6,
+/// the data's unnumbered one beyond (the message files' `MsgOgg00`, `Message_WE.cfg`
+/// messages 2, 4 and 5).
+pub(super) fn tube_state_phrase(tube: u8, state: TubeState) -> &'static str {
+    const LOADING: [&str; 7] = [
+        "Tube_1_loading_sir",
+        "Tube_2_loading_sir",
+        "Tube_3_loading_sir",
+        "Tube_4_loading_sir",
+        "Tube_5_loading_sir",
+        "Tube_6_loading_sir",
+        "Tube_loading_sir",
+    ];
+    const EMPTY: [&str; 7] = [
+        "Tube_1_empty_sir",
+        "Tube_2_empty_sir",
+        "Tube_3_empty_sir",
+        "Tube_4_empty_sir",
+        "Tube_5_empty_sir",
+        "Tube_6_empty_sir",
+        "Tube_empty_sir",
+    ];
+    let i = usize::from(tube).min(6);
+    match state {
+        TubeState::Ready => TUBE_READY.get(i).copied().unwrap_or("Tube_ready_sir"),
+        TubeState::Loading => LOADING[i],
+        TubeState::Empty => EMPTY[i],
+    }
+}
+
+/// The officer who reports a piece of equipment by damage slot and its "damaged" voice
+/// line, which also names its group (the bow tubes' slots share one, the two diesels do
+/// not): [`equipment_phrase`] of a damaged item. `None` where the data has no line.
+pub fn equipment_group(slot: u16) -> Option<(Role, &'static str)> {
+    equipment_phrase(slot, EquipmentState::Damaged)
+}
+
 /// The officer and phrase of a system report, if the data has a phrase.
 pub(super) fn system_phrase(system: BoatSystem, destroyed: bool) -> Option<(Role, &'static str)> {
     use BoatSystem as S;

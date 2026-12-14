@@ -68,6 +68,8 @@ impl Report {
             | Self::TorpedoUnderKeel
             | Self::TorpedoCircling
             | Self::TubeReady(_)
+            | Self::TubeStatus { .. }
+            | Self::Solution(_)
             | Self::MineHit
             | Self::NetCaught
             | Self::Ramming
@@ -85,8 +87,10 @@ impl Report {
             | Self::PeriscopeStopped { .. }
             | Self::StarShell
             | Self::GunMode { .. }
+            | Self::GunOrder(_)
             | Self::Survivors
-            | Self::SmokeOnHorizon => WatchOfficer,
+            | Self::SmokeOnHorizon
+            | Self::NearestVisual(_) => WatchOfficer,
             Self::ShallowWaters
             | Self::DepthUnderKeel(_)
             | Self::UnitDestroyed(_)
@@ -105,7 +109,12 @@ impl Report {
                 return Some(system_phrase(*system, *destroyed).map_or(ChiefEngineer, |(r, _)| r));
             }
             Self::RadarContact { .. } | Self::RadarSignals { .. } => RadioMan,
-            Self::DeployingDecoys | Self::DecoysNotAvailable => ChiefEngineer,
+            Self::DeployingDecoys | Self::DecoysNotAvailable | Self::Propulsion { .. } => {
+                ChiefEngineer
+            }
+            Self::IdentifyingTarget => WeaponsOfficer,
+            Self::NoDamage { watch: false } => WeaponsOfficer,
+            Self::NoDamage { watch: true } => WatchOfficer,
             Self::Fitting { fitting, .. } | Self::FittingRefused(fitting) => match fitting {
                 opensh_sim::fittings::Fitting::Aerial => RadioMan,
                 opensh_sim::fittings::Fitting::Hatches => ChiefEngineer,
@@ -208,7 +217,10 @@ impl Report {
             | Self::TorpedoUnderKeel
             | Self::TorpedoCircling
             | Self::TubeReady(..)
+            | Self::TubeStatus { .. }
+            | Self::Solution(_)
             | Self::GunMode { .. }
+            | Self::GunOrder(_)
             | Self::DeckClearing(..)
             | Self::DeckWork(..)
             | Self::TransferNotPossible
@@ -216,6 +228,8 @@ impl Report {
             | Self::PeriscopeStopped { .. }
             | Self::DeployingDecoys
             | Self::DecoysNotAvailable
+            | Self::Propulsion { .. }
+            | Self::IdentifyingTarget
             | Self::Fitting { .. }
             | Self::FittingRefused(_) => Weapons,
             Self::Spotted { .. }
@@ -246,7 +260,8 @@ impl Report {
             | Self::ShallowWaters
             | Self::DepthUnderKeel(..)
             | Self::WeatherChange { .. }
-            | Self::WeatherSummary { .. } => Contacts,
+            | Self::WeatherSummary { .. }
+            | Self::NearestVisual(_) => Contacts,
             Self::HullDamaged
             | Self::TakingDamage
             | Self::Flooding(..)
@@ -257,6 +272,7 @@ impl Report {
             | Self::Equipment { .. }
             | Self::EquipmentRepaired(..)
             | Self::FloodingUncontrolled
+            | Self::NoDamage { .. }
             | Self::System { .. }
             | Self::CriticalDepth
             | Self::TooDeep

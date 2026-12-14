@@ -9,7 +9,8 @@
 //! what their models do in the packs' state graphs (`notes/formats/dat/unit-assembly.md`,
 //! "Fittings"): each graph starts lowered (shut) and raises its part on its order, and its
 //! other triggers raise or lower it too: depth orders, OAE's radio reports, hits,
-//! collisions, manning the guns, silent running and telegraph orders. A class's
+//! collisions, manning the guns, silent running, telegraph orders and lying in port
+//! (GWX's flag, [`set_harbour`]). A class's
 //! [`FittingRules`] are read from its model's graphs at load (`data::load_unit_class`);
 //! without graphs (stock) the packs' common ground holds: every depth order lowers the
 //! aerial, the flag and the deck crew. *Our choice* on top: the flag and the crew on deck
@@ -91,6 +92,8 @@ pub struct Fittings {
     pub waving: Option<Tick>,
     /// The tick the deck crew's last wave ended (`None`: none since they came up).
     pub wave_ended: Option<Tick>,
+    /// The boat lies in port (a home base or a foreign port; [`set_harbour`]).
+    pub in_harbour: bool,
 }
 
 impl Default for Fittings {
@@ -104,6 +107,7 @@ impl Default for Fittings {
             changed: [None; 4],
             waving: None,
             wave_ended: None,
+            in_harbour: false,
         }
     }
 }
@@ -224,12 +228,15 @@ pub enum FittingCue {
     Hit,
     /// The boat collided (`OnCollision`).
     Collision,
+    /// The boat came into port (`UboatState InHarbor`, `InHarborNeutral`: GWX's flag;
+    /// [`set_harbour`]).
+    Harbour,
 }
 
 impl FittingCue {
     /// The cue of a graph condition (`condition`, `arg`), its officer orders resolved by
     /// `officer` (an order name → the fitting it raises); `None` for conditions the
-    /// simulation has no cue for (GWX's flag on `UboatState InHarbor`).
+    /// simulation has no cue for.
     pub fn of_condition(
         condition: &str,
         arg: &str,
@@ -246,6 +253,11 @@ impl FittingCue {
                 && arg.trim().eq_ignore_ascii_case("TakingDamage"))
         {
             return Some(FittingCue::Hit);
+        }
+        if c.eq_ignore_ascii_case("UboatState")
+            && arg.trim().to_ascii_lowercase().starts_with("inharbor")
+        {
+            return Some(FittingCue::Harbour);
         }
         if !c.eq_ignore_ascii_case("Order") {
             return None;
@@ -536,6 +548,24 @@ pub fn react_to_events(state: &mut SimState, first: usize, events: &[SimEvent]) 
     }
 }
 
+/// The boat `unit` lies in port (`in_port`: docked at a home base or a foreign port, the
+/// campaign's dock) or not: coming in moves its fittings by the class's
+/// [`FittingCue::Harbour`] rules (GWX raises the flag). Only the arrival does it (*ours*:
+/// the graph holds the condition while in port; here the player may lower the flag again
+/// there); leaving changes nothing (no graph lowers on it).
+pub fn set_harbour(state: &mut SimState, unit: UnitId, in_port: bool) {
+    let Some(row) = state.fittings.rows.get_mut(unit.index()) else {
+        return;
+    };
+    if row.in_harbour == in_port {
+        return;
+    }
+    row.in_harbour = in_port;
+    if in_port {
+        react(state, unit, FittingCue::Harbour);
+    }
+}
+
 /// Takes in the flag and the crew on deck of boats that left the surface (silently: the
 /// dive is reported already).
 pub fn update(state: &mut SimState) {
@@ -559,6 +589,7 @@ impl Persist for Fittings {
         self.changed.save(s, &join(key, "changed"));
         self.waving.save(s, &join(key, "waving"));
         self.wave_ended.save(s, &join(key, "wave_ended"));
+        self.in_harbour.save(s, &join(key, "in_harbour"));
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
@@ -580,6 +611,11 @@ impl Persist for Fittings {
             if s.get(&k).is_some() || s.get(&join(&k, "0")).is_some() {
                 v.load(s, &k)?;
             }
+        }
+        // Saves without it: at sea.
+        let harbour = join(key, "in_harbour");
+        if s.get(&harbour).is_some() {
+            self.in_harbour.load(s, &harbour)?;
         }
         Ok(())
     }
@@ -613,6 +649,7 @@ mod tests {
             changed: [Some(Tick(40)), None, Some(Tick(7)), None],
             waving: Some(Tick(50)),
             wave_ended: Some(Tick(45)),
+            in_harbour: true,
         });
         let mut b = FittingsState::default();
         assert_eq!(crate::save::round_trip(&a, &mut b).unwrap(), None);
@@ -699,6 +736,27 @@ mod tests {
             r.rules.iter().filter(|x| x.cue == FittingCue::Hit).count(),
             1,
             "no repeats"
+        );
+        // GWX's flag up in port (both harbour states, one rule).
+        let flag = [(
+            FittingTarget::Fitting(Fitting::Flag),
+            GraphTriggers {
+                raise: t(&[
+                    ("Order", "Watch_officer"),
+                    ("UboatState", "InHarbor"),
+                    ("UboatState", "InHarborNeutral"),
+                ]),
+                lower: t(&[("Order", "Watch_officer_end")]),
+            },
+        )];
+        let f = FittingRules::of_triggers(&flag);
+        assert_eq!(
+            f.rules,
+            vec![FittingRule {
+                target: FittingTarget::Fitting(Fitting::Flag),
+                up: true,
+                cue: FittingCue::Harbour,
+            }]
         );
         // No graphs: the depth orders lower all but the hatches.
         let d = FittingRules::of_triggers(&[]);

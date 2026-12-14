@@ -284,10 +284,13 @@ pub struct GlyphRect {
 
 /// A bitmap font ready for layout.
 ///
-/// Metrics not stored in the file are ours (`off.md`, open questions): line height = the
-/// tallest glyph; advance = glyph width, plus 1 px letter spacing for proportional faces
-/// (their atlas packs glyphs with a 1 px gap); space = the common width of a fixed-pitch
-/// face, else 40 % of the line height.
+/// Metrics not stored in the file (`notes/formats/off.md`): line height = the tallest
+/// glyph; advance = the glyph's rectangle width, with no letter spacing (the original's
+/// station titles measure exactly their glyphs' widths, `BRIDGE` 44 px; the rectangles are
+/// cut tight to the ink, and the one face with a built-in gap carries it in its
+/// rectangles); space = the common width of a fixed-pitch face, else the width of the
+/// digit `0` (fitted: 8 px in the titles' face, as observed between words), else 40 % of
+/// the line height.
 #[derive(Debug, Clone)]
 pub struct BitmapFont {
     /// The atlas.
@@ -297,8 +300,6 @@ pub struct BitmapFont {
     pub line_height: f32,
     /// Width of a space in font pixels.
     pub space: f32,
-    /// Extra advance after each glyph.
-    pub spacing: f32,
 }
 
 impl BitmapFont {
@@ -329,17 +330,18 @@ impl BitmapFont {
             .max_by_key(|(w, n)| (**n, **w))
             .map_or((0, 0), |(w, n)| (*w, *n));
         let fixed = !table.glyphs.is_empty() && count * 10 >= table.glyphs.len() * 9;
-        let (space, spacing) = if fixed {
-            (common as f32, 0.0)
+        let space = if fixed {
+            common as f32
+        } else if let Some(zero) = table.glyphs.iter().find(|g| g.code == b'0' && g.width > 0) {
+            zero.width as f32
         } else {
-            ((line_height * 0.4).round().max(2.0), 1.0)
+            (line_height * 0.4).round().max(2.0)
         };
         BitmapFont {
             texture,
             glyphs,
             line_height,
             space,
-            spacing,
         }
     }
 
@@ -351,20 +353,14 @@ impl BitmapFont {
     /// Advance of a code in font pixels (space or unknown codes advance by `space`).
     pub fn advance(&self, code: u8) -> f32 {
         match self.glyph(code) {
-            Some(g) => g.w + self.spacing,
+            Some(g) => g.w,
             None => self.space,
         }
     }
 
     /// Width of one line of cp1252 codes in font pixels.
     pub fn line_width(&self, codes: &[u8]) -> f32 {
-        let w: f32 = codes.iter().map(|&c| self.advance(c)).sum();
-        // No spacing after the last glyph.
-        if codes.last().is_some_and(|&c| self.glyph(c).is_some()) {
-            w - self.spacing
-        } else {
-            w
-        }
+        codes.iter().map(|&c| self.advance(c)).sum()
     }
 }
 
@@ -516,13 +512,21 @@ mod tests {
             g(b'0', 60, 6, 10),
         ]);
         assert_eq!(f.line_height, 10.0);
-        assert_eq!(f.space, 4.0);
-        assert_eq!(f.advance(b'A'), 8.0);
-        assert_eq!(f.line_width(b"Ai"), 11.0);
-        assert_eq!(f.line_width(b"A "), 12.0);
+        // The space is as wide as the digit 0 (its rectangle, not the clamped one).
+        assert_eq!(f.space, 6.0);
+        // No letter spacing: the advance is the rectangle's width.
+        assert_eq!(f.advance(b'A'), 7.0);
+        assert_eq!(f.line_width(b"Ai"), 10.0);
+        assert_eq!(f.line_width(b"A "), 13.0);
         // Clamped to the atlas: x 60 + 6 > 64.
         assert_eq!(f.glyph(b'0').unwrap().w, 4.0);
         assert_eq!(f.glyph(b'z'), None);
+        let f = font(vec![
+            g(b'A', 0, 7, 10),
+            g(b'i', 8, 3, 8),
+            g(b'B', 12, 6, 10),
+        ]);
+        assert_eq!(f.space, 4.0);
     }
 
     #[test]
@@ -533,7 +537,6 @@ mod tests {
                 .collect(),
         );
         assert_eq!(f.space, 3.0);
-        assert_eq!(f.spacing, 0.0);
         assert_eq!(f.line_width(b"AB C"), 12.0);
     }
 

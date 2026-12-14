@@ -377,7 +377,7 @@ fn burn_fuel(state: &mut SimState, id: UnitId, p: &Plant) {
         throttle * p.diesel.max_speed
     };
     let mut rate = fuel::burn_rate(&p.range, p.diesel.max_speed, v);
-    if state.physics.battery(id) < 1.0 {
+    if state.physics.battery(id) < 1.0 && state.physics.charging(id) {
         rate += fuel::charge_rate(&p.range);
     }
     let row = state.supplies.row_mut(id);

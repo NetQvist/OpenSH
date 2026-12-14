@@ -31,6 +31,15 @@ screen (19:25:28), which has no bottom strip. It has four parts:
   original stock game, `navmap/z3_start_125km.png`, measured 2026-12-14) "NAVIGATION MAP"
   sits in a box from x 46 to about 170 (124 px; the menu layout's box item is 200 px wide),
   the text from about 49 to 167, so about 3 px in on each side.
+- **Text metrics of the title** (observed by an agent playing the original stock game:
+  twelve 1024×768 `stations/` shots of 2026-12-13 and the navigation map shot above,
+  measured 2026-12-14 against the glyph rectangles of the layout's font 13, the 18-px
+  condensed face): the text's ink is exactly as wide as its glyph rectangles laid side by
+  side, with no letter spacing: `BRIDGE` 44 px = 44, letters touching (`ND`, `AV`); a space
+  is 6–8 px (gaps between words 9–10 px at half brightness, totals less glyphs: COMMAND
+  ROOM 7, ATTACK PERISCOPE 7, RADIO ROOM 6, DECK GUN 8, SECONDARY FLAK GUN 7.5 each,
+  NAVIGATION MAP 8 with the faint edge columns counted). The face's digit `0` is 8 px wide.
+  Confidence: Confirmed for the advance (no spacing), Likely for the space (8 px).
 - **Shown for a few seconds after each change of station**, then gone (re-checked
   2026-12-13 on the top-left corner of all 26 shots): command room 19:24:26 and :28 there,
   :31 gone; navigation map :53 there, :56 gone; attack periscope 19:25:00 there, :05 gone

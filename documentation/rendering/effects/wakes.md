@@ -128,6 +128,12 @@ has none:
   the band along a hull vanished seen from near the water (observed in the original stock
   game at 16–17 kn, the white beside the hull reads brighter than the silvery water,
   `notes/observed/presentation/wake.md`).
+  Wake foam takes 0.75 of the direct sun (`WAKE_FOAM_SUN`) and its sky light and that
+  grazing floor are 70 % made grey (`WAKE_FOAM_NEUTRAL`): the original's foam is a soft
+  neutral white, about 210–220 at its brightest in the noon sun and grey-white under a grey
+  sky, where ours was a stark 220 beside the hull at noon and blue-white (124, 130, 144)
+  under overcast; now 211 and neutral (*our fit*, `notes/observed/presentation/wake.md`,
+  "Foam colour").
 - *Calm water beside the hull* (`slick`): out to about a beam and a half past the band
   (`1 − smoothstep(w_s + 0.5 beam, w_s + 1.5 beam + 4 m, off)`, from the stem to 1.3 L,
   from 0.5 to 3 m/s) and along the trail (`min(4 × intensity, 1)`) the short ripples are

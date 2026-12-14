@@ -68,16 +68,14 @@ pub(super) fn gun_refusal(
     }
 }
 
-/// The periscope keys' order for the station's periscope `scope`: PgUp / PgDn raise / lower
-/// it a step (Ctrl: all the way; the data's `Rise_periscope`, `Rise_whole_periscope`, …),
-/// Delete stops it where it is (the data's `Stop_periscope`, which no set binds to a key:
+/// The periscope keys' order for the station's periscope `scope`: PgUp / PgDn set it going
+/// up / down at its own rate (the data's `Rise_periscope` / `Lower_periscope`, flag `R`:
+/// while held, the key's release stops it, `Input::periscope_hold`; with Ctrl the data's
+/// `Rise_whole_periscope` / `Lower_whole_periscope`: all the way, no holding), Delete
+/// stops it where it is (the data's `Stop_periscope`, which no set binds to a key:
 /// OpenSH's choice, free outside the crew screen).
-pub(super) fn periscope_key(code: KeyCode, ctrl: bool, scope: Scope) -> Option<Action> {
-    let step = if ctrl {
-        1.0
-    } else {
-        crate::controls::PERISCOPE_STEP
-    };
+pub(super) fn periscope_key(code: KeyCode, scope: Scope) -> Option<Action> {
+    let step = 1.0;
     Some(match code {
         KeyCode::PageUp => Action::Periscope { scope, step },
         KeyCode::PageDown => Action::Periscope { scope, step: -step },
@@ -180,15 +178,6 @@ impl Game {
             KeyCode::KeyB => {
                 self.view.mode = ViewMode::Bridge;
                 self.view.zoomed = true;
-            }
-            KeyCode::ArrowLeft | KeyCode::ArrowRight if self.view.optic().is_some() => {
-                let step: f64 = if self.input.shift { 10.0 } else { 1.0 };
-                let sign = if code == KeyCode::ArrowLeft {
-                    -1.0
-                } else {
-                    1.0
-                };
-                self.view.look = (self.view.look + sign * step.to_radians()).rem_euclid(TAU);
             }
             _ => return false,
         }
@@ -412,6 +401,11 @@ impl Game {
             KeyCode::F2 => self.view.mode = ViewMode::External,
             // Closes the event camera (`notes/manual/controls.md`).
             KeyCode::Slash => self.scene.event_cam.close(),
+            // The data's `Focus_on_event_cam`: its window to the whole screen and back (at
+            // the guns V is the next ammunition, taken before).
+            KeyCode::KeyV if !self.input.shift && !self.input.ctrl => {
+                self.scene.event_cam.toggle_focus();
+            }
             KeyCode::F12 => self.enter_free_camera(),
             KeyCode::F3 => self.view.mode = ViewMode::Periscope,
             KeyCode::F4 => self.view.mode = ViewMode::Bridge,
@@ -424,6 +418,16 @@ impl Game {
             KeyCode::Comma if self.view.mode == ViewMode::Free => self.view.enter_ship(),
             // "No external view": the cameras stay on the boat (`enter_free_camera`).
             KeyCode::Comma | KeyCode::Period if self.external_view_restricted() => {}
+            // In the remote camera: the previous / next of the player's weapons in flight.
+            KeyCode::Comma | KeyCode::Period if self.view.mode == ViewMode::Remote => {
+                let (time, player) = (self.link.shown_time(), self.link.player_id());
+                self.scene.remote_cam.cycle(
+                    &self.scene.combat_view,
+                    player,
+                    time,
+                    code == KeyCode::Period,
+                );
+            }
             // In the ship camera `,` steps it to the next ship (observed: it stays the ship
             // camera, on the next ship's starboard side).
             KeyCode::Comma if self.view.mode == ViewMode::Ship => {

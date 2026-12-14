@@ -283,6 +283,11 @@ impl WorldRun {
         }
         self.ai_fire(state);
         self.dock(state, campaign, t, centre);
+        // Lying in port (a home base or a foreign port): the boat's harbour cue (GWX's
+        // flag graph raises the flag on `UboatState InHarbor`).
+        if let Some(player) = state.player() {
+            opensh_sim::fittings::set_harbour(state, player, self.port.is_some());
+        }
     }
 
     /// An AI boat's report of the convoy it shadows in the bubble

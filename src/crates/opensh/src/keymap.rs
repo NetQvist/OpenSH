@@ -125,11 +125,42 @@ fn free_axis(name: &str) -> Option<(Axis, f64, bool)> {
     Some((axis, sign, fast))
 }
 
+/// The optics' turn of a command (the data's `To_left`, `To_right`, `To_up`, `To_down`
+/// and their `_fast` / `_slow` variants on the arrows, plain / Shift / Ctrl, repeat while
+/// held; *our reading*: at an optic they turn the view): yaw, pitch (signs) and the speed
+/// factor ([`OPTIC_FAST`], [`OPTIC_SLOW`]).
+fn optic_axis(name: &str) -> Option<(f64, f64, f64)> {
+    let (base, speed) = if let Some(b) = name.strip_suffix("_fast") {
+        (b, OPTIC_FAST)
+    } else if let Some(b) = name.strip_suffix("_slow") {
+        (b, OPTIC_SLOW)
+    } else {
+        (name, 1.0)
+    };
+    let (yaw, pitch) = match base {
+        "to_left" => (-1.0, 0.0),
+        "to_right" => (1.0, 0.0),
+        "to_up" => (0.0, 1.0),
+        "to_down" => (0.0, -1.0),
+        _ => return None,
+    };
+    Some((yaw, pitch, speed))
+}
+
+/// The optics' turn rate of the plain arrows (radians per second of the unmagnified field;
+/// *ours*: the data has the commands only, no rates).
+pub const OPTIC_TURN_RATE: f64 = 0.175;
+/// Shift's turn (the `_fast` commands) as a multiple of the plain one (*ours*).
+pub const OPTIC_FAST: f64 = 4.0;
+/// Ctrl's turn (the `_slow` commands) as a share of the plain one (*ours*).
+pub const OPTIC_SLOW: f64 = 0.2;
+
 /// Whether OpenSH implements a command (the remapping page lists these).
 pub fn implemented(name: &str) -> bool {
     canonical(name).is_some()
         || orders(name).is_some()
         || free_axis(name).is_some()
+        || optic_axis(name).is_some()
         || op(name).is_some()
 }
 
@@ -214,6 +245,60 @@ pub enum KeyOp {
     /// An officer's order as his menu gives it (the officer, the menu entry's layout name):
     /// the data's commands for orders the menus have (`Send_contact_report`, ...).
     Officer(opensh_ui::hud::Officer, &'static str),
+    /// The diesels on recharge (`true`) or standard propulsion (the data's
+    /// `Propulsion_recharge` / `Propulsion_standard`; OAE Shift+E / Ctrl+E).
+    Propulsion(bool),
+    /// An officer reports the weather (the data's `Report_weather`; OAE Ctrl+W).
+    ReportWeather,
+    /// The watch officer reports the nearest visual contact (the data's
+    /// `Report_nearest_visual_contact`; OAE Ctrl+Q).
+    NearestVisual,
+    /// The weapons officer identifies the target in the recognition manual (the data's
+    /// `WP_Identify_target`; GWX Shift+L).
+    IdentifyTarget,
+    /// Back to the camera or station shown before (the data's `Go_back_to_prev_cam`; the
+    /// packs' numpad 0).
+    PreviousCamera,
+    /// An officer's status report (the data's `WP_Report_tubes_status`, `WP_Report_damage`,
+    /// `WA_Report_damage`; no key in any set).
+    Status(opensh_gamesound::events::StatusReport),
+    /// The weapons officer computes a solution for the target and sends it to the TDC,
+    /// saying so (the data's `WP_Compute_solution`, string 1076; no key in any set).
+    ComputeSolution,
+    /// A gun command of the data's weapons officer section (no key in any set).
+    Gun(GunKey),
+    /// The sound station manned (`Some(true)`, the data's `Activate_hydrophone`), left
+    /// (`Some(false)`, `Deactivate_hydrophone`) or either (`None`, `Toggle_hydrophone`): the
+    /// player listening at the hydrophone (`crate::hydrophone`; no key in any set).
+    HydrophoneStation(Option<bool>),
+    /// The selected tube's outer door open or closed (the data's
+    /// `Toggle_open_close_torpedo_tube`; no key in any set).
+    SelectedTubeDoor,
+    /// The sound man's range to the locked target by a ping: estimated or precise (the
+    /// data's `Estimate_range_to_contact`, `Precise_range_to_contact`; his "Sonar" menu).
+    SonarRange(bool),
+    /// The event camera's window on the newest running torpedo, again the next older one
+    /// (the data's `Activate_event_cam`; no key in any set).
+    ActivateEventCam,
+    /// The event camera's window closed (the data's `Deactivate_event_cam`,
+    /// `Try_deactivate_event_cam`; no key in any set).
+    DeactivateEventCam,
+    /// The remote camera on the newest of the player's weapons in flight (the data's
+    /// `Remote_camera`; no key in any set; `crate::remote_cam`).
+    RemoteCamera,
+}
+
+/// The data's gun commands `Activate_deckgun`, `Activate_flakgun`, `Activate_A01gun`,
+/// `Activate_A02gun`, `Deactivate_gun`, `Gun_manual_mode` ([`KeyOp::Gun`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GunKey {
+    /// Man a gun and take its station: the deck gun (`None`) or a flak seat.
+    Activate(Option<crate::station_eye::FlakSeat>),
+    /// Send the crew of the gun shown below (at no gun: every manned gun's).
+    Deactivate,
+    /// The gun shown between the crew's own fire (fire at will) and the player's (holding
+    /// fire for his Space).
+    ManualMode,
 }
 
 /// A turn of the sound station's controls ([`KeyOp::Hydrophone`]).
@@ -240,6 +325,8 @@ const OWN_COMMANDS: [(&str, SupplyReport, K); 3] = [
 /// The game operation of a command.
 fn op(name: &str) -> Option<KeyOp> {
     use crate::sonar_watch::SonarOrder;
+    use crate::station_eye::FlakSeat;
+    use opensh_gamesound::events::StatusReport;
     use opensh_ui::hud::Officer;
     if let Some((_, r, _)) = OWN_COMMANDS.iter().find(|(n, _, _)| *n == name) {
         return Some(KeyOp::Report(*r));
@@ -279,6 +366,46 @@ fn op(name: &str) -> Option<KeyOp> {
         "wa_target_nearest_ship" => KeyOp::Officer(Officer::Watch, "Target nearest ship"),
         "wa_target_recommended" => KeyOp::Officer(Officer::Watch, "Target recommended"),
         "return_to_course" => KeyOp::ReturnToCourse,
+        // The officers' menu entries with a command of their own in the data (no key in
+        // any set; the remapping page binds them): the navigator, the gramophone, the
+        // weapons officer's solution on the map.
+        "plot_course" => KeyOp::Officer(Officer::Navigator, "Plot course"),
+        "search_pattern_1" => KeyOp::Officer(Officer::Navigator, "Pattern 1"),
+        "search_pattern_2" => KeyOp::Officer(Officer::Navigator, "Pattern 2"),
+        "search_pattern_3" => KeyOp::Officer(Officer::Navigator, "Pattern 3"),
+        "report_time_to_turn" => KeyOp::Officer(Officer::Navigator, "Time to turn"),
+        "report_time_to_course_end" => KeyOp::Officer(Officer::Navigator, "Time to course end"),
+        "report_range_to_course_end" => KeyOp::Officer(Officer::Navigator, "Range to course end"),
+        "gramophone_play" | "gramophone_toggle" => KeyOp::Officer(Officer::Radio, "Play"),
+        "gramophone_stop" => KeyOp::Officer(Officer::Radio, "Stop"),
+        "gramophone_next" => KeyOp::Officer(Officer::Radio, "Next"),
+        "gramophone_prev" => KeyOp::Officer(Officer::Radio, "Prev"),
+        "wp_solution_on_map" => KeyOp::Officer(Officer::Weapons, "Solution on map"),
+        "propulsion_recharge" => KeyOp::Propulsion(true),
+        "propulsion_standard" => KeyOp::Propulsion(false),
+        "report_weather" => KeyOp::ReportWeather,
+        "report_nearest_visual_contact" => KeyOp::NearestVisual,
+        "wp_identify_target" => KeyOp::IdentifyTarget,
+        "go_back_to_prev_cam" => KeyOp::PreviousCamera,
+        "wp_report_tubes_status" => KeyOp::Status(StatusReport::Tubes),
+        "wp_report_damage" => KeyOp::Status(StatusReport::WeaponsDamage),
+        "wa_report_damage" => KeyOp::Status(StatusReport::Damage),
+        "wp_compute_solution" => KeyOp::ComputeSolution,
+        "activate_deckgun" => KeyOp::Gun(GunKey::Activate(None)),
+        "activate_flakgun" => KeyOp::Gun(GunKey::Activate(Some(FlakSeat::Main))),
+        "activate_a01gun" => KeyOp::Gun(GunKey::Activate(Some(FlakSeat::A01))),
+        "activate_a02gun" => KeyOp::Gun(GunKey::Activate(Some(FlakSeat::A02))),
+        "deactivate_gun" => KeyOp::Gun(GunKey::Deactivate),
+        "gun_manual_mode" => KeyOp::Gun(GunKey::ManualMode),
+        "activate_hydrophone" => KeyOp::HydrophoneStation(Some(true)),
+        "deactivate_hydrophone" => KeyOp::HydrophoneStation(Some(false)),
+        "toggle_hydrophone" => KeyOp::HydrophoneStation(None),
+        "toggle_open_close_torpedo_tube" => KeyOp::SelectedTubeDoor,
+        "estimate_range_to_contact" => KeyOp::SonarRange(false),
+        "precise_range_to_contact" => KeyOp::SonarRange(true),
+        "activate_event_cam" => KeyOp::ActivateEventCam,
+        "deactivate_event_cam" | "try_deactivate_event_cam" => KeyOp::DeactivateEventCam,
+        "remote_camera" => KeyOp::RemoteCamera,
         "sonar_rotate_left" => {
             KeyOp::Hydrophone(HydrophoneTurn::Bearing(-crate::hydrophone::TURN_STEP_DEG))
         }
@@ -327,6 +454,9 @@ fn canonical(name: &str) -> Option<Chord> {
         "camera_on_prev_unit" => (K::Comma, false, false),
         "camera_on_next_unit" => (K::Period, false, false),
         "close_event_cam" => (K::Slash, false, false),
+        // The event camera's window to the whole screen and back (the packs' documents:
+        // "Maximise/minimise event camera view").
+        "focus_on_event_cam" => (K::KeyV, false, false),
         "cam_zoom_cycle" => (K::Tab, false, false),
         // Commands with no key in any set that do what a stock key does (the remapping
         // page binds them).
@@ -345,7 +475,9 @@ fn canonical(name: &str) -> Option<Chord> {
         "lower_whole_periscope" => (K::PageDown, false, true),
         "open_sel_torpedo_tube" => (K::KeyQ, false, false),
         "close_sel_torpedo_tube" => (K::KeyW, false, false),
-        "cycle_torp_tube" => (K::KeyY, false, false),
+        "cycle_torp_tube" | "select_torpedo_tube" | "select_single_tube_index" => {
+            (K::KeyY, false, false)
+        }
         "cycle_fore_torp_tube" => (K::KeyY, true, false),
         "cycle_aft_torp_tube" => (K::KeyY, false, true),
         "fire_torpedo" => (K::Enter, false, false),
@@ -385,7 +517,7 @@ fn canonical(name: &str) -> Option<Chord> {
 /// Pack commands with no handler key: the orders they give.
 fn orders(name: &str) -> Option<Vec<Action>> {
     use crate::guns_ui::GunAction as G;
-    use crate::tdc_panel::AttackAction;
+    use crate::tdc_panel::{AttackAction, NoteField};
     use opensh_sim::fittings::Fitting;
     use opensh_sim::guns::{FireMode, GunStation::Deck, GunStation::Flak};
     use opensh_sim::sensors::periscope::Scope;
@@ -399,6 +531,18 @@ fn orders(name: &str) -> Option<Vec<Action>> {
         "dguns_fire_at_will" => gun(vec![G::Target(Deck), G::Mode(Deck, FireMode::FireAtWill)]),
         "dguns_hold_fire" => gun(vec![G::Mode(Deck, FireMode::Hold)]),
         "dguns_update_target" => gun(vec![G::Target(Deck)]),
+        // The watch officer's "Watch crew" (his menu's entry): the bridge manned.
+        "watch_crew" => vec![Action::Crew(opensh_sim::crew::CrewCommand::Station(
+            opensh_sim::crew::Compartment::Bridge,
+        ))],
+        // The watch officer's "engage target": both guns on the locked contact (else the
+        // one in view), firing at will (*ours*: the data has the command only).
+        "wa_engage_target" => gun(vec![
+            G::Target(Deck),
+            G::Mode(Deck, FireMode::FireAtWill),
+            G::Target(Flak),
+            G::Mode(Flak, FireMode::FireAtWill),
+        ]),
         "aaguns_fire_at_will" => gun(vec![G::Target(Flak), G::Mode(Flak, FireMode::FireAtWill)]),
         "aaguns_hold_fire" => gun(vec![G::Mode(Flak, FireMode::Hold)]),
         "aaguns_update_target" => gun(vec![G::Target(Flak)]),
@@ -448,6 +592,8 @@ fn orders(name: &str) -> Option<Vec<Action>> {
         "radar_toggle_sweep_focus" => vec![Action::RadarFocusToggle],
         "radar_rotate_left" => vec![Action::RadarTurn(-crate::controls::RADAR_TURN_STEP)],
         "radar_rotate_right" => vec![Action::RadarTurn(crate::controls::RADAR_TURN_STEP)],
+        // OAE's wheel on the radar page (`KeyMap::wheel_bound`); given alone, one turn.
+        "radar_rotate" => vec![Action::RadarTurn(crate::controls::RADAR_TURN_STEP)],
         "sonar_ping" => vec![Action::SonarPing],
         // OpenSH's names for the packs' fitting keys, reached through the profile's
         // `[KEYS] Aliases` (OAE's file comments its officer keys "open hatches", "crew on
@@ -460,6 +606,40 @@ fn orders(name: &str) -> Option<Vec<Action>> {
         "lower_flag" => vec![Action::Fitting(Fitting::Flag, false)],
         "crew_on_deck" => vec![Action::Fitting(Fitting::CrewOnDeck, true)],
         "crew_off_deck" => vec![Action::Fitting(Fitting::CrewOnDeck, false)],
+        // The gun crews' range, aim and air-target orders (the watch officer's menus).
+        _ if crate::guns_ui::crew_order(name).is_some() => {
+            gun(crate::guns_ui::crew_order(name).into_iter().collect())
+        }
+        // The TDC and torpedo setters (no key in any set; the original's dials set them
+        // with a value, a key has none): one step as the TDC page's buttons, the pistol
+        // and salvo switched, the next salvo preset, the notepad's value to the TDC
+        // (*ours*).
+        "set_torpedo_depth" => vec![Action::Attack(AttackAction::StepDepth(1.0))],
+        "set_torpedo_speed" => vec![Action::Attack(AttackAction::NextSpeedSetting)],
+        "set_torpedo_pistol" => vec![Action::Attack(AttackAction::TogglePistol)],
+        "set_torpedo_straight_run" => vec![Action::Attack(AttackAction::StepStraightRun(100.0))],
+        "set_torpedo_leg_length" => vec![Action::Attack(AttackAction::StepLeg(100.0))],
+        "set_torpedo_2nd_gyroangle" => {
+            vec![Action::Attack(AttackAction::StepSecondGyro(
+                5f64.to_radians(),
+            ))]
+        }
+        "set_torpedo_pattern_angle" => {
+            vec![Action::Attack(AttackAction::StepPatternAngle(
+                5f64.to_radians(),
+            ))]
+        }
+        "set_spread_angle" => vec![Action::Attack(AttackAction::StepSpread(1f64.to_radians()))],
+        "set_salvo_mode" => vec![Action::Attack(AttackAction::ToggleSalvo)],
+        "select_salvo_tube_index" => vec![Action::Attack(AttackAction::NextSalvoPreset)],
+        "set_tdc_bearing" => vec![Action::Attack(AttackAction::SendNote(NoteField::Bearing))],
+        "set_tdc_target_range" => vec![Action::Attack(AttackAction::SendNote(NoteField::Range))],
+        "set_tdc_angle_on_bow" => {
+            vec![Action::Attack(AttackAction::SendNote(
+                NoteField::AngleOnBow,
+            ))]
+        }
+        "set_tdc_target_speed" => vec![Action::Attack(AttackAction::SendNote(NoteField::Speed))],
         _ => return None,
     })
 }
@@ -481,6 +661,11 @@ pub struct KeyMap {
     defaults: Vec<Command>,
     /// The same with the user's overrides.
     commands: Vec<Command>,
+    /// The optics' turning keys: yaw, pitch, speed factor, key ([`optic_axis`]).
+    optic: Vec<(f64, f64, f64, Binding)>,
+    /// Commands on the mouse wheel (the data's key code `0x05`, "M.wheel"): name (lower
+    /// case), Shift, Ctrl ([`KeyMap::wheel_bound`]).
+    wheel: Vec<(String, bool, bool)>,
 }
 
 /// The windows virtual-key code of the data's files as a key.
@@ -812,6 +997,40 @@ fn parse_commands(text: &str) -> Vec<Command> {
     out
 }
 
+/// The data file's commands on the mouse wheel (key code `0x05`, "M.wheel"): name (lower
+/// case), Shift, Ctrl.
+fn parse_wheel(text: &str) -> Vec<(String, bool, bool)> {
+    let mut out = Vec::new();
+    let mut name = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            name.clear();
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let k = k.trim().to_ascii_lowercase();
+        if k == "name" {
+            name = v
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+        } else if k.starts_with("key") && !name.is_empty() {
+            let mut parts = v.splitn(3, ',');
+            let code = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+            let flags = parts.next().unwrap_or("");
+            if code == "0x05" {
+                out.push((name.clone(), flags.contains('s'), flags.contains('c')));
+            }
+        }
+    }
+    out
+}
+
 /// The override lines of a `keys.ini` text: `(lower-case name, name as written, keys)`.
 fn parse_overrides(text: &str) -> Vec<(String, String, Vec<Binding>)> {
     text.lines()
@@ -1000,6 +1219,7 @@ impl KeyMap {
                 .map(|(_, to)| to.to_ascii_lowercase())
         };
         let mut map = Self {
+            wheel: parse_wheel(commands),
             defaults,
             commands: table
                 .iter()
@@ -1014,6 +1234,11 @@ impl KeyMap {
             if let Some((axis, sign, fast)) = free_axis(&name) {
                 map.free
                     .extend(c.keys.iter().map(|&b| (axis, sign, fast, b)));
+                continue;
+            }
+            if let Some((yaw, pitch, speed)) = optic_axis(&name) {
+                map.optic
+                    .extend(c.keys.iter().map(|&b| (yaw, pitch, speed, b)));
                 continue;
             }
             let Some(resolved) = command_resolved(&name) else {
@@ -1165,6 +1390,55 @@ impl KeyMap {
         m
     }
 
+    /// Whether a key turns the view at an optic with these modifiers (the data's `To_*`
+    /// commands; without them in the table the arrows, plain, Shift and Ctrl).
+    pub fn optic_key(&self, code: K, shift: bool, ctrl: bool) -> bool {
+        if self.optic.is_empty() {
+            return default_optic(code, shift, ctrl).is_some();
+        }
+        self.optic
+            .iter()
+            .any(|(_, _, _, b)| b.chord == chord(code, shift, ctrl) && b.mouse.is_none())
+    }
+
+    /// The optic's turn from the keys held with the modifiers held: yaw and pitch
+    /// (+ right, + up) as multiples of [`OPTIC_TURN_RATE`].
+    pub fn optic_turn(
+        &self,
+        held: &std::collections::HashSet<K>,
+        shift: bool,
+        ctrl: bool,
+    ) -> (f64, f64) {
+        let mut seen: Vec<(i8, i8)> = Vec::new();
+        let (mut yaw, mut pitch) = (0.0, 0.0);
+        let mut add = |y: f64, p: f64, speed: f64| {
+            let key = (y as i8, p as i8);
+            if !seen.contains(&key) {
+                seen.push(key);
+                yaw += y * speed;
+                pitch += p * speed;
+            }
+        };
+        if self.optic.is_empty() {
+            for &code in held {
+                if let Some((y, p, s)) = default_optic(code, shift, ctrl) {
+                    add(y, p, s);
+                }
+            }
+        } else {
+            for &(y, p, s, b) in &self.optic {
+                let on = held.contains(&b.chord.code)
+                    && b.chord.shift == shift
+                    && b.chord.ctrl == ctrl
+                    && b.mouse.is_none();
+                if on {
+                    add(y, p, s);
+                }
+            }
+        }
+        (yaw, pitch)
+    }
+
     /// The commands OpenSH implements with their keys now (overrides included).
     pub fn commands(&self) -> &[Command] {
         &self.commands
@@ -1194,6 +1468,14 @@ impl KeyMap {
         &self.defaults
     }
 
+    /// Whether the data binds command `name` (any case) to the mouse wheel with these
+    /// modifiers (OAE's `Radar_rotate`, `Sonar_rotate`, `Cam_wheel_zoom`).
+    pub fn wheel_bound(&self, name: &str, shift: bool, ctrl: bool) -> bool {
+        self.wheel
+            .iter()
+            .any(|(n, s, c)| n.eq_ignore_ascii_case(name) && *s == shift && *c == ctrl)
+    }
+
     /// Chords the table claims (for tests).
     pub fn len(&self) -> usize {
         self.bound.len() + self.mouse_bound.len()
@@ -1203,6 +1485,24 @@ impl KeyMap {
     pub fn is_empty(&self) -> bool {
         self.bound.is_empty() && self.mouse_bound.is_empty()
     }
+}
+
+/// The stock arrows' optic turn without a table (`To_*`: plain, Shift fast, Ctrl slow).
+fn default_optic(code: K, shift: bool, ctrl: bool) -> Option<(f64, f64, f64)> {
+    let (yaw, pitch) = match code {
+        K::ArrowLeft => (-1.0, 0.0),
+        K::ArrowRight => (1.0, 0.0),
+        K::ArrowUp => (0.0, 1.0),
+        K::ArrowDown => (0.0, -1.0),
+        _ => return None,
+    };
+    let speed = match (shift, ctrl) {
+        (false, false) => 1.0,
+        (true, false) => OPTIC_FAST,
+        (false, true) => OPTIC_SLOW,
+        (true, true) => return None,
+    };
+    Some((yaw, pitch, speed))
 }
 
 /// A second command on a chord: a key and orders both happen (the packs' R opens the
@@ -1397,6 +1697,72 @@ mod tests {
         assert_eq!(
             m.resolve(K::F5, true, false, false),
             Resolved::Key(chord(K::KeyD, false, false))
+        );
+    }
+
+    #[test]
+    fn the_arrows_turn_the_optics() {
+        let set = "[Cmd80]\nName=To_left\nKey0=0x25,R,\"\"\n[Cmd81]\nName=To_left_fast\nKey0=0x25,Rs,\"\"\n\
+[Cmd82]\nName=To_left_slow\nKey0=0x25,Rc,\"\"\n[Cmd86]\nName=To_up\nKey0=0x26,R,\"\"\n";
+        let m = KeyMap::build(set, None);
+        let held: std::collections::HashSet<K> = [K::ArrowLeft, K::ArrowUp].into();
+        assert_eq!(m.optic_turn(&held, false, false), (-1.0, 1.0));
+        assert_eq!(m.optic_turn(&held, true, false), (-OPTIC_FAST, 0.0));
+        assert_eq!(m.optic_turn(&held, false, true), (-OPTIC_SLOW, 0.0));
+        assert!(m.optic_key(K::ArrowLeft, false, true));
+        assert!(!m.optic_key(K::ArrowRight, false, false));
+        assert!(implemented("to_right_slow"));
+        // Without a table: the stock arrows.
+        let none = KeyMap::default();
+        let right: std::collections::HashSet<K> = [K::ArrowRight].into();
+        assert_eq!(none.optic_turn(&right, true, false), (OPTIC_FAST, 0.0));
+    }
+
+    #[test]
+    fn the_wheel_and_the_new_commands() {
+        let set = "[Cmd1]\nName=Radar_rotate\nKey0=0x05,R,\"M.wheel\"\n\
+[Cmd2]\nName=Change_hydrophone_volume\nKey0=0x05,Rs,\"shift+M.wheel\"\n\
+[Cmd3]\nName=Propulsion_recharge\nKey0=0x45,Cs,\"SHIFT+E\"\n\
+[Cmd4]\nName=Go_back_to_prev_cam\nKey0=0x60,,\"NumPad 0\"\n";
+        let m = KeyMap::build(set, None);
+        assert!(m.wheel_bound("Radar_rotate", false, false));
+        assert!(!m.wheel_bound("radar_rotate", true, false));
+        assert!(m.wheel_bound("change_hydrophone_volume", true, false));
+        assert_eq!(
+            m.resolve(K::KeyE, true, false, false),
+            Resolved::Op(KeyOp::Propulsion(true))
+        );
+        assert_eq!(
+            m.resolve(K::Numpad0, false, false, false),
+            Resolved::Op(KeyOp::PreviousCamera)
+        );
+        // Plain E stays the blow (its own command elsewhere in the file).
+        assert_eq!(
+            m.resolve(K::KeyE, false, false, false),
+            Resolved::Key(chord(K::KeyE, false, false))
+        );
+        assert_eq!(
+            command_resolved("Focus_on_event_cam"),
+            Some(Resolved::Key(chord(K::KeyV, false, false)))
+        );
+        assert!(implemented("report_nearest_visual_contact") && implemented("wp_identify_target"));
+    }
+
+    #[test]
+    fn the_event_and_remote_camera_commands_resolve() {
+        assert_eq!(
+            command_resolved("Activate_event_cam"),
+            Some(Resolved::Op(KeyOp::ActivateEventCam))
+        );
+        for c in ["Deactivate_event_cam", "Try_deactivate_event_cam"] {
+            assert_eq!(
+                command_resolved(c),
+                Some(Resolved::Op(KeyOp::DeactivateEventCam))
+            );
+        }
+        assert_eq!(
+            command_resolved("Remote_camera"),
+            Some(Resolved::Op(KeyOp::RemoteCamera))
         );
     }
 

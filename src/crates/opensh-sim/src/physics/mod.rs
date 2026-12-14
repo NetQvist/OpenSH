@@ -14,6 +14,7 @@
 pub mod dive;
 mod engine;
 pub mod handling;
+pub mod heavy_weather;
 pub mod model;
 pub mod orders;
 pub mod params;
@@ -173,6 +174,17 @@ struct Row {
     /// silent-running creep (`Tuning::silent_depth_creep`, [`orders`]: the gauge is not set
     /// to the surface); `None`: the gauge shows the ordered depth.
     gauge_held: Option<f64>,
+    /// Standard propulsion ([`Command::Propulsion`]): no diesel charges the battery. Off
+    /// (recharge mode) by default and again whenever the boat is fully submerged, so she
+    /// surfaces on recharge (the OAE documentation: the boat goes into recharge mode on
+    /// surfacing).
+    standard_propulsion: bool,
+    /// The master's speed limit in heavy weather, a share of the flank speed
+    /// ([`heavy_weather`]; AI surface ships only); `None`: none.
+    storm_cap: Option<f64>,
+    /// The wave field's height scale where the unit is (`weather::local_sea`; 1: one sea
+    /// everywhere), reviewed each simulated second with the storm cap.
+    sea_scale: f64,
 }
 
 impl Default for Row {
@@ -216,6 +228,9 @@ impl Default for Row {
             restart_wait: 0.0,
             surface_dive: false,
             gauge_held: None,
+            standard_propulsion: false,
+            storm_cap: None,
+            sea_scale: 1.0,
         }
     }
 }
@@ -406,6 +421,31 @@ impl PhysicsState {
         self.rows.get(id.index()).is_some_and(|r| r.diesels)
     }
 
+    /// The boat is on standard propulsion ([`Command::Propulsion`]; false: recharge mode).
+    pub fn standard_propulsion(&self, id: UnitId) -> bool {
+        self.rows
+            .get(id.index())
+            .is_some_and(|r| r.standard_propulsion)
+    }
+
+    /// The master's heavy-weather speed limit (share of the flank speed;
+    /// [`heavy_weather`]), if any.
+    pub fn storm_cap(&self, id: UnitId) -> Option<f64> {
+        self.rows.get(id.index()).and_then(|r| r.storm_cap)
+    }
+
+    /// The wave field's height scale where the unit is (`weather::local_sea`; 1: one sea).
+    pub fn sea_scale(&self, id: UnitId) -> f64 {
+        self.rows.get(id.index()).map_or(1.0, |r| r.sea_scale)
+    }
+
+    /// A diesel charges the battery this tick: the diesels run in recharge mode.
+    pub fn charging(&self, id: UnitId) -> bool {
+        self.rows
+            .get(id.index())
+            .is_some_and(|r| r.diesels && !r.standard_propulsion)
+    }
+
     /// The snorkel head valve is shut by the sea (seconds so far; 0 when open or not
     /// snorkelling). After [`vertical::SNORKEL_SHUT_TIME`] the diesels stop.
     pub fn snorkel_valve_shut(&self, id: UnitId) -> f64 {
@@ -451,6 +491,7 @@ impl SubmarineParams {
 /// event when the player's boat reaches an ordered depth.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     carry_out_orders(state, events);
+    heavy_weather::update(state);
     let sea = WaveSea::new(state);
     let clock = waves::SeaClock::new(&state.sea, state.tick);
     for i in 0..state.units.len() {
@@ -469,24 +510,25 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         };
         let body = &mut state.bodies[i];
         let row = &mut state.physics.rows[i];
+        let scale = row.sea_scale;
         match &class.params {
             ClassParams::Ship(p) => {
                 let hurt = Hurt {
-                    speed_factor: hurt.speed_factor * sea.speed_factor(p, body),
+                    speed_factor: hurt.speed_factor * sea.speed_factor(p, body, scale),
                     ..hurt
                 };
                 step_ship(p, row, body, hurt);
                 let mode = if hurt.sinking || hurt.flooding {
                     waves::Mode::Off
                 } else {
-                    sea.mode(body, player)
+                    sea.mode(body, player, scale)
                 };
                 row.waves.step(i as u32, state.tick, body, mode, &clock);
             }
             ClassParams::Submarine(p) => {
                 let hurt = if SubmarineParams::surfaced(body) {
                     Hurt {
-                        speed_factor: hurt.speed_factor * sea.speed_factor(&p.ship, body),
+                        speed_factor: hurt.speed_factor * sea.speed_factor(&p.ship, body, scale),
                         ..hurt
                     }
                 } else {
@@ -496,7 +538,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 let mode = if hurt.sinking {
                     waves::Mode::Off
                 } else {
-                    sea.mode_submarine(p, body, player)
+                    sea.mode_submarine(p, body, player, scale)
                 };
                 row.waves.step(i as u32, state.tick, body, mode, &clock);
                 if row.depth_pending && depth_reached(p, row, body) {
@@ -541,35 +583,47 @@ impl WaveSea {
         }
     }
 
-    /// Share of the maximum speed kept in this sea (surface hulls).
-    fn speed_factor(&self, p: &ShipParams, body: &Body) -> f64 {
-        model::wave_speed_factor(self.hs, p.hull.length, body.heading, self.direction)
+    /// Share of the maximum speed kept in this sea (surface hulls; `scale`: the field's
+    /// height scale where the hull is, `weather::local_sea`).
+    fn speed_factor(&self, p: &ShipParams, body: &Body, scale: f64) -> f64 {
+        model::wave_speed_factor(self.hs * scale, p.hull.length, body.heading, self.direction)
     }
 
     /// How the floating hull at `body` rides: it follows the drawn sea in full (the
     /// reference point's depth factor is about 1 afloat).
-    fn mode(&self, body: &Body, player: bool) -> waves::Mode {
+    fn mode(&self, body: &Body, player: bool, scale: f64) -> waves::Mode {
         let gain = self.config.depth_factor_in(body.depth(), self.peak_period);
-        self.sampled(body, player, waves::Ride::surface(gain))
+        let ride = waves::Ride {
+            scale,
+            ..waves::Ride::surface(gain)
+        };
+        self.sampled(body, player, ride)
     }
 
     /// [`WaveSea::mode`] of a boat: the surface ride by the share of its waterplane out of
     /// the water, none once dived (the owner: submerged, the boat is not affected by the
     /// waves). A dived boat shallow enough for its periscopes or tower to reach the waves
     /// ([`waves::sensing_depth`]) still has the water over it sampled, for its sensors.
-    fn mode_submarine(&self, p: &SubmarineParams, body: &Body, player: bool) -> waves::Mode {
+    fn mode_submarine(
+        &self,
+        p: &SubmarineParams,
+        body: &Body,
+        player: bool,
+        scale: f64,
+    ) -> waves::Mode {
         let depth = body.depth();
         let waterplane =
             waves::waterplane_share(depth, model::SURFACED_TOLERANCE, p.tower_height());
         if waterplane >= 1.0 {
-            return self.mode(body, player);
+            return self.mode(body, player, scale);
         }
         let gain = self.config.depth_factor_in(depth, self.peak_period) * waterplane;
         let ride = waves::Ride {
             gain,
             waterplane,
-            sense: depth <= waves::sensing_depth(p, self.hs),
+            sense: depth <= waves::sensing_depth(p, self.hs * scale),
             fine: false,
+            scale,
         };
         self.sampled(body, player, ride)
     }
@@ -588,7 +642,7 @@ impl WaveSea {
         };
         let ride = if !self.waves || !near {
             ride.idle()
-        } else if ride.gain * self.hs < waves::MIN_MOTION {
+        } else if ride.gain * ride.scale * self.hs < waves::MIN_MOTION {
             waves::Ride { gain: 0.0, ..ride }
         } else {
             ride

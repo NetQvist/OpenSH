@@ -229,3 +229,145 @@ fn real_sensors_visual_config() {
         assert!((c.ai_min_height - min_height).abs() < 1e-6, "{label}");
     }
 }
+
+/// The sensors' sea terms read the sea where each unit is (`weather::local_sea`): an
+/// escort in a gale front hears and sees worse than one in calm water, against the same
+/// target at the same range (`documentation/simulation/sensors.md`, "Weather").
+#[test]
+fn an_escort_in_a_gale_front_hears_and_sees_worse() {
+    use glam::DVec2;
+    use opensh_sim::sensors::acoustic::AcousticSet;
+    use opensh_sim::weather::local_sea::{LocalSea, unit_sea_state};
+    use opensh_sim::weather::{DynamicWeather, WeatherRules};
+    use opensh_sim::{EngineOrder, mission::Weather as Levels};
+
+    let mut state = SimState::new(11);
+    let levels = Levels {
+        wind_speed: 8.0,
+        wind_heading_deg: 90.0,
+        ..Levels::default()
+    };
+    state.set_weather(Some(DynamicWeather::new(levels, WeatherRules::patrol(5.0))));
+    let mut events = Vec::new();
+    step(&mut state, &[], &mut events);
+    // The roughest and the calmest place of the fronts within 300 km.
+    let local = LocalSea::of(&state).expect("the sea varies by position");
+    let mut spots: Vec<(f64, DVec2)> = (-30..=30)
+        .flat_map(|i| (-30..=30).map(move |j| DVec2::new(i as f64, j as f64) * 10_000.0))
+        .map(|p| (local.scale_at(p), p))
+        .collect();
+    spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (calm, rough) = (spots[0], spots[spots.len() - 1]);
+    eprintln!(
+        "sea scale calm {:.2} at {}, rough {:.2} at {}",
+        calm.0, calm.1, rough.0, rough.1
+    );
+    assert!(rough.0 > 1.25 && calm.0 < 0.8);
+    let escort = state.add_class(UnitClass {
+        name: "escort".into(),
+        model: String::new(),
+        params: ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 62.0,
+                beam: 10.0,
+                draught: 4.5,
+            },
+            mass: 1.0e6,
+            ..ShipParams::default()
+        }),
+    });
+    let merchant = state.add_class(UnitClass {
+        name: "merchant".into(),
+        model: String::new(),
+        params: ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 78.3,
+                beam: 10.6,
+                draught: 6.8,
+            },
+            mass: 2.325e6,
+            ..ShipParams::default()
+        }),
+    });
+    // At each place an escort, a merchant 6 km north (sight) and one 2 km east under way
+    // (hearing; the sea does not slow her below the storm limit).
+    let mut groups = Vec::new();
+    let mut orders = Vec::new();
+    for (_, at) in [calm, rough] {
+        let p = |dx: f64, dz: f64| DVec3::new(at.x + dx, 0.0, at.y + dz);
+        let e = state.spawn(
+            "escort",
+            UnitKind::Ship,
+            Side::Allies,
+            escort,
+            false,
+            Body {
+                position: p(0.0, 0.0),
+                ..Body::default()
+            },
+        );
+        let far = state.spawn(
+            "far",
+            UnitKind::Ship,
+            Side::Axis,
+            merchant,
+            false,
+            Body {
+                position: p(0.0, -6000.0),
+                heading: std::f64::consts::FRAC_PI_2,
+                ..Body::default()
+            },
+        );
+        let near = state.spawn(
+            "near",
+            UnitKind::Ship,
+            Side::Axis,
+            merchant,
+            false,
+            Body {
+                position: p(2000.0, 0.0),
+                speed: 5.0,
+                ..Body::default()
+            },
+        );
+        let mut set = AcousticSet::boat_hydrophone();
+        set.sensor_heights = None;
+        set.bearings = (0.0, std::f64::consts::PI);
+        state.sensors.acoustic.set_sets(e, Some(set), None);
+        orders.push(Order {
+            unit: near,
+            command: Command::Telegraph(EngineOrder::Flank),
+        });
+        groups.push((e, far, near));
+    }
+    step(&mut state, &orders, &mut events);
+    run(&mut state, 3.0, &mut events);
+    let seas: Vec<f64> = groups
+        .iter()
+        .map(|g| unit_sea_state(&state, g.0).expect("modelled sea"))
+        .collect();
+    let speeds: Vec<f64> = groups
+        .iter()
+        .map(|g| state.bodies[g.2.index()].speed)
+        .collect();
+    let see: Vec<Option<f64>> = groups
+        .iter()
+        .map(|&(e, far, _)| state.sensors.time_to_detect(e, far))
+        .collect();
+    let hear: Vec<Option<f64>> = groups
+        .iter()
+        .map(|&(e, _, near)| state.sensors.acoustic.time_to_detect(e, near))
+        .collect();
+    eprintln!("sea states {seas:?}, near speeds {speeds:?}; to see {see:?}, to hear {hear:?}");
+    assert!(seas[1] > seas[0] + 1.0, "{seas:?}");
+    assert!(
+        (speeds[0] - speeds[1]).abs() < 0.02 * speeds[0],
+        "{speeds:?}"
+    );
+    let worse = |calm: Option<f64>, rough: Option<f64>| {
+        let calm = calm.expect("the calm escort detects");
+        rough.is_none_or(|r| r > calm * 1.05)
+    };
+    assert!(worse(see[0], see[1]), "sight {see:?}");
+    assert!(worse(hear[0], hear[1]), "hearing {hear:?}");
+}

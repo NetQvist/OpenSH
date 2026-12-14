@@ -203,6 +203,13 @@ too bright in sRGB (twice in linear light) and its shaded side at about a third 
   and at least share × 0.525 × the horizon sky's radiance over the vertical ambient
   (`HORIZON_FILL`: a hull against a bright twilight or dawn horizon reads grey, not as a
   black cut-out; *our fit* to the daylight comparison, `notes/observed/presentation/daylight.md`).
+- **Overcast** (`weather::overcast_fill_scale`): under a full overcast deck with the sun high
+  (none below 15°, all from 35°) `m` is scaled by 0.5 without precipitation and by 1.5 in
+  heavy rain, between them with its intensity (`OVERCAST_FILL_SCALE`). *Our fit* to the
+  daylight comparison (`notes/observed/presentation/daylight.md`, "Sixth round"): the
+  original's dry overcast noon tower is 46–49 and hull 74–87 where ours was 65 and 92–97;
+  its rain hulls are brighter than its dry overcast ones (the rain's mist lights them), its
+  rain 2 tower 59–63 where ours was 51.
 - Not indoors (the room's light maps) and not under water (fades with the under-water weight).
 - Cost: one multiply-add per pixel and a few CPU operations per frame.
 

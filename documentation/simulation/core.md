@@ -73,11 +73,17 @@ Contacts gained and lost over the run are unchanged in every set (stock 1837/288
   1 min) compare the events of every tick and the final state; the save text and every
   event over 10 min of the convoy (and 2 min of 161 units) are identical to the build
   before the change.
-- **Visual passes on threads:** from 256 units the observers' passes run on up to 8 threads
-  (64 observers each, scoped threads started per tick); each writes only its observers'
-  rows and its own events, joined in observer order, so the results do not depend on the
-  thread count. Below 256 a thread's start costs about what it saves, and on a fully loaded
-  machine a started thread that waits for a core stalls the tick.
+- **Visual passes on the worker pool:** from 128 units the observers' passes go in blocks
+  of 16 observers to the shared worker pool (`opensh_core::parallel::for_each`: threads
+  started once; the tick's own thread takes blocks at once and the pool's threads join as
+  they wake, so no block waits for a thread to start); each block writes only its
+  observers' rows and its own events, joined in block order (observer order), so the
+  results do not depend on the thread count (`broad`, `real_broad` compare with the serial
+  pass over every pair). Before, threads were started every tick from 256 units: on a
+  loaded machine a started thread that waited for a core stalled the tick. Measured with
+  `sim_scale_n` (sensors' median per tick, µs, before → after, three alternating runs on a
+  machine shared with other builds): 161 units 352–362 → 168–316; 321 units 480 on the
+  quietest run, 3106–3777 under load → 376–613; the 321-unit tick 1173 → 1019 µs quiet.
 
 Scaling, `sim_scale_n` (local harness: copies of the convoy's ships 4 km apart, stock,
 median tick of 2000, mean µs per system; contended machine, before and after alternately):

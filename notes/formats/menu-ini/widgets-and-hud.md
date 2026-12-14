@@ -180,7 +180,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   and the in-game options' text buttons (`0xFFFFFF00`), the notepad labels below; the
   officer-menu entries with alpha 0 are hidden by the HUD anyway.
 - **Contact dialog** (`Page layout` group `Group automatic target spotting`): see
-  `documentation/ui/hud.md`, "Contact dialog"; no frame, and its full-screen `Bkgr capture`
+  `documentation/ui/hud/contact-dialog.md`, "Contact dialog"; no frame, and its full-screen `Bkgr capture`
   is transparent in all three sets (no dimming).
 - **In-game options** (`Page Ingame Options`, 0x3D): `Dialog Box` with `Game options`
   (title 3032, button `Reset default` = string 3034 "Reset default action"),

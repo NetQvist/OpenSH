@@ -1,7 +1,7 @@
 //! The sound station's notepad (`Page interior`'s `Bloc notes`, every set's layout): the
 //! contact type the player picks (`Type val`, stepped by `Next type`), the dial's bearing
 //! (`Bearing val`) and `Accept`, which plots the bearing on the map
-//! (`documentation/ui/hud.md`, "Hydrophone station"). Shown while
+//! (`documentation/ui/hud/pages.md`, "2D pages"). Shown while
 //! [`HudModel::hydrophone`] is set (the player at the hydrophone's eye point).
 
 use std::collections::HashMap;

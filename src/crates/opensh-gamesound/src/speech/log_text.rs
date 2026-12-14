@@ -110,6 +110,10 @@ impl Report {
             Self::TorpedoPremature => "Torpedo detonated prematurely, sir!".into(),
             Self::TorpedoUnderKeel => "Detonation under the keel!".into(),
             Self::TorpedoCircling => "Torpedo running in circles, sir!".into(),
+            Self::GunOrder(line) => {
+                let (sid, fallback) = line.text();
+                m.text(sid, fallback).into()
+            }
             Self::GunMode { deck, fire } => {
                 use crate::messages::id as mid;
                 let (sid, fallback) = match (deck, fire) {
@@ -125,6 +129,36 @@ impl Report {
                 "Tube %d ready, sir!",
                 &[&(u32::from(t) + 1).to_string()],
             ),
+            Self::TubeStatus { tube, state } => {
+                let (line, fallback) = match state {
+                    TubeState::Ready => (id::TUBE_READY, "Tube %d ready, sir!"),
+                    TubeState::Loading => (text::TUBE_EMPTY + 1, "Tube %d loading, sir!"),
+                    TubeState::Empty => (text::TUBE_EMPTY, "Tube %d empty, sir!"),
+                };
+                m.line(line, fallback, &[&(u32::from(tube) + 1).to_string()])
+            }
+            Self::Solution(s) => {
+                let (line, fallback) = match s {
+                    SolutionLine::Computing { aft: false } => (
+                        text::COMPUTING_SOLUTION,
+                        "Computing solution for forward tubes!",
+                    ),
+                    SolutionLine::Computing { aft: true } => (
+                        text::COMPUTING_SOLUTION + 2,
+                        "Computing solution for aft tubes!",
+                    ),
+                    SolutionLine::Ready => (text::SOLUTION_READY, "Solution ready, sir!"),
+                    SolutionLine::Cannot { aft: false } => (
+                        text::CANNOT_COMPUTE,
+                        "Cannot compute solution for forward tubes!",
+                    ),
+                    SolutionLine::Cannot { aft: true } => (
+                        text::CANNOT_COMPUTE + 1,
+                        "Cannot compute solution for aft tubes!",
+                    ),
+                };
+                m.text(line, fallback).into()
+            }
             // fallback: the data has no report for clearing the deck before a dive.
             Self::DeckClearing(s) => {
                 format!("Clear the deck! Gun crews below, diving in {s} seconds!")
@@ -161,6 +195,13 @@ impl Report {
                 refused,
             } => periscope_stopped(scope, reason, refused),
             Self::DeployingDecoys => m.text(id::DEPLOYING_DECOYS, "Deploying decoys!").into(),
+            Self::Propulsion { recharge: false } => m
+                .text(id::STANDARD_PROPULSION, "Standard propulsion!")
+                .into(),
+            Self::Propulsion { recharge: true } => m
+                .text(id::STANDARD_PROPULSION + 1, "Recharging batteries!")
+                .into(),
+            Self::IdentifyingTarget => m.text(id::IDENTIFYING_TARGET, "Identifying target!").into(),
             Self::DecoysNotAvailable => m
                 .text(id::DECOYS_NOT_AVAILABLE, "Decoys not available!")
                 .into(),
@@ -191,6 +232,14 @@ impl Report {
                 &[&d.to_string()],
             ),
             Self::Hedgehog => "Splashes close by, sir! Hedgehog!".into(),
+            Self::NearestVisual(Some((b, range))) => m.line(
+                id::NEAREST_VISUAL_CONTACT,
+                "Nearest visual contact at bearing %03.0f, range %.0f meters!",
+                &[&bearing(b), &range.to_string()],
+            ),
+            Self::NearestVisual(None) => m
+                .text(id::NEAREST_VISUAL_CONTACT + 1, "No visual contact!")
+                .into(),
             Self::WeatherChange { worse: false } => m
                 .text(text::WEATHER_IMPROVING, "The weather is improving!")
                 .into(),
@@ -305,6 +354,7 @@ impl Report {
             Self::FloodingUncontrolled => m
                 .text(id::FLOODING_UNCONTROLLED, "We cannot stop the flooding!!!")
                 .into(),
+            Self::NoDamage { .. } => m.text(text::NO_DAMAGE, "No damage to repair").into(),
             Self::HullDamaged => m.text(id::HULL_DAMAGED, "Hull damaged, sir!").into(),
             Self::TakingDamage => m
                 .text(id::TAKING_DAMAGE, "We're taking damage, sir!")

@@ -312,3 +312,51 @@ fn notepad_clock_and_selection_round_trip() {
     assert!(!pad3.clock_running());
     assert_eq!(fire3, fire);
 }
+
+#[test]
+fn the_weapons_officer_identifies_the_locked_target() {
+    use crate::recognition_ui::{RecognitionBook, ShipPage};
+    use opensh_sim::snapshot::UnitView;
+    let page = |class: &str, mast: f64| ShipPage {
+        class: class.into(),
+        merchant: true,
+        length: 100.0,
+        beam: 14.0,
+        draught: 6.0,
+        mast,
+        mast_estimated: false,
+        tonnage: 5000.0,
+        max_speed: 5.0,
+        silhouette: String::new(),
+        source: String::new(),
+    };
+    let mut snap = snapshot(Some(view()));
+    snap.units = vec![UnitView {
+        id: UnitId(0),
+        class: "NKSA".into(),
+        ..UnitView::default()
+    }];
+    snap.contacts = vec![opensh_sim::sensors::ContactView {
+        target: UnitId(0),
+        bearing: 0.0,
+        range: 2000.0,
+    }];
+    // The view looks away from it: nothing under the crosshair.
+    let ctx = AttackContext {
+        snap: &snap,
+        view_bearing: 3.0,
+        pick: TargetPick::Crosshair(Some(0.1)),
+    };
+    let mut fire = FireControl::default();
+    let mut ui = AttackUi::new(RecognitionBook::from_pages(vec![
+        page("NBB", 30.0),
+        page("NKSA", 22.0),
+    ]));
+    let none = ui.apply(AttackAction::IdentifyTarget, &ctx, &mut fire);
+    assert_eq!(none.message.as_deref(), Some("No target to identify"));
+    ui.target = Some(UnitId(0));
+    let out = ui.apply(AttackAction::IdentifyTarget, &ctx, &mut fire);
+    assert!(out.message.unwrap().contains("NKSA"));
+    assert!(ui.book.open && ui.book.page == 1);
+    assert_eq!((ui.notepad.ship, ui.notepad.mast), (Some(1), Some(22.0)));
+}

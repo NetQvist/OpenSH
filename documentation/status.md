@@ -76,7 +76,7 @@ Details live in the linked docs; this page is the overview.
 - Game wiring: interiors on F2/Shift+F2/F9, the attack plot, pattern dials and damage page in
   the HUD, the new crew reports and voice lines, star shells and hedgehogs, AI torpedo
   evasion, `--mod`/`--profile` with the data's compression limits and optics.
-- The crew aboard (`rendering/animation.md` "Crew figures", `ui/hud.md` "Crew page"): the figures react
+- The crew aboard (`rendering/animation.md` "Crew figures", `ui/hud/crew-and-damage.md`): the figures react
   to alarms, charges (submerged and surfaced), hits and misses of the boat's torpedoes and
   the player's eye on them; faces show fatigue and low morale; officers' mouths follow
   their lines, and the equipment, flooding and rough-sea reports now speak; men are dragged

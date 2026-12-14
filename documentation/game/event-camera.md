@@ -1,4 +1,4 @@
-# Game: event camera
+# Game: event and remote cameras
 
 ### Event camera (`event_cam.rs`)
 A picture-in-picture window at the bottom left following the player's torpedo, and one
@@ -37,7 +37,7 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   the view gets the outdoor world's draw list and lighting: the units, the mines, nets
   and survivors, the land sites and the land (`window/scene.rs`, `draw_unhidden`).
 - **Icons.** On the optics pages (periscopes, UZO) the layout's own `Launched torp` icons
-  show (`documentation/ui/hud.md`; on stock where the original showed the icon, OAE moves
+  show (`documentation/ui/hud/strip.md`; on stock where the original showed the icon, OAE moves
   them to canvas 285,18); the event camera's icons are drawn only on other stations. They
   are a row of the weapons screen's torpedo sprite sheet (`Gui/Layout/tmstor00.tga`,
   rows of 0.0742 of its height as the layout's torpedo items crop it): the first row (silvery,
@@ -50,10 +50,52 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   the frame's top right (GWX also a `Full screen` button, not bound). Read from the
   layout's bytes; the mods' window was not observed in the original.
 - The external view's next-unit keys (`,` `.`) skip torpedoes (observed).
-- Not done: the manual's V key (enlarge the window; the gun station uses V), the
-  `EventCamera.cfg` impact shake and blur, the trail's look under water.
+- **Focus** (the data's `Focus_on_event_cam`, V in all sets; the packs' documents:
+  "Maximise/minimise event camera view"): V puts the picture over the whole screen, without
+  the frame and its button (`EventCam::toggle_focus`, `WindowLayout::full_screen`); V again
+  gives the window back, `/` closes it; the focus ends with the window (the next launch
+  opens the small window). Nothing while the window is closed; at the gun stations V stays
+  the next ammunition. How the original's enlarged view looks is not observed (*ours*: the
+  whole screen).
+- **Commands without a key** (in every set's key table, bindable on the controls page):
+  `Activate_event_cam` opens the window on the newest torpedo still running, and while it
+  follows one steps it to the next older one, wrapping (`EventCam::activate`; *ours*: how
+  the original uses the command was not observed; the data has no command to cycle
+  events); `Deactivate_event_cam` and `Try_deactivate_event_cam` close it as `/` does.
+- Not done: the `EventCamera.cfg` impact shake and blur, the trail's look under water.
+
+### Remote camera (`remote_cam.rs`)
+The data's `Remote_camera` (every set: no key, the external cameras' page `0x34`; the
+camera library has no camera for it) read as a full-screen camera riding one of the
+player's weapons in flight (`ViewMode::Remote`, *ours*: not observed in the original).
+- **Start.** The command (bind it on the controls page) puts the camera on the newest
+  weapon in flight: a running torpedo of the player's or a round of the boat's guns. With
+  nothing in flight nothing happens. Barred by the realism setting "No external view" (a
+  camera away from the boat): the command does nothing, and the setting turning on ends it.
+- **Shots** (*ours*): behind a torpedo 9 m back and 1.2 m up, looking 14 m ahead of it,
+  kept 1 m under the local surface while it runs submerged (as the event camera); behind
+  a round 14 m back and 2 m up, looking 60 m ahead along its path (the drawn path: straight
+  over the ground, gravity bending it through both ends, `remote_cam::round_at`). Field of
+  view: the outside cameras' (the Graphics page).
+- **Ends.** A torpedo hit shows the event camera's hit shot for its 5 s; a round's fall is
+  shown for 2.5 s from 70 m behind its track and 18 m above the sea (*ours*); a dud, end of
+  run or a torpedo vanishing moves on at once. Then the newest weapon still in flight, else
+  the camera shown before the remote one.
+- **Keys.** `,` / `.` step to the previous / next weapon in flight (launch order, wrapping).
+  A station key leaves it as any camera; the HUD is the free camera's station's.
+- A view only: it reads the published snapshot, the frame's poses and the combat view.
+- Headless: `--view remote` rides the newest weapon through the run and renders its shot
+  (the orbit when nothing is in flight).
+- Tests: `remote_cam.rs` (behind a torpedo under the surface, nothing in flight, a hit
+  shown then given up, a round followed to its fall and stepping between rounds, the round's
+  path); `real_remote_cam` (`tests/it`): a fired torpedo followed to its hit on real data.
+
+### Replay camera
+Not done. The data's `Replay_camera` belongs to the `Replay` key context; the menus have
+a replay list page (`Page Replay`), a `Save Replay` entry and replay messages, but nothing
+in the data says what a replay records, and the original's replays were not observed.
 - Tests: `event_cam.rs` (open on launch, close at the end, a hit lingers, newest and
-  fallback, close button and option, others' launches ignored, the launch shot ahead of
+  fallback, close button and option, the focus, others' launches ignored, the launch shot ahead of
   the mouth looking back, shots around the torpedo under water); `real_eventcam::real_eventcam_layout` (`tests/it`): the picture's rectangle
   per set at its canvas size, on screen with the button in its top right and the frame's
   aspect at 4:3, 16:9 and an ultra-wide screen.

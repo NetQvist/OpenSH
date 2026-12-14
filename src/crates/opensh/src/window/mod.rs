@@ -12,7 +12,6 @@
 //! pointer); `frame.rs` draws a game frame, `stations.rs` switches stations,
 //! `lifecycle.rs` starts, loads and ends a mission.
 
-use std::f64::consts::TAU;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -69,6 +68,7 @@ mod hydrophone;
 mod input;
 mod keys;
 mod lifecycle;
+mod officer_keys;
 mod scene;
 mod shell;
 mod sim_link;
@@ -84,6 +84,7 @@ pub use shell::run;
 #[cfg(test)]
 use shell::{Mode, Shell, german_voice};
 use sim_link::SimLink;
+use stations::StationTrail;
 
 /// HUD refresh interval when nothing else changes it.
 const HUD_INTERVAL: Duration = Duration::from_millis(100);
@@ -149,6 +150,8 @@ struct Game {
     /// The camera mode of the last rendered frame: a change is a cut for the temporal
     /// history (`Renderer::reset_temporal`).
     last_view_mode: Option<crate::view::ViewMode>,
+    /// The station shown and the one before (`Go_back_to_prev_cam`).
+    stations: StationTrail,
     /// A career patrol's board (objectives, headquarters radio, the end of the patrol).
     board: Option<crate::campaign::career::BoardReader>,
     /// The career patrol ended (the shell then shows the report).
@@ -170,6 +173,9 @@ struct Game {
     memory: crate::memory::Periodic,
     /// The debug panel of weather and time (`--debug`, Ctrl+F9; `crate::debug_weather`).
     debug: crate::debug_weather::DebugPanel,
+    /// The last gramophone order with its number, handed to the sound every frame
+    /// (`opensh_gamesound::gramophone`).
+    gramophone: (u32, Option<opensh_gamesound::gramophone::GramophoneOrder>),
 }
 
 /// Game frame times for the exit report: the latest [`FrameStats::WINDOW`] frames.

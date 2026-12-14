@@ -76,6 +76,8 @@ pub(super) struct Scene3d {
     pub(super) sea_stats: SeaStats,
     /// The event camera following the player's torpedoes (`crate::event_cam`).
     pub(super) event_cam: crate::event_cam::EventCam,
+    /// The remote camera riding the player's weapons in flight (`crate::remote_cam`).
+    pub(super) remote_cam: crate::remote_cam::RemoteCam,
     /// The `EventCamera` video option (the realism setting can still turn it off).
     pub(super) event_cam_option: bool,
     /// The event camera's view of this frame (set before the HUD, completed with the
@@ -144,6 +146,7 @@ impl Scene3d {
             sea_upload: SeaUpload::default(),
             sea_stats: SeaStats::default(),
             event_cam: crate::event_cam::EventCam::new(true),
+            remote_cam: crate::remote_cam::RemoteCam::default(),
             event_cam_option: true,
             event_cam_view: None,
             night: false,
@@ -235,7 +238,9 @@ impl Scene3d {
         {
             s.say_crowd(&phrases);
         }
-        // The sea at the shown time: the worker's grids asked ahead, blended (`sea.rs`).
+        // The sea at the shown time: the worker's grids asked ahead, blended (`sea.rs`),
+        // scaled by position as the simulation's hulls ride it (`weather::local_sea`).
+        self.sea.set_scale(std::sync::Arc::clone(&snap.sea_scale));
         if self.sea.present(self.sea_state, at, rate)
             && let Some(g) = self.sea.latest()
         {

@@ -41,6 +41,7 @@ mod overlays;
 mod palette;
 mod places;
 mod render;
+mod reports;
 mod sites;
 mod state;
 pub mod style;
@@ -49,6 +50,8 @@ pub mod terrain;
 mod text;
 pub mod tools;
 pub mod view;
+
+pub use reports::{NavAsk, load_patterns};
 
 use std::time::Instant;
 
@@ -264,6 +267,8 @@ pub struct MapState {
     last_tick: Option<Tick>,
     time: f64,
     tdc_bearing: Option<f64>,
+    /// The navigator's search patterns (`reports::load_patterns`).
+    patterns: Vec<reports::Pattern>,
     centred_once: bool,
     /// The map was opened (or its page set) before the boat or the screen size was
     /// known: centre on the boat at the next render.

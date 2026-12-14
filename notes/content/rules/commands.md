@@ -172,6 +172,39 @@ running rig/secure, hydrophone volume, sonar ping, radar controls.
   and without Ctrl; the `_fast` commands take Shift. Only free-camera commands carry `m`/`n`
   in all three sets. Key codes `0xB0` / `0xB1` on some movement commands are not keyboard
   keys of the table above (meaning Unknown).
+- The periscope station's keys (stock file, Ctxt 1): `Rise_periscope` / `Lower_periscope`
+  PgUp / PgDn with `R` (repeat while held), `Rise_whole_periscope` /
+  `Lower_whole_periscope` Ctrl+PgUp / Ctrl+PgDn without `R`; `Stop_periscope`,
+  `Lock_target`, `Unlock_target` and `Toggle_TDC_autoupdate` have no key;
+  `Toggle_lock_target` L. The view's turns are `To_left` / `To_right` / `To_up` /
+  `To_down` on the arrows with `R`, their `_fast` on Shift and `_slow` on Ctrl; the file
+  gives no rates. Our reading (Likely): a held PgUp / PgDn moves the scope only while held.
+- **Owner decision** (the owner, 2026-12-14): keep PgUp / PgDn as the raise / lower keys and
+  Insert / Delete as OpenSH has them for now (Insert the torpedo speed, Delete stops the
+  periscope; the file's `Rise_obs_periscope` / `Lower_obs_periscope` stay unbound); align
+  the rest of the periscope station with the stock file: the scope moves while PgUp / PgDn
+  is held, the arrows turn and tilt the view at normal, Shift fast and Ctrl slow speed at
+  both scopes, `Unlock_target` and `Toggle_TDC_autoupdate` bindable.
+
+## Event, remote and replay cameras
+Read 2026-12-14 from the bytes of every set's `Commands_en.cfg`, `data/Library/Cameras.dat`
+(its `_Dummy_Cam_*` node names), `data/Menu/menu_1024_768.ini` and `en_menu.txt` (Confirmed
+for the facts, the meanings Unknown):
+- Event camera: `Activate_event_cam` (id 27, contexts 1 and 10, `Page=0x24000000`, the event
+  camera page), `Deactivate_event_cam` (28, contexts 1, 4, 6–10), `Close_event_cam` (29, `/`),
+  `Focus_on_event_cam` (30, V), `Try_deactivate_event_cam` (63, contexts 1, 8, 10); no key on
+  27, 28 or 63 in any set. No command cycles between events.
+- `Remote_camera` (52, context 1, `Page=0x34000000`: the external cameras' page, no title; the
+  packs add `GoBack=Command_room_free_camera`); no key in any set. `Camera_on_unit` (49) likewise
+  has no key.
+- `Replay_camera` (64) is in context 9 (`Replay`) only; `Free_camera` and `User_free_camera`
+  are in contexts 1, 2 and 9.
+- `Cameras.dat` has no node for an event, remote or replay camera in any set (its cameras:
+  the stations, rooms, free cameras, `ObjectView`, `WatchView`, `Museum`).
+- The menus have a replay list page (`Page Replay`: a list box, two buttons with strings 1971
+  and 4010, the title 1452 "REPLAY", the art `data/menu/data/replay.tga`), an empty
+  `Page gui replay`, the entry 1921 "Save Replay" and the messages 1972 "Delete replay?", 2047
+  "Overwrite replay?", 3024 / 3025 (saved / failed). Nothing says what a replay records.
 
 ## Open questions
 - Which commands are shown in the in-game help pages beyond the navigation page (only that page was

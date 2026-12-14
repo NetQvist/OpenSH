@@ -41,7 +41,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--screenshot <png\|jpg>` | headless: render the final state with the HUD (alone: at tick 0) |
 | `--dump <file>` | write the state dump to a file instead of stdout |
 | `--debrief <image>` | end the mission after the run, print its debriefing and render the debriefing page (missions with a script; "Debriefing") |
-| `--view external\|bridge\|periscope`, `--look <deg>`, `--zoom` | start camera; `--look` is relative to the bow |
+| `--view external\|bridge\|periscope\|remote`, `--look <deg>`, `--zoom` | start camera (`remote`: the remote camera on the newest of the player's weapons in flight, `game/event-camera.md`); `--look` is relative to the bow |
 | `--station <name>` | start station of the original HUD (overrides `--view`; with neither, a windowed mission with the original's HUD starts in the command room, as the original's missions do): `command-room`, `command-free` (the command room's free camera, Shift+F2, at its start; also `command-aft`), `attack-periscope`, `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`, `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`, `free-camera` |
 | `--overlay-hud` | the interim text HUD instead of the original's HUD and station pages (a debugging aid) |
 | `--yaw`, `--pitch`, `--distance`, `--focus <unit id>` | external camera |

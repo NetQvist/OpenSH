@@ -196,6 +196,57 @@ impl Game {
         self.view.enter_free(&poses, player);
     }
 
+    /// The remote camera on the newest of the player's weapons in flight (the data's
+    /// `Remote_camera`, `crate::remote_cam`): nothing with none in flight or with "No
+    /// external view" (a camera away from the boat).
+    pub(super) fn enter_remote_camera(&mut self) {
+        if self.external_view_restricted() {
+            return;
+        }
+        let time = self.link.shown_time();
+        let player = self.link.player_id();
+        let from = self.view.mode;
+        if self
+            .scene
+            .remote_cam
+            .start(&self.scene.combat_view, player, time, from)
+        {
+            self.view.mode = ViewMode::Remote;
+        }
+    }
+
+    /// The remote camera's shot for this frame into the view; back to the camera shown
+    /// before when its weapons are gone or external views are barred.
+    pub(super) fn update_remote_camera(&mut self, poses: &[opensh_sim::pose::UnitPose], time: f64) {
+        if self.view.mode != ViewMode::Remote {
+            self.view.remote_shot = None;
+            self.scene.remote_cam.stop();
+            return;
+        }
+        let shot = if self.external_view_restricted() {
+            None
+        } else {
+            let player = self.link.player_id();
+            let scene = &mut self.scene;
+            let sea = scene.sea.latest();
+            let height = |x: f64, z: f64| sea.map_or(0.0, |s| s.height(glam::DVec2::new(x, z)));
+            scene
+                .remote_cam
+                .shot(time, poses, &scene.combat_view, player, &height)
+        };
+        match shot {
+            Some(s) => self.view.remote_shot = Some(s),
+            // A torpedo not in the shown frame yet: the last shot stays.
+            None if self.scene.remote_cam.followed().is_some()
+                && !self.external_view_restricted() => {}
+            None => {
+                self.view.remote_shot = None;
+                self.scene.remote_cam.stop();
+                self.view.mode = self.scene.remote_cam.back().unwrap_or(ViewMode::External);
+            }
+        }
+    }
+
     /// The realism option "No external view" is in effect: no camera away from the boat
     /// (free camera, ship camera or orbit on another unit).
     pub(super) fn external_view_restricted(&self) -> bool {
@@ -229,9 +280,9 @@ impl Game {
         }
     }
 
-    /// Raises (`Some(true)`) or lowers the current station's periscope one step, or all
-    /// the way with Ctrl; `None` (`GameOp::TogglePeriscope`) raises it fully when it is
-    /// down, else lowers it.
+    /// Sets the current station's periscope going up (`Some(true)`) or down: all the way,
+    /// unless the key that did it is let go first (`Input::periscope_hold`); `None`
+    /// (`GameOp::TogglePeriscope`) raises it fully when it is down, else lowers it.
     pub(super) fn move_periscope(&mut self, up: Option<bool>) {
         let scope = crate::game_hud::station_scope(self.station());
         let step = match up {
@@ -241,7 +292,7 @@ impl Game {
                 } else {
                     KeyCode::PageDown
                 };
-                if let Some(action) = periscope_key(code, self.input.ctrl, scope) {
+                if let Some(action) = periscope_key(code, scope) {
                     self.order(action);
                 }
                 return;
@@ -269,9 +320,20 @@ impl Game {
     /// Stops the station's periscope where it is (Delete).
     pub(super) fn stop_periscope(&mut self) {
         let scope = crate::game_hud::station_scope(self.station());
-        if let Some(action) = periscope_key(KeyCode::Delete, self.input.ctrl, scope) {
+        if let Some(action) = periscope_key(KeyCode::Delete, scope) {
             self.order(action);
         }
+    }
+
+    /// The view is an optic's with nothing over it that takes the arrows (a map, the
+    /// recognition manual, the stadimeter, the crew screen): the held arrows turn it.
+    pub(super) fn optic_turning(&self) -> bool {
+        self.view.optic().is_some()
+            && !self.map.is_open()
+            && !self.attack.book.open
+            && self.attack.stadimeter.is_none()
+            && !self.crew.open
+            && self.scene.interiors.place().is_none()
     }
 
     /// The current station looks through an optic page (periscopes, UZO, binoculars).
@@ -280,5 +342,74 @@ impl Game {
             self.station(),
             Station::AttackPeriscope | Station::ObsPeriscope | Station::Uzo | Station::Binoculars
         )
+    }
+}
+
+/// The station shown and the one before it (the data's `Go_back_to_prev_cam`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) struct StationTrail {
+    current: Option<Station>,
+    previous: Option<Station>,
+}
+
+impl StationTrail {
+    /// The station shown this frame: a change makes the last one the previous.
+    pub(super) fn observe(&mut self, shown: Station) {
+        if self.current != Some(shown) {
+            self.previous = self.current;
+            self.current = Some(shown);
+        }
+    }
+
+    /// The station shown before the current one.
+    pub(super) fn previous(&self) -> Option<Station> {
+        self.previous
+    }
+}
+
+impl Game {
+    /// Back to the station shown before (`Go_back_to_prev_cam`, the packs' numpad 0);
+    /// again: forward to the one left (the two swap). A deck station the dived boat cannot
+    /// man stays as it is (`pick_station`).
+    pub(super) fn previous_station(&mut self) {
+        if let Some(s) = self.stations.previous() {
+            self.pick_station(s);
+        }
+    }
+
+    /// The mouse wheel on the radar page where the set puts `Radar_rotate` on it (OAE):
+    /// the beam turns [`crate::controls::RADAR_TURN_STEP`] a notch, clockwise for a turn
+    /// away (*ours*); true if taken.
+    pub(super) fn radar_wheel(&mut self, notches: f32) -> bool {
+        let (shift, ctrl) = (self.input.shift, self.input.ctrl);
+        if self.hud.radar_page.is_none()
+            || !self.input.keymap.wheel_bound("radar_rotate", shift, ctrl)
+        {
+            return false;
+        }
+        self.order(Action::RadarTurn(
+            f64::from(notches) * crate::controls::RADAR_TURN_STEP,
+        ));
+        true
+    }
+}
+
+#[cfg(test)]
+mod trail_tests {
+    use super::StationTrail;
+    use opensh_ui::hud::Station;
+
+    #[test]
+    fn the_trail_keeps_the_station_before() {
+        let mut t = StationTrail::default();
+        assert_eq!(t.previous(), None);
+        t.observe(Station::CommandRoom);
+        t.observe(Station::CommandRoom);
+        assert_eq!(t.previous(), None, "no change yet");
+        t.observe(Station::NavigationMap);
+        assert_eq!(t.previous(), Some(Station::CommandRoom));
+        // Going back swaps them.
+        t.observe(Station::CommandRoom);
+        assert_eq!(t.previous(), Some(Station::NavigationMap));
     }
 }

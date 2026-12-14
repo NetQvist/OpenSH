@@ -250,12 +250,8 @@ impl MapState {
             band(0, &mut rgb);
         } else {
             let rows = h.div_ceil(threads);
-            std::thread::scope(|scope| {
-                for (n, out) in rgb.chunks_mut(rows * w * 3).enumerate() {
-                    let band = &band;
-                    scope.spawn(move || band(n * rows, out));
-                }
-            });
+            let bands = rgb.chunks_mut(rows * w * 3);
+            opensh_core::parallel::for_each(threads, bands, |n, out| band(n * rows, out));
         }
         self.paper = Some(ScaledPaper { rect, size, rgb });
     }
@@ -346,12 +342,8 @@ pub(super) fn tint_chart(paper: Option<&[u8]>, cover: &crate::map::terrain::Cove
         return pixels;
     }
     let rows = h.div_ceil(threads);
-    std::thread::scope(|scope| {
-        for (n, out) in pixels.chunks_mut(rows * w * 4).enumerate() {
-            let band = &band;
-            scope.spawn(move || band(n * rows * w, out));
-        }
-    });
+    let bands = pixels.chunks_mut(rows * w * 4);
+    opensh_core::parallel::for_each(threads, bands, |n, out| band(n * rows * w, out));
     pixels
 }
 

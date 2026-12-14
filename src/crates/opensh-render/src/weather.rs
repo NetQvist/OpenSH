@@ -651,7 +651,9 @@ pub(crate) struct WeatherUniforms {
     /// rgb: mean radiance of the moonlit sky; w: moon illuminance above the air (for the
     /// sky pass's moonlit atmosphere).
     pub moon_sky: [f32; 4],
-    /// Celestial → world rotation columns; `stars_x.w`: star brightness (0 = off).
+    /// Celestial → world rotation columns; `stars_x.w`: star brightness (0 = off);
+    /// `stars_y.w`: how much the sky pass dims the overcast sky (1 − [`OVERCAST_SKY_SEEN`] at
+    /// full share, 0 for none).
     pub stars_x: [f32; 4],
     pub stars_y: [f32; 4],
     pub stars_z: [f32; 4],
@@ -1002,6 +1004,28 @@ const NIGHT_FILL_FLOOR: f32 = 5.6;
 /// (74–82 under 84, 97, 107 at noon; `notes/observed/presentation/daylight.md`).
 const OVERCAST_FILL_FLOOR: f32 = 2.1;
 
+/// The fill multiplier's scale under a full overcast deck with the sun high
+/// ([`overcast_shares`]): without rain, and in heavy rain (between them with the
+/// rain's intensity). *Our fit* to the daylight comparison with the original
+/// (`notes/observed/presentation/daylight.md`, "Sixth round"): its dry overcast noon tower is
+/// 46-49 and hull 74-87, ours 65 and 92-97; its rain hulls are brighter than its dry overcast
+/// ones (the rain's mist lights them), rain 2 tower 59-63 against ours 51. At a low sun
+/// (19:00 overcast, ours already darker than the original's) none.
+const OVERCAST_FILL_SCALE: (f32, f32) = (0.5, 1.5);
+
+/// Sine of the sun's height over which the overcast fits ([`OVERCAST_FILL_SCALE`],
+/// [`OVERCAST_SKY_SEEN`]) come in: none below 15°, all from 35°.
+const OVERCAST_SUN: (f32, f32) = (0.26, 0.57);
+
+/// The overcast sky as seen (the sky pass only, not its reflection or the light it passes
+/// down) under a full deck without precipitation or fog and with the sun high
+/// ([`overcast_shares`]). *Our fit* to the daylight comparison with the original
+/// (`notes/observed/presentation/daylight.md`, "Sixth round"): its dry overcast noon sky is
+/// 84, 97, 107 over a sea like ours, where ours was 130, 141, 150; with rain its share goes
+/// with the intensity (the rain's mist is the horizon there: rain 2 and the storm already
+/// matched); at a low sun (19:00 overcast, ours darker than the original's) and in fog none.
+const OVERCAST_SKY_SEEN: f32 = 0.45;
+
 /// The fill's least ambient on a vertical surface relative to the horizon sky's light
 /// (π × its radiance), per unit of [`Lighting::ambient_fill`]. *Our fit* to the daylight
 /// comparison with the original (`notes/observed/presentation/daylight.md`): a hull keeps
@@ -1048,6 +1072,28 @@ pub fn object_fill(
                 + DAWN_FILL_FLOOR * dawn_share(sun_y)
                 + OVERCAST_FILL_FLOOR * cover.clamp(0.0, 1.0)),
     )
+}
+
+/// The scale of the fill multiplier under the weather `w`'s deck with the sun at `sun_y` (sine
+/// of its height): [`OVERCAST_FILL_SCALE`], 1 under broken clouds or a low sun.
+fn overcast_fill_scale(w: &Weather, sun_y: f32) -> f32 {
+    let (dry, wet) = overcast_shares(w, sun_y);
+    let (dry_scale, wet_scale) = OVERCAST_FILL_SCALE;
+    1.0 + (dry_scale - 1.0) * dry + (wet_scale - 1.0) * wet
+}
+
+/// The shares of a full overcast deck with the sun high (sine of its height from
+/// [`OVERCAST_SUN`].0 to .1) without precipitation and with it (by its intensity).
+fn overcast_shares(w: &Weather, sun_y: f32) -> (f32, f32) {
+    let wet = if w.precipitation != PrecipitationKind::None {
+        w.precipitation_intensity.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (lo, hi) = OVERCAST_SUN;
+    let t = ((sun_y - lo) / (hi - lo)).clamp(0.0, 1.0);
+    let deck = w.cloud_cover.clamp(0.0, 1.0) * w.overcast_blend() * t * t * (3.0 - 2.0 * t);
+    (deck * (1.0 - wet), deck * wet)
 }
 
 /// The fill floor's growth just before sunrise and after sunset (per unit of
@@ -1140,7 +1186,7 @@ pub fn drawn_fog(fog: f32) -> (f32, f32) {
 /// the original (`notes/observed/presentation/daylight.md`): its overcast noon sky is
 /// 84, 97, 107 (the stock tables' weather-2 `FogColor`) over a hull of about 74–82, about
 /// 1.35 times the hull's linear brightness; ours was 3.7 times (133, 144, 153).
-const OVERCAST_DECK_RADIANCE: f32 = 0.75;
+const OVERCAST_DECK_RADIANCE: f32 = 1.2;
 
 /// The fog is drawn with its optical depth times `d / (d + R)`, `R` this share of its
 /// visibility: about clear within a few hundred metres, the shared extinction far away (the
@@ -1302,6 +1348,9 @@ fn prepare(
     // the night glow: the fill's floor through twilight and the haze's least brightness.
     let horizon = luma((horizon_clear + night_sky + moon_sky).lerp(under_deck, cover));
     l.ambient_fill = object_fill(&l, mean_t, lighting.ambient_fill, horizon, cover);
+    if let Some(w) = weather {
+        l.ambient_fill *= overcast_fill_scale(w, sun.y);
+    }
     u.night_sky[3] = horizon;
     // The sky's own gain on the twilight glow (minus 1; sky and reflections only).
     u.cloud_map2[3] = twilight_sky_gain(sun.y) - 1.0;
@@ -1317,6 +1366,8 @@ fn prepare(
             precip_height,
         ];
         u.fog2 = [spray, SPRAY_HEIGHT_M, 1.0, near.min(1.0e5)];
+        let (dry, _) = overcast_shares(w, sun.y);
+        u.stars_y[3] = (1.0 - OVERCAST_SKY_SEEN) * dry * (1.0 - fog_share(fog_shared));
         // Fog lit by the sky and ground and, multiply scattered, by the sun and moon.
         const ALBEDO: f32 = 0.95;
         let diffuse_sun = (lighting.sun_color * sun.y.max(0.0) + moon_ground * moon_up) * mean_t;
@@ -1324,7 +1375,12 @@ fn prepare(
         if let (Some(h), Background::Sky(_)) = (haze, lighting.background) {
             iso = haze_light(iso, h, luma(horizon_clear) * mean_t, fog_share(fog_shared));
         }
-        u.fog_light = iso.extend(ALBEDO * 0.5 * mean_t).to_array();
+        // The sun forward-scattered round its direction only in fog: the clear day's haze
+        // is as bright towards the sun as away from it, as the original's horizon is
+        // (`FogColor`, 166, 176, 187 both ways at 08:00 and 16:00; ours 207 into the sun;
+        // *our fit*, `notes/observed/presentation/daylight.md`, "Sixth round").
+        let forward = ALBEDO * 0.5 * mean_t * fog_share(fog_shared);
+        u.fog_light = iso.extend(forward).to_array();
         let i = w.precipitation_intensity.clamp(0.0, 1.0);
         let kind = match w.precipitation {
             PrecipitationKind::None => 0.0,

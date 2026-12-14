@@ -124,4 +124,9 @@ provided what is shown is rebuilt from the game's state when it is seen.
   step, so those systems read every event of the tick. A behaviour-identity check (mission
   hashes) must also run the unit and integration tests, which set up states a mission
   never does.
+- Per-tick and per-frame work spread over the cores goes to the shared worker pool
+  (`opensh_core::parallel`), never to threads started per call: a start costs tens of
+  microseconds, and on a loaded machine a started thread that waits for a core stalls the
+  caller (the sensors' tick, `documentation/simulation/core.md`, "Performance"). Load-time
+  work may still use `std::thread::scope`.
 - Measured costs and timing tests: `test-speed.md`.

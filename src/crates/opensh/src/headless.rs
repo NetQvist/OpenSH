@@ -85,13 +85,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     };
     let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
     if let Some(h) = args.start_hour {
-        // The clock and the simulation's daylight (its sky clock, moved as the debug
-        // panel moves it) both start at that hour.
-        let shift = (i64::from(h.min(23)) - i64::from(scenario.start_utc.3)) * 3600;
-        scenario.start_utc.3 = h.min(23);
-        if let Some(sky) = scenario.state.sensors.sky.as_mut() {
-            sky.shift_s += shift;
-        }
+        crate::session::start_at_hour(&mut scenario, h);
     }
     // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
     let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
@@ -183,6 +177,18 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
             .video
             .event_camera,
     );
+    // The remote camera (`--view remote`) rides the newest of the player's weapons through
+    // the run, so a hit is still shown when the run ends on it.
+    let mut remote_cam = crate::remote_cam::RemoteCam::default();
+    let mut ride = |snap: &Snapshot, events: &[SimEvent]| {
+        remote_cam.on_events(events, snap);
+        if view.mode == crate::view::ViewMode::Remote {
+            let player = snap.player.as_ref().map(|p| p.id);
+            let none = CombatView::default();
+            let poses = snapshot_poses(snap);
+            remote_cam.shot(snap.tick.seconds(), &poses, &none, player, &|_, _| 0.0);
+        }
+    };
     match sound.as_mut() {
         Some(sound) => {
             let (wind, precip) =
@@ -195,6 +201,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
                 }
                 sound.tick(view.snapshot_ears(snap, args.crew), snap, events, log);
                 event_cam.on_events(events, snap);
+                ride(snap, events);
             };
             session.run_observed(
                 &script,
@@ -206,6 +213,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         None if args.screenshot.is_some() => {
             let mut observe = |snap: &Snapshot, events: &[SimEvent], _: &mut EventLog| {
                 event_cam.on_events(events, snap);
+                ride(snap, events);
             };
             session.run_observed(
                 &script,
@@ -266,9 +274,13 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
                 .unwrap_or_else(|| sea::sea_state(&weather)),
             session.state.seed,
             session.state.tick.seconds(),
-        )?;
+        )?
+        .with_scale(std::sync::Arc::new(
+            opensh_sim::weather::local_sea::sea_scale_grid(&session.state),
+        ));
         tracing::info!("sea: {} m/s, grids in {:.1?}", sea.sea.wind.speed, sea.cost);
-        let image = screenshot(args, &vfs, &session, &view, &sea, &weather, &event_cam)?;
+        let cams = (&event_cam, &remote_cam);
+        let image = screenshot(args, &vfs, &session, &view, &sea, &weather, cams)?;
         save_image(out, &image)?;
         println!("wrote {}", out.display());
     }
@@ -339,7 +351,12 @@ fn available_station_args<'a>(args: &'a Args, snap: &Snapshot) -> std::borrow::C
 fn set_camera(view: &mut View, mode: crate::view::ViewMode, zoomed: bool, snap: &Snapshot) {
     if mode == crate::view::ViewMode::Free {
         // The free camera's station also shows the ship camera (`--view ship`).
-        if view.mode != mode && view.mode != crate::view::ViewMode::Ship {
+        if view.mode != mode
+            && !matches!(
+                view.mode,
+                crate::view::ViewMode::Ship | crate::view::ViewMode::Remote
+            )
+        {
             view.mode = crate::view::ViewMode::External;
             view.enter_free_here(&snapshot_poses(snap), snap.player.as_ref().map(|p| p.id));
         }
@@ -414,7 +431,7 @@ fn screenshot(
     view: &View,
     sea: &sea::SeaGrids,
     weather: &opensh_sim::mission::Weather,
-    event_cam: &crate::event_cam::EventCam,
+    (event_cam, remote_cam): (&crate::event_cam::EventCam, &crate::remote_cam::RemoteCam),
 ) -> Result<RgbaImage> {
     let mut renderer = Renderer::new(renderer_options(args))?;
     tracing::info!("adapter: {}", renderer.adapter_summary());
@@ -485,6 +502,22 @@ fn screenshot(
         .and_then(|p| snap.units.get(p.id.index()))
     {
         view.stations = world.posed_station_eyes(boat, &gun_aims);
+    }
+    // The remote camera's shot (`--view remote`): on the weapon it rode through the run,
+    // else the newest in flight; none barred or with nothing in flight (the orbit).
+    view.remote_shot = None;
+    if view.mode == crate::view::ViewMode::Remote
+        && !snap
+            .player
+            .as_ref()
+            .is_some_and(|p| p.realism.no_external_view)
+    {
+        let player = snap.player.as_ref().map(|p| p.id);
+        let height = |x: f64, z: f64| sea.height(glam::DVec2::new(x, z));
+        view.remote_shot =
+            remote_cam
+                .clone()
+                .shot(snap.tick.seconds(), &poses, &combat_view, player, &height);
     }
     let view = &view;
     let mut frame = view.frame(&poses, snap.player.as_ref().map(|p| p.id));

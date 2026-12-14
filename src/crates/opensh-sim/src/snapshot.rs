@@ -31,6 +31,10 @@ pub struct Snapshot {
     /// The weather (`weather`; `None` when the scenario sets none): what the picture,
     /// the sound and the reports follow.
     pub weather: Option<crate::weather::WeatherView>,
+    /// The sea's height scale by position round the player's boat
+    /// (`weather::local_sea::sea_scale_grid`; uniform where the sea is one everywhere):
+    /// the renderer draws the field scaled by it, as the hulls ride it.
+    pub sea_scale: std::sync::Arc<opensh_core::sea_scale::SeaScale>,
     /// Mines and net panels near the player's boat, lifeboats and men in the water
     /// (`hazards`).
     pub hazards: crate::hazards::HazardView,
@@ -306,6 +310,9 @@ pub struct PlayerView {
     /// the snorkel; `PhysicsState::diesels_running`); false: the electric motors (or a
     /// ship).
     pub on_diesels: bool,
+    /// On standard propulsion: no diesel charges the battery (false: recharge mode, the
+    /// default; `Command::Propulsion`).
+    pub standard_propulsion: bool,
     /// Propeller revolutions now as a share of the driving plant's rated revolutions,
     /// 0 and up (the engine throttle's magnitude, ahead and astern alike; for the engine
     /// sounds; past 1 only if a plant runs over its rating).
@@ -389,6 +396,7 @@ impl Default for PlayerView {
             periscopes: Default::default(),
             snorkelling: false,
             on_diesels: false,
+            standard_propulsion: false,
             shaft_share: 0.0,
             rated_rpm: 0.0,
             hull_under_depth: 0.0,
@@ -536,6 +544,7 @@ impl Snapshot {
                 periscopes: sensors::periscope::views(state, id),
                 snorkelling: state.physics.snorkelling(id),
                 on_diesels,
+                standard_propulsion: state.physics.standard_propulsion(id),
                 shaft_share: state.physics.throttle(id).abs(),
                 rated_rpm: rated_rpm.max(0.0),
                 hull_under_depth,
@@ -571,6 +580,7 @@ impl Snapshot {
                 night: crate::sensors::factors::night_look(state),
                 ..w.view(state.sea.sea_state())
             }),
+            sea_scale: std::sync::Arc::new(crate::weather::local_sea::sea_scale_grid(state)),
             hazards: crate::hazards::HazardView::capture(state),
             land: crate::land::LandSiteView::capture(state),
             clock_shift_s: crate::debug::clock_shift_s(state),

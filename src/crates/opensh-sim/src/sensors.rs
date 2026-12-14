@@ -37,6 +37,7 @@ use crate::physics::WaveView;
 use crate::scratch::refill;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
+use crate::weather::local_sea;
 use table::TrackTable;
 
 /// Geometric horizon distance per square root of height (m per √m, standard refraction).
@@ -666,10 +667,17 @@ fn visual_range_from(
     r *= 1.0 - kf + kf * (env.visibility / r).min(1.0);
     let kl = (cfg.light_factor * cfg.family_light).clamp(0.0, 1.0);
     r *= 1.0 - kl * (1.0 - env.daylight.clamp(0.0, 1.0));
-    let kw = (cfg.waves_factor * cfg.family_waves).clamp(0.0, 1.0);
-    r *= 1.0 - kw * WAVES_MAX_LOSS * (env.sea_state / 9.0).clamp(0.0, 1.0);
+    r *= waves_term(cfg, env.sea_state);
     let horizon = HORIZON_PER_SQRT_M * (eye.root + top_root);
     r.min(horizon)
+}
+
+/// The visual range's waves term in sea state `sea_state` (WMO 0..9): `1 − k·`
+/// [`WAVES_MAX_LOSS`]`·sea/9`, `k` the visual waves factor (Sim × family). The sea is the
+/// observer's (`weather::local_sea::unit_sea_state`).
+pub fn waves_term(cfg: &VisualConfig, sea_state: f64) -> f64 {
+    let kw = (cfg.waves_factor * cfg.family_waves).clamp(0.0, 1.0);
+    1.0 - kw * WAVES_MAX_LOSS * (sea_state / 9.0).clamp(0.0, 1.0)
 }
 
 /// Visual detection's per-unit buffers, refilled every tick (`scratch`). Empty
@@ -688,10 +696,8 @@ pub(crate) struct VisualScratch {
     index: SweepIndex,
     /// The targets one observer's pass visits.
     visit: IdSet,
-    /// Per thread of the passes: its visit buffer and events.
+    /// Per block of the passes: its visit buffer and events.
     lanes: Vec<(IdSet, Vec<SimEvent>)>,
-    /// The machine's threads (asked once).
-    parallelism: Option<usize>,
 }
 
 /// What a target shows this tick, whoever looks (computed once per target and tick).
@@ -712,7 +718,8 @@ struct Shown {
     /// Upper bound of the range before the fog, per unit of eye gain (culling only;
     /// [`Shown::bound`]).
     reach: f64,
-    /// Upper bound of the factors after the fog: waves, light, night and crests.
+    /// Upper bound of the factors after the fog: light, night and crests (the waves
+    /// term is the observer's sea, [`Shown::bound`]).
     post: f64,
     /// Largest light-of-night factor on the horizon-capped range.
     night_max: f64,
@@ -730,7 +737,6 @@ impl Shown {
         // the light (and the night visibility on top) at the larger of the target's light and
         // the night outline's.
         let kl = (cfg.light_factor * cfg.family_light).clamp(0.0, 1.0);
-        let kw = (cfg.waves_factor * cfg.family_waves).clamp(0.0, 1.0);
         let night = |d: f64| 1.0 - (1.0 - night_visibility) * (1.0 - d.clamp(0.0, 1.0));
         let light = |d: f64| 1.0 - kl * (1.0 - d.clamp(0.0, 1.0));
         let levels = [
@@ -759,9 +765,7 @@ impl Shown {
                         .sqrt()
                         .clamp(0.02, 3.0)
                     * speed_gain,
-                (1.0 - kw * WAVES_MAX_LOSS * (env.sea_state / 9.0).clamp(0.0, 1.0))
-                    * lit_max
-                    * masking.abs(),
+                lit_max * masking.abs(),
             )
         } else {
             (f64::INFINITY, f64::INFINITY)
@@ -779,15 +783,16 @@ impl Shown {
 
     /// An upper bound of the effective range (m) for an observer with `eye`, lookout
     /// efficiency `lookouts` and local visibility `visibility` (m; infinite without a
-    /// visibility field), before the observer's caps; `kf` is the visual fog weight.
-    fn bound(&self, eye: EyeTerms, lookouts: f64, visibility: f64, kf: f64) -> f64 {
+    /// visibility field), before the observer's caps; `kf` is the visual fog weight,
+    /// `waves` the waves term of the observer's sea ([`waves_term`]).
+    fn bound(&self, eye: EyeTerms, lookouts: f64, visibility: f64, kf: f64, waves: f64) -> f64 {
         range_bound(
             eye,
             lookouts,
             kf,
             [
                 self.reach,
-                self.post,
+                self.post * waves,
                 self.env.visibility.min(visibility),
                 self.top_root,
                 self.night_max,
@@ -855,7 +860,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         index,
         visit,
         lanes,
-        parallelism,
     } = &mut scratch;
     let brute = state.scratch.brute_force;
     // The watch's efficiency (bridge surfaced, command room submerged; 1.0 without a crew)
@@ -908,11 +912,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     // "Realistic sensors").
     let realistic = state.realism.realistic_sensors;
     refill(scope_eyes, state.ids().map(|id| periscope::eye(state, id)));
+    // A periscope's feather by the sea where the boat is.
     refill(
         scopes,
-        state
-            .ids()
-            .map(|id| periscope::exposure(state, id, env.sea_state)),
+        state.ids().map(|id| {
+            let sea = local_sea::unit_sea_state(state, id).unwrap_or(env.sea_state);
+            periscope::exposure(state, id, sea)
+        }),
     );
     // Star shells light the targets under them (`asw::AswState::illumination`).
     refill(
@@ -923,7 +929,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             .map(|b| state.asw.illumination(b.position, tick)),
     );
     let night_visibility = state.tuning.night_visibility;
-    let hs = state.sea.significant_height();
     // What each target shows, whoever looks.
     refill(
         shown,
@@ -952,6 +957,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 let dims = state.damage.hull(target)?;
                 let wave = state.physics.waves(target);
                 let (shape, top, visible) = silhouette(info.kind, tb, &dims, &wave, scopes[t])?;
+                // The crests where the target is.
+                let hs = local_sea::unit_significant_height(state, target);
                 (shape, top, wave_masking(&cfg, hs, visible))
             };
             let lit = glow.get(t).copied().unwrap_or(0.0);
@@ -1023,12 +1030,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     for o in 0..n {
         tracks.ensure(o, n);
     }
-    let threads = if brute || n < PARALLEL_OBSERVERS {
+    let blocks = if brute || n < PARALLEL_OBSERVERS {
         1
     } else {
-        let cores = *parallelism
-            .get_or_insert_with(|| std::thread::available_parallelism().map_or(1, usize::from));
-        (n / OBSERVERS_PER_THREAD).clamp(1, cores.clamp(1, MAX_THREADS))
+        n.div_ceil(OBSERVERS_PER_BLOCK)
     };
     let look = Look {
         state: &*state,
@@ -1048,27 +1053,20 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         index,
     };
     let (rows, busy) = tracks.rows_mut();
-    if threads <= 1 {
+    if blocks <= 1 {
         for (o, (row, busy)) in rows.iter_mut().zip(busy.iter_mut()).enumerate().take(n) {
             observe(&look, o, row, busy, visit, events);
         }
     } else {
-        let block = n.div_ceil(threads);
-        lanes.resize_with(threads, Default::default);
+        let block = n.div_ceil(blocks);
+        lanes.resize_with(n.div_ceil(block), Default::default);
         let look = &look;
-        std::thread::scope(|s| {
-            let mut blocks = rows[..n]
-                .chunks_mut(block)
-                .zip(busy[..n].chunks_mut(block))
-                .zip(lanes.iter_mut())
-                .enumerate();
-            let first = blocks.next();
-            for (k, ((rows, busy), lane)) in blocks {
-                s.spawn(move || observe_block(look, k * block, rows, busy, lane));
-            }
-            if let Some((_, ((rows, busy), lane))) = first {
-                observe_block(look, 0, rows, busy, lane);
-            }
+        let parts = rows[..n]
+            .chunks_mut(block)
+            .zip(busy[..n].chunks_mut(block))
+            .zip(lanes.iter_mut());
+        opensh_core::parallel::for_each(usize::MAX, parts, |k, ((rows, busy), lane)| {
+            observe_block(look, k * block, rows, busy, lane);
         });
         for lane in lanes.iter_mut() {
             events.append(&mut lane.1);
@@ -1108,16 +1106,13 @@ struct Look<'a> {
     index: &'a SweepIndex,
 }
 
-/// Fewest observers for which the visual passes use several threads. The threads are
-/// started every tick: below this the gain is small (measured: 161 units, two threads,
-/// median tick unchanged) and a thread that waits for a busy machine's cores stalls the
-/// tick (mean sensors time up to 10× on a fully loaded machine).
-const PARALLEL_OBSERVERS: usize = 256;
-/// Observers per thread of the visual passes (a thread costs about as much to start as a
-/// few dozen observers' passes).
-const OBSERVERS_PER_THREAD: usize = 64;
-/// Most threads the visual passes use.
-const MAX_THREADS: usize = 8;
+/// Fewest observers for which the visual passes go to the shared worker pool
+/// (`opensh_core::parallel`, threads started once; `documentation/simulation/core.md`,
+/// "Performance").
+const PARALLEL_OBSERVERS: usize = 128;
+/// Observers per block of the visual passes: a block is one item of the pool's work, with
+/// its own visit buffer and events (joined in block order, so in observer order).
+const OBSERVERS_PER_BLOCK: usize = 16;
 
 /// The visual pass of observer `o` over its row `row` (non-idle set `busy`): the targets
 /// it may see (the broad phase) and those whose track is not idle, in target order;
@@ -1167,6 +1162,14 @@ fn observe(
     let lookout = lookouts.get(o).copied().unwrap_or(1.0);
     let unlimited = info.player && !realistic;
     let observer_visibility = local_visibility.get(o).copied();
+    // The sea where the observer is (none for the player's sensors without realistic
+    // sensors): its waves term.
+    let observer_sea = if unlimited {
+        0.0
+    } else {
+        local_sea::unit_sea_state(state, observer).unwrap_or(state.sensors.environment.sea_state)
+    };
+    let waves = waves_term(cfg, observer_sea);
     // The observer's own caps on the range.
     let mut cap = f64::INFINITY;
     if aircraft_observer {
@@ -1189,6 +1192,7 @@ fn observe(
                 capped
             } else {
                 let mut terms = widest;
+                terms[1] *= waves;
                 terms[2] = terms[2].min(visibility);
                 range_bound(eye, lookout, kf, terms).min(capped)
             };
@@ -1223,7 +1227,7 @@ fn observe(
             let bound = if unlimited {
                 cap * (1.0 + CULL_MARGIN)
             } else {
-                s.bound(eye, lookout, visibility, kf)
+                s.bound(eye, lookout, visibility, kf, waves)
                     .min(cap * (1.0 + CULL_MARGIN))
             };
             if !(bound > 0.0 && d2 <= bound * bound) {
@@ -1236,8 +1240,8 @@ fn observe(
                 visual_range_from(cfg, env, eye, area, s.top_root, tb.speed)
                     * (1.0 - (1.0 - night_visibility) * (1.0 - env.daylight.clamp(0.0, 1.0)))
             };
-            // The weather at the observer too (the thicker of the two places), or none
-            // for the player's sensors without realistic sensors.
+            // The weather at the observer too (the thicker of the two places; the sea
+            // the observer's), or none for the player's sensors without realistic sensors.
             let target_env = if unlimited {
                 SensorEnvironment {
                     visibility: f64::INFINITY,
@@ -1245,12 +1249,14 @@ fn observe(
                     ..s.env
                 }
             } else {
-                match observer_visibility {
-                    Some(v) if v < s.env.visibility => SensorEnvironment {
-                        visibility: v,
-                        ..s.env
-                    },
-                    _ => s.env,
+                let visibility = match observer_visibility {
+                    Some(v) if v < s.env.visibility => v,
+                    _ => s.env.visibility,
+                };
+                SensorEnvironment {
+                    visibility,
+                    sea_state: observer_sea,
+                    ..s.env
                 }
             };
             let mut max = lit_range(&target_env);
@@ -1362,5 +1368,20 @@ mod tests {
         let dark = visual_range(&cfg, &night, 5.0, 626.0, 20.0, 4.6);
         assert!(day > 8000.0, "{day}");
         assert!(dark < 1000.0, "{dark}");
+    }
+
+    #[test]
+    fn the_waves_term_is_the_observers_sea() {
+        let cfg = VisualConfig::default();
+        assert_eq!(waves_term(&cfg, 0.0), 1.0);
+        assert!(waves_term(&cfg, 5.0) < waves_term(&cfg, 3.0));
+        assert!(waves_term(&cfg, 9.0) >= 1.0 - WAVES_MAX_LOSS);
+        let env = |sea_state| SensorEnvironment {
+            sea_state,
+            ..SensorEnvironment::default()
+        };
+        let calm = visual_range(&cfg, &env(2.0), 10.0, 626.0, 20.0, 0.0);
+        let rough = visual_range(&cfg, &env(5.0), 10.0, 626.0, 20.0, 0.0);
+        assert!(rough < calm, "{calm} {rough}");
     }
 }

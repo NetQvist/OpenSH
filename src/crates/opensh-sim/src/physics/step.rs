@@ -14,6 +14,8 @@ pub(super) fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hu
         dynamics.bollard = dynamics.max_speed / ratio;
     }
     dynamics.max_speed *= hurt.speed_factor * hurt.plant;
+    // The master's heavy-weather limit (`heavy_weather`); the order itself stands.
+    let held = super::heavy_weather::limit_order(&p.telegraph, p.max_speed(), row);
     step_engine(
         &p.telegraph,
         &dynamics,
@@ -27,6 +29,9 @@ pub(super) fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hu
         row,
         body,
     );
+    if let Some(ordered) = held {
+        (row.helm.telegraph, row.helm.ordered_speed) = ordered;
+    }
     step_steering(&handling, p.hull.length, false, row, body, hurt.steering);
     // Surface ships have no heave here: height belongs to damage (flooding, sinking).
     advance(body, false);
@@ -115,7 +120,19 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
         (row.helm.telegraph, row.helm.ordered_speed) = ordered;
     }
     row.diesels = (on_diesels && !on_motors) || row.snorkelling;
-    step_battery(p, row, row.diesels, hurt.battery_drain, hurt.boost.battery);
+    // Fully submerged the boat goes back to recharge mode, so she surfaces on it.
+    if !surfaced && !row.snorkelling {
+        row.standard_propulsion = false;
+    }
+    let charging = row.diesels && !row.standard_propulsion;
+    step_battery(
+        p,
+        row,
+        row.diesels,
+        charging,
+        hurt.battery_drain,
+        hurt.boost.battery,
+    );
     // The screws' wash over the rudder and the stern planes (the owner, 2026-12-12).
     let wash = model::wash_speed(row.throttle, dynamics.max_speed);
     let handling = h.turning(ship.max_rudder, body.speed, wash);

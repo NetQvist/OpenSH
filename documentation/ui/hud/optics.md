@@ -1,0 +1,62 @@
+# HUD: optics and gun pages
+
+## Optics and gun pages
+- `view_area` (after `draw`): the opening of the periscope / UZO / binocular page in
+  screen pixels, `circular` for the periscope lens. Stock: between the surround pieces
+  (`Black`, `Filter`, `Viewport`); mods: the see-through hole of the page's `Background`
+  art (largest transparent region, found once at bind time), else the reticle. Render the
+  3D view there (scissor or a circular mask); everything else of the page is opaque art.
+- Engine-drawn parts over the layout (`StationView::engine_overlay`, called from
+  `draw_except`): on the stock UZO page (`Background` = `uzo.tga`) the reticle (put under
+  the frame's picture so the frame cuts it), the `Compass` strip scrolled to
+  `HudModel.optic_look` (relative bearing) in black fading to its ends, and the lock
+  triangle (observed: green and pointing up under the crosshair while locked, orange and
+  pointing down over it while a torpedo runs). On every optic page
+  the card's tick (`Accept`) shows its highlighted orange material while the TDC is locked
+  and the cross (`Reject`) otherwise (`UiState::set_lit`; observed: the cross orange before
+  the lock, the tick from the lock on and after the shot), and the gyro counter holds the
+  last solved angle while the selected tube has none (after a shot: observed digits, not a
+  blank). On every optic page but the stock UZO (attack, observation and night periscope,
+  binoculars, the mods' UZO) the page's `Compass` strip scrolled the same way in the
+  layout's own colour (`scroll_bearing_strip`; the strips of all three sets span 0–360°
+  from the texture's left edge and wrap; the stock attack periscope was observed with
+  "… 340 350 0 10 20 30" across its strip, `notes/observed/ui/stations.md`). Before these strips were static art
+  showing the texture's first window, 0–60°, at every bearing; on the gun pages (`HudModel.gun`, `GunPanel`) the shells' states (0 dark, 1
+  aboard, 2 chosen), the loading bar and the counts in the `ShellsNr` font, and the deck
+  gun's red aim mark at 1×; in the deck gun's sight (zoomed) its `Range` box gets our range
+  scale (0–5000 m, ticks every 500 m) with `GunPanel.range` (the distance to the gun's
+  target) as an orange bar and the metres above it, shown and set only there (the
+  original's open view at 1× shows only the aim mark; its scale is not observed). Fitted to the views observed in the original stock game (`notes/observed/ui/stations.md`, the later sections).
+- Periscope lever, height scale and cover (`hud::scope`; observed in the
+  original stock game, `notes/observed/handling/periscope-raise.md`):
+  - The lever (`Periscope move`, the tooltip area, and `Periscope btn`, the handle) is held,
+    not clicked: a press on the upper half of the item sends `PeriscopeLever(1)` (raise
+    while held), on the lower half `PeriscopeLever(-1)`; letting go anywhere sends
+    `PeriscopeLever(0)` (stop where it is), and so does leaving the station while it is
+    held. The handle shows its frame for the state (`BmpState` slot 0 level, 1 tipped up,
+    2 tipped down; the same order in all three sets). A click raises nothing (before, a click toggled the scope fully up or down).
+  - The height scale (`Water level`): the yellow `Sub level` column rises to the keel depth,
+    the red `Periscope level` marker stands at `periscope_depth`, both through the
+    `Gradation (4,33)(10,228)(20,412)` points (piecewise linear: the scale's numbers 6–20 are
+    wider apart below 10). The game gives the marker as the keel depth plus the head's height
+    above the water (`eyepiece::scale_mark`), so the scope breaks the surface when the marker
+    passes the column, as observed; it climbs with the mast (stock 0.65 m/s as observed,
+    the data's `ext_time` sped up, `simulation/sensors.md` Periscopes).
+  - The cover (`Cover`: `Top cover`, black fading out upwards, over `Bottom cover`, black over
+    the view) slides down off the view by `periscope_cover` (its pieces cut to the view and
+    their crops with them): the view opens from the top with the soft edge while the scope
+    leaves its well and darkens from the bottom up when it goes down. The game opens it
+    linearly between 0.3 m and 0.8 m of raised travel (`eyepiece::cover_open`, fitted to the
+    observed times) and keeps it shut while the scope is out of action.
+  - The stock reticle (pages on `Periscope.tga` with the `DegHL` labels and no `Reticule`
+    picture): cross-hair through (362, 340), a ruler at y 122 with ticks down every 14.3 px
+    (long 10 px at ±10, short 6 px, −11..11) and one at x 144 with ticks to the right
+    (−10..10), 1 px dark ink at 70 %, cut at the lens circle (radius 290), in layout pixels
+    fitted to the observation and drawn after the cover, so it shows over the glow and
+    vanishes over black like the original's. Before the stock pages drew only
+    the `10` labels.
+- Scene blur: the periscope views blur the 3D scene (not the interface) while the scope
+  travels or the boat is above the blur speed (`Renderer::set_scene_blur`, a 17-tap blur in
+  the tonemap pass).
+
+Gaps: the compass tape on the optics is not bound beyond visibility.

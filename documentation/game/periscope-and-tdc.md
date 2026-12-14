@@ -112,7 +112,7 @@ simulation fires it), others read "select to solve". Clicking a row selects the 
 **Typed values.** The TDC page's dials take a typed value after a double-click (range in
 metres, speed in knots, angle on bow, bearing, spread and pattern angles in degrees,
 torpedo depth and pattern lengths in metres; *our choice*, the original only turns them):
-`documentation/ui/hud.md`.
+`documentation/ui/hud/dials-and-tdc.md`.
 
 **Headless.** `tdc …` script orders (above) run the same `AttackUi::apply` as the window;
 headless screenshots in a first-person view point the optic at the locked target and show

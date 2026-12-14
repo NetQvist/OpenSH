@@ -79,6 +79,7 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
         return (surfaced_boat(state, t) && d <= crate::air::STRAFE_RANGE.min(m.gun.max_range))
             .then_some(t);
     }
+    let player_side = row.player || state.units[id.index()].player;
     if let Some(t) = row.ordered[s] {
         let u = &state.units[t.index()];
         let ok = u.alive
@@ -88,12 +89,22 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
                 UnitKind::Submarine => surfaced_boat(state, t),
                 UnitKind::Torpedo => false,
             };
-        return ok.then_some(t);
+        // The officer's engagement range holds the crew until the target closes.
+        let held = player_side
+            && row.engage[s].is_some_and(|e| {
+                let d = state.bodies[t.index()].position - me;
+                let d = if u.kind == UnitKind::Aircraft {
+                    d.length()
+                } else {
+                    horizontal(d)
+                };
+                d > e
+            });
+        return (ok && !held).then_some(t);
     }
     if row.mode[s] != FireMode::FireAtWill {
         return None;
     }
-    let player_side = row.player || state.units[id.index()].player;
     // A merchant holds fire until it is attacked (`ai::alarm`).
     if !player_side
         && kind == UnitKind::Ship
@@ -118,12 +129,17 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
             let open = if !player_side && kind == UnitKind::Ship {
                 ai.aa.max_fire_range
             } else {
-                FLAK_OPEN_FIRE
+                FLAK_OPEN_FIRE.min(row.engage[s].unwrap_or(f64::INFINITY))
             };
             let air = candidates()
                 .filter(|t| state.units[t.index()].kind == UnitKind::Aircraft)
                 .filter(|t| (state.bodies[t.index()].position - me).length() <= open);
-            if let Some(t) = nearest(state, me, air) {
+            let pick = if player_side {
+                pick_aircraft(state, me, row.air, air)
+            } else {
+                nearest(state, me, air)
+            };
+            if let Some(t) = pick {
                 return Some(t);
             }
             if player_side || kind != UnitKind::Ship {
@@ -137,7 +153,9 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
     // The AI's open-fire distance is its only limit (the owner, 2026-12-13: the weapon's
     // rated range does not hold it back); the player's guns open fire within their reach.
     let range = if player_side {
-        range.min(m.gun.table.max_range().max(m.gun.max_range))
+        range
+            .min(m.gun.table.max_range().max(m.gun.max_range))
+            .min(row.engage[s].unwrap_or(f64::INFINITY))
     } else {
         range
     };
@@ -160,6 +178,39 @@ enum Wanted {
     Ship,
     /// A surfaced boat (the AI's guns).
     SurfacedBoat,
+}
+
+/// The aircraft the player's flak takes by the officer's priority (*our choice*): the
+/// nearest of the preferred kind (fighters: unit type 300, bombers: 301..=303, closing: range
+/// shrinking), else the nearest of all.
+pub(super) fn pick_aircraft(
+    state: &SimState,
+    me: DVec3,
+    priority: AirPriority,
+    ids: impl Iterator<Item = UnitId>,
+) -> Option<UnitId> {
+    let ids: Vec<UnitId> = ids.collect();
+    let preferred = |t: &UnitId| match priority {
+        AirPriority::Any => true,
+        AirPriority::Fighters | AirPriority::Bombers => {
+            let ty = match &state.class_of(*t).params {
+                ClassParams::Aircraft(p) => p.unit_type,
+                _ => return false,
+            };
+            if priority == AirPriority::Fighters {
+                ty == 300
+            } else {
+                (301..=303).contains(&ty)
+            }
+        }
+        AirPriority::Closing => {
+            let b = &state.bodies[t.index()];
+            let v = b.forward() * b.speed + DVec3::Y * b.vertical_speed;
+            v.dot(me - b.position) > 0.0
+        }
+    };
+    nearest(state, me, ids.iter().copied().filter(preferred))
+        .or_else(|| nearest(state, me, ids.into_iter()))
 }
 
 pub(super) fn nearest(

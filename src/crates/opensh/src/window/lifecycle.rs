@@ -44,6 +44,9 @@ impl Game {
         orders: Option<OrdersModel>,
     ) -> Result<Game> {
         let (mut scenario, own_weather) = (loaded.scenario, loaded.own_weather);
+        if let Some(h) = args.start_hour {
+            crate::session::start_at_hour(&mut scenario, h);
+        }
         // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
         let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
         if let Some(s) = sound {
@@ -135,6 +138,7 @@ impl Game {
             },
             last_frame: None,
             last_view_mode: None,
+            stations: StationTrail::default(),
             board,
             patrol_end: None,
             mission: None,
@@ -145,6 +149,7 @@ impl Game {
             hydrophone: crate::hydrophone::HydrophoneStation::default(),
             memory: crate::memory::Periodic::new(MEMORY_REPORT_INTERVAL),
             debug: crate::debug_weather::DebugPanel::new(args.debug, &info),
+            gramophone: (0, None),
         };
         // A mission starts in the command room, as the original's does; `--station` or a
         // `--view` other than the default picks another start.

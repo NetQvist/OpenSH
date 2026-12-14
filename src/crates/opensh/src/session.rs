@@ -204,6 +204,18 @@ pub fn load_scenario(
     Ok(scenario)
 }
 
+/// Starts `scenario` at hour `h` of its own clock (`--start-hour`, a testing aid for night
+/// scenes): the clock and the simulation's daylight (its sky clock, moved as the debug
+/// panel moves it) both start at that hour.
+pub fn start_at_hour(scenario: &mut Scenario, h: u32) {
+    let h = h.min(23);
+    let shift = (i64::from(h) - i64::from(scenario.start_utc.3)) * 3600;
+    scenario.start_utc.3 = h;
+    if let Some(sky) = scenario.state.sensors.sky.as_mut() {
+        sky.shift_s += shift;
+    }
+}
+
 /// The scenario the flags ask for: a campaign patrol (`--campaign`), a mission file
 /// (`--mission`) or a built-in scenario (`--scenario`).
 pub fn load_from_args(vfs: &Vfs, args: &crate::cli::Args) -> Result<Loaded> {

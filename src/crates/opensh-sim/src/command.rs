@@ -120,6 +120,14 @@ pub enum Command {
     /// The radio man sends a report to headquarters (the game sends it; here it only moves
     /// the fittings whose graphs react to it: OAE's aerial, `fittings`).
     Report(RadioReport),
+    /// The diesels' propulsion mode (the chief's "Standard propulsion" / "Recharging
+    /// batteries", the data's `Propulsion_standard` / `Propulsion_recharge`): `recharge`
+    /// one diesel charges the battery while surfaced or snorkelling, else none does
+    /// (`physics`). Surfacing again puts the boat back on recharge.
+    Propulsion {
+        /// Recharge mode (else standard).
+        recharge: bool,
+    },
     /// A debug order from the game's debug panel: weather held, clock moved (`debug`).
     /// Addressed to the player's boat; acts on the whole scenario.
     Debug(crate::debug::DebugCommand),

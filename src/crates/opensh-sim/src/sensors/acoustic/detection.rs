@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::broad::{IdSet, SweepIndex};
+use crate::weather::local_sea;
 
 /// Per-tick values every listener's passes read ([`update`]): the sea, the player, and
 /// per unit its contact class, operators, sensor factors and what it presents as a target
@@ -30,6 +31,9 @@ pub(super) struct Hearing<'a> {
     targets: &'a [Option<(Body, HullProfile, f64, f64)>],
     /// Target velocities (horizontal, m/s) for the tracks.
     velocities: &'a [DVec3],
+    /// The sea state where each unit is (`weather::local_sea::unit_sea_state`; `env`'s
+    /// without a modelled sea): the listener's sea noise and waves term.
+    seas: &'a [f64],
 }
 
 /// The acoustic sensors' per-unit buffers, refilled every tick (`scratch`; read through
@@ -45,6 +49,7 @@ pub(crate) struct AcousticScratch {
     deaf: Vec<bool>,
     targets: Vec<Option<(Body, HullProfile, f64, f64)>>,
     velocities: Vec<DVec3>,
+    seas: Vec<f64>,
     /// Decoys taken for boats this tick: (listener, decoy).
     taken: Vec<(UnitId, u32)>,
     /// The targets by position (broad phase) and the ones a pass visits.
@@ -168,6 +173,12 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         &mut buf.velocities,
         state.bodies.iter().map(|b| b.forward() * b.speed),
     );
+    refill(
+        &mut buf.seas,
+        state
+            .ids()
+            .map(|id| local_sea::unit_sea_state(state, id).unwrap_or(env.sea_state)),
+    );
     Hearing {
         tick,
         n,
@@ -186,20 +197,23 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         seed,
         targets: &buf.targets,
         velocities: &buf.velocities,
+        seas: &buf.seas,
     }
 }
 
 /// One listening unit this tick: its body and keel depth, whether its own position is
 /// disturbed, and the sea and own speed its sets work in (`unlimited`: the player's sets
 /// without `RealisticSensors`).
-pub(super) struct Listener<'a> {
+pub(super) struct Listener {
     o: usize,
     observer: UnitId,
     ob: Body,
     okeel: f64,
     disturbed: bool,
     unlimited: bool,
-    env: &'a SensorEnvironment,
+    /// The sea where the listener is (`weather::local_sea::unit_sea_state`), calm for
+    /// `unlimited`.
+    env: SensorEnvironment,
     speed: f64,
 }
 
@@ -247,9 +261,15 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let disturbed = acoustic.disturbed(ob.position, tick, h.disturbance_time);
         let unlimited = !h.ai[o] && !h.realistic;
         let (env, speed) = if unlimited {
-            (&h.calm, 0.0)
+            (h.calm, 0.0)
         } else {
-            (&h.env, ob.speed)
+            (
+                SensorEnvironment {
+                    sea_state: h.seas[o],
+                    ..h.env
+                },
+                ob.speed,
+            )
         };
         let l = Listener {
             o,
@@ -359,7 +379,7 @@ pub(super) fn hydrophone_pass(
                 h.factors
                     .ranges(h.ai[o], h.boats[t], okeel, tk, h.floors[t])
             };
-            let r = hydrophone_range(cfg, l.env, set, l.speed, noise, hhealth) * fh;
+            let r = hydrophone_range(cfg, &l.env, set, l.speed, noise, hhealth) * fh;
             let real = acoustic_detection_time(&cfg.hydrophone, g.range, r)
                 .map(|time| (time, tb.position, h.velocities[t]));
             if real.is_some() && Some(observer) == player {
@@ -480,7 +500,7 @@ pub(super) fn sonar_pass(
             };
             let r = sonar_range(
                 cfg,
-                l.env,
+                &l.env,
                 set,
                 l.speed,
                 echo_area(&td, tb.heading, g.bearing),
@@ -507,7 +527,7 @@ pub(super) fn sonar_pass(
                 if !covers(set, &dg, -d.position.y) {
                     return None;
                 }
-                let dr = sonar_range(cfg, &h.env, set, ob.speed, d.surface, shealth);
+                let dr = sonar_range(cfg, &l.env, set, ob.speed, d.surface, shealth);
                 acoustic_detection_time(&cfg.sonar, dg.range, dr)
             });
             match lure {

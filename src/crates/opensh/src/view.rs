@@ -131,6 +131,9 @@ pub enum ViewMode {
     /// The ship camera (F12, then `,`): fixed on the player's boat, moving with it;
     /// a drag swings it round and over the boat, Home moves it away.
     Ship,
+    /// The remote camera (the data's `Remote_camera`): rides behind one of the player's
+    /// weapons in flight (`crate::remote_cam`); its shot is [`View::remote_shot`].
+    Remote,
 }
 
 impl ViewMode {
@@ -147,6 +150,7 @@ impl ViewMode {
             "flak" | "flak-gun" => Some(Self::Flak),
             "free" | "free-camera" => Some(Self::Free),
             "ship" | "ship-camera" => Some(Self::Ship),
+            "remote" | "remote-camera" => Some(Self::Remote),
             _ => None,
         }
     }
@@ -163,12 +167,16 @@ impl ViewMode {
             Self::Flak => "flak gun",
             Self::Free => "free camera",
             Self::Ship => "ship camera",
+            Self::Remote => "remote camera",
         }
     }
 
     /// A first-person view from the player's boat.
     pub fn first_person(self) -> bool {
-        !matches!(self, Self::External | Self::Free | Self::Ship)
+        !matches!(
+            self,
+            Self::External | Self::Free | Self::Ship | Self::Remote
+        )
     }
 
     /// Looks through a periscope (eye at the periscope head; the own boat is drawn).
@@ -188,7 +196,10 @@ impl ViewMode {
     pub fn vantage(self, station_open: bool) -> Vantage {
         if station_open || self.periscope() {
             Vantage::Station
-        } else if matches!(self, Self::External | Self::Free | Self::Ship) {
+        } else if matches!(
+            self,
+            Self::External | Self::Free | Self::Ship | Self::Remote
+        ) {
             Vantage::Outside
         } else {
             Vantage::Deck
@@ -268,6 +279,9 @@ pub struct View {
     /// ("Disabling camera stabilization will make aiming and observing targets difficult
     /// in rough seas", its text, data).
     pub stabilize: bool,
+    /// The remote camera's shot this frame (eye, look-at point; mission frame), set from
+    /// `crate::remote_cam::RemoteCam::shot` before the frame; `None`: the external orbit.
+    pub remote_shot: Option<(DVec3, DVec3)>,
 }
 
 /// Free camera movement held this frame (each −1, 0 or 1) and the speed factor.
@@ -318,6 +332,7 @@ impl Default for View {
             ship_zoom: 0,
             outside_fov: DEFAULT_FOV_Y,
             stabilize: true,
+            remote_shot: None,
         }
     }
 }
@@ -688,6 +703,18 @@ impl View {
                 mode: ViewMode::Free,
             };
         }
+        if self.mode == ViewMode::Remote
+            && let Some((eye, target)) = self.remote_shot
+        {
+            let dir = (target - eye).as_vec3();
+            return ViewFrame {
+                camera: Camera::look_at(Vec3::ZERO, dir, self.outside_fov, 0.1, FAR),
+                origin: eye,
+                bearing: bearing_of(dir),
+                hidden: None,
+                mode: ViewMode::Remote,
+            };
+        }
         let ridden = match self.mode {
             ViewMode::Ship => self.ship_focus.and_then(|id| pose_of(poses, id)).or(own),
             _ => own,
@@ -860,6 +887,8 @@ impl View {
                 self.ship_yaw = o.yaw;
                 self.ship_pitch = o.pitch;
             }
+            // The remote camera keeps its shot on the weapon.
+            ViewMode::Remote => {}
             ViewMode::Free => {
                 // Held left button: the view follows the mouse, not inverted (the owner,
                 // 2026-12-13): left turns left, up looks up (screen `dy` grows downward).
@@ -877,6 +906,20 @@ impl View {
                 };
             }
         }
+    }
+
+    /// Turns a first-person view by `yaw` (radians, + right) and `pitch` (+ up) of the
+    /// unmagnified field, divided by the magnification (the picture moves alike at every
+    /// power), within the view's elevation limits (the held arrow keys at an optic,
+    /// `KeyMap::optic_turn`).
+    pub fn turn_optic(&mut self, yaw: f64, pitch: f64) {
+        let k = 1.0 / f64::from(self.magnification());
+        self.look = (self.look + yaw * k).rem_euclid(TAU);
+        let p = self.look_pitch + pitch * k;
+        self.look_pitch = match self.gun_camera().or(self.bridge_camera()) {
+            Some(c) => c.clamp_pitch(p),
+            None => p.clamp(-0.5, 0.8),
+        };
     }
 
     /// Mouse wheel by lines: orbit distance, or zoom in the first-person views.

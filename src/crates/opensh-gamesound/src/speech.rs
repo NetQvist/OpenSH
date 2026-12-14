@@ -39,6 +39,7 @@ mod samples;
 mod voice;
 
 use classify::Family;
+pub use phrases::equipment_group;
 use phrases::*;
 pub use voice::{channel, digit_phrases, resolve, resolve_any};
 
@@ -88,6 +89,17 @@ mod text {
     pub const RANGE: u32 = 113;
     /// "Set speed %.0f knots!"
     pub const SET_SPEED: u32 = 4426;
+    /// "Tube %d empty, sir!", then "Tube %d loading, sir!".
+    pub const TUBE_EMPTY: u32 = 648;
+    /// "Computing solution for forward tubes!" (+2: "... for aft tubes!").
+    pub const COMPUTING_SOLUTION: u32 = 4501;
+    /// "Solution ready, sir!"
+    pub const SOLUTION_READY: u32 = 4504;
+    /// "Cannot compute solution for forward tubes!" (+1: "... for aft tubes!").
+    pub const CANNOT_COMPUTE: u32 = 4511;
+    /// "No damage to repair" (the damage page's line; the officers' damage report with
+    /// nothing damaged).
+    pub const NO_DAMAGE: u32 = 41;
 }
 
 /// Priority of order echoes and other reports the message files do not list (our choice;
@@ -258,6 +270,106 @@ pub enum DeckWork {
     CanDive,
 }
 
+/// A gun crew's answer to a watch-officer order ([`Report::GunOrder`]; the menu strings
+/// 1056–1062 deck, 1065–1072 flak, and the watch officer's voice files).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GunOrderLine {
+    /// "Firing at short / medium / long range" (0, 1, 2) by the deck gun or the flak.
+    Range {
+        /// The deck gun (else the flak).
+        deck: bool,
+        /// 0 short, 1 medium, 2 long.
+        step: u8,
+    },
+    /// "Aiming for hull / command deck / weapons / waterline" (0..3, the data's order).
+    Aim(u8),
+    /// The flak's "Targeting fighters / bombers / at will / closing targets" (0..3).
+    Air(u8),
+}
+
+impl GunOrderLine {
+    /// The menu string and its English fallback.
+    pub fn text(self) -> (u32, &'static str) {
+        const RANGES: [&str; 3] = [
+            "Firing at short range",
+            "Firing at medium range",
+            "Firing at long range",
+        ];
+        const AIMS: [&str; 4] = [
+            "Aiming for hull",
+            "Aiming for command deck",
+            "Aiming for weapons",
+            "Aiming for waterline",
+        ];
+        const AIR: [&str; 4] = [
+            "Targeting fighters",
+            "Targeting bombers",
+            "Targeting at will",
+            "Targeting closing targets",
+        ];
+        match self {
+            Self::Range { deck, step } => {
+                let s = usize::from(step.min(2));
+                (if deck { 1056 } else { 1065 } + s as u32, RANGES[s])
+            }
+            Self::Aim(a) => {
+                let a = usize::from(a.min(3));
+                (1059 + a as u32, AIMS[a])
+            }
+            Self::Air(a) => {
+                let a = usize::from(a.min(3));
+                (1068 + a as u32, AIR[a])
+            }
+        }
+    }
+
+    /// The watch officer's voice phrase.
+    pub fn phrase(self) -> &'static str {
+        match self {
+            Self::Range { step: 0, .. } => "Firing_at_short_range",
+            Self::Range { step: 1, .. } => "Firing_at_medium_range",
+            Self::Range { .. } => "Firing_at_long_range",
+            Self::Aim(0) => "Aiming_for_hull",
+            Self::Aim(1) => "Aiming_for_command_deck",
+            Self::Aim(2) => "Aiming_for_weapons",
+            Self::Aim(_) => "Aiming_for_waterline",
+            Self::Air(0) => "Targeting_fighters",
+            Self::Air(1) => "Targeting_bombers",
+            Self::Air(2) => "Targeting_at_will",
+            Self::Air(_) => "Targeting_closing_targets",
+        }
+    }
+}
+
+/// A tube's state in the weapons officer's tube report (`WP_Report_tubes_status`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TubeState {
+    /// Loaded and ready to fire.
+    Ready,
+    /// A reload under way.
+    Loading,
+    /// Empty, no reload under way.
+    Empty,
+}
+
+/// The weapons officer's lines of a solution he computes (`WP_Compute_solution`; strings
+/// 4501, 4503, 4504, 4511, 4512 and their voice lines).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SolutionLine {
+    /// "Computing solution for forward / aft tubes!" (`aft`).
+    Computing {
+        /// For the stern tubes.
+        aft: bool,
+    },
+    /// "Solution ready, sir!"
+    Ready,
+    /// "Cannot compute solution for forward / aft tubes!" (`aft`).
+    Cannot {
+        /// For the stern tubes.
+        aft: bool,
+    },
+}
+
 /// The sound man's answers to the hydrophone orders (the sonar operator's menu and the
 /// packs' keys; strings 4900, 4912–4923).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -349,6 +461,16 @@ pub enum Report {
     Survivors,
     /// "Tube N ready, sir!" (tube index from 0).
     TubeReady(u8),
+    /// One tube's state in the asked tube report: "Tube N ready / loading / empty, sir!"
+    /// (tube index from 0; strings 659, 649, 648).
+    TubeStatus {
+        /// Tube index from 0.
+        tube: u8,
+        /// Its state.
+        state: TubeState,
+    },
+    /// The weapons officer computes a solution (`WP_Compute_solution`).
+    Solution(SolutionLine),
     // Watch.
     /// "<Ship|Submarine|Aircraft> spotted, sir! Bearing NNN! <range> range!"
     Spotted {
@@ -437,6 +559,18 @@ pub enum Report {
     FittingRefused(opensh_sim::fittings::Fitting),
     /// "Deploying decoys!" (string 4413; the chief's voice line).
     DeployingDecoys,
+    /// "Standard propulsion!" / "Recharging batteries!" (strings 4406, 4407; the chief's
+    /// voice lines): the propulsion mode ordered (`recharge`).
+    Propulsion {
+        /// Recharge mode (else standard).
+        recharge: bool,
+    },
+    /// "Identifying target!" (string 4500; the weapons officer's voice line).
+    IdentifyingTarget,
+    /// "Nearest visual contact at bearing NNN, range N meters!" (string 4616) or "No
+    /// visual contact!" (4617): the watch officer's answer, true bearing (whole degrees)
+    /// and range (m, rounded as the set's officers round). No voice line in the data.
+    NearestVisual(Option<(u32, u32)>),
     /// "Decoys not available!" (string 4414; no voice line).
     DecoysNotAvailable,
     /// "Depth charges in the water, sir!"
@@ -489,6 +623,13 @@ pub enum Report {
     EquipmentRepaired(u16),
     /// "We cannot stop the flooding!!!"
     FloodingUncontrolled,
+    /// An asked damage report with nothing damaged ("No damage to repair", string 41; no
+    /// voice line): the weapons officer's (`WP_Report_damage`) or the watch officer's
+    /// (`watch`, `WA_Report_damage`).
+    NoDamage {
+        /// The watch officer's report (else the weapons officer's).
+        watch: bool,
+    },
     /// A star shell lit the sea in sight (no data string).
     StarShell,
     /// The gunners answer a gun order: "Firing at will" / "Holding fire" (deck gun or
@@ -499,6 +640,9 @@ pub enum Report {
         /// Firing at will (else holding fire).
         fire: bool,
     },
+    /// The gunners answer a crew order of the watch officer's gun menus: the engagement
+    /// range, the aim point, the flak's air targets (the data's lines and voice files).
+    GunOrder(GunOrderLine),
     /// "We're in shallow waters, sir!": the boat touched the sea floor (the navigator's
     /// voice line; the data has no line for touching the bottom).
     ShallowWaters,

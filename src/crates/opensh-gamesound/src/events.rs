@@ -24,6 +24,9 @@ use crate::speech::{Allegiance, DeckWork, Report, Sighting, depth_order, whole_d
 
 mod observe;
 mod reports;
+mod status;
+
+pub use status::{StatusReport, status_reports};
 
 /// Lines kept.
 const CAPACITY: usize = 64;
@@ -402,6 +405,17 @@ impl EventLog {
         {
             return;
         }
+        self.say(tick, report, text);
+    }
+
+    /// Adds a report the captain asked for, even if the same text was said just now.
+    pub fn report_asked(&mut self, tick: Tick, report: Report) {
+        let text = report.text(&self.messages);
+        self.say(tick, report, text);
+    }
+
+    /// Logs `text` and queues the report's voice form, if it has one.
+    fn say(&mut self, tick: Tick, report: Report, text: String) {
         self.push(tick, text);
         if report.utterance().is_some() {
             if self.spoken.len() == SPOKEN_CAPACITY {

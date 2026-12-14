@@ -265,3 +265,38 @@ fn snow_in_the_arctic_winter() {
     let w = w.with_region(Some(0), Some(1));
     assert_eq!(w.precipitation(), Precipitation::Rain);
 }
+
+#[test]
+fn radar_clutter_follows_the_wind_where_the_set_is() {
+    let mut s = state(
+        11,
+        DynamicWeather::new(levels(0, 0, 0, 9.0), WeatherRules::patrol(5.0)),
+    );
+    let mut events = Vec::new();
+    update(&mut s, &mut events);
+    let w = s.weather.as_ref().expect("weather");
+    let at = |k: i64| glam::DVec3::new(k as f64 * 23_000.0, 0.0, -(k as f64) * 9_000.0);
+    let (windy, still) = (-20..=20)
+        .map(|k| (w.conditions_at(at(k).x, at(k).z).wind_speed, k))
+        .fold(((f64::MIN, 0), (f64::MAX, 0)), |(hi, lo), v| {
+            (
+                if v.0 > hi.0 { v } else { hi },
+                if v.0 < lo.0 { v } else { lo },
+            )
+        });
+    let (a, b) = (
+        radar_clutter_at(&s, at(windy.1)),
+        radar_clutter_at(&s, at(still.1)),
+    );
+    assert!(
+        windy.0 > still.0 + 2.0 && a > b,
+        "{windy:?} {still:?}: {a} {b}"
+    );
+    // Without fronts: the value written here.
+    let mut fixed = state(
+        11,
+        DynamicWeather::new(levels(0, 0, 0, 9.0), WeatherRules::default()),
+    );
+    fixed.sensors.radar.clutter = 0.42;
+    assert_eq!(radar_clutter_at(&fixed, at(7)), 0.42);
+}

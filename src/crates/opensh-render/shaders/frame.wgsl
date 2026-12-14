@@ -80,7 +80,8 @@ struct Weather {
     moon_light: vec4<f32>,
     // rgb: mean moonlit sky radiance; w: moon illuminance above the air.
     moon_sky: vec4<f32>,
-    // Celestial -> world rotation columns; stars_x.w: star brightness (0 = off).
+    // Celestial -> world rotation columns; stars_x.w: star brightness (0 = off); stars_y.w:
+    // how much the sky pass dims the overcast sky (src/weather.rs OVERCAST_SKY_SEEN).
     stars_x: vec4<f32>,
     stars_y: vec4<f32>,
     stars_z: vec4<f32>,

@@ -134,6 +134,28 @@ pub fn tower_half_span(k: f64) -> f64 {
 }
 /// Visible share of a ship's highest point that shells can hit (as `sensors`' silhouette).
 pub const SHIP_TARGET_HEIGHT: f64 = 0.4;
+/// The engagement ranges of the stock manual's officer orders (m): deck gun short / medium /
+/// long (`notes/manual/officer-orders.md`).
+pub const DECK_ENGAGE_RANGES: [f64; 3] = [1000.0, 3000.0, 8000.0];
+/// The same for the flak: short / medium / long (m; the manual).
+pub const FLAK_ENGAGE_RANGES: [f64; 3] = [500.0, 1000.0, 2000.0];
+/// The command-deck aim point as a share of a ship's hull height. *Guess*: it must stay
+/// below the share shells can hit ([`SHIP_TARGET_HEIGHT`], 0.4) so the round can still
+/// strike the hull.
+pub const COMMAND_DECK_AIM: f64 = 0.3;
+/// Factor on [`MOUNT_HIT_CHANCE`] for a deck gun ordered to aim for the weapons. *Guess.*
+pub const WEAPONS_AIM_MOUNT_FACTOR: f64 = 3.0;
+
+/// Height above the waterline a player's deck-gun round is laid at on a ship of `hull_height`
+/// (m) for the station's aim point (*our choice*).
+pub fn aim_height(aim: AimPoint, hull_height: f64) -> f64 {
+    match aim {
+        AimPoint::Hull | AimPoint::Weapons => AIM_HEIGHT,
+        AimPoint::Waterline => 0.0,
+        AimPoint::CommandDeck => COMMAND_DECK_AIM * hull_height,
+    }
+}
+
 /// Muzzle height of a boat's or ship's gun above the sea (m). *Guess.*
 pub const MUZZLE_HEIGHT: f64 = 3.0;
 /// Hole diameter as a share of the round's `MinRadius` ×2 (the full-effect radius; reading

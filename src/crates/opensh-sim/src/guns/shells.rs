@@ -43,7 +43,7 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     events,
                 );
                 wound_crew(state, t, point, s.effect, s.damage.penetration, k as u64);
-                hit_mount(state, t, charge, k as u64);
+                hit_mount(state, s.shooter, t, charge, k as u64);
             }
             (ShellOutcome::Aircraft, Some(t)) if state.units[t.index()].alive => {
                 let position = state.bodies[t.index()].position;

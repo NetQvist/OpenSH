@@ -82,8 +82,8 @@ pub struct Args {
     /// Wind speed in m/s (0–15), overriding the mission's (sea state; a testing aid).
     #[arg(long)]
     pub wind: Option<f64>,
-    /// Headless: start the scenario at this hour of the day (0–23, the mission's clock)
-    /// instead of its own (a testing aid: night scenes in the built-in scenarios).
+    /// Start the scenario at this hour of the day (0–23, the mission's clock) instead of
+    /// its own (a testing aid: night scenes, night profiling).
     #[arg(long)]
     pub start_hour: Option<u32>,
     /// Headless: an escort's star shell over the point `<bearing>,<range>` (degrees from

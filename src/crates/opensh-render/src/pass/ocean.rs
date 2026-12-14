@@ -123,6 +123,8 @@ pub(crate) struct OceanPass {
     /// [`body_scale`] for the last lighting it was computed for.
     body_scale: Option<(Lighting, glam::Vec3, f32)>,
     motion: SeaMotion,
+    /// The field's height scale by position (the weather's fronts; uniform by default).
+    sea_scale: std::sync::Arc<opensh_core::sea_scale::SeaScale>,
 }
 
 impl OceanPass {
@@ -268,6 +270,7 @@ impl OceanPass {
             foam,
             look: WaterLook::default(),
             body_scale: None,
+            sea_scale: std::sync::Arc::default(),
             hull_map_builder,
             hull_map_view,
             hull_map_uniforms,
@@ -325,6 +328,18 @@ impl OceanPass {
 
     pub fn set_look(&mut self, look: WaterLook) {
         self.look = look.sanitized();
+    }
+
+    /// Sets the field's height scale by position (`opensh_core::sea_scale`): the drawn
+    /// sea's heights, displacements and slopes are scaled by it where the weather's fronts
+    /// give another sea than the field's.
+    pub fn set_sea_scale(&mut self, scale: std::sync::Arc<opensh_core::sea_scale::SeaScale>) {
+        self.sea_scale = scale;
+    }
+
+    /// The scale at world `p`.
+    fn scale_at(&self, p: DVec2) -> f32 {
+        self.sea_scale.at(p) as f32
     }
 
     /// Writes this frame's wakes (`count` = 0: none; written once after wakes were shown).
@@ -697,6 +712,8 @@ impl OceanPass {
                 [dx, dz, cos_t as f32, sin_t as f32],
             ],
             wind: [state.foam.axis[0], state.foam.axis[1], state.streaks, 0.0],
+            scale: sea_scale_params(&self.sea_scale, camera_world),
+            scale_grid: sea_scale_grid(&self.sea_scale),
         };
         for i in 0..state.count {
             let patch = state.patches[i];
@@ -714,13 +731,16 @@ impl OceanPass {
     pub fn surface_height(&self, x: f32, z: f32) -> Option<f32> {
         let state = self.state.as_ref()?;
         let world = state.origin + DVec2::new(f64::from(x), f64::from(z));
-        Some(state.sea_level + self.blend.as_ref()?.height_at(world))
+        Some(state.sea_level + self.blend.as_ref()?.height_at(world) * self.scale_at(world))
     }
 
     /// Displacement `(Dx, h, Dz)` of the surface point whose undisplaced reference point is
     /// world `(x, z)`, if a sea is set (the crest spray, `effects::spray`).
     pub(crate) fn displacement_at(&self, world: DVec2) -> Option<[f32; 3]> {
-        self.blend.as_ref().map(|b| b.displacement_at(world))
+        let k = self.scale_at(world);
+        self.blend
+            .as_ref()
+            .map(|b| b.displacement_at(world).map(|d| d * k))
     }
 
     /// Standard deviation of the sea's height (m), if a sea is set.
@@ -970,3 +990,28 @@ fn ocean_pipeline(
         cache: None,
     })
 }
+
+/// The shader's scale parameters: the camera's position in the lattice (cells from the
+/// block's first corner, worked out in `f64`), 1 / cell size, corners per side.
+fn sea_scale_params(scale: &opensh_core::sea_scale::SeaScale, camera_world: DVec2) -> [f32; 4] {
+    let q = scale.lattice_position(camera_world);
+    [
+        q.x as f32,
+        q.y as f32,
+        (1.0 / opensh_core::sea_scale::SPACING_M) as f32,
+        opensh_core::sea_scale::SIDE as f32,
+    ]
+}
+
+/// The scale block's values packed four to a `vec4`.
+fn sea_scale_grid(scale: &opensh_core::sea_scale::SeaScale) -> [[f32; 4]; SCALE_VEC4S] {
+    let mut out = [[1.0; 4]; SCALE_VEC4S];
+    for (k, v) in scale.values().iter().enumerate() {
+        out[k / 4][k % 4] = *v;
+    }
+    out
+}
+
+/// `vec4`s holding the scale block (`opensh_core::sea_scale::SIDE`² values).
+pub(crate) const SCALE_VEC4S: usize =
+    opensh_core::sea_scale::SIDE * opensh_core::sea_scale::SIDE / 4;

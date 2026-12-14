@@ -1,0 +1,63 @@
+# HUD: strips, officers and instruments
+
+## Strips, officers and instruments
+- Station title (`Title` group of `Page layout`: dark box and text): up for
+  `hud::TITLE_SECONDS` (4 s) after each change of station (or of the shown title, e.g. the
+  flak seat), then hidden (`Hud::tick` ages it; headless stills age it by the run's
+  simulated time). Observed in screenshots of the original (`notes/observed/ui/hud.md`): there on the first shot after each switch, gone 3 to 5 s
+  later. Its dark box (`Bkgr`, 200 canvas pixels wide in the layout) is drawn as wide as
+  the title's text with the text's inset (3 px) on both sides, at most the text item's
+  width (`layout::TitleBox`; observed: "NAVIGATION MAP" in a box from canvas x 46 to 170,
+  the text about 3 px in on both sides; `real_ui_hud_title_box_fits_its_text`). The text
+  is 118 canvas px wide in font 13 as in the original (glyph advances with no letter
+  spacing, the space as wide as the digit `0`: `ui/pipeline.md`), so the box is 124. It shares the top-left corner with the launched-torpedo icons (stock `Torp1` at
+  canvas 52,7) and the mods' chart tabs (OAE), which then show alone. Real-data test
+  `real_ui_hud_top_strip` (all three sets at 1024×768, 1920×1080, 2576×1022): the title
+  and the station page's top-left items keep the centred canvas's x offset (the title
+  sticks to the top edge, in the bar above a 16:9 page on a 4:3 screen), the title is gone
+  after 4 s, the strip's text cells then do not overlap, and nothing of the station page
+  is drawn beside its canvas.
+- The bottom strip's backing: each group's `Bkgr` (`Group officers`, `Group messages`,
+  `Group feedback`: `bkgr.tga`, a 4 × 4 black swatch at alpha 0x80, `Display=0` without a
+  crop) is stretched over its whole item, as are all swatches of 8 × 8 texels or less
+  (`draw.rs` `SWATCH_MAX`); with the top strips (`Group msg top bar` `Bkgr`, the feedback
+  `Bar`, the officers' `Tip bkgr`) over them the bar is one dark translucent panel with a
+  darker top strip and the 1–2 px gaps between the groups as light dividers (x 282, 690),
+  observed on every screen (`notes/observed/ui/navigation-map.md`).
+- Launched-torpedo icons on the optics pages (`Launched torp`, `Torp1`..`Torp6`): one per
+  torpedo running (`HudModel.torpedoes_running`), top first (`Torp1`, at stock canvas
+  52,7 where the original showed the icon; the file lists `Torp6` first), each with its
+  `BmpState` material (slot 1: the sprite sheet's silvery first row; slot 0 crops a dark
+  row). The event camera's own icons stay off while a page with this group shows.
+- `handle` returns whether the HUD consumed the input (then the camera must not see it).
+  Hover shows the `Highlight` frame and tooltips (with no HUD button's tooltip hovered, the
+  box most buttons use, the strip above the officers, shows the tooltip of the 3D object
+  under the mouse: `set_object_tooltip`, `documentation/game/interiors.md`); the selected officer gets the
+  `Selection` frame; officer → category → order rows open as in the original. An officer
+  off his post (`HudModel.officers_away`, from the crew view's posts not held) has his
+  portrait disabled, the button's disabled picture (`OfficerB`, a silhouette), and it opens
+  nothing (observed screenshot; his orders are refused by the simulation,
+  "No officer at helms station!" for the helm).
+- Tube lamps: the lamp sheet's cells are grey (slot 0), red (1) and green (2): loaded
+  green, reloading red, nothing to load grey; the "sel" twin is the selected tube's ring.
+- Instrument pairs: telegraph/speed, compass/rudder, fine/coarse depth switch with the
+  original's toggle buttons inside the HUD (state kept by `Hud`).
+
+Visibility report (packs): OAE and GWX replace the stealth meter by a visibility report (`Fog_*` levels; GWX
+moves it into `Group messages`): one line by `HudModel.visibility`, the weather's
+sea-level visibility now (none: no fog), as the mission fog level it is nearest to on a log
+scale (`opensh_core::visibility::nearest_fog_level`, the weather's and the sensors' table
+`FOG_LEVEL_VISIBILITY_M`: none, light → haze, moderate → medium, heavy → heavy), medium
+fog in a wind of 9 m/s or more (`HudModel.wind_speed`, `layout::HIGH_WINDS`, mod-pack
+documentation, OAE's weather meter) the `Fog_Medium_High_Winds` level
+(`layout::report_level`), never by noise. The packs rename the realism switch
+`NoNoiseMeter` "No visibility report" (string 2325, data): it hides the report. By depth
+(the officers' report rules, profile `[REPORTS]`): GWX hides it with the keel below 13 m
+(`VisibilityHiddenBelow`, `HudModel.visibility_hidden`; string 2355: surfaced or about
+periscope depth), OAE's meter reads "no fog" below 20 m (`VisibilityClearBelow`; mod-pack
+documentation).
+
+Gaps: tube lamp slot meanings are Likely. Instrument pairs alternate only when their groups share a place (GWX shows the rudder dial
+beside the compass; its strip defaults to the fine 25 m depth gauge while the observed
+screenshot showed the 200 m one: which the original picks is Unknown). GWX: its gauges are not in the chief engineer's menu (a separate
+HUD button, not bound); its big compass overlays inside the strip group are hidden.

@@ -28,6 +28,12 @@ impl Renderer {
         self.ocean.set_blend(blend).map_err(RenderError::from)
     }
 
+    /// Sets the sea's height scale by position (`opensh_core::sea_scale`; the weather's
+    /// fronts, `documentation/rendering/ocean.md`, "Sea by position"). Kept until set again.
+    pub fn set_sea_scale(&mut self, scale: std::sync::Arc<opensh_core::sea_scale::SeaScale>) {
+        self.ocean.set_sea_scale(scale);
+    }
+
     /// Texel format [`crate::ocean::OceanSet`]s for [`Self::set_ocean_blend`] are packed in.
     pub fn ocean_texels(&self) -> crate::ocean::OceanTexels {
         self.ocean.texels()

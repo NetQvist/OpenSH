@@ -52,10 +52,11 @@ pub(super) fn drive(
         return;
     }
     let any_merchant = live.iter().any(|l| l.2);
+    let storm = storm_limit(state, live, any_merchant, state.convoy.convoys[ci].axis);
     let seed = state.seed;
     let c = &mut state.convoy.convoys[ci];
     follow_route(c, seed, tick);
-    let offset = advance_guide(c, &cfg, &state.bodies, any_merchant, tick);
+    let offset = advance_guide(c, &cfg, &state.bodies, any_merchant, storm, tick);
 
     // Members.
     let formation = Formation {
@@ -127,13 +128,51 @@ pub(super) fn follow_route(c: &mut Convoy, seed: u64, tick: Tick) {
     }
 }
 
-/// Wheels the convoy's axis towards the next waypoint, sets the speed of advance and the
-/// zigzag, and moves the guide; returns the zigzag's course offset this tick.
+/// The speed (m/s) the convoy's slowest ship on station makes in the sea where she is,
+/// less the convoy's speed margin: the merchants' (every member's without merchants), each
+/// her master's heavy-weather limit (`physics::heavy_weather`) of her flank speed less what
+/// the waves take on the convoy's course (`physics::model::wave_speed_factor`) and what
+/// flooding leaves; infinite in a calm or unmodelled sea.
+pub(super) fn storm_limit(
+    state: &SimState,
+    live: &[(usize, UnitId, bool)],
+    any_merchant: bool,
+    axis: f64,
+) -> f64 {
+    let hs = state.sea.significant_height();
+    if hs <= 0.0 {
+        return f64::INFINITY;
+    }
+    let waves = state.sea.wave_direction();
+    let slowest = live
+        .iter()
+        .filter(|l| l.2 || !any_merchant)
+        .filter_map(|&(_, u, _)| {
+            let ClassParams::Ship(p) = &state.class_of(u).params else {
+                return None;
+            };
+            let cap = state.physics.storm_cap(u).unwrap_or(1.0);
+            let lost = crate::physics::model::wave_speed_factor(
+                hs * state.physics.sea_scale(u),
+                p.hull.length,
+                axis,
+                waves,
+            );
+            Some(cap * lost * max_speed(state, u) * speed_share(state, u))
+        })
+        .fold(f64::INFINITY, f64::min);
+    (slowest - state.convoy.config.speed_margin).max(0.0)
+}
+
+/// Wheels the convoy's axis towards the next waypoint, sets the speed of advance (at most
+/// `storm`, [`storm_limit`]) and the zigzag, and moves the guide; returns the zigzag's
+/// course offset this tick.
 pub(super) fn advance_guide(
     c: &mut Convoy,
     cfg: &ConvoyConfig,
     bodies: &[crate::state::Body],
     any_merchant: bool,
+    storm: f64,
     tick: Tick,
 ) -> f64 {
     let count = c.route.len();
@@ -155,7 +194,7 @@ pub(super) fn advance_guide(
 
     // Speed of advance: the leg speed below the slowest ship, slowed while the
     // merchants lag.
-    let soa = c.leg_speed.min(c.pace_limit).max(0.0);
+    let soa = c.leg_speed.min(c.pace_limit).min(storm).max(0.0);
     c.zigzag = (soa >= cfg.zigzag_speed - 1e-9).then(convoy_zigzag);
     if let Reaction::EmergencyTurn { until, .. } = c.reaction
         && tick >= until

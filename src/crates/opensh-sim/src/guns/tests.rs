@@ -418,3 +418,186 @@ fn surfaced_guns_fire_and_a_dive_sends_the_crews_below() {
     );
     assert_eq!(state.guns.rows[boat.index()].manned, [false; 2]);
 }
+
+/// The player's boat with the deck gun fire-at-will, the merchant `north` m away.
+fn player_scene(north: f64) -> (SimState, UnitId, UnitId) {
+    let (mut state, boat, ship) = world(0.0);
+    state.bodies[ship.index()].position = DVec3::new(0.0, 0.0, -north);
+    let mut events = Vec::new();
+    let orders: Vec<Order> = [GunStation::Deck, GunStation::Flak]
+        .into_iter()
+        .flat_map(|station| {
+            [
+                GunCommand::Man {
+                    station,
+                    manned: true,
+                },
+                GunCommand::Mode {
+                    station,
+                    mode: FireMode::FireAtWill,
+                },
+            ]
+        })
+        .map(|c| Order {
+            unit: boat,
+            command: Command::Guns(c),
+        })
+        .collect();
+    step(&mut state, &orders, &mut events);
+    state.sensors.environment.sea_state = 0.0;
+    (state, boat, ship)
+}
+
+fn order(state: &mut SimState, boat: UnitId, c: GunCommand) {
+    let mut events = Vec::new();
+    apply_order(
+        state,
+        Order {
+            unit: boat,
+            command: Command::Guns(c),
+        },
+        &mut events,
+    );
+}
+
+#[test]
+fn the_engagement_range_holds_fire_beyond_it_and_opens_within() {
+    let (mut state, boat, ship) = player_scene(2000.0);
+    let m = state.guns.mounts(boat)[0].clone();
+    // Hold the sensor contact by hand: the scene has had one step only.
+    let row = &state.guns.rows[boat.index()];
+    assert_eq!(row.engage, [None; 2]);
+    order(
+        &mut state,
+        boat,
+        GunCommand::Engage {
+            station: GunStation::Deck,
+            range: Some(DECK_ENGAGE_RANGES[0]),
+        },
+    );
+    assert_eq!(station_views(&state, boat)[0].engage, Some(1000.0));
+    assert_eq!(state.guns.rows[boat.index()].engage[0], Some(1000.0));
+    // An ordered target beyond the range is not engaged, within it is.
+    order(
+        &mut state,
+        boat,
+        GunCommand::Target {
+            station: GunStation::Deck,
+            target: Some(ship),
+        },
+    );
+    assert_eq!(choose_target(&state, boat, &m), None);
+    state.bodies[ship.index()].position = DVec3::new(0.0, 0.0, -900.0);
+    assert_eq!(choose_target(&state, boat, &m), Some(ship));
+    order(
+        &mut state,
+        boat,
+        GunCommand::Engage {
+            station: GunStation::Deck,
+            range: None,
+        },
+    );
+    state.bodies[ship.index()].position = DVec3::new(0.0, 0.0, -2000.0);
+    assert_eq!(choose_target(&state, boat, &m), Some(ship));
+}
+
+/// Two aircraft with the given unit types, a bomber at 600 m and a fighter at 900 m from
+/// the origin; returns (state, nearer, farther).
+fn two_planes(near_type: i32, far_type: i32) -> (SimState, UnitId, UnitId) {
+    let (mut state, _boat, _ship) = world(0.0);
+    let mut spawn = |ty: i32, x: f64| {
+        let mut p = crate::air::AircraftParams::stand_in_patrol();
+        p.unit_type = ty;
+        let c = state.add_class(class(ClassParams::Aircraft(p)));
+        state.spawn(
+            "plane",
+            UnitKind::Aircraft,
+            Side::Allies,
+            c,
+            false,
+            Body {
+                position: DVec3::new(x, 300.0, 0.0),
+                ..Body::default()
+            },
+        )
+    };
+    let near = spawn(near_type, 600.0);
+    let far = spawn(far_type, 900.0);
+    (state, near, far)
+}
+
+#[test]
+fn air_priority_picks_the_preferred_type_over_a_nearer_one() {
+    let (state, bomber, fighter) = two_planes(302, 300);
+    let both = || [bomber, fighter].into_iter();
+    let pick = |p| pick_aircraft(&state, DVec3::ZERO, p, both());
+    assert_eq!(pick(AirPriority::Any), Some(bomber));
+    assert_eq!(pick(AirPriority::Fighters), Some(fighter));
+    assert_eq!(pick(AirPriority::Bombers), Some(bomber));
+    let (state, fighter, bomber) = two_planes(300, 301);
+    let pick = |p| pick_aircraft(&state, DVec3::ZERO, p, [fighter, bomber].into_iter());
+    assert_eq!(pick(AirPriority::Bombers), Some(bomber));
+    // Nothing of the kind: the nearest.
+    let (state, a, b) = two_planes(304, 304);
+    assert_eq!(
+        pick_aircraft(
+            &state,
+            DVec3::ZERO,
+            AirPriority::Fighters,
+            [a, b].into_iter()
+        ),
+        Some(a)
+    );
+}
+
+#[test]
+fn air_priority_closing_takes_the_aircraft_coming_in() {
+    let (mut state, near, far) = two_planes(300, 300);
+    // The nearer flies away (heading +x, east), the farther towards the boat.
+    state.bodies[near.index()].speed = 50.0;
+    state.bodies[near.index()].heading = crate::air::flight::bearing(DVec3::ZERO, DVec3::X);
+    state.bodies[far.index()].speed = 50.0;
+    state.bodies[far.index()].heading = crate::air::flight::bearing(DVec3::X, DVec3::ZERO);
+    let p = pick_aircraft(
+        &state,
+        DVec3::ZERO,
+        AirPriority::Closing,
+        [near, far].into_iter(),
+    );
+    let outbound = {
+        let b = &state.bodies[near.index()];
+        (b.forward() * b.speed).dot(-b.position) < 0.0
+    };
+    assert!(outbound);
+    assert_eq!(p, Some(far));
+}
+
+#[test]
+fn aim_points_set_the_laid_height() {
+    let h = 12.5;
+    assert_eq!(aim_height(AimPoint::Hull, h), AIM_HEIGHT);
+    assert_eq!(aim_height(AimPoint::Weapons, h), AIM_HEIGHT);
+    assert_eq!(aim_height(AimPoint::Waterline, h), 0.0);
+    let deck = aim_height(AimPoint::CommandDeck, h);
+    assert!(deck > AIM_HEIGHT && deck < SHIP_TARGET_HEIGHT * h);
+    // The orders are stored and read back.
+    let (mut state, boat, _ship) = player_scene(2000.0);
+    order(
+        &mut state,
+        boat,
+        GunCommand::Aim {
+            station: GunStation::Deck,
+            aim: AimPoint::CommandDeck,
+        },
+    );
+    order(
+        &mut state,
+        boat,
+        GunCommand::AirTargets {
+            priority: AirPriority::Bombers,
+        },
+    );
+    let views = station_views(&state, boat);
+    assert_eq!(views[0].aim, AimPoint::CommandDeck);
+    assert!(views.iter().all(|v| v.air == AirPriority::Bombers));
+}

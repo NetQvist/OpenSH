@@ -173,7 +173,7 @@ text) and carries out BUY, the barracks orders and TRANSFER, writing the save. S
   (`BarracksView::berths` without the damage-control team): petty officers and officers in
   the brown figure, only officers in the portrait seats (the data's `Off0<a><b>_0` strips,
   `portrait_strip`: cell 0, +1 lit, 2 wounded), each figure with his badge
-  (`ManView::badge`, the crew page's badges, `ui/hud.md`). A man is dragged to another compartment
+  (`ManView::badge`, the crew page's badges, `ui/hud/crew-and-damage.md`). A man is dragged to another compartment
   (`Screen::pointer`; dropped on a box: `CrewOrder::Assign`, his compartment at the next
   patrol; refused with the data's string when full); a click on him chooses him. The group
   radios (strings 82..84) choose the CREWMAN IN BASE list: the men ashore and the recruits

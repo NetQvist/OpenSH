@@ -39,6 +39,9 @@ impl Game {
             return Ok(());
         };
         self.apply_interior(renderer, vfs, &snap);
+        // The station shown, for `Go_back_to_prev_cam`.
+        let shown = self.station();
+        self.stations.observe(shown);
         self.place_periscope_eye(&snap);
         // The display clock: smooth simulation time for poses, sea and effects.
         self.link.interp.advance(now);
@@ -79,6 +82,7 @@ impl Game {
             None => crate::periscope::optic_radius(size.width, size.height),
         };
         self.scene.lay_guns(&mut self.view, &snap, &poses, time, dt);
+        self.update_remote_camera(&poses, time);
         let mut frame = self.view.frame(&poses, player);
         if let Some(a) = &optic_area
             && frame.mode.first_person()
@@ -168,6 +172,16 @@ impl Game {
                 .free_move(&input.held, input.shift, input.ctrl, input.dragging);
             self.view.ship_move(m.rise, f64::from(dt.unwrap_or(0.0)));
         }
+        // An optic turns with the held arrows (the data's `To_*` commands).
+        if self.optic_turning() {
+            let (yaw, pitch) = input
+                .keymap
+                .optic_turn(&input.held, input.shift, input.ctrl);
+            let step = crate::keymap::OPTIC_TURN_RATE * f64::from(dt.unwrap_or(0.0));
+            if yaw != 0.0 || pitch != 0.0 {
+                self.view.turn_optic(yaw * step, pitch * step);
+            }
+        }
         // The command room's free camera (Shift+F2) flies through the room.
         if self.scene.interiors.is_free() && !self.map.is_open() {
             let m = input
@@ -256,6 +270,9 @@ impl Game {
             self.hydrophone_manned()
                 .then(|| self.hydrophone.headphones()),
         );
+        if let (serial, Some(order)) = self.gramophone {
+            sound.gramophone(serial, order);
+        }
         let audio = AudioFrame {
             snapshot: snap,
             poses,

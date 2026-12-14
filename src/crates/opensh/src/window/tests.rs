@@ -9,19 +9,16 @@ mod periscope_key_tests {
     fn delete_stops_the_stations_periscope_and_no_other_key_does() {
         for scope in Scope::ALL {
             assert_eq!(
-                periscope_key(KeyCode::Delete, false, scope),
+                periscope_key(KeyCode::Delete, scope),
                 Some(Action::PeriscopeStop(scope))
             );
             assert_eq!(
-                periscope_key(KeyCode::PageUp, true, scope),
+                periscope_key(KeyCode::PageUp, scope),
                 Some(Action::Periscope { scope, step: 1.0 })
             );
             assert_eq!(
-                periscope_key(KeyCode::PageDown, false, scope),
-                Some(Action::Periscope {
-                    scope,
-                    step: -crate::controls::PERISCOPE_STEP
-                })
+                periscope_key(KeyCode::PageDown, scope),
+                Some(Action::Periscope { scope, step: -1.0 })
             );
         }
         // Delete gives no other order outside the crew screen.

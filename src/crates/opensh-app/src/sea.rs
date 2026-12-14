@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use glam::{DVec2, DVec3};
+use opensh_core::sea_scale::SeaScale;
 use opensh_ocean::{FieldGrids, OceanParams, SeaState, WaveField};
 use opensh_render::{
     OceanBlend, OceanCascade, OceanFrame, OceanSet, OceanTexels, OceanUploader, Renderer,
@@ -58,6 +59,9 @@ pub struct SeaGrids {
     toward: Option<(Arc<FieldGrids>, f32)>,
     /// The sets prepared for the GPU (`None`: not prepared; the second when blended).
     sets: Option<(Arc<OceanSet>, Option<Arc<OceanSet>>)>,
+    /// The field's height scale by position (the weather's fronts, `opensh_core::sea_scale`;
+    /// uniform by default): samples are scaled by it, and the renderer draws with it.
+    scale: Arc<SeaScale>,
 }
 
 impl SeaGrids {
@@ -70,7 +74,19 @@ impl SeaGrids {
             grids: Arc::new(grids),
             toward: None,
             sets: None,
+            scale: Arc::default(),
         }
+    }
+
+    /// These grids with the height scale by position `scale`.
+    pub fn with_scale(mut self, scale: Arc<SeaScale>) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// The height scale by position the samples and the drawn sea follow.
+    pub fn scale(&self) -> &Arc<SeaScale> {
+        &self.scale
     }
 
     /// Surface height above mean sea level (metres) at world `(x, z)` (bilinear, at the
@@ -80,12 +96,13 @@ impl SeaGrids {
     }
 
     /// The surface at a reference point ([`FieldGrids::sample_reference`]) of these grids,
-    /// blended when they are a blend.
+    /// blended when they are a blend, scaled in height by the scale there.
     pub fn sample_reference(&self, reference: DVec2) -> opensh_ocean::SurfaceSample {
-        match &self.toward {
+        let sample = match &self.toward {
             Some((b, w)) => self.grids.sample_reference_mix(b, *w, reference),
             None => self.grids.sample_reference(reference),
-        }
+        };
+        scaled(sample, self.scale.at(reference) as f32)
     }
 
     /// Whether these are two sets blended.
@@ -115,6 +132,27 @@ impl SeaGrids {
             origin: DVec2::new(origin.x, origin.z),
             sea_level: (-origin.y) as f32,
         })
+    }
+}
+
+/// `sample` with its heights and displacements scaled by `k` (the sea by position): the
+/// slopes scale with them, the normal tilts by `k`, and the Jacobian's departure from 1
+/// scales by `k` (exact to first order).
+fn scaled(sample: opensh_ocean::SurfaceSample, k: f32) -> opensh_ocean::SurfaceSample {
+    if k == 1.0 {
+        return sample;
+    }
+    let n = sample.normal;
+    opensh_ocean::SurfaceSample {
+        displacement: sample.displacement * k,
+        height: sample.height * k,
+        slope: sample.slope * k,
+        normal: glam::Vec3::new(n.x * k, n.y, n.z * k)
+            .try_normalize()
+            .unwrap_or(glam::Vec3::Y),
+        velocity: sample.velocity * k,
+        jacobian: 1.0 + (sample.jacobian - 1.0) * k,
+        ..sample
     }
 }
 
@@ -252,6 +290,7 @@ impl SeaUpload {
         grids: &SeaGrids,
         origin: DVec3,
     ) -> Result<Duration> {
+        renderer.set_sea_scale(Arc::clone(&grids.scale));
         if self.last == Some((grids.time, origin)) {
             return Ok(Duration::ZERO);
         }
@@ -443,6 +482,8 @@ pub struct SeaWorker {
     spare: Vec<FieldGrids>,
     /// What the worker prepares the sets for the GPU with (`None`: no sets).
     uploader: Option<OceanUploader>,
+    /// The height scale by position given to the grids shown ([`SeaWorker::set_scale`]).
+    scale: Arc<SeaScale>,
 }
 
 impl SeaWorker {
@@ -468,6 +509,7 @@ impl SeaWorker {
             shown: None,
             spare: Vec::new(),
             uploader: None,
+            scale: Arc::default(),
         })
     }
 
@@ -504,7 +546,16 @@ impl SeaWorker {
         let arrived = self.poll();
         self.ask(sea, time, rate);
         self.compose(time);
+        if let Some(shown) = &mut self.shown {
+            shown.scale = Arc::clone(&self.scale);
+        }
         arrived
+    }
+
+    /// The height scale by position for the grids shown from the next
+    /// [`SeaWorker::present`] on (the snapshot's, `opensh_sim` `weather::local_sea`).
+    pub fn set_scale(&mut self, scale: Arc<SeaScale>) {
+        self.scale = scale;
     }
 
     /// Sends a request when the pacer wants one.
@@ -569,6 +620,7 @@ impl SeaWorker {
                 grids: Arc::clone(&a.grids),
                 toward: Some((Arc::clone(&b.grids), w)),
                 sets: set(a).zip(set(b)).map(|(x, y)| (x, Some(y))),
+                scale: Arc::clone(&self.scale),
             }
         });
     }

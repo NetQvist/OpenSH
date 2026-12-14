@@ -470,12 +470,6 @@ pub fn apply(state: &mut SimState, unit: UnitId, command: RadarCommand) {
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let family = state.sensors.radar.family;
-    let clutter = state.sensors.radar.clutter;
-    let mut sea = state.sensors.environment.sea_state;
-    if let Some(s) = state.sea.douglas_sea_state() {
-        sea = s;
-    }
-    let waves = (1.0 - 0.5 * family.waves * (sea / 9.0)).clamp(0.0, 1.0);
     let resume = state.tuning.radar_resumes_after_waves;
     for i in 0..state.sensors.radar.rows.len().min(state.units.len()) {
         let id = UnitId(i as u32);
@@ -486,6 +480,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let alive = state.units[i].alive;
         let aerial = aerial_height(state, id).filter(|h| *h >= set.sensor_heights.0);
         let hp = health(state, id, &family);
+        // The sea and the clutter where the set is (`weather::local_sea`, the weather's
+        // fronts).
+        let at = state.bodies[i].position;
+        let sea = crate::weather::local_sea::unit_sea_state(state, id)
+            .unwrap_or(state.sensors.environment.sea_state);
+        let waves = (1.0 - 0.5 * family.waves * (sea / 9.0)).clamp(0.0, 1.0);
+        let clutter = crate::weather::radar_clutter_at(state, at);
         // High waves over a surfaced boat's aerial: the set goes off; it stays off until
         // ordered on again, unless the data set brings it back when the waves pass.
         let swamped = state.units[i].kind == UnitKind::Submarine

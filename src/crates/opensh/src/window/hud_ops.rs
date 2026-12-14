@@ -51,17 +51,8 @@ impl Game {
                     b.request(crate::campaign::career::PatrolRequest::WeatherReport);
                 });
                 if let Some(snap) = self.link.latest()
-                    && let Some(w) = snap.weather.as_ref()
+                    && let Some(r) = weather_summary(&snap)
                 {
-                    let l = opensh_sim::weather::levels_of(&w.conditions);
-                    let lv = |v: i64| v.clamp(0, 3) as u8;
-                    let r = opensh_gamesound::speech::Report::WeatherSummary {
-                        fog: lv(l.fog),
-                        clouds: lv(l.clouds),
-                        precip: lv(l.precip),
-                        wind: l.wind_speed.max(0.0).round() as u32,
-                        heading: l.wind_heading_deg.rem_euclid(360.0).round() as u32 % 360,
-                    };
                     if on_board.is_none() {
                         let t = self.info.time_at(snap.tick.seconds());
                         let text = "Weather report sent to headquarters.".to_string();
@@ -74,6 +65,62 @@ impl Game {
                     }
                     self.log.report(snap.tick, r);
                     self.hud.dirty = true;
+                }
+            }
+            GameOp::ReportWeather => {
+                // The officer's weather report (the navigator's line, text only: no set
+                // has a voice line). The graphs' `Report_weather` order goes to the
+                // simulation too (OAE's aerial reacts to it).
+                if let Some(me) = self.link.player_id() {
+                    self.link.order(
+                        me,
+                        opensh_sim::Command::Report(opensh_sim::command::RadioReport::Weather),
+                    );
+                }
+                if let Some(snap) = self.link.latest()
+                    && let Some(r) = weather_summary(&snap)
+                {
+                    self.log.report(snap.tick, r);
+                    self.hud.dirty = true;
+                }
+            }
+            GameOp::NearestVisual => {
+                if let Some(snap) = self.link.latest() {
+                    let r = nearest_visual(&snap, self.log.rules());
+                    self.log.report(snap.tick, r);
+                    self.hud.dirty = true;
+                }
+            }
+            GameOp::Propulsion(recharge) => {
+                if let Some(me) = self.link.player_id() {
+                    self.link
+                        .order(me, opensh_sim::Command::Propulsion { recharge });
+                    if let Some(snap) = self.link.latest() {
+                        let r = opensh_gamesound::speech::Report::Propulsion { recharge };
+                        self.log.report(snap.tick, r);
+                    }
+                    self.hud.dirty = true;
+                }
+            }
+            GameOp::IdentifyTarget => {
+                let Some(snap) = self.link.latest() else {
+                    return;
+                };
+                let refused = snap
+                    .player
+                    .as_ref()
+                    .is_some_and(|p| p.realism.no_weapon_officer_assist);
+                if refused {
+                    self.log.push(
+                        snap.tick,
+                        "Weapons officer: no assistance at this realism setting.".into(),
+                    );
+                } else {
+                    self.log.report(
+                        snap.tick,
+                        opensh_gamesound::speech::Report::IdentifyingTarget,
+                    );
+                    self.attack_action(AttackAction::IdentifyTarget);
                 }
             }
             GameOp::EngineerReport(ask) => {
@@ -116,8 +163,98 @@ impl Game {
                     self.hud.dirty = true;
                 }
             }
+            GameOp::Command(name) => match crate::keymap::command_resolved(name) {
+                Some(r) => {
+                    self.resolved_key(r, None);
+                }
+                None => self.unavailable(name),
+            },
+            GameOp::Navigator(ask) => {
+                let range = self
+                    .link
+                    .latest()
+                    .and_then(|s| s.player.as_ref()?.supplies?.range);
+                let out = self.map.navigator_report(ask, range);
+                self.apply_map(out);
+            }
+            GameOp::SearchPattern(n) => {
+                let out = self.map.search_pattern(n);
+                self.apply_map(out);
+            }
+            GameOp::PlotCourse => {
+                if self.station() != Station::NavigationMap {
+                    self.pick_station(Station::NavigationMap);
+                }
+                let out = self.map.plot_course();
+                self.apply_map(out);
+            }
+            GameOp::SonarRange { precise } => self.sonar_range(precise),
+            GameOp::Gramophone(order) => {
+                use opensh_gamesound::gramophone::GramophoneOrder as G;
+                self.gramophone = (self.gramophone.0.wrapping_add(1), Some(order));
+                if let Some(snap) = self.link.latest() {
+                    let text = match order {
+                        G::Play => "Gramophone: play",
+                        G::Stop => "Gramophone: stop",
+                        G::Next => "Gramophone: next record",
+                        G::Prev => "Gramophone: previous record",
+                    };
+                    self.log.push(snap.tick, format!("RA: {text}"));
+                    self.hud.dirty = true;
+                }
+            }
             GameOp::Unavailable(name) => self.unavailable(&name),
         }
+    }
+
+    /// The sound man's range to the locked target by an active ping along its bearing
+    /// (his "Sonar" menu): the range in metres ("Range to target is %d!", 4915; rounded to
+    /// 10 m) or, estimated, its range word (4916–4918, the data's `Contacts.cfg` ranges);
+    /// "No target selected!" (4914) without a lock or a contact on it. The ping goes out
+    /// as any ping does (heard by the escorts; the simulation ignores it on a boat without
+    /// a sonar). *Ours*: the answer comes at once from the contact's range.
+    fn sonar_range(&mut self, precise: bool) {
+        let Some(snap) = self.link.latest() else {
+            return;
+        };
+        let Some(p) = snap.player.as_ref() else {
+            return;
+        };
+        let m = self.log.messages();
+        let lock = p.tdc.as_ref().and_then(|t| t.tdc.lock);
+        let contact = lock.and_then(|t| snap.contacts.iter().find(|c| c.target == t));
+        let (text, ping) = match contact {
+            None => (m.text(4914, "No target selected!").to_string(), None),
+            Some(c) if precise => {
+                let r = ((c.range / 10.0).round() * 10.0) as i64;
+                (
+                    m.line(4915, "Range to target is %d!", &[&r.to_string()]),
+                    Some(c.bearing),
+                )
+            }
+            Some(c) => {
+                use opensh_sim::sensors::acoustic::RangeClass;
+                let k = match m.range_class(c.range) {
+                    RangeClass::Short => 0,
+                    RangeClass::Medium => 1,
+                    RangeClass::Long => 2,
+                };
+                let fallback = ["Short range!", "Medium range!", "Long range!"][k];
+                (
+                    m.text(4916 + k as u32, fallback).to_string(),
+                    Some(c.bearing),
+                )
+            }
+        };
+        let tick = snap.tick;
+        if let Some(bearing) = ping
+            && let Some(me) = self.link.player_id()
+        {
+            self.link
+                .order(me, opensh_sim::Command::SonarPing { bearing });
+        }
+        self.log.push(tick, format!("SO: {text}"));
+        self.hud.dirty = true;
     }
 
     /// A request from the radio man's menu: posted on the career board where the data set
@@ -185,5 +322,109 @@ impl Game {
             self.log
                 .push(snap.tick, format!("Not available in OpenSH yet: {name}"));
         }
+    }
+}
+
+/// The weather summary of the snapshot's weather (string 4128), if it has one.
+fn weather_summary(snap: &Snapshot) -> Option<opensh_gamesound::speech::Report> {
+    let w = snap.weather.as_ref()?;
+    let l = opensh_sim::weather::levels_of(&w.conditions);
+    let lv = |v: i64| v.clamp(0, 3) as u8;
+    Some(opensh_gamesound::speech::Report::WeatherSummary {
+        fog: lv(l.fog),
+        clouds: lv(l.clouds),
+        precip: lv(l.precip),
+        wind: l.wind_speed.max(0.0).round() as u32,
+        heading: l.wind_heading_deg.rem_euclid(360.0).round() as u32 % 360,
+    })
+}
+
+/// The watch officer's nearest visual contact (the data's `Report_nearest_visual_contact`):
+/// the nearest ship or boat the boat holds in sight, its true bearing and range (rounded as
+/// the set's officers round them, `ReportRules::round_range`); none while dived (the watch
+/// is below; the packs' documents: on the surface) or with nothing in sight.
+pub(super) fn nearest_visual(
+    snap: &Snapshot,
+    rules: &opensh_gamesound::events::ReportRules,
+) -> opensh_gamesound::speech::Report {
+    let surfaced = snap.player.as_ref().is_some_and(|p| p.surfaced);
+    let seen = snap
+        .contacts
+        .iter()
+        .filter(|c| {
+            snap.units.get(c.target.index()).is_some_and(|u| {
+                u.id == c.target
+                    && u.alive
+                    && !u.removed
+                    && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
+            })
+        })
+        .min_by(|a, b| a.range.total_cmp(&b.range))
+        .filter(|_| surfaced);
+    opensh_gamesound::speech::Report::NearestVisual(seen.map(|c| {
+        (
+            opensh_gamesound::speech::whole_degrees(c.bearing),
+            rules.round_range(c.range),
+        )
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nearest_visual;
+    use opensh_gamesound::events::ReportRules;
+    use opensh_gamesound::speech::Report;
+    use opensh_sim::sensors::ContactView;
+    use opensh_sim::snapshot::{PlayerView, UnitView};
+    use opensh_sim::{Snapshot, UnitId, UnitKind};
+
+    #[test]
+    fn the_nearest_ship_in_sight_rounded_and_none_dived() {
+        let unit = |i: u32, kind| UnitView {
+            id: UnitId(i),
+            kind,
+            ..UnitView::default()
+        };
+        let contact = |i: u32, bearing: f64, range: f64| ContactView {
+            target: UnitId(i),
+            bearing,
+            range,
+        };
+        let mut snap = Snapshot {
+            player: Some(PlayerView {
+                surfaced: true,
+                ..PlayerView::default()
+            }),
+            units: vec![
+                unit(0, UnitKind::Submarine),
+                unit(1, UnitKind::Ship),
+                unit(2, UnitKind::Aircraft),
+                unit(3, UnitKind::Ship),
+            ],
+            contacts: vec![
+                contact(1, 1.0, 5_230.0),
+                contact(2, 2.0, 300.0),
+                contact(3, std::f64::consts::FRAC_PI_2, 2_345.0),
+            ],
+            ..Snapshot::capture(&opensh_sim::SimState::new(0))
+        };
+        let rules = ReportRules {
+            range_steps: vec![(10_000.0, 100.0)],
+            range_step_beyond: 1_000.0,
+            ..ReportRules::default()
+        };
+        // The aircraft is nearer but not a surface contact.
+        assert_eq!(
+            nearest_visual(&snap, &rules),
+            Report::NearestVisual(Some((90, 2_300)))
+        );
+        assert_eq!(
+            nearest_visual(&snap, &ReportRules::default()),
+            Report::NearestVisual(Some((90, 2_345)))
+        );
+        if let Some(p) = snap.player.as_mut() {
+            p.surfaced = false;
+        }
+        assert_eq!(nearest_visual(&snap, &rules), Report::NearestVisual(None));
     }
 }

@@ -151,6 +151,9 @@ pub struct EventCam {
     /// The window's layout nodes, found when the window opened on the torpedo (`None`
     /// inside: the layout has no window).
     nodes: Option<(UnitId, Option<WindowNodes>)>,
+    /// The window fills the screen (the data's `Focus_on_event_cam`, V; the packs'
+    /// documents: "Maximise/minimise event camera view"); cleared when it closes.
+    focused: bool,
 }
 
 impl EventCam {
@@ -211,6 +214,50 @@ impl EventCam {
     /// Closes the window (its "X" button or the close key); the next launch opens it.
     pub fn close(&mut self) {
         self.follow = None;
+        self.focused = false;
+    }
+
+    /// The window to the whole screen and back (`Focus_on_event_cam`); nothing while it
+    /// is closed.
+    pub fn toggle_focus(&mut self) {
+        self.focused = self.is_open() && !self.focused;
+    }
+
+    /// The data's `Activate_event_cam` (no key in any set; the remapping page binds it):
+    /// opens the window on the newest torpedo still running, or while it follows one moves
+    /// it to the next older one, wrapping (*ours*: the original's command was not
+    /// observed). Nothing with the camera off or no torpedo running.
+    pub fn activate(&mut self) {
+        if !self.enabled || self.running.is_empty() {
+            return;
+        }
+        let mut newest_first = self.running.clone();
+        newest_first.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let n = newest_first.len();
+        let i = self
+            .follow
+            .filter(|f| f.hit.is_none())
+            .and_then(|f| newest_first.iter().position(|r| r.0 == f.torpedo))
+            .map_or(0, |i| (i + 1) % n);
+        let (torpedo, launched) = newest_first[i];
+        if self
+            .follow
+            .is_some_and(|f| f.torpedo == torpedo && f.hit.is_none())
+        {
+            return;
+        }
+        self.last = None;
+        self.follow = Some(Follow {
+            torpedo,
+            launched,
+            hit: None,
+            mouth: None,
+        });
+    }
+
+    /// The window fills the screen ([`Self::toggle_focus`]).
+    pub fn focused(&self) -> bool {
+        self.focused && self.is_open()
     }
 
     /// Takes a published batch of events: launches by the player open the window on the
@@ -348,12 +395,21 @@ impl EventCam {
         if !self.enabled {
             self.follow = None;
         }
+        if self.follow.is_none() {
+            self.focused = false;
+        }
     }
 
     /// The window drawn from `ui`'s layout for a `width`×`height` screen, its layout nodes
     /// found once per followed torpedo. `None` while closed or without the page.
     pub fn window(&mut self, ui: &mut Ui, width: u32, height: u32) -> Option<WindowLayout> {
         let torpedo = self.follow.filter(|_| self.enabled)?.torpedo;
+        // Focused: the picture over the whole screen, without the frame and its button
+        // (V again or `/` gives the window back or closes it; *ours*: the original's
+        // enlarged view was not observed).
+        if self.focused {
+            return Some(WindowLayout::full_screen(width, height));
+        }
         let nodes = match self.nodes {
             Some((t, nodes)) if t == torpedo => nodes,
             _ => {
@@ -501,6 +557,21 @@ impl WindowNodes {
 }
 
 impl WindowLayout {
+    /// The focused window: the picture over the whole `width`×`height` screen, no frame
+    /// and no button.
+    pub fn full_screen(width: u32, height: u32) -> WindowLayout {
+        WindowLayout {
+            list: DrawList::default(),
+            picture: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: width as f32,
+                h: height as f32,
+            },
+            close: None,
+        }
+    }
+
     /// Draws the layout's event camera page for a `width`×`height` screen (finding its
     /// nodes by name; [`EventCam::window`] finds them once per torpedo).
     pub fn draw(ui: &mut Ui, width: u32, height: u32) -> Option<WindowLayout> {
@@ -712,6 +783,7 @@ mod tests {
             contacts: Vec::new(),
             depth_charges: Vec::new(),
             weather: None,
+            sea_scale: Default::default(),
             hazards: Default::default(),
             land: Vec::new(),
             clock_shift_s: 0,
@@ -800,6 +872,27 @@ mod tests {
     }
 
     #[test]
+    fn focus_fills_the_screen_until_toggled_or_closed() {
+        let mut cam = EventCam::new(true);
+        cam.toggle_focus();
+        assert!(!cam.focused(), "nothing to focus while closed");
+        cam.on_events(&[fired(10, 1)], &snapshot(10, &[(1, true)]));
+        cam.toggle_focus();
+        assert!(cam.focused());
+        let w = WindowLayout::full_screen(1600, 900);
+        assert_eq!((w.picture.w, w.picture.h, w.close), (1600.0, 900.0, None));
+        cam.toggle_focus();
+        assert!(!cam.focused());
+        cam.toggle_focus();
+        // The torpedo's run ends: the window closes and the focus with it.
+        let end = event(500, SimEventKind::TorpedoRanOut { torpedo: UnitId(1) });
+        cam.on_events(&[end], &snapshot(500, &[(1, false)]));
+        assert!(!cam.focused());
+        cam.on_events(&[fired(600, 2)], &snapshot(600, &[(2, true)]));
+        assert!(!cam.focused(), "a new launch opens the small window");
+    }
+
+    #[test]
     fn close_button_and_option() {
         let mut cam = EventCam::new(true);
         cam.on_events(&[fired(10, 1)], &snapshot(10, &[(1, true)]));
@@ -817,6 +910,25 @@ mod tests {
         assert!(off.icon_kinds().is_empty());
         assert!(off.camera(1.0, &[], DVec3::ZERO, &|_, _| 0.0).is_none());
         cam.set_enabled(false);
+        assert!(!cam.is_open());
+    }
+
+    #[test]
+    fn activate_opens_on_the_newest_and_steps_to_older_ones() {
+        let mut cam = EventCam::new(true);
+        cam.activate();
+        assert!(!cam.is_open(), "nothing running: nothing opens");
+        let snap = snapshot(20, &[(1, true), (2, true)]);
+        cam.on_events(&[fired(10, 1), fired(20, 2)], &snap);
+        cam.close();
+        cam.activate();
+        assert_eq!(cam.followed(), Some(UnitId(2)));
+        cam.activate();
+        assert_eq!(cam.followed(), Some(UnitId(1)));
+        cam.activate();
+        assert_eq!(cam.followed(), Some(UnitId(2)), "wraps to the newest");
+        cam.set_enabled(false);
+        cam.activate();
         assert!(!cam.is_open());
     }
 

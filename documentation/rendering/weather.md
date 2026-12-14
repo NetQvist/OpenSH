@@ -126,11 +126,20 @@ during the mission) belong to the simulation; the renderer only draws the curren
   which stand in for the dark-adapted eye) stays, greyed, blended in with the sun's depth
   below the horizon (full at 12°; `weather::night_share`). *Art direction*: the original's
   storm night is as bright as its clear night; the physical deck dimmed it 10–20 ×, beyond
-  the exposure limit, and the frame went black. The overcast deck is seen at 0.75 of the
-  light it passes down (`OVERCAST_DECK_RADIANCE`, scaled by the overcast texture's share) and
-  the frame's exposure falls to 0.75 under a full overcast deck (`OVERCAST_EXPOSURE`): the
-  original's overcast noon is a darker picture, sky 84, 97, 107 over a 74–82 hull; ours was
-  133, 144, 153 over 65–83 (*art direction*, `notes/observed/presentation/daylight.md`).
+  the exposure limit, and the frame went black. The overcast deck is seen at 1.2 × the
+  light it passes down (`OVERCAST_DECK_RADIANCE`, scaled by the overcast texture's share; the
+  deck as bright as the horizon under it) and the frame's exposure falls to 0.75 under a full
+  overcast deck (`OVERCAST_EXPOSURE`). With the sun high (none below 15°, all from 35°,
+  `OVERCAST_SUN`) the sky pass alone (not the reflection, not the light passed down) draws a
+  dry overcast sky at 0.45 (`OVERCAST_SKY_SEEN`, in `stars_y.w`; its share falls with the
+  precipitation's intensity and with fog, `fog_share`): the original's overcast noon sky is
+  84, 97, 107 over a sea like ours, where ours was 130, 141, 150; its rain 2 and storm skies
+  already matched (*our fit*, `notes/observed/presentation/daylight.md`, "Sixth round"). The
+  object fill under the same deck is scaled likewise (`lighting.md`, "Fill light").
+- **Haze towards the sun**: the fog's sun forward-scattering (Henyey–Greenstein 0.6) is drawn
+  only in fog (times `fog_share`): the clear day's haze is as bright towards the sun as away
+  from it, as the original's horizon is (the tables' `FogColor`, 166, 176, 187 both ways at
+  08:00 and 16:00; ours was 207 into the sun; *our fit*, daylight comparison).
 - **Rain and snow**: GPU particles (no buffers; position from a hash of the instance
   index, wrapped in a 24 m (rain) or 16 m (snow) box around the camera, falling at
   5.5–9 m/s or 0.7–1.3 m/s; snow drifts with 0.7 × the wind, rain with wind × |wind| / 45 m/s
@@ -192,7 +201,8 @@ during the mission) belong to the simulation; the renderer only draws the curren
 | `HAZE_DRAWN_SHARE`, `FOG_NEAR_SHARE` | 0.15, 0.3 | our fits (daylight comparison) |
 | `FOG_NEAR_RANGE` | 3 × the visibility | our fit (fog profile) |
 | `HAZE_OVER_HORIZON` | 1 | our fit (daylight comparison, fog) |
-| `OVERCAST_DECK_RADIANCE`, `OVERCAST_EXPOSURE` | 0.75, 0.75 | art direction (daylight comparison) |
+| `OVERCAST_DECK_RADIANCE`, `OVERCAST_EXPOSURE` | 1.2, 0.75 | art direction (daylight comparison) |
+| `OVERCAST_SKY_SEEN`, `OVERCAST_SUN` | 0.45; sun 15° → 35° | our fit (daylight comparison, overcast noon) |
 | `MOON_SUN_RATIO` | 2.1·10⁻⁶ | physics |
 
 ### Cost

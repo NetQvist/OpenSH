@@ -130,10 +130,11 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     (the weather's `twilight_sky_gain` above 1) the reflection instead sees the sky over
     the dark haze band, by `(gain − 1) / 4` (`TWILIGHT_REFLECTION_CLEAR`), and the glow's
     luminance, grey, once more per unit of the extra gain (`TWILIGHT_REFLECTION_EXTRA`: 9 ×
-    the glow at the full gain where the dome takes 5 ×). *Our fit* to the daylight
+    the glow at the full gain where the dome takes 5 ×), tinted warm
+    (`TWILIGHT_REFLECTION_TINT` 1.25, 1, 0.92 linear). *Our fit* to the daylight
     comparison's 21:00 (`notes/observed/presentation/daylight.md`): the original's far sea
-    (76, 82, 89) is twice as bright as its horizon band and about 0.6 of the sky over it;
-    ours reflected the band (28, 41, 51), now 70, 81, 90. Before (observed screenshots under broken cloud): one sharp ray per pixel through the
+    (76, 82, 89) is twice as bright as its horizon band, about 0.6 of the sky over it, and a
+    warm grey; ours reflected the band (28, 41, 51), then a blue 70, 81, 90, now 76, 81, 89. Before (observed screenshots under broken cloud): one sharp ray per pixel through the
     rippled normals turned the sea into a pixel-sharp mask of flat grey (cloud) and dark
     navy (gap) blotches at every distance, and dotted white lines at grazing views; the
     unfogged far deck behind the horizon drew thin dark lines on wave faces turned away
@@ -149,8 +150,12 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     Bruneton, Neyret & Holzschuch, "Real-time Realistic Ocean Lighting using Seamless
     Transitions from Geometry to BRDF", 2010), plus a broad, faint lobe (`α² + 0.03`, weight
     0.35: the sheen round the glitter). The sum, the moon's glint included, is softly capped
-    at 2 × the luminance of the sky just above the horizon (`g·C/(C + g)`,
-    `GLINT_OVER_HORIZON`; the horizon luminance comes from the CPU in
+    at 2 × the luminance of the sky just above the horizon, falling towards steeper views as
+    `(1 − sin depression)^8` (`g·C/(C + g)`, `GLINT_OVER_HORIZON`, `GLINT_CAP_VIEW_POWER`: the
+    original's glitter is brightest just under the horizon and a dim sheen near the camera,
+    sRGB 72–104 about 12° down at every sun height from 9.5° to 35°, where ours stayed at the
+    cap down to the sun's mirror point, 148 at 08:00 and 205 at 18:00, now 94 and 115;
+    "Sixth round" of the daylight comparison; the horizon luminance comes from the CPU in
     `frame.weather.night_sky.w`, clouds and the night and twilight glow included) and made
     half grey (`GLINT_NEUTRAL`: the stock tables' `SunReflectColor` is grey from 15° up).
     *Our fit* to the daylight comparison (`notes/observed/presentation/daylight.md`): the
@@ -226,6 +231,22 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   - The game sets it every frame in `sky::MissionSky::apply` (region at the mission origin,
     sun elevation, wind); the viewer once from the Atlantic table at the `--sun-*` or
     `--clock` sun.
+- <a id="sea-by-position"></a>**Sea by position** (`Renderer::set_sea_scale`,
+  `opensh_core::sea_scale`; `simulation/sea.md` "Sea by position"): the field is scaled in
+  height where the weather's fronts give another sea than the field's. The uniform carries the
+  12 × 12 corner values of a world lattice of 5 km cells round the player's boat (the
+  snapshot's `sea_scale`) and the camera's position in it (`f64` on the CPU, so the scale is
+  anchored to the world, never to the camera or the render origin); the shader blends the
+  corners bilinearly at each vertex and pixel (`sea_scale_at`) and scales the displacement
+  (drawn surface and motion vectors), the slopes and the Jacobian (foam), and the slope
+  variances by the square. The CPU's heights scale alike (`surface_height`,
+  `displacement_at`, the game's `SeaGrids::sample_reference`, set from the snapshot through
+  `SeaWorker::set_scale` and `SeaUpload::apply`), so markers, spray and hulls agree with the
+  drawn sea. A uniform lattice (the default) draws the field byte for byte as before. Cost: one
+  bilinear lookup of the uniform per vertex and per foam or shading sample (no textures, no
+  second field). Test `gpu_ocean_scale_is_drawn_and_anchored_to_the_world` (uniform = as
+  before; a rougher lattice changes the picture; the same world point through two render
+  origins renders the same).
 - **Sky at the edge**: with the ocean drawn, the sky shader clamps rays below the horizon to
   just above it, so MSAA edge samples at the horizon show horizon sky, not the sky's ground.
 - **Boats** intersect the water through the depth test; water inside an open hull is not

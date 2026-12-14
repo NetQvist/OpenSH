@@ -162,6 +162,28 @@ same angles (2026-12-14; our measurement, Likely):
 - **Brightness**: the white reads about 1.5–2.2 times the brightness of the sea beside it
   (soft, a little translucent, the foam texture showing), not a flat white.
 
+## Foam colour (measured, 2026-12-14)
+
+Our measurement (Likely) of the agent's pictures above: the boat at 17 kn in the calm noon
+sea and at 15 and 11 kn in the grey 16:00 light, side views (sRGB; the brightest 10 % and
+50 % of a box on the trail behind the stern and on the band under the hull, and the sea
+below):
+
+| Case | Trail top 10 % / top 50 % | Band top 10 % / top 50 % | Sea |
+|---|---|---|---|
+| Noon, 17 kn | 214, 220, 221 / 186, 194, 196 | 183, 191, 192 / 146, 155, 155 | 32, 52, 58 |
+| 16:00 grey, 15 kn | 193, 193, 192 / 172, 174, 174 | 177, 179, 178 / 129, 135, 137 | 32, 48, 53 |
+| 16:00 grey, 11 kn | 198, 198, 196 / 177, 180, 179 | 131, 138, 139 / 78, 90, 95 | 31, 47, 52 |
+
+The foam is a neutral white (no blue cast under the grey sky), its brightest 16–22 times the
+sea's linear brightness in both lights, the band beside the hull greyer than the trail. Our
+render of the same view (`tools/local/look/`, local only) before / after the fit: noon trail
+221, 220, 219 / 212, 210, 206, band 220, 219, 218 / 211, 209, 206; overcast noon (clouds 2,
+not observed with a wake) 143, 149, 163 / 179, 181, 185 (now neutral; brighter with the
+overcast exposure, "Sixth round" in `daylight.md`). Still open: our band is as white as the
+trail (the original's about 30 levels greyer) and our foam is cut crisper than the
+original's milky trail at noon; no wake was observed at dusk.
+
 ## Stopped in a seaway (2026-12-13, screenshots)
 
 From the daylight series (`notes/observed/presentation/daylight.md`: two Type VIIC boats

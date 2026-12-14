@@ -4,7 +4,8 @@
 //! radio reports raise the aerial; hits, collisions, manning the guns, silent running and
 //! flank or full speed send OAE's deck crew below; ahead slow or one third start OAE's deck
 //! crew waving and faster orders end it; GWX's graphs react to their own orders and the
-//! depth orders only; stock has no graphs (the depth orders' default). `#[ignore]`; roots
+//! depth orders only, and raise the flag in port; stock has no graphs (the depth orders'
+//! default). `#[ignore]`; roots
 //! from `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`.
 
 use glam::DVec3;
@@ -157,6 +158,41 @@ fn real_fittings_graph_triggers_move_the_fittings() {
         }];
         opensh_sim::fittings::react_to_events(&mut s, 0, &hit);
         assert_eq!(get(&s).crew_on_deck, !oae, "{set}: a hit");
+        // In port: GWX's flag goes up (both harbour states), the others' stays.
+        let gwx = set == "gwx";
+        assert_eq!(
+            has(
+                FittingTarget::Fitting(Fitting::Flag),
+                true,
+                FittingCue::Harbour
+            ),
+            gwx,
+            "{set}"
+        );
+        order(
+            &mut s,
+            u,
+            Command::Fitting {
+                fitting: Fitting::Flag,
+                up: false,
+            },
+        );
+        opensh_sim::fittings::set_harbour(&mut s, u, true);
+        assert!(get(&s).in_harbour, "{set}");
+        assert_eq!(get(&s).flag_up, gwx, "{set}: the flag in port");
+        // Lowered in port it stays down; leaving changes nothing.
+        order(
+            &mut s,
+            u,
+            Command::Fitting {
+                fitting: Fitting::Flag,
+                up: false,
+            },
+        );
+        opensh_sim::fittings::set_harbour(&mut s, u, true);
+        assert!(!get(&s).flag_up, "{set}: only the arrival raises it");
+        opensh_sim::fittings::set_harbour(&mut s, u, false);
+        assert!(!get(&s).in_harbour && !get(&s).flag_up, "{set}");
         // A dive takes everything in.
         muster(&mut s);
         order(&mut s, u, Command::CrashDive);

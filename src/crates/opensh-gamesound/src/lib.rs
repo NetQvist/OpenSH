@@ -15,6 +15,7 @@
 
 pub mod audio;
 pub mod events;
+pub mod gramophone;
 pub mod messages;
 pub mod music;
 pub mod sound_map;

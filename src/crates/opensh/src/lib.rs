@@ -87,6 +87,7 @@ pub mod preload;
 pub mod profile;
 pub mod radar_page;
 pub mod recognition_ui;
+pub mod remote_cam;
 pub mod room_pick;
 pub mod saves;
 pub mod script;

@@ -29,10 +29,6 @@ pub const TELEGRAPH_STEPS: [EngineOrder; 10] = [
 
 /// Depth change of one "deeper"/"shallower" step in metres.
 pub const DEPTH_STEP: f64 = 10.0;
-/// One periscope step (Page Up / Page Down) as a share of the travel. The original raises
-/// one step or the whole way (`Commands_en.cfg` `Rise_periscope`, `Rise_whole_periscope`);
-/// the step's size is a guess.
-pub const PERISCOPE_STEP: f64 = 0.25;
 
 /// Torpedo running depth limits in metres.
 pub const TORPEDO_DEPTH_RANGE: (f64, f64) = (1.0, 25.0);
@@ -98,8 +94,8 @@ pub enum Action {
     Speed(f64),
     /// Raise (true) or lower the snorkel; `None` toggles.
     Snorkel(Option<bool>),
-    /// Move a periscope by `step` of its travel from its ordered height (±1: all the way,
-    /// [`PERISCOPE_STEP`]: one step; Page Up / Page Down, the HUD lever).
+    /// Move a periscope by `step` of its travel from its ordered height (±1: all the way;
+    /// Page Up / Page Down, which stop it again when let go, the HUD lever).
     Periscope {
         /// Which periscope.
         scope: Scope,

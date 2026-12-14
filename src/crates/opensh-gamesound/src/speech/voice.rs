@@ -80,9 +80,30 @@ impl Report {
             Self::TorpedoDud => vec![P("Torpedo_is_a_dud_sir")],
             Self::TorpedoMissed => vec![P("Torpedo_missed_sir")],
             Self::TubeReady(t) => vec![P(TUBE_READY.get(usize::from(t))?)],
+            Self::TubeStatus { tube, state } => vec![P(tube_state_phrase(tube, state))],
+            // The single-tube line (`Computing_solution_for_aft_tube`) is not used: both
+            // packs' message files give that file to other messages (their "detected" and
+            // "spotted" lines), so it may not say this; the plural line serves.
+            Self::Solution(SolutionLine::Computing { aft: false }) => {
+                vec![P("Computing_solution_for_forward_tubes")]
+            }
+            Self::Solution(SolutionLine::Computing { aft: true }) => {
+                vec![P("Computing_solution_for_aft_tubes")]
+            }
+            Self::Solution(SolutionLine::Ready) => vec![P("Solution_ready_sir")],
+            Self::Solution(SolutionLine::Cannot { aft: false }) => {
+                vec![P("Cannot_compute_solution_for_forward_tubes")]
+            }
+            Self::Solution(SolutionLine::Cannot { aft: true }) => {
+                vec![P("Cannot_compute_solution_for_aft_tubes")]
+            }
             Self::DeployingDecoys => vec![P("Deploying_decoys")],
+            Self::Propulsion { recharge: false } => vec![P("Standard_propulsion")],
+            Self::Propulsion { recharge: true } => vec![P("Recharging_batteries")],
+            Self::IdentifyingTarget => vec![P("Identifying_target")],
             Self::GunMode { fire: true, .. } => vec![P("Firing_at_will")],
             Self::GunMode { fire: false, .. } => vec![P("Holding_fire")],
+            Self::GunOrder(line) => vec![P(line.phrase())],
             Self::DecoysNotAvailable
             | Self::Fitting { .. }
             | Self::FittingRefused(_)
@@ -181,6 +202,7 @@ impl Report {
             Self::RadarSignals { .. }
             | Self::AircraftShotDown
             | Self::WeatherSummary { .. }
+            | Self::NearestVisual(_)
             | Self::HomingTorpedoDropped
             | Self::SonarEcho { .. }
             | Self::UnitDestroyed(_)
@@ -222,6 +244,7 @@ impl Report {
             Self::CriticalDepth => vec![P("We_are_closing_to_critical_depth_sir")],
             Self::TooDeep => vec![P("We_are_diving_too_deep_sir")],
             Self::FloodingIn(_)
+            | Self::NoDamage { .. }
             | Self::CompartmentDestroyed(_)
             | Self::CompartmentRepaired(_)
             | Self::CompartmentDamaged(_)

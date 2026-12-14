@@ -338,7 +338,10 @@ mod tests {
             target_of_command("Toggle_TDC_autoupdate"),
             Some(Target::Command("toggle_tdc_autoupdate".into()))
         );
-        assert_eq!(target_of_command("Toggle_open_close_torpedo_tube"), None);
+        assert_eq!(
+            target_of_command("Toggle_open_close_torpedo_tube"),
+            Some(Target::Command("toggle_open_close_torpedo_tube".into()))
+        );
         assert_eq!(
             target_of_command("Recognition_manual"),
             Some(Target::RecognitionManual)

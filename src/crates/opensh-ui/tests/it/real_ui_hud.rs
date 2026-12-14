@@ -1310,7 +1310,8 @@ fn real_ui_hud_title_box_fits_its_text() {
         let nav = width(Station::NavigationMap);
         let crew = width(Station::Crew);
         eprintln!("[{label}] title box: navigation map {nav:.0}, crew {crew:.0} canvas px");
-        assert!((110.0..=140.0).contains(&nav), "[{label}] {nav}");
+        // Observed 124 (46..170); ours is 124 with the face's own advances and space.
+        assert!((122.0..=126.0).contains(&nav), "[{label}] {nav}");
         assert!(crew > nav, "[{label}] {crew} vs {nav}");
     });
 }

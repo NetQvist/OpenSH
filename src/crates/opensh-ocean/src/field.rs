@@ -372,14 +372,14 @@ impl WaveField {
         let t_frac = frac(time / self.params.loop_period);
         let lambda = self.params.choppiness;
         let cascades = &self.cascades;
-        run_jobs(
+        opensh_core::parallel::run(
             threads,
             cascades
                 .iter()
                 .zip(grids.cascades.iter_mut())
                 .map(|(cs, g)| move || cs.build_spectra(t_frac, lambda, &mut g.scratch)),
         );
-        run_jobs(
+        opensh_core::parallel::run(
             threads,
             cascades
                 .iter()
@@ -390,29 +390,11 @@ impl WaveField {
                         .map(move |z| move || cs.plan.inverse_2d(z, 1))
                 }),
         );
-        run_jobs(
+        opensh_core::parallel::run(
             threads,
             grids.cascades.iter_mut().map(|g| move || g.unpack()),
         );
     }
-}
-
-/// Runs independent jobs on up to `threads` scoped threads (round-robin assignment).
-fn run_jobs<F: FnOnce() + Send>(threads: usize, jobs: impl Iterator<Item = F>) {
-    let threads = threads.max(1);
-    if threads == 1 {
-        jobs.for_each(|job| job());
-        return;
-    }
-    let mut buckets: Vec<Vec<F>> = (0..threads).map(|_| Vec::new()).collect();
-    for (i, job) in jobs.enumerate() {
-        buckets[i % threads].push(job);
-    }
-    std::thread::scope(|s| {
-        for bucket in buckets.into_iter().filter(|b| !b.is_empty()) {
-            s.spawn(move || bucket.into_iter().for_each(|job| job()));
-        }
-    });
 }
 
 impl CascadeSpectrum {

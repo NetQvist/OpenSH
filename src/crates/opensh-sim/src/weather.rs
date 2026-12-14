@@ -1017,6 +1017,16 @@ pub fn radar_clutter(c: &Conditions) -> f64 {
     (sea + CLUTTER_PRECIP * c.precip_intensity.clamp(0.0, 1.0)).clamp(0.0, 1.0)
 }
 
+/// The radar's clutter at world position `p` ([`radar_clutter`] of the conditions there,
+/// where the weather varies by position); else the one written here
+/// (`sensors::radar::RadarState::clutter`, so a hand-set value holds).
+pub fn radar_clutter_at(state: &SimState, p: glam::DVec3) -> f64 {
+    match state.weather.as_ref().filter(|w| w.field_amplitude() > 0.0) {
+        Some(w) => radar_clutter(&w.conditions_at(p.x, p.z)),
+        None => state.sensors.radar.clutter,
+    }
+}
+
 /// The weather's conditions at world position `p` (`None` without a dynamic weather).
 pub fn conditions_at(state: &SimState, p: glam::DVec3) -> Option<Conditions> {
     state.weather.as_ref().map(|w| w.conditions_at(p.x, p.z))
@@ -1065,6 +1075,7 @@ pub fn wind_vector(c: &Conditions) -> DVec2 {
 
 pub mod field;
 pub mod held;
+pub mod local_sea;
 mod save;
 pub mod start;
 #[cfg(test)]

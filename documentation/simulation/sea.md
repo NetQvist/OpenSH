@@ -153,9 +153,45 @@ no point queries): the engines' maximum speed × `1 − 0.9·f·H_s²/L` (at mos
 wave height squared and falls with the length)*. Stock C2 at flank in 15 m/s: 0.84 of flank
 head to sea, 0.91 abeam, 0.98 before the sea; the VIIC loses about a third head to sea.
 
+**Sea by position** (`weather::local_sea`, `opensh_core::sea_scale`): the scene has one wave
+field, the sea of the wind at the player's boat; where the weather's fronts give another sea
+wind (`simulation/sensors.md`, "Weather", Position), the sea there is that field scaled in
+height by the ratio of the two winds' significant heights on the observed sea's curve
+(`opensh_ocean::observed_hs`, at most 3, `MAX_SCALE` *guess*). The waves keep the field's
+lengths and direction (*our simplification*: no second field; the fronts move the wind by at
+most ±3 m/s). The ratio is exact at the corners of a world lattice of 5 km cells and blended
+bilinearly between them; each simulated second it is reviewed for every hull
+(`Row::sea_scale`, saved; aircraft too, for the sea under them), which then rides heights and
+slopes scaled by it, loses speed in waves of `H_s` × it, senses the water with it, and whose
+sensors read the sea state of `H_s` × it (`local_sea::unit_sea_state`; "Sensors" below). The snapshot carries the 12 × 12 corners
+round the player's boat (`Snapshot::sea_scale`, ±27 km), which the renderer draws with
+(`rendering/ocean.md`, "Sea by position"), so a ship rides the water drawn round it. One sea
+everywhere (scale 1): no dynamic weather, fixed or held weather, a calm field.
+`significant_height_at` gives the sea's height anywhere. Cost (release): 0.3 µs per hull per
+simulated second (4 lattice corners), 7 µs per snapshot (144 corners). The sensors read the hulls'
+reviewed scales, not the fronts: the 321-unit sensors tick (stock convoy copies, patrol fronts)
+is unchanged by it, 316–358 µs median against 334–360 µs reading one sea.
+
+**Heavy weather** (`physics::heavy_weather`; a rule of our own, *guesses*, `open-values.md`:
+no set's data has one and it was not observed): the master of an AI surface ship eases her
+down in a heavy sea. Where she is, once `H_s` passes 2.5 m (the top of sea state 4), her
+revolutions are limited to `1 − k·(H_s − 2.5)/√L` of flank (`k` 1.2 merchants, 0.9 warships;
+at least 0.3), reviewed each simulated second in steps of 0.05 with a dead band of a step
+(`Row::storm_cap`, saved), applied to the ordered speed while the order itself stands (as the
+snorkel's wind limit). The waves' own loss comes on top. The player's boat is never limited.
+Stock ships at flank head to sea (`real_sea_storm_slowing`): at 15 m/s (`H_s` 5 m) a Flower
+corvette is limited to 0.70 and makes 0.44 of flank, a Clemson 0.75 / 0.57, a 140 m merchant
+0.75 / 0.62, a battleship 0.85 / 0.77; at 18 m/s (the strongest mission wind with a front's
++3 m/s) 0.55 / 0.22, 0.65 / 0.39, 0.60 / 0.35, 0.75 / 0.63; at 10 m/s at most 0.95. Convoys
+keep station at their slowest ship ("Convoys", Guide). Tests `ships_ease_down_in_a_heavy_sea`,
+`a_convoy_keeps_station_at_its_slowest_ship_in_a_gale`, `heavy_weather::tests`.
+
 **Sensors** (`sensors.rs`; with a modelled sea only):
-- Sea state for the visual waves term = the WMO (Douglas) code of `H_s` (interpolated:
-  5 m/s 2.8, 10 m/s 4.3, 15 m/s 5.5), replacing the game's `SensorEnvironment::sea_state`.
+- Sea state for the sensors' sea terms = the WMO (Douglas) code of `H_s` (interpolated:
+  5 m/s 2.8, 10 m/s 4.3, 15 m/s 5.5), replacing the game's `SensorEnvironment::sea_state`,
+  read where each unit is (the field's `H_s` × the hull's sea scale): the observer's for the
+  visual waves term, the hydrophone's sea noise, the sonar's and the radar's waves terms and
+  radar swamping; the target's for crest masking and a periscope's feather.
   The crew's rough sea (`ROUGH_SEA_STATE` 4, `H_s` 2.5 m: guns unmanned without the class
   data, `BadWeather` fatigue) starts at about 8.7 m/s.
 - Periscope: blind while washed: the drawn water at midship comes within 0.25 `H_s` of the
@@ -169,10 +205,12 @@ head to sea, 0.91 abeam, 0.98 before the sea; the VIIC loses about a third head 
 - Broaching: a boat below the surface is seen while its tower top (the model's height above
   the calm reference point, `SubmarineParams::tower_height`, plus heave) is above the local water (`tower_exposure`); the
   silhouette height is the exposed part (at most 2.5 m).
-- Crests hide low targets: range × `1 − k·0.6·min(1, H_s/(2·visible height))` (`k` = the
+- Crests hide low targets: range × `1 − k·0.6·min(1, H_s/(2·visible height))` (`H_s` where
+  the target is; `k` = the
   visual waves factor, `wave_masking`; *guess* 0.6). At 15 m/s: a surfaced boat (2.5 m) × 0.52,
   a merchant (9 m) × 0.87.
-- Hydrophone noise from the sea state: later (`[Hydrophone] Waves factor`).
+- Hydrophone sea noise and the sonar's waves term from the listener's sea state
+  (`simulation/sensors.md`, "Acoustic sensors").
 
 **Cost and degradation policy.** Per sampled unit and tick, release, 50 units round the
 player at 15 m/s (`stress_sea_50_units`, a busy machine, so rough): about 2 µs with the

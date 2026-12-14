@@ -106,6 +106,13 @@ pub mod id {
     pub const RADAR_SIGNALS: u32 = 817;
     /// "Deploying decoys!"
     pub const DEPLOYING_DECOYS: u32 = 4413;
+    /// "Standard propulsion!" (+1: "Recharging batteries!"; the chief).
+    pub const STANDARD_PROPULSION: u32 = 4406;
+    /// "Identifying target!" (the weapons officer).
+    pub const IDENTIFYING_TARGET: u32 = 4500;
+    /// "Nearest visual contact at bearing %03.0f, range %.0f meters!" (+1: "No visual
+    /// contact!"; the watch officer).
+    pub const NEAREST_VISUAL_CONTACT: u32 = 4616;
     /// "Decoys not available!"
     pub const DECOYS_NOT_AVAILABLE: u32 = 4414;
     /// "Depth charges in the water, sir!"

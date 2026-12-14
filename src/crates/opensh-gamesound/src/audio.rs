@@ -231,6 +231,8 @@ pub struct GameAudio {
     music: MusicState,
     /// The sound station's headphones.
     headphones: HeadphoneVoices,
+    /// The radio room's gramophone (`crate::gramophone`).
+    gramophone: crate::gramophone::Gramophone,
 }
 
 /// The clocks, the pause and the time compression the mix follows.
@@ -417,7 +419,11 @@ impl GameAudio {
                 director: MusicDirector::default(),
             },
             headphones: HeadphoneVoices::default(),
+            gramophone: crate::gramophone::Gramophone::default(),
         };
+        let folder = crate::gramophone::Gramophone::folder(&game.audio);
+        game.gramophone =
+            crate::gramophone::Gramophone::new(crate::gramophone::records(&game.files, &folder));
         game.apply_buses(0.0);
         Ok(Some(game))
     }
@@ -599,11 +605,24 @@ impl GameAudio {
             .speaker
             .update(&mut self.audio, f64::from(dt.max(0.0)));
         self.audio.update(dt);
+        self.gramophone.update(&mut self.audio);
         self.update_music(frame, dt);
+    }
+
+    /// The game's last gramophone order with its number (handed every frame; a number
+    /// is carried out once, `crate::gramophone::Gramophone::order`).
+    pub fn gramophone(&mut self, serial: u32, order: crate::gramophone::GramophoneOrder) {
+        self.gramophone.order(&mut self.audio, serial, order);
+    }
+
+    /// The gramophone's records and whether one plays.
+    pub fn gramophone_state(&self) -> (usize, bool) {
+        (self.gramophone.records().len(), self.gramophone.playing())
     }
 
     /// Stops every voice except the music.
     fn stop_everything(&mut self, fade: f32) {
+        self.gramophone.stop(&mut self.audio);
         for bus in [Bus::Effects, Bus::Speech, Bus::Ambience] {
             self.audio.stop_all(Some(bus), fade);
         }

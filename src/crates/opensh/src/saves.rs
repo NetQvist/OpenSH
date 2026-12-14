@@ -512,6 +512,8 @@ opensh_save::persist_enum!(crate::view::ViewMode {
     Flak,
     Free,
     Ship,
+    // Loaded with nothing in flight it gives way to the external camera.
+    Remote,
 });
 opensh_save::persist_struct!(crate::view::View {
     mode,

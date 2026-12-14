@@ -9,6 +9,7 @@ mod gpu_effects;
 mod gpu_graphics;
 mod gpu_hull_water;
 mod gpu_ocean_blend;
+mod gpu_ocean_scale;
 mod gpu_reflection;
 mod gpu_render;
 mod gpu_screws;

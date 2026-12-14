@@ -28,6 +28,16 @@ impl Game {
         self.hud.dirty = true;
     }
 
+    /// The station manned (`Some(true)`), left (`Some(false)`) or either (`None`): the
+    /// data's `Activate_hydrophone`, `Deactivate_hydrophone`, `Toggle_hydrophone` (*our
+    /// reading*: the player at the hydrophone listens; OpenSH's set is always on).
+    pub(super) fn hydrophone_station(&mut self, want: Option<bool>) {
+        let at = self.scene.interiors.place() == Some(Place::Camera(CAMERA_HYDROPHONE));
+        if want.is_none_or(|w| w != at) {
+            self.toggle_hydrophone();
+        }
+    }
+
     /// A turn of the station's controls by a key, a button of the room or a command.
     pub(super) fn hydrophone_turn(&mut self, turn: HydrophoneTurn) {
         match turn {

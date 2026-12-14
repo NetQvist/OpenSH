@@ -26,6 +26,9 @@ pub(super) struct Input {
     pub(super) hover_cursor: (bool, bool),
     /// The sound station's dial or knob held by the left button (`crate::hydrophone`).
     pub(super) grip: Option<crate::hydrophone::Grip>,
+    /// The key that set the periscope going (the data's `Rise_periscope` /
+    /// `Lower_periscope`, repeat flag `R`): letting it go stops the scope.
+    pub(super) periscope_hold: Option<KeyCode>,
 }
 
 impl Input {
@@ -43,6 +46,7 @@ impl Input {
             hover: None,
             hover_cursor: (false, false),
             grip: None,
+            periscope_hold: None,
         }
     }
 
@@ -345,6 +349,11 @@ impl Game {
         let PhysicalKey::Code(code) = event.physical_key else {
             return GameSignal::None;
         };
+        // Letting go of the key that raises or lowers the periscope stops it.
+        if event.state == ElementState::Released && self.input.periscope_hold == Some(code) {
+            self.input.periscope_hold = None;
+            self.stop_periscope();
+        }
         if !self.input.track(code, &event) {
             return GameSignal::None;
         }
@@ -370,16 +379,34 @@ impl Game {
         {
             return GameSignal::None;
         }
+        // At an optic the data's `To_*` keys (the arrows: plain, Shift fast, Ctrl slow) turn
+        // the view every frame while held (`frame.rs`); no other order meanwhile.
+        if self.optic_turning()
+            && self
+                .input
+                .keymap
+                .optic_key(code, self.input.shift, self.input.ctrl)
+        {
+            return GameSignal::None;
+        }
         // The data set's own keys: the key becomes the chord the handler below knows.
         let resolved =
             self.input
                 .keymap
                 .resolve(code, self.input.shift, self.input.ctrl, self.input.dragging);
+        // PgUp / PgDn without modifiers move the scope only while held (Ctrl: all the way).
+        if let crate::keymap::Resolved::Key(c) = &resolved
+            && matches!(c.code, KeyCode::PageUp | KeyCode::PageDown)
+            && !c.shift
+            && !c.ctrl
+        {
+            self.input.periscope_hold = Some(code);
+        }
         self.resolved_key(resolved, sound)
     }
 
     /// Does what the key table made of a key press.
-    fn resolved_key(
+    pub(super) fn resolved_key(
         &mut self,
         resolved: crate::keymap::Resolved,
         sound: Option<&mut GameAudio>,
@@ -499,6 +526,25 @@ impl Game {
                 }
             }
             KeyOp::ReturnToCourse => self.game_op(GameOp::ReturnToCourse),
+            KeyOp::Propulsion(recharge) => self.game_op(GameOp::Propulsion(recharge)),
+            KeyOp::ReportWeather => self.game_op(GameOp::ReportWeather),
+            KeyOp::NearestVisual => self.game_op(GameOp::NearestVisual),
+            KeyOp::IdentifyTarget => self.game_op(GameOp::IdentifyTarget),
+            KeyOp::PreviousCamera => self.previous_station(),
+            KeyOp::Status(ask) => {
+                if let Some(snap) = self.link.latest() {
+                    self.log.status_report(&snap, ask);
+                    self.hud.dirty = true;
+                }
+            }
+            KeyOp::ComputeSolution => self.compute_solution(),
+            KeyOp::Gun(k) => self.gun_command(k),
+            KeyOp::HydrophoneStation(want) => self.hydrophone_station(want),
+            KeyOp::SelectedTubeDoor => self.order(Action::TubeDoorToggle(self.fire.tube)),
+            KeyOp::SonarRange(precise) => self.game_op(GameOp::SonarRange { precise }),
+            KeyOp::ActivateEventCam => self.scene.event_cam.activate(),
+            KeyOp::DeactivateEventCam => self.scene.event_cam.close(),
+            KeyOp::RemoteCamera => self.enter_remote_camera(),
             KeyOp::Officer(officer, order) => {
                 self.apply_hud(vec![opensh_ui::hud::HudCommand::OfficerOrder {
                     officer,
@@ -611,7 +657,7 @@ impl Game {
                 };
                 if self.map.is_open() {
                     self.map.wheel(f64::from(lines));
-                } else if self.hydrophone_wheel(lines) {
+                } else if self.radar_wheel(lines) || self.hydrophone_wheel(lines) {
                 } else if self.scene.interiors.place().is_some() {
                     self.scene.interiors.wheel(lines);
                 } else {

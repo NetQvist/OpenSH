@@ -268,6 +268,53 @@ matches (38, 56, 67 against 46, 58, 64 far) and the rain cases' hulls match (rai
 the rain hulls and the sea too, so it is left open (the registered hull, `tools/local/hullbright/reg.py`,
 even reads the overcast hull as matching: 98, 102, 102 against 85–106).
 
+Sixth round (2026-12-14, same missions and measuring; `tools/local/sky2/`, local only: `lk1`
+before, `lkG` after; `look.py` adds the tower box and the corrected views below).
+
+**Mislabelled views** (our reading of the pictures): at 06:00 and fog 06:00 the "south" picture
+is the north boat again (it differs from the north picture by 3.5 levels on average, as two
+shots of one view do, against 17–40 between real north and south views), so there is no view
+into the sun at 06:00; at 04:00 and 07:00 the camera switched one press late and the third
+picture (the "north again") is the south view (at 07:00 with a wide glitter and the darker
+hull, at 04:00 the orange dawn horizon). So the original shows glitter at 07:00 as at 05, 08,
+18 and 19 h: the "no glitter at 06–07 h" above was this, and no rule is needed. The 04:00
+south values in the second round were the north view.
+
+Changed (`documentation/rendering/ocean.md`, `weather.md`, `lighting.md`,
+`effects/wakes.md`): the glint's soft cap falls towards steeper views; the clear day's haze
+has no sun forward-scattering (fog keeps it); the twilight glow's reflection is a warm grey;
+under a dry overcast deck with the sun high the sky pass draws the sky at 0.45 and the object
+fill is halved (raised in heavy rain); the deck seen as bright as the horizon under it. Original
+/ before / after:
+
+| Case | Original | Before | After |
+|---|---|---|---|
+| 08:00 south sky 5 px up / sea 290 px under / hull | 166, 176, 187 / 89, 103, 109 / 101, 113, 115 | 207, 206, 204 / 148, 152, 154 / 59, 66, 63 | 170, 175, 177 / 94, 107, 114 / 101, 112, 118 |
+| 07:00 south (the third picture) sky 5 up / sea 290 under / hull | 166, 176, 187 / 85, 101, 108 / 113, 124, 126 | 213, 210, 205 / 86, 98, 105 / 205, 203, 199 | 162, 167, 171 / 67, 83, 93 / 113, 119, 120 |
+| 16:00 north sky 5 up / sea 290 under | 166, 176, 187 / 72, 89, 96 | 202, 202, 201 / 81, 96, 106 | 170, 174, 179 / 66, 84, 96 |
+| 18:00 north sky 5 up / sea 290 under | 166, 176, 187 / 104, 116, 119 | 226, 222, 215 / 205, 202, 197 | 186, 183, 177 / 115, 122, 123 |
+| 19:00 north sea 290 under / tower | 89, 99, 100 / 43, 38, 29 | 118, 122, 126 / 42, 35, 29 | 96, 107, 113 / 49, 41, 35 |
+| 05:00 south sky 5 up / tower | 120, 111, 121 / 39, 32, 24 | 170, 155, 153 / 48, 37, 30 | 139, 132, 139 / 57, 44, 36 |
+| 20:00 north sky 5 up | 119, 105, 95 | 169, 144, 138 | 115, 103, 114 |
+| 21:00 north sea 30 under | 76, 82, 89 | 70, 81, 90 | 76, 81, 89 |
+| Overcast noon sky 50 / 5 up | 84, 97, 107 both | 110, 118, 130 / 130, 141, 150 | 82, 88, 99 / 79, 88, 96 |
+| Overcast noon tower / hull | 46, 49, 49 / 74, 82, 78 | 65, 64, 67 / 92, 97, 99 | 50, 54, 56 / 68, 72, 75 |
+| Overcast noon sea 30 / 290 under | 67, 78, 87 / 46, 58, 64 | 61, 78, 93 / 38, 56, 67 | 66, 83, 98 / 44, 62, 73 |
+| Rain 1 sky / tower / hull | 84, 97, 107 / 59, 65, 68 / 82, 94, 95 | 117, 128, 137 / 57, 60, 65 / 73, 78, 82 | 98, 108, 117 / 58, 62, 67 / 75, 80, 85 |
+| Rain 2 tower / hull | 63, 69, 74 / 84, 96, 99 | 51, 57, 62 / 60, 66, 72 | 55, 60, 65 / 66, 72, 77 |
+| Storm tower | 59, 65, 69 | 49, 55, 59 | 54, 58, 63 |
+
+The towers into the sun at 08, 16 and 18 h are unchanged (the exposure ceiling holds there).
+Unchanged within 3 levels: every night, twilight, fog, wind and away-from-the-sun view but the
+sky just over the horizon, which fell 4–5 levels towards the original's (noon 210 → 206
+against 185); the noon south sea 30 px under 126 → 122 (141). Moved away: with less near
+glitter the meter exposes the low sun's views 0.3 EV brighter, so the towers into the sun at
+05:00 (57 against 39, was 48) and 19:00 (49 against 43, was 42). Not done: the night sea's red
+(00:00 near sea 5, 16, 23 against 10, 18, 24): a fixed night hue for the water body reached
+it at 00:00 but turned the 22:00 sea red (16, 17, 20 against 10, 19, 24), where the data's
+night hue already fits; and the overcast 19:00 (sky 48 against 86, everything but the sea dark;
+an exposure matter, left out of the overcast fits by the sun-height ramp).
+
 The clear day now has a crisp horizon over a dark teal sea; sunrise, sunset and the glitter's
 side by hour match; the glitter is a soft sheen, no longer a clipped column. Open: our 21:00
 sky is pinkish where the original's is blue; our 22:00 sky is still brighter (the twilight

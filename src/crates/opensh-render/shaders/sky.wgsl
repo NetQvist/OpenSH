@@ -111,5 +111,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
         color = wx_fog_ray(color, vec3<f32>(view.x, mu, view.z), dist);
     }
+    // The overcast sky as seen (src/weather.rs OVERCAST_SKY_SEEN; 1 minus it in stars_y.w).
+    color *= 1.0 - w.stars_y.w;
     return vec4<f32>(color, 1.0);
 }

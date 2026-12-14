@@ -38,6 +38,8 @@ clap = { version = "4", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2"
+# The shared worker pool (`opensh_core::parallel`): persistent threads, scoped borrows.
+rayon = "1"
 # Audio (ADR 0018)
 cpal = "0.18"
 lewton = { version = "0.10", default-features = false, features = ["ogg"] }

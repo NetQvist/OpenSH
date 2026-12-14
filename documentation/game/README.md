@@ -20,7 +20,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `controls.md` | Controls: keys and mouse. | adding or changing a key binding. |
 | `script.md` | Scripted orders (`--script`). | writing headless scripts. |
 | `hud.md` | HUD: contact dialog, original HUD, interim text HUD, crew and damage screen. | touching in-game HUD wiring. |
-| `event-camera.md` | Event camera. | changing the event camera. |
+| `event-camera.md` | Event camera, remote camera (weapon follow), replay camera status. | changing the event or remote camera. |
 | `event-log.md` | Event log. | adding log messages. |
 | `periscope-and-tdc.md` | Periscope and TDC stations. | changing aiming and firing in the game. |
 | `maps.md` | Navigation map (F5), navigator, attack map (F6), map tools. | changing the maps. |

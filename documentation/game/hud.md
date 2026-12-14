@@ -3,7 +3,7 @@
 ## HUD
 
 The default is the original's HUD and station pages (`game_hud.rs` on `opensh_ui::hud`,
-`documentation/ui/hud.md`, "In-game HUD and stations"); `--overlay-hud` keeps the interim
+`documentation/ui/hud/README.md`); `--overlay-hud` keeps the interim
 text HUD described further below.
 
 ### Contact dialog (`spotting.rs`)
@@ -160,7 +160,7 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   radio messages, K captain's log; X raises/lowers the snorkel, Page Up/Down raise/lower
   the station's periscope a step (Ctrl: all the way; Shift: volume), the HUD lever, held,
   raises (upper half) or lowers (lower half) it and stops it where it is when let go, a
-  click does nothing (`ui/hud.md`, Periscope lever); the periscope stations' cover slides over
+  click does nothing (`ui/hud/optics.md`, Periscope lever); the periscope stations' cover slides over
   the view below 0.3–0.8 m of raised travel and while out of action (observed: black before
   the scope rose, opening from the top, `notes/observed/handling/periscope-raise.md`); once it leaves the well the
   view shows, from the head's real height: water while the head is under (rising, a wave
@@ -172,7 +172,7 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   bearing strip and the lock triangle fitted to the observation in the
   original stock game (`notes/observed/ui/stations.md`) (`UzoPage`); the
   periscope and binocular pages' bearing strips scroll with the look too (relative
-  bearing, `documentation/ui/hud.md`). The station shown is the last one picked while the camera is
+  bearing, `documentation/ui/hud/optics.md`). The station shown is the last one picked while the camera is
   still the one it set.
 - **Free camera** (F12, label EXTERNAL VIEW; `view.rs` `ViewMode::Free`; the
   observed account in `notes/observed/presentation/external-cameras.md`, key names in
@@ -193,7 +193,7 @@ at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns
   and rides with it (azimuth counted from the heading); a left drag swings it round and
   over (about 150 px up for 45 deg), Home moves it away (30 m/s; End back is *our choice*);
   the wheel, PgUp/PgDn, Ins/Del do nothing in it. Its title is menu string 3714.
-- **Pages** (`ui/hud.md` follow-ups): log lines without a role pass an empty role; the crew
+- **Pages** (`ui/hud/pages.md` follow-ups): log lines without a role pass an empty role; the crew
   page (`Page barracks`) shows the crew model (`HudModel::crew`: compartments by the menu
   strings 245–256 with efficiency and one figure per man by grade, the boat line, date,
   hull integrity and the cutaway by class: Type II/VII/IX/XXI; where the layout has the
@@ -244,5 +244,5 @@ selected compartment (`CrewCommand::Man`), Delete or `R` send its men to quarter
 (`CrewCommand::ToQuarters`), Esc or F7 close; F2–F6/F12 close it and switch view. Mouse: the
 Man/Rest buttons, a row selects it, right click sends to quarters. Refusals come back as CE
 log lines. Moving single men and burying the dead are on the layout's crew page (dragging a
-man to another box, a click on a dead man: `documentation/ui/hud.md`, "Crew page"), not on this
+man to another box, a click on a dead man: `documentation/ui/hud/crew-and-damage.md`, "Crew and damage pages"), not on this
 fallback screen.

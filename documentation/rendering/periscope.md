@@ -49,7 +49,7 @@ towers also the rotating sleeve and the pennant line).
 What the periscope stations show besides the 3D view while the scope rises and goes down
 (observed in the original stock game,
 `notes/observed/handling/periscope-raise.md`; game side `opensh/src/eyepiece.rs`, the page's parts in
-`opensh-ui` `hud::scope`, `ui/hud.md`):
+`opensh-ui` `hud::scope`, `ui/hud/optics.md`):
 
 - **Under water**: the camera at the drawn head ("Periscope masts") shows the water volume
   ("Under water"): the surface as a band above, the own bow standing up into the view below
@@ -63,11 +63,11 @@ What the periscope stations show besides the 3D view while the scope rises and g
   slide down it and a wavy white front runs from the upper third to the bottom, all fading
   out. The time since the head came out is tracked per frame (`Eyepiece::observe`); a still
   of a rising scope (headless) takes it from the head's height over its climb rate.
-- **Black and back**: the page's cover slides over the view (`ui/hud.md`, the cover): black
+- **Black and back**: the page's cover slides over the view (`ui/hud/optics.md`, the cover): black
   below 0.3 m of raised travel, open from 0.8 m (`COVER_SHUT`, `COVER_CLEAR`, fitted), so the
   view glows in from the top when raised and darkens from the bottom up when lowered.
 - **Reticle**: the stock pages' engine-drawn cross-hair and rulers are drawn over all of it,
-  the cover included (`ui/hud.md`).
+  the cover included (`ui/hud/optics.md`).
 - The effects are UI commands of `GameHud::present` inside the optic's opening (under the
   circle mask and the page), three procedural textures made once (bubble, runnels, front).
 - **Still sequence** (`tools/local/game/scope/raise/`, a local helper renders the attack

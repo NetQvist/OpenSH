@@ -87,6 +87,7 @@ impl MapState {
             last_tick: None,
             time: 0.0,
             tdc_bearing: None,
+            patterns: vfs.map(super::reports::load_patterns).unwrap_or_default(),
             centred_once: false,
             centre_pending: false,
             fresh_open: false,

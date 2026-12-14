@@ -384,3 +384,189 @@ fn real_sea_heavy_motion() {
         }
     }
 }
+
+/// Ships easing down in heavy weather (`physics::heavy_weather`, a rule of our own): stock
+/// ships ordered flank in the game's observed sea at 10, 15 and 18 m/s (the data's strongest
+/// mission wind, and the fronts' +3 m/s over it), head to sea: each one's limit and the
+/// share of flank speed she makes after ten minutes.
+#[test]
+#[ignore]
+fn real_sea_storm_slowing() {
+    let Some(vfs) = stock() else { return };
+    let config = WaveConfig::load(&vfs);
+    let catalog = UnitCatalog::build(&vfs);
+    let ships: Vec<UnitClass> = ["COFlower", "DDClemson", "KLS", "BBKingGeorgeV"]
+        .into_iter()
+        .filter_map(|n| catalog.load(&vfs, n).ok())
+        .collect();
+    assert!(!ships.is_empty(), "no stock ships");
+    let mut last: Vec<f64> = vec![1.0; ships.len()];
+    for wind in [10.0, 15.0, 18.0] {
+        let seed = 5;
+        let mut state = SimState::new(seed);
+        state.sea = Sea::new(
+            SeaState::observed(wind, wind_direction(180.0)),
+            seed,
+            config,
+        );
+        let mut ids = Vec::new();
+        for (k, class) in ships.iter().enumerate() {
+            let c = state.add_class(class.clone());
+            let body = Body {
+                position: DVec3::new(k as f64 * 2000.0, 0.0, 0.0),
+                ..Body::default()
+            };
+            ids.push(state.spawn("s", UnitKind::Ship, Side::Allies, c, false, body));
+        }
+        let orders: Vec<Order> = ids
+            .iter()
+            .map(|&unit| Order {
+                unit,
+                command: Command::Telegraph(EngineOrder::Flank),
+            })
+            .collect();
+        let mut events = Vec::new();
+        step(&mut state, &orders, &mut events);
+        for _ in 0..(600 * TICKS_PER_SECOND) {
+            step(&mut state, &[], &mut events);
+            events.clear();
+        }
+        let hs = state.sea.significant_height();
+        for (k, (&id, class)) in ids.iter().zip(&ships).enumerate() {
+            let ClassParams::Ship(p) = &class.params else {
+                panic!("{} is not a ship", class.name)
+            };
+            let cap = state.physics.storm_cap(id).unwrap_or(1.0);
+            let share = state.bodies[id.index()].speed / p.max_speed();
+            eprintln!(
+                "{wind} m/s (Hs {hs:.1} m): {} ({:.0} m): limit {cap:.2}, makes {share:.2} of flank",
+                class.name, p.hull.length
+            );
+            assert!(
+                cap <= last[k] + 1e-9,
+                "{}: a rougher sea, a higher limit",
+                class.name
+            );
+            assert!(cap >= opensh_sim::physics::heavy_weather::MIN_SHARE);
+            assert!(share <= cap + 0.03, "{}: faster than her limit", class.name);
+            last[k] = cap;
+        }
+    }
+}
+
+/// The sensors read the sea where each unit is (`documentation/simulation/sensors.md`,
+/// "Weather"): in a patrol's fronts a stock Flower corvette (fitted for 1941) in the
+/// roughest place hears a dived Type VIIC 800 m off later than one in the calmest, and
+/// sees a C2 merchant 6 km off later (or not at all).
+#[test]
+#[ignore]
+fn real_sea_sensors_by_position() {
+    use opensh_sim::sensors::SensorEnvironment;
+    use opensh_sim::weather::local_sea::{LocalSea, unit_sea_state};
+    use opensh_sim::weather::{DynamicWeather, WeatherRules};
+
+    let Some(vfs) = stock() else { return };
+    let catalog = UnitCatalog::build(&vfs);
+    let load = |n: &str| catalog.load(&vfs, n).expect(n);
+    let (flower, boat, c2) = (load("COFlower"), load("SSTypeVIIC"), load("KLS"));
+    let mut state = SimState::new(11);
+    state.sea = Sea::new(
+        SeaState::observed(9.0, wind_direction(90.0)),
+        11,
+        WaveConfig::load(&vfs),
+    );
+    let levels = opensh_sim::mission::Weather {
+        wind_speed: 9.0,
+        wind_heading_deg: 90.0,
+        ..Default::default()
+    };
+    state.set_weather(Some(DynamicWeather::new(levels, WeatherRules::patrol(5.0))));
+    state.sensors.sky = None;
+    state.sensors.environment = SensorEnvironment {
+        daylight: 1.0,
+        ..state.sensors.environment
+    };
+    let mut events = Vec::new();
+    step(&mut state, &[], &mut events);
+    let local = LocalSea::of(&state).expect("the sea varies by position");
+    let mut spots: Vec<(f64, DVec2)> = (-30..=30)
+        .flat_map(|i| (-30..=30).map(move |j| DVec2::new(i as f64, j as f64) * 10_000.0))
+        .map(|p| (local.scale_at(p), p))
+        .collect();
+    spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let places = [spots[0], spots[spots.len() - 1]];
+    let (flower, boat, c2) = (
+        state.add_class(flower),
+        state.add_class(boat),
+        state.add_class(c2),
+    );
+    let mut groups = Vec::new();
+    let mut orders = Vec::new();
+    for (_, at) in places {
+        let p = |dx: f64, y: f64, dz: f64| DVec3::new(at.x + dx, y, at.y + dz);
+        let body = |position: DVec3, speed: f64| Body {
+            position,
+            heading: std::f64::consts::FRAC_PI_2,
+            speed,
+            ..Body::default()
+        };
+        let e = state.spawn(
+            "escort",
+            UnitKind::Ship,
+            Side::Allies,
+            flower,
+            false,
+            body(p(0.0, 0.0, 0.0), 0.0),
+        );
+        let sub = state.spawn(
+            "boat",
+            UnitKind::Submarine,
+            Side::Axis,
+            boat,
+            false,
+            body(p(0.0, -30.0, 800.0), 2.5),
+        );
+        let ship = state.spawn(
+            "merchant",
+            UnitKind::Ship,
+            Side::Axis,
+            c2,
+            false,
+            body(p(0.0, 0.0, -6000.0), 0.0),
+        );
+        opensh_sim::asw::equip_units(&vfs, &mut state, 19410601, &[e]);
+        orders.push(Order {
+            unit: sub,
+            command: Command::Speed(2.5),
+        });
+        groups.push((e, sub, ship));
+    }
+    step(&mut state, &orders, &mut events);
+    for _ in 0..(3 * TICKS_PER_SECOND) {
+        step(&mut state, &[], &mut events);
+    }
+    let row = |g: &(UnitId, UnitId, UnitId)| {
+        (
+            unit_sea_state(&state, g.0).expect("modelled sea"),
+            state.bodies[g.1.index()].speed,
+            state.sensors.acoustic.time_to_detect(g.0, g.1),
+            state.sensors.time_to_detect(g.0, g.2),
+        )
+    };
+    let (calm, rough) = (row(&groups[0]), row(&groups[1]));
+    println!(
+        "sea scale {:.2} / {:.2}; (sea state, boat speed, to hear, to see): calm {calm:?}, rough {rough:?}",
+        places[0].0, places[1].0
+    );
+    assert!(rough.0 > calm.0 + 1.0);
+    assert!(
+        (calm.1 - rough.1).abs() < 0.05 * calm.1.max(0.1),
+        "boat speeds"
+    );
+    let worse = |c: Option<f64>, r: Option<f64>| {
+        let c = c.expect("the calm escort detects");
+        r.is_none_or(|r| r > c * 1.05)
+    };
+    assert!(worse(calm.2, rough.2), "hearing");
+    assert!(worse(calm.3, rough.3), "sight");
+}

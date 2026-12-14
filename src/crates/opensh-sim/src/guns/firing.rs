@@ -534,7 +534,19 @@ fn lay_round(state: &mut SimState, r: &Round) -> Option<Laid> {
                     * ranging
                     * range
         }
-        _ => AIM_HEIGHT + along * traj.descent.tan(),
+        _ => {
+            // The player's deck gun on a ship lays at the officer's aim point.
+            let base = if ai_class.is_none() && !r.from_air && r.target_kind == UnitKind::Ship {
+                let height = state
+                    .damage
+                    .hull(t)
+                    .map_or(5.0 / SHIP_TARGET_HEIGHT, |h| h.height);
+                aim_height(state.guns.rows[i].aim[GunStation::Deck.index()], height)
+            } else {
+                AIM_HEIGHT
+            };
+            base + along * traj.descent.tan()
+        }
     };
     Some(Laid {
         traj,
@@ -623,17 +635,24 @@ fn strike(state: &SimState, r: &Round, laid: &Laid) -> Fate {
 
 /// A hull hit on a ship may strike one of its gun mounts ([`MOUNT_HIT_CHANCE`], the mount
 /// drawn at random), which loses `charge / MOUNT_HIT_POINTS` of its health.
-pub(super) fn hit_mount(state: &mut SimState, t: UnitId, charge: f64, salt: u64) {
+pub(super) fn hit_mount(state: &mut SimState, shooter: UnitId, t: UnitId, charge: f64, salt: u64) {
     if state.units[t.index()].kind != UnitKind::Ship {
         return;
     }
+    // A deck gun ordered to aim for the weapons strikes mounts more often.
+    let factor = match state.guns.rows.get(shooter.index()) {
+        Some(r) if r.aim[GunStation::Deck.index()] == AimPoint::Weapons => WEAPONS_AIM_MOUNT_FACTOR,
+        _ => 1.0,
+    };
     let n = state.guns.mounts(t).len();
     if n == 0 {
         return;
     }
     let tick = state.tick;
     let seed = state.seed;
-    if unit_random(seed, tick, t, Stream::MountHit.salt() + salt) >= MOUNT_HIT_CHANCE {
+    if unit_random(seed, tick, t, Stream::MountHit.salt() + salt)
+        >= (MOUNT_HIT_CHANCE * factor).min(1.0)
+    {
         return;
     }
     let k = ((unit_random(seed, tick, t, Stream::MountHitPick.salt() + salt) * n as f64) as usize)

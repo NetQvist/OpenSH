@@ -277,3 +277,32 @@ fn diesels_overloaded_only_at_flank() {
         None
     );
 }
+
+#[test]
+fn standard_propulsion_stops_the_charge_until_the_boat_dives() {
+    let (mut s, id) = boat(0.0, 8.0);
+    s.physics.set_battery(id, 0.5);
+    let mut events = Vec::new();
+    let stand = order(id, Command::Propulsion { recharge: false });
+    run(&mut s, &[stand], 60.0, &mut events);
+    assert!(s.physics.standard_propulsion(id));
+    assert!(s.physics.diesels_running(id) && !s.physics.charging(id));
+    assert_eq!(
+        s.physics.battery(id),
+        0.5,
+        "no charge on standard propulsion"
+    );
+    let recharge = order(id, Command::Propulsion { recharge: true });
+    run(&mut s, &[recharge], 60.0, &mut events);
+    assert!(s.physics.charging(id));
+    assert!(s.physics.battery(id) > 0.5, "recharge mode charges");
+    // A dive and surfacing again: back on recharge.
+    run(&mut s, &[stand], 1.0, &mut events);
+    run(
+        &mut s,
+        &[order(id, Command::Depth(30.0))],
+        240.0,
+        &mut events,
+    );
+    assert!(!s.physics.standard_propulsion(id), "dived: recharge again");
+}

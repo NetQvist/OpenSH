@@ -156,10 +156,9 @@ impl FftPlan {
             return;
         }
         let rows_per = self.n.div_ceil(threads);
-        std::thread::scope(|s| {
-            for block in data.chunks_mut(rows_per * self.n) {
-                s.spawn(move || block.chunks_mut(self.n).for_each(|row| self.inverse(row)));
-            }
+        let blocks = data.chunks_mut(rows_per * self.n);
+        opensh_core::parallel::for_each(threads, blocks, |_, block| {
+            block.chunks_mut(self.n).for_each(|row| self.inverse(row));
         });
     }
 }

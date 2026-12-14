@@ -77,6 +77,9 @@ Dependency trimming (current state):
   (`std::task::Wake`, thread park), not `pollster`.
 - `symphonia` keeps `ogg` and `vorbis` besides `mp3`: it is the Ogg Vorbis fallback for the
   few streams `lewton` refuses (`opensh-audio`, `pcm::decode_vorbis`).
+- `rayon` (with `rayon-core`, `crossbeam-deque`, `crossbeam-epoch`, `either`) is the shared
+  worker pool of `opensh_core::parallel`: persistent threads with scoped borrows, which our
+  own code cannot give without `unsafe` (forbidden outside `opensh-memtrack`).
 - `tracing-subscriber` (`env-filter`) stays. An own subscriber would drop about 10 of ~185
   crates (`regex-automata`, `regex-syntax`, `matchers`, `sharded-slab`, `thread_local`, ...) and
   saved about 12 % of the external-dependency build (3m38 vs 4m08, shared machine, ±30 %), less

@@ -76,11 +76,14 @@ impl GameAudio {
         };
         let situation = self.music.director.situation(frame.snapshot, frame.time);
         music.set_situation(situation);
-        music.set_volume(if frame.compression > MUSIC_MAX_COMPRESSION {
-            0.0
-        } else {
-            1.0
-        });
+        // A record on the gramophone holds the situation music (*ours*).
+        music.set_volume(
+            if frame.compression > MUSIC_MAX_COMPRESSION || self.gramophone.playing() {
+                0.0
+            } else {
+                1.0
+            },
+        );
         music.update(&mut self.audio, dt);
     }
 }

@@ -264,12 +264,10 @@ fn waves_amplitude_does_not_damp_the_hull() {
 fn head_seas_slow_a_ship_down() {
     let steady = |towards: f64| {
         let mut state = sea_state(15.0, towards, 2);
-        let id = spawn(
-            &mut state,
-            ClassParams::Ship(c2()),
-            UnitKind::Ship,
-            at(0.0, 0.0),
-        );
+        // The player's: no master eases her down (`ships_ease_down_in_a_heavy_sea`), so
+        // only the waves' own loss shows.
+        let c = state.add_class(class("test", ClassParams::Ship(c2())));
+        let id = state.spawn("u", UnitKind::Ship, Side::Allies, c, true, at(0.0, 0.0));
         let order = Order {
             unit: id,
             command: Command::Telegraph(EngineOrder::Flank),
@@ -562,4 +560,47 @@ fn the_waterplane_share_falls_as_the_boat_goes_under() {
     }
     assert_eq!(last, 0.0);
     assert!(waterplane_share(1.3, surfaced, tower) <= 0.1 + 1e-12);
+}
+
+/// Flank speed share an AI C2 makes after 15 minutes heading east in a sea of `wind` m/s
+/// running east (following), and her storm limit.
+fn eased_c2(wind: f64) -> (f64, Option<f64>, SimState, UnitId) {
+    let mut state = sea_state(wind, 90.0, 4);
+    let id = spawn(
+        &mut state,
+        ClassParams::Ship(c2()),
+        UnitKind::Ship,
+        at(0.0, 90.0),
+    );
+    let order = Order {
+        unit: id,
+        command: Command::Telegraph(EngineOrder::Flank),
+    };
+    let mut events = Vec::new();
+    step(&mut state, &[order], &mut events);
+    for _ in 0..(900 * TICKS_PER_SECOND) {
+        step(&mut state, &[], &mut events);
+        events.clear();
+    }
+    let share = state.bodies[id.index()].speed / (15.5 * KNOT);
+    let cap = state.physics.storm_cap(id);
+    (share, cap, state, id)
+}
+
+#[test]
+fn ships_ease_down_in_a_heavy_sea() {
+    // A moderate sea: no limit.
+    let (calm, cap, ..) = eased_c2(7.0);
+    assert_eq!(cap, None);
+    // A gale: the master holds her to the limit (following sea: the waves themselves take
+    // little), the telegraph order stands.
+    let (share, cap, state, id) = eased_c2(17.0);
+    let cap = cap.expect("limited in a gale");
+    eprintln!("C2 flank: 7 m/s {calm:.3}, 17 m/s {share:.3} (limit {cap:.2})");
+    assert!((opensh_sim::physics::heavy_weather::MIN_SHARE..0.9).contains(&cap));
+    assert!(share <= cap + 0.02 && share > cap - 0.1, "{share} vs {cap}");
+    assert!(calm > share + 0.05);
+    let helm = state.physics.helm(id);
+    assert_eq!(helm.telegraph, EngineOrder::Flank, "the order stands");
+    assert_eq!(helm.ordered_speed, None);
 }

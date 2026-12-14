@@ -152,6 +152,27 @@ pub enum GunCommand {
         /// The range set by hand.
         range: Option<f64>,
     },
+    /// Fire at will only within this range (m): the watch officer's "short / medium / long
+    /// range" orders; `None`: back to the station's default open-fire range
+    /// ([`DECK_OPEN_FIRE`] / [`FLAK_OPEN_FIRE`]).
+    Engage {
+        /// Which station.
+        station: GunStation,
+        /// The engagement range.
+        range: Option<f64>,
+    },
+    /// Where the deck gun's crew aims on a ship (the watch officer's "aim for ..." orders).
+    Aim {
+        /// Which station.
+        station: GunStation,
+        /// The aim point.
+        aim: AimPoint,
+    },
+    /// Which aircraft the flak crews take first (the watch officer's flak orders).
+    AirTargets {
+        /// The priority.
+        priority: AirPriority,
+    },
     /// Choose the ammunition.
     Ammo {
         /// Which station.
@@ -159,6 +180,34 @@ pub enum GunCommand {
         /// The kind (ignored if the magazine has none).
         ammo: AmmoKind,
     },
+}
+
+/// Where the deck gun's crew aims on a ship (*our choice*, [`aim_height`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AimPoint {
+    /// The hull ([`AIM_HEIGHT`] above the waterline).
+    #[default]
+    Hull,
+    /// The waterline.
+    Waterline,
+    /// The command deck (the bridge and superstructure).
+    CommandDeck,
+    /// The weapons: the hull, with a better chance to strike a gun mount.
+    Weapons,
+}
+
+/// Which aircraft the flak crews take first (*our choice*).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AirPriority {
+    /// The nearest.
+    #[default]
+    Any,
+    /// Fighters first.
+    Fighters,
+    /// Bombers first.
+    Bombers,
+    /// Those closing on the boat first.
+    Closing,
 }
 
 /// One gun mount of a unit.
@@ -324,6 +373,12 @@ struct Row {
     ammo: [Option<AmmoKind>; 2],
     /// The range the player set by hand per station (m; not saved).
     laid: [Option<f64>; 2],
+    /// The engagement range the officer's orders set per station (m; not saved, like `laid`).
+    engage: [Option<f64>; 2],
+    /// The deck gun's aim point on ships (not saved).
+    aim: [AimPoint; 2],
+    /// The flak's air-target priority (not saved).
+    air: AirPriority,
     /// Manned flags of a unit without a crew model (the player's boat in tests).
     manned: [bool; 2],
     /// A dive waiting for the gun crews to get below: when, and the orders.
@@ -502,6 +557,12 @@ pub struct StationView {
     pub ammo: Option<AmmoKind>,
     /// The range set by hand (m).
     pub range: Option<f64>,
+    /// The engagement range ordered (m); `None`: the default open-fire range.
+    pub engage: Option<f64>,
+    /// The aim point ordered.
+    pub aim: AimPoint,
+    /// The boat's flak priority (the same on both stations).
+    pub air: AirPriority,
     /// Rounds left per kind over the station's mounts.
     pub rounds: Vec<(AmmoKind, u32)>,
     /// Firing now.
@@ -564,6 +625,9 @@ pub fn station_views(state: &SimState, id: UnitId) -> Vec<StationView> {
                 target: row.ordered[s.index()],
                 ammo: row.ammo[s.index()],
                 range: row.laid[s.index()],
+                engage: row.engage[s.index()],
+                aim: row.aim[s.index()],
+                air: row.air,
                 rounds,
                 firing: mounts
                     .iter()
@@ -690,6 +754,21 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
         GunCommand::Range { station, range } => {
             if let Some(r) = state.guns.rows.get_mut(id.index()) {
                 r.laid[station.index()] = range.map(|m| m.clamp(0.0, 20_000.0));
+            }
+        }
+        GunCommand::Engage { station, range } => {
+            if let Some(r) = state.guns.rows.get_mut(id.index()) {
+                r.engage[station.index()] = range.map(|m| m.clamp(0.0, 20_000.0));
+            }
+        }
+        GunCommand::Aim { station, aim } => {
+            if let Some(r) = state.guns.rows.get_mut(id.index()) {
+                r.aim[station.index()] = aim;
+            }
+        }
+        GunCommand::AirTargets { priority } => {
+            if let Some(r) = state.guns.rows.get_mut(id.index()) {
+                r.air = priority;
             }
         }
         GunCommand::Ammo { station, ammo } => {

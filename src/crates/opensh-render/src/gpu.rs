@@ -425,6 +425,11 @@ pub(crate) struct OceanUniforms {
     /// xy: unit axis the waves run along (`ocean::FoamRamp::axis`), z: strength of the
     /// foam streaks along the wind (`ocean::foam_streaks`), w unused.
     pub wind: [f32; 4],
+    /// The field's height scale by position (`opensh_core::sea_scale`): xy = camera's
+    /// position in the lattice (cells), z = 1 / cell size (1/m), w = corners per side.
+    pub scale: [f32; 4],
+    /// The scale's corner values, row-major, four per `vec4`.
+    pub scale_grid: [[f32; 4]; crate::pass::ocean::SCALE_VEC4S],
 }
 
 /// `Effects` uniform in `effects.wgsl` (group 1 of the effects pass).
@@ -470,7 +475,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<MaterialUniforms>(), 48);
         assert_eq!(std::mem::size_of::<TonemapUniforms>(), 64);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
-        assert_eq!(std::mem::size_of::<OceanUniforms>(), 448);
+        assert_eq!(std::mem::size_of::<OceanUniforms>(), 1040);
         assert_eq!(std::mem::size_of::<EffectsUniforms>(), 112);
         assert_eq!(
             std::mem::size_of::<crate::effects::particles::ParticleRaw>(),

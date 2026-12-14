@@ -60,7 +60,12 @@ Details:
   or the row pitch is the natural line height (Likely).
 - Horizontal advance is not stored. Natural choice, consistent with the packed 1 px gaps:
   advance = w (+ optional letter-spacing). For the fixed-pitch faces w is the pitch. Not
-  verifiable from data alone (open question; check against screenshots later).
+  verifiable from data alone; the original's station titles show advance = w with no
+  letter spacing (`notes/observed/ui/hud.md`, "Station title label"). The rectangles are cut
+  tight to the ink in the stock proportional faces (alpha above 0: no blank left column in
+  nearly all glyphs, a blank right column in 0–20 of 121–144), except the pencil face,
+  whose rectangles keep one blank column on the right in 104 of 119 glyphs: its gap is in
+  its rectangles.
 - Rects may extend 1 px outside the image (stock digit font 64x32: one glyph has x + w = 65).
   Clamp when sampling. A handful of stray ink pixels lie outside all rects in some atlases
   (authoring noise, <= 100 px per font).
@@ -113,8 +118,10 @@ different versions of the font. Counts outside the atlas: stock 1, OAE 1, GWX 29
   alpha-only; tint multiply (colour * texel) still works.
 
 ## Open questions
-- Space width, inter-glyph spacing and line gap are not in the file. Derive from
-  black-box screenshots? (Possibly constants in the engine.)
+- Space width, inter-glyph spacing and line gap are not in the file. Observed on the
+  station titles (`notes/observed/ui/hud.md`, "Station title label"): no inter-glyph
+  spacing (advance = rectangle width), a space of about 8 px in the 18-px condensed face
+  (its `0` is 8 px wide). Other faces not checked.
 - Meaning of header flag at offset 4.
 - Exact mapping of codes above 127 to Unicode (assumed cp1252; the glyph shapes in the paired atlases agree).
 - Whether the engine applies a half-pixel or 1-px offset when sampling rect edges.

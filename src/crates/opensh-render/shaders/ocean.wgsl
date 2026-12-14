@@ -44,8 +44,32 @@ struct Ocean {
     // xy: unit axis the waves run along (sign unknown), z: strength of the foam streaks
     // along the wind (ocean::foam_streaks), w unused.
     wind: vec4<f32>,
+    // The field's height scale by position (opensh_core::sea_scale, the weather's fronts):
+    // xy = the camera's position in the lattice (cells), z = 1 / cell size, w = corners
+    // per side; the corners' values, row-major, four per vec4 (12 x 12).
+    scale: vec4<f32>,
+    scale_grid: array<vec4<f32>, 36>,
 };
 @group(1) @binding(0) var<uniform> ocean: Ocean;
+
+// One corner's scale (clamped to the block).
+fn sea_scale_corner(i: i32, j: i32) -> f32 {
+    let side = i32(ocean.scale.w);
+    let k = clamp(j, 0, side - 1) * side + clamp(i, 0, side - 1);
+    return ocean.scale_grid[k / 4][k % 4];
+}
+
+// The field's height scale at `rel` (x, z relative to the camera): bilinear between the
+// world-anchored lattice corners, as the simulation's hulls ride it.
+fn sea_scale_at(rel: vec2<f32>) -> f32 {
+    let top = ocean.scale.w - 1.0;
+    let q = clamp(ocean.scale.xy + rel * ocean.scale.z, vec2<f32>(0.0), vec2<f32>(top));
+    let ij = vec2<i32>(min(floor(q), vec2<f32>(top - 1.0)));
+    let t = q - vec2<f32>(ij);
+    let a = mix(sea_scale_corner(ij.x, ij.y), sea_scale_corner(ij.x + 1, ij.y), t.x);
+    let b = mix(sea_scale_corner(ij.x, ij.y + 1), sea_scale_corner(ij.x + 1, ij.y + 1), t.x);
+    return mix(a, b, t.y);
+}
 // (Dx, h, Dz, dDx/dz), one layer per cascade, full mip chains.
 @group(1) @binding(1) var displacement_tex: texture_2d_array<f32>;
 // (dh/dx, dh/dz, dDx/dx, dDz/dz).
@@ -183,6 +207,12 @@ const GLINT_BROAD_WEIGHT: f32 = 0.35;
 // silver even with a warm low sun (the stock tables' `SunReflectColor` is a grey at 15
 // degrees and above).
 const GLINT_NEUTRAL: f32 = 0.5;
+// The glint's soft cap falls towards steeper views as (1 − sin depression)^this: *our fit*
+// to the daylight comparison (notes/observed/presentation/daylight.md, "Sixth round"): the
+// original's glitter is brightest just under the horizon and a dim sheen close below the
+// camera (sRGB 72-104 about 12 degrees down at every sun height from 9.5 to 35 degrees),
+// where ours stayed at the cap down to the sun's mirror point (148 at 08:00, 205 at 18:00).
+const GLINT_CAP_VIEW_POWER: f32 = 8.0;
 // Wakes: foam pattern tile (m), white of wake foam, light scattered by bubbly (aerated)
 // water under it.
 const WAKE_FOAM_TILE: f32 = 9.0;
@@ -203,6 +233,13 @@ const BODY_GAIN: f32 = 1.6;
 // Wake foam seen towards grazing is at least this bright relative to the sky it hides
 // (*our fit* to the original's white along a hull seen from near the water).
 const WAKE_FOAM_OVER_SKY: f32 = 1.25;
+// Share of the direct sun on wake foam, and share of the sky's light on it taken by its
+// brightness alone (*our fit* to the original's wakes, notes/observed/presentation/wake.md,
+// "Foam colour"): its foam is a soft neutral white, about 210-220 at its brightest in the
+// noon sun and grey-white, not blue, under a grey sky, where ours was a stark 220 beside the
+// hull at noon and blue-white (124, 130, 144) under overcast.
+const WAKE_FOAM_SUN: f32 = 0.75;
+const WAKE_FOAM_NEUTRAL: f32 = 0.7;
 // Share of the short ripples (slopes and slope variance) a hull's lee and its wake damp at
 // full `slick` (*our fit* to the original's glossy water beside a hull at speed).
 const WAKE_CALM_DAMP: f32 = 0.7;
@@ -231,6 +268,9 @@ const TWILIGHT_REFLECTION_CLEAR: f32 = 0.25;
 // same 21:00 pictures: the far sea grey, about 0.6 of the sky over the band, where ours
 // reflected 0.3 of it in the band's blue).
 const TWILIGHT_REFLECTION_EXTRA: f32 = 1.0;
+// Tint of that reflected glow (linear; *our fit*, the same 21:00 pictures: the original's far
+// sea is a warm grey, 76, 82, 89, where the grey glow over the blue band left ours 70, 81, 90).
+const TWILIGHT_REFLECTION_TINT: vec3<f32> = vec3<f32>(1.25, 1.0, 0.92);
 // Share of the outdoor fill light's hue (frame.weather.fill_tint, the data's
 // `AmbientLightColor` by sun height) the water body's light takes at night (from the sun
 // 12° down; none with the sun up). *Our fit*: the original's night sea is navy (10, 18,
@@ -269,6 +309,7 @@ fn vs_main(@location(0) grid: vec2<f32>) -> VsOut {
         let lod = max(log2(spacing * ocean.cascades[c].x * cells) + 0.5, 0.0);
         d += textureSampleLevel(displacement_tex, ocean_samp, cascade_uv(c, grid), c, lod).xyz;
     }
+    d *= sea_scale_at(grid);
     let horizontal = grid + d.xz;
     // The water raised and lowered round the hulls.
     d.y += hull_map_at(horizontal, hull_lod(spacing)).x;
@@ -343,7 +384,8 @@ fn foam_jacobian_at(p: vec2<f32>, footprint: f32, bias: f32) -> f32 {
         d += textureSampleLevel(derivatives_tex, ocean_samp, uv, c, lod);
         dxz += textureSampleLevel(displacement_tex, ocean_samp, uv, c, lod).w;
     }
-    return (1.0 + d.z) * (1.0 + d.w) - dxz * dxz;
+    let k = sea_scale_at(p);
+    return (1.0 + k * d.z) * (1.0 + k * d.w) - k * k * dxz * dxz;
 }
 
 // Whitecap foam texture at `p`: value noise in cells of about 4.2, 1.6 and 0.8 m, the
@@ -428,7 +470,8 @@ fn sky_radiance(dir: vec3<f32>, cone: f32) -> vec3<f32> {
     // reflection sees the bright sky over the dark haze band (TWILIGHT_REFLECTION_CLEAR).
     let gain = frame.weather.cloud_map2.w;
     let clear = clamp(gain * TWILIGHT_REFLECTION_CLEAR, 0.0, 1.0);
-    let glow = vec3<f32>(dot(frame.weather.night_sky.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)))
+    let glow = TWILIGHT_REFLECTION_TINT
+        * dot(frame.weather.night_sky.rgb, vec3<f32>(0.2126, 0.7152, 0.0722))
         * gain * TWILIGHT_REFLECTION_EXTRA;
     return mix(fogged, sky + glow, clear);
 }
@@ -1098,6 +1141,13 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         unresolved += u_c;
         total += ocean.slope_variance[c * 4u + 3u].w;
     }
+    // The sea by position: heights, displacements and slopes scaled, slope variances by
+    // the square.
+    let sea_k = sea_scale_at(in.ref_xz);
+    disp *= sea_k;
+    der *= sea_k;
+    unresolved *= sea_k * sea_k;
+    total *= sea_k * sea_k;
     // Share of the wave slopes this pixel no longer resolves (0 near, 1 far away).
     let filtered = clamp(unresolved / max(total, 1e-6), 0.0, 1.0);
     let small = max(count, 1u) - 1u;
@@ -1264,7 +1314,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Soft cap relative to the sky at the horizon: a broad silver sheen with the swell in it,
     // never a clipped white column (and the meter no longer exposes for it); a low moon's
     // path stays a faint grey sheen, not an orange column.
-    let glint_cap = GLINT_OVER_HORIZON * frame.weather.night_sky.w;
+    let glint_cap = GLINT_OVER_HORIZON * frame.weather.night_sky.w
+        * pow(1.0 - clamp(v.y, 0.0, 1.0), GLINT_CAP_VIEW_POWER);
     if glint_cap > 0.0 {
         let glint_l = dot(glint, vec3<f32>(0.2126, 0.7152, 0.0722));
         glint = mix(glint, vec3<f32>(glint_l), GLINT_NEUTRAL) * (glint_cap / (glint_cap + glint_l));
@@ -1380,15 +1431,18 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // A thick, multiply-scattering layer, lit through the bright water round it: a hull's
         // shadow only greys it (fully shadowed, it read as a band of dark water beside the
         // hull; observed, the foam along the hull stays white).
-        let e_foam = frame.sun_color.rgb * max(shadow, 0.55 * open_sun);
+        let e_foam = WAKE_FOAM_SUN * frame.sun_color.rgb * max(shadow, 0.55 * open_sun);
+        let e_foam_sky = mix(e_sky, vec3<f32>(dot(e_sky, vec3<f32>(0.2126, 0.7152, 0.0722))), WAKE_FOAM_NEUTRAL);
         var wake_light = FOAM_ALBEDO * (0.75 + 0.25 * pattern) / PI
-            * (e_foam * max(dot(n, l), 0.0) + e_sky);
+            * (e_foam * max(dot(n, l), 0.0) + e_foam_sky);
         // Towards grazing views the bare sea mirrors the bright horizon about as brightly as
         // diffuse foam is lit, and the white along a hull seen from near the water vanished.
         // Foam is a rough, standing layer that catches that low sky light too: at least a
         // little brighter than the sky it replaces (the original's foam reads white beside
         // the hull from near the water: notes/observed/presentation/wake.md, 16–17 kn).
-        wake_light = max(wake_light, WAKE_FOAM_OVER_SKY * sky_r * smoothstep(0.0, 0.6, 1.0 - n_dot_v));
+        let sky_r_grey = vec3<f32>(dot(sky_r, vec3<f32>(0.2126, 0.7152, 0.0722)));
+        wake_light = max(wake_light, WAKE_FOAM_OVER_SKY * mix(sky_r, sky_r_grey, WAKE_FOAM_NEUTRAL)
+            * smoothstep(0.0, 0.6, 1.0 - n_dot_v));
         color = mix(color, wake_light, cover * 0.95);
     }
 
@@ -1453,6 +1507,9 @@ fn vs_motion(@location(0) grid: vec2<f32>) -> MotionOut {
         d += textureSampleLevel(displacement_tex, ocean_samp, uv, c, lod).xyz;
         before += textureSampleLevel(previous_displacement_tex, ocean_samp, uv, c, lod).xyz;
     }
+    let sea_k = sea_scale_at(grid);
+    d *= sea_k;
+    before *= sea_k;
     // The hulls' raised water as now in both (it moves with the hulls, slowly).
     let hull = hull_map_at(grid + d.xz, hull_lod(spacing)).x;
     let rel = sea_point(grid + d.xz, d.y + hull);

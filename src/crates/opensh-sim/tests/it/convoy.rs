@@ -187,6 +187,44 @@ fn convoy_keeps_formation_through_a_turn() {
 }
 
 #[test]
+fn a_convoy_keeps_station_at_its_slowest_ship_in_a_gale() {
+    let mut c = convoy(2, 2, 2, 9.0, 19_410_601, 8);
+    c.state.sea = opensh_sim::sea::Sea::new(
+        opensh_ocean::SeaState::wind(17.0, opensh_sim::sea::wind_direction(0.0)),
+        8,
+        opensh_sim::sea::WaveConfig::default(),
+    );
+    let merchants = c.merchants.clone();
+    let mut worst = 0.0f64;
+    let mut t = 0;
+    c.run(3600.0, |s| {
+        t += 1;
+        if t > 60 {
+            for &m in &merchants {
+                let st = s.convoy.station_position(m).unwrap();
+                worst = worst.max((st - s.bodies[m.index()].position).with_y(0.0).length());
+            }
+        }
+    });
+    let slowest = merchants
+        .iter()
+        .map(|&m| c.state.physics.storm_cap(m).expect("limited in a gale") * 11.0 * KNOT)
+        .fold(f64::INFINITY, f64::min);
+    let v = c.state.convoy.view(c.id).unwrap();
+    eprintln!(
+        "gale: convoy {:.1} kt, slowest merchant's limit {:.1} kt, worst station error {worst:.0} m",
+        v.speed / KNOT,
+        slowest / KNOT
+    );
+    assert!(
+        v.speed <= slowest - 0.9 * KNOT,
+        "the convoy runs below its slowest ship"
+    );
+    assert_eq!(v.on_station.0, 4, "no stragglers");
+    assert!(worst < 600.0, "worst station error {worst:.0} m");
+}
+
+#[test]
 fn fast_convoy_zigzags() {
     let mut c = convoy(2, 2, 0, 13.0, 19_420_601, 3);
     // Make the merchants fast enough for a 13 kt convoy.

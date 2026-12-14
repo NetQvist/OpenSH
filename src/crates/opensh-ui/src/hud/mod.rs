@@ -1,4 +1,4 @@
-//! The in-game HUD and the station pages, bound to game state (`documentation/ui/hud.md`,
+//! The in-game HUD and the station pages, bound to game state (`documentation/ui/hud/README.md`,
 //! "HUD and stations").
 //!
 //! The game fills a [`HudModel`] once per frame and hands it to [`Hud::update`], draws

@@ -723,6 +723,19 @@ pub enum GameOp {
     DepthUnderKeel,
     /// The radio man sends a weather report (string 2907, "Send weather report").
     WeatherReport,
+    /// An officer reports the weather (the data's `Report_weather`, the menus' "Weather",
+    /// string 2851): the weather summary (string 4128).
+    ReportWeather,
+    /// The watch officer reports the nearest visual contact (the data's
+    /// `Report_nearest_visual_contact`, "Nearest visual contact", string 2968).
+    NearestVisual,
+    /// The chief puts the diesels on recharge (`true`) or standard propulsion (the data's
+    /// `Propulsion_recharge` / `Propulsion_standard`, his menu's "Recharge" / "Standard").
+    Propulsion(bool),
+    /// The weapons officer identifies the target in the recognition manual (the data's
+    /// `WP_Identify_target`, "Identify target", string 1073; refused with the realism
+    /// switch `NoWeaponOfficerAssist`).
+    IdentifyTarget,
     /// The chief engineer reports a supply (his menu's "Fuel Level", "CO2 Level",
     /// "Compressed Air Level", strings 2819, 2821, 2822).
     EngineerReport(opensh_gamesound::events::SupplyReport),
@@ -744,6 +757,23 @@ pub enum GameOp {
     MapTool(opensh_ui::hud::MapTool),
     /// The torpedo speed setting (index).
     SpeedSetting(u8),
+    /// A command of the data's key table (lower-case name), done as its key does: an
+    /// officer's menu entry whose order is a keyed command (`heading_to_view`, ...).
+    Command(&'static str),
+    /// A navigator's report of the plotted course or the fuel (his "Reports" menu).
+    Navigator(crate::map::NavAsk),
+    /// The navigator plots a search pattern (1-based: the data's `Menu/Patterns`).
+    SearchPattern(u8),
+    /// The navigator's "Plot course": the navigation map with the course tool in hand.
+    PlotCourse,
+    /// The sound man's range to the locked target by an active ping (his "Sonar" menu:
+    /// "Estimate range to contact", `precise`: "Precise range to contact").
+    SonarRange {
+        /// The precise range (else the range word).
+        precise: bool,
+    },
+    /// The radio man's gramophone.
+    Gramophone(opensh_gamesound::gramophone::GramophoneOrder),
     /// Something OpenSH does not do yet (an order or a button), for the log.
     Unavailable(String),
 }
@@ -796,8 +826,15 @@ fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
             .map(|g| HudOp::Order(Action::Gun(g)))
             .collect();
     }
+    if let Some(op) = menu_op(officer, n) {
+        return vec![HudOp::Game(op)];
+    }
     match n {
         "rise snorkel" | "raise snorkel" => order_op(Action::Snorkel(Some(true))),
+        // The watch to the bridge (the crew model's men from the quarters).
+        "watch crew" => order_op(Action::Crew(opensh_sim::crew::CrewCommand::Station(
+            opensh_sim::crew::Compartment::Bridge,
+        ))),
         "lower snorkel" => order_op(Action::Snorkel(Some(false))),
         "knuckle port" | "double knuckle port" => order_op(Action::Rudder(-HARD_RUDDER_DEG)),
         "knuckle starboard" | "double knuckle starboard" => {
@@ -806,6 +843,14 @@ fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
         "no return to course" => vec![HudOp::Game(GameOp::ReturnToCourse)],
         _ if n.contains("keel") => vec![HudOp::Game(GameOp::DepthUnderKeel)],
         "send weather report" => vec![HudOp::Game(GameOp::WeatherReport)],
+        "weather" | "weather report" => vec![HudOp::Game(GameOp::ReportWeather)],
+        "wa nearest visual contact" | "nearest visual contact" => {
+            vec![HudOp::Game(GameOp::NearestVisual)]
+        }
+        "wp identify target" | "identify target" => vec![HudOp::Game(GameOp::IdentifyTarget)],
+        // The chief's propulsion menu (`Propulsion_standard` / `Propulsion_recharge`).
+        "standard" => vec![HudOp::Game(GameOp::Propulsion(false))],
+        "recharge" => vec![HudOp::Game(GameOp::Propulsion(true))],
         "fuel level" => engineer(SupplyReport::Fuel),
         "co2 level" => engineer(SupplyReport::Oxygen),
         "compressed air level" => engineer(SupplyReport::CompressedAir),
@@ -814,7 +859,7 @@ fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
         // The packs relabel stock's "Report contacts" (2905) "Abandon U-boat!".
         "report contacts" | "abandon" => request(PatrolRequest::AbandonShip),
         "request_new_grid" | "request new grid" => request(PatrolRequest::NewGrid),
-        "wp fire torpedo" => order_op(Action::Fire(FireSpec::default())),
+        "wp fire torpedo" | "fire torpedo" => order_op(Action::Fire(FireSpec::default())),
         // The weapons officer's own target and solution (realism may refuse it).
         _ if officer == Officer::Weapons
             && (n.contains("target nearest")
@@ -836,6 +881,62 @@ fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
             .map(|o| vec![HudOp::Game(GameOp::Sonar(o))])
             .unwrap_or_default(),
         _ => vec![HudOp::Game(GameOp::Unavailable(order.to_string()))],
+    }
+}
+
+/// The menu entries that are the data's keyed commands or the navigator's, sound man's and
+/// radio man's own operations (layout name, lower case, without `&`; all three sets'
+/// menus).
+fn menu_op(officer: Officer, n: &str) -> Option<GameOp> {
+    use opensh_gamesound::gramophone::GramophoneOrder as G;
+    let command = |c| Some(GameOp::Command(c));
+    match (officer, n) {
+        // The chief's maneuvers (GWX's "CE NEW Maneuvers": its rudder entries are the
+        // stock keys' hard rudder, *our reading*), decoys, the view's heading.
+        (_, "leave decoys") => command("deploy_decoys"),
+        (_, "heading to view") => command("heading_to_view"),
+        (_, "rudder left") => command("rudder_hard_to_port"),
+        (_, "rudder right") => command("rudder_hard_to_starboard"),
+        (_, "rudder amidship") => command("rudder_amidship"),
+        (_, "ce maintain depth") => command("order_maintain_depth"),
+        (_, "ce dive") => command("dive"),
+        (_, "ce surface") => command("surface"),
+        (_, "ce snorkel depth") => command("snorkel_depth"),
+        (_, "ce captains bed view") => command("captains_bed_view"),
+        // GWX's "use periscope": each scope all the way up or down.
+        (_, "rise obs periscope") => command("rise_whole_obs_periscope"),
+        (_, "lower obs periscope") => command("lower_whole_obs_periscope"),
+        (_, "rise atk periscope") => command("rise_whole_periscope"),
+        (_, "lower atk periscope") => command("lower_whole_periscope"),
+        // The packs' tube doors (OAE "Open tube", GWX "WP Open tube").
+        (_, "open tube" | "wp open tube") => command("open_sel_torpedo_tube"),
+        (_, "close tube" | "wp close tube") => command("close_sel_torpedo_tube"),
+        // The weapons officer's solution on the attack map.
+        (_, "solution on map" | "wp solution on map") => Some(GameOp::Station(Station::AttackMap)),
+        // The radio man's radar.
+        (Officer::Radio, "one sweep") => command("radar_one_sweep"),
+        (Officer::Radio, "continuous sweep") => command("radar_continuous_sweep"),
+        (Officer::Radio, "turn off") => command("radar_turn_off"),
+        (Officer::Radio, "play") => Some(GameOp::Gramophone(G::Play)),
+        (Officer::Radio, "stop") => Some(GameOp::Gramophone(G::Stop)),
+        (Officer::Radio, "next") => Some(GameOp::Gramophone(G::Next)),
+        (Officer::Radio, "prev") => Some(GameOp::Gramophone(G::Prev)),
+        // The navigator.
+        (_, "no plot course" | "plot course") => Some(GameOp::PlotCourse),
+        (_, "pattern 1") => Some(GameOp::SearchPattern(1)),
+        (_, "pattern 2") => Some(GameOp::SearchPattern(2)),
+        (_, "pattern 3") => Some(GameOp::SearchPattern(3)),
+        // The stock layout names this entry "Time to turn"; its tooltip and the manual
+        // make it the maximum range at the current speed (string 2847).
+        (_, "time to turn" | "maximum range at current speed") => {
+            Some(GameOp::Navigator(crate::map::NavAsk::MaxRange))
+        }
+        (_, "time to course end") => Some(GameOp::Navigator(crate::map::NavAsk::TimeToEnd)),
+        (_, "range to course end") => Some(GameOp::Navigator(crate::map::NavAsk::RangeToEnd)),
+        // The sound man's active sonar.
+        (_, "estimate range to contact") => Some(GameOp::SonarRange { precise: false }),
+        (_, "precise range to contact") => Some(GameOp::SonarRange { precise: true }),
+        _ => None,
     }
 }
 
@@ -902,7 +1003,12 @@ pub fn ops(cmd: &HudCommand) -> Vec<HudOp> {
         HudCommand::TimeCompression(d) => game(GameOp::Compression(*d)),
         HudCommand::TogglePause => game(GameOp::TogglePause),
         HudCommand::OfficerOrder { officer, order } => officer_order(*officer, order),
-        HudCommand::OpenPage(page) if page.trim().eq_ignore_ascii_case("page torpedo") => {
+        // The weapons officer's and the watch officer's "Weapons management" (the manual:
+        // one screen for torpedoes, deck gun and flak ammunition).
+        HudCommand::OpenPage(page)
+            if page.trim().eq_ignore_ascii_case("page torpedo")
+                || page.trim().eq_ignore_ascii_case("page shell") =>
+        {
             attack(AttackAction::WeaponsScreen(Some(true)))
         }
         HudCommand::OpenPage(page) => game(GameOp::Unavailable(page.clone())),
@@ -1153,7 +1259,7 @@ pub fn station_of_view(view: &View, chosen: Station) -> Station {
         ViewMode::DeckGun => Station::DeckGun,
         ViewMode::Flak => Station::FlakGun,
         ViewMode::External => Station::CommandRoom,
-        ViewMode::Free | ViewMode::Ship => Station::FreeCamera,
+        ViewMode::Free | ViewMode::Ship | ViewMode::Remote => Station::FreeCamera,
     }
 }
 
@@ -1879,6 +1985,99 @@ mod tests {
         assert_eq!(
             op(Officer::Weapons, "WP Target nearest ship"),
             vec![HudOp::Game(GameOp::OfficerSolution)]
+        );
+        // The chief's propulsion modes, the officers' reports, the identification.
+        assert_eq!(
+            op(Officer::ChiefEngineer, "Recharge"),
+            vec![HudOp::Game(GameOp::Propulsion(true))]
+        );
+        assert_eq!(
+            op(Officer::ChiefEngineer, "Standard"),
+            vec![HudOp::Game(GameOp::Propulsion(false))]
+        );
+        assert_eq!(
+            op(Officer::Navigator, "Weather"),
+            vec![HudOp::Game(GameOp::ReportWeather)]
+        );
+        assert_eq!(
+            op(Officer::Watch, "WA Nearest visual contact"),
+            vec![HudOp::Game(GameOp::NearestVisual)]
+        );
+        assert_eq!(
+            op(Officer::Weapons, "WP Identify target"),
+            vec![HudOp::Game(GameOp::IdentifyTarget)]
+        );
+    }
+
+    #[test]
+    fn menu_entries_and_their_commands() {
+        use crate::keymap::{Resolved, command_resolved, implemented};
+        use crate::tdc_panel::AttackAction;
+        use opensh_gamesound::gramophone::GramophoneOrder;
+        let op = |officer, order: &str| {
+            ops(&HudCommand::OfficerOrder {
+                officer,
+                order: order.into(),
+            })
+        };
+        let game = |g| vec![HudOp::Game(g)];
+        assert_eq!(
+            op(Officer::Navigator, "Time to turn"),
+            game(GameOp::Navigator(crate::map::NavAsk::MaxRange))
+        );
+        assert_eq!(
+            op(Officer::Navigator, "Pattern 2"),
+            game(GameOp::SearchPattern(2))
+        );
+        assert_eq!(
+            op(Officer::Navigator, "NO Plot course"),
+            game(GameOp::PlotCourse)
+        );
+        assert_eq!(
+            op(Officer::Radio, "Next"),
+            game(GameOp::Gramophone(GramophoneOrder::Next))
+        );
+        assert_eq!(
+            op(Officer::Radio, "Turn off"),
+            game(GameOp::Command("radar_turn_off"))
+        );
+        assert_eq!(
+            op(Officer::ChiefEngineer, "Leave decoys"),
+            game(GameOp::Command("deploy_decoys"))
+        );
+        assert_eq!(
+            op(Officer::Sonar, "Precise range to contact"),
+            game(GameOp::SonarRange { precise: true })
+        );
+        assert_eq!(
+            op(Officer::Watch, "Watch crew"),
+            vec![HudOp::Order(Action::Crew(
+                opensh_sim::crew::CrewCommand::Station(opensh_sim::crew::Compartment::Bridge)
+            ))]
+        );
+        assert_eq!(
+            op(Officer::Watch, "Man the deck and flak guns").len(),
+            2,
+            "both stations"
+        );
+        for c in [
+            "set_torpedo_pistol",
+            "set_tdc_target_range",
+            "search_pattern_2",
+            "gramophone_next",
+            "dguns_aim_waterline",
+            "aaguns_closing_targets",
+            "select_salvo_tube_index",
+            "report_time_to_course_end",
+            "wp_solution_on_map",
+        ] {
+            assert!(implemented(c), "{c}");
+        }
+        assert_eq!(
+            command_resolved("Set_salvo_mode"),
+            Some(Resolved::Orders(vec![Action::Attack(
+                AttackAction::ToggleSalvo
+            )]))
         );
     }
 

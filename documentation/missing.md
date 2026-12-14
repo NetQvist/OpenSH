@@ -12,8 +12,12 @@ never from how the packs patch the original program.
   noticed it, weather clutter and decoys plotted apart work by rules of our own
   (`simulation/sensors.md`).
 - **Weather, partial:** the weather changes over missions and patrols and differs by position
-  (drifting fronts, `simulation/sensors.md` "Weather"); missing: one sea (wave field) for the
-  whole scene. Ships slowing in storms is not built (unobserved; no set's data has a rule).
+  (drifting fronts, `simulation/sensors.md` "Weather"), and so does the sea: one wave field
+  scaled in height by the sea wind of each place, ridden and drawn alike
+  (`simulation/sea.md` "Sea by position"); ships ease down in heavy seas by a rule of our own
+  ("Heavy weather"; unobserved, no set's data has one); the sensors read the sea and the radar
+  clutter where each unit is. Missing: a sea of its own wave lengths far away (the field's
+  lengths are kept).
 - **Career between patrols, partial** (`campaign/careers.md` "Between patrols"): the dockyard,
   barracks with its awards mode, aces, transfer and captain's log work from the data with
   guessed rules (`open-values.md`); missing: portraits of petty officers and seamen (all three
@@ -22,20 +26,26 @@ never from how the packs patch the original program.
   and figure badges follow those pages by rule, `notes/observed/crew/crew-screen.md`), the dockyard's
   other tabs, the awards mode and the personnel files (no observations of them).
 - **Keys:** only commands OpenSH implements follow the data's table. Keyed commands
-  still without a function (all sets unless named): `Console` (Scroll Lock),
-  `Focus_on_event_cam` (V), `Rise_obs_periscope` / `Lower_obs_periscope` (Insert / Delete:
-  OpenSH keeps its torpedo speed and periscope stop there), `Go_back_to_prev_cam` (the
-  packs' numpad 0 / Ins), OAE's `Propulsion_recharge` / `Propulsion_standard` (Shift+E /
-  Ctrl+E), `Report_weather` (Ctrl+W), `Report_nearest_visual_contact` (Ctrl+Q) and
-  `Radar_rotate` (wheel), GWX's `WP_Identify_target` (Shift+L); `Fire_gun` (Space) and
-  `Cam_wheel_zoom` (wheel) are done by OpenSH's own Space and wheel handling. Unkeyed ones
-  without a function: the officers' root menus, the TDC and torpedo setters
-  (`Set_TDC_*`, `Set_torpedo_*`, `Select_*_tube_index`, `Set_salvo_mode`,
-  `Set_spread_angle`), the gun crews' range and aim orders (`DGuns_*`, `AAGuns_*` but
-  fire / hold / target), the navigator's reports and search patterns, the gramophone, the
-  officers' damage / tube / range reports, the event-camera, replay, remote, museum and
-  network cameras and pages, the conning tower's and radio room's free cameras, the
-  hydrophone switches, `To_*` (menu movement) and `Cam_tight_toggle`.
+  still without a function (all sets): `Console` (Scroll Lock: the data names only a
+  console context, nothing of what it shows), `Rise_obs_periscope` / `Lower_obs_periscope`
+  (Insert / Delete: OpenSH keeps its torpedo speed and periscope stop there); `Fire_gun`
+  (Space) and `Cam_wheel_zoom` (wheel) are done by OpenSH's own Space and wheel handling. Unkeyed ones
+  without a function: `Camera_on_unit`,
+  the replay camera and its recording (the data has the replay menus, not what a replay
+  records; `game/event-camera.md`, "Replay camera"), the museum's `Museum_camera` and the
+  network cameras and pages, the conning tower's and radio room's free cameras, `To_*`
+  (menu movement), `Cam_tight_toggle` and `Watch_view` (the data names them only); the
+  dials' value commands `Set_telegraph`, `Set_telegraph_by_off`, `Set_speed`,
+  `Set_throttle`, `Set_course`, `Set_rudder`, `Set_depth`, `Depth_changing`,
+  `Set_tgt_sel_value` and `Choose_destination_point` (they carry a value a key has not);
+  the officers' root menus `Maneuver_officer`, `Navigation_officer`, `Weapons_officer`,
+  `Watch_officer`, `Radio_operator`, `Sonar_operator` (opening a menu by key; GWX's
+  Shift+U / Ctrl+U and the packs' Shift+O / Ctrl+O give them keys the observation periscope
+  keeps) and `Report_nearest_radio_contact` (stock's string 4809 gives a
+  range in km but nothing of what counts as a radio contact, and both packs use the
+  string for another line). The officers' commands without a menu entry are done
+  (`ui/officer-orders.md`, "Commands without a menu entry"); OpenSH has no player-laid gun
+  fire, so `Gun_manual_mode` switches the crew's fire.
 - **Settings:** the particles have no motion vectors of their own (TAA counts them by a
   reactive mask instead, and motion blur does not streak them), and the sea's motion
   vectors follow the water, not its crests and glints, which TAA therefore smooths less
@@ -63,8 +73,6 @@ never from how the packs patch the original program.
   (`rendering/moving-parts.md`, "Pennants").
 
 ## GWX (on top of the shared gaps)
-- Fittings: the flag graph's raising in port (`UboatState InHarbor`) is not followed
-  (`simulation/fittings.md`).
 - Partial: the push of near depth charges has a guessed size (no number in the pack's data
   or documents).
 - Interface and content: the pack's launcher and
@@ -86,5 +94,5 @@ Knight's Cross raising a compartment and the GWX idle engine room as rest
 (`simulation/crew.md`), the oxygen model with bottles, its gauge and the chief's oxygen
 reports (`simulation/supplies.md`), the visibility report in the noise meter's place from
 the weather, hidden by "No visibility report", GWX's hidden and OAE's clear deep
-(`ui/hud.md`), repair estimates in hours, rounded officer
+(`ui/hud/strip.md`), repair estimates in hours, rounded officer
 ranges and "smoke on the horizon" (`game/event-log.md`).

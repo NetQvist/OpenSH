@@ -363,21 +363,9 @@ impl Chart {
                 .map(|&(tx, ty)| this.render_tile(frame, mpp, source, map2, tx, ty))
                 .collect();
         }
-        let per = at.len().div_ceil(threads);
-        std::thread::scope(|scope| {
-            let jobs: Vec<_> = at
-                .chunks(per)
-                .map(|part| {
-                    scope.spawn(move || {
-                        part.iter()
-                            .map(|&(tx, ty)| this.render_tile(frame, mpp, source, map2, tx, ty))
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .collect();
-            jobs.into_iter()
-                .flat_map(|j| j.join().expect("a chart tile thread panicked"))
-                .collect()
+        opensh_core::parallel::map(at.len(), threads, |i| {
+            let (tx, ty) = at[i];
+            this.render_tile(frame, mpp, source, map2, tx, ty)
         })
     }
 

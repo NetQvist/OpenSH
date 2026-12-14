@@ -272,7 +272,7 @@ Part of [the index](README.md); same conventions.
 - , 2026-12-12
 - , 2026-12-13
 
-## `documentation/ui/hud.md`
+## `documentation/ui/hud/` (formerly one file)
 - (2026-12-12)
 - (2026-12-13)
 - the 2026-12-12 sections).

@@ -7,7 +7,10 @@
 //! gun view at a battery or harbour and give the order); without any the station is left to
 //! fire at will at what it sees.
 
-use opensh_sim::guns::{AmmoKind, FireMode, GunCommand, GunStation, StationView};
+use opensh_sim::guns::{
+    AimPoint, AirPriority, AmmoKind, DECK_ENGAGE_RANGES, FLAK_ENGAGE_RANGES, FireMode, GunCommand,
+    GunStation, StationView,
+};
 use opensh_sim::{Command, Snapshot, UnitId};
 use opensh_ui::hud::GunPanel;
 
@@ -31,6 +34,13 @@ pub enum GunAction {
     Target(GunStation),
     /// Clear the ordered target.
     ClearTarget(GunStation),
+    /// Fire at will only within this range (m; the watch officer's "short / medium / long
+    /// range"), or the crew's own open-fire range.
+    Engage(GunStation, Option<f64>),
+    /// Where the deck gun's crew aims (the watch officer's "aim for ...").
+    Aim(GunStation, AimPoint),
+    /// Which aircraft the flak takes first (the watch officer's flak orders).
+    AirTargets(AirPriority),
 }
 
 impl GunAction {
@@ -44,7 +54,10 @@ impl GunAction {
             | Self::NextAmmo(s)
             | Self::Range(s, _)
             | Self::Target(s)
-            | Self::ClearTarget(s) => s,
+            | Self::ClearTarget(s)
+            | Self::Engage(s, _)
+            | Self::Aim(s, _) => s,
+            Self::AirTargets(_) => GunStation::Flak,
         }
     }
 }
@@ -180,6 +193,9 @@ pub fn command(
             station: s,
             target: None,
         },
+        GunAction::Engage(s, range) => GunCommand::Engage { station: s, range },
+        GunAction::Aim(s, aim) => GunCommand::Aim { station: s, aim },
+        GunAction::AirTargets(priority) => GunCommand::AirTargets { priority },
     };
     view?;
     Some(Command::Guns(cmd))
@@ -187,11 +203,24 @@ pub fn command(
 
 /// The gun order of a watch-officer order of the HUD (layout name, any case), if it is
 /// one: "Man the deck gun", "Man the flak guns", "Clear the deck", "Fire at will",
-/// "Hold fire" (both stations), "Target nearest ...".
+/// "Hold fire" (the station of a `DGuns` / `AAGuns` entry, else both), the crews' range,
+/// aim and air-target orders ([`crew_order`]).
 pub fn officer_order(order: &str) -> Vec<GunAction> {
     let n = order.trim_start_matches('&').to_ascii_lowercase();
-    let both = |f: fn(GunStation) -> GunAction| vec![f(GunStation::Deck), f(GunStation::Flak)];
-    if n.contains("man") && n.contains("deck gun") {
+    if let Some(a) = crew_order(&n) {
+        return vec![a];
+    }
+    let only = station_of_entry(&n);
+    let both = |f: fn(GunStation) -> GunAction| match only {
+        Some(s) => vec![f(s)],
+        None => vec![f(GunStation::Deck), f(GunStation::Flak)],
+    };
+    if n.contains("man") && n.contains("deck and flak") {
+        vec![
+            GunAction::Man(GunStation::Deck, Some(true)),
+            GunAction::Man(GunStation::Flak, Some(true)),
+        ]
+    } else if n.contains("man") && n.contains("deck gun") {
         vec![GunAction::Man(GunStation::Deck, Some(true))]
     } else if n.contains("man") && n.contains("flak") {
         vec![GunAction::Man(GunStation::Flak, Some(true))]
@@ -206,6 +235,90 @@ pub fn officer_order(order: &str) -> Vec<GunAction> {
     }
 }
 
+/// The station of a gun menu entry by its prefix (`DGuns ...` the deck gun, `AAGuns ...`
+/// the flak; lower case).
+fn station_of_entry(n: &str) -> Option<GunStation> {
+    if n.starts_with("dguns") {
+        Some(GunStation::Deck)
+    } else if n.starts_with("aaguns") {
+        Some(GunStation::Flak)
+    } else {
+        None
+    }
+}
+
+/// The range, aim and air-target orders of the watch officer's gun menus (stock layout
+/// names, lower case: `dguns short range`, `dguns aim hull`, `aaguns aim fighters`,
+/// `aaguns closing targets`, ...; also the data's command names, `dguns_long_range`). The
+/// ranges are the manual's (`opensh_sim::guns::DECK_ENGAGE_RANGES`, `FLAK_ENGAGE_RANGES`);
+/// "engage all aircrafts" and "any targets" are both [`AirPriority::Any`] (*our reading*:
+/// the manual describes them alike).
+pub fn crew_order(n: &str) -> Option<GunAction> {
+    let n = n.replace('_', " ");
+    let station = station_of_entry(&n)?;
+    let rest = n.split_once(' ').map_or("", |(_, r)| r).trim();
+    let ranges = match station {
+        GunStation::Deck => DECK_ENGAGE_RANGES,
+        GunStation::Flak => FLAK_ENGAGE_RANGES,
+    };
+    Some(match rest {
+        "short range" => GunAction::Engage(station, Some(ranges[0])),
+        "medium range" => GunAction::Engage(station, Some(ranges[1])),
+        "long range" => GunAction::Engage(station, Some(ranges[2])),
+        "aim hull" => GunAction::Aim(station, AimPoint::Hull),
+        "aim cmd deck" | "aim command deck" => GunAction::Aim(station, AimPoint::CommandDeck),
+        "aim weapons" => GunAction::Aim(station, AimPoint::Weapons),
+        "aim waterline" => GunAction::Aim(station, AimPoint::Waterline),
+        "aim fighters" => GunAction::AirTargets(AirPriority::Fighters),
+        "aim bombers" => GunAction::AirTargets(AirPriority::Bombers),
+        "aim any" | "any targets" | "engage all aircrafts" | "engage all aircraft" => {
+            GunAction::AirTargets(AirPriority::Any)
+        }
+        "closing targets" => GunAction::AirTargets(AirPriority::Closing),
+        _ => return None,
+    })
+}
+
+/// The gunner's reply to a crew order (range, aim, air targets): the data's line and
+/// the watch officer's voice file. The step of a range is its place on the station's
+/// ladder (an unknown range: none).
+pub fn crew_reply(command: &Command) -> Option<opensh_gamesound::speech::Report> {
+    use opensh_gamesound::speech::{GunOrderLine, Report};
+    let Command::Guns(g) = command else {
+        return None;
+    };
+    let line = match *g {
+        GunCommand::Engage {
+            station,
+            range: Some(r),
+        } => {
+            let ladder = match station {
+                GunStation::Deck => DECK_ENGAGE_RANGES,
+                GunStation::Flak => FLAK_ENGAGE_RANGES,
+            };
+            let step = ladder.iter().position(|&l| (l - r).abs() < 1.0)? as u8;
+            GunOrderLine::Range {
+                deck: station == GunStation::Deck,
+                step,
+            }
+        }
+        GunCommand::Aim { aim, .. } => GunOrderLine::Aim(match aim {
+            AimPoint::Hull => 0,
+            AimPoint::CommandDeck => 1,
+            AimPoint::Weapons => 2,
+            AimPoint::Waterline => 3,
+        }),
+        GunCommand::AirTargets { priority } => GunOrderLine::Air(match priority {
+            AirPriority::Fighters => 0,
+            AirPriority::Bombers => 1,
+            AirPriority::Any => 2,
+            AirPriority::Closing => 3,
+        }),
+        _ => return None,
+    };
+    Some(Report::GunOrder(line))
+}
+
 /// The gunner's reply to a gun order (`WO: Firing at will`, from the string table, with
 /// the watch officer's voice line); manning orders are echoed by the crew model's own
 /// reports. No reply to fire at an uncrewed station: the crew refuses it
@@ -215,7 +328,7 @@ pub fn reply(
     stations: &[StationView],
 ) -> Option<opensh_gamesound::speech::Report> {
     let Command::Guns(GunCommand::Mode { station, mode }) = command else {
-        return None;
+        return crew_reply(command);
     };
     let crewed = stations
         .iter()
@@ -327,6 +440,9 @@ mod tests {
             target: None,
             ammo: None,
             range: None,
+            engage: None,
+            aim: Default::default(),
+            air: Default::default(),
             rounds: vec![
                 (AmmoKind::ArmourPiercing, 120),
                 (AmmoKind::HighExplosive, 0),
@@ -374,6 +490,7 @@ mod tests {
             contacts: Vec::new(),
             depth_charges: Vec::new(),
             weather: None,
+            sea_scale: Default::default(),
             hazards: Default::default(),
             land: Vec::new(),
             clock_shift_s: 0,
@@ -425,5 +542,76 @@ mod tests {
         assert!(officer_order("Crash dive").is_empty());
         assert_eq!(parse_ammo("HE"), Some(AmmoKind::HighExplosive));
         assert_eq!(parse_station("flak"), Some(GunStation::Flak));
+        // The menus' prefixes pick the station.
+        assert_eq!(
+            officer_order("DGuns Fire at will"),
+            vec![GunAction::Mode(GunStation::Deck, FireMode::FireAtWill)]
+        );
+        assert_eq!(
+            officer_order("AAGuns Hold fire"),
+            vec![GunAction::Mode(GunStation::Flak, FireMode::Hold)]
+        );
+    }
+
+    #[test]
+    fn crew_orders_and_replies() {
+        use opensh_gamesound::speech::{GunOrderLine, Report};
+        assert_eq!(
+            officer_order("&DGuns Medium range"),
+            vec![GunAction::Engage(GunStation::Deck, Some(3000.0))]
+        );
+        assert_eq!(
+            officer_order("AAGuns Short range"),
+            vec![GunAction::Engage(GunStation::Flak, Some(500.0))]
+        );
+        assert_eq!(
+            officer_order("DGuns Aim cmd deck"),
+            vec![GunAction::Aim(GunStation::Deck, AimPoint::CommandDeck)]
+        );
+        assert_eq!(
+            crew_order("aaguns_aim_bombers"),
+            Some(GunAction::AirTargets(AirPriority::Bombers))
+        );
+        assert_eq!(
+            officer_order("AAGuns Engage all aircrafts"),
+            vec![GunAction::AirTargets(AirPriority::Any)]
+        );
+        assert_eq!(
+            officer_order("AAGuns Closing targets"),
+            vec![GunAction::AirTargets(AirPriority::Closing)]
+        );
+        let s = [station(true, FireMode::Hold)];
+        let cmd = command(
+            GunAction::Engage(GunStation::Deck, Some(8000.0)),
+            &s,
+            &snap(),
+            0.0,
+        )
+        .expect("engage order");
+        assert_eq!(
+            reply(&cmd, &s),
+            Some(Report::GunOrder(GunOrderLine::Range {
+                deck: true,
+                step: 2
+            }))
+        );
+        assert_eq!(
+            GunOrderLine::Range {
+                deck: false,
+                step: 0
+            }
+            .text()
+            .0,
+            1065
+        );
+        let aim = Command::Guns(GunCommand::Aim {
+            station: GunStation::Deck,
+            aim: AimPoint::Waterline,
+        });
+        assert_eq!(
+            reply(&aim, &s),
+            Some(Report::GunOrder(GunOrderLine::Aim(3)))
+        );
+        assert_eq!(GunOrderLine::Aim(3).text(), (1062, "Aiming for waterline"));
     }
 }

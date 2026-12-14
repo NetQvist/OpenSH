@@ -108,18 +108,22 @@ pub(super) fn nearest_step(telegraph: &Telegraph, fraction: f64) -> EngineOrder 
 /// (`Ranges.Submerged`) reproduced exactly; charges while the diesels run (surfaced or on
 /// the snorkel) with a tapering finish. One diesel charges while the other drives, so the
 /// charge does not depend on the speed and charging does not slow the boat (the owner,
-/// 2026-12-12; [`model::battery_drain`], [`model::battery_charge`]). A larger battery
-/// (`capacity`, the fitted batteries' `Energy`) drains that much slower; its charge rate
-/// is the same fraction per second (*ours*: the data gives no charge rule for it).
+/// 2026-12-12; [`model::battery_drain`], [`model::battery_charge`]). Only in recharge
+/// mode (`charging`; standard propulsion: the diesels run but none charges). A larger
+/// battery (`capacity`, the fitted batteries' `Energy`) drains that much slower; its charge
+/// rate is the same fraction per second (*ours*: the data gives no charge rule for it).
 pub(super) fn step_battery(
     p: &SubmarineParams,
     row: &mut Row,
     diesels: bool,
+    charging: bool,
     drain: bool,
     capacity: f64,
 ) {
     if diesels {
-        row.battery = (row.battery + DT * model::battery_charge(row.battery)).min(1.0);
+        if charging {
+            row.battery = (row.battery + DT * model::battery_charge(row.battery)).min(1.0);
+        }
     } else if drain {
         let motors = row.throttle.abs() * p.electric.max_speed;
         let rate = model::battery_drain(&p.range_submerged, p.electric.max_speed, motors)

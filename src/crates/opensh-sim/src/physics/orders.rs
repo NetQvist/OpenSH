@@ -178,6 +178,11 @@ pub struct PendingOrder {
 /// order for the same station replaces the waiting one, the crew already on its way); AI
 /// units' orders act at once.
 pub fn apply_order(state: &mut SimState, order: Order) {
+    // The propulsion mode is the engine room's own switch: at once (*ours*).
+    if matches!(order.command, Command::Propulsion { .. }) {
+        execute_order(state, order);
+        return;
+    }
     let Some(station) = orders::Station::of(&order.command) else {
         return;
     };
@@ -445,6 +450,7 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         }
         // A boat whose fit has no snorkel cannot raise one (`SimState::fit`).
         Command::Snorkel(up) => row.snorkel_ordered = up && sub.is_some() && snorkel_fitted,
+        Command::Propulsion { recharge } => row.standard_propulsion = sub.is_some() && !recharge,
         Command::Fire { .. }
         | Command::Tdc(_)
         | Command::SilentRunning(_)

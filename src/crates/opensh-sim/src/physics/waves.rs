@@ -265,6 +265,9 @@ pub(crate) struct Ride {
     pub sense: bool,
     /// Sample the detailed sea at the drawn points ([`FINE_RANGE`]).
     pub fine: bool,
+    /// The field's height scale where the hull is (`weather::local_sea`; 1: the field as
+    /// it is): heights and slopes are scaled by it, as the renderer draws them.
+    pub scale: f64,
 }
 
 impl Ride {
@@ -275,6 +278,7 @@ impl Ride {
             waterplane: 1.0,
             sense: false,
             fine: false,
+            scale: 1.0,
         }
     }
 
@@ -360,7 +364,7 @@ impl WaveRow {
             };
             if due && let Some(at) = sea.get(ride.fine) {
                 let ahead = SAMPLE_TICKS as f64 * DT;
-                let e = excite(at, &hull, body, ahead, ride.fine);
+                let e = excite(at, &hull, body, ahead, ride.fine, ride.scale);
                 self.prev = if self.sampled.is_some() { self.next } else { e };
                 self.next = e;
                 self.sampled = Some(tick);
@@ -439,6 +443,7 @@ fn excite(
     body: &Body,
     ahead: f64,
     fine: bool,
+    scale: f64,
 ) -> Excitation {
     let heading = body.heading + body.turn_rate * ahead;
     let centre = body.position + body.forward() * (body.speed * ahead);
@@ -456,8 +461,8 @@ fn excite(
         at.height_slope4(points)
     };
     let [aft, mid, fore, _] = stations.map(|(height, slope)| {
-        let slope = DVec2::new(f64::from(slope.x), f64::from(slope.y));
-        (f64::from(height), -slope.dot(stbd))
+        let slope = DVec2::new(f64::from(slope.x), f64::from(slope.y)) * scale;
+        (f64::from(height) * scale, -slope.dot(stbd))
     });
     Excitation {
         surface_motion: [

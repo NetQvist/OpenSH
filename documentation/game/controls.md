@@ -104,7 +104,15 @@ lists them for binding): `Maintain_current_depth`, `Navigation_map`, `Attack_map
 (the weapons officer's solution), `WA_Target_nearest_*` / `WA_Target_recommended` (the
 watch officer's menu entries: lock and send), `Send_contact_report`, `Send_patrol_report`
 (the radio man's menu entries), `Return_to_course` (the navigator back on the plotted
-course). The commands still without a function: `documentation/missing.md`,
+course). The officers' menu orders and their data commands (the navigator's reports,
+`Plot_course` and `Search_pattern_1..3`, the gramophone's `Gramophone_*`, the gun crews'
+range, aim and air-target `DGuns_*` / `AAGuns_*`, `WP_Solution_on_map`, the TDC and torpedo
+setters `Set_TDC_*`, `Set_torpedo_*`, `Set_salvo_mode`, `Set_spread_angle`,
+`Select_*_tube_index`) and the officers' commands without a menu entry (the weapons
+officer's tube and damage reports, `WP_Compute_solution`, the gun commands `Activate_*gun`,
+`Deactivate_gun`, `Gun_manual_mode`, `WA_Report_damage`, `WA_Engage_target`, `Watch_crew`,
+the sound man's range orders, the hydrophone switches, `Toggle_open_close_torpedo_tube`):
+`ui/officer-orders.md`. The commands still without a function: `documentation/missing.md`,
 "Keys".
 The table below lists the stock keys; the handler is written against them, and a pressed key is
 first turned into the stock chord of the command the set bound it to (a key the set moved away
@@ -123,15 +131,47 @@ the chief engineer's supply reports, the questions of his report dials (`SupplyR
 `GameOp::EngineerReport`): `Report_fuel_level` Ctrl+Shift+F, `Report_co2_level`
 Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
 `keys.ini` moves them like any command; a set's own command on the same chord wins).
+**Unkeyed camera commands** (no key in any set; the controls page binds them,
+`game/event-camera.md`): `Activate_event_cam` (the event camera on the newest running
+torpedo, again the next older one), `Deactivate_event_cam` / `Try_deactivate_event_cam`
+(closed, as `/`), `Remote_camera` (the remote camera riding the player's newest weapon in
+flight; `,` / `.` there step between the weapons; refused with "No external view").
+**The last keyed commands** (the packs' documents name them, ADR 0020): `Focus_on_event_cam`
+(V, all sets): the event camera's picture over the whole screen and back
+(`game/event-camera.md`, "Focus"). `Go_back_to_prev_cam` (the packs' numpad 0; stock has
+no key): back to the station shown before, again forward (the two swap; the game keeps the
+station shown each frame, `StationTrail`; a deck station the dived boat cannot man is
+refused as its own key is). OAE's `Propulsion_recharge` / `Propulsion_standard` (Shift+E /
+Ctrl+E; every set's chief menu "Recharge" / "Standard"): the diesels' propulsion mode, the
+chief answers "Recharging batteries!" / "Standard propulsion!" (strings 4407 / 4406, his
+voice lines; `simulation/orders-and-power.md`, "Battery"). OAE's `Report_weather` (Ctrl+W;
+the menus' "Weather"): the navigator's weather summary (string 4128, text only), and the
+graphs' `Report_weather` order to the simulation (OAE's aerial goes up,
+`simulation/fittings.md`). OAE's `Report_nearest_visual_contact` (Ctrl+Q; the watch
+officer's "Nearest visual contact"): "Nearest visual contact at bearing NNN, range N
+meters!" (string 4616: the nearest ship or boat held in sight, true bearing, the range
+rounded as the set's officers round it) or "No visual contact!" (4617; also while dived:
+the packs' documents give the report on the surface); no voice line in the data. OAE's
+`Radar_rotate` (the wheel, key code `0x05`, "M.wheel"; `KeyMap::wheel_bound`): on the radar
+page the wheel turns the beam 10° a notch (focus mode, as the radio room's turn buttons;
+*ours*), elsewhere the wheel zooms as before; sets without the binding keep the wheel's
+zoom on the page. GWX's `WP_Identify_target` (Shift+L; every set's weapons officer
+"Identify target", string 1073): the officer says "Identifying target!" (4500, his voice
+line), opens the recognition manual on the class of the card's ship (the lock, else the
+one under the crosshair) and identifies it there as Space does (mast height to the
+notepad); refused at the realism setting without the weapons officer's help. Still
+without a function: `Console` (Scroll Lock; the data names a console context only, not
+what it shows) and the observation periscope's Insert / Delete.
 
 | Key | Action | Original key? |
 |-----|--------|---------------|
 | `` ` `` | all stop | yes |
 | `1`–`5` | ahead slow, 1/3, standard, full, flank | yes |
 | `6`, `7`, `8`, `9` | slow, half, full, emergency astern | yes |
-| Up / Down | telegraph one step ahead / astern | new |
+| Up / Down | telegraph one step ahead / astern; in an optic: tilt the view up / down while held (as Left / Right there) | new (the data's `To_up` / `To_down` in an optic) |
 | `[` / `]` / `'` | hard to port / starboard, amidships | yes |
-| Left / Right (Shift) | ordered course −/+10° (1°); in an optic: turn it 1° (10°); in the open manual: page | new (the original turns the periscope with the arrows) |
+| Left / Right (Shift) | ordered course −/+10° (1°); in the open manual: page | new |
+| Arrows in an optic (Shift fast, Ctrl slow) | turn (left / right) and tilt (up / down) the periscope, UZO or binoculars while held: 0.175 rad/s of the unmagnified field, divided by the power (the picture moves alike at every power), Shift 4×, Ctrl a fifth (rates *ours*: the data has the commands, no rates; `KeyMap::optic_turn`, `View::turn_optic`); not while a map, the manual, the stadimeter or the crew screen is open | yes (the data's `To_left` / `To_right` / `To_up` / `To_down` and their `_fast` / `_slow`, repeat while held, at both periscopes) |
 | `S` | surface | yes |
 | `E` | blow ballast (emergency surface, the original's key help): `Command::BlowBallast`, the HP blow at once and up at about 15° until the bow breaks ("Blow ballast", text 1034) | yes |
 | `P` | periscope depth (the class's `PeriscopeDepth`; 11 m if the class has none) | yes |
@@ -161,7 +201,12 @@ Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
 | Tab, wheel | zoom: the camera's next level (Tab, wrapping) / one level in or out (wheel; OAE also Ctrl+= / Ctrl+-), see "Camera zoom" above | yes (the data's `Cam_zoom_cycle`, `Cam_wheel_zoom`, `Cam_zoom_in`, `Cam_zoom_out`) |
 | `=` / `-` (main block) | course to the view's bearing / the view along the boat's heading | yes (the data's `Heading_to_view`, `View_to_heading`) |
 | `;` | snorkel depth (snorkel up) | yes (the data's `Snorkel_depth`) |
-| `,` / `.` | previous / next unit (external camera) | yes |
+| `,` / `.` | previous / next unit (external camera); in the remote camera the previous / next weapon in flight | yes (the remote camera's: *ours*) |
+| `V` | the event camera's picture over the whole screen and back (at the guns: next ammunition) | yes (the data's `Focus_on_event_cam`) |
+| Numpad 0 (packs) | back to the station shown before | yes (the packs' `Go_back_to_prev_cam`) |
+| OAE Shift+`E` / Ctrl+`E` | recharge / standard propulsion | yes (the pack's `Propulsion_recharge` / `_standard`) |
+| OAE Ctrl+`W` / Ctrl+`Q` | the weather report / the nearest visual contact | yes (the pack's `Report_weather`, `Report_nearest_visual_contact`) |
+| GWX Shift+`L` | the weapons officer identifies the target | yes (the pack's `WP_Identify_target`) |
 | `Z` | silent running on / off | yes |
 | Shift+`H` | active sonar ping along the view bearing (sent even if the boat has no sonar; the snapshot does not say) | new |
 | `R` | the radar page: a heading-up scope over the 3D view (the data's `Radar_view`; the data has no layout for it, only the radio room's view; `opensh::radar_page`): rings at quarters of the range, the beam, the echoes; `Esc` closes | new |
@@ -177,7 +222,7 @@ Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
 | Shift+`N` | OAE and GWX: the time-compression minimum (×128) on / off: contacts and the contact dialog no longer drop compression below it on the navigation map (`simulation/attention.md`); not in the data's command file (fixed key) | the packs' patch key |
 | Backspace or Pause | pause | yes (Backspace) |
 | `\` or Numpad `*` | sound off / on (message in the log) | new (both keys are unbound in the stock command table, `notes/content/rules/commands.md`) |
-| PgUp / PgDn (Ctrl: all the way) | raise / lower the periscope one step (a quarter of its travel, *guess*); the observation periscope at its station (`O`), else the attack periscope (`Command::Periscope`, `simulation/sensors.md` Periscopes) | yes (the original's Insert/Delete for the observation periscope: Insert is the torpedo speed here, Delete stops the periscope) |
+| PgUp / PgDn (Ctrl: all the way) | raise / lower the periscope while the key is held: the scope moves at its own rate and stops where it is when the key is let go (the data's `Rise_periscope` / `Lower_periscope`, repeat flag `R`; `Input::periscope_hold`); Ctrl+PgUp / Ctrl+PgDn: all the way without holding (`Rise_whole_periscope` / `Lower_whole_periscope`); the observation periscope at its station (`O`), else the attack periscope (`Command::Periscope`, `simulation/sensors.md` Periscopes) | yes (the original's Insert/Delete for the observation periscope: Insert is the torpedo speed here, Delete stops the periscope) |
 | Delete | stop the station's periscope where it is (`Action::PeriscopeStop`; on the crew screen: to quarters) | new (the data's `Stop_periscope` and `Stop_obs_periscope` have no key in the stock, OAE or GWX command files; the original's Delete lowers the observation periscope) |
 | Shift+PgUp / Shift+PgDn | master volume ±10 % (unmutes) | new (PgUp/PgDn raise/lower the periscope there; Shift is unbound) |
 | F1 | controls list | yes |
