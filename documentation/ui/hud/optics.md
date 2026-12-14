@@ -48,6 +48,16 @@
     leaves its well and darkens from the bottom up when it goes down. The game opens it
     linearly between 0.3 m and 0.8 m of raised travel (`eyepiece::cover_open`, fitted to the
     observed times) and keeps it shut while the scope is out of action.
+  - The cover is drawn first on its page, under the frame art, so it shows only through the
+    lens (`UiState::lower`: a subtree drawn right after its parent; `draw::lower_in_order`).
+    Stock and OAE list it first anyway; GWX lists it after the torpedo panel with sheets
+    1500 px wide that, drawn in list order, blacked out the lens surround and the left of the
+    panel. The pieces show between the top piece's top and the lowest piece's bottom (GWX's
+    fade overlaps its black sheet and shades the lens top above it). Only a `Cover` group is
+    a periscope cover: GWX's UZO `Cover` is a picture on its panel, always shown.
+    `real_ui_hud_optics_keep_their_view_clear` (all sets, attack/observation periscope, UZO,
+    binoculars at 2492 × 1319): closing the cover changes only pixels where the open view
+    shows through, and the open view shows through round its opening.
   - The stock reticle (pages on `Periscope.tga` with the `DegHL` labels and no `Reticule`
     picture): cross-hair through (362, 340), a ruler at y 122 with ticks down every 14.3 px
     (long 10 px at ±10, short 6 px, −11..11) and one at x 144 with ticks to the right

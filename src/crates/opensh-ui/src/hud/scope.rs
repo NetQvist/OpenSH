@@ -8,7 +8,8 @@
 //! - **Cover** (`Cover`: `Top cover`, a black sheet fading out upwards from `Fade.tga`, over
 //!   `Bottom cover`, solid black, which covers the view at rest): slid down off the view by
 //!   [`HudModel::periscope_cover`], so the view opens from the top with a soft edge while
-//!   the periscope leaves its well and darkens from the bottom up when it goes back.
+//!   the periscope leaves its well and darkens from the bottom up when it goes back. It is
+//!   drawn first on its page, under the frame art, whatever its place in the layout.
 //! - **Reticle** (stock pages on `Periscope.tga`; the layout carries only its `10` labels in
 //!   `Marking lines`): the engine draws a cross-hair and two rulers in dark ink over the view
 //!   and over the cover, fitted to the observation in layout pixels ([`fit`]).
@@ -50,9 +51,13 @@ struct CoverPiece {
 #[derive(Debug, Clone)]
 pub(crate) struct ScopeCover {
     group: ItemId,
+    /// The group's node, drawn under the page's frame ([`ScopeCover::update`]).
+    node: NodeIndex,
     /// Top to bottom.
     pieces: Vec<CoverPiece>,
-    /// The view the cover closes: the lowest piece's rest rectangle.
+    /// Where the cover shows: from the top piece's top to the lowest piece's bottom at
+    /// rest (the pieces slide out at its bottom). GWX's fade overlaps its black sheet and
+    /// shades the lens top above it; stock's lies above the lens, under the frame.
     window: Rect,
 }
 
@@ -95,9 +100,11 @@ impl ScopeCover {
             })
             .collect();
         pieces.sort_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
-        let window = pieces.last()?.rect;
+        let (top, low) = (pieces.first()?.rect, pieces.last()?.rect);
+        let window = Rect::new(low.x, top.y, low.w, low.bottom() - top.y);
         Some(ScopeCover {
             group: tree.layout.items[group].id,
+            node: group,
             pieces,
             window,
         })
@@ -105,7 +112,13 @@ impl ScopeCover {
 
     /// Slides the cover off the view by `open` (0 closed ..= 1 gone), or shows it whole or
     /// not at all by `covered` when the game gives no share.
+    ///
+    /// The cover is the closed view, so it lies under the page's frame art, which shows it
+    /// only through its opening: stock and OAE list `Cover` first on their periscope pages,
+    /// GWX lists it after the panel with sheets 1500 px wide that reach under the torpedo
+    /// panel (drawn in list order they blacked out the panel and the frame around the lens).
     pub(crate) fn update(&self, state: &mut UiState, model: &HudModel) {
+        state.lower(self.node);
         let Some(open) = model.periscope_cover else {
             state.set_visible(self.group, !model.periscope_raised);
             for p in &self.pieces {

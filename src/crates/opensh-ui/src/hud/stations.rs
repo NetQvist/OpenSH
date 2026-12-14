@@ -213,7 +213,11 @@ impl Optic {
     ) -> Optic {
         let f = |name: &str| find::id(tree, page, name);
         let mut o = Optic {
-            cover: f("Cover"),
+            // A periscope cover group; GWX's UZO has a `Cover` picture instead (a plate on
+            // its panel where the periscope pages have the lever), always shown.
+            cover: find::node(tree, page, "Cover")
+                .filter(|&n| tree.layout.items[n].kind == opensh_formats::menu::ItemKind::Group)
+                .map(|n| tree.layout.items[n].id),
             zoom: f("Zoom"),
             expert: f("Expert targeting"),
             mark: f("Mark"),

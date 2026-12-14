@@ -122,6 +122,46 @@ pub fn front_order(
     order
 }
 
+/// Moves each lowered node's subtree (`UiState::lower`, in the order lowered) to just
+/// after its parent in a page's draw order: drawn under its siblings, still after the
+/// parent, so shifts and hiding inherit as before.
+pub fn lower_in_order(
+    tree: &crate::tree::UiTree,
+    order: &mut Vec<NodeIndex>,
+    page: NodeIndex,
+    back: &[NodeIndex],
+) {
+    for &lowered in back {
+        let Some(parent) = tree
+            .nodes
+            .get(lowered)
+            .filter(|n| n.root == page)
+            .and_then(|n| n.parent)
+        else {
+            continue;
+        };
+        let Some(at) = order.iter().position(|&n| n == lowered) else {
+            continue;
+        };
+        let descends = |mut n: NodeIndex| loop {
+            if n == lowered {
+                return true;
+            }
+            match tree.nodes[n].parent {
+                Some(p) => n = p,
+                None => return false,
+            }
+        };
+        let len = order[at..].iter().take_while(|&&n| descends(n)).count();
+        let moved: Vec<NodeIndex> = order.drain(at..at + len).collect();
+        let Some(p) = order.iter().position(|&n| n == parent) else {
+            order.splice(at..at, moved);
+            continue;
+        };
+        order.splice(p + 1..p + 1, moved);
+    }
+}
+
 /// Clips a source rectangle to the texture and shrinks the destination by the same
 /// proportions (a crop running off the image is cut, not stretched). A negative source
 /// width or height mirrors the image (crops like `u, v, -1.0, 1.0` reuse one corner piece
@@ -493,7 +533,8 @@ impl Ui {
                 .then(|| backdrop(&self.tree, page))
                 .flatten();
             let first_cmd = list.cmds.len();
-            let order = front_order(&self.tree, page, state.front());
+            let mut order = front_order(&self.tree, page, state.front());
+            lower_in_order(&self.tree, &mut order, page, state.back());
             let mut hidden: Vec<bool> = vec![false; self.tree.nodes.len()];
             // Accumulated shifts (`UiState::set_offset`) of each node's subtree.
             let mut shift: Vec<(f32, f32)> = vec![(0.0, 0.0); self.tree.nodes.len()];
@@ -1091,6 +1132,33 @@ mod tests {
         s.raise(n(0x3100_0200));
         let order = front_order(&t, page, s.front());
         assert_eq!(t.layout.items[order[order.len() - 3]].id.0, 0x3100_0200);
+    }
+
+    #[test]
+    fn lowered_items_draw_first_under_their_siblings() {
+        use crate::tree::{CanvasPolicy, UiTree};
+        use opensh_formats::menu::MenuLayout;
+        // A page with a frame picture, a button, and a group of two (a periscope cover
+        // listed after the frame, as on the GWX pages).
+        const L: &str = "[G31 I1]\r\nType=1027\r\nItemID=0x31000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+            [G31 I2]\r\nType=1031\r\nItemID=0x31000001\r\nParentID=0x31000000\r\nPos=0,768,100,100\r\nMat 0=a.tga\r\n\
+            [G31 I3]\r\nType=1032\r\nItemID=0x31000003\r\nParentID=0x31000000\r\nPos=500,768,40,40\r\n\
+            [G31 I4]\r\nType=1027\r\nItemID=0x31000200\r\nParentID=0x31000000\r\nPos=0,768,100,100\r\n\
+            [G31 I5]\r\nType=1031\r\nItemID=0x31000201\r\nParentID=0x31000200\r\nPos=0,768,100,20\r\nMat 0=w.tga\r\n\
+            [G31 I6]\r\nType=1031\r\nItemID=0x31000202\r\nParentID=0x31000200\r\nPos=0,700,100,100\r\nMat 0=k.tga\r\n";
+        let t = UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto);
+        let n = |id: u32| t.node(ItemId(id)).expect("node");
+        let page = n(0x3100_0000);
+        let mut s = UiState::default();
+        s.lower(n(0x3100_0200));
+        let mut order = front_order(&t, page, s.front());
+        lower_in_order(&t, &mut order, page, s.back());
+        let ids: Vec<u32> = order.iter().map(|&i| t.layout.items[i].id.0).collect();
+        // The page, then the group with its parts, then the frame and the button.
+        assert_eq!(ids.len(), 6);
+        assert_eq!(&ids[..2], &[0x3100_0000, 0x3100_0200]);
+        assert!(ids[2..4].contains(&0x3100_0201) && ids[2..4].contains(&0x3100_0202));
+        assert!(ids[4..].contains(&0x3100_0001) && ids[4..].contains(&0x3100_0003));
     }
 
     #[test]

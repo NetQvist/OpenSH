@@ -198,6 +198,7 @@ pub struct UiState {
     node_offsets: HashMap<NodeIndex, (f32, f32)>,
     turns: HashMap<NodeIndex, f32>,
     front: Vec<NodeIndex>,
+    back: Vec<NodeIndex>,
     images: HashMap<ItemId, String>,
     crops: HashMap<ItemId, [f32; 4]>,
     highlight: HashMap<ItemId, (usize, [u8; 4])>,
@@ -440,6 +441,18 @@ impl UiState {
     pub fn raise(&mut self, node: NodeIndex) {
         self.front.retain(|&n| n != node);
         self.front.push(node);
+    }
+
+    /// Sends a node and its subtree to the back of its parent (drawn right after the
+    /// parent, under its siblings); the last lowered is back-most.
+    pub fn lower(&mut self, node: NodeIndex) {
+        self.back.retain(|&n| n != node);
+        self.back.push(node);
+    }
+
+    /// The lowered nodes, in the order lowered.
+    pub fn back(&self) -> &[NodeIndex] {
+        &self.back
     }
 
     /// The raised nodes, back to front.

@@ -82,6 +82,14 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   (centre 0.355, 0.445 of the screen as observed); UZO `Filter` with `Background left/…`;
   binocular `Viewport`. OAE and GWX keep those groups off-canvas or empty and draw the frame
   as one full-screen `Background` with a transparent lens; OAE also adds a `Reticule`.
+- **Periscope cover** (`Cover` group: `Top cover`, a fade, over `Bottom cover`, black;
+  2026-12-15, the data): stock and OAE list it first on the attack and observation pages,
+  before the frame; GWX lists it after the torpedo panel, at 65,62 with sheets 1500 px wide
+  (x 65..1565, reaching under the panel at x 1315) and the fade overlapping the black sheet
+  by 45 px (fade 65,−238 1500x395, black 65,112 1500x1000; the lens reaches above y 112).
+  Read as: the cover sits under the frame and shows only through the lens. GWX's UZO has a
+  plain `Cover` picture (156x156 at 1315,671 on its panel, where the periscopes have the
+  lever) instead of a group.
 - **Slide-out panels** (`HorizSlide`/`VertSlide` on a Group, canvas px; 2026-12-12). Key
   census of all three sets: besides the interaction keys above, no visibility or toggle key
   exists, so these two keys are the only layout-side way panels hide. Evidence: stock

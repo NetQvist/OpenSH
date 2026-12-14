@@ -1617,3 +1617,108 @@ fn real_ui_hud_officer_portraits_and_orders_from_the_data() {
         }
     });
 }
+
+/// No optic page covers its view with opaque art (the observer, 2026-12-15: on GWX's
+/// attack periscope a black sheet hid the view and the left of the torpedo panel). The
+/// periscope cover lies under the page's frame: closing it changes only pixels where the
+/// open view shows through; open, the view shows through at points round the opening. At the
+/// observer's window (2492 × 1319), dived (scope down, cover shut), surfaced (scope up,
+/// cover gone) and the default state. Images in `tools/local/gwxblack/`.
+#[test]
+#[ignore]
+fn real_ui_hud_optics_keep_their_view_clear() {
+    const SW: u32 = 2492;
+    const SH: u32 = 1319;
+    const BG: [u8; 4] = [255, 0, 255, 255];
+    par_runs(|mut run| {
+        let label = run.label;
+        let dir = data::repo_root().join("tools/local/gwxblack");
+        std::fs::create_dir_all(&dir).expect("output folder");
+        for station in [
+            Station::AttackPeriscope,
+            Station::ObsPeriscope,
+            Station::Uzo,
+            Station::Binoculars,
+        ] {
+            let mut shot = |state: &str, m: HudModel| {
+                run.hud.update(&run.ui, m);
+                let list = run.hud.draw(&mut run.ui, Viewport::new(SW, SH));
+                let img = raster::rasterize(&list, &run.ui.textures, SW, SH, BG);
+                let name = format!("{label}-{station:?}-{state}.png").to_ascii_lowercase();
+                opensh_app::image_io::save_image(&dir.join(name), &img).expect("image");
+                (img, run.hud.view_area(&run.ui))
+            };
+            let base = HudModel {
+                station,
+                ..Default::default()
+            };
+            // Once first: what shows only on arriving at a station (its title) is gone.
+            shot("arrive", base.clone());
+            let (shut, _) = shot(
+                "dived",
+                HudModel {
+                    periscope_raised: false,
+                    periscope_cover: Some(0.0),
+                    ..base.clone()
+                },
+            );
+            let (open, view) = shot(
+                "surfaced",
+                HudModel {
+                    periscope_raised: true,
+                    periscope_cover: Some(1.0),
+                    ..base.clone()
+                },
+            );
+            let (default, _) = shot("default", base.clone());
+            let Some(view) = view else {
+                println!("[{label}] {station:?}: no view");
+                continue;
+            };
+            let v = view.rect;
+            let px = |img: &opensh_render::RgbaImage, x: u32, y: u32| {
+                let k = ((y * SW + x) * 4) as usize;
+                [img.pixels[k], img.pixels[k + 1], img.pixels[k + 2]]
+            };
+            // The view shows where the magenta clear colour does (maybe tinted by glass).
+            let see_through = |[r, g, b]: [u8; 3]| r > 40 && b > 40 && g < r / 2;
+            // The closed cover changes only what the open view shows through.
+            let (mut changed, mut art) = (0u32, 0u32);
+            for y in (0..SH).step_by(3) {
+                for x in (0..SW).step_by(3) {
+                    let (a, b) = (px(&shut, x, y), px(&open, x, y));
+                    if a.iter().zip(b).any(|(p, q)| p.abs_diff(q) > 8) {
+                        changed += 1;
+                        if !see_through(b) {
+                            art += 1;
+                        }
+                    }
+                }
+            }
+            println!(
+                "[{label}] {station:?}: view {:.0},{:.0} {:.0}x{:.0}, the cover changes {changed} pixels, {art} of them art",
+                v.x, v.y, v.w, v.h
+            );
+            assert!(
+                art * 50 <= changed.max(50),
+                "[{label}] {station:?}: the closed cover hides {art} pixels of art ({changed} changed)"
+            );
+            // Open, the view shows through (the magenta clear colour, maybe tinted by glass).
+            for (state, img) in [("surfaced", &open), ("default", &default)] {
+                let (cx, cy) = (v.x + v.w * 0.5, v.y + v.h * 0.5);
+                let clear = (0..8)
+                    .filter(|i| {
+                        let a = (22.5 + 45.0 * *i as f32).to_radians();
+                        let x = (cx + a.sin() * v.w * 0.3).clamp(0.0, SW as f32 - 1.0);
+                        let y = (cy - a.cos() * v.h * 0.3).clamp(0.0, SH as f32 - 1.0);
+                        see_through(px(img, x as u32, y as u32))
+                    })
+                    .count();
+                assert!(
+                    clear >= 6,
+                    "[{label}] {station:?} {state}: the view shows at {clear} of 8 points in {v:?}"
+                );
+            }
+        }
+    });
+}
