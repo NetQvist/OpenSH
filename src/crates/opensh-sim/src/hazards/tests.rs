@@ -124,6 +124,9 @@ impl World {
     }
 }
 
+/// A dense field's `Density` (mines per km²): 0.8 mines a 20 m square.
+const DENSE: f64 = 2000.0;
+
 /// A one-point minefield round `(x, 0)`: `half` metres across, mines at `depth`.
 fn minefield(x: f64, half: f64, density: f64, depth: f64, owner: FieldOwner) -> Field {
     Field {
@@ -170,7 +173,7 @@ fn a_boat_into_a_dense_minefield_sets_off_mines_and_is_damaged() {
     // 400 m of dense mines at the boat's depth across its path.
     w.state
         .hazards
-        .add_field(minefield(300.0, 200.0, 80.0, 20.0, FieldOwner::Allies));
+        .add_field(minefield(300.0, 200.0, DENSE, 20.0, FieldOwner::Allies));
     w.run(200.0);
     let blasts = w.count(|k| matches!(k, SimEventKind::MineDetonated { unit, .. } if *unit == id));
     assert!(blasts >= 1, "no mine set off");
@@ -192,7 +195,7 @@ fn own_and_out_of_depth_mines_do_nothing() {
         let id = w.boat(0.0, 3.0, 20.0);
         w.state
             .hazards
-            .add_field(minefield(300.0, 200.0, 80.0, depth, owner));
+            .add_field(minefield(300.0, 200.0, DENSE, depth, owner));
         w.run(200.0);
         assert_eq!(w.state.hazards.detonations(), 0, "{owner:?} at {depth} m");
         assert_eq!(w.state.damage.integrity(id), 1.0);
@@ -383,9 +386,13 @@ fn without_lifeboat_models_nobody_is_put_out() {
 fn the_view_lists_mines_and_net_panels_near_the_boat() {
     let mut w = World::new();
     w.boat(0.0, 0.0, 20.0);
-    w.state
-        .hazards
-        .add_field(minefield(150.0, 200.0, 20.0, 25.0, FieldOwner::Allies));
+    w.state.hazards.add_field(minefield(
+        150.0,
+        200.0,
+        DENSE / 4.0,
+        25.0,
+        FieldOwner::Allies,
+    ));
     w.state.hazards.add_field(net(500.0, -4.0));
     let v = HazardView::capture(&w.state);
     assert!(!v.mines.is_empty());
@@ -403,7 +410,7 @@ fn the_hazards_come_back_from_a_save() {
     w.boat(0.0, 3.0, 20.0);
     w.state
         .hazards
-        .add_field(minefield(300.0, 200.0, 80.0, 20.0, FieldOwner::Allies));
+        .add_field(minefield(300.0, 200.0, DENSE, 20.0, FieldOwner::Allies));
     w.state.hazards.add_field(net(900.0, -3.0));
     let class = w.state.add_class(UnitClass {
         name: "cargo".into(),
@@ -450,8 +457,8 @@ fn ships_set_off_hostile_mines_inside_the_fields_window() {
     // Axis one laid at 60 s does not act before it is laid.
     w.state
         .hazards
-        .add_field(minefield(300.0, 200.0, 80.0, 6.0, FieldOwner::Unknown));
-    let mut laid = minefield(300.0, 200.0, 80.0, 6.0, FieldOwner::Axis);
+        .add_field(minefield(300.0, 200.0, DENSE, 6.0, FieldOwner::Unknown));
+    let mut laid = minefield(300.0, 200.0, DENSE, 6.0, FieldOwner::Axis);
     laid.from = Some(60.0);
     w.state.hazards.add_field(laid);
     update(&mut w.state, &mut w.events);
@@ -577,7 +584,7 @@ fn the_fields_near_each_hull_are_those_a_test_of_every_field_finds() {
             let mut field = if k % 4 == 3 {
                 net(x, -3.0)
             } else {
-                minefield(x, 150.0, 90.0, [20.0, 35.0][k as usize % 2], owner)
+                minefield(x, 150.0, DENSE, [20.0, 35.0][k as usize % 2], owner)
             };
             for p in &mut field.points {
                 p.position.z += f64::from(k % 3) * 60.0 - 60.0;

@@ -241,3 +241,138 @@ fn real_hazards_brest_fields_by_owner() {
         assert!(!owner.threatens(Side::Axis), "{name}");
     }
 }
+
+/// Mines set off by an OAE Type VIIC crossing the Allied fields west of Brest (and one
+/// small shallow field of the harbour approach) straight across, surfaced, at periscope
+/// depth and with its keel at 30 m: the mean over many crossings at different places and
+/// scenario seeds, by the hit rule of the simulation (`opensh_sim::hazards::update` with
+/// the boat moved along the track). The observer, 2026-12-14 (`notes/observed/combat/hazards.md`):
+/// a VIIC leaving Brest surfaced crossed these fields almost every time, about 0.05 mines
+/// a crossing of `Minefield#23` and 0.08 of `#26`; at periscope depth about 1-1.5; at 30 m
+/// under them all; a small 1 km field at 1-3 m well under 0.1 a pass.
+#[test]
+#[ignore = "needs OPENSH_DATA_OAE"]
+fn real_hazards_brest_field_crossings() {
+    use glam::DVec2;
+    use opensh_core::coords::{GeoPos, WorldPos};
+    use opensh_sim::hazards::{Field, HazardConfig};
+    use opensh_sim::physics::SubmarineParams;
+    use opensh_sim::state::ClassParams;
+    use opensh_sim::{Body, SimEventKind, SimState, UnitKind};
+    let Some(root) = root("OPENSH_DATA_OAE") else {
+        eprintln!("OPENSH_DATA_OAE not set; skipped");
+        return;
+    };
+    let vfs = Vfs::new([root]).expect("data root");
+    let campaign = opensh_campaign::Campaign::load(&vfs).expect("campaign");
+    let mut fields_state = SimState::new(1);
+    let brest = GeoPos::new(-4.45, 48.38, 0.0);
+    fields_state.mission_origin = Some(WorldPos::from_geo(brest));
+    let time = opensh_campaign::time::CampaignTime::from_ymd_hm(1943, 6, 1, 12, 0).unwrap();
+    opensh::hazards::add_campaign_fields(&mut fields_state, &campaign, time);
+    let field = |name: &str| -> Field {
+        fields_state
+            .hazards
+            .fields()
+            .iter()
+            .find(|f| f.name == name && f.active_at(0.0))
+            .unwrap_or_else(|| panic!("no {name}"))
+            .clone()
+    };
+    let slice = opensh_sim::mission::slice_scenario(&vfs, 1)
+        .expect("slice scenario")
+        .state;
+    let class = slice.class_of(slice.player().expect("player boat")).clone();
+    let ClassParams::Submarine(p) = &class.params else {
+        panic!("the slice's boat is a submarine");
+    };
+    let p: SubmarineParams = p.clone();
+    let config = HazardConfig::load(&vfs);
+    println!(
+        "VIIC beam {:.1} m, length {:.1} m, keel {:.2} m below the reference, top {:.2} m \
+         above; mine {:.2} m across",
+        p.ship.hull.beam,
+        p.ship.hull.length,
+        p.depths.datum(),
+        p.tower_height(),
+        config.mine_radius * 2.0
+    );
+    // Mean mines set off a crossing of `f` with the reference point at `y` (m, up).
+    let crossings = |f: &Field, y: f64, n: u32| -> f64 {
+        let mut hits = 0usize;
+        for k in 0..n {
+            let mut state = SimState::new(u64::from(k) + 1);
+            state.hazards.config = config.clone();
+            state.hazards.add_field(f.clone());
+            let c = state.add_class(class.clone());
+            // A place along one of the segments (away from the waypoints), across it.
+            let segs: Vec<_> = f.segments().collect();
+            let (_, a, b) = segs[k as usize % segs.len()];
+            let (a2, b2) = (
+                DVec2::new(a.position.x, a.position.z),
+                DVec2::new(b.position.x, b.position.z),
+            );
+            let t = 0.25 + 0.5 * ((f64::from(k) * 0.618_034) % 1.0);
+            let dir = (b2 - a2).normalize_or(DVec2::X);
+            let across = dir.perp();
+            let at = a2 + (b2 - a2) * t;
+            let half = a.half_width + (b.half_width - a.half_width) * t + 200.0;
+            let heading = across.x.atan2(-across.y);
+            let boat = state.spawn(
+                "boat",
+                UnitKind::Submarine,
+                opensh_sim::Side::Axis,
+                c,
+                true,
+                Body {
+                    heading,
+                    ..Body::default()
+                },
+            );
+            let stride = p.ship.hull.length / 2.0;
+            let mut events = Vec::new();
+            let mut s = -half;
+            while s <= half {
+                let h = at + across * s;
+                state.bodies[boat.index()].position = glam::DVec3::new(h.x, y, h.y);
+                opensh_sim::hazards::update(&mut state, &mut events);
+                s += stride;
+            }
+            hits += events
+                .iter()
+                .filter(|e| matches!(e.kind, SimEventKind::MineDetonated { .. }))
+                .count();
+        }
+        hits as f64 / f64::from(n)
+    };
+    let surfaced = 0.0;
+    let periscope = -(p.depths.periscope - p.depths.datum());
+    let deep = -(30.0 - p.depths.datum());
+    let (f23, f26, f36) = (
+        field("Minefield#23"),
+        field("Minefield#26"),
+        field("Minefield#36"),
+    );
+    for f in [&f23, &f26, &f36] {
+        println!(
+            "{}: density {}, half width {:.0} m, {:.0}-{:.0} m deep",
+            f.name, f.density, f.points[0].half_width, f.depth_top, f.depth_bottom
+        );
+    }
+    let results = [
+        ("#23 surfaced", crossings(&f23, surfaced, 1500), 0.025..0.09),
+        ("#26 surfaced", crossings(&f26, surfaced, 1500), 0.04..0.13),
+        ("#23 periscope", crossings(&f23, periscope, 300), 0.5..1.2),
+        ("#26 periscope", crossings(&f26, periscope, 300), 0.8..1.7),
+        ("#23 at 30 m", crossings(&f23, deep, 200), 0.0..1e-9),
+        ("#26 at 30 m", crossings(&f26, deep, 200), 0.0..1e-9),
+        // The data's beam and mine (9.1 m swept) against the observer's 7 m: 0.09.
+        ("#36 surfaced", crossings(&f36, surfaced, 1500), 0.0..0.11),
+    ];
+    for (case, mean, _) in &results {
+        println!("{case}: {mean:.3} mines a crossing");
+    }
+    for (case, mean, range) in results {
+        assert!(range.contains(&mean), "{case}: {mean:.3} not in {range:?}");
+    }
+}

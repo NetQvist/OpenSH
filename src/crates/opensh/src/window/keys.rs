@@ -178,10 +178,10 @@ impl Game {
         match code {
             KeyCode::KeyN => self.attack_action(AttackAction::BookToggle),
             KeyCode::KeyL => self.attack_action(AttackAction::ToggleLock),
-            KeyCode::KeyO => self.view.mode = ViewMode::ObsPeriscope,
-            KeyCode::KeyU => self.view.mode = ViewMode::Uzo,
+            KeyCode::KeyO => self.view.set_mode(ViewMode::ObsPeriscope),
+            KeyCode::KeyU => self.view.set_mode(ViewMode::Uzo),
             KeyCode::KeyB => {
-                self.view.mode = ViewMode::Bridge;
+                self.view.set_mode(ViewMode::Bridge);
                 self.view.zoomed = true;
             }
             _ => return false,
@@ -403,7 +403,7 @@ impl Game {
                     return Some(GameSignal::Menu);
                 }
             }
-            KeyCode::F2 => self.view.mode = ViewMode::External,
+            KeyCode::F2 => self.view.set_mode(ViewMode::External),
             // Closes the event camera (`notes/manual/controls.md`).
             KeyCode::Slash => self.scene.event_cam.close(),
             // The data's `Focus_on_event_cam`: its window to the whole screen and back (at
@@ -412,8 +412,8 @@ impl Game {
                 self.scene.event_cam.toggle_focus();
             }
             KeyCode::F12 => self.enter_free_camera(),
-            KeyCode::F3 => self.view.mode = ViewMode::Periscope,
-            KeyCode::F4 => self.view.mode = ViewMode::Bridge,
+            KeyCode::F3 => self.view.set_mode(ViewMode::Periscope),
+            KeyCode::F4 => self.view.set_mode(ViewMode::Bridge),
             // `Cam_zoom_cycle` in a room: its fixed zoom steps.
             KeyCode::Tab if self.scene.interiors.place().is_some() => {
                 self.scene.interiors.cycle_zoom();
@@ -465,7 +465,7 @@ impl Game {
                         .collect();
                     let current = self.view.focus.or(self.link.player_id());
                     self.view.focus = cycle(&ids, current, code == KeyCode::Period);
-                    self.view.mode = ViewMode::External;
+                    self.view.set_mode(ViewMode::External);
                 }
             }
             _ => self.boat_key(code, sound.as_deref_mut()),

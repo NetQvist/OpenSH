@@ -359,12 +359,12 @@ fn set_camera(view: &mut View, mode: crate::view::ViewMode, zoomed: bool, snap: 
                 crate::view::ViewMode::Ship | crate::view::ViewMode::Remote
             )
         {
-            view.mode = crate::view::ViewMode::External;
+            view.set_mode(crate::view::ViewMode::External);
             view.enter_free_here(&snapshot_poses(snap), snap.player.as_ref().map(|p| p.id));
         }
         return;
     }
-    view.mode = mode;
+    view.set_mode(mode);
     view.zoomed = zoomed;
 }
 
@@ -629,6 +629,10 @@ fn screenshot(
         f.pennants = (!pennants.is_empty(), f64::INFINITY);
         f
     });
+    let scope_turns = snap
+        .player
+        .as_ref()
+        .map(|p| crate::world::masts::ScopeTurns::of(view, p.id));
     let mut instances = Vec::new();
     world.draw_list(
         &snap.units,
@@ -644,6 +648,7 @@ fn screenshot(
             guns: Some(&gun_aims),
             fittings: fitting_pose,
             pennants: pennant_pose,
+            scope_turns,
         },
         &mut instances,
     );
@@ -701,7 +706,6 @@ fn screenshot(
         sea: Some(sea),
         wind: wind2,
         periscope: snap.player.as_ref().map(|p| (p.id, view.periscope_height)),
-        periscope_head: view.periscope_eye,
         shape: &shape,
     });
     tracing::info!(
@@ -790,6 +794,7 @@ fn screenshot(
                             guns: Some(&gun_aims),
                             fittings: fitting_pose,
                             pennants: pennant_pose,
+                            scope_turns,
                         },
                         &mut world_list,
                     );

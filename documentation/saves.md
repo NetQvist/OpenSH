@@ -243,7 +243,9 @@ at a mission start, and a career board's radio lines are not repeated), `[game n
 (the attack notepad's class, mast height, range, AOB and speed, a running speed clock's
 first sighting under `notepad.clock`, and the TDC panel's selection under `fire`: tube,
 running depth, speed setting), `[game view]` (the station shown, set again on load, then
-the camera: mode, orbit, look angles, zoom, gun and flak sight, free and ship cameras,
+the camera: mode, orbit, look angles, zoom, each periscope's own aim under
+`view.scope_aims.0` (attack) and `.1` (observation): train, elevation, power; a save
+without them gives both scopes the saved look; gun and flak sight, free and ship cameras,
 focus; the model's eyes and the optic size are set again) and `[game crew]` (the crew
 figures' reaction clocks, `cues.*`: the running time, the last alarm, depth charge,
 damage, torpedo and shock, the boat's torpedoes still running, the mounts' last shots,

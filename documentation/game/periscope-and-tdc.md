@@ -43,6 +43,17 @@ with the note "periscope head under water" (`periscope::awash_note`; the sensor 
 depth, the scope can be raised again and shows the water. With a lock the optic follows the target (from the interpolated poses);
 turning it is then ignored until unlocked.
 
+**Each periscope its own aim.** The attack and observation periscopes are separate
+instruments: each keeps its own train (bearing relative to the bow), elevation and power
+(`view::Aim`, `View::scope_aims`; the data gives each its own zoom levels). Leaving a
+periscope's station keeps where it points; coming back (F3, `O`, the stations bar) shows it
+where it was left (`View::set_mode`), whatever view came between. The other first-person
+views (bridge, UZO, binoculars) go on from the last aim as before; the guns start at their
+rest direction. Both stations work alike (manual: "the same controls"), so the TDC, the lock
+pick, the card and the notepad take the bearing of the periscope looked through. The drawn
+masts turn with their own scope (`documentation/rendering/periscope.md`); saves keep both
+aims (`documentation/saves.md`).
+
 **Lock.** `L` (or LOCK) locks the TDC (`TdcCommand::Lock`) on the live ship or submarine
 contact closest to the crosshair within half the optic's field; outside the optics on the
 nearest contact. The lock gives the bearing only (the TDC follows it every tick); range,

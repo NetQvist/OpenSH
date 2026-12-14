@@ -362,6 +362,10 @@ impl Scene3d {
                 unit: p.id,
                 names: &self.pennants,
             });
+        let scope_turns = snap
+            .player
+            .as_ref()
+            .map(|p| crate::world::masts::ScopeTurns::of(input.view, p.id));
         self.world.draw_list(
             &snap.units,
             poses,
@@ -380,6 +384,7 @@ impl Scene3d {
                     f
                 }),
                 pennants,
+                scope_turns,
             },
             &mut self.instances,
         );
@@ -412,6 +417,7 @@ impl Scene3d {
                     guns: Some(&self.gun_aims),
                     fittings: crate::world::fittings::FittingsPose::of(snap),
                     pennants: None,
+                    scope_turns,
                 },
             )
         });
@@ -592,7 +598,6 @@ impl Scene3d {
             sea: self.sea.latest(),
             wind,
             periscope: snap.player.as_ref().map(|p| (p.id, view.periscope_height)),
-            periscope_head: view.periscope_eye,
             shape: &shape,
         });
         drop(effects_tag);

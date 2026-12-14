@@ -3,14 +3,15 @@
 //! which are never stored but drawn the same way every time from the scenario seed
 //! (`documentation/simulation/hazards.md`, "Hazards and aftermath").
 //!
-//! A minefield is a band along its waypoints, `Radius` (km, read like the map zones'
-//! radius) wide at each waypoint; a field with one waypoint is a disc of that width. The
-//! band is cut into squares of the minefield object's `SquareLength` (20 m, `StaticObject`
-//! in `MineFieldDummy.dat`) along and across it, and the squares fill with mines (the
-//! observer, 2026-12-13): `Density` is read as the share of squares holding a mine in percent
-//! (*Likely*; over 100 a second one), each at a random place in its square and a depth
-//! between the field's `HeightIntervalMax` and `HeightIntervalMin`. A net runs from
-//! the entity's position through its waypoints and hangs from its `Height`.
+//! A minefield is the band swept by a circle along its waypoints, the waypoint's `Radius`
+//! (km) the circle's radius, so half the band's width (the observer's reading, 2026-12-14);
+//! a field with one waypoint is a disc. Where the circles of two segments overlap (at a
+//! waypoint) the mines are those of one segment, so the density is not doubled. `Density`
+//! is mines per km² (the same reading), drawn square by square of the minefield object's
+//! `SquareLength` (20 m, `StaticObject` in `MineFieldDummy.dat`; the observer, 2026-12-13:
+//! squares that fill with mines), each mine at a random place in its square and a depth
+//! between the field's `HeightIntervalMax` and `HeightIntervalMin`. A net runs from the
+//! entity's position through its waypoints and hangs from its `Height`.
 
 use glam::{DVec2, DVec3};
 use opensh_core::coords::WorldPos;
@@ -34,8 +35,10 @@ pub struct MineLayout {
     /// Radius of a mine's body (a mine on the floor rests this high).
     pub body_radius: f64,
 }
-/// A waypoint `Radius` (km) as the field's width in metres.
+/// Metres in a km: a waypoint `Radius` (km) is the field's half width.
 const KM: f64 = 1000.0;
+/// Square metres in a km² (`Density` is mines per km²).
+const KM2: f64 = KM * KM;
 
 /// What an ordnance entity is (`Type` 500 / 501, else by `Class`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -115,7 +118,7 @@ pub struct Field {
     pub owner: FieldOwner,
     /// The line: waypoints (a net starts at the entity).
     pub points: Vec<FieldPoint>,
-    /// `Density`: the share of squares holding a mine, percent (*Likely*).
+    /// `Density`: mines per km² (the observer's reading, 2026-12-14).
     pub density: f64,
     /// Shallowest mine depth (m, positive down; `-HeightIntervalMax`).
     pub depth_top: f64,
@@ -277,7 +280,7 @@ impl Field {
             points.push(FieldPoint {
                 position: at(long, lat),
                 half_width: if kind == FieldKind::Mines {
-                    radius_km * KM / 2.0
+                    radius_km * KM
                 } else {
                     0.0
                 },
@@ -412,8 +415,8 @@ pub fn mines_near(
         return;
     }
     let cell = layout.square.max(1.0);
-    let mean = field.density / 100.0;
-    let single = field.points.len() == 1;
+    // Mines per square from mines per km².
+    let mean = field.density * cell * cell / KM2;
     for (seg, a, b) in field.segments() {
         let p0 = DVec2::new(a.position.x, a.position.z);
         let p1 = DVec2::new(b.position.x, b.position.z);
@@ -426,8 +429,11 @@ pub fn mines_near(
         let normal = dir.perp();
         let rel = c - p0;
         let (u_c, v_c) = (rel.dot(dir), rel.dot(normal));
-        let ext = if single { a.half_width } else { 0.0 };
-        let (u_lo, u_hi) = ((u_c - radius).max(-ext), (u_c + radius).min(len + ext));
+        // The segment's circles: round ends of the waypoints' radii.
+        let (u_lo, u_hi) = (
+            (u_c - radius).max(-a.half_width),
+            (u_c + radius).min(len + b.half_width),
+        );
         let half = a.half_width.max(b.half_width);
         let (v_lo, v_hi) = ((v_c - radius).max(-half), (v_c + radius).min(half));
         if u_lo > u_hi || v_lo > v_hi {
@@ -442,18 +448,16 @@ pub fn mines_near(
                         (iu as f64 + draw(seed, index, seg as u32, key, u64::from(k) * 4)) * cell;
                     let v = (iv as f64 + draw(seed, index, seg as u32, key, u64::from(k) * 4 + 1))
                         * cell;
-                    let inside = if single {
-                        u.hypot(v) <= a.half_width
-                    } else {
-                        let t = if len > 0.0 { u / len } else { 0.0 };
-                        (0.0..=len).contains(&u)
-                            && v.abs() <= a.half_width + (b.half_width - a.half_width) * t
-                    };
-                    if !inside {
-                        continue;
-                    }
                     let h = p0 + dir * u + normal * v;
-                    if h.distance(c) > radius {
+                    // In this segment's band and in no earlier one's (where two overlap,
+                    // the mines are the earlier segment's).
+                    if h.distance(c) > radius
+                        || !swept_contains(a, b, h)
+                        || field
+                            .segments()
+                            .take(seg)
+                            .any(|(_, e, f)| swept_contains(e, f, h))
+                    {
                         continue;
                     }
                     let r = draw(seed, index, seg as u32, key, u64::from(k) * 4 + 2);
@@ -469,6 +473,21 @@ pub fn mines_near(
             }
         }
     }
+}
+
+/// True if horizontal point `h` lies in the band a circle sweeps from `a` to `b`, its
+/// radius going from `a`'s half width to `b`'s.
+fn swept_contains(a: FieldPoint, b: FieldPoint, h: DVec2) -> bool {
+    let p0 = DVec2::new(a.position.x, a.position.z);
+    let d = DVec2::new(b.position.x, b.position.z) - p0;
+    let len2 = d.length_squared();
+    let t = if len2 > 1e-12 {
+        ((h - p0).dot(d) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let half = a.half_width + (b.half_width - a.half_width) * t;
+    h.distance(p0 + d * t) <= half
 }
 
 /// A net's panels: where each starts (mission frame, at sea level) and its compass
@@ -536,7 +555,8 @@ Height=-4\r\nDensity=0\r\nHeightIntervalMin=-1\r\nHeightIntervalMax=0\r\n\r\n\
         let mines = Field::from_ordnance(&o[0], origin(), |_| Some(Side::Allies)).unwrap();
         assert_eq!(mines.owner, FieldOwner::Allies);
         assert_eq!(mines.points.len(), 2);
-        assert_eq!(mines.points[1].half_width, 200.0);
+        // `Radius` 0.4 km: half the width.
+        assert_eq!(mines.points[1].half_width, 400.0);
         assert_eq!((mines.depth_top, mines.depth_bottom), (10.0, 30.0));
         assert!(!mines.owner.threatens(Side::Allies));
         assert!(mines.owner.threatens(Side::Axis));
@@ -564,12 +584,13 @@ Height=-4\r\nDensity=0\r\nHeightIntervalMin=-1\r\nHeightIntervalMax=0\r\n\r\n\
             &none,
             &mut all,
         );
-        // Half of the 20 m squares of a band 2 km long, 0.2..0.4 km wide: about 750.
-        assert!((680..=820).contains(&all.len()), "{} mines", all.len());
+        // 50 mines a km² over a band 2 km long, 0.4..0.8 km wide, with round ends
+        // (about 1.5 km²): about 76.
+        assert!((55..=100).contains(&all.len()), "{} mines", all.len());
         for m in &all {
             assert!((10.0..=30.0).contains(&-m.position.y));
-            assert!(m.position.z.abs() <= 200.0 + 1e-9);
-            assert!((0.0..=2000.0).contains(&m.position.x));
+            assert!(m.position.z.abs() <= 400.0 + 1e-9);
+            assert!((-400.0..=2400.0).contains(&m.position.x));
         }
         let mut again = Vec::new();
         mines_near(
@@ -631,6 +652,46 @@ Height=-4\r\nDensity=0\r\nHeightIntervalMin=-1\r\nHeightIntervalMax=0\r\n\r\n\
             all.iter()
                 .all(|m| m.position.x.hypot(m.position.z) <= 300.0)
         );
+    }
+
+    /// A straight field of `points` points along x from 0 to 2 km, 200 m half width,
+    /// 2000 mines a km²: its mines over seeds 1..=4.
+    fn straight_field_mines(points: usize) -> usize {
+        let field = Field {
+            kind: FieldKind::Mines,
+            points: (0..points)
+                .map(|k| FieldPoint {
+                    position: DVec3::new(2000.0 * k as f64 / (points - 1) as f64, 0.0, 0.0),
+                    half_width: 200.0,
+                })
+                .collect(),
+            density: 2000.0,
+            depth_top: 5.0,
+            depth_bottom: 6.0,
+            ..Field::default()
+        };
+        (1..=4)
+            .map(|seed| {
+                let mut all = Vec::new();
+                let around = (DVec2::new(1000.0, 0.0), 3000.0);
+                mines_near(&field, 0, seed, around, LAYOUT, &|_, _| None, &mut all);
+                all.len()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn density_is_mines_per_km2_and_overlapping_circles_do_not_double_it() {
+        // 2 km × 0.4 km and two half discs of 200 m: 0.926 km², 1851 mines a seed.
+        let expected = 4.0 * 2000.0 * (0.8 + std::f64::consts::PI * 0.04);
+        let two = straight_field_mines(2) as f64;
+        // The same line through a middle waypoint: the two segments' circles overlap
+        // there (0.126 km², 250 more mines a seed if counted twice).
+        let three = straight_field_mines(3) as f64;
+        for n in [two, three] {
+            assert!((n / expected - 1.0).abs() < 0.05, "{n} against {expected}");
+        }
+        assert!((three / two - 1.0).abs() < 0.05, "{three} against {two}");
     }
 
     #[test]

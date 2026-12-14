@@ -115,6 +115,9 @@ pub struct HullShape {
     /// Clickable objects that switch to a station (the tower's UZO;
     /// [`crate::bridge_pick`]).
     pub clicks: Vec<crate::bridge_pick::ClickBox>,
+    /// The masts that can cut the water, each leaving its own feather
+    /// ([`opensh_assets::masts::waterline_masts`]); empty = none in the model.
+    pub masts: Vec<opensh_assets::masts::WaterlineMast>,
 }
 
 impl HullShape {
@@ -131,6 +134,7 @@ impl HullShape {
             watch: None,
             stations: Default::default(),
             clicks: Vec::new(),
+            masts: Vec::new(),
         }
     }
 
@@ -157,6 +161,7 @@ impl HullShape {
             watch: mount(&|n| n.starts_with("dmy") && n.contains("watch")),
             stations: crate::station_eye::StationEyes::of(model),
             clicks: crate::bridge_pick::click_boxes(model),
+            masts: opensh_assets::masts::waterline_masts(model),
         }
     }
 }
@@ -523,6 +528,9 @@ pub struct DrawOptions<'a> {
     pub fittings: Option<fittings::FittingsPose>,
     /// The pennants flown ([`pennants`]; `None`: none).
     pub pennants: Option<pennants::PennantsPose<'a>>,
+    /// Where the player's periscopes point ([`masts::ScopeTurns`]; `None`: every mast at
+    /// its rest train).
+    pub scope_turns: Option<masts::ScopeTurns>,
 }
 
 /// A model's index in [`World`]'s slots: resolved once per unit (and per weapon name), so
@@ -1871,9 +1879,11 @@ impl World {
                         if let Some(lays) = lays.filter(|_| whole) {
                             guns::pose_instances(out, first, rest, &m.guns, lays, transform);
                         }
+                        let turns = masts::ScopeTurns::for_unit(options.scope_turns, unit.id);
                         if whole && !m.masts.is_empty() {
                             let ext = unit.periscopes;
-                            masts::pose_instances(out, first, rest, &m.masts, ext, transform);
+                            let rigs = &m.masts;
+                            masts::pose_instances(out, first, rest, rigs, ext, turns, transform);
                         }
                         if whole && !m.surfaces.is_empty() {
                             let s = &m.surfaces;
@@ -1900,7 +1910,7 @@ impl World {
                             // The pennant line rides on the attack periscope.
                             let ext = unit.periscopes;
                             let motion = |node| {
-                                masts::lift_of(&m.masts, ext, node)
+                                masts::lift_of(&m.masts, ext, turns, node)
                                     * f.map_or(Mat4::IDENTITY, |f| {
                                         m.fittings.pennant_motion(node, &f)
                                     })

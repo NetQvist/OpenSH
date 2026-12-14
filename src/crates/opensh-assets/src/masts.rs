@@ -117,6 +117,83 @@ pub fn periscope_masts(model: &Model) -> Vec<MastGeometry> {
     out
 }
 
+/// What raises a mast that can cut the water ([`WaterlineMast`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MastRaise {
+    /// A periscope (0 attack, 1 observation): its head rises by its travel times the
+    /// periscope's raised share.
+    Periscope(usize),
+    /// Any other mast (aerial and radar masts, the snorkel, a snorkel-like mast): it stands
+    /// as the model draws it.
+    Fixed,
+}
+
+/// A mast that leaves its own feather on the sea where its head stands above the water
+/// (`documentation/rendering/effects/wakes.md`, "Mast feathers").
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaterlineMast {
+    /// What raises it.
+    pub raise: MastRaise,
+    /// Its head housed (model space; a fixed mast's as drawn): over the mast's node, at
+    /// the top of its geometry.
+    pub head: Vec3,
+    /// Direction it rises (model space, unit).
+    pub axis: Vec3,
+    /// Full travel (m; 0 for a fixed mast).
+    pub travel: f32,
+    /// Breadth (m) of the mast's own geometry (its node's parts, not what rides on it):
+    /// the x extent, the boat's beam direction.
+    pub width: f32,
+}
+
+impl WaterlineMast {
+    /// The head (model space) at the raised share `share` (ignored for a fixed mast).
+    pub fn head_at(&self, share: f64) -> Vec3 {
+        self.head + self.axis * (share.clamp(0.0, 1.0) as f32 * self.travel)
+    }
+}
+
+/// Every mast of a model that can cut the water: the periscopes ([`periscope_masts`]) and
+/// the other `obj_Extensible` / `obj_Snorkel` parts that draw geometry (aerial and radar
+/// masts, `type` 3; a snorkel; a snorkel-like `type` 5), each at most once.
+pub fn waterline_masts(model: &Model) -> Vec<WaterlineMast> {
+    let own_width = |node: usize| {
+        crate::model::bounds_of(model.parts.iter().filter(|p| p.node == node))
+            .or_else(|| model.subtree_bounds(node))
+            .map_or(0.0, |(lo, hi)| hi.x - lo.x)
+    };
+    let periscopes = periscope_masts(model);
+    let mut out: Vec<WaterlineMast> = periscopes
+        .iter()
+        .map(|m| WaterlineMast {
+            raise: MastRaise::Periscope(m.scope),
+            head: m.head,
+            axis: m.axis,
+            travel: m.travel,
+            width: own_width(m.node),
+        })
+        .collect();
+    let on_periscope = |node: usize| periscopes.iter().any(|m| m.nodes.contains(&node));
+    let mut seen: Vec<usize> = Vec::new();
+    for e in &model.extensibles {
+        if matches!(e.kind, 0 | 1) || on_periscope(e.node) || seen.contains(&e.node) {
+            continue;
+        }
+        seen.push(e.node);
+        let Some((lo, hi)) = model.subtree_bounds(e.node) else {
+            continue;
+        };
+        out.push(WaterlineMast {
+            raise: MastRaise::Fixed,
+            head: Vec3::new(0.5 * (lo.x + hi.x), hi.y, 0.5 * (lo.z + hi.z)),
+            axis: Vec3::Y,
+            travel: 0.0,
+            width: own_width(e.node),
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,5 +265,28 @@ mod tests {
         let r = periscope_masts(&tower(10.44));
         assert!((r[0].drop - 5.14).abs() < 1e-4, "{}", r[0].drop);
         assert!((r[0].head.y - 5.3).abs() < 1e-4);
+    }
+
+    #[test]
+    fn every_extensible_mast_can_cut_the_water() {
+        // Both periscopes (raised by their share) and the standard as a fixed aerial mast.
+        let mut model = tower(5.26);
+        model.extensibles.push(Extensible {
+            node: 4,
+            kind: 3,
+            max_height: 0.0,
+            ext_time: 10.0,
+            snorkel: false,
+        });
+        let m = waterline_masts(&model);
+        assert_eq!(m.len(), 3);
+        assert_eq!(m[0].raise, MastRaise::Periscope(0));
+        assert_eq!(m[1].raise, MastRaise::Periscope(1));
+        assert!((m[0].head_at(0.5).y - (5.26 + 2.5)).abs() < 1e-4);
+        assert!((m[1].head_at(1.0).y - (5.26 + 2.5)).abs() < 1e-4);
+        assert!((m[0].width - 0.16).abs() < 1e-4, "{}", m[0].width);
+        assert_eq!(m[2].raise, MastRaise::Fixed);
+        assert_eq!(m[2].head_at(1.0), Vec3::new(0.0, 5.3, -1.0));
+        assert!((m[2].width - 2.0).abs() < 1e-4);
     }
 }

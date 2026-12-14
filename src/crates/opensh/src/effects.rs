@@ -2,8 +2,8 @@
 //! reports becomes `opensh_render::effects` input every frame.
 //!
 //! - Wakes: ships, a surfaced boat (Kelvin waves, bow wave, foam trail), a boat at shallow
-//!   depth (a fainter submerged wake, none below [`SUBMERGED_WAKE_DEPTH`]), the player's
-//!   periscope while its head is above the water (a narrow feather), torpedoes (a bubble
+//!   depth (a fainter submerged wake, none below [`SUBMERGED_WAKE_DEPTH`]), each boat's
+//!   masts while their heads are above the water (a narrow feather each), torpedoes (a bubble
 //!   track: steam types visible, electric faint). Each unit's trail is its position sampled
 //!   every [`TRAIL_INTERVAL`] seconds of simulation time.
 //! - Bursts from events: a torpedo hit (water column plus explosion), a bomb striking a hull
@@ -311,12 +311,11 @@ pub struct EffectsInput<'a> {
     pub sea: Option<&'a SeaGrids>,
     /// Wind (m/s, mission frame `(x, z)`).
     pub wind: DVec2,
-    /// The player's boat and the height of its periscope head above its reference point
-    /// (the periscope leaves a feather while the head is above the water).
+    /// The player's boat and the height of its periscope head above its reference point:
+    /// a model without masts ([`HullShape::masts`] empty, a placeholder) leaves one
+    /// feather there while the head is above the water. A model with masts leaves one
+    /// for each of them (`mast_feathers`).
     pub periscope: Option<(UnitId, f64)>,
-    /// Where that periscope's drawn head is in the boat's model space (`View::
-    /// periscope_eye`), if the model has the mast: its feather starts there.
-    pub periscope_head: Option<DVec3>,
     /// The hull shape of a unit's model (borrowed from the world's models).
     pub shape: &'a dyn Fn(&UnitView) -> &'a HullShape,
 }
@@ -329,7 +328,6 @@ impl std::fmt::Debug for EffectsInput<'_> {
             .field("origin", &self.origin)
             .field("wind", &self.wind)
             .field("periscope", &self.periscope)
-            .field("periscope_head", &self.periscope_head)
             .finish_non_exhaustive()
     }
 }
@@ -654,6 +652,43 @@ fn piercing_span(
         back + 0.5 * step,
         width,
     ))
+}
+
+/// The heads (mission frame) and breadths (m) of a boat's masts: every mast of its model
+/// ([`HullShape::masts`]), a periscope raised by its own share (`UnitView::periscopes`, as
+/// the world draws it), the others as drawn. A model without masts (a placeholder): the
+/// player's periscope head `periscope` metres above the reference point, over the bridge
+/// watch.
+fn mast_heads(
+    u: &UnitView,
+    pose: &UnitPose,
+    shape: &HullShape,
+    periscope: Option<(UnitId, f64)>,
+) -> Vec<(DVec3, f32)> {
+    use opensh_assets::masts::MastRaise;
+    if shape.masts.is_empty() {
+        return periscope
+            .filter(|(id, _)| *id == u.id)
+            .map(|(_, height)| {
+                let at = shape.watch.map_or(pose.position, |w| {
+                    pose_point(pose, Vec3::new(w.x, 0.0, w.z))
+                });
+                (DVec3::new(at.x, pose.position.y + height, at.z), 0.0)
+            })
+            .into_iter()
+            .collect();
+    }
+    shape
+        .masts
+        .iter()
+        .map(|m| {
+            let share = match m.raise {
+                MastRaise::Periscope(i) => u.periscopes.get(i).copied().unwrap_or(0.0),
+                MastRaise::Fixed => 0.0,
+            };
+            (pose_point(pose, m.head_at(share)), m.width)
+        })
+        .collect()
 }
 
 /// The [`Pierce`] of model-space `z` from `front` to `back` (at least the feather's
@@ -1206,26 +1241,18 @@ impl EffectsTracker {
                         ),
                         None => {}
                     }
-                    if let Some((id, height)) = input.periscope
-                        && id == u.id
-                        && shown.is_none()
-                    {
-                        // The periscope's feather: a narrow hull whose stem is at the scope's
-                        // head (a little behind its front), nothing ahead of it.
-                        let head = input.periscope_head.map_or_else(
-                            || {
-                                let at = shape.watch.map_or(pose.position, |w| {
-                                    pose_point(pose, Vec3::new(w.x, 0.0, w.z))
-                                });
-                                DVec3::new(at.x, pose.position.y + height, at.z)
-                            },
-                            |h| pose_point(pose, h.as_vec3()),
-                        );
-                        if head.y > surface(input.sea, head) {
-                            let fwd = forward(pose.heading);
-                            let at = DVec3::new(head.x, 0.0, head.z)
-                                - fwd * (0.5 * f64::from(FEATHER_LENGTH) + FEATHER_SET_BACK);
-                            wake(WakeKind::Hull, at, FEATHER_BEAM, FEATHER_LENGTH, &mut out);
+                    if shown.is_none() {
+                        // Each mast whose head is above the water leaves its own feather:
+                        // a narrow hull whose stem is at the head (a little behind its
+                        // front), nothing ahead of it.
+                        for (head, width) in mast_heads(u, pose, shape, input.periscope) {
+                            if head.y > surface(input.sea, head) {
+                                let fwd = forward(pose.heading);
+                                let at = DVec3::new(head.x, 0.0, head.z)
+                                    - fwd * (0.5 * f64::from(FEATHER_LENGTH) + FEATHER_SET_BACK);
+                                let beam = width.max(FEATHER_BEAM);
+                                wake(WakeKind::Hull, at, beam, FEATHER_LENGTH, &mut out);
+                            }
                         }
                     }
                 }
@@ -1507,6 +1534,7 @@ pub fn depth_charge_bursts(depth: f64) -> Vec<ChargeBurst> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opensh_assets::masts::{MastRaise, WaterlineMast};
     use opensh_sim::Tick;
 
     fn unit(id: u32, kind: UnitKind, speed: f64, y: f64) -> UnitView {
@@ -1598,7 +1626,6 @@ mod tests {
             sea: None,
             wind: DVec2::new(3.0, 0.0),
             periscope: Some((UnitId(1), 9.0)),
-            periscope_head: None,
             shape: &shape,
         })
     }
@@ -1615,13 +1642,37 @@ mod tests {
     /// The boat at reference height `y` and `pitch` (bow down negative) under way at
     /// 4 m/s; its periscope head at `head` (model space) if given.
     fn dive_frame(y: f64, pitch: f64, head: Option<DVec3>) -> EffectsBuffers {
+        let masts = head
+            .map(|h| WaterlineMast {
+                raise: MastRaise::Fixed,
+                head: h.as_vec3(),
+                axis: Vec3::Y,
+                travel: 0.0,
+                width: 0.17,
+            })
+            .into_iter()
+            .collect();
+        masts_frame(y, pitch, masts, [0.0; 2])
+    }
+
+    /// [`dive_frame`] with the model's masts `masts`, the periscopes raised by `shares`.
+    fn masts_frame(
+        y: f64,
+        pitch: f64,
+        masts: Vec<WaterlineMast>,
+        shares: [f64; 2],
+    ) -> EffectsBuffers {
         let mut u = unit(0, UnitKind::Submarine, 4.0, y);
         u.length = 67.0;
         u.beam = 6.2;
         u.pitch = pitch;
+        u.periscopes = shares;
         let units = vec![u];
         let poses: Vec<UnitPose> = units.iter().map(UnitPose::of).collect();
-        let hull = boat_shape();
+        let hull = HullShape {
+            masts,
+            ..boat_shape()
+        };
         let shape = |_: &UnitView| &hull;
         EffectsTracker::default().build(&EffectsInput {
             time: 10.0,
@@ -1631,9 +1682,60 @@ mod tests {
             sea: None,
             wind: DVec2::ZERO,
             periscope: Some((UnitId(0), 12.0)),
-            periscope_head: head,
             shape: &shape,
         })
+    }
+
+    /// The stock Type VIIC's two periscopes as its model has them (housed heads 5.26 and
+    /// 5.24 m up, 1.4 and 3.9 m forward of the reference point, 5 m of travel each).
+    fn two_scopes() -> Vec<WaterlineMast> {
+        [(0, -1.4, 5.26), (1, -3.9, 5.24)]
+            .into_iter()
+            .map(|(i, z, y)| WaterlineMast {
+                raise: MastRaise::Periscope(i),
+                head: Vec3::new(0.0, y, z),
+                axis: Vec3::Y,
+                travel: 5.0,
+                width: 0.17,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_raised_scope_leaves_its_own_feather() {
+        // At periscope depth (the reference point 9 m under, the housed heads under the
+        // water) under way: both scopes raised, two feathers, one behind each head.
+        let feathers = |b: &EffectsBuffers| -> Vec<f64> {
+            b.wakes
+                .iter()
+                .filter(|(w, _)| w.kind == WakeKind::Hull)
+                .map(|(w, _)| {
+                    assert_eq!(w.beam, FEATHER_BEAM);
+                    assert_eq!(w.length, FEATHER_LENGTH);
+                    f64::from(w.position.dot(forward(0.0).as_vec3())) + 0.5 * f64::from(w.length)
+                })
+                .collect()
+        };
+        let pose = UnitPose::of(&unit(0, UnitKind::Submarine, 4.0, -9.0));
+        let along = |z: f32| pose_point(&pose, Vec3::new(0.0, 0.0, z)).dot(forward(0.0));
+        let both = feathers(&masts_frame(-9.0, 0.0, two_scopes(), [1.0, 1.0]));
+        assert_eq!(both.len(), 2, "{both:?}");
+        for (stem, z) in both.iter().zip([-1.4, -3.9]) {
+            assert!(
+                (stem - (along(z) - FEATHER_SET_BACK)).abs() < 1e-3,
+                "{both:?}"
+            );
+        }
+        // Only the observation scope up: its feather alone.
+        let obs = feathers(&masts_frame(-9.0, 0.0, two_scopes(), [0.0, 1.0]));
+        assert_eq!(obs.len(), 1);
+        assert!((obs[0] - (along(-3.9) - FEATHER_SET_BACK)).abs() < 1e-3);
+        // Both lowered under the water (housed, or half up with the heads 1.2 m under):
+        // none.
+        for shares in [[0.0, 0.0], [0.5, 0.5]] {
+            let none = feathers(&masts_frame(-9.0, 0.0, two_scopes(), shares));
+            assert!(none.is_empty(), "{shares:?}: {none:?}");
+        }
     }
 
     #[test]
@@ -1750,7 +1852,6 @@ mod tests {
                 sea: None,
                 wind: DVec2::ZERO,
                 periscope: Some((UnitId(0), 12.0)),
-                periscope_head: None,
                 shape: &|_: &UnitView| &hull,
             });
             let surface: Vec<&(WakeSpec, usize)> = b
@@ -1998,7 +2099,6 @@ mod tests {
             sea: None,
             wind: DVec2::new(3.0, 0.0),
             periscope: None,
-            periscope_head: None,
             shape: &shape,
         });
         let (w, i) = &b.wakes[0];

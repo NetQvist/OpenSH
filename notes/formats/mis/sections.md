@@ -82,7 +82,8 @@ All waypoint sections have the same 7 keys: `Speed` (float), `Radius` (float, 0.
   taken with `LoopProbability` percent.
 - `Radius` = random placement radius of the waypoint (manual: "random placement radius"). For
   minefields it is the field width (manual); units of radius are not established (small values
-  such as 0.3 and 15.0 occur).
+  such as 0.3 and 15.0 occur). OpenSH reads a minefield's as half the width in km (the
+  observer's reading, 2026-12-14; `[OrdnanceUnit N]` below).
 - Ordnance waypoints always have `Speed=0`, `Loop=-1`, `LoopProbability=100`.
 - A group's waypoints belong to the group's units: almost only unit 1 (the command unit)
   of a group carries waypoints (18 128 of 18 178 group-unit waypoints; stock layer: 478 for 101 groups).
@@ -121,12 +122,13 @@ OAE 285 / 218, GWX 329 / 251 (5 minefields in GWX single missions). Usable (a mi
 with density and a line or radius, a net with a line): stock 122, OAE 501, GWX 572.
 `Side` is 0 on many; the field's owner then follows its `Origin` (the roster's sides, our
 reading). OpenSH's reading, all *Likely* or guesses (`documentation/open-values.md`):
-minefield waypoint `Radius` in km as the width of the field along the line (as other
-waypoint radii); `Density` as the share in percent of the field's squares (the minefield
-object's `SquareLength`, 20 m) that hold a mine: the observer, 2026-12-13, says minefields are
-squares that fill with mines (`notes/observed/combat/hazards.md`). Values over all sets: stock
-mostly 75 (57 of 78) and 1 (12); OAE and GWX 3..100, with 65 and 75 the commonest; 200 in
-2 stock fields (read as two mines a square). Large waypoint radii (5-20 km) go with low
+minefield waypoint `Radius` in km as half the width of the field (the circle swept along
+the line; circles that overlap at a waypoint do not double the density); `Density` as mines
+per km², drawn square by square of the minefield object's `SquareLength` (20 m): the
+observer's reading, 2026-12-14 (`notes/observed/combat/hazards.md`, "Crossing a wide field";
+before, read as the percent of squares holding a mine, 25× as dense). Values over all sets:
+stock mostly 75 (57 of 78) and 1 (12); OAE and GWX 3..100, with 65 and 75 the commonest; 200
+in 2 stock fields. Large waypoint radii (5-20 km) go with low
 densities (3-15), harbour approaches (0.2-0.5 km) with high ones. Example (OAE scripted
 layer, read 2026-12-14): `Minefield#23` (1942-01-01 on) and `#26` (1943-05-01 on), `Side=1`,
 `Origin=British`, four waypoints of `Radius` 5.0 in an arc about 100 km west of Brest from

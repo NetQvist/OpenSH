@@ -34,6 +34,12 @@ towers also the rotating sleeve and the pennant line).
   reference point and filled the view ahead while the camera stood above the reference
   point. At the head the tube is below the eye and outside the narrow optic fields (the
   VIIC in all three sets, fore and aft, attack and observation; no subtree is hidden).
+- **Train**: the player's masts turn about their own axes (through the head) to where each
+  periscope points (`masts::ScopeTurns`, from `View::scope_aim`: each scope its own aim,
+  the live one while looked through, else where it was left), 90° to starboard turning the
+  head's forward side to starboard; the same in every camera (the scopes' state, not the
+  camera's). The pennant line on the attack mast turns with it. AI boats' masts stay at
+  their rest train.
 - **Waterline**: a model stands on its waterline (`opensh_assets::unit::waterline_lift`,
   `notes/formats/dat/unit-assembly.md` "The waterline"): the type II models came 8.1 m up (keel 4.3 m
   above the water) and the XXI's 1.7–2.4 m; lowered to their hull's wake node, their keels

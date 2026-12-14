@@ -88,11 +88,14 @@
     exposure began: a trough baring the tower at periscope depth gives a brief wash of
     the tower's size, never the whole hull's with its old trail lit up
     (`a_trough_baring_the_tower_gives_a_brief_tower_sized_wash`); with nothing out a
-    submerged wake down to 25 m (fading with depth), none deeper; a periscope feather (a
-    narrow hull wake 2 m long, 0.4 m wide) whose stem is 0.1 m behind the drawn scope head
-    (`View::periscope_eye`; else the watch point under the head) while the head is above
-    the surface and the hull is under, nothing ahead of the scope
-    (`no_foam_ahead_of_the_periscope`); torpedo bubble tracks (steam
+    submerged wake down to 25 m (fading with depth), none deeper; a feather for every
+    mast whose head is above the surface while the hull is under (a narrow hull wake 2 m
+    long, as wide as the mast's own geometry but at least 0.4 m; its stem 0.1 m behind the
+    head, nothing ahead of it; `no_foam_ahead_of_the_periscope`,
+    `every_raised_scope_leaves_its_own_feather`): both periscopes, each at its drawn head
+    raised by its own share, and any other mast of the model (`documentation/rendering/effects/wakes.md`,
+    "Mast feathers"); a model without masts (a placeholder) leaves one at the player's
+    periscope height over the watch point; torpedo bubble tracks (steam
     torpedoes, class `G7a…`: visible; electric: 0.05, nearly invisible), all with trails
     sampled every 5 s of simulation time, and while the unit turns whenever its heading
     has changed by 6° (at most every 0.25 s, `TRAIL_TURN_STEP`: the renderer's trail curve

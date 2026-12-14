@@ -15,6 +15,7 @@ use glam::{DVec3, Quat, Vec3};
 use opensh_render::Camera;
 use opensh_render::camera::{DEFAULT_FOV_Y, Orbit};
 use opensh_sim::UnitId;
+use opensh_sim::sensors::periscope::Scope;
 
 use crate::periscope::{self, Optic};
 use crate::station_eye::{self, StationCamera, StationEyes};
@@ -187,6 +188,15 @@ impl ViewMode {
         matches!(self, Self::Periscope | Self::ObsPeriscope)
     }
 
+    /// The periscope this view looks through, if it is one.
+    pub fn scope(self) -> Option<Scope> {
+        match self {
+            Self::Periscope => Some(Scope::Attack),
+            Self::ObsPeriscope => Some(Scope::Observation),
+            _ => None,
+        }
+    }
+
     /// At a gun (deck gun or flak).
     pub fn gun(self) -> bool {
         matches!(self, Self::DeckGun | Self::Flak)
@@ -210,6 +220,19 @@ impl ViewMode {
     }
 }
 
+/// Where an optic was left: its train relative to the bow, its elevation and its power.
+/// Each periscope keeps its own ([`View::scope_aims`]): the two are separate instruments,
+/// so switching between them shows each where it was last left.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Aim {
+    /// Direction relative to the bow (compass sense, radians).
+    pub look: f64,
+    /// Elevation (radians, positive = up).
+    pub look_pitch: f64,
+    /// High magnification on.
+    pub zoomed: bool,
+}
+
 /// Camera state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct View {
@@ -228,6 +251,11 @@ pub struct View {
     pub look_pitch: f64,
     /// High magnification on.
     pub zoomed: bool,
+    /// Where each periscope was left (by [`Scope::index`]). The active view's aim is
+    /// [`View::look`], [`View::look_pitch`] and [`View::zoomed`]; at a periscope its own
+    /// entry here is stale until the view leaves it ([`View::set_mode`]; read a scope's
+    /// aim with [`View::scope_aim`]).
+    pub scope_aims: [Aim; 2],
     /// Unit the external camera orbits; `None` = the player's boat.
     pub focus: Option<UnitId>,
     /// Periscope head height above the boat's reference point (metres).
@@ -314,6 +342,7 @@ impl Default for View {
             look: 0.0,
             look_pitch: 0.0,
             zoomed: false,
+            scope_aims: [Aim::default(); 2],
             focus: None,
             periscope_height: PERISCOPE_HEIGHT,
             periscope_eye: None,
@@ -382,6 +411,44 @@ fn pose_of(poses: &[UnitPose], id: UnitId) -> Option<&UnitPose> {
 }
 
 impl View {
+    /// Switches the active camera to `mode`. Leaving a periscope keeps its aim
+    /// ([`View::scope_aims`]); entering one takes up its own aim, so each periscope turns,
+    /// tilts and zooms on its own. The other first-person views go on from the last aim.
+    pub fn set_mode(&mut self, mode: ViewMode) {
+        if mode == self.mode {
+            return;
+        }
+        if let Some(s) = self.mode.scope() {
+            self.scope_aims[s.index()] = self.aim();
+        }
+        if let Some(s) = mode.scope() {
+            let a = self.scope_aims[s.index()];
+            self.look = a.look;
+            self.look_pitch = a.look_pitch;
+            self.zoomed = a.zoomed;
+        }
+        self.mode = mode;
+    }
+
+    /// The active view's aim.
+    pub fn aim(&self) -> Aim {
+        Aim {
+            look: self.look,
+            look_pitch: self.look_pitch,
+            zoomed: self.zoomed,
+        }
+    }
+
+    /// Where periscope `scope` points: the live aim while it is looked through, else where
+    /// it was left. The drawn mast turns with it (`world::masts`), whatever the camera.
+    pub fn scope_aim(&self, scope: Scope) -> Aim {
+        if self.mode.scope() == Some(scope) {
+            self.aim()
+        } else {
+            self.scope_aims[scope.index()]
+        }
+    }
+
     /// The optic looked through, if any.
     pub fn optic(&self) -> Option<&'static Optic> {
         periscope::optic_of(self.mode, self.zoomed)
@@ -532,7 +599,9 @@ impl View {
     /// Enters a gun station: the gun's rest direction, the first zoom step; `flak` picks the
     /// flak gun (`None`: keep the current one).
     pub fn enter_gun(&mut self, mode: ViewMode, flak: Option<usize>) {
-        if self.mode != mode {
+        let changed = self.mode != mode;
+        self.set_mode(mode);
+        if changed {
             self.look = 0.0;
             self.look_pitch = 0.0;
             self.gun_zoom = 0;
@@ -544,7 +613,6 @@ impl View {
             }
             self.flak_index = i;
         }
-        self.mode = mode;
         self.zoomed = false;
     }
 
@@ -590,7 +658,7 @@ impl View {
     }
 
     fn start_free(&mut self) {
-        self.mode = ViewMode::Free;
+        self.set_mode(ViewMode::Free);
         self.zoomed = false;
         self.free_fwd = (0.0, 0.0);
         self.free_rise = (0.0, 0.0, 0);
@@ -601,7 +669,7 @@ impl View {
     /// `notes/observed/presentation/external-cameras.md`). Without a boat the frame falls
     /// back to the external orbit.
     pub fn enter_ship(&mut self) {
-        self.mode = ViewMode::Ship;
+        self.set_mode(ViewMode::Ship);
         self.zoomed = false;
         self.ship_zoom = 0;
         self.ship_on(None);
@@ -978,6 +1046,31 @@ pub fn cycle(ids: &[UnitId], current: Option<UnitId>, forward: bool) -> Option<U
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_periscope_keeps_its_own_aim() {
+        let mut v = View::default();
+        v.set_mode(ViewMode::Periscope);
+        v.turn_optic(0.8, 0.1);
+        v.zoom_step(1);
+        let attack = v.aim();
+        assert!(attack.look > 0.0 && attack.zoomed);
+        // The observation periscope has not moved.
+        v.set_mode(ViewMode::ObsPeriscope);
+        assert_eq!(v.aim(), Aim::default());
+        assert_eq!(v.scope_aim(Scope::Attack), attack);
+        v.turn_optic(-0.3, 0.0);
+        let obs = v.aim();
+        // Through another view and back: each scope where it was left.
+        v.set_mode(ViewMode::Bridge);
+        v.set_mode(ViewMode::Periscope);
+        assert_eq!(v.aim(), attack);
+        assert_eq!(v.scope_aim(Scope::Observation), obs);
+        v.enter_gun(ViewMode::DeckGun, None);
+        v.set_mode(ViewMode::ObsPeriscope);
+        assert_eq!(v.aim(), obs);
+        assert_eq!(v.scope_aim(Scope::Attack), attack);
+    }
 
     #[test]
     fn zoom_steps_hold_at_the_ends_and_tab_wraps() {

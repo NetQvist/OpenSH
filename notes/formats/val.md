@@ -276,6 +276,9 @@ one (least distance to the bow) when it lies ahead of the model's origin, with e
 generator within 0.5 m of it; their spray is that of those that throw (a non-zero
 `SpeedDirection`). It picks the `siajF` group in every class of the three sets; the only
 others it meets are two OAE/GWX dock models whose generators sit on a small boat inside.
+No boat's generator sits on a mast (periscope, snorkel): the stern-and-bow layout above
+holds for the boats too, so a mast's feather has no spray data of its own (OpenSH draws
+each the same, `documentation/rendering/effects/wakes.md`, "Mast feathers").
 
 ## Stock vs OAE vs GWX
 

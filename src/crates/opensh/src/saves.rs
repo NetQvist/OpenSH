@@ -515,6 +515,11 @@ opensh_save::persist_enum!(crate::view::ViewMode {
     // Loaded with nothing in flight it gives way to the external camera.
     Remote,
 });
+opensh_save::persist_struct!(crate::view::Aim {
+    look,
+    look_pitch,
+    zoomed
+});
 opensh_save::persist_struct!(crate::view::View {
     mode,
     yaw,
@@ -523,6 +528,8 @@ opensh_save::persist_struct!(crate::view::View {
     look,
     look_pitch,
     zoomed,
+    // Each periscope's own aim; older saves had one shared aim (`load_view`).
+    scope_aims[if_saved "0.look"],
     gun_zoom,
     flak_index,
     free_eye,
@@ -648,6 +655,10 @@ pub fn load_view(
 ) -> Result<(), SaveError> {
     use opensh_save::Persist;
     view.load(s, "view")?;
+    // A save from before the periscopes kept their own aims: both where the one was.
+    if s.get("view.scope_aims.0.look").is_none() {
+        view.scope_aims = [view.aim(); 2];
+    }
     let mut focus: Option<u32> = None;
     focus.load(s, "view.focus")?;
     view.focus = focus.map(opensh_sim::UnitId);
@@ -671,6 +682,45 @@ mod tests {
             src.write(&mut s);
             assert_eq!(Source::read(&s).unwrap(), src);
         }
+    }
+
+    #[test]
+    fn both_periscope_aims_round_trip() {
+        use crate::view::{Aim, View, ViewMode};
+        let mut view = View::default();
+        view.set_mode(ViewMode::Periscope);
+        view.turn_optic(1.0, 0.05);
+        view.set_mode(ViewMode::ObsPeriscope);
+        view.turn_optic(-0.4, 0.0);
+        view.zoom_step(1);
+        let mut s = opensh_save::DocSection::new(VIEW_SECTION);
+        save_view(opensh_ui::hud::Station::ObsPeriscope, &view, &mut s);
+        let mut back = View::default();
+        load_view(&mut back, &s).unwrap();
+        assert_eq!(back.mode, ViewMode::ObsPeriscope);
+        assert_eq!(back.aim(), view.aim());
+        assert_eq!(back.scope_aims[0], view.scope_aims[0]);
+        back.set_mode(ViewMode::Periscope);
+        assert_eq!(
+            back.aim(),
+            view.scope_aim(opensh_sim::sensors::periscope::Scope::Attack)
+        );
+
+        // A save from before: one aim for both scopes.
+        let mut old = opensh_save::DocSection::new(VIEW_SECTION);
+        for (k, v) in s.entries() {
+            if !k.starts_with("view.scope_aims") {
+                old.set(k, v);
+            }
+        }
+        let mut back = View::default();
+        load_view(&mut back, &old).unwrap();
+        let shared = Aim {
+            look: view.look,
+            look_pitch: view.look_pitch,
+            zoomed: view.zoomed,
+        };
+        assert_eq!(back.scope_aims, [shared; 2]);
     }
 
     #[test]

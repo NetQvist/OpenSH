@@ -297,6 +297,7 @@ impl MuseumWorld {
                 guns: None,
                 fittings: None,
                 pennants: None,
+                scope_turns: None,
             },
             &mut units,
         );
@@ -314,7 +315,6 @@ impl MuseumWorld {
             sea: grids,
             wind,
             periscope: None,
-            periscope_head: None,
             shape: &shape,
         });
         effects.with_frame(|f| renderer.set_effects(Some(f)));

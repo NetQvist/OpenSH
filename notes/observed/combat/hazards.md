@@ -55,6 +55,35 @@ class `Minefield` (`notes/formats/mis/README.md`) lie on approaches and channels
 their positions). The ordnance class files (`Minefield.cfg`, `.eqp`) hold only the class
 name and type.
 
+### Crossing a wide field (the observer, 2026-12-14)
+
+- **Statement**: in the original, an OAE Type VIIC leaving Brest surfaced crossed the Allied
+  fields about 100 km west (`Minefield#23`, `#26`) almost every time without a hit.
+- **Their reading, marked by them as their reading and untested**: `Density` is mines per
+  km² (spacing about 1/√density km); each mine sits at a random depth in the
+  `HeightInterval` band; the waypoint `Radius` is half the field's width in km (a 10 km
+  band for `Radius` 5); along the line the circles touch and do not overlap (no doubled
+  density); the swept width is about the boat's beam plus the mine (about 7 m), not a wide
+  trigger radius; a mine counts only if its depth lies within the hull (a surfaced VIIC draws
+  about 5 m, so only the top of the 4–15 m band reaches it).
+- **Their expected figures**: about 0.05 mines a surfaced crossing of `#23`, 0.08 of `#26`,
+  about 1 in 8 with both (1943–44); about 1–1.5 at periscope depth; none at about 30 m (under
+  them all); the small `Radius` 1 fields at 1–3 m well under 0.1 a pass.
+
+Comparison (2026-12-14, OpenSH against the statement): before, `Density` was read as the
+percent of 20 m squares holding a mine (10 → 250 mines a km², 25× the reading above) and
+`Radius` as the whole width (5 km), and a mine counted within its body radius of the hull box
+in depth as well (its centre down to 1.91 m below the keel): about three mines a surfaced
+crossing, and the soak lost boats there. Now read as the observer reads it, with the data's
+sizes: beam 5.3 m (OAE VIIC cfg) and the mine body 3.82 m across (`NavalMine.dat`, measured),
+so 9.1 m swept, not the observer's 7 m; the depth test is the hull's keel to tower top (surfaced
+VIIC keel 4.58 m from its model). Test `real_hazards_brest_field_crossings` (OAE, mean over
+1500 surfaced / 300 periscope / 200 deep crossings at different places and seeds): surfaced
+`#23` 0.049, `#26` 0.066 (both about 1 in 9); periscope depth (keel 12 m, the hull from 1.3 to
+12 m) 0.69 / 0.94, below the observer's 1–1.5 since the hull's top 3 m are above the band;
+keel at 30 m none; `Minefield#36` (1 km, 5 a km², 1–3 m) surfaced 0.091, just under 0.1 (the
+data's 9.1 m swath).
+
 ### A mine hit in the packs (the observer, 2026-12-13)
 
 - **A mine hit is a depth charge going off at point-blank range.** The records compare:

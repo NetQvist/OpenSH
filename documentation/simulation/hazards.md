@@ -17,29 +17,37 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   `add_field_window`) become `Field`s: kind (minefield
   `Type` 500 / net 501), owner (`Side`, else the roster's side of its `Origin`), the line of
   points (a net from the entity's `Long`/`Lat` through its waypoints; a minefield through its
-  waypoints, the waypoint `Radius` in km its width there), `Density` (percent of squares
-  holding a mine, *Likely*), the depth band `HeightIntervalMin/Max`, a net's `Height` (its
+  waypoints, the waypoint `Radius` in km its half width there), `Density` (mines per km²),
+  the depth band `HeightIntervalMin/Max`, a net's `Height` (its
   top) and the window it is in place (`from` .. `until`, simulation seconds;
   `Field::active_at`). A field with no
   line (or no density) is dropped: 2 stock, 2 OAE, 8 GWX of 124 / 503 / 580
   (`notes/formats/mis/README.md`).
+- *Field shape and density* (the observer's reading, untested): a minefield is the band a
+  circle sweeps along its line, the waypoint `Radius` the circle's radius (km; the band is
+  twice as wide), with round ends; a one-point field is a disc. `Density` is mines per km².
+  Where two segments' circles overlap (at a waypoint) a mine is the earlier segment's
+  only, so the density is not doubled.
 - *Mines* are not stored: `mines_near(state, c, radius)` draws them for the field's squares
   along each segment (side = the minefield object's `SquareLength`, *data*: 20 m in all
-  sets, `MineFieldDummy.dat`: squares that fill with mines): a square
-  holds a mine with the chance `Density`/100 (over 100: one more for the whole part), at a
-  random place in it and a random depth in the band (on the floor where that is shallower),
-  all from a hash of the scenario seed, field and square. The same mine therefore comes back
-  at the same place every time. A stock harbour field (75, 0.3 km wide) has about 560 mines a
-  km of length.
+  sets, `MineFieldDummy.dat`: squares that fill with mines): a square holds
+  `Density` × side² / 1 km² mines on average (the whole part, and one more with the chance
+  of the rest), each at a random place in it and a random depth in the band (on the floor
+  where that is shallower), all from a hash of the scenario seed, field and square. The same
+  mine therefore comes back at the same place every time. A stock harbour field (75, 0.3 km
+  radius) has about 45 mines a km of length.
 - *Dates*: a campaign field's layer window (`GameEntryDate`/`GameExitDate`, *data*) is
   turned into simulation time from the patrol's clock at its start: a field laid during the
   patrol acts and is drawn from its entry date on, one cleared stops at its exit date
   (`Field::active_at`, read by the mines, the nets and the view). Mission fields have no
   window (the mission's own date filters them). Saved with the field.
-- *Contact*: moored contact mines only, in every set. A submarine or surface
-  ship whose hull box (keel to tower top or the ship's top, length × beam; a ship's keel at
-  its `Draft`, *data*) comes within the mine's body radius (from `NavalMine.dat`, 1.91 m)
-  of a live mine of a field whose observer is hostile to it sets it off: `MineDetonated { unit, position }` and an `Explosion` at the mine. Its damage is the
+- *Contact*: moored contact mines only, in every set. A submarine or surface ship sets off
+  a live mine of a field hostile to it when the mine's depth lies within the hull's height
+  (keel to tower top or the ship's top; a ship's keel at its `Draft`, *data*) and its body
+  comes within the mine's body radius (from `NavalMine.dat`, 1.91 m) of the hull's
+  outline (length × beam) across: the swept width is the beam and the mine (OAE VIIC 5.3 +
+  3.8 = 9.1 m), not a wider trigger radius, and a mine just below the keel stays (the
+  observer's reading, 2026-12-14). It sets off: `MineDetonated { unit, position }` and an `Explosion` at the mine. Its damage is the
   mine's own record (*data*: `NavalMine.zon` `Explossive` `AmmoDamageInfo`, stock and GWX
   effect 200–320, full-damage radius 2 m, outer 40 m; OAE 150–200, 10 m, 40 m; observed
   play agrees), the effect rolled in its range and applied by `damage` exactly as a depth
@@ -54,10 +62,13 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   from January 1942 and `#26` from May 1943: a 5 km wide arc about 100 km west of Brest from
   49.05N to 47.17N, density 10 / 15, mines 4–15 m deep) are `Side=1`, `Origin=British`, so
   Allied and live for Axis boats (test `real_hazards_brest_fields_by_owner`); the German
-  fields of the harbour approach (`Side=2`) leave Axis boats alone. Read as above, crossing
-  that arc surfaced meets about three mines (a 10 m swath through 5 km: 125 squares, 10 %
-  mined, a quarter of the band within the surfaced keel's reach); a boat with its tower top
-  below 17 m passes under. No
+  fields of the harbour approach (`Side=2`) leave Axis boats alone. Read as above, the
+  arc is 10 km wide; an OAE VIIC crossing it straight sets off on average 0.049 (`#23`) and
+  0.066 (`#26`) mines surfaced (9.1 m swept, 10 a km², only mines between 4 m and the 4.6 m
+  keel), 0.69 / 0.94 at periscope depth (the hull from 1.3 to 12 m), none with its keel at
+  30 m (the tower top below 15 m), and 0.091 through Brest's small `Minefield#36` surfaced
+  (test `real_hazards_brest_field_crossings`; the observer expects about 0.05 / 0.08, 1–1.5
+  and none). No
   detection: no report, no sound contact, not on the map; the crew learns of a
   mine when it goes off.
 - *Nets*: the panels (87.4 m each, from `AntiSubNet.dat`) hang from the net's `Height`
@@ -76,8 +87,9 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   test only those fields, in field order, with the exact tests above (after a net has
   pushed a hull, every later field). `SimState::set_brute_force_pairs` pairs every hull
   with every field: test `the_fields_near_each_hull_are_those_a_test_of_every_field_finds`
-  compares the two tick by tick. Hazards in the OAE soak's harbour hour (84 units): 0.14–0.20
-  → 0.03 ms a tick (`documentation/simulation/core.md`, "Performance").
+  compares the two tick by tick. Hazards in the packs' soak leaving Brest (about 80
+  units): 0.21–0.29 → 0.02–0.03 ms a tick (`documentation/simulation/core.md`,
+  "Performance").
 - *Survivors* (`survivors()`; `hazards::data`): only when the data has the lifeboat models
   (`HazardConfig::survivors`, OAE and GWX; stock has none, observed). A ship that sinks
   puts out the lifeboats its `.val` names (*data*: one `Lifeboat<size>` node creating a
@@ -133,8 +145,9 @@ boat; own fields and mines out of the depth band do nothing; a submerged boat in
 held between 60 and 70 m with one `NetContact` and damage, a surfaced one passes, one at
 60 m passes under; a sinking puts out its 4 lifeboats and 6 men, the boats gone after their 2 h; none
 without the models; the view lists mines and 12 net panels; save round trip; the cell
-generator is deterministic, fills half the squares at density 50 and lifts mines onto a
-shallow floor; a ship without a lifeboat group puts out only men; lifeboats drift 13-23 m in
+generator is deterministic, puts about 76 mines in a 1.5 km² field of density 50 and lifts
+mines onto a shallow floor; the same straight field with a middle waypoint has as many mines
+as without (the overlapping circles counted once), both within 5 % of the density × area; a ship without a lifeboat group puts out only men; lifeboats drift 13-23 m in
 5 min, men stay; a stopped Allied ship 30 m to starboard of an Allied wreck takes the two boats
 on that side aboard (one `SurvivorsRescued`), an Axis ship to port none; with a 10 m/s wind
 the boats are set 30 m to leeward in 100 s; a ship in an unknown owner's field sets nothing off, in an Axis field laid
@@ -142,10 +155,11 @@ at 60 s nothing before then and a mine after. Real data (`tests/real_hazards.rs`
 above in all sets; mine records stock / GWX 200-320, 2 / 40 m, OAE 150-200, 10 / 40 m,
 square 20 m, mine and net visible under water; 46 OAE and 91 GWX ship models with 2-10
 lifeboats, rafts 326 m / 7200 s (GWX second 540 m); every ordnance unit reads (counts in
-`notes/formats/mis/README.md`); the slice boat at 3 m/s and 28 m keel into a field of density 75
-sets off a mine after 218-224 s: integrity stock 0.19, OAE 0.61, GWX 0.58; running on
-at 28 m without orders, three minutes later stock and GWX are lost (after a second mine) and
-OAE (0.22, two mines) is sinking past 83 m; into a net it is held 466 m north, speed 0, integrity 0.96-0.98; a sunk
+`notes/formats/mis/README.md`); the slice boat at 3 m/s and 28 m keel into a field of density 1875 (as dense as the
+data's 75 read as a share of squares)
+sets off a mine after 211-217 s: integrity stock 0.36, OAE 0.66, GWX 0.67; running on
+at 28 m without orders, three minutes later, after a second mine, stock is lost, OAE (0.35)
+is at 58 m and GWX (0.17) at 23 m; into a net it is held 466 m north, speed 0, integrity 0.96-0.98; a sunk
 merchant (`NKLS_`) puts out 4 lifeboats in OAE and GWX, none in stock; a stopped ship of its
 class and side put beside the first takes 2 of them aboard within 5 s.
 

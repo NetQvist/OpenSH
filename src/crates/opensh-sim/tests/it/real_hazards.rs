@@ -181,8 +181,9 @@ fn real_hazards_boat_into_a_minefield() {
     par_sets(|label, vfs| {
         let (mut state, boat, mut events) = slice_dived(vfs, 28.0, 3.0);
         let at = state.bodies[boat.index()].position;
-        // A field of the data's common density (75 %) across the boat's track 600 m north,
-        // mines 18-24 m deep.
+        // A dense field (1875 mines a km², 0.75 a 20 m square: a harbour field's 75 read
+        // as a share of squares, as before the per-km² reading) across the boat's track
+        // 600 m north, mines 18-24 m deep.
         state.hazards.add_field(Field {
             name: "test".into(),
             kind: FieldKind::Mines,
@@ -197,7 +198,7 @@ fn real_hazards_boat_into_a_minefield() {
                     half_width: 150.0,
                 },
             ],
-            density: 75.0,
+            density: 1875.0,
             depth_top: 18.0,
             depth_bottom: 24.0,
             height: 0.0,

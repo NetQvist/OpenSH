@@ -37,7 +37,7 @@ has none:
   60 s, the boats 30 s), its start half width (`StartParameters`: 0.9 m for the Type VIIC,
   1.7–2.1 m for destroyers, 2.5 m for a medium merchant, 4.2 m for battleships) and its
   opacity speeds (`GlobalTransparency`) with the class's flank speed. A tower alone or a
-  periscope's feather does not take the boat's strip. The viewer (`--wake`) passes the
+  mast's feather does not take the boat's strip. The viewer (`--wake`) passes the
   model's strip with the flank speed of its `.cfg` (`wake_strip::cfg_flank_speed`).
 - *Foam opacity vs speed* (`wake::hull_opacity`): with the data, linear between the
   strip's `MinOpacitySpeed` and `FullOpacitySpeed` read as shares of the class's flank
@@ -232,6 +232,24 @@ has none:
      distance across it give the streak noise's (along, across) frame, so the streaks run
      along an arc and stay with the water as the hull runs on (laid along the hull's heading,
      they ran across an arc and swam as the hull turned).
+- *Mast feathers* (`opensh::effects`, `mast_heads`; `opensh_assets::masts::waterline_masts`,
+  kept in `HullShape::masts`): every mast of a boat's model that can cut the water leaves
+  its own feather while its head is above the sea and the hull (tower included) is under:
+  a narrow hull wake 2 m long whose stem is 0.1 m behind the head, as wide as the mast's own
+  geometry (its node's parts across the beam) but at least 0.4 m (`FEATHER_BEAM`; the
+  periscopes' tubes are 0.15–0.2 m). The masts are the model's `obj_Extensible` /
+  `obj_Snorkel` parts: the attack and observation periscopes, each at its drawn head
+  raised by its own share (`UnitView::periscopes`, the share the world draws the mast
+  with), and the other masts (aerial and radar masts, a snorkel) where the model draws
+  them (they do not rise in OpenSH). Every boat, not only the player's, and independent of
+  the camera and the station (the feather was once tied to the periscope looked through:
+  the other scope, raised beside it, left none). A model without masts (a placeholder)
+  leaves one feather at the player's periscope height over the watch point. The Type VIIC
+  as assembled has no snorkel among its extensible parts in any set (the XXI's tower has
+  one, `notes/formats/sim/objects.md`, `obj_Snorkel`); the data's spray generators
+  are all at the stem and the stern (`notes/formats/val.md`, "Spray generators"), so a mast
+  has no spray data of its own: each feather is the same narrow hull, and its stem spray
+  is the hull wash's below.
 - *Hull wash* (particles, `wake::wash`; with `particles` and `wakes` on and a sea; the 8
   nearest surface hulls within 1.5 km faster than 1 m/s): only the spray at the stem.
   The white water along the hull is the sea's own cut foam (above) lying on the water the

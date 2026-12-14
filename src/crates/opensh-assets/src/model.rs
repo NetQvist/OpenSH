@@ -306,7 +306,7 @@ impl Model {
 }
 
 /// Model-space bounding box of `parts` at rest, if any.
-fn bounds_of<'p>(parts: impl Iterator<Item = &'p Part>) -> Option<(Vec3, Vec3)> {
+pub(crate) fn bounds_of<'p>(parts: impl Iterator<Item = &'p Part>) -> Option<(Vec3, Vec3)> {
     let mut acc: Option<(Vec3, Vec3)> = None;
     for p in parts {
         let (lo, hi) = p.mesh.bounds;

@@ -73,7 +73,9 @@ pub const NET_VIEW_RANGE: f64 = 3000.0;
 /// Sizes taken from the data's models (defaults: the stock models' values).
 #[derive(Debug, Clone, PartialEq)]
 pub struct HazardConfig {
-    /// Radius of a mine's body with its horns (m): a hull this close sets it off.
+    /// Radius of a mine's body with its horns (m), across: a hull this close beside it
+    /// sets it off (the swept width is the beam and the mine; the mine's depth must lie
+    /// within the hull's height).
     pub mine_radius: f64,
     /// A mine's damage record (effect and radii; [`MINE_DAMAGE_FILE`]).
     pub mine_damage: AmmoDamage,
@@ -548,14 +550,19 @@ impl Hull {
         }
     }
 
-    /// Distance from `p` to the box (0 inside).
-    fn distance(&self, p: DVec3) -> f64 {
+    /// True if a mine at `p` with a body `radius` across touches the hull: its depth within
+    /// the hull's height (keel to top) and its body within `radius` of the hull's outline
+    /// across (the observer's reading, 2026-12-14: the swept width is the beam and the
+    /// mine, and a mine counts only if its depth lies within the hull).
+    fn touches(&self, p: DVec3, radius: f64) -> bool {
+        if p.y < self.bottom || p.y > self.top {
+            return false;
+        }
         let rel = DVec2::new(p.x, p.z) - self.centre;
         let (a, c) = (rel.dot(self.forward), rel.dot(self.right));
         let da = (a.abs() - self.half.x).max(0.0);
         let dc = (c.abs() - self.half.y).max(0.0);
-        let dy = (self.bottom - p.y).max(p.y - self.top).max(0.0);
-        DVec3::new(da, dy, dc).length()
+        da.hypot(dc) <= radius
     }
 }
 
@@ -689,7 +696,7 @@ fn mines(
     }
     let mut hits = Vec::new();
     for (f, mine) in found {
-        if hull.distance(mine.position) <= r {
+        if hull.touches(mine.position, r) {
             hits.push((f, mine));
         }
     }

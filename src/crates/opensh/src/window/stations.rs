@@ -137,8 +137,11 @@ impl Game {
                     } else if mode.gun() {
                         self.view.enter_gun(mode, None);
                     } else {
-                        self.view.mode = mode;
-                        self.view.zoomed = zoomed;
+                        self.view.set_mode(mode);
+                        // A periscope keeps the power it was left at (`View::scope_aims`).
+                        if mode.scope().is_none() {
+                            self.view.zoomed = zoomed;
+                        }
                     }
                     self.hud.external_station = s;
                 }
@@ -211,7 +214,7 @@ impl Game {
             .remote_cam
             .start(&self.scene.combat_view, player, time, from)
         {
-            self.view.mode = ViewMode::Remote;
+            self.view.set_mode(ViewMode::Remote);
         }
     }
 
@@ -242,7 +245,8 @@ impl Game {
             None => {
                 self.view.remote_shot = None;
                 self.scene.remote_cam.stop();
-                self.view.mode = self.scene.remote_cam.back().unwrap_or(ViewMode::External);
+                self.view
+                    .set_mode(self.scene.remote_cam.back().unwrap_or(ViewMode::External));
             }
         }
     }

@@ -8,8 +8,10 @@
 //! (`UnitView::periscopes`, the share the periscope view and the sensors use; the
 //! simulation moves it over `MastSpec::full_time`): 0 = housed (the model's rest pose), 1 =
 //! fully raised. Everything under the node (the tube, its head, the OAE/GWX rotating sleeve
-//! and pennant line) moves with it. [`World::draw_list`] moves the scene instances (the
-//! per-node draw path of the propellers and gun mounts).
+//! and pennant line) moves with it. The player's masts also turn about their axes to where
+//! each periscope points ([`ScopeTurns`]: each scope its own train, `View::scope_aim`).
+//! [`World::draw_list`] moves the scene instances (the per-node draw path of the
+//! propellers and gun mounts).
 
 use std::ops::Range;
 
@@ -17,6 +19,7 @@ use glam::{Mat4, Vec3};
 use opensh_assets::Model;
 use opensh_assets::masts::{MastGeometry, periscope_masts};
 use opensh_render::DrawInstance;
+use opensh_sim::UnitId;
 use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::snapshot::UnitView;
 
@@ -68,9 +71,19 @@ impl MastRig {
     }
 
     /// The model-space move of the mast from its rest pose at `extension` (0 = housed:
-    /// the rest pose, or `drop` down for a mast modelled raised).
-    pub fn transform(&self, extension: f64) -> Mat4 {
-        Mat4::from_translation(self.geometry.axis * (self.lift(extension) - self.geometry.drop))
+    /// the rest pose, or `drop` down for a mast modelled raised), turned `turn` radians
+    /// (relative to the bow, clockwise from above) about its own axis through the head.
+    pub fn transform(&self, extension: f64, turn: f64) -> Mat4 {
+        let rise = Mat4::from_translation(
+            self.geometry.axis * (self.lift(extension) - self.geometry.drop),
+        );
+        if turn == 0.0 {
+            return rise;
+        }
+        let pivot = self.geometry.head;
+        rise * Mat4::from_translation(pivot)
+            * Mat4::from_axis_angle(self.geometry.axis, -turn as f32)
+            * Mat4::from_translation(-pivot)
     }
 
     /// The head (model space) at `extension`.
@@ -84,36 +97,83 @@ impl MastRig {
     }
 }
 
-/// The scene instances of a unit's masts that move, each with its model-space lift, at the
-/// unit's periscope shares (masts housed in their rest pose are left out).
-fn lifts(rigs: &[MastRig], extensions: [f64; 2]) -> impl Iterator<Item = (usize, Mat4)> + '_ {
+/// Where the player's periscopes point, for the drawn masts: each scope's own train
+/// relative to the bow (radians, by [`Scope::index`]; `View::scope_aim`). The scopes'
+/// state, not the camera's: it is the same in every view.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScopeTurns {
+    /// The boat whose masts turn.
+    pub unit: UnitId,
+    /// Each scope's train relative to the bow (radians).
+    pub relative: [f64; 2],
+}
+
+impl ScopeTurns {
+    /// The trains of `view`'s periscopes on the boat `unit`.
+    pub fn of(view: &crate::view::View, unit: UnitId) -> Self {
+        Self {
+            unit,
+            relative: Scope::ALL.map(|s| view.scope_aim(s).look),
+        }
+    }
+
+    /// The trains for `unit` (none for any other boat).
+    pub fn for_unit(turns: Option<Self>, unit: UnitId) -> [f64; 2] {
+        turns
+            .filter(|t| t.unit == unit)
+            .map_or([0.0; 2], |t| t.relative)
+    }
+}
+
+/// The scene instances of a unit's masts that move, each with its model-space move, at the
+/// unit's periscope shares and the scopes' `turns` (masts housed and unturned in their
+/// rest pose are left out).
+fn lifts(
+    rigs: &[MastRig],
+    extensions: [f64; 2],
+    turns: [f64; 2],
+) -> impl Iterator<Item = (usize, Mat4)> + '_ {
     rigs.iter()
-        .filter(move |r| extensions[r.scope.index()] > 0.0 || r.geometry.drop > 0.0)
+        .filter(move |r| {
+            let k = r.scope.index();
+            extensions[k] > 0.0 || r.geometry.drop > 0.0 || turns[k] != 0.0
+        })
         .flat_map(move |r| {
-            let lift = r.transform(extensions[r.scope.index()]);
+            let k = r.scope.index();
+            let lift = r.transform(extensions[k], turns[k]);
             r.instances.iter().map(move |&i| (i, lift))
         })
 }
 
 /// The model-space move of model node `node` by the masts at the unit's periscope shares
-/// (identity when no raised mast carries it).
-pub(super) fn lift_of(rigs: &[MastRig], extensions: [f64; 2], node: usize) -> Mat4 {
+/// and the scopes' `turns` (identity when no moved mast carries it).
+pub(super) fn lift_of(
+    rigs: &[MastRig],
+    extensions: [f64; 2],
+    turns: [f64; 2],
+    node: usize,
+) -> Mat4 {
     rigs.iter()
         .find(|r| r.carries(node))
-        .map_or(Mat4::IDENTITY, |r| r.transform(extensions[r.scope.index()]))
+        .map_or(Mat4::IDENTITY, |r| {
+            let k = r.scope.index();
+            r.transform(extensions[k], turns[k])
+        })
 }
 
-/// Raises the instances of a unit's masts drawn from `first` on (its model's instances in
-/// order) by the unit's periscope shares; `transform` is the unit's pose.
+/// Raises and turns the instances of a unit's masts drawn from `first` on (its model's
+/// instances in order) by the unit's periscope shares and the scopes' `turns`;
+/// `transform` is the unit's pose.
 pub(super) fn pose_instances(
     out: &mut [DrawInstance],
     first: usize,
     rest: &[DrawInstance],
     rigs: &[MastRig],
     extensions: [f64; 2],
+    turns: [f64; 2],
     transform: Mat4,
 ) {
-    for (i, lift) in lifts(rigs, extensions) {
+    for (i, lift) in lifts(rigs, extensions, turns) {
         if let (Some(d), Some(r)) = (out.get_mut(first + i), rest.get(i)) {
             d.transform = transform * lift * r.transform;
         }
@@ -202,7 +262,7 @@ mod tests {
             (Scope::Attack, Scope::Observation)
         );
         // Housed: the model's rest pose.
-        assert_eq!(attack.transform(0.0), Mat4::IDENTITY);
+        assert_eq!(attack.transform(0.0, 0.0), Mat4::IDENTITY);
         assert_eq!(attack.head_at(0.0), attack.head());
         for e in [0.25, 0.5, 1.0] {
             let a = attack.head_at(e).y - attack.head().y;
@@ -214,10 +274,36 @@ mod tests {
         assert!(attack.carries(1) && !attack.carries(2));
 
         // Drawn: only the raised mast's instances move.
-        let moved: Vec<(usize, Mat4)> = lifts(&rigs, [0.5, 0.0]).collect();
+        let moved: Vec<(usize, Mat4)> = lifts(&rigs, [0.5, 0.0], [0.0; 2]).collect();
         assert_eq!(moved.len(), 1);
         assert_eq!(moved[0].0, 0);
         assert!((moved[0].1.w_axis.y - 2.5).abs() < 1e-5);
-        assert!(lifts(&rigs, [0.0, 0.0]).next().is_none());
+        assert!(lifts(&rigs, [0.0, 0.0], [0.0; 2]).next().is_none());
+    }
+
+    #[test]
+    fn each_mast_turns_with_its_own_scope_about_its_axis() {
+        let rigs = MastRig::of(&tower(), &[0..1, 1..2, 2..3]);
+        let (attack, obs) = (&rigs[0], &rigs[1]);
+        let quarter = std::f64::consts::FRAC_PI_2;
+        // Only the attack scope is turned: only its (housed) mast moves.
+        let moved: Vec<(usize, Mat4)> = lifts(&rigs, [0.0; 2], [quarter, 0.0]).collect();
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].0, 0);
+        // The head stays on the axis; a point ahead of it (−Z, the bow) swings to
+        // starboard (+X) for a train of 90° to starboard.
+        let m = attack.transform(1.0, quarter);
+        let head = attack.head_at(1.0);
+        assert!((m.transform_point3(attack.head()) - head).length() < 1e-5);
+        let ahead = m.transform_point3(attack.head() + Vec3::NEG_Z);
+        assert!((ahead - (head + Vec3::X)).length() < 1e-5, "{ahead}");
+        // The observation mast keeps its own train.
+        assert!(
+            (obs.transform(0.5, -quarter)
+                .transform_point3(obs.head() + Vec3::NEG_Z)
+                - (obs.head_at(0.5) - Vec3::X))
+                .length()
+                < 1e-5
+        );
     }
 }
