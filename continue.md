@@ -1,6 +1,6 @@
 # Continue: OpenSH state for the next session
 
-Hand-off note, 2026-12-15. Not part of the documentation; update or remove it as work moves on.
+Hand-off note, 2026-12-16. Not part of the documentation; update or remove it as work moves on.
 
 ## Read first
 
@@ -31,21 +31,29 @@ Hand-off note, 2026-12-15. Not part of the documentation; update or remove it as
 ## Open items
 
 - **Career soak** (`opensh::stress_soak stress_soak_career_patrol`, real data):
-  - stock 1940:1 now passes (it was lost in the Channel grid since the soak was written).
-  - Not re-run with the blow-dry fix: OAE and GWX 1940 and 1942 (seed 1). Run them.
-  - Still lost in combat: stock 1942:1 (bomb), stock 1943:1 (gunfire/ramming), GWX 1943:1
-    (depth charges), OAE 1943:1 (gunfire; it came home before the fix, the runs diverge).
-    Decide whether the soak's captain should evade better or the soak should accept combat
-    losses with their cause (it now prints the loss mode and the last damage events).
-  - OAE 1943:1 has two failing save round trips (sim guns: a unit's mounts have 4 rows, the
-    scenario 2). Pre-existing; not fixed.
+  - The observer decided: a combat loss is a valid outcome (`ended=lost_in_combat`, cause
+    printed); only engine faults fail. Stock 1940, 1942 and 1943 (seed 1) pass.
+  - OAE 1943:1 fails: two save round trips (sim guns: a unit's mounts have 4 rows, the
+    scenario 2), and the heap grows +5.5 MB per simulated day in the second half (new).
+    It was also lost to shell fire at 93 h while in phase InBase near Brest, after the
+    report said "Return": a boat in port being shot looks wrong; look into it.
+  - Not finished (cut at 90 min wall on a loaded machine, no fault seen): OAE and GWX 1940
+    and 1942. GWX 1943 never ran. Run them one or two at a time.
   - Side finding: the pumps keep running with a flat battery.
 - **`real_combat_game_deck_gun_action`** fails on OAE (its armed merchant fires first and
   wrecks the deck); the test is meant for stock.
 - **Stock land sites:** the no-reads patrol test meets land sites only on OAE and GWX; a stock
   route past coast batteries is not covered.
 - **Full real-data run:** `python tools/test.py full` (all three sets). Last run before the
-  latest fixes: 429/435; five fixed since, the soak above remains. Run it on a clean
+  latest fixes: 429/435; five fixed since, the soak above remains.
+- **Interface round (2026-12-15/16):** the observer's answers on the crew squares, map
+  editing, attack map, damage page, HUD strip, help page and credits are in
+  `notes/observed/` and implemented. Open: does double-clicking a gun's name send the
+  bridge watch below; the crew's flooding work rate (0.03 m3/s, ours) needs one observed
+  Flooding Recovery time for a room of known size.
+- **Another session** works on effects (render, app spray/effects, ocean, sim wave physics)
+  in the same tree: never stage its files; stage mixed docs (`missing.md`,
+  `open-values.md`) row by row. Run it on a clean
   `git archive HEAD src tools` copy (`tools/local/fullrun`, `CARGO_TARGET_DIR=F:/build/full`,
   `RUSTC_WRAPPER` unset if sccache errors).
 - **Questions to the observer** (end of `missing.md`): among them the six crew-arrangement
