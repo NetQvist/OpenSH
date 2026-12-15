@@ -170,7 +170,10 @@ fn ballast(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) {
         // `orders::BLOW_DELAY` after the order (the observer, 2026-12-12: every depth order
         // starts with a delay; stopped at periscope depth the gauge does not move for about
         // 10 s).
-        let stop = v::reserve_under(v::EXHAUST_FLOAT);
+        // A boat heavy with damage water that the tanks blown to the exhaust share would not
+        // float (`heavy` at least their buoyancy) is blown dry with HP air: the chief keeps
+        // blowing while she does not come up ([`v::blow_stop`]).
+        let stop = v::blow_stop(heavy, vert.reserve);
         if !blow || row.blow_wait > 0.0 {
         } else if row.flood > stop && (row.air > 0.0 || !hurt.air_limited) {
             // Deeper than the usual blow the same air moves less water, shallower more

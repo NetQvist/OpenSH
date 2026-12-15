@@ -313,6 +313,25 @@ pub fn reserve_under(depth: f64) -> f64 {
     (depth / AWASH_DEPTH).min(1.0)
 }
 
+/// Lift (share of the reserve) the usual blow must leave a heavy boat for the chief to stop
+/// there ([`blow_stop`]). *Our choice*: about 10 t on a Type VIIC, a rise of some 0.7 m/s.
+pub const BLOW_MARGIN: f64 = 0.1;
+
+/// Where the HP-air blow stops (share of the main tanks still flooded): at the exhaust
+/// share ([`EXHAUST_FLOAT`]), unless the boat's out-of-trim weight `heavy` (damage water,
+/// trim and dive tank; kg) leaves her less than [`BLOW_MARGIN`] of the reserve (`reserve`
+/// kg) of lift with the tanks blown that far: then the chief blows them dry, the air's
+/// whole lift (*our choice*; physics: the usual blow would leave her sinking, or hanging
+/// neutral below the surface).
+pub fn blow_stop(heavy: f64, reserve: f64) -> f64 {
+    let usual = reserve_under(EXHAUST_FLOAT);
+    if heavy + BLOW_MARGIN * reserve >= reserve * (1.0 - usual) {
+        0.0
+    } else {
+        usual
+    }
+}
+
 /// Where a boat with the main tanks `flood` full floats (m below her surfaced trim): the
 /// inverse of [`reserve_under`], 0 ..= [`AWASH_DEPTH`].
 pub fn float_depth(flood: f64) -> f64 {
@@ -549,5 +568,18 @@ mod tests {
         let v = viic();
         assert!(v.lift(6.0 * KNOT) >= 9.9e3);
         assert!(v.lift(2.0 * KNOT) < 2.0e3);
+    }
+
+    #[test]
+    fn a_heavy_boat_is_blown_dry() {
+        let v = viic();
+        let usual = reserve_under(EXHAUST_FLOAT);
+        // Trimmed or a little heavy: the usual blow, then the exhaust.
+        assert_eq!(blow_stop(0.0, v.reserve), usual);
+        assert_eq!(blow_stop(0.5 * v.reserve, v.reserve), usual);
+        // Neutral at the usual stop (she would hang there): dry.
+        assert_eq!(blow_stop(0.69 * v.reserve, v.reserve), 0.0);
+        // Heavier than the usual blow lifts: dry.
+        assert_eq!(blow_stop(0.77 * v.reserve, v.reserve), 0.0);
     }
 }

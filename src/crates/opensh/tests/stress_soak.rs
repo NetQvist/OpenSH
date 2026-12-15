@@ -6,8 +6,9 @@
 //! patrol's load. A scripted captain (`Pilot`) gives the orders the headless scripts support
 //! (`--script`: telegraph, course, depth, crash, surface, `fire <tube> bearing=`): it sails
 //! round the land by sounding ahead, attacks the hostile ships it sees with torpedoes, dives
-//! from aircraft and lies beside a U-tanker it meets; it sends the radio reports the set
-//! offers. Checked and summed up: no panic, no stuck state (the clock advances, orders are
+//! from aircraft, evades escorts (down, away from them and slow at depth),
+//! blows the tanks when crippled under water and lies beside a U-tanker it meets; it sends
+//! the radio reports the set offers. Checked and summed up: no panic, no stuck state (the clock advances, orders are
 //! carried out, the patrol ends), save → load → continue gives the same state at several
 //! points, the heap does not grow with the hours, every `warn!` and `error!` (classified),
 //! and the wall time per simulated hour.
@@ -82,6 +83,16 @@ const AIR_DIVE_M: f64 = 7000.0;
 const DIVE_S: f64 = 20.0 * 60.0;
 /// An escort within this range sends the boat down (m).
 const ESCORT_DIVE_M: f64 = 3000.0;
+/// Water ahead the boat checks when turning away from an escort (m).
+const EVADE_M: f64 = 2000.0;
+/// The evasion course follows the escort only when it has moved this far round (degrees).
+const EVADE_TURN: f64 = 45.0;
+/// Keel this far below her surfaced keel depth or less: afloat (m).
+const AFLOAT_M: f64 = 3.0;
+/// Flooded share of the reserve buoyancy, and battery charge, below which the dived boat
+/// is crippled: she blows her tanks and comes up.
+const CRIPPLED_FLOODING: f64 = 0.3;
+const FLAT_BATTERY: f64 = 0.03;
 /// The boat goes to periscope depth inside this range of her target (m).
 const SUBMERGE_M: f64 = 5000.0;
 /// A U-tanker within this range is visited once (m).
@@ -373,6 +384,10 @@ enum Mode {
     Backing {
         until: f64,
     },
+    /// Crippled under water: ballast blown, coming up.
+    Blowing {
+        since: f64,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -384,6 +399,7 @@ struct Counts {
     tanker_visits: usize,
     tows: usize,
     groundings: usize,
+    blows: usize,
     reports_sent: usize,
     orders_late: Vec<String>,
 }
@@ -457,6 +473,34 @@ impl Pilot {
         let player = snap.player.as_ref();
         let keel = player.map_or(0.0, |p| p.keel_depth);
         let surfaced = opensh_sim::physics::SubmarineParams::surfaced(body);
+        let flooding = state.damage.flooding(boat);
+        let battery = state.physics.battery(boat);
+        // Up: surfaced, or afloat with the tower out (riding low on her damage water).
+        let up = surfaced || player.is_some_and(|p| keel < p.depths.surface + AFLOAT_M);
+        if std::env::var_os("OPENSH_SOAK_TRACE").is_some()
+            && !surfaced
+            && (now as u64) % 60 < STEP_S
+        {
+            eprintln!(
+                "TRACE {now:.0} keel {keel:.2} y {:.2} pitch {:.2} vs {:.4} u {:.2} floor {:?} under {:?} contact {} exempt {} flood {:.2} air {:.2} batt {:.2} dmg {:.2} sinking {} detail {} mode {:?} order {:?}",
+                body.position.y,
+                body.pitch.to_degrees(),
+                body.vertical_speed,
+                body.speed,
+                player.and_then(|p| p.seabed_depth),
+                player.and_then(|p| p.depth_under_keel),
+                state.seabed.in_contact(boat),
+                state.seabed.exempt(boat),
+                state.physics.main_flooded(boat),
+                state.physics.air(boat),
+                state.physics.battery(boat),
+                state.damage.flooding(boat),
+                state.damage.is_sinking(boat),
+                state.detail.full(boat),
+                self.mode,
+                self.depth_order,
+            );
+        }
 
         // Order checks: a course ordered 10 minutes ago is steered (unless dived slow or the
         // rudder is wrecked); a crash dive gets below 15 m in 4 minutes; a surface order
@@ -475,12 +519,32 @@ impl Pilot {
         if let Some((d, at)) = self.depth_order {
             let late = if d > 0.0 { 240.0 } else { 900.0 };
             if now - at > late && now - at < late + STEP_S as f64 {
-                let ok = if d > 0.0 { keel > d * 0.7 } else { surfaced };
+                let ok = if d > 0.0 { keel > d * 0.7 } else { up };
                 if !ok {
                     self.counts.orders_late.push(format!(
                         "{now:.0}s depth {d:.0} ordered at {at:.0}s, keel {keel:.1}"
                     ));
                 }
+            }
+        }
+
+        // Crippled under water (heavy with damage water, or the battery flat): blow the
+        // tanks and come up, whatever is near; no other depth order until she is up.
+        if !up
+            && !matches!(self.mode, Mode::Blowing { .. })
+            && (flooding > CRIPPLED_FLOODING || battery < FLAT_BATTERY)
+        {
+            orders.push("blow".into());
+            self.depth_order = Some((0.0, now));
+            self.mode = Mode::Blowing { since: now };
+            self.counts.blows += 1;
+        }
+        if let Mode::Blowing { .. } = self.mode {
+            if up {
+                self.mode = Mode::Transit;
+            } else {
+                self.set_telegraph(&mut orders, "slow");
+                return (orders.join("; "), requests, None);
             }
         }
 
@@ -512,7 +576,9 @@ impl Pilot {
                     u.kind == UnitKind::Aircraft && u.side == Side::Allies && u.alive
                 })
         });
-        if air_near && surfaced && !matches!(self.mode, Mode::Dived { .. }) {
+        // Crippled (heavy with damage water) she stays up: diving again would lose her.
+        let crippled = flooding > CRIPPLED_FLOODING;
+        if air_near && surfaced && !crippled && !matches!(self.mode, Mode::Dived { .. }) {
             self.mode = Mode::Dived {
                 until: now + DIVE_S,
             };
@@ -536,15 +602,24 @@ impl Pilot {
         } else {
             ESCORT_DIVE_M
         };
-        let escort_near = snap.contacts.iter().any(|c| {
-            c.range < escort_range
-                && snap.units.get(c.target.index()).is_some_and(|u| {
-                    u.side == Side::Allies
-                        && u.alive
-                        && class_of(c.target) == opensh_sim::state::ShipCategory::Warship
-                })
-        });
-        if escort_near && !matches!(self.mode, Mode::Dived { .. }) {
+        let escort = snap
+            .contacts
+            .iter()
+            .filter(|c| {
+                c.range < escort_range
+                    && snap.units.get(c.target.index()).is_some_and(|u| {
+                        u.side == Side::Allies
+                            && u.alive
+                            && class_of(c.target) == opensh_sim::state::ShipCategory::Warship
+                    })
+            })
+            .min_by(|a, b| a.range.total_cmp(&b.range))
+            .map(|c| {
+                let b = &state.bodies[c.target.index()];
+                (b.position.x, b.position.z)
+            });
+        let escort_near = escort.is_some();
+        if escort_near && !crippled && !matches!(self.mode, Mode::Dived { .. }) {
             self.mode = Mode::Dived {
                 until: now + DIVE_S,
             };
@@ -565,7 +640,28 @@ impl Pilot {
                         until: now + DIVE_S,
                     };
                 }
-                self.set_telegraph(&mut orders, "standard");
+                // Evading an escort: away from it (a new course only when it has moved well
+                // round), over water deep enough for the boat.
+                if let Some(e) = escort {
+                    let away = course_to(e, here);
+                    let least = keel + 8.0;
+                    let course = [0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0]
+                        .iter()
+                        .map(|o| (away + o).rem_euclid(360.0))
+                        .find(|c| clear(state, here, *c, EVADE_M, least))
+                        .unwrap_or(away);
+                    if self
+                        .course
+                        .is_none_or(|(c, _)| angle_diff(c, course).abs() > EVADE_TURN)
+                    {
+                        self.steer(&mut orders, now, course);
+                    }
+                }
+                // Standard to get down, slow at depth (quieter, and the battery lasts).
+                let down = self
+                    .depth_order
+                    .is_some_and(|(d, _)| d > 0.0 && keel > d - 5.0);
+                self.set_telegraph(&mut orders, if down { "slow" } else { "standard" });
                 return (orders.join("; "), requests, None);
             }
         }
@@ -1630,6 +1726,9 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     let mut sinkings: Vec<String> = Vec::new();
     // The boat's last events other than its damage reports, for the cause of a loss.
     let mut boat_events: Vec<String> = Vec::new();
+    // The boat's last damage and what happened in its tick (the cause of a loss).
+    let mut last_hit: Option<String> = None;
+    let mut tick_events: (u64, Vec<String>) = (u64::MAX, Vec::new());
     loop {
         let sim_before = session.state.tick.seconds();
         step(&mut session, &mut pilot, home, start_at);
@@ -1679,6 +1778,27 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                 continue;
             }
             let text = format!("{:.0}s {:?}", e.tick.seconds(), e.kind);
+            // What damaged the boat: the other events of the tick of its last damage.
+            let name = format!("{:?}", e.kind)
+                .split([' ', '{', '('])
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            if tick_events.0 != e.tick.0 {
+                tick_events = (e.tick.0, Vec::new());
+            }
+            if let K::Damaged { unit, integrity } = e.kind
+                && session.state.player() == Some(unit)
+            {
+                last_hit = Some(format!(
+                    "{:.0}s integrity {:.0} % after {}",
+                    e.tick.seconds(),
+                    integrity * 100.0,
+                    tick_events.1.join(", ")
+                ));
+            } else if !tick_events.1.contains(&name) {
+                tick_events.1.push(name);
+            }
             if let K::Sunk { unit } = e.kind {
                 let u = &session.state.units[unit.index()];
                 if !u.player && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine) {
@@ -1893,13 +2013,14 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     let world = session.patrol.as_ref().map(|p| p.world().stats);
     let stream = session.patrol.as_ref().map(|p| p.stats());
     sum.lines.push(format!(
-        "pilot: {} attacks, {} torpedoes, {} dives from aircraft, {} from escorts, {} tanker visits, {} groundings, {} tows, {} reports asked; worst hull loss {:.0} %",
+        "pilot: {} attacks, {} torpedoes, {} dives from aircraft, {} from escorts, {} tanker visits, {} groundings, {} blows when crippled, {} tows, {} reports asked; worst hull loss {:.0} %",
         c.attacks,
         c.torpedoes,
         c.dives,
         c.evasions,
         c.tanker_visits,
         c.groundings,
+        c.blows,
         c.tows,
         c.reports_sent,
         max_integrity_loss * 100.0
@@ -1910,6 +2031,7 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     sum.key.insert("evasions", c.evasions.to_string());
     sum.key.insert("tows", c.tows.to_string());
     sum.key.insert("groundings", c.groundings.to_string());
+    sum.key.insert("blows", c.blows.to_string());
     if let Some(w) = world {
         sum.lines.push(format!(
             "world: {} aircraft launched, {} land sites, {} reports, {} orders, {} supplies",
@@ -2150,9 +2272,14 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                     .player()
                     .map(|p| session.state.bodies[p.index()].position);
                 let at = p.map(|p| geo_of(&session.state, p.x, p.z));
+                let mode = session
+                    .state
+                    .player()
+                    .and_then(|p| session.state.damage.loss_mode(p));
                 sum.problems.push(format!(
-                    "LOST at {:.1} h at {at:?}; last log lines: {}",
+                    "LOST at {:.1} h at {at:?} ({mode:?}; last damage {}); last log lines: {}",
                     sim_s / 3600.0,
+                    last_hit.as_deref().unwrap_or("none"),
                     session
                         .log
                         .recent(25)

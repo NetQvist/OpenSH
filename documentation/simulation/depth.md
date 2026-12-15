@@ -334,7 +334,11 @@ well as the crest.
   surface, less deeper); each m³ of tank costs `1 + d/10` m³ of free air (Boyle); capacity
   7.9 m³ free air per m³ of reserve *(historical: VIIC 800 m³)*, recharged on the surface
   at 2 m³/min per 800 *(historical)*. The HP air stops at 30 % flooded (she floats 0.39 m low,
-  `EXHAUST_FLOAT`; she floats at `flood × AWASH_DEPTH`, `vertical::float_depth`), and once
+  `EXHAUST_FLOAT`; she floats at `flood × AWASH_DEPTH`, `vertical::float_depth`); a boat
+  heavy with damage water (her out-of-trim weight leaving her less than 10 % of the reserve
+  of lift with the tanks blown that far, `BLOW_MARGIN`) is blown dry with HP air instead (`vertical::blow_stop`, *our choice*:
+  the usual blow would leave her sinking or on the floor; test
+  `a_flooded_boat_rests_on_the_floor_and_blows_off_it`), and once
   the deck is out the diesel exhaust blows alongside it and finishes: her waterline rises at
   0.05 m/s (`EXHAUST_RISE`), easing off as `√(sinkage / 1.3 m)` (`EXHAUST_EASE`;
   `vertical::exhaust_rate`) *(tuning to the recorded surfacing, `notes/observed/handling/diving.md`:

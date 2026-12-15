@@ -79,12 +79,22 @@ fn real_eventcam_layout() {
             let aspect = w.picture.w / w.picture.h;
             assert!((aspect - pw / ph).abs() < 0.02, "aspect {aspect}");
         }
-        assert_eq!(
-            hud.event_cam_icons(&[true, false], 768).len(),
-            2,
-            "icon texture {}",
-            event_cam::ICON
-        );
+        let icons = hud.event_cam_icons(&[true, false, true], 768);
+        assert_eq!(icons.len(), 3, "icon texture {}", event_cam::ICON);
+        // One sprite row each (19 of the sheet's 256 texels), one step apart: not the whole
+        // sheet per torpedo (the optics' whole-sheet crops once gave the row height, and
+        // the running torpedoes piled the sheet up at the top left).
+        for (i, c) in icons.iter().enumerate() {
+            let opensh_ui::draw::DrawCmd::Image { src, dst, .. } = c else {
+                panic!("an icon is an image: {c:?}");
+            };
+            assert!(
+                src.h <= 20.0 && dst.h <= 20.0,
+                "{var}: one row: {src:?} {dst:?}"
+            );
+            let y = event_cam::ICON_AT.1 + event_cam::ICON_STEP * i as f32;
+            assert!((dst.y - y).abs() < 0.5, "{var}: icon {i} at {dst:?}");
+        }
         checked += 1;
     }
     println!("{checked} data sets checked");

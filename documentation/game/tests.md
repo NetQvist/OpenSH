@@ -130,7 +130,10 @@ tuning, message log), then a scripted captain giving `--script` orders every 10 
 seconds: an A* route over water round the land (800 m cells, 250 km), astern when aground,
 torpedo attacks on merchants (closing at periscope depth, `fire <tube> bearing=` on the lead
 course), a turn away from a hull close ahead (a stop in the harbour), a dive from aircraft
-(a crash dive over deep water, 20 m above the floor over the shelf) and 50 m from escorts,
+(a crash dive over deep water, 20 m above the floor over the shelf) and 50 m from escorts
+(less over a shallow floor; away from the nearest escort over water 8 m deeper than the keel,
+standard going down and slow at depth; a crippled boat does not dive again), a blow (`blow`) when crippled under water (damage water over 30 % of the reserve
+buoyancy, or the battery under 3 %) with no other depth order until she is up,
 the patrol grid kept on its points with more than 40 m of water, a visit to a U-tanker in reach, the
 radio reports the set offers; a boat stuck for 3 hours is towed on (counted). After the
 patrol: the history and office pages drawn and the next patrol loaded from the office.
@@ -150,6 +153,8 @@ when the player keeps asking for the set's maximum (the attention events and the
 after a quiet minute; each 10 s at the lower of that and what the tick cost allows,
 `threads.md`); `OPENSH_SOAK_DUMP=<file>` writes the state's hash every simulated hour and
 the end state's save text (two builds' runs compared);
+a loss reported with the damage's loss mode and the events of the tick of the boat's last
+damage (its cause);
 every `warn!`/`error!` grouped and classified (missing text, missing data, failed load,
 other); each ship sunk with the last events that named it (for the causes of kills the
 career credits). `tools/soak.py` builds it and runs the matrix in parallel with a summary table

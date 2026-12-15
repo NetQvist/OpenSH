@@ -463,3 +463,52 @@ fn an_ai_ship_keeps_off_a_bank_on_her_route() {
     // Along the bank, still under way.
     assert!(b.position.x.abs() > 3000.0 && b.speed > 3.0);
 }
+
+/// A boat heavy with damage water in her bow compartment, stopped and out of battery,
+/// sinks onto the floor: resting there she is in contact (held up, no vertical speed);
+/// ordered to the surface the chief blows the tanks dry and she lifts off and comes up.
+#[test]
+fn a_flooded_boat_rests_on_the_floor_and_blows_off_it() {
+    let (mut s, id) = boat(40.0, 0.0, FlatSeabed(47.5));
+    let reserve = s.damage.reserve_buoyancy(id);
+    let last = s.damage.compartments(id).len() - 1;
+    let mut events = Vec::new();
+    run(&mut s, &[order(id, Command::Depth(40.0))], 5.0, &mut events);
+    s.damage.add_water(id, last, 0.77 * reserve);
+    s.physics.set_battery(id, 0.0);
+    // The pumps are wrecked: the water stays.
+    s.damage
+        .set_system_health(id, opensh_sim::damage::BoatSystem::Pumps, 0.0);
+    for _ in 0..12 {
+        run(&mut s, &[], 50.0, &mut events);
+        let b = s.bodies[id.index()];
+        println!(
+            "keel {:.2} pitch {:.1} vs {:.3} contact {} under {:?} flood {:.2} dmg {:.2}",
+            keel(&s, id),
+            b.pitch.to_degrees(),
+            b.vertical_speed,
+            s.seabed.in_contact(id),
+            opensh_sim::seabed::depth_under_keel(&s, id),
+            s.physics.main_flooded(id),
+            s.damage.flooding(id)
+        );
+    }
+    assert!(s.seabed.in_contact(id), "keel {:.2}", keel(&s, id));
+    run(&mut s, &[order(id, Command::Depth(0.0))], 1.0, &mut events);
+    for _ in 0..12 {
+        run(&mut s, &[], 50.0, &mut events);
+        let b = s.bodies[id.index()];
+        println!(
+            "up: keel {:.2} pitch {:.1} vs {:.3} contact {} flood {:.2} air {:.2} dmg {:.2}",
+            keel(&s, id),
+            b.pitch.to_degrees(),
+            b.vertical_speed,
+            s.seabed.in_contact(id),
+            s.physics.main_flooded(id),
+            s.physics.air(id),
+            s.damage.flooding(id)
+        );
+    }
+    assert!(!s.seabed.in_contact(id));
+    assert!(keel(&s, id) < 15.0, "{}", keel(&s, id));
+}

@@ -82,8 +82,13 @@ the same unit whether its class was read ahead or (a miss, flagged) on the threa
 Held in that run: 31 classes, 0.7 MB of files plus every `.cfg` and the parsed unit files.
 The deck cargo table (`Sea/CargoDef.cfg`) is read with the patrol's catalogue at the start
 (`UnitCatalog::cargo_def`).
-`real_campaign_ticks_read_no_files` runs that patrol and checks that nothing is read on
-the ticking thread.
+Coast defences are read ahead the same way: the worker builds its own `LandCatalog` and
+reads a land class's `data/Land` folder (`.eqp`, `.sim`, `.zon` and the model `.dat`, which a
+site's strength reads as bytes), and the damage zones table (`Zones.cfg`) at the start, so
+`land::add_sites` of a land group entering reads nothing.
+`real_campaign_ticks_read_no_files` runs two patrols of six hours on every configured set
+(stock, OAE, GWX), one off the Western Approaches and one along the Brittany coast (land
+sites met on the packs' sets), and checks that nothing is read on the ticking thread.
 
 Time compression levels: ×1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 (the original's range,
 `notes/manual/player-interface.md`). As in the original, values above ×32 can be set only

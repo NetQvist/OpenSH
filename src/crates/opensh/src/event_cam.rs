@@ -44,7 +44,10 @@ pub const ICON: &str = "data/Menu/Gui/Layout/tmstor00.tga";
 pub const ICON_ROW: f32 = 0.074_218_8;
 
 /// Height of one sprite row of [`ICON`] as a fraction of the sheet: the crop height of the
-/// layout's first item material on the sheet (`Crop n=0,<v>,-1,<h>`).
+/// layout's first item material on the sheet that crops a row (`Crop n=0,<v>,-1,<h>`, `h`
+/// below 1). Crops reaching to the sheet's foot are no row: the optics' `Torp1..6` list
+/// `Crop 0=0,0.816406,1,1` first in all three sets; read as the row, every icon drew the
+/// whole sheet, and the running torpedoes stacked it at the top left.
 pub fn icon_row(layout: &opensh_formats::menu::MenuLayout) -> f32 {
     let sheet = |p: &str| {
         p.replace('\\', "/")
@@ -56,8 +59,8 @@ pub fn icon_row(layout: &opensh_formats::menu::MenuLayout) -> f32 {
         .iter()
         .flat_map(|i| i.materials.iter().flatten())
         .filter(|m| sheet(&m.path))
-        .find_map(|m| m.crop.map(|c| c[3]))
-        .filter(|h| *h > 0.0 && *h <= 1.0)
+        .filter_map(|m| m.crop.map(|c| c[3]))
+        .find(|h| *h > 0.0 && *h < 1.0)
         .unwrap_or(ICON_ROW)
 }
 /// The row of a steam torpedo (observed) and of an electric one (*guess*: the yellowish
@@ -875,6 +878,26 @@ mod tests {
         assert!((s.blur_px(0.5, 400) - 2.0).abs() < 1e-4);
         assert_eq!(s.blur_px(1.0, 400), 0.0);
         assert!(ImpactShake::parse(b"[Other]\r\nA=1\r\n").is_none());
+    }
+
+    /// The optics' launched-torpedo item comes first in the data with a crop to the sheet's
+    /// foot (`h` 1): the row is the weapons screen's cell crop, not the whole sheet.
+    #[test]
+    fn the_icon_row_skips_crops_to_the_sheet_foot() {
+        let ini = "[G1 I1]\r\nName=Torp6\r\nType=1031\r\nItemID=0x1\r\nParentID=0x0\r\n\
+                   Pos=0,-93,130,18\r\nMaterials=2\r\n\
+                   Mat 0=data/menu/gui/layout/tmstor00.tga\r\nCrop 0=0,0.816406,1,1\r\n\
+                   Mat 1=data/menu/gui/layout/tmstor00.tga\r\n\r\n\
+                   [G2 I1]\r\nName=Torpedo4_1\r\nType=1031\r\nItemID=0x2\r\nParentID=0x0\r\n\
+                   Pos=283,9,128,17\r\nMaterials=2\r\n\
+                   Mat 0=data/menu/gui/layout/tmstor00.tga\r\nCrop 0=0,0,-1,0.0742188\r\n\
+                   Mat 1=data/menu/gui/layout/tmstor00.tga\r\nCrop 1=0,0.0742188,-1,0.0742188\r\n";
+        let layout = opensh_formats::menu::MenuLayout::parse(ini.as_bytes());
+        assert!((icon_row(&layout) - 0.074_218_8).abs() < 1e-6);
+        // Only whole-sheet crops: the built-in row.
+        let only =
+            opensh_formats::menu::MenuLayout::parse(ini.split("[G2").next().unwrap().as_bytes());
+        assert_eq!(icon_row(&only), ICON_ROW);
     }
 
     fn snapshot(t: u64, torpedoes: &[(u32, bool)]) -> Snapshot {

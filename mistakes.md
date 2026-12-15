@@ -18,6 +18,17 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-15 — the torpedo icons drew the whole sprite sheet at the top left
+- What happened: with torpedoes running outside the optics pages, the event camera's
+  icons showed a tall stack of every torpedo picture at the top left.
+- Cause: `event_cam::icon_row` took the first crop on the sheet as the row height; in all
+  three sets that is the optics' `Torp6` with `Crop 0=0,0.816406,1,1` (height 1, the whole
+  sheet). Its test checked only the number of icons, not their size.
+- Fix: only crops below the sheet's full height are rows; `real_eventcam_layout` checks
+  each icon is one row high at its step.
+- Prevention: when reading a value "from the first item that has it", check what the first
+  item in each set actually is, and test the drawn size, not only the count.
+
 ### 2026-12-15 — a fitted eye offset put the watch officer in the middle of the bridge view
 - What happened: the bridge eye sat 0.3 m to port of the conning-deck dummy
   (`BRIDGE_EYE_FIT`, "fitted to the observation": the UZO said to stand 18° left of the

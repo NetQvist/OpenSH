@@ -109,10 +109,17 @@ impl ClassPrefetch {
                 for e in catalog.entries() {
                     worker.preread.read(&disk, &e.cfg);
                 }
+                // The damage zones table every land site's strength reads
+                // (`opensh_sim::land::add_sites`), and the land classes' models.
+                worker
+                    .preread
+                    .read(&disk, opensh_sim::damage::equipment::ZONES_CFG);
+                let land = opensh_sim::land::LandCatalog::build(&disk);
                 worker.lock().pending -= 1;
                 worker.done.notify_all();
                 for (name, model) in rx {
-                    let (files, kept) = read_class(&disk, &catalog, &worker.preread, &name, model);
+                    let (files, kept) =
+                        read_class(&disk, &catalog, &land, &worker.preread, &name, model);
                     let mut s = worker.lock();
                     if let Some(c) = s.classes.get_mut(&name) {
                         c.done = true;
@@ -217,20 +224,28 @@ impl Drop for ClassPrefetch {
 
 /// Reads class `name`'s files ahead: the data files of its unit folder into `preread`
 /// (a submarine's model too), its model, damage zones and simulation file parsed for the
-/// readers. Nothing for a class the catalog lacks (land units: their sites read no unit
-/// files).
+/// readers. A land class (a coast defence's site: `land` knows its model) reads the same
+/// files of its `data/Land` folder; nothing for a class neither catalog has.
 fn read_class(
     vfs: &Vfs,
     catalog: &UnitCatalog,
+    land: &opensh_sim::land::LandCatalog,
     preread: &Preread,
     name: &str,
     model: bool,
 ) -> (Vec<String>, Vec<Arc<opensh_formats::scene::Scene>>) {
-    let Some(entry) = catalog.resolve(vfs, name) else {
+    let (dir, whole_model) = if let Some(entry) = catalog.resolve(vfs, name) {
+        let dir = entry.cfg.rsplit_once('/').map_or("", |(d, _)| d);
+        (
+            dir,
+            model && entry.kind == opensh_sim::state::UnitKind::Submarine,
+        )
+    } else if let Some(m) = land.model(name) {
+        // A site's strength reads its model's bytes too.
+        (m.rsplit_once('/').map_or("", |(d, _)| d), true)
+    } else {
         return (Vec::new(), Vec::new());
     };
-    let submarine = model && entry.kind == opensh_sim::state::UnitKind::Submarine;
-    let dir = entry.cfg.rsplit_once('/').map_or("", |(d, _)| d);
     let mut files = Vec::new();
     let mut kept = Vec::new();
     for e in vfs.files_in(dir) {
@@ -245,7 +260,7 @@ fn read_class(
             kept.push(scene);
         }
         let wanted = if ext == "dat" {
-            submarine
+            whole_model
         } else {
             !SKIPPED.contains(&ext.as_str())
         };

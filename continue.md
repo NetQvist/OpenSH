@@ -1,97 +1,87 @@
-# Continue: OpenSH state for the next agent
+# Continue: OpenSH state for the next session
 
-Hand-off note, 2026-12-11. Not part of the documentation; update or remove it as work moves on.
+Hand-off note, 2026-12-15. Not part of the documentation; update or remove it as work moves on.
 
 ## Read first
 
 1. `CLAUDE.md`: the hard rules. In short:
-   - Never name the original game.
-   - No decompilation, disassembly or binary-code analysis of the original, and no
-     community docs.
-   - `assets/` and `$OPENSH_GAME` are read-only.
+   - Never name the original game (`python tools/name_check.py --all` must exit 0, not 2).
+   - No decompilation, disassembly or binary-code analysis of the original. Mod-pack docs,
+     configs and comments are allowed for behaviour only (ADR 0020, 0024).
+   - `assets/`, `$OPENSH_GAME`, the observation folder and the mods folder are read-only.
    - Paths are relative or come from environment variables.
+   - Always use the asset data (main rule); constants only where no set's data has it.
    - Update docs, notes, instructions and `mistakes.md` in the same change as the code.
-2. `mistakes.md` (no open entries now), then the instruction files the task needs:
-   - always: `instructions/code-conventions.md` and `instructions/testing.md`;
-   - often: `instructions/agents.md`, `instructions/git.md`, `instructions/rendering.md`.
-3. `documentation/status.md`: progress and next steps. `documentation/roadmap.md`: the
-   phases.
-4. `documentation/architecture.md`: the crates. `documentation/rendering/README.md`: the
-   renderer and viewer.
+2. `mistakes.md`, then the instruction files the task needs (`instructions/README.md`).
+3. `documentation/missing.md`: **the work list**, ranked, with the questions for the observer
+   at the end. `documentation/status.md`: what exists. `documentation/open-values.md`: our
+   own choices waiting for observation.
 
 ## Where we are
 
-- **Phase 1 milestone is done.** The stock Type VIIC renders from the original data.
-  - Crate chain: `opensh-vfs` → `opensh-formats` → `opensh-assets` → `opensh-render` →
-    `opensh-viewer`.
-  - Mounted parts: tower, deck gun and flak.
-  - Numbers: 39,650 triangles; scene build 0.69 s; frame 1.2 ms.
-  - Screenshots are in `tools/local/render/` (gitignored).
-- **Viewer:**
-  - Cameras: orbit, and a first-person fly mode (`Tab`).
-  - Help: F1 lists every control.
-  - Model search: `Ctrl+F` or `/` searches every `.dat`; `Enter` swaps the model in.
-  - Overlay: an 8×8 text overlay (`font8x8`, ADR 0011).
-  - Model loading for swaps runs on a worker thread, with results posted as winit user events.
-  - Tried interactively by the user: everything works.
-  - Light: sun keys `[`/`]` and `-`/`=`, `B` sky or flat background, `H` shadows, `G`
-    glare; flags `--sun-azimuth`, `--sun-elevation`, `--sun-radius`, `--no-sky`,
-    `--exposure`, `--bloom`, `--shadows`, `--shadow-resolution`, `--shadow-distance`.
-- **Renderer v2:** cascaded sun shadows (`opensh-render/src/shadow.rs`) and a physically
-  based sky (`sky.rs` + `shaders/sky.wgsl`, one model in two copies that must stay in step)
-  with `Lighting::daylight`, bloom (`bloom.rs`, `shaders/bloom.wgsl`) and an apparent sun
-  disc about twice the real size. Details in `documentation/rendering/lighting.md` ("Shadows",
-  "Bloom", "Sky"). Possible art tuning: the user compares the sun's size and glare with the
-  original.
-- **Formats:** every file of stock, OAE and GWX parses.
-  - The typed controller reader decodes everything; all 12,328 stock property trees match
-    the notes exactly.
-  - Font, RL and raw-map parsers exist.
-- **Decisions:** 0001–0013 in `documentation/decisions/`.
-  - 0011: dependencies and the engine frame (right-handed, +Y up, metres; conversion only in
-    `opensh-assets::frame`).
-  - 0012: historical sources (`notes/history/`).
-  - 0013: simulation math: `f64` world positions with origin-relative `f32` hot math, fixed
-    step with integer ticks, reproducible results, no fast-math.
-- **Git:** `main` equals `origin/main`. History was rewritten and force-pushed today, so
-  re-clone or reset any older copy.
+- The game is feature complete in breadth (all but movies, multiplayer and the mission editor,
+  which are out of scope until asked for). Work is now filling gaps from `missing.md` and
+  matching the observations.
+- `main` equals `origin/main`; the last round is committed and pushed (see `git log`).
+- Recent rounds: mission fit dates and air groups, aircraft torpedoes (GWX), land-site near
+  misses, survivors counted, radio direction finding for air patrols, help pages from the data
+  (F1), credits page; land-site and cargo files read ahead (no reads on the sim thread); the
+  event camera's torpedo icons cut to one row; a heavily flooded boat blows her tanks dry.
 
-## Next steps (from `documentation/status.md`)
+## Open items
 
-1. Auto-exposure (histogram compute pass): with the physical sky, shaded sides are dark at
-   exposure 1 (`--exposure` is the stand-in). Add the small frame graph first: there are
-   four passes now (design notes in `documentation/rendering/adr-0009-path.md`, "Path to ADR 0009").
-2. Shadow polish when needed: cascade blending, per-cascade culling.
-3. Node animation from the controller tracks (`opensh_formats::controllers`, `notes/formats/anm.md`).
-4. Phase 2: world. Terrain, coastlines, ocean, sky and weather, world coordinates
-   (`notes/content/world/world.md`), following ADR 0013.
+- **Career soak** (`opensh::stress_soak stress_soak_career_patrol`, real data):
+  - stock 1940:1 now passes (it was lost in the Channel grid since the soak was written).
+  - Not re-run with the blow-dry fix: OAE and GWX 1940 and 1942 (seed 1). Run them.
+  - Still lost in combat: stock 1942:1 (bomb), stock 1943:1 (gunfire/ramming), GWX 1943:1
+    (depth charges), OAE 1943:1 (gunfire; it came home before the fix, the runs diverge).
+    Decide whether the soak's captain should evade better or the soak should accept combat
+    losses with their cause (it now prints the loss mode and the last damage events).
+  - OAE 1943:1 has two failing save round trips (sim guns: a unit's mounts have 4 rows, the
+    scenario 2). Pre-existing; not fixed.
+  - Side finding: the pumps keep running with a flat battery.
+- **`real_combat_game_deck_gun_action`** fails on OAE (its armed merchant fires first and
+  wrecks the deck); the test is meant for stock.
+- **Stock land sites:** the no-reads patrol test meets land sites only on OAE and GWX; a stock
+  route past coast batteries is not covered.
+- **Full real-data run:** `python tools/test.py full` (all three sets). Last run before the
+  latest fixes: 429/435; five fixed since, the soak above remains. Run it on a clean
+  `git archive HEAD src tools` copy (`tools/local/fullrun`, `CARGO_TARGET_DIR=F:/build/full`,
+  `RUSTC_WRAPPER` unset if sccache errors).
+- **Questions to the observer** (end of `missing.md`): among them the six crew-arrangement
+  squares, deck cargo on deck or hidden, one room's crew repairing two items at once or in
+  turn, which help section opens first, whether the credits scroll and how fast, the alarm
+  interrupt, the flag flip-book.
+- **Replays:** made opt-in (`[Replays] Record=1`, a Graphics options row; `--record`/`--replay`
+  always work). If the observer meant a build feature instead, change it.
 
-## Working rules that bit us
+## Next work (from `missing.md`, most value first)
 
-- **Running binaries on data:** use `cargo run -p <crate> -- --data ../assets/stock ...`
-  from `src/`.
-- **Real-data tests:**
-  - Command: `OPENSH_DATA=../assets/stock OPENSH_DATA_OAE=../assets/oae
-    OPENSH_DATA_GWX=../assets/gwx cargo test --release -p <crate> -- --ignored`.
-  - Full suites only at milestones (`instructions/test-runs.md`).
-- **Staging:** stage named files only, never `git add -A`, while other agents work in the
-  tree.
-- **Commit trailers:** end commits with the session's `Co-Authored-By` lines.
-- **Push:** only when the user asks.
-- **Agents:** structural choices (APIs, module layout, data models) are Opus's. Cheaper
-  models are for mechanical work. The coding brief for agents is
-  `tools/local/analysis/brief-code.md`.
-- **Before each commit:** run `python tools/name_check.py --staged` (and `--msg` on the
-  message) by hand; no git hook runs it any more (ADR 0022).
-- **Lint and test:** `cd src && cargo fmt --check && cargo clippy --workspace --all-targets
-  -- -D warnings && cargo test --workspace`.
+1. Data presentation remainder: the clear-weather cloud colour, cloud dome mesh, eject effect,
+   flak and aircraft effects.
+2. Daylight against the observed series: twilight sea, day sea away from the sun, the tower's
+   lit sides, overcast hulls, the 21 h hull.
+3. Mission keys remainder: the drawn model and a submarine's torpedo fit by fit date; report
+   intervals.
+4. Campaign air rules (two left), academy manuals and the rest of the help, OAE's underwing
+   stores, radar/decoys, weather and sea, rendering "not yet", settings, 2D quality, keys,
+   interiors.
+5. When out of work: measure and improve performance.
 
-## Useful commands
+## How the coordinator works
 
-```
-cd src
-cargo run --release -p opensh-viewer -- --data ../assets/stock            # window, search open
-cargo run --release -p opensh-viewer -- --data ../assets/stock --unit data/Submarine/NSS_Uboat7c/NSS_Uboat7c.dat --date 19410601
-cargo run --release -p opensh-viewer -- --data ../assets/stock --unit <...>.dat --show-controls --screenshot ../tools/local/render/x.png
-cargo run -p opensh-inspect -- --data ../assets/stock files --ext dat
-```
+- Agents in parallel, each on its own `CARGO_TARGET_DIR=F:/build/<task>` (deleted when done),
+  headless and quiet (`OPENSH_QUIET=1`), testing only their own changes, never committing,
+  never `git add -A`, never stashing, listing their lines in shared files. Briefs open with
+  the remake framing (`instructions/agents.md`).
+- Commit round: build a private index (`GIT_INDEX_FILE=tools/local/all-index`, `git read-tree
+  HEAD`, `git add -A src documentation notes instructions mistakes.md tools/README.md
+  tools/*.py CLAUDE.md continue.md`), check that no CRLF-only controllers file, `.orig` or
+  `target/` is staged, snapshot it with `git checkout-index` into `tools/local/wtc`, gate there
+  (fmt, clippy `-D warnings`, `cargo test --workspace --lib --tests` with stock data,
+  `name_check --all`), then commit with `--msg`/`--staged` name checks and push (never force).
+- Never commit `opensh-formats/src/controllers.rs`, `controllers/schema.rs` or
+  `controllers/schema_table.rs` (CRLF-only diffs).
+- A recurring gate failure: `opensh-render/src/gpu.rs` `sizes_match_wgsl` when a uniform
+  gains a field; check the WGSL struct and update the size.
+- Clean `F:/build` of finished agents' folders each round.
