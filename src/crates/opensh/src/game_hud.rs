@@ -688,6 +688,8 @@ pub fn damage_model(
                 repair_time: l.estimate.map(|t| t as f32),
                 flood_time: l.flood_time.map(|t| t as f32),
                 destroyed: l.destroyed,
+                state: l.level as u8,
+                pump_time: l.pump_time.map(|t| t as f32),
             })
             .collect(),
         systems: d
@@ -699,6 +701,8 @@ pub fn damage_model(
                 status: e.status as u8,
                 health: e.health.clamp(0.0, 1.0) as f32,
                 fitted: opensh_sim::damage::equipment::fit_slot(&e.name).and_then(|s| fit?.get(s)),
+                location: e.location.id() as u8,
+                repair_time: e.repair_time.map(|t| t as f32),
             })
             .collect(),
         team: d.team_at.map(|c| c.id() as u8),

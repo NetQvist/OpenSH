@@ -186,7 +186,7 @@ box opened ticked),
   observed account in `notes/observed/presentation/external-cameras.md`, key names in
   `notes/content/rules/commands.md`): starts 3 m over the fore deck (5 m ahead of the
   reference point) looking along the heading, and keeps its place in the water when the boat
-  drives on. Up/Down (numpad 8/2) move along the view direction (*our choice*) with a ramp
+  drives on; F12 again flies it back to that start above the player's boat. Up/Down (numpad 8/2) move along the view direction (*our choice*) with a ramp
   that accelerates with the hold time (`FREE_ACCEL` 156 m/s2, distance 78 t^2: 3 / 28 /
   38 m after 0.2 / 0.6 / 0.7 s; top 150 m/s), Left/Right (numpad 4/6) turn at 55 deg/s,
   Home/End (numpad 7/1) move the height smoothly at the original's average rate, 1.5 m per

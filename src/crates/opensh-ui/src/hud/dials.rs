@@ -348,6 +348,18 @@ impl Hud {
         }
     }
 
+    /// A press on a boat dial (a command, no `CmdOnDrag`: heading, rudder, depth, ...)
+    /// sends its order at once; a later drag only moves the ordered needle and the last
+    /// value goes out on release.
+    pub(super) fn press_send(&mut self) {
+        let Some(mut drag) = self.drag else { return };
+        if self.dials[drag.dial].def.acts_on_press() && drag.sent.is_none() {
+            drag.sent = Some(drag.value);
+            self.drag = Some(drag);
+            self.dial_command(drag.dial, drag.value);
+        }
+    }
+
     pub(super) fn dial_command(&mut self, dial: usize, v: f32) {
         let d = &self.dials[dial];
         let pattern = match d.kind {

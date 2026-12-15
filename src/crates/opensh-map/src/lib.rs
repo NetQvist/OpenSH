@@ -65,7 +65,7 @@ opensh_save::persist_struct!(crate::course::PlottedCourse {
     next,
     following,
     plotting,
-});
+} [skip: selected, start_selected]);
 
 use std::time::Instant;
 
@@ -269,6 +269,10 @@ pub struct MapState {
     /// The attack map's tinted paper for the screen size it was made for.
     attack_paper: Option<opensh_render::RgbaImage>,
     drag_waypoint: Option<usize>,
+    /// Ctrl is held (set by the window before a click: Ctrl+click inserts a waypoint).
+    ctrl: bool,
+    /// The press in progress is on the boat's mark (selects it; lays no waypoint).
+    boat_press: bool,
     frame: MapFrame,
     chart: Chart,
     messages: Messages,

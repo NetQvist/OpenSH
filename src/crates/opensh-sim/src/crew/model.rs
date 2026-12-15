@@ -207,7 +207,7 @@ impl Crew {
             .count() as u32
     }
 
-    fn put(&mut self, member: u16, c: Compartment) {
+    pub(super) fn put(&mut self, member: u16, c: Compartment) {
         if let Some(m) = self.members.get_mut(usize::from(member)) {
             m.compartment = Some(c);
         }
@@ -217,10 +217,24 @@ impl Crew {
     /// The best healthy man in a source compartment for `to`: qualified first, then the
     /// larger effect, the lower fatigue, the lower index.
     fn best_for(&self, to: Compartment, from: impl Fn(Compartment) -> bool) -> Option<u16> {
+        self.best_man(to, from, false)
+    }
+
+    /// As [`Self::best_for`]; `keep_leader` leaves the bridge officer where he is.
+    pub(super) fn best_man(
+        &self,
+        to: Compartment,
+        from: impl Fn(Compartment) -> bool,
+        keep_leader: bool,
+    ) -> Option<u16> {
         self.members
             .iter()
             .enumerate()
-            .filter(|(_, m)| m.health == Health::Healthy && m.compartment.is_some_and(&from))
+            .filter(|(_, m)| {
+                m.health == Health::Healthy
+                    && m.compartment.is_some_and(&from)
+                    && !(keep_leader && super::arrange::is_leader(m))
+            })
             .map(|(i, m)| (i, m.has(to.qualification()), self.effect(m, to), m.fatigue))
             .max_by(|a, b| {
                 a.1.cmp(&b.1)
@@ -502,6 +516,10 @@ impl Crew {
                     }
                 }
                 self.recompute();
+                Ok(())
+            }
+            CrewCommand::Arrange(a) => {
+                self.arrange(a, env);
                 Ok(())
             }
             // Handled by `crew::apply_command` (damage control); nothing to do on the crew.

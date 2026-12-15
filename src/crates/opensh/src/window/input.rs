@@ -677,6 +677,7 @@ impl Game {
                     .input
                     .last_cursor
                     .map_or(glam::DVec2::ZERO, |p| glam::DVec2::new(p.x, p.y));
+                self.map.set_ctrl(self.input.ctrl);
                 let out = match state {
                     ElementState::Pressed => self.map.mouse_down(button, at),
                     ElementState::Released => self.map.mouse_up(button, at),

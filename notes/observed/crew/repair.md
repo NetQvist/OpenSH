@@ -21,6 +21,18 @@ Interpretations are marked "(our note)".
 - Dragging a crewman into the team's empty slots, or clicking the small outline, changed
   nothing visible: the team could not be filled or moved, so its effect was not seen.
 
+### The damage page's detail (the observer, 2026-12-15)
+Status: Likely (the observer's account).
+- The team box shows the men only: no progress bar, no clock. Selecting a compartment fills
+  the description area below with three columns headed "Comp. and Subsystems", "Status" and
+  "hh/mm": the compartment and each damaged part, its state and the time left to repair it
+  in hours and minutes. A "Flooding Recovery" line with a pump-out time appears while the
+  room takes water. "Critical" and "Destroyed" print in red, the rest in the normal colour.
+  The time shows only when there is a crew to do the work.
+- No change to a part's picture on hover known (a highlight or a colour by damage).
+- The "Realistic repair time" realism option lengthens repairs. The packs' own repair
+  option multiplies the shown time by about 60 (minutes in stock become hours).
+
 ## Getting damage
 Observed by an agent playing the original stock game (2026-12-12), same set-up (confidence:
 Confirmed for what the screen showed; the times are game-clock minutes after the merchant

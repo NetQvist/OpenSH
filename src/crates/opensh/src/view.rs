@@ -532,10 +532,9 @@ impl View {
     /// Switches to the free camera (F12): above the player's boat, looking forward
     /// along it past the bow (the original's first frame); without a boat, where the
     /// current camera is ([`View::enter_free_here`]). It then keeps its place in the water.
+    /// F12 again while free flies the camera back to that start above the player's boat
+    /// (the observer's request).
     pub fn enter_free(&mut self, poses: &[UnitPose], player: Option<UnitId>) {
-        if self.mode == ViewMode::Free {
-            return;
-        }
         let Some(boat) = player.and_then(|p| pose_of(poses, p)) else {
             self.enter_free_here(poses, player);
             return;
@@ -1304,6 +1303,22 @@ mod tests {
             .length()
                 < 1e-3
         );
+    }
+
+    #[test]
+    fn f12_again_brings_the_free_camera_back_above_the_boat() {
+        let (mut view, b) = free_at_start(0.0);
+        let start = (view.free_eye, view.free_yaw);
+        view.free_eye += DVec3::new(800.0, 20.0, 300.0);
+        view.free_yaw += 1.0;
+        let moved = UnitPose {
+            position: b.position + DVec3::new(0.0, 0.0, -500.0),
+            ..b
+        };
+        view.enter_free(&[moved], Some(UnitId(0)));
+        assert_eq!(view.mode, ViewMode::Free);
+        assert!((view.free_eye - (start.0 + DVec3::new(0.0, 0.0, -500.0))).length() < 1e-9);
+        assert!((view.free_yaw - start.1).abs() < 1e-12);
     }
 
     #[test]

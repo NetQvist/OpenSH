@@ -140,8 +140,8 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
 - **Plotted course** (as observed): thin black legs from the boat; at each waypoint a small
   flag, the distance along the course beside it (`204KM`) and over that the time still to
   go at the present speed (`hh:mm`, `N/A` below 0.05 m/s, string 2046); passed legs
-  dimmed. New waypoints go after the end of the course, even a click on the boat
-  (observed); the labels count down while sailing (distance along what is left, time at
+  dimmed. New waypoints go after the end of the course; a click on the boat lays none (it
+  selects her start, below); the labels count down while sailing (distance along what is left, time at
   the present speed: observed pairs fit one steady speed). While plotting, the newest
   waypoint's flag and text are red and a translucent compass card lies round it (about 45
   px radius, the eight points turned about: S up, SE top left, each label turned along the
@@ -150,6 +150,18 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   point, a ring of small dots, a larger dot between points). A waypoint's flag is a 12 px staff with a
   hollow outlined pennant (observed). With the course tool a press on a waypoint drags it (*ours*); with no tool a
   drag pans, waypoints and all (observed).
+- **Editing the course** (`PlottedCourse::selected`, the observer's account): pressing a
+  waypoint with the course tool in hand selects it (its flag and text turn red; the drag
+  moves it live). Del removes the selected waypoint (`delete_key`); Shift+Del, with the course tool in hand,
+  clears the whole route. The boat's own starting point is not a waypoint (the course starts
+  at the boat): a click on the boat selects her mark like any waypoint (a red ring; it lays
+  no point and closes nothing), with it selected a plain click starts a fresh course and
+  Ctrl+click puts the new point first; neither Del nor Shift+Del can delete it. With a waypoint selected a plain click discards every
+  point after it and lays the new one after it; Ctrl+click (`MapState::set_ctrl`, set by the
+  window before each mouse button) inserts the new point after it and keeps the rest; the new
+  point is then the selected one. With nothing selected clicks append. Taking another tool
+  deselects. The data's help page lists "Del", "Shift+Del" and "Ctrl+Left Click" (insert
+  waypoint) under the map tools; the command tables have no command for them.
 - **Marks**: a small black X with a red `Mark <n>` (string 2254), no time.
 
 **Navigator** (`opensh-map/src/course.rs`; our model, the manual only describes plotting and
@@ -168,9 +180,13 @@ course, sir!", or "No course plotted, sir!"). Wording: string table ids 4712, 47
 `notes/observed/ui/stations.md`): the chart paper (`StrTactMap.tga`, its faint texture and
 printed header) over the whole page under the deep sea's tint (`DEEP_TINT`: plain teal),
 centred on the boat (a pan offset is kept), no grid; the own boat a dark grey cigar to scale
-(at least 10 px) at the end of its own thin green track; each running torpedo a short olive
-dash along its course (the data's `Units/Torp.tga`, 2 × 15 layout px), with no track behind
-it; contacts as symbols. The zoom is in metres per layout pixel of the page (`Maps.cfg`
+(at least 10 px), with no track behind it; while no target is locked the torpedo's course as a
+thin green line from the boat out along the set gyro angle (gyro turn, then the run to the end
+of the torpedo speed setting's range as the attack plot's path runs it; a salvo draws one line
+per tube, fanned by the spread angle) with the torpedo's run time (`mm:ss`, path length over
+the setting's speed) at its end; with a target locked the solution's lines take its place
+(`overlays.rs` `course_lines`); each running torpedo a short olive dash along its course (the
+data's `Units/Torp.tga`, 2 × 15 layout px), with no track behind it; contacts as symbols. The zoom is in metres per layout pixel of the page (`Maps.cfg`
 `[Map1]`: starts at `InitialZoom` 2, Tab steps through `ZoomLevels` 1-2-5-10-20, the wheel
 zooms freely, `MapState::attack_zoom`); the page's `Scale` bar is one map unit long
 (`PixPerUnit` 50 layout px) with its metres centred over it (`MapState::attack_scale_bar`,
@@ -230,7 +246,7 @@ and a protractor; OAE's navigation-map tools are pictures on its chart table.
 | Speed (timed) | Ctrl+T | target now, target later | speed and course from the two fixes and the game time between them; a running timer while waiting |
 | Erase | Ctrl+E | one | removes the nearest waypoint or drawing within 8 px |
 
-Ctrl+Z removes the last waypoint (Course tool) or drawing, Ctrl+X clears the drawings and
+Ctrl+Z removes the last waypoint (Course tool) or drawing, Del / Shift+Del and Ctrl+click edit the course (above), Ctrl+X clears the drawings and
 finished torpedo tracks, Ctrl+C centres on the boat. **To TDC** (button, Ctrl+S) sends the
 newest measurement: a line starting at the boat as `TdcCommand::Bearing` + `Range`, an AOB
 as `AngleOnBow`, a timed speed as `TargetSpeed` plus its course as the AOB at the TDC's

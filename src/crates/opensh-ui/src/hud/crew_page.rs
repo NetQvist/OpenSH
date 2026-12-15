@@ -149,6 +149,7 @@ impl Hud {
     pub(super) fn crew_title_hover(&mut self, ui: &Ui, x: f32, y: f32) -> Option<ItemId> {
         let (k, id) = self.crew_title_at(ui, x, y)?;
         self.page_state.crew_info = Some(k);
+        self.page_state.damage_sel = None;
         Some(id)
     }
 
@@ -171,6 +172,34 @@ impl Hud {
             }
         } else {
             self.crew_title_click = Some((k, self.clock));
+        }
+        true
+    }
+
+    /// A press on one of the crew page's six squares: an enabled one sends
+    /// [`PageCommand::ArrangeCrew`]; a disabled one does nothing (and gives no message).
+    pub(super) fn crew_preset_press(&mut self, ui: &Ui, x: f32, y: f32) -> bool {
+        let Some(page) = self.crew_page() else {
+            return false;
+        };
+        let surfaced = !self.model.unavailable.contains(&Station::Bridge);
+        let hit = self
+            .placed
+            .iter()
+            .rev()
+            .filter(|p| p.rect.contains(x, y))
+            .find_map(|p| {
+                let id = ui.tree.layout.items[p.node].id;
+                page.presets()
+                    .iter()
+                    .find(|(i, _)| *i == id)
+                    .map(|&(_, t)| t)
+            });
+        let Some(tip) = hit else {
+            return false;
+        };
+        if pages::Crew::preset_enabled(tip, surfaced) {
+            self.page_commands.push(PageCommand::ArrangeCrew(tip));
         }
         true
     }

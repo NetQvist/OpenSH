@@ -66,6 +66,11 @@ Academy is played.
   publisher. Small, dim, around x ~0.12-0.33, y ~0.68-0.79. Only this one line is visible in the
   capture (the list may scroll; not seen).
 - Back button visible; the banner is empty apart from a faint scribble at the far right.
+- The observer (2026-12-15; Likely): the list scrolls by itself, slowly, a line taking about
+  half a second to drift up; lines fade in at the bottom and out at the top; no scrolling
+  or speed-up by the player; after the last line it starts again from the top and loops
+  until the back arrow. A full pass is probably a minute or two (the line count is not
+  known: `credits.crd` is not readable; the file is the same in the three sets).
 
 ## Options, `19-22-37`
 Top bar: profile text (cut off by the title) and orange "OPTIONS". Left panel, from top:
@@ -259,7 +264,6 @@ The exact transitions between consecutive screens (which click led where) are no
 ## Open questions
 - How are the Profiles screen and the Career flow reached from the Main Menu (top-bar name click?).
 - Is the main-menu ticker a fixed quote or a rotating list? Full text not captured.
-- Does the Credits list scroll?
 - What does "Synchronized" in Video settings do (our note: vertical sync)?
 - Are Options values applied only on "Apply changes"? Not tested.
 - Does "SAVED MISSIONS" list the saves described in the manual's save/load section?

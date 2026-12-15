@@ -52,6 +52,16 @@
   `tools/local/portraits/`).
 - Tube lamps: the lamp sheet's cells are grey (slot 0), red (1) and green (2): loaded
   green, reloading red, nothing to load grey; the "sel" twin is the selected tube's ring.
+- Stealth meter: the level is taken again every 0.5 s of HUD time (`STEALTH_PERIOD`, the
+  observer's account), not every frame; the layout's five tinted entries show one at a time.
+- Time compression readout: the factor as a whole number (`X times val green` / `X times val
+  red`, the layout's colour pair): the green item while the factor can still go up, the red
+  one (the observer's orange) at the highest allowed (`HudModel::compression_at_max`, set by
+  the window from the data set's limit). Paused shows the factor as it is (*ours*; the
+  original's is unknown). The P button (`Pause`, `MnID` 0x3F010009) is bound to `TogglePause`,
+  the Backspace order. `compression_limited` is carried but picks nothing.
+- The chief engineer's second slot shows "Dive modes" surfaced and "Maneuvers" submerged
+  (`documentation/ui/officer-orders.md`, "The or slots").
 - Instrument pairs: telegraph/speed, compass/rudder, fine/coarse depth switch with the
   original's toggle buttons inside the HUD (state kept by `Hud`).
 

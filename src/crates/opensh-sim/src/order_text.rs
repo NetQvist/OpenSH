@@ -13,7 +13,7 @@
 use std::str::SplitAsciiWhitespace;
 
 use crate::command::{Command, EngineOrder, Order, RadioReport};
-use crate::crew::{Compartment, CrewCommand};
+use crate::crew::{Arrangement, Compartment, CrewCommand};
 use crate::debug::DebugCommand;
 use crate::fittings::Fitting;
 use crate::guns::{AimPoint, AirPriority, AmmoKind, FireMode, GunCommand, GunLay, GunStation};
@@ -260,7 +260,19 @@ words!(enum CrewCommand {
     MoveMember { member, to },
     BuryDead,
     Repair(c),
+    Arrange(a),
 });
+
+words!(
+    enum Arrangement {
+        DamageControl,
+        SubmergedAttack,
+        SubmergedCruise,
+        SurfaceAttack,
+        SurfaceCruise,
+        SurfaceAntiAir,
+    }
+);
 
 words!(
     enum Compartment {

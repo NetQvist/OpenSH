@@ -102,6 +102,9 @@ impl MapState {
             };
         }
         match code {
+            // The data's help: "Del: Delete Object", "Shift+Del: Delete all objects for
+            // selected tool". On the navigation map they act on the plotted course.
+            KeyCode::Delete if screen == MapScreen::Navigation => Some(self.delete_key(shift)),
             KeyCode::Tab => {
                 self.zoom_step(shift);
                 Some(MapOutput::default())
@@ -109,6 +112,26 @@ impl MapState {
             KeyCode::Escape => Some(self.back()),
             _ => None,
         }
+    }
+
+    /// Del removes the selected waypoint; Shift+Del clears the route (the boat's own start
+    /// stays: it is not a waypoint) while the plot tool is in hand.
+    fn delete_key(&mut self, shift: bool) -> MapOutput {
+        if shift {
+            if self.tools.tool == Tool::Course {
+                self.course.clear();
+                self.tools.cancel();
+            }
+        } else {
+            self.course.delete_selected();
+        }
+        MapOutput::default()
+    }
+
+    /// Whether Ctrl is held; the window sets it before the mouse buttons (Ctrl+click inserts
+    /// a waypoint after the selected one).
+    pub fn set_ctrl(&mut self, ctrl: bool) {
+        self.ctrl = ctrl;
     }
 
     /// Esc / right button: cancel the drawing in progress, else put the tool down (ending
@@ -280,6 +303,16 @@ impl MapState {
                     let cam = self.camera(screen);
                     let at = cam.to_plane(pos, self.size);
                     self.drag_waypoint = self.course.nearest(at, PICK_PX * cam.mpp);
+                    if let Some(i) = self.drag_waypoint {
+                        self.course.select(i);
+                    } else if let Some(own) = self.own
+                        && (own.pos - at).length() <= PICK_PX * cam.mpp
+                    {
+                        // A click on the boat selects her own mark, as any waypoint; it
+                        // lays no point.
+                        self.course.select_start();
+                        self.boat_press = true;
+                    }
                 }
                 self.press = Some(Press {
                     start: pos,
@@ -310,7 +343,7 @@ impl MapState {
         let (Some(press), Some(screen)) = (self.press.take(), self.screen) else {
             return MapOutput::default();
         };
-        if self.drag_waypoint.take().is_some() {
+        if self.drag_waypoint.take().is_some() || std::mem::take(&mut self.boat_press) {
             return MapOutput::default();
         }
         let cam = self.camera(screen);
@@ -355,7 +388,7 @@ impl MapState {
                 MapOutput::default()
             }
             ToolAction::Waypoint(w) => {
-                self.course.add(w);
+                self.course.add_after_selected(w, self.ctrl);
                 MapOutput::default()
             }
             ToolAction::Erase(at) => {

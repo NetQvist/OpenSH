@@ -89,7 +89,7 @@ impl MapState {
         if screen == MapScreen::Attack && self.attack_aids {
             self.draw_rings(&mut c, &p);
         }
-        self.draw_tracks(&mut c, &p, screen);
+        self.draw_tracks(&mut c, &p, screen, snap);
         self.draw_sites(&mut c, &p);
         if screen == MapScreen::Navigation {
             self.draw_course(&mut c, &p);

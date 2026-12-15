@@ -12,6 +12,7 @@
 //! - [`data`]: rules, boat layout and roster loading.
 //! - [`model`]: effect sums, fatigue, moves.
 
+mod arrange;
 pub mod data;
 pub mod model;
 pub mod posts;
@@ -24,6 +25,7 @@ use crate::event::SimEvent;
 use crate::physics::SubmarineParams;
 use crate::state::{ClassParams, SimState, UnitClass, UnitId};
 
+pub use arrange::Arrangement;
 pub use posts::Post;
 
 pub use data::{
@@ -431,6 +433,9 @@ pub enum CrewCommand {
     /// boat silhouette, manual p. 24); `None` lets it go where it is needed most
     /// (`damage::repair::assign`).
     Repair(Option<Compartment>),
+    /// One of the crew page's six squares: the whole crew moves into the rooms the
+    /// situation needs ([`Arrangement`]); one of the other state does nothing, silently.
+    Arrange(Arrangement),
 }
 
 /// Why a crew order was refused (the game's messages).

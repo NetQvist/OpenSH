@@ -282,9 +282,20 @@ pub const TEXT_BOTTOM: u32 = 0x8;
 pub const TEXT_TICKER: u32 = 0x20;
 /// Ticker speed in canvas pixels per second (ours; the observed ticker moves slowly).
 pub const TICKER_SPEED: f32 = 60.0;
-/// Speed of an animated scroll's text (`1043`, the credits page's `Scroll`) in canvas
-/// pixels per second (ours: the data gives none and the scroll was not observed moving).
-pub const ANIM_SCROLL_SPEED: f32 = 24.0;
+/// Seconds an animated scroll's text (`1043`, the credits page's `Scroll`) takes to rise
+/// one line (the observer: about half a second per line); the speed follows the font's
+/// line height.
+pub const ANIM_SCROLL_LINE_SECONDS: f32 = 0.5;
+
+/// Opacity (0..1) of a scrolling line whose centre is at `y`, in the box from `top` to
+/// `bottom`: a ramp one `line` high up from nothing at the bottom edge and down to nothing
+/// at the top edge (lines fade in at the bottom and out at the top).
+pub fn scroll_fade(y: f32, top: f32, bottom: f32, line: f32) -> f32 {
+    if line <= 0.0 {
+        return 1.0;
+    }
+    (((bottom - y) / line).min((y - top) / line)).clamp(0.0, 1.0)
+}
 /// The largest one-colour swatch texture (texels a side): every interface texture this
 /// small in the three data sets is a plain panel colour (`bkgr`, `bb00`, `bgr00`, GWX
 /// `bg-d`), drawn over the whole item (`draw_bitmap`).
@@ -1146,13 +1157,31 @@ impl Ui {
                             wrap_lines(font, &text, rect.w / scale.max(1e-3), true).len() as f32
                                 * font.line_height
                         });
-                    let period = (rect.h / scale.max(1e-3) + lines) / ANIM_SCROLL_SPEED;
+                    let line = self
+                        .fonts
+                        .load(&self.vfs, &self.tree.layout, &mut self.textures, f)
+                        .map_or(0.0, |font| font.line_height);
+                    let speed = line / ANIM_SCROLL_LINE_SECONDS;
+                    let period = (rect.h / scale.max(1e-3) + lines) / speed.max(1e-3);
                     let t = state.ticker_time().rem_euclid(period.max(1e-3));
-                    let top = rect.bottom() - t * ANIM_SCROLL_SPEED * scale;
+                    let top = rect.bottom() - t * speed * scale;
                     style.flags |= TEXT_WRAP;
                     style.clip = Some(rect);
                     let rolled = Rect::new(rect.x, top, rect.w, lines * scale);
+                    let first = out.len();
                     self.draw_text(f, &text, rolled, &style, out);
+                    // Fade at both edges of the box, over one line height.
+                    for c in &mut out[first..] {
+                        if let DrawCmd::Image { dst, tint, .. } = c {
+                            let a = scroll_fade(
+                                dst.y + dst.h * 0.5,
+                                rect.y,
+                                rect.bottom(),
+                                line * scale,
+                            );
+                            tint[3] = (f32::from(tint[3]) * a).round() as u8;
+                        }
+                    }
                     return;
                 } else if flags & TEXT_WRAP != 0 || kind == ItemKind::ScrollText {
                     style.flags |= TEXT_WRAP;
@@ -1290,6 +1319,16 @@ impl Ui {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scroll_lines_fade_at_both_edges() {
+        use super::scroll_fade;
+        assert_eq!(scroll_fade(100.0, 0.0, 200.0, 20.0), 1.0);
+        assert_eq!(scroll_fade(200.0, 0.0, 200.0, 20.0), 0.0);
+        assert_eq!(scroll_fade(0.0, 0.0, 200.0, 20.0), 0.0);
+        assert_eq!(scroll_fade(190.0, 0.0, 200.0, 20.0), 0.5);
+        assert_eq!(scroll_fade(10.0, 0.0, 200.0, 20.0), 0.5);
+        assert_eq!(scroll_fade(300.0, 0.0, 200.0, 20.0), 0.0);
+    }
     use super::*;
     use opensh_formats::off::{Font, Glyph};
 

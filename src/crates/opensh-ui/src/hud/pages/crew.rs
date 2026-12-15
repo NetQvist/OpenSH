@@ -270,14 +270,6 @@ pub(crate) struct Crew {
     presets: Vec<(ItemId, u32)>,
 }
 
-/// The squares' tooltip strings of the submerged arrangements (424 Submerged Attack, 425
-/// Submerged Cruise Mode) and the surfaced ones (426..428): on the eight stock boats'
-/// crew screens, surfaced, the two submerged squares show their disabled look and the
-/// others their normal look (the observer, 2026-12-15). *Our reading*: an arrangement of
-/// the other state is disabled, the surfaced ones too while dived (not observed).
-const PRESETS_SUBMERGED: [u32; 2] = [424, 425];
-const PRESETS_SURFACED: [u32; 3] = [426, 427, 428];
-
 /// The hull-integrity ring's colour (GWX's later edition, mod-pack documentation): grey
 /// from 90 %, yellow from 60 %, red below. The shades are our choice.
 pub fn hull_ring_colour(integrity: f32) -> [u8; 4] {
@@ -573,6 +565,19 @@ impl Crew {
         &self.presets
     }
 
+    /// Whether the square with tooltip string `tip` (423..428) is enabled: on the eight
+    /// stock boats' crew screens, surfaced, the two submerged squares (424, 425) show their
+    /// disabled look and the others their normal look (the observer, 2026-12-15); dived the
+    /// three surfaced ones (426..428) are disabled (not observed); Damage Control always
+    /// works. The same rule as `opensh_sim::crew::Arrangement::available`.
+    pub fn preset_enabled(tip: u32, surfaced: bool) -> bool {
+        match tip {
+            424 | 425 => !surfaced,
+            426..=428 => surfaced,
+            _ => true,
+        }
+    }
+
     /// The items of the fitted tower's and guns' pictures.
     pub fn tower_items(&self) -> &[ItemId] {
         &self.tower_items
@@ -597,6 +602,12 @@ impl Crew {
     /// The description panel's text item.
     pub fn description(&self) -> Option<ItemId> {
         self.description.map(|d| d.0)
+    }
+
+    /// The description panel's text item with its rect (canvas), which the damage page
+    /// fills with a location's parts.
+    pub fn description_place(&self) -> Option<(ItemId, Rect)> {
+        self.description
     }
 
     /// The model compartment whose title is item `item`.
@@ -786,17 +797,12 @@ impl Crew {
 
     /// The six squares at sea: the arrangements of the other state (surfaced or dived)
     /// disabled, the rest in their normal or, under the pointer, hover look (the layout's
-    /// material slot by [`crate::state::ButtonLook`]). Clicking them does nothing yet: what
-    /// they arrange is neither in the data nor observed.
+    /// material slot by [`crate::state::ButtonLook`]). A click on an enabled one rearranges
+    /// the crew ([`Hud::crew_preset_press`](crate::hud::Hud)).
     fn show_presets(&self, state: &mut UiState, surfaced: bool) {
-        let off: &[u32] = if surfaced {
-            &PRESETS_SUBMERGED
-        } else {
-            &PRESETS_SURFACED
-        };
         for &(id, tip) in &self.presets {
             state.set_visible(id, true);
-            state.set_enabled(id, !off.contains(&tip));
+            state.set_enabled(id, Self::preset_enabled(tip, surfaced));
             state.set_value(id, state.button_look(id).slots()[0]);
         }
     }

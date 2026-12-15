@@ -291,16 +291,35 @@ the boat's designation and type (a Type IIA) on the crew screen, starting at a h
 list `T I (G7a)` indicates a plain starting loadout. Nothing marks OAE/GWX content (our note:
 looks like stock).
 
+## Attack map marks, T/S and the red button (the observer, 2026-12-15)
+Status: Likely (the observer's account).
+- The green line is the torpedo's course, not the boat's track: from the boat along the set
+  gyro angle, swinging as the solution changes; in salvo mode the end points fan out. The
+  `00:30` is the torpedo's running time to the line's end (minutes:seconds), shown only with
+  no target locked (with a target locked, the intercept lines instead). The olive marks are
+  the boat's torpedoes in the water, each pointing the way it runs.
+- With a target locked (the observer, 2026-12-15): the torpedo's whole path is drawn (out
+  of the tube, a short arc onto the gyro course, straight on to where it meets the target,
+  that leg laid off from the range on the target, not the torpedo's full run); a line along
+  the target's course runs past the meeting point so the two tracks cross; the `00:30`
+  clock goes. In salvo (S, more than one tube) the fan of tube end points shows instead,
+  lock or no lock. No setting turns these lines on or off: they show whenever the selected
+  tube has a locked target and the tubes on that side can bear. Not sure: whether a lock
+  under the manual-targeting realism option ties the target to the tube the same way (if
+  not, the clock and no meeting lines despite the lock); to check in a run.
+- T/S is single shot against salvo (texts 2750 `T;torpedo`, 2751 `S;salvo`; the switch is
+  `[Dial7]` `Name=Salvo_mode`, `RealVal=0,1`, in `data/Menu/cfg/Dials.cfg`). At S the tube
+  dial's caption becomes TUBES SELECTION and picks the tubes that fire together; the spread
+  dial fans them out. Torpedo speed is the separate S/M/F switch.
+- The small dark-red button by the gyro angle: not placed. On the TDC page a small square
+  plate at the right end of the gyro label does nothing when clicked and may be it.
+
 ## Open questions
 - Tool buttons of the navigation map and attack map (hidden strips): names, icons, order.
 - The other three help overlay pages.
 - Which button swaps the compass/rudder, telegraph/knotmeter, fine/gross depth meters.
-- The meaning of the `00:30` marker and the olive mark on the attack map; whether the green line is
-  the boat's projected track.
-- Which controls the T/S switch next to the tube selector is; what the small dark-red button near
-  the gyro angle is.
+- The small dark-red button near the gyro angle (above: perhaps the plate that does nothing).
 - Colour/threshold semantics of the compartment efficiency bars and the badge icons.
-- What the top-left "damage control team" panel does when populated.
 - Hydrophone/radar/radio message/captain's log screens: not shown (only the hydrophone dial in 3D).
 
 ## Station keys in a mission started submerged (2026-12-12)

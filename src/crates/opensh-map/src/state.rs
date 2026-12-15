@@ -64,6 +64,8 @@ impl MapState {
             paper: None,
             attack_paper: None,
             drag_waypoint: None,
+            ctrl: false,
+            boat_press: false,
             attack_zoom,
             attack_aids: false,
             attack_offset: DVec2::ZERO,
@@ -189,6 +191,7 @@ impl MapState {
     /// Takes the tool `tool` in hand; laying a course ends when another tool is taken.
     pub(super) fn select_tool(&mut self, tool: Tool) -> MapOutput {
         let out = if tool != Tool::Course {
+            self.course.deselect();
             self.finish_plot()
         } else {
             MapOutput::default()

@@ -217,12 +217,53 @@ layout's `Group shortcuts` `HorizSlide=-30` (a 30 px push to the left leaves the
 sliver); hovering it slides it in, as observed. Data findings: `notes/formats/menu-ini/README.md`
 ("Slide-out panels").
 
+## The observer's description of the strip (2026-12-15)
+Status: Likely (the observer's account; the stealth meter corrected the same day).
+- Stealth meter: one silhouette that changes colour, as in the shots above (the observer's
+  first "five stacked lights" was a misreading of the entry names). In stock's page layout
+  the five entries share one position (`Pos=7,-3,128,19`) and one picture
+  (`data/menu/gui/layout/dialsfdb.tga`) and differ only in tint, from `Color=0x96FA1464`
+  (green) for `1000 min - lowest` through `0xC8DC1464`, yellow and orange, to red for
+  `3 min - highest`; one shows at a time, updated about twice a second. It goes towards red
+  as enemies close in and learn better where the boat is; with nobody near it stays green.
+  The "No noise meter" realism option hides it. OAE uses the place for a weather picture
+  (`Fog_None`, `Fog_Light`, `Fog_Medium`, `Fog_Medium_High_Winds`, `Fog_Heavy`, tooltip
+  "Visibility Report."); GWX puts text readouts there.
+- Silent-running badge on the left of that bar, lit while rigged for silent running.
+- Each dial has two needles: solid for the boat's present value, pale for the ordered one.
+  Readouts: knots, rudder degrees with Port/Stb, metres, local time. Time compression shows
+  green at 1× and red when sped up.
+- Two depth dials swapped by the small button: `[Dial23]` the shallow one (`RealVal=0,25`,
+  for periscope work), `[Dial24]` the deep one (`RealVal=0,260`).
+- Surfaced against submerged: the Chief Engineer's second icon switches between "Dive
+  modes" and "Maneuvers"; the snorkel orders only make sense at the right depth; nothing
+  greys out by itself. Three invisible buttons labelled "None" under the helmsman's orders
+  do nothing (leftovers).
+
+## The help page (F1) (the observer, 2026-12-15)
+Status: Likely; keys behind the page not tested.
+- It always opens on the first section (Navigation), whatever the station, and does not
+  remember the last one. A column of section buttons beside a large text panel; a button
+  swaps the text. F1 again or Close shuts it.
+- Sections start with a `#` line in `data/Menu/en_help.txt`; at most eight are shown:
+  stock 4 (all), OAE 8 (all), GWX 9 (the first 8; the ninth never appears). The number on
+  the first line sets the column width: 120 stock, 210 OAE, 250 GWX.
+- The game does not pause behind it; the boat keeps going, and the speed, time-compression
+  and station keys probably keep working (the page itself takes no keys).
+
+## Time panel and stations strip (the observer, 2026-12-15)
+Status: Likely (the observer's account).
+- The small readout is the time-compression factor as a whole number after a small "x"
+  (1, 8, 32 ...): green while it can still go up, orange once at the top. The P button is
+  the `Pause_game` command (`[Cmd3]` of the commands file, `MnID=0x3F010009`, the button's
+  id; Backspace too): it toggles pause, and the world stops (ships, clock, the boat) and the
+  sound goes quiet; no banner or dimming known. The readout while paused is not seen.
+- The stations strip opens only while the mouse is over it (no click or key) and slides
+  back at once when the pointer leaves, in a fraction of a second. How far it tucks away:
+  `HorizSlide=-30` stock, `-54` OAE, `-24` GWX (the page layout's "Group shortcuts").
+
 ## Open questions
-- What the green silhouette strip really is, and whether it changes colour.
-- What the tiny green readout and the P button in the time panel are.
 - Whether the alternative instruments (above, from the data) look the same in the running
   original.
-- Exact meaning of the `Port` readout and whether it also shows `Starboard`.
 - Whether the HUD re-lays out or just scales at other resolutions.
 - Full set of order icons per officer and their names (only some captions seen).
-- Whether the stations panel expands on hover only or also after a click or key press.

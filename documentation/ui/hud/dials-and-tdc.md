@@ -9,8 +9,10 @@ station's big one alike), the current needle (`CrtVal`) at the answered step, th
 (`NewVal`) at the order; speed (1) in m/s (face in knots); rudder (5) positive = port, the
 second needle at the ordered rudder;
 compass (12) the card turns by −heading, the ordered-course pointer by ordered − heading;
-depth (0) fine 0..25 m and coarse 0..260 m. `CmdOnDrag` dials order while dragging,
-the others on release; clicks set the ordered value at the pointer. `Logarithmic` dials
+depth (0) fine 0..25 m and coarse 0..260 m. `CmdOnDrag` dials order while dragging;
+the others (the boat's throttle, speed, rudder, heading and depth dials: a command, no
+`CmdOnDrag`) order at the press and again on release if a drag moved the value
+(`DialDef::acts_on_press`); clicks set the ordered value at the pointer. `Logarithmic` dials
 (the TDC range, 300–10 000 m) map ln(value) linearly onto the sweep (Likely: the face's
 labels 3–10 hm cover about a third of it; the parameter value 30 is Unknown). TDC page:
 a tube whose torpedo runs a pattern (`AttackModel.pattern_tubes`) shows its `Fat/Lut <n>`
@@ -24,7 +26,8 @@ not bound), flip on a press anywhere on them (`TdcSetting::Salvo` / `Magnetic` /
 the `Autoupdate` check box. The TDC page's target-data dials (bearing, range, AOB, target
 speed) turn and take typed values only with the input switch on manual; on auto they show
 the TDC's tracked data (`HudDials::manual_input`; our reading, `simulation/tdc.md`). Salvo mode shows the
-`Tubes salvo sel` knob instead of `Tubes single sel` (the one beside it: GWX has a second
+`Tubes salvo sel` knob instead of `Tubes single sel` (so the knob's caption, from the layout's
+labels, switches from string 2771 TUBE SELECTION to 2772 TUBES SELECTION) (the one beside it: GWX has a second
 `Tubes single sel` in its FaT/LuT settings); the salvo knob (type 32, positions 1..8) picks
 the boat's `[Salvo]` preset (`TdcSetting::SalvoPreset(n)` → `AttackAction::SalvoPreset`:
 `SalvoTubes(mask)` + `Salvo(true)`) and shows `TdcModel.salvo_preset`; the single knob

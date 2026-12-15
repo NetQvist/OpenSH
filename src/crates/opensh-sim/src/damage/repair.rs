@@ -272,6 +272,9 @@ pub struct LocationView {
     pub estimate: Option<f64>,
     /// Seconds until it is full of water at the current inflow (`None`: not flooding).
     pub flood_time: Option<f64>,
+    /// Seconds the bilge pumps need to empty the water in it at their output now (`None`:
+    /// dry, or the pumps put nothing overboard).
+    pub pump_time: Option<f64>,
     /// The team works here.
     pub team: bool,
 }
@@ -807,6 +810,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
     let leak_time = |leak: f64, p: f64| {
         (p > 0.0).then(|| (leak / LEAK_STOPPED).ln().max(0.0) * LEAK_REPAIR_TIME / p)
     };
+    let pumps = pump_capacity(env.keel, state.damage.system_health(id, BoatSystem::Pumps));
     let locations = locations(row)
         .into_iter()
         .map(|place| {
@@ -863,6 +867,9 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
                 let c = hull_index.unwrap_or(0);
                 (row.capacity[c] - row.flooded[c]).max(0.0) / inflow
             });
+            let pump_time = hull_index.and_then(|c| {
+                (row.flooded[c] > 0.0 && pumps > 0.0).then(|| row.flooded[c] / pumps)
+            });
             LocationView {
                 location: place,
                 hull_index,
@@ -878,6 +885,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
                 repair_time,
                 estimate: repair_time.map(|t| shown_estimate(t, env.estimate_step)),
                 flood_time,
+                pump_time,
                 team: team_here,
             }
         })

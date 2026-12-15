@@ -105,8 +105,8 @@ Constants that observation could confirm, by priority: `open-values.md`.
   a contact report brings only search; the packs' wolfpack rules use numbers of our own. No
   observation of the original's campaign world yet. M; `opensh-campaign`, `opensh-sim`. Blocked.
 - **Navigation map** (`game/maps.md`): the patrol-area marking at a career start, warship and stale contacts, sound bearings and
-  grouping thresholds not observed; moving and deleting waypoints and starting a course at the
-  boat not observed (observation list item 2); the attack map's `Maps.cfg` levels are not
+  grouping thresholds not observed; whether finishing a plot with a point other than the
+  boat selected starts following; the attack map's `Maps.cfg` levels are not
   used. S–M; `opensh-map`, `opensh`. Blocked (the `Maps.cfg` levels are not).
 - **Ship sinking and damage** (`simulation/damage.md` "To measure", `open-values.md` A):
   hits and time to sink per class, the slow sinking of a ship hit once (list, trim, bow or
@@ -117,10 +117,8 @@ Constants that observation could confirm, by priority: `open-values.md`.
   times, escort search and hunting, aircraft patrol and attack. S each once observed;
   `opensh-sim`. Blocked.
 - **HUD and interface unknowns** (`notes/observed/ui/hud.md`, `notes/observed/ui/stations.md`):
-  the green silhouette strip, the P button and small readout in the time panel, the Port
-  readout, how the stations panel expands, the instrument swap buttons, the T/S switch, the
-  other help pages, the course request's confirm step from the compass; the damage page's
-  hover and selected art rows. S each; `opensh-ui`. Blocked.
+  the small dark-red button by the gyro angle; the time readout while paused. S each;
+  `opensh-ui`. Blocked.
 - **Sound** (`audio.md` "Open items", `game/sound.md`): how the original picks music
   situations and whether it shuffles; the voice variants (K/P/S) and what picks them; mix
   levels and attention rules. S–M; `opensh-gamesound`, `opensh-audio`. Blocked.
@@ -175,16 +173,15 @@ Gathered from the blocked items above; answers go to `notes/observed/` and then 
 - Career: the barracks at the other starts, the dockyard's other tabs, the awards mode, the
   personnel files; how a later patrol's grid is picked; how emblem rights are earned and shown.
 - Campaign world: any observation of air traffic, contact reports, resupply and other boats.
-- Navigation map: patrol area; warship and stale contacts;
-  moving/deleting waypoints; the compass course's confirm step.
+- Navigation map: patrol area; warship and stale contacts; whether finishing a plot with a
+  point other than the boat selected starts following.
 - Damage: hits and time to sink per class; a ship's slow sinking; a depth-charge leak timed;
   the same hit on the boat with "Realistic vulnerability" on and off (OpenSH: × 1.5, a
   guess); whether one room's crew repairs two damaged items together or one after the other.
 - Handling and sensors: the `open-values.md` priority A list.
-- HUD: the unexplained strip, buttons and readouts; the help page: which section it opens
-  on, how a run of TABs in a help line is spaced, whether keys work behind it.
-- Credits: whether the list scrolls and how fast; what it lists (the data's `credits.crd`
-  cannot be read).
+- HUD: the dark-red button by the gyro angle (a close crop); the help page: how a run
+  of TABs in a help line is spaced; whether keys work behind it (expected, not tested).
+- Credits: what the list holds (the data's `credits.crd` cannot be read).
 - Sound: music situation choice and order; the voice variants.
 - The moon at night: one observation of 15 January 1941, 22:00 shows a moon from the bridge,
   another at the same time shows none (OpenSH follows the no-moon reading,

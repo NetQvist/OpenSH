@@ -15,7 +15,7 @@ use opensh_formats::ini::{Comments, Ini, Section};
 use opensh_formats::menu::ItemId;
 
 use super::Hot;
-use super::model::{DamageClock, HudModel};
+use super::model::{DamageClock, DamageModel, HudModel};
 use crate::Ui;
 use crate::state::UiState;
 use crate::tree::{NodeIndex, Rect};
@@ -42,6 +42,8 @@ const HAMMER: u32 = 0x0000_0325;
 const HAMMER_SWING: (f32, f64) = (30.0, 0.8);
 /// Location names by crew compartment id (strings 636..646, `Watch Tower` .. `Flak Gun`).
 pub const LOCATION_STRING: u32 = 636;
+/// The name of equipment slot `n`: string `451 + n`.
+const SYSTEM_NAME_STRING: u32 = 451;
 /// "No repair team available".
 pub const NO_TEAM_STRING: u32 = 504;
 
@@ -347,7 +349,17 @@ impl DamagePage {
         }
     }
 
-    pub fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel) {
+    pub fn update(
+        &self,
+        ui: &Ui,
+        state: &mut UiState,
+        model: &HudModel,
+        desc: Option<(ItemId, Rect)>,
+        selected: Option<u8>,
+    ) {
+        if let Some((d, _)) = desc {
+            state.set_text_tab(d, None);
+        }
         let Some(m) = model.damage.as_ref() else {
             for id in self.all_items() {
                 state.set_visible(id, false);
@@ -420,6 +432,14 @@ impl DamagePage {
         }
         if let Some(s) = self.silhouette {
             state.set_value(s, m.boat_type);
+        }
+        // The description area: the selected location and its damaged parts.
+        if let (Some((d, r)), Some(k)) = (desc, selected) {
+            let rows = description_rows(m, k, &|n| ui.menu_string(n));
+            state.set_visible(d, true);
+            state.set_canvas_rect(d, Some(r));
+            state.set_text(d, description_text(&rows));
+            state.set_text_tab(d, Some(r.w * COLUMN_SHARE));
         }
         // The hammer only while the team works somewhere (the original shows none on an
         // undamaged boat nor with the team left to itself: the observer's crew screens,
@@ -519,6 +539,128 @@ impl DamagePage {
     }
 }
 
+/// Menu strings of the description area: the column headers and the state names.
+const HEADER_COMPARTMENT: u32 = 44;
+const HEADER_STATUS: u32 = 42;
+const HEADER_TIME: u32 = 43;
+/// The damage levels of a location, "Normal" (550) .. "Critical" (555).
+const LEVEL_STRING: u32 = 550;
+/// Critical, the last level.
+const CRITICAL: u8 = 5;
+/// The states of a part, "Functional" (556) .. "Destroyed" (559).
+const STATUS_STRING: u32 = 556;
+/// "Destroyed" (also a location's state when it is).
+const DESTROYED_STRING: u32 = 559;
+/// "Flooding Recovery".
+const RECOVERY_STRING: u32 = 720;
+/// The text of a state printed in red (the HUD's red, as the hull ring's low colour).
+const RED: &str = "`C0xD2281EFF`";
+/// Back to the item's own colour.
+const PLAIN: &str = "`C0x0`";
+/// The tab stop of the columns as a share of the panel's width.
+const COLUMN_SHARE: f32 = 0.4;
+
+/// One line of the description area: a location or one of its damaged parts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DescriptionRow {
+    pub name: String,
+    pub status: String,
+    /// Time left to repair (`None`: no crew to do it, or nothing to repair).
+    pub time: Option<String>,
+    /// "Critical" or "Destroyed": printed in red.
+    pub red: bool,
+}
+
+/// The description area's lines for location `k`: the header, the location, each of its
+/// damaged parts and, while it takes water, the flooding recovery line. Texts through
+/// `text` (menu strings).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Description {
+    pub header: [String; 3],
+    pub rows: Vec<DescriptionRow>,
+    /// "Flooding Recovery" and the pump-out time (`None`: no time known).
+    pub recovery: Option<(String, Option<String>)>,
+}
+
+/// Builds [`Description`] of location `k` from the damage model.
+pub fn description_rows(m: &DamageModel, k: u8, text: &dyn Fn(u32) -> String) -> Description {
+    let comp = m.compartments.iter().find(|c| c.id == k);
+    // A crew works only where the boat has a team.
+    let time = |seconds: Option<f32>| {
+        seconds
+            .filter(|_| m.team_available)
+            .map(|t| estimate_text(t, m.estimate_hours))
+    };
+    let mut rows = Vec::new();
+    let (state, destroyed) = comp.map_or((0, false), |c| {
+        let s = match (c.state, c.level) {
+            (0, 1) => 2,
+            (0, 2) => 4,
+            (0, 3) => CRITICAL,
+            (s, _) => s,
+        };
+        (s.min(CRITICAL), c.destroyed)
+    });
+    rows.push(DescriptionRow {
+        name: text(LOCATION_STRING + u32::from(k)),
+        status: text(if destroyed {
+            DESTROYED_STRING
+        } else {
+            LEVEL_STRING + u32::from(state)
+        }),
+        time: if destroyed {
+            None
+        } else {
+            time(comp.and_then(|c| c.repair_time))
+        },
+        red: destroyed || state == CRITICAL,
+    });
+    for s in m.systems.iter().filter(|s| s.location == k && s.status > 0) {
+        let status = u32::from(s.status.min(3));
+        rows.push(DescriptionRow {
+            name: text(SYSTEM_NAME_STRING + u32::from(s.slot)),
+            status: text(STATUS_STRING + status),
+            time: if status == 3 {
+                None
+            } else {
+                time(s.repair_time)
+            },
+            red: status == 3,
+        });
+    }
+    let recovery = comp
+        .filter(|c| c.flooding > 0.005 || c.flood_time.is_some())
+        .map(|c| (text(RECOVERY_STRING), c.pump_time.map(clock_text)));
+    Description {
+        header: [
+            text(HEADER_COMPARTMENT),
+            text(HEADER_STATUS),
+            text(HEADER_TIME),
+        ],
+        rows,
+        recovery,
+    }
+}
+
+/// The description area's text: lines joined by `|`, columns by tabs, red states tagged.
+pub fn description_text(d: &Description) -> String {
+    let mut lines = vec![d.header.join("\t"), String::new()];
+    for r in &d.rows {
+        let status = if r.red {
+            format!("{RED}{}{PLAIN}", r.status)
+        } else {
+            r.status.clone()
+        };
+        let time = r.time.as_deref().unwrap_or("");
+        lines.push(format!("{}\t{status}\t{time}", r.name));
+    }
+    if let Some((label, time)) = &d.recovery {
+        // A space between the tabs keeps them two stops (one run is one stop).
+        lines.push(format!("{label}\t \t{}", time.as_deref().unwrap_or("")));
+    }
+    lines.join("|")
+}
+
 /// Fills a [`DamageModel`]'s compartment levels from damage shares (0..1) with the
 /// page's colour steps (the sim's `DamageLevel::tint`); for games and tests.
 pub fn tint_of(share: f32) -> u8 {
@@ -592,5 +734,106 @@ Crop 0=0,0,0.1,0.1\n\n[CLK_DAM0] ; radio room\nPos=600,600,20,12\n\n\
         assert_eq!(estimate_text(5.0 * 3600.0, true), "05:00");
         assert_eq!(tint_of(0.0), 0);
         assert_eq!(tint_of(0.5), 2);
+    }
+
+    fn strings(n: u32) -> String {
+        format!("s{n}")
+    }
+
+    fn model() -> DamageModel {
+        DamageModel {
+            team_available: true,
+            compartments: vec![crate::hud::model::DamageCompartmentModel {
+                id: 2,
+                level: 2,
+                state: 4,
+                repair_time: Some(7200.0),
+                flooding: 0.3,
+                pump_time: Some(90.0),
+                ..Default::default()
+            }],
+            systems: vec![
+                crate::hud::model::DamageSystemModel {
+                    slot: 5,
+                    status: 3,
+                    location: 2,
+                    repair_time: Some(100.0),
+                    ..Default::default()
+                },
+                crate::hud::model::DamageSystemModel {
+                    slot: 6,
+                    status: 1,
+                    location: 2,
+                    repair_time: Some(100.0),
+                    ..Default::default()
+                },
+                crate::hud::model::DamageSystemModel {
+                    slot: 7,
+                    status: 1,
+                    location: 3,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn description_lists_the_location_and_its_parts() {
+        let d = description_rows(&model(), 2, &strings);
+        assert_eq!(d.header, ["s44", "s42", "s43"]);
+        // The location, then its two parts (not the one of another location).
+        assert_eq!(d.rows.len(), 3);
+        assert_eq!(d.rows[0].name, "s638");
+        assert_eq!(d.rows[0].status, "s554");
+        assert!(!d.rows[0].red);
+        assert_eq!(d.rows[1].name, "s456");
+        assert_eq!(d.rows[2].status, "s557");
+    }
+
+    #[test]
+    fn critical_and_destroyed_are_red_and_untimed_when_destroyed() {
+        let mut m = model();
+        m.compartments[0].state = 5;
+        let d = description_rows(&m, 2, &strings);
+        assert!(d.rows[0].red && d.rows[1].red && !d.rows[2].red);
+        assert_eq!(d.rows[1].status, "s559");
+        assert_eq!(d.rows[1].time, None);
+        assert!(description_text(&d).contains("`C0xD2281EFF`s555`C0x0`"));
+        m.compartments[0].destroyed = true;
+        let d = description_rows(&m, 2, &strings);
+        assert_eq!(d.rows[0].status, "s559");
+        assert_eq!(d.rows[0].time, None);
+    }
+
+    #[test]
+    fn times_only_with_a_crew() {
+        let mut m = model();
+        let d = description_rows(&m, 2, &strings);
+        assert_eq!(d.rows[0].time.as_deref(), Some("2:00:00"));
+        assert!(d.rows[2].time.is_some());
+        m.team_available = false;
+        let d = description_rows(&m, 2, &strings);
+        assert!(d.rows.iter().all(|r| r.time.is_none()));
+        m.team_available = true;
+        m.compartments[0].repair_time = None;
+        assert_eq!(description_rows(&m, 2, &strings).rows[0].time, None);
+    }
+
+    #[test]
+    fn flooding_line_only_while_taking_water() {
+        let mut m = model();
+        let d = description_rows(&m, 2, &strings);
+        assert_eq!(
+            d.recovery,
+            Some(("s720".to_string(), Some("01:30".to_string())))
+        );
+        assert!(description_text(&d).ends_with("s720\t \t01:30"));
+        m.compartments[0].flooding = 0.0;
+        assert_eq!(description_rows(&m, 2, &strings).recovery, None);
+        // A location with no entry is a plain, normal one.
+        let d = description_rows(&m, 4, &strings);
+        assert_eq!(d.rows.len(), 1);
+        assert_eq!(d.rows[0].status, "s550");
     }
 }

@@ -85,6 +85,7 @@ fn model() -> HudModel {
         repair_time: (level > 0).then_some(754.0),
         flood_time: (flooding > 0.0).then_some(1300.0),
         destroyed: false,
+        ..DamageCompartmentModel::default()
     };
     HudModel {
         station: Station::Crew,
@@ -111,12 +112,14 @@ fn model() -> HudModel {
                     status: 2,
                     health: 0.2,
                     fitted: None,
+                    ..DamageSystemModel::default()
                 },
                 DamageSystemModel {
                     slot: 19,
                     status: 1,
                     health: 0.6,
                     fitted: None,
+                    ..DamageSystemModel::default()
                 },
             ],
             team: Some(3),

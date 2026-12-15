@@ -162,8 +162,34 @@ from a corner, moving with the ship; friendly ships are blue. With "No map conta
 ticked (realism 29 → 41 %) no contact symbol is drawn at all, at 15 s to 3 min, though the
 messages report the ship; the boat's ring and course line stay.
 
+## Editing the course and the compass (the observer, 2026-12-15)
+Status: Likely (the observer's account). The observer's first account of the right click
+and of a click on the boat was corrected the same day: the agent's shots above stand.
+- A right click while plotting ends the plot and puts the route into effect ("Following
+  plotted course!"; a stopped boat rings up speed by herself, ahead standard in the agent's
+  run). Outside plotting a right click on the map goes back to the previous view and
+  deletes nothing.
+- A left click on the boat with the plot tool neither adds a waypoint on her nor closes the
+  route: it selects the boat's own mark as the selected point, like any waypoint. The
+  observer's habit: lay the points, click the boat, right-click to finish. Whether the
+  route is followed when the plot is finished with another point selected is not seen.
+- A waypoint is moved by clicking it and dragging; the line follows live. Del removes the
+  selected waypoint; Shift+Del clears the route except the boat's own starting point, which
+  cannot be deleted.
+- With a waypoint selected, a plain click discards every point after it and lays the new
+  one; Ctrl+click inserts the new point and keeps the rest (the help's insert-waypoint line).
+- No confirm step: finishing the plot gives "Following plotted course!", and a stopped boat
+  rings up speed by itself. At the end "Last waypoint reached!" (text 4723); the boat then
+  holds her last course and speed (not checked closely).
+- The heading dial is immediate: a click sends the order to the helm ("New course ...
+  degrees!") and the rudder moves at once; the rudder and depth dials alike. In the data the
+  heading dial is `[Dial22]` of `data/Menu/cfg/Dials.cfg` with `Cmd=Set_course,Crew` and
+  `Dynamic=Yes`; the boat's dials carry no `CmdOnDrag`, the torpedo and TDC dials do. A
+  compass course is a one-off heading apart from the route, which stays on the map until
+  "Return to course".
+
 ## Not seen yet
-- Starting a new course at the boat (after removing the old one), moving or deleting a
-  waypoint; what the Eraser removes.
+- What the Eraser removes; whether finishing the plot with a point other than the boat
+  selected starts following.
 - The patrol area at a career start; a warship contact; a contact not seen for a while;
   marking a contact by hand with the option ticked.

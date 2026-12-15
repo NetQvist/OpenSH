@@ -47,6 +47,12 @@ pub struct DialDef {
 }
 
 impl DialDef {
+    /// A dial with a command and no `CmdOnDrag` (the boat's heading, rudder, depth, ...)
+    /// sends its order on the press; the others send while dragging.
+    pub fn acts_on_press(&self) -> bool {
+        !self.command.is_empty() && !self.drag
+    }
+
     /// The angle range, start to end. A circular dial whose end angle is below its start
     /// turns clockwise through 0 (the throttle's `DialVal=45,-15` spans 300°: the
     /// telegraph face's dividers sit at 45° + 30° k, Likely).
@@ -161,6 +167,12 @@ mod tests {
         assert_eq!(dial.needle, ItemId(0x3B06_0001));
         assert_eq!(dial.new_needle, None);
         assert!(dial.drag);
+        assert!(!dial.acts_on_press(), "CmdOnDrag dials send while dragging");
+        let boat = DialDef {
+            drag: false,
+            ..dial.clone()
+        };
+        assert!(boat.acts_on_press());
         assert!(dial.circular && !dial.relative);
         assert_eq!(dial.angle(0.0), 30.0);
         assert_eq!(dial.angle(12.5), 180.0);

@@ -259,7 +259,7 @@ impl MapState {
         }
     }
 
-    pub(super) fn draw_tracks(&self, c: &mut Canvas, p: &Plot, screen: MapScreen) {
+    pub(super) fn draw_tracks(&self, c: &mut Canvas, p: &Plot, screen: MapScreen, snap: &Snapshot) {
         if screen == MapScreen::Navigation && self.own_track.len() > 1 {
             let pts: Vec<DVec2> = self
                 .own_track
@@ -272,7 +272,7 @@ impl MapState {
             }
         }
         if screen == MapScreen::Attack && !self.attack_aids {
-            self.draw_attack_tracks(c, p);
+            self.draw_attack_tracks(c, p, snap);
             return;
         }
         for t in &self.torpedoes {
@@ -301,18 +301,37 @@ impl MapState {
         }
     }
 
-    /// The attack map as observed: the boat's own track as a thin green line; each running
-    /// torpedo a short olive dash along its course (the map's `Torp.tga` symbol, 2 × 15
-    /// layout pixels), no track behind it.
-    fn draw_attack_tracks(&self, c: &mut Canvas, p: &Plot) {
-        if self.own_track.len() > 1 || (self.own.is_some() && !self.own_track.is_empty()) {
-            let pts: Vec<DVec2> = self
-                .own_track
-                .iter()
-                .chain(self.own.as_ref().map(|o| &o.pos))
-                .map(|q| p.cam.to_screen(*q, p.size))
-                .collect();
-            c.polyline(&pts, 1.0, ATTACK_TRACK);
+    /// The attack map as observed: the torpedo's course as a thin green line from the boat
+    /// out along the set gyro angle (one line per tube of a salvo, fanned by the spread
+    /// angle), with the torpedo's run time (`mm:ss`) at its end while no target is locked
+    /// ([`course_lines`]); with a target locked the solution's lines take its place. Each
+    /// running torpedo is a short olive dash along its course (the map's `Torp.tga` symbol,
+    /// 2 × 15 layout pixels), no track behind it.
+    fn draw_attack_tracks(&self, c: &mut Canvas, p: &Plot, snap: &Snapshot) {
+        let tdc = snap.player.as_ref().and_then(|pl| pl.tdc.as_ref());
+        let locked = tdc.is_some_and(|t| t.tdc.lock.is_some());
+        let speed = tdc.and_then(|t| t.torpedo_speed).unwrap_or(0.0);
+        if let Some(plot) = self.plot.as_ref().filter(|_| !locked) {
+            for line in course_lines(plot, speed) {
+                let pts: Vec<DVec2> = line
+                    .points
+                    .iter()
+                    .map(|q| p.cam.to_screen(*q, p.size))
+                    .collect();
+                c.polyline(&pts, 1.0, ATTACK_TRACK);
+                if let (true, Some(end), Some(t)) =
+                    (run_time_shown(locked), pts.last(), line.run_time)
+                {
+                    c.label(
+                        end.x as i32 + 6,
+                        end.y as i32 - 4,
+                        &duration_text(t),
+                        ATTACK_TRACK,
+                        LABEL_BACK,
+                        1,
+                    );
+                }
+            }
         }
         let ls = self.attack_layout_scale();
         for t in self.torpedoes.iter().filter(|t| t.alive) {
@@ -339,10 +358,15 @@ impl MapState {
     /// waypoint's text red and a compass card round it.
     pub(super) fn draw_course(&self, c: &mut Canvas, p: &Plot) {
         let wps = &self.course.waypoints;
+        let to = |q: DVec2| p.cam.to_screen(q, p.size);
+        if self.course.start_selected
+            && let Some(o) = self.own
+        {
+            c.circle(to(o.pos), 8.0, 1.0, PENDING);
+        }
         if wps.is_empty() {
             return;
         }
-        let to = |q: DVec2| p.cam.to_screen(q, p.size);
         let next = self.course.next.min(wps.len());
         for i in 1..next {
             c.line(to(wps[i - 1]), to(wps[i]), 1.0, COURSE_DONE);
@@ -375,6 +399,7 @@ impl MapState {
             }
             from = Some(*w);
             let laying = self.course.plotting && i == newest;
+            let picked = self.course.selected == Some(i);
             if laying {
                 self.compass_card(c, s, ts);
             }
@@ -383,7 +408,7 @@ impl MapState {
             // (observed, `navmap/z3_start_125km.png`, `w1_plotting_course.png`).
             let k = ts.max(1.0);
             let top = s - DVec2::new(0.0, 12.0 * k);
-            let flag = if laying { PENDING } else { COURSE };
+            let flag = if laying || picked { PENDING } else { COURSE };
             c.line(s, top, 1.0, flag);
             let tip = top + DVec2::new(7.0 * k, 2.5 * k);
             let foot = top + DVec2::new(0.0, 5.0 * k);
@@ -396,7 +421,7 @@ impl MapState {
                 na.clone()
             };
             // Red while laid, black while the plotting goes on, grey once it ended (observed).
-            let color = if laying {
+            let color = if laying || picked {
                 PENDING
             } else if self.course.plotting {
                 DRAW
@@ -694,5 +719,132 @@ pub(super) fn card_label_angle(d: DVec2) -> f64 {
         theta + PI
     } else {
         theta
+    }
+}
+
+/// One torpedo course line of the attack map: from the tube's mouth along the gyro turn and
+/// the run to the end of the speed setting's range.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct CourseLine {
+    /// The line's points (east, north metres), the boat's end first.
+    pub points: Vec<DVec2>,
+    /// The torpedo's running time to the end of the line (s), when its speed is known.
+    pub run_time: Option<f64>,
+}
+
+/// The course lines of the TDC's firing tubes (one for a single shot, one per tube of a
+/// salvo, fanned by the spread) with the run time at the torpedo speed `speed` (m/s; the
+/// data's setting). The length is the setting's range as the plot's path runs it.
+pub(super) fn course_lines(
+    plot: &opensh_sim::tdc::plot::AttackPlot,
+    speed: f64,
+) -> Vec<CourseLine> {
+    plot.shots
+        .iter()
+        .filter(|s| s.path.len() >= 2)
+        .map(|s| {
+            let length: f64 = s.path.windows(2).map(|w| w[0].distance(w[1])).sum();
+            CourseLine {
+                points: s.path.clone(),
+                run_time: (speed > 0.0).then(|| length / speed),
+            }
+        })
+        .collect()
+}
+
+/// Whether the run time is written at the line's end: only while no target is locked.
+pub(super) fn run_time_shown(locked: bool) -> bool {
+    !locked
+}
+
+#[cfg(test)]
+mod tests {
+    use opensh_sim::tdc::plot::{AttackPlot, ShotPlot};
+    use opensh_sim::tdc::{Launch, plot::torpedo_path};
+    use opensh_sim::weapons::TorpedoParams;
+
+    use super::*;
+
+    fn shot(path: Vec<DVec2>, offset: f64) -> ShotPlot {
+        ShotPlot {
+            tube: 0,
+            offset,
+            solution: None,
+            valid: true,
+            path,
+        }
+    }
+
+    fn plot(shots: Vec<ShotPlot>) -> AttackPlot {
+        AttackPlot {
+            own_position: DVec2::ZERO,
+            own_heading: 0.0,
+            own_speed: 0.0,
+            bearing_line: (DVec2::ZERO, DVec2::ZERO),
+            target: None,
+            shots,
+            running: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_line_runs_out_along_the_gyro_angle() {
+        let launch = Launch {
+            origin: DVec2::ZERO,
+            heading: 0.0,
+            turn_radius: 10.0,
+            speed: 20.0,
+            range: 4000.0,
+            max_gyro: 135f64.to_radians(),
+        };
+        let path = torpedo_path(
+            &TorpedoParams::default(),
+            &launch,
+            90f64.to_radians(),
+            &Default::default(),
+            None,
+        );
+        let lines = course_lines(&plot(vec![shot(path, 0.0)]), 20.0);
+        assert_eq!(lines.len(), 1);
+        let end = *lines[0].points.last().unwrap();
+        // East of a boat heading north, after a short gyro turn.
+        assert!(end.x > 3000.0 && end.y.abs() < 200.0, "{end}");
+        let t = lines[0].run_time.unwrap();
+        assert!((t - 200.0).abs() < 20.0, "{t}");
+    }
+
+    #[test]
+    fn a_salvo_fans_out_one_line_per_tube() {
+        let fan = |a: f64| vec![DVec2::ZERO, DVec2::new(a.sin(), a.cos()) * 3000.0];
+        let spread = 3f64.to_radians();
+        let lines = course_lines(
+            &plot(vec![
+                shot(fan(-spread), -spread),
+                shot(fan(0.0), 0.0),
+                shot(fan(spread), spread),
+            ]),
+            15.0,
+        );
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].points[1].x < lines[1].points[1].x);
+        assert!(lines[1].points[1].x < lines[2].points[1].x);
+        assert!((lines[1].run_time.unwrap() - 200.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn no_speed_no_time_and_degenerate_paths_are_skipped() {
+        let p = plot(vec![
+            shot(vec![DVec2::ZERO], 0.0),
+            shot(vec![DVec2::ZERO, DVec2::Y * 100.0], 0.0),
+        ]);
+        let lines = course_lines(&p, 0.0);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].run_time, None);
+    }
+
+    #[test]
+    fn the_run_time_shows_only_unlocked() {
+        assert!(run_time_shown(false));
+        assert!(!run_time_shown(true));
     }
 }

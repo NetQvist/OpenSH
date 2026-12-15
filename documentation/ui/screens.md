@@ -307,8 +307,9 @@ Window demo: `cargo run --release -p opensh-ui --example frontend -- --data ../a
 CREDITS title, and the page's animated scroll (`Scroll`, kind 1043, `0x1E000002` in every
 set: font 5, centred, cream) filled with OpenSH's own credits (own line 90480, English and
 German; `|` breaks lines). The scroll wraps its text to the box and rolls it up from below the
-box through its top, then again (`draw::ANIM_SCROLL_SPEED`, 24 canvas px/s, ours: the data
-gives no speed and the original's scroll was not seen moving). The data's credits file is not
+box through its top, then again, one font line height per 0.5 s
+(`draw::ANIM_SCROLL_LINE_SECONDS`, the observer's account); lines fade in over one line height at
+the box's bottom edge and out at its top (`draw::scroll_fade`); no user scrolling. The data's credits file is not
 readable (`notes/formats/crd.md`), so its text is not shown. Real-data test
 `real_ui_help::real_ui_help_credits`, stills `tools/local/credits/<set>-<lang>-credits.png`.
 

@@ -45,6 +45,12 @@ pub struct PlottedCourse {
     /// Waypoints are being laid (the plot-course tool is in hand); the following starts
     /// when the plotting ends ([`PlottedCourse::finish`]).
     pub plotting: bool,
+    /// The selected waypoint (an index into `waypoints`): the one a click picked with the
+    /// plot tool; Del removes it and the next click lays the new point after it.
+    pub selected: Option<usize>,
+    /// The boat's own starting mark is the selected point (a click on the boat). It is not
+    /// a waypoint: it can be picked but never deleted.
+    pub start_selected: bool,
 }
 
 impl PlottedCourse {
@@ -60,9 +66,91 @@ impl PlottedCourse {
         if self.remaining().is_empty() {
             self.waypoints.clear();
             self.next = 0;
+            self.selected = None;
+            self.start_selected = false;
         }
         self.waypoints.push(p);
         self.plotting = true;
+    }
+
+    /// Selects waypoint `i` (`None` if there is none); the boat's own start is not a
+    /// waypoint and cannot be selected.
+    pub fn select(&mut self, i: usize) {
+        self.selected = (i < self.waypoints.len()).then_some(i);
+        self.start_selected = false;
+    }
+
+    /// Selects the boat's own starting mark (a click on the boat).
+    pub fn select_start(&mut self) {
+        self.selected = None;
+        self.start_selected = true;
+    }
+
+    /// Drops the selection.
+    pub fn deselect(&mut self) {
+        self.selected = None;
+        self.start_selected = false;
+    }
+
+    /// Lays `p` with a waypoint selected: a plain click discards every point after the
+    /// selected one and lays `p` after it; with `insert` (Ctrl+click) `p` goes in after it and
+    /// the rest stays. The new point becomes the selected one. Without a selection `p` is
+    /// appended ([`PlottedCourse::add`]). With the boat's start selected the "after" is the
+    /// very beginning: a plain click starts a fresh course, Ctrl+click puts `p` first.
+    pub fn add_after_selected(&mut self, p: DVec2, insert: bool) {
+        if self.start_selected {
+            self.start_selected = false;
+            if insert {
+                self.waypoints.insert(0, p);
+                if self.next > 0 {
+                    self.next += 1;
+                }
+            } else {
+                self.waypoints.clear();
+                self.waypoints.push(p);
+                self.next = 0;
+            }
+            self.selected = Some(0);
+            self.plotting = true;
+            return;
+        }
+        let Some(i) = self.selected.filter(|&i| i < self.waypoints.len()) else {
+            self.add(p);
+            self.selected = None;
+            return;
+        };
+        if insert {
+            self.waypoints.insert(i + 1, p);
+            if i + 1 < self.next {
+                self.next += 1;
+            }
+        } else {
+            self.waypoints.truncate(i + 1);
+            self.waypoints.push(p);
+            self.next = self.next.min(self.waypoints.len());
+        }
+        self.selected = Some(i + 1);
+        self.plotting = true;
+    }
+
+    /// Removes the selected waypoint (Del); false if none is selected (the boat's start
+    /// cannot be removed).
+    pub fn delete_selected(&mut self) -> bool {
+        let Some(i) = self.selected.take() else {
+            return false;
+        };
+        self.remove(i);
+        true
+    }
+
+    /// Clears the route (Shift+Del). The boat's own starting point is not stored with the
+    /// waypoints (the course starts at the boat), so it stays and can never be deleted.
+    pub fn clear(&mut self) {
+        self.waypoints.clear();
+        self.next = 0;
+        self.following = false;
+        self.plotting = false;
+        self.deselect();
     }
 
     /// Ends the plotting (right click, or another tool): the navigator follows the course
@@ -84,6 +172,11 @@ impl PlottedCourse {
         if i < self.next {
             self.next -= 1;
         }
+        self.selected = match self.selected {
+            Some(s) if s == i => None,
+            Some(s) if s > i => Some(s - 1),
+            other => other,
+        };
         if self.remaining().is_empty() {
             self.following = false;
         }
@@ -217,6 +310,86 @@ mod tests {
         assert!((c.distance_to_end(DVec2::ZERO) - 5000.0).abs() < 1e-9);
         c.remove_last();
         assert!(!c.following && c.waypoints.is_empty());
+    }
+
+    fn course_of(n: usize) -> PlottedCourse {
+        let mut c = PlottedCourse::default();
+        for k in 0..n {
+            c.add(DVec2::new(k as f64 * 1000.0, 5000.0));
+        }
+        c
+    }
+
+    #[test]
+    fn selection_delete_and_clear() {
+        let mut c = course_of(3);
+        c.select(7);
+        assert_eq!(c.selected, None, "no such waypoint");
+        c.select(1);
+        assert!(c.delete_selected());
+        assert_eq!((c.waypoints.len(), c.selected), (2, None));
+        assert!(!c.delete_selected(), "nothing selected");
+        // Removing an earlier waypoint keeps the selection on the same one.
+        c.select(1);
+        c.remove(0);
+        assert_eq!(c.selected, Some(0));
+        c.finish();
+        c.clear();
+        assert!(c.waypoints.is_empty() && !c.following && !c.plotting);
+        assert_eq!((c.next, c.selected), (0, None));
+    }
+
+    #[test]
+    fn a_click_after_the_selection_truncates_and_ctrl_inserts() {
+        let mut c = course_of(4);
+        c.select(1);
+        c.add_after_selected(DVec2::new(-1.0, -1.0), false);
+        assert_eq!(c.waypoints.len(), 3);
+        assert_eq!(c.waypoints[2], DVec2::new(-1.0, -1.0));
+        assert_eq!(c.selected, Some(2));
+
+        let mut c = course_of(4);
+        c.select(1);
+        c.add_after_selected(DVec2::new(-1.0, -1.0), true);
+        assert_eq!(c.waypoints.len(), 5);
+        assert_eq!(c.waypoints[2], DVec2::new(-1.0, -1.0));
+        assert_eq!(c.waypoints[3], DVec2::new(2000.0, 5000.0));
+        assert_eq!(c.selected, Some(2));
+
+        // Nothing selected: appended.
+        let mut c = course_of(2);
+        c.add_after_selected(DVec2::new(9.0, 9.0), false);
+        assert_eq!((c.waypoints.len(), c.selected), (3, None));
+    }
+
+    #[test]
+    fn inserting_behind_passed_points_keeps_the_next_target() {
+        let mut c = course_of(4);
+        c.finish();
+        c.next = 3;
+        c.select(0);
+        c.add_after_selected(DVec2::new(5.0, 5.0), true);
+        assert_eq!(c.next, 4, "still the same waypoint");
+        assert_eq!(c.waypoints[c.next], DVec2::new(3000.0, 5000.0));
+    }
+
+    #[test]
+    fn the_start_can_be_selected_but_not_deleted() {
+        let mut c = course_of(3);
+        c.select_start();
+        assert!(!c.delete_selected());
+        assert_eq!(c.waypoints.len(), 3);
+        c.add_after_selected(DVec2::new(7.0, 7.0), true);
+        assert_eq!(c.waypoints.len(), 4);
+        assert_eq!(c.waypoints[0], DVec2::new(7.0, 7.0));
+        assert!(!c.start_selected);
+        let mut c = course_of(3);
+        c.select_start();
+        c.add_after_selected(DVec2::new(7.0, 7.0), false);
+        assert_eq!(c.waypoints, vec![DVec2::new(7.0, 7.0)]);
+        c.select_start();
+        c.clear();
+        assert!(!c.start_selected);
     }
 
     #[test]

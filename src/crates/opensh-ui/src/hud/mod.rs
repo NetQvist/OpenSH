@@ -120,6 +120,9 @@ pub(crate) struct PageState {
     /// Crew page: the compartment (of the crew model) whose title and description the
     /// panel below the row shows (the last title under the pointer).
     pub crew_info: Option<usize>,
+    /// Damage page: the location (crew compartment id) last clicked, whose parts the
+    /// description area lists.
+    pub damage_sel: Option<u8>,
     /// The periscope lever held up (1) or down (-1), or at rest (0).
     pub scope_lever: i8,
 }

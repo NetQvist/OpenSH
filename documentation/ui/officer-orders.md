@@ -78,7 +78,12 @@ become simulation commands are checked again there (`opensh_sim::crew::posts`,
 Crew on deck / Torpedo attack 2931; WO Nearest visual contact / Reports 2936) and on the
 radioman's patrol report (Send weather report 2907). In none of the three sets does the
 layout give the hidden twins an order row or an order, and no equipment or date in the data
-names them: OpenSH shows the visible button of each slot only (the twins stay hidden). The
+names them: OpenSH shows the visible button of each slot only (the twins stay hidden), except the
+chief engineer's: his twin "Dive modes" (string 2802) shows while the boat is surfaced (the
+bridge can be manned) in the place of "Maneuvers" (2803) submerged, drawn at full colour and
+opening the Maneuvers row, the only row the slot has (*ours*: the observer names the switch,
+not the sides; `hud/layout.rs` `dive_slot`, `dive_modes_shown`). The three transparent
+buttons labelled "None" (2800) on the helmsman's row are never drawn or bound. The
 rows are full whatever the boat has; missing equipment is refused when ordered (above).
 
 ## The TDC and torpedo setters

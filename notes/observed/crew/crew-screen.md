@@ -209,3 +209,26 @@ IXC (1941), IXD2 (1943), XXI (1945). Kept locally outside the repo. Measured fro
   boats were surfaced, so the two submerged arrangements show the disabled look. Not
   clicked; what they do is not observed. Absent on the career's barracks page (an agent
   playing the original stock game, 2026-12-12).
+
+## The six arrangement squares: what they do (the observer, 2026-12-15)
+Status: Likely (the observer's account; the two surface cruise modes least sure).
+- A click rearranges the whole crew at once: men leave the rooms that matter least for the
+  situation for the rooms that need them, the best-suited men first; the portraits jump
+  between boxes. Nothing else changes: fatigue runs at the same rate, no speech, no sound;
+  the realism settings make no difference.
+- Availability by state: Damage Control at any time; the two submerged squares only
+  submerged, the three surface squares only surfaced. A greyed square does nothing and
+  gives no message. A boat without a stern room or deck gun skips those places.
+- Per square (rooms filled / rooms emptied):
+
+| Square | Fills | Takes from |
+|---|---|---|
+| Damage Control | control room, damage team, sound room; diesels surfaced or motors submerged; the bridge when surfaced | quarters, torpedo rooms, guns |
+| Submerged Attack | control room, sound room, motor room, both torpedo rooms, damage team | diesels, bridge, guns |
+| Submerged Cruise | only control room, sound room and motor room stay manned; the rest to the bunks | torpedo rooms, damage team, diesels, deck |
+| Surface Attack | bridge watch first, then control room, sound room, bow torpedo room, deck gun, diesels | motor room, stern torpedo room |
+| Surface Cruise | a lighter watch; more men resting (least sure) | – |
+| Surface Anti-Air Cruise | gun crews first, flak favoured (least sure) | – |
+
+- The six names are menu texts 423–428, worded alike in the three sets; the buttons are in
+  the crew page's block of the stock page layout (`data/Menu/menu_1024_768.ini`).

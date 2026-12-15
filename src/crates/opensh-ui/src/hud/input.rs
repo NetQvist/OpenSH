@@ -134,7 +134,10 @@ impl Hud {
             self.weapon_drag_start(ui, h, x, y);
             return true;
         }
-        if self.crew_drag_start(ui, x, y) || self.crew_title_press(ui, x, y) {
+        if self.crew_drag_start(ui, x, y)
+            || self.crew_title_press(ui, x, y)
+            || self.crew_preset_press(ui, x, y)
+        {
             return true;
         }
         if let Some(dial) = self.dial_at(ui, x, y) {
@@ -165,6 +168,7 @@ impl Hud {
             drag.value = self.dial_value_at(ui, &drag, x, y);
             self.drag = Some(drag);
             self.drag_moved();
+            self.press_send();
             return true;
         }
         // A click beside an open order row closes it.
@@ -191,8 +195,7 @@ impl Hud {
             return true;
         }
         if let Some(drag) = self.drag.take() {
-            let d = &self.dials[drag.dial];
-            if !d.def.drag || drag.sent != Some(drag.value) {
+            if drag.sent != Some(drag.value) {
                 self.dial_command(drag.dial, drag.value);
             }
             return true;
@@ -365,6 +368,8 @@ impl Hud {
                 }
             }
             Hot::RepairTeam(k) => {
+                self.page_state.damage_sel = Some(k);
+                self.page_state.crew_info = None;
                 let order = self.model.damage.as_ref().and_then(|d| d.team_order);
                 let target = (order != Some(k)).then_some(k);
                 self.damage_commands.push(DamageCommand::AssignTeam(target));

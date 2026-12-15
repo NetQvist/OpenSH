@@ -948,7 +948,7 @@ impl Screen for Realism {
 
 /// CREDITS: the porthole scene and the page's animated scroll (`Scroll`, kind `1043`),
 /// rolling OpenSH's own credits ([`super::own::CREDITS`]) up through its box
-/// ([`crate::draw::ANIM_SCROLL_SPEED`]). The data's credits file (`credits.crd`) is not
+/// (one line per [`crate::draw::ANIM_SCROLL_LINE_SECONDS`], fading at the box's edges). The data's credits file (`credits.crd`) is not
 /// readable (`notes/formats/crd.md`), so its text is not shown.
 #[derive(Debug, Default)]
 pub struct Credits;

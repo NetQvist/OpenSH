@@ -25,6 +25,21 @@ manual: `notes/manual/crew-and-damage.md`). Runs after the TDC in the tick
 | Health | `Crew::wound(member, hp)` lowers hit points (0 = dead); the dead keep their slot until buried. Wounded men in the quarters regain 1 hit point per hour *(guess)*. |
 | Snapshot | `PlayerView::crew`: per compartment the men, slots, level, factor, the bar (effect / `Interval3`, 0..1; *guess*: the bars in screenshots of the original, are continuous) and mean fatigue; per man rank, qualifications, morale and fatigue as fractions of the rank's maximum, health. |
 
+**Arrangements** (`crew/arrange.rs`, `CrewCommand::Arrange(Arrangement)`; the crew page's six
+squares, strings 423..428: Damage Control, Submerged Attack, Submerged Cruise, Surface Attack,
+Surface Cruise, Surface Anti-Air). One order rearranges the whole crew; no fatigue change,
+speech, sound or message, and the realism settings do not matter. Damage Control works at any
+time, the two submerged ones only dived, the three surface ones only surfaced; one of the
+wrong state does nothing and is not a refusal (`last_refusal` stays). `Arrangement::plan` is
+one table per arrangement: rooms to man (most needed first, some only surfaced or dived),
+rooms to draw men from (the quarters always are) and rooms emptied to the quarters first.
+Rooms the boat lacks are skipped (`BoatLayout::has`), so are outside rooms dived and the guns
+in a sea too rough for them (`Env::guns_rough`). A room is manned until it works at Normal
+(the damage-control team: every place), each man the best for it by `best_man` (qualification,
+effect, lower fatigue) among the allowed sources; rooms being manned are never drawn from; the
+bridge officer stays on the bridge. The rooms are our reading of the observer's account
+(`notes/observed/crew/crew-screen.md`), the places and qualifications are the data's.
+
 **Where efficiency applies** (`crew::efficiency(state, unit, System)`, 1.0 for units without
 a crew; a factor of 0 means the system does not work). Together with the boat systems' health
 (`damage::system_health`, 1.0 for ships), all *guess* in form:

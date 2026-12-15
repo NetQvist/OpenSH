@@ -330,7 +330,6 @@ fn a_mission_course_is_laid_but_not_followed() {
 #[test]
 fn attack_map_draws_the_original_look_by_default() {
     let mut m = MapState::new(&info(), None, Messages::showing_ids());
-    // 4 m/s north: 400 m of track over 100 s.
     for k in 0..=10u64 {
         m.update(&snapshot(k * 200));
     }
@@ -341,16 +340,48 @@ fn attack_map_draws_the_original_look_by_default() {
         let i = ((y * w + x) * 4) as usize;
         [img.pixels[i], img.pixels[i + 1], img.pixels[i + 2]]
     };
-    // The paper's tint without the paper art; the own track green below the boat (south
-    // of it on the map: the boat came north) and the boat's dark hull at the centre.
+    // The paper's tint without the paper art; no track behind the boat; the torpedo's
+    // course a green line ahead of it (north on the map) and the boat's dark hull at the
+    // centre.
     assert_eq!(px(5, 5), [PAPER[0], PAPER[1], PAPER[2]]);
     let (cx, cy) = (w / 2, h / 2);
     assert_eq!(px(cx, cy), [ATTACK_OWN[0], ATTACK_OWN[1], ATTACK_OWN[2]]);
-    let track = (cy + 40..cy + 120).all(|y| {
-        let p = px(cx, y);
+    let green = |x: u32, y: u32| {
+        let p = px(x, y);
         p[1] > p[0] + 20 && p != [PAPER[0], PAPER[1], PAPER[2]]
-    });
-    assert!(track, "the own track is drawn behind the boat");
+    };
+    assert!(
+        (cy + 40..cy + 120).all(|y| !green(cx, y)),
+        "no track behind the boat"
+    );
+    let own = m.own.unwrap().pos;
+    m.set_attack_plot(Some(opensh_sim::tdc::plot::AttackPlot {
+        own_position: own,
+        own_heading: 0.0,
+        own_speed: 4.0,
+        bearing_line: (own, own),
+        target: None,
+        shots: vec![opensh_sim::tdc::plot::ShotPlot {
+            tube: 0,
+            offset: 0.0,
+            solution: None,
+            valid: true,
+            path: vec![own, own + DVec2::new(0.0, 300.0)],
+        }],
+        running: Vec::new(),
+    }));
+    let (img, _) = m.draw(&snapshot(2000), &info(), w, h, None).unwrap();
+    let px = |x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        [img.pixels[i], img.pixels[i + 1], img.pixels[i + 2]]
+    };
+    assert!(
+        (cy - 100..cy - 40).all(|y| {
+            let p = px(cx, y);
+            p[1] > p[0] + 20 && p != [PAPER[0], PAPER[1], PAPER[2]]
+        }),
+        "the torpedo's course is drawn ahead of the boat"
+    );
     // No range rings: the paper is plain away from the boat and its track.
     assert_eq!(px(cx + 200, cy), [PAPER[0], PAPER[1], PAPER[2]]);
     // 100 m over the 50 px bar at the start (zoom 2 m per layout pixel).
@@ -378,4 +409,106 @@ fn compass_card_labels_turn_along_the_ring() {
         "E on its side, top outward"
     );
     assert!(close(angle(315.0), -FRAC_PI_4), "SE");
+}
+
+/// A plot-tool click at plane position `p` on the navigation map, as a press and release.
+fn click_at(m: &mut MapState, p: DVec2) {
+    let s = m.nav.to_screen(p, m.size);
+    m.mouse_down(MouseButton::Left, s);
+    m.mouse_up(MouseButton::Left, s);
+}
+
+fn plotting_map() -> MapState {
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
+    m.update(&snapshot(0));
+    m.open(MapScreen::Navigation);
+    m.size = DVec2::new(1024.0, 768.0);
+    m.nav.mpp = 10.0;
+    m.tools.select(Tool::Course);
+    for x in [2000.0, 4000.0, 6000.0] {
+        click_at(&mut m, DVec2::new(x, 3000.0));
+    }
+    m
+}
+
+#[test]
+fn a_clicked_waypoint_is_selected_and_del_removes_it() {
+    let mut m = plotting_map();
+    assert_eq!((m.course.waypoints.len(), m.course.selected), (3, None));
+    click_at(&mut m, DVec2::new(4000.0, 3000.0));
+    assert_eq!(m.course.selected, Some(1));
+    assert_eq!(m.course.waypoints.len(), 3, "the click only selects");
+    assert!(m.key(KeyCode::Delete, false, false).is_some());
+    assert_eq!(m.course.waypoints.len(), 2);
+    assert_eq!(m.course.selected, None);
+    // Del with nothing selected removes nothing.
+    m.key(KeyCode::Delete, false, false);
+    assert_eq!(m.course.waypoints.len(), 2);
+}
+
+#[test]
+fn shift_del_clears_the_route() {
+    let mut m = plotting_map();
+    m.key(KeyCode::Delete, false, true);
+    assert!(m.course.waypoints.is_empty() && !m.course.plotting);
+    // Without the plot tool in hand it leaves the route alone.
+    let mut m = plotting_map();
+    m.select_tool(Tool::Pan);
+    m.key(KeyCode::Delete, false, true);
+    assert_eq!(m.course.waypoints.len(), 3);
+}
+
+#[test]
+fn a_click_after_the_selection_truncates_and_ctrl_click_inserts() {
+    let mut m = plotting_map();
+    click_at(&mut m, DVec2::new(2000.0, 3000.0));
+    assert_eq!(m.course.selected, Some(0));
+    click_at(&mut m, DVec2::new(2000.0, 5000.0));
+    assert_eq!(m.course.waypoints.len(), 2, "the rest was discarded");
+    assert_eq!(m.course.selected, Some(1));
+
+    let mut m = plotting_map();
+    click_at(&mut m, DVec2::new(2000.0, 3000.0));
+    m.set_ctrl(true);
+    click_at(&mut m, DVec2::new(3000.0, 5000.0));
+    assert_eq!(m.course.waypoints.len(), 4, "inserted, the rest kept");
+    assert_eq!(m.course.waypoints[1], DVec2::new(3000.0, 5000.0));
+    assert_eq!(m.course.waypoints[3], DVec2::new(6000.0, 3000.0));
+}
+
+#[test]
+fn a_click_on_the_boat_selects_her_start_and_lays_nothing() {
+    let mut m = plotting_map();
+    let own = m.own_position().unwrap();
+    click_at(&mut m, own);
+    assert!(m.course.start_selected);
+    assert_eq!((m.course.waypoints.len(), m.course.selected), (3, None));
+    m.key(KeyCode::Delete, false, false);
+    assert_eq!(m.course.waypoints.len(), 3, "the start is never deleted");
+    // A plain click now starts a fresh course from the boat.
+    click_at(&mut m, DVec2::new(1000.0, 4000.0));
+    assert_eq!(m.course.waypoints, vec![DVec2::new(1000.0, 4000.0)]);
+    // Ctrl+click puts the point first and keeps the rest.
+    let mut m = plotting_map();
+    click_at(&mut m, own);
+    m.set_ctrl(true);
+    click_at(&mut m, DVec2::new(1000.0, 4000.0));
+    assert_eq!(m.course.waypoints.len(), 4);
+    assert_eq!(m.course.waypoints[0], DVec2::new(1000.0, 4000.0));
+    // The right click still finishes the plot.
+    m.set_ctrl(false);
+    let out = m.mouse_down(MouseButton::Right, DVec2::new(10.0, 10.0));
+    assert_eq!(out.reports, vec!["NA: #4722".to_string()]);
+}
+
+#[test]
+fn a_dragged_waypoint_is_selected_and_moves() {
+    let mut m = plotting_map();
+    let s = m.nav.to_screen(DVec2::new(4000.0, 3000.0), m.size);
+    m.mouse_down(MouseButton::Left, s);
+    m.mouse_move(s + DVec2::new(30.0, 0.0));
+    m.mouse_up(MouseButton::Left, s + DVec2::new(30.0, 0.0));
+    assert_eq!(m.course.selected, Some(1));
+    assert!(m.course.waypoints[1].x > 4000.0);
+    assert_eq!(m.course.waypoints.len(), 3);
 }

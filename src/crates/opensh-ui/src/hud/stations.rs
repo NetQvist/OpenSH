@@ -1500,7 +1500,8 @@ impl StationView {
         }
         // After the crew page, which hides the overlays' templates.
         if let Some(d) = &self.damage {
-            d.update(ui, state, model);
+            let desc = self.crew.as_ref().and_then(|c| c.description_place());
+            d.update(ui, state, model, desc, ps.damage_sel);
         }
         if let Some(t) = &self.tdc {
             t.update(state, model, ps.pattern_dials);

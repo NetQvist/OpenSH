@@ -101,6 +101,7 @@ impl Game {
             attack_scale: Some(self.map.attack_scale_bar()),
             attack_target: self.map.attack_target_on_screen(),
         });
+        model.compression_at_max = self.link.compression >= self.link.limits.maximum;
         model.hydrophone = self.hydrophone_manned().then(|| self.hydrophone.notes());
         model
     }
@@ -171,6 +172,11 @@ impl Game {
                     if let Some(c) = crate::game_hud::compartment_named(self.log.messages(), &name)
                     {
                         self.order(Action::Crew(opensh_sim::crew::CrewCommand::Station(c)));
+                    }
+                }
+                P::ArrangeCrew(tip) => {
+                    if let Some(a) = opensh_sim::crew::Arrangement::from_string_id(tip) {
+                        self.order(Action::Crew(opensh_sim::crew::CrewCommand::Arrange(a)));
                     }
                 }
                 P::GunShell { flak, shell } => {

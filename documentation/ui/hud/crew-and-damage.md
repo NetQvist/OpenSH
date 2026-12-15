@@ -23,8 +23,11 @@
   sea, the arrangements of the other state disabled (surfaced: 424 and 425, observed;
   dived: 426-428, *our reading*; the boat counts as dived while the bridge cannot be
   manned, `HudModel::unavailable`), the rest normal and in the hover look under the
-  pointer; in base they are hidden (observed on the barracks page). A click does nothing:
-  what they arrange is neither in the data nor observed. `Hud::crew_presets` (tests). The
+  pointer; in base they are hidden (observed on the barracks page). A click on an
+  enabled square emits `PageCommand::ArrangeCrew(string id)` (`Hud::crew_preset_press`,
+  `hud/crew_page.rs`), which the game turns into `CrewCommand::Arrange`
+  (`simulation/crew.md`, "Arrangements"); a greyed square's click does nothing and gives no
+  message. `Hud::crew_presets` (tests). The
   team's silhouette panel (`MatFlags=0x0`) is drawn opaque (`assets::mark_material_blends`,
   `documentation/ui/pipeline.md`). The team's title shows the layout's hammer badge
   (`0x6700_031B`, a `QBig.tga` cell) at its left, as observed; the panel's hammer
@@ -103,6 +106,18 @@
   variants the one whose `NameIdx` is the fitted set, `DamageSystemModel::fitted` from the
   boat's fit, else the first), the silhouette `BitmapArray` by boat type, and the team's target text
   (location string 636 + id and its repair time, or string 504 without a team).
+  The description area (the crew page's panel below the row, `Crew::description_place`):
+  a click on a repair icon selects its location (`PageState::damage_sel`; hovering a
+  compartment title on the crew page clears it) and the panel lists, in tab columns
+  headed "Comp. and Subsystems" (44), "Status" (42) and "hh/mm" (43), the location (state
+  by its damage level, strings 550..555, 559 when destroyed), each damaged part of that
+  location (name 451 + slot, state 557..559) and, while it takes water, "Flooding
+  Recovery" (720) with the pumps' time to empty it (`hud::damage::description_rows`,
+  `description_text`). "Critical" and "Destroyed" are tagged red (the hull ring's red);
+  a time shows only when the boat has a team and the sim has a rate to work at
+  (`DamageCompartmentModel::repair_time`, `DamageSystemModel::repair_time`, estimates
+  as `hh:mm` in the packs). The columns' tab stop is 0.4 of the panel's width *(guess)*.
+  The data's templates 502/503 (the hover description with `%s` slots) are not used.
   `damage_clocks` gives the screen rectangles of `[CLK_DAMk]` / `[CLK_FLk]` with `mm:ss`
   texts (the layout has no text items for them; the game draws them). Repair estimates in
   the packs (`DamageModel::estimate_hours`, from `Tuning::repair_estimate_step`) read whole
@@ -139,8 +154,7 @@ back below unmanned, refused dived.
 Gaps: the wound/fatigue marks have no model data (hidden); the damage
 overlays of the bridge, deck gun and flak (template items for crew ids 0, 9, 10) have no
 cfg places for Types VII–XXI (hidden); the icons beside the clocks (`[ICON_DAMk]`,
-`[ICON_FLk]`) and the compartment/subsystem description panel (strings 502/503) are not
-bound; hover states of the big overlays follow the small icons only. The damage control
+`[ICON_FLk]`) are not bound; the team box shows the men only; hover states of the big overlays follow the small icons only. The damage control
 team panel's texts (`Min Max Crt`, `TOTAL CREW`)
 show their layout defaults, the lower info panel draws empty; per-type leader seats are the
 layout's template; the six squares have no action and no tooltip (the page's items name no

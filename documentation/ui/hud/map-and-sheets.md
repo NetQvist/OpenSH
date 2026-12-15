@@ -14,6 +14,12 @@
   `GameHud::set_under` (borrowed, written into the same texture while the size stays) at
   each redraw: only the bands of 16 rows that differ from the last upload are written
   (a moved contact or cursor a few bands, not the 8 MB screen; `changed_rows`).
+- Course editing on the navigation map: Del removes the selected waypoint, Shift+Del clears
+  the route (the boat's start is not a waypoint and stays), a click on the boat selects her
+  start, a click with a waypoint or the start selected drops the points after it,
+  Ctrl+click inserts (`documentation/game/maps.md`, "Plotted
+  course"). The window passes Ctrl to the map before each mouse button
+  (`MapState::set_ctrl`); `MapState::key` takes Del.
 - Chart sheets and map tools (`Hud::sheet_drag_*`, `hud::instruments`): a press on a
   `Drag=true` picture that nothing clickable lies over (the packs' chart sheets,
   protractor and nomograph on the map pages and the periscope pages; not the weapons and

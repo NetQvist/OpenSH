@@ -500,6 +500,9 @@ pub struct HudModel {
     pub compression: u32,
     /// The achieved compression is below the requested one (readout turns red).
     pub compression_limited: bool,
+    /// The factor is at the highest the data set and the situation allow (the readout
+    /// turns from green to the red item).
+    pub compression_at_max: bool,
     /// Paused.
     pub paused: bool,
     /// Heading (degrees 0..360).
@@ -641,6 +644,7 @@ impl Default for HudModel {
             clock: 12.0 * 3600.0,
             compression: 1,
             compression_limited: false,
+            compression_at_max: false,
             paused: false,
             heading: 0.0,
             ordered_course: None,
@@ -920,6 +924,10 @@ pub enum PageCommand {
     /// Crew page: a compartment's title was double-clicked: man it from the quarters
     /// ([`CompartmentModel::name`]; the observer, 2026-12-13, screenshots).
     ManStation(String),
+    /// Crew page: an enabled arrangement square was clicked: the whole crew rearranges
+    /// itself (the square's menu string, 423 Damage Control .. 428 Surface Anti-Air Cruise
+    /// Mode).
+    ArrangeCrew(u32),
 }
 
 /// The sound station's notepad.
@@ -972,6 +980,11 @@ pub struct DamageCompartmentModel {
     pub flood_time: Option<f32>,
     /// Destroyed (red, not repairable).
     pub destroyed: bool,
+    /// The damage level's index 0..5 (strings 550 Normal .. 555 Critical).
+    pub state: u8,
+    /// Seconds the bilge pumps need to empty it (the description's flooding recovery
+    /// line); `None`: no time shown.
+    pub pump_time: Option<f32>,
 }
 
 /// One damaged piece of equipment.
@@ -988,6 +1001,10 @@ pub struct DamageSystemModel {
     /// launcher): the page draws the cfg's variant (`Nb`) whose `NameIdx` it is, else the
     /// first; `None` for other items.
     pub fitted: Option<u32>,
+    /// The crew compartment id it sits in (that location's description lists it).
+    pub location: u8,
+    /// Seconds to repair it at the team's rate (`None`: nobody can work on it).
+    pub repair_time: Option<f32>,
 }
 
 /// Orders of the damage page, taken with [`crate::hud::Hud::take_damage_commands`] (a
