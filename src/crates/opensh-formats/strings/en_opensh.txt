@@ -369,6 +369,13 @@
 90829=Console: help, commands, time N, clear, any command of the keyboard table by its name (Crash_dive, Set_course, ...)
 90830=Unknown command: %s
 90831=Time compression x%s
+; Replays (90840-90849)
+90840=Replay: the recorded orders are given, yours are not taken.
+90841=Replay: the data differs from the recording's, so it may not stay in step.
+90842=Replay out of step at %s: the game no longer follows the recording.
+90843=Replay ended in step with the recording.
+90844=Replay ended, out of step since %s.
+90845=Replay ended: the final state differs from the recording.
 ; F1 controls list (91000-91099): key, a tab, the action; no key: a section title
 91000=	Helm and engines
 91001=` (or ~)	all stop

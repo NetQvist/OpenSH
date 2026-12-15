@@ -81,7 +81,13 @@ our reading is a mask the deck's change sweeps along, at the pace the weather ch
   `DropletsSizeScale`, `DropletsMaxDuration`, `DropletsPerSec` — e.g. `ShipNoseSplash`,
   `BulletSplash`, `DC_WaterExplosion`, `Torpedo_explosion`, the wake streams (OAE about a
   dozen effects, GWX one). Our reading: an effect bursting within the distance splashes the lens.
-  Not used yet (`documentation/open-values.md`).
+  Values (read by `opensh-world`'s `real_storm_data`): OAE `BAZA_FX_ShipNoseSplash` 1,
+  `DC_WaterExplosion` 15, `DC_WaterImpact` 4, `BulletSplash` 1, `Torpedo_explosion` 20,
+  `BAZA_Splash_obuz` 10, `water_interaction` 5, the five `BAZA_Siaj` streams 1; GWX only
+  `BAZA_FX_ShipNoseSplash` 1. Every entry has `DropletsSizeScale` 1 and
+  `DropletsMaxDuration` 1; `DropletsPerSec` 3 (the 1-unit ones and `water_interaction`), 5,
+  8, 10 and 15 (growing with the distance). OpenSH uses the distances as the reach of
+  spray at the lens (`documentation/rendering/storm.md`, "Lens droplets").
 
 No observation shows drops on a lens: the observer's rain shots are from the external
 camera, which shows none.

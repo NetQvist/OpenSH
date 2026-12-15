@@ -139,6 +139,23 @@ With a secondary view ("Secondary view") the same sequence first runs for its ca
 its own targets (no shadows, exposure, bloom or ui2d) in a command buffer submitted before
 this one; the ui2d layer then samples its picture.
 
+**Command buffers.** wgpu encodes a command encoder's recorded passes at its `finish`
+(`frame-survey.md`, bottleneck 1). A window frame records its shadow cascades and its
+reflection pass, which read nothing the frame's other passes write, into an encoder of its
+own; `finish_parallel` (`renderer/output.rs`) finishes it on a worker of the shared pool
+(`opensh_core::parallel`) while the render thread finishes the main encoder, and both go to
+one submission, that one first. Headless frames and secondary views keep one encoder.
+
+**Mesh buffers.** Every uploaded mesh lives in shared vertex and index buffers (`mesh_pool.rs`:
+slabs of 64 MiB of vertices and 32 MiB of indices, sub-allocated first-fit, a larger mesh
+in a buffer of its own; vertex ranges aligned to the vertex size and, where the morph pass
+writes vertices, the storage offset alignment). The forward, reflection and shadow passes
+draw with `first_index`/`base_vertex` and set the vertex and index buffers only when the
+slab changes (`BoundMesh`): most draws are one command. The motion vectors' pass binds each
+mesh's own ranges (it reads the morph's previous positions by `vertex_index`). Meshes are
+uploaded straight through the queue (not the upload ring, which would keep chunks as large
+as the scene's meshes); a freed range is reused only after the next submission.
+
 The sea's grids of the frame's time are blended by a compute pass recorded before the
 shadow pass, in frames that draw the sea and only when the blend changed (`ocean.md`,
 "Upload"). The hull map (`hulls-in-water.md`, "On the GPU") is built by a compute pass

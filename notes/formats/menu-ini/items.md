@@ -152,8 +152,12 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   bit there). In stock 15 items lack it: `0x0` ×6 (`TexFmt=0x2`), `0x64` ×8 (pictures without
   transparent texels) and a movie (`0x8`).
   Bit 0x20: every `Periscope.tga`, `Binocular.tga` and `Chrono.tga` item (`0x21`, `0x29`);
-  no visible effect on the blend (the lens rim blends as the rest). Other bits and `TexFmt`:
-  Unknown.
+  no visible effect on the blend (the lens rim blends as the rest). `TexFmt=0x5` (the crew
+  page's swatches, figures, icons and badges, the `ciocan.tga` hammer, ...): the pictures
+  in 4 bits per channel, rounded (Likely: the crew boxes' alpha 127 blends as 7/15 and
+  `CrewIcon.tga`'s texels 199 show as 204 on the observer's crew screens,
+  `notes/observed/ui/ui-blending.md`); `0x9` the full 8 bits (the lens rims). Other bits and
+  `TexFmt` values: Unknown.
 - `Color=0xRRGGBBAA` tint of the item (default 0xFFFFFFFF); `MatColor` once.
 - `StatesColors=` always four comma-separated RGBA colours (1,531 items), one per interaction
   state in the order of `CmdStatesColors` (not selectable, selectable, selected,

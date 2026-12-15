@@ -18,6 +18,18 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-15 — a blend rule fitted to "about" values left the crew boxes 6 levels dark
+- What happened: the crew page's half-black boxes were read as "half of the encoded value"
+  from loose ranges on the screenshots; OpenSH's boxes then stayed about 6 levels darker
+  than the original's on all eight crew screens.
+- Cause: the item's `TexFmt=0x5` (pictures in 4 bits per channel: alpha 127 is 7/15) was
+  ignored; the screenshot values were compared with a guessed background, not pixel for
+  pixel with our render.
+- Fix: `TexFmt=0x5` pictures load in 4 bits (`assets::to_rgba4`); measured against our own
+  render of the same page (same background picture), the boxes now match within a level.
+- Prevention: measure a look on the same pixels of our render and the screenshot (where
+  the background matches), and fit the ratio, before settling on a blend rule.
+
 ### 2026-12-15 — a layout group drawn although its frame covers it
 - What happened: the stock periscopes' and the UZO's lens rims were darker and wider than
   the original's; the HUD test's see-through threshold had been lowered to 12 to pass.

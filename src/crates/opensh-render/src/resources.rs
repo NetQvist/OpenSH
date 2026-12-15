@@ -4,17 +4,9 @@
 use wgpu::util::DeviceExt;
 
 use crate::batch::PassKind;
-use crate::bounds::Aabb;
 use crate::context::GpuContext;
 
-#[derive(Debug)]
-pub(crate) struct GpuMesh {
-    pub vertices: wgpu::Buffer,
-    pub indices: wgpu::Buffer,
-    pub index_count: u32,
-    /// Object-space bounds (for the shadow casters' extent).
-    pub bounds: Aabb,
-}
+pub(crate) use crate::mesh_pool::GpuMesh;
 
 #[derive(Debug)]
 pub(crate) struct GpuTexture {

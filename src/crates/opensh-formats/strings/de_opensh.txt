@@ -364,6 +364,13 @@
 90829=Konsole: help, commands, time N, clear, jeder Befehl der Tastentabelle mit seinem Namen (Crash_dive, Set_course, ...)
 90830=Unbekannter Befehl: %s
 90831=Zeitraffer x%s
+; Wiederholungen (90840-90849)
+90840=Wiederholung: Die aufgezeichneten Befehle werden gegeben, Ihre werden nicht angenommen.
+90841=Wiederholung: Die Daten weichen von denen der Aufzeichnung ab, sie bleibt womöglich nicht im Gleichschritt.
+90842=Wiederholung bei %s aus dem Gleichschritt: Das Spiel folgt der Aufzeichnung nicht mehr.
+90843=Wiederholung im Gleichschritt mit der Aufzeichnung beendet.
+90844=Wiederholung beendet, seit %s aus dem Gleichschritt.
+90845=Wiederholung beendet: Der Endzustand weicht von der Aufzeichnung ab.
 ; F1 controls list (91000-91099): key, a tab, the action; no key: a section title
 91000=	Ruder und Maschinen
 91001=` (oder ~)	Alle Maschinen stopp

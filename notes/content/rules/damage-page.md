@@ -56,7 +56,8 @@ for the Type II sheet `comp-2`):
 | `0x6700_0061`, `0x6700_00D1`, `0x6700_0041`, `0x6700_0051` | The damage-control team's check box (string 256), efficiency bar, box and leader seat (the crew page binds them). |
 | `0x6700_0326` / `0x6700_0328` | "assigned to" (string 690) and the target text (300 × 19, empty in the layout). |
 | `0x6700_001C`, `0x6700_000F`, `0x6700_0010` | `Min Max Crt` (89), `%s %s%s` (80), `TOTAL CREW` (81). |
-| `0x6700_0325` | Hammer icon (`ciocan.tga`). |
+| `0x6700_0325` | Hammer (`ciocan.tga`, 32 × 64, head at the centre, handle down; `Display=5`, turned about the rect's centre at run time) at canvas 291, 92 (top-down), right of the small silhouette. Not seen on any observed screen (the eight stock boats, the shelling runs with "assigned to" empty). *Our reading*: it swings while the team works at a location. |
+| `0x6700_031B` | The team title's badge (`QBig.tga` cell, 22 × 22 at 55, 9 top-down), left of "damage control team" (observed on every crew screen). |
 | `0x6700_0416` | Validate button. |
 
 There are no text items at the clock positions: the engine draws the countdowns itself

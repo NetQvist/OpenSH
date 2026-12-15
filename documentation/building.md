@@ -76,6 +76,10 @@ Tracked settings (every checkout):
   `instructions/testing.md`, "Layout"): 61 test binaries instead of 119 to link. opensh-sim's
   tests are still separate files until they move.
 - **`realtest` profile** (real-data and stress tests): release without LTO, incremental.
+- **The game crate unoptimised in dev** (`[profile.dev.package.opensh] opt-level = 0`): it
+  is the largest crate and at the top of the graph, so every change in it rebuilds it alone;
+  at `opt-level = 1` LLVM's passes and its crate-local ThinLTO were two thirds of that
+  build. Its per-frame work is glue; the heavy code is in the optimised crates below it.
 
 Dependency trimming (current state):
 - Blocking on the GPU device request uses an own `block_on` in `opensh-render`
@@ -108,6 +112,37 @@ and a running game, so single runs vary by up to ±30 %: best or median of 2–4
 In a rebuild after a one-line change, linking was 72 % of the build's unit time before
 (218 of 302 s) and is about 30 % after; the rest is our crates' own compile time (the
 `opensh` crate and its unit tests are the largest, ~20 s each cold).
+
+Rebuild after a one-line change in the game crate (a line inserted near the top of a
+large module, so the following code moves; best of three interleaved runs, bench lock
+held, dependencies and the other crates built):
+
+| Setup | Gate: `cargo build -p opensh`, `CARGO_INCREMENTAL=0` | Dev loop: incremental, the binary and the `it` test binary | Incremental, the binary only |
+|---|---|---|---|
+| Before: the game crate at `opt-level = 1` | 15.7 s | 17.1 s | 8.1 s |
+| Rejected: `lto = "off"` for the whole dev profile | 12.1 s | 11.6 s | |
+| Rejected: … and 256 codegen units for the game crate | 10.8 s | 11.6 s | |
+| **The game crate at `opt-level = 0`** | **7.4 s** | **5.7 s** | **2.5 s** |
+
+Where the time went before (`-Ztime-passes` on the game crate, gate): 18.8 s in all, of
+which LLVM 12.4 s (its passes 4.9 s, the crate-local ThinLTO between codegen units 7.5 s),
+the translation to LLVM IR 3.2 s, the front end about 5 s (type check 1.5 s, borrow check
+1.7 s, metadata 2.0 s, collecting the instances 1.2 s). Incremental after a moved line: 10.3
+s, of which ThinLTO 5.5 s and LLVM 3.2 s: the line tables change with every moved line, so
+the functions after it are compiled again. Linking the binary is under 1 s. `lto = "off"`
+for the dev profile cuts the ThinLTO of every crate, but slowed loading a mission in a dev
+build by about 35 % (the optimised dependencies lose it too; `lto` cannot be set per
+package), so it was rejected. Runtime cost of the unoptimised game crate (dev build,
+`tools/load_bench.py`, three interleaved runs each): loading the first single mission
+739 → 755 ms; the game crate's own per-frame work up by under 0.1 ms (world 0.011 →
+0.044 ms, land 0.002 → 0.005 ms, the rest unchanged); a 600 s headless run and the game
+crate's unit and `it` tests unchanged (within noise). What remains of a gate rebuild is
+mostly the front end (about 5 s), which only a smaller crate would cut.
+
+To look into a crate's compile time on the stable toolchain without installing nightly:
+`RUSTC_BOOTSTRAP=1 cargo rustc -p <crate> --lib -- -Ztime-passes` in a scratch target
+folder (the variable unlocks the nightly flags; never set it in a tracked config), and
+`cargo build --timings` for the units.
 
 `realtest`, after a one-line change in opensh-sim: all test binaries 52–80 s without
 incremental, 6–10 s with; one `area`-sized build (`-p opensh --test it`) 24–46 s → 3–5 s;
@@ -146,7 +181,9 @@ Optional, per machine:
   disk only, no remote backends) as the rustc wrapper, set in a gitignored
   `.cargo/config.toml` at the repo root (`[build] rustc-wrapper = "sccache"`). Its cache
   folder and size cap go in sccache's own config file. It shares compiled crates between
-  target folders; incremental crates (our own, in dev builds) are not cached.
+  target folders; incremental crates (our own, in dev builds) are not cached. sccache refuses
+  an explicit `CARGO_INCREMENTAL=1` (leave it unset for the profile's default, or set
+  `SCCACHE_ALLOW_INCREMENTAL=1`).
 - **Dev Drive:** build output on a Windows Dev Drive (`OPENSH_BUILD`) keeps antivirus
   scanning asynchronous. Without one, a Defender exclusion for the build folders helps; scan
   release binaries on demand.

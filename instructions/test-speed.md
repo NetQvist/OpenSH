@@ -48,6 +48,9 @@ Several agents and builds share this machine, so wall-clock timings drift with t
   incremental). With the build settings of `documentation/building.md` ("Build speed"), all
   test binaries build in about 1.5 min from cached dependencies; a rebuild after a one-line
   change takes 5–7 s (dev) or 6–10 s (`realtest`), most of it our crates' own compile time.
+  A change in the game crate (`opensh`, unoptimised in dev) rebuilds `cargo build -p opensh`
+  in about 7.5 s without incremental and the binary plus its `it` test in about 6 s with it
+  (was 16–17 s at `opt-level = 1`; `documentation/building.md`, "Build speed").
 - **Running** (2026-12-13, `realtest`, three sets, the settings of `src/.config/nextest.toml`:
   10 real-data tests at once, longest first, stress tests beside at most one other):
   `real-fast` 64 s wall (was 187 s), all 226 ignored tests (`real-full`) 355 s (was

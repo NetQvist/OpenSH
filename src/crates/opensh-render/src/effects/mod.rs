@@ -16,6 +16,7 @@
 //!   the forward pass (soft against the depth buffer, lit by sun and sky, emissive in HDR).
 
 pub(crate) mod particles;
+pub use particles::LensSprayReach;
 pub(crate) mod spray;
 pub(crate) mod sprites;
 pub(crate) mod wake;

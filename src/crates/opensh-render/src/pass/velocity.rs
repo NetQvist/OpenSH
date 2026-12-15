@@ -348,9 +348,9 @@ impl VelocityPass {
                 } else {
                     pass.set_pipeline(&self.object);
                 }
-                pass.set_vertex_buffer(0, m.vertices.slice(..));
-                pass.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..m.index_count, 0, start as u32..end as u32);
+                // Each mesh alone: the morph's previous positions are read by
+                // `vertex_index`, counted from the mesh's first vertex.
+                m.draw_alone(&mut pass, start as u32..end as u32);
             }
             start = end;
         }

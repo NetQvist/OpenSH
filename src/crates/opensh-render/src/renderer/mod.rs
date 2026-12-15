@@ -351,6 +351,13 @@ pub struct Renderer {
     /// Interior mode of the following frames ([`Self::set_interior`]).
     interior: Option<InteriorMode>,
     meshes: Slots<MeshKind, GpuMesh>,
+    /// Window frames record the shadow and reflection passes into an encoder of their own
+    /// ([`Self::early_commands`]), finished in parallel with the rest.
+    split_finish: bool,
+    /// That encoder of the frame being submitted.
+    early_commands: Option<wgpu::CommandEncoder>,
+    /// The shared vertex and index buffers the meshes live in (`mesh_pool.rs`).
+    mesh_pool: crate::mesh_pool::MeshPool,
     /// Vertex morphs and their targets ([`Self::add_morph`]).
     morphs: morph::Morphs,
     textures: crate::resources::TextureTable,
@@ -597,6 +604,12 @@ impl Renderer {
             launches: LaunchState::default(),
             hull_water: HullWaterState::default(),
             meshes: Slots::default(),
+            split_finish: false,
+            early_commands: None,
+            mesh_pool: crate::mesh_pool::MeshPool::new(
+                morph::supported(&ctx.adapter, device),
+                device.limits().min_storage_buffer_offset_alignment,
+            ),
             morphs: morph::Morphs::default(),
             textures: Default::default(),
             materials: Slots::default(),

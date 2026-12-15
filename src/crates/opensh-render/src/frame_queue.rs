@@ -18,6 +18,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The ring's chunk size: the frame's writes (uniforms, instances, particles, interface
 /// quads) fit in one or two; a larger write gets a chunk of its own.
@@ -32,6 +33,8 @@ const UNIFORM_MEMORY: usize = 512;
 pub struct FrameQueue {
     queue: wgpu::Queue,
     uploads: Mutex<Uploads>,
+    /// Submissions so far ([`Self::submissions`]).
+    submitted: AtomicU64,
 }
 
 #[derive(Debug)]
@@ -62,6 +65,7 @@ impl FrameQueue {
                 encoder: None,
                 uniforms: HashMap::new(),
             }),
+            submitted: AtomicU64::new(0),
         }
     }
 
@@ -97,12 +101,30 @@ impl FrameQueue {
         u.write(buffer, offset, data);
     }
 
+    /// Writes `data` straight through the queue (a staging buffer of its own): large
+    /// one-off uploads (mesh slabs, `mesh_pool.rs`). Lands before the ring's writes of the
+    /// same submission: never use it for bytes the ring wrote since the last submission.
+    pub fn write_buffer_direct(
+        &self,
+        buffer: &wgpu::Buffer,
+        offset: wgpu::BufferAddress,
+        data: &[u8],
+    ) {
+        self.queue.write_buffer(buffer, offset, data);
+    }
+
+    /// Submissions through [`Self::submit`] so far.
+    pub fn submissions(&self) -> u64 {
+        self.submitted.load(Ordering::Relaxed)
+    }
+
     /// Submits the writes since the last submission, then `commands`.
     pub fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(
         &self,
         commands: I,
     ) -> Option<wgpu::SubmissionIndex> {
         let mut u = self.uploads();
+        self.submitted.fetch_add(1, Ordering::Relaxed);
         match u.encoder.take() {
             Some(encoder) => {
                 u.belt.finish();

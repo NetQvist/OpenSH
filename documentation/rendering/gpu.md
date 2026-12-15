@@ -32,6 +32,9 @@ maps it after the submission; a later frame reads it after a non-blocking poll
 (freeing what finished submissions used, the queued writes' staging), which otherwise runs
 in the next submit: with timing on it shows in the `encode` stage, not in `present`
 (`frame-cost.md`). Not timed: the compute work recorded before the shadow pass (the sea's
-blend, the hull map) and the morphs' own submission. A frame with no free buffer is not timed;
+blend, the hull map) and the morphs' own submission; except in window frames, whose shadow
+and reflection passes are a command buffer of their own (`frame.md`, "Command buffers"):
+there the stamp after the reflection is the main command buffer's first, after that
+compute work, so the reflection's time holds it and the forward pass's stays its own. A frame with no free buffer is not timed;
 secondary views are not timed. `FrameStats::acquire_micros` (waiting for the swap-chain
 image) and `present_micros` (submit and present) complete `cpu_micros` for window frames.

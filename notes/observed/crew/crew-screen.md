@@ -193,8 +193,11 @@ IXC (1941), IXD2 (1943), XXI (1945). Kept locally outside the repo. Measured fro
   Small places sit in a grid: the first row from 47 px right of the box's left edge (after
   the leader seat), later rows from 7 px, 19 px apart, rows at 8, 56 and 108 px below the
   top; a row that reaches the box's right edge wraps.
-- **Looks.** The boxes' dark fill reads (96, 98, 104) over a (190) background; the damage
-  team's silhouette panel is a white, opaque picture (both: `notes/observed/ui/ui-blending.md`).
+- **Looks.** The boxes' dark fill reads (96, 98, 104) over a (190) background, 0.533 of
+  the background beneath; the damage team's silhouette panel is a white, opaque picture
+  (both: `notes/observed/ui/ui-blending.md`). The team's title has a yellow badge at its
+  left (canvas about 55-77, 9-31; partly under the page title on the Type VIIC); no hammer
+  right of the silhouette on any of the eight screens.
 - **Six squares** at the bottom right, alike on all eight: three across at x 731, 771, 811
   and rows at y 521 and 561, 32 px each, in the lower right panel. Top left (a tower and a
   deck) in a light frame, the two beside it greyed out, the bottom three (a boat at the

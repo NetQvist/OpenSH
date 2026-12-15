@@ -1211,6 +1211,7 @@ pub(crate) fn build_with(
             lighting,
             sea_level,
             view: None,
+            lens_reach: LensSprayReach::DEFAULT,
         },
     );
     buffers.out
@@ -1243,6 +1244,71 @@ pub(crate) struct ParticleSources<'a> {
     /// (`None`: every group). Presentation only: what the effects are does not depend on
     /// it.
     pub view: Option<&'a crate::cull::Frustum>,
+    /// How near spray must come to the eye to wet the lens ([`lens_spray`]).
+    pub lens_reach: LensSprayReach,
+}
+
+/// How near water particles must come to the eye to splash the lens (m), by source
+/// (`documentation/rendering/storm.md`, "Lens droplets"): the packs'
+/// `EffectsProximityCtrl` distances where they have them, else [`LensSprayReach::DEFAULT`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LensSprayReach {
+    /// Thrown droplets ([`SpriteLayer::Droplets`]: the bow's spray), any source.
+    pub droplets: f32,
+    /// The spray of a water column ([`PointEffectKind::WaterColumn`]).
+    pub column: f32,
+    /// The spray of a dome over a blast under water ([`PointEffectKind::Dome`]).
+    pub dome: f32,
+    /// The spray of a shell's splash ([`PointEffectKind::ShellSplash`]).
+    pub splash: f32,
+    /// Other spray: the crests' in a storm, the hulls' and the damaged ships'.
+    pub spray: f32,
+}
+
+impl LensSprayReach {
+    /// *Our choice*: a thrown drop lands on the lens when it passes within a metre and a
+    /// half; spray hangs wider, the more the bigger the burst.
+    pub const DEFAULT: Self = Self {
+        droplets: 1.5,
+        column: 15.0,
+        dome: 10.0,
+        splash: 6.0,
+        spray: 4.0,
+    };
+}
+
+impl Default for LensSprayReach {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// The water of a group of `particles` reaching the eye at `camera`: per water particle
+/// (spray and thrown droplets, not the sheets lying on the sea) its opacity × how far
+/// inside its reach its nearest edge comes (1 at the eye, 0 at the reach; `droplets` for
+/// thrown droplets, `spray` for spray); summed, per unit of the particle density
+/// (`density`), so the setting does not change how wet the lens gets.
+pub(crate) fn lens_spray(
+    particles: &[Particle],
+    camera: Vec3,
+    (droplets, spray): (f32, f32),
+    density: f32,
+) -> f32 {
+    let sum: f32 = particles
+        .iter()
+        .filter(|p| p.sheet == Vec3::ZERO)
+        .filter_map(|p| {
+            let r = match p.layer {
+                SpriteLayer::Droplets => droplets,
+                SpriteLayer::Spray => spray,
+                _ => return None,
+            };
+            let d = (p.pos.distance(camera) - 0.5 * p.size).max(0.0);
+            (r > 0.0 && d < r && p.opacity.is_finite())
+                .then(|| p.opacity.clamp(0.0, 1.0) * (1.0 - d / r))
+        })
+        .sum();
+    sum / density.max(0.05)
 }
 
 /// Whether any of `group`'s sprites can reach into `view`: the box round their centres
@@ -1279,6 +1345,8 @@ pub(crate) struct ParticleBuffers {
     order: Vec<(f32, u32)>,
     /// The result of the last build.
     pub out: Vec<ParticleRaw>,
+    /// The water reaching the eye in the last build ([`lens_spray`]).
+    pub lens_spray: f32,
 }
 
 /// All particles of the frame, lit, with aerial perspective, sorted back to front and
@@ -1298,6 +1366,7 @@ pub(crate) fn build_into<'b>(
         lighting,
         sea_level,
         view,
+        lens_reach,
     } = *src;
     let ParticleBuffers {
         particles,
@@ -1307,17 +1376,20 @@ pub(crate) fn build_into<'b>(
         packed,
         order,
         out,
+        lens_spray: spray_at_lens,
     } = buffers;
     particles.clear();
     lights.clear();
     group.clear();
+    *spray_at_lens = 0.0;
     let wind = horizontal(state.wind);
     let sun = lighting.direction_to_sun.try_normalize().unwrap_or(Vec3::Y);
     let sky = match lighting.background {
         Background::Sky(sky) => Some(sky),
         Background::Color(_) => None,
     };
-    let mut flush = |group: &mut Vec<Particle>, particles: &mut Vec<Particle>| {
+    // `spray`: the lens reach of the group's spray.
+    let mut flush = |group: &mut Vec<Particle>, particles: &mut Vec<Particle>, spray: f32| {
         if group.is_empty() {
             return;
         }
@@ -1326,6 +1398,7 @@ pub(crate) fn build_into<'b>(
             group.clear();
             return;
         }
+        *spray_at_lens += lens_spray(group, camera, (lens_reach.droplets, spray), density);
         // Aerial perspective once per group, at its centre (a group spans far less than
         // its distance, where the haze matters).
         let centre = group.iter().map(|p| p.pos).sum::<Vec3>() / group.len() as f32;
@@ -1377,19 +1450,25 @@ pub(crate) fn build_into<'b>(
             // No particles: it whites out the view (`flash_veil`).
             PointEffectKind::Flash => {}
         }
-        flush(group, particles);
+        let reach = match e.kind {
+            PointEffectKind::WaterColumn => lens_reach.column,
+            PointEffectKind::Dome => lens_reach.dome,
+            PointEffectKind::ShellSplash => lens_reach.splash,
+            _ => lens_reach.spray,
+        };
+        flush(group, particles, reach);
     }
     for s in state.smoke.iter().chain(ship_smoke) {
         smoke(s, &state.funnel, time, density, wind, group);
-        flush(group, particles);
+        flush(group, particles, lens_reach.spray);
     }
     for src in ships {
         ship_particles(src, time, density, wind, group);
-        flush(group, particles);
+        flush(group, particles, lens_reach.spray);
     }
     for g in extra {
         group.extend_from_slice(g);
-        flush(group, particles);
+        flush(group, particles, lens_reach.spray);
     }
     packed.clear();
     packed.extend(
@@ -1502,6 +1581,7 @@ mod tests {
                     lighting: &light,
                     sea_level: None,
                     view,
+                    lens_reach: LensSprayReach::DEFAULT,
                 },
             );
             buffers.out
@@ -1867,6 +1947,43 @@ mod tests {
             l.push((s, k))
         });
         assert!(l[0].0 < 0.5 && (l[1].0 - 1.0).abs() < 1e-6, "{l:?}");
+    }
+
+    #[test]
+    fn spray_near_the_eye_counts_at_the_lens() {
+        let eye = Vec3::new(0.0, 5.0, 0.0);
+        let at = |d: f32, layer| {
+            let mut p = Particle::new(eye + Vec3::new(0.0, 0.0, -d), 0.0, layer);
+            p.opacity = 1.0;
+            p
+        };
+        let reach = (2.0, 10.0);
+        // An opaque droplet at the eye counts 1, half its reach away a half.
+        assert!(
+            (lens_spray(&[at(0.0, SpriteLayer::Droplets)], eye, reach, 1.0) - 1.0).abs() < 1e-6
+        );
+        assert!(
+            (lens_spray(&[at(1.0, SpriteLayer::Droplets)], eye, reach, 1.0) - 0.5).abs() < 1e-6
+        );
+        // Spray reaches farther; smoke, beyond the reach and sheets on the sea do not count.
+        assert!((lens_spray(&[at(5.0, SpriteLayer::Spray)], eye, reach, 1.0) - 0.5).abs() < 1e-6);
+        assert_eq!(
+            lens_spray(&[at(0.0, SpriteLayer::Puff)], eye, reach, 1.0),
+            0.0
+        );
+        assert_eq!(
+            lens_spray(&[at(3.0, SpriteLayer::Droplets)], eye, reach, 1.0),
+            0.0
+        );
+        let mut sheet = at(0.0, SpriteLayer::Spray);
+        sheet.sheet = Vec3::X;
+        assert_eq!(lens_spray(&[sheet], eye, reach, 1.0), 0.0);
+        // Per unit of density: half the particles at half the density count the same.
+        let two = [at(0.0, SpriteLayer::Spray), at(0.0, SpriteLayer::Spray)];
+        assert_eq!(
+            lens_spray(&two, eye, reach, 1.0),
+            lens_spray(&two[..1], eye, reach, 0.5)
+        );
     }
 
     #[test]

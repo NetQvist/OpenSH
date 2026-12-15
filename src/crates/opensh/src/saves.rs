@@ -96,7 +96,21 @@ impl Source {
         }
     }
 
-    fn write(&self, s: &mut opensh_save::DocSection) {
+    /// The source of a game started from the flags (`--campaign`, `--mission`, else the
+    /// built-in scenario).
+    pub fn of_args(a: &crate::cli::Args) -> Option<Source> {
+        if a.campaign {
+            PatrolStart::parse(&a.date, &a.at, &a.boat, a.radius_km)
+                .ok()
+                .map(Source::Campaign)
+        } else if let Some(m) = &a.mission {
+            Some(Source::Mission(m.clone(), None))
+        } else {
+            Some(Source::Builtin(a.builtin().to_string()))
+        }
+    }
+
+    pub(crate) fn write(&self, s: &mut opensh_save::DocSection) {
         match self {
             Source::Mission(path, boat) => {
                 s.set("Source", "mission").set("Mission", path);
@@ -125,7 +139,7 @@ impl Source {
         }
     }
 
-    fn read(s: &opensh_save::DocSection) -> Result<Source, SaveError> {
+    pub(crate) fn read(s: &opensh_save::DocSection) -> Result<Source, SaveError> {
         let kind = s.require("Source")?;
         Ok(match kind {
             // Saves from before the boat choice: the mission's own boat.

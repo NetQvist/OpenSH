@@ -26,7 +26,12 @@
   pointer; in base they are hidden (observed on the barracks page). A click does nothing:
   what they arrange is neither in the data nor observed. `Hud::crew_presets` (tests). The
   team's silhouette panel (`MatFlags=0x0`) is drawn opaque (`assets::mark_material_blends`,
-  `documentation/ui/pipeline.md`). The team's target text says
+  `documentation/ui/pipeline.md`). The team's title shows the layout's hammer badge
+  (`0x6700_031B`, a `QBig.tga` cell) at its left, as observed; the panel's hammer
+  (`0x6700_0325`, `ciocan.tga`, `Display=5`) shows at its layout place right of the
+  silhouette only while the team works somewhere (`DamageModel::team`, the same condition
+  as the target text) and swings about its centre (`DamagePage::swing` from `Hud::tick`;
+  30° either side, 0.8 s a stroke, *ours*); idle it is hidden, as on every observed screen. The team's target text says
   "No repair team available" only once something is damaged (observed: only "assigned
   to" at the start). The layout lays the boxes out for
   a boat without a stern torpedo room and parks the boxes the engine sizes at zero width
@@ -53,7 +58,9 @@
   listed twice taken once), y-up on the page's canvas; the pictures are read once per fit
   and preloaded with the page (`tower_picture_paths`). The page's dark `bb00` swatches (2x2 texels, `No stretch`) are stretched over
   their items (`UiState::set_image`): the boxes, the team's panel and the panels below the
-  row show dark as observed. Each figure shows the man's qualification badge at his feet
+  row show dark as observed; the page's swatches are `TexFmt=0x5` items, so their alpha
+  127 loads as 7/15 and they keep 8/15 of the background (matches the observer's eight crew
+  screens within a level). Each figure shows the man's qualification badge at his feet
   (`CompartmentModel::badges`, a `QSmall` cell: the figure's partner item `0x276…` for
   figure `0x277…`, moved with a placed figure 8 px right and 29.5 px down; the game fills
   it with `Qualification::badge`; seats show none; observed on the barracks pages).
@@ -106,6 +113,10 @@ pictures exist; a damaged Type VII draws its overlays, a click on the stern torp
 of the silhouette sends the team, the clocks are placed.
 `real_ui_damage_silhouette_panel_opacity`: the team's silhouette pictures load opaque in
 stock and OAE (`MatFlags=0x0`), keep their alpha in GWX (`0x21`).
+`tests/it/real_ui_crew_team.rs` (ignored, all three sets): the team title's badge left
+of the title (stock: at the observed 55, 9), the hammer hidden idle, at its layout place
+and swinging at work (stills in `tools/local/team/`), the lower panel letting
+`1 - round(15 a) / 15` of the background through (stock 8/15).
 `tests/it/real_ui_crew.rs` (ignored, all three sets): a crew model of four compartments
 places its 10 men, the empty places and the wounded and dead looks; a man dragged onto
 another box sends `MoveCrewman`, dropped on his own box nothing, a click on a living man
@@ -133,6 +144,4 @@ team panel's texts (`Min Max Crt`, `TOTAL CREW`)
 show their layout defaults, the lower info panel draws empty; per-type leader seats are the
 layout's template; the six squares have no action and no tooltip (the page's items name no
 `ToolTipBox`). Against the eight stock boats' crew screens (the observer, 2026-12-15): a
-campaign start places the men differently from the observed single missions; the team
-panel's hammer icon (`ciocan.tga`) shows right of the silhouette, the original's shows none
-there.
+campaign start places the men differently from the observed single missions.

@@ -275,7 +275,7 @@ impl Renderer {
     ) -> Option<MorphTarget> {
         let m = self.morphs.morphs.get(morph)?;
         let gpu = self.meshes.get_mut(mesh)?;
-        let floats = gpu.vertices.size() / 4;
+        let floats = gpu.vertex_bytes() / 4;
         if vertex_map.is_empty()
             || floats != vertex_map.len() as u64 * 10
             || vertex_map.iter().any(|&v| v >= m.positions)
@@ -327,7 +327,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: gpu.vertices.as_entire_binding(),
+                    resource: gpu.vertex_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
@@ -485,7 +485,7 @@ impl Renderer {
             .get(mesh)
             .ok_or_else(|| err(&"stale mesh handle"))?;
         let device = &self.ctx.device;
-        let size = gpu.vertices.size();
+        let size = gpu.vertex_bytes();
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mesh readback"),
             size,
@@ -493,7 +493,7 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(&gpu.vertices, 0, &staging, 0, size);
+        encoder.copy_buffer_to_buffer(&gpu.vertices, gpu.vertex_offset, &staging, 0, size);
         self.ctx.queue.submit([encoder.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         staging.map_async(wgpu::MapMode::Read, .., move |r| {

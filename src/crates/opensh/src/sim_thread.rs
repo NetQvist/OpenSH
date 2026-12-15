@@ -230,12 +230,34 @@ impl Pacer {
     }
 }
 
+/// What the simulation thread does about replays (`crate::replay`).
+#[derive(Debug, Default)]
+pub enum ReplayMode {
+    /// Neither records nor plays.
+    #[default]
+    Off,
+    /// Records the game from its first tick; written when the thread stops.
+    Record(crate::replay::RecordSpec),
+    /// Plays a replay back: its orders and requests at their ticks, none of the game's;
+    /// holds still at its end.
+    Play(Box<crate::replay::Playback>),
+}
+
+impl ReplayMode {
+    /// A playback.
+    pub fn is_play(&self) -> bool {
+        matches!(self, ReplayMode::Play(_))
+    }
+}
+
 /// Handle of the running simulation thread. Dropping it stops the thread.
 #[derive(Debug)]
 pub struct SimThread {
     tx: Sender<SimControl>,
     mailbox: Arc<Mailbox>,
     handle: Option<JoinHandle<()>>,
+    /// A playback's news for the game's log.
+    replay_news: Option<crate::replay::NewsBox>,
 }
 
 impl SimThread {
@@ -247,15 +269,35 @@ impl SimThread {
         paused: bool,
         patrol: Option<crate::campaign::PatrolStreamer>,
     ) -> Result<Self> {
+        Self::spawn_with(state, compression, paused, patrol, ReplayMode::Off)
+    }
+
+    /// [`SimThread::spawn`], recording the game or playing a replay back (`replay`).
+    pub fn spawn_with(
+        state: SimState,
+        compression: u32,
+        paused: bool,
+        patrol: Option<crate::campaign::PatrolStreamer>,
+        replay: ReplayMode,
+    ) -> Result<Self> {
         let (tx, control_rx) = mpsc::channel();
         let mailbox = Arc::new(Mailbox::default());
         let publish = mailbox.clone();
+        let replay_news = match &replay {
+            ReplayMode::Play(p) => Some(p.news()),
+            _ => None,
+        };
         let handle = std::thread::Builder::new()
             .name("simulation".into())
             .spawn(move || {
                 let _tag = crate::memory::scope(crate::memory::Tag::SIM);
                 let mut runner = Runner::new(state, compression, paused, control_rx, publish);
                 runner.patrol = patrol;
+                match replay {
+                    ReplayMode::Off => {}
+                    ReplayMode::Record(spec) => runner.record = Some(spec),
+                    ReplayMode::Play(p) => runner.playback = Some(p),
+                }
                 runner.run()
             })
             .context("starting the simulation thread")?;
@@ -263,7 +305,16 @@ impl SimThread {
             tx,
             mailbox,
             handle: Some(handle),
+            replay_news,
         })
+    }
+
+    /// A playback's news since the last call (`crate::replay::ReplayNews`).
+    pub fn replay_news(&self) -> Vec<crate::replay::ReplayNews> {
+        self.replay_news
+            .as_ref()
+            .map(crate::replay::take_news)
+            .unwrap_or_default()
     }
 
     /// A sender of messages to the thread (the career board posts its requests with it).
@@ -325,6 +376,12 @@ struct Runner {
     limits: crate::profile::CompressionLimits,
     /// The game-side triggers: land near, the boat hunted.
     watch: crate::compression_watch::CompressionWatch,
+    /// A recording to start at the first tick ([`ReplayMode::Record`]).
+    record: Option<crate::replay::RecordSpec>,
+    /// The recording running.
+    recorder: Option<crate::replay::Recorder>,
+    /// The replay played back ([`ReplayMode::Play`]).
+    playback: Option<Box<crate::replay::Playback>>,
 }
 
 impl Runner {
@@ -359,16 +416,26 @@ impl Runner {
             patrol: None,
             limits: crate::profile::CompressionLimits::default(),
             watch: Default::default(),
+            record: None,
+            recorder: None,
+            playback: None,
         }
     }
 
     fn handle(&mut self, message: SimControl) {
         let before = (self.compression, self.paused);
+        // A playback gives the recorded orders only, and holds still at its end.
+        let playing = self.playback.is_some();
+        let over = self
+            .playback
+            .as_ref()
+            .is_some_and(|p| p.verdict().is_some());
         match message {
+            SimControl::Order(_) | SimControl::Patrol(_) if playing => {}
             SimControl::Order(o) => self.orders.push(o),
             SimControl::Patrol(r) => self.requests.push(r),
             SimControl::Compression(c) => self.compression = c.clamp(1, 1 << 20),
-            SimControl::Pause(p) => self.paused = p,
+            SimControl::Pause(p) => self.paused = p || over,
             SimControl::Limits(l) => self.limits = l,
             SimControl::Capture { anywhere, reply } => self.capture(anywhere, &reply),
             SimControl::Quit => self.quit = true,
@@ -457,9 +524,23 @@ impl Runner {
     /// Runs one tick with the orders and requests received; true when something needed
     /// attention and the compression dropped (the batch ends).
     fn tick(&mut self) -> bool {
-        self.order_fatigue();
-        let orders = std::mem::take(&mut self.orders);
-        let requests = std::mem::take(&mut self.requests);
+        let (orders, requests) = match &self.playback {
+            // The recording's orders, its fatigue holds among them.
+            Some(p) => (
+                p.orders_at(self.state.tick).to_vec(),
+                p.requests_at(self.state.tick).to_vec(),
+            ),
+            None => {
+                self.order_fatigue();
+                (
+                    std::mem::take(&mut self.orders),
+                    std::mem::take(&mut self.requests),
+                )
+            }
+        };
+        if let Some(r) = self.recorder.as_mut() {
+            r.record(self.state.tick, &orders, &requests);
+        }
         let first = self.events.len();
         step(&mut self.state, &orders, &mut self.events);
         self.unpublished = true;
@@ -467,6 +548,16 @@ impl Runner {
             .patrol
             .as_mut()
             .is_some_and(|p| p.after_tick(&mut self.state, &self.events[first..], &requests));
+        if let Some(r) = self.recorder.as_mut() {
+            r.after_tick(&self.state);
+        }
+        if let Some(p) = self.playback.as_mut()
+            && p.after_tick(&self.state, self.patrol.as_ref()).is_some()
+        {
+            // The recording's end: hold still (the batch ends, the pause is published).
+            self.handle(SimControl::Pause(true));
+            return true;
+        }
         // A headquarters message slows time where the data set says so.
         let radio_cap = self.limits.radio_message.filter(|_| radio);
         // Land close by, an enemy hunting the boat (reads the state only).
@@ -533,7 +624,19 @@ impl Runner {
     fn run(mut self) {
         // From the mission's start the thread reads no data (`threads.md`, "Data on the
         // simulation thread"): a read is flagged.
-        let _watch = opensh_vfs::stats::watch_thread();
+        let watch = opensh_vfs::stats::watch_thread();
+        if let Some(spec) = self.record.take() {
+            self.recorder = crate::replay::Recorder::start(&self.state, self.patrol.as_ref(), spec);
+        }
+        self.run_loop();
+        drop(watch);
+        if let Some(r) = self.recorder.take() {
+            r.write(&self.state, self.patrol.as_ref());
+        }
+    }
+
+    /// The thread's loop until [`SimControl::Quit`] or the game's end.
+    fn run_loop(&mut self) {
         self.send_snapshot();
         while !self.quit {
             loop {

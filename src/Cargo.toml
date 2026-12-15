@@ -63,6 +63,14 @@ debug = false
 opt-level = 1
 debug = "line-tables-only"
 
+# The game crate (the largest, at the top of the graph) unoptimised in dev: a rebuild after
+# a change in it drops from about 16 s to 7.5 s (gate) and 17 s to 6 s (incremental, binary
+# and `it` test), as LLVM's passes and its crate-local ThinLTO were two thirds of its build.
+# Its per-frame work is glue (well under 0.1 ms); the heavy code is in the optimised crates
+# below it. Release and `realtest` are unchanged.
+[profile.dev.package.opensh]
+opt-level = 0
+
 [profile.release]
 lto = "thin"
 

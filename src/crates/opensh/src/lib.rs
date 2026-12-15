@@ -60,6 +60,7 @@
 //! | [`map`] | `opensh_map` re-exported: navigation map (F5) and attack map (F6); [`map::course`] the navigator, [`map::tools`] the plotting tools, [`map::view`] map geometry, [`map::terrain`] the chart, [`map::grid`] the naval grid and graticule, [`map::contacts`] the crew's contacts, [`map::style`] `Maps.cfg` and the map art, [`map::font`] the bitmap fonts, [`map::draw`] the 2D raster |
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
 //! | [`saves`] | Patrol saves of the running game: save, load, quick save |
+//! | [`replay`] | Replays: recording the start and the orders, playback, the in-step check |
 //! | [`memory`] | Memory reports: private bytes, the heap by subsystem (`memtrack` feature) |
 //! | [`bench`] | Load benchmark (`--bench`): time marks of start-up and loads, scripted launches, saves and returns to the menu |
 //! | [`perf`] | Performance overlay (Ctrl+Shift+F12, `--perf-overlay`) and CSV log (`--perf-log`): stage timers, frame statistics, GPU pass times |
@@ -109,6 +110,7 @@ pub mod profile;
 pub mod radar_page;
 pub mod recognition_ui;
 pub mod remote_cam;
+pub mod replay;
 pub mod room_pick;
 pub mod saves;
 pub mod script;

@@ -255,3 +255,82 @@ fn gpu_weather_lens_drops_bend_the_picture() {
     r.set_lens_droplets(None);
     assert_eq!(render(&mut r, &s, 1.0), dry);
 }
+
+/// Writes `img` as a PPM into `tools/local/lensdrops/` when that folder exists (a look at
+/// the drops; `documentation/rendering/storm.md`, "Lens droplets").
+fn keep(img: &RgbaImage, name: &str) {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/local/lensdrops");
+    if !dir.is_dir() {
+        return;
+    }
+    let mut out = format!("P6\n{} {}\n255\n", img.width, img.height).into_bytes();
+    for y in 0..img.height {
+        for x in 0..img.width {
+            out.extend_from_slice(&img.pixel(x, y)[..3]);
+        }
+    }
+    let _ = std::fs::write(dir.join(format!("{name}.ppm")), out);
+}
+
+#[test]
+fn gpu_weather_spray_near_the_eye_wets_a_dry_lens() {
+    use opensh_render::scene::{ColorSpace, TextureData};
+    use opensh_render::{EffectsFrame, LensDroplets, PointEffect, PointEffectKind};
+    let Some(mut r) = renderer() else { return };
+    let s = scene(40.0);
+    let mut px = Vec::new();
+    for y in 0..8u8 {
+        for x in 0..8u8 {
+            px.extend([x * 32, y * 32, 128, 255]);
+        }
+    }
+    r.set_droplet_texture(&TextureData {
+        label: "drops".into(),
+        width: 8,
+        height: 8,
+        pixels: px,
+        color_space: ColorSpace::Linear,
+    });
+    // A dry lens (no rain) looked through.
+    let dry_lens = LensDroplets {
+        wetness: 0.0,
+        time_s: 2.0,
+        diffraction: 0.05,
+        water_speed: 3.0,
+        blur_mip: 2.0,
+    };
+    // A shell's splash a second old: 2 m ahead its spray hangs round the lens.
+    let splash = |z: f32| PointEffect {
+        kind: PointEffectKind::ShellSplash,
+        position: Vec3::new(0.0, 0.0, z),
+        age: 1.0,
+        strength: 1.0,
+        seed: 3,
+    };
+    let shot = |r: &mut Renderer, z: f32, lens: Option<&LensDroplets>| {
+        let pts = [splash(z)];
+        r.set_effects(Some(&EffectsFrame {
+            time: 10.0,
+            wind: Vec3::ZERO,
+            wakes: &[],
+            points: &pts,
+            smoke: &[],
+        }));
+        r.set_lens_droplets(lens);
+        render(r, &s, 1.0)
+    };
+    // Far off: the dry lens stays dry (the frame as without a lens).
+    let far_none = shot(&mut r, -400.0, None);
+    let far_dry = shot(&mut r, -400.0, Some(&dry_lens));
+    assert_eq!(far_none, far_dry, "spray far off wets no lens");
+    // Close: the spray wets it.
+    let near_none = shot(&mut r, -2.0, None);
+    let near_dry = shot(&mut r, -2.0, Some(&dry_lens));
+    assert_ne!(
+        near_none, near_dry,
+        "spray at the eye puts drops on the lens"
+    );
+    keep(&near_none, "gpu_splash_no_lens");
+    keep(&near_dry, "gpu_splash_lens");
+}

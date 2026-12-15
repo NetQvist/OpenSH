@@ -9,8 +9,18 @@
 The crew page's boxes and panels are the data's `bb00.tga` (2 × 2 black texels, alpha 127)
 stretched over the page's grey background. On all eight screens the box ground reads about
 (80–96, 82–98, 86–104) where the background beside it reads about (174–190); the panels
-below the row (91, 94, 100). Half of the encoded value: a blend of the sRGB values (gamma
-space). A blend in linear light would read about 136 over 185.
+below the row (91, 94, 100). About half of the encoded value: a blend of the sRGB values
+(gamma space). A blend in linear light would read about 136 over 185.
+
+Measured pixel for pixel against OpenSH's render of the same page (the background picture
+matches within a level; measured 2026-12-15 on all eight screens, the panels below the row,
+about 180 000 channel values): the boxes keep **0.533** of the background beneath, not the
+0.502 of alpha 127/255 (that left them 6 levels too dark). 0.533 is 8/15: alpha 127 held in
+4 bits (rounded to 7 of 15). The same 4-bit rounding shows in the colours of the same
+page's `CrewIcon.tga` squares: their light frame, texels (199, 199, 199), reads exactly
+(204, 204, 204) = 12 x 17 on every screen. Both pictures belong to items with `TexFmt=0x5`;
+*our reading* (Likely): that format holds the pictures in 4 bits per channel (rounded to
+nearest). The lens rims above (`TexFmt=0x9`) blend by the full 8-bit alpha.
 
 ## The periscope lens rim
 The attack periscope's frame (`Periscope.tga`, `MatFlags=0x21`) has black texels whose alpha

@@ -513,12 +513,20 @@ impl Hud {
 
     /// Advances the slide-out panels by `dt` seconds (at the layout's `SlidingSpeed`).
     /// Without calls they open and close at once.
-    /// Also ages the station title ([`TITLE_SECONDS`]).
+    /// Also ages the station title ([`TITLE_SECONDS`]) and swings the crew page's team
+    /// hammer while the team works.
     pub fn tick(&mut self, dt: f32) {
         self.clock += f64::from(dt.max(0.0));
         self.slides.tick(dt);
         self.slides.apply(&mut self.state);
         self.title_age += dt.max(0.0);
+        if let Some(d) = self
+            .stations
+            .get(&self.model.station)
+            .and_then(|v| v.damage.as_ref())
+        {
+            d.swing(&mut self.state, self.clock);
+        }
         if let Some(g) = self.items.title_group {
             self.state.set_visible(g, self.title_age < TITLE_SECONDS);
         }

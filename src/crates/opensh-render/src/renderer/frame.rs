@@ -159,6 +159,8 @@ impl Renderer {
         };
         // The working lists live in `self` between frames; taken out while the steps run.
         let mut scratch = std::mem::take(&mut self.scratch);
+        // No particles built (a room, effects off): no spray at the lens.
+        scratch.particles.lens_spray = 0.0;
         let result = self.encode_with(encoder, frame, out, post, view, &mut scratch, &mut temporal);
         self.scratch = scratch;
         *(if main {
@@ -314,6 +316,7 @@ impl Renderer {
                 weather_uniforms.cloud_map2[2],
             ),
         );
+        self.storm.frame_spray = scratch.particles.lens_spray;
         let auto_exposure =
             self.write_post_uniforms(frame, view, bloom_levels, lighting.exposure, metering);
         self.upload_instances(scratch);
@@ -379,6 +382,7 @@ impl Renderer {
     ) -> FrameStats {
         let mut stats = FrameStats::default();
         let exposure = frame.lighting.exposure;
+        self.storm.frame_spray = 0.0;
         self.write_post_uniforms(frame, None, 0, exposure, (0.0, 0.0));
         self.tonemap
             .prepare(&self.ctx.device, out.format, post.encode);
@@ -455,22 +459,45 @@ impl Renderer {
             }
         };
 
-        // The frame graph: passes in order. Add a pass here and in documentation/rendering/README.md.
-        mark(encoder, 0);
-        self.shadow.record(encoder, &cx, passes.cascades, stats);
-        mark(encoder, 1);
-        if let Some(slot) = passes.reflection {
-            self.reflection.record(
-                encoder,
-                &cx,
-                slot,
-                &self.reflection_frame_bind_group,
-                &batches.reflection,
-                passes.terrain.then_some(&self.terrain),
-                stats,
-            );
+        // The shadow cascades and the reflection read nothing the frame's other passes
+        // write: in a window frame they go into an encoder of their own, finished on a
+        // worker while the caller finishes the rest (`Self::take_early_commands`,
+        // `documentation/rendering/frame-survey.md`, proposal A (2)).
+        let mut early =
+            (main && self.split_finish && (passes.cascades > 0 || passes.reflection.is_some()))
+                .then(|| {
+                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("shadows and reflection"),
+                    })
+                });
+        let split = early.is_some();
+        {
+            let encoder = early.as_mut().unwrap_or(&mut *encoder);
+            // The frame graph: passes in order. Add a pass here and in documentation/rendering/README.md.
+            mark(encoder, 0);
+            self.shadow.record(encoder, &cx, passes.cascades, stats);
+            mark(encoder, 1);
+            if let Some(slot) = passes.reflection {
+                self.reflection.record(
+                    encoder,
+                    &cx,
+                    slot,
+                    &self.reflection_frame_bind_group,
+                    &batches.reflection,
+                    passes.terrain.then_some(&self.terrain),
+                    stats,
+                );
+            }
+            if !split {
+                mark(encoder, 2);
+            }
         }
-        mark(encoder, 2);
+        // Split: the stamp after the reflection is the main encoder's first, after the sea's
+        // blend recorded before the passes (so the forward pass's time is its own; the
+        // reflection's then holds the blend).
+        if split {
+            mark(encoder, 2);
+        }
         let slot = if main {
             ReflectionSlot::Main
         } else {
@@ -560,6 +587,7 @@ impl Renderer {
         if timed {
             self.gpu_timer.resolve(encoder);
         }
+        self.early_commands = early;
     }
 }
 

@@ -216,6 +216,7 @@ impl ShadowPass {
             pass.set_vertex_buffer(1, cx.instances.slice(..));
             let mut current: Option<PipelineKey> = None;
             let mut current_material = None;
+            let mut bound = crate::mesh_pool::BoundMesh::default();
             let Some(batches) = cx.shadow_batches.get(i) else {
                 continue;
             };
@@ -235,9 +236,7 @@ impl ShadowPass {
                     current_material = Some(b.material);
                 }
                 let mesh = cx.meshes.get(b.mesh).expect("checked above");
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.index_count, 0, b.instances.clone());
+                bound.draw(&mut pass, mesh, b.instances.clone());
                 stats.shadow_draw_calls += 1;
             }
             stats.shadow_cascades += 1;

@@ -81,11 +81,31 @@ ring of six samples at the data's `MaxBlurMipMap` texel size.
 Wetness (`opensh::sky::LensWater`, *our choice*): the rain's intensity in the views through
 a lens in the open — the periscopes, the bridge (camera and binoculars), the UZO, the guns'
 sights; the outside cameras stay dry (the observer's external rain shots show no drops).
-A periscope dipped under the sea comes up fully wet and sheds it over 4 s (`LENS_DRY_S`).
-The drops run on the wall clock.
+A periscope dipped under the sea comes up fully wet and sheds it over 4 s (`LENS_DRY_S`); a
+crest rising within 1 m below the lens (`LENS_WAVE_REACH`, *our choice*: a wave washing
+over the bridge, a periscope head just clearing the sea) wets it as far as it came near
+(1 at the lens), drying the same way. The drops run on the wall clock.
 
-Not yet: the packs' `EffectsProximityCtrl` drops from effects bursting near the camera
-(bow splash, shell splashes, explosions).
+**Spray at the lens** (`effects::particles::lens_spray`, `storm::SprayLens::wetness`): the
+particles of each frame's effects that come near the eye wet the lens too, in the views
+above (the game hands over a dry lens, wetness 0, so spray can wet it). Per water particle
+in view — the bow's thrown droplets (`SpriteLayer::Droplets`) and the spray of water
+columns, domes over blasts, shell splashes, the crests in a storm and the hulls
+(`SpriteLayer::Spray`; not the white-water sheets lying on the sea) — its opacity × how far
+inside its source's reach its nearest edge comes (1 at the eye, 0 at the reach), summed
+over the frame per unit of the particle density. The spray's wetness is
+`1 − e^(−sum / 2)` (`LENS_SPRAY_FULL`, *our choice*: about two opaque particles at the eye
+wet the lens to 0.63), or what is left of earlier spray drying over 4 s
+(`LENS_SPRAY_DRY_S`); the lens shows the larger of it and the rain's or the sea's
+wetness. The reach per source (`LensSprayReach`, set once per mission by
+`opensh_app::storm::StormLook::lens_reach`) is the packs' `EffectsProximityCtrl`
+`DropletsMinimumDistance` (metres, *our reading*) of the effect that stands for it (*our
+pairing*): the bow's droplets `BAZA_FX_ShipNoseSplash` (OAE, GWX: 1 m), a water column
+`Torpedo_explosion` (OAE 20 m), a dome `DC_WaterExplosion` (OAE 15 m), a shell's splash
+`BAZA_Splash_obuz` (OAE 10 m), other spray `water_interaction` (OAE 5 m); without the
+entry (stock; GWX but the bow) *our choice*: 1.5, 15, 10, 6 and 4 m. The entries'
+`DropletsPerSec`, `DropletsMaxDuration` and `DropletsSizeScale` are not used (a drop count
+and a time do not map onto the lens's cells).
 
 ## Cloud transition
 
@@ -109,6 +129,8 @@ stores none). Without the mask the deck blends as a whole.
 | `SPLASH_PERIOD`, `SPLASH_LIFE`, `SPLASH_NEAR`, `SPLASH_FAR`, `SPLASH_SIZE`, `SPLASH_MAX_PX`, `MAX_SPLASHES` | 0.35 s, 0.12 s, 3 m, 25 m, 0.1 m, 24 px, 6000 | our choice (real drops) |
 | `DifractionCoef`, `WaterSpeed`, `MaxBlurMipMap`, drop map | 0.03, 3, 4, `WaterDroplets.tga` | data (`Effects.cfg`) |
 | `DROPLET_TILES`, `LENS_COVER`, `RUN_OFF_PER_SPEED`, drop life, `LENS_DRY_S` | 10, 0.45, 0.016, 4–8 s, 4 s | our choice |
+| `LENS_WAVE_REACH`, `LENS_SPRAY_FULL`, `LENS_SPRAY_DRY_S` | 1 m, 2, 4 s | our choice |
+| Spray reach: bow droplets, column, dome, shell splash, other spray | the packs' `DropletsMinimumDistance` (OAE 1, 20, 15, 10, 5 m; GWX 1 m for the bow); else 1.5, 15, 10, 6, 4 m | data (pairing ours); else our choice |
 | Transition mask, span | `CloudsTransition.tga`, 2 × the far distance | data; span our choice |
 | `WX_WIPE_EDGE` | 0.06 | our choice |
 

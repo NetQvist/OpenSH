@@ -7,7 +7,8 @@
 use glam::{Vec2, Vec3};
 use opensh_render::scene::{ColorSpace, TextureData};
 use opensh_render::{
-    CloudKind, FlashFacing, FlashSprite, LensDroplets, PrecipitationKind, Renderer, Weather,
+    CloudKind, FlashFacing, FlashSprite, LensDroplets, LensSprayReach, PrecipitationKind, Renderer,
+    Weather,
 };
 use opensh_vfs::Vfs;
 use opensh_world::sky::RgbaImage;
@@ -52,6 +53,29 @@ pub fn storm_strength(w: &Weather) -> f32 {
     };
     (deck * rain).clamp(0.0, 1.0)
 }
+
+/// The renderer's spray sources ([`LensSprayReach`]).
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    Droplets,
+    Column,
+    Dome,
+    Splash,
+    Spray,
+}
+
+/// The packs' effects with an `EffectsProximityCtrl` that stand for the renderer's spray
+/// sources (*our pairing*, by what the effects are): the bow's splash for the thrown
+/// droplets, the torpedo's explosion for a water column, the depth charge's for the dome
+/// over a blast, the shell's splash for a splash, the hull's water interaction for the
+/// other spray.
+const PROXIMITY_SOURCES: &[(&str, Source)] = &[
+    ("BAZA_FX_ShipNoseSplash", Source::Droplets),
+    ("Torpedo_explosion", Source::Column),
+    ("DC_WaterExplosion", Source::Dome),
+    ("BAZA_Splash_obuz", Source::Splash),
+    ("water_interaction", Source::Spray),
+];
 
 /// How wet a lens in the open is (0 … 1) in `w`: the rain's intensity. *Our choice*.
 pub fn lens_wetness(w: &Weather) -> f32 {
@@ -142,9 +166,38 @@ impl StormLook {
         })
     }
 
-    /// Hands the textures and the transition mask to the renderer (once).
+    /// How near spray must come to the eye to wet the lens: the packs'
+    /// `EffectsProximityCtrl` `DropletsMinimumDistance` (metres, our reading) of the effects
+    /// that stand for the renderer's sources ([`PROXIMITY_SOURCES`]), else
+    /// [`LensSprayReach::DEFAULT`] (*our choice*; stock has none).
+    pub fn lens_reach(&self) -> LensSprayReach {
+        let mut reach = LensSprayReach::DEFAULT;
+        for &(effect, source) in PROXIMITY_SOURCES {
+            let Some(d) = self
+                .droplets
+                .proximity
+                .iter()
+                .find(|p| p.effect.eq_ignore_ascii_case(effect) && p.distance > 0.0)
+            else {
+                continue;
+            };
+            let field = match source {
+                Source::Droplets => &mut reach.droplets,
+                Source::Column => &mut reach.column,
+                Source::Dome => &mut reach.dome,
+                Source::Splash => &mut reach.splash,
+                Source::Spray => &mut reach.spray,
+            };
+            *field = d.distance;
+        }
+        reach
+    }
+
+    /// Hands the textures, the transition mask and the lens's spray reach to the renderer
+    /// (once).
     pub fn apply(&self, renderer: &mut Renderer) {
         renderer.set_lightning_textures(&self.textures);
+        renderer.set_lens_spray_reach(self.lens_reach());
         if let Some(map) = &self.droplets.normal_map {
             let mut t = texture("lens droplets", map);
             // A normal map: linear values.
@@ -161,9 +214,13 @@ impl StormLook {
         }
     }
 
-    /// The lens's drops for a wetness (`None` when dry).
-    pub fn lens(&self, wetness: f32, time_s: f64) -> Option<LensDroplets> {
-        (wetness > 0.0 && self.droplets.normal_map.is_some()).then_some(LensDroplets {
+    /// The lens's drops for a wetness (`None`: no lens looked through, or no drop map).
+    /// A dry lens (`Some(0.0)`) is still handed over: spray reaching the eye wets it in
+    /// the renderer ([`Self::lens_reach`]).
+    pub fn lens(&self, wetness: Option<f32>, time_s: f64) -> Option<LensDroplets> {
+        let wetness = wetness?.clamp(0.0, 1.0);
+        self.droplets.normal_map.as_ref()?;
+        Some(LensDroplets {
             wetness,
             time_s,
             diffraction: self.droplets.diffraction,
@@ -363,6 +420,54 @@ mod tests {
         let mut dry = weather(CloudKind::Storm, 0.0, 1.0);
         dry.precipitation = PrecipitationKind::None;
         assert_eq!(storm_strength(&dry), 0.0);
+    }
+
+    #[test]
+    fn the_lens_reach_takes_the_packs_proximity_distances() {
+        let prox = |effect: &str, distance: f32| opensh_world::storm::ProximityDroplets {
+            effect: effect.into(),
+            distance,
+            size_scale: 1.0,
+            max_duration: 1.0,
+            per_second: 3.0,
+        };
+        let mut look = StormLook {
+            lightning: LightningData {
+                height: 20.0,
+                distance: (120.0, 180.0),
+                interval_s: (10.0, 20.0),
+                effects: Vec::new(),
+                effect_names: Vec::new(),
+            },
+            droplets: DropletData {
+                diffraction: 0.03,
+                water_speed: 3.0,
+                max_blur_mip: 4,
+                normal_map: None,
+                proximity: Vec::new(),
+            },
+            transition: None,
+            textures: Vec::new(),
+            layers: Vec::new(),
+        };
+        assert_eq!(look.lens_reach(), LensSprayReach::DEFAULT);
+        look.droplets.proximity = vec![
+            prox("baza_fx_shipnosesplash", 1.0),
+            prox("Torpedo_explosion", 20.0),
+            prox("BulletSplash", 1.0),
+        ];
+        let r = look.lens_reach();
+        assert_eq!((r.droplets, r.column), (1.0, 20.0));
+        assert_eq!(
+            (r.dome, r.splash, r.spray),
+            (
+                LensSprayReach::DEFAULT.dome,
+                LensSprayReach::DEFAULT.splash,
+                LensSprayReach::DEFAULT.spray
+            )
+        );
+        // No drop map: no lens drops at all.
+        assert!(look.lens(Some(1.0), 0.0).is_none());
     }
 
     #[test]

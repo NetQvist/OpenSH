@@ -19,6 +19,10 @@ impl Shell {
         // The original HUD (once per run) decodes on a worker beside the mission's read.
         self.start_hud();
         self.pending_game = None;
+        // A replay plays only in the game it was loaded for (`--replay`).
+        if ready.is_none() {
+            self.replay = None;
+        }
         // The mission's load has the worker threads to itself.
         self.modes.cancel_museum_preload();
         self.modes.exam = match &launch {
@@ -32,7 +36,10 @@ impl Shell {
             )),
             Some(crate::menu::Launch::Career(_)) => Some(crate::saves::Source::Career),
             Some(crate::menu::Launch::Saved(_, source)) => Some(source.clone()),
-            None => self.args_source(),
+            None => match &self.replay {
+                Some(p) => Some(p.replay().source.clone()),
+                None => self.args_source(),
+            },
         };
         let mission = match (&launch, &self.args.mission) {
             (Some(l), _) => l.mission_path().map(str::to_string),
@@ -86,6 +93,30 @@ impl Shell {
         self.renderer.set_overlay(None);
         self.mode = Mode::Loading;
         Ok(())
+    }
+
+    /// What the next game's simulation does about replays: plays the replay being loaded
+    /// back, else records the game into the replays folder when the settings ask for it
+    /// (`[Replays] Record`, off by default), the game can be saved and there is a settings
+    /// folder.
+    fn replay_mode(&mut self) -> crate::sim_thread::ReplayMode {
+        use crate::sim_thread::ReplayMode;
+        if let Some(p) = self.replay.take() {
+            return ReplayMode::Play(p);
+        }
+        let Some(source) = self.source.clone().filter(|_| self.settings.replays.record) else {
+            return ReplayMode::Off;
+        };
+        let profile = crate::campaign::career::save_profile(&self.vfs, self.rules.profile);
+        let data = crate::replay::data_fingerprint(&self.vfs);
+        crate::replay::RecordSpec::for_game(
+            self.settings.replays,
+            self.config.as_deref(),
+            source,
+            profile,
+            data,
+        )
+        .map_or(ReplayMode::Off, ReplayMode::Record)
     }
 
     /// Starts loading the original HUD of the text language on a worker thread (its
@@ -203,6 +234,7 @@ impl Shell {
                 let mut loaded = *loaded;
                 loaded.scenario.state.set_tuning(self.tuning.clone());
                 let made = Instant::now();
+                let replay = self.replay_mode();
                 let game = Game::new(
                     &mut self.renderer,
                     &self.vfs,
@@ -215,6 +247,7 @@ impl Shell {
                     ghud,
                     self.orders.take(),
                     *prelude,
+                    replay,
                 )?;
                 crate::bench::time("game made", made.elapsed());
                 crate::bench::load_mark("game made");

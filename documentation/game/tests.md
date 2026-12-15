@@ -33,6 +33,9 @@
   interpolation, cameras, pose transforms, HUD text, propeller phases, effects (wakes by
   kind and depth, trails, bursts from events, fires), messages (`printf` forms, flooding
   levels), the crew screen (rows, selection, buttons).
+- `tests/it/real_replay.rs` (`#[ignore]`, every set present): replays recorded, read back
+  from their text, rebuilt and played back in step (the escort scenario, a ten-minute
+  campaign patrol); an altered order parts and names the tick (`replays.md`, "Tests").
 - `tests/it/sim_slice.rs`: `sim_slice_*` run a synthetic two-unit scenario for 60 simulated
   seconds through the scripted loop and check determinism (no data needed);
   `real_game_slice_60s` and `real_game_headless_binary` (`#[ignore]`, `OPENSH_DATA`) run

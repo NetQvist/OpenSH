@@ -141,7 +141,8 @@ impl Game {
     /// Starts a mission: weather and sea, the simulation thread (paused until
     /// [`Game::begin`]), maps, log and an empty world; waits for the first snapshot.
     /// Models load with [`Game::load_step`]. The log's lines and the recognition manual's
-    /// names are in the text language of `prelude` ([`Prelude::start`]).
+    /// names are in the text language of `prelude` ([`Prelude::start`]). The simulation
+    /// records the game or plays a replay back as `replay` says (`crate::replay`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         renderer: &mut Renderer,
@@ -155,6 +156,7 @@ impl Game {
         ghud: Option<GameHud>,
         orders: Option<OrdersModel>,
         prelude: Prelude,
+        replay: crate::sim_thread::ReplayMode,
     ) -> Result<Game> {
         let mut probe = crate::bench::Probe::new("game made");
         // The start hour is set already (`Prelude::start`).
@@ -175,13 +177,16 @@ impl Game {
         let info = MissionInfo::of(&scenario)?;
         let sea_type = crate::sky::sea_type(vfs, &info);
         // The weather (and the sea of its wind) starts here and changes by the scenario's
-        // rules (`opensh_sim::weather`).
-        crate::sky::start_weather(&mut scenario.state, weather, &info, sea_type);
-        crate::sky::force_weather_changes(&mut scenario.state, args.weather_at.as_deref())?;
+        // rules (`opensh_sim::weather`); a replay's start keeps its recorded weather.
+        let playing = replay.is_play();
+        if !playing {
+            crate::sky::start_weather(&mut scenario.state, weather, &info, sea_type);
+            crate::sky::force_weather_changes(&mut scenario.state, args.weather_at.as_deref())?;
+        }
         scenario.state.sea.prepare();
         // The sensors see as far as the picture shows (fog, rain, spray; headless the same).
         let visibility = crate::sky::sensor_visibility(&weather, &info, sea_type);
-        if !crate::sky::is_restored(&scenario.state) {
+        if !playing && !crate::sky::is_restored(&scenario.state) {
             scenario.state.sensors.environment.visibility = visibility;
         }
         // Dated torpedo failures follow the mission's (or the patrol's) date.
@@ -219,7 +224,7 @@ impl Game {
         let player_fit = crate::world::fitted::PlayerFit::of(vfs, &scenario.state);
         probe.at("player fit");
         let player_course = std::mem::take(&mut scenario.state.player_course);
-        let sim = SimThread::spawn(scenario.state, compression, true, loaded.patrol)?;
+        let sim = SimThread::spawn_with(scenario.state, compression, true, loaded.patrol, replay)?;
         let board = board.map(|mut b| {
             b.send_requests_to(sim.sender());
             b

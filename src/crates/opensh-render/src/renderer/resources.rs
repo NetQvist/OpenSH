@@ -30,10 +30,12 @@ impl Renderer {
         };
         let vertices = interleave(mesh);
         let bytes: &[u8] = bytemuck::cast_slice(&vertices);
-        if bytes.len() as u64 != gpu.vertices.size() {
+        if bytes.len() as u64 != gpu.vertex_bytes() {
             return false;
         }
-        self.ctx.queue.write_buffer(&gpu.vertices, 0, bytes);
+        self.ctx
+            .queue
+            .write_buffer(&gpu.vertices, gpu.vertex_offset, bytes);
         gpu.bounds = mesh.bounds();
         true
     }
@@ -50,10 +52,12 @@ impl Renderer {
             return false;
         };
         let bytes: &[u8] = bytemuck::cast_slice(vertices);
-        if bytes.len() as u64 != gpu.vertices.size() {
+        if bytes.len() as u64 != gpu.vertex_bytes() {
             return false;
         }
-        self.ctx.queue.write_buffer(&gpu.vertices, 0, bytes);
+        self.ctx
+            .queue
+            .write_buffer(&gpu.vertices, gpu.vertex_offset, bytes);
         gpu.bounds = bounds;
         true
     }
@@ -65,34 +69,17 @@ impl Renderer {
         indices: &[u32],
         bounds: Aabb,
     ) -> MeshHandle {
-        let device = &self.ctx.device;
-        let storage = if morph::supported(&self.ctx.adapter, device) {
-            wgpu::BufferUsages::STORAGE
-        } else {
-            wgpu::BufferUsages::empty()
-        };
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents: bytemuck::cast_slice(vertices),
-            // COPY_DST: animated meshes are rewritten in place (`write_mesh`); STORAGE:
-            // morphing meshes are blended into by the morph pass (`morph.rs`); COPY_SRC:
-            // read back by tests (`Renderer::read_mesh_vertices`).
-            usage: wgpu::BufferUsages::VERTEX
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC
-                | storage,
-        });
-        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents: bytemuck::cast_slice(indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
-        self.meshes.insert(GpuMesh {
-            vertices: vertex_buffer,
-            indices: index_buffer,
-            index_count: indices.len() as u32,
+        // In the shared slabs (`mesh_pool.rs`): animated meshes are rewritten in place
+        // (`write_mesh`), morphing meshes blended into by the morph pass (`morph.rs`).
+        let mesh = self.mesh_pool.add(
+            &self.ctx.device,
+            &self.ctx.queue,
+            label,
+            vertices,
+            indices,
             bounds,
-        })
+        );
+        self.meshes.insert(mesh)
     }
 
     pub(super) fn upload_texture_view(
@@ -363,7 +350,13 @@ impl Renderer {
 
     /// Frees a mesh; returns `false` for a stale handle.
     pub fn remove_mesh(&mut self, h: MeshHandle) -> bool {
-        self.meshes.remove(h).is_some()
+        match self.meshes.remove(h) {
+            Some(mesh) => {
+                self.mesh_pool.free(&mesh, &self.ctx.queue);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Frees a texture (materials using it keep it alive); `false` for a stale handle. A

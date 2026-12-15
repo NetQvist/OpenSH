@@ -10,6 +10,7 @@ cargo run --release -p opensh -- --data ../assets/stock --mission <vpath.mis> --
 cargo run --release -p opensh -- --data ../assets/stock --seconds 5 \
     --menu-script "click:4; click:1941; click:0x66000002"               # menus, then 5 s headless
 cargo run --release -p opensh -- --data ../assets/stock --campaign --date 1941-06-01T12:00 --at 47.5N,5W
+cargo run --release -p opensh -- --data ../assets/stock --replay <file.replay> --verify  # headless check
 cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
     --script "t=0:telegraph full; t=5:periscope; t=30:fire 0" \
     --view periscope --look 45 --zoom --screenshot ../tools/local/game/shot.png
@@ -34,6 +35,8 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--crew` | headless: open the crew and damage screen (F7) for the screenshot |
 | `--spotting <kind>[:hover\|:ticked]` | headless: show the contact dialog (warship, merchant, submarine, aircraft) in the screenshot, with the pointer on its first line or its tick box ticked |
 | `--seed N` | simulation seed (default 1; also seeds the waves) |
+| `--replay <file>` | play a replay back (`replays.md`): in the window, with free cameras and time compression, no orders taken; with `--verify` headless at full speed, printing `match` or the tick of the first difference (exit code 1) |
+| `--record <file>` | headless: record the run as a replay into this file (window games record themselves only with the setting `[Replays] Record=1`, off by default; `replays.md`) |
 | `--wind <m/s>` | override the mission's wind speed (sea state; a testing aid) |
 | `--weather-at "<changes>"` | force weather changes on simulation time, `t=<s>:<weather>` separated by `;`; the weather a preset (`calm`, `clear`, `partly`, `overcast`, `fog`, `rain`, `storm`) or `fog,clouds,precip,wind[,heading]`; the conditions still follow at their rates (`simulation/sensors.md` "Weather"; a testing aid) |
 | `--flash-age <s>` | headless screenshot: show the lightning schedule's next flash in front of the camera this many seconds into it (a storm only; `rendering/storm.md`; a testing aid) |

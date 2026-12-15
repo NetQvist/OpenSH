@@ -39,8 +39,16 @@ impl Renderer {
 
     /// Sets (or with `None` clears) the water drops on the lens of every following main
     /// frame (`documentation/rendering/storm.md`, "Lens droplets"): an optic or the
-    /// bridge camera in rain. Call it each frame with the clock.
+    /// bridge camera, wet by rain or the sea (`wetness`, also 0). Spray coming near the eye
+    /// adds its own water ([`Self::set_lens_spray_reach`]). Call it each frame with the
+    /// clock; `None` where no lens is looked through.
     pub fn set_lens_droplets(&mut self, drops: Option<&LensDroplets>) {
         self.storm.lens = drops.copied();
+    }
+
+    /// Sets how near spray must come to the eye to wet the lens (the data's proximity
+    /// distances; [`crate::LensSprayReach::DEFAULT`] until set).
+    pub fn set_lens_spray_reach(&mut self, reach: crate::LensSprayReach) {
+        self.storm.lens_reach = reach;
     }
 }

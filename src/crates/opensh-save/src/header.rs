@@ -16,6 +16,8 @@ pub enum Kind {
     Career,
     /// A running patrol or mission (`opensh::saves`, `opensh_sim::save`).
     Patrol,
+    /// A recorded mission or patrol: its start and its orders (`opensh::replay`).
+    Replay,
 }
 
 impl Kind {
@@ -24,12 +26,13 @@ impl Kind {
         match self {
             Kind::Career => "career",
             Kind::Patrol => "patrol",
+            Kind::Replay => "replay",
         }
     }
 
     /// The kind a header names (case-insensitive).
     pub fn parse(s: &str) -> Option<Kind> {
-        [Kind::Career, Kind::Patrol]
+        [Kind::Career, Kind::Patrol, Kind::Replay]
             .into_iter()
             .find(|k| k.as_str().eq_ignore_ascii_case(s.trim()))
     }

@@ -35,6 +35,11 @@ const CUTAWAY: u32 = 0x27A1_0001;
 const SILHOUETTE: u32 = 0x0000_0329;
 /// The team panel's target text (`assigned to` .. this).
 const TEAM_TARGET: u32 = 0x0000_0328;
+/// The team panel's hammer (`ciocan.tga`, `Display=5`: turned about its centre).
+const HAMMER: u32 = 0x0000_0325;
+/// The hammer's swing while the team works (*ours*: neither the data nor an observation
+/// gives one): degrees either side and seconds per stroke.
+const HAMMER_SWING: (f32, f64) = (30.0, 0.8);
 /// Location names by crew compartment id (strings 636..646, `Watch Tower` .. `Flak Gun`).
 pub const LOCATION_STRING: u32 = 636;
 /// "No repair team available".
@@ -249,6 +254,7 @@ pub(crate) struct DamagePage {
     systems: HashMap<u16, ItemId>,
     silhouette: Option<ItemId>,
     team_target: Option<ItemId>,
+    hammer: Option<ItemId>,
 }
 
 impl DamagePage {
@@ -301,6 +307,7 @@ impl DamagePage {
         let pid = tree.layout.items[page].id.0 & 0xFF00_0000;
         d.silhouette = exists(pid | SILHOUETTE);
         d.team_target = exists(pid | TEAM_TARGET);
+        d.hammer = exists(pid | HAMMER);
         d.layouts = (0..BOAT_TYPES)
             .map(|t| {
                 ui.vfs
@@ -318,7 +325,17 @@ impl DamagePage {
             .chain(self.icons.values())
             .chain(self.flooding.values())
             .chain(self.systems.values())
+            .chain(&self.hammer)
             .copied()
+    }
+
+    /// Swings the team panel's hammer at time `t` (seconds; [`super::Hud::tick`]'s clock).
+    pub fn swing(&self, state: &mut UiState, t: f64) {
+        if let Some(h) = self.hammer {
+            let (degrees, period) = HAMMER_SWING;
+            let phase = (t / period).fract() as f32 * std::f32::consts::TAU;
+            state.set_angle(h, degrees * phase.sin());
+        }
     }
 
     pub fn update(&self, ui: &Ui, state: &mut UiState, model: &HudModel) {
@@ -399,6 +416,12 @@ impl DamagePage {
         }
         if let Some(s) = self.silhouette {
             state.set_value(s, m.boat_type);
+        }
+        // The hammer only while the team works somewhere (the original shows none on an
+        // undamaged boat nor with the team left to itself: the observer's crew screens,
+        // 2026-12-15, and the repair runs of 2026-12-12, "assigned to" empty throughout).
+        if let Some(h) = self.hammer {
+            state.set_visible(h, m.team_available && m.team.is_some());
         }
         if let Some(t) = self.team_target {
             // Without a team: said only once there is damage (observed: only "assigned

@@ -117,6 +117,8 @@ pub(in crate::window) struct Shell {
     pub(in crate::window) mod_options: opensh_ui::screens::mod_options::ModOptionsData,
     /// The load benchmark's steps (`--bench`, `bench.rs`).
     pub(in crate::window) bench: Option<bench::Bench>,
+    /// The replay to play in the game being loaded (`--replay`, `crate::replay`).
+    pub(in crate::window) replay: Option<Box<crate::replay::Playback>>,
 }
 
 impl Shell {
@@ -265,16 +267,7 @@ impl Shell {
 
     /// The save source of a game started from the flags.
     pub(in crate::window) fn args_source(&self) -> Option<crate::saves::Source> {
-        let a = &self.args;
-        if a.campaign {
-            crate::campaign::PatrolStart::parse(&a.date, &a.at, &a.boat, a.radius_km)
-                .ok()
-                .map(crate::saves::Source::Campaign)
-        } else if let Some(m) = &a.mission {
-            Some(crate::saves::Source::Mission(m.clone(), None))
-        } else {
-            Some(crate::saves::Source::Builtin(a.builtin().to_string()))
-        }
+        crate::saves::Source::of_args(&self.args)
     }
 
     /// A menu line of the data over OpenSH's own (`opensh_formats::lines`; rare: save and
@@ -898,8 +891,10 @@ pub fn run(args: &Args) -> Result<()> {
         });
         let ready = (!in_menu).then(|| {
             s.spawn(|| {
-                let r = crate::memory::with_tag(crate::memory::Tag::SIM, || {
-                    load_from_args(&vfs, &rules, args)
+                let r = crate::memory::with_tag(crate::memory::Tag::SIM, || match &args.replay {
+                    Some(path) => crate::replay::load(&vfs, &rules, path)
+                        .map(|(loaded, playback)| (loaded, Some(Box::new(playback)))),
+                    None => load_from_args(&vfs, &rules, args).map(|loaded| (loaded, None)),
                 });
                 crate::bench::mark("scenario read");
                 r
@@ -990,8 +985,10 @@ pub fn run(args: &Args) -> Result<()> {
         next_frame: None,
         mod_options: profile.mod_options_page(),
         bench,
+        replay: None,
     };
-    if let Some(loaded) = ready {
+    if let Some((loaded, playback)) = ready {
+        shell.replay = playback;
         shell.start_loading(None, Some(loaded))?;
     }
     event_loop.run_app(&mut shell)?;

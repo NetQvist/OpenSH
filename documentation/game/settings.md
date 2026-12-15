@@ -27,7 +27,9 @@ in-game options' "Reset default action" clears them all), `[Maps]` (OpenSH's own
 `AttackAids` 0/1, default 0: the attack map's plotting aids the original does not draw,
 `game/maps.md`; written only when set), `[ModOptions]` (OpenSH's own: `Folder=` another
 folder of optional-mod folders, `<data profile>=<name>|<name>` the chosen optional mods,
-bottom layer first; written only when set; `game/front-end.md`, "Mod options"). Missing or malformed values keep the defaults: the menus' values in screenshots of the original (`notes/observed/ui/front-end-menus.md`),
+bottom layer first; written only when set; `game/front-end.md`, "Mod options"), `[Replays]`
+(OpenSH's own: `Record` 0/1, default 0: record every window game as a replay, `game/replays.md`;
+written only when set; no page edits it yet). Missing or malformed values keep the defaults: the menus' values in screenshots of the original (`notes/observed/ui/front-end-menus.md`),
 the data's Normal realism, and a window rather than full screen (ours). Window mode reads
 it at start and writes it on every `SettingsChanged`, atomically (a temporary file renamed
 over the old one, `opensh_save::write_atomic`); headless runs read it only with

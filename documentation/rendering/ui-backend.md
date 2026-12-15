@@ -38,7 +38,8 @@ curve: the interface is neither lit nor exposed, and sits under the debug overla
   over the layer's encoded values; the tonemap pass (or the compose pass) blends the layer
   over the encoded frame and decodes the result, only where the layer covers anything (the
   3D elsewhere is untouched). The data's 50 % swatches (`bb00.tga`, `bkgr.tga`) so halve the
-  encoded value beneath, as on the original's screens; the soft rim of the periscope's lens
+  encoded value beneath, as on the original's screens (the crew page's `TexFmt=0x5` boxes
+  keep 8/15 of it: their alpha is loaded in 4 bits, `documentation/ui/pipeline.md`); the soft rim of the periscope's lens
   fades as `1 - alpha` of its picture (`notes/observed/ui/ui-blending.md`).
 - **Sampling** mirrors the CPU reference `opensh_ui::raster` exactly: texels are read with
   `textureLoad` (never hardware-filtered, which would filter straight alpha), premultiplied

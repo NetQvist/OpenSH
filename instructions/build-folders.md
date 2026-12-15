@@ -15,7 +15,8 @@ space after every commit round and clears what the table below allows.
 - **Compile cache:** `sccache` is the rustc wrapper for this repo (local, gitignored
   `.cargo/config.toml`; its cache folder and its size cap are in sccache's own config, local
   disk only). It shares compiled crates between all target folders, so a fresh target folder
-  rebuilds dependencies from the cache in seconds. It trims itself to its cap.
+  rebuilds dependencies from the cache in seconds. It trims itself to its cap. It refuses an
+  explicit `CARGO_INCREMENTAL=1`: for an incremental build leave the variable unset.
 - **Agents** build in `$OPENSH_BUILD/<task>` (`CARGO_TARGET_DIR`) when they must not block
   others; otherwise in the default `src/target`.
 - **Every git worktree gets its own target folder,** deleted with the worktree. Two trees

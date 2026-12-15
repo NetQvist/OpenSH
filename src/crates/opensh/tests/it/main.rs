@@ -38,6 +38,7 @@ mod real_recognition;
 mod real_refit;
 mod real_remote_cam;
 mod real_repair;
+mod real_replay;
 mod real_room_pick;
 mod real_saves;
 mod real_seabed;

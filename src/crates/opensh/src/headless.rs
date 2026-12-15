@@ -168,6 +168,19 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     if let Some(p) = Snapshot::capture(&session.state).player {
         view.periscope_height = crate::session::periscope_camera_height(&p, start_mode);
     }
+    // `--record`: the run from here, as a replay (`crate::replay`).
+    if let Some(path) = &args.record {
+        let source = crate::saves::Source::of_args(args).context("--record: no source")?;
+        let spec = crate::replay::RecordSpec {
+            path: path.clone(),
+            source,
+            title: String::new(),
+            profile: crate::campaign::career::save_profile(&vfs, rules.profile),
+            data: crate::replay::data_fingerprint(&vfs),
+        };
+        session.recorder =
+            crate::replay::Recorder::start(&session.state, session.patrol.as_ref(), spec);
+    }
     let output = crate::cli::audio_output(args, true)?;
     let mut sound = crate::memory::with_tag(crate::memory::Tag::SOUND, || {
         GameAudio::open(vfs.roots(), &output, audio_options(args), args.seed)
@@ -230,6 +243,11 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     }
     if let Some(sound) = sound {
         sound.finish()?;
+    }
+    if let Some(r) = session.recorder.take()
+        && let Some(path) = r.write(&session.state, session.patrol.as_ref())
+    {
+        println!("recorded {}", path.display());
     }
     tracing::info!(
         "simulated {ticks} ticks ({} s) in {:.2?}",

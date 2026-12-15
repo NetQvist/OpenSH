@@ -188,6 +188,10 @@ pub fn to_text(s: &Settings) -> String {
     if s.maps.attack_aids {
         out += "\n[Maps]\nAttackAids=1\n";
     }
+    // OpenSH's replay option, written only when set.
+    if s.replays.record {
+        out += "\n[Replays]\nRecord=1\n";
+    }
     // The chosen optional mods: `Folder=`, `<data profile>=<name>|<name>`.
     let m = &s.mod_options;
     if m.folder.is_some() || !m.chosen.is_empty() {
@@ -383,6 +387,7 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
     }
     read_graphics(&ini, &mut s.video.graphics);
     boolean("Maps", "AttackAids", &mut s.maps.attack_aids);
+    boolean("Replays", "Record", &mut s.replays.record);
     boolean("Sound", "Music", &mut s.audio.music);
     volume("Sound", "General", &mut s.audio.general);
     volume("Sound", "MusicVolume", &mut s.audio.music_volume);
@@ -608,6 +613,10 @@ mod tests {
         s.realism[0] = true;
         s.profile.name = "Test".into();
         s.profile.names = vec!["Player".into(), "Test".into()];
+        // Replays are recorded only when asked for.
+        assert!(!s.replays.record);
+        assert!(!to_text(&s).contains("[Replays]"));
+        s.replays.record = true;
         let back = from_text(to_text(&s).as_bytes(), defaults(&model));
         assert_eq!(back, s);
         // Missing and malformed values keep the defaults.

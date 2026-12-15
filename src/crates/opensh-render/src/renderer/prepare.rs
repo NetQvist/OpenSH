@@ -21,7 +21,7 @@ pub(super) struct FrameScratch {
     /// Draw order and instanced draws.
     pub(super) batches: Batches,
     /// Particle building.
-    particles: ParticleBuffers,
+    pub(super) particles: ParticleBuffers,
     /// The frame's ready-made particle groups (gunfire, screws, launches, draining decks,
     /// bow wash) and the bow wash's lists.
     groups: ParticleGroups,
@@ -361,6 +361,7 @@ impl Renderer {
                     lighting: v.lighting,
                     sea_level: v.ocean.then(|| self.ocean.sea_level()).flatten(),
                     view: frustum.as_ref(),
+                    lens_reach: self.storm.lens_reach,
                 },
             )
         } else {
@@ -597,13 +598,22 @@ impl Renderer {
             } else {
                 0.0
             };
-        // Drops on the lens: the main view only, not in a room.
-        let lens = self
-            .storm
-            .lens
-            .as_ref()
-            .filter(|_| main && self.interior.is_none());
-        (tonemap_uniforms.lens, tonemap_uniforms.lens2) = crate::storm::lens_params(lens);
+        // Drops on the lens: the main view only, not in a room; the rain's or the sea's
+        // water and the spray's that came near the eye this frame.
+        if main {
+            let lens = self.storm.lens.filter(|_| self.interior.is_none());
+            let spray = lens.map(|_| self.storm.frame_spray);
+            let clock = lens.map_or(self.storm.spray.clock(), |l| l.time_s);
+            let wet = self.storm.spray.wetness(spray, clock);
+            let lens = lens.map(|mut l| {
+                l.wetness = l.wetness.max(wet);
+                l
+            });
+            (tonemap_uniforms.lens, tonemap_uniforms.lens2) =
+                crate::storm::lens_params(lens.as_ref());
+        } else {
+            (tonemap_uniforms.lens, tonemap_uniforms.lens2) = crate::storm::lens_params(None);
+        }
         self.tonemap.write_uniforms(queue, &tonemap_uniforms);
         auto_exposure
     }

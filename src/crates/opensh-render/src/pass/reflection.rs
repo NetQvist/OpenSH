@@ -264,6 +264,7 @@ impl ReflectionPass {
         pass.set_vertex_buffer(1, cx.instances.slice(..));
         let mut current: Option<PipelineKey> = None;
         let mut current_material = None;
+        let mut bound = crate::mesh_pool::BoundMesh::default();
         for b in batches {
             let Some(pipeline) = self.pipelines.get(&b.key) else {
                 continue;
@@ -278,9 +279,7 @@ impl ReflectionPass {
                 current_material = Some(b.material);
             }
             let mesh = cx.meshes.get(b.mesh).expect("checked by prepare");
-            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.index_count, 0, b.instances.clone());
+            bound.draw(&mut pass, mesh, b.instances.clone());
             stats.reflection_draw_calls += 1;
             stats.reflection_instances += b.instances.len() as u32;
         }

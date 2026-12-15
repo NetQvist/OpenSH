@@ -981,12 +981,16 @@ impl Scene3d {
         let sea_y = self.sea.latest().map_or(0.0, |s| {
             s.height(glam::DVec2::new(eye_world.x, eye_world.z))
         });
+        let clearance = (eye_world.y - sea_y) as f32;
         let wet = self.lens.update(
             dt.unwrap_or(0.0),
             crate::sky::wet_lens_view(frame.mode),
-            eye_world.y < sea_y,
+            clearance,
             self.sky.lens_wetness(),
         );
+        if self.log_parts {
+            tracing::info!("lens: wetness {wet:?}, {clearance:.2} m above the sea");
+        }
         let at = match self.flash_age {
             Some(age) => self
                 .sky

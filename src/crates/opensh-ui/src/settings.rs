@@ -504,6 +504,8 @@ pub struct Settings {
     pub academy: crate::screens::academy::AcademyRecords,
     /// OpenSH's map options (`[Maps]`).
     pub maps: MapOptions,
+    /// OpenSH's replay options (`[Replays]`).
+    pub replays: ReplayOptions,
     /// The chosen optional mods (`[ModOptions]`, the mod options page).
     pub mod_options: ModSelection,
 }
@@ -517,6 +519,14 @@ pub struct ModSelection {
     pub folder: Option<String>,
     /// The chosen options' names by data profile id (`gwx=A|B`), bottom layer first.
     pub chosen: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+/// OpenSH's own replay options (`[Replays]` of the settings file; no page edits them yet).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReplayOptions {
+    /// Record every game the window plays as a replay (`Record`, off by default;
+    /// `documentation/game/replays.md`).
+    pub record: bool,
 }
 
 /// OpenSH's own map options (`[Maps]` of the settings file; no page edits them yet).

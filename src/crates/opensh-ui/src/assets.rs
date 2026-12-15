@@ -90,14 +90,15 @@ pub fn decode_tga(mut bytes: Vec<u8>) -> Result<tga::Image, opensh_formats::Form
 }
 
 /// Reads and decodes one interface texture (normalised `key`) with its mip chain; a key
-/// with [`OPAQUE_PREFIX`] reads the file after it with every texel's alpha at 255.
+/// with [`OPAQUE_PREFIX`] reads the file after it with every texel's alpha at 255, one with
+/// [`RGBA4_PREFIX`] with every channel rounded to 4 bits ([`to_rgba4`]); the prefixes stack.
 fn read_texture(vfs: &Vfs, key: &str) -> Result<Texture, String> {
-    let (file, opaque) = match key.strip_prefix(OPAQUE_PREFIX) {
-        Some(file) => (file, true),
-        None => (key, false),
-    };
+    let (file, opaque, rgba4) = key_parts(key);
     let bytes = vfs.read(file).map_err(|e| e.to_string())?;
     let mut img = decode_tga(bytes).map_err(|e| e.to_string())?;
+    if rgba4 {
+        to_rgba4(&mut img.rgba);
+    }
     if opaque {
         for px in img.rgba.chunks_exact_mut(4) {
             px[3] = 255;
@@ -109,13 +110,45 @@ fn read_texture(vfs: &Vfs, key: &str) -> Result<Texture, String> {
 /// Texture key prefix of a picture drawn without its alpha ([`mark_material_blends`]).
 pub const OPAQUE_PREFIX: &str = "opaque:";
 
+/// Texture key prefix of a picture loaded with 4 bits per channel ([`mark_material_blends`]).
+pub const RGBA4_PREFIX: &str = "rgba4:";
+
 /// `MatFlags` bit of an item whose pictures blend by their alpha.
 pub const MAT_FLAG_ALPHA: u32 = 0x1;
 
-/// The file of a material path (without a [`mark_material_blends`] prefix), for reading it
+/// `TexFmt` of items whose pictures the original holds with 4 bits per channel
+/// (`notes/formats/menu-ini/items.md`).
+pub const TEX_FMT_RGBA4: u32 = 0x5;
+
+/// (file, opaque, 4 bits per channel) of a texture key with its prefixes.
+fn key_parts(key: &str) -> (&str, bool, bool) {
+    let (mut file, mut opaque, mut rgba4) = (key, false, false);
+    loop {
+        if let Some(rest) = file.strip_prefix(OPAQUE_PREFIX) {
+            (file, opaque) = (rest, true);
+        } else if let Some(rest) = file.strip_prefix(RGBA4_PREFIX) {
+            (file, rgba4) = (rest, true);
+        } else {
+            return (file, opaque, rgba4);
+        }
+    }
+}
+
+/// Rounds every channel of RGBA8 texels to the nearest of 16 levels (`v * 15 / 255`
+/// rounded, widened back by 17): the pictures of `TexFmt=0x5` items as the original shows
+/// them. Observed on the eight stock crew screens (the observer, 2026-12-15): the crew page's
+/// `BB00` boxes (black, alpha 127 -> 7/15) let 0.533 of the background through, not 0.502,
+/// and `CrewIcon.tga`'s light frame (texels 199) reads 204 (12 x 17).
+pub fn to_rgba4(rgba: &mut [u8]) {
+    for v in rgba {
+        *v = ((u32::from(*v) * 15 + 127) / 255 * 17) as u8;
+    }
+}
+
+/// The file of a material path (without [`mark_material_blends`] prefixes), for reading it
 /// through the VFS.
 pub fn material_file(path: &str) -> &str {
-    path.strip_prefix(OPAQUE_PREFIX).unwrap_or(path)
+    key_parts(path).0
 }
 
 /// Marks the pictures of items whose `MatFlags` lack [`MAT_FLAG_ALPHA`] as opaque (their
@@ -123,17 +156,25 @@ pub fn material_file(path: &str) -> &str {
 /// alpha is 0. Observed: the damage team's silhouette panel (`Repar*.tga`, `MatFlags=0x0`,
 /// transparent ground of colour (192, 193, 195)) shows a light, opaque ground on the
 /// original's crew screens (the observer, 2026-12-15); GWX sets the bit on that item. Items
-/// without `MatFlags` and videos keep their alpha.
+/// without `MatFlags` and videos keep their alpha. The pictures of `TexFmt=0x5` items get
+/// [`RGBA4_PREFIX`] ([`to_rgba4`]); one file can serve both kinds of item (`BB00.tga`).
 pub fn mark_material_blends(layout: &mut opensh_formats::menu::MenuLayout) {
     for item in &mut layout.items {
-        if item.kind == opensh_formats::menu::ItemKind::Movie
-            || item.mat_flags.is_none_or(|f| f & MAT_FLAG_ALPHA != 0)
-        {
+        if item.kind == opensh_formats::menu::ItemKind::Movie {
             continue;
         }
+        let opaque = item.mat_flags.is_some_and(|f| f & MAT_FLAG_ALPHA == 0);
+        let rgba4 = item.tex_fmt == Some(TEX_FMT_RGBA4);
         for m in item.materials.iter_mut().flatten() {
-            if !m.path.starts_with(OPAQUE_PREFIX) {
-                m.path = format!("{OPAQUE_PREFIX}{}", m.path);
+            let (file, was_opaque, was_rgba4) = key_parts(&m.path);
+            if (opaque && !was_opaque) || (rgba4 && !was_rgba4) {
+                let o = if opaque || was_opaque {
+                    OPAQUE_PREFIX
+                } else {
+                    ""
+                };
+                let f = if rgba4 || was_rgba4 { RGBA4_PREFIX } else { "" };
+                m.path = format!("{o}{f}{file}");
             }
         }
     }
@@ -505,6 +546,23 @@ pub fn officer_face_stem(face: usize, kind: usize) -> String {
 mod tests {
     use super::*;
     use opensh_formats::off::Glyph;
+
+    /// `TexFmt=0x5` pictures: 4 bits per channel, rounded (the crew boxes' alpha 127 to
+    /// 7/15, the squares' frame 199 to 204, as on the observer's crew screens).
+    #[test]
+    fn rgba4_rounds_to_sixteen_levels() {
+        let mut px = [0, 127, 199, 255, 8, 9, 247, 128];
+        to_rgba4(&mut px);
+        assert_eq!(px, [0, 119, 204, 255, 0, 17, 255, 136]);
+    }
+
+    #[test]
+    fn texture_key_prefixes_stack() {
+        assert_eq!(key_parts("a/b.tga"), ("a/b.tga", false, false));
+        assert_eq!(key_parts("rgba4:a/b.tga"), ("a/b.tga", false, true));
+        assert_eq!(key_parts("opaque:rgba4:a/b.tga"), ("a/b.tga", true, true));
+        assert_eq!(material_file("rgba4:opaque:a/b.tga"), "a/b.tga");
+    }
 
     fn font(glyphs: Vec<Glyph>) -> BitmapFont {
         BitmapFont::new(&off::Font { flag: 0, glyphs }, TextureId(0), 64, 32)

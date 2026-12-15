@@ -185,7 +185,7 @@ was never the limit: 0.2–3.1 ms a frame, the forward pass most of it.
 
 | # | What | Cost | Where | Status |
 |---|---|---|---|---|
-| 1 | `encoder.finish`: wgpu encoding the recorded passes | 0.35 ms + about 0.8 µs a draw (fit over the quiet runs); 0.5–1.1 ms in the 3D scenes, ~1 200 allocations | every 3D frame | proposal A |
+| 1 | `encoder.finish`: wgpu encoding the recorded passes | 0.35 ms + about 0.8 µs a draw (fit over the quiet runs); 0.5–1.1 ms in the 3D scenes, ~1 200 allocations | every 3D frame | **fixed** in part (A (1), (2), below): 25–40 % less; (3) open |
 | 2 | Map page: full-screen CPU raster + 8 MB upload every 100 ms | +4 ms ten times a second (frame-time hitches), more while chart cells load | every frame on the maps | **fixed** (B, below): a redraw about +2 ms |
 | 3 | `land` and `effects` stages while the world is hidden | 0.35–0.55 ms together in rooms and on the maps | rooms, maps | **fixed** (C, below) |
 | 4 | Bridge watch posing (`world::crew`) | ~0.6 ms | bridge | proposal D |
@@ -238,21 +238,36 @@ was never the limit: 0.2–3.1 ms a frame, the forward pass most of it.
   was disturbed (3.16 → 2.57 ms in the means; quiet runs 2.39 → 2.56, within the noise).
   About 0.05 ms a frame, less than the 0.15–0.2 ms estimated. Stills (convoy day and
   night storm, harbour, command room) byte for byte the same.
+- **A (1), (2). Fewer commands, and the shadows and reflection finished on a worker.**
+  (1) Every mesh lives in shared vertex and index buffers (`mesh_pool.rs`, `frame.md`,
+  "Mesh buffers"): the forward, reflection and shadow passes draw with
+  `first_index`/`base_vertex` and set the buffers only when the slab changes, so a draw is
+  one command instead of three. (2) A window frame records the shadow cascades and the
+  reflection into an encoder of their own, finished on a worker of the shared pool while
+  the render thread finishes the rest (`frame.md`, "Command buffers"). Plain release
+  builds, 1920×1080 `high`, interleaved A/B under the benchmark lock, two runs each, three
+  rounds on a machine shared with other agents' work (means, `finish` on the render
+  thread): (1) alone, stock convoy-day 1.07 → 0.79 ms, harbour 0.80 → 0.61 ms; (1) + (2):
+  stock convoy-day 0.79 → 0.49 and 1.24 → 0.73 ms, convoy-night 0.48 → 0.34 ms, harbour
+  0.45 → 0.32 ms, command room 0.24 → 0.18 ms (three runs: GPU 1.84 → 1.82 ms), radio room 0.22 → 0.17 ms, OAE convoy-day 0.52 → 0.40 and 0.71 → 0.59
+  ms, GWX convoy-day 1.51 → 1.02 and 0.92 → 0.69 ms, GWX harbour (441 draws) 0.66 → 0.40
+  and 0.33 → 0.23 ms; only the OAE harbour's runs were too disturbed to read (spread 0.4–1.9
+  ms). The CPU work column (which leaves the finish out) and `encode` stayed within the
+  runs' spread. GPU: every pass's time is unchanged; the GPU total of a split frame is 0.4–0.6
+  ms higher only because the compute recorded before the passes (the sea's blend, the hull
+  map), untimed before, now falls inside the timed span (in the reflection's slot,
+  `gpu.md`). Stills of stock, OAE and GWX (convoy by day and in a night storm from the
+  bridge, the attack periscope, a harbour mission, the command room; 1280×720 headless)
+  byte for byte the same.
 - **Measuring:** `submit_ms` without the finish, `finish_ms`, allocations per frame and
   per stage, wgpu's work per frame (`spans`), the benchmark.
 
 ## Proposals
 
-- **A. Fewer commands for wgpu to encode.** Each draw is three commands (vertex buffer,
-  index buffer, draw) plus a bind group or pipeline when they change; the reflection pass
-  repeats 70 % of the forward draws (185 of 256 in the convoy) and the shadow cascades 470.
-  (1) One vertex and one index buffer for all static meshes (sub-allocated; draws with
-  `base_vertex`/`first_index`): two of the three commands go, an estimated 0.3–0.5 ms a
-  frame in the convoy. (2) Record the shadow and reflection passes in a second encoder
-  finished on a worker thread while the main thread finishes the forward and post passes
-  (independent encoders; wgpu allows it): about half of `finish` off the main thread.
-  (3) Render bundles for the rooms' fixed furniture (encoded once). GWX harbours (441
-  draws, no instancing) gain most from (1).
+- **A. Fewer commands for wgpu to encode.** (1) and (2) done (above, "Fixed"). Left:
+  (3) render bundles for the rooms' fixed furniture (encoded once; the command room's
+  `finish` is 0.18–0.24 ms); and instancing the GWX harbour's pieces (441 draws of one
+  instance each).
 - **B, C, F:** done (above, "Fixed"). Left of B: the chart window itself is still drawn
   on the CPU each redraw (about 0.7–1.0 ms); drawing the overlays on the GPU would remove
   it.

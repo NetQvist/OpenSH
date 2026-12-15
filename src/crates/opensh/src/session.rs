@@ -275,6 +275,9 @@ pub struct Session {
     /// limit, while the boat was faster) and it may stand again, until a scripted periscope
     /// order for it.
     pub station_scope: Option<Scope>,
+    /// The run's recording as a replay (`--record`, `crate::replay`): every tick's orders
+    /// and the state hashes.
+    pub recorder: Option<crate::replay::Recorder>,
 }
 
 impl Session {
@@ -303,6 +306,7 @@ impl Session {
             marks: Default::default(),
             patrol: None,
             station_scope: None,
+            recorder: None,
         })
     }
 
@@ -392,6 +396,9 @@ impl Session {
             tick_events.clear();
             let raise = self.raise_station_scope(&orders, false);
             orders.extend(raise);
+            if let Some(r) = self.recorder.as_mut() {
+                r.record(self.state.tick, &orders, &[]);
+            }
             // The ticks read no data (`documentation/game/threads.md`).
             let watch = opensh_vfs::stats::watch_thread();
             step(&mut self.state, &orders, &mut tick_events);
@@ -402,6 +409,9 @@ impl Session {
                 }
             }
             drop(watch);
+            if let Some(r) = self.recorder.as_mut() {
+                r.after_tick(&self.state);
+            }
             // Orders are echoed and arrivals noticed from snapshots: after every order and
             // once per second.
             let look = !orders.is_empty()

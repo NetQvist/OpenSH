@@ -457,6 +457,20 @@ pub const CONSOLE_HELP: u32 = 90829;
 pub const CONSOLE_UNKNOWN: u32 = 90830;
 /// The console: time compression set (the value).
 pub const CONSOLE_COMPRESSION: u32 = 90831;
+
+// Replays (`documentation/game/replays.md`)
+/// A replay plays: the recorded orders only.
+pub const REPLAY_PLAYING: u32 = 90840;
+/// A replay plays on data other than the recording's.
+pub const REPLAY_OTHER_DATA: u32 = 90841;
+/// A replay went out of step (the time).
+pub const REPLAY_OUT_OF_STEP: u32 = 90842;
+/// A replay ended in step.
+pub const REPLAY_IN_STEP: u32 = 90843;
+/// A replay ended out of step (the time it went out).
+pub const REPLAY_ENDED_OUT_OF_STEP: u32 = 90844;
+/// A replay ended with another final state.
+pub const REPLAY_END_DIFFERS: u32 = 90845;
 /// The F1 list (from 91000, [`CONTROLS_LINES`] lines): `key<TAB>action`; no key: a
 /// section title.
 pub const CONTROLS: u32 = 91000;

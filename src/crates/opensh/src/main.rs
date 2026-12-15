@@ -40,6 +40,9 @@ fn main() -> Result<()> {
     if args.width == 0 || args.height == 0 {
         bail!("--width and --height must be positive");
     }
+    if let Some(path) = args.replay.as_deref().filter(|_| args.verify) {
+        return opensh::replay::verify(&args, path);
+    }
     match args.headless_ticks() {
         Some(ticks) => opensh::headless::run(&args, ticks),
         None => opensh::window::run(&args),

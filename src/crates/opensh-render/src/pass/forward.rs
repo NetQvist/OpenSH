@@ -10,6 +10,7 @@ use super::terrain::TerrainPass;
 use super::{DEPTH_FORMAT, HDR_FORMAT, PassContext, sampler_entry, texture_entry, uniform_entry};
 use crate::batch::{PassKind, PipelineKey};
 use crate::gpu::{InstanceRaw, Vertex};
+use crate::mesh_pool::BoundMesh;
 use crate::renderer::FrameStats;
 
 /// A filterable 2D array texture read by the fragment stage.
@@ -212,6 +213,7 @@ impl ForwardPass {
             .unwrap_or(batches.len());
         let mut current: Option<PipelineKey> = None;
         let mut current_material = None;
+        let mut bound = BoundMesh::default();
         // Terrain, ocean and sky after the last opaque or masked batch, before blended ones.
         let background = |pass: &mut wgpu::RenderPass<'_>, stats: &mut FrameStats| {
             if let Some(terrain) = terrain {
@@ -230,6 +232,7 @@ impl ForwardPass {
                 background(&mut pass, stats);
                 current = None;
                 current_material = None;
+                bound = BoundMesh::default();
             }
             if current != Some(b.key) {
                 pass.set_pipeline(&self.pipelines[&b.key]);
@@ -241,9 +244,7 @@ impl ForwardPass {
                 current_material = Some(b.material);
             }
             let mesh = cx.meshes.get(b.mesh).expect("checked above");
-            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.index_count, 0, b.instances.clone());
+            bound.draw(&mut pass, mesh, b.instances.clone());
             stats.draw_calls += 1;
             stats.instances += b.instances.len() as u32;
             stats.triangles += u64::from(mesh.index_count / 3) * b.instances.len() as u64;

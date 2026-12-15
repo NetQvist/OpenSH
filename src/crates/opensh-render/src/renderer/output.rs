@@ -171,11 +171,15 @@ impl Renderer {
             width,
             height,
         };
-        self.encode_frame(&mut encoder, frame, out, None)?;
+        self.split_finish = true;
+        let encoded = self.encode_frame(&mut encoder, frame, out, None);
+        self.split_finish = false;
+        let early = self.early_commands.take();
+        encoded?;
         let present = Instant::now();
-        let commands = encoder.finish();
+        let commands = finish_parallel(early, encoder);
         let submit = Instant::now();
-        self.ctx.queue.submit([commands]);
+        self.ctx.queue.submit(commands.into_iter().flatten());
         self.stats.finish_micros = (submit - present).as_micros() as u64;
         self.stats.submit_micros = submit.elapsed().as_micros() as u64;
         self.gpu_timer.after_submit();
@@ -185,4 +189,29 @@ impl Renderer {
         self.stats.present_micros = present.elapsed().as_micros() as u64;
         Ok(())
     }
+}
+
+/// Finishes the frame's shadow and reflection encoder (if any) on a worker of the shared
+/// pool while this thread finishes `main` (wgpu encodes each encoder's passes at its
+/// `finish`); the command buffers in submission order.
+fn finish_parallel(
+    early: Option<wgpu::CommandEncoder>,
+    main: wgpu::CommandEncoder,
+) -> [Option<wgpu::CommandBuffer>; 2] {
+    let Some(early) = early else {
+        return [None, Some(main.finish())];
+    };
+    let jobs = [
+        std::sync::Mutex::new(Some(early)),
+        std::sync::Mutex::new(Some(main)),
+    ];
+    let mut done = opensh_core::parallel::map(2, 2, |i| {
+        jobs[i]
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .map(wgpu::CommandEncoder::finish)
+    });
+    let main = done.pop().flatten();
+    [done.pop().flatten(), main]
 }

@@ -29,7 +29,7 @@ Written=2026-12-12T10:30:00Z
 Checksum=0123456789abcdef
 ```
 
-- **Header** `[save]`: `Format` (the kind's format version), `Kind` (`career` or `patrol`),
+- **Header** `[save]`: `Format` (the kind's format version), `Kind` (`career`, `patrol` or `replay`: `game/replays.md`),
   `Profile` (the data profile id of ADR 0019: `stock`, `oae`, `gwx`, `unknown`), `Layers`
   (the folder names of the data layers above the base root, bottom to top, `|`-separated;
   names only, never paths), `Build` (the build that wrote it) and `Written` (UTC). `Format`,

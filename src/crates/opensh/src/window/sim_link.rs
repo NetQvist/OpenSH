@@ -434,6 +434,13 @@ impl Game {
         for r in spotted {
             self.spotting_reaction(r);
         }
+        // A replay's playback: started, out of step, ended (`crate::replay`).
+        for news in self.link.sim.replay_news() {
+            let tick = self.link.latest().map_or(opensh_sim::Tick(0), |s| s.tick);
+            let text = news.text(self.log.messages());
+            self.log.push(tick, text);
+            self.hud.dirty = true;
+        }
         self.leave_flooded_station();
         if let Some(b) = self.board.as_mut() {
             let s = b.sync(&mut self.hud.orders, &mut self.hud.radio);

@@ -130,7 +130,8 @@ figure its own body mesh and face mesh (`SceneImporter::add_mesh_unshared`, mesh
 each frame `update` writes the figure's transforms and points the body and head instances at
 those meshes (no new `DrawInstance` fields; hidden figures are scaled to nothing), `flush`
 rewrites them when the pose (baked frame, cross-fade weight) or the face changed (same
-vertex count, `queue.write_buffer`, bounds updated; vertex buffers carry `COPY_DST`). Each
+vertex count, `queue.write_buffer` into the mesh's range of the shared vertex buffer, bounds
+updated; `mesh_pool.rs`). Each
 of a figure's meshes keeps its submeshes' vertex order from the upload (per scene vertex
 its vertex in the built mesh, as `submesh_data` compacts it), so a write gathers the posed
 positions and normals (`BodyPose::posed`, without building a whole mesh) and the rest

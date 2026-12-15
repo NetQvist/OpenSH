@@ -487,14 +487,15 @@ impl MissionSky {
     /// (`documentation/rendering/storm.md`): the flash of
     /// the schedule's strike lit at `seconds` (simulation time), standing around `anchor`
     /// (the player's boat at sea level, render frame) and lighting the scene seen from
-    /// `eye`; drops on the lens with `lens` wetness (0: none) on the wall clock `lens_clock`.
+    /// `eye`; drops on the lens with `lens` wetness (`None`: no lens looked through; spray
+    /// near the eye wets even a dry one) on the wall clock `lens_clock`.
     pub fn apply_storm(
         &mut self,
         renderer: &mut Renderer,
         seconds: f64,
         anchor: glam::Vec3,
         eye: glam::Vec3,
-        lens: f32,
+        lens: Option<f32>,
         lens_clock: f64,
     ) {
         let Some(storm) = self.storm.as_ref() else {
@@ -662,10 +663,16 @@ impl MissionSky {
 /// sea. *Our choice* (no observation of the original's optics in rain or a heavy sea).
 pub const LENS_DRY_S: f32 = 4.0;
 
+/// How near (m) below the eye a crest must rise to throw its water on the lens (a wave
+/// washing over the bridge, a periscope head just clearing the sea): full at the eye,
+/// none from this far down. *Our choice*.
+pub const LENS_WAVE_REACH: f32 = 1.0;
+
 /// The water on the lens of an optic or the bridge camera (`documentation/rendering/
 /// storm.md`, "Lens droplets"): the rain's wetness while the view looks through one, and
-/// full after the optic was under the sea (a periscope dipped by the waves), drying over
-/// [`LENS_DRY_S`]. Runs on the wall clock: drops run off at their own pace whatever the
+/// full after the optic was under the sea (a periscope dipped by the waves) or as wet as
+/// a crest came near it ([`LENS_WAVE_REACH`]), drying over [`LENS_DRY_S`]. Spray reaching
+/// the eye adds its water in the renderer. Runs on the wall clock: drops run off at their own pace whatever the
 /// time compression.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LensWater {
@@ -677,20 +684,22 @@ pub struct LensWater {
 
 impl LensWater {
     /// Advances by `dt` (s, wall clock) and returns the lens's wetness: `exposed` when the
-    /// view looks through a lens in the open, `under_water` when that lens is below the
-    /// sea (no drops then), `rain` the rain's wetness.
-    pub fn update(&mut self, dt: f32, exposed: bool, under_water: bool, rain: f32) -> f32 {
+    /// view looks through a lens in the open, `clearance` how far (m) the lens stands above
+    /// the sea under it (below zero: under the sea, no drops then), `rain` the rain's
+    /// wetness. `None` when no lens in the open is looked through.
+    pub fn update(&mut self, dt: f32, exposed: bool, clearance: f32, rain: f32) -> Option<f32> {
         self.clock += f64::from(dt.max(0.0));
         if !exposed {
             self.dip = 0.0;
-            return 0.0;
+            return None;
         }
-        if under_water {
+        if clearance < 0.0 {
             self.dip = 1.0;
-            return 0.0;
+            return None;
         }
-        self.dip = (self.dip - dt.max(0.0) / LENS_DRY_S).max(0.0);
-        rain.max(self.dip).clamp(0.0, 1.0)
+        let wave = (1.0 - clearance / LENS_WAVE_REACH).clamp(0.0, 1.0);
+        self.dip = (self.dip - dt.max(0.0) / LENS_DRY_S).max(wave);
+        Some(rain.max(self.dip).clamp(0.0, 1.0))
     }
 }
 
@@ -756,21 +765,26 @@ mod tests {
     #[test]
     fn the_lens_wets_in_rain_and_after_a_dip() {
         let mut l = LensWater::default();
-        assert_eq!(l.update(0.1, true, false, 0.4), 0.4);
+        assert_eq!(l.update(0.1, true, 5.0, 0.4), Some(0.4));
         assert_eq!(
-            l.update(0.1, false, false, 0.4),
-            0.0,
+            l.update(0.1, false, 5.0, 0.4),
+            None,
             "outside cameras stay dry"
         );
         assert_eq!(
-            l.update(0.1, true, true, 0.0),
-            0.0,
+            l.update(0.1, true, -0.5, 0.0),
+            None,
             "no drops under the sea"
         );
-        let after = l.update(1.0, true, false, 0.0);
+        let after = l.update(1.0, true, 5.0, 0.0).unwrap();
         assert!((after - (1.0 - 1.0 / LENS_DRY_S)).abs() < 1e-5);
-        assert_eq!(l.update(LENS_DRY_S, true, false, 0.0), 0.0);
+        assert_eq!(l.update(LENS_DRY_S, true, 5.0, 0.0), Some(0.0));
         assert!((l.clock - (0.3 + 1.0 + f64::from(LENS_DRY_S))).abs() < 1e-6);
+        // A crest rising near the lens throws water on it, then it dries.
+        let wet = l.update(0.1, true, 0.25 * LENS_WAVE_REACH, 0.0).unwrap();
+        assert!((wet - 0.75).abs() < 1e-5);
+        let later = l.update(1.0, true, 5.0, 0.0).unwrap();
+        assert!((later - (0.75 - 1.0 / LENS_DRY_S)).abs() < 1e-5);
     }
 
     #[test]

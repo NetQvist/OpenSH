@@ -24,6 +24,11 @@
   still drains every 100 ms (`window/shell/mod.rs`, `about_to_wait`), and if nothing drains
   the thread stops running ticks once 65,536 events wait (`MAX_WAITING_EVENTS`; it still
   answers orders, saves and quit), so memory stays at one publish plus those events.
+- **Replays** (`sim_thread::ReplayMode`, `replays.md`): the thread records every game's
+  start and each tick's orders and requests (those passed to the step, its own fatigue holds
+  included) and writes the replay when it stops; a playback gives the recorded orders and
+  requests at their ticks instead of the channel's (dropped), checks the state hashes and
+  holds still (paused) at the recording's end.
 - **Main thread** (`window/`): winit events, input → `Order`s and career requests
   (`SimControl::Patrol`, from the board's `BoardReader::request`) over the channel, takes
   the mailbox each frame and renders. Orders and requests given while paused apply when

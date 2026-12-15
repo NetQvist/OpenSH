@@ -74,6 +74,19 @@ pub struct Args {
     /// Seed for all simulation randomness.
     #[arg(long, default_value_t = 1)]
     pub seed: u64,
+    /// Play a replay file back (`documentation/game/replays.md`): in the window with free
+    /// cameras and time compression and no orders taken; with `--verify` headless at full
+    /// speed.
+    #[arg(long, conflicts_with_all = ["mission", "scenario", "campaign", "menu", "menu_script", "record"])]
+    pub replay: Option<PathBuf>,
+    /// With `--replay`: play it headless at full speed and report whether it stays in step
+    /// with the recording (the tick of the first difference; exit code 1 when not).
+    #[arg(long, requires = "replay")]
+    pub verify: bool,
+    /// Headless: record the run as a replay into this file (window games record
+    /// themselves into the replays folder).
+    #[arg(long, conflicts_with = "menu_script")]
+    pub record: Option<PathBuf>,
     /// Allow saving (the in-game Save and the quick save, Shift+F5) in danger too: near
     /// hunting or alerted enemies, with a torpedo running, in a mission's opening
     /// (`documentation/saves.md`, "When saving is allowed").
@@ -341,7 +354,11 @@ impl Args {
 
     /// Window mode starts in the main menu: asked for, or nothing else to play given.
     pub fn starts_in_menu(&self) -> bool {
-        self.menu || (self.mission.is_none() && self.scenario.is_none() && !self.campaign)
+        self.menu
+            || (self.mission.is_none()
+                && self.scenario.is_none()
+                && !self.campaign
+                && self.replay.is_none())
     }
 
     /// The built-in scenario (`--scenario`, default `slice`).
