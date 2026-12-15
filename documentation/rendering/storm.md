@@ -95,17 +95,22 @@ columns, domes over blasts, shell splashes, the crests in a storm and the hulls
 inside its source's reach its nearest edge comes (1 at the eye, 0 at the reach), summed
 over the frame per unit of the particle density. The spray's wetness is
 `1 − e^(−sum / 2)` (`LENS_SPRAY_FULL`, *our choice*: about two opaque particles at the eye
-wet the lens to 0.63), or what is left of earlier spray drying over 4 s
-(`LENS_SPRAY_DRY_S`); the lens shows the larger of it and the rain's or the sea's
+wet the lens to 0.63), each source's share weighed by its rate, or what is left of earlier
+spray drying over the run-off time; the lens shows the larger of it and the rain's or the sea's
 wetness. The reach per source (`LensSprayReach`, set once per mission by
 `opensh_app::storm::StormLook::lens_reach`) is the packs' `EffectsProximityCtrl`
 `DropletsMinimumDistance` (metres, *our reading*) of the effect that stands for it (*our
 pairing*): the bow's droplets `BAZA_FX_ShipNoseSplash` (OAE, GWX: 1 m), a water column
 `Torpedo_explosion` (OAE 20 m), a dome `DC_WaterExplosion` (OAE 15 m), a shell's splash
 `BAZA_Splash_obuz` (OAE 10 m), other spray `water_interaction` (OAE 5 m); without the
-entry (stock; GWX but the bow) *our choice*: 1.5, 15, 10, 6 and 4 m. The entries'
-`DropletsPerSec`, `DropletsMaxDuration` and `DropletsSizeScale` are not used (a drop count
-and a time do not map onto the lens's cells).
+entry (stock; GWX but the bow) *our choice*: 1.5, 15, 10, 6 and 4 m. The same entries
+give each source's rate (`LensSprayReach::rate`: `DropletsPerSec` over
+`LENS_DROPS_PER_S` 3, the bow's and the hulls' rate, *our reference*: OAE's column 15 → 5×,
+dome 10 → 3.3×, splash 8 → 2.7×), the run-off time (`dry_s`: the longest
+`DropletsMaxDuration`, 1 s in OAE and GWX; else 4 s, `LENS_SPRAY_DRY_S`, *our choice*) and
+the drops' size (`drop_scale`: the mean `DropletsSizeScale`, 1 in both packs; the drop map
+repeats `DROPLET_TILES` / scale times over the picture). Data effects
+(`effects/particles.md`, "Effects from the data") do not wet the lens yet.
 
 ## Cloud transition
 

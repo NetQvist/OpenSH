@@ -489,7 +489,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
         assert_eq!(
             std::mem::size_of::<FrameUniforms>(),
-            2192 + std::mem::size_of::<crate::hull_marks::HullMarkUniforms>()
+            2208 + std::mem::size_of::<crate::hull_marks::HullMarkUniforms>()
         );
         assert_eq!(
             std::mem::size_of::<CascadeUniforms>() as u64,

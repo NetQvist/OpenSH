@@ -59,6 +59,7 @@ fn flash(fired: f64) -> MuzzleFlash {
         fired,
         calibre: 0.088,
         seed: 3,
+        effect: None,
     }
 }
 
@@ -87,6 +88,7 @@ fn shell(fired: f64) -> ShellVisual {
         calibre: 0.02,
         tracer: true,
         seed: 1,
+        trace: None,
     }
 }
 
@@ -97,6 +99,7 @@ fn flak(time: f64) -> Burst {
         time,
         size: 0.088,
         seed: 2,
+        effect: None,
     }
 }
 
@@ -167,4 +170,58 @@ fn gpu_muzzle_flash_is_bright_then_gone() {
         peak(&later),
         peak(&lit)
     );
+}
+
+#[test]
+fn gpu_data_effect_replaces_the_burst() {
+    use opensh_render::{ColorSpace, TextureData};
+    use opensh_render::{DataBitmap, DataEffect, DataEffectId, DataEmitter, SpriteAlpha};
+    let Some(mut r) = renderer() else { return };
+    // A white puff texture and one effect: a burst of white sprites thrown up.
+    let puff = TextureData {
+        label: "puff".into(),
+        width: 4,
+        height: 4,
+        pixels: vec![255; 64],
+        color_space: ColorSpace::Srgb,
+    };
+    let effect = DataEffect {
+        emitters: vec![DataEmitter {
+            life: 0.5,
+            bitmaps: vec![DataBitmap {
+                sprite: Some(0),
+                max: 30,
+                life: 2.0,
+                rate: 60.0,
+                size: 4.0,
+                direction: Vec3::Y,
+                speed: 8.0,
+                weight: 0.5,
+                opacity: 1.0,
+                colours: vec![(0.0, Vec3::ONE)],
+                ..DataBitmap::default()
+            }],
+            ..DataEmitter::default()
+        }],
+        under_water: false,
+    };
+    r.set_data_effects(vec![effect], &[(&puff, SpriteAlpha::Alpha)]);
+    let own = [flak(10.0)];
+    r.set_combat(Some(&busy(10.5, &[], &[], &own)));
+    let procedural = render(&mut r, noon());
+    let data = [Burst {
+        effect: Some(DataEffectId(0)),
+        ..flak(10.0)
+    }];
+    r.set_combat(Some(&busy(10.5, &[], &[], &data)));
+    let drawn = render(&mut r, noon());
+    assert_ne!(procedural, drawn, "the data's effect is drawn instead");
+    assert!(r.last_frame_stats().effect_particles >= 20);
+    // An unknown effect falls back to OpenSH's own burst.
+    let unknown = [Burst {
+        effect: Some(DataEffectId(7)),
+        ..flak(10.0)
+    }];
+    r.set_combat(Some(&busy(10.5, &[], &[], &unknown)));
+    assert_eq!(procedural, render(&mut r, noon()));
 }

@@ -204,7 +204,7 @@ are kept in `MapState` for the whole patrol (the game session). A chosen tool st
 hand until another is chosen; its picture from `Menu/MouseCurs` (`Mouse.cfg` names and hot
 spots: Line, Compass, Course, Pencil, Protractor, Eraser, Square for the timed speed) is
 drawn at the cursor and the window's cursor hidden meanwhile. Left click uses the tool; a
-drag with the ruler or the dividers draws from the press to the release, other drags of
+drag with the ruler or the dividers draws from the press; after the release the far end keeps following the cursor and the next click ends it (observed; two clicks do the same), other drags of
 more than 4 px pan; the wheel zooms at the cursor; Tab / Shift+Tab step through the zoom
 levels; right click cancels the drawing, then puts the tool down (with no tool it does
 nothing, as observed); Esc does the same and then closes the map; F5/F6 again closes it,
@@ -253,7 +253,7 @@ ours draws the regular bands everywhere (`tools/local/game/map2/sbs_z1.jpg`). Th
 drawer's tab and buttons are the HUD's (it lowers on hover, as observed); friendly ships'
 blue symbols carry no fading line; the thin grey ellipse round the boat at the far zooms is
 not copied;
-Eraser, Clear map and Tool helper were not settled by the observation; the patrol-area
+The observation settles the eraser (a click on a mark removes it, a drag over it does not) and Clear map (removes the marks); what else the eraser removes, and the tool helper (the original showed nothing 2 s after it was chosen; OpenSH's shows the next step) are not settled; the patrol-area
 marking, warship and stale contacts, sound bearings and grouping thresholds are not
 observed (the contact colours and the "No map contact update" option are: enemy red, own
 blue, nothing drawn with the option); the attack map's `Maps.cfg` levels are not used;

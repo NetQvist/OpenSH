@@ -59,6 +59,7 @@ hide GO TO GAME without a mission, and the game's menu has no overlap
   horizontal selectors, sliders (drag, steps), knobs and needles (drag or set angle),
   edit boxes, word wrap and scrolling, the main-menu ticker, `|` line breaks, printf
   placeholders, modal groups hidden at start, the message box.
-- Not yet: movies (blank), boat-type sheets on the crew/damage cutaway, the
-  logarithmic dial, credits text (`credits.crd` not decoded), multiplayer logic
-  (page shown as a stub), the office's crew, boat and awards screens.
+- Not yet: movies (blank), credits text (`credits.crd` not decoded), multiplayer logic
+  (page shown as a stub). The crew/damage cutaway by class, the logarithmic dial and the
+  office's crew, boat and awards pages exist (`game/hud.md`, `ui/hud/dials-and-tdc.md`,
+  `ui/screens.md`).

@@ -339,6 +339,18 @@ fn draw_row(
             _ => BAD,
         };
         c.text(col(64), y, messages.flooding_state(flood), fcol, scale);
+    } else if let Some(l) = player.damage.as_ref().and_then(|d| {
+        d.locations
+            .iter()
+            .find(|l| l.location == comp && l.hull_index.is_none())
+    }) {
+        // The tower, the deck casing and the flak: their zone's own structure.
+        let (dmg, dcol) = if l.structure > 0.005 {
+            (format!("{:.0}%", l.structure * 100.0), WARN)
+        } else {
+            ("-".into(), DIM)
+        };
+        c.text(col(56), y, &dmg, dcol, scale);
     }
     // Row buttons at the right edge.
     let mut bx = w - pad;

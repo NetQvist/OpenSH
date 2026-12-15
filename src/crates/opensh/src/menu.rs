@@ -95,6 +95,9 @@ pub fn debrief_model(d: &Debriefing) -> DebriefModel {
         numbers: [a, b, c, e, f, g],
         crew: [crew(d.crew_start), crew(d.crew_end)],
         left: None,
+        // The cause comes from the game's events (`crate::loss`); without them destroyed.
+        lost: (d.end == Some(opensh_sim::mission::script::EndReason::BoatLost))
+            .then_some(opensh_ui::screens::debrief::LostCause::Destroyed),
     }
 }
 
@@ -261,6 +264,10 @@ pub enum Launch {
     Career(CareerLaunch),
     /// A patrol save (`crate::saves`): the file and the scenario it rebuilds.
     Saved(std::path::PathBuf, crate::saves::Source),
+    /// A replay played back (`crate::replay`; the replay list's Start): the file and the
+    /// scenario its start rebuilds. The playback itself goes with the game
+    /// (`crate::sim_thread::ReplayMode::Play`).
+    Replay(std::path::PathBuf, crate::saves::Source),
 }
 
 /// The realism of a saved patrol comes from the save, not from the launch.
@@ -281,8 +288,9 @@ impl Launch {
     pub fn mission_path(&self) -> Option<&str> {
         match self {
             Launch::Mission(l) => Some(&l.mission.path),
-            Launch::Saved(_, crate::saves::Source::Mission(p, _)) => Some(p),
-            Launch::Career(_) | Launch::Saved(..) => None,
+            Launch::Saved(_, crate::saves::Source::Mission(p, _))
+            | Launch::Replay(_, crate::saves::Source::Mission(p, _)) => Some(p),
+            Launch::Career(_) | Launch::Saved(..) | Launch::Replay(..) => None,
         }
     }
 
@@ -291,7 +299,7 @@ impl Launch {
         match self {
             Launch::Mission(l) => &l.realism,
             Launch::Career(l) => &l.realism,
-            Launch::Saved(..) => &SAVED_REALISM,
+            Launch::Saved(..) | Launch::Replay(..) => &SAVED_REALISM,
         }
     }
 
@@ -310,6 +318,9 @@ impl Launch {
             Launch::Saved(path, source) => {
                 format!("saved patrol {} ({})", path.display(), source.describe())
             }
+            Launch::Replay(path, source) => {
+                format!("replay {} ({})", path.display(), source.describe())
+            }
         }
     }
 
@@ -318,10 +329,11 @@ impl Launch {
     pub fn picture(&self, vfs: &Vfs) -> Option<String> {
         match self {
             Launch::Mission(l) => crate::loading::picture_for(vfs, Some(&l.mission.path)),
-            Launch::Saved(_, crate::saves::Source::Mission(p, _)) => {
+            Launch::Saved(_, crate::saves::Source::Mission(p, _))
+            | Launch::Replay(_, crate::saves::Source::Mission(p, _)) => {
                 crate::loading::picture_for(vfs, Some(p))
             }
-            Launch::Career(_) | Launch::Saved(..) => {
+            Launch::Career(_) | Launch::Saved(..) | Launch::Replay(..) => {
                 let p = "data/Menu/Loading/Map.tga";
                 vfs.exists(p).then(|| p.to_string())
             }
@@ -340,6 +352,11 @@ impl Launch {
             Launch::Mission(l) => load_launch(vfs, l, seed),
             Launch::Career(l) => load_career(vfs, rules, careers_dir, l, seed),
             Launch::Saved(path, _) => crate::saves::load(vfs, rules, careers_dir, path),
+            Launch::Replay(path, _) => {
+                let profile = crate::campaign::career::save_profile(vfs, rules.profile);
+                let replay = crate::replay::Replay::read(path, &profile)?;
+                crate::replay::rebuild_start(vfs, rules, &replay)
+            }
         }
     }
 }
@@ -394,6 +411,8 @@ impl FrontEnd {
         // from `OPENSH_CONFIG` (never the user's own folder by default).
         let careers_dir = std::env::var_os("OPENSH_CONFIG")
             .and_then(|_| crate::campaign::career::careers_dir(None));
+        let replays_dir =
+            std::env::var_os("OPENSH_CONFIG").and_then(|_| crate::replay::replays_dir(None));
         let career_desk = match crate::campaign::desk::GameDesk::new(&vfs, profile) {
             Ok(d) => Some(opensh_ui::screens::career_desk::DeskRef::new(d)),
             Err(e) => {
@@ -423,6 +442,8 @@ impl FrontEnd {
             mod_options: Default::default(),
             careers_dir,
             saves_dir: None,
+            replays_dir,
+            replay_recorded: false,
             career_desk,
             museum_view: None,
         };

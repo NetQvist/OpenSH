@@ -53,7 +53,9 @@ with a unit, the viewer reads the unit's wake strip from its `.val` (`wake_data.
 and hands the foam frames its `LayerAnimation` names, with its layers' sizes, rates and drift, to the renderer (`opensh_app::foam::WakeFoam::apply`); `--procedural-foam`
 keeps the procedural pattern),
 `--smoke`, `--fire`, `--hit <s>` (a torpedo hit at that clock time on the hull side facing
-the camera; repeatable), `--time <s>` (the sea and effects clock: the moment a screenshot
+the camera; repeatable), `--charge <m>` (a depth charge set to that depth going off at clock 0,
+40 m off the hull's side facing the camera, with the data's effects; `--own-effects` draws
+OpenSH's own for this and `--gunfire`), `--time <s>` (the sea and effects clock: the moment a screenshot
 shows, the window's start). Keys: `O` sea, `1`/`2` wind −/+1 m/s, `K` under way, `3`/`4`
 speed −/+1 kn, `L` smoke, `V` fire, `Y` torpedo hit now, `T` pause the clock; the state
 shows in the status bar. Without these flags and keys nothing changes (the default demo

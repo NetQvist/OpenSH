@@ -205,6 +205,11 @@ for the facts, the meanings Unknown):
   and 4010, the title 1452 "REPLAY", the art `data/menu/data/replay.tga`), an empty
   `Page gui replay`, the entry 1921 "Save Replay" and the messages 1972 "Delete replay?", 2047
   "Overwrite replay?", 3024 / 3025 (saved / failed). Nothing says what a replay records.
+- Read 2026-12-15 from the bytes of every set's `menu_1024_768.ini` (Confirmed): no item of
+  any page shows 1921 "Save Replay", and no page holds a button leading to `Page Replay`
+  (its title 1452 is the only item with that string). OAE keeps stock's page; GWX keeps the
+  page's items but without positions or pictures (`Pos`, `Mat` gone), so nothing of it can
+  show. All three sets have the strings (GWX writes 4010 "START").
 
 ## Commands the dials and pages carry
 Read 2026-12-14 (Confirmed for the facts): the value commands without a key in any set are

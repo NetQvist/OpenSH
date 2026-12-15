@@ -277,7 +277,8 @@ const DETAIL_SCALE: f32 = 0.77;
 // fine pattern of bright dashes at grazing angles (fitted to the original's sea).
 const NORMAL_BIAS: f32 = 1.0;
 // Elevation scale of the reflected sky ray (1 = a mirror); fitted to the original's grey
-// sea under a blue sky.
+// sea under a blue sky. Not used with the data's reflection picture (`data_sky_reflected`),
+// which is that grey sea's sky itself.
 const REFLECTION_FLATTEN: f32 = 0.5;
 // Share of the reflected sky taken from above the haze band at the horizon, per unit of the
 // twilight glow's extra gain (src/weather.rs twilight_sky_gain, full gain 5: all of it).
@@ -482,6 +483,9 @@ fn sky_radiance(dir: vec3<f32>, cone: f32) -> vec3<f32> {
     if frame.sun_illuminance.w < 0.5 {
         return frame.sky_color.rgb;
     }
+    if frame.data_sky.tiles.w > 0.5 && frame.data_sky.halo_color.w > 0.5 {
+        return data_sky_reflected(dir, cone);
+    }
     let r = EARTH_RADIUS + MIN_ALTITUDE;
     let sun = frame.sun_dir.xyz;
     let s = integrate_scattering(r, dir.y, sun.y, dot(dir, sun), distance_to_top(r, dir.y), REFLECTION_STEPS);
@@ -498,6 +502,27 @@ fn sky_radiance(dir: vec3<f32>, cone: f32) -> vec3<f32> {
         * dot(frame.weather.night_sky.rgb, vec3<f32>(0.2126, 0.7152, 0.0722))
         * gain * TWILIGHT_REFLECTION_EXTRA;
     return mix(fogged, sky + glow, clear);
+}
+
+// The data's sky as the sea reflects it (documentation/rendering/sky.md, "Sky from the
+// data"): the dome's reflection picture (`reflex_*`, its alpha over the night sky's glow)
+// in the sky picture's place, the haze band over the horizon, the cloud deck and the fog
+// as the sky pass draws them over the picture (sky.wgsl).
+fn data_sky_reflected(dir: vec3<f32>, cone: f32) -> vec3<f32> {
+    let w = frame.weather;
+    let el = degrees(asin(clamp(dir.y, -1.0, 1.0)));
+    let pic = ds_reflection(dir);
+    var sky = pic.rgb * pic.a + wx_night_sky_mean() * (1.0 - pic.a);
+    sky = mix(sky, frame.data_sky.band_color.rgb, ds_band(el));
+    if w.cloud_map.w > 0.5 {
+        let clouded = wx_sky_with_clouds(sky, dir, cone);
+        let cover = 1.0 - w.cloud_map2.z;
+        sky = mix(clouded, wx_fog_ray(clouded, dir, WX_FAR), cover);
+    }
+    if wx_on() && w.precip.y > 0.0 {
+        sky = wx_fog_ray(sky, dir, WX_FAR);
+    }
+    return sky;
 }
 
 // Reflected light of a directional source (sun or moon) of irradiance `e` along unit `l`:
@@ -1431,7 +1456,13 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // sea into a hard, pixel-sharp cloud/gap mask (grey and dark blotches, and dotted
     // white lines at grazing views).
     let cone = REFLECTION_CONE * sqrt(a2) + 2.0 * normal_spread;
-    let sky_r = sky_radiance(normalize(vec3<f32>(r.x, r.y * REFLECTION_FLATTEN, r.z)), cone);
+    // The data's reflection picture is the sky as the sea shows it (greyer and darker
+    // upwards): looked up along the mirror ray, without our flattening.
+    var flatten = REFLECTION_FLATTEN;
+    if frame.data_sky.tiles.w > 0.5 && frame.data_sky.halo_color.w > 0.5 {
+        flatten = 1.0;
+    }
+    let sky_r = sky_radiance(normalize(vec3<f32>(r.x, r.y * flatten, r.z)), cone);
     // Hulls, buildings and the coast in front of the sky (the reflection pass's picture),
     // the sky where it shows none.
     var mirrored = sky_r;

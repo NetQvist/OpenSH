@@ -257,6 +257,19 @@ impl UiTree {
         Some(i)
     }
 
+    /// Moves `node` in front of its siblings (first in file order, drawn last), e.g. an
+    /// item added by [`Self::push_item`] over a sibling picture.
+    pub fn bring_to_front(&mut self, node: NodeIndex) {
+        let Some(parent) = self.nodes.get(node).and_then(|n| n.parent) else {
+            return;
+        };
+        let children = &mut self.nodes[parent].children;
+        if let Some(at) = children.iter().position(|&c| c == node) {
+            children.remove(at);
+            children.insert(0, node);
+        }
+    }
+
     /// The node of an item id.
     pub fn node(&self, id: ItemId) -> Option<NodeIndex> {
         self.by_id.get(&id).copied()

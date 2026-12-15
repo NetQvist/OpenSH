@@ -240,7 +240,7 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   his roster entry's start compartment (`RosterEntry::start_compartment`: the tier-1 rosters'
   electric-room men in the bow torpedo room; a stern-torpedo man of a boat without that room in
   the quarters of his roster slot, else not aboard; observed on four barracks pages) and the gun
-  crews in the bow quarters (in port, observed). A IIA of 1939 so starts with 4 officers, 6 petty
+  crews in the bow quarters (in port, observed; also at sea, `simulation/crew.md`). A IIA of 1939 so starts with 4 officers, 6 petty
   officers and 13 sailors, its bow torpedo room manned. The recruits (`refresh_recruits`): 3 per
   group (observed) from the boat type's tier-2 roster, one in 12 from the tier-3 roster
   (`RECRUIT_TIER3_ONE_IN`, the observed share), chosen with the career's seed, each at the rank

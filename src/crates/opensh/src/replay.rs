@@ -404,6 +404,48 @@ pub fn replays_dir(config: Option<&Path>) -> Option<PathBuf> {
     Some(saves.parent()?.join(REPLAYS_FOLDER))
 }
 
+/// The file of the replay the player names `name` in `dir` (the name made safe for a
+/// file name, as a save's; an empty name is `Replay`).
+pub fn named_path(dir: &Path, name: &str) -> PathBuf {
+    let stem: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " -_".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let stem = if stem.trim().is_empty() {
+        "Replay".to_string()
+    } else {
+        stem
+    };
+    dir.join(format!("{stem}.{EXTENSION}"))
+}
+
+/// The unit the replay camera (the data's `Replay_camera`) shows next: of the ships and
+/// boats `afloat` (in id order), the player's boat first and then the others in turn, the
+/// one after `shown` (the unit the ship camera rides now; `None`: another camera), round
+/// again after the last. `None` when nothing is afloat.
+pub fn next_watched(
+    afloat: &[opensh_sim::UnitId],
+    player: Option<opensh_sim::UnitId>,
+    shown: Option<opensh_sim::UnitId>,
+) -> Option<opensh_sim::UnitId> {
+    let order: Vec<opensh_sim::UnitId> = player
+        .filter(|p| afloat.contains(p))
+        .into_iter()
+        .chain(afloat.iter().copied().filter(|&u| Some(u) != player))
+        .collect();
+    let next = shown
+        .and_then(|s| order.iter().position(|&u| u == s))
+        .map_or(0, |i| (i + 1) % order.len());
+    order.get(next).copied()
+}
+
 /// Removes the game's own oldest recordings in `dir` beyond [`KEEP_RECORDINGS`] (files the
 /// player named are never touched).
 fn prune(dir: &Path) {
@@ -498,6 +540,15 @@ impl Recorder {
             self.replay.hashes.insert(t, state_hash(state));
         }
         self.replay.end_tick = state.tick;
+    }
+
+    /// A copy of the recording so far, ended at `state` (the pause menu's "Save Replay";
+    /// the recording goes on).
+    pub fn so_far(&self, state: &SimState, patrol: Option<&PatrolStreamer>) -> Replay {
+        let mut replay = self.replay.clone();
+        replay.end_tick = state.tick;
+        replay.final_hash = full_hash(state, patrol);
+        replay
     }
 
     /// The recording up to `state`.
@@ -990,6 +1041,50 @@ mod tests {
         let on = spec(true).unwrap();
         assert_eq!(on.path.parent(), replays_dir(Some(&config)).as_deref());
         assert!(on.path.extension().is_some_and(|x| x == EXTENSION));
+    }
+
+    #[test]
+    fn a_recording_is_kept_so_far_under_a_safe_name() {
+        let rec = Recorder {
+            replay: sample(),
+            path: PathBuf::from("game.replay"),
+            profile: SaveProfile::new("stock"),
+        };
+        let mut state = SimState::new(7);
+        state.tick = Tick(12_345);
+        let copy = rec.so_far(&state, None);
+        assert_eq!(copy.end_tick, Tick(12_345));
+        assert_eq!(copy.final_hash, full_hash(&state, None));
+        assert_eq!(copy.orders, rec.replay.orders, "the orders so far");
+        assert_eq!(
+            rec.replay.end_tick,
+            sample().end_tick,
+            "the recording goes on"
+        );
+        let dir = Path::new("replays");
+        assert_eq!(
+            named_path(dir, " Night / run? "),
+            dir.join("Night _ run_.replay")
+        );
+        assert_eq!(named_path(dir, "  "), dir.join("Replay.replay"));
+    }
+
+    #[test]
+    fn the_replay_camera_goes_round_the_ships_from_the_player() {
+        let u = UnitId;
+        let afloat = [u(1), u(3), u(5)];
+        let next = |shown| next_watched(&afloat, Some(u(3)), shown);
+        assert_eq!(next(None), Some(u(3)), "another camera: the player first");
+        assert_eq!(next(Some(u(3))), Some(u(1)));
+        assert_eq!(next(Some(u(1))), Some(u(5)));
+        assert_eq!(next(Some(u(5))), Some(u(3)), "round again");
+        assert_eq!(next(Some(u(9))), Some(u(3)), "a unit gone: from the start");
+        // The player's boat sunk: the others only.
+        assert_eq!(
+            next_watched(&[u(1), u(5)], Some(u(3)), Some(u(3))),
+            Some(u(1))
+        );
+        assert_eq!(next_watched(&[], Some(u(3)), None), None);
     }
 
     #[test]

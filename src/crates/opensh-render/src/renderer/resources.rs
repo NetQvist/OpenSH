@@ -608,12 +608,12 @@ impl Renderer {
     }
 }
 
-/// The data sky's textures in the frame group (`data_sky`): the picture atlas and the sun
-/// texture (1×1 placeholders without data) and their linear clamp sampler.
+/// The data sky's textures in the frame group (`data_sky`): one atlas of the picture, the
+/// sea's reflection picture and the sun texture (`data_sky::atlas`; a 1×1 placeholder
+/// without data) and its linear clamp sampler.
 #[derive(Debug)]
 pub(crate) struct SkyTextures {
     pub picture: wgpu::TextureView,
-    pub sun: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
 }
 
@@ -626,13 +626,11 @@ impl SkyTextures {
             pixels: vec![0, 0, 0, 0],
             color_space: ColorSpace::Srgb,
         };
-        let picture = images.map_or(&blank, |i| &i.picture);
-        let sun = images.and_then(|i| i.sun.as_ref()).unwrap_or(&blank);
+        let picture = images.map_or(blank, crate::data_sky::atlas);
         let up =
             |t: &TextureData| Renderer::upload_texture_view(ctx, t, mipmap::AlphaUse::Independent);
         Self {
-            picture: up(picture),
-            sun: up(sun),
+            picture: up(&picture),
             sampler: ctx.device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("data sky sampler"),
                 mag_filter: wgpu::FilterMode::Linear,

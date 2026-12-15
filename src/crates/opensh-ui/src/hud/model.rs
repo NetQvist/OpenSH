@@ -968,8 +968,10 @@ pub struct DamageSystemModel {
     pub status: u8,
     /// Health 0..1.
     pub health: f32,
-    /// Fitted variant of a sensor with several (`Nb` in the cfg; 0 = the first).
-    pub variant: u8,
+    /// The fitted set's menu string for a sensor slot (hydrophone, sonar, radar, decoy
+    /// launcher): the page draws the cfg's variant (`Nb`) whose `NameIdx` it is, else the
+    /// first; `None` for other items.
+    pub fitted: Option<u32>,
 }
 
 /// Orders of the damage page, taken with [`crate::hud::Hud::take_damage_commands`] (a

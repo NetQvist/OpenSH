@@ -158,6 +158,7 @@ fn real_interior_rooms() {
         let boats = interior::boat_types(vfs);
         assert_eq!(boats, ["2", "7", "9", "21"], "{set}: boat folders");
         let mut rooms = 0;
+        let mut glows = 0;
         for boat in &boats {
             for room in interior::rooms_of(vfs, boat) {
                 let t = std::time::Instant::now();
@@ -199,6 +200,20 @@ fn real_interior_rooms() {
                 );
                 assert!(!i.model.parts.is_empty());
                 assert!(!i.eyes.is_empty(), "{set} {boat} {room:?}: no eyes");
+                // The lamps' glow from their `Halo_*` generators: textured, a few centimetres
+                // to a couple of metres wide, largest first.
+                glows += i.lamps.iter().filter(|l| !l.glow.is_empty()).count();
+                for l in &i.lamps {
+                    for g in &l.glow {
+                        assert!(
+                            g.texture.is_some() && (0.01..3.0).contains(&g.size_m),
+                            "{set} {boat} {room:?} lamp {}: {g:?}",
+                            l.node
+                        );
+                        assert!(g.colour.is_finite() && g.colour.max_element() > 0.0);
+                    }
+                    assert!(l.glow.windows(2).all(|w| w[0].size_m >= w[1].size_m));
+                }
                 for e in &i.eyes {
                     let p = e.position();
                     let (lo, hi) = i.model.bounds().expect("parts");
@@ -213,9 +228,10 @@ fn real_interior_rooms() {
             }
         }
         eprintln!(
-            "{set}: {rooms} rooms in {:.1} s",
+            "{set}: {rooms} rooms, {glows} lamps with a data glow, in {:.1} s",
             t0.elapsed().as_secs_f64()
         );
+        assert!(glows > 0, "{set}: no lamp glow read");
     });
 }
 

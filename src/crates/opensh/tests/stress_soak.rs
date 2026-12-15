@@ -20,7 +20,9 @@
 //! root from `OPENSH_DATA`, `OPENSH_DATA_OAE` or `OPENSH_DATA_GWX`); optional
 //! `OPENSH_SOAK_MAX_DAYS` (simulated days before the run counts as stuck, default 40),
 //! `OPENSH_SOAK_STATION_HOURS` (the orders' hours on station, default the data's),
-//! `OPENSH_SOAK_OUT` (a folder for the summary file, else none). The last stdout line starting
+//! `OPENSH_SOAK_OUT` (a folder for the summary file, else none), `OPENSH_SOAK_DUMP` (a file
+//! for the state's hash every simulated hour and the end state's save text, to compare
+//! two builds). The last stdout line starting
 //! `SOAK ` is the machine-readable summary.
 #![allow(clippy::float_cmp, clippy::unwrap_used)]
 
@@ -1258,6 +1260,128 @@ struct Hour {
     /// Units in the state, the removed ones too.
     rows: usize,
     heap: usize,
+    /// The hour's ticks (µs): median, 99th percentile, mean, worst.
+    tick: [f32; 4],
+    /// The hour's slowest systems (ms per tick).
+    systems: Vec<(&'static str, f64)>,
+}
+
+/// Tick times (µs) in buckets 5 % apart: quantiles without keeping every tick.
+#[derive(Debug, Clone)]
+struct TickHist {
+    buckets: Vec<u64>,
+    count: u64,
+    sum: f64,
+    max: f32,
+}
+
+impl TickHist {
+    const STEP: f32 = 1.05;
+
+    fn new() -> Self {
+        Self {
+            buckets: vec![0; 400],
+            count: 0,
+            sum: 0.0,
+            max: 0.0,
+        }
+    }
+
+    fn add(&mut self, us: f32) {
+        let i = (us.max(1.0).ln() / Self::STEP.ln()) as usize;
+        let last = self.buckets.len() - 1;
+        self.buckets[i.min(last)] += 1;
+        self.count += 1;
+        self.sum += f64::from(us);
+        self.max = self.max.max(us);
+    }
+
+    fn merge(&mut self, o: &TickHist) {
+        for (a, b) in self.buckets.iter_mut().zip(&o.buckets) {
+            *a += b;
+        }
+        self.count += o.count;
+        self.sum += o.sum;
+        self.max = self.max.max(o.max);
+    }
+
+    /// The `q` quantile (the bucket's middle).
+    fn quantile(&self, q: f64) -> f32 {
+        let want = (q * self.count as f64).ceil() as u64;
+        let mut seen = 0;
+        for (i, n) in self.buckets.iter().enumerate() {
+            seen += n;
+            if seen >= want.max(1) {
+                return Self::STEP.powf(i as f32 + 0.5);
+            }
+        }
+        self.max
+    }
+
+    fn mean(&self) -> f32 {
+        (self.sum / self.count.max(1) as f64) as f32
+    }
+
+    fn summary(&self) -> [f32; 4] {
+        [
+            self.quantile(0.5),
+            self.quantile(0.99),
+            self.mean(),
+            self.max,
+        ]
+    }
+}
+
+/// The game's compression when the player keeps asking for the data set's maximum: the
+/// simulation's attention events and the game's watch (land, hunted) drop it as the
+/// simulation thread does; the player raises it again after [`RAISE_S`] without a drop.
+/// What is reached is the lower of that and what the tick cost allows
+/// (`documentation/game/threads.md`).
+struct Compression {
+    limits: opensh::profile::CompressionLimits,
+    watch: opensh::compression_watch::CompressionWatch,
+    asked: u32,
+    quiet_s: f64,
+    drops: u32,
+    /// Simulated seconds and wall seconds the game would take for them.
+    sim_s: f64,
+    wall_s: f64,
+    /// Simulated seconds at each asked compression.
+    at: BTreeMap<u32, f64>,
+}
+
+/// Simulated seconds without a drop before the player raises the compression again.
+const RAISE_S: f64 = 60.0;
+
+impl Compression {
+    /// One pilot step of `dt` simulated seconds with these events and a mean tick of
+    /// `tick_us`.
+    fn step(&mut self, state: &SimState, events: &[opensh_sim::SimEvent], dt: f64, tick_us: f64) {
+        let cap = self
+            .limits
+            .limit(events, state, self.asked)
+            .into_iter()
+            .chain(self.watch.check(state, &self.limits))
+            .min();
+        match cap {
+            Some(c) if c < self.asked => {
+                self.asked = c.max(1);
+                self.drops += 1;
+                self.quiet_s = 0.0;
+            }
+            _ => {
+                self.quiet_s += dt;
+                if self.quiet_s >= RAISE_S {
+                    self.asked = self.limits.maximum;
+                }
+            }
+        }
+        let capacity = 1e6 / (f64::from(TICKS_PER_SECOND) * tick_us.max(1e-3));
+        let reached = f64::from(self.asked).min(capacity);
+        self.sim_s += dt;
+        self.wall_s += dt / reached;
+        *self.at.entry(self.asked).or_default() += dt;
+    }
 }
 
 #[test]
@@ -1466,6 +1590,27 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
             println!("P{line}|");
         }
     }
+    session.timing = Some(Default::default());
+    let limits = opensh::profile::CompressionLimits::load(&vfs, &profile.settings);
+    let mut compression = Compression {
+        asked: limits.maximum,
+        limits,
+        watch: Default::default(),
+        quiet_s: 0.0,
+        drops: 0,
+        sim_s: 0.0,
+        wall_s: 0.0,
+        at: BTreeMap::new(),
+    };
+    let mut hour_ticks = TickHist::new();
+    let mut all_ticks = TickHist::new();
+    let mut hour_systems: Vec<(&'static str, f64)> = Vec::new();
+    let mut all_systems: Vec<(&'static str, f64)> = Vec::new();
+    let mut events_seen = 0usize;
+    // Ticks over 1 ms by their slowest system: count, their time, the system's time (µs).
+    let mut slow_by: BTreeMap<&'static str, (u64, f64, f64)> = BTreeMap::new();
+    let dump = std::env::var_os("OPENSH_SOAK_DUMP").map(PathBuf::from);
+    let mut hashes: Vec<u64> = Vec::new();
     let mut pilot = Pilot::new();
     let mut hours: Vec<Hour> = Vec::new();
     // (hour, the systems' costs, the ships at each detail level)
@@ -1486,7 +1631,38 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     // The boat's last events other than its damage reports, for the cause of a loss.
     let mut boat_events: Vec<String> = Vec::new();
     loop {
+        let sim_before = session.state.tick.seconds();
         step(&mut session, &mut pilot, home, start_at);
+        if let Some(t) = session.timing.as_mut() {
+            let n = t.ticks.len();
+            let mean = t.ticks.iter().map(|u| f64::from(u.0)).sum::<f64>() / n.max(1) as f64;
+            for &(us, system, sys_us) in &t.ticks {
+                hour_ticks.add(us);
+                // Slow ticks (over 1 ms) by their slowest system.
+                if us > 1000.0 {
+                    let e = slow_by.entry(system).or_insert((0, 0.0, 0.0));
+                    e.0 += 1;
+                    e.1 += f64::from(us);
+                    e.2 += f64::from(sys_us);
+                }
+            }
+            t.ticks.clear();
+            for (name, s) in t.systems.drain(..) {
+                for list in [&mut hour_systems, &mut all_systems] {
+                    match list.iter_mut().find(|(n, _)| *n == name) {
+                        Some((_, v)) => *v += s,
+                        None => list.push((name, s)),
+                    }
+                }
+            }
+            let from = seen_events.min(session.events.len());
+            compression.step(
+                &session.state,
+                &session.events[from..],
+                session.state.tick.seconds() - sim_before,
+                mean,
+            );
+        }
         for e in &session.events[seen_events.min(session.events.len())..] {
             use opensh_sim::SimEventKind as K;
             if matches!(
@@ -1545,7 +1721,10 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                 }
             }
         }
-        seen_events = session.events.len();
+        // The game keeps no list of every event; neither does the run (not the game's heap).
+        events_seen += session.events.len() - seen_events.min(session.events.len());
+        session.events.clear();
+        seen_events = 0;
         let now = session.state.tick.seconds();
         assert!(
             session.state.tick > last_tick,
@@ -1567,7 +1746,38 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
             });
             track_km.push(d / 1000.0);
             let pilot_s = PILOT_NS.swap(0, Ordering::Relaxed) as f64 * 1e-9;
+            let ticks = hour_ticks.count.max(1) as f64;
+            let mut systems: Vec<(&'static str, f64)> = hour_systems
+                .drain(..)
+                .map(|(n, s)| (n, s * 1000.0 / ticks))
+                .collect();
+            systems.sort_by(|a, b| b.1.total_cmp(&a.1));
+            systems.truncate(8);
+            all_ticks.merge(&hour_ticks);
+            let tick = hour_ticks.summary();
+            if hours.len().is_multiple_of(6) {
+                println!(
+                    "soak-hour {}: tick median {:.0} 99th {:.0} mean {:.0} worst {:.0} µs; {} units in play, {} in the state; heap {:.1} MB; {}",
+                    hours.len(),
+                    tick[0],
+                    tick[1],
+                    tick[2],
+                    tick[3],
+                    session.state.units.iter().filter(|u| !u.removed).count(),
+                    session.state.units.len(),
+                    mb(report().total.saturating_sub(heap_base)),
+                    systems
+                        .iter()
+                        .take(5)
+                        .map(|(n, ms)| format!("{n} {ms:.3}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+            hour_ticks = TickHist::new();
             hours.push(Hour {
+                tick,
+                systems,
                 wall_s: (hour_wall.elapsed().as_secs_f64() - pilot_s).max(0.0),
                 pilot_s,
                 units: session.state.units.iter().filter(|u| !u.removed).count(),
@@ -1580,6 +1790,13 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                     now / 3600.0,
                     profile_systems(&session.state),
                     opensh_sim::detail::DetailState::counts(&session.state),
+                ));
+            }
+            // The state's hash every hour (`OPENSH_SOAK_DUMP`: builds compared).
+            if dump.is_some() {
+                hashes.push(opensh::replay::full_hash(
+                    &session.state,
+                    session.patrol.as_ref(),
                 ));
             }
             hour_wall = Instant::now();
@@ -1637,6 +1854,17 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
         }
     }
     let sim_s = session.state.tick.seconds();
+    // The hourly hashes and the end state's save text, to compare two builds' runs.
+    if let Some(path) = &dump {
+        let mut text = String::new();
+        for (h, x) in hashes.iter().enumerate() {
+            let _ = writeln!(text, "hour {} {x:016x}", h + 1);
+        }
+        if let Ok(doc) = saves::capture(&session.state, session.patrol.as_ref(), true) {
+            text.push_str(&doc.to_text());
+        }
+        let _ = std::fs::write(path, text);
+    }
     let board = board_of(&session).lock().unwrap().clone();
 
     // The patrol.
@@ -1821,10 +2049,86 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
             ));
         }
         let log = session.log.len();
+        sum.lines
+            .push(format!("session: {events_seen} events, {log} log lines"));
+        // Tick cost: the whole run, the busiest hour, the systems.
+        let [p50, p99, mean, worst] = all_ticks.summary();
         sum.lines.push(format!(
-            "session: {} events kept, {log} log lines",
-            session.events.len()
+            "tick (step and streaming, µs): median {p50:.0}, 99th {p99:.0}, mean {mean:.0}, worst {worst:.0} over {} ticks",
+            all_ticks.count
         ));
+        sum.key.insert("tick_p50_us", format!("{p50:.0}"));
+        sum.key.insert("tick_p99_us", format!("{p99:.0}"));
+        sum.key.insert("tick_mean_us", format!("{mean:.0}"));
+        if let Some((i, h)) = hours
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.tick[2].total_cmp(&b.1.tick[2]))
+        {
+            let top: Vec<String> = h
+                .systems
+                .iter()
+                .map(|(n, ms)| format!("{n} {ms:.3}"))
+                .collect();
+            sum.lines.push(format!(
+                "busiest hour {i}: median {:.0}, 99th {:.0}, mean {:.0} µs, {} units in play; {}",
+                h.tick[0],
+                h.tick[1],
+                h.tick[2],
+                h.units,
+                top.join(", ")
+            ));
+        }
+        let ticks = all_ticks.count.max(1) as f64;
+        all_systems.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let top: Vec<String> = all_systems
+            .iter()
+            .take(10)
+            .map(|(n, s)| format!("{n} {:.3}", s * 1000.0 / ticks))
+            .collect();
+        sum.lines.push(format!(
+            "systems (ms per tick, the whole run): {}",
+            top.join(", ")
+        ));
+        let mut slow: Vec<_> = slow_by.iter().collect();
+        slow.sort_by(|a, b| b.1.1.total_cmp(&a.1.1));
+        let slow: Vec<String> = slow
+            .iter()
+            .map(|(name, (n, us, sys))| {
+                format!(
+                    "{name} {n}× ({:.0} ms, of it {:.0} ms in {name})",
+                    us / 1e3,
+                    sys / 1e3
+                )
+            })
+            .collect();
+        sum.lines.push(format!(
+            "ticks over 1 ms by their slowest system: {}",
+            slow.join(", ")
+        ));
+        let per_hour: Vec<String> = hours
+            .iter()
+            .step_by((n / 24).max(1))
+            .map(|h| format!("{:.0}/{:.0}", h.tick[0], h.tick[1]))
+            .collect();
+        sum.lines.push(format!(
+            "tick median/99th by hour (µs): {}",
+            per_hour.join(" ")
+        ));
+        let c = &compression;
+        let reached = c.sim_s / c.wall_s.max(1e-9);
+        let at: Vec<String> =
+            c.at.iter()
+                .map(|(k, s)| format!("x{k} {:.0} %", 100.0 * s / c.sim_s.max(1e-9)))
+                .collect();
+        sum.lines.push(format!(
+            "compression asking for x{}: reached x{reached:.0} on average; {} drops; asked {}",
+            c.limits.maximum,
+            c.drops,
+            at.join(", ")
+        ));
+        sum.key.insert("reached_x", format!("{reached:.0}"));
+        sum.key.insert("drops", c.drops.to_string());
     }
 
     // The end, the career pages and the next patrol.

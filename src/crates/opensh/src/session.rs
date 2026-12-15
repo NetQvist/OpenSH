@@ -236,6 +236,36 @@ pub struct Loaded {
     pub patrol: Option<crate::campaign::PatrolStreamer>,
 }
 
+/// Per-tick wall time of [`Session::run`] for measurements (the career soak,
+/// `documentation/game/tests.md`, "Soak"): each tick's step and the patrol's streaming after
+/// it, and each system's share (`opensh_sim::step_probed`; the streaming as `streaming`).
+/// With [`Session::timing`] unset the run calls `step` as before; the results are the same.
+#[derive(Debug, Default)]
+pub struct TickTiming {
+    /// Each tick's wall time since the caller last emptied it (µs) and its slowest system
+    /// with that system's time (µs).
+    pub ticks: Vec<(f32, &'static str, f32)>,
+    /// Seconds per system since the caller last emptied it, in the step's order.
+    pub systems: Vec<(&'static str, f64)>,
+    at: Option<std::time::Instant>,
+    slowest: (&'static str, f64),
+}
+
+impl opensh_sim::StepProbe for TickTiming {
+    fn after(&mut self, system: &'static str) {
+        let now = std::time::Instant::now();
+        let s = self.at.map_or(0.0, |a| (now - a).as_secs_f64());
+        match self.systems.iter_mut().find(|(n, _)| *n == system) {
+            Some((_, t)) => *t += s,
+            None => self.systems.push((system, s)),
+        }
+        if s > self.slowest.1 {
+            self.slowest = (system, s);
+        }
+        self.at = Some(now);
+    }
+}
+
 /// Called after every tick of [`Session::run_observed`] with the snapshot, the tick's
 /// events and the event log.
 pub type TickObserver<'a> = dyn FnMut(&Snapshot, &[SimEvent], &mut EventLog) + 'a;
@@ -278,6 +308,8 @@ pub struct Session {
     /// The run's recording as a replay (`--record`, `crate::replay`): every tick's orders
     /// and the state hashes.
     pub recorder: Option<crate::replay::Recorder>,
+    /// Per-tick timing for measurements (`None`: off).
+    pub timing: Option<TickTiming>,
 }
 
 impl Session {
@@ -307,6 +339,7 @@ impl Session {
             patrol: None,
             station_scope: None,
             recorder: None,
+            timing: None,
         })
     }
 
@@ -401,12 +434,30 @@ impl Session {
             }
             // The ticks read no data (`documentation/game/threads.md`).
             let watch = opensh_vfs::stats::watch_thread();
-            step(&mut self.state, &orders, &mut tick_events);
+            let started = self.timing.as_mut().map(|t| {
+                let now = std::time::Instant::now();
+                t.at = Some(now);
+                t.slowest = ("", 0.0);
+                now
+            });
+            match self.timing.as_mut() {
+                Some(t) => opensh_sim::step_probed(&mut self.state, &orders, &mut tick_events, t),
+                None => step(&mut self.state, &orders, &mut tick_events),
+            }
             if let Some(p) = self.patrol.as_mut() {
                 p.after_tick(&mut self.state, &tick_events, &[]);
                 for line in p.take_news() {
                     self.log.push(self.state.tick, line);
                 }
+            }
+            if let (Some(t), Some(started)) = (self.timing.as_mut(), started) {
+                opensh_sim::StepProbe::after(t, "streaming");
+                let (system, s) = t.slowest;
+                t.ticks.push((
+                    started.elapsed().as_secs_f32() * 1e6,
+                    system,
+                    s as f32 * 1e6,
+                ));
             }
             drop(watch);
             if let Some(r) = self.recorder.as_mut() {

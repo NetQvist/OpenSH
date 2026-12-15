@@ -334,3 +334,36 @@ fn gpu_weather_spray_near_the_eye_wets_a_dry_lens() {
     keep(&near_none, "gpu_splash_no_lens");
     keep(&near_dry, "gpu_splash_lens");
 }
+
+#[test]
+fn gpu_weather_thin_clouds_show_in_clear_weather() {
+    // The data's clear-weather layer (`CloudTextures[0]`) is drawn by its alpha under a
+    // clear sky; a fully clear texture (stock's) draws nothing.
+    let Some(mut r) = renderer() else { return };
+    let s = scene(40.0);
+    r.set_weather(Some(&Weather::preset(WeatherPreset::Clear)));
+    let clear = render(&mut r, &s, 1.0);
+    let layer = |a: u8| opensh_render::scene::TextureData {
+        label: "thin".into(),
+        width: 4,
+        height: 4,
+        pixels: [255, 255, 255, a].repeat(16),
+        color_space: opensh_render::scene::ColorSpace::Srgb,
+    };
+    r.set_thin_clouds(Some(&layer(0))).unwrap();
+    assert_eq!(render(&mut r, &s, 1.0), clear);
+    r.set_thin_clouds(Some(&layer(160))).unwrap();
+    let thin = render(&mut r, &s, 1.0);
+    let zenith = |img: &RgbaImage| img.pixel(160, 2);
+    let blueness = |p: [u8; 4]| f32::from(p[2]) - f32::from(p[0]);
+    assert!(
+        blueness(zenith(&thin)) + 4.0 < blueness(zenith(&clear)),
+        "{:?} vs {:?}",
+        zenith(&thin),
+        zenith(&clear)
+    );
+    // Broken cloud (half cover) is the next weather type: the layer is gone.
+    assert_eq!(opensh_render::weather::thin_cloud_share(0.5), 0.0);
+    r.set_thin_clouds(None).unwrap();
+    assert_eq!(render(&mut r, &s, 1.0), clear);
+}

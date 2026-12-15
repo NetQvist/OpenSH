@@ -581,6 +581,7 @@ impl Game {
             KeyOp::ActivateEventCam => self.scene.event_cam.activate(),
             KeyOp::DeactivateEventCam => self.scene.event_cam.close(),
             KeyOp::RemoteCamera => self.enter_remote_camera(),
+            KeyOp::ReplayCamera => self.replay_camera(),
             KeyOp::OfficerMenu(o) => self.open_officer_menu(o),
             KeyOp::DialEntry(command) => self.open_dial_entry(command),
             KeyOp::NearestRadioContact => self.patrol_request(

@@ -7,6 +7,15 @@
 //! a pass over every target does. Every write outside the passes goes through
 //! [`TrackTable::track_mut`], which marks the track as not idle (always safe: the next pass
 //! clears the mark if it is).
+//!
+//! A row is as wide as the units there were at the last pass (its logical width, which the
+//! save gives), but holds tracks only as far as they were written: a row is grown to the
+//! full width only for an observer that looks or listens ([`TrackTable::reaching`]). Units
+//! are never removed from the state, so with full rows the tables grew with the square of
+//! every unit a patrol ever streamed in (three tables of some 100 bytes a track); the rows
+//! of the dead, the removed and those out of play (most of them) stay short. A track past a
+//! row's end is an untouched one ([`TrackTable::get`] gives `None`, which every reader takes
+//! as [`Track::default`]: not held, no estimate).
 
 use glam::DVec3;
 use opensh_save::persist::{join, parse_key};
@@ -30,20 +39,31 @@ pub struct TrackTable {
     rows: Vec<Vec<Track>>,
     /// Per row, the targets whose track may not be idle (a superset).
     busy: Vec<IdSet>,
+    /// Per row, its logical width (the save's `n`; at least the row's length).
+    widths: Vec<usize>,
 }
 
 impl std::fmt::Debug for TrackTable {
-    /// The tracks only: the non-idle sets are derived (a restored table rebuilds them).
+    /// The tracks only, each row up to its last touched track: the non-idle sets are
+    /// derived (a restored table rebuilds them) and untouched tracks at a row's end are
+    /// the same as none.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.rows.fmt(f)
+        f.debug_list()
+            .entries(self.rows.iter().map(|row| {
+                let end = row.iter().rposition(|t| !untouched(t)).map_or(0, |i| i + 1);
+                &row[..end]
+            }))
+            .finish()
     }
 }
 
 impl From<Vec<Vec<Track>>> for TrackTable {
     fn from(rows: Vec<Vec<Track>>) -> Self {
+        let widths = rows.iter().map(Vec::len).collect();
         let mut t = Self {
             rows,
             busy: Vec::new(),
+            widths,
         };
         t.rebuild();
         t
@@ -70,6 +90,7 @@ impl TrackTable {
     pub(super) fn push_row(&mut self) {
         self.rows.push(Vec::new());
         self.busy.push(IdSet::default());
+        self.widths.push(0);
     }
 
     /// The row of `observer`.
@@ -82,8 +103,16 @@ impl TrackTable {
         self.rows.get(observer)?.get(target)
     }
 
-    /// Grows `observer`'s row to `n` targets (new tracks are idle).
+    /// Widens `observer`'s row to `n` targets without growing what it holds (the tracks
+    /// past its end are untouched).
+    pub(super) fn widen(&mut self, observer: usize, n: usize) {
+        let w = &mut self.widths[observer];
+        *w = (*w).max(n);
+    }
+
+    /// Grows `observer`'s row to hold `n` targets (new tracks are idle).
     pub(super) fn ensure(&mut self, observer: usize, n: usize) {
+        self.widen(observer, n);
         let row = &mut self.rows[observer];
         if row.len() < n {
             row.resize(n, Track::default());
@@ -105,9 +134,25 @@ impl TrackTable {
 
     /// `observer`'s row and its non-idle set, for a detection pass: the pass visits the
     /// targets in the set (and those in reach), and updates the set with
-    /// [`Track::idle`] after each visit.
-    pub(super) fn pass(&mut self, observer: usize) -> (&mut [Track], &mut IdSet) {
+    /// [`Track::idle`] after each visit. A pass that may visit targets beyond the non-idle
+    /// ones (`reaching`: a set with a reach, or every pair) gets the row grown to `n`.
+    pub(super) fn pass(
+        &mut self,
+        observer: usize,
+        n: usize,
+        reaching: bool,
+    ) -> (&mut [Track], &mut IdSet) {
+        if reaching {
+            self.ensure(observer, n);
+        }
         (&mut self.rows[observer], &mut self.busy[observer])
+    }
+
+    /// Grows a row of [`TrackTable::rows_mut`] to `n` targets for an observer that looks.
+    pub(super) fn reaching(row: &mut Vec<Track>, n: usize) {
+        if row.len() < n {
+            row.resize(n, Track::default());
+        }
     }
 }
 
@@ -138,7 +183,7 @@ impl Persist for TrackTable {
         s.set(&join(key, "n"), self.rows.len());
         for (r, row) in self.rows.iter().enumerate() {
             let rk = join(key, &r.to_string());
-            s.set(&join(&rk, "n"), row.len());
+            s.set(&join(&rk, "n"), self.widths[r].max(row.len()));
             for (i, t) in row.iter().enumerate() {
                 if !untouched(t) {
                     t.save(s, &join(&rk, &i.to_string()));
@@ -151,17 +196,24 @@ impl Persist for TrackTable {
         let n: usize = parse_key(s, &join(key, "n"))?;
         self.rows.truncate(n);
         self.rows.resize_with(n, Vec::new);
+        self.widths.clear();
         for (r, row) in self.rows.iter_mut().enumerate() {
             let rk = join(key, &r.to_string());
             let m: usize = parse_key(s, &join(&rk, "n"))?;
+            self.widths.push(m);
             row.clear();
             row.resize(m, Track::default());
+            let mut held = 0;
             for (i, t) in row.iter_mut().enumerate() {
                 let ik = join(&rk, &i.to_string());
                 if s.get(&join(&ik, PRESENT)).is_some() {
                     t.load(s, &ik)?;
+                    held = i + 1;
                 }
             }
+            // Only as far as the saved tracks (the rest are untouched).
+            row.truncate(held);
+            row.shrink_to_fit();
         }
         self.rebuild();
         Ok(())
@@ -179,7 +231,10 @@ mod tests {
         table.push_row();
         table.ensure(1, 5);
         table.track_mut(1, 3).progress = 0.5;
-        assert_eq!(table.pass(1).1.iter().collect::<Vec<_>>(), vec![3]);
+        assert_eq!(
+            table.pass(1, 0, false).1.iter().collect::<Vec<_>>(),
+            vec![3]
+        );
         let rows = table.rows.clone();
         let rebuilt = TrackTable::from(rows);
         assert_eq!(rebuilt.busy[1].iter().collect::<Vec<_>>(), vec![3]);
@@ -222,5 +277,28 @@ mod tests {
                 assert_eq!(a.iter().collect::<Vec<_>>(), b.iter().collect::<Vec<_>>());
             }
         }
+    }
+
+    #[test]
+    fn rows_of_observers_that_do_not_look_stay_short_and_save_their_width() {
+        let mut table = TrackTable::default();
+        for _ in 0..3 {
+            table.push_row();
+        }
+        for o in 0..3 {
+            table.widen(o, 3);
+        }
+        table.pass(1, 3, true).0[2].progress = 0.5;
+        assert_eq!(table.pass(0, 3, false).0.len(), 0);
+        assert!(table.get(0, 2).is_none());
+        let mut short = DocSection::new("t");
+        table.save(&mut short, "tracks");
+        let mut grown = table.clone();
+        grown.ensure(0, 3);
+        grown.ensure(2, 3);
+        let mut full = DocSection::new("t");
+        grown.save(&mut full, "tracks");
+        assert!(short.entries().eq(full.entries()));
+        assert_eq!(format!("{table:?}"), format!("{grown:?}"));
     }
 }

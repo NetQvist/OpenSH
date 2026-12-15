@@ -17,60 +17,6 @@ const MOON_STEPS: u32 = 8u;
 // Sun disc radiance cap (half-float range; the disc size comes from frame.sun_disc).
 const SUN_DISC_MAX: f32 = 30000.0;
 
-// The data's sky (src/data_sky.rs; documentation/rendering/sky.md, "Sky from the data").
-fn ds_ring_at(i: u32) -> f32 {
-    return frame.data_sky.rings[i / 4u][i % 4u];
-}
-
-// Distance from a tile's middle (tile units) at an elevation (degrees): the dome's mapping.
-fn ds_ring(el: f32) -> f32 {
-    let x = clamp((el + 10.0) / 100.0 * 31.0, 0.0, 31.0);
-    let i = u32(floor(x));
-    let j = min(i + 1u, 31u);
-    return mix(ds_ring_at(i), ds_ring_at(j), x - f32(i));
-}
-
-// The haze band's opacity at an elevation (degrees).
-fn ds_band(el: f32) -> f32 {
-    let top = frame.data_sky.grid.w;
-    if top <= 0.0 || el > top {
-        return 0.0;
-    }
-    let x = clamp(el / top * 7.0, 0.0, 7.0);
-    let i = u32(floor(x));
-    let j = min(i + 1u, 7u);
-    let a = frame.data_sky.band[i / 4u][i % 4u];
-    let b = frame.data_sky.band[j / 4u][j % 4u];
-    return mix(a, b, x - f32(i));
-}
-
-fn ds_tile(tile: f32, uv: vec2<f32>) -> vec4<f32> {
-    let grid = frame.data_sky.grid.xy;
-    let cell = vec2<f32>(tile % grid.x, floor(tile / grid.x));
-    let at = (cell + clamp(uv, vec2<f32>(0.004), vec2<f32>(0.996))) / grid;
-    return textureSampleLevel(sky_picture, sky_samp, at, 0.0);
-}
-
-// The sky picture in a direction (linear colour × the brightness scale; alpha its opacity):
-// the two tiles of the sun height blended, turned so the tiles' +u side faces the sun.
-fn ds_sky(view: vec3<f32>) -> vec4<f32> {
-    let ds = frame.data_sky;
-    let el = degrees(asin(clamp(view.y, -1.0, 1.0)));
-    let r = ds_ring(el);
-    var sun_h = frame.sun_dir.xz;
-    if dot(sun_h, sun_h) < 1e-8 {
-        sun_h = vec2<f32>(1.0, 0.0);
-    }
-    sun_h = normalize(sun_h);
-    let v_h = view.xz;
-    let c = dot(v_h, sun_h);
-    let s = sun_h.x * v_h.y - sun_h.y * v_h.x;
-    let phi = atan2(s, c) * ds.grid.z;
-    let uv = vec2<f32>(0.5) + r * vec2<f32>(cos(phi), sin(phi));
-    let pic = mix(ds_tile(ds.tiles.x, uv), ds_tile(ds.tiles.y, uv), ds.tiles.z);
-    return vec4<f32>(pic.rgb * ds.sun.z, pic.a);
-}
-
 // The sun disc from the data's texture (its alpha) at the data's size by sun height.
 fn ds_sun(view: vec3<f32>) -> vec3<f32> {
     let ds = frame.data_sky;
@@ -89,7 +35,7 @@ fn ds_sun(view: vec3<f32>) -> vec3<f32> {
     if abs(p.x) >= 1.0 || abs(p.y) >= 1.0 {
         return vec3<f32>(0.0);
     }
-    let a = textureSampleLevel(sky_sun, sky_samp, p * 0.5 + 0.5, 0.0).a;
+    let a = ds_tile(ds.band_color.w, 0.0, p * 0.5 + 0.5).a;
     return ds.sun_color.rgb * a;
 }
 

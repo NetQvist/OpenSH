@@ -35,6 +35,10 @@ impl Game {
         let dt = self.last_frame.map(|t| (now - t).as_secs_f32().min(0.25));
         self.last_frame = Some(now);
         self.move_cameras(dt);
+        // Behind the boat-lost results page the camera circles the wreck.
+        if self.behind_page {
+            self.view.ship_yaw += crate::loss::WRECK_ORBIT_RATE * dt.unwrap_or(0.0);
+        }
         let Some(snap) = self.link.latest() else {
             return Ok(());
         };
@@ -69,7 +73,12 @@ impl Game {
         let time = self.link.shown_time();
         let (w, h) = (size.width.max(1), size.height.max(1));
         // The original HUD first: its optic opening sets the camera's field and aim.
-        let hud_frame = self.build_hud_frame(&snap, time, dt, (w, h));
+        // None behind the results page: the page is the interface then.
+        let hud_frame = if self.behind_page {
+            None
+        } else {
+            self.build_hud_frame(&snap, time, dt, (w, h))
+        };
         // The original map page brings its own tool buttons (their clicks come as
         // `MapTool` commands): the chart then drops OpenSH's strip, panel and scale bar.
         self.map
@@ -122,7 +131,7 @@ impl Game {
             let _tag = crate::memory::scope(crate::memory::Tag::HUD);
             let _perf = crate::perf::scope(crate::perf::Stage::HudUpload);
             self.present_hud(renderer, vfs, &snap, &list, optic_area, now)?;
-        } else if self.hud.due(now) {
+        } else if !self.behind_page && self.hud.due(now) {
             self.draw_text_hud(renderer, vfs, &snap, frame.bearing, now);
         }
         super::scene::set_view_filters(renderer, &self.view, &snap, size.height, world_hidden);

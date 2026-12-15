@@ -240,3 +240,319 @@ fn real_damage_control_type_ii_compartment_floods() {
         assert!(!state.damage.has_compartment(id, 0), "{label}");
     }
 }
+
+/// The slice (its Type VIIC with the data crew, surfaced, realistic repair on as the
+/// Normal preset), every other unit sent far away, the gun crews below as they start and as in the
+/// observed shelling runs (`notes/observed/crew/repair.md`: nobody on the deck casing, at
+/// the flak, in the electric room or the stern quarters).
+fn slice_alone(vfs: &opensh_vfs::Vfs) -> (opensh_sim::SimState, opensh_sim::UnitId) {
+    use opensh_sim::crew::{Compartment, CrewCommand};
+    let mut s = opensh_sim::mission::slice_scenario(vfs, 1)
+        .expect("slice")
+        .state;
+    let boat = s.player().expect("player");
+    for id in s.ids().filter(|&id| id != boat).collect::<Vec<_>>() {
+        s.bodies[id.index()].position = glam::DVec3::new(0.0, 0.0, -200_000.0);
+    }
+    // The gun crews start below (`RosterEntry::start_compartment`).
+    let crew = s.crew.get(boat).expect("data crew");
+    assert_eq!(
+        crew.status(Compartment::DeckGun).men + crew.status(Compartment::Flak).men,
+        0
+    );
+    // The packs' rosters hold more gun crew than their bow quarters: the rest start in the
+    // stern quarters (not observed in the original); sent to the manned rooms with room,
+    // as the stock boat's observed pattern has the stern quarters empty.
+    for member in crew.members_in(Compartment::SternQuarters) {
+        for to in [
+            Compartment::BowTorpedo,
+            Compartment::DieselEngines,
+            Compartment::CommandRoom,
+        ] {
+            let command = CrewCommand::MoveMember { member, to };
+            if opensh_sim::crew::apply_command(&mut s, boat, command).is_ok() {
+                break;
+            }
+        }
+    }
+    (s, boat)
+}
+
+/// Long-lasting damage as observed (`notes/observed/crew/repair.md`, stock, realism 29 %):
+/// small damage in the manned rooms (bow torpedo room, the hydrophone in the radio room,
+/// command room) is repaired within about 10 s, while the electric engines, the
+/// compressor, the stern quarters and the deck casing stay damaged for 9 minutes and more
+/// because nobody is there to work, and the hull is not repaired at sea. Each set's own
+/// crew, equipment and zones.
+#[test]
+#[ignore]
+fn real_damage_control_long_lasting_damage_where_nobody_works() {
+    use opensh_sim::crew::Compartment;
+    use opensh_sim::{SimEventKind, step};
+    const HYDROPHONE: u16 = 4;
+    const PORT_MOTOR: u16 = 12;
+    const COMPRESSOR: u16 = 13;
+    const AFT_BATTERIES: u16 = 17;
+    const SNORKEL: u16 = 25;
+    const STERN_QUARTERS: usize = 3;
+    const ELECTRIC: usize = 1;
+    const COMMAND: usize = 4;
+    const BOW_ROOM: usize = 7;
+    opensh_testkit::par_sets(|label, vfs| {
+        let (mut s, boat) = slice_alone(vfs);
+        assert!(
+            s.realism.realistic_repair_time,
+            "{label}: the Normal preset"
+        );
+        let crew = s.crew.get(boat).expect("data crew");
+        for c in [
+            Compartment::ElectricEngines,
+            Compartment::SternQuarters,
+            Compartment::DeckGun,
+            Compartment::Flak,
+        ] {
+            assert_eq!(crew.status(c).men, 0, "{label} {c:?} manned");
+        }
+        let hull = s.damage.integrity(boat);
+        // Light damage where men are (3 %: about 9 s at the observed pace, realistic
+        // repair on), heavier where nobody is.
+        // One item per room: a room's crew repairs one at a time.
+        s.damage.set_equipment_health(boat, HYDROPHONE, 0.97);
+        s.damage.set_compartment_damage(boat, COMMAND, 0.03);
+        s.damage.set_compartment_damage(boat, BOW_ROOM, 0.03);
+        for slot in [PORT_MOTOR, COMPRESSOR, AFT_BATTERIES, SNORKEL] {
+            s.damage.set_equipment_health(boat, slot, 0.7);
+        }
+        s.damage.set_compartment_damage(boat, ELECTRIC, 0.1);
+        s.damage.set_compartment_damage(boat, STERN_QUARTERS, 0.1);
+        // The tower with its watch and the empty forward deck (observed: "Forward Deck"
+        // stayed damaged).
+        s.damage
+            .set_location_damage(boat, Compartment::Bridge, 0.03);
+        s.damage
+            .set_location_damage(boat, Compartment::DeckGun, 0.1);
+        let mut events = Vec::new();
+        let mut quick: Vec<(String, f64)> = Vec::new();
+        let start = s.tick.seconds();
+        while s.tick.seconds() - start < 540.0 {
+            events.clear();
+            step(&mut s, &[], &mut events);
+            let t = s.tick.seconds() - start;
+            for e in &events {
+                match e.kind {
+                    SimEventKind::EquipmentRepaired { slot, .. } => {
+                        quick.push((format!("slot {slot}"), t))
+                    }
+                    SimEventKind::CompartmentRepaired { compartment, .. } => {
+                        quick.push((format!("compartment {compartment}"), t))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        eprintln!("{label}: repaired {quick:?}");
+        for what in [
+            format!("slot {HYDROPHONE}"),
+            format!("compartment {COMMAND}"),
+            format!("compartment {BOW_ROOM}"),
+            // The tower (location 8).
+            "compartment 8".to_string(),
+        ] {
+            let t = quick
+                .iter()
+                .find(|(w, _)| *w == what)
+                .map(|(_, t)| *t)
+                .unwrap_or_else(|| panic!("{label}: {what} not repaired"));
+            assert!(
+                t <= 11.0,
+                "{label}: {what} took {t:.1} s (observed at most 8–11 s)"
+            );
+        }
+        for slot in [PORT_MOTOR, COMPRESSOR, AFT_BATTERIES, SNORKEL] {
+            let h = s.damage.equipment_health(boat, slot);
+            assert!((h - 0.7).abs() < 1e-9, "{label}: slot {slot} at {h:.3}");
+        }
+        let rooms = s.damage.compartment_views(boat);
+        for c in [ELECTRIC, STERN_QUARTERS] {
+            assert!((rooms[c].damage - 0.1).abs() < 1e-9, "{label}: {c}");
+        }
+        let casing = s.damage.location_damage(boat, Compartment::DeckGun);
+        assert!(
+            (casing - 0.1).abs() < 1e-9,
+            "{label}: forward deck {casing}"
+        );
+        assert_eq!(s.damage.integrity(boat), hull, "{label}: hull");
+    });
+}
+
+/// "Realistic vulnerability" on each set's slice boat: a torpedo-sized explosion 15 m off
+/// takes `damage::REALISTIC_VULNERABILITY` times the hull's share with the switch on.
+#[test]
+#[ignore]
+fn real_damage_control_realistic_vulnerability() {
+    use opensh_sim::{SimEvent, SimEventKind, step};
+    let k = opensh_sim::damage::REALISTIC_VULNERABILITY;
+    opensh_testkit::par_sets(|label, vfs| {
+        let hull_damage = |on: bool| {
+            let (mut s, boat) = slice_alone(vfs);
+            s.realism.realistic_vulnerability = on;
+            let at = s.bodies[boat.index()].position + glam::DVec3::new(15.0, -2.0, 0.0);
+            let mut events = vec![SimEvent {
+                tick: s.tick,
+                kind: SimEventKind::Explosion {
+                    position: at,
+                    strength: 2000.0,
+                },
+            }];
+            step(&mut s, &[], &mut events);
+            1.0 - opensh_sim::damage::repair::view(&s, boat)
+                .expect("view")
+                .hull
+        };
+        let (off, on) = (hull_damage(false), hull_damage(true));
+        eprintln!("{label}: hull damage off {off:.4}, on {on:.4}");
+        assert!(off > 0.0 && k * off < 1.0, "{label}: {off}");
+        assert!((on - k * off).abs() < 1e-6, "{label}: {on} vs {off}");
+    });
+}
+
+/// The damage page's sensor marks (`[SUBS<slot>]` with `Nb` variants of the Type VII's
+/// damage cfg) name the slice boat's fitted sets: each sensor slot's fitted set
+/// (`damage::equipment::fit_slot`, the boat's fit) is one of the cfg's `NameIdx`, so the
+/// page draws that variant (`opensh-ui` `hud::damage`).
+#[test]
+#[ignore]
+fn real_damage_control_sensor_variants_name_the_fit() {
+    use opensh_formats::ini::{Comments, Ini};
+    opensh_testkit::par_sets(|label, vfs| {
+        let (s, boat) = slice_alone(vfs);
+        let fit = s.fit.clone().expect("the slice's fit");
+        let cfg = Ini::parse(
+            &vfs.read("data/Menu/cfg/game/damage_1.cfg")
+                .expect("damage cfg"),
+            Comments::Inline,
+        );
+        let mut checked = 0;
+        for e in s.damage.equipment(boat) {
+            let Some(slot) = opensh_sim::damage::equipment::fit_slot(&e.name) else {
+                continue;
+            };
+            let Some(fitted) = fit.get(slot) else {
+                continue;
+            };
+            let Some(sec) = cfg.section(&format!("SUBS{}", e.slot)) else {
+                continue;
+            };
+            let names: Vec<u32> = (0..8)
+                .filter_map(|i| sec.get_i64(&format!("NameIdx{i}")))
+                .map(|v| v as u32)
+                .collect();
+            if names.is_empty() {
+                continue;
+            }
+            eprintln!("{label}: {} fitted {fitted}, variants {names:?}", e.name);
+            assert!(names.contains(&fitted), "{label} {}: {fitted}", e.name);
+            checked += 1;
+        }
+        assert!(checked >= 2, "{label}: {checked} sensors checked");
+    });
+}
+
+/// The tower, the deck casing and the flak as damage zones in all three sets: each class
+/// has those its `[SUBMARINEn]` lists (no deck casing on the II and XXI), with the set's
+/// `Zones.cfg` hit points (stock 200 each; the packs the tower 330, the casing 195, the
+/// flak 160); the VII's and IX's casing lies over the forward deck by its `.zon` box; the
+/// items in each are the children of its zone (`Father` 31, 43, 44); the damage page lists
+/// them and colours their structure.
+#[test]
+#[ignore]
+fn real_damage_control_outer_zones() {
+    use opensh_sim::crew::Compartment;
+    use opensh_sim::damage::repair;
+    for (label, vfs) in data_sets() {
+        let zones = opensh_formats::ini::Ini::parse(
+            &vfs.read("data/Zones.cfg").expect("Zones.cfg"),
+            opensh_formats::ini::Comments::Inline,
+        );
+        let father = |zone: u32| -> Option<u32> {
+            let name = zones.section("Zones List")?.get(&zone.to_string())?;
+            zones
+                .section(name.trim())?
+                .get_i64("Father")
+                .and_then(|f| u32::try_from(f).ok())
+        };
+        let packs = label != "stock";
+        for (class, _) in SETS {
+            let (mut state, id) = boat(&vfs, class, 0.0);
+            let outer = state.damage.outer_zones(id);
+            let casing = !matches!(class, "SSTypeIIA" | "SSTypeIID" | "SSTypeXXI");
+            let has: Vec<bool> = outer.iter().map(Option::is_some).collect();
+            assert_eq!(has, [true, casing, true], "{label} {class}");
+            let hp: Vec<f64> = outer.iter().flatten().map(|z| z.hit_points).collect();
+            // The XXI's flak guns are children of `FlakXXI` (200 in every set).
+            let flak = if class == "SSTypeXXI" || !packs {
+                200.0
+            } else {
+                160.0
+            };
+            let want: Vec<f64> = if packs {
+                [330.0, 195.0, flak]
+            } else {
+                [200.0, 200.0, flak]
+            }
+            .into_iter()
+            .zip([true, casing, true])
+            .filter(|(_, h)| *h)
+            .map(|(v, _)| v)
+            .collect();
+            assert_eq!(hp, want, "{label} {class}");
+            // The casing's box over the forward deck.
+            let span = state.damage.outer_spans(id)[1];
+            if casing {
+                let [lo, hi] = span.expect("casing box");
+                assert!(
+                    lo > 3.0 && hi < 16.0 && lo < hi,
+                    "{label} {class} {lo} {hi}"
+                );
+            }
+            // Every item standing in one of them is a child of its zone in the data.
+            for e in state.damage.equipment(id) {
+                let Some(k) = opensh_sim::damage::equipment::outer_index(e.location) else {
+                    continue;
+                };
+                let parent = e.zone.and_then(father);
+                eprintln!(
+                    "{label} {class}: {} at {:?}, zone {:?} father {parent:?}",
+                    e.name, e.location, e.zone
+                );
+                // (Parents that are pressure-hull compartments are data slips: the
+                // XXI's second flak slot maps to a fuel-tank zone.)
+                let hull_zone = |p: u32| {
+                    opensh_sim::damage::BOAT_COMPARTMENTS
+                        .iter()
+                        .any(|c| u32::from(c.zone) == p)
+                };
+                if let Some(p) = parent.filter(|&p| !hull_zone(p)) {
+                    let zone = outer[k].expect("its zone");
+                    assert_eq!(p, u32::from(zone.zone), "{label} {class} {}", e.name);
+                }
+            }
+            // The page shows them and their structure.
+            for at in [Compartment::Bridge, Compartment::DeckGun, Compartment::Flak] {
+                state.damage.set_location_damage(id, at, 0.5);
+            }
+            let view = repair::view(&state, id).expect("damage view");
+            for (at, present) in [
+                (Compartment::Bridge, true),
+                (Compartment::DeckGun, casing),
+                (Compartment::Flak, true),
+            ] {
+                let l = view.locations.iter().find(|l| l.location == at);
+                assert_eq!(l.is_some(), present, "{label} {class} {at:?}");
+                if let Some(l) = l {
+                    assert!((l.structure - 0.5).abs() < 1e-9, "{label} {class} {at:?}");
+                }
+            }
+        }
+    }
+}

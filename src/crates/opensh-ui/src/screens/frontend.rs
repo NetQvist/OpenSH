@@ -266,7 +266,8 @@ impl Screen for Stub {
     }
 }
 
-/// The SINGLE MISSION sub-menu: SINGLE MISSIONS and SAVED MISSIONS (observed).
+/// The SINGLE MISSION sub-menu: SINGLE MISSIONS and SAVED MISSIONS (observed), and
+/// OpenSH's REPLAY entry under them to the data's replay list (`super::replays`).
 #[derive(Debug, Default)]
 pub struct SingleMissionMenu;
 
@@ -280,6 +281,7 @@ impl Screen for SingleMissionMenu {
     }
 
     fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
+        super::replays::add_entry(cx);
         profile_line(cx);
     }
 
@@ -288,6 +290,9 @@ impl Screen for SingleMissionMenu {
             return Nav::Stay;
         };
         match text_of(cx, *id) {
+            Some(super::replays::strings::REPLAY) => {
+                Nav::Push(Box::new(super::replays::ReplayList::default()))
+            }
             Some(strings::SINGLE_MISSIONS) => Nav::Push(Box::new(SingleMissions::default())),
             Some(strings::SAVED_MISSIONS) => {
                 Nav::Push(Box::new(super::saves::LoadSaves::default()))

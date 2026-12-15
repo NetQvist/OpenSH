@@ -96,15 +96,17 @@ pub use bounds::Aabb;
 pub use camera::{Camera, FlyCamera, Orbit};
 pub use combat::{
     Burst, BurstKind, CombatFrame, Crash, FallingStore, MuzzleFlash, PropDisc, SearchBeam,
-    ShellVisual, SmokeTrail, StarShell, StoreKind,
+    ShellTrace, ShellVisual, SmokeTrail, StarShell, StoreKind, TRACE_POINTS,
 };
 pub use context::{AdapterSummary, BackendChoice, ContextOptions};
 pub use cull::CullSettings;
 pub use data_sky::{SkyImages, SkyLook};
+pub use effects::data_effect::DATA_SPRITES;
 pub use effects::{
-    BowSpray, EffectSprite, EffectsFrame, EffectsSettings, FUNNEL_CURVE_KEYS, FunnelSmokeLook,
-    HullStrip, LensSprayReach, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind, SplashLook,
-    SpriteAlpha, StripFoam, TrailPoint, Wake, WakeFoamLayers, WakeKind, WakeStrip,
+    BowSpray, DataBitmap, DataEffect, DataEffectId, DataEmitter, EffectSprite, EffectsFrame,
+    EffectsSettings, FUNNEL_CURVE_KEYS, FunnelSmokeLook, HullStrip, LENS_DROPS_PER_S,
+    LensSprayReach, PointEffect, PointEffectKind, SmokeEmitter, SmokeKind, SplashLook, SpriteAlpha,
+    StripFoam, TrailPoint, Wake, WakeFoamLayers, WakeKind, WakeStrip,
 };
 pub use error::RenderError;
 pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};

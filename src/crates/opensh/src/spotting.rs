@@ -9,12 +9,13 @@
 //! One box at a time; a contact that slips out of sight before the answer closes its box
 //! quietly. "Engage target!" sends the gun crew up to fight that contact, "Maintain
 //! current orders!" changes nothing, "Dive to periscope depth!" orders periscope depth.
-//! "Set as default action" is kept per kind: ticked, the answer is given from then on
-//! without asking; unticked, answering clears the kind's saved answer. Opening the box
-//! drops time compression to ×1 (observed by an agent playing the original stock game,
-//! 2026-12-12; the game runs on behind it).
-
-use std::collections::HashSet;
+//! The box asks again each time the boat sights a unit anew, answered before or not, and
+//! "Set as default action" does not stop it (observed with the night escorts: "WARSHIP
+//! SPOTTED!" came back after it was answered, the tick did not stop it): the ticked answer
+//! is kept per kind and given at once on each new sighting, and the box still opens, its
+//! tick shown ticked (*our reading* of what the tick does); unticked, answering clears
+//! the kind's saved answer. Opening the box drops time compression to ×1 (observed by an
+//! agent playing the original stock game, 2026-12-12; the game runs on behind it).
 
 use opensh_sim::damage::{EquipmentView, SystemStatus};
 use opensh_sim::guns::{FireMode, GunCommand, GunStation};
@@ -35,8 +36,11 @@ pub enum Reaction {
         unit: UnitId,
         /// Its kind (the title).
         kind: SpottedKind,
+        /// The kind has a saved answer (given at once, [`Reaction::Act`]): the tick box
+        /// opens ticked.
+        ticked: bool,
     },
-    /// Give the kind's saved answer about `unit` without asking.
+    /// Give the kind's saved answer about `unit` at once (the box still asks).
     Act {
         /// The contact.
         unit: UnitId,
@@ -176,10 +180,9 @@ pub fn parse_kind(s: &str) -> Option<SpottedKind> {
     }
 }
 
-/// Contacts asked about, the open dialog and the answers to give without asking.
+/// The open dialog and the answers given at once on a sighting.
 #[derive(Debug, Default)]
 pub struct Spotting {
-    asked: HashSet<UnitId>,
     /// The contact the open dialog is about.
     open: Option<(UnitId, SpottedKind)>,
     defaults: SpottingDefaults,
@@ -198,9 +201,10 @@ impl Spotting {
         }
     }
 
-    /// The reactions to `events` of one publish: one per hostile unit the player's boat
-    /// newly sees that its guns could fight ([`GunGate`]), and [`Reaction::Close`] when
-    /// the open dialog's contact is lost.
+    /// The reactions to `events` of one publish: for each hostile unit the player's boat
+    /// newly sees (again or for the first time) that its guns could fight ([`GunGate`])
+    /// the kind's saved answer and the box, and [`Reaction::Close`] when the open
+    /// dialog's contact is lost.
     pub fn on_events(
         &mut self,
         events: &[SimEvent],
@@ -240,29 +244,31 @@ impl Spotting {
                     self.open = None;
                     out.push(Reaction::Close);
                 }
-                SimEventKind::ContactGained { observer, target }
-                    if observer == player && !self.asked.contains(&target) =>
-                {
+                SimEventKind::ContactGained { observer, target } if observer == player => {
                     let Some((s, kind)) = unit(target) else {
                         continue;
                     };
                     if !opensh_sim::sensors::acoustic::hostile(side, s) || !gate.allows(kind) {
                         continue;
                     }
-                    match self.defaults.get(kind) {
-                        Some(choice) => out.push(Reaction::Act {
+                    let saved = self.defaults.get(kind);
+                    if let Some(choice) = saved {
+                        out.push(Reaction::Act {
                             unit: target,
                             kind,
                             choice,
-                        }),
-                        // One box at a time: a contact seen meanwhile is not asked about.
-                        None if self.open.is_some() => continue,
-                        None => {
-                            self.open = Some((target, kind));
-                            out.push(Reaction::Ask { unit: target, kind });
-                        }
+                        });
                     }
-                    self.asked.insert(target);
+                    // One box at a time: a contact seen meanwhile is not asked about (it
+                    // may be on its next sighting).
+                    if self.open.is_none() {
+                        self.open = Some((target, kind));
+                        out.push(Reaction::Ask {
+                            unit: target,
+                            kind,
+                            ticked: saved.is_some(),
+                        });
+                    }
                 }
                 _ => {}
             }
@@ -401,6 +407,23 @@ mod tests {
         Reaction::Ask {
             unit: UnitId(unit),
             kind,
+            ticked: false,
+        }
+    }
+
+    fn ask_ticked(unit: u32, kind: SpottedKind) -> Reaction {
+        Reaction::Ask {
+            unit: UnitId(unit),
+            kind,
+            ticked: true,
+        }
+    }
+
+    fn act(unit: u32, kind: SpottedKind, choice: SpottingChoice) -> Reaction {
+        Reaction::Act {
+            unit: UnitId(unit),
+            kind,
+            choice,
         }
     }
 
@@ -435,10 +458,12 @@ mod tests {
         let a = answer(SpottedKind::Merchant, SpottingChoice::Maintain, false);
         assert_eq!(s.answer(&a), Some(UnitId(1)));
         assert!(s.take_changed().is_none(), "nothing saved");
-        assert!(
-            react(&mut s, BOTH, &[gained(0, 1)]).is_empty(),
-            "asked once"
+        // Sighted anew after the answer: asked again (observed: the box came back).
+        assert_eq!(
+            react(&mut s, BOTH, &[lost(0, 1), gained(0, 1)]),
+            vec![ask(1, SpottedKind::Merchant)],
         );
+        s.answer(&a);
         // The aircraft seen while the box was open asks when seen again.
         assert_eq!(
             react(&mut s, BOTH, &[gained(0, 4)]),
@@ -496,21 +521,22 @@ mod tests {
         let d = s.take_changed().expect("saved");
         assert_eq!(d.get(SpottedKind::Warship), Some(SpottingChoice::Dive));
         assert_eq!(d.get(SpottedKind::Merchant), None, "per kind");
-        // The kind's default is given without a box (also while a box is open).
+        // The tick does not stop the box (observed): the saved answer is given at once and
+        // the box still asks, ticked.
         assert_eq!(
-            react(&mut s, BOTH, &[gained(0, 1), gained(0, 7)]),
-            vec![ask(1, SpottedKind::Merchant)]
+            react(&mut s, BOTH, &[gained(0, 2)]),
+            vec![
+                act(2, SpottedKind::Warship, SpottingChoice::Dive),
+                ask_ticked(2, SpottedKind::Warship)
+            ]
         );
         let mut s2 = Spotting::new(d);
+        // While a box is open the saved answer is still given, without a second box.
         assert_eq!(
             react(&mut s2, BOTH, &[gained(0, 1), gained(0, 2)]),
             vec![
                 ask(1, SpottedKind::Merchant),
-                Reaction::Act {
-                    unit: UnitId(2),
-                    kind: SpottedKind::Warship,
-                    choice: SpottingChoice::Dive
-                }
+                act(2, SpottedKind::Warship, SpottingChoice::Dive),
             ]
         );
         // Answering unticked clears the kind's saved answer (here: none was saved).
@@ -520,7 +546,7 @@ mod tests {
             false,
         ));
         assert!(s2.take_changed().is_none());
-        // Ticked with Maintain: the pop-up is off for that kind.
+        // Ticked with Maintain: saved, the box still comes back.
         let mut s3 = Spotting::new(d);
         react(&mut s3, BOTH, &[gained(0, 1)]);
         s3.answer(&answer(
@@ -532,6 +558,13 @@ mod tests {
         assert_eq!(
             d3.get(SpottedKind::Merchant),
             Some(SpottingChoice::Maintain)
+        );
+        assert_eq!(
+            react(&mut s3, BOTH, &[gained(0, 6)]),
+            vec![
+                act(6, SpottedKind::Merchant, SpottingChoice::Maintain),
+                ask_ticked(6, SpottedKind::Merchant)
+            ]
         );
         // Unticked on a kind with a saved answer clears it.
         let mut s4 = Spotting::new(d3);

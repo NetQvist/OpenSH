@@ -1,6 +1,6 @@
 # Physics review: the submarine model against real hydrodynamics
 
-Status: review and proposal, no code changed. Compares the current model
+Status: review and proposal; most ranked items are now in `simulation/physics.md`, the rest stay proposals. Compares the current model
 (`src/crates/opensh-sim/src/physics/{mod,model,params,waves}.rs`, `sea.rs`; described in
 `simulation/physics.md`, "Physics" and "Sea") with the physics and WWII figures collected in
 `../../notes/history/submarine-hydrodynamics.md` (sources there; `[H]` below points to it).

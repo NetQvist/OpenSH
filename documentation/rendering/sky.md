@@ -47,8 +47,7 @@ profile around 25 km).
   close to the v1 default. A clear sky is physically much darker than sunlit surfaces (the
   shaded side of a hull gets ≈ 5–20 % of the sunlit side); auto-exposure ("Exposure")
   brightens such views, `--exposure` in the viewer multiplies on top.
-- **Not yet**: the sea's reflection of the data's picture (the dome's `reflex_*` texture;
-  the sea still reflects the model's sky), aerial perspective on geometry in clear weather (the weather's haze stands in),
+- **Not yet**: aerial perspective on geometry in clear weather (the weather's haze stands in),
   a sky-view table for a cheaper per-pixel cost on weak GPUs (the cheap path today is
   `Background::Color`). Clouds, fog, moon and stars: "Weather and night". The sun position
   from date, time and place comes from `opensh-core::astro` (the viewer's `--clock`; the
@@ -86,6 +85,20 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   after the particles. The vertex shader reads the scene depth at 13 points over the sun's
   disc: the halo shows by the share nothing covers, so a hull, mast or the sea's horizon in
   front of the sun takes it away whole; the disc itself is hidden per pixel.
+- **The sea's reflection** (`SkyImages::reflection`, the dome material's `specular` map
+  `reflex_*`, `notes/formats/env.md`): the sea's reflected sky (`ocean.wgsl`
+  `data_sky_reflected`) is that picture along the mirror ray (no `REFLECTION_FLATTEN`: the
+  picture already is the sea's greyer sky), mapped over the dome as the sky picture is (same
+  tiles by sun height, same turn to the sun, same brightness scale), its alpha over the
+  night sky's glow, with the haze band, the cloud deck and the fog as the sky pass draws
+  them; the water's own reflectance and the sun's glint stay (`ocean.md`). The picture is
+  dark looking straight up and carries painted sun glitter on its sun side, so the sea
+  near the sun's bearing glitters and the far sea away from it is darker than the sky.
+  Without it (the viewer without data, a picture of another size) the sea reflects the
+  model's sky.
+- **Atlas**: the sky picture, the reflection picture and the sun texture (resampled into
+  one tile) share one texture of the frame group (`data_sky::atlas`, layers of the
+  picture's size stacked from the top; the layer indices ride in the uniforms' spare `w`s).
 - **Clouds, fog**: the cloud deck is drawn over the picture as before (`weather.md`) and
   fades into the fog towards the horizon by the deck's cover (the data's clouds fog ends
   lie inside the cloud dome); the picture itself gets fog only in rain or snow (the data's sky fog ends lie beyond the far

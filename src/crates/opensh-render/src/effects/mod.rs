@@ -15,8 +15,10 @@
 //! - Explosions, water columns, smoke and flames are camera-facing billboards drawn after
 //!   the forward pass (soft against the depth buffer, lit by sun and sky, emissive in HDR).
 
+pub(crate) mod data_effect;
+pub use data_effect::{DataBitmap, DataEffect, DataEffectId, DataEmitter};
 pub(crate) mod particles;
-pub use particles::LensSprayReach;
+pub use particles::{LENS_DROPS_PER_S, LensSprayReach};
 pub(crate) mod spray;
 pub(crate) mod sprites;
 pub(crate) mod wake;
@@ -49,12 +51,12 @@ pub enum EffectSprite {
 impl EffectSprite {
     pub(crate) fn layer(self) -> u32 {
         match self {
-            Self::Smoke => sprites::SpriteLayer::Puff as u32,
-            Self::Spray => sprites::SpriteLayer::Spray as u32,
-            Self::Flame => sprites::SpriteLayer::Flame as u32,
-            Self::Bubbles => sprites::SpriteLayer::Bubble as u32,
-            Self::Glow => sprites::SpriteLayer::Glow as u32,
-            Self::Wash(i) => sprites::SpriteLayer::wash(usize::from(i)) as u32,
+            Self::Smoke => sprites::SpriteLayer::Puff.slot(),
+            Self::Spray => sprites::SpriteLayer::Spray.slot(),
+            Self::Flame => sprites::SpriteLayer::Flame.slot(),
+            Self::Bubbles => sprites::SpriteLayer::Bubble.slot(),
+            Self::Glow => sprites::SpriteLayer::Glow.slot(),
+            Self::Wash(i) => sprites::SpriteLayer::wash(usize::from(i)).slot(),
         }
     }
 }
@@ -296,6 +298,10 @@ pub enum PointEffectKind {
     /// (an optic trained on it turns white, a wide view hardly changes;
     /// [`particles::flash_overexposure`]).
     Flash,
+    /// An effect of the data's particle library ([`crate::Renderer::set_data_effects`]):
+    /// [`PointEffect::strength`] is its size factor (1: the data's size). Nothing when no
+    /// such effect is registered.
+    Data(DataEffectId),
 }
 
 impl PointEffectKind {
@@ -309,6 +315,7 @@ impl PointEffectKind {
             Self::UnderwaterBlast => 14.0,
             Self::Dome => 16.0,
             Self::Flash => particles::FLASH_GONE,
+            Self::Data(_) => data_effect::MAX_DURATION,
         }
     }
 }
@@ -601,6 +608,8 @@ pub(crate) struct EffectsState {
     pub funnel: FunnelSmokeLook,
     /// How water columns look (kept across frames; [`crate::Renderer::set_splash_look`]).
     pub splash: SplashLook,
+    /// The data's effects (kept across frames; [`crate::Renderer::set_data_effects`]).
+    pub data: std::sync::Arc<data_effect::DataEffects>,
 }
 
 /// A [`Wake`] with its trail copied.

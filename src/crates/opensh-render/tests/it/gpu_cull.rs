@@ -173,6 +173,7 @@ fn gpu_cull_secondary_view_culls_for_its_own_camera() {
         width: 128,
         height: 96,
         world: None,
+        blur: 0.0,
     }))
     .unwrap();
     let all = s.instances.clone();

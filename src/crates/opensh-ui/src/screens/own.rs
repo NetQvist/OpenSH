@@ -154,3 +154,6 @@ pub const IMPORT_OK: u32 = 90449;
 pub const OPTION_ROWS: u32 = 90460;
 /// Their notes, same order (+0 … +9).
 pub const OPTION_NOTES: u32 = 90470;
+/// The pause menu's "Save Replay" while the game is not recorded (`[Replays] Record` off;
+/// in the game lines' replay block beside `opensh_player::text_ids::REPLAY_PLAYING`).
+pub const REPLAYS_OFF: u32 = 90846;

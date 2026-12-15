@@ -65,6 +65,10 @@ pub const AFTERMATH: f32 = 120.0 + DEBRIS_LIFE.1 + DEBRIS_SINK_DEPTH / DEBRIS_SI
 /// 60 s (*data*); after that the slick thins out until [`AFTERMATH`] (*guess*).
 pub const OIL_FRESH: f32 = 150.0;
 
+/// A slick drifts at this share of the wind speed (*guess*; the surface drift of oil is a
+/// few per cent of the wind).
+pub const OIL_DRIFT: f32 = 0.015;
+
 /// How a ship is lost (the simulation's loss mode, `documentation/simulation/damage.md`, "Damage").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShipLoss {
@@ -809,6 +813,21 @@ pub(crate) enum ShipParticles {
         intensity: f32,
         seed: u32,
     },
+    /// The data's oil spots on a slick ([`crate::Renderer::set_slick_effect`]): its effect
+    /// started anew every run of its generators while fresh oil comes up.
+    OilSpots {
+        /// Where the oil comes up, on the mean sea.
+        origin: Vec3,
+        /// Seconds since the oil began to leak.
+        age: f32,
+        /// Seconds after the start during which it is fed (runs start only before then).
+        fed: f32,
+        /// The slick's drift (m/s), which carries the spots.
+        drift: Vec3,
+        /// Size factor (the amount of oil).
+        scale: f32,
+        seed: u32,
+    },
 }
 
 /// Everything derived from the ships for one frame.
@@ -1023,7 +1042,7 @@ pub(crate) fn derive(state: &ShipsState, sea_level: f32, camera: Vec3) -> Derive
             let radius = ((0.5 * ship.hull.beam + 2.5 * t.sqrt()) * ship.oil.cbrt()).min(500.0);
             let here = ship.pose.w_axis.truncate();
             let wind_dir = Vec2::new(wind.x, wind.z).try_normalize().unwrap_or(Vec2::Y);
-            let drift = Vec2::new(wind.x, wind.z) * 0.015 * t.min(3600.0);
+            let drift = Vec2::new(wind.x, wind.z) * OIL_DRIFT * t.min(3600.0);
             let centre = Vec2::new(here.x, here.z) + 0.5 * drift;
             d.patches.push(Patch {
                 kind: PatchKind::Oil,
@@ -1041,6 +1060,20 @@ pub(crate) fn derive(state: &ShipsState, sea_level: f32, camera: Vec3) -> Derive
                             0.0
                         }),
                 seed: ship.seed ^ 0x6f69_6c00,
+            });
+            // The data's dark oil spots on it while she leaks fresh oil (until
+            // `OIL_FRESH` after her loss); they drift with the slick.
+            d.particles.push(ShipParticles::OilSpots {
+                origin: Vec3::new(here.x, sea_level, here.z),
+                age: t,
+                fed: if sinking {
+                    t - ship.since_loss + OIL_FRESH
+                } else {
+                    f32::INFINITY
+                },
+                drift: Vec3::new(wind.x, 0.0, wind.z) * OIL_DRIFT,
+                scale: ship.oil.cbrt(),
+                seed: ship.seed ^ 0x7370_6f74,
             });
             // Only while a fire still burns above the water: a hull gone under feeds no
             // flames here (the simulation's burning oil on the sea is drawn on its own).
@@ -1279,7 +1312,11 @@ mod tests {
         assert_eq!(d.lights.len(), 1);
         assert!(d.patches.iter().any(|p| p.kind == PatchKind::Oil));
         assert!(!d.patches.iter().any(|p| p.kind == PatchKind::Waterline));
-        assert!(d.particles.is_empty());
+        // Only the slick's oil spots, fed while she floats.
+        assert!(matches!(
+            d.particles[..],
+            [ShipParticles::OilSpots { fed, .. }] if fed == f32::INFINITY
+        ));
         // Sinking, the fire just under: it burns on at the waterline; far under it is
         // out; foam rings the waterline.
         let sinking_at = |y: f32| {

@@ -1,8 +1,9 @@
 //! Saving and loading a patrol on the original pages (`documentation/saves.md`;
 //! `notes/observed/presentation/exterior-rendering.md`, pause screen): the in-game pause menu
 //! (`Page SaveInGame`: Options, Save, Continue, Exit Patrol, Save and exit; Save opens the
-//! page's name box with the list of saves and OK) and the list of saved patrols
-//! (`Page LoadInMission`, from SAVED MISSIONS: Load Save, Delete Save).
+//! page's name box with the list of saves and OK; OpenSH adds "Save Replay" under the
+//! column, whose name box lists the replays, [`super::replays`]) and the list of saved
+//! patrols (`Page LoadInMission`, from SAVED MISSIONS: Load Save, Delete Save).
 //!
 //! Exit Patrol asks whether to abandon the mission (102) under a warning: abandoning (545),
 //! or surrendering the boat (566) while an enemy has the boat detected
@@ -18,7 +19,7 @@ use opensh_formats::menu::ItemKind;
 
 use super::debrief::{self, Debrief, Leaving};
 use super::frontend::{GameOptions, MainMenu, strings as front, text_of};
-use super::{Action, Dialog, Nav, Screen, ScreenCtx};
+use super::{Action, Dialog, Nav, Screen, ScreenCtx, replays};
 use crate::state::UiEvent;
 
 /// Menu strings of the pages (stock string table; the mods keep them).
@@ -61,6 +62,11 @@ pub struct SavedPatrol {
 
 /// The saves of `dir`, newest first.
 pub fn list_saves(dir: &Path) -> Vec<SavedPatrol> {
+    list_files(dir, EXTENSION)
+}
+
+/// The files of `dir` with extension `extension` (any case), newest first.
+pub fn list_files(dir: &Path, extension: &str) -> Vec<SavedPatrol> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -69,7 +75,7 @@ pub fn list_saves(dir: &Path) -> Vec<SavedPatrol> {
         .map(|e| e.path())
         .filter(|p| {
             p.extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case(EXTENSION))
+                .is_some_and(|x| x.eq_ignore_ascii_case(extension))
         })
         .filter_map(|p| {
             let t = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?;
@@ -83,9 +89,14 @@ pub fn list_saves(dir: &Path) -> Vec<SavedPatrol> {
 
 /// A free name `Patrol <n>` (the name box takes ten characters).
 fn new_name(saves: &[SavedPatrol]) -> String {
+    free_name("Patrol", saves)
+}
+
+/// A free name `<word> <n>` among `taken`.
+fn free_name(word: &str, taken: &[SavedPatrol]) -> String {
     (1..)
-        .map(|n| format!("Patrol {n}"))
-        .find(|n| !saves.iter().any(|s| s.name.eq_ignore_ascii_case(n)))
+        .map(|n| format!("{word} {n}"))
+        .find(|n| !taken.iter().any(|s| s.name.eq_ignore_ascii_case(n)))
         .unwrap_or_default()
 }
 
@@ -97,6 +108,8 @@ pub struct PauseMenu {
     naming: bool,
     /// Save and exit asked for the name.
     exit_after: bool,
+    /// Save Replay asked for the name: the box lists the replays.
+    replay: bool,
 }
 
 impl PauseMenu {
@@ -107,19 +120,24 @@ impl PauseMenu {
         if !open {
             return;
         }
-        self.saves = cx
-            .data
-            .saves_dir
-            .as_deref()
-            .map(list_saves)
-            .unwrap_or_default();
+        self.saves = if self.replay {
+            cx.data.replays_dir.as_deref().map(replays::list_replays)
+        } else {
+            cx.data.saves_dir.as_deref().map(list_saves)
+        }
+        .unwrap_or_default();
         let rows = self.saves.iter().map(|s| s.name.clone()).collect();
         if let Some(list) = cx.item_named("NameList") {
             cx.state.set_rows(list, rows);
             cx.state.select_row(list, None, 1);
         }
         let edit = cx.item_named("NameEdit");
-        cx.set_text(edit, new_name(&self.saves));
+        let name = if self.replay {
+            free_name("Replay", &self.saves)
+        } else {
+            new_name(&self.saves)
+        };
+        cx.set_text(edit, name);
         if let Some(e) = edit {
             cx.state.focus = Some(e);
         }
@@ -134,6 +152,11 @@ impl PauseMenu {
     }
 
     fn save(&mut self, cx: &mut ScreenCtx<'_>, name: String) -> Nav {
+        if self.replay {
+            cx.emit(Action::SaveReplay { name });
+            self.name_box(cx, false);
+            return Nav::Stay;
+        }
         cx.emit(Action::SaveGame {
             name,
             exit: self.exit_after,
@@ -161,7 +184,11 @@ impl PauseMenu {
             return Nav::Ask(Dialog {
                 tag: "overwrite",
                 title: String::new(),
-                text: cx.string(strings::OVERWRITE),
+                text: cx.string(if self.replay {
+                    replays::strings::OVERWRITE
+                } else {
+                    strings::OVERWRITE
+                }),
                 buttons: vec![cx.string(front::YES), cx.string(front::NO)],
             });
         }
@@ -179,6 +206,7 @@ impl Screen for PauseMenu {
     }
 
     fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
+        replays::add_save_button(cx, (strings::CONTINUE, strings::EXIT));
         self.name_box(cx, false);
     }
 
@@ -195,12 +223,26 @@ impl Screen for PauseMenu {
             UiEvent::Clicked(id) => match text_of(cx, id) {
                 Some(front::OK) if self.naming => self.confirm(cx),
                 Some(strings::SAVE) => {
-                    self.exit_after = false;
+                    (self.exit_after, self.replay) = (false, false);
                     self.name_box(cx, true);
                     Nav::Stay
                 }
                 Some(strings::SAVE_AND_EXIT) => {
-                    self.exit_after = true;
+                    (self.exit_after, self.replay) = (true, false);
+                    self.name_box(cx, true);
+                    Nav::Stay
+                }
+                // Recording is off (or the game cannot be recorded): say so (own line).
+                Some(replays::strings::SAVE_REPLAY) if !cx.data.replay_recorded => {
+                    Nav::Ask(Dialog {
+                        tag: "no replay",
+                        title: String::new(),
+                        text: cx.string(super::own::REPLAYS_OFF),
+                        buttons: vec![cx.string(front::OK)],
+                    })
+                }
+                Some(replays::strings::SAVE_REPLAY) => {
+                    (self.exit_after, self.replay) = (false, true);
                     self.name_box(cx, true);
                     Nav::Stay
                 }

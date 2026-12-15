@@ -473,6 +473,10 @@ pub struct SkyDome {
     /// +1 if the picture's angle (from `+u`, `v` down) grows with the dome's azimuth
     /// `atan2(z, x)`, −1 if it falls (stock: −1).
     pub azimuth_sign: f32,
+    /// The dome material's `specular` map (`reflex_*`): the same tile grid and mapping as
+    /// [`Self::picture`], darker and bluer: the sky as the sea reflects it (Likely,
+    /// `notes/formats/env.md`); `None` when the material has none or it does not decode.
+    pub reflection: Option<RgbaImage>,
 }
 
 impl SkyDome {
@@ -492,16 +496,34 @@ impl SkyDome {
             .iter()
             .find(|m| m.id == node.mesh)
             .ok_or_else(|| WorldError::Inconsistent(format!("{path}: dome mesh missing")))?;
-        let picture = node
+        let material = node
             .materials
             .first()
-            .and_then(|id| scene.materials.iter().find(|m| m.id == *id))
+            .and_then(|id| scene.materials.iter().find(|m| m.id == *id));
+        let picture = material
             .and_then(|m| m.texture.as_ref()?.embedded.as_ref())
             .ok_or_else(|| WorldError::Inconsistent(format!("{path}: no sky picture")))?;
+        // The sea's reflection of the sky: the material's `specular` map, kept only when it
+        // has the picture's size (the same tiles).
+        let reflection = material
+            .and_then(|m| {
+                scene
+                    .texture_maps_of(m.id)
+                    .find(|t| t.kind.eq_ignore_ascii_case("specular"))
+            })
+            .and_then(|t| t.texture.embedded.as_ref())
+            .and_then(|b| {
+                tga::decode(b)
+                    .inspect_err(|e| tracing::warn!("{path}: sky reflection map: {e}"))
+                    .ok()
+            })
+            .map(RgbaImage::from);
         let picture: RgbaImage = tga::decode(picture)
             .map_err(|e| WorldError::format(path, e))?
             .into();
         let (columns, rows) = tile_grid(picture.width, picture.height, max_tile + 1);
+        let reflection =
+            reflection.filter(|r| r.width == picture.width && r.height == picture.height);
         let (rings, azimuth_sign) = dome_mapping(mesh);
         if rings.len() < 2 {
             return Err(WorldError::Inconsistent(format!(
@@ -514,6 +536,7 @@ impl SkyDome {
             rows,
             rings,
             azimuth_sign,
+            reflection,
         })
     }
 
@@ -526,17 +549,38 @@ impl SkyDome {
     /// its elevation (degrees) and its azimuth from the sun (radians; 0 = towards the
     /// sun): nearest texel (for tests and CPU look-ups).
     pub fn sample(&self, tile: u32, elevation_deg: f32, azimuth_from_sun: f32) -> [f32; 4] {
+        self.sample_image(&self.picture, tile, elevation_deg, azimuth_from_sun)
+    }
+
+    /// As [`Self::sample`] on the reflection map ([`Self::reflection`]), if any.
+    pub fn sample_reflection(
+        &self,
+        tile: u32,
+        elevation_deg: f32,
+        azimuth_from_sun: f32,
+    ) -> Option<[f32; 4]> {
+        let r = self.reflection.as_ref()?;
+        Some(self.sample_image(r, tile, elevation_deg, azimuth_from_sun))
+    }
+
+    fn sample_image(
+        &self,
+        image: &RgbaImage,
+        tile: u32,
+        elevation_deg: f32,
+        azimuth_from_sun: f32,
+    ) -> [f32; 4] {
         let r = self.ring_radius(elevation_deg);
         let a = azimuth_from_sun * self.azimuth_sign;
         let (u, v) = (0.5 + r * a.cos(), 0.5 + r * a.sin());
         let col = tile % self.columns.max(1);
         let row = tile / self.columns.max(1);
-        let tw = self.picture.width / self.columns.max(1);
-        let th = self.picture.height / self.rows.max(1);
-        let x = (col * tw + ((u * tw as f32) as u32).min(tw - 1)).min(self.picture.width - 1);
-        let y = (row * th + ((v * th as f32) as u32).min(th - 1)).min(self.picture.height - 1);
-        let i = ((y * self.picture.width + x) * 4) as usize;
-        let p = &self.picture.rgba[i..i + 4];
+        let tw = image.width / self.columns.max(1);
+        let th = image.height / self.rows.max(1);
+        let x = (col * tw + ((u * tw as f32) as u32).min(tw - 1)).min(image.width - 1);
+        let y = (row * th + ((v * th as f32) as u32).min(th - 1)).min(image.height - 1);
+        let i = ((y * image.width + x) * 4) as usize;
+        let p = &image.rgba[i..i + 4];
         [p[0], p[1], p[2], p[3]].map(|c| f32::from(c) / 255.0)
     }
 }

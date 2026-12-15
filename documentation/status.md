@@ -38,7 +38,9 @@ Details live in the linked docs; this page is the overview.
 - Weapons: torpedoes (gyro, depth, duds, salvos, FaT/LuT patterns, acoustic homing), TDC
   with contact lock and firing solution, boat guns, ship guns, flak.
 - Damage: compartment flooding, ship flooding by head/cargo/bulkheads, loss modes, crush
-  depth, fires and cargo explosions, burning oil, sinking motion.
+  depth, fires and cargo explosions, burning oil, sinking motion; the "Realistic
+  vulnerability" switch; repairs only where men are (long-lasting damage in empty places);
+  the tower, deck casing and flak as damage zones of their own; gun crews start below.
 - Sensors: visual, hydrophone, sonar; the boat's radar, radar warning receivers and sonar
   decoys (by data, date and fit); escorts with depth-charge patterns; aircraft
   (patrols, radar, bombs, guns); crew (rosters, efficiency, fatigue, orders).
@@ -98,7 +100,7 @@ Details live in the linked docs; this page is the overview.
 - Patrol saves (`saves.md`): the whole simulation saved field by field per subsystem
   (`opensh_save::Persist`), restored into the rebuilt scenario and run on identically; the
   pause page (Save, Save and exit), SAVED MISSIONS, quick save/load (Shift+F5/F9), saving
-  refused in danger. Not yet: career patrols, the message log and notepad.
+  refused in danger; career patrols, the message log and the attack notepad are saved too.
 
 ## Next up
 - Career between patrols (`campaign/careers.md` "Between patrols"): the U-boat page buys boats,

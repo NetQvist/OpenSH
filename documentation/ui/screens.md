@@ -38,7 +38,8 @@ Scripted input: `item_by_text`, `item_named`, `item_rect`, `click_item`, `click_
 
 `screens::frontend` builds the flow on the original pages, finding items by string id
 (the mods renumber items but keep strings): `MainMenu` (GO TO GAME only while a mission
-runs, EXIT asks "Quit game?"), `SingleMissionMenu` → `SingleMissions` (mission list from
+runs, EXIT asks "Quit game?"), `SingleMissionMenu` (with OpenSH's REPLAY entry to `replays::ReplayList`, `Page Replay`,
+and the pause menu's added Save Replay: `game/replays.md`, "In the menus") → `SingleMissions` (mission list from
 `data/SingleMissions/<language>/*/*.mis` with title and briefing, boat list
 `SubmarineList` = `missions::list_boats`: every `Basic.cfg` `[SUBMARINE_AMMOn]` in file
 order, one row per `Year<y>`, labelled "`Name<k>` (`year`)" from its `[SUBMARINE<Type>]`
@@ -237,7 +238,8 @@ text) and carries out BUY, the barracks orders and TRANSFER, writing the save. S
 objectives with primary flag and state, the six summary numbers, crew at start and end; the
 game builds it from `opensh_sim::mission::debrief::Debriefing`, this crate does not depend on
 the simulation): the mission title
-(item 0x20000008), the summary labels (string 582, item 0x20000001) and values (string 583
+(item 0x20000008; for a lost boat the loss instead, `DebriefModel::lost`, `LostCause`:
+"U-Boat destroyed." 560 or "... by collision." 561), the summary labels (string 582, item 0x20000001) and values (string 583
 and the crew counts, item 0x20000002), the primary and secondary objectives as
 `name - state` lines (strings 577..581, scroll texts 0x27D50001/2), "Mission completed"
 (33, item 0x20000020) when accomplished, or there the headline of a mission left at sea

@@ -375,6 +375,8 @@ impl Game {
         if let Some(p) = self.link.sim.drain() {
             let gate = crate::spotting::GunGate::of(&p.snapshot, &p.combat);
             spotted.extend(self.spotting.on_events(&p.events, &p.snapshot, gate));
+            let player = p.snapshot.player.as_ref().map(|pl| pl.id);
+            self.loss.on_events(&p.events, player);
             self.log.observe(&p.snapshot);
             if !listening && let Some(r) = self.sonar.observe(&p.snapshot) {
                 self.log.report(p.snapshot.tick, r);

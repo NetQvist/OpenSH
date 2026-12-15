@@ -263,6 +263,16 @@ pub struct Args {
     /// scrubs the 30 s script (`gunfire.rs`). Use with `--ocean`.
     #[arg(long)]
     gunfire: bool,
+    /// A depth charge set to this depth (metres) goes off at clock 0, 40 m off the hull's
+    /// side facing the camera: the blast under water and the sea's answer
+    /// (`documentation/rendering/effects/particles.md`, "Effects from the data"); `--time`
+    /// is the seconds since. Use with `--ocean`.
+    #[arg(long)]
+    charge: Option<f64>,
+    /// With `--gunfire` and `--charge`: OpenSH's own weapon effects instead of the data's
+    /// generators (for comparisons).
+    #[arg(long)]
+    own_effects: bool,
     /// Propeller wash: two screws at the stern (cavitation bubbles, a spiral trail, a foam
     /// boil when shallow) at `--speed` knots, also without `--wake`. Use with `--ocean`;
     /// look from below with a negative `--pitch`.
@@ -419,6 +429,16 @@ impl Args {
                 &loaded.hull,
                 w,
             ));
+        }
+        sea.data_effects = loaded.data_effects.clone();
+        if let (Some(g), Some(set)) = (sea.gunfire.as_mut(), &loaded.data_effects) {
+            g.roles = Some(set.roles.clone());
+        }
+        if let Some(depth) = self.charge {
+            sea.charge = Some(seascape::ChargeDemo {
+                depth: depth.max(0.0),
+                side: if side < 0.0 { -1.0 } else { 1.0 },
+            });
         }
         if self.screws {
             sea.screws = Some(screws::ScrewsDemo {

@@ -75,7 +75,7 @@ and a diesel upgrade multiplies the diesels' top speed by its `SpeedBoost`
 (`SimState::boost`, `campaign/careers.md` "Speed and energy"). No drain without
 `Realism::limited_batteries`. Fuel, HP air and the
 air aboard: "Supplies". The
-career's battery upgrades (`Energy` 1.15 / 1.30, `notes/content/rules/boats.md`) are not applied yet.
+career's battery upgrades (`Energy` 1.15 / 1.30, `notes/content/rules/boats.md`) are applied as above.
 
 **Diesel overload** (`damage::overload`; `Tuning::diesel_overload`, the packs' patch settings file
 (data) `Val9`..`Val16`, the same in OAE and GWX; stock none): each second the diesels run,

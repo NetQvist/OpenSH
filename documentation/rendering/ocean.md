@@ -127,7 +127,9 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
     slopes along the view, so the near, resolved water keeps the look's full rise), times the sky radiance along the reflected ray from the atmosphere
     model (`atmosphere.wgsl`, 8 steps) with its elevation scaled by 0.5
     (`REFLECTION_FLATTEN`): the original's sea carries its pale horizon colour, not the
-    deep blue of the upper sky (observed in screenshots of the original, `notes/observed/presentation/environment.md`, "Sea surface"; the flattening is our fit). Hulls, buildings and the coast replace it where the
+    deep blue of the upper sky (observed in screenshots of the original, `notes/observed/presentation/environment.md`, "Sea surface"; the flattening is our fit). With the data's sky
+    the reflected sky is instead the dome's reflection picture (`reflex_*`) along the
+    unflattened mirror ray (`sky.md`, "Sky from the data"). Hulls, buildings and the coast replace it where the
     reflection pass's picture shows them (`reflections.md`);
   - the reflected sky is averaged over a cone around the reflected ray, half-angle
     `√2·α` (`REFLECTION_CONE`: slope s.d. `α/√2` of the glint's roughness, doubled by the

@@ -44,7 +44,8 @@ impl Preset {
 /// realistic, harder behaviour. Effects are *Likely* (from the key names and the manual);
 /// the simulation applies `manual_targeting` (TDC), `limited_batteries` (battery drain),
 /// the three supplies (`supplies`: compressed air, O2, fuel), `realistic_sensors`
-/// (`sensors`), `realistic_repair_time` and `realistic_ship_sinking_time` (`damage`), the
+/// (`sensors`), `realistic_vulnerability`, `realistic_repair_time` and
+/// `realistic_ship_sinking_time` (`damage`), the
 /// game the view options, the noise meter and the weapons officer's assistance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Realism {
@@ -57,7 +58,11 @@ pub struct Realism {
     pub limited_o2: bool,
     /// `LimitedFuel`: the diesels burn fuel (off: the tanks never run dry; `supplies`).
     pub limited_fuel: bool,
-    /// `RealisticVulnerability`.
+    /// `RealisticVulnerability` (string 2344: "Damage taken by the submarine will be more
+    /// severe"): every hit on the player's boat does
+    /// [`REALISTIC_VULNERABILITY`](crate::damage::REALISTIC_VULNERABILITY) times the damage
+    /// (`damage::vulnerability`; off: the damage fitted to the play observed at the Normal
+    /// preset).
     pub realistic_vulnerability: bool,
     /// `RealisticRepairTime`.
     pub realistic_repair_time: bool,

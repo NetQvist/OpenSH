@@ -135,6 +135,73 @@ struct Hit {
     heading: f64,
 }
 
+/// The shake and blur of the hit shot, from the data (`data/Cfg/EventCamera.cfg`
+/// `[TorpedoImpact]`; `notes/content/rules/sim.md`): the same in every set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ImpactShake {
+    /// `ShakeMagnitude`: the look's swing, read as radians (*Likely*: 0.02 is about a
+    /// degree, a visible tremble, not a jolt).
+    pub magnitude: f64,
+    /// `ShakeFrequency` (Hz).
+    pub frequency: f64,
+    /// `ShakeDuration` (s): the swing fades to nothing over it.
+    pub duration: f64,
+    /// `BlurIntensity`: the blur radius as a share of the picture's width (*Likely*: 0.01
+    /// is a few pixels in the window).
+    pub blur: f64,
+    /// `BlurDuration` (s): the blur fades to nothing over it.
+    pub blur_duration: f64,
+}
+
+impl ImpactShake {
+    /// The data's file.
+    pub const FILE: &'static str = "data/Cfg/EventCamera.cfg";
+
+    /// The `[TorpedoImpact]` section of the file's bytes (`None` without it; a missing key
+    /// is 0: no shake or no blur).
+    pub fn parse(bytes: &[u8]) -> Option<ImpactShake> {
+        let ini = opensh_formats::ini::Ini::parse(bytes, opensh_formats::ini::Comments::Inline);
+        let s = ini.section("TorpedoImpact")?;
+        let num = |k: &str| {
+            s.num(k)
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(0.0)
+        };
+        Some(ImpactShake {
+            magnitude: num("ShakeMagnitude"),
+            frequency: num("ShakeFrequency"),
+            duration: num("ShakeDuration"),
+            blur: num("BlurIntensity"),
+            blur_duration: num("BlurDuration"),
+        })
+    }
+
+    /// The data set's (through its mod layers; `None` without the file).
+    pub fn load(vfs: &opensh_vfs::Vfs) -> Option<ImpactShake> {
+        Self::parse(&vfs.read(Self::FILE).ok()?)
+    }
+
+    /// The look's swing `t` s after the hit: (yaw, pitch) in radians, two out-of-step
+    /// sines fading linearly over the duration (*our shape*; the data gives size, rate and
+    /// length only).
+    pub fn swing(&self, t: f64) -> (f64, f64) {
+        if !(0.0..self.duration).contains(&t) {
+            return (0.0, 0.0);
+        }
+        let a = self.magnitude * (1.0 - t / self.duration);
+        let w = std::f64::consts::TAU * self.frequency * t;
+        (a * w.sin(), a * (1.37 * w + 1.0).sin())
+    }
+
+    /// The blur radius `t` s after the hit in a picture `width` pixels wide.
+    pub fn blur_px(&self, t: f64, width: u32) -> f32 {
+        if !(0.0..self.blur_duration).contains(&t) {
+            return 0.0;
+        }
+        (self.blur * f64::from(width) * (1.0 - t / self.blur_duration)) as f32
+    }
+}
+
 /// Where a torpedo left its boat, in the boat's frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Mouth {
@@ -173,6 +240,8 @@ pub struct EventCam {
     /// The window fills the screen (the data's `Focus_on_event_cam`, V; the packs'
     /// documents: "Maximise/minimise event camera view"); cleared when it closes.
     focused: bool,
+    /// The hit shot's shake and blur from the data ([`EventCam::set_impact`]).
+    impact: Option<ImpactShake>,
 }
 
 impl EventCam {
@@ -440,6 +509,20 @@ impl EventCam {
         nodes?.draw(ui, width, height)
     }
 
+    /// Takes the data's shake and blur of the hit shot (`None`: a steady, sharp shot).
+    pub fn set_impact(&mut self, impact: Option<ImpactShake>) {
+        self.impact = impact;
+    }
+
+    /// The picture's blur radius (pixels) at simulation time `time` in a picture `width`
+    /// pixels wide: the data's impact blur after a hit, else 0.
+    pub fn blur(&self, time: f64, width: u32) -> f32 {
+        match (self.follow.and_then(|f| f.hit), self.impact) {
+            (Some(h), Some(s)) => s.blur_px(time - h.at, width),
+            _ => 0.0,
+        }
+    }
+
     /// The camera for the frame at simulation time `time`: `poses` are the frame's unit
     /// poses, `origin` the render origin, `sea` the sea surface height at (x, z) of the
     /// mission frame. `None` while closed or when the torpedo has no pose.
@@ -454,7 +537,15 @@ impl EventCam {
         let fov = FOV_Y_DEG.to_radians();
         let local = |p: DVec3| -> Vec3 { (p - origin).as_vec3() };
         if let Some(h) = f.hit {
-            let (eye, target) = hit_shot(h.position, h.heading, sea);
+            let (eye, mut target) = hit_shot(h.position, h.heading, sea);
+            if let Some(shake) = self.impact {
+                let (yaw, pitch) = shake.swing(time - h.at);
+                let look = target - eye;
+                let side = look.cross(DVec3::Y).normalize_or_zero();
+                target = eye
+                    + glam::DQuat::from_axis_angle(DVec3::Y, yaw)
+                        * (glam::DQuat::from_axis_angle(side, pitch) * look);
+            }
             return Some(Camera::look_at(
                 local(eye),
                 local(target),
@@ -769,6 +860,22 @@ mod tests {
     use opensh_sim::snapshot::{PlayerView, UnitView};
 
     const BOAT: UnitId = UnitId(0);
+
+    #[test]
+    fn the_impact_shake_reads_and_fades() {
+        let s = ImpactShake::parse(
+            b"[TorpedoImpact]\r\nShakeMagnitude=0.02\r\nShakeFrequency=30\r\nShakeDuration=2\r\nBlurIntensity=0.01\r\nBlurDuration=1\r\n",
+        )
+        .expect("section");
+        assert_eq!((s.magnitude, s.frequency, s.duration), (0.02, 30.0, 2.0));
+        let (yaw, pitch) = s.swing(0.013);
+        assert!(yaw.abs() <= 0.02 && pitch.abs() <= 0.02 && yaw != 0.0);
+        assert_eq!(s.swing(2.5), (0.0, 0.0));
+        assert!((s.blur_px(0.0, 400) - 4.0).abs() < 1e-4);
+        assert!((s.blur_px(0.5, 400) - 2.0).abs() < 1e-4);
+        assert_eq!(s.blur_px(1.0, 400), 0.0);
+        assert!(ImpactShake::parse(b"[Other]\r\nA=1\r\n").is_none());
+    }
 
     fn snapshot(t: u64, torpedoes: &[(u32, bool)]) -> Snapshot {
         let mut units = vec![UnitView {

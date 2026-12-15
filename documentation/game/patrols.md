@@ -113,7 +113,16 @@ crew as healthy/wounded/dead):
   ended `Quit`, is logged) and shows the main menu. An accomplished or failed mission plays
   on until the player leaves this way.
 - The boat lost: the debriefing opens by itself 8 s (wall time, *ours*) after the loss is
-  published, without Continue; Exit To Menu (or Escape) ends the mission.
+  published, without Continue; Exit To Menu (or Escape) ends the mission. The line under
+  "MISSION RESULTS" names the loss as observed (`debrief::LostCause`): "U-Boat destroyed."
+  (560) or, when the last damage before the loss came in a tick in which the boat hit a
+  hull or the sea floor, "U-Boat destroyed by collision." (561; observed after running
+  aground; `crate::loss::LossWatch`, *our reading* of the two lines). The page lies over the
+  live game (observed: the night scene round the wreck, star shell and searchlight in view):
+  the simulation runs on, the HUD is not drawn, the ship camera circles the wreck's place
+  on the surface (`View::ship_surface`) a turn a minute (`loss::WRECK_ORBIT_RATE`, *ours*; the window's `Game::show_wreck`).
+  Headless, `--debrief` after a loss renders the page over the scene from the ship camera
+  on the wreck.
 - Message log (`EventLog::mission_lines`): a mission message is the radio man's
   `RA: Radio Message Received` (string 4191; observed line) followed by `RA: <text>`
   (*ours*), and the text also goes to the radio messages page with the radio man's code; an

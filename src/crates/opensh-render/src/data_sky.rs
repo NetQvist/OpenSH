@@ -62,6 +62,10 @@ pub struct SkyImages {
     pub sun: Option<TextureData>,
     /// The sun halo texture (additive brightness).
     pub halo: Option<TextureData>,
+    /// The sea's reflection of the sky (the dome's `reflex_*` map): the same tile grid and
+    /// mapping as [`Self::picture`] and the same size; `None`: the sea reflects the
+    /// atmosphere model's sky.
+    pub reflection: Option<TextureData>,
 }
 
 /// The data's sky look for this frame (by sun height and weather).
@@ -93,11 +97,12 @@ pub(crate) struct DataSkyUniforms {
     /// deck's sun transmittance, z: radiance per linear unit of the data's colours, w: the
     /// halo's half-size (tan).
     pub sun: [f32; 4],
-    /// rgb: the sun disc's radiance (linear); w unused.
+    /// rgb: the sun disc's radiance (linear); w: the atlas's layer count ([`atlas`]).
     pub sun_color: [f32; 4],
-    /// rgb: the band's radiance (linear); w unused.
+    /// rgb: the band's radiance (linear); w: the atlas layer of the sun texture.
     pub band_color: [f32; 4],
-    /// rgb: the halo's radiance at the texture's full white (linear); w unused.
+    /// rgb: the halo's radiance at the texture's full white (linear); w: the atlas layer of
+    /// the sea's reflection picture (0 = none: the sea reflects the model's sky).
     pub halo_color: [f32; 4],
     /// The ring table: distance from a tile's middle at [`RING_SAMPLES`] elevations evenly
     /// over [`RING_RANGE_DEG`].
@@ -116,6 +121,8 @@ pub(crate) struct DataSkyState {
     pub band_top: f32,
     pub has_sun: bool,
     pub has_halo: bool,
+    /// Where the pictures sit in the uploaded atlas ([`atlas`]).
+    pub layers: AtlasLayers,
     pub look: Option<SkyLook>,
 }
 
@@ -140,7 +147,8 @@ impl DataSkyState {
             let el = self.band_top * k as f32 / (BAND_SAMPLES - 1) as f32;
             *a = piecewise(&i.band, el).clamp(0.0, 1.0);
         }
-        self.has_sun = i.sun.is_some();
+        self.layers = AtlasLayers::of(i);
+        self.has_sun = self.layers.sun > 0;
         self.has_halo = i.halo.is_some();
     }
 
@@ -166,12 +174,15 @@ impl DataSkyState {
             k,
             (look.sun_half_angle * HALO_SIZE).clamp(0.0, 1.2).tan(),
         ];
+        let layers = self.layers;
         u.sun_color = (srgb_to_linear(look.sun_color) * k * SUN_DISC_GAIN)
-            .extend(0.0)
+            .extend(layers.count as f32)
             .to_array();
-        u.band_color = (srgb_to_linear(look.band_color) * k).extend(0.0).to_array();
+        u.band_color = (srgb_to_linear(look.band_color) * k)
+            .extend(layers.sun as f32)
+            .to_array();
         u.halo_color = (srgb_to_linear(look.halo_color) * k * HALO_GAIN)
-            .extend(0.0)
+            .extend(layers.reflection as f32)
             .to_array();
         for (i, c) in self.rings.chunks(4).enumerate() {
             u.rings[i] = [c[0], c[1], c[2], c[3]];
@@ -180,6 +191,99 @@ impl DataSkyState {
             u.band[i] = [c[0], c[1], c[2], c[3]];
         }
         u
+    }
+}
+
+/// Where the data sky's pictures sit in the one texture the frame binds (the sky picture,
+/// the sea's reflection picture and the sun disc share a binding): layers of the
+/// picture's size stacked from the top, the picture first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AtlasLayers {
+    /// Layers in the atlas.
+    pub count: u32,
+    /// The reflection picture's layer (0 = none).
+    pub reflection: u32,
+    /// The sun texture's layer (0 = none); it fills the layer's first tile.
+    pub sun: u32,
+}
+
+impl Default for AtlasLayers {
+    fn default() -> Self {
+        Self {
+            count: 1,
+            reflection: 0,
+            sun: 0,
+        }
+    }
+}
+
+impl AtlasLayers {
+    /// The layers `images` need: the reflection only when it has the picture's size.
+    pub fn of(images: &SkyImages) -> Self {
+        let p = &images.picture;
+        let reflection = images
+            .reflection
+            .as_ref()
+            .is_some_and(|r| r.width == p.width && r.height == p.height && r.validate().is_ok());
+        let mut l = Self::default();
+        if reflection {
+            l.reflection = l.count;
+            l.count += 1;
+        }
+        if images.sun.as_ref().is_some_and(|s| s.validate().is_ok()) {
+            l.sun = l.count;
+            l.count += 1;
+        }
+        l
+    }
+}
+
+/// The atlas of [`AtlasLayers`]: the picture, then the reflection picture, then the sun
+/// texture resampled (bilinear) into the first tile of its layer (the shader samples the
+/// sun with the tiles' clamp).
+pub(crate) fn atlas(images: &SkyImages) -> TextureData {
+    let layers = AtlasLayers::of(images);
+    let p = &images.picture;
+    let (w, h) = (p.width as usize, p.height as usize);
+    let mut pixels = vec![0u8; w * h * 4 * layers.count as usize];
+    pixels[..w * h * 4].copy_from_slice(&p.pixels[..w * h * 4]);
+    if layers.reflection > 0
+        && let Some(r) = &images.reflection
+    {
+        let at = layers.reflection as usize * w * h * 4;
+        pixels[at..at + w * h * 4].copy_from_slice(&r.pixels[..w * h * 4]);
+    }
+    if layers.sun > 0
+        && let Some(sun) = &images.sun
+    {
+        let tw = (w / images.columns.max(1) as usize).max(1);
+        let th = (h / images.rows.max(1) as usize).max(1);
+        let at = layers.sun as usize * w * h * 4;
+        let (src_w, src_h) = (sun.width as usize, sun.height as usize);
+        let texel = |x: usize, y: usize, c: usize| f32::from(sun.pixels[(y * src_w + x) * 4 + c]);
+        for y in 0..th {
+            for x in 0..tw {
+                let fx = ((x as f32 + 0.5) / tw as f32 * src_w as f32 - 0.5)
+                    .clamp(0.0, (src_w - 1) as f32);
+                let fy = ((y as f32 + 0.5) / th as f32 * src_h as f32 - 0.5)
+                    .clamp(0.0, (src_h - 1) as f32);
+                let (x0, y0) = (fx as usize, fy as usize);
+                let (x1, y1) = ((x0 + 1).min(src_w - 1), (y0 + 1).min(src_h - 1));
+                let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+                for c in 0..4 {
+                    let top = texel(x0, y0, c) + (texel(x1, y0, c) - texel(x0, y0, c)) * tx;
+                    let bottom = texel(x0, y1, c) + (texel(x1, y1, c) - texel(x0, y1, c)) * tx;
+                    pixels[at + (y * w + x) * 4 + c] = (top + (bottom - top) * ty).round() as u8;
+                }
+            }
+        }
+    }
+    TextureData {
+        label: "data sky atlas".into(),
+        width: p.width,
+        height: p.height * layers.count,
+        pixels,
+        color_space: p.color_space,
     }
 }
 
@@ -255,6 +359,7 @@ mod tests {
             band: vec![(0.06, 1.0), (0.64, 0.43), (2.6, 0.0)],
             sun: None,
             halo: None,
+            reflection: None,
         }
     }
 
@@ -297,6 +402,44 @@ mod tests {
         assert_eq!(s.uniforms(1.0, 1.0).tiles[3], 1.0);
         s.set_images(None);
         assert_eq!(s.uniforms(1.0, 1.0).tiles[3], 0.0);
+    }
+
+    #[test]
+    fn atlas_stacks_picture_reflection_and_sun() {
+        let mut i = images();
+        let blank = |w, h, v: u8| TextureData {
+            label: String::new(),
+            width: w,
+            height: h,
+            pixels: vec![v; (w * h * 4) as usize],
+            color_space: ColorSpace::Srgb,
+        };
+        assert_eq!(AtlasLayers::of(&i), AtlasLayers::default());
+        assert_eq!(atlas(&i).height, 4);
+        // A reflection of another size is not used.
+        i.reflection = Some(blank(4, 4, 9));
+        assert_eq!(AtlasLayers::of(&i).reflection, 0);
+        i.reflection = Some(blank(8, 4, 9));
+        i.sun = Some(blank(2, 2, 200));
+        let l = AtlasLayers::of(&i);
+        assert_eq!((l.count, l.reflection, l.sun), (3, 1, 2));
+        let a = atlas(&i);
+        assert_eq!((a.width, a.height), (8, 12));
+        assert_eq!(a.pixels[0], 255);
+        assert_eq!(a.pixels[8 * 4 * 4], 9);
+        // The sun fills the first tile (2 × 2 of the 4 × 2 grid) of the last layer.
+        let sun = 8 * 8 * 4;
+        assert_eq!(a.pixels[sun], 200);
+        assert_eq!(a.pixels[sun + 4], 200);
+        assert_eq!(a.pixels[sun + 2 * 4], 0);
+        let mut s = DataSkyState::default();
+        s.set_images(Some(&i));
+        s.look = Some(look());
+        let u = s.uniforms(1.0, 1.0);
+        assert_eq!(
+            (u.sun_color[3], u.band_color[3], u.halo_color[3]),
+            (3.0, 2.0, 1.0)
+        );
     }
 
     #[test]

@@ -11,7 +11,7 @@
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
 
-use super::{BOAT_COMPARTMENTS, BoatSystem, CompartmentZone};
+use super::{BOAT_COMPARTMENTS, BoatSystem, CompartmentZone, OUTER_ZONES, OuterZone};
 use crate::crew::{BoatLayout, Compartment};
 use crate::data::DataError;
 
@@ -73,6 +73,12 @@ pub struct BoatEquipment {
     pub hull_present: [bool; 8],
     /// The armour rule of `Zones.cfg` `[Global Params]`.
     pub penetration: Penetration,
+    /// The zones outside the pressure hull (tower, deck casing, flak; [`OUTER_ZONES`]
+    /// order) with the set's `Zones.cfg` values ([`outer_zones`]).
+    pub outer: [OuterZone; 3],
+    /// Which of those the boat type has (*data*: its `[SUBMARINEn]` lists the location as
+    /// `Comp<k>`: the Type II and XXI list no deck casing); all when the section lists none.
+    pub outer_present: [bool; 3],
 }
 
 /// The armour rule of `Zones.cfg` `[Global Params]` (*data*: `Armor Level Factor` 4 and
@@ -233,6 +239,87 @@ pub fn compartment_zones(zones: &Ini) -> [CompartmentZone; 8] {
     })
 }
 
+/// The zones outside the pressure hull ([`OUTER_ZONES`] by name) with the `HitPoints` and
+/// `Armor Level` of their `Zones.cfg` sections (*data*: stock 200 each, armour 15 / 1 / 1;
+/// OAE and GWX the tower 330, the casing 195, the flak 160); a value the file lacks (or
+/// gives as zero or less; an `Armor Level` of -1 is none) keeps the stock one.
+pub fn outer_zones(zones: &Ini) -> [OuterZone; 3] {
+    OUTER_ZONES.map(|stock| {
+        let Some(s) = zones.section(stock.name) else {
+            return stock;
+        };
+        OuterZone {
+            hit_points: s
+                .get_f64("HitPoints")
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(stock.hit_points),
+            armour: match s.get_f64("Armor Level").filter(|v| v.is_finite()) {
+                Some(a) if a > 0.0 => Some(a),
+                Some(_) => None,
+                None => stock.armour,
+            },
+            ..stock
+        }
+    })
+}
+
+/// The `Father` of a zone (its parent zone id), if it has one.
+fn zone_father(zones: &Ini, zone: u32) -> Option<u32> {
+    let name = zones.section("Zones List")?.get(&zone.to_string())?;
+    let father = zones.section(name.trim())?.get_i64("Father")?;
+    u32::try_from(father).ok()
+}
+
+/// The zones outside the pressure hull of a boat with `items`: [`outer_zones`], except
+/// where every item of a place (whose parent is not a pressure-hull compartment) has one
+/// other parent zone (`Father`, *data*): the Type
+/// XXI's flak guns are children of `FlakXXI` (116; 200 hit points, no armour, all three
+/// sets), not of `Flak` (44).
+fn outer_zones_of(zones: &Ini, items: &[EquipmentDef]) -> [OuterZone; 3] {
+    let mut outer = outer_zones(zones);
+    for z in &mut outer {
+        let parents: Vec<u32> = items
+            .iter()
+            .filter(|i| i.location == z.location)
+            .filter_map(|i| zone_father(zones, i.zone?))
+            // A pressure-hull compartment is no parent of gear outside it: the XXI's
+            // `FlakGun2` slot maps to `FuelTanksII` (123), a child of the control room
+            // (a data slip like the stock flak's zone 65 without a section).
+            .filter(|&p| !BOAT_COMPARTMENTS.iter().any(|c| u32::from(c.zone) == p))
+            .collect();
+        let Some(&p) = parents.first() else {
+            continue;
+        };
+        if p == u32::from(z.zone) || parents.iter().any(|&q| q != p) {
+            continue;
+        }
+        if let (Ok(id), Some((hp, _, armour))) = (u16::try_from(p), zone_values(zones, p)) {
+            z.zone = id;
+            z.hit_points = hp;
+            z.armour = armour.filter(|a| *a > 0.0);
+        }
+    }
+    outer
+}
+
+/// Where the zones outside the pressure hull lie along a boat's hull, metres forward of
+/// midships (`[aft, fore]`, [`OUTER_ZONES`] order), from the boxes of their zone ids
+/// (`outer`, the boat's) in her class's `.zon` (*data*; `model` = the class's `.dat`
+/// path); `None` without a box
+/// (read 2026-12-15: in all three sets only the VII and IX carry a `DeckGun` box, over the
+/// forward deck; no class but GWX's XXI has a `TowerWatch` box and none a `Flak` box).
+pub fn outer_spans(vfs: &Vfs, model: &str, outer: &[OuterZone; 3]) -> [Option<[f64; 2]>; 3] {
+    let boxes = crate::fire::data::placed_boxes(vfs, model);
+    std::array::from_fn(|k| {
+        let zone = i32::from(outer[k].zone);
+        boxes
+            .iter()
+            .filter(|b| b.zone == zone)
+            .map(|b| [-b.hi.z.max(b.lo.z), -b.lo.z.min(b.hi.z)])
+            .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+    })
+}
+
 /// Where a boat's compartments lie along her hull, metres forward of midships
 /// (`[aft, fore]`, [`BOAT_COMPARTMENTS`] order; `None` for one she lacks), from the
 /// compartment boxes of her class's `.zon` (*data*: the zones-controller boxes whose type is a
@@ -300,6 +387,32 @@ pub fn system_of(name: &str) -> Option<BoatSystem> {
     )
 }
 
+/// The boat-fit slot (`crate::fit`) whose fitted set a data equipment slot is: the
+/// hydrophone and its receivers (`Hydrophones_Receivers`, the same set), the sonar, radar,
+/// radar warning receiver, decoy launcher and snorkel (*data*: the damage cfgs draw these
+/// sensors per set, `[SUBS<slot>]` `Nb` variants named by the set's menu string,
+/// `notes/content/rules/damage-page.md`). `None` for every other item.
+pub fn fit_slot(name: &str) -> Option<crate::fit::Slot> {
+    use crate::fit::Slot;
+    if name
+        .to_ascii_lowercase()
+        .starts_with("hydrophones_receivers")
+    {
+        return Some(Slot::Hydrophone);
+    }
+    Slot::from_key(name).filter(|s| {
+        matches!(
+            s,
+            Slot::Hydrophone
+                | Slot::Sonar
+                | Slot::Radar
+                | Slot::RadarWarningReceiver
+                | Slot::DecoyLauncher
+                | Slot::Snorkel
+        )
+    })
+}
+
 /// Zone values the equipment needs: hit points, `Destructible` and `Armor Level` (none
 /// for -1) by zone id.
 fn zone_values(zones: &Ini, zone: u32) -> Option<(f64, bool, Option<f64>)> {
@@ -331,6 +444,8 @@ impl BoatEquipment {
                 compartments: compartment_zones(zones),
                 hull_present: [true; 8],
                 penetration: Penetration::from_ini(zones),
+                outer: outer_zones(zones),
+                outer_present: [true; 3],
             };
         };
         let mut location: Option<Compartment> = None;
@@ -399,12 +514,17 @@ impl BoatEquipment {
             }
         }
         let hull: Vec<usize> = listed.iter().filter_map(|&c| hull_index(c)).collect();
+        let outer = outer_zones_of(zones, &items);
         Self {
             type_index,
             items,
             compartments: compartment_zones(zones),
             hull_present: std::array::from_fn(|c| hull.is_empty() || hull.contains(&c)),
             penetration: Penetration::from_ini(zones),
+            outer,
+            outer_present: std::array::from_fn(|k| {
+                listed.is_empty() || listed.contains(&OUTER_ZONES[k].location)
+            }),
         }
     }
 
@@ -527,6 +647,8 @@ impl BoatEquipment {
             compartments: BOAT_COMPARTMENTS,
             hull_present: [true; 8],
             penetration: Penetration::default(),
+            outer: OUTER_ZONES,
+            outer_present: [true; 3],
             items: TABLE
                 .iter()
                 // The active sonar slot is mapped by a zone line but listed in no
@@ -592,6 +714,32 @@ pub fn host_index(c: Compartment) -> Option<usize> {
         Compartment::Bridge | Compartment::Flak => Some(4),
         Compartment::DeckGun => Some(6),
         _ => None,
+    })
+}
+
+/// The zone outside the pressure hull of a location ([`OUTER_ZONES`] order: 0 the tower
+/// (bridge), 1 the deck casing (deck gun), 2 the flak); `None` for the others.
+pub fn outer_index(c: Compartment) -> Option<usize> {
+    OUTER_ZONES.iter().position(|z| z.location == c)
+}
+
+/// Number of damage locations: the eight pressure-hull compartments, then the three zones
+/// outside it ([`location_index`]).
+pub const LOCATIONS: usize = 11;
+
+/// The damage location index of a crew compartment: the boat compartment (0..7, stern
+/// first, [`hull_index`]) or 8 + its outer zone ([`outer_index`]: 8 tower, 9 deck casing,
+/// 10 flak). The numbering of `CompartmentDamaged` and `CompartmentRepaired`.
+pub fn location_index(c: Compartment) -> Option<usize> {
+    hull_index(c).or_else(|| outer_index(c).map(|k| BOAT_COMPARTMENTS.len() + k))
+}
+
+/// The crew compartment of a damage location index ([`location_index`]).
+pub fn location_of_index(index: usize) -> Option<Compartment> {
+    location_of_hull(index).or_else(|| {
+        OUTER_ZONES
+            .get(index.checked_sub(BOAT_COMPARTMENTS.len())?)
+            .map(|z| z.location)
     })
 }
 
@@ -693,9 +841,68 @@ mod tests {
     }
 
     #[test]
+    fn sensors_name_their_fit_slot() {
+        use crate::fit::Slot;
+        assert_eq!(fit_slot("Hydrophone"), Some(Slot::Hydrophone));
+        assert_eq!(fit_slot("Hydrophones_Receivers"), Some(Slot::Hydrophone));
+        assert_eq!(fit_slot("Sonar"), Some(Slot::Sonar));
+        assert_eq!(fit_slot("Radar"), Some(Slot::Radar));
+        assert_eq!(fit_slot("Decoy_Launcher"), Some(Slot::DecoyLauncher));
+        assert_eq!(fit_slot("MainPump"), None);
+        assert_eq!(fit_slot("Batteries"), None);
+    }
+
+    #[test]
     fn hull_indices_round_trip() {
         for k in 0..8 {
             assert_eq!(hull_index(location_of_hull(k).unwrap()), Some(k));
         }
+        for k in 0..LOCATIONS {
+            assert_eq!(location_index(location_of_index(k).unwrap()), Some(k));
+        }
+        assert_eq!(location_of_index(8), Some(Compartment::Bridge));
+        assert_eq!(location_of_index(9), Some(Compartment::DeckGun));
+        assert_eq!(location_of_index(10), Some(Compartment::Flak));
+        assert_eq!(location_of_index(11), None);
+        assert_eq!(location_index(Compartment::DamageControl), None);
+    }
+
+    #[test]
+    fn outer_zones_take_the_sets_values_and_the_listed_locations() {
+        let zones = Ini::parse_str(
+            "[TowerWatch]\nHitPoints=330\nArmor Level=15\n[DeckGun]\nHitPoints=195\n\
+             Armor Level=-1\n[Flak]\nHitPoints=0\n",
+            Comments::Inline,
+        );
+        let z = outer_zones(&zones);
+        assert_eq!((z[0].hit_points, z[0].armour), (330.0, Some(15.0)));
+        assert_eq!((z[1].hit_points, z[1].armour), (195.0, None));
+        // A bad value keeps the stock one.
+        assert_eq!((z[2].hit_points, z[2].armour), (200.0, Some(1.0)));
+        // The section's `Comp<k>` list: a boat without the deck casing (`Comp=9`).
+        let basic = Ini::parse_str(
+            "[SUBMARINE0]\nComp0=0\nNb0=0\nComp1=10\nNb1=0\nComp2=5\nNb2=0\n",
+            Comments::Inline,
+        );
+        let eq = BoatEquipment::from_ini(&basic, &zones, 0);
+        assert_eq!(eq.outer_present, [true, false, true]);
+        assert_eq!(eq.outer[0].hit_points, 330.0);
+        // Flak guns that are children of another zone (the XXI's `FlakXXI`) take it.
+        let zones = Ini::parse_str(
+            "[Zones List]\n44=Flak\n116=FlakXXI\n120=FlakGunXXI\n[Flak]\nHitPoints=160\n\
+             [FlakXXI]\nHitPoints=200\nArmor Level=-1\n[FlakGunXXI]\nHitPoints=30\nFather=116\n",
+            Comments::Inline,
+        );
+        let basic = Ini::parse_str(
+            "[SUBMARINE3]\nComp0=10\nNb0=1\nSubs00=FlakGun1\nFlakGun1=26\n120=26\n",
+            Comments::Inline,
+        );
+        let eq = BoatEquipment::from_ini(&basic, &zones, 3);
+        assert_eq!(eq.items[0].zone, Some(120));
+        let flak = eq.outer[2];
+        assert_eq!(
+            (flak.zone, flak.hit_points, flak.armour),
+            (116, 200.0, None)
+        );
     }
 }

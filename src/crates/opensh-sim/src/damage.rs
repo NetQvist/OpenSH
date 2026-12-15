@@ -154,6 +154,53 @@ pub const BOAT_COMPARTMENTS: [CompartmentZone; 8] = [
     },
 ];
 
+/// A zone of a boat outside the pressure hull: the tower, the deck casing or the flak
+/// (`Zones.cfg` `TowerWatch` 31, `DeckGun` 43, `Flak` 44). It holds no water
+/// (`Flotability` 0 and `Destructible=No` in all three sets): its damage is the structure
+/// the original reports as "Watch Tower damaged" / "Forward Deck damaged", repaired by the
+/// men posted there. Each boat reads its set's values ([`equipment::outer_zones`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OuterZone {
+    /// Zone name in `Zones.cfg`.
+    pub name: &'static str,
+    /// Zone id (`[Zones List]` index).
+    pub zone: u16,
+    /// The crew location it is (the bridge, the deck gun, the flak).
+    pub location: crate::crew::Compartment,
+    /// `HitPoints`.
+    pub hit_points: f64,
+    /// `Armor Level` (`None`: -1, none): a round's penetration is held against it
+    /// ([`equipment::Penetration::share`]).
+    pub armour: Option<f64>,
+}
+
+/// The zones outside the pressure hull with the stock `Zones.cfg` values (*data*: 200 hit
+/// points each; armour 15 the tower, 1 the casing and the flak;
+/// `notes/content/rules/damage-zones.md`), for boats whose data is not loaded.
+pub const OUTER_ZONES: [OuterZone; 3] = [
+    OuterZone {
+        name: "TowerWatch",
+        zone: 31,
+        location: crate::crew::Compartment::Bridge,
+        hit_points: 200.0,
+        armour: Some(15.0),
+    },
+    OuterZone {
+        name: "DeckGun",
+        zone: 43,
+        location: crate::crew::Compartment::DeckGun,
+        hit_points: 200.0,
+        armour: Some(1.0),
+    },
+    OuterZone {
+        name: "Flak",
+        zone: 44,
+        location: crate::crew::Compartment::Flak,
+        hit_points: 200.0,
+        armour: Some(1.0),
+    },
+];
+
 /// The boat systems other modules read: each the aggregate of its equipment items
 /// ([`equipment::system_of`]; health = the mean of its items' working health).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -422,6 +469,14 @@ struct Row {
     /// compartment (the Type II's and XXI's stern torpedo room). Equal lengths until the
     /// class's `.zon` is read ([`DamageState::set_compartment_spans`]); empty for ships.
     spans: Vec<Option<[f64; 2]>>,
+    /// The zones outside the pressure hull ([`OUTER_ZONES`] order; `None`: the boat has no
+    /// such place, as the Type II's and XXI's deck casing; all `None` for ships).
+    outer: [Option<OuterZone>; 3],
+    /// Damage of each outer zone (charge units, at most its hit points × [`ZONE_HP_SCALE`]).
+    outer_damage: [f64; 3],
+    /// Where each outer zone lies along the hull (metres forward of midships), from its
+    /// `.zon` box ([`equipment::outer_spans`]); `None` without a box.
+    outer_spans: [Option<[f64; 2]>; 3],
 }
 
 impl Row {
@@ -457,6 +512,11 @@ impl Row {
             depths,
             flood: hull.and_then(|h| h.ship).map(|m| ship::Flood::new(&m)),
             spans,
+            outer: if submarine {
+                OUTER_ZONES.map(Some)
+            } else {
+                [None; 3]
+            },
             ..Self::default()
         };
         if submarine {
@@ -541,6 +601,58 @@ impl Row {
         self.zones
             .get(c)
             .unwrap_or(&BOAT_COMPARTMENTS[c.min(BOAT_COMPARTMENTS.len() - 1)])
+    }
+
+    /// Damage share 0..1 of outer zone `k` (0 for one the boat lacks).
+    pub(crate) fn outer_share(&self, k: usize) -> f64 {
+        match self.outer.get(k).copied().flatten() {
+            Some(z) if z.hit_points > 0.0 => {
+                (self.outer_damage[k] / (z.hit_points * ZONE_HP_SCALE)).clamp(0.0, 1.0)
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// The pressure-hull compartment under outer zone `k`, which shares its blasts: the one
+    /// under the middle of its `.zon` box, else the one under its location
+    /// ([`equipment::host_index`]: the tower and the flak over the control room, the casing
+    /// over the forward quarters), the nearest the boat has.
+    pub(crate) fn outer_host(&self, k: usize) -> Option<usize> {
+        let z = self.outer.get(k).copied().flatten()?;
+        match self.outer_spans[k] {
+            Some([lo, hi]) => self.compartment_at(0.5 * (lo + hi)),
+            None => equipment::host_index(z.location).map(|c| self.nearest_present(c)),
+        }
+    }
+
+    /// Adds `amount` (charge units) to outer zone `k`'s damage, at most its hit points (the
+    /// zones are not `Destructible`: a wrecked tower stays a location, *data*);
+    /// `CompartmentDamaged` with its location index (8 + `k`) when it was whole.
+    pub(crate) fn damage_outer(
+        &mut self,
+        unit: UnitId,
+        k: usize,
+        amount: f64,
+        tick: Tick,
+        events: &mut Vec<SimEvent>,
+    ) {
+        let Some(z) = self.outer.get(k).copied().flatten() else {
+            return;
+        };
+        if amount <= 0.0 {
+            return;
+        }
+        let was = self.outer_damage[k];
+        self.outer_damage[k] = (was + amount).min(z.hit_points * ZONE_HP_SCALE);
+        if was <= 0.0 && self.outer_damage[k] > 0.0 {
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::CompartmentDamaged {
+                    unit,
+                    compartment: (BOAT_COMPARTMENTS.len() + k) as u8,
+                },
+            });
+        }
     }
 
     /// Damage `charge` (charge units, already added to `zone_damage`) to compartment `c`

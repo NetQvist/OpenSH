@@ -163,10 +163,12 @@
     or a boil down to 200 m (6 m → 1.2 m), both after 0.4 s + d / 12 m/s (the gas rising);
     nothing on the sea below 200 m (all *guesses* in the spirit of period films; test
     `a_depth_charge_bursts_at_its_depth_and_the_sea_answers_later`). The column does not rise
-    at the surface the moment the charge goes off (that would make charges look as if they burst on the surface). The data's own effect
-    links of the charge (`splash`, `bubbles`, `water_explosion`, `under_explosion`,
-    `above_explosion`, `notes/formats/sim/README.md`) are not read yet: no particle-generator
-    reader;
+    at the surface the moment the charge goes off (that would make charges look as if they burst on the surface). That is OpenSH's
+    own look, kept where the data has no effects: with them (`EffectsTracker::set_charge_effects`,
+    `opensh_app::charge_bursts`) the charge shows its record's `under_explosion` at its depth at
+    once and its `water_explosion` on the sea when the shock arrives (full size down to 40 m,
+    0.4 of it at 90 m, none deeper), and a launched charge its `splash` and `bubbles`
+    (`rendering/effects/particles.md`, "Effects from the data");
   - bombs: `StoreHit` → an explosion burst (strength 0.25, *guess*);
   - smoke: funnel smoke for ships under way (density from speed, full at 7.7 m/s; from the
     model's funnel outlets, else 0.7 of the height at the centre). Ship fires are the
@@ -216,7 +218,10 @@
   or flak burst; `ShellHit` → hit flash; `AircraftDestroyed` → the aircraft trails smoke
   (also any aircraft below 60 % health); `AircraftCrashed` → crash splash. Each is kept for
   its renderer life constant (`FLASH_LIFE`, `SPLASH_LIFE`, `FLAK_LIFE`, `HIT_LIFE`,
-  `CRASH_LIFE`); store sizes are *guesses* (bomb 1.4 × 0.3 m, depth charge 1.3 × 0.45 m).
+  `CRASH_LIFE`), a burst with a data effect for that effect's duration
+  (`CombatTracker::set_data_effects`: the guns' fire by bore on the flashes, the shells'
+  `splash` and `explosion` by bore on splashes and hits; `effects::use_data_effects` hands the
+  set read at load to both trackers); store sizes are *guesses* (bomb 1.4 × 0.3 m, depth charge 1.3 × 0.45 m).
   The headless log prints "combat: N flashes, N shells, …".
 - **Star shells and hedgehogs** (`combat.rs`, through the same combat frame): each burning
   star shell (`CombatView::flares` from `asw.flares()`) is a muzzle flash kept at its first

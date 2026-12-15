@@ -2,6 +2,7 @@
 //! (`documentation/campaign/README.md`).
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use opensh_core::coords::WorldPos;
 use opensh_vfs::{Vfs, VfsError};
@@ -105,6 +106,49 @@ pub struct Campaign {
     ordnance: Vec<OrdnanceField>,
     roster: Roster,
     report: CampaignReport,
+    /// The placements of the last campaign times asked ([`Campaign::spawns_in`]).
+    memo: PlacementMemo,
+}
+
+/// Campaign times whose placements [`PlacementMemo`] keeps: a streaming update asks
+/// several areas at its time (the streaming bubble, the ports, the reports, an order's
+/// group) and its read-ahead the next update's time, which the next update asks again.
+const MEMO_TIMES: usize = 2;
+
+/// The groups' placements ([`random_instances`], [`scripted_placement`]) at the last
+/// [`MEMO_TIMES`] campaign times asked, per entry, made when an area first touches the
+/// entry. A placement dead-reckons the group along its route from its start, which for a
+/// patrol route with chance loops walks every leg since the campaign put it to sea
+/// (hundreds of legs a group, months into a war): a streaming update asked for the same
+/// placements four or five times. Placements are pure functions of the entry, the time and
+/// the seed, so a kept one is the one made again.
+#[derive(Default)]
+struct PlacementMemo {
+    slots: Mutex<Vec<MemoSlot>>,
+}
+
+/// The placements made at one campaign time and seed.
+struct MemoSlot {
+    t: CampaignTime,
+    seed: u64,
+    /// Per random entry: its instances (`None`: not made yet).
+    random: Vec<Option<Vec<Placed>>>,
+    /// Per scripted and per land entry: its placement (`None`: not made yet).
+    scripted: Vec<Option<Option<Placed>>>,
+    land: Vec<Option<Option<Placed>>>,
+}
+
+impl Clone for PlacementMemo {
+    /// A copy starts with nothing kept.
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for PlacementMemo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PlacementMemo")
+    }
 }
 
 /// A random-group instance or active scripted group before its units are made.
@@ -196,6 +240,7 @@ impl Campaign {
                 ..CampaignReport::default()
             },
             roster,
+            memo: PlacementMemo::default(),
         };
         for (layer, file) in layers {
             c.report.layers.push(layer.suffix());
@@ -270,26 +315,55 @@ impl Campaign {
     /// seed, whatever the area.
     pub fn spawns_in(&self, t: CampaignTime, area: &Area, seed: u64) -> Vec<SpawnGroup> {
         let mut out = Vec::new();
+        let mut slots = self
+            .memo
+            .slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let slot = match slots.iter().position(|s| s.t == t && s.seed == seed) {
+            Some(k) => k,
+            None => {
+                if slots.len() >= MEMO_TIMES {
+                    slots.remove(0);
+                }
+                slots.push(MemoSlot {
+                    t,
+                    seed,
+                    random: vec![None; self.random.len()],
+                    scripted: vec![None; self.scripted.len()],
+                    land: vec![None; self.land.len()],
+                });
+                slots.len() - 1
+            }
+        };
+        let slot = &mut slots[slot];
         for (i, e) in self.random.iter().enumerate() {
             if !area.touches(&e.bounds) {
                 continue;
             }
-            for placed in random_instances(e, i as u32, t, seed) {
+            let instances =
+                slot.random[i].get_or_insert_with(|| random_instances(e, i as u32, t, seed));
+            for placed in instances.iter() {
                 if area.contains(placed.motion.east, placed.motion.north)
-                    && let Some(g) = self.compose_random(&e.group, &placed, t, seed)
+                    && let Some(g) = self.compose_random(&e.group, placed, t, seed)
                 {
                     out.push(g);
                 }
             }
         }
-        for (layer, list) in [(Layer::Scripted, &self.scripted), (Layer::Land, &self.land)] {
+        for (layer, list, kept) in [
+            (Layer::Scripted, &self.scripted, &mut slot.scripted),
+            (Layer::Land, &self.land, &mut slot.land),
+        ] {
             for (i, e) in list.iter().enumerate() {
                 if !area.touches(&e.bounds) {
                     continue;
                 }
-                if let Some(placed) = scripted_placement(e, layer, i as u32, t, seed)
+                let placed =
+                    kept[i].get_or_insert_with(|| scripted_placement(e, layer, i as u32, t, seed));
+                if let Some(placed) = placed.as_ref()
                     && area.contains(placed.motion.east, placed.motion.north)
-                    && let Some(g) = self.compose_scripted(&e.group, &placed, t)
+                    && let Some(g) = self.compose_scripted(&e.group, placed, t)
                 {
                     out.push(g);
                 }

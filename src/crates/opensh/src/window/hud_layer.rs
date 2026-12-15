@@ -288,8 +288,9 @@ impl Game {
         used
     }
 
-    /// A new contact: open the contact dialog (time compression to ×1) or give the kind's
-    /// default answer; or close the dialog whose contact was lost.
+    /// A new contact: open the contact dialog (time compression to ×1; ticked when the
+    /// kind has a saved answer) and give the kind's saved answer; or close the dialog whose
+    /// contact was lost.
     pub(super) fn spotting_reaction(&mut self, r: crate::spotting::Reaction) {
         use crate::spotting::Reaction;
         match r {
@@ -300,12 +301,13 @@ impl Game {
                 }
                 self.hud.dirty = true;
             }
-            Reaction::Ask { kind, .. } => {
+            Reaction::Ask { kind, ticked, .. } => {
                 let Some(h) = self.hud.ghud.as_mut().filter(|h| h.hud.spotting_bound()) else {
                     self.spotting.dismiss();
                     return;
                 };
                 h.hud.show_spotting(&h.ui, kind);
+                h.hud.set_spotting_ticked(&h.ui, ticked);
                 self.input.dragging = false;
                 // ×1, or the data set's dialog rule and the player's minimum.
                 let now = self.link.latest().map_or(0.0, |s| s.tick.seconds());

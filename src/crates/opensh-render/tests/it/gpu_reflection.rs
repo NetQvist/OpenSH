@@ -176,6 +176,7 @@ fn gpu_reflection_mirrors_a_hull_below_the_horizon() {
         width: 160,
         height: 90,
         world: None,
+        blur: 0.0,
     }))
     .unwrap();
     render(&mut r, Reflections::High);

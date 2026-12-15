@@ -249,6 +249,7 @@ impl WaterTables {
             haze: set.fog,
             ambient: set.ambient_light,
             sun: set.sun_light,
+            clouds: set.clouds,
             wake: set.wake_above,
             wake_under: set.wake_under,
             ..WaterLook::default()

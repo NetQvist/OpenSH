@@ -290,6 +290,16 @@ pub(crate) fn seabed_hit(
         return;
     };
     let tick = state.tick;
+    // The player's boat with "Realistic vulnerability" takes more ([`vulnerability`]).
+    let severity = vulnerability(state, unit);
+    let blow = SeabedBlow {
+        structure: blow.structure * severity,
+        external: blow.external * severity,
+        leak: blow.leak * severity,
+        breach: blow.breach * severity,
+        ..*blow
+    };
+    let blow = &blow;
     let row = &mut state.damage.rows[i];
     let c = row.nearest_present(blow.compartment.min(hull.compartments.saturating_sub(1)));
     if c >= row.zone_damage.len() {
@@ -411,6 +421,15 @@ fn report_systems(
     }
 }
 
+/// The structure a struck zone of a boat loads ([`hull_collision_hit`]).
+#[derive(Debug, Clone, Copy)]
+enum Structure {
+    /// A pressure-hull compartment (stern first).
+    Compartment(usize),
+    /// A zone outside it ([`OUTER_ZONES`] order: tower, casing, flak).
+    Outer(usize),
+}
+
 /// A zone of a hull that a collision struck (`collision`): its `Zones.cfg` id (`None`: a
 /// box of no zone) and the centre of its box (mission frame).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -428,10 +447,11 @@ pub struct StruckZone {
 /// - a ship's keel zones (`keel`) load the keel with their shares (a ram can break her
 ///   back); every struck zone's share reaches the burn zones there (`fire::hit`: a ram can
 ///   start a fire);
-/// - a boat's compartment zones (`Zones.cfg` id of a compartment) take their shares on the
-///   compartment's structure, the equipment zones (an item's zone id: periscopes, planes,
-///   screws, tubes...) on the items and on the compartment hosting them, any other box on
-///   the compartment under it.
+/// - a boat's compartment zones (`Zones.cfg` id of a compartment) and the zones outside
+///   the pressure hull (tower, casing, flak) take their shares on their structure, the
+///   equipment zones (an item's zone id: periscopes, planes, screws, tubes...) on the items
+///   and on the zone hosting them (the tower's gear on the tower), any other box on the
+///   compartment under it.
 ///
 /// Without struck zones (a hull without boxes) it is [`collision_hit`].
 pub(crate) fn hull_collision_hit(
@@ -489,37 +509,53 @@ pub(crate) fn hull_collision_hit(
         };
         apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);
         let tick = state.tick;
-        // Compartment of each struck zone that is not an item's.
-        let targets: Vec<(Option<usize>, Option<u32>)> = zones
+        // The player's boat with "Realistic vulnerability" takes more ([`vulnerability`]).
+        let share = share * vulnerability(state, unit);
+        // The structure each struck zone loads (a compartment, or a zone outside the
+        // pressure hull: tower, casing, flak) and the item zone struck.
+        let targets: Vec<(Option<Structure>, Option<u32>)> = zones
             .iter()
             .map(|z| {
                 let row = &state.damage.rows[i];
                 let by_id = z
                     .zone
                     .and_then(|id| row.zones.iter().position(|c| u32::from(c.zone) == id));
+                let outer = z.zone.and_then(|id| {
+                    (0..row.outer.len())
+                        .find(|&o| row.outer[o].is_some_and(|zone| u32::from(zone.zone) == id))
+                });
                 let item = z
                     .zone
                     .filter(|id| row.equipment.iter().any(|e| e.zone == Some(*id)));
-                // An item's zone lies in its parent compartment (`Father`): the
-                // compartment that hosts the item.
+                // An item's zone lies in its parent zone (`Father`): the compartment that
+                // hosts the item, or the tower, casing or flak it stands on.
                 let host = item.and_then(|id| {
-                    row.equipment
-                        .iter()
-                        .find(|e| e.zone == Some(id))
-                        .and_then(|e| equipment::host_index(e.location))
+                    let loc = row.equipment.iter().find(|e| e.zone == Some(id))?.location;
+                    match equipment::outer_index(loc).filter(|&o| row.outer[o].is_some()) {
+                        Some(o) => Some(Structure::Outer(o)),
+                        None => equipment::host_index(loc).map(Structure::Compartment),
+                    }
                 });
-                match (by_id, item) {
-                    (Some(c), _) => (Some(c), None),
-                    (None, Some(id)) => (host, Some(id)),
-                    (None, None) => (boat_compartment(state, unit, z.centre), None),
+                match (by_id, outer, item) {
+                    (Some(c), ..) => (Some(Structure::Compartment(c)), None),
+                    (None, Some(o), _) => (Some(Structure::Outer(o)), None),
+                    (None, None, Some(id)) => (host, Some(id)),
+                    (None, None, None) => (
+                        boat_compartment(state, unit, z.centre).map(Structure::Compartment),
+                        None,
+                    ),
                 }
             })
             .collect();
         let row = &mut state.damage.rows[i];
         let mut systems: Vec<BoatSystem> = Vec::new();
         for (c, item) in targets {
-            if let Some(c) = c.filter(|&c| c < row.zone_damage.len()) {
-                damage_compartment(row, unit, c, share, tick, events);
+            match c {
+                Some(Structure::Compartment(c)) if c < row.zone_damage.len() => {
+                    damage_compartment(row, unit, c, share, tick, events);
+                }
+                Some(Structure::Outer(o)) => row.damage_outer(unit, o, share, tick, events),
+                _ => {}
             }
             if let Some(id) = item {
                 for k in 0..row.equipment.len() {

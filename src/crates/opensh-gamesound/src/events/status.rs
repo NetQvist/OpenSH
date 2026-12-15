@@ -52,6 +52,22 @@ pub fn status_reports(p: &PlayerView, ask: StatusReport) -> Vec<Report> {
                     v.push(Report::CompartmentDamaged(i));
                 }
             }
+            // The zones outside the pressure hull (tower, deck casing, flak) by their
+            // structure, with their location index.
+            if let Some(d) = p.damage.as_ref() {
+                for l in &d.locations {
+                    let Some(i) =
+                        opensh_sim::damage::equipment::outer_index(l.location).and_then(|o| {
+                            u8::try_from(opensh_sim::damage::BOAT_COMPARTMENTS.len() + o).ok()
+                        })
+                    else {
+                        continue;
+                    };
+                    if l.structure >= COMPARTMENT_REPORTED {
+                        v.push(Report::CompartmentDamaged(i));
+                    }
+                }
+            }
             let worst = p
                 .compartments
                 .iter()
@@ -252,5 +268,24 @@ mod tests {
                 },
             ]
         );
+        // The deck casing's own structure is reported by its location index.
+        let casing = opensh_sim::damage::repair::LocationView {
+            location: opensh_sim::crew::Compartment::DeckGun,
+            hull_index: None,
+            damage: 0.2,
+            structure: 0.2,
+            level: opensh_sim::damage::DamageLevel::of(0.2),
+            flooding: 0.0,
+            flood_level: opensh_sim::damage::FloodLevel::None,
+            leaking: false,
+            destroyed: false,
+            accessible: true,
+            repair_time: None,
+            estimate: None,
+            flood_time: None,
+            team: false,
+        };
+        p.damage.as_mut().unwrap().locations = vec![casing];
+        assert!(status_reports(&p, StatusReport::Damage).contains(&Report::CompartmentDamaged(9)));
     }
 }

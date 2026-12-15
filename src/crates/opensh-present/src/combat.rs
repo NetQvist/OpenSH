@@ -400,6 +400,9 @@ pub struct CombatTracker {
     /// Ends and bores of the rounds of the last view (sizes of their splashes).
     ends: Vec<(DVec3, f32)>,
     count: u32,
+    /// The guns' and shells' effects from the data and each registered effect's duration
+    /// ([`CombatTracker::set_data_effects`]; `None`: OpenSH's own flashes and bursts).
+    data: Option<(opensh_app::data_effects::WeaponEffects, Vec<f32>)>,
 }
 
 /// Everything [`CombatTracker::build`] needs of a frame.
@@ -520,6 +523,38 @@ fn life(kind: BurstKind) -> f64 {
 }
 
 impl CombatTracker {
+    /// Takes the weapons' effects of the data (`opensh_app::data_effects`, registered with
+    /// the renderer) and the registered effects' durations (s, by id): the guns' flashes
+    /// show their fire effect, the shells' splashes and hits their `splash` and
+    /// `explosion` (the shell nearest the round's bore); flak keeps OpenSH's burst.
+    pub fn set_data_effects(
+        &mut self,
+        roles: opensh_app::data_effects::WeaponEffects,
+        durations: Vec<f32>,
+    ) {
+        self.data = Some((roles, durations));
+    }
+
+    /// The data effect of a burst of `kind` and `size` (m), if any.
+    fn burst_effect(&self, kind: BurstKind, size: f32) -> Option<opensh_render::DataEffectId> {
+        let (roles, _) = self.data.as_ref()?;
+        let shell = roles.shell(size)?;
+        match kind {
+            BurstKind::Splash => shell.splash,
+            BurstKind::Hit => shell.explosion,
+            BurstKind::Flak => None,
+        }
+    }
+
+    /// How long a burst lasts: its data effect's duration, else its kind's life.
+    fn burst_life(&self, kind: BurstKind, size: f32) -> f64 {
+        self.burst_effect(kind, size)
+            .and_then(|id| self.data.as_ref()?.1.get(usize::from(id.0)).copied())
+            .map_or(life(kind), f64::from)
+    }
+}
+
+impl CombatTracker {
     fn seed(&mut self) -> u32 {
         self.count = self.count.wrapping_add(1);
         self.count.wrapping_mul(0x9E37_79B9)
@@ -540,7 +575,16 @@ impl CombatTracker {
         });
         self.flashes
             .retain(|f| now - f.fired <= f64::from(FLASH_LIFE));
-        self.bursts.retain(|b| now - b.time <= life(b.kind));
+        let lives: Vec<f64> = self
+            .bursts
+            .iter()
+            .map(|b| self.burst_life(b.kind, b.size))
+            .collect();
+        let mut k = 0;
+        self.bursts.retain(|b| {
+            k += 1;
+            now - b.time <= lives[k - 1]
+        });
         self.crashes
             .retain(|c| now - c.time <= f64::from(CRASH_LIFE));
     }
@@ -761,6 +805,10 @@ impl CombatTracker {
                 fired: f.fired,
                 calibre: f.calibre,
                 seed: f.seed,
+                effect: self
+                    .data
+                    .as_ref()
+                    .and_then(|(roles, _)| roles.gun_fire(f.calibre)),
             })
             .collect();
         // Star shells: a small dot rising, then a soft white glow slowly sinking (no smoke).
@@ -799,12 +847,17 @@ impl CombatTracker {
                 calibre: s.calibre,
                 tracer: s.tracer,
                 seed: (mix(s.shooter.key(), s.fired.to_bits()) & 0xFFFF_FFFF) as u32,
+                trace: self
+                    .data
+                    .as_ref()
+                    .and_then(|(roles, _)| roles.shell(s.calibre))
+                    .and_then(|e| e.trace),
             })
             .collect();
         out.bursts = self
             .bursts
             .iter()
-            .filter(|b| b.time <= now && now - b.time <= life(b.kind))
+            .filter(|b| b.time <= now && now - b.time <= self.burst_life(b.kind, b.size))
             .map(|b| {
                 let mut p = b.position;
                 if b.on_surface {
@@ -816,6 +869,7 @@ impl CombatTracker {
                     time: b.time,
                     size: b.size,
                     seed: b.seed,
+                    effect: self.burst_effect(b.kind, b.size),
                 }
             })
             .collect();

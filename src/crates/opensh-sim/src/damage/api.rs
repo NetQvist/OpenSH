@@ -41,6 +41,7 @@ impl DamageState {
             .chain(row.breach.iter_mut())
             .chain(row.zone_damage.iter_mut())
             .chain(row.item_damage.iter_mut())
+            .chain(row.outer_damage.iter_mut())
         {
             *v *= keep;
         }
@@ -86,6 +87,69 @@ impl DamageState {
             row.set_equipment(equipment.items);
             row.set_zones(&equipment.compartments);
             row.penetration = equipment.penetration;
+            for k in 0..row.outer.len() {
+                row.outer[k] = equipment.outer_present[k].then_some(equipment.outer[k]);
+                if row.outer[k].is_none() {
+                    row.outer_damage[k] = 0.0;
+                }
+            }
+        }
+    }
+
+    /// Sets where a boat's zones outside the pressure hull lie along her hull
+    /// ([`equipment::outer_spans`]: their `.zon` boxes; `None` without one). Ships ignore it.
+    pub fn set_outer_spans(&mut self, id: UnitId, spans: [Option<[f64; 2]>; 3]) {
+        if let Some(row) = self.rows.get_mut(id.index())
+            && row.hull.is_some_and(|h| h.submarine)
+        {
+            row.outer_spans = spans;
+        }
+    }
+
+    /// Where a boat's zones outside the pressure hull lie along her hull, from their `.zon`
+    /// boxes (`None` without one; all `None` for ships).
+    pub fn outer_spans(&self, id: UnitId) -> [Option<[f64; 2]>; 3] {
+        self.rows
+            .get(id.index())
+            .map_or([None; 3], |r| r.outer_spans)
+    }
+
+    /// The zones outside a boat's pressure hull she has (tower, deck casing, flak, in
+    /// [`OUTER_ZONES`] order; `None` for one she lacks; all `None` for ships).
+    pub fn outer_zones(&self, id: UnitId) -> [Option<OuterZone>; 3] {
+        self.rows.get(id.index()).map_or([None; 3], |r| r.outer)
+    }
+
+    /// Structure damage share 0..1 of a boat location: a pressure-hull compartment's or an
+    /// outer zone's (tower, deck casing, flak); 0 for anything else.
+    pub fn location_damage(&self, id: UnitId, at: crate::crew::Compartment) -> f64 {
+        let Some(row) = self.rows.get(id.index()) else {
+            return 0.0;
+        };
+        if let Some(c) = equipment::hull_index(at).filter(|&c| c < row.zone_damage.len()) {
+            let hp = row.zone(c).hit_points * ZONE_HP_SCALE;
+            return if hp > 0.0 {
+                (row.zone_damage[c] / hp).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+        }
+        equipment::outer_index(at).map_or(0.0, |k| row.outer_share(k))
+    }
+
+    /// Damages a boat location's structure to `share` 0..1 of its hit points: a
+    /// pressure-hull compartment ([`DamageState::set_compartment_damage`]) or an outer zone
+    /// the boat has (scripts and tests; no event, its equipment untouched).
+    pub fn set_location_damage(&mut self, id: UnitId, at: crate::crew::Compartment, share: f64) {
+        if let Some(c) = equipment::hull_index(at) {
+            self.set_compartment_damage(id, c, share);
+            return;
+        }
+        if let Some(row) = self.rows.get_mut(id.index())
+            && let Some(k) = equipment::outer_index(at)
+            && let Some(z) = row.outer[k]
+        {
+            row.outer_damage[k] = share.clamp(0.0, 1.0) * z.hit_points * ZONE_HP_SCALE;
         }
     }
 
@@ -417,6 +481,27 @@ impl DamageState {
     }
 }
 
+/// The factor on the damage a hit does to `unit`: [`REALISTIC_VULNERABILITY`] on the
+/// player's submarine with the realism switch `RealisticVulnerability` on, else 1. Hits of
+/// every kind (torpedoes, explosions, depth charges and mines, shells, collisions, the sea
+/// floor) take it on the hull, the compartments and the equipment; fire, flooding and the
+/// sea's pressure below the crush depth do not.
+pub fn vulnerability(state: &SimState, unit: UnitId) -> f64 {
+    let i = unit.index();
+    let boat = state.units.get(i).is_some_and(|u| u.player)
+        && state
+            .damage
+            .rows
+            .get(i)
+            .and_then(|r| r.hull)
+            .is_some_and(|h| h.submarine);
+    if boat && state.realism.realistic_vulnerability {
+        REALISTIC_VULNERABILITY
+    } else {
+        1.0
+    }
+}
+
 /// Loads a boat's equipment from the data (`Basic.cfg`, `Zones.cfg`) for its class and
 /// gives it to the boat ([`DamageState::set_equipment`]). Ships are left alone.
 pub fn load_equipment(
@@ -435,8 +520,10 @@ pub fn load_equipment(
         _ => 0.0,
     };
     let spans = equipment::compartment_spans(vfs, &model, &eq.hull_present, length);
+    let outer = equipment::outer_spans(vfs, &model, &eq.outer);
     state.damage.set_equipment(unit, eq);
     state.damage.set_compartment_spans(unit, spans);
+    state.damage.set_outer_spans(unit, outer);
     crate::fire::set_boat_compartments(state, unit, &spans);
     if let Some(armour) = equipment::HullArmour::load(vfs, &model) {
         state.damage.set_hull_armour(unit, armour);

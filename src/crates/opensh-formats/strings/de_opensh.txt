@@ -385,6 +385,7 @@
 90843=Wiederholung im Gleichschritt mit der Aufzeichnung beendet.
 90844=Wiederholung beendet, seit %s aus dem Gleichschritt.
 90845=Wiederholung beendet: Der Endzustand weicht von der Aufzeichnung ab.
+90846=Wiederholungen werden nicht aufgezeichnet: "Wiederholungen aufzeichnen" auf der Grafikseite einschalten (ab dem nächsten Spiel).
 ; F1 controls list (91000-91099): key, a tab, the action; no key: a section title
 91000=	Ruder und Maschinen
 91001=` (oder ~)	Alle Maschinen stopp

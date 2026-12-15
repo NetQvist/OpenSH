@@ -105,7 +105,8 @@ pub struct SpottingAnswer {
     pub kind: SpottedKind,
     /// The line clicked.
     pub choice: SpottingChoice,
-    /// "Set as default action" was ticked: answer this kind so from now on without asking.
+    /// "Set as default action" was ticked: give this answer for this kind at once from now
+    /// on (the box still asks; `opensh::spotting`).
     pub set_default: bool,
 }
 
@@ -172,6 +173,13 @@ impl SpottingDialog {
         self.open = Some(kind);
         if let Some(c) = self.check {
             state.set_selected(c, false);
+        }
+    }
+
+    /// Ticks or clears the open dialog's "Set as default action".
+    pub(crate) fn set_ticked(&mut self, on: bool, state: &mut UiState) {
+        if let (Some(_), Some(c)) = (self.open, self.check) {
+            state.set_selected(c, on);
         }
     }
 
@@ -326,6 +334,12 @@ mod tests {
             assert_eq!(a.len(), 1);
             assert_eq!((a[0].choice, a[0].set_default), (choice, false));
         }
+        // A kind with a saved answer opens ticked; answering keeps it ticked.
+        hud.show_spotting(&ui, SpottedKind::Warship);
+        hud.set_spotting_ticked(&ui, true);
+        assert!(hud.state().is_selected(ItemId(0x3F34_0005)));
+        assert!(click(&mut hud, &mut ui, 0x3F34_0003));
+        assert!(hud.take_spotting_answers()[0].set_default);
         // Closed without an answer.
         hud.show_spotting(&ui, SpottedKind::Aircraft);
         hud.close_spotting(&ui);

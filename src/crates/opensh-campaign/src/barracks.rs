@@ -574,12 +574,9 @@ impl Barracks {
         };
         let layout = BoatLayout::full(boat_type);
         for e in entries {
+            // Gun crews start in the bow quarters (`start_compartment`).
             let Some(place) = e.start_compartment(&layout) else {
                 continue;
-            };
-            let place = match place {
-                Compartment::DeckGun | Compartment::Flak => Compartment::BowQuarters,
-                c => c,
             };
             let g = match e.member.crew_type {
                 CrewType::Officer => Group::Officer,

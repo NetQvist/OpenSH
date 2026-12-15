@@ -2,8 +2,8 @@
 
 Review of how `opensh-sim` moves, turns, rolls, floods and sinks surface ships, against real
 1939–45 ship behaviour (`notes/history/ship-hydrodynamics.md`, plus the class notes it links),
-with a ranked list of problems and a proposed 20 Hz model. No code was
-changed. Current model: `documentation/simulation/physics.md` (Physics, Sea, Damage, AI, Escorts),
+with a ranked list of problems and a proposed 20 Hz model. Most ranked items are now in
+`simulation/physics.md`; the rest stay proposals. Current model: `documentation/simulation/physics.md` (Physics, Sea, Damage, AI, Escorts),
 code in `src/crates/opensh-sim/src/physics/`, `damage.rs`, `ai.rs`, `asw/`.
 
 Value precedence stays as `simulation/README.md` states: data, then black-box observation, then

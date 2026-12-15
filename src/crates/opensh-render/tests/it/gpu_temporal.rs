@@ -268,6 +268,7 @@ fn gpu_temporal_msaa_switches_live_with_the_secondary_view() {
         width: 64,
         height: 48,
         world: None,
+        blur: 0.0,
     };
     r.set_secondary_view(Some(view.clone())).unwrap();
     for n in r.msaa_supported() {

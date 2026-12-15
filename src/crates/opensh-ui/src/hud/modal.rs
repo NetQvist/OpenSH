@@ -59,6 +59,13 @@ impl Hud {
         self.refresh(ui);
     }
 
+    /// Ticks or clears the open contact dialog's "Set as default action" (a kind with a
+    /// saved answer opens ticked).
+    pub fn set_spotting_ticked(&mut self, ui: &Ui, on: bool) {
+        self.spotting.set_ticked(on, &mut self.state);
+        self.refresh(ui);
+    }
+
     /// The kind the open contact dialog is about (`None`: closed).
     pub fn spotting(&self) -> Option<SpottedKind> {
         self.spotting.open()

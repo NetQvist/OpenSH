@@ -33,7 +33,7 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     .and_then(|m| m.gun.calibre());
                 let d = hole_diameter(calibre, s.ammo, &s.damage);
                 let area = std::f64::consts::PI * d * d / 4.0;
-                crate::damage::shell_hit(
+                let struck = crate::damage::shell_hit(
                     state,
                     t,
                     point,
@@ -42,7 +42,7 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     area,
                     events,
                 );
-                wound_crew(state, t, point, s.effect, s.damage.penetration, k as u64);
+                wound_crew(state, t, struck, s.effect, k as u64);
                 hit_mount(state, s.shooter, t, charge, k as u64);
             }
             (ShellOutcome::Aircraft, Some(t)) if state.units[t.index()].alive => {
@@ -99,15 +99,15 @@ pub(crate) struct ShellScratch {
     landing: Vec<Shell>,
 }
 
-/// A hit on a surfaced boat may wound a man where it strikes: on the tower the bridge
-/// watch and the flak crews, on the casing the deck-gun crew, through the pressure hull
-/// (below [`crate::damage::SHELL_WATERLINE_BAND`]) the men in that compartment.
-pub(super) fn wound_crew(
+/// A hit on a surfaced boat may wound a man where it strikes (`at`, the location
+/// `damage::shell_hit` reports): on the tower the bridge watch, at the flak its crew, on
+/// the deck casing the deck-gun crew, through the pressure hull the men in that
+/// compartment; nobody where the round was held off (`None`).
+pub(crate) fn wound_crew(
     state: &mut SimState,
     t: UnitId,
-    point: DVec3,
+    at: Option<Compartment>,
     effect: f64,
-    penetration: f64,
     salt: u64,
 ) {
     if state.units[t.index()].kind != UnitKind::Submarine
@@ -115,18 +115,8 @@ pub(super) fn wound_crew(
     {
         return;
     }
-    let places: Vec<Compartment> = if point.y > BOAT_DECK {
-        vec![Compartment::Bridge, Compartment::Flak]
-    } else if point.y >= crate::damage::SHELL_WATERLINE_BAND {
-        vec![Compartment::DeckGun]
-    } else if state.damage.hull_share(t, penetration) <= 0.0 {
-        // Short of the hull's armour: nobody inside is hurt.
-        Vec::new()
-    } else {
-        crate::damage::boat_compartment(state, t, point)
-            .and_then(crate::damage::equipment::location_of_hull)
-            .into_iter()
-            .collect()
+    let Some(place) = at else {
+        return;
     };
     let tick = state.tick;
     let seed = state.seed;
@@ -137,10 +127,7 @@ pub(super) fn wound_crew(
     if unit_random(seed, tick, t, Stream::Wound.salt() + salt) >= chance {
         return;
     }
-    let men: Vec<u16> = places
-        .into_iter()
-        .flat_map(|c| crew.members_in(c))
-        .collect();
+    let men = crew.members_in(place);
     if men.is_empty() {
         return;
     }

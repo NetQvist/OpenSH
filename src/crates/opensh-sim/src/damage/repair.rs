@@ -246,8 +246,11 @@ pub struct LocationView {
     pub location: Compartment,
     /// Its boat compartment (stern first), `None` outside the pressure hull.
     pub hull_index: Option<usize>,
-    /// Structure damage share 0..1 (outside: the mean of its equipment).
+    /// Shown damage share 0..1: the larger of its structure (a compartment's, or the
+    /// tower's, casing's or flak's zone) and the mean of its equipment.
     pub damage: f64,
+    /// Its structure's damage share 0..1 (0 for a place without structure of its own).
+    pub structure: f64,
     /// Damage level.
     pub level: DamageLevel,
     /// Water share 0..1.
@@ -369,7 +372,16 @@ impl Env {
             for k in Compartment::ALL {
                 local[k.id()] = c.factor(k);
                 if c.layout.has(k) {
-                    strength[k.id()] = c.strength(k);
+                    // Only men at the place repair it (manual: "crew present at a location
+                    // repair any minor damage there"; observed: the deck casing nobody
+                    // stood on stayed damaged for minutes, `notes/observed/crew/repair.md`):
+                    // the bridge officer's share in the deck stations, which leads their
+                    // guns, repairs nothing.
+                    let present = c
+                        .members
+                        .iter()
+                        .any(|m| m.compartment == Some(k) && m.alive());
+                    strength[k.id()] = if present { c.strength(k) } else { 0.0 };
                 }
             }
             team_strength = c.strength(Compartment::DamageControl);
@@ -453,12 +465,23 @@ fn item_share(row: &Row, k: usize) -> f64 {
     (row.item_damage[k] / (row.equipment[k].hit_points * ZONE_HP_SCALE)).clamp(0.0, 1.0)
 }
 
-/// Locations of a boat row: the hull compartments the boat has and its equipment's
-/// locations.
+/// Structure damage share of a location: a hull compartment's (not destroyed) or an outer
+/// zone's (tower, casing, flak); 0 without structure of its own.
+fn place_structure(row: &Row, at: Compartment) -> f64 {
+    match equipment::hull_index(at) {
+        Some(c) if c < row.zone_damage.len() && !row.destroyed[c] => structure_share(row, c),
+        Some(_) => 0.0,
+        None => equipment::outer_index(at).map_or(0.0, |o| row.outer_share(o)),
+    }
+}
+
+/// Locations of a boat row: the hull compartments the boat has, the zones outside it she
+/// has (tower, casing, flak) and its equipment's locations.
 fn locations(row: &Row) -> Vec<Compartment> {
     let mut v: Vec<Compartment> = (0..row.zone_damage.len())
         .filter(|&c| row.present(c))
         .filter_map(equipment::location_of_hull)
+        .chain(row.outer.iter().flatten().map(|z| z.location))
         .chain(row.equipment.iter().map(|e| e.location))
         .collect();
     v.sort();
@@ -482,9 +505,7 @@ fn urgency(row: &Row, at: Compartment) -> f64 {
     {
         return 2.5e6 + row.hole_inflow(c);
     }
-    let structure = hull
-        .filter(|&c| !row.destroyed[c])
-        .map_or(0.0, |c| structure_share(row, c));
+    let structure = place_structure(row, at);
     if structure > LOCAL_LIMIT {
         return 2.0e6 + structure;
     }
@@ -676,6 +697,26 @@ pub(super) fn upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent
                 continue;
             }
         }
+        // A zone outside the pressure hull: its own structure first, as a compartment's.
+        if let Some(o) = equipment::outer_index(place).filter(|&o| row.outer_damage[o] > 0.0)
+            && let Some(z) = row.outer[o]
+        {
+            let share = row.outer_share(o);
+            let cap = z.hit_points * ZONE_HP_SCALE;
+            let step = speed * DT / env.pace(share, false);
+            row.outer_damage[o] = (row.outer_damage[o] - step * cap).max(0.0);
+            team_working |= team_helps;
+            if row.outer_damage[o] <= 0.0 {
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::CompartmentRepaired {
+                        unit: id,
+                        compartment: (super::BOAT_COMPARTMENTS.len() + o) as u8,
+                    },
+                });
+            }
+            continue;
+        }
         let worst = (0..row.equipment.len())
             .filter(|&k| {
                 row.equipment[k].location == place
@@ -791,7 +832,13 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
                     row.leak[c],
                     row.destroyed[c],
                 ),
-                None => (items_share, 0.0, 0.0, 0.0, false),
+                None => (
+                    place_structure(row, place).max(items_share),
+                    0.0,
+                    0.0,
+                    0.0,
+                    false,
+                ),
             };
             let accessible = env.accessible(row, place);
             let repair_time = if destroyed {
@@ -802,7 +849,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
                 } else {
                     Some(0.0)
                 };
-                let structure = hull_index.map_or(0.0, |c| structure_share(row, c));
+                let structure = place_structure(row, place);
                 let shares: Vec<(f64, bool)> = items
                     .iter()
                     .map(|&k| (item_share(row, k), row.item_destroyed[k]))
@@ -820,6 +867,8 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
                 location: place,
                 hull_index,
                 damage,
+                structure: hull_index
+                    .map_or_else(|| place_structure(row, place), |c| structure_share(row, c)),
                 level: DamageLevel::of(damage),
                 flooding,
                 flood_level: FloodLevel::of(flooding, inflow > 0.0),

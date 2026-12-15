@@ -71,6 +71,7 @@ fn stress_secondary_cost() {
         width: 321,
         height: 211,
         world: None,
+        blur: 0.0,
     };
     let (mut off, mut on) = (f64::MAX, f64::MAX);
     let mut cpu = (0, 0);

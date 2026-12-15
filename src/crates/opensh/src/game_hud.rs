@@ -513,10 +513,10 @@ pub fn model(c: &HudContext<'_>) -> HudModel {
             c.attack.torpedo_card,
         ));
     }
-    m.damage = p
-        .damage
-        .as_ref()
-        .map(|d| damage_model(d, boat.map(|b| boat_type(&b.class)), has_repair_team(p)));
+    m.damage = p.damage.as_ref().map(|d| {
+        let ty = boat.map(|b| boat_type(&b.class));
+        damage_model(d, ty, has_repair_team(p), p.fit.as_ref())
+    });
     m
 }
 
@@ -657,11 +657,13 @@ pub fn attack_model(
 }
 
 /// The damage page (`HudModel.damage`) from the simulation's view: per location its
-/// colour, flooding, clocks and state, the equipment not functional, the team.
+/// colour, flooding, clocks and state, the equipment not functional (a sensor with the
+/// fitted set of `fit`, the player's), the team.
 pub fn damage_model(
     d: &opensh_sim::damage::BoatDamageView,
     boat_type: Option<usize>,
     team: bool,
+    fit: Option<&opensh_sim::fit::BoatFit>,
 ) -> DamageModel {
     use opensh_sim::damage::SystemStatus;
     DamageModel {
@@ -686,7 +688,7 @@ pub fn damage_model(
                 slot: e.slot,
                 status: e.status as u8,
                 health: e.health.clamp(0.0, 1.0) as f32,
-                variant: 0,
+                fitted: opensh_sim::damage::equipment::fit_slot(&e.name).and_then(|s| fit?.get(s)),
             })
             .collect(),
         team: d.team_at.map(|c| c.id() as u8),

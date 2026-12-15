@@ -22,7 +22,10 @@ Otherwise there is no box, only the usual "Ship spotted, sir!" report. Ground un
 get it (the "GROUND UNIT SPOTTED!" string exists but is unused). One box at a time: a
 contact seen while a box is open is not asked about (it may be on a later sighting); a
 contact that slips out of sight (`ContactLost`) or sinks before the answer closes its box
-quietly, nothing happens. Each unit is asked about once. While the dialog is open no key
+quietly, nothing happens. A unit is asked about again each time the boat sights it anew
+(after it was out of sight), answered before or not (observed with the night escorts:
+"WARSHIP SPOTTED!" came back after it was answered; `notes/observed/combat/night-escorts.md`).
+While the dialog is open no key
 works and pointer input reaches only its three lines and the tick box (observed by an
 in the original stock game: modal, up for 12 minutes, the game
 running on behind it; it does not pause the game).
@@ -31,10 +34,13 @@ Answers: "Engage target!" sends the gun crew up to fight that contact (`GunComma
 `Target` = the contact, `Mode` fire at will; deck gun for ships and submarines, flak for
 aircraft); "Maintain current orders!" closes it and changes nothing; "Dive to periscope
 depth!" orders periscope depth at once. "Set as default action" is kept per kind
-(warship, merchant, submarine, aircraft): ticked, the answer is saved in the settings
-file (`[Spotting]`) and carried out automatically from then on without a box (ticking it
-with Maintain turns the pop-up off for that kind); unticked, answering clears the kind's
-saved answer (it asks again). "Reset default action" in the in-game options dialog (the
+(warship, merchant, submarine, aircraft) and does not stop the box (observed: ticking it
+did not stop it): ticked, the answer is saved in the settings file (`[Spotting]`) and given
+at once on each later sighting of that kind, and the box still opens, its tick shown ticked
+(*our reading* of what the tick does: the observation shows only that the box came back);
+the box's answer then is carried out too and saved again or, unticked, clears the kind's
+saved answer. A unit sighted while another's box is open gets the kind's saved answer
+without a box. "Reset default action" in the in-game options dialog (the
 main menu's OPTIONS while a mission runs, `GameOptions`; the layout's
 `Page Ingame Options`) wipes the saved answers of every kind at once and reaches the
 running game (`Spotting::set_defaults`). OAE's dialog rule (`Spotting::dialog_cap`,
@@ -46,7 +52,9 @@ any dialog from dropping compression below it on the navigation map. Whether
 the original's dialog also opens for sound contacts or only for sightings, and whether it
 opens while submerged, is not known (OpenSH asks whenever the rules above allow it).
 Headless stills: `--spotting <kind>[:hover|:ticked]`. Tests: `spotting.rs` (gate, one box
-at a time, lost contact, defaults set/cleared/reset, engage orders, wrecked guns),
+at a time, asked again on a new sighting, lost contact, defaults given with the box
+ticked, set/cleared/reset, engage orders, wrecked guns), `opensh-ui` `hud::spotting` (the
+box opened ticked),
 `config.rs` (`[Spotting]` round trip), `opensh-ui` `screens::frontend::tests` (reset, the full-settings button, greying) and
 `real_ui_hud_spotting_dialog` (the drawn dialog on all three sets).
 
@@ -238,7 +246,8 @@ lines move to the TDC panel and the text uses the panel's scale ("Periscope and 
 largest text scale that fits: title (id 2168) and hull integrity (589); one row per crew
 compartment in hull order (stern torpedo room to bow torpedo room, then watch tower, deck
 gun, flak, damage control) with men/slots, efficiency level and bar, fatigue bar, and for
-the hull zones the damage and the flooding state (none, leaking, light, serious,
+the hull zones the damage and the flooding state (the watch tower, deck gun and flak rows
+their zone's structure damage) (none, leaking, light, serious,
 critical; thirds of the zone's flooding, leaking below 2 %); then the systems list with
 health (DESTROYED in red) and the men aboard/ashore. Keys: Up/Down select, Enter man the
 selected compartment (`CrewCommand::Man`), Delete or `R` send its men to quarters

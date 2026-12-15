@@ -128,6 +128,17 @@ campaign no longer has it. Once entered, the game owns the units (the sim moves,
 and sinks them); `left` is based on the campaign's own dead reckoning, so the game should
 use its own distance test for groups it simulates and call `forget` for removed ones.
 
+A placement dead-reckons a group from its start, which for a route with chance loops walks
+every leg since the group put to sea (no cycle to fast-forward): months into the war,
+hundreds of legs a group. A patrol's streaming update asks for several areas at its time
+(the bubble, the ports and tankers near a surfaced boat, the reports every ten minutes, an
+order's group) and its read-ahead for the next update's time, which the next update asks
+again; so `Campaign::spawns_in` keeps the placements of the last two times asked, per
+entry, made when an area first touches it (`PlacementMemo`; a placement is a pure function
+of the entry, the time and the seed, so a kept one is the one made again). GWX off Brest,
+4.8 simulated hours: 266,000 scripted placements walked 168 million legs (5.4 s) before;
+each entry is now walked once per update.
+
 ## What the sim and game must do to use it
 1. At campaign start: `Campaign::load` once per data set (stock 0.3-0.7 s, OAE/GWX about
    1.4 s, release build), then `spawns_in(start, Area::around(player, r), seed)`.

@@ -69,10 +69,65 @@ pub struct MuzzleFlash {
     pub calibre: f32,
     /// Picks the random variation; keep it fixed for the shot.
     pub seed: u32,
+    /// The gun's fire effect from the data (`wpn_Cannon` `Fire.effect`), drawn instead of
+    /// the procedural flash and smoke when registered
+    /// ([`crate::Renderer::set_data_effects`]); turned so its forward (−Z) runs along
+    /// [`Self::direction`].
+    pub effect: Option<crate::effects::DataEffectId>,
 }
 
-/// A shell in flight (an entry of the simulation's `guns.shells`). Drawn only when it burns
-/// a tracer; the splash or burst where it ends is a [`Burst`].
+/// Points a [`ShellTrace`] is drawn with along its span, from the head back.
+pub const TRACE_POINTS: usize = 6;
+
+/// A round's glowing trace from the data: its shell's `amun_Shell` `trace` link, a generator
+/// laying short-lived additive sprites along the path (`@Shell_trace_Fast` for the guns
+/// from 76 mm, `@Bulet_trace_Fast` below; `documentation/rendering/gunfire.md`, "Data
+/// effects"), sampled at [`TRACE_POINTS`] ages over the sprites' life.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ShellTrace {
+    /// Seconds of flight behind the head the trace spans (the sprites' life).
+    pub span: f32,
+    /// Width (m) of each segment, from the head back.
+    pub width: [f32; TRACE_POINTS],
+    /// Radiance each segment adds (linear: colour × opacity ×
+    /// [`crate::effects::data_effect::ADDITIVE_RADIANCE`]).
+    pub radiance: [Vec3; TRACE_POINTS],
+}
+
+impl ShellTrace {
+    /// The trace of a data effect: its first additive bitmap, the sprites' size, colour
+    /// and opacity over their life sampled at the middle of each segment; `None` without
+    /// one (or with nothing to see).
+    pub fn from_effect(effect: &crate::effects::DataEffect) -> Option<Self> {
+        use crate::effects::data_effect::{ADDITIVE_RADIANCE, curve_at};
+        let b = effect
+            .emitters
+            .iter()
+            .flat_map(|e| &e.bitmaps)
+            .find(|b| b.additive)?;
+        let mut trace = Self {
+            span: b.life,
+            ..Self::default()
+        };
+        for k in 0..TRACE_POINTS {
+            let t = (k as f32 + 0.5) / TRACE_POINTS as f32;
+            trace.width[k] = (b.size * curve_at(&b.size_curve, t)).max(0.0);
+            trace.radiance[k] = b.colour_at(t)
+                * (b.opacity * curve_at(&b.opacity_curve, t)).max(0.0)
+                * ADDITIVE_RADIANCE;
+        }
+        let seen = trace
+            .width
+            .iter()
+            .zip(&trace.radiance)
+            .any(|(w, r)| *w > 0.0 && r.max_element() > 0.0);
+        (seen && trace.span.is_finite() && trace.span > 0.0).then_some(trace)
+    }
+}
+
+/// A shell in flight (an entry of the simulation's `guns.shells`). Drawn when its shell has
+/// a [`ShellTrace`] from the data, else only when it burns a tracer; the splash or burst
+/// where it ends is a [`Burst`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShellVisual {
     /// Where it left (render frame).
@@ -89,6 +144,9 @@ pub struct ShellVisual {
     pub tracer: bool,
     /// Picks the random variation.
     pub seed: u32,
+    /// Its shell's trace from the data, drawn instead of the procedural tracer (and its
+    /// smoke) on every round that has one.
+    pub trace: Option<ShellTrace>,
 }
 
 /// What a [`Burst`] is.
@@ -117,6 +175,10 @@ pub struct Burst {
     pub size: f32,
     /// Picks the random variation.
     pub seed: u32,
+    /// The round's effect from the data (its shell's `splash` or `explosion` link), drawn
+    /// instead of the procedural splash or hit when registered
+    /// ([`crate::Renderer::set_data_effects`]).
+    pub effect: Option<crate::effects::DataEffectId>,
 }
 
 /// What kind of store is falling.
@@ -350,7 +412,7 @@ impl CombatState {
 }
 
 /// The camera as the effects need it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct View {
     pub camera: Vec3,
     /// Metres per pixel per metre of distance (`2 tan(fov/2) / height`): streaks and flashes
@@ -358,6 +420,8 @@ pub(crate) struct View {
     pub per_px: f32,
     /// How the splashes' water columns look.
     pub splash: crate::effects::SplashLook,
+    /// The data's effects (bursts and flashes that name one).
+    pub data: std::sync::Arc<crate::effects::data_effect::DataEffects>,
 }
 
 impl View {
@@ -418,9 +482,66 @@ const FLASH_COLOR: Vec3 = Vec3::new(1.0, 0.72, 0.38);
 /// Tracer colour (red-orange, *guess*).
 const TRACER_COLOR: Vec3 = Vec3::new(1.0, 0.42, 0.12);
 
+/// The particles of the data effect `id` at `age` (`false`: none registered).
+fn data_effect(
+    v: &View,
+    id: Option<crate::effects::DataEffectId>,
+    at: (Vec3, glam::Quat),
+    (age, seed): (f32, u32),
+    density: f32,
+    wind: Vec3,
+    d: &mut Derived,
+) -> bool {
+    let Some(fx) = id.and_then(|id| v.data.get(id)) else {
+        return false;
+    };
+    let mut g = Vec::new();
+    crate::effects::data_effect::emit(
+        &v.data,
+        fx,
+        crate::effects::data_effect::DataEmit {
+            origin: at.0,
+            age,
+            scale: 1.0,
+            rotation: at.1,
+            seed,
+            density,
+            wind,
+            ceiling: None,
+        },
+        &mut g,
+    );
+    d.groups.push(g);
+    true
+}
+
 fn muzzle(f: &MuzzleFlash, now: f64, v: &View, density: f32, wind: Vec3, d: &mut Derived) {
     let a = (now - f.fired) as f32;
     if !(0.0..FLASH_LIFE).contains(&a) {
+        return;
+    }
+    let turn = glam::Quat::from_rotation_arc(
+        Vec3::NEG_Z,
+        f.direction.try_normalize().unwrap_or(Vec3::NEG_Z),
+    );
+    if data_effect(
+        v,
+        f.effect,
+        (f.position, turn),
+        (a, f.seed),
+        density,
+        wind,
+        d,
+    ) {
+        // The flash's light stays ours (the data's sprites do not light the scene).
+        if a < 0.12 {
+            let s = (f.calibre / 0.088).clamp(0.2, 3.0);
+            d.lights.push(light(
+                f.position,
+                Vec3::new(1.0, 0.7, 0.35),
+                900.0 * s * s * (-a / 0.025).exp(),
+            ));
+        }
         return;
     }
     // 1 = the 8.8 cm deck gun; the 2 cm flak is a fifth of it.
@@ -487,12 +608,16 @@ fn shell_at(s: &ShellVisual, u: f32) -> Vec3 {
 }
 
 fn shell(s: &ShellVisual, now: f64, v: &View, wind: Vec3, d: &mut Derived) {
-    if !s.tracer {
+    if !s.tracer && s.trace.is_none() {
         return;
     }
     let t = (s.impact - s.fired) as f32;
     let a = (now - s.fired) as f32;
     if !(0.0..t).contains(&a) {
+        return;
+    }
+    if let Some(trace) = &s.trace {
+        data_trace(s, trace, a, v, d);
         return;
     }
     let speed = s.origin.distance(s.end) / t;
@@ -539,6 +664,33 @@ fn shell(s: &ShellVisual, now: f64, v: &View, wind: Vec3, d: &mut Derived) {
     d.groups.push(g);
 }
 
+/// The data's trace of a round `a` seconds after it left: one additive streak per segment
+/// of the span behind the head, as wide as the data's sprites there; at least a pixel wide,
+/// its radiance thinned by the widening so a far round stays as bright in all as a near one.
+fn data_trace(s: &ShellVisual, trace: &ShellTrace, a: f32, v: &View, d: &mut Derived) {
+    let step = trace.span / TRACE_POINTS as f32;
+    let mut g = Vec::with_capacity(TRACE_POINTS);
+    for k in 0..TRACE_POINTS {
+        let u0 = a - step * k as f32;
+        if u0 <= 0.0 {
+            break;
+        }
+        let (w, radiance) = (trace.width[k], trace.radiance[k]);
+        if w <= 0.0 || radiance.max_element() <= 0.0 {
+            continue;
+        }
+        let head = shell_at(s, u0);
+        let tail = shell_at(s, (u0 - step).max(0.0));
+        let half = 0.5 * (head - tail);
+        let mid = tail + half;
+        let drawn = w.max(v.px(mid, 1.0));
+        g.push(streak(mid, half, drawn, radiance * (w / drawn)));
+    }
+    if !g.is_empty() {
+        d.groups.push(g);
+    }
+}
+
 /// Strength of the library's shell splash (1 = 18 m high) for a projectile of `size` m:
 /// about 15 m for 8.8 cm, 3 m for 2 cm, 36 m at most for a bomb (*guess*, scaled from
 /// shell splashes of a few metres to a few tens of metres).
@@ -549,6 +701,19 @@ fn splash_strength(size: f32) -> f32 {
 fn burst(b: &Burst, now: f64, v: &View, density: f32, wind: Vec3, d: &mut Derived) {
     let a = (now - b.time) as f32;
     if a < 0.0 {
+        return;
+    }
+    if a < crate::effects::data_effect::MAX_DURATION
+        && data_effect(
+            v,
+            b.effect,
+            (b.position, glam::Quat::IDENTITY),
+            (a, b.seed),
+            density,
+            wind,
+            d,
+        )
+    {
         return;
     }
     match b.kind {
@@ -1101,6 +1266,7 @@ mod tests {
             camera: Vec3::new(0.0, 10.0, 200.0),
             per_px: 2.0 * (0.5f32 * 1.0).tan() / 1080.0,
             splash: Default::default(),
+            data: Default::default(),
         }
     }
 
@@ -1111,6 +1277,7 @@ mod tests {
             fired: t,
             calibre: 0.088,
             seed: 1,
+            effect: None,
         }
     }
 
@@ -1169,6 +1336,7 @@ mod tests {
             calibre: 0.02,
             tracer: true,
             seed: 4,
+            trace: None,
         }
     }
 
@@ -1202,6 +1370,80 @@ mod tests {
         assert!(shell_at(&s, 1.5).y > 5.0);
     }
 
+    /// The stock heavy shells' trace as read: 0.02 s sprites 0.4 m wide shrinking to
+    /// nothing, orange to yellow, opacity 1 → 0.7 over the first fifth, then 0 rising to 1.
+    fn trace_effect() -> crate::effects::DataEffect {
+        use crate::effects::{DataBitmap, DataEffect, DataEmitter};
+        DataEffect {
+            emitters: vec![DataEmitter {
+                life: 1.0,
+                bitmaps: vec![DataBitmap {
+                    additive: true,
+                    life: 0.02,
+                    rate: 5000.0,
+                    size: 0.4,
+                    size_curve: vec![[0.0, 1.0], [1.0, 0.0]],
+                    opacity: 1.0,
+                    opacity_curve: vec![[0.0, 1.0], [0.2, 0.7], [0.2001, 0.0], [1.0, 1.0]],
+                    colours: vec![
+                        (0.0, Vec3::new(1.0, 0.2, 0.05)),
+                        (0.2, Vec3::new(1.0, 1.0, 0.2)),
+                    ],
+                    ..DataBitmap::default()
+                }],
+                ..DataEmitter::default()
+            }],
+            under_water: false,
+        }
+    }
+
+    #[test]
+    fn data_trace_follows_the_round_and_keeps_its_light_far_away() {
+        let trace = ShellTrace::from_effect(&trace_effect()).unwrap();
+        assert!((trace.span - 0.02).abs() < 1e-6);
+        // Widest at the head, brightest there; the next segment is in the dark gap.
+        assert!(trace.width[0] > trace.width[5] && trace.width[0] < 0.4);
+        assert!(trace.radiance[0].x > 10.0 * trace.radiance[1].x);
+        // Without an additive bitmap, or with nothing to see: no trace.
+        let mut dark = trace_effect();
+        dark.emitters[0].bitmaps[0].additive = false;
+        assert_eq!(ShellTrace::from_effect(&dark), None);
+        let s = ShellVisual {
+            tracer: false,
+            trace: Some(trace),
+            calibre: 0.088,
+            ..tracer_shell(10.0 - 1.5)
+        };
+        let d = derive(&state_with(|st| st.shells.push(s)), 1.0, &view());
+        let g = &d.groups[0];
+        assert_eq!(g.len(), TRACE_POINTS);
+        // Head segment at the round, about 1/6 of 20 ms of flight long (667 m/s).
+        let head = g[0];
+        assert!(
+            (head.pos - shell_at(&s, 1.5)).length() < 2.0,
+            "{}",
+            head.pos
+        );
+        assert!((head.streak.length() * 2.0 - 667.0 * 0.02 / 6.0).abs() < 0.3);
+        // ~1 km off a 0.4 m streak is under a pixel: drawn a pixel wide, as bright in all.
+        assert!(head.size > trace.width[0]);
+        let energy = head.size * head.emissive.x;
+        assert!((energy - trace.width[0] * trace.radiance[0].x).abs() < 1e-3 * energy.max(1.0));
+        // Not before it leaves nor once it landed.
+        for t in [12.0, 5.0] {
+            let gone = ShellVisual {
+                fired: t,
+                impact: t + 3.0,
+                ..s
+            };
+            assert!(
+                derive(&state_with(|st| st.shells.push(gone)), 1.0, &view())
+                    .groups
+                    .is_empty()
+            );
+        }
+    }
+
     #[test]
     fn splash_grows_with_the_projectile() {
         let top = |size: f32| {
@@ -1211,6 +1453,7 @@ mod tests {
                 time: 10.0 - 1.5,
                 size,
                 seed: 2,
+                effect: None,
             };
             derive(&state_with(|s| s.bursts.push(b)), 1.0, &view())
                 .groups
@@ -1233,6 +1476,7 @@ mod tests {
             time: 10.0 - age,
             size: 0.088,
             seed: 3,
+            effect: None,
         };
         let young = derive(&state_with(|s| s.bursts.push(b(0.02))), 1.0, &view());
         assert!(!young.lights.is_empty());

@@ -86,6 +86,33 @@ from the recording, and the check says when.
   (the first hash that differs and the last that matched; the difference lies between) and
   exits with an error when out of step or when the final state differs.
 
+## In the menus
+
+The data's replay pages and strings (`notes/content/rules/commands.md`), on OpenSH's
+replays (`opensh_ui::screens::replays`):
+
+- **The replay list** (`Page Replay`: its list box, "Delete" 1971, "Start" 4010, the title
+  "REPLAY" 1452): the `*.replay` files of the replays folder, newest first, by name ("Nothing
+  to load." 157 when there are none). Start plays the chosen one (`Action::PlayReplay`):
+  the window reads its header (a refused file is reported in the log and the menus stay),
+  rebuilds its start on the loader thread behind the loading screen (`menu::Launch::Replay`)
+  and plays it as `--replay` does. Delete asks "Delete replay?" (1972), then removes the file.
+- **The entry to it** (*ours*: no page of the data leads there): "REPLAY" (1452) under
+  SAVED MISSIONS on the SINGLE MISSION menu, a copy of that button one row down. Not added
+  when the data set's replay page has no place on screen (GWX empties its items).
+- **"Save Replay"** (1921; no page of any set places it): an added copy of the pause menu's
+  buttons under the column's lowest one, the column's gap apart. With the game recorded
+  (`[Replays] Record`) or played back it opens the page's name box over the replays
+  ("Replay <n>" proposed; a taken name asks "Overwrite replay?", 2047) and keeps the game's
+  replay under that name (`Action::SaveReplay`): the recording up to now (the simulation
+  thread's `SimControl::ReplayCopy`, `Recorder::so_far`; the recording goes on), or the
+  replay being played; the name made safe for a file (`replay::named_path`). The result is
+  the data's "Replay saved successfully!" / "Replay save failed!" (3024 / 3025, with the
+  reason) in the message log, and the game resumes. With recording off it says so instead
+  (own line 90846) and saves nothing. Named replays are never pruned.
+- **The replay camera** (`Replay_camera`, the `Replay` key context): in a playback the ship
+  camera on the next ship or boat afloat (`game/event-camera.md`, "Replay camera").
+
 ## In step
 
 A playback is in step while every recorded hash matches. It parts when the data differs
@@ -103,6 +130,11 @@ tests catch it (`real_replay`, `tests.md`). Things that would break replays:
 
 ## Tests
 
+- Menus: the list from SINGLE MISSION, Start and Delete, the entry's place; Save Replay's
+  name box, overwrite question and the message with recording off (`opensh-ui`
+  `screens::replays`); the recording so far from the simulation thread, going on
+  (`sim_thread`); a copy of the recording ended now, the safe names and the replay camera's
+  order (`replay`).
 - Unit: order lines read back bit for bit for every command shape, bad lines refused
   (`opensh_sim::order_text`); the file reads back; newer, older, foreign-kind, other-data and
   damaged files refused; a playback gives the orders at their ticks and reports the first

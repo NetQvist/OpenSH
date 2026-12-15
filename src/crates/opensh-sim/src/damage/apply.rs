@@ -100,6 +100,8 @@ pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
         return;
     };
     let body = state.bodies[i];
+    // The player's boat with "Realistic vulnerability" takes more ([`vulnerability`]).
+    let charge = hit.charge * vulnerability(state, hit.unit);
     let roll = unit_random(
         state.seed,
         state.tick,
@@ -110,7 +112,7 @@ pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
     // (`keel`): the ship is lost moments later. Such a ship breaks only so (or on the
     // critical roll), not by the hull's hit points or the short-hull rule.
     let keel = if hit.contact {
-        keel_load(state, hit.unit, &body, hit.position, hit.charge)
+        keel_load(state, hit.unit, &body, hit.position, charge)
     } else if hit.keel > 0.0 {
         keel_load(state, hit.unit, &body, hit.position, hit.keel)
     } else {
@@ -118,13 +120,13 @@ pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
     };
     let keel_break = keel == Some(true);
     let row = &mut state.damage.rows[i];
-    row.damage += hit.charge;
+    row.damage += charge;
     let (_, along, across) = hull_relation(&body, &hull.dims, hit.position);
-    let half = BREACH_LENGTH_PER_CBRT * hit.charge.cbrt() / 2.0;
+    let half = BREACH_LENGTH_PER_CBRT * charge.cbrt() / 2.0;
     let critical = hit.contact && roll < CRITICAL_CHANCE;
     if let (Some(m), Some(flood)) = (hull.ship, row.flood.as_mut()) {
         if hit.position.y <= BREACH_MAX_HEIGHT {
-            let area = ship::REFERENCE_HOLE * (hit.charge / REFERENCE_CHARGE).powf(2.0 / 3.0);
+            let area = ship::REFERENCE_HOLE * (charge / REFERENCE_CHARGE).powf(2.0 / 3.0);
             let height = hit.position.y - body.position.y + m.draft;
             flood.breach(&m, along, half, area, height, across);
         }
@@ -146,7 +148,7 @@ pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
     if hit.position.y <= BREACH_MAX_HEIGHT {
         // The breach's inflow at this depth, kept as its 50 m rate (it scales with depth).
         let pf = repair::pressure_factor(keel_of(row, &body));
-        let inflow = REFERENCE_INFLOW * hit.charge / REFERENCE_CHARGE / pf;
+        let inflow = REFERENCE_INFLOW * charge / REFERENCE_CHARGE / pf;
         // Shared by the compartments it overlaps (nested ones, as the Type II's radio
         // room in her control room, split it rather than take it twice).
         let overlaps: Vec<f64> = row
@@ -215,11 +217,13 @@ pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimE
     let tick = state.tick;
     let body = state.bodies[i];
     let record = shock_record(state, state.asw.detonations(), hit.position);
+    // The player's boat with "Realistic vulnerability" takes more ([`vulnerability`]).
+    let severity = vulnerability(state, hit.unit);
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull else { return };
     // The hull's share from the distance alone (the same at any depth; `hit.charge`).
-    let share_of_hull = hit.charge / hull.hit_points;
-    let charge = hit.charge;
+    let charge = hit.charge * severity;
+    let share_of_hull = charge / hull.hit_points;
     row.damage += charge;
     // Every compartment takes the record's effect at the distance to the middle of its
     // length (the observer, 2026-12-13: the compartment abeam a close charge badly holed, the
@@ -245,6 +249,7 @@ pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimE
                     * depth_charge_fall(&damage, distance)
                     * ZONE_HP_SCALE
                     * SHOCK_ZONE_SHARE
+                    * severity
             }
             None if c == nearest => share_of_hull * row.zone(c).hit_points * ZONE_HP_SCALE,
             None => 0.0,

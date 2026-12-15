@@ -97,18 +97,6 @@ pub const TORPEDO_TRAIL_LIFETIME: f64 = 90.0;
 /// (historically "no wake", `notes/history/torpedoes.md`); the value is a *guess* fitted to
 /// that.
 pub const BUBBLE_TRACK: f32 = 0.2;
-/// Below this depth a depth charge makes a low boil instead of a column (metres).
-/// *Guess* from period accounts of shallow and deep settings.
-pub const COLUMN_DEPTH: f64 = 40.0;
-/// Below this depth a depth charge raises no dome (metres). *Guess.*
-pub const DOME_DEPTH: f64 = 90.0;
-/// Charges deeper than this show nothing on the surface (metres). *Guess.*
-pub const SILENT_DEPTH: f64 = 200.0;
-/// A depth charge's strength relative to a torpedo warhead: 290 lb (about 130 kg) of
-/// amatol against about 280 kg (historical, `notes/history/convoy-escort-practice.md`,
-/// `torpedoes.md`). The event's data strength is not compared with the torpedo's (other
-/// units per weapon file).
-pub const DEPTH_CHARGE_STRENGTH: f32 = 0.5;
 /// Speed (m/s) at which funnel smoke is thickest (about 15 kn). *Guess.*
 const FULL_SMOKE_SPEED: f64 = 7.7;
 /// Strength of a torpedo hit's water column (45 m × strength^(1/3) tall) and fire column,
@@ -251,6 +239,9 @@ pub struct EffectsTracker {
     /// the ship's list: their smoke lingers after the simulation has put them out
     /// ([`oil_fires`]).
     spills: HashMap<(UnitId, u64), (opensh_sim::fire::BurningOil, u32)>,
+    /// The depth charges' effects from the data ([`EffectsTracker::set_charge_effects`];
+    /// `None`: OpenSH's own blast, dome and column).
+    charges: Option<opensh_app::data_effects::ChargeEffects>,
 }
 
 /// A boat's exposed part, smoothed in time: a trough passing over a boat at periscope
@@ -835,6 +826,13 @@ impl EffectsTracker {
         self.hull_strips = strips;
     }
 
+    /// Takes the depth charges' effects of the data (`opensh_app::data_effects`; registered
+    /// with the renderer): with the blast and the sea's answer the charges show them instead
+    /// of OpenSH's own ([`depth_charge_bursts`]).
+    pub fn set_charge_effects(&mut self, charges: opensh_app::data_effects::ChargeEffects) {
+        self.charges = charges.complete().then_some(charges);
+    }
+
     /// Reads the wake strips of the classes of `units` not read yet (a class whose first
     /// unit spawned since; once per class).
     pub fn stream_hull_strips(&mut self, vfs: &opensh_vfs::Vfs, units: &[UnitView]) {
@@ -1088,7 +1086,7 @@ impl EffectsTracker {
                 | SimEventKind::MineDetonated { position, .. } => {
                     // At its depth under water, then the sea's answer above it (a mine
                     // goes off like a charge at its depth).
-                    for b in depth_charge_bursts(-position.y) {
+                    for b in depth_charge_bursts(-position.y, self.charges.as_ref()) {
                         self.burst(b.kind, position, b.on_surface, t + b.delay, b.strength);
                     }
                 }
@@ -1102,7 +1100,20 @@ impl EffectsTracker {
                     );
                 }
                 SimEventKind::DepthChargeLaunched { position, .. } => {
-                    self.burst(PointEffectKind::ShellSplash, position, true, t, 0.02);
+                    match self.charges {
+                        // The data's splash, and its bubbles a little under the entry (*our
+                        // pairing*: the sinking charge's).
+                        Some(c) => {
+                            if let Some(id) = c.splash {
+                                self.burst(PointEffectKind::Data(id), position, true, t, 1.0);
+                            }
+                            if let Some(id) = c.bubbles {
+                                let below = position - DVec3::Y * CHARGE_BUBBLES_DEPTH;
+                                self.burst(PointEffectKind::Data(id), below, false, t, 1.0);
+                            }
+                        }
+                        None => self.burst(PointEffectKind::ShellSplash, position, true, t, 0.02),
+                    }
                 }
                 _ => {}
             }
@@ -1600,65 +1611,20 @@ pub fn oil_out_for(oil: &opensh_sim::fire::BurningOil, now: f64) -> f32 {
     (now - oil.since.seconds() - oil.burn).max(0.0) as f32
 }
 
-/// One part of what a depth charge shows ([`depth_charge_bursts`]).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ChargeBurst {
-    /// What.
-    pub kind: PointEffectKind,
-    /// Its strength (the renderer's scale grows with the cube root).
-    pub strength: f32,
-    /// Seconds after the charge went off.
-    pub delay: f64,
-    /// True: on the sea above the charge; false: at the charge, under water.
-    pub on_surface: bool,
-}
+pub use opensh_app::charge_bursts::{
+    CHARGE_BUBBLES_DEPTH, COLUMN_DEPTH, ChargeBurst, DEPTH_CHARGE_STRENGTH, DOME_DEPTH,
+    SILENT_DEPTH, depth_charge_bursts,
+};
 
-/// What a depth charge exploding at `depth` metres shows: the blast under water at once
-/// (flash, gas bubble, rising bubbles; never a fireball), then on the sea above it a white
-/// dome (shallower than [`DOME_DEPTH`]) and a column (shallower than [`COLUMN_DEPTH`]) or a
-/// low boil (down to [`SILENT_DEPTH`]), lower and later the deeper the charge. Heights
-/// and delays are *guesses* in the spirit of period films: a shallow charge throws a
-/// column some 40 m high a second after the dome, a deep one only a boil seconds later.
-/// Dome 8 m × e^(−depth / 25 m) after 0.1 s + depth / 150 m/s; column
-/// 6 + 34 × (1 − depth / 40 m)² m and boil 6 m → 1.2 m at 200 m, both after
-/// 0.4 s + depth / 12 m/s (the gas rising).
-pub fn depth_charge_bursts(depth: f64) -> Vec<ChargeBurst> {
-    let d = depth.max(0.0);
-    let mut out = vec![ChargeBurst {
-        kind: PointEffectKind::UnderwaterBlast,
-        strength: DEPTH_CHARGE_STRENGTH,
-        delay: 0.0,
-        on_surface: false,
-    }];
-    // Strength for a height `h` m of an effect `reference` m high at strength 1.
-    let of_height = |h: f64, reference: f64| (h / reference).powi(3) as f32;
-    if d <= DOME_DEPTH {
-        out.push(ChargeBurst {
-            kind: PointEffectKind::Dome,
-            strength: of_height(8.0 * (-d / 25.0).exp(), 10.0),
-            delay: 0.1 + d / 150.0,
-            on_surface: true,
-        });
-    }
-    let rising = 0.4 + d / 12.0;
-    if d <= COLUMN_DEPTH {
-        let h = 6.0 + 34.0 * (1.0 - d / COLUMN_DEPTH).powi(2);
-        out.push(ChargeBurst {
-            kind: PointEffectKind::WaterColumn,
-            strength: of_height(h, 45.0),
-            delay: rising,
-            on_surface: true,
-        });
-    } else if d <= SILENT_DEPTH {
-        let fade = (SILENT_DEPTH - d) / (SILENT_DEPTH - COLUMN_DEPTH);
-        out.push(ChargeBurst {
-            kind: PointEffectKind::ShellSplash,
-            strength: of_height(6.0 * (0.2 + 0.8 * fade), 18.0),
-            delay: rising,
-            on_surface: true,
-        });
-    }
-    out
+/// Hands the weapons' effects of the data (`opensh_app::data_effects`; the same set the
+/// renderer was given) to the effects and combat trackers.
+pub fn use_data_effects(
+    set: &opensh_app::data_effects::DataEffectSet,
+    effects: &mut EffectsTracker,
+    combat: &mut crate::combat::CombatTracker,
+) {
+    effects.set_charge_effects(set.roles.charges);
+    combat.set_data_effects(set.roles.clone(), set.durations());
 }
 
 #[cfg(test)]
@@ -2441,7 +2407,7 @@ mod tests {
         }
         // The surface's answer: above the charge, later and lower the deeper.
         let surface = |depth: f64, kind: PointEffectKind| {
-            depth_charge_bursts(depth)
+            depth_charge_bursts(depth, None)
                 .into_iter()
                 .find(|b| b.kind == kind)
                 .inspect(|b| assert!(b.on_surface))
@@ -2462,7 +2428,7 @@ mod tests {
         assert!(boil.delay > 5.0);
         assert!(surface(120.0, PointEffectKind::WaterColumn).is_none());
         assert!(surface(120.0, PointEffectKind::Dome).is_none());
-        assert_eq!(depth_charge_bursts(500.0).len(), 1);
+        assert_eq!(depth_charge_bursts(500.0, None).len(), 1);
         // 10 m: the column is up 1.2 s after the blast, on the sea (flat here: y = 0).
         let later = at(10.0, c10.delay + 0.1);
         let column = later

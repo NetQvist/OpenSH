@@ -899,6 +899,7 @@ impl Scene3d {
                 width: pw,
                 height: ph,
                 world: None,
+                blur: self.event_cam.blur(time, pw),
             };
             match renderer.set_secondary_view(Some(view.clone())) {
                 Ok(Some(picture)) => {

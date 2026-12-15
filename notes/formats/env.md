@@ -121,6 +121,31 @@ sun-side lobe), bottom row: night (near black), dusk blue-grey, and two twilight
 orange/pink horizon glow and a bright sun streak. Alpha varies per tile (night tile alpha ~54 =
 transparent so stars/other layers show, a second tile a horizontal gradient 229..0).
 The `reflex_*` texture has the same 6-tile layout with darker, bluer glint patterns.
+
+### The `reflex_*` picture (bytes, 2026-12-15)
+Decoded from the embedded TGA of the dome material's type-13 `specular` map in all three
+sets and regions (`opensh_world::SkyDome::reflection`, test `real_world_sky_data`, which
+writes both pictures to `tools/local/skydata/`). *Confirmed*: the same size as the sky
+picture in every set (512 × 256; OAE with its TGA extension block), the same tile grid
+(tile i at column i mod 4, row i div 4), the tiles in the same order as the picture's (night,
+dusk, twilight, sunrise, day…; OAE all 8, stock and GWX 6). Mean colours (stock Atlantic,
+picture → reflection): night 17, 22, 29 (alpha 54) → 13, 23, 34 (alpha 255); dusk 73, 95,
+112 → 62, 72, 82; day tile 4 142, 159, 177 → 117, 135, 143; tile 5 158, 183, 203 → 111, 135,
+150. Within a day tile (stock tile 4): the zenith 15, 35, 46 (picture 75, 103, 133), the
+rim away from the sun 95, 116, 126 (picture 145, 159, 174), and a painted near-white
+streak (250, 251, 242) from the middle out to the rim on the +u side, where the picture
+has its sun lobe; the sunrise tile (3) carries a shorter streak. OAE's tiles keep more of
+the sky's blue (day tile 6: zenith 68, 99, 134, the streak 225, 230, 241 half way out); its
+night tile is 182 opaque. GWX's day tile: zenith 17, 44, 55, streak 138, 159, 168 at the
+rim.
+
+*Likely*: the sky as the sea reflects it, for the reflection pass (the dome model carries
+`WaterReflection` with `Reflection` true): a picture of a sunlit sea's reflection, dark
+where it looks straight down (the reflected ray up to the zenith) and bright towards the
+horizon, with the sun's glitter painted in its sun-side lobe. *Our reading* (how OpenSH
+uses it, `documentation/rendering/sky.md`, "Sky from the data"): mapped over the dome as
+the picture is (same tiles by sun height, same turn to the sun) and looked up along each
+reflected ray, under the water's own reflectance.
 Which tile is chosen: the sky scene's `EnvSim.Sky[]` keys name a tile per sun altitude (tile
 i at column i mod 4, row i div 4), the same picture in every weather type
 (`sky-scene.md`). OAE's textures are fully populated (8 tiles).
@@ -148,7 +173,7 @@ Observations here are the observer's screenshots of the original (2026-12-11).
   deg, 166,176,187 at 45/15 deg): consistent with the observed pale grey-blue haze (our note).
 - Underwater "grey-teal fog" matches `UnderwaterFogColor` 50,84,103 and Up/Down colours with the
   extra factors; "silvery surface from below" has no obvious counterpart.
-- The sky sheen visible in the water would come from the `reflex_*` map (type-13 `specular`
+- The sky sheen visible in the water comes from the `reflex_*` map (Likely; type-13 `specular`
   channel), the "no sharp planar reflection" observation fits a texture lookup instead of mirror
   rendering, but `WaterReflection` with `Reflection=true` suggests a reflection pass exists
   (our note; Open).

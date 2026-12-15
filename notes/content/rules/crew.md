@@ -207,7 +207,10 @@ no roster in the three sets files anyone else under 4. Type II and XXI rosters p
 per compartment at career start"; every room of the four boats agrees with this reading):
 - id 4 men sit in the **bow torpedo room**, the electric room stays empty (IIA, VIIB, XXI tier 1).
 - Gun crews (ids 9, 10) sit in the **bow quarters** in port (IXC tier 3; XXI tier 1, which has
-  no flak places).
+  no flak places). At sea too: at the start of a mission a surfaced stock VIIC's damage page
+  showed the deck casing and the flak empty (observed by an agent playing the original stock
+  game, 2026-12-12, `notes/observed/crew/repair.md`, "Who was where"; Confirmed for that
+  boat; submerged starts and the packs not observed).
 - id 8 on a boat without a stern torpedo room: the XXI's three (slots 83-85, the quarters pool)
   sit in the **stern quarters**; the IIA's four (slots 99-102, the stern torpedo pool) are **not
   aboard** (the header counts 6/9 and 13/14 leave them out). Our reading: the quarters pool
@@ -219,7 +222,9 @@ observer, 2026-12-15, `notes/observed/crew/crew-screen.md`): the flak box has on
 `A01`/`A02` gun position of the boat's fit and two per `S0<k>` position; the deck casing
 keeps its `[SUBMARINEn]` places only with a deck gun (`M01`). A compartment listed in
 `Comp<k>` with no places shows its title alone (the Type II's flak).
-OpenSH: `RosterEntry::start_compartment` (the sim's crew loading and the career's start crew). The `[CREW_MEMBER_n]` slot number is a fixed pool
+OpenSH: `RosterEntry::start_compartment` (the sim's crew loading and the career's start crew;
+gun crews in the bow quarters, the stern quarters when the bow quarters are full: OAE's slice
+VIIC roster holds more men for them than the bow quarters seat, *ours*). The `[CREW_MEMBER_n]` slot number is a fixed pool
 position (0-12 officers, 13-16 bridge, 17-19 deck gun, 20-23 flak, 28-29 radio, 30-32 command, 33-52
 diesel, 53-66 bow torpedo/electric, 67-98 quarters, 99-120 stern torpedo; Likely), not a
 compartment. `Index` is non-zero only for officers: 5 (bridge), 3, 13, 8 (command room), 4

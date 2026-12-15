@@ -585,6 +585,8 @@ opensh_save::persist_struct!(crate::view::View {
     outside_fov, stabilize,
     // Held keys and per-frame state.
     free_fwd, free_rise, ship_fit_pending, remote_shot,
+    // Only behind the boat-lost results page, never saved.
+    ship_surface,
     // The data set's, held by the game.
     optics, cameras,
 ]);

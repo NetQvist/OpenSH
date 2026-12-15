@@ -384,6 +384,66 @@ fn gpu_effects_sinking_ships_show_and_clear() {
     assert_eq!(before, render(&mut r, noon()), "cleared");
 }
 
+/// The data's oil spots on a slick: drawn flat over it where the data has them, the slick
+/// as before without them, and dark either way.
+#[test]
+fn gpu_effects_slick_takes_the_data_spots() {
+    use opensh_render::{DataBitmap, DataEffect, DataEffectId, DataEmitter, ShipsFrame};
+    let Some(mut r) = renderer() else { return };
+    let g = grids();
+    set_sea(&mut r, &g);
+    let sea = render(&mut r, noon());
+    let set = |r: &mut Renderer| {
+        let ships = [ship(-60.0, &[])];
+        r.set_ships(Some(&ShipsFrame {
+            time: 500.0,
+            wind: Vec3::new(5.0, 0.0, 0.0),
+            ships: &ships,
+        }));
+    };
+    set(&mut r);
+    let film = render(&mut r, noon());
+    // A dark spot 60 m wide, four a second, living 60 s, from a 30 s run (no texture: the
+    // procedural puff).
+    let spots = DataEffect {
+        emitters: vec![DataEmitter {
+            life: 30.0,
+            radius: 10.0,
+            bitmaps: vec![DataBitmap {
+                flat: true,
+                max: 5,
+                life: 60.0,
+                rate: 4.0,
+                size: 60.0,
+                direction: Vec3::Y,
+                opacity: 0.8,
+                colours: vec![(0.0, Vec3::splat(0.005))],
+                wind: 1.0,
+                ..DataBitmap::default()
+            }],
+            ..DataEmitter::default()
+        }],
+        under_water: false,
+    };
+    r.set_data_effects(vec![spots], &[]);
+    r.set_slick_effect(Some(DataEffectId(0)));
+    let spotted = render(&mut r, noon());
+    assert_ne!(film, spotted, "the spots show");
+    // Beside the hull, downwind on the slick: darker than the open sea both ways.
+    let (x0, y0, x1, y1) = (106, 48, 116, 60);
+    let open = mean_luminance(&sea, x0, y0, x1, y1);
+    let dark = mean_luminance(&film, x0, y0, x1, y1);
+    let spot = mean_luminance(&spotted, x0, y0, x1, y1);
+    assert!(dark < 0.8 * open, "the film darkens: {dark} vs {open}");
+    assert!(spot < 0.8 * open, "the spots darken: {spot} vs {open}");
+    r.set_slick_effect(None);
+    assert_eq!(
+        film,
+        render(&mut r, noon()),
+        "without the spots: the slick as before"
+    );
+}
+
 /// Regression: the foam of a sinking ship stays near its hull. The tails of the waterline
 /// patch used to be small but never zero, and any foam lets the pattern's brightest bits
 /// through: white cracks over the whole sea. The sides of the frame, tens of metres from

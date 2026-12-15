@@ -391,7 +391,11 @@ impl RosterEntry {
     /// - `NrComp` 4 is the bow torpedo room: the tier-1 rosters file their bow-torpedo crew
     ///   (the slots 53-66 that tier 2/3 file under 5, torpedomen) under 4, and the original
     ///   shows them there with the electric room empty; no roster files anyone else under 4.
-    /// - A gun the boat has no places for: the bow quarters (the gun crew waits below).
+    /// - The gun crews (`NrComp` 9 deck gun, 10 flak) start in the bow quarters, in port and
+    ///   at sea, surfaced or submerged: the original's damage page showed the deck casing and
+    ///   the flak empty at the start of a mission at sea (surfaced VIIC,
+    ///   `notes/observed/crew/repair.md`, "Who was where") and the barracks page showed them
+    ///   in the bow quarters in port; the guns are manned by order.
     /// - Another compartment the boat lacks (the stern torpedo room of the II and XXI): the
     ///   quarters of his roster slot (67-82 bow, 83-98 stern), else not aboard (the II's
     ///   stern-torpedo-slot men are not shown).
@@ -400,16 +404,18 @@ impl RosterEntry {
             Compartment::ElectricEngines => Compartment::BowTorpedo,
             c => c,
         };
+        if c.is_gun() {
+            return [Compartment::BowQuarters, Compartment::SternQuarters]
+                .into_iter()
+                .find(|q| layout.has(*q));
+        }
         if layout.has(c) {
             return Some(c);
         }
-        let fallback = match c {
-            Compartment::DeckGun | Compartment::Flak => Compartment::BowQuarters,
-            _ => match self.member.roster_slot {
-                67..=82 => Compartment::BowQuarters,
-                83..=98 => Compartment::SternQuarters,
-                _ => return None,
-            },
+        let fallback = match self.member.roster_slot {
+            67..=82 => Compartment::BowQuarters,
+            83..=98 => Compartment::SternQuarters,
+            _ => return None,
         };
         layout.has(fallback).then_some(fallback)
     }
@@ -605,7 +611,9 @@ mod tests {
         assert_eq!(at(entry(99, 8), &vii), Some(Compartment::SternTorpedo));
         assert_eq!(at(entry(83, 8), &xxi), Some(Compartment::SternQuarters));
         assert_eq!(at(entry(20, 10), &xxi), Some(Compartment::BowQuarters));
-        assert_eq!(at(entry(20, 10), &vii), Some(Compartment::Flak));
+        // Gun crews start below, also where the boat has the guns.
+        assert_eq!(at(entry(20, 10), &vii), Some(Compartment::BowQuarters));
+        assert_eq!(at(entry(17, 9), &vii), Some(Compartment::BowQuarters));
         assert_eq!(at(entry(20, 0), &ii), Some(Compartment::Bridge));
         assert_eq!(at(entry(5, -1), &ii), None);
     }

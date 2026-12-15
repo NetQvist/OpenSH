@@ -8,7 +8,8 @@ observed with Options, Save, Continue, Exit Patrol and Save and exit): **Save** 
 page's name box (the saves listed, a free name `Patrol <n>` proposed, OK; an existing name
 asks "Overwrite game save?"), **Save and exit** saves and leaves for the main menu,
 **Continue** (or Escape) resumes, **Exit Patrol** asks "Abandon mission?" and ends the game on the debriefing (abandoned, or surrendered while the enemy has the boat detected: `game/patrols.md`, "Leaving a mission"), **Options** opens the
-in-game options. A game that cannot be saved (none at present) keeps the main menu
+in-game options; OpenSH adds **Save Replay** under them (the game's recording under a name,
+`game/replays.md`, "In the menus"). A game that cannot be saved (none at present) keeps the main menu
 with GO TO GAME. **SAVED MISSIONS** (single mission sub-menu) lists the saves
 (`Page LoadInMission`: Load Save, Delete Save with "Delete game save?"). Shift+F5 saves to
 `quicksave`, Shift+F9 loads it.

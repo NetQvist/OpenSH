@@ -120,10 +120,14 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
             .video
             .event_camera,
     );
+    event_cam.set_impact(crate::event_cam::ImpactShake::load(&vfs));
     // The remote camera (`--view remote`) rides the newest of the player's weapons through
     // the run, so a hit is still shown when the run ends on it.
     let mut remote_cam = crate::remote_cam::RemoteCam::default();
+    // What damaged the boat last: the results page's line on its loss (`--debrief`).
+    let mut loss = crate::loss::LossWatch::default();
     let mut ride = |snap: &Snapshot, events: &[SimEvent]| {
+        loss.on_events(events, snap.player.as_ref().map(|p| p.id));
         remote_cam.on_events(events, snap);
         if view.mode == crate::view::ViewMode::Remote {
             let player = snap.player.as_ref().map(|p| p.id);
@@ -165,6 +169,17 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
                 Some(&mut observe),
             );
         }
+        // `--debrief` follows the boat's damage for the loss's line.
+        None if args.debrief.is_some() => {
+            let mut observe =
+                |snap: &Snapshot, events: &[SimEvent], _: &mut EventLog| ride(snap, events);
+            session.run_observed(
+                &script,
+                ticks,
+                |snap| view_bearing(&view, snap),
+                Some(&mut observe),
+            );
+        }
         None => session.run(&script, ticks, |snap| view_bearing(&view, snap)),
     }
     if let Some(sound) = sound {
@@ -190,10 +205,10 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     }
     if let Some(out) = &args.screenshot {
         let cams = (event_cam, remote_cam);
-        final_screenshot(args, &vfs, &mut session, view, &weather, cams, out)?;
+        final_screenshot(args, &vfs, &mut session, view.clone(), &weather, cams, out)?;
     }
     if let Some(out) = &args.debrief {
-        debrief_page(args, &vfs, &session.state, out)?;
+        debrief_page(args, &vfs, (&mut session, &view), &weather, loss, out)?;
     }
     Ok(())
 }
@@ -241,6 +256,11 @@ fn start_session(
     session
         .effects
         .set_hull_strips(crate::effects::hull_strips(vfs, &session.state));
+    crate::effects::use_data_effects(
+        &opensh_app::data_effects::DataEffectSet::load(vfs, &mut opensh_assets::AssetCache::new()),
+        &mut session.effects,
+        &mut session.combat,
+    );
     // Dated torpedo failures follow the mission's (or the patrol's) date.
     session.state.weapons.config.date = Some(session.info.date_yyyymmdd());
     session.patrol = loaded.patrol;
@@ -351,7 +371,7 @@ fn final_screenshot(
         session.state.tick.seconds(),
     )?;
     tracing::info!("sea: {} m/s, grids in {:.1?}", sea.sea.wind.speed, sea.cost);
-    let image = screenshot(args, vfs, session, &view, sea, weather, cams)?;
+    let image = screenshot(args, vfs, session, &view, sea, weather, cams, None)?;
     save_image(out, &image)?;
     println!("wrote {}", out.display());
     Ok(())
@@ -363,13 +383,16 @@ fn final_screenshot(
 pub fn debrief_page(
     args: &Args,
     vfs: &opensh_vfs::Vfs,
-    state: &opensh_sim::SimState,
+    (session, view): (&mut Session, &View),
+    weather: &opensh_sim::mission::Weather,
+    loss: crate::loss::LossWatch,
     out: &Path,
 ) -> Result<()> {
     use opensh_sim::mission::debrief::Debriefing;
     use opensh_sim::mission::script::EndReason;
-    let mut d = Debriefing::of(state, None)
+    let mut d = Debriefing::of(&session.state, None)
         .context("--debrief: the mission has no script (single missions and academy courses)")?;
+    let lost = d.end == Some(EndReason::BoatLost);
     d.end = d.end.or(Some(EndReason::Quit));
     print!("{}", d.to_text());
     let realism = crate::menu::realism_model(vfs);
@@ -378,22 +401,59 @@ pub fn debrief_page(
         .profile
         .id;
     let mut front = FrontEnd::open(vfs.roots(), settings, realism, false, profile)?;
-    front.debrief(crate::menu::debrief_model(&d));
+    let mut model = crate::menu::debrief_model(&d);
+    if lost {
+        model.lost = Some(loss.cause());
+    }
+    front.debrief(model);
     let size = (args.width, args.height);
-    let list = front.draw(size.0, size.1);
-    let mut renderer = Renderer::new(renderer_options(args))?;
-    let mut gpu = GpuUi::default();
-    let image = opensh_ui::gpu::render_image(
-        &mut renderer,
-        &mut gpu,
-        &list,
-        &front.ui.textures,
-        size,
-        [0, 0, 0],
-    )?;
+    let image = if lost {
+        // The boat lost: the page over the scene, the ship camera on the wreck.
+        wreck_page(args, vfs, (session, view), weather, &mut front)?
+    } else {
+        let list = front.draw(size.0, size.1);
+        let mut renderer = Renderer::new(renderer_options(args))?;
+        let mut gpu = GpuUi::default();
+        opensh_ui::gpu::render_image(
+            &mut renderer,
+            &mut gpu,
+            &list,
+            &front.ui.textures,
+            size,
+            [0, 0, 0],
+        )?
+    };
     save_image(out, &image)?;
     println!("wrote {}", out.display());
     Ok(())
+}
+
+/// The boat-lost results page `front` over the session's scene from the ship camera on
+/// the wreck (`crate::loss`; the window circles it).
+fn wreck_page(
+    args: &Args,
+    vfs: &opensh_vfs::Vfs,
+    (session, view): (&mut Session, &View),
+    weather: &opensh_sim::mission::Weather,
+    front: &mut FrontEnd,
+) -> Result<RgbaImage> {
+    let mut view = view.clone();
+    view.enter_ship();
+    view.ship_surface = true;
+    let state = &session.state;
+    let sea = sea::evaluate(
+        state
+            .sea
+            .sea_state()
+            .unwrap_or_else(|| sea::sea_state(weather)),
+        state.seed,
+        state.tick.seconds(),
+    )?;
+    let cams = (
+        crate::event_cam::EventCam::new(false),
+        crate::remote_cam::RemoteCam::default(),
+    );
+    screenshot(args, vfs, session, &view, sea, weather, cams, Some(front))
 }
 
 /// `args` with `--station` set to the command room when the boat cannot man the station
@@ -511,6 +571,7 @@ fn snap_weather_sound(state: &opensh_sim::SimState) -> Option<(f64, i64)> {
 /// simulation's time, the models, land sites, weapons and land around the eye loaded
 /// completely first, the sea `sea` evaluated at that time. The session's effects, sinking
 /// ships, hull marks and gunfire move into the scene.
+#[allow(clippy::too_many_arguments)]
 fn screenshot(
     args: &Args,
     vfs: &opensh_vfs::Vfs,
@@ -519,13 +580,14 @@ fn screenshot(
     sea: sea::SeaGrids,
     weather: &opensh_sim::mission::Weather,
     (event_cam, remote_cam): (crate::event_cam::EventCam, crate::remote_cam::RemoteCam),
+    page: Option<&mut FrontEnd>,
 ) -> Result<RgbaImage> {
     let mut renderer = still_renderer(args, vfs)?;
     let snap = Snapshot::capture(&session.state);
     let mut view = view.clone();
-    // The original HUD (unless `--overlay-hud`): its station sets the camera, its optic
-    // opening the field and aim.
-    let mut shot = if args.overlay_hud {
+    // The original HUD (unless `--overlay-hud`, or a menu page is the interface): its
+    // station sets the camera, its optic opening the field and aim.
+    let mut shot = if args.overlay_hud || page.is_some() {
         None
     } else {
         Some(HudShot::new(args, vfs, session, &snap, &mut view)?)
@@ -608,9 +670,14 @@ fn screenshot(
     };
     let still = Still::of(&scene.compose(&mut renderer, &input, built));
     log_scene(&scene, &still);
-    // The HUD over it, lit for the night the sky has now.
-    match shot.as_mut() {
-        Some(s) => {
+    // The HUD over it, lit for the night the sky has now; or the menu page.
+    let mut page_gpu = GpuUi::default();
+    match (shot.as_mut(), page) {
+        (_, Some(front)) => {
+            let list = front.draw(w, h);
+            page_gpu.set_over(&mut renderer, &list, &front.ui.textures, w, h, None)?;
+        }
+        (Some(s), None) => {
             let shown = Shown {
                 session,
                 snap: &snap,
@@ -618,7 +685,7 @@ fn screenshot(
             };
             s.present(&mut renderer, args, vfs, shown, scene.night, optic)?;
         }
-        None => text_hud(&mut renderer, args, session, &snap, &view, frame.bearing),
+        (None, None) => text_hud(&mut renderer, args, session, &snap, &view, frame.bearing),
     }
     let sun = scene.sky.sun().sun_elevation_deg();
     render_still(
@@ -641,6 +708,8 @@ fn still_renderer(args: &Args, vfs: &opensh_vfs::Vfs) -> Result<Renderer> {
     opensh_app::funnel_smoke::apply(vfs, &mut renderer);
     opensh_app::splash::apply(vfs, &mut renderer);
     opensh_app::prop_wash::apply(vfs, &mut renderer);
+    opensh_app::data_effects::DataEffectSet::load(vfs, &mut opensh_assets::AssetCache::new())
+        .apply(&mut renderer);
     Ok(renderer)
 }
 

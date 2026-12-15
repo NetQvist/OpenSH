@@ -255,8 +255,8 @@ pub struct InteriorLook {
     pub lamp: f32,
     /// Glow colour = room colour (normalised) × this.
     pub glow: f32,
-    /// Edge of a lamp's glow sprite in metres (*our choice*, sized to the glows seen round
-    /// the original's lamps).
+    /// Edge of a lamp's glow sprite in metres where the data gives it no glow (*our
+    /// choice*, sized to the glows seen round the original's lamps).
     pub halo_size: f32,
     /// Largest fog share.
     pub fog_max: f32,
@@ -366,8 +366,8 @@ pub struct InteriorView {
     timeline: CrewTimeline,
     /// The latest cues (the faces: who speaks, moods).
     crew_cues: CrewCues,
-    /// The lamps' glow sprites: (instance index, lamp index).
-    halos: Vec<(usize, usize)>,
+    /// The lamps' glow sprites.
+    halos: Vec<HaloSprite>,
     /// The instances of the switched parts (`Interior::switches`: indicator bulbs, gauge
     /// glass).
     switched: Vec<SwitchedInstance>,
@@ -418,7 +418,7 @@ impl InteriorView {
         let interior_light = room_light_level(&interior.model);
         let mut scene = importer.finish();
         light_crew_like_room(&mut scene, first_crew_material, &interior_light);
-        let halos = add_halos(&mut scene, interior.lamps.len());
+        let halos = add_halos(&mut scene, &interior.lamps);
         let switched = switched_instances(&interior, &instances, &scene);
         // The room's images went into `scene` (for the GPU); nothing reads the decoded
         // copies afterwards, so the room does not keep them (`documentation/architecture.md`,
@@ -621,16 +621,21 @@ impl InteriorView {
         } else {
             1.0
         };
-        let size = self.look.halo_size * level.sqrt();
-        for &(i, lamp) in &self.halos {
-            let (Some(d), Some(l)) = (instances.get_mut(i), self.interior.lamps.get(lamp)) else {
+        for h in &self.halos {
+            let width = h.width.unwrap_or(self.look.halo_size);
+            let size = width * level.sqrt();
+            let (Some(d), Some(l)) = (
+                instances.get_mut(h.instance),
+                self.interior.lamps.get(h.lamp),
+            ) else {
                 continue;
             };
             let at = world.transform_point3(l.position);
             let Some(to_eye) = (camera.position - at).try_normalize() else {
                 continue;
             };
-            let toward = (camera.position - at).length().min(0.5) * 0.4;
+            // The smaller sprites a centimetre nearer each, so they sort over the larger.
+            let toward = (camera.position - at).length().min(0.5) * 0.4 + 0.01 * h.rank as f32;
             d.transform = Mat4::from_scale_rotation_translation(
                 Vec3::splat(size.max(0.0)),
                 Quat::from_rotation_arc(Vec3::Z, to_eye),
@@ -812,49 +817,62 @@ const INTERIOR_EXPOSURE: f32 = 0.85;
 /// The crew's light as a multiple of the room's mean baked light level (*our choice*).
 const CREW_LIGHT: f32 = 4.0;
 
-/// Edge of the glow texture in pixels.
+/// Edge of the procedural glow texture in pixels.
 const HALO_TEXELS: u32 = 64;
-/// The glow's warm tint (an incandescent bulb, about 2700 K; *our choice*: the data gives
-/// the lamps no colour) and brightness relative to the room light.
+/// The procedural glow's warm tint (an incandescent bulb, about 2700 K; *our choice* for
+/// lamps the data gives no glow) and brightness relative to the room light.
 const HALO_EMISSIVE: Vec3 = Vec3::new(3.0, 2.2, 1.3);
+/// Brightness of the data's glow sprites relative to the room light, per unit of their
+/// colour × opacity (*our fit* to the observer's command room by day and by night: the data
+/// adds display colours; the sprites are blended by their texture, not added).
+pub const HALO_DATA_GAIN: f32 = 1.0;
 
-/// Adds one glow sprite per lamp (a unit quad facing +Z, a soft radial texture, blended and
-/// self-lit); returns (instance index, lamp index). The data marks the lamps with
-/// `Halo_*` glow effects (`notes/formats/interior.md`, "Light").
-fn add_halos(scene: &mut SceneDesc, lamps: usize) -> Vec<(usize, usize)> {
+/// One glow sprite of a lamp ([`add_halos`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HaloSprite {
+    /// The quad's instance.
+    instance: usize,
+    /// The lamp (index into `Interior::lamps`).
+    lamp: usize,
+    /// Width (m) from the data; `None`: [`InteriorLook::halo_size`].
+    width: Option<f32>,
+    /// Its place among the lamp's sprites, largest first (drawn over the larger ones).
+    rank: usize,
+}
+
+/// The sprite texture of a data glow: white, its coverage the texture's brightness (decoded
+/// to linear) × alpha (the data adds these sprites; drawn blended, the dark texels cover
+/// nothing).
+fn glow_texture_data(t: &opensh_assets::TextureAsset) -> crate::scene::TextureData {
+    let pixels = t
+        .rgba
+        .chunks_exact(4)
+        .flat_map(|p| {
+            let lum =
+                (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2]))
+                    / 255.0;
+            let a = opensh_assets::model::srgb_to_linear(lum) * f32::from(p[3]) / 255.0;
+            [255, 255, 255, (a * 255.0).round().clamp(0.0, 255.0) as u8]
+        })
+        .collect();
+    crate::scene::TextureData {
+        label: format!("lamp glow {}", t.name),
+        width: t.width,
+        height: t.height,
+        pixels,
+        color_space: crate::scene::ColorSpace::Linear,
+    }
+}
+
+/// Adds the lamps' glow sprites (unit quads facing +Z, blended and self-lit): each lamp's
+/// data sprites (`Halo_*` nodes' `ParticleGenerator` bitmaps, `Lamp::glow`: their texture,
+/// width and colour), or one procedural soft glow where the data gives none
+/// (`notes/formats/interior.md`, "Light").
+fn add_halos(scene: &mut SceneDesc, lamps: &[opensh_assets::interior::Lamp]) -> Vec<HaloSprite> {
     use crate::scene::{AlphaMode, ColorSpace, MaterialDesc, MeshData, TextureData, TextureRef};
-    if lamps == 0 {
+    if lamps.is_empty() {
         return Vec::new();
     }
-    let n = HALO_TEXELS;
-    let mut pixels = Vec::with_capacity((n * n * 4) as usize);
-    for y in 0..n {
-        for x in 0..n {
-            let u = (x as f32 + 0.5) / n as f32 * 2.0 - 1.0;
-            let v = (y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
-            let r = (u * u + v * v).sqrt();
-            // A bright core and a wide soft skirt, zero at the quad's edge.
-            let fall = (1.0 - r).clamp(0.0, 1.0);
-            let a = 0.55 * fall.powi(4) + 0.25 * fall.powi(2) * (1.0 - r * r).max(0.0);
-            pixels.extend_from_slice(&[255, 255, 255, (a.clamp(0.0, 1.0) * 255.0).round() as u8]);
-        }
-    }
-    let texture = scene.add_texture(TextureData {
-        label: "lamp glow".into(),
-        width: n,
-        height: n,
-        pixels,
-        color_space: ColorSpace::Srgb,
-    });
-    let material = scene.add_material(MaterialDesc {
-        label: "lamp glow".into(),
-        base_color_texture: Some(TextureRef::clamp(texture)),
-        alpha_mode: AlphaMode::Blend,
-        double_sided: true,
-        roughness: 1.0,
-        emissive: HALO_EMISSIVE,
-        ..MaterialDesc::default()
-    });
     let corners = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)];
     let mesh = scene.add_mesh(MeshData {
         label: "lamp glow".into(),
@@ -867,13 +885,96 @@ fn add_halos(scene: &mut SceneDesc, lamps: usize) -> Vec<(usize, usize)> {
         uv1: None,
         indices: vec![0, 1, 2, 0, 2, 3],
     });
-    (0..lamps)
-        .map(|lamp| {
-            let i = scene.instances.len();
-            scene.add_instance(mesh, material, Mat4::from_scale(Vec3::ZERO));
-            (i, lamp)
+    let glow_material = |scene: &mut SceneDesc, texture: usize, emissive: Vec3, label: &str| {
+        scene.add_material(MaterialDesc {
+            label: label.into(),
+            base_color_texture: Some(TextureRef::clamp(texture)),
+            alpha_mode: AlphaMode::Blend,
+            double_sided: true,
+            roughness: 1.0,
+            emissive,
+            ..MaterialDesc::default()
         })
-        .collect()
+    };
+    // The procedural glow, made only when a lamp needs it.
+    let mut procedural = None;
+    // Data textures (by their asset) and materials (by texture and colour), made once.
+    let mut textures: Vec<(*const opensh_assets::TextureAsset, usize)> = Vec::new();
+    let mut materials: Vec<((usize, [u32; 3]), usize)> = Vec::new();
+    let mut out = Vec::new();
+    for (lamp, l) in lamps.iter().enumerate() {
+        let data: Vec<_> = l.glow.iter().filter(|s| s.texture.is_some()).collect();
+        if data.is_empty() {
+            let material = *procedural.get_or_insert_with(|| {
+                let n = HALO_TEXELS;
+                let mut pixels = Vec::with_capacity((n * n * 4) as usize);
+                for y in 0..n {
+                    for x in 0..n {
+                        let u = (x as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+                        let v = (y as f32 + 0.5) / n as f32 * 2.0 - 1.0;
+                        let r = (u * u + v * v).sqrt();
+                        // A bright core and a wide soft skirt, zero at the quad's edge.
+                        let fall = (1.0 - r).clamp(0.0, 1.0);
+                        let a = 0.55 * fall.powi(4) + 0.25 * fall.powi(2) * (1.0 - r * r).max(0.0);
+                        pixels.extend_from_slice(&[
+                            255,
+                            255,
+                            255,
+                            (a.clamp(0.0, 1.0) * 255.0).round() as u8,
+                        ]);
+                    }
+                }
+                let texture = scene.add_texture(TextureData {
+                    label: "lamp glow".into(),
+                    width: n,
+                    height: n,
+                    pixels,
+                    color_space: ColorSpace::Srgb,
+                });
+                glow_material(scene, texture, HALO_EMISSIVE, "lamp glow")
+            });
+            let instance = scene.instances.len();
+            scene.add_instance(mesh, material, Mat4::from_scale(Vec3::ZERO));
+            out.push(HaloSprite {
+                instance,
+                lamp,
+                width: None,
+                rank: 0,
+            });
+            continue;
+        }
+        for (rank, s) in data.into_iter().enumerate() {
+            let Some(asset) = &s.texture else { continue };
+            let key = std::sync::Arc::as_ptr(asset);
+            let texture = match textures.iter().find(|(k, _)| *k == key) {
+                Some(&(_, t)) => t,
+                None => {
+                    let t = scene.add_texture(glow_texture_data(asset));
+                    textures.push((key, t));
+                    t
+                }
+            };
+            let emissive = s.colour * HALO_DATA_GAIN;
+            let mkey = (texture, emissive.to_array().map(f32::to_bits));
+            let material = match materials.iter().find(|(k, _)| *k == mkey) {
+                Some(&(_, m)) => m,
+                None => {
+                    let m = glow_material(scene, texture, emissive, "lamp glow (data)");
+                    materials.push((mkey, m));
+                    m
+                }
+            };
+            let instance = scene.instances.len();
+            scene.add_instance(mesh, material, Mat4::from_scale(Vec3::ZERO));
+            out.push(HaloSprite {
+                instance,
+                lamp,
+                width: Some(s.size_m),
+                rank,
+            });
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1287,14 +1388,73 @@ mod tests {
         assert_eq!(f(mapped), glam::Vec4::ONE);
     }
 
+    fn lamp(glow: Vec<opensh_assets::interior::GlowSprite>) -> opensh_assets::interior::Lamp {
+        opensh_assets::interior::Lamp {
+            node: 0,
+            position: Vec3::ZERO,
+            glow,
+        }
+    }
+
     #[test]
-    fn halos_one_hidden_instance_per_lamp() {
+    fn halos_one_hidden_instance_per_lamp_without_data() {
         let mut scene = SceneDesc::default();
-        assert!(add_halos(&mut scene, 0).is_empty());
-        let halos = add_halos(&mut scene, 3);
+        assert!(add_halos(&mut scene, &[]).is_empty());
+        let halos = add_halos(
+            &mut scene,
+            &[lamp(Vec::new()), lamp(Vec::new()), lamp(Vec::new())],
+        );
         assert_eq!(halos.len(), 3);
+        assert!(halos.iter().all(|h| h.width.is_none() && h.rank == 0));
         assert_eq!(scene.instances.len(), 3);
         assert_eq!(scene.materials.len(), 1);
+    }
+
+    #[test]
+    fn halos_from_the_data_share_texture_and_materials() {
+        use opensh_assets::interior::GlowSprite;
+        // A 2×2 texture: one bright texel, three dark.
+        let texture = std::sync::Arc::new(opensh_assets::TextureAsset {
+            name: "int_halo.tga".into(),
+            width: 2,
+            height: 2,
+            rgba: vec![255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255],
+        });
+        let sprite = |size_m: f32, colour: Vec3| GlowSprite {
+            texture: Some(texture.clone()),
+            size_m,
+            colour,
+            additive: true,
+        };
+        let glow = vec![
+            sprite(1.5, Vec3::new(0.6, 0.3, 0.2)),
+            sprite(0.1, Vec3::ONE),
+        ];
+        let mut scene = SceneDesc::default();
+        let halos = add_halos(
+            &mut scene,
+            &[lamp(glow.clone()), lamp(glow), lamp(Vec::new())],
+        );
+        // Two sprites for each data lamp, one procedural glow for the other.
+        assert_eq!(halos.len(), 5);
+        assert_eq!(
+            halos.iter().map(|h| h.width).collect::<Vec<_>>(),
+            [Some(1.5), Some(0.1), Some(1.5), Some(0.1), None]
+        );
+        assert_eq!(
+            halos.iter().map(|h| h.rank).collect::<Vec<_>>(),
+            [0, 1, 0, 1, 0]
+        );
+        // One data texture (white, coverage = brightness) and the procedural one; one
+        // material per colour plus the procedural.
+        assert_eq!(scene.textures.len(), 2);
+        assert_eq!(scene.materials.len(), 3);
+        let t = &scene.textures[0];
+        assert_eq!(&t.pixels[..8], &[255, 255, 255, 255, 255, 255, 255, 0]);
+        assert_eq!(
+            scene.materials[0].emissive,
+            Vec3::new(0.6, 0.3, 0.2) * HALO_DATA_GAIN
+        );
     }
 
     #[test]

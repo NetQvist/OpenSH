@@ -471,6 +471,7 @@ pub const REPLAY_IN_STEP: u32 = 90843;
 pub const REPLAY_ENDED_OUT_OF_STEP: u32 = 90844;
 /// A replay ended with another final state.
 pub const REPLAY_END_DIFFERS: u32 = 90845;
+// 90846: the pause menu's "Save Replay" with recording off (`opensh_ui::screens::own::REPLAYS_OFF`).
 /// The F1 list (from 91000, [`CONTROLS_LINES`] lines): `key<TAB>action`; no key: a
 /// section title.
 pub const CONTROLS: u32 = 91000;

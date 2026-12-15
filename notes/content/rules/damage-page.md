@@ -122,5 +122,10 @@ fuel tank, compressor, snorkel 3.
   setting it in proportion (OpenSH follows that, `documentation/simulation/damage.md` "Damage
   control"); a timed repair of a class-1 and a class-3 item of the same damage would
   settle it.
-- How the page chooses the sensor variant (`Nb`) and the bridge, deck gun and flak overlays
-  for types with only eight `[IDk]`.
+- How the page chooses the sensor variant (`Nb`): our reading, the variant whose `NameIdx`
+  is the fitted set's menu string (the same ids as the boat fit's `Hydrophone`, `Sonar`,
+  `Radar`, `Decoy_Launcher` keys of `Basic.cfg`; `Hydrophones_Receivers` with the
+  hydrophone's); every sensor of the slice's default fit is one of its slot's variants in
+  all three sets (`opensh-sim` `real_damage_control_sensor_variants_name_the_fit`). Not
+  observed with a later set fitted.
+- The bridge, deck gun and flak overlays for types with only eight `[IDk]`.

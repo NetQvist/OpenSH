@@ -72,6 +72,15 @@ pub struct SystemSprite {
     pub variants: Vec<(Option<u32>, Sprite)>,
 }
 
+impl SystemSprite {
+    /// The variant of the fitted set (its menu string `NameIdx`), else the first.
+    pub fn variant(&self, fitted: Option<u32>) -> Option<&(Option<u32>, Sprite)> {
+        fitted
+            .and_then(|f| self.variants.iter().find(|(n, _)| *n == Some(f)))
+            .or_else(|| self.variants.first())
+    }
+}
+
 /// One boat type's damage cfg.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DamageLayout {
@@ -403,12 +412,7 @@ impl DamagePage {
         // Equipment that does not work as it should.
         for (&slot, &id) in &self.systems {
             let sys = m.systems.iter().find(|s| s.slot == slot && s.status > 0);
-            let sprite = sys.and_then(|sys| {
-                let v = layout.systems.get(&slot)?;
-                v.variants
-                    .get(usize::from(sys.variant))
-                    .or_else(|| v.variants.first())
-            });
+            let sprite = sys.and_then(|sys| layout.systems.get(&slot)?.variant(sys.fitted));
             match sprite {
                 Some((_, s)) => place(state, id, s, Some(0)),
                 None => state.set_visible(id, false),
@@ -561,6 +565,10 @@ Crop 0=0,0,0.1,0.1\n\n[CLK_DAM0] ; radio room\nPos=600,600,20,12\n\n\
             Rect::new(843.0, 248.0, 35.0, 15.0)
         );
         assert_eq!(l.systems[&5].variants[0].0, None);
+        // The fitted set's variant (its menu string), else the first.
+        assert_eq!(radar.variant(Some(1276)).unwrap().0, Some(1276));
+        assert_eq!(radar.variant(Some(1279)).unwrap().0, Some(1275));
+        assert_eq!(radar.variant(None).unwrap().0, Some(1275));
         assert_eq!(l.repair_clocks[&1], Rect::new(600.0, 168.0, 20.0, 12.0));
         assert_eq!(l.flood_clocks[&4].x, 300.0);
         assert!(!l.icons.contains_key(&0));

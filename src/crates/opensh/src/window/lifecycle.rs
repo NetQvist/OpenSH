@@ -271,7 +271,11 @@ impl Game {
         probe.at("world");
         let land = mission_land(renderer, vfs, land, ground, &info);
         probe.at("land");
-        let scene = Scene3d::new(SceneStart {
+        let data_effects = opensh_app::data_effects::DataEffectSet::load(
+            vfs,
+            &mut opensh_assets::AssetCache::new(),
+        );
+        let mut scene = Scene3d::new(SceneStart {
             world,
             land,
             sky: MissionSky::new(info, mission_weather(&weather, &info, sea_type))
@@ -281,6 +285,10 @@ impl Game {
             sea_state,
             markers: args.markers,
         });
+        crate::effects::use_data_effects(&data_effects, &mut scene.effects, &mut scene.combat);
+        scene
+            .event_cam
+            .set_impact(crate::event_cam::ImpactShake::load(vfs));
         probe.at("sky and scene");
         // The shell sets the settings' table right after (`Shell::key_map`).
         let keymap = crate::keymap::KeyMap::default();
@@ -310,6 +318,8 @@ impl Game {
             mission: None,
             detected: false,
             lost_seen: None,
+            loss: crate::loss::LossWatch::default(),
+            behind_page: false,
             spotting: crate::spotting::Spotting::default(),
             sonar: crate::sonar_watch::SonarWatch::default(),
             hydrophone: crate::hydrophone::HydrophoneStation::default(),
@@ -673,7 +683,18 @@ impl Game {
             return None;
         }
         *shown = true;
-        Some(crate::menu::debrief_model(d))
+        let mut model = crate::menu::debrief_model(d);
+        model.lost = Some(self.loss.cause());
+        Some(model)
+    }
+
+    /// The game behind the boat-lost results page: the ship camera on the wreck, circling
+    /// it; the simulation goes on (the observed page lies over the live scene).
+    pub(super) fn show_wreck(&mut self) {
+        self.input.end_drag();
+        self.view.enter_ship();
+        self.view.ship_surface = true;
+        self.behind_page = true;
     }
 }
 

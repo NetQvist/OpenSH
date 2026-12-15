@@ -375,6 +375,7 @@ fn blend_look(a: WaterLook, b: WaterLook, t: f32) -> WaterLook {
         haze: a.haze.lerp(b.haze, t),
         ambient: a.ambient.lerp(b.ambient, t),
         sun: a.sun.lerp(b.sun, t),
+        clouds: a.clouds.lerp(b.clouds, t),
         reflect_min: l(a.reflect_min, b.reflect_min),
         reflect_max: l(a.reflect_max, b.reflect_max),
         fresnel_power: l(a.fresnel_power, b.fresnel_power),

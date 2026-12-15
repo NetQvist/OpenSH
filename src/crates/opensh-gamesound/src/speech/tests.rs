@@ -383,3 +383,27 @@ fn a_dive_refused_for_the_deck_transfer_reads_the_packs_lines() {
         "{dive}"
     );
 }
+
+/// The zones outside the pressure hull report with the data's location names (the
+/// original's "Watch Tower damaged" / "Forward Deck damaged"; strings 636 + id).
+#[test]
+fn outer_zones_read_as_their_locations() {
+    let m = Messages::from_table(opensh_formats::menu::StringTable::parse(
+        b"[STRINGS]\n633=%s damaged, sir!\n636=Watch Tower\n645=Forward Deck\n646=Flak Gun\n",
+    ));
+    assert!(
+        Report::CompartmentDamaged(8)
+            .text(&m)
+            .contains("Watch Tower damaged")
+    );
+    assert!(
+        Report::CompartmentDamaged(9)
+            .text(&m)
+            .contains("Forward Deck damaged")
+    );
+    assert!(
+        Report::CompartmentDamaged(10)
+            .text(&m)
+            .contains("Flak Gun damaged")
+    );
+}

@@ -57,7 +57,11 @@ pub const SHELL_WATERLINE_BAND: f64 = 0.8;
 /// bridge and flak items, the casing's deck gun) takes [`SHELL_EXPOSED_ITEM`] of the
 /// charge, or one item inside [`SHELL_STRUCTURE`], and the compartment under it
 /// [`SHELL_STRUCTURE`], never past destruction (a hole above the water does not flood
-/// it). Emits `Damaged`.
+/// it). A round on the tower, the deck casing or the flak also damages that zone's own
+/// structure ([`boat_shell_hit`]). Emits `Damaged`. Returns the boat's location the round
+/// struck, where it may hurt the men (`guns::wound_crew`): the zone outside the pressure
+/// hull, or the compartment a round through the hull burst in; `None` otherwise (ships,
+/// a round the hull's armour held off).
 pub(crate) fn shell_hit(
     state: &mut SimState,
     unit: UnitId,
@@ -66,14 +70,15 @@ pub(crate) fn shell_hit(
     penetration: f64,
     hole_area: f64,
     events: &mut Vec<SimEvent>,
-) {
+) -> Option<crate::crew::Compartment> {
     let i = unit.index();
     if !state.units.get(i).is_some_and(|u| u.alive) || charge <= 0.0 {
-        return;
+        return None;
     }
-    let Some(hull) = state.damage.rows[i].hull else {
-        return;
-    };
+    let hull = state.damage.rows[i].hull?;
+    let mut struck = None;
+    // The player's boat with "Realistic vulnerability" takes more ([`vulnerability`]).
+    let charge = charge * vulnerability(state, unit);
     // Shells start no fires on a boat (*guess*: none in the observed ten minutes of
     // shelling; a boat carries little that burns above the pressure hull).
     if !hull.submarine {
@@ -146,13 +151,19 @@ pub(crate) fn shell_hit(
             let row = &mut state.damage.rows[i];
             let shell = BoatShell {
                 c,
+                along,
                 height: position.y,
                 charge,
                 share,
+                penetration,
                 roll,
                 scale: state.damage.scale,
             };
-            boat_shell_hit(row, unit, shell, tick, events);
+            struck = boat_shell_hit(row, unit, shell, tick, events).or_else(|| {
+                (pierced && in_hull)
+                    .then(|| equipment::location_of_hull(c))
+                    .flatten()
+            });
         }
         let row = &mut state.damage.rows[i];
         // A boat: a hole by the zones' flooding rule ([`shell_hole`]); otherwise a plain
@@ -193,6 +204,7 @@ pub(crate) fn shell_hit(
             integrity: state.damage.integrity(unit),
         },
     });
+    struck
 }
 
 /// Index of the compartment (stern first) `along` metres forward of midships.
@@ -262,6 +274,13 @@ pub(super) fn compartment_hit(
             },
         });
     }
+    // The zones outside the pressure hull over it (tower, casing, flak) take the outside
+    // share on their own structure, as their gear does.
+    for o in 0..row.outer.len() {
+        if row.outer_host(o) == Some(c) {
+            row.damage_outer(unit, o, outside, tick, events);
+        }
+    }
     let mut hit_systems: Vec<BoatSystem> = Vec::new();
     for k in 0..row.equipment.len() {
         let loc = row.equipment[k].location;
@@ -300,43 +319,73 @@ pub(super) fn compartment_hit(
     }
 }
 
-/// One shell on a boat for [`boat_shell_hit`]: compartment `c`, `height` above the sea,
-/// effective `charge`, the `share` through the hull's armour (0: none), the item `roll`
-/// and the data's effect `scale`.
+/// One shell on a boat for [`boat_shell_hit`]: compartment `c`, `along` (metres forward
+/// of midships), `height` above the sea, effective `charge`, the `share` through the
+/// hull's armour (0: none), the round's `penetration` (`AP`), the item `roll` and the
+/// data's effect `scale`.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct BoatShell {
     c: usize,
+    along: f64,
     height: f64,
     charge: f64,
     share: f64,
+    penetration: f64,
     roll: f64,
     scale: EffectScale,
+}
+
+/// Metres beyond the ends of the deck casing's `.zon` box a round on the casing still
+/// counts as on the casing zone (the box covers the gun's platform only). *Guess.*
+pub const CASING_REACH: f64 = 2.0;
+
+/// Whether a round on the casing (not the tower, above the hull's waterline band) at
+/// `along` over compartment `c` strikes the deck-casing zone: inside its `.zon` box
+/// (± [`CASING_REACH`]); without a box, over the compartment under it.
+fn on_casing_zone(row: &Row, c: usize, along: f64) -> bool {
+    const CASING: usize = 1;
+    if row.outer[CASING].is_none() {
+        return false;
+    }
+    match row.outer_spans[CASING] {
+        Some([lo, hi]) => along >= lo - CASING_REACH && along <= hi + CASING_REACH,
+        None => row.outer_host(CASING) == Some(c),
+    }
 }
 
 /// One shell on boat compartment `c` (see [`shell_hit`]) at `height` above the sea:
 /// the structure share and one item, picked by `roll` (0..1) among the places the round
 /// can reach: on the tower (above the casing) the bridge and flak items, on the casing
-/// the deck gun over `c` and the items inside, below the water the items inside.
+/// the deck gun and the snorkel where the casing zone is ([`on_casing_zone`]) and the
+/// items inside, below the water the items inside. A round on the tower or the casing
+/// damages that zone's structure too (the zone of the item it struck: the tower, or the
+/// flak for a flak gun; *data*: the items' zones are children of these, `Father`): its
+/// effect × the share of its `AP` that gets through the zone's `Armor Level`
+/// ([`equipment::Penetration::share`]; stock tower 15 × 4: the 4.7-inch's 25 gets 0.42
+/// through, 20 mm nothing; the casing's and the flak's 1 × 4 let everything through),
+/// against the zone's hit points. Returns the outer location struck.
 pub(super) fn boat_shell_hit(
     row: &mut Row,
     unit: UnitId,
     shell: BoatShell,
     tick: Tick,
     events: &mut Vec<SimEvent>,
-) {
+) -> Option<crate::crew::Compartment> {
     use crate::crew::Compartment;
     let BoatShell {
         c,
+        along,
         height,
         charge,
         share,
+        penetration,
         roll,
         scale,
     } = shell;
     // `share`: what gets through the hull's armour (0: nothing).
     let pierced = share > 0.0;
     if c >= row.zone_damage.len() {
-        return;
+        return None;
     }
     // Rounds at or near the water line reach the pressure hull (`SHELL_WATERLINE_BAND`).
     let below = height < SHELL_WATERLINE_BAND;
@@ -351,7 +400,8 @@ pub(super) fn boat_shell_hit(
     // on the tower, out of reach of a round striking the casing or the hull's side under
     // it (the observation of a stock merchant shelling a surfaced boat, by an agent
     // playing the original stock game: the reports were mostly rooms and their machinery).
-    let on_casing = |loc: Compartment| loc == Compartment::DeckGun;
+    let casing_zone = !tower && !below && on_casing_zone(row, c, along);
+    let on_casing = |loc: Compartment| loc == Compartment::DeckGun && casing_zone;
     let candidates: Vec<usize> = (0..row.equipment.len())
         .filter(|&k| !row.item_destroyed[k])
         .filter(|&k| {
@@ -360,15 +410,42 @@ pub(super) fn boat_shell_hit(
                 matches!(loc, Compartment::Bridge | Compartment::Flak)
             } else if !pierced {
                 // Short of the armour: only what stands on the casing.
-                equipment::host_index(loc) == Some(c) && on_casing(loc)
+                on_casing(loc)
             } else if below {
                 equipment::hull_index(loc) == Some(c)
             } else {
-                equipment::host_index(loc) == Some(c)
-                    && (on_casing(loc) || equipment::hull_index(loc) == Some(c))
+                on_casing(loc) || equipment::hull_index(loc) == Some(c)
             }
         })
         .collect();
+    let picked = (!candidates.is_empty())
+        .then(|| candidates[((roll * candidates.len() as f64) as usize).min(candidates.len() - 1)]);
+    // The outer zone the round struck: on the tower the tower's or, for a flak gun, the
+    // flak's; on the casing the casing's.
+    let struck = if tower {
+        let at = picked
+            .map(|k| row.equipment[k].location)
+            .filter(|&l| l == Compartment::Flak && row.outer[2].is_some())
+            .unwrap_or(Compartment::Bridge);
+        equipment::outer_index(at).filter(|&o| row.outer[o].is_some())
+    } else if casing_zone {
+        Some(1)
+    } else {
+        None
+    };
+    if let Some(o) = struck
+        && let Some(z) = row.outer[o]
+    {
+        let through = row.penetration.share(z.armour, penetration);
+        row.damage_outer(
+            unit,
+            o,
+            through * scale.effect(charge) * ZONE_HP_SCALE,
+            tick,
+            events,
+        );
+    }
+    let struck = struck.map(|o| OUTER_ZONES[o].location);
     // Structure: the pressure hull under the burst; a tower hit leaves it whole (the
     // observer, 2026-12-13).
     let zone = *row.zone(c);
@@ -391,10 +468,9 @@ pub(super) fn boat_shell_hit(
             },
         });
     }
-    if candidates.is_empty() {
-        return;
-    }
-    let k = candidates[((roll * candidates.len() as f64) as usize).min(candidates.len() - 1)];
+    let Some(k) = picked else {
+        return struck;
+    };
     let amount = if below {
         charge * SHELL_BELOW_WATER
     } else if exposed(row.equipment[k].location) {
@@ -406,7 +482,7 @@ pub(super) fn boat_shell_hit(
     let effect = scale.effect(charge);
     let amount = amount * row.penetration.share(row.equipment[k].armour, effect);
     if amount <= 0.0 {
-        return;
+        return struck;
     }
     let cap = row.equipment[k].hit_points * ZONE_HP_SCALE;
     row.item_damage[k] = (row.item_damage[k] + amount).min(cap);
@@ -424,6 +500,7 @@ pub(super) fn boat_shell_hit(
             },
         });
     }
+    struck
 }
 
 /// `CompartmentDamaged` when boat compartment `c`'s structure, whole at `was`, took
@@ -518,5 +595,135 @@ pub(crate) fn fire_damage(
                 row.inflow[k] += row.capacity[k] / BROKEN_FILL_TIME;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crew::Compartment;
+
+    fn boat() -> Row {
+        let dims = HullProfile {
+            length: 67.0,
+            beam: 6.2,
+            draft: 4.7,
+            height: 9.6,
+            displacement: 770.0,
+        };
+        let mut row = Row::new(Some(Hull::new(dims, None)), None);
+        // The stock VIIC's casing box over the forward deck (7.3–12 m forward).
+        row.outer_spans[1] = Some([7.3, 12.0]);
+        row
+    }
+
+    fn shell(c: usize, along: f64, height: f64, penetration: f64) -> BoatShell {
+        BoatShell {
+            c,
+            along,
+            height,
+            charge: EffectScale::default().charge(20.0),
+            share: 0.0,
+            penetration,
+            roll: 0.0,
+            scale: EffectScale::default(),
+        }
+    }
+
+    fn located(events: &[SimEvent]) -> Vec<u8> {
+        events
+            .iter()
+            .filter_map(|e| match e.kind {
+                SimEventKind::CompartmentDamaged { compartment, .. } => Some(compartment),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A round on the tower damages the tower's structure through its armour (stock 15 × 4:
+    /// AP 25 gets 0.42 through, 20 mm's 9 nothing); on the casing over the gun's box the
+    /// casing's (armour 1); on the casing aft of it neither.
+    #[test]
+    fn rounds_damage_the_zone_they_strike() {
+        let mut row = boat();
+        let mut events = Vec::new();
+        let at = boat_shell_hit(
+            &mut row,
+            UnitId(0),
+            shell(4, 0.0, 3.0, 25.0),
+            Tick(1),
+            &mut events,
+        );
+        assert_eq!(at, Some(Compartment::Bridge));
+        let tower = row.outer_share(0);
+        let full = EffectScale::default().effect(EffectScale::default().charge(20.0)) / 200.0;
+        assert!((tower - 25.0 / 60.0 * full).abs() < 1e-9, "{tower} {full}");
+        assert_eq!(located(&events), [8]);
+        // 20 mm glances off the tower.
+        let mut light = boat();
+        boat_shell_hit(
+            &mut light,
+            UnitId(0),
+            shell(4, 0.0, 3.0, 9.0),
+            Tick(1),
+            &mut Vec::new(),
+        );
+        assert_eq!(light.outer_share(0), 0.0);
+        // The casing over the gun: everything gets through its armour of 1.
+        let mut events = Vec::new();
+        let at = boat_shell_hit(
+            &mut row,
+            UnitId(0),
+            shell(6, 9.0, 1.0, 9.0),
+            Tick(2),
+            &mut events,
+        );
+        assert_eq!(at, Some(Compartment::DeckGun));
+        assert!((row.outer_share(1) - full).abs() < 1e-9);
+        assert_eq!(located(&events), [9]);
+        // The casing aft of the box is no zone of its own.
+        let at = boat_shell_hit(
+            &mut row,
+            UnitId(0),
+            shell(2, -10.0, 1.0, 9.0),
+            Tick(3),
+            &mut Vec::new(),
+        );
+        assert_eq!(at, None);
+        // A boat without a casing (the Type II's) takes nothing there.
+        let mut ii = boat();
+        ii.outer[1] = None;
+        let at = boat_shell_hit(
+            &mut ii,
+            UnitId(0),
+            shell(6, 9.0, 1.0, 9.0),
+            Tick(2),
+            &mut Vec::new(),
+        );
+        assert_eq!((at, ii.outer_share(1)), (None, 0.0));
+    }
+
+    /// A depth-charge shock's outside share reaches the zones over the compartment hit
+    /// (the tower and the flak over the control room) and stops at their hit points.
+    #[test]
+    fn a_shock_reaches_the_zones_over_the_compartment() {
+        let mut row = boat();
+        let mut events = Vec::new();
+        let control = 4;
+        compartment_hit(
+            &mut row,
+            UnitId(0),
+            control,
+            10.0,
+            1.0e6,
+            Tick(1),
+            &mut events,
+        );
+        assert_eq!(row.outer_share(0), 1.0);
+        assert_eq!(row.outer_share(2), 1.0);
+        assert_eq!(row.outer_share(1), 0.0);
+        let mut at = located(&events);
+        at.sort_unstable();
+        assert_eq!(at, [4, 8, 10]);
     }
 }

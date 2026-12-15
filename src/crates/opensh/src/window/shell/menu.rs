@@ -58,6 +58,16 @@ impl Shell {
                     self.load_saved(&path);
                     Ok(())
                 }
+                UiAction::SaveReplay { name } => {
+                    self.save_replay(&name);
+                    // Back to the game, the result in its message log.
+                    self.resume_game();
+                    Ok(())
+                }
+                UiAction::PlayReplay(path) => {
+                    self.play_replay(&path);
+                    Ok(())
+                }
                 UiAction::EndPatrolAtPort => {
                     if let Some(b) = self.game.as_ref().and_then(|g| g.board.as_ref()) {
                         b.request(crate::campaign::career::PatrolRequest::EndAtPort);

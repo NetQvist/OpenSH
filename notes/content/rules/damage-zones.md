@@ -122,6 +122,24 @@ The packs move some boxes (OAE's VIIB and VIIC put `Quarters2` forward of the di
 OAE's II boxes are 30 m) but keep each class's set. OpenSH places hits and flooding by these
 boxes (`opensh-sim::damage::equipment::compartment_spans`).
 
+The zones outside the pressure hull (read 2026-12-15 from the bytes of each boat class's
+`.zon`, the same placed boxes, all three sets; Confirmed): only the VIIB, VIIC, IXB, IXC and
+IXD2 carry a `DeckGun` (43) box, one each, over the forward deck (model z about −12 to −7 m,
+y 1.2–3.3 m: stock VIIC 7.3–12.0 m forward of midships, OAE's 5.5–11.0 m, the IXD2's
+4.7–9.9 m); no class has a `Flak` (44) box, and only GWX's XXI a `TowerWatch` (31) box. The
+II and XXI have no `DeckGun` box, matching their `[SUBMARINE0]` / `[SUBMARINE3]` lists
+without `Comp=9`. The items' `Father` links (`Basic.cfg` `<zone>=<slot>` lines to the
+zones; all three sets): the tower's periscopes, aerials, radar warning receiver and the
+XXI's snorkel are children of `TowerWatch` (31); the deck gun and the VII's and IX's snorkel
+of `DeckGun` (43); the flak guns of `Flak` (44), except the XXI's, whose `FlakGun1` slot is
+`FlakGunXXI` (122), a child of `FlakXXI` (116: 200 hit points, `Armor Level` -1, in all three
+sets) and whose `FlakGun2` slot maps to `FuelTanksII` (123), a child of the control room (a
+slip, like the other types' `FlakGun2` slot on zone 65, which has no section). Our reading:
+the three zones are the structure of those places (what the original reports as "Watch
+Tower" and "Forward Deck"); OpenSH: `opensh-sim::damage::OUTER_ZONES`,
+`equipment::outer_zones`, `outer_spans` (`documentation/simulation/damage.md`, "Tower, deck
+casing, flak").
+
 The boat's hull as a whole: the `ColisionableObject` on the root node of the class `.zon`
 (read 2026-12-12; Type VIIC): stock `ArmorLevel` 25, `Hit_Points` 250, `CrashDepth` 346;
 OAE 10, 500, 350; GWX 10, 500, 371. `[Global Params] Armor Level Factor` is 4 in all three

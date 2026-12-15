@@ -207,6 +207,9 @@ pub struct View {
     /// The ship camera's start distance waits for the ridden ship's length
     /// ([`Self::fit_ship_distance`]).
     pub ship_fit_pending: bool,
+    /// The ship camera circles the ridden ship's place on the surface, not her sunk hull
+    /// (the boat-lost results page, `crate::loss`).
+    pub ship_surface: bool,
     /// Ship camera zoom step (index into its library camera's zoom levels,
     /// `station_eye::StationCameras::ship`).
     pub ship_zoom: usize,
@@ -262,6 +265,7 @@ impl Default for View {
             ship_pitch: SHIP_START_PITCH,
             ship_distance: SHIP_DISTANCE,
             ship_fit_pending: true,
+            ship_surface: false,
             ship_zoom: 0,
             outside_fov: DEFAULT_FOV_Y,
             stabilize: true,
@@ -760,7 +764,12 @@ impl View {
                         (self.ship_distance * 0.002).max(0.1),
                         FAR,
                     ),
-                    origin: boat.position + DVec3::Y * 2.0,
+                    origin: if self.ship_surface {
+                        let p = boat.position;
+                        DVec3::new(p.x, p.y.max(0.0), p.z) + DVec3::Y * 2.0
+                    } else {
+                        boat.position + DVec3::Y * 2.0
+                    },
                     bearing: bearing_of(-eye),
                     hidden: None,
                     mode: ViewMode::Ship,

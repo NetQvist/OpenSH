@@ -795,3 +795,107 @@ fn one_close_charge_answered_at_once_surfaces_heavy() {
     // Heavy, but well short of the loss.
     assert!((0.05..0.8).contains(&heavy), "{heavy}");
 }
+
+/// One charge 8 m off the hull of the player's boat at 60 m, with "Realistic
+/// vulnerability" on or off: (hull damage share, worst compartment damage share, each
+/// item's damage share).
+fn shock_with(vulnerable: bool, player: bool) -> (f64, f64, Vec<f64>) {
+    let mut w = World::new(60.0);
+    w.state.realism.realistic_vulnerability = vulnerable;
+    w.state.units[w.boat.index()].player = player;
+    w.state.refresh_player();
+    w.run(5.0);
+    w.near_miss(8.0 + 3.1);
+    // Read at the blast, before the crews start on it.
+    for _ in 0..60 * 20 {
+        w.run(0.05);
+        if w.count(|k| matches!(k, SimEventKind::Damaged { .. })) > 0 {
+            break;
+        }
+    }
+    let hull = 1.0 - repair::view(&w.state, w.boat).expect("view").hull;
+    let rooms = w.state.damage.compartment_views(w.boat);
+    let room = rooms.iter().map(|c| c.damage).fold(0.0, f64::max);
+    let items = w
+        .state
+        .damage
+        .equipment(w.boat)
+        .iter()
+        .map(|e| 1.0 - w.state.damage.equipment_health(w.boat, e.slot))
+        .collect();
+    (hull, room, items)
+}
+
+/// "Realistic vulnerability" (string 2344, "Damage taken by the submarine will be more
+/// severe") multiplies what a hit does to the player's boat by
+/// `damage::REALISTIC_VULNERABILITY`: the hull, the compartments and their equipment; a
+/// boat that is not the player's takes the same either way.
+#[test]
+fn realistic_vulnerability_makes_the_players_damage_more_severe() {
+    let k = opensh_sim::damage::REALISTIC_VULNERABILITY;
+    let off = shock_with(false, true);
+    let on = shock_with(true, true);
+    eprintln!("8 m charge: off {off:?}, on {on:?}");
+    assert!(off.0 > 0.0 && off.1 > 0.0, "{off:?}");
+    assert!((on.0 - k * off.0).abs() < 1e-6, "hull {on:?} {off:?}");
+    assert!(
+        (on.1 - (k * off.1).min(1.0)).abs() < 1e-6,
+        "compartment {on:?} {off:?}"
+    );
+    // Every item takes at least as much, the lightly hurt ones k times as much (worse
+    // damage may wreck an item outright).
+    let mut scaled = 0;
+    for (a, b) in off.2.iter().zip(&on.2) {
+        assert!(*b >= *a - 1e-9, "equipment {a} {b}");
+        if *a > 0.0 && (b - k * a).abs() < 1e-6 {
+            scaled += 1;
+        }
+    }
+    assert!(scaled >= 3, "{off:?} {on:?}");
+    // Another boat (not the player's) is not touched by the switch.
+    assert_eq!(shock_with(true, false), shock_with(false, false));
+}
+
+/// The tower's, the deck casing's and the flak's own structure (`Zones.cfg` `TowerWatch`,
+/// `DeckGun`, `Flak`): shown on the page, repaired only by men posted there (the observed
+/// "Forward Deck" stayed damaged with nobody on the casing), reported by location index
+/// (8 tower, 9 casing, 10 flak), not worked on submerged.
+#[test]
+fn the_tower_casing_and_flak_are_repaired_by_the_men_posted_there() {
+    let mut w = repair_world(false, 1.0, false, 0);
+    w.run(1.0);
+    let boat = w.boat;
+    for at in [Compartment::Bridge, Compartment::DeckGun, Compartment::Flak] {
+        w.state.damage.set_location_damage(boat, at, 0.4);
+        assert!((w.state.damage.location_damage(boat, at) - 0.4).abs() < 1e-12);
+    }
+    let v = w.view();
+    for at in [Compartment::Bridge, Compartment::DeckGun, Compartment::Flak] {
+        let l = v.locations.iter().find(|l| l.location == at).unwrap();
+        assert!((l.structure - 0.4).abs() < 1e-12, "{at:?}");
+        assert!(l.damage >= 0.4);
+        assert_eq!(l.repair_time.is_some(), at == Compartment::Bridge, "{at:?}");
+    }
+    // The bridge watch repairs the tower in the basic time (0.4: 60 s); the empty casing
+    // and flak wait.
+    let repaired = |w: &World, index: u8| {
+        w.count(|k| matches!(k, SimEventKind::CompartmentRepaired { compartment, .. } if *compartment == index))
+    };
+    w.run(65.0);
+    assert_eq!(repaired(&w, 8), 1);
+    assert_eq!((repaired(&w, 9), repaired(&w, 10)), (0, 0));
+    assert!((w.state.damage.location_damage(boat, Compartment::DeckGun) - 0.4).abs() < 1e-12);
+    // The deck-gun crew, once at the gun, repairs the casing.
+    assert_eq!(w.crew_order(CrewCommand::Man(Compartment::DeckGun)), None);
+    w.run(120.0);
+    assert_eq!(repaired(&w, 9), 1);
+    assert_eq!(repaired(&w, 10), 0);
+    // Submerged nobody works outside.
+    let mut d = World::new(40.0);
+    d.run(2.0);
+    d.state
+        .damage
+        .set_location_damage(d.boat, Compartment::Bridge, 0.2);
+    d.run(60.0);
+    assert!((d.state.damage.location_damage(d.boat, Compartment::Bridge) - 0.2).abs() < 1e-12);
+}

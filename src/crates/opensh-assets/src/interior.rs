@@ -495,12 +495,63 @@ pub struct Pendulum {
 }
 
 /// A lamp of the room: where a light glow sits (`Halo_*` nodes with a particle glow).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Lamp {
     /// Node index.
     pub node: usize,
     /// Model-space position at rest.
     pub position: Vec3,
+    /// Its glow: the bitmaps of the node's `ParticleGenerator` (`notes/formats/interior.md`,
+    /// "Lamps"), largest first; empty when the data gives none.
+    pub glow: Vec<GlowSprite>,
+}
+
+/// One sprite of a lamp's glow, from a bitmap of its `Halo_*` node's `ParticleGenerator`
+/// (one particle that never moves, turned to the eye).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlowSprite {
+    /// The bitmap's texture (its material in the room or the material library).
+    pub texture: Option<std::sync::Arc<crate::TextureAsset>>,
+    /// Width (m): `Size` × the generator's `SizeScale` × a model unit (*Likely*).
+    pub size_m: f32,
+    /// Colour (linear RGB) × `Opacity` × `GlobalColorScale` × `OpacityScale`: what an
+    /// additive sprite adds at its texture's full value.
+    pub colour: Vec3,
+    /// Added (`Blending` 1) rather than blended by its alpha.
+    pub additive: bool,
+}
+
+impl GlowSprite {
+    /// The sprites of a lamp's generator, largest first (textures resolved by the caller;
+    /// bitmaps without a size or colour left out).
+    pub fn of_generator(g: &crate::particle_gen::ParticleGen) -> Vec<(Self, Option<ObjectId>)> {
+        let mut out: Vec<(Self, Option<ObjectId>)> = g
+            .bitmaps
+            .iter()
+            .filter_map(|b| {
+                let size_m = b.size * g.global.size * frame::UNIT_METRES;
+                let [r, gr, bl] = b.first_colour().map(srgb_to_linear);
+                let colour = Vec3::new(r, gr, bl) * b.opacity * b.colour_scale * g.global.opacity;
+                (size_m.is_finite()
+                    && size_m > 0.0
+                    && colour.is_finite()
+                    && colour.max_element() > 0.0)
+                    .then(|| {
+                        (
+                            GlowSprite {
+                                texture: None,
+                                size_m,
+                                colour,
+                                additive: b.blending == crate::particle_gen::Blending::Additive,
+                            },
+                            b.material,
+                        )
+                    })
+            })
+            .collect();
+        out.sort_by(|a, b| b.0.size_m.total_cmp(&a.0.size_m));
+        out
+    }
 }
 
 /// The room's light (`InteriorLight` on the ambient light node): colours are linear RGB.
@@ -714,17 +765,40 @@ impl Interior {
                         .is_some_and(|n| n.to_ascii_lowercase().starts_with("halo"));
                     if is_halo
                         && let Some(n) = node_of(c.target)
-                        && !lamps.iter().any(|l: &Lamp| l.node == n)
+                        && !lamps.iter().any(|(l, _): &(Lamp, _)| l.node == n)
                     {
-                        lamps.push(Lamp {
-                            node: n,
-                            position: world[n].w_axis.truncate(),
-                        });
+                        let sprites = crate::particle_gen::ParticleGen::of_controller(c)
+                            .map(|g| GlowSprite::of_generator(&g))
+                            .unwrap_or_default();
+                        lamps.push((
+                            Lamp {
+                                node: n,
+                                position: world[n].w_axis.truncate(),
+                                glow: Vec::new(),
+                            },
+                            sprites,
+                        ));
                     }
                 }
                 _ => {}
             }
         }
+
+        // The lamps' glow textures: the bitmaps' materials in the room or the library.
+        let mut lamps: Vec<Lamp> = lamps
+            .into_iter()
+            .map(|(mut lamp, sprites)| {
+                lamp.glow = sprites
+                    .into_iter()
+                    .map(|(mut s, material)| {
+                        s.texture = material
+                            .and_then(|m| glow_texture(vfs, builder.cache(), &scene, &dat, m));
+                        s
+                    })
+                    .collect();
+                lamp
+            })
+            .collect();
 
         // Dials and pendulums (`.sim`).
         let mut dials = Vec::new();
@@ -1409,6 +1483,32 @@ fn rgba_linear(v: Option<&Value>) -> Option<Vec3> {
 }
 
 /// A scene file that may be missing or empty (mods): `None` instead of an error.
+/// The texture of material `m` of a lamp's glow: the room file's own material, else the
+/// material library's (`$mat_int_halo` in all three sets).
+fn glow_texture(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    room: &Scene,
+    room_path: &str,
+    m: ObjectId,
+) -> Option<std::sync::Arc<crate::TextureAsset>> {
+    if let Some(t) = room.material(m).and_then(|m| m.texture.as_ref()) {
+        return cache
+            .textures
+            .resolve(vfs, &t.name, room_path, t.embedded.as_deref());
+    }
+    let lib = cache
+        .scene(vfs, crate::particle_gen::MATERIAL_LIBRARY)
+        .ok()?;
+    let t = lib.material(m)?.texture.as_ref()?;
+    cache.textures.resolve(
+        vfs,
+        &t.name,
+        crate::particle_gen::MATERIAL_LIBRARY,
+        t.embedded.as_deref(),
+    )
+}
+
 fn optional_scene(vfs: &Vfs, cache: &mut AssetCache, path: &str) -> Option<std::sync::Arc<Scene>> {
     if vfs.entry(path).is_none_or(|e| e.size == 0) {
         return None;

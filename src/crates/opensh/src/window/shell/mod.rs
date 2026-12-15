@@ -168,6 +168,7 @@ impl Shell {
                 f.stack.data.mod_options = self.mod_options.clone();
                 f.stack.data.careers_dir = self.careers_dir.clone();
                 f.stack.data.saves_dir = crate::saves::saves_dir(self.config.as_deref());
+                f.stack.data.replays_dir = crate::replay::replays_dir(self.config.as_deref());
                 f
             }
         };
@@ -189,8 +190,15 @@ impl Shell {
         }
         if running && self.source.is_some() {
             // The original's pause page over a game that can be saved; its Exit Patrol
-            // abandons the mission, or surrenders the boat the enemy has detected.
-            self.front()?.pause_menu(summary, detected);
+            // abandons the mission, or surrenders the boat the enemy has detected. Its
+            // "Save Replay" keeps the game's recording, if it is recorded.
+            let recorded = self
+                .game
+                .as_ref()
+                .is_some_and(|g| g.link.sim.keeps_replay());
+            let front = self.front()?;
+            front.stack.data.replay_recorded = recorded;
+            front.pause_menu(summary, detected);
         } else {
             self.front()?.main_menu(running, summary);
         }
@@ -207,13 +215,16 @@ impl Shell {
         Ok(())
     }
 
-    /// The debriefing page over the paused game (the boat lost: no "Continue mission").
+    /// The debriefing page over the paused game (the boat lost: no "Continue mission"; the
+    /// game then runs on behind it, the camera circling the wreck, [`Game::show_wreck`]).
     pub(in crate::window) fn open_debrief(
         &mut self,
         model: opensh_ui::screens::debrief::DebriefModel,
     ) -> Result<()> {
         if let Some(g) = self.game.as_mut() {
-            g.pause_for_menu();
+            if !g.behind_page {
+                g.pause_for_menu();
+            }
             if let Some(r) = self.running.as_ref() {
                 g.input.look.apply(&r.window);
             }
@@ -448,6 +459,10 @@ impl Shell {
         };
         let _ = front.handle(Input::Tick(dt));
         let mut list = front.draw(w, h);
+        // The boat-lost results page lies over the live game (`crate::loss`).
+        let wreck = front.stack.current() == "debriefing"
+            && front.loading.is_none()
+            && self.game.as_ref().is_some_and(|g| g.behind_page);
         let shown = front.stack.data.museum_view.clone();
         // The museum's model under its page (`crate::modes`).
         let museum = (front.stack.current() == "museum" && front.loading.is_none())
@@ -478,7 +493,7 @@ impl Shell {
             &front.ui.textures,
             w,
             h,
-            museum.is_none().then_some([0, 0, 0]),
+            (museum.is_none() && !wreck).then_some([0, 0, 0]),
         )?;
         // On the GPU now: the CPU copies go (nothing reads them again).
         let gpu = &self.gpu;
@@ -486,6 +501,9 @@ impl Shell {
         let Some(run) = self.running.as_mut() else {
             return Ok(());
         };
+        if wreck && let Some(game) = self.game.as_mut() {
+            return game.redraw(&mut self.renderer, &self.vfs, Some(&mut run.surface), None);
+        }
         let view = museum.and_then(|rect| {
             let aspect = rect.w / rect.h.max(1.0);
             self.modes
@@ -566,6 +584,7 @@ impl Shell {
                 set_pointer(game, run);
                 // A mission whose boat was lost: its debriefing (Exit To Menu only).
                 if let Some(model) = game.lost_debrief() {
+                    game.show_wreck();
                     self.open_debrief(model)?;
                     return Ok(());
                 }
@@ -923,13 +942,13 @@ pub fn run(args: &Args) -> Result<()> {
         let (clouds, foam) = looks
             .join()
             .map_err(|_| anyhow::anyhow!("reading the cloud and foam textures failed"))?;
-        if let Some(map) = clouds {
-            renderer.set_cloud_map(&map)?;
-        }
+        clouds.apply(&mut renderer)?;
         foam.apply(&mut renderer)?;
         opensh_app::funnel_smoke::apply(&vfs, &mut renderer);
         opensh_app::splash::apply(&vfs, &mut renderer);
         opensh_app::prop_wash::apply(&vfs, &mut renderer);
+        opensh_app::data_effects::DataEffectSet::load(&vfs, &mut opensh_assets::AssetCache::new())
+            .apply(&mut renderer);
         drop(render_tag);
         crate::bench::mark("renderer ready");
         let ready = match ready {

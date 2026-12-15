@@ -117,6 +117,12 @@ pub(super) const WRECK_SPEED_DECAY: f64 = 30.0;
 /// system. *Guess*: a compartment (200) is destroyed by 500, one depth charge within about
 /// 7 m of it.
 pub const ZONE_HP_SCALE: f64 = 2.5;
+/// Damage the player's boat takes × this with the realism switch `RealisticVulnerability`
+/// (string 2344: "Damage taken by the submarine will be more severe"; [`vulnerability`]).
+/// Off (the Easy and Normal presets) the damage is the one fitted to the observed play at
+/// the Normal preset (the shelling runs at 29 %, `notes/observed/crew/repair.md`). *Guess*:
+/// the data gives no amount (`open-values.md`).
+pub const REALISTIC_VULNERABILITY: f64 = 1.5;
 /// Share of a shock's effect (the record's `MinEF`..`MaxEF` × falloff) a compartment takes
 /// against its `Zones.cfg` `HitPoints`. *Fitted* to the observer, 2026-12-13
 /// (`notes/observed/combat/hazards.md`: the compartment nearest a stock charge at 4–5 m is

@@ -62,10 +62,19 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
     tinted and dimmed with the room light. It gives the original's grey-blue haze and its
     lifted shadows.
   - Lamps: point lights at the lamps (nearest 8, `InteriorLook::lamp`) add only their
-    highlights indoors (the maps hold their diffuse light). Each lamp gets a glow sprite
-    (`InteriorLook::halo_size` 0.45 m, warm 2700 K tint, procedural radial texture, blended,
-    turned to the eye and set 0.2 m towards it so the cage does not cut it); lamp glass is
-    emissive at 6 × the room colour.
+    highlights indoors (the maps hold their diffuse light). Each lamp draws the glow its
+    `Halo_*` node's particle generator gives (`Lamp::glow`, `GlowSprite::of_generator`): one
+    sprite per bitmap, largest first, in the bitmap's size (× the generator's `SizeScale`;
+    stock 1.52, 0.38 and 0.11 m), colour (`ffc291`, `ffffdd`, `ffffff`) × opacity (above 1
+    for the core: the data's 1.3 and 2.5) × `HALO_DATA_GAIN` (1, *our fit*) and texture (the
+    material library's `int_halo`, a grey radial glow: white with its grey decoded to linear
+    as coverage), blended, turned to the eye and set 0.2 m towards it (each next sprite 1 cm
+    nearer) so the cage does not cut it. Textures and materials are shared across lamps of
+    a room. A lamp without a generator keeps OpenSH's own glow
+    (`InteriorLook::halo_size` 0.45 m, warm 2700 K tint, procedural radial texture). The
+    glow scales with the level's square root like before. Lamp glass is emissive at 6 × the
+    room colour. Cost: a few more draws per room (stock CR at night 78 -> 83), no measurable
+    frame time.
   - Crew: the figures have no light maps; their materials are scaled to 4 × the grey of the
     room's mean baked level (`light_crew_like_room`), so they sit in the room's light rather
     than in the full ambient.
@@ -151,8 +160,7 @@ that embedded copy before the low-resolution texture folder (`TextureLibrary::re
 the stock rooms embed their textures and light maps at 512×512 once and name them again
 from other materials, while the folder holds 256×256 copies (gauge legends were blurred).
 
-Not yet: the data's own glow particles (`ParticleGenerator` on `Halo_*`; OpenSH draws its
-own sprite), flicker on damage (`Interior::flicker_level`
-gives the level; pass it as `light_level`), the camera
-sway, free cameras for the radio room and conning tower (the
-keyboard file binds no key to them).
+Not yet: the glow's `LocalMovement` and `DepthTest false` (drawn depth-tested, set towards the
+eye instead), the glow's exact size unit (the observed glow looks tighter than the 1.52 m
+outer sprite's tail) and flicker on damage (`Interior::flicker_level` gives the level; pass it as
+`light_level`). The rooms' camera sway and free cameras exist (`game/interiors.md`).

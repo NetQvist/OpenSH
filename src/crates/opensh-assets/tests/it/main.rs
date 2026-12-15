@@ -14,6 +14,7 @@ mod real_fittings;
 mod real_interior;
 mod real_language;
 mod real_morph;
+mod real_particle_gen;
 mod real_statetex;
 mod real_surfaces;
 mod real_texanim;

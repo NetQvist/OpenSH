@@ -117,7 +117,7 @@ impl World {
     }
 
     /// The boat's compartments with damage of their own or to an item they host (stern
-    /// first).
+    /// first), then the tower, casing and flak with damage of their own.
     fn damaged(&self) -> Vec<usize> {
         let d = &self.state.damage;
         let mut out: Vec<usize> = d
@@ -133,6 +133,18 @@ impl World {
                 && !out.contains(&c)
             {
                 out.push(c);
+            }
+        }
+        // The tower, the deck casing and the flak by their location index (8, 9, 10).
+        for at in [
+            opensh_sim::crew::Compartment::Bridge,
+            opensh_sim::crew::Compartment::DeckGun,
+            opensh_sim::crew::Compartment::Flak,
+        ] {
+            if d.location_damage(self.boat, at) > 0.0
+                && let Some(k) = opensh_sim::damage::equipment::location_index(at)
+            {
+                out.push(k);
             }
         }
         out.sort_unstable();

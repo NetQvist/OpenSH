@@ -314,12 +314,15 @@ pub enum SimEventKind {
         /// Closing speed (m/s).
         speed: f64,
     },
-    /// A boat compartment's structure took its first damage since it was last whole (the
-    /// game's "%s damaged, sir!" with the location's name; observed under shell fire).
+    /// A boat location's structure took its first damage since it was last whole (the
+    /// game's "%s damaged, sir!" with the location's name; observed under shell fire,
+    /// also "Watch Tower" and "Forward Deck").
     CompartmentDamaged {
         /// The boat.
         unit: UnitId,
-        /// Compartment index (`damage::BOAT_COMPARTMENTS`, stern first).
+        /// Location index (`damage::equipment::location_index`): 0..7 the compartments
+        /// (`damage::BOAT_COMPARTMENTS`, stern first), 8 the tower, 9 the deck casing, 10
+        /// the flak (`damage::OUTER_ZONES`).
         compartment: u8,
     },
     /// A compartment of a boat was destroyed and floods.
@@ -567,11 +570,11 @@ pub enum SimEventKind {
         /// Equipment slot.
         slot: u16,
     },
-    /// A boat compartment's structure is fully repaired.
+    /// A boat location's structure is fully repaired.
     CompartmentRepaired {
         /// The boat.
         unit: UnitId,
-        /// Compartment index (`damage::BOAT_COMPARTMENTS`, stern first).
+        /// Location index, as `CompartmentDamaged`'s (8..10 the tower, deck casing, flak).
         compartment: u8,
     },
     /// A compartment's flooding rose to a new level ("We have flooding / heavy flooding /

@@ -85,8 +85,11 @@ struct DataSky {
     // x: tan of the sun quad's half-angle (0 = no sun), y: halo strength, z: radiance per
     // linear unit of the data's colours, w: tan of the halo's half-size.
     sun: vec4<f32>,
+    // w: the atlas's layer count.
     sun_color: vec4<f32>,
+    // w: the atlas layer of the sun texture.
     band_color: vec4<f32>,
+    // w: the atlas layer of the sea's reflection picture (0 = none).
     halo_color: vec4<f32>,
     // Distance from a tile's middle at 32 elevations from -10 to 90 degrees.
     rings: array<vec4<f32>, 8>,
@@ -137,6 +140,9 @@ struct Weather {
     // The cloud transition wipe: x 1 = the data's mask is set; y, z: the unit direction
     // the change sweeps along (x, z); w: 1 / the span of the mask (1/m).
     wipe: vec4<f32>,
+    // The data's clear-weather cloud layer (weather.wgsl `wx_thin_depth`): x its share
+    // (0 = not drawn).
+    thin: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;
@@ -145,15 +151,83 @@ struct Weather {
 @group(0) @binding(3) var transmittance_lut: texture_2d<f32>;
 @group(0) @binding(4) var multi_scattering_lut: texture_2d<f32>;
 @group(0) @binding(5) var lut_samp: sampler;
-// The data's sky picture atlas and sun texture (sRGB), linear clamp sampler.
+// The data's sky atlas (sRGB; src/data_sky.rs `atlas`): layers of the picture's size
+// stacked from the top: the sky picture, the sea's reflection picture, the sun texture in
+// the first tile of its layer. Linear clamp sampler.
 @group(0) @binding(8) var sky_picture: texture_2d<f32>;
-@group(0) @binding(9) var sky_sun: texture_2d<f32>;
 @group(0) @binding(10) var sky_samp: sampler;
 // Hull damage marks' textures (src/hull_marks.rs): mask and dirt layers (sRGB), repeat
 // sampler.
 @group(0) @binding(11) var mark_masks: texture_2d_array<f32>;
 @group(0) @binding(12) var mark_dirt: texture_2d_array<f32>;
 @group(0) @binding(13) var mark_samp: sampler;
+
+// The data's sky (src/data_sky.rs; documentation/rendering/sky.md, "Sky from the data").
+fn ds_ring_at(i: u32) -> f32 {
+    return frame.data_sky.rings[i / 4u][i % 4u];
+}
+
+// Distance from a tile's middle (tile units) at an elevation (degrees): the dome's mapping.
+fn ds_ring(el: f32) -> f32 {
+    let x = clamp((el + 10.0) / 100.0 * 31.0, 0.0, 31.0);
+    let i = u32(floor(x));
+    let j = min(i + 1u, 31u);
+    return mix(ds_ring_at(i), ds_ring_at(j), x - f32(i));
+}
+
+// The haze band's opacity at an elevation (degrees).
+fn ds_band(el: f32) -> f32 {
+    let top = frame.data_sky.grid.w;
+    if top <= 0.0 || el > top {
+        return 0.0;
+    }
+    let x = clamp(el / top * 7.0, 0.0, 7.0);
+    let i = u32(floor(x));
+    let j = min(i + 1u, 7u);
+    let a = frame.data_sky.band[i / 4u][i % 4u];
+    let b = frame.data_sky.band[j / 4u][j % 4u];
+    return mix(a, b, x - f32(i));
+}
+
+// Tile `tile` of atlas layer `layer` at `uv` (0 … 1 across the tile, clamped inside it).
+fn ds_tile(layer: f32, tile: f32, uv: vec2<f32>) -> vec4<f32> {
+    let grid = frame.data_sky.grid.xy;
+    let cell = vec2<f32>(tile % grid.x, floor(tile / grid.x));
+    let at = (cell + clamp(uv, vec2<f32>(0.004), vec2<f32>(0.996))) / grid;
+    let layers = max(frame.data_sky.sun_color.w, 1.0);
+    return textureSampleLevel(sky_picture, sky_samp, vec2<f32>(at.x, (at.y + layer) / layers), 0.0);
+}
+
+// The sky picture in a direction (linear colour × the brightness scale; alpha its opacity):
+// the two tiles of the sun height blended, turned so the tiles' +u side faces the sun.
+fn ds_sky(view: vec3<f32>) -> vec4<f32> {
+    return ds_dome(0.0, view);
+}
+
+// The sea's reflection picture (the dome's `reflex_*` map, its atlas layer in
+// halo_color.w) in an upward direction, as `ds_sky`.
+fn ds_reflection(dir: vec3<f32>) -> vec4<f32> {
+    return ds_dome(frame.data_sky.halo_color.w, dir);
+}
+
+// Atlas layer `layer` mapped over the dome as the sky picture is.
+fn ds_dome(layer: f32, view: vec3<f32>) -> vec4<f32> {
+    let ds = frame.data_sky;
+    let el = degrees(asin(clamp(view.y, -1.0, 1.0)));
+    let r = ds_ring(el);
+    var sun_h = frame.sun_dir.xz;
+    if dot(sun_h, sun_h) < 1e-8 {
+        sun_h = vec2<f32>(1.0, 0.0);
+    }
+    sun_h = normalize(sun_h);
+    let v_h = view.xz;
+    let c = dot(v_h, sun_h);
+    let s = sun_h.x * v_h.y - sun_h.y * v_h.x;
+    let phi = atan2(s, c) * ds.grid.z;
+    let uv = vec2<f32>(0.5) + r * vec2<f32>(cos(phi), sin(phi));
+    let pic = mix(ds_tile(layer, ds.tiles.x, uv), ds_tile(layer, ds.tiles.y, uv), ds.tiles.z);
+    return vec4<f32>(pic.rgb * ds.sun.z, pic.a);
+}
 
 // Sun visibility in [0, 1] at `world_pos` with geometric normal `n` (towards the sun side
 // when lit). The receiver is offset along the normal by about a texel, more at grazing

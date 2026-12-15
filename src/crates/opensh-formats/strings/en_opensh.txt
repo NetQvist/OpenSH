@@ -390,6 +390,7 @@
 90843=Replay ended in step with the recording.
 90844=Replay ended, out of step since %s.
 90845=Replay ended: the final state differs from the recording.
+90846=Replays are not recorded: turn on "Record replays" on the Graphics page (from the next game on).
 ; F1 controls list (91000-91099): key, a tab, the action; no key: a section title
 91000=	Helm and engines
 91001=` (or ~)	all stop

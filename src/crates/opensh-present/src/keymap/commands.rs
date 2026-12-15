@@ -13,16 +13,12 @@ use opensh_player::reports::SupplyReport;
 /// (`documentation/game/controls.md`, "The rest of the key table"; every other command of
 /// every set's keyboard files is [`implemented`] or reaches an implemented one through the
 /// profile's aliases).
-pub const UNHANDLED: [(&str, &str); 9] = [
+pub const UNHANDLED: [(&str, &str); 8] = [
     ("net_final_page", "a multiplayer page (out of scope)"),
     ("net_spectator_page", "a multiplayer page (out of scope)"),
     (
         "museum_camera",
         "the museum's own camera (context 5, Museum): the museum screen has it",
-    ),
-    (
-        "replay_camera",
-        "the replay context (9): the data has replay menus, not what a replay records",
     ),
     (
         "watch_view",
@@ -163,6 +159,7 @@ fn op(name: &str) -> Option<KeyOp> {
         "activate_event_cam" => KeyOp::ActivateEventCam,
         "deactivate_event_cam" | "try_deactivate_event_cam" => KeyOp::DeactivateEventCam,
         "remote_camera" => KeyOp::RemoteCamera,
+        "replay_camera" => KeyOp::ReplayCamera,
         // The officers' root menus and their `_end` commands.
         "maneuver_officer" => KeyOp::OfficerMenu(Some(Officer::ChiefEngineer)),
         "navigation_officer" => KeyOp::OfficerMenu(Some(Officer::Navigator)),

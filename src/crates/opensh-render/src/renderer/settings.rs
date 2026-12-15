@@ -29,6 +29,7 @@ impl Renderer {
                 &self.cloud_wipe,
                 &self.caustics_texture,
                 &self.cloud_sampler,
+                &self.cloud_thin,
             ),
             (&self.sky_textures, &self.mark_textures),
         );
@@ -43,6 +44,7 @@ impl Renderer {
                 &self.cloud_wipe,
                 &self.caustics_texture,
                 &self.cloud_sampler,
+                &self.cloud_thin,
             ),
             (&self.sky_textures, &self.mark_textures),
         );
@@ -54,11 +56,12 @@ impl Renderer {
         frame_buffer: &wgpu::Buffer,
         shadow: &ShadowPass,
         sky: &SkyLuts,
-        (clouds, wipe, caustics, cloud_sampler): (
+        (clouds, wipe, caustics, cloud_sampler, thin): (
             &wgpu::TextureView,
             &wgpu::TextureView,
             &wgpu::TextureView,
             &wgpu::Sampler,
+            &wgpu::TextureView,
         ),
         (data_sky, marks): (&SkyTextures, &MarkTextures),
     ) -> wgpu::BindGroup {
@@ -104,7 +107,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 9,
-                    resource: wgpu::BindingResource::TextureView(&data_sky.sun),
+                    resource: wgpu::BindingResource::TextureView(thin),
                 },
                 wgpu::BindGroupEntry {
                     binding: 10,
@@ -219,6 +222,8 @@ impl Renderer {
         self.weather.ambient = Some(look.ambient);
         // A low sun takes the sunlight colour's hue (`weather::low_sun_hue`).
         self.weather.sun_light = Some(look.sun);
+        // The cloud deck takes the cloud colour's hue (`weather::cloud_hue`).
+        self.weather.clouds = Some(look.clouds);
         self.ocean.set_look(look);
     }
 
@@ -283,6 +288,44 @@ impl Renderer {
             .set_sprite(&self.ctx.queue, sprite.layer(), pixels.as_deref());
     }
 
+    /// Registers the data's particle effects (`effects::data_effect`; each sanitised) and
+    /// their sprite textures (`DataBitmap::sprite` indexes `sprites`; at most
+    /// `DATA_SPRITES` are kept, a bitmap naming one past them is drawn with a procedural
+    /// sprite). Replaces any earlier set; [`DataEffectId`](crate::DataEffectId)`(i)` names
+    /// `effects[i]`.
+    pub fn set_data_effects(
+        &mut self,
+        effects: Vec<crate::DataEffect>,
+        sprites: &[(&TextureData, SpriteAlpha)],
+    ) {
+        use crate::effects::data_effect::{DATA_SPRITES, DataEffects};
+        use crate::effects::sprites::SpriteLayer;
+        let mut layers = Vec::new();
+        for (i, (t, mode)) in sprites.iter().take(DATA_SPRITES).enumerate() {
+            let layer = SpriteLayer::Data(i as u8);
+            let pixels =
+                crate::effects::sprites::sprite_from_texture(t.width, t.height, &t.pixels, *mode);
+            self.effects_pass
+                .set_sprite(&self.ctx.queue, layer.slot(), Some(&pixels));
+            layers.push(layer);
+        }
+        self.effects.data = std::sync::Arc::new(DataEffects {
+            effects: effects
+                .into_iter()
+                .map(crate::DataEffect::sanitized)
+                .collect(),
+            layers,
+            slick: self.effects.data.slick,
+        });
+    }
+
+    /// The registered data effect drawn on the sinking ships' oil slicks (the particle
+    /// library's oil spots, `documentation/rendering/sinking.md`, "Oil"); `None` draws the
+    /// slick as the sea's dark film alone.
+    pub fn set_slick_effect(&mut self, effect: Option<crate::DataEffectId>) {
+        std::sync::Arc::make_mut(&mut self.effects.data).slick = effect;
+    }
+
     /// Replaces the foam pattern of wakes with a texture (e.g. a foam texture from the
     /// user's data; it tiles about every 9 m and the mean of RGB × alpha is the pattern), or
     /// with `None` restores the procedural one. One frame: the foam does not play
@@ -338,6 +381,21 @@ impl Renderer {
     pub fn set_caustics_texture(&mut self, picture: &TextureData) -> Result<(), RenderError> {
         picture.validate()?;
         self.caustics_texture = Self::upload_data_texture_view(&self.ctx, picture);
+        self.rebuild_frame_bind_group();
+        Ok(())
+    }
+
+    /// Sets the data's clear-weather cloud layer (the sky scene's `CloudTextures[0]`,
+    /// `documentation/rendering/weather.md`, "Clouds from the data"): drawn at the deck's
+    /// height and tiling by its alpha while the weather is clear (cover below a half).
+    /// `None` (or a texture with no alpha anywhere, as stock's) draws none.
+    pub fn set_thin_clouds(&mut self, layer: Option<&TextureData>) -> Result<(), RenderError> {
+        if let Some(t) = layer {
+            t.validate()?;
+        }
+        let map = crate::weather::thin_cloud_map(layer);
+        self.weather.thin_clouds = crate::weather::thin_cloud_mean(&map);
+        self.cloud_thin = Self::upload_data_texture_view(&self.ctx, &map);
         self.rebuild_frame_bind_group();
         Ok(())
     }

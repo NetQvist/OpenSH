@@ -209,6 +209,9 @@ pub struct WaterLook {
     /// The sunlight's colour (sRGB `0..1`; the tables' `SunLightColor`): a low sun takes its
     /// hue (`weather::low_sun_hue`). Black: the atmosphere model's colour.
     pub sun: glam::Vec3,
+    /// The clouds' colour (sRGB `0..1`; the tables' `CloudsColor`): the cloud deck takes
+    /// its hue (`weather::cloud_hue`). Black: no tint.
+    pub clouds: glam::Vec3,
     /// Reflectance looking straight down (water: 0.02).
     pub reflect_min: f32,
     /// Reflectance at grazing angles (1 = a perfect mirror).
@@ -388,6 +391,7 @@ impl Default for WaterLook {
             haze: c(165, 177, 187),
             ambient: glam::Vec3::ZERO,
             sun: glam::Vec3::ZERO,
+            clouds: glam::Vec3::ZERO,
             reflect_min: 0.02,
             reflect_max: 0.9,
             fresnel_power: 10.0,
@@ -420,6 +424,7 @@ impl WaterLook {
             haze: col(self.haze, d.haze),
             ambient: col(self.ambient, d.ambient),
             sun: col(self.sun, d.sun),
+            clouds: col(self.clouds, d.clouds),
             reflect_min: num(self.reflect_min, d.reflect_min, 0.0, reflect_max),
             reflect_max,
             fresnel_power: num(self.fresnel_power, d.fresnel_power, 1.0, 16.0),

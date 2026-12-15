@@ -78,7 +78,8 @@ ticks a second and a snapshot 0.10 ms, off the render thread.
   1 min) compare the events of every tick and the final state; the save text and every
   event over 10 min of the convoy (and 2 min of 161 units) are identical to the build
   before the change.
-- **Visual passes on the worker pool:** from 128 units the observers' passes go in blocks
+- **Visual passes on the worker pool:** from 128 observers that look (alive and in play,
+  not every row of the state: see "Long patrols" below) the observers' passes go in blocks
   of 16 observers to the shared worker pool (`opensh_core::parallel::for_each`: threads
   started once; the tick's own thread takes blocks at once and the pool's threads join as
   they wake, so no block waits for a thread to start); each block writes only its
@@ -126,6 +127,50 @@ lost unchanged (1289/96).
   OAE 49.7–53.4 → 33.8–36.9, GWX 38.9–51.4 → 22.3–33.5.) The traces of the pilot (every
   10 s), the round trips and the summaries are identical to the build before, a patrol
   lost to mines included.
+- **Long patrols** (the career soak with every tick timed, `documentation/game/tests.md`,
+  "Soak"; GWX 1942 seed 1, four simulated days out of Brest towards the Caribbean, and
+  stock 1942 seed 1, a whole patrol): units are never removed from the state, so a patrol
+  keeps a row for every unit it ever streamed in (GWX: 230 after four days, 291 after ten,
+  with 5–40 in play), and three costs grew with those rows or with the war's age instead
+  of with the units in play:
+  - *Sensor tracks*: every row of the visual, hydrophone and sonar tables was grown to the
+    number of units each tick, the dead and removed observers' too: memory grew with the
+    square of the units ever streamed in (the heap per unit in play doubled over ten GWX
+    days). A row now holds tracks only as far as they were written and grows to the full
+    width only for an observer that looks or listens (`sensors::TrackTable::pass`,
+    `TrackTable::reaching`); the save still writes each row's full width (its logical
+    width, `TrackTable::widen`), so the save text is unchanged.
+  - *Visual passes on the pool*: the pool was taken from 128 rows, so from about a day and
+    a half into a GWX patrol every tick handed the visual pass to the worker pool with a
+    handful of units in play (sensors 0.07–0.08 ms a tick with 1–3 units in play, and the
+    pool's stalls on a loaded machine in the 99th percentile). The threshold counts the
+    observers that look (alive, in play).
+  - *Campaign placements*: each streaming update asked the campaign for four or five areas,
+    each dead-reckoning every group touching it from its start along its route; patrol
+    routes with chance loops walk every leg since they put to sea (GWX, 4.8 hours: 168
+    million legs, 5.4 s, about 20 ms an update). `Campaign::spawns_in` keeps the
+    placements of the last two times asked (`campaign/layers.md`, "Streaming").
+
+  Before → after, the two builds run side by side under the bench lock on a machine
+  shared with other agents' work (four soaks at once), two rounds; tick = the step and the
+  streaming (µs); reached = the compression the game reaches asking for ×1024 (the drops
+  and the tick cost, `tests.md`); heap at the end and its growth over the second half. The
+  state's hash every simulated hour and the end state's save text are identical between
+  the builds in every run (`OPENSH_SOAK_DUMP`).
+
+  | Run | Tick median | Tick 99th | Tick mean | Sensors (ms/tick) | Streaming (ms/tick) | Reached | s per sim. hour | Heap at the end; growth |
+  |---|---|---|---|---|---|---|---|---|
+  | GWX, 4 days | 135 / 116 → 106 / 91 | 555 / 456 → 503 / 456 | 204 / 161 → 177 / 137 | 0.070 / 0.055 → 0.041 / 0.033 | 0.014 / 0.011 → 0.008 / 0.006 | ×227 / ×282 → ×259 / ×326 | 11.7 / 9.9 → 9.0 / 7.4 | 88.1 MB, +5.1 MB/day → 71.5 MB, +1.3 MB/day |
+  | stock, a patrol (2.9 days) | 22 / 21 → 23 / 21 | 190 / 149 → 199 / 156 | 69 / 44 → 69 / 44 | 0.012 / 0.007 → 0.012 / 0.008 | 0.005 / 0.003 → 0.004 / 0.003 | ×551 / ×710 → ×551 / ×709 | 4.7 / 3.2 → 4.8 / 3.1 | 43.8 MB, +2.5 MB/day → 42.9 MB, +1.3 MB/day |
+
+  Stock keeps under 128 rows and walks few chance loops, so it is unchanged. In GWX the
+  costs that remain are the harbour's (the first hours off Brest: 83 units, a tick's
+  mean 0.6–0.8 ms, of it physics 0.3–0.4 ms, nearly all the hulls' samples of the detailed
+  sea, already exact and SIMD; `sea.md`) and the streaming update itself (about 9 ms a
+  minute of game time, the next update's placements). The ten-day GWX patrol before the
+  change: 291 rows, heap 61.5 → 102.5 MB, sensors 0.106 ms a tick over the run (0.79 ms in
+  its busiest hour), ×241 reached.
+
 - **Per-tick allocations:** the systems' per-unit lists (visual and acoustic terms, the
   tick's orders, the warning receivers' emitters, a torpedo's targets, the shells landing,
   a convoy's members on station, the AI's evasions and runners, the alarm's ships and

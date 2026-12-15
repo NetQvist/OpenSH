@@ -35,7 +35,9 @@ impl Shell {
                 l.boat.clone(),
             )),
             Some(crate::menu::Launch::Career(_)) => Some(crate::saves::Source::Career),
-            Some(crate::menu::Launch::Saved(_, source)) => Some(source.clone()),
+            Some(
+                crate::menu::Launch::Saved(_, source) | crate::menu::Launch::Replay(_, source),
+            ) => Some(source.clone()),
             None => match &self.replay {
                 Some(p) => Some(p.replay().source.clone()),
                 None => self.args_source(),

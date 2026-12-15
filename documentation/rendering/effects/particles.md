@@ -162,3 +162,43 @@ view are left out before they are lit, see "Lighting"):
   (`notes/formats/tga.md`, "Alpha bits"; one mod pack's bubble texture is such a file and
   drew as squares before).
 
+## Effects from the data
+
+The weapons' effects are the particle library's generators where the data links them
+(`opensh_app::data_effects`, read once at load; notes:
+`notes/formats/controllers/dat-effects-reader.md`):
+- **Links**: the depth charges' `amun_DepthCharge` records (`splash`, `bubbles`,
+  `water_explosion`, `under_explosion`): the links most ships' records share,
+  `DepthCharges.sim` first on a tie, the aircraft's (inside the bomb files) only without any
+  (the simulation's charge events carry no type), each shell's `amun_Shell` `splash` and `explosion`
+  by the bore in its node name (`105mm`, `16Inch`, `5_25Inch`), each gun's `wpn_Cannon`
+  `Fire.effect` by its barrel's bore; a round or gun takes the nearest bore (log distance).
+- **Reader** (`opensh_assets::particle_gen`): `ParticleGenerator`, `FastParticleGenerator`
+  and `TrailParticleGenerator` bodies as typed values (emission area, life, `GlobalScale`,
+  bitmaps with their curves, colours, blending, alignment); an effect is its node and every
+  node below it with their offsets; `VisibleUnderWater` `Under` marks an effect seen under
+  water.
+- **Units** (*Likely*): sizes, speeds and the emission radius × 10 m (a model unit), weight a
+  share of g, `GlobalScale` multiplied in, colours sRGB × `GlobalColorScale`; a curve ends at
+  its first key at the life's end.
+- **Drawing** (`opensh_render::effects::data_effect`, `Renderer::set_data_effects`): each
+  particle is a seeded function of the effect's age (born by integrating the rate curve,
+  thrown along its cone, falling by its weight, drifting by `WindCoef`); `Blending` 1 is
+  additive (radiance colour × opacity × `ADDITIVE_RADIANCE` 3, about a sunlit white),
+  0 alpha; `Alignement` 2 lies flat on the sea 0.5 m up with a 1 m soft-depth reach; an
+  under-water effect keeps no particle above the sea. The textures go to 40 sprite layers
+  after the 9 procedural ones (`SpriteLayer::Data`); a bitmap without one uses the puff
+  (alpha) or glow (additive) layer.
+- **Uses**: `PointEffectKind::Data(id)` (the depth charge's blast at its depth at once, the
+  sea's answer on the surface when the shock arrives, its full size down to 40 m, 0.4 of
+  it at 90 m, none deeper; a launched charge's splash and bubbles: `opensh_app::charge_bursts`)
+  and the combat frame's `Burst::effect` / `MuzzleFlash::effect` (shell splashes and hits,
+  gun fire turned along the barrel; the muzzle keeps its point light; flak keeps OpenSH's
+  burst). A burst lives its effect's duration (its generators' lives plus their
+  particles', at most 60 s). Without the data's effects (no library, no links) OpenSH's own
+  procedural effects stay.
+- **Cost**: a charge at 10–30 m 158–169 particles against 132–140 of our own, a gun action
+  63 against 172; the frame (RTX 4090, 1280×720) 1.8–2.0 ms against 1.7 ms.
+- *Seen*: the deck camera's gun fire is a large star glare for about a second (its halo
+  bitmaps are 20–30 units wide); the 76–203 mm shells' splash is small (about 8 m wide,
+  3 m high), as the data has it.

@@ -99,8 +99,9 @@
   team works), `[ICONk]` the small repair silhouette's locations (hover and selected
   states; a click gives `DamageCommand::AssignTeam(Some(id))`, a click on the current
   order `AssignTeam(None)` = automatic), `[FLk]` flooding drawn from the bottom up to the
-  water level, `[SUBS<slot>]` equipment marks for items not functional (variant `Nb` by
-  `variant`), the silhouette `BitmapArray` by boat type, and the team's target text
+  water level, `[SUBS<slot>]` equipment marks for items not functional (of a sensor with `Nb`
+  variants the one whose `NameIdx` is the fitted set, `DamageSystemModel::fitted` from the
+  boat's fit, else the first), the silhouette `BitmapArray` by boat type, and the team's target text
   (location string 636 + id and its repair time, or string 504 without a team).
   `damage_clocks` gives the screen rectangles of `[CLK_DAMk]` / `[CLK_FLk]` with `mm:ss`
   texts (the layout has no text items for them; the game draws them). Repair estimates in

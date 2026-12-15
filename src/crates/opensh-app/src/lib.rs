@@ -25,10 +25,12 @@
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod caustics;
+pub mod charge_bursts;
 pub mod clouds;
 pub mod coast;
 pub mod combat_sprites;
 pub mod data;
+pub mod data_effects;
 pub mod drag_look;
 pub mod foam;
 pub mod funnel_smoke;

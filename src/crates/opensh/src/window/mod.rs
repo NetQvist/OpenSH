@@ -167,6 +167,11 @@ struct Game {
     /// When the boat's loss was first seen (the debriefing opens [`LOST_DEBRIEF_DELAY`]
     /// later); `Some` also once the page has opened.
     lost_seen: Option<(Instant, bool)>,
+    /// What damaged the boat last: the results page's line on its loss (`crate::loss`).
+    loss: crate::loss::LossWatch,
+    /// The game is drawn behind the boat-lost results page: no HUD, the ship camera
+    /// circling the wreck (`crate::loss`).
+    behind_page: bool,
     /// The contact dialog: contacts asked about, default answers (`crate::spotting`).
     spotting: crate::spotting::Spotting,
     /// The sound man's standing order (follow a contact or sweep; `crate::sonar_watch`).

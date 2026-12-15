@@ -513,6 +513,7 @@ fn stress_render_combat_cost() {
             fired: now - 0.2 * i as f64,
             calibre: if i % 10 == 0 { 0.088 } else { 0.02 },
             seed: i,
+            effect: None,
         })
         .collect();
     let shells: Vec<ShellVisual> = (0..24)
@@ -524,6 +525,7 @@ fn stress_render_combat_cost() {
             calibre: 0.02,
             tracer: true,
             seed: i,
+            trace: None,
         })
         .collect();
     let mut bursts: Vec<Burst> = (0..12)
@@ -533,6 +535,7 @@ fn stress_render_combat_cost() {
             time: now - 0.5 * i as f64,
             size: if i % 3 == 0 { 0.088 } else { 0.02 },
             seed: i,
+            effect: None,
         })
         .collect();
     bursts.extend((0..12).map(|i| Burst {
@@ -541,6 +544,7 @@ fn stress_render_combat_cost() {
         time: now - 0.7 * i as f64,
         size: 0.088,
         seed: 40 + i,
+        effect: None,
     }));
     let stores: Vec<FallingStore> = (0..4)
         .map(|i| FallingStore {

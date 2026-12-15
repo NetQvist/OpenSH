@@ -35,6 +35,8 @@ pub struct Gunfire {
     pub flak: Vec3,
     /// Wind (m/s, render frame) for smoke.
     pub wind: Vec3,
+    /// The data's weapon effects (`None`: OpenSH's own flashes and bursts).
+    pub roles: Option<opensh_app::data_effects::WeaponEffects>,
 }
 
 /// Seconds of one cycle of the script.
@@ -137,6 +139,7 @@ impl Gunfire {
             deck: Vec3::ZERO,
             flak: Vec3::ZERO,
             wind,
+            roles: None,
         };
         g.set_hull(hull);
         g
@@ -194,6 +197,18 @@ impl Gunfire {
                 fired,
                 calibre: 0.088,
                 seed: k,
+                effect: None,
+            });
+            // The round itself: drawn only with the data's trace (no tracer).
+            s.shells.push(ShellVisual {
+                origin: self.deck,
+                end,
+                fired,
+                impact: fired + DECK_FLIGHT,
+                calibre: 0.088,
+                tracer: false,
+                seed: k,
+                trace: None,
             });
             s.bursts.push(Burst {
                 kind: BurstKind::Splash,
@@ -201,6 +216,7 @@ impl Gunfire {
                 time: fired + DECK_FLIGHT,
                 size: 0.088,
                 seed: k,
+                effect: None,
             });
         }
         for c in (cycle - 2).max(0)..=cycle {
@@ -225,6 +241,7 @@ impl Gunfire {
                         fired,
                         calibre: 0.02,
                         seed: seed ^ (b << 8) ^ j,
+                        effect: None,
                     });
                     s.shells.push(ShellVisual {
                         origin: self.flak,
@@ -234,6 +251,7 @@ impl Gunfire {
                         calibre: 0.02,
                         tracer: j % 3 == 0,
                         seed: seed ^ (b << 8) ^ j ^ 0x1000,
+                        trace: None,
                     });
                     s.bursts.push(Burst {
                         kind: BurstKind::Flak,
@@ -241,6 +259,7 @@ impl Gunfire {
                         time: fired + FLAK_FLIGHT,
                         size: 0.02,
                         seed: seed ^ (b << 8) ^ j ^ 0x2000,
+                        effect: None,
                     });
                 }
             }
@@ -261,6 +280,7 @@ impl Gunfire {
                     time: t0 + at,
                     size: 0.088,
                     seed: seed ^ (j << 4),
+                    effect: None,
                 });
             }
             // The aircraft: props running until the hit, then smoke and fire as it falls.
@@ -314,6 +334,7 @@ impl Gunfire {
                     time: t0 + PLANE_HIT,
                     size: 0.02,
                     seed,
+                    effect: None,
                 });
             }
             // The bomber's stick: 4 bombs 0.15 s apart, falling 6 s onto the sea near the
@@ -340,6 +361,7 @@ impl Gunfire {
                     time: rel + drop_t,
                     size: 0.3,
                     seed: seed ^ (i << 6) ^ 0x300,
+                    effect: None,
                 });
             }
             let bp = BOMBER_START + BOMBER_VEL * p as f32;
@@ -357,6 +379,23 @@ impl Gunfire {
         // Keep only what is still alive and started.
         s.bursts.retain(|b| b.time <= now);
         s.crashes.retain(|c| c.time <= now);
+        // The data's effects for the guns' fire and the shells' splashes and hits.
+        if let Some(roles) = &self.roles {
+            for f in &mut s.flashes {
+                f.effect = roles.gun_fire(f.calibre);
+            }
+            for r in &mut s.shells {
+                r.trace = roles.shell(r.calibre).and_then(|e| e.trace);
+            }
+            for b in &mut s.bursts {
+                let shell = roles.shell(b.size);
+                b.effect = match b.kind {
+                    BurstKind::Splash => shell.and_then(|e| e.splash),
+                    BurstKind::Hit => shell.and_then(|e| e.explosion),
+                    BurstKind::Flak => None,
+                };
+            }
+        }
         s
     }
 }

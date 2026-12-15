@@ -106,5 +106,18 @@ were empty.
   with OpenSH's rule that an unmanned compartment repairs nothing (`opensh-sim/src/damage/
   repair.rs`, the observer) and with no team being sent. The hull's integrity is not repaired
   at sea (manual) and agrees.
+- OpenSH's own run of the manning pattern (2026-12-15, `opensh-sim` test
+  `real_damage_control_long_lasting_damage_where_nobody_works`, the slice's VIIC surfaced
+  with each set's data crew, realistic repair on): light damage in the manned rooms is
+  repaired in 8–9 s, the electric room, compressor, motors, stern quarters and deck casing
+  stay damaged. Two differences found on the way: the bridge officer's share in the deck
+  stations repaired the empty deck casing slowly (now only a living man at the place
+  repairs), and OpenSH started a mission with the gun crews at the deck gun and the flak,
+  where these runs showed the casing and the flak empty (now they start in the bow
+  quarters, `notes/content/rules/crew.md`). The "Forward Deck" and "Watch Tower" reports
+  now have structure behind them: the `DeckGun` and `TowerWatch` zones
+  (`notes/content/rules/damage-zones.md`); in the same test the tower's zone at 3 % is
+  repaired by the watch within 11 s and the forward deck's at 10 % stays damaged.
 - To observe: a repair of known damage (from a saved game) with the setting on and off; the
-  same with the room short of men and with the team filled.
+  same with the room short of men and with the team filled; whether two items of one room
+  (hydrophone and radio) are repaired together or one after the other.

@@ -23,6 +23,7 @@ pub mod lru;
 pub mod masts;
 pub mod model;
 pub mod morph;
+pub mod particle_gen;
 pub mod pennants;
 pub mod shared;
 pub mod statetex;

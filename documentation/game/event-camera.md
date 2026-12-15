@@ -62,7 +62,14 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   follows one steps it to the next older one, wrapping (`EventCam::activate`; *ours*: how
   the original uses the command was not observed; the data has no command to cycle
   events); `Deactivate_event_cam` and `Try_deactivate_event_cam` close it as `/` does.
-- Not done: the `EventCamera.cfg` impact shake and blur, the trail's look under water.
+- **Impact shake and blur** (`EventCam::set_impact`, `ImpactShake`): the data's
+  `data/Cfg/EventCamera.cfg` `[TorpedoImpact]` (the same in every set): for
+  `ShakeDuration` (2 s) after the hit the look swings by `ShakeMagnitude` (0.02, read as
+  radians) at `ShakeFrequency` (30 Hz), two out-of-step sines fading linearly (*our shape*);
+  for `BlurDuration` (1 s) the picture is blurred by `BlurIntensity` (0.01, read as a share
+  of the picture's width: 4 px in a 400 px window), fading linearly (`SecondaryView::blur`,
+  the tonemap's scene blur). A set without the file keeps the shot steady and sharp.
+- Not done: the trail's look under water.
 
 ### Remote camera (`remote_cam.rs`)
 The data's `Remote_camera` (every set: no key, the external cameras' page `0x34`; the
@@ -91,9 +98,14 @@ player's weapons in flight (`ViewMode::Remote`, *ours*: not observed in the orig
   path); `real_remote_cam` (`tests/it`): a fired torpedo followed to its hit on real data.
 
 ### Replay camera
-Not done. The data's `Replay_camera` belongs to the `Replay` key context; the menus have
-a replay list page (`Page Replay`), a `Save Replay` entry and replay messages, but nothing
-in the data says what a replay records, and the original's replays were not observed.
+The data's `Replay_camera` belongs to the `Replay` key context only and has no key, page or
+camera dummy in any set (`notes/content/rules/commands.md`); what it shows is *ours*. In a
+replay played back (`game/replays.md`, opt-in recording) it puts the ship camera on the next
+ship or boat afloat: the player's boat first, then the others in id order, round again
+(`replay::next_watched`); outside a playback it does nothing (`KeyOp::ReplayCamera`). A
+playback is watched freely, so no realism switch bars it; any ordinary camera works too.
+The controls page binds it.
+- Tests: `replay.rs` (`the_replay_camera_goes_round_the_ships_from_the_player`).
 - Tests: `event_cam.rs` (open on launch, close at the end, a hit lingers, newest and
   fallback, close button and option, the focus, others' launches ignored, the launch shot ahead of
   the mouth looking back, shots around the torpedo under water); `real_eventcam::real_eventcam_layout` (`tests/it`): the picture's rectangle

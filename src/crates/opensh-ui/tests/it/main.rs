@@ -18,4 +18,5 @@ mod real_ui_hud;
 mod real_ui_keys;
 mod real_ui_language;
 mod real_ui_modes;
+mod real_ui_replays;
 mod real_ui_weapons;

@@ -372,18 +372,29 @@ pub(super) fn equipment_name(m: &Messages, slot: u16) -> String {
         .to_string()
 }
 
-/// The location's name (`636 + id`) of hull compartment `index` where it has one, else
-/// the zone's name ([`zone_name`]).
+/// The location's name (`636 + id`) of damage location `index` (the hull compartments,
+/// then the tower "Watch Tower", the casing "Forward Deck" and the flak "Flak Gun":
+/// `damage::equipment::location_of_index`) where it has one, else the zone's name
+/// ([`zone_name`]).
 pub(super) fn location_name(m: &Messages, index: u8) -> String {
-    opensh_sim::damage::equipment::location_of_hull(usize::from(index))
+    opensh_sim::damage::equipment::location_of_index(usize::from(index))
         .map_or_else(|| zone_name(m, index), |c| m.compartment(c).to_string())
 }
 
-/// The name of a boat damage zone by index (`damage::BOAT_COMPARTMENTS`).
+/// The name of a boat damage zone by location index (`damage::BOAT_COMPARTMENTS`, then
+/// `damage::OUTER_ZONES`).
 pub(super) fn zone_name(m: &Messages, index: u8) -> String {
+    let i = usize::from(index);
+    let hull = opensh_sim::damage::BOAT_COMPARTMENTS.len();
     opensh_sim::damage::BOAT_COMPARTMENTS
-        .get(usize::from(index))
-        .map_or_else(|| format!("compartment {index}"), |z| m.zone(z.name))
+        .get(i)
+        .map(|z| z.name)
+        .or_else(|| {
+            opensh_sim::damage::OUTER_ZONES
+                .get(i.checked_sub(hull)?)
+                .map(|z| z.name)
+        })
+        .map_or_else(|| format!("compartment {index}"), |name| m.zone(name))
 }
 
 /// The log text of a cancelled periscope order (OpenSH's own lines: the data has no string

@@ -266,6 +266,7 @@ impl Renderer {
                 camera: camera.position,
                 per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height as f32,
                 splash: self.effects.splash,
+                data: self.effects.data.clone(),
             };
             combat::derive(&self.combat, fx.particle_density, &view)
         } else {
@@ -578,7 +579,13 @@ impl Renderer {
         let ui_size = if layers { self.ui.layer_size() } else { (0, 0) };
         tonemap_uniforms.bloom[2] = ui_size.0 as f32;
         tonemap_uniforms.bloom[3] = ui_size.1 as f32;
-        tonemap_uniforms.post[0] = if main { self.scene_blur } else { 0.0 };
+        tonemap_uniforms.post[0] = if main {
+            self.scene_blur
+        } else {
+            self.secondary
+                .as_ref()
+                .map_or(0.0, |s| s.view.blur.max(0.0))
+        };
         tonemap_uniforms.hdr = if main {
             self.hdr_frame
         } else {
@@ -604,15 +611,18 @@ impl Renderer {
             let lens = self.storm.lens.filter(|_| self.interior.is_none());
             let spray = lens.map(|_| self.storm.frame_spray);
             let clock = lens.map_or(self.storm.spray.clock(), |l| l.time_s);
-            let wet = self.storm.spray.wetness(spray, clock);
+            let wet = self
+                .storm
+                .spray
+                .wetness(spray, clock, self.storm.lens_reach.dry_s);
             let lens = lens.map(|mut l| {
                 l.wetness = l.wetness.max(wet);
                 l
             });
             (tonemap_uniforms.lens, tonemap_uniforms.lens2) =
-                crate::storm::lens_params(lens.as_ref());
+                crate::storm::lens_params(lens.as_ref(), self.storm.lens_reach.drop_scale);
         } else {
-            (tonemap_uniforms.lens, tonemap_uniforms.lens2) = crate::storm::lens_params(None);
+            (tonemap_uniforms.lens, tonemap_uniforms.lens2) = crate::storm::lens_params(None, 1.0);
         }
         self.tonemap.write_uniforms(queue, &tonemap_uniforms);
         auto_exposure

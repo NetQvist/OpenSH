@@ -47,6 +47,17 @@ effect, not drawn as a mesh) mark where lamps are; `Halo_m_01..` are small quads
 `LookAt` (glows that turn to the eye); `sticlelampi`/`Sticle_lampi_*` are the untextured
 white lamp glass. `Bec_*` indicator bulbs have `SelfColor` ([controllers/state-materials.md](controllers/state-materials.md)).
 
+The glow (bytes of the stock command room's `Halo_*` generators, 2026-12-15; the packs'
+alike with other opacities): `RayTracedHalo` `Halo` true; a `ParticleGenerator` of three
+additive bitmaps with `LocalMovement` and `DepthTest` false, all `$mat_int_halo` (a material
+of `data/Library/Materials.dat`; its `int_halo.tga` 256² 24-bit grey, a radial glow with
+centre 192 falling off roughly exponentially), sizes 4, 1 and 0.3 with `SizeScale` 0.038
+(1.52, 0.38 and 0.11 m in the 10 m model unit, *Likely*), opacities like 0.65, 1.3 and 2.5,
+colours `ffc291`, `ffffdd`, `ffffff`. *Our reading*: three nested glows on the lamp, the
+warm wide one outside, a white core; OpenSH draws one sprite each, the grey as coverage
+(`documentation/rendering/interiors.md`). The rooms' own geometry is in the same 10 m unit
+(the command room's height ±0.26 units).
+
 ## Materials
 Texture flags (dat/README.md): bit 0 = the texture has alpha; bits 8–11 a blend field. Interior glass
 (`Geamuri_M`, `BRk_GLASS`) has `0x8539` (alpha, field 5), halos `0x891D` (field 9); light-mapped
@@ -192,7 +203,9 @@ drawn yet).
 
 ## Open questions
 - The `LogFactor` law; `Radius` of `AxisRotation`; the level columns' quantity.
-- Lamp glow size and brightness (the `RayTracedHalo` fields).
+- Lamp glow brightness (`RayTracedHalo` has only `Halo`) and whether the glow's size unit is
+  the sprite's full width: drawn so, the 1.52 m outer sprite's tail is wider than the
+  observed glow in the command room.
 - What the flicker categories are triggered by (depth charges, damage: Likely).
 - The night colour: whether it replaces the day colour or tints the baked light maps.
 - The unit of `FreeMove.MoveSpeed`; where the original really starts the command room's

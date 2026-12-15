@@ -622,7 +622,7 @@ const CLOUD_DRIFT_FACTOR: f64 = 1.5;
 /// The macro noise of the cloud map repeats every this many tiles.
 const MACRO_TILES: f64 = 4.0;
 
-/// `Weather` block of the frame uniforms (`frame.wgsl`), 18 × vec4.
+/// `Weather` block of the frame uniforms (`frame.wgsl`), 22 × vec4.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub(crate) struct WeatherUniforms {
@@ -670,6 +670,9 @@ pub(crate) struct WeatherUniforms {
     /// mask is set ([`WeatherState::cloud_wipe_span_m`]); y, z: the unit direction the
     /// change sweeps along (x, z: with the wind); w: 1 / the mask's span (1/m).
     pub wipe: [f32; 4],
+    /// The data's clear-weather cloud layer (`weather.wgsl` `wx_thin_depth`): x its share
+    /// of the sky's look (0 = not drawn, [`thin_cloud_share`]); yzw unused.
+    pub thin: [f32; 4],
 }
 
 impl WeatherUniforms {
@@ -703,6 +706,12 @@ pub(crate) struct WeatherState {
     /// The data's sunlight colour (sRGB, [`crate::WaterLook::sun`]): a low sun takes its hue
     /// ([`low_sun_hue`]).
     pub sun_light: Option<Vec3>,
+    /// The data's cloud colour (sRGB, [`crate::WaterLook::clouds`]): the deck takes its hue
+    /// ([`cloud_hue`]).
+    pub clouds: Option<Vec3>,
+    /// The mean opacity of the data's clear-weather cloud layer
+    /// ([`crate::Renderer::set_thin_clouds`]); `None`: no layer.
+    pub thin_clouds: Option<f32>,
     pub settings: WeatherSettings,
     moon_cache: MoonSkyCache,
     /// The last [`horizon_radiance`] by its sun direction and sky (the game changes its
@@ -772,7 +781,7 @@ impl WeatherState {
             moon_sky_per_unit,
             self.haze,
             horizon_clear,
-            self.cloud_tile_m,
+            (self.cloud_tile_m, self.thin_clouds, self.clouds),
         );
         if let Some(hue) = self.ambient.and_then(fill_hue) {
             u.fill_tint = hue.extend(1.0).to_array();
@@ -802,6 +811,7 @@ impl WeatherState {
         let s = self.settings;
         if !s.clouds {
             u.cloud_map[3] = 0.0;
+            u.thin[0] = 0.0;
         }
         if !s.stars {
             u.stars_x[3] = 0.0;
@@ -1293,7 +1303,7 @@ fn prepare(
     moon_sky_per_unit: Vec3,
     haze: Option<Vec3>,
     horizon_clear: Vec3,
-    cloud_tile_m: Option<f32>,
+    (cloud_tile_m, thin_mean, cloud_color): (Option<f32>, Option<f32>, Option<Vec3>),
 ) -> (Lighting, WeatherUniforms) {
     let mut u = WeatherUniforms::off();
     let mut l = *lighting;
@@ -1346,18 +1356,24 @@ fn prepare(
     let albedo = sky_desc.ground_albedo;
 
     // Clouds: the light through the deck becomes the ambient under it.
-    let (cover, tau, mean_t) = weather.map_or((0.0, 0.0, 1.0), |w| {
+    let (cover, tau, mut mean_t) = weather.map_or((0.0, 0.0, 1.0), |w| {
         (
             w.cloud_cover.clamp(0.0, 1.0),
             w.cloud_optical_depth(),
             w.mean_cloud_transmittance(),
         )
     });
+    // The data's clear-weather layer: its mean opacity takes its share of the light.
+    let thin = match (weather, thin_mean) {
+        (Some(_), Some(m)) if m > 0.0 => thin_cloud_share(cover),
+        _ => 0.0,
+    };
+    mean_t *= 1.0 - thin * thin_mean.unwrap_or(0.0).clamp(0.0, 1.0);
     let mut sky_color = clear_sky;
     // The sky's light under the deck (radiance), for the horizon under clouds.
     let mut under_deck = Vec3::ZERO;
     if let Some(w) = weather
-        && cover > 0.0
+        && (cover > 0.0 || thin > 0.0)
     {
         let base = w.cloud_base_m.clamp(50.0, 12_000.0);
         let sun_at_deck = sky::sun_at(base, sun, &sky_desc);
@@ -1407,8 +1423,11 @@ fn prepare(
         // The overcast deck seen is dimmer than the light it lets through
         // ([`OVERCAST_DECK_RADIANCE`]); broken clouds keep their white.
         let seen = 1.0 + (OVERCAST_DECK_RADIANCE - 1.0) * w.overcast_blend();
-        u.cloud_light = (top.lerp(top_grey, 0.75) * seen).extend(0.0).to_array();
+        let light = top.lerp(top_grey, 0.75) * seen;
+        let light = cloud_color.map_or(light, |c| cloud_hue(light, c));
+        u.cloud_light = light.extend(0.0).to_array();
         u.cloud_sun = sun_at_deck.extend(0.0).to_array();
+        u.thin = [thin, 0.0, 0.0, 0.0];
     }
     let ground_light = lighting.sun_color * sun.y.max(0.0) * mean_t
         + moon_ground * moon_up * mean_t
@@ -1484,6 +1503,78 @@ fn prepare(
     }
     (l, u)
 }
+
+/// Share of the data's clear-weather cloud layer at cloud cover `cover` (0 … 1): all of it
+/// in clear weather, none from half cover (the broken deck's weather type, mission
+/// `Clouds` 1, cover 0.5). *Our reading*: the data has one cloud texture per weather type
+/// (`CloudTextures`), the colour tables' weather types 0, 1, 2 follow the cover.
+pub fn thin_cloud_share(cover: f32) -> f32 {
+    (1.0 - 2.0 * cover.clamp(0.0, 1.0)).clamp(0.0, 1.0)
+}
+
+/// The clear-weather cloud layer for the shaders (`weather.wgsl` `cloud_thin_tex`): the
+/// data's `CloudTextures[0]` with its alpha (the layer's opacity) kept and its colour's
+/// luminance in R, linear, tiling; a 1×1 clear map without one.
+pub fn thin_cloud_map(layer: Option<&TextureData>) -> TextureData {
+    let usable = layer.filter(|t| {
+        t.width > 0 && t.height > 0 && t.pixels.len() >= (t.width * t.height * 4) as usize
+    });
+    let Some(t) = usable else {
+        return TextureData {
+            label: "thin clouds (none)".into(),
+            width: 1,
+            height: 1,
+            pixels: vec![0; 4],
+            color_space: ColorSpace::Linear,
+        };
+    };
+    let n = (t.width * t.height) as usize;
+    let mut pixels = Vec::with_capacity(n * 4);
+    for p in t.pixels[..n * 4].chunks_exact(4) {
+        let l = 0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2]);
+        pixels.extend_from_slice(&[l.round().clamp(0.0, 255.0) as u8, 0, 0, p[3]]);
+    }
+    TextureData {
+        label: "thin clouds".into(),
+        width: t.width,
+        height: t.height,
+        pixels,
+        color_space: ColorSpace::Linear,
+    }
+}
+
+/// The mean opacity of a [`thin_cloud_map`]; `None` when it has none anywhere (stock's
+/// `Senin.tga` is fully clear: no layer is drawn).
+pub fn thin_cloud_mean(map: &TextureData) -> Option<f32> {
+    let n = map.pixels.len() / 4;
+    let sum: u64 = map.pixels.chunks_exact(4).map(|p| u64::from(p[3])).sum();
+    (sum > 0 && n > 0).then(|| sum as f32 / (n as f32 * 255.0))
+}
+
+/// The deck's light `light` (linear) in the hue of the data's cloud colour `clouds_srgb`
+/// (the tables' `CloudsColor` by sun height and weather type), its luminance kept: white
+/// by day leaves it as it is, the tables' pink at sunset (stock 175, 124, 122 at 2°) and
+/// blue-grey at night tint it. Each channel at most [`CLOUD_HUE_MAX`] times the luminance.
+/// *Data* hue; the original's sunset cloud streaks are 190, 150, 150 (observed,
+/// `notes/observed/presentation/environment.md`).
+pub fn cloud_hue(light: Vec3, clouds_srgb: Vec3) -> Vec3 {
+    let Some(hue) = unit_hue(clouds_srgb) else {
+        return light;
+    };
+    let tinted = light * Vec3::ONE.lerp(hue, CLOUD_HUE);
+    let l = luma(tinted);
+    if l <= 1e-12 {
+        return light;
+    }
+    let out = tinted * (luma(light) / l);
+    out.min(Vec3::splat(CLOUD_HUE_MAX * luma(light)))
+}
+
+/// Share of the cloud colour's hue the deck takes ([`cloud_hue`]). *Data*: all of it.
+const CLOUD_HUE: f32 = 1.0;
+
+/// Largest channel of [`cloud_hue`] per unit luminance.
+const CLOUD_HUE_MAX: f32 = 2.0;
 
 /// Size of the procedural cloud map (texels per edge).
 const PROCEDURAL_SIZE: u32 = 256;
@@ -1774,7 +1865,15 @@ mod tests {
     #[test]
     fn no_weather_changes_nothing() {
         let l = Lighting::daylight(sun_direction(30.0, 40.0), SkyDesc::default());
-        let (out, u) = prepare(&l, None, None, Vec3::ZERO, None, Vec3::ZERO, None);
+        let (out, u) = prepare(
+            &l,
+            None,
+            None,
+            Vec3::ZERO,
+            None,
+            Vec3::ZERO,
+            (None, None, None),
+        );
         assert_eq!(out, l);
         assert_eq!(u, WeatherUniforms::off());
     }
@@ -2006,5 +2105,80 @@ mod tests {
             low_sun_hue(red, Vec3::new(0.0, deg(2.0), 1.0), Vec3::ZERO),
             red
         );
+    }
+
+    #[test]
+    fn thin_layer_is_the_clear_weather_type() {
+        assert_eq!(thin_cloud_share(0.0), 1.0);
+        assert!((thin_cloud_share(0.25) - 0.5).abs() < 1e-6);
+        assert_eq!(thin_cloud_share(0.5), 0.0);
+        assert_eq!(thin_cloud_share(1.0), 0.0);
+    }
+
+    #[test]
+    fn thin_map_keeps_the_alpha_and_finds_an_empty_layer() {
+        let t = |a: [u8; 2]| TextureData {
+            label: String::new(),
+            width: 2,
+            height: 1,
+            pixels: vec![200, 220, 240, a[0], 0, 0, 0, a[1]],
+            color_space: ColorSpace::Srgb,
+        };
+        let m = thin_cloud_map(Some(&t([0, 0])));
+        assert_eq!(thin_cloud_mean(&m), None);
+        let m = thin_cloud_map(Some(&t([255, 51])));
+        assert_eq!(
+            (m.width, m.height, m.color_space),
+            (2, 1, ColorSpace::Linear)
+        );
+        assert_eq!((m.pixels[3], m.pixels[7]), (255, 51));
+        assert!(m.pixels[0] > 200);
+        assert!((thin_cloud_mean(&m).unwrap() - 0.6).abs() < 1e-6);
+        assert_eq!(thin_cloud_mean(&thin_cloud_map(None)), None);
+    }
+
+    #[test]
+    fn deck_takes_the_cloud_colour_hue_at_its_luminance() {
+        let light = Vec3::new(2.0, 2.0, 2.2);
+        // White by day: no change in hue.
+        let day = cloud_hue(light, Vec3::ONE);
+        assert!((day - light).abs().max_element() < 1e-5, "{day}");
+        // The tables' sunset pink: redder, same luminance.
+        let dusk = cloud_hue(light, Vec3::new(175.0, 124.0, 122.0) / 255.0);
+        assert!((luma(dusk) - luma(light)).abs() < 1e-4);
+        assert!(dusk.x > dusk.y && dusk.y < light.y, "{dusk}");
+        // Black: no tint.
+        assert_eq!(cloud_hue(light, Vec3::ZERO), light);
+    }
+
+    #[test]
+    fn thin_layer_turns_the_deck_on_in_clear_weather() {
+        let l = Lighting::daylight(sun_direction(160.0, 40.0), SkyDesc::default());
+        let clear = Weather::preset(WeatherPreset::Clear);
+        let off = prepare(
+            &l,
+            Some(&clear),
+            None,
+            Vec3::ZERO,
+            None,
+            Vec3::ZERO,
+            (None, None, None),
+        )
+        .1;
+        assert_eq!(off.cloud_map[3], 0.0);
+        assert_eq!(off.thin[0], 0.0);
+        let (lit, on) = prepare(
+            &l,
+            Some(&clear),
+            None,
+            Vec3::ZERO,
+            None,
+            Vec3::ZERO,
+            (None, Some(0.1), None),
+        );
+        assert_eq!((on.cloud_map[3], on.thin[0]), (1.0, 1.0));
+        // Its mean opacity takes its share of the sun.
+        assert!((on.cloud_map2[2] - 0.9).abs() < 1e-5, "{:?}", on.cloud_map2);
+        assert!(lit.ambient_fill.is_finite());
     }
 }

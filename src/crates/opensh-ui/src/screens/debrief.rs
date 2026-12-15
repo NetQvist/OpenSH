@@ -15,7 +15,9 @@
 //!
 //! Continue (hidden once the mission has ended: the boat lost) resumes the game; Exit
 //! ends the mission ([`Action::EndMission`]) and returns to the main menu with no mission
-//! running. The game opens the page when the boat is lost, and the main menu's EXIT GAME
+//! running. The game opens the page when the boat is lost, the line under the title then
+//! naming the loss ([`LostCause`]: "U-Boat destroyed." or "U-Boat destroyed by collision.",
+//! strings 560 / 561, as observed), and the main menu's EXIT GAME
 //! opens it over a running mission (`FrontEndData::mission_summary`). Leaving at sea through
 //! the pause menu's Exit Patrol ends on it too ([`Debrief::left`]), under the headline of
 //! the way out ([`Leaving`]: the abandoning headline 546, or the surrender headline 568
@@ -67,6 +69,28 @@ pub mod strings {
     pub const SURRENDER_WARNING: u32 = 566;
     /// The surrender headline (the debriefing's then; all sets).
     pub const SURRENDERS: u32 = 568;
+    /// "U-Boat destroyed." (the boat lost; then 561 "U-Boat destroyed by collision.").
+    pub const DESTROYED: u32 = 560;
+}
+
+/// How the boat was lost: the line under "MISSION RESULTS" (observed: "U-Boat destroyed."
+/// after gunfire, "U-Boat destroyed by collision." after running aground).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LostCause {
+    /// Sunk by anything but a collision (string 560).
+    Destroyed,
+    /// Lost to the damage of a collision or of the sea floor (string 561).
+    Collision,
+}
+
+impl LostCause {
+    /// The page's line (menu string).
+    pub fn string(self) -> u32 {
+        match self {
+            LostCause::Destroyed => strings::DESTROYED,
+            LostCause::Collision => strings::DESTROYED + 1,
+        }
+    }
 }
 
 /// How the player left a mission at sea through the in-game menu (the observer's account of
@@ -153,6 +177,8 @@ pub struct DebriefModel {
     /// The player left at sea from the in-game menu: the outcome line is the headline
     /// (the abandoning or the surrender headline).
     pub left: Option<Leaving>,
+    /// The boat was lost: the line under the title names how.
+    pub lost: Option<LostCause>,
 }
 
 impl DebriefModel {
@@ -259,7 +285,12 @@ impl Screen for Debrief {
             return;
         }
         let title = cx.item(ids::TITLE);
-        cx.set_text(title, self.dock.clone().unwrap_or(self.model.title.clone()));
+        let line = match (&self.dock, self.model.lost) {
+            (Some(dock), _) => dock.clone(),
+            (None, Some(cause)) => cx.string(cause.string()).trim().to_string(),
+            (None, None) => self.model.title.clone(),
+        };
+        cx.set_text(title, line);
         let summary = cx.item(ids::SUMMARY);
         let labels = if self.figures {
             cx.string(strings::SUMMARY)
@@ -369,7 +400,7 @@ mod tests {
 
     const S: &[u8] =
         b"33= Mission completed\r\n71=EXIT GAME\r\n175=Exit To Menu \r\n575=Continue mission\r\n\
-        576=Return to base\r\n579=Incomplete\r\n580=Complete\r\n581=Failed\r\n\
+        576=Return to base\r\n560=U-Boat destroyed.\r\n561=U-Boat destroyed by collision.\r\n579=Incomplete\r\n580=Complete\r\n581=Failed\r\n\
         582=Mission ended|Allied tonnage sunk: |Axis tonnage sunk: \r\n583=%d|%d|%d|%d|%d|%d\r\n";
 
     fn ui() -> Ui {
@@ -395,6 +426,7 @@ mod tests {
             numbers: [5000, 0, 0, 1, 0, 0],
             crew: [(23, 0, 0), (22, 1, 0)],
             left: None,
+            lost: None,
         }
     }
 
@@ -453,7 +485,18 @@ mod tests {
         assert_eq!(s.current(), "main menu");
         assert!(s.data.game_running);
 
-        // A lost boat: no Continue.
+        // A lost boat: no Continue; the line under the title names the loss.
+        for (cause, line) in [
+            (LostCause::Destroyed, "U-Boat destroyed."),
+            (LostCause::Collision, "U-Boat destroyed by collision."),
+        ] {
+            let m = DebriefModel {
+                lost: Some(cause),
+                ..model(true)
+            };
+            let s = ScreenStack::new(&mut ui, FrontEndData::default(), Box::new(Debrief::new(m)));
+            assert_eq!(s.state().unwrap().text(ItemId(ids::TITLE)), Some(line));
+        }
         let mut s = ScreenStack::new(
             &mut ui,
             FrontEndData::default(),

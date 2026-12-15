@@ -540,6 +540,45 @@ fn real_world_sky_data() {
             let away = d.sample(4, 10.0, std::f32::consts::PI);
             let lum = |c: [f32; 4]| c[0] + c[1] + c[2];
             assert!(lum(toward) > lum(away), "[{label}] {region:?} sun side");
+            // The sea's reflection map: the picture's tiles, darker (`reflex_*`).
+            let refl = d.reflection.as_ref().expect("reflection map");
+            assert_eq!(
+                (refl.width, refl.height),
+                (d.picture.width, d.picture.height)
+            );
+            let mean = |img: &[u8], tile: u32| {
+                let (tw, th) = (d.picture.width / 4, d.picture.height / 2);
+                let (x0, y0) = ((tile % 4) * tw, (tile / 4) * th);
+                let mut sum = [0.0f64; 4];
+                for y in y0..y0 + th {
+                    for x in x0..x0 + tw {
+                        let i = ((y * d.picture.width + x) * 4) as usize;
+                        for (c, s) in sum.iter_mut().enumerate() {
+                            *s += f64::from(img[i + c]);
+                        }
+                    }
+                }
+                sum.map(|v| (v / f64::from(tw * th)).round())
+            };
+            for tile in 0..=max_tile {
+                println!(
+                    "[{label}] {region:?} tile {tile}: picture mean {:?}, reflection mean {:?}",
+                    mean(&d.picture.rgba, tile),
+                    mean(&refl.rgba, tile)
+                );
+            }
+            let day = d
+                .sample_reflection(4, 10.0, std::f32::consts::PI)
+                .expect("sample");
+            assert!(lum(day) > 0.0, "[{label}] {region:?} reflection day tile");
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/local/skydata");
+            std::fs::create_dir_all(&dir).unwrap();
+            for (name, img) in [("picture", &d.picture), ("reflection", refl)] {
+                image::RgbaImage::from_raw(img.width, img.height, img.rgba.clone())
+                    .expect("image")
+                    .save(dir.join(format!("dome_{label}_{region:?}_{name}.png")))
+                    .unwrap();
+            }
             println!(
                 "[{label}] {region:?} dome {}x{} tiles {}x{}, rings {}, azimuth sign {}, rim {rim:.3}; \
                  tile 4 at 10° toward/away {:?} / {:?}",

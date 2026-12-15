@@ -5,7 +5,8 @@
 //! damage per item and their last reported status, the last flooding levels, the damage
 //! control (order, place, uncontrolled), the crush-depth warning, the broken flag, the
 //! sinking motion, a ship's holes, bulkhead leaks and posture, how it was lost, the pumps
-//! flag and the shell wear. The keel strain and loss times are in `keel/save.rs`.
+//! flag, the shell wear and the damage of the zones outside a boat's pressure hull (tower,
+//! deck casing, flak; absent from older saves: whole). The keel strain and loss times are in `keel/save.rs`.
 //!
 //! Left out: what the spawn or the data sets and nothing changes afterwards: the hull
 //! profile (`Row::hull`), the equipment list and its hit points, the compartment zones
@@ -138,6 +139,7 @@ impl Persist for Row {
         self.pumping.save(s, &k("pumping"));
         self.shell_start.save(s, &k("shell_start"));
         self.shell_wear.save(s, &k("shell_wear"));
+        self.outer_damage.save(s, &k("outer_damage"));
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
@@ -167,7 +169,13 @@ impl Persist for Row {
         load_option_with(s, &k("loss"), &mut self.loss, || LossMode::Founder)?;
         self.pumping.load(s, &k("pumping"))?;
         self.shell_start.load(s, &k("shell_start"))?;
-        self.shell_wear.load(s, &k("shell_wear"))
+        self.shell_wear.load(s, &k("shell_wear"))?;
+        // Saves from before the tower, casing and flak zones have none: whole.
+        let outer = k("outer_damage");
+        if s.get(&join(&outer, "0")).is_some() {
+            self.outer_damage.load(s, &outer)?;
+        }
+        Ok(())
     }
 }
 
@@ -232,11 +240,40 @@ mod tests {
         });
         row.shell_start = Some(Tick(3));
         row.shell_wear = 0.125;
+        row.outer_damage = [10.0, 0.5, 0.0];
         let mut b = DamageState::default();
         b.rows.push(boat());
         b.rows.push(Row::new(None, None));
         b.keel.on_spawn();
         b.keel.on_spawn();
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
+    }
+
+    /// A save from before the outer zones (no `outer_damage` keys) loads them whole.
+    #[test]
+    fn saves_without_outer_zones_load_them_whole() {
+        let mut a = DamageState::default();
+        a.rows.push(boat());
+        a.rows[0].damage = 3.0;
+        let mut old = DocSection::new("damage");
+        a.save(&mut old, "");
+        let keys: Vec<String> = old
+            .entries()
+            .filter(|(k, _)| k.contains("outer_damage"))
+            .map(|(k, _)| k.to_string())
+            .collect();
+        assert_eq!(keys.len(), 3);
+        for k in keys {
+            old.remove(&k);
+        }
+        let mut b = DamageState::default();
+        b.rows.push(boat());
+        b.rows[0].outer_damage = [1.0; 3];
+        b.load(&old, "").unwrap();
+        assert_eq!(
+            b.rows[0].outer_damage, [1.0; 3],
+            "left as the rebuild gave them"
+        );
+        assert_eq!(b.rows[0].damage, 3.0);
     }
 }

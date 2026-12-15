@@ -64,6 +64,22 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
   stock 13.1 km, OAE 62.9 km, GWX 32.5 km); the game sets it with the data sky. Without
   it the deck kinds' own 7 / 12 km (*guess*).
 
+### Clouds from the data
+
+- **Clear-weather layer** (`Renderer::set_thin_clouds`, `opensh_app::clouds::CloudMaps`):
+  the sky scene's `CloudTextures[0]` (weather type 0; `notes/formats/sky-scene.md`) drawn at
+  the deck's height, tiling and drift by its alpha: OAE's thin wisps, GWX's light clouds;
+  stock's texture is fully clear, so no layer is drawn (`weather::thin_cloud_mean` is
+  `None`). Its share is 1 in clear weather and falls to 0 at half cover, the broken deck's
+  weather type (`weather::thin_cloud_share`, *our reading*). In the shaders (`cloud_thin_tex`,
+  binding 9 of the frame group) its opacity `a × share` becomes an optical depth
+  `−ln(1 − a)` added to the deck's, so it is lit, shades the sun and shows in the sea's
+  reflection as the deck does; its mean opacity lowers the deck's mean sun transmittance.
+- **Cloud colour** (`WaterLook::clouds`, the tables' `CloudsColor` by sun height and weather
+  type): the light on the deck takes that colour's hue at its own luminance
+  (`weather::cloud_hue`, all of the hue, each channel at most 2 × the luminance): white by
+  day (no change), pink at sunset (stock 175, 124, 122 at 2°), blue-grey at night.
+
 ### Mission keys → `Weather` (`Weather::from_mission`)
 
 | Key (`notes/formats/mis/README.md`) | Level names (menu strings) | Mapping | Confidence |
@@ -221,6 +237,9 @@ caches the moon's sky irradiance per 0.25° of moon elevation, so per frame it i
 the horizon sky's four evaluations (`horizon_radiance`; 0.57 ms per fresh call in all,
 measured on a busy machine; `WeatherState` caches them by sun direction and sky, so they run
 only when the lighting changes). The sea's glint adds one GGX lobe per pixel and a soft cap.
+The data's layers (`stress_weather_data_layers_cost`, clear weather): a 1024² clear-weather
+cloud layer adds ≈ 0.06 ms; the sea's reflection picture costs nothing measurable (it
+replaces the atmosphere model's reflected sky by one texture lookup).
 
 ### Viewer
 
@@ -252,6 +271,7 @@ than the sky.
 ### Not yet
 
 Volumetric or layered clouds (one 2.5D deck; no cloud tops from above, no god rays),
-temporal reprojection, snow cover on surfaces, the data's cloud layer as such (its dome,
-the clear-weather texture `CloudTextures[0]` with OAE's and GWX's thin clouds, the
-`CloudsColor` tint: `notes/formats/sky-scene.md`), the sea's night colour (above).
+temporal reprojection, snow cover on surfaces, the data's cloud dome as a mesh (the deck
+stays our sphere shell at the cloud base; its textures, tiling and colour are the data's,
+"Clouds from the data"), the clear-weather texture's own colour (only its alpha is used),
+the sea's night colour (above).

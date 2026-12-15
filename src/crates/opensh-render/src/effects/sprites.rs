@@ -9,8 +9,12 @@ use super::hash_triple;
 
 /// Edge of each particle sprite (texels).
 pub(crate) const SPRITE_SIZE: u32 = 128;
-/// Sprite layers, in the order of [`SpriteLayer`].
-pub(crate) const SPRITE_LAYERS: u32 = 9;
+/// Procedural sprite layers, in the order of [`SpriteLayer`] (before the data's).
+pub(crate) const FIXED_LAYERS: u32 = 9;
+/// Sprite layers: the procedural ones, then one per data effect texture
+/// ([`SpriteLayer::Data`], `crate::effects::data_effect::DATA_SPRITES`).
+pub(crate) const SPRITE_LAYERS: u32 =
+    FIXED_LAYERS + crate::effects::data_effect::DATA_SPRITES as u32;
 /// Edge of the procedural foam pattern (texels; tiles seamlessly).
 pub(crate) const FOAM_SIZE: u32 = 256;
 
@@ -18,29 +22,48 @@ pub(crate) const FOAM_SIZE: u32 = 256;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpriteLayer {
     /// Soft, billowing puff (smoke, mist, steam).
-    Puff = 0,
+    Puff,
     /// Clumpy spray of droplets (water columns, splashes).
-    Spray = 1,
+    Spray,
     /// Flame tongue, brighter at the base.
-    Flame = 2,
+    Flame,
     /// A cluster of small air bubbles.
-    Bubble = 3,
+    Bubble,
     /// A smooth hot glow (gaussian falloff, no noise): muzzle flashes, tracers, sparks,
     /// bombs and propeller blur.
-    Glow = 4,
+    Glow,
     /// A streak of water droplets (opaque white filaments with fine drops round them,
     /// tapering at both ends): bow spray, drawn stretched along its flight.
-    Droplets = 5,
+    Droplets,
     /// The propeller wash's bitmaps from the data (`crate::screws::PropWash`, sprites
     /// `EffectSprite::Wash(0 … 2)`); procedurally a bubble cluster like [`Self::Bubble`].
-    WashA = 6,
-    WashB = 7,
-    WashC = 8,
+    WashA,
+    WashB,
+    WashC,
+    /// Texture `n` of the data effects (`crate::effects::data_effect`); procedurally a
+    /// soft puff.
+    Data(u8),
 }
 
 impl SpriteLayer {
+    /// The layer's index in the sprite array.
+    pub fn slot(self) -> u32 {
+        match self {
+            Self::Puff => 0,
+            Self::Spray => 1,
+            Self::Flame => 2,
+            Self::Bubble => 3,
+            Self::Glow => 4,
+            Self::Droplets => 5,
+            Self::WashA => 6,
+            Self::WashB => 7,
+            Self::WashC => 8,
+            Self::Data(n) => FIXED_LAYERS + u32::from(n),
+        }
+    }
+
     pub fn index(self) -> f32 {
-        self as u32 as f32
+        self.slot() as f32
     }
 
     /// The layer of the propeller wash's bitmap `i` (the last for `i` past it).
@@ -121,7 +144,7 @@ fn to_u8(x: f32) -> u8 {
 pub(crate) fn particle_sprites() -> Vec<u8> {
     let n = SPRITE_SIZE;
     let mut out = Vec::with_capacity((n * n * 4 * SPRITE_LAYERS) as usize);
-    for layer in 0..SPRITE_LAYERS {
+    for layer in 0..FIXED_LAYERS {
         for j in 0..n {
             for i in 0..n {
                 let u = (i as f32 + 0.5) / n as f32;
@@ -179,6 +202,7 @@ pub(crate) fn particle_sprites() -> Vec<u8> {
                         (0.9 + 0.1 * filaments, a.min(1.0))
                     }
                     _ => {
+                        debug_assert_eq!(layer, 2);
                         // Flame: a tongue narrowing upwards (v = 0 is the top), with
                         // licking noise, brightest at the base.
                         let h = 1.0 - v; // 0 at the bottom edge, 1 at the top
@@ -198,6 +222,11 @@ pub(crate) fn particle_sprites() -> Vec<u8> {
                 out.extend_from_slice(&[d, d, d, to_u8(alpha)]);
             }
         }
+    }
+    // The data effects' layers start as the puff.
+    let layer_bytes = (n * n * 4) as usize;
+    for _ in FIXED_LAYERS..SPRITE_LAYERS {
+        out.extend_from_within(..layer_bytes);
     }
     out
 }

@@ -141,6 +141,15 @@ the heap per unit in play (first against last quarter); the wall time per simula
 and, every 12 simulated hours, a tick's systems and the units at each detail level
 (`simulation/core.md`, "Detail levels"; `OPENSH_FULL_DETAIL=1` runs every unit at full
 detail for a comparison);
+every tick's wall time (`Session::timing`, `session::TickTiming`: the step's systems and
+the streaming after it) as the median, 99th percentile, mean and worst over the run and per
+hour (a `soak-hour` line every 6 hours), the busiest hour's systems, the systems' share
+over the run and the ticks over 1 ms by their slowest system; the compression reached
+when the player keeps asking for the set's maximum (the attention events and the game's
+`compression_watch` drop it as the simulation thread does, the player raises it again
+after a quiet minute; each 10 s at the lower of that and what the tick cost allows,
+`threads.md`); `OPENSH_SOAK_DUMP=<file>` writes the state's hash every simulated hour and
+the end state's save text (two builds' runs compared);
 every `warn!`/`error!` grouped and classified (missing text, missing data, failed load,
 other); each ship sunk with the last events that named it (for the causes of kills the
 career credits). `tools/soak.py` builds it and runs the matrix in parallel with a summary table

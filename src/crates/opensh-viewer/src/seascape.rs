@@ -63,6 +63,18 @@ const BLAST_HEIGHT: f32 = 5.0;
 /// 1.2 m/s at depth (`notes/observed/handling/diving.md`), slower as the tanks finish blowing.
 const TRANSIT_RATE: f32 = 0.8;
 
+/// A depth charge going off at clock 0 (`--charge`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChargeDemo {
+    /// Its depth (m).
+    pub depth: f64,
+    /// The hull's side it is on (+1 = starboard).
+    pub side: f32,
+}
+
+/// How far off the hull's side the `--charge` goes off (m).
+const CHARGE_OFF_SIDE: f32 = 40.0;
+
 /// A boat surfacing or diving (`--surfacing`, `--diving`): seconds since its deck crossed
 /// the sea level (negative: before).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -373,6 +385,11 @@ pub struct SeaView {
     pub sink: Option<Sinking>,
     /// A gun action (`--gunfire`).
     pub gunfire: Option<crate::gunfire::Gunfire>,
+    /// A depth charge (`--charge`).
+    pub charge: Option<ChargeDemo>,
+    /// The weapons' effects of the data, handed to the renderer at the first prepare.
+    pub data_effects: Option<std::sync::Arc<opensh_app::data_effects::DataEffectSet>>,
+    data_effects_applied: bool,
     /// Propeller wash (`--screws`).
     pub screws: Option<crate::screws::ScrewsDemo>,
     /// The renderer holds screws ([`Renderer::set_screws`]).
@@ -419,6 +436,9 @@ impl SeaView {
             instances: Vec::new(),
             sink: None,
             gunfire: None,
+            charge: None,
+            data_effects: None,
+            data_effects_applied: false,
             screws: None,
             screws_set: false,
             ships_set: false,
@@ -443,6 +463,7 @@ impl SeaView {
             || !self.hits.is_empty()
             || self.sink.is_some()
             || self.gunfire.is_some()
+            || self.charge.is_some()
             || self.screws.is_some()
     }
 
@@ -524,6 +545,45 @@ impl SeaView {
             w.bow_spray = self
                 .bow_spray
                 .map(|b| b.to_render(b.forward_of(self.hull.centre)));
+        }
+        if let Some(set) = self
+            .data_effects
+            .as_ref()
+            .filter(|_| !self.data_effects_applied)
+        {
+            set.apply(renderer);
+            self.data_effects_applied = true;
+        }
+        if let Some(c) = self.charge {
+            let charges = self.data_effects.as_ref().map(|s| s.roles.charges);
+            let at = Vec3::new(
+                self.hull.centre.x + c.side * (0.5 * self.hull.beam + CHARGE_OFF_SIDE),
+                0.0,
+                self.hull.centre.z,
+            );
+            let sea = grids.map_or(0.0, |g| {
+                g.height(DVec2::new(
+                    origin.x + f64::from(at.x),
+                    origin.z + f64::from(at.z),
+                )) as f32
+            });
+            for (k, b) in opensh_app::charge_bursts::depth_charge_bursts(c.depth, charges.as_ref())
+                .into_iter()
+                .enumerate()
+            {
+                let age = clock - b.delay;
+                if age < 0.0 {
+                    continue;
+                }
+                let y = if b.on_surface { sea } else { -(c.depth as f32) };
+                fx.points.push(PointEffect {
+                    kind: b.kind,
+                    position: Vec3::new(at.x, y, at.z),
+                    age: age as f32,
+                    strength: b.strength,
+                    seed: 91 + k as u32,
+                });
+            }
         }
         if let Some(s) = self.screws.filter(|s| s.depth > 0.5) {
             // A submerged boat leaves no bow wave.

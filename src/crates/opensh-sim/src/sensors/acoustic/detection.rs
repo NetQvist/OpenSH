@@ -249,8 +249,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     );
     for o in 0..n {
         let observer = UnitId(o as u32);
-        acoustic.hydro.ensure(o, n);
-        acoustic.sonar.ensure(o, n);
+        acoustic.hydro.widen(o, n);
+        acoustic.sonar.widen(o, n);
         let alive = state.units[o].alive
             && !matches!(state.units[o].kind, UnitKind::Torpedo | UnitKind::Aircraft);
         let Some((ob, _, okeel, _)) = h.targets[o].filter(|_| state.detail.observes(observer))
@@ -358,7 +358,7 @@ pub(super) fn hydrophone_pass(
         .filter(|s| !h.deaf[o] && listening(s, okeel));
     // No range beats the set's own (`hydrophone_range`: every other factor ≤ 1).
     let hreach = hset.map_or(0.0, |s| s.max_range * cfg.hydrophone.range_factor);
-    let (row, busy) = acoustic.hydro.pass(o);
+    let (row, busy) = acoustic.hydro.pass(o, n, ears.near.brute || hreach > 0.0);
     ears.near.gather(n, ob.position, hreach, busy);
     for t in ears.near.visit.iter() {
         let mut signal = None;
@@ -478,7 +478,7 @@ pub(super) fn sonar_pass(
         .filter(|s| acoustic.sonar_active[o] && listening(s, okeel));
     // `sonar_range` never exceeds the set's own.
     let sreach = sset.map_or(0.0, |s| s.max_range * cfg.sonar.range_factor);
-    let (row, busy) = acoustic.sonar.pass(o);
+    let (row, busy) = acoustic.sonar.pass(o, h.n, ears.near.brute || sreach > 0.0);
     ears.near.gather(h.n, ob.position, sreach, busy);
     for t in ears.near.visit.iter() {
         let det = sset.filter(|_| t != o && !l.disturbed).and_then(|set| {
@@ -622,7 +622,7 @@ pub(super) fn drop_all(
     alive: bool,
     decay: f64,
 ) {
-    let (row, busy) = table.pass(observer);
+    let (row, busy) = table.pass(observer, 0, false);
     busy.retain(|k| {
         let t = &mut row[k];
         t.progress = 0.0;

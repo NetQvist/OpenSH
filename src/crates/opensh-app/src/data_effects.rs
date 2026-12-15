@@ -1,0 +1,552 @@
+//! The weapons' particle effects from the data (`documentation/rendering/effects/particles.md`,
+//! "Effects from the data"): the effect links of the depth charges (`amun_DepthCharge`
+//! `splash`, `bubbles`, `water_explosion`, `under_explosion`, `above_explosion`), of the
+//! shells (`amun_Shell` `splash`, `explosion`, `trace`) and the guns' fire (`wpn_Cannon`
+//! `Fire.effect`), read with the generator reader (`opensh_assets::particle_gen`) and turned
+//! into the renderer's [`DataEffect`]s with their sprite textures.
+//!
+//! Units (`notes/formats/controllers/dat-effects.md`, "Generator reader"): sizes, speeds and
+//! the emission radius are in the data's length unit (×
+//! [`UNIT_METRES`](opensh_assets::frame::UNIT_METRES)); `Size` is the sprite's width;
+//! `Weight` a share of gravity; `EmissionArea` the emission disc's radius and the cone's
+//! half-angle (degrees); `Alignement` 2 lies flat. *Likely*: with them the torpedo
+//! explosion's spray (3 ± 2.5 at weight 0.8) climbs about 45–60 m, the observed column.
+//!
+//! Game hook, once at load: `let set = DataEffectSet::load(&vfs, &mut cache);` then
+//! `set.apply(&mut renderer)`; the roles ([`WeaponEffects`]) go to the effects and combat
+//! trackers.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use glam::Vec3;
+use opensh_assets::frame::UNIT_METRES;
+use opensh_assets::particle_gen::{self, Blending, EffectGen, MATERIAL_LIBRARY, PARTICLE_LIBRARY};
+use opensh_assets::{AssetCache, TextureAsset};
+use opensh_formats::container::ObjectId;
+use opensh_formats::controllers::{self, PropertyTree, Value};
+use opensh_render::scene::{ColorSpace, TextureData};
+use opensh_render::{
+    DataBitmap, DataEffect, DataEffectId, DataEmitter, Renderer, ShellTrace, SpriteAlpha,
+};
+use opensh_vfs::Vfs;
+
+/// The library files the weapons' records sit in.
+const LIBRARY: &str = "data/Library";
+/// The shells' records (their node names carry the bore).
+const SHELLS: &str = "data/Library/Shells.sim";
+const SHELL_NODES: &str = "data/Library/Shells.dat";
+
+/// A depth charge's effects (`amun_DepthCharge`; every charge of the three sets links the
+/// same ones, so the first complete record is taken).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChargeEffects {
+    /// Entering the water.
+    pub splash: Option<DataEffectId>,
+    /// The sinking charge's bubbles.
+    pub bubbles: Option<DataEffectId>,
+    /// On the sea above the blast.
+    pub water_explosion: Option<DataEffectId>,
+    /// The blast under water.
+    pub under_explosion: Option<DataEffectId>,
+    /// A blast above the water.
+    pub above_explosion: Option<DataEffectId>,
+}
+
+impl ChargeEffects {
+    /// Whether the data gives the blast and the sea's answer.
+    pub fn complete(&self) -> bool {
+        self.under_explosion.is_some() && self.water_explosion.is_some()
+    }
+}
+
+/// A shell's effects by its bore.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShellEffects {
+    /// Bore (m), from the shell's name.
+    pub calibre: f32,
+    /// Striking the sea.
+    pub splash: Option<DataEffectId>,
+    /// Striking a hull.
+    pub explosion: Option<DataEffectId>,
+    /// Its glowing trace in flight (the `trace` link).
+    pub trace: Option<ShellTrace>,
+}
+
+/// Which registered effect each weapon shows (the roles of a [`DataEffectSet`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WeaponEffects {
+    pub charges: ChargeEffects,
+    /// By bore, rising.
+    pub shells: Vec<ShellEffects>,
+    /// The guns' fire by bore, rising.
+    pub guns: Vec<(f32, DataEffectId)>,
+}
+
+impl WeaponEffects {
+    /// The effects of the shell nearest `calibre` (m) in bore.
+    pub fn shell(&self, calibre: f32) -> Option<ShellEffects> {
+        let list: Vec<(f32, ShellEffects)> = self.shells.iter().map(|s| (s.calibre, *s)).collect();
+        nearest(&list, calibre)
+    }
+
+    /// The fire of the gun nearest `calibre` (m) in bore.
+    pub fn gun_fire(&self, calibre: f32) -> Option<DataEffectId> {
+        nearest(&self.guns, calibre)
+    }
+}
+
+/// The weapons' effects of a data set and what the renderer needs of them.
+#[derive(Debug, Clone, Default)]
+pub struct DataEffectSet {
+    /// The effects, [`DataEffectId`]`(i)` = `effects[i]`, with their library names.
+    pub effects: Vec<(String, DataEffect)>,
+    /// Their textures (`DataBitmap::sprite` indexes this) and how each is blended.
+    pub sprites: Vec<(Arc<TextureAsset>, SpriteAlpha)>,
+    /// What each weapon shows.
+    pub roles: WeaponEffects,
+    /// The oil spots drawn on sinking ships' slicks ([`OIL_SPOT`]).
+    pub slick: Option<DataEffectId>,
+}
+
+/// The particle library's dark spots of spilt oil (`splash_donut` sprites lying on the
+/// sea), drawn on the sinking ships' slicks (`documentation/rendering/sinking.md`, "Oil").
+pub const OIL_SPOT: &str = "#Oil_spot";
+
+/// The bore (m) written in a name: `105mm`, `16Inch`, `5_25Inch` (the first such token).
+pub fn calibre_in_name(name: &str) -> Option<f32> {
+    let lower = name.to_ascii_lowercase();
+    for (unit, metres) in [("mm", 0.001), ("inch", 0.0254)] {
+        let mut from = 0;
+        while let Some(k) = lower[from..].find(unit) {
+            let end = from + k;
+            let digits: String = lower[..end]
+                .chars()
+                .rev()
+                .take_while(|c| c.is_ascii_digit() || *c == '_')
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let digits = digits.trim_start_matches('_');
+            if digits.chars().next().is_some_and(|c| c.is_ascii_digit())
+                && let Ok(v) = digits.replacen('_', ".", 1).parse::<f32>()
+                && v > 0.0
+            {
+                return Some(v * metres);
+            }
+            from = end + unit.len();
+        }
+    }
+    None
+}
+
+/// The nearest entry by bore of a list rising in bore.
+fn nearest<T: Copy>(list: &[(f32, T)], calibre: f32) -> Option<T> {
+    list.iter()
+        .min_by(|a, b| {
+            (a.0.ln() - calibre.max(1e-3).ln())
+                .abs()
+                .total_cmp(&(b.0.ln() - calibre.max(1e-3).ln()).abs())
+        })
+        .map(|e| e.1)
+}
+
+impl DataEffectSet {
+    /// Reads the weapons' effects of the data set (empty when it has no particle
+    /// library).
+    pub fn load(vfs: &Vfs, cache: &mut AssetCache) -> Self {
+        let mut b = Builder {
+            vfs,
+            set: Self::default(),
+            by_node: HashMap::new(),
+            textures: HashMap::new(),
+        };
+        let Ok(library) = cache.scene(vfs, PARTICLE_LIBRARY) else {
+            return b.set;
+        };
+        let mut sims: Vec<String> = vfs
+            .files_in(LIBRARY)
+            .into_iter()
+            .map(|e| e.path.clone())
+            .filter(|p| p.to_ascii_lowercase().ends_with(".sim"))
+            .collect();
+        sims.sort();
+        // Depth charges: the links most of the ships' complete records share (the charges'
+        // own file's first on a tie), the aircraft's (inside the bomb files' stores) only
+        // when no ship's record has any (GWX's own file is empty: its one ship's record is
+        // the hedgehog's).
+        sims.sort_by_key(|p| !p.to_ascii_lowercase().ends_with("/depthcharges.sim"));
+        let keys = [
+            "splash",
+            "bubbles",
+            "water_explosion",
+            "under_explosion",
+            "above_explosion",
+        ];
+        // (links, records sharing them, a ship's charge record rather than one inside an
+        // aircraft's store)
+        let mut records: Vec<([Option<ObjectId>; 5], u32, bool)> = Vec::new();
+        for path in &sims {
+            let Ok(scene) = cache.scene(vfs, path) else {
+                continue;
+            };
+            for c in &scene.controllers {
+                // A charge's own record, or one held inside another (the aircraft's charges
+                // in the bomb files).
+                let Some(tree) = controllers::decode(c).ok().and_then(|b| b.tree().cloned()) else {
+                    continue;
+                };
+                let prefix = if c.class == "amun_DepthCharge" {
+                    ""
+                } else if tree.get("amun_DepthCharge").is_some() {
+                    "amun_DepthCharge."
+                } else {
+                    continue;
+                };
+                let id = |k: &str| {
+                    tree.get(&format!("{prefix}{k}"))
+                        .and_then(Value::as_id)
+                        .filter(|i| !i.is_none())
+                };
+                if id("under_explosion").is_none() {
+                    continue;
+                }
+                let links = keys.map(id);
+                let own = prefix.is_empty();
+                match records
+                    .iter_mut()
+                    .find(|(l, _, o)| *l == links && *o == own)
+                {
+                    Some((_, n, _)) => *n += 1,
+                    None => records.push((links, 1, own)),
+                }
+            }
+        }
+        // The ships' records when there are any, then the first of the most shared
+        // (`max_by_key` keeps the last of equals).
+        let ships = records.iter().any(|r| r.2);
+        if let Some((links, _, _)) = records
+            .iter()
+            .filter(|r| r.2 == ships)
+            .rev()
+            .max_by_key(|r| r.1)
+        {
+            let mut link = |i: usize| links[i].and_then(|n| b.effect(cache, &library, n));
+            b.set.roles.charges = ChargeEffects {
+                splash: link(0),
+                bubbles: link(1),
+                water_explosion: link(2),
+                under_explosion: link(3),
+                above_explosion: link(4),
+            };
+        }
+        // Shells by the bore in their names.
+        if let (Ok(sim), Ok(nodes)) = (cache.scene(vfs, SHELLS), cache.scene(vfs, SHELL_NODES)) {
+            let mut shells: Vec<ShellEffects> = Vec::new();
+            for c in &sim.controllers {
+                let Some(tree) = tree_of(c, "amun_Shell") else {
+                    continue;
+                };
+                let Some(calibre) = nodes.name(c.target).and_then(calibre_in_name) else {
+                    continue;
+                };
+                if shells.iter().any(|s| (s.calibre - calibre).abs() < 1e-4) {
+                    continue;
+                }
+                let id = |k: &str| tree.get(k).and_then(Value::as_id).filter(|i| !i.is_none());
+                let splash = id("splash").and_then(|n| b.effect(cache, &library, n));
+                let explosion = id("explosion").and_then(|n| b.effect(cache, &library, n));
+                let trace = id("trace")
+                    .and_then(|n| b.effect(cache, &library, n))
+                    .and_then(|e| ShellTrace::from_effect(&b.set.effects[usize::from(e.0)].1));
+                shells.push(ShellEffects {
+                    calibre,
+                    splash,
+                    explosion,
+                    trace,
+                });
+            }
+            shells.sort_by(|a, b| a.calibre.total_cmp(&b.calibre));
+            b.set.roles.shells = shells;
+        }
+        // Guns' fire by the bore in their barrels' names.
+        for path in &sims {
+            let Ok(scene) = cache.scene(vfs, path) else {
+                continue;
+            };
+            for c in &scene.controllers {
+                let Some(tree) = tree_of(c, "wpn_Cannon") else {
+                    continue;
+                };
+                let barrel = tree
+                    .get("obj_Turret.Barrel")
+                    .and_then(Value::as_str)
+                    .or_else(|| tree.get("Fire.barrel").and_then(Value::as_str));
+                let Some(calibre) = barrel.and_then(calibre_in_name) else {
+                    continue;
+                };
+                if b.set
+                    .roles
+                    .guns
+                    .iter()
+                    .any(|g| (g.0 - calibre).abs() < 1e-4)
+                {
+                    continue;
+                }
+                let Some(fx) = tree
+                    .get("Fire.effect")
+                    .and_then(Value::as_id)
+                    .filter(|i| !i.is_none())
+                    .and_then(|n| b.effect(cache, &library, n))
+                else {
+                    continue;
+                };
+                b.set.roles.guns.push((calibre, fx));
+            }
+        }
+        b.set.roles.guns.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // The slicks' oil spots.
+        b.set.slick = library
+            .node_by_name(OIL_SPOT)
+            .map(|n| n.id)
+            .and_then(|n| b.effect(cache, &library, n));
+        b.set
+    }
+
+    /// Each registered effect's duration (s), by id.
+    pub fn durations(&self) -> Vec<f32> {
+        self.effects.iter().map(|(_, e)| e.duration()).collect()
+    }
+
+    /// The registered effect named `name` in the particle library, if any.
+    pub fn by_name(&self, name: &str) -> Option<DataEffectId> {
+        self.effects
+            .iter()
+            .position(|(n, _)| n == name)
+            .map(|i| DataEffectId(i as u16))
+    }
+
+    /// Hands the effects and their textures to `renderer` (once per renderer).
+    pub fn apply(&self, renderer: &mut Renderer) {
+        let data: Vec<TextureData> = self
+            .sprites
+            .iter()
+            .map(|(t, _)| TextureData {
+                label: t.name.clone(),
+                width: t.width,
+                height: t.height,
+                pixels: t.rgba.clone(),
+                color_space: ColorSpace::Srgb,
+            })
+            .collect();
+        let sprites: Vec<(&TextureData, SpriteAlpha)> = data
+            .iter()
+            .zip(&self.sprites)
+            .map(|(d, (_, mode))| (d, *mode))
+            .collect();
+        renderer.set_data_effects(
+            self.effects.iter().map(|(_, e)| e.clone()).collect(),
+            &sprites,
+        );
+        renderer.set_slick_effect(self.slick);
+        tracing::info!(
+            "data effects: {} effects, {} textures; charges {:?}, {} shells, {} guns",
+            self.effects.len(),
+            self.sprites.len(),
+            self.roles.charges,
+            self.roles.shells.len(),
+            self.roles.guns.len()
+        );
+    }
+}
+
+/// The decoded body of `c` when it is of `class`.
+fn tree_of(c: &opensh_formats::scene::Controller, class: &str) -> Option<PropertyTree> {
+    if c.class != class {
+        return None;
+    }
+    controllers::decode(c).ok()?.tree().cloned()
+}
+
+struct Builder<'a> {
+    vfs: &'a Vfs,
+    set: DataEffectSet,
+    by_node: HashMap<ObjectId, Option<DataEffectId>>,
+    /// Texture name → index in `set.sprites`.
+    textures: HashMap<String, u16>,
+}
+
+impl Builder<'_> {
+    /// The effect at `node` of the particle library, registered once.
+    fn effect(
+        &mut self,
+        cache: &mut AssetCache,
+        library: &opensh_formats::scene::Scene,
+        node: ObjectId,
+    ) -> Option<DataEffectId> {
+        if let Some(id) = self.by_node.get(&node) {
+            return *id;
+        }
+        let gens = particle_gen::effect(library, node);
+        let effect = DataEffect {
+            emitters: gens
+                .iter()
+                .map(|g| self.emitter(cache, library, g))
+                .collect(),
+            under_water: particle_gen::under_water(library, node),
+        }
+        .sanitized();
+        let id = (!effect.emitters.is_empty()).then(|| {
+            let name = library.name(node).unwrap_or("").to_string();
+            self.set.effects.push((name, effect));
+            DataEffectId((self.set.effects.len() - 1) as u16)
+        });
+        self.by_node.insert(node, id);
+        id
+    }
+
+    fn emitter(
+        &mut self,
+        cache: &mut AssetCache,
+        library: &opensh_formats::scene::Scene,
+        g: &EffectGen,
+    ) -> DataEmitter {
+        let p = &g.generator;
+        let s = p.global;
+        let bitmaps = p
+            .bitmaps
+            .iter()
+            .map(|b| {
+                let mode = match b.blending {
+                    Blending::Additive => SpriteAlpha::Luminance,
+                    Blending::Alpha => SpriteAlpha::Alpha,
+                };
+                let sprite = b
+                    .material
+                    .and_then(|m| self.sprite(cache, library, m, mode));
+                let colours = b
+                    .colours
+                    .iter()
+                    .scan(false, |ended, (t, c)| {
+                        // The keys up to the first at the life's end (padding after it).
+                        if *ended {
+                            return None;
+                        }
+                        *ended = *t >= 1.0;
+                        Some((*t, *c))
+                    })
+                    .map(|(t, c)| {
+                        let lin = |v: u8| srgb_to_linear(f32::from(v) / 255.0);
+                        (
+                            t,
+                            Vec3::new(lin(c[0]), lin(c[1]), lin(c[2])) * b.colour_scale,
+                        )
+                    })
+                    .collect();
+                DataBitmap {
+                    sprite,
+                    additive: b.blending == Blending::Additive,
+                    flat: b.alignment == 2,
+                    max: b.max_particles,
+                    life: b.life[0] * s.life,
+                    life_variation: b.life[1] * s.life,
+                    rate: b.rate * s.density,
+                    rate_curve: b.rate_curve.0.clone(),
+                    size: b.size * s.size * UNIT_METRES,
+                    size_variation: b.size_variation * s.size * UNIT_METRES,
+                    size_curve: b.size_curve.0.clone(),
+                    direction: b.direction,
+                    speed: b.speed * s.velocity * UNIT_METRES,
+                    speed_variation: b.speed_variation * s.velocity * UNIT_METRES,
+                    speed_curve: b.speed_curve.0.clone(),
+                    weight: b.weight * s.weight,
+                    weight_curve: b.weight_curve.0.clone(),
+                    opacity: b.opacity * s.opacity,
+                    opacity_variation: b.opacity_variation * s.opacity,
+                    // A fast generator's opacity rides on its colour keys.
+                    opacity_curve: if b.opacity_curve.0.is_empty() {
+                        b.colour_opacity.0.clone()
+                    } else {
+                        b.opacity_curve.0.clone()
+                    },
+                    colours,
+                    wind: b.wind_coef,
+                    spin_variation: b.spin_variation.to_radians() * s.spin,
+                    start: b.time_to_start[0],
+                }
+            })
+            .collect();
+        DataEmitter {
+            offset: g.offset,
+            life: if p.life_time > 0.0 { p.life_time } else { 1.0 },
+            radius: p.emission_area[0] * UNIT_METRES,
+            cone: p.emission_area[1].to_radians(),
+            bitmaps,
+        }
+    }
+
+    /// The sprite index of material `m`'s texture (registered once per texture).
+    fn sprite(
+        &mut self,
+        cache: &mut AssetCache,
+        library: &opensh_formats::scene::Scene,
+        m: ObjectId,
+        mode: SpriteAlpha,
+    ) -> Option<u16> {
+        let (name, path, embedded) = match library.material(m).and_then(|m| m.texture.as_ref()) {
+            Some(t) => (t.name.clone(), PARTICLE_LIBRARY, t.embedded.clone()),
+            None => {
+                let mats = cache.scene(self.vfs, MATERIAL_LIBRARY).ok()?;
+                let t = mats.material(m)?.texture.as_ref()?;
+                (t.name.clone(), MATERIAL_LIBRARY, t.embedded.clone())
+            }
+        };
+        let key = format!("{}:{mode:?}", name.to_ascii_lowercase());
+        if let Some(i) = self.textures.get(&key) {
+            return Some(*i);
+        }
+        if self.set.sprites.len() >= opensh_render::DATA_SPRITES {
+            return None;
+        }
+        let asset = cache
+            .textures
+            .resolve(self.vfs, &name, path, embedded.as_deref())?;
+        self.set.sprites.push((asset, mode));
+        let i = (self.set.sprites.len() - 1) as u16;
+        self.textures.insert(key, i);
+        Some(i)
+    }
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bores_from_names() {
+        let near = |a: Option<f32>, b: f32| a.is_some_and(|a| (a - b).abs() < 1e-4);
+        assert!(near(calibre_in_name("105mm_HE_shell"), 0.105));
+        assert!(near(calibre_in_name("16Inch_AP_shell"), 0.4064));
+        assert!(near(calibre_in_name("5_25Inch_AA_shell"), 0.13335));
+        assert!(near(
+            calibre_in_name("<88mm_UDeck_Gun_High_Body>105"),
+            0.088
+        ));
+        assert!(near(
+            calibre_in_name("<20mmTwin_UFlak_High_Body>20mm21_UFlak_BODY"),
+            0.02
+        ));
+        assert_eq!(calibre_in_name("2pdr_HE_shell"), None);
+        assert_eq!(nearest(&[(0.02, 1), (0.088, 2), (0.15, 3)], 0.1), Some(2));
+        assert_eq!(nearest::<u8>(&[], 0.1), None);
+    }
+}

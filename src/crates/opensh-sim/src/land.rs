@@ -819,7 +819,17 @@ fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     },
                 });
                 let charge = state.damage.scale.charge(s.effect);
-                crate::damage::shell_hit(state, t, point, charge, s.penetration, s.area, events);
+                let struck = crate::damage::shell_hit(
+                    state,
+                    t,
+                    point,
+                    charge,
+                    s.penetration,
+                    s.area,
+                    events,
+                );
+                // The men where it struck, as under a ship's guns.
+                crate::guns::wound_crew(state, t, struck, s.effect, s.site as u64);
             }
             _ => events.push(SimEvent {
                 tick,

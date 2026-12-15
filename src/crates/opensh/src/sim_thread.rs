@@ -99,6 +99,13 @@ pub enum SimControl {
         /// Where the result goes.
         reply: Sender<CaptureResult>,
     },
+    /// A copy of the game's replay as it stands: the recording so far (ended at the
+    /// current tick, the recording going on) or the replay played back; `None` when the
+    /// game is neither recorded nor a playback (the pause menu's "Save Replay").
+    ReplayCopy {
+        /// Where the copy goes.
+        reply: Sender<Option<Box<crate::replay::Replay>>>,
+    },
     /// Stop the thread.
     Quit,
 }
@@ -258,6 +265,8 @@ pub struct SimThread {
     handle: Option<JoinHandle<()>>,
     /// A playback's news for the game's log.
     replay_news: Option<crate::replay::NewsBox>,
+    /// The game is recorded or played back ([`SimControl::ReplayCopy`] has a copy).
+    keeps_replay: bool,
 }
 
 impl SimThread {
@@ -287,6 +296,7 @@ impl SimThread {
             ReplayMode::Play(p) => Some(p.news()),
             _ => None,
         };
+        let keeps_replay = !matches!(replay, ReplayMode::Off);
         let handle = std::thread::Builder::new()
             .name("simulation".into())
             .spawn(move || {
@@ -306,7 +316,19 @@ impl SimThread {
             mailbox,
             handle: Some(handle),
             replay_news,
+            keeps_replay,
         })
+    }
+
+    /// The game plays a replay back (`crate::replay::Playback`).
+    pub fn is_playing(&self) -> bool {
+        self.replay_news.is_some()
+    }
+
+    /// The game is recorded or played back: [`SimControl::ReplayCopy`] has a replay to
+    /// keep.
+    pub fn keeps_replay(&self) -> bool {
+        self.keeps_replay
     }
 
     /// A playback's news since the last call (`crate::replay::ReplayNews`).
@@ -438,6 +460,14 @@ impl Runner {
             SimControl::Pause(p) => self.paused = p || over,
             SimControl::Limits(l) => self.limits = l,
             SimControl::Capture { anywhere, reply } => self.capture(anywhere, &reply),
+            SimControl::ReplayCopy { reply } => {
+                let copy = match (&self.recorder, &self.playback) {
+                    (Some(r), _) => Some(r.so_far(&self.state, self.patrol.as_ref())),
+                    (None, Some(p)) => Some(p.replay().clone()),
+                    (None, None) => None,
+                };
+                let _ = reply.send(copy.map(Box::new));
+            }
             SimControl::Quit => self.quit = true,
         }
         if before != (self.compression, self.paused) {
@@ -933,6 +963,38 @@ mod tests {
         assert_eq!(runner.requests, [r]);
         runner.tick();
         assert!(runner.requests.is_empty());
+    }
+
+    #[test]
+    fn the_replay_so_far_comes_from_the_recording() {
+        let copy = |r: &mut Runner| {
+            let (tx, rx) = mpsc::channel();
+            r.handle(SimControl::ReplayCopy { reply: tx });
+            rx.try_recv().expect("an answer")
+        };
+        let (_tx, control) = mpsc::channel();
+        let mut r = Runner::new(SimState::new(1), 1, false, control, Arc::default());
+        assert!(copy(&mut r).is_none(), "not recorded");
+        let spec = crate::replay::RecordSpec {
+            path: std::path::PathBuf::from("unused.replay"),
+            source: crate::saves::Source::Builtin("slice".into()),
+            title: String::new(),
+            profile: opensh_save::SaveProfile::new("stock"),
+            data: 1,
+        };
+        r.recorder = crate::replay::Recorder::start(&r.state, None, spec);
+        assert!(r.recorder.is_some(), "recording");
+        r.handle(SimControl::Order(Order {
+            unit: opensh_sim::UnitId(0),
+            command: Command::Telegraph(opensh_sim::EngineOrder::Full),
+        }));
+        r.tick();
+        r.tick();
+        let replay = copy(&mut r).expect("the recording so far");
+        assert_eq!(replay.end_tick, r.state.tick);
+        assert_eq!(replay.orders.len(), 1);
+        r.tick();
+        assert_eq!(copy(&mut r).unwrap().end_tick, r.state.tick, "it goes on");
     }
 
     #[test]

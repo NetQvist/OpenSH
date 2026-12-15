@@ -1,5 +1,6 @@
 //! The data's sky for the renderer (`documentation/rendering/sky.md`, "Sky from the
-//! data"): the sky picture of the sea region's dome, the sun texture and size curve and the
+//! data"): the sky picture of the sea region's dome and its reflection picture for the sea
+//! (`reflex_*`), the sun texture and size curve and the
 //! haze band of the sky scene, the sun halo from `data/Misc`, and each frame's look from
 //! the colour tables by sun height and weather type.
 
@@ -48,6 +49,10 @@ impl DataSky {
             band: scene.horizon_band.clone(),
             sun: scene.sun_texture.as_ref().map(|t| texture("sun", t)),
             halo: load_tga(vfs, SUN_HALO, ColorSpace::Srgb, "sun halo"),
+            reflection: dome
+                .reflection
+                .as_ref()
+                .map(|r| texture("sky reflection", r)),
         };
         Ok(Self {
             scene,

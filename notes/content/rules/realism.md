@@ -21,7 +21,7 @@ targets"; five 0/1 flags in that order). Booleans are lower-case `true`/`false`.
 | 2 | `LimitedCompressedAir` | 1 | - | - | x | x | compressed air for blowing tanks is finite (OpenSH: blowing, torpedo launches and diesel starts use HP air; `supplies.md`) |
 | 3 | `LimitedO2` | 6 | - | x | x | x | crew oxygen limits submerged time (OpenSH: the air fouls submerged, stock CO2 or the packs' oxygen model) |
 | 4 | `LimitedFuel` | 6 | - | - | x | x | fuel is finite (OpenSH: the diesels burn by the boat's range table) |
-| 5 | `RealisticVulnerability` | 5 | - | - | x | x | damage model at full severity |
+| 5 | `RealisticVulnerability` | 5 | - | - | x | x | damage model at full severity; string 2344 (all three sets): "Damage taken by the submarine will be more severe." (no amount in the data; OpenSH: every hit on the player's boat × 1.5, *guess*, `documentation/simulation/damage.md`) |
 | 6 | `RealisticRepairTime` | 8 | - | x | x | x | repair times at historical length; the observer (2026-12-12): it halves the repair speed (OpenSH: `Tuning::realistic_repair_factor` 2) |
 | 7 | `RealisticShipSinkingTime` | 2 | - | - | - | x | ships take realistic time to sink (string 2346: the sinking time "is increased"; OpenSH: ship flooding 3 times slower, *guess*, `documentation/simulation/damage.md`) |
 | 8 | `ManualTargetingSystem` | 15 | - | - | x | x | the player enters every target-data value (manual: "each step manual" on the highest difficulty) |

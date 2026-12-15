@@ -13,13 +13,15 @@ things run at once (`std::thread::scope`):
 - the main thread opens the sound and starts the renderer (GPU adapter, pipelines,
   built-in textures);
 - a worker reads the data's cloud textures and builds the cloud map from them
-  (`opensh_app::clouds::load_map`, `opensh_render::weather::cloud_map`: its three channels
+  (`opensh_app::clouds::load_map` → `CloudMaps`: the deck's map,
+  `opensh_render::weather::cloud_map`, and the clear-weather layer; the map's three channels
   on three threads; the mod packs' 2048² map took 1.2 s on one) and the wake foam frames
   (`opensh_app::foam::load`);
 - a direct start (`--mission`, `--scenario`, `--campaign`) reads its scenario on another
   worker (`session::load_from_args`); its errors still end the run before the window opens.
 
-The main thread then hands the cloud map (`Renderer::set_cloud_map`) and the foam frames to
+The main thread then hands the cloud layers (`CloudMaps::apply`: `Renderer::set_cloud_map`,
+`set_thin_clouds`) and the foam frames to
 the renderer, reads the funnel smoke look and opens the window.
 
 Reading a mission (`opensh_sim::mission::load_mission_with`) reads the combat libraries

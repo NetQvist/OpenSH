@@ -97,7 +97,22 @@ at 10 m a unit), OAE 6285, GWX 3245.
 | `sunhalo.tga` | 256², grey, a round glow, 192 in the middle to 0 at 0.81 of its half-size (OAE and GWX 223, a narrower core) | | |
 
 Our reading: the cloud texture of the weather in force, wiped to the next one through the
-transition mask's threshold. `sunhalo.tga` is named by no data file (the sun's material
+transition mask's threshold.
+
+The clear-weather texture (`CloudTextures[0]`, `Senin.tga`; bytes 2026-12-15, test
+`real_sky_layers`): stock 2 × 2 with alpha 0 everywhere (*Confirmed*: no clouds in clear
+weather); OAE 1024² white with thin wisps (alpha at most 85, mean about 2 of 255); GWX
+1024² blue-white light clouds (alpha at most 109, mean about 21). *Likely*: drawn on the
+cloud dome by its alpha as the clouds of weather type 0, as types 1 and 2 are. *Our
+reading* (OpenSH): weather type 0 is clear sky (cover below a half, the colour tables'
+type 0), the layer at the deck's height and tiling, faded out towards half cover.
+
+`CloudsColor` (the colour tables, `env.md`; stock Atlantic weather 0): white from 15° of
+sun up, 175, 124, 122 at 2°, 120, 99, 92 at −2°, 69, 79, 89 at −9°, 61, 69, 78 at −15°;
+the observer's sunset cloud streaks are 190, 150, 150 at the 2° set
+(`../observed/presentation/environment.md`). *Likely*: a multiplier on the cloud texture's
+colour (the overcast texture is itself grey-blue). OpenSH gives the deck that colour's hue
+at its own luminance (`documentation/rendering/weather.md`). `sunhalo.tga` is named by no data file (the sun's material
 names only `sun_b.tga`); the observer saw the original's halo disappear when something
 blocked the sun.
 

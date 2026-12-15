@@ -886,12 +886,56 @@ fn smoke(
 /// escaping air at the waterline, oil burning on the water.
 fn ship_particles(
     src: &ShipParticles,
-    time: f64,
+    (time, data): (f64, &super::data_effect::DataEffects),
     density: f32,
     wind: Vec3,
     out: &mut Vec<Particle>,
 ) {
     match *src {
+        ShipParticles::OilSpots {
+            origin,
+            age,
+            fed,
+            drift,
+            scale,
+            seed,
+        } => {
+            let Some(fx) = data.slick.and_then(|id| data.get(id)) else {
+                return;
+            };
+            // One run of the generators, started anew every run while the oil is fed;
+            // each run's spots stay where it began, drifting with the slick.
+            let run = fx
+                .emitters
+                .iter()
+                .map(|e| e.life)
+                .fold(0.0, f32::max)
+                .max(1.0);
+            let last = fx.full_duration();
+            let first = (((age - last) / run).floor().max(0.0)) as u32;
+            let newest = (age.min(fed) / run).floor().max(0.0) as u32;
+            for k in first..=newest.min(first + 8) {
+                let start = k as f32 * run;
+                if start > fed || start > age {
+                    break;
+                }
+                super::data_effect::emit(
+                    data,
+                    fx,
+                    super::data_effect::DataEmit {
+                        origin,
+                        age: age - start,
+                        scale,
+                        rotation: glam::Quat::IDENTITY,
+                        seed: seed ^ k.wrapping_mul(0x9e37_79b9),
+                        density,
+                        wind: drift,
+                        ceiling: None,
+                    },
+                    out,
+                );
+            }
+        }
         ShipParticles::Bubbles {
             origin,
             spread,
@@ -1263,7 +1307,22 @@ pub struct LensSprayReach {
     pub splash: f32,
     /// Other spray: the crests' in a storm, the hulls' and the damaged ships'.
     pub spray: f32,
+    /// How fast each source wets the lens relative to ordinary spray, in the order of the
+    /// reaches above (thrown droplets, column, dome, splash, other spray): the packs'
+    /// `DropletsPerSec` over [`LENS_DROPS_PER_S`]; 1 without data.
+    pub rate: [f32; 5],
+    /// How long (s, the lens clock) the spray's water takes to run off: the packs'
+    /// `DropletsMaxDuration`, else [`crate::storm::LENS_SPRAY_DRY_S`].
+    pub dry_s: f32,
+    /// The drops' size factor on the lens (the packs' `DropletsSizeScale`; 1 without data).
+    pub drop_scale: f32,
 }
+
+/// The drops a second of ordinary spray on the lens, the reference of
+/// [`LensSprayReach::rate`]: the packs' `DropletsPerSec` of the bow's thrown droplets and
+/// the hulls' water (3), the sources that kept [`LENS_SPRAY_FULL`](crate::storm::LENS_SPRAY_FULL)'s
+/// tuning. *Our choice* of reference.
+pub const LENS_DROPS_PER_S: f32 = 3.0;
 
 impl LensSprayReach {
     /// *Our choice*: a thrown drop lands on the lens when it passes within a metre and a
@@ -1274,6 +1333,9 @@ impl LensSprayReach {
         dome: 10.0,
         splash: 6.0,
         spray: 4.0,
+        rate: [1.0; 5],
+        dry_s: crate::storm::LENS_SPRAY_DRY_S,
+        drop_scale: 1.0,
     };
 }
 
@@ -1389,7 +1451,9 @@ pub(crate) fn build_into<'b>(
         Background::Color(_) => None,
     };
     // `spray`: the lens reach of the group's spray.
-    let mut flush = |group: &mut Vec<Particle>, particles: &mut Vec<Particle>, spray: f32| {
+    let mut flush = |group: &mut Vec<Particle>,
+                     particles: &mut Vec<Particle>,
+                     (spray, rate): (f32, f32)| {
         if group.is_empty() {
             return;
         }
@@ -1398,7 +1462,7 @@ pub(crate) fn build_into<'b>(
             group.clear();
             return;
         }
-        *spray_at_lens += lens_spray(group, camera, (lens_reach.droplets, spray), density);
+        *spray_at_lens += rate * lens_spray(group, camera, (lens_reach.droplets, spray), density);
         // Aerial perspective once per group, at its centre (a group spans far less than
         // its distance, where the haze matters).
         let centre = group.iter().map(|p| p.pos).sum::<Vec3>() / group.len() as f32;
@@ -1449,26 +1513,46 @@ pub(crate) fn build_into<'b>(
             PointEffectKind::Dome => dome(e, density, wind, group),
             // No particles: it whites out the view (`flash_veil`).
             PointEffectKind::Flash => {}
+            PointEffectKind::Data(id) => {
+                if let Some(fx) = state.data.get(id) {
+                    super::data_effect::emit(
+                        &state.data,
+                        fx,
+                        super::data_effect::DataEmit {
+                            origin: e.position,
+                            age: e.age,
+                            scale: e.strength,
+                            rotation: glam::Quat::IDENTITY,
+                            seed: e.seed,
+                            density,
+                            wind,
+                            ceiling: sea_level,
+                        },
+                        group,
+                    );
+                }
+            }
         }
+        let r = &lens_reach;
         let reach = match e.kind {
-            PointEffectKind::WaterColumn => lens_reach.column,
-            PointEffectKind::Dome => lens_reach.dome,
-            PointEffectKind::ShellSplash => lens_reach.splash,
-            _ => lens_reach.spray,
+            PointEffectKind::WaterColumn => (r.column, r.rate[1]),
+            PointEffectKind::Dome => (r.dome, r.rate[2]),
+            PointEffectKind::ShellSplash => (r.splash, r.rate[3]),
+            _ => (r.spray, r.rate[4]),
         };
         flush(group, particles, reach);
     }
     for s in state.smoke.iter().chain(ship_smoke) {
         smoke(s, &state.funnel, time, density, wind, group);
-        flush(group, particles, lens_reach.spray);
+        flush(group, particles, (lens_reach.spray, lens_reach.rate[4]));
     }
     for src in ships {
-        ship_particles(src, time, density, wind, group);
-        flush(group, particles, lens_reach.spray);
+        ship_particles(src, (time, &state.data), density, wind, group);
+        flush(group, particles, (lens_reach.spray, lens_reach.rate[4]));
     }
     for g in extra {
         group.extend_from_slice(g);
-        flush(group, particles, lens_reach.spray);
+        flush(group, particles, (lens_reach.spray, lens_reach.rate[4]));
     }
     packed.clear();
     packed.extend(
@@ -1517,6 +1601,72 @@ mod tests {
     use crate::scene::Lighting;
     use crate::sky::{SkyDesc, sun_direction};
 
+    /// A slick's spots: a flat dark bitmap, 4 a second, each living 20 s, from a 10 s run.
+    fn slick_effects(slick: bool) -> super::super::data_effect::DataEffects {
+        use super::super::data_effect::{DataBitmap, DataEffect, DataEffectId, DataEmitter};
+        super::super::data_effect::DataEffects {
+            effects: vec![DataEffect {
+                emitters: vec![DataEmitter {
+                    life: 10.0,
+                    radius: 5.0,
+                    bitmaps: vec![DataBitmap {
+                        flat: true,
+                        max: 5,
+                        life: 20.0,
+                        rate: 4.0,
+                        size: 40.0,
+                        direction: Vec3::Y,
+                        opacity: 0.8,
+                        colours: vec![(0.0, Vec3::splat(0.01))],
+                        wind: 1.0,
+                        ..DataBitmap::default()
+                    }],
+                    ..DataEmitter::default()
+                }],
+                under_water: false,
+            }],
+            layers: Vec::new(),
+            slick: slick.then_some(DataEffectId(0)),
+        }
+    }
+
+    fn spots(data: &super::super::data_effect::DataEffects, age: f32, fed: f32) -> Vec<Particle> {
+        let mut out = Vec::new();
+        ship_particles(
+            &ShipParticles::OilSpots {
+                origin: Vec3::new(100.0, 0.0, 0.0),
+                age,
+                fed,
+                drift: Vec3::new(0.1, 0.0, 0.0),
+                scale: 1.0,
+                seed: 7,
+            },
+            (0.0, data),
+            1.0,
+            Vec3::ZERO,
+            &mut out,
+        );
+        out
+    }
+
+    #[test]
+    fn a_slick_lays_the_data_spots_flat_while_it_is_fed() {
+        let data = slick_effects(true);
+        let young = spots(&data, 5.0, f32::INFINITY);
+        assert!(!young.is_empty() && young.len() <= 5, "{}", young.len());
+        assert!(
+            young
+                .iter()
+                .all(|p| p.sheet != Vec3::ZERO && p.albedo.x < 0.05)
+        );
+        // Fed on: a later run lays spots again; past its feeding and the last spot's life,
+        // nothing.
+        assert!(!spots(&data, 95.0, f32::INFINITY).is_empty());
+        assert!(spots(&data, 95.0, 30.0).is_empty());
+        // Without the data's slick effect only the sea's film is drawn.
+        assert!(spots(&slick_effects(false), 5.0, f32::INFINITY).is_empty());
+    }
+
     fn state(points: Vec<PointEffect>, smoke: Vec<SmokeEmitter>, time: f64) -> EffectsState {
         EffectsState {
             time,
@@ -1526,6 +1676,7 @@ mod tests {
             smoke,
             funnel: FunnelSmokeLook::default(),
             splash: SplashLook::default(),
+            data: Default::default(),
         }
     }
 

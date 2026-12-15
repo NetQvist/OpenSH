@@ -166,12 +166,15 @@ impl StormLook {
         })
     }
 
-    /// How near spray must come to the eye to wet the lens: the packs'
-    /// `EffectsProximityCtrl` `DropletsMinimumDistance` (metres, our reading) of the effects
-    /// that stand for the renderer's sources ([`PROXIMITY_SOURCES`]), else
+    /// How spray near the eye wets the lens, from the packs' `EffectsProximityCtrl` of the
+    /// effects that stand for the renderer's sources ([`PROXIMITY_SOURCES`]):
+    /// `DropletsMinimumDistance` the reach (metres, our reading), `DropletsPerSec` the
+    /// source's rate (over `LENS_DROPS_PER_S`), the longest `DropletsMaxDuration` the run-off
+    /// time and the mean `DropletsSizeScale` the drops' size; else
     /// [`LensSprayReach::DEFAULT`] (*our choice*; stock has none).
     pub fn lens_reach(&self) -> LensSprayReach {
         let mut reach = LensSprayReach::DEFAULT;
+        let (mut dry, mut scale, mut n) = (0.0f32, 0.0f32, 0u32);
         for &(effect, source) in PROXIMITY_SOURCES {
             let Some(d) = self
                 .droplets
@@ -181,14 +184,28 @@ impl StormLook {
             else {
                 continue;
             };
-            let field = match source {
-                Source::Droplets => &mut reach.droplets,
-                Source::Column => &mut reach.column,
-                Source::Dome => &mut reach.dome,
-                Source::Splash => &mut reach.splash,
-                Source::Spray => &mut reach.spray,
+            let (field, slot) = match source {
+                Source::Droplets => (&mut reach.droplets, 0),
+                Source::Column => (&mut reach.column, 1),
+                Source::Dome => (&mut reach.dome, 2),
+                Source::Splash => (&mut reach.splash, 3),
+                Source::Spray => (&mut reach.spray, 4),
             };
             *field = d.distance;
+            if d.per_second > 0.0 {
+                reach.rate[slot] = d.per_second / opensh_render::LENS_DROPS_PER_S;
+            }
+            dry = dry.max(d.max_duration);
+            if d.size_scale > 0.0 {
+                scale += d.size_scale;
+                n += 1;
+            }
+        }
+        if dry > 0.0 {
+            reach.dry_s = dry;
+        }
+        if n > 0 {
+            reach.drop_scale = scale / n as f32;
         }
         reach
     }
@@ -429,7 +446,7 @@ mod tests {
             distance,
             size_scale: 1.0,
             max_duration: 1.0,
-            per_second: 3.0,
+            per_second: distance.max(3.0),
         };
         let mut look = StormLook {
             lightning: LightningData {
@@ -458,6 +475,10 @@ mod tests {
         ];
         let r = look.lens_reach();
         assert_eq!((r.droplets, r.column), (1.0, 20.0));
+        // The column's 20 drops a second against the reference 3; a second to run off.
+        assert_eq!(r.rate[0], 1.0);
+        assert!((r.rate[1] - 20.0 / 3.0).abs() < 1e-5 && r.rate[2] == 1.0);
+        assert_eq!((r.dry_s, r.drop_scale), (1.0, 1.0));
         assert_eq!(
             (r.dome, r.splash, r.spray),
             (

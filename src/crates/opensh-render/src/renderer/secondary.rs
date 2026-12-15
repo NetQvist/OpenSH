@@ -36,6 +36,8 @@ pub struct SecondaryView {
     /// The world to draw when the main frame does not show it (an interior): its lighting
     /// and instances. `None` draws the main frame's instances and lighting.
     pub world: Option<SecondaryWorld>,
+    /// Blur radius of the picture in pixels (0 = sharp; the event camera's shaken hit shot).
+    pub blur: f32,
 }
 
 /// The outdoor world for a secondary view while the main frame shows something else.
@@ -58,7 +60,7 @@ impl SecondaryView {
 /// The view with its persistent targets.
 #[derive(Debug)]
 pub(super) struct Secondary {
-    view: SecondaryView,
+    pub(super) view: SecondaryView,
     targets: FrameTargets,
     output: wgpu::Texture,
     output_view: wgpu::TextureView,

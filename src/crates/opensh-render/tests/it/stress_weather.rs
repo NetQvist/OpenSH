@@ -189,3 +189,119 @@ fn stress_weather_cost() {
         t.elapsed().as_secs_f64() * 1e3 / f64::from(n)
     );
 }
+
+/// The data's clear-weather cloud layer and the sea's reflection picture
+/// (`documentation/rendering/weather.md`, "Clouds from the data"; `sky.md`, "Sky from the
+/// data"): frame + readback at 1920×1080 over the sea in clear weather without and with a
+/// 1024² layer, and with the data's sky picture without and with a reflection picture.
+#[test]
+#[ignore]
+fn stress_weather_data_layers_cost() {
+    use opensh_render::scene::{ColorSpace, TextureData};
+    use opensh_render::{SkyImages, SkyLook};
+    let mut r = match Renderer::new(RendererOptions::default()) {
+        Ok(r) => r,
+        Err(RenderError::NoAdapter(why)) => {
+            eprintln!("skipping: {why}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let sea = opensh_ocean::SeaState::wind(10.0, DVec2::new(0.8, -0.6));
+    let field = opensh_ocean::WaveField::new(opensh_ocean::OceanParams::new(sea), 1).unwrap();
+    let grids = field.evaluate(60.0, 8);
+    let ocean = OceanFrame {
+        cascades: grids
+            .cascades
+            .iter()
+            .map(|c| OceanCascade {
+                patch_size: c.patch_size,
+                resolution: c.resolution as u32,
+                displacement: &c.displacement,
+                derivatives: &c.derivatives,
+            })
+            .collect(),
+        origin: DVec2::new(1.0e6, 2.0e5),
+        sea_level: 0.0,
+        wind_speed: 10.0,
+    };
+    r.set_ocean(Some(&ocean)).unwrap();
+    let scene = r
+        .upload_scene(&SceneDesc {
+            lighting: Lighting::daylight(sun_direction(160.0, 30.0), SkyDesc::default()),
+            ..Default::default()
+        })
+        .unwrap();
+    let cam = Camera::look_at(
+        Vec3::new(0.0, 10.0, 0.0),
+        Vec3::new(0.0, 20.0, -100.0),
+        DEFAULT_FOV_Y,
+        0.5,
+        100_000.0,
+    );
+    let desc = scene.frame(cam);
+    let time = |r: &mut Renderer| {
+        r.render_image(&desc, 1920, 1080).unwrap();
+        let n = 40;
+        let t = Instant::now();
+        for _ in 0..n {
+            r.render_image(&desc, 1920, 1080).unwrap();
+        }
+        t.elapsed().as_secs_f64() * 1e3 / f64::from(n)
+    };
+    let layer = TextureData {
+        label: "thin".into(),
+        width: 1024,
+        height: 1024,
+        pixels: (0..1024 * 1024)
+            .flat_map(|i: u32| [255, 255, 255, ((i * 2_654_435_761) >> 26) as u8])
+            .collect(),
+        color_space: ColorSpace::Srgb,
+    };
+    let picture = |v: u8| TextureData {
+        label: "sky".into(),
+        width: 512,
+        height: 256,
+        pixels: vec![v; 512 * 256 * 4],
+        color_space: ColorSpace::Srgb,
+    };
+    let images = |reflection: bool| SkyImages {
+        picture: picture(180),
+        columns: 4,
+        rows: 2,
+        rings: vec![(-10.0, 0.49), (0.0, 0.467), (90.0, 0.0)],
+        azimuth_sign: -1.0,
+        band: vec![(0.0, 1.0), (2.0, 0.0)],
+        sun: None,
+        halo: None,
+        reflection: reflection.then(|| picture(90)),
+    };
+    r.set_weather(Some(&Weather::preset(WeatherPreset::Clear)));
+    let mut t = [f64::MAX; 4];
+    for _ in 0..3 {
+        r.set_sky_images(None).unwrap();
+        r.set_sky_look(None);
+        r.set_thin_clouds(None).unwrap();
+        t[0] = t[0].min(time(&mut r));
+        r.set_thin_clouds(Some(&layer)).unwrap();
+        t[1] = t[1].min(time(&mut r));
+        r.set_thin_clouds(None).unwrap();
+        r.set_sky_look(Some(SkyLook {
+            tiles: (4, 4, 0.0),
+            sun_half_angle: 0.02,
+            sun_color: Vec3::ONE,
+            halo_color: Vec3::ZERO,
+            halo: 0.0,
+            band_color: Vec3::splat(0.7),
+        }));
+        r.set_sky_images(Some(&images(false))).unwrap();
+        t[2] = t[2].min(time(&mut r));
+        r.set_sky_images(Some(&images(true))).unwrap();
+        t[3] = t[3].min(time(&mut r));
+    }
+    eprintln!(
+        "1920x1080 sea, clear, frame + readback: {:.3} ms; with the clear-weather layer {:.3} ms; \
+         data sky {:.3} ms; with its reflection picture {:.3} ms",
+        t[0], t[1], t[2], t[3]
+    );
+}

@@ -96,6 +96,7 @@ fn gpu_secondary_renders_without_disturbing_the_main_frame() {
         width: PIC_W,
         height: PIC_H,
         world: None,
+        blur: 0.0,
     };
     let handle = r.set_secondary_view(Some(view.clone())).unwrap().unwrap();
     assert_eq!(r.secondary_view_texture(), Some(handle));
@@ -150,6 +151,7 @@ fn gpu_secondary_shows_through_the_interface() {
             width: PIC_W,
             height: PIC_H,
             world: None,
+            blur: 0.0,
         }))
         .unwrap()
         .unwrap();
@@ -186,6 +188,7 @@ fn gpu_secondary_shows_through_the_interface() {
         width: PIC_W,
         height: PIC_H,
         world: None,
+        blur: 0.0,
     };
     view.camera = Camera::look_at(
         Vec3::new(-9.0, 4.0, -6.0),
@@ -212,6 +215,7 @@ fn gpu_secondary_draws_the_world_given_while_indoors() {
         width: PIC_W,
         height: PIC_H,
         world,
+        blur: 0.0,
     };
     // An empty main frame; the view brings the scene itself.
     let empty = opensh_render::ui2d::blank_frame();
@@ -241,6 +245,7 @@ fn gpu_secondary_rejects_bad_sizes() {
             width: w,
             height: h,
             world: None,
+            blur: 0.0,
         }));
         assert!(matches!(e, Err(RenderError::InvalidSize { .. })), "{w}x{h}");
     }

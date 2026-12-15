@@ -668,9 +668,13 @@ impl FloodLevel {
     }
 }
 
-/// The crew compartment a damage zone of the boat lies in (`damage::BOAT_COMPARTMENTS`).
+/// The crew compartment a damage zone of the boat lies in (`damage::BOAT_COMPARTMENTS`
+/// and the zones outside the pressure hull, `damage::OUTER_ZONES`).
 pub fn zone_compartment(zone: &str) -> Option<Compartment> {
     Some(match zone {
+        "TowerWatch" => Compartment::Bridge,
+        "DeckGun" => Compartment::DeckGun,
+        "Flak" => Compartment::Flak,
         "TorpedoRoomStern" => Compartment::SternTorpedo,
         "ElectricEngineRoom" => Compartment::ElectricEngines,
         "DieselEngineRoom" => Compartment::DieselEngines,

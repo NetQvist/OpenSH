@@ -34,6 +34,9 @@ pub struct LoadedModel {
     pub sink: Option<SinkParts>,
     /// Data sprites for `--gunfire` (empty otherwise).
     pub gun_sprites: Vec<opensh_app::sinking::DataSprite>,
+    /// The weapons' effects of the data for `--gunfire` and `--charge` (`None` otherwise
+    /// and with `--own-effects`).
+    pub data_effects: Option<std::sync::Arc<opensh_app::data_effects::DataEffectSet>>,
     /// The data's wake foam frames for `--wake` (empty: the renderer's procedural foam).
     pub wake_foam: opensh_app::foam::WakeFoam,
     /// The data's wake strip for `--wake` (its `.val` `ShipWake` with the `.cfg`'s flank
@@ -60,6 +63,7 @@ impl LoadedModel {
             ground,
             sink: None,
             gun_sprites: Vec::new(),
+            data_effects: None,
             wake_foam: opensh_app::foam::WakeFoam::default(),
             wake_strip: None,
             bow_spray: None,
@@ -95,6 +99,8 @@ pub struct ModelLoader {
     sink: bool,
     /// Look up the gun effects' sprites for `--gunfire`.
     gunfire: bool,
+    /// Read the weapons' effects of the data (`--gunfire`, `--charge`, not `--own-effects`).
+    data_effects: bool,
     /// Read the unit's wake strip and foam texture (`--wake` without `--procedural-foam`).
     wake: bool,
 }
@@ -123,6 +129,8 @@ impl ModelLibrary {
                 },
                 sink: args.sink.is_some(),
                 gunfire: args.gunfire,
+                data_effects: (args.gunfire || args.charge.is_some() || args.sink.is_some())
+                    && !args.own_effects,
                 wake: args.wake && !args.procedural_foam,
             },
         }))
@@ -166,6 +174,13 @@ impl ModelLoader {
                 ground: None,
                 sink: Some(parts),
                 gun_sprites: Vec::new(),
+                // The slicks' oil spots.
+                data_effects: self.data_effects.then(|| {
+                    std::sync::Arc::new(opensh_app::data_effects::DataEffectSet::load(
+                        &self.vfs,
+                        &mut self.cache,
+                    ))
+                }),
                 wake_foam: opensh_app::foam::WakeFoam::default(),
                 wake_strip: None,
                 bow_spray: None,
@@ -213,6 +228,12 @@ impl ModelLoader {
             ground: None,
             sink: None,
             gun_sprites,
+            data_effects: self.data_effects.then(|| {
+                std::sync::Arc::new(opensh_app::data_effects::DataEffectSet::load(
+                    &self.vfs,
+                    &mut self.cache,
+                ))
+            }),
             wake_foam,
             wake_strip,
             bow_spray: if self.wake {

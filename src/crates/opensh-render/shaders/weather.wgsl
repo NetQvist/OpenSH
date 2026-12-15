@@ -16,6 +16,9 @@
 // The data's cloud transition mask (src/weather.rs `WeatherUniforms::wipe`): its alpha is
 // the share of the change at which a part of the deck turns to the new cloud texture.
 @group(0) @binding(14) var cloud_wipe_tex: texture_2d<f32>;
+// The data's clear-weather cloud layer (src/weather.rs `thin_cloud_map`): A its opacity,
+// R its brightness. Tiles as the cloud map; repeat sampler with mips.
+@group(0) @binding(9) var cloud_thin_tex: texture_2d<f32>;
 
 const WX_PI: f32 = 3.14159265;
 const WX_EARTH_RADIUS: f32 = 6360000.0;
@@ -140,47 +143,69 @@ fn wx_overcast_share(xz: vec2<f32>) -> f32 {
     return smoothstep(mask - WX_WIPE_EDGE, mask + WX_WIPE_EDGE, s);
 }
 
+// Optical depth of the data's clear-weather layer with opacity `a` (the texture's alpha)
+// at its share of the sky's look (0 without the layer).
+fn wx_thin_depth(a: f32) -> f32 {
+    let s = frame.weather.thin.x;
+    if s <= 0.0 {
+        return 0.0;
+    }
+    return -log(1.0 - min(a * s, 0.95));
+}
+
+// The clear-weather layer's optical depth at local (x, z), mip level `lod`.
+fn wx_thin_level(xz: vec2<f32>, lod: f32) -> f32 {
+    if frame.weather.thin.x <= 0.0 {
+        return 0.0;
+    }
+    return wx_thin_depth(textureSampleLevel(cloud_thin_tex, cloud_samp, wx_cloud_uv(xz), lod).a);
+}
+
 // Density (x, 0 … 1) and detail (y) of the deck from a map texel and the macro noise at
-// local (x, z).
-fn wx_cloud_density(t: vec4<f32>, macro_noise: f32, xz: vec2<f32>) -> vec2<f32> {
-    return wx_cloud_density_edge(t, macro_noise, WX_EDGE, xz);
+// local (x, z), and the clear-weather layer's optical depth `thin` (z).
+fn wx_cloud_density(t: vec4<f32>, macro_noise: f32, xz: vec2<f32>, thin: f32) -> vec3<f32> {
+    return wx_cloud_density_edge(t, macro_noise, WX_EDGE, xz, thin);
 }
 
 // As `wx_cloud_density` with the broken clouds' edge `edge` wide (in equalised density).
-fn wx_cloud_density_edge(t: vec4<f32>, macro_noise: f32, edge: f32, xz: vec2<f32>) -> vec2<f32> {
+fn wx_cloud_density_edge(t: vec4<f32>, macro_noise: f32, edge: f32, xz: vec2<f32>, thin: f32) -> vec3<f32> {
     let w = frame.weather;
     let cover = w.clouds.x;
     let m = clamp(t.r + (macro_noise - 0.5) * 0.35, 0.0, 1.0);
     let broken = clamp((m - (1.0 - cover)) / edge + 0.5 - 0.5 * WX_EDGE / edge, 0.0, 1.0);
     let overcast = clamp(cover * 1.6 - 0.6 + (t.g - 0.5) * 0.5 + (macro_noise - 0.5) * 0.3, 0.0, 1.0);
-    return vec2<f32>(mix(broken, overcast, wx_overcast_share(xz)), t.g);
+    return vec3<f32>(mix(broken, overcast, wx_overcast_share(xz)), t.g, thin);
 }
 
 // The deck at local (x, z), at mip level `lod` (reflections, shadows).
-fn wx_cloud_level(xz: vec2<f32>, lod: f32) -> vec2<f32> {
+fn wx_cloud_level(xz: vec2<f32>, lod: f32) -> vec3<f32> {
     let t = textureSampleLevel(cloud_tex, cloud_samp, wx_cloud_uv(xz), lod);
     let m = textureSampleLevel(cloud_tex, cloud_samp, wx_macro_uv(xz), max(lod - 2.0, 0.0)).b;
-    return wx_cloud_density(t, m, xz);
+    return wx_cloud_density(t, m, xz, wx_thin_level(xz, lod));
 }
 
 // The deck at local (x, z) averaged over a footprint of mip level `lod`: the share of the
 // footprint under cloud, not a threshold of its mean density. The density's spread inside
 // the footprint (from the map's R² channel) widens the edge (about the width of a normal
 // distribution's rise), so a blurred deck has blurred edges (sea reflections).
-fn wx_cloud_level_filtered(xz: vec2<f32>, lod: f32) -> vec2<f32> {
+fn wx_cloud_level_filtered(xz: vec2<f32>, lod: f32) -> vec3<f32> {
     let t = textureSampleLevel(cloud_tex, cloud_samp, wx_cloud_uv(xz), lod);
     let m = textureSampleLevel(cloud_tex, cloud_samp, wx_macro_uv(xz), max(lod - 2.0, 0.0)).b;
     let sigma = sqrt(max(t.a - t.r * t.r, 0.0));
     let edge = sqrt(WX_EDGE * WX_EDGE + 6.25 * sigma * sigma);
-    return wx_cloud_density_edge(t, m, edge, xz);
+    return wx_cloud_density_edge(t, m, edge, xz, wx_thin_level(xz, lod));
 }
 
 // The deck at local (x, z) with the screen derivatives `dx`, `dy` of (x, z) (anisotropic).
-fn wx_cloud_grad(xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec2<f32> {
+fn wx_cloud_grad(xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
     let s = frame.weather.cloud_map.z;
     let t = textureSampleGrad(cloud_tex, cloud_samp, wx_cloud_uv(xz), dx * s, dy * s);
     let m = textureSampleGrad(cloud_tex, cloud_samp, wx_macro_uv(xz), dx * (0.25 * s), dy * (0.25 * s)).b;
-    return wx_cloud_density(t, m, xz);
+    var thin = 0.0;
+    if frame.weather.thin.x > 0.0 {
+        thin = wx_thin_depth(textureSampleGrad(cloud_thin_tex, cloud_samp, wx_cloud_uv(xz), dx * s, dy * s).a);
+    }
+    return wx_cloud_density(t, m, xz, thin);
 }
 
 // Transmittance of direct light arriving along unit `l` at `p` through the deck: the
@@ -192,8 +217,8 @@ fn wx_cloud_shadow(p: vec3<f32>, l: vec3<f32>) -> f32 {
         return w.cloud_map2.z;
     }
     let h = max(w.clouds.y - p.y, 0.0);
-    let d = wx_cloud_level(p.xz + l.xz * (h / l.y), 3.0).x;
-    return exp(-d * w.clouds.z * WX_SHADOW_DEPTH);
+    let d = wx_cloud_level(p.xz + l.xz * (h / l.y), 3.0);
+    return exp(-(d.x * w.clouds.z + d.z) * WX_SHADOW_DEPTH);
 }
 
 // Distance from the camera along unit `dir` to the deck's base (the curved Earth), or -1
@@ -217,12 +242,13 @@ fn wx_deck_point(dir: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(frame.camera_pos.xz + dir.xz * max(d, 0.0), d);
 }
 
-// Premultiplied radiance (rgb) and opacity (a) of the deck along `dir` with density and
-// detail `cd`: the light through the slab (two-stream diffuse transmittance, asymmetry
-// 0.85) and the sun scattered forward through thin parts (single scattering, HG 0.6).
-fn wx_cloud_shade(dir: vec3<f32>, cd: vec2<f32>) -> vec4<f32> {
+// Premultiplied radiance (rgb) and opacity (a) of the deck along `dir` with density,
+// detail and the clear-weather layer's depth `cd`: the light through the slab (two-stream
+// diffuse transmittance, asymmetry 0.85) and the sun scattered forward through thin parts
+// (single scattering, HG 0.6).
+fn wx_cloud_shade(dir: vec3<f32>, cd: vec3<f32>) -> vec4<f32> {
     let w = frame.weather;
-    let tau = cd.x * w.clouds.z * (0.8 + 0.4 * (1.0 - cd.y));
+    let tau = cd.x * w.clouds.z * (0.8 + 0.4 * (1.0 - cd.y)) + cd.z;
     let alpha = 1.0 - exp(-tau);
     let diffuse = 1.0 / (1.0 + 0.1125 * tau);
     let base = w.cloud_light.rgb * diffuse / WX_PI * (0.7 + 0.6 * cd.y);

@@ -156,7 +156,9 @@ Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
 `game/event-camera.md`): `Activate_event_cam` (the event camera on the newest running
 torpedo, again the next older one), `Deactivate_event_cam` / `Try_deactivate_event_cam`
 (closed, as `/`), `Remote_camera` (the remote camera riding the player's newest weapon in
-flight; `,` / `.` there step between the weapons; refused with "No external view").
+flight; `,` / `.` there step between the weapons; refused with "No external view"),
+`Replay_camera` (in a replay played back only, the data's `Replay` context: the ship
+camera on the next ship or boat afloat, the player's first; `game/replays.md`).
 **The last keyed commands** (the packs' documents name them, ADR 0020): `Focus_on_event_cam`
 (V, all sets): the event camera's picture over the whole screen and back
 (`game/event-camera.md`, "Focus"). `Go_back_to_prev_cam` (the packs' numpad 0; stock has
@@ -215,8 +217,7 @@ usual limits), `clear`, or any command of the key table by its data name (`Crash
 `Set_course`, ...), done as its key does; Enter runs the line, Escape or Scroll Lock closes
 the console (its lines: our string table 90829–90831). Left without a function, each with
 its reason in `keymap::UNHANDLED`: the multiplayer pages `Net_Final_page`,
-`Net_Spectator_page`; `Museum_camera` (the museum's own camera); `Replay_camera` (the
-replay context; nothing says what a replay records); `Watch_view` (the data names a WATCH
+`Net_Spectator_page`; `Museum_camera` (the museum's own camera); `Watch_view` (the data names a WATCH
 page and a camera dummy, nothing of what it shows); the observation periscope's Insert /
 Delete (`Rise_obs_periscope` / `Lower_obs_periscope`: OpenSH's torpedo speed and periscope
 stop stay there, the observer's decision); `Fire_gun` (Space: with a gun in the player's

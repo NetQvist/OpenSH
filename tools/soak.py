@@ -173,7 +173,8 @@ def main() -> int:
                   flush=True)
     results.sort(key=lambda r: specs.index(r["spec"]))
     cols = ["days", "ended", "grid", "attacks", "torpedoes", "kills", "dives", "evasions",
-            "tows", "roundtrips", "s_per_hour", "heap_mb", "warnings"]
+            "tows", "roundtrips", "s_per_hour", "tick_p50_us", "tick_p99_us", "reached_x",
+            "heap_mb", "warnings"]
     print()
     print(f"{'run':<16} {'res':<4} " + " ".join(f"{c:>10}" for c in cols))
     for r in results:

@@ -65,6 +65,43 @@ impl Game {
         self.hud.dirty = true;
     }
 
+    /// The data's `Replay_camera` (its `Replay` context: a playback only): the ship camera
+    /// on the next ship or boat afloat, the player's first ([`crate::replay::next_watched`]).
+    /// A playback is watched freely: no realism switch bars it (`game/replays.md`).
+    pub(super) fn replay_camera(&mut self) {
+        if !self.link.sim.is_playing() {
+            return;
+        }
+        let Some(snap) = self.link.latest() else {
+            return;
+        };
+        let player = self.link.player_id();
+        let shown = (self.view.mode == ViewMode::Ship).then(|| self.view.ship_focus.or(player));
+        let afloat: Vec<opensh_sim::UnitId> = snap
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| {
+                u.alive
+                    && !u.removed
+                    && matches!(
+                        u.kind,
+                        opensh_sim::UnitKind::Ship | opensh_sim::UnitKind::Submarine
+                    )
+            })
+            .map(|(i, _)| opensh_sim::UnitId(i as u32))
+            .collect();
+        let Some(next) = crate::replay::next_watched(&afloat, player, shown.flatten()) else {
+            return;
+        };
+        if self.view.mode != ViewMode::Ship {
+            self.key_pressed(KeyCode::F12, None);
+            self.view.enter_ship();
+        }
+        self.view.ship_on((Some(next) != player).then_some(next));
+        self.hud.dirty = true;
+    }
+
     /// The ship camera between riding with its unit's heading and holding its compass
     /// bearing (the data's `Cam_tight_toggle`; *our reading* of "tight"), keeping the
     /// picture where it is at the switch.

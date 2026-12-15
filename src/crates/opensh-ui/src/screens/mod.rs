@@ -20,6 +20,7 @@ pub mod graphics;
 pub mod mod_options;
 pub mod museum;
 pub mod own;
+pub mod replays;
 pub mod saves;
 
 use opensh_formats::menu::{ItemId, ItemKind};
@@ -121,6 +122,14 @@ pub enum Action {
     },
     /// Load a patrol save (SAVED MISSIONS' Load Save).
     LoadGame(std::path::PathBuf),
+    /// Keep the running game's recording as a replay of this name (the pause menu's
+    /// "Save Replay"; [`replays`]); the game goes on.
+    SaveReplay {
+        /// The replay's name (the file stem).
+        name: String,
+    },
+    /// Play a replay back (the replay list's Start; [`replays::ReplayList`]).
+    PlayReplay(std::path::PathBuf),
     /// "Return to base" at the dock prompt (`debrief::Debrief::dock_prompt`): end the
     /// career patrol at the port docked at; the game resumes until the patrol ends.
     EndPatrolAtPort,
@@ -162,6 +171,12 @@ pub struct FrontEndData {
     pub careers_dir: Option<std::path::PathBuf>,
     /// The folder of patrol saves (`None`: nothing to load or save).
     pub saves_dir: Option<std::path::PathBuf>,
+    /// The folder of replays (`None`: none listed, none saved; [`replays`]).
+    pub replays_dir: Option<std::path::PathBuf>,
+    /// The running game has a recording to keep (it is recorded, `[Replays] Record`, or is
+    /// a replay played back): the pause menu's "Save Replay" saves it, else says that
+    /// replays are not recorded.
+    pub replay_recorded: bool,
     /// The game's career desk ([`career_desk::CareerDesk`]; `None`: the career pages show
     /// nothing saved).
     pub career_desk: Option<career_desk::DeskRef>,

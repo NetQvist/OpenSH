@@ -989,9 +989,20 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     // the events joined in observer order (the same as on one thread).
     let mut tracks = std::mem::take(&mut state.sensors.tracks);
     for o in 0..n {
-        tracks.ensure(o, n);
+        tracks.widen(o, n);
     }
-    let blocks = if brute || n < PARALLEL_OBSERVERS {
+    // The observers that look (alive, in play): the others only fade their tracks, so the
+    // pool pays off by their number, not by the rows (a patrol keeps a row for every unit
+    // it ever streamed in).
+    let looking = || {
+        (0..n)
+            .filter(|&o| {
+                let u = &state.units[o];
+                u.alive && !u.removed && state.detail.observes(UnitId(o as u32))
+            })
+            .count()
+    };
+    let blocks = if brute || n < PARALLEL_OBSERVERS || looking() < PARALLEL_OBSERVERS {
         1
     } else {
         n.div_ceil(OBSERVERS_PER_BLOCK)
@@ -1177,7 +1188,8 @@ struct Look<'a> {
     index: &'a SweepIndex,
 }
 
-/// Fewest observers for which the visual passes go to the shared worker pool
+/// Fewest observers that look (alive, in play) for which the visual passes go to the
+/// shared worker pool
 /// (`opensh_core::parallel`, threads started once; `documentation/simulation/core.md`,
 /// "Performance").
 const PARALLEL_OBSERVERS: usize = 128;
@@ -1191,7 +1203,7 @@ const OBSERVERS_PER_BLOCK: usize = 16;
 fn observe(
     look: &Look,
     o: usize,
-    row: &mut [Track],
+    row: &mut Vec<Track>,
     busy: &mut IdSet,
     visit: &mut IdSet,
     events: &mut Vec<SimEvent>,
@@ -1253,6 +1265,10 @@ fn observe(
         cap = cap.min(cfg.periscope_range);
     }
     let visibility = observer_visibility.unwrap_or(f64::INFINITY);
+    // Only an observer that looks visits targets beyond its non-idle tracks.
+    if brute || eye_terms.is_some() {
+        TrackTable::reaching(row, n);
+    }
     // The targets to visit: those not idle, and those the broad phase finds within the
     // widest culling bound (every target when comparing with the brute force).
     visit.reset(n);

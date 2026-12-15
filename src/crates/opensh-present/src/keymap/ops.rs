@@ -93,6 +93,10 @@ pub enum KeyOp {
     /// The remote camera on the newest of the player's weapons in flight (the data's
     /// `Remote_camera`; no key in any set; `opensh::remote_cam`).
     RemoteCamera,
+    /// In a replay played back (the data's `Replay_camera`, the `Replay` key context only;
+    /// no key in any set): the ship camera on the next ship or boat in the water, the
+    /// player's first (`opensh::replay::next_watched`). Nothing outside a playback.
+    ReplayCamera,
     /// An officer's category row opened as a click on his portrait does (`Some`: the
     /// data's `Maneuver_officer`, `Navigation_officer`, `Weapons_officer`,
     /// `Watch_officer`, `Radio_operator`, `Sonar_operator`) or closed (`None`: their

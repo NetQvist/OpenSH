@@ -156,7 +156,7 @@ impl SprayLens {
     /// [`crate::effects::particles::lens_spray`]) at the lens clock `clock` (s): the
     /// spray's level `1 − e^(−spray / LENS_SPRAY_FULL)`, or what is left of earlier spray,
     /// drying over [`LENS_SPRAY_DRY_S`]. `None` (no lens looked through) dries it at once.
-    pub fn wetness(&mut self, spray: Option<f32>, clock: f64) -> f32 {
+    pub fn wetness(&mut self, spray: Option<f32>, clock: f64, dry_s: f32) -> f32 {
         let Some(spray) = spray else {
             self.wet = 0.0;
             self.clock = clock;
@@ -166,19 +166,20 @@ impl SprayLens {
         // A jump of the clock (a new mission, a pause) dries at most a second's worth.
         let dt = (clock - self.clock).clamp(0.0, 1.0) as f32;
         self.clock = clock;
-        self.wet = (self.wet - dt / LENS_SPRAY_DRY_S).max(level);
+        self.wet = (self.wet - dt / dry_s.max(0.05)).max(level);
         self.wet
     }
 }
 
 /// The spray at the eye ([`crate::effects::particles::lens_spray`]) that wets the lens to
-/// `1 − 1/e` (about two opaque particles at the eye). *Our choice* (the packs'
-/// `DropletsPerSec` and `DropletsMaxDuration` are not used: their drop count and time do
-/// not map onto the lens's cells).
+/// `1 − 1/e` (about two opaque particles at the eye) at the reference rate
+/// ([`crate::effects::particles::LENS_DROPS_PER_S`]; the packs' `DropletsPerSec` weighs each
+/// source against it). *Our choice*.
 pub const LENS_SPRAY_FULL: f32 = 2.0;
 
-/// How long (s, the lens clock) the spray's water takes to run off. *Our choice*, as a
-/// dipped periscope's (`opensh::sky::LENS_DRY_S`).
+/// How long (s, the lens clock) the spray's water takes to run off without the packs'
+/// `DropletsMaxDuration` (`LensSprayReach::dry_s`). *Our choice*, as a dipped periscope's
+/// (`opensh::sky::LENS_DRY_S`).
 pub const LENS_SPRAY_DRY_S: f32 = 4.0;
 
 /// One lightning sprite as the shader reads it (`precip.wgsl` `FlashSprite`).
@@ -223,7 +224,7 @@ impl StormUniforms {
 }
 
 /// The tonemap's lens block (`tonemap.wgsl` `Params::lens`, `Params::lens2`).
-pub(crate) fn lens_params(d: Option<&LensDroplets>) -> ([f32; 4], [f32; 4]) {
+pub(crate) fn lens_params(d: Option<&LensDroplets>, drop_scale: f32) -> ([f32; 4], [f32; 4]) {
     let Some(d) = d.filter(|d| d.wetness > 0.0) else {
         return ([0.0; 4], [0.0; 4]);
     };
@@ -236,7 +237,13 @@ pub(crate) fn lens_params(d: Option<&LensDroplets>) -> ([f32; 4], [f32; 4]) {
             d.diffraction.max(0.0),
             d.water_speed.max(0.0) * RUN_OFF_PER_SPEED,
         ],
-        [d.blur_mip.clamp(0.0, 8.0), DROPLET_TILES, 0.0, 0.0],
+        // Bigger drops: fewer tiles of the drop map over the picture.
+        [
+            d.blur_mip.clamp(0.0, 8.0),
+            DROPLET_TILES / drop_scale.clamp(0.1, 10.0),
+            0.0,
+            0.0,
+        ],
     )
 }
 
@@ -247,16 +254,16 @@ mod tests {
     #[test]
     fn spray_wets_the_lens_and_runs_off() {
         let mut st = SprayLens::default();
-        assert_eq!(st.wetness(Some(0.0), 10.0), 0.0);
-        let full = st.wetness(Some(LENS_SPRAY_FULL), 10.0);
+        assert_eq!(st.wetness(Some(0.0), 10.0, LENS_SPRAY_DRY_S), 0.0);
+        let full = st.wetness(Some(LENS_SPRAY_FULL), 10.0, LENS_SPRAY_DRY_S);
         assert!((full - (1.0 - (-1.0f32).exp())).abs() < 1e-6);
         // Drying over LENS_SPRAY_DRY_S on the lens clock, unless more spray comes.
-        let later = st.wetness(Some(0.0), 11.0);
+        let later = st.wetness(Some(0.0), 11.0, LENS_SPRAY_DRY_S);
         assert!((later - (full - 1.0 / LENS_SPRAY_DRY_S)).abs() < 1e-5);
-        assert!(st.wetness(Some(100.0), 11.5) > 0.99);
+        assert!(st.wetness(Some(100.0), 11.5, LENS_SPRAY_DRY_S) > 0.99);
         // No lens looked through: dry at once.
-        assert_eq!(st.wetness(None, 12.0), 0.0);
-        assert_eq!(st.wetness(Some(0.0), 12.1), 0.0);
+        assert_eq!(st.wetness(None, 12.0, LENS_SPRAY_DRY_S), 0.0);
+        assert_eq!(st.wetness(Some(0.0), 12.1, LENS_SPRAY_DRY_S), 0.0);
     }
 
     #[test]
@@ -300,7 +307,7 @@ mod tests {
 
     #[test]
     fn a_dry_lens_turns_the_drops_off() {
-        assert_eq!(lens_params(None).0[0], 0.0);
+        assert_eq!(lens_params(None, 1.0).0[0], 0.0);
         let d = LensDroplets {
             wetness: 0.5,
             time_s: 7200.5,
@@ -308,7 +315,7 @@ mod tests {
             water_speed: 3.0,
             blur_mip: 4.0,
         };
-        let (a, b) = lens_params(Some(&d));
+        let (a, b) = lens_params(Some(&d), 1.0);
         assert_eq!(a[0], 0.5);
         assert!((a[1] - 0.5).abs() < 1e-3);
         assert!((a[3] - 3.0 * RUN_OFF_PER_SPEED).abs() < 1e-6);

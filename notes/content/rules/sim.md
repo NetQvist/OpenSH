@@ -96,7 +96,8 @@ Link to missions (our note): the five rating names match the five values of `.mi
 - `Effects.cfg`: `[WaterDroplets] DifractionCoef=0.03 WaterSpeed=3 MaxBlurMipMap=4`, `[BlurEffect]
   MaxBlurMipMap=4`, `[Glare] LOD0Factor=0.7 LOD1Factor=0.7 LOD1=3` (no unit comments).
 - `EventCamera.cfg` `[TorpedoImpact]`: `ShakeMagnitude=0.02 ShakeFrequency=30 ShakeDuration=2
-  BlurIntensity=0.01 BlurDuration=1` (camera shake/blur when a torpedo hits; seconds Likely).
+  BlurIntensity=0.01 BlurDuration=1` (camera shake/blur when a torpedo hits; seconds Likely;
+  how OpenSH reads the magnitude and blur: `../../formats/controllers/dat-effects-reader.md`).
 - `Label.cfg`: per runtime category (`Ship`, `Submarine`, `Airplane`, `Gun`) extra controller names
   to attach (`EventLaunchShip`, `NetUnit`, `EventLaunchPlane`, `EventLaunchBomb`, `NetGun`);
   `[-SETTINGS-] Check=Yes`. Network/event hooks, not rules.

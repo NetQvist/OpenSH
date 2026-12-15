@@ -11,7 +11,7 @@ began and each particle is a closed-form function of its age and seeded numbers.
 renderer.set_combat(Some(&CombatFrame {
     time, wind,                       // the effects clock (sim seconds), wind at 10 m
     flashes: &[MuzzleFlash { position, direction, fired, calibre, seed }],
-    shells:  &[ShellVisual { origin, end, fired, impact, calibre, tracer, seed }],
+    shells:  &[ShellVisual { origin, end, fired, impact, calibre, tracer, seed, trace }],
     bursts:  &[Burst { kind: Splash | Flak | Hit, position, time, size, seed }],
     stores:  &[FallingStore { kind: Bomb | DepthCharge, position, velocity, length, diameter }],
     props:   &[PropDisc { hub, axis, radius, strength }],
@@ -99,7 +99,27 @@ data textures of the shells' and guns' linked effects (splash for the spray, tra
 glow) as `Vec<DataSprite>`; `opensh_app::sinking::apply_sprites(&mut renderer, &sprites)`
 hands them over once. The viewer and the game both use them.
 
-**Not yet**: the flash and explosion textures, the data's smoke trace of heavy shells, a
+**Data effects**: with the particle library's effects (`effects/particles.md`, "Effects
+from the data") the guns' flashes draw their `wpn_Cannon` `Fire.effect` (flame, smoke and
+halo bitmaps, turned along the barrel; the point light stays ours) and the shells' splashes
+and hits their `amun_Shell` `splash` and `explosion`; flak keeps OpenSH's burst. The viewer's
+`--gunfire` uses them; `--own-effects` draws OpenSH's own for comparison.
+
+**Shell traces**: every round in flight draws its `amun_Shell` `trace` when the data links one
+(`ShellVisual::trace`, a `ShellTrace` from `ShellTrace::from_effect`; `ShellEffects::trace`
+in `opensh_app::data_effects`), the tracer otherwise. Every set links one to every shell:
+the heavy shells (37/76 mm and up) a wider glow than the light ones. The data's trace is a
+fast additive generator whose particles live 0.02 s: the trace is the round's last 0.02 s of
+flight, `TRACE_POINTS` (6) streaks along the path, each as wide and as bright (colour ×
+opacity key × additive gain) as the generator's size and opacity keys at that point of the
+particle's life (head first). Stock: 0.37 m at the head down to 0.03 m, orange-yellow
+(`ff8040` -> `ffff80`), with the opacity keys' gap leaving a dark stretch behind the head;
+OAE (`SizeScale` 2) about 4x wider. Drawn at least a pixel wide, its light spread to keep
+the same energy far away. Costs one streak per point (6 particles a round; no measurable
+frame time in the viewer). The deck gun's rounds of the viewer's `--gunfire` script draw
+it; `--own-effects` leaves it out.
+
+**Not yet**: the flak and aircraft effects of the library, a
 shock ring on the sea for bombs, bullet splashes as short streaks, shadows of the smoke,
 sinking aircraft wreckage, a muzzle flash lighting the gun's own model (only the point
 light), tracer colours by nation, and more than 8 simultaneous lights.
