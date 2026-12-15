@@ -2,7 +2,7 @@
 
 What happens between the start (or a menu launch) and the first playable frame, which
 thread does what, and how long it takes. The benchmark of start-up, loads, saves and the
-return to the menu, with the data each reads: `load-benchmark.md`. The loading screen itself (picture, bar) is in
+return to the menu, with the data each reads: `load-benchmark/README.md`. The loading screen itself (picture, bar) is in
 `front-end.md`; what the stations preload in `ui/gpu-backend.md`, "Preloading the stations".
 
 ## Start-up (`window/shell/mod.rs`, `run`)
@@ -96,7 +96,7 @@ upload order with any number of threads. Test: `real_loading_parallel_models_mat
 with forked caches equal the models built one after another on one cache (scenes, hull
 shapes, rigs, in order).
 
-The workers share what they derive from the data (`load-benchmark.md`): one index of the
+The workers share what they derive from the data (`load-benchmark/README.md`): one index of the
 data folders per root list (`Vfs::shared`), the library index and its lookups by node
 name and id, the gun, ASW, air and electronics libraries and the scene files too large
 for a cache, the library files that readers parse for a few values (the sensor

@@ -391,6 +391,7 @@ impl MuseumWorld {
             bearing: crate::view::bearing_of(forward),
             hidden: None,
             mode: ViewMode::External,
+            optic: false,
         }
     }
 

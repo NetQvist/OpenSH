@@ -164,6 +164,11 @@ impl CrewFigure {
                     self.clip_time =
                         Wrap::Loop.apply(time + self.phase, self.clips[p].0.duration());
                 }
+                // A man placed while scanning stands at his scanning heading (as he is
+                // placed in his clip's phase), not turning there from his rest heading.
+                if matches!(self.runner.sweep, Sweep::Sweep(_)) {
+                    self.yaw = self.scan_yaw();
+                }
             } else {
                 let fatigue = cues
                     .mood(self.station.compartment())
@@ -396,31 +401,38 @@ impl CrewFigure {
         }
     }
 
-    /// The bridge sweep (`StartRotate`): back and forth over ±[`SWEEP_HALF_DEGREES`]
-    /// (a man turned further, to a contact, first comes back at the target rate); the
-    /// turn to a contact (`RotateToTarget`) at [`TARGET_TURN_DEGREES`].
+    /// The bridge sweep (`StartRotate`): back and forth over ±[`SWEEP_HALF_DEGREES`] about
+    /// the man's scanning heading ([`CrewFigure::scan_yaw`]; a man turned further, to a
+    /// contact or at rest, first comes back at the target rate); the turn back to the rest
+    /// heading (`RotateToRest`) and to a contact (`RotateToTarget`) at
+    /// [`TARGET_TURN_DEGREES`], the short way round.
     fn sweep(&mut self, dt: f32) {
         let half = SWEEP_HALF_DEGREES.to_radians();
+        let centre = self.scan_yaw();
+        let off = wrap_pi(self.yaw - centre);
         match self.runner.sweep {
-            Sweep::Sweep(_) if self.yaw.abs() > half => {
+            // (A tolerance: the yaw is kept about the centre, whose rounding must not
+            // read as being beyond the sweep.)
+            Sweep::Sweep(_) if off.abs() > half + 1e-4 => {
                 let step = TARGET_TURN_DEGREES.to_radians() * dt;
-                let back = self.yaw.abs() - half;
-                self.yaw -= self.yaw.signum() * back.min(step);
-                self.sweep_dir = -self.yaw.signum();
+                let back = off.abs() - half;
+                self.yaw -= off.signum() * back.min(step);
+                self.sweep_dir = -off.signum();
             }
             Sweep::Sweep(rate) => {
                 if self.sweep_dir == 0.0 {
                     self.sweep_dir = 1.0;
                 }
-                self.yaw += self.sweep_dir * rate.abs().to_radians() * dt;
-                if self.yaw.abs() >= half {
-                    self.yaw = self.yaw.clamp(-half, half);
-                    self.sweep_dir = -self.yaw.signum();
+                let mut off = off + self.sweep_dir * rate.abs().to_radians() * dt;
+                if off.abs() >= half {
+                    off = off.clamp(-half, half);
+                    self.sweep_dir = -off.signum();
                 }
+                self.yaw = centre + off;
             }
             Sweep::Rest => {
                 let step = REST_TURN_DEGREES.to_radians() * dt;
-                self.yaw -= self.yaw.clamp(-step, step);
+                self.yaw -= wrap_pi(self.yaw).clamp(-step, step);
             }
             Sweep::Target(turn) => {
                 // Positive yaw turns counter-clockwise seen from above (about the socket's
@@ -428,10 +440,16 @@ impl CrewFigure {
                 // `crew::tests::starboard_contact_turns_the_lookouts`.
                 let want = -turn;
                 let step = TARGET_TURN_DEGREES.to_radians() * dt;
-                self.yaw += (want - self.yaw).clamp(-step, step);
+                self.yaw += wrap_pi(want - self.yaw).clamp(-step, step);
             }
             Sweep::Hold => {}
         }
+    }
+
+    /// The yaw the scanning sweep is centred on: the rest heading for a lookout, the
+    /// officer's outboard beam ([`Watch::scan`]).
+    pub fn scan_yaw(&self) -> f32 {
+        -self.runner.watch.map_or(0.0, |w| w.scan)
     }
 
     /// Poses the nodes at `t` seconds of the playing clip (the body between its baked
@@ -519,6 +537,16 @@ impl CrewFigure {
         self.pose
             .part_transforms(&self.figure.model)
             .map(move |m| base * m)
+    }
+}
+
+/// An angle wrapped into `-π..π` (radians).
+fn wrap_pi(a: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    if (-PI..=PI).contains(&a) {
+        a
+    } else {
+        (a + PI).rem_euclid(TAU) - PI
     }
 }
 
@@ -646,6 +674,9 @@ impl CrewSet {
             f.stride.rest = Some(*m);
             if let Some(w) = f.runner.watch.as_mut() {
                 w.centre = Watch::facing(*m);
+                if f.station == Station::WatchOfficer {
+                    w.scan = Watch::outboard(w.centre, m.w_axis.x);
+                }
             }
         }
     }

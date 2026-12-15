@@ -18,6 +18,28 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-15 — a fitted eye offset put the watch officer in the middle of the bridge view
+- What happened: the bridge eye sat 0.3 m to port of the conning-deck dummy
+  (`BRIDGE_EYE_FIT`, "fitted to the observation": the UZO said to stand 18° left of the
+  dummy). The data has the UZO straight ahead of the dummy; the offset moved the UZO off
+  the middle and the watch officer in front of the eye, his cap filling the binoculars.
+  The type II hulls' own lower `conning_deck` dummy also took the eye into the tower.
+- Cause: the fit was made against a render, not checked against the model's own geometry
+  (the UZO's bounds against the dummy); the first matching dummy was taken.
+- Fix: the eye is the highest conning-deck dummy itself; the officer scans outboard; men in
+  the eye's way are not drawn at the bridge stations; `real_bridge_crew` checks the views.
+- Prevention: before adding a fitted offset to a data point, measure the data's geometry
+  from that point (here: the UZO's bearing from the dummy, and the clips that face it).
+
+### 2026-12-15 — an A/B pair built in one target dir came out identical
+- What happened: two `git worktree`s (A = HEAD, B = HEAD + a patch) built into one
+  `CARGO_TARGET_DIR`; B "finished in 0.27 s" and its binary was A's.
+- Cause: cargo names a path package's outputs without its folder, and B's patched files
+  were older (written before A's build) than A's outputs, so B counted as fresh.
+- Fix: touched B's changed files and rebuilt; `cmp` of the two binaries.
+- Prevention: one target dir per worktree, or touch the patched files before building
+  the second; `cmp` the two binaries before measuring.
+
 ### 2026-12-15 — scripted edits turned LF sources into CRLF
 - What happened: Rust, WGSL and doc files edited with a Python `open(p).read()` /
   `open(p, 'w').write()` round trip came back with CRLF line endings on every line (git

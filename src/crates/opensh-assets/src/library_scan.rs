@@ -1,5 +1,5 @@
 //! One read of a data set's library files for every reader that looks for a few controller
-//! classes in them (`documentation/game/load-benchmark.md`): the gun, anti-submarine and air
+//! classes in them (`documentation/game/load-benchmark/README.md`): the gun, anti-submarine and air
 //! libraries, the electronics' missing sets and the state-graph index each read every
 //! `data/Library` file to find the few that hold their classes. The scan reads each file
 //! once (on all cores, a bounded number of bytes at a time) and notes which of the

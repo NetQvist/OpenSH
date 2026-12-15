@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Load benchmark (documentation/game/load-benchmark.md).
+"""Load benchmark (documentation/game/load-benchmark/README.md).
 
 Runs the game's window with `--bench` steps and collects its `bench-...` lines: start-up to
 the main menu, a single mission and a career patrol launched from the menus, a save, back to

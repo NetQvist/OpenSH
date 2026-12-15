@@ -306,9 +306,15 @@ impl Shell {
                         crate::memory::log_report("after load", self.renderer.gpu_memory());
                         let (meshes, bytes) = self.renderer.mesh_memory();
                         let mb = bytes as f64 / 1e6;
-                        tracing::info!("meshes after load: {meshes} ({mb:.1} MB)");
+                        let materials = self.renderer.material_count();
+                        tracing::info!(
+                            "meshes after load: {meshes} ({mb:.1} MB), {materials} materials"
+                        );
                         if crate::bench::enabled() {
-                            println!("bench-meshes after load: {meshes} meshes {mb:.1} MB");
+                            println!(
+                                "bench-meshes after load: {meshes} meshes {mb:.1} MB, \
+                                 {materials} materials"
+                            );
                         }
                         1.0
                     }

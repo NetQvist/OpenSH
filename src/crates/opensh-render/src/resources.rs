@@ -138,48 +138,99 @@ impl MeshKey {
     }
 }
 
-/// The meshes uploaded as shared ([`MeshKey`]): adding one with the key of a mesh still
-/// held returns that mesh's handle with one more reference; the mesh is freed with its
-/// last reference. Meshes not shared are not here.
-#[derive(Debug, Default)]
-pub(crate) struct MeshShares {
-    by_key: std::collections::HashMap<MeshKey, crate::renderer::MeshHandle>,
-    refs: std::collections::HashMap<crate::renderer::MeshHandle, (MeshKey, u32)>,
+/// Resources uploaded once and shared by content: adding one with the key of a resource
+/// still held returns that resource's handle with one more reference; it is freed with its
+/// last reference. Resources not shared are not here. The meshes ([`MeshKey`],
+/// `SceneDesc::shared_meshes`) and the materials ([`MaterialKey`]).
+#[derive(Debug)]
+pub(crate) struct Shares<K, H> {
+    by_key: std::collections::HashMap<K, H>,
+    refs: std::collections::HashMap<H, (K, u32)>,
 }
 
-impl MeshShares {
-    /// The handle of the mesh held under `key`, with one more reference.
-    pub fn share(&mut self, key: &MeshKey) -> Option<crate::renderer::MeshHandle> {
+impl<K, H> Default for Shares<K, H> {
+    fn default() -> Self {
+        Self {
+            by_key: Default::default(),
+            refs: Default::default(),
+        }
+    }
+}
+
+/// The meshes uploaded as shared ([`MeshKey`]).
+pub(crate) type MeshShares = Shares<MeshKey, crate::renderer::MeshHandle>;
+/// The materials shared by content ([`MaterialKey`]).
+pub(crate) type MaterialShares = Shares<MaterialKey, crate::renderer::MaterialHandle>;
+
+impl<K: Clone + Eq + std::hash::Hash, H: Copy + Eq + std::hash::Hash> Shares<K, H> {
+    /// The handle of the resource held under `key`, with one more reference.
+    pub fn share(&mut self, key: &K) -> Option<H> {
         let h = *self.by_key.get(key)?;
         self.refs.get_mut(&h)?.1 += 1;
         Some(h)
     }
 
-    /// Records a new shared mesh.
-    pub fn insert(&mut self, key: MeshKey, h: crate::renderer::MeshHandle) {
-        self.by_key.insert(key, h);
+    /// Records a new shared resource.
+    pub fn insert(&mut self, key: K, h: H) {
+        self.by_key.insert(key.clone(), h);
         self.refs.insert(h, (key, 1));
     }
 
-    /// Whether `h` is a shared mesh (never rewritten or morphed).
-    pub fn contains(&self, h: crate::renderer::MeshHandle) -> bool {
+    /// Whether `h` is shared (a shared mesh is never rewritten or morphed).
+    pub fn contains(&self, h: H) -> bool {
         self.refs.contains_key(&h)
     }
 
-    /// Drops one reference of a shared mesh: `true` when others still hold it (the mesh
-    /// stays); `false` when it was the last or `h` is not shared (free it).
-    pub fn release(&mut self, h: crate::renderer::MeshHandle) -> bool {
-        let Some((key, refs)) = self.refs.get_mut(&h) else {
+    /// Drops one reference: `true` when others still hold it (the resource stays); `false`
+    /// when it was the last or `h` is not shared (free it).
+    pub fn release(&mut self, h: H) -> bool {
+        let Some((_, refs)) = self.refs.get_mut(&h) else {
             return false;
         };
         if *refs > 1 {
             *refs -= 1;
             return true;
         }
-        let key = *key;
-        self.refs.remove(&h);
-        self.by_key.remove(&key);
+        if let Some((key, _)) = self.refs.remove(&h) {
+            self.by_key.remove(&key);
+        }
         false
+    }
+}
+
+/// What makes two materials the same on the GPU: their uniforms (every factor, flag and
+/// tile, compared bit for bit), their textures (uploaded once by content, so equal images
+/// have one handle) with address modes, and whether they are double-sided. Classes built
+/// apart bring equal materials (the same equipment's paint and decals); sharing them lets
+/// the batching draw equal meshes of different classes as one instanced draw
+/// (`documentation/rendering/frame.md`, "Shared materials"). Materials whose uniforms are
+/// rewritten (animated textures, running caustics) are never shared.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct MaterialKey {
+    uniforms: [u32; MATERIAL_WORDS],
+    textures: [(
+        Option<crate::renderer::TextureHandle>,
+        crate::scene::AddressMode,
+    ); 2],
+    double_sided: bool,
+}
+
+const MATERIAL_WORDS: usize = std::mem::size_of::<crate::gpu::MaterialUniforms>() / 4;
+
+impl MaterialKey {
+    pub fn of(
+        uniforms: &crate::gpu::MaterialUniforms,
+        textures: [(
+            Option<crate::renderer::TextureHandle>,
+            crate::scene::AddressMode,
+        ); 2],
+        double_sided: bool,
+    ) -> Self {
+        Self {
+            uniforms: bytemuck::cast(*uniforms),
+            textures,
+            double_sided,
+        }
     }
 }
 

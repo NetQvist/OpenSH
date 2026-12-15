@@ -1,5 +1,5 @@
 //! Data derived from a data set's files, shared by every user that asks for the same key
-//! (`documentation/game/load-benchmark.md`): the library tables the simulation reads (the
+//! (`documentation/game/load-benchmark/README.md`): the library tables the simulation reads (the
 //! guns, the anti-submarine and air stores, the electronics), the large scene files that
 //! no [`crate::AssetCache`] keeps, and the library files readers parse for a few values
 //! ([`scene`]). A mission load asked for each of them 2–15 times, from the scenario's

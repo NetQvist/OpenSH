@@ -31,7 +31,7 @@ macro_rules! preload_parts {
 /// mission's place and date, made on workers from the moment the scenario is read: the
 /// log's messages, the recognition manual and the map; the ground textures of the season;
 /// the boat's rooms (`crate::preload`). Its parts made the loading screen's longest frame
-/// (`documentation/game/load-benchmark.md`).
+/// (`documentation/game/load-benchmark/README.md`).
 pub(super) struct Prelude {
     texts: std::thread::JoinHandle<(Messages, RecognitionBook, MapState)>,
     ground: Option<

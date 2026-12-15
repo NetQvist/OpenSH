@@ -352,8 +352,11 @@
     and with the gun: the gun looked from trains and elevates to the view (at its own
     speed and limits) and its camera dummy moves with it (`rendering/moving-parts.md`, "Gun mounts").
   - eyes from the boat's model (`HullShape::of`, `station_eye.rs` in `opensh-present`, `View::set_eyes`): the
-    bridge eye at the conning-deck dummy (`Dummy_…conning_deck…`) moved 0.3 m to port
-    (*fitted to the observation in the original stock game*: the UZO straight ahead, `BRIDGE_EYE_FIT`), else 1.6 m
+    bridge eye at the conning-deck dummy (`Dummy_…conning_deck…`; of two, as on the type II
+    hulls whose own dummy sits on the deck under the tower's, the higher), with the UZO
+    straight ahead as in the original's stock bridge view and the watch officer's "turn to
+    the captain" clip facing it (`notes/content/presentation/interior-and-crew.md`, "Bridge
+    watch"), else 1.6 m
     above the watch mount point (`DMY_…Watch…`); the deck gun at its `DMY_…Deck_Gun…_Camera`
     and, zoomed, its `…_ZoomCamera` dummy (a plain `DMY_Camera` / `DMY_ZoomCamera` counts
     for the gun above it, as on GWX's deck gun); each flak gun at its `DMY_…Flak…_Camera` dummy

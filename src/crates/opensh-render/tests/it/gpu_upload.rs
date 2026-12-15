@@ -244,3 +244,42 @@ fn gpu_upload_shares_equal_meshes_between_scenes() {
     r.release_scene(b);
     assert_eq!(r.mesh_memory().0, before);
 }
+
+/// A scene of one cube with a material of `factor` (base colour) and `roughness`.
+fn one_material(factor: f32, roughness: f32) -> SceneDesc {
+    let mut s = SceneDesc::default();
+    let material = s.add_material(MaterialDesc {
+        label: format!("m {factor} {roughness}"),
+        base_color_factor: glam::Vec4::splat(factor),
+        roughness,
+        ..MaterialDesc::default()
+    });
+    let mesh = s.add_mesh(cuboid(Vec3::ONE));
+    s.add_instance(mesh, material, Mat4::IDENTITY);
+    s
+}
+
+#[test]
+fn gpu_upload_shares_equal_materials_between_scenes() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut r) = renderer() else { return };
+    let before = r.material_count();
+    let a = r.upload_scene(&one_material(0.5, 0.6)).unwrap();
+    // Equal content under another label: one material (one bind group).
+    let b = r.upload_scene(&one_material(0.5, 0.6)).unwrap();
+    // Another roughness: a material of its own.
+    let c = r.upload_scene(&one_material(0.5, 0.7)).unwrap();
+    assert_eq!(a.materials[0], b.materials[0]);
+    assert_ne!(a.materials[0], c.materials[0]);
+    assert_eq!(r.material_count(), before + 2);
+    r.release_scene(a);
+    assert_eq!(
+        r.material_count(),
+        before + 2,
+        "the second scene still holds it"
+    );
+    r.release_scene(b);
+    assert_eq!(r.material_count(), before + 1);
+    r.release_scene(c);
+    assert_eq!(r.material_count(), before);
+}

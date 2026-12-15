@@ -76,6 +76,7 @@ impl Station {
             Station::WatchOfficer => Some(Watch {
                 centre: 0.0,
                 half: PI,
+                scan: 0.0,
             }),
             Station::Lookout => {
                 let n = socket_name.trim().to_ascii_lowercase();
@@ -89,6 +90,7 @@ impl Station {
                 Some(Watch {
                     centre: centre.to_radians(),
                     half: LOOKOUT_SECTOR_HALF_DEGREES.to_radians(),
+                    scan: 0.0,
                 })
             }
             _ => None,

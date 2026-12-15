@@ -356,6 +356,8 @@ pub struct Renderer {
     meshes: Slots<MeshKind, GpuMesh>,
     /// The meshes uploaded once for every scene bringing them (`SceneDesc::shared_meshes`).
     mesh_shares: crate::resources::MeshShares,
+    /// The materials shared by content (`resources::MaterialKey`).
+    material_shares: crate::resources::MaterialShares,
     /// Window frames record the shadow and reflection passes into an encoder of their own
     /// ([`Self::early_commands`]), finished in parallel with the rest.
     split_finish: bool,
@@ -610,6 +612,7 @@ impl Renderer {
             hull_water: HullWaterState::default(),
             meshes: Slots::default(),
             mesh_shares: Default::default(),
+            material_shares: Default::default(),
             split_finish: false,
             early_commands: None,
             mesh_pool: crate::mesh_pool::MeshPool::new(

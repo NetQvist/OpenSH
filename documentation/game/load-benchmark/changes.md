@@ -1,163 +1,12 @@
-# Game: the load benchmark
+# Game: load benchmark, changes
 
-What the player waits for outside the rendered frame and the simulation tick: start-up to
-the main menu, loading a mission, a career patrol or a save, going back to the menu,
-saving; the data read for it, the memory it leaves, the loading screen's stalls. How it is
-measured, the baseline and what was found. The frame itself: `rendering/frame-cost.md`;
-the tick: `simulation/core.md`, "Performance"; the loading steps: `loading.md`.
+Baseline: `baseline.md`; the benchmark: `README.md`.
 
-## The benchmark
-
-`--bench "<steps>"` (window only) carries out steps separated by `|`, one per redraw, and
-prints `bench-…` lines on stdout:
-
-| Step | Does |
-|---|---|
-| `launch:<menu script>` | from the main menu, the menu script's launch (`front-end.md`, "Front end"), then waits until playable |
-| `play:<n>` / `idle:<n>` | draws n game / menu frames; prints their frame times and the sound device's cost |
-| `save:<name>` | saves (`--save-anywhere` lifts the save rules), prints its time and size |
-| `menu` | Exit To Menu; times leaving the game and the menu's first frame |
-| `load:<name>` | loads the save from the saves folder, waits until playable |
-| `mem` | a memory line now |
-| `exit` | ends the run (added at the end) |
-
-A `wait` comes first (the menu shown, or a direct start loaded). The lines:
-
-- `bench-mark <ms> <name>`: from the process start (data open, settings read, sound open,
-  renderer made / ready, window open, menu shown).
-- `bench-load <ms> <name>`: from the load's start, each the first time it is reached
-  (previous game left, scenario read, land data and HUD, game made, models in, stations in,
-  land in, playable).
-- `bench-time <ms> <name>`: a measured duration (cloud map, HUD, game made, first sea, save
-  capture / compose / write, save file read, leave game, menu shown).
-- `bench-part <ms> game made: <part>`: the parts of `Game::new` over 5 ms; `bench-slow
-  <ms> <name>`: main-thread load work over 30 ms in one step (model upload steps, the
-  preload's HUD and rooms uploads, the deck crews, land steps).
-- `bench-loadframes`, `bench-play`, `bench-idle`: frame times (mean, p50, p95, p99, max,
-  frames over 33 and 100 ms); the loading screen's frames are what the player sees
-  stall (a step plus its drawing).
-- `bench-audio <step>: mixer_ms wall_ms mixer_pct audio_frames`: time in the sound
-  device's callback (mixing; `opensh_audio::device_cost`) during the step.
-- `bench-io <label>`: the data access since the last line (`opensh_vfs::stats`): root
-  indexes (each `Vfs::new` walks the data folders) and their time, files read and their
-  megabytes, files read more than once and the megabytes read again; `bench-reread`
-  lists the files read most often again; `sim_reads`, the reads on the simulation thread
-  since the start (`threads.md`, "Data on the simulation thread": 0). Load-independent:
-  use it for decisions.
-- `bench-mem <label>`: private bytes, GPU memory, and in a `memtrack` build the heap, its
-  peak since the last line, every subsystem (`architecture.md`, "Memory") and each
-  subsystem's own peak since the last line (`peak_<subsystem>`, each at its own moment).
-  `OPENSH_BENCH_PHASES=1` adds a line at every `bench-load` mark (`at <mark>`), so each
-  load phase gets its own peaks (the load's whole peak is then the largest of them).
-
-`OPENSH_VFS_TRACE=<part of a path>` prints the call stack of every read of a matching
-file (with `--bench`; the release build's `.pdb` names the functions): how the rereads
-below were attributed.
-
-`tools/load_bench.py` runs the scenarios on stock, OAE and GWX and prints one table per
-scenario, the median and half the range of the runs per set (`tools/README.md`):
-
-| Scenario | Steps |
-|---|---|
-| `menu` | start-up to the main menu, 60 menu frames |
-| `mission` | the menus' first single mission: load, play, save, menu, load the save, play, menu |
-| `career` | a new career's first patrol from the menus: the same steps |
-| `cycles` | the first single mission loaded and left five times (leaks) |
-| `stream` | a campaign patrol at time compression with `--perf-log` (streaming hitches and their stage) |
-
-```
-python tools/load_bench.py --exe F:/build/x/release/opensh.exe --scenarios mission --sets oae --runs 3
-python tools/load_bench.py --exes base.exe,new.exe --scenarios career --runs 2   # A/B, interleaved
-```
-
-Build with `--features memtrack` for the heap columns. The runner sets `OPENSH_QUIET=1`
-(an invisible window, sound to the null output; the mixer and its `bench-audio` cost still
-run). Every run holds the machine's
-benchmark lock (`instructions/test-speed.md`); A/B binaries run interleaved (A B A B…).
-The file cache is warm after a set's first run (Windows offers no unprivileged way to drop
-it), so all numbers are warm-cache numbers; window 1280×720, release, RTX 4090 / Vulkan,
-16 threads, a 120 Hz display (play frames sit at 8.3 ms: vsync).
-
-## Baseline and changes
-
-A = the code before this work, B = after; median ± half the range of 2–3 interleaved runs
-under the lock (career and cycles: 2 runs; the machine was still shared, so a ±10–30 %
-spread on wall times is normal; the data read, sizes and memory are exact).
-
-Start-up to the main menu (`menu`, ms from the process start; the menu's first frame):
-
-| | stock | OAE | GWX |
-|---|---|---|---|
-| data open (folder walk) | 46–76 | 46–72 | 75–102 |
-| settings read | 63–139 | 63–136 | 105–181 |
-| sound open | 198–274 | 168–242 | 269–360 |
-| cloud map (worker, beside the sound) | 126–255 | 149–163 | 528–578 |
-| renderer ready (adapter, pipelines) | 549–636 | 533–616 | 655–753 |
-| menu shown | 940–1020 | 940–1045 | 1135–1260 |
-
-A single mission from the menus (`mission`; the first single mission, 12 units; ms from
-the launch; A → B):
-
-| | stock | OAE | GWX |
-|---|---|---|---|
-| scenario read (worker) | 198 → 190 | 694 → 611 | 718 → 676 |
-| game made (`Game::new`, main thread) | 142 → 141 | 179 → 179 | 230 → 232 |
-| models in | 586 → 547 | 2091 → 1878 | 2299 → 2560 (±300) |
-| stations in | 916 → 879 | 2394 → 2298 | 2527 → 2787 (±500) |
-| playable | 995 → 949 | 2463 → 2377 | 2614 → 2866 (±520) |
-| longest loading-screen frame | 143 | 270 | 270–375 |
-| data read in the load | 966 → 835 MB | 6.0 → 5.3 GB | 3.5 → 2.9 GB |
-| of it read again | 676 → 546 MB | 4.1 → 3.4 GB | 2.6 → 2.0 GB |
-| save: time / size | 31 → 27 ms / 371 → 294 KB | 19 → 26 ms / 327 → 251 KB | 35 → 26 ms / 384 → 279 KB |
-| Exit To Menu: leave the game / menu shown | 50 / 62 | 85 / 125 | 80–115 / 125–170 |
-| save loaded: playable | 999 → 915 | 2128 → 2818 (±930) | 2369 → 2637 (±350) |
-
-The single mission's wall times are within the spread; its data read fell 12–18 %. The
-animation clips and state graphs then became one index per data set (B → B2, three
-interleaved runs): data read 824 → 606 / 5292 → 4670 / 2916 → 2709 MB (stock / OAE /
-GWX), playable 897 → 846 / 2040 → 1776 / 2284 → 2184 ms; A → B2 the single mission reads
-22–37 % less.
-
-A career's first patrol from the menus (`career`; stock about 60 units, the mod packs
-about 120):
-
-| | stock A → B | OAE A → B | GWX A → B |
-|---|---|---|---|
-| scenario read (worker) | 613 → 943 (±340) | 4249 → 3132 | 4814 → 2147 |
-| playable | 1580 → 2741 (±965) | 6750 → 7122 (±1170) | 7489 → 4492 |
-| data read in the load | 1.2 GB → 0.8 GB | 13.6 → 6.5 GB | 12.9 → 7.3 GB |
-| of it read again | 876 → 494 MB | 11.7 → 4.6 GB | 10.3 → 4.7 GB |
-| save: time (main thread) | 35 → 20 ms | 1310 → 85 ms | 1016 → 179 ms |
-| save: size | 315 → 231 KB | 11.3 → 1.7 MB | 15.3 → 2.0 MB |
-| save file read (main thread, the loading screen frozen) | 31 → 11 ms | 74 s → 0.18 s | 106 s → 0.27 s |
-| save loaded: playable | 2.5 → 4.3 s (±2.8) | 85.7 → 4.8 s | 176 → 5.2 s |
-| save loaded: data read | 688 → 589 MB | 12.0 → 4.2 GB | 10.8 → 4.2 GB |
-
-(The stock career's B runs overlapped another agent's load; its data read, the exact
-measure, fell.)
-
-Five load → menu cycles of the first single mission (`cycles`), A and B alike: after
-the first cycle the menu holds private 1.0 / 1.45 / 1.5–1.7 GB (stock / OAE / GWX), GPU
-291–295 / 623–627 / 592–600 MB and heap 78.7 / 110–112 / 201–203 MB, and each load ends
-at heap 320 / 393 / 366 MB, the same in cycles 2–5: no leak. What stays between missions
-by design: the original HUD's pages on the GPU (`loading.md`, about 150 / 450 / 420 MB
-with their fonts), the sound's decoded effects (heap `sound` 9 → 41 MB in OAE after the
-first mission), the land data. Each load reads the same megabytes again (679 / 4369 /
-3477 MB before, 536 / 3314 / 2561 after): nothing that survives a mission saves a read
-of the next.
-
-Sound: the device callback (mixing a mission's 3D sounds, the interior ambience and the
-music) took 0.2–0.4 % of a core during play in every set and 0.1 % in the menus
-(`bench-audio`); no main-thread audio stage above 0.1 ms was seen. The window's HUD,
-map and TDC per-frame cost is in `rendering/frame-cost.md` and `performance-overlay.md`
-(per-stage CSV); in these loads the play frames held 8.3 ms (vsync) with a p99 of
-8.6–11.6 ms.
-
-### Shared library work and split loading steps
+## Shared library work and split loading steps
 
 A = the code before (the per-user library scans, a folder walk per `Vfs::new`, the rooms
 one after another, the HUD upload, the deck crews and most of `Game::new` in one
-main-thread step each), B = after (`loading.md`: `Vfs::shared`, `opensh_assets::shared`,
+main-thread step each), B = after (`game/loading.md`: `Vfs::shared`, `opensh_assets::shared`,
 `LibraryIndex::nodes_named`, the prelude, the budgeted preload steps, the rooms side by
 side). Interleaved A B A B under the lock, warm cache; median ± half the range of 3 runs
 (mission), 2 (career), 1 (cycles, menu).
@@ -220,9 +69,9 @@ Five load → menu cycles (`cycles`, B): the heap after each load is 270.0 / 273
 finishes there (scenes 0–24 MB), and does not grow: nothing leaks from load to load. The
 GPU in the menu stays at 292 / 624–632 / 608 MB.
 
-### The HUD on a worker, the heap peak, the library rereads
+## The HUD on a worker, the heap peak, the library rereads
 
-A = the code before (with the accounting below), B = after (`loading.md`): the original
+A = the code before (with the accounting below), B = after (`game/loading.md`): the original
 HUD loads on a worker from the load's start; the station HUD's textures decode once the
 unit models are in; the load's hold of the shared data ends when no worker reads it
 (`Game::load_reads_done`) instead of at land in, and keeps only what was made or found
@@ -293,9 +142,9 @@ menu's heap (73–78 / 145–153 / 247–251 MB, A 69–77 / 133–137 / 229–2
 museum's preload still runs and holds its shared data; the GPU in the menu stays at
 305 / 637 / 621 MB.
 
-### The units' files and the library read once, the HUD streamed
+## The units' files and the library read once, the HUD streamed
 
-A = the code before, B = after (`loading.md`): each unit class's `.dat`, `.zon`, `.val`
+A = the code before, B = after (`game/loading.md`): each unit class's `.dat`, `.zon`, `.val`
 and `.sim` parsed once for the scenario's readers (guns, fire zones, keel, armour and
 collision hulls) and the prelude's (wash strips, spray) through
 `opensh_assets::shared::unit_scene`, kept by the load's hold until the game is made
@@ -355,13 +204,13 @@ differ, as between two A runs). Five load → menu cycles (`cycles`, B): the hea
 each load is 276.1 / 279.5 MB (stock), 328.3 / 361.8–362.6 (OAE), 327.3 / 328.6–329.2
 (GWX), flat as before: nothing leaks.
 
-### Light unit files, a patrol's classes read ahead
+## Light unit files, a patrol's classes read ahead
 
 A = the code before, B = after: the units' files the readers share from the scenario's
 read to "game made" are parsed light (`opensh_assets::shared::light`: nodes, names,
 controllers and the meshes' bounds; no geometry or embedded textures; the model build
 parses its own), and a campaign patrol reads the classes it may spawn on a worker
-(`threads.md`, "Data on the simulation thread"; `sim_reads` 0 in every B run).
+(`game/threads.md`, "Data on the simulation thread"; `sim_reads` 0 in every B run).
 Interleaved A B A B under the lock, warm cache; median of 2 runs (ms, MB; first load /
 the save loaded):
 
@@ -383,7 +232,7 @@ reads 40–90 MB more (the read-ahead: every class's `.cfg`, the first classes' 
 and the patrol holds 4–5 MB more. Wall times are within the spread. Saves and a
 four-hour headless patrol's state (stock, GWX) are the same in A and B.
 
-### Shared unit geometry
+## Shared unit geometry
 
 A = the code before, B = the units' equal meshes converted once and equal meshes of
 different scenes uploaded once (`rendering/frame.md`, "Shared geometry"). `mission`
@@ -397,35 +246,6 @@ median of 2 runs (ms, MB; the machine busy, OAE's B runs disturbed from the star
 | heap peak | 506 → 518 | 1046 → 1016 | 1038 → 1049 |
 | playable | 582 → 595 | 1925 → 2478 (±296 / ±227) | 1952 → 1868 |
 
-The convoy mission (`frame-survey.md`, A (4)): 1314 → 1202, 1164 → 1028, 1253 → 1085
+The convoy mission (`rendering/frame-survey.md`, A (4)): 1314 → 1202, 1164 → 1028, 1253 → 1085
 meshes. The meshes saved are small (fittings), so the slabs' GPU memory and the load's
 times and peaks stay within their spread; the content hash runs on the model workers.
-
-## Ranked findings
-
-Cost × how often, largest first. "Loaded machine" marks numbers taken before the
-benchmark lock, while other agents' builds and runs shared the machine (order of
-magnitude only).
-
-| # | Where | Cost | How often | State |
-|---|---|---|---|---|
-| 1 | Loading a career save: the repeated-key check of an INI section was quadratic, and the sensor track tables wrote every cell (331 000 keys in one section) | 74 s (OAE) / 106 s (GWX) on the main thread, the loading screen frozen; 11–15 MB files; saving 1.0–1.3 s | every career save and load in the mod packs | fixed: 0.18 / 0.27 s, 1.7 / 2.0 MB, save 85 / 179 ms |
-| 2 | Library files parsed again per unit or model: the ASW library per group spawned (118 times in a career load), the sensor library's radar sets per model, the unit library index per model cache, the clip and state-graph indexes per cache | career load reads 13.6 GB (OAE), 11.7 GB of it again | every load | fixed: career 6.5 GB; single mission −22–37 % |
-| 3 | Library files still scanned per user: the gun, ASW, air and electronics libraries, the harbour kit, the debris men each read the whole library `.dat` set (315 MB OAE, 295 MB GWX, 64 MB stock per scan); scenes over the 24 MB scene-cache cap parsed again per model | 3.3 GB read again per OAE single mission, 1.6–2.0 GB GWX, 0.3 GB stock | every load | fixed: one library index and one of each library per data set, large scenes shared; read again 2.9 → 1.2 GB (OAE), 2.1 → 0.9 GB (GWX), 0.35 → 0.19 GB (stock); then one library read for every class-finding reader and each unit's files parsed once: 1.22 → 0.77 GB (OAE), 1.17 → 0.37 GB (GWX), 0.20 → 0.07 GB (stock) |
-| 4 | Station rooms built one after another on one worker (Command 319, Radio 117, Conning 94 ms; loaded machine) then uploaded | stations in − models in: 240–400 ms per load | every load | fixed: rooms side by side, started with the prelude; 145–171 ms |
-| 5 | The data folders walked again per `Vfs::new` (sim, sound, campaign, workers) | 5–7 walks per mission load, 12 per career; ~45 ms each on the mod packs | every load | fixed: `Vfs::shared`, 0 walks in a load |
-| 6 | Main-thread steps of the loading screen: the HUD upload 125–200 ms, the deck crews 93–193 ms, `Game::new` 140–230 ms (land 66–92, map 20–50, recognition 9–30, weather 25), the original HUD's load 78–123 ms (once per run) | longest loading frame 140 / 190–250 / 210–245 ms | every load | fixed: steps of at most the budget (31–60 ms), the original HUD on a worker; longest frame 63 / 95–123 / 98 ms (an upload step or `Game::new` and a GPU-bound present) |
-| 7 | Start-up: renderer ready 0.55–0.75 s; the cloud map 0.53–0.58 s on a worker in GWX; the first renderer of a boot 2.8 s once (driver cache; loaded machine) | menu at 0.94–1.26 s | every start | measured; nothing to fix cheaply |
-| 8 | The menu's museum preload | about 0.9 GB read (OAE) | each visit to the museum | shares the library work: 0.56–0.79 → 0.45–0.50 s (OAE); holds the shared data while it loads: menus read again 734 → 560 MB (OAE), 1176 → 866 MB (GWX) |
-| 11 | The load's heap peak: the station HUD's textures (420–466 MB decoded in the mod packs' first mission), the unit models' build (400–464 MB), the shared scenes held for the load (350–410 MB) and the textures (210 MB) at the same moment | peak 1.4 GB (OAE, GWX) | the first mission of a run (the HUD); every load (the rest) | cut: the hold ends earlier and keeps less, the HUD's textures stream (decoded beside the models a part at a time, each freed once uploaded); 1414 → 1047 MB (OAE), 1436 → 1031 MB (GWX), and the first mission's stations in as soon as before the cut |
-| 9 | Sound | 0.2–0.4 % of a core | always | nothing to do |
-| 10 | Exit To Menu | 40–165 ms | each return | nothing to do |
-
-Memory: no growth over five load → menu cycles (heap and private flat after the first);
-the GPU's spare HUD pages and the decoded sounds stay by design (`loading.md`).
-
-## Proposals (not done)
-
-1. **The model build's peak**: the unit models' builds (400–450 MB) and their textures
-   (210 MB) are now the largest part of the load's peak; fewer builds at once would lower
-   it at the cost of the models' time (a cap on the uploads waiting did not help, above).

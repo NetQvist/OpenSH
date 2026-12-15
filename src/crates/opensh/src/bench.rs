@@ -1,4 +1,4 @@
-//! The load benchmark (`--bench`, `documentation/game/load-benchmark.md`): named time marks
+//! The load benchmark (`--bench`, `documentation/game/load-benchmark/README.md`): named time marks
 //! from the start of the process and from the start of each load, a parsed list of steps
 //! the window carries out (launch from the menus, play, save, back to the menu, load a
 //! save), frame-time statistics and memory lines, all printed to stdout as

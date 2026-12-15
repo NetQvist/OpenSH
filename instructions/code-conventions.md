@@ -174,7 +174,7 @@ provided what is shown is rebuilt from the game's state when it is seen.
   is read once and shared (`opensh_assets::model::shared_cell`, or kept in the state like
   `AswState::library`), never per unit, group or cache: the ASW library read per
   campaign group was 2 GB of reading in one career load. Check a change's `bench-io`
-  lines (`tools/load_bench.py`, `game/load-benchmark.md`): files read again, megabytes.
+  lines (`tools/load_bench.py`, `game/load-benchmark/README.md`): files read again, megabytes.
 - Lookups in data that can grow (a save's sections, the campaign layers) go through an
   index, never a scan per item: a repeated-key scan per key took 97 s on a large save.
 - Measured costs and timing tests: `test-speed.md`.

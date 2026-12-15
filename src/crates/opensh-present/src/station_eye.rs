@@ -86,14 +86,6 @@ pub struct FlakEye {
     pub heavy: bool,
 }
 
-/// The bridge eye relative to the conning-deck dummy, in the dummy's frame (metres: x to
-/// starboard, y up, z aft). *Fitted to the observation* (type VIIC, stock): the original's
-/// bridge view has the UZO with its binoculars straight ahead and the tower's front edge
-/// and the bow at the same places; from the dummy itself the UZO stands 18° to the left.
-/// Fitted from the UZO and the two lamps at the front edge (same field of view): 0.3 m to
-/// port, the same height and distance, i.e. right behind the UZO.
-pub const BRIDGE_EYE_FIT: Vec3 = Vec3::new(-0.3, 0.0, 0.0);
-
 /// Most flak eyes kept per boat (the stock towers have up to three heavy or two light
 /// positions).
 pub const MAX_FLAK: usize = 4;
@@ -101,7 +93,12 @@ pub const MAX_FLAK: usize = 4;
 /// The surfaced stations' eyes of a boat model.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct StationEyes {
-    /// The bridge (the tower's conning-deck dummy).
+    /// The bridge: the tower's conning-deck dummy itself (where a model has two, as the
+    /// type II hulls' deck socket under their tower's, the higher: the tower's floor is
+    /// above the hull's). The data agrees: the watch officer's "turn to the captain" clip
+    /// (`UO_cs_c`) faces this point from his socket within a few degrees, and the UZO
+    /// stands straight ahead of it, as in the original's bridge view
+    /// (`notes/content/presentation/interior-and-crew.md`, "Bridge watch").
     pub bridge: Option<StationEye>,
     /// The deck gun, behind the breech.
     pub deck_gun: Option<StationEye>,
@@ -122,9 +119,10 @@ impl StationEyes {
                 continue;
             }
             if name.contains("conning_deck") {
-                let fitted = m.transform * glam::Mat4::from_translation(BRIDGE_EYE_FIT);
-                eyes.bridge
-                    .get_or_insert(StationEye::from_transform(fitted, m.node));
+                let eye = StationEye::from_transform(m.transform, m.node);
+                if eyes.bridge.is_none_or(|b| eye.position.y > b.position.y) {
+                    eyes.bridge = Some(eye);
+                }
                 continue;
             }
             if !name.starts_with("dmy") {
@@ -444,8 +442,15 @@ mod tests {
                 node("DMY_88mm_UDeck_Gun_High_ZoomCamera", Some(0)),
                 node("cfg#S01_Tower", Some(0)),
                 node("DMY_37mmSA_UFlak_High_camera", Some(6)),
+                node("Dummy_Boat_conning_deck", Some(0)),
             ],
             mount_points: vec![
+                // The hull's socket for the tower (type II), below the tower's own deck.
+                mount(
+                    "Dummy_Boat_conning_deck",
+                    8,
+                    Mat4::from_translation(Vec3::new(0.2, 1.4, -1.4)),
+                ),
                 mount(
                     "Dummy_Tower_conning_deck_High",
                     1,
@@ -467,9 +472,10 @@ mod tests {
             ..Model::default()
         };
         let e = StationEyes::of(&model);
-        // The fitted offset from the conning-deck dummy (identity rotation here).
-        let bridge = e.bridge.unwrap().position - BRIDGE_EYE_FIT;
+        // At the tower's conning-deck dummy, not the hull's lower one.
+        let bridge = e.bridge.unwrap().position;
         assert!(bridge.distance(Vec3::new(0.2, 5.5, -2.1)) < 1e-5);
+        assert_eq!(e.bridge.unwrap().node, 1);
         assert_eq!(e.bridge.unwrap().yaw, 0.0);
         assert_eq!(e.deck_gun.unwrap().position, Vec3::new(0.8, 2.9, -6.0));
         assert!(e.deck_sight.is_some());

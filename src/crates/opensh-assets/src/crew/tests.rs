@@ -397,6 +397,7 @@ fn lookout(rest: Mat4) -> CrewFigure {
     f.runner.watch = Some(Watch {
         centre: Watch::facing(rest),
         half: LOOKOUT_SECTOR_HALF_DEGREES.to_radians(),
+        scan: 0.0,
     });
     f
 }
@@ -462,6 +463,51 @@ fn starboard_contact_turns_the_lookouts() {
         f.update(1.35, &CrewCues::default(), None);
         assert_eq!(f.runner.sweep, Sweep::Sweep(6.0));
     }
+}
+
+/// The watch officer scans out over his side of the bridge: on the stock type VIIC his
+/// socket stands to port of the centre line facing starboard (toward the UZO and the
+/// captain's place); placed while scanning he already faces port, sweeps about the port
+/// beam and never turns his back to it; `RotateToRest` brings him round to the socket's
+/// heading the short way.
+#[test]
+fn the_watch_officer_scans_outboard() {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let rest = Mat4::from_cols(
+        Vec3::Z.extend(0.0),
+        Vec3::NEG_X.extend(0.0),
+        Vec3::NEG_Y.extend(0.0),
+        Vec3::new(-0.53, 3.8, -2.7).extend(1.0),
+    );
+    assert!((Watch::facing(rest) - FRAC_PI_2).abs() < 1e-5);
+    assert!((Watch::outboard(FRAC_PI_2, -0.53).abs() - PI).abs() < 1e-5);
+    assert!(Watch::outboard(FRAC_PI_2, 0.35).abs() < 1e-5);
+    let mut f = lookout(rest);
+    f.station = Station::WatchOfficer;
+    f.socket = 0;
+    f.runner.watch = Station::WatchOfficer.watch("DMY_Soclu_UZO");
+    f.runner.sweep = Sweep::Sweep(6.0);
+    let mut set = CrewSet { figures: vec![f] };
+    set.face_watch(&[rest]);
+    let calm = CrewCues::default();
+    let half = SWEEP_HALF_DEGREES.to_radians();
+    let mut seen = (f32::MAX, f32::MIN);
+    for i in 0..600 {
+        set.update(f64::from(i) * 0.1, &calm, |_| None);
+        let b = world_bearing(set.figures[0].facing(rest));
+        let off = b - 1.5 * PI;
+        assert!(off.abs() <= half + 1e-3, "bearing {:.1}°", b.to_degrees());
+        seen = (seen.0.min(off), seen.1.max(off));
+    }
+    // The whole sweep is used.
+    assert!(seen.0 < -half + 0.05 && seen.1 > half - 0.05, "{seen:?}");
+    let f = &mut set.figures[0];
+    f.runner.sweep = Sweep::Rest;
+    for i in 600..700 {
+        f.update(f64::from(i) * 0.1, &calm, None);
+    }
+    let b = world_bearing(f.facing(rest));
+    assert!((b - FRAC_PI_2).abs() < 1e-3, "{:.1}°", b.to_degrees());
 }
 
 /// A man leaving his seat plays the walking clip (faded in from his station pose), turns

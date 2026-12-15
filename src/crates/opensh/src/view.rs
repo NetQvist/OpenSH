@@ -285,6 +285,8 @@ pub struct ViewFrame {
     pub hidden: Option<UnitId>,
     /// The mode actually used (first-person modes fall back to external without a boat).
     pub mode: ViewMode,
+    /// Looking through an optic (a periscope, the UZO, the bridge binoculars).
+    pub optic: bool,
 }
 
 impl ViewFrame {
@@ -713,6 +715,7 @@ impl View {
                 bearing: self.free_yaw,
                 hidden: None,
                 mode: ViewMode::Free,
+                optic: false,
             };
         }
         if self.mode == ViewMode::Remote
@@ -725,6 +728,7 @@ impl View {
                 bearing: bearing_of(dir),
                 hidden: None,
                 mode: ViewMode::Remote,
+                optic: false,
             };
         }
         let ridden = match self.mode {
@@ -760,6 +764,7 @@ impl View {
                     bearing: bearing_of(-eye),
                     hidden: None,
                     mode: ViewMode::Ship,
+                    optic: false,
                 }
             }
             (mode, Some(boat)) if mode.first_person() => {
@@ -840,6 +845,7 @@ impl View {
                     // inside the tower.
                     hidden: (mode == ViewMode::Uzo && model_eye.is_none()).then_some(boat.id),
                     mode: self.mode,
+                    optic: self.optic().is_some(),
                 }
             }
             _ => {
@@ -870,6 +876,7 @@ impl View {
                     bearing: bearing_of(-eye),
                     hidden: None,
                     mode: ViewMode::External,
+                    optic: false,
                 }
             }
         }

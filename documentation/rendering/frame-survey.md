@@ -295,14 +295,32 @@ was never the limit: 0.2–3.1 ms a frame, the forward pass most of it.
   by day and in a night storm from the bridge, the attack periscope locked on, a
   merchant close by, the player's boat with OAE's morphing deck crew and gun crew, a ship
   broken in two and sinking, the command room) byte for byte the same.
+- **A (5). Shared materials.** Materials equal by content are one GPU material and bind
+  group across scenes (`frame.md`, "Shared materials"). After the load: stock 477 → 255
+  materials (harbour 255 → 147), OAE 673 → 374 (347 → 221), GWX 676 → 422 (341 → 241).
+  Forward draws at 1920×1080 `high`: convoy by day stock 247 → 246, OAE 212 → 210, GWX
+  273 → 267; harbour stock 108 → 108, OAE 152 → 150, GWX 275 → 270; command room stock
+  102, OAE 224 unchanged, GWX 275 → 270: classes mostly paint their equal fittings with
+  their own textures, so few draws join. Allocations per frame 20–30 fewer (stock convoy
+  1538 → 1509, harbour 1565 → 1548, GWX convoy 1864 → 1844). Release `spans,memtrack`
+  builds, interleaved A/B under the benchmark lock, three runs each (OAE runs disturbed by
+  other work): `encode`, `finish`, `submit` and GPU per pass within the runs' spread
+  (stock convoy `encode` 1.30 → 1.28 (1.28–1.31 / 1.24–1.31) ms, harbour 0.64 → 0.62
+  (0.63–0.66 / 0.60–0.64), GWX convoy 0.97 → 0.97). Load (`load_bench.py`, mission,
+  three runs): wall time and GPU and private memory after the load within the spread.
+  Stills (stock, OAE, GWX at 1280×720 headless: the convoy by day and in a night storm,
+  the harbour by day and at night, the command room, the zoomed attack periscope, a ship
+  shelled and one torpedoed with hull marks, a ship sinking mid-way and sunk; viewer:
+  the command room at night with bulbs switched, the cracked gauge glass, a harbour's lit
+  windows at night) byte for byte the same.
 - **Measuring:** `submit_ms` without the finish, `finish_ms`, allocations per frame and
   per stage, wgpu's work per frame (`spans`), the benchmark.
 
 ## Proposals
 
-- **A. Fewer commands for wgpu to encode.** (1)–(4) done (above, "Fixed"). Left: equal
-  meshes of different classes still draw apart, because each class uploads its own
-  materials; materials shared by content would join those draws too.
+- **A. Fewer commands for wgpu to encode.** (1)–(5) done (above, "Fixed"). Left: equal
+  meshes of different classes with different textures still draw apart (a texture array
+  or bindless textures per pass would join them).
 - **B, C, F:** done (above, "Fixed"). Left of B: the chart window itself is still drawn
   on the CPU each redraw (about 0.7–1.0 ms); drawing the overlays on the GPU would remove
   it.

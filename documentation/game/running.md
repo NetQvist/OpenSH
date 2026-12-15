@@ -30,7 +30,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--debug` | window: allow the debug panel of weather and time (Ctrl+F9; `debug-panel.md`) |
 | `--markers` | show the debug marker poles over torpedoes and dived boats (window: Shift+F12) |
 | `--perf-overlay` | show the performance overlay (window: Ctrl+Shift+F12 toggles it; headless: drawn over the `--screenshot` after 30 timed frames of it); see "Performance overlay" |
-| `--bench "<steps>"` | window: the load benchmark, steps separated by `\|` (`launch:<menu script>`, `play:<n>`, `idle:<n>`, `save:<name>`, `menu`, `load:<name>`, `mem`, `exit`); `bench-…` lines on stdout (`load-benchmark.md`) |
+| `--bench "<steps>"` | window: the load benchmark, steps separated by `\|` (`launch:<menu script>`, `play:<n>`, `idle:<n>`, `save:<name>`, `menu`, `load:<name>`, `mem`, `exit`); `bench-…` lines on stdout (`load-benchmark/README.md`) |
 | `--perf-log <file.csv>` | window: write one CSV row of timings per frame (a path outside the repository); see "Performance overlay" |
 | `--crew` | headless: open the crew and damage screen (F7) for the screenshot |
 | `--spotting <kind>[:hover\|:ticked]` | headless: show the contact dialog (warship, merchant, submarine, aircraft) in the screenshot, with the pointer on its first line or its tick box ticked |

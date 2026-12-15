@@ -181,7 +181,20 @@ something writes after the upload stay a scene's own: the meshes the morph pass 
 into (a unit's `Model::morphs`, `SceneImporter::keep_own`: flags, sails, deck crew, tower
 gun crews; a class's units still share them and wave in step) and the posed crew bodies
 and faces (`add_mesh_unshared`). `write_mesh` and `bind_morph` refuse a shared mesh.
-`Renderer::mesh_memory` gives the distinct meshes and their bytes (`bench-meshes`).
+`Renderer::mesh_memory` gives the distinct meshes and their bytes, `material_count` the
+materials (`bench-meshes`).
+
+**Shared materials.** `Renderer::add_material` (every scene upload) returns, with one more
+reference, the material still held that is equal by content (`resources::MaterialKey`: the
+uniform block bit for bit, the texture handles — one per image — with address modes, and
+double-sidedness; not the label); the last `remove_material` frees it (`resources::Shares`,
+as the shared meshes). Animated materials (textures, running caustics) rewrite their
+uniforms and are always their own. Switched state materials keep working: parts switch
+variants by handle, and a variant differs in emissive or tile offset; no per-instance tint
+lives in a material. After the load: stock 477 → 255 materials, OAE 673 → 374, GWX
+676 → 422 (one bind group each); equal meshes with equal materials join one draw, but
+classes mostly paint equal fittings with their own textures, so draws fall a little
+(`frame-survey.md`, "A (5)").
 
 The sea's grids of the frame's time are blended by a compute pass recorded before the
 shadow pass, in frames that draw the sea and only when the blend changed (`ocean.md`,

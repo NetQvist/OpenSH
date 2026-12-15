@@ -209,7 +209,7 @@ pub struct Args {
     pub exit_after_frames: Option<u32>,
     /// Window: the load benchmark, steps separated by `|` (`launch:<menu script>`,
     /// `play:<frames>`, `idle:<frames>`, `save:<name>`, `menu`, `load:<name>`, `mem`,
-    /// `exit`); results as `bench-…` lines on stdout (`documentation/game/load-benchmark.md`).
+    /// `exit`); results as `bench-…` lines on stdout (`documentation/game/load-benchmark/README.md`).
     #[arg(long)]
     pub bench: Option<String>,
     /// No land: no terrain tiles and no harbours (open sea everywhere; a testing aid).

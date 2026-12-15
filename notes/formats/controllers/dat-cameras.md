@@ -113,5 +113,7 @@ and the boat model's camera dummies pick them; values along the node's single-ch
 95); `ClipDistance` 0.1.
 
 On the type VIIC model the dummies are `Dummy_Turm7c_…_conning_deck…` (the bridge, looking
-forward), `DMY_88mm_UDeck_Gun_High_Camera` and `…_ZoomCamera` (forward), and
+forward; the UZO straight ahead of it, 2026-12-15; the type II hulls carry a second
+`Dummy_NSS_Uboat2…_conning_deck` on the deck under the tower's, 3.6 m lower, where the tower
+is mounted), `DMY_88mm_UDeck_Gun_High_Camera` and `…_ZoomCamera` (forward), and
 `DMY_20mmShield_Single_UFlak_High_Camera` (axis aft) under the tower's `cfg#A01…` node.

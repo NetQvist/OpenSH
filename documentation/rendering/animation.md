@@ -167,7 +167,7 @@ file's T-pose sockets.
 | `CrewCues { state, orders, shock, collision, speaking, outcome, moods, watched, men }` | What the crew reacts to: `UboatState` (`BoatState`, with `ReadyForShakeSurface`), acknowledged orders under the graphs' names (`Order X`, groups `AnyManeuver`, …, rudder value for `OrderPositiveVal/NegativeVal`), a shock strength for `OnHitGreaterThan`, a collision, who speaks (`IsTalking`, `HasExtMsg`, the mouth), the boat's torpedo hitting or missing (`AttackOutcome`: `UboatState Hunter_Success` / `Hunter_Failed`), the men's fatigue and morale per compartment (`CompartmentMood`), the contact the bridge watch looks at (`Sighting`: its bearing from the bow now and whether it flies; for `IsContactTarget` and `RotateToTarget`), the living men per compartment (`men`: which seats are manned). Orders, shock, collision and outcome are events: one update; the boat's state, the watched contact and the rest are states. |
 | `Camera on` / `off`, `EyeballSetTarget CrtCamera` | The camera never feeds the crew (the observer's rule: the camera does not affect the world; `instructions/code-conventions.md`): `Camera on` never holds and `Camera off` always does, so no man turns to the player's eye; `EyeballSetTarget` (whose only target in the data is the player's eye) is ignored and the eyes look ahead. |
 | `eyes::EyeBall` | The heads' `EyeBall` controllers (one per eye node: up and down 7°, sideways 18°, 0.4 s from target to target, read as degrees and seconds, Likely) and the aim of an eye at a target within them (`gaze_to`, `clamp`, `turned`); nothing aims the eyes now (no game target). |
-| `GraphRunner::watch`, `Station::watch`, `Watch::facing`, `CrewSet::face_watch` | The bridge watch and contacts (below, "Bridge watch"). Each lookout and the watch officer has a sector: centred on the way his socket faces at rest (`Watch::facing`: the socket's −Y in the host model, read from the data; without the transforms by the socket's name: `POS_NE` the bow, `SE` the starboard beam, `SW` the stern, `NW` the port beam), ±45° for a lookout (`LOOKOUT_SECTOR_HALF_DEGREES`), all round for the watch officer. `IsContactTarget` holds while there is a watched contact (argument `0`: a ship, `1`: an aircraft, none: any); `RotateToTarget` turns the man toward it as far as his sector allows (`Watch::turn_to`, `Sweep::Target`) and keeps following its bearing. |
+| `GraphRunner::watch`, `Station::watch`, `Watch::facing`, `CrewSet::face_watch` | The bridge watch and contacts (below, "Bridge watch"). Each lookout and the watch officer has a sector: centred on the way his socket faces at rest (`Watch::facing`: the socket's −Y in the host model, read from the data; without the transforms by the socket's name: `POS_NE` the bow, `SE` the starboard beam, `SW` the stern, `NW` the port beam), ±45° for a lookout (`LOOKOUT_SECTOR_HALF_DEGREES`), all round for the watch officer; `Watch::scan` centres the scanning sweep (0 for a lookout, the officer's outboard beam: `Watch::outboard`, below). `IsContactTarget` holds while there is a watched contact (argument `0`: a ship, `1`: an aircraft, none: any); `RotateToTarget` turns the man toward it as far as his sector allows (`Watch::turn_to`, `Sweep::Target`) and keeps following its bearing. |
 | `walk::Walk`, `walk::Stride`, `CrewSet::manned`, `CrewSet::walk` | Men walking between stations. `manned` gives each figure a seat while its compartment has living men (in figure order, as many as there are men; no figures in the data's crew: every seat). A man leaving a seat while another seat of the set is taken walks over to that seat and becomes its man; others come from and go to the set's entry (the middle of its seats). Straight lines at 1.2 m/s (*guess*): the rooms and conning towers have no walk paths in the data (`notes/content/presentation/interior-and-crew.md`). A walking man plays the walking clip `WALK_CLIP` (the deck-gun crew's `POS_88_mers1`, the data's only walks; a 2 s body morph walking in place, looped; no node tracks, so the head keeps its stored place on the standing body), cross-faded in from his station pose and out into the station's clips when he arrives (the graph waits meanwhile), and turns to face the way he walks (`Stride`: the seat's rest transform from `face_watch` turns the host-space direction into a turn about the seat's up axis; 270°/s, *guess*), back to the seat's way at the end. Gun crews appear and go at once (they turn with their gun); at a gun station (F10, F11: `opensh::world::crew`) the crew of the mount looked from is hidden, and any man within 6 m in front of the camera (`GUN_VIEW_CLEAR`; observed: no crew in view at either station). The first update places everyone without walking. |
 | `CrewSet::take_phrases` | The voice lines the graphs said (`PlayPhrase`): the game says the crowd lines (the planesman's cheer `Ono_Cheers04`, the packs' `Ono_Cheers01`; `GameAudio::say_crowd`, `documentation/game/sound.md`); the officers' lines there (`ChE_P_Crash_dive`, `WaO_K_Ship_spotted`) are left to the reports, which say them with their numbers. |
 | `face::mood_expression`, `face::tired_lids` | The face from the men's mood: the graph's calm expression turns scared below morale 0.35; the lids hang from fatigue 0.3 up to 0.45 closed at full fatigue (*guesses*). |
@@ -201,7 +201,15 @@ has them; the observer's account of the original (`notes/content/presentation/in
 fixes what the data leaves open.
 
 - **Scanning.** From the start state they sweep (`StartRotate 6,0`: 6°/s, *Likely*) back
-  and forth over ±45° of their facing (`SWEEP_HALF_DEGREES`, *guess*), with the idle clip
+  and forth over ±45° (`SWEEP_HALF_DEGREES`, *guess*) of their scanning heading
+  (`CrewFigure::scan_yaw`): a lookout's own facing (every lookout's socket faces outboard
+  from his post), the watch officer's outboard beam (`Watch::outboard`: the beam on the
+  side of the centre line his socket stands; his socket itself faces inboard, toward the
+  UZO and the captain's place, which his clips turn to; *our reading* of the original's
+  bridge view, which shows him at the port rail looking out to port: stock type VIIC,
+  socket to port facing starboard, so he scans the port beam). A man placed while
+  scanning starts at his scanning heading; turns to rest and to a contact go the short way
+  round. With the idle clip
   (`PosW_idle2`) and, at 0.04 per loop each, the random ones (`PosW_ev1..4`, `idle1`,
   `idle3`), the fidgets stopping the sweep while they play (`StopRotate`).
 - **A contact.** The watched contact is the last contact the player's boat gained
@@ -237,6 +245,17 @@ fixes what the data leaves open.
   `crew::tests::starboard_contact_turns_the_lookouts`: a contact on the starboard beam
   leaves the starboard lookout facing +90° from the bow in world space and turns the bow
   lookout +45°.
+- **Out of the player's way.** At the bridge (F4, its binoculars) and the UZO the game does
+  not draw the men standing in the eye's way (`world::crew::in_the_eyes_way`, static per
+  post and station, so nobody blinks out while the view or the man turns): at the plain
+  bridge view a man whose post is within 20° of the line ahead (`BRIDGE_FRONT_DEGREES`),
+  at the player's shoulder (within 0.75 m and 45°, `BRIDGE_SHOULDER`) or on his place
+  (0.5 m, `BRIDGE_OWN_PLACE`); through the binoculars and the UZO every man within 4 m
+  (`BRIDGE_NEAR`). All *our choices*, against the original's stock bridge view (the UZO
+  clear in the middle, the watch officer at the left edge, 32° off the line). On the
+  stock type VIIC every man stays drawn at F4; the type II towers' bow lookout or officer
+  (stock IID: the officer 7° off, 0.5 m ahead) and the mods' bow lookouts close at the
+  player's shoulder are left out there.
 
 Rendering: `opensh-render::import::CrewInstances` gives every figure its own body and face
 meshes, rewritten when the pose or face changes (`flush`, `Renderer::write_mesh`;
@@ -244,7 +263,8 @@ meshes, rewritten when the pose or face changes (`flush`, `Renderer::write_mesh`
 (`opensh/src/interior.rs`) and the player boat's bridge watch and gun crews outside
 (`opensh/src/world/crew.rs`: surfaced only, as many per compartment as the simulation has
 living men there, walking up from the middle of the bridge and down again; drawn within
-400 m of the camera, the figure at the camera hidden); in the rooms the same manning and
+400 m of the camera, the figure at the camera hidden, and at the bridge stations the men in
+the eye's way: `world::crew::in_the_eyes_way`, below); in the rooms the same manning and
 walking (`opensh_render::interior`). The crew is a function of the game alone, and a crew
 not seen does no animation work (`crew::CrewTimeline`): every frame the host records the
 game's cues and who should be at his seat (`record`: a comparison, kept when something the
@@ -285,7 +305,9 @@ order|speak|fire|surface|hit|tired` (`surface`: shaken surfaced; `hit`: the boat
   waits, reproducible random branches), playback with cross-fades into an order, transform
   and body blending, quantised poses and the rest remap, the loader's firing cycle, the
   bridge sweep, the bridge watch turning to a contact on the starboard beam (world-space
-  direction through the socket and boat transforms) and scanning again once it is lost, a man walking from seat to seat and out (`walk`), the walking clip faded in and out with the man facing his path and turning back (`walking_men_play_the_walk_clip_and_face_the_path`), the eye's gaze within its
+  direction through the socket and boat transforms) and scanning again once it is lost, the
+  watch officer scanning his outboard beam and turning back to rest the short way
+  (`the_watch_officer_scans_outboard`), a man walking from seat to seat and out (`walk`), the walking clip faded in and out with the man facing his path and turning back (`walking_men_play_the_walk_clip_and_face_the_path`), the eye's gaze within its
   limits (`eyes`), masked morph frames, blinks and mouth shapes on a face, lip-sync keys and
   the loudness envelope, `Camera on` never taken, torpedo outcomes, the surfaced shake standing in
   for `Prey`, `TrueDebug`, compartment moods, mood faces and hanging lids, rank cells and patch composition, socket → station mapping,
@@ -311,6 +333,13 @@ order|speak|fire|surface|hit|tired` (`surface`: shaken surfaced; `hit`: the boat
   sets, blinks and mouths of millimetres to centimetres; the scared face and the tired lids
   move it, the lids less than a blink) and the lip-sync tables load (stock 12 tables, 12784
   phrases; OAE 12766), with keys for the newly voiced equipment and rough-sea lines.
+- Real data (`opensh` `real_bridge_crew`, `#[ignore]`): every boat's outdoor crew of the
+  three sets (1941), scanning for a minute and turned to ships and aircraft on eight
+  bearings, put vertex by vertex through the game's own bridge, binocular and UZO views
+  with `in_the_eyes_way`: no man within 4 m in the binoculars or the UZO, ever; while
+  scanning no lookout's or officer's head in the middle 30 % of the bridge view (nearest:
+  GWX's type VIIC officer at 0.32 of the half-width, the stock type VIIC officer at 0.38),
+  and on the stock boats none of them in front of the UZO's head.
 - Unit: morph remap, octahedron normals, poses blending with the rest last, key thinning
   (`morph`); deck-figure replay drawn always or only now, head tracks, the wave order
   starting a wave drawn always or only now (`deck_crew`); tower figure names

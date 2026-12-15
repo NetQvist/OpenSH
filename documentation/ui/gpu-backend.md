@@ -71,7 +71,7 @@ mission's loading screen (`opensh/src/preload.rs`, `Game::load_step`):
   button states, check marks, needles; videos are not decoded), the damage page's sprites
   for the boat type and every font atlas (`Hud::preload_paths`, `Ui::preload_paths`). They
   stream beside the model build (decoded all at once they were 420–466 MB of the mod
-  packs' first mission, most of the load's heap peak; `game/load-benchmark.md`): a
+  packs' first mission, most of the load's heap peak; `game/load-benchmark/README.md`): a
   worker decodes them in path order on a few threads (`assets::decode_textures_on`,
   `preload::HUD_THREADS`) and hands them over a part of about 16 MB at a time, at most
   `preload::HUD_PARTS_AHEAD` parts ahead of the uploads; `GameHud::add_decoded` adds each

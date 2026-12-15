@@ -358,8 +358,24 @@ OpenSH's graph reader; Confirmed as data, meanings Likely unless marked):
   its socket's −Y (the lookouts' binoculars lie that way in their idle clips). In the boat's
   frame `POS_NE` faces the bow, `POS_SE` the starboard beam, `POS_SW` the stern, `POS_NW`
   the port beam (each within a few degrees), at the tower's front, starboard, aft and port
-  sides; the `UZO` officer's socket faces the starboard beam (Likely: his clips turn him to
-  the UZO; not checked on screen).
+  sides; the `UZO` officer's socket faces the starboard beam.
+- The watch officer's post (stock type VIIC, 2026-12-15, from the bytes; Confirmed as data):
+  his socket stands 0.4 m to port of the UZO, 0.65 m ahead of and 1.75 m below the tower's
+  conning-deck dummy, facing starboard (inboard). His clips keep that facing: the scanning
+  and target clips (`UO_cs_bin180`, `…_bin30`, `UO_ds_…`, `UO_rs_…`) hold the binoculars
+  along it (`bin30`: raised about 30°, the aircraft clips); the "turn to the captain" clips
+  of `Camera on` / `AnyWatch` (`UO_cs_c`, `UO_cs_d`, `UO_ps_d`) turn him to face the
+  conning-deck dummy within a few degrees (Likely: the dummy is the captain's eye). The
+  UZO stands straight ahead of that dummy (0.02 m off its line). Every playable boat's
+  `UZO` socket faces starboard in the three sets; on the stock type IID it stands to
+  starboard of the UZO, elsewhere to port.
+- Observed (an agent playing the original stock game, 2026-12-12; stations, bridge F4 by
+  day and surfaced at flank): the UZO with its binoculars in the middle of the view; the
+  watch officer at the left edge (about 30° off the line ahead), his binoculars raised,
+  looking out to port in one shot and to port-forward in the other, never toward the
+  centre. Our reading: the eye is the conning-deck dummy, and the officer scans out over
+  his side of the bridge (the lookouts' sockets all face outboard), turning from his
+  socket's inboard facing; the sweep's width (±45° here) is a guess.
 
 The observer, 2026-12-13 (the stock original): when a new contact is spotted on the surface,
 the bridge crew stop their slow scanning, swing round toward its bearing and raise their
@@ -372,6 +388,8 @@ InHarbor` / `InHarborNeutral`) they stop rotating and stand idle; nobody turns t
 in port.
 
 ## Open questions
+- Which way the original's watch officer scans on boats whose `UZO` socket stands to
+  starboard (stock type IID), and how wide; whether he ever sweeps across the bow.
 - When the `POSR_*` / `UZOR` second set is used; the `TimerElapsed` conditions in play; how
   close the eye must be for `Camera on`; the second value of `StartRotate 6,0`; the sweep's
   width; which contact the original's watch looks at when several are in sight.

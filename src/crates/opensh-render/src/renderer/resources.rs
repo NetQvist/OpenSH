@@ -204,6 +204,9 @@ impl Renderer {
     }
 
     /// Creates a material. Textures stay alive while a material uses them, even if removed.
+    /// A material equal to one still held (`resources::MaterialKey`: same uniforms,
+    /// textures and sides) returns that material's handle with one more reference
+    /// ([`Self::remove_material`] drops one); animated materials are always new.
     pub fn add_material(
         &mut self,
         m: &MaterialDesc<TextureHandle>,
@@ -221,6 +224,10 @@ impl Renderer {
             })
         };
         let textures = [resolve(&m.base_color_texture)?, resolve(&m.light_map)?];
+        let texture_keys = [&m.base_color_texture, &m.light_map].map(|r| match r {
+            Some(r) => (Some(r.texture), r.address),
+            None => (None, AddressMode::Repeat),
+        });
         let (pass, cutoff) = match m.alpha_mode {
             AlphaMode::Opaque => (PassKind::Opaque, 0.0),
             AlphaMode::Mask { cutoff } => (PassKind::Mask, cutoff),
@@ -247,8 +254,14 @@ impl Renderer {
                 .city_lights
                 .map_or([0.0; 4], |c| [c.night, c.day, 1.0, 0.0]),
         };
-        // Only animated materials rewrite their uniforms.
-        let usage = if m.animation.is_some() || caustic_book.is_some_and(|(c, _)| c.fps > 0.0) {
+        // Only animated materials rewrite their uniforms; the others are shared by content.
+        let animated = m.animation.is_some() || caustic_book.is_some_and(|(c, _)| c.fps > 0.0);
+        let key = (!animated)
+            .then(|| crate::resources::MaterialKey::of(&uniforms, texture_keys, m.double_sided));
+        if let Some(h) = key.as_ref().and_then(|k| self.material_shares.share(k)) {
+            return Ok(h);
+        }
+        let usage = if animated {
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST
         } else {
             wgpu::BufferUsages::UNIFORM
@@ -269,6 +282,9 @@ impl Renderer {
             uniforms: buffer,
             textures,
         });
+        if let Some(k) = key {
+            self.material_shares.insert(k, h);
+        }
         if let Some(a) = m.animation {
             self.animated
                 .add(h, a, a.unit.into(), opensh_assets::texanim::IDENTITY);
@@ -405,8 +421,18 @@ impl Renderer {
         self.textures.len()
     }
 
-    /// Frees a material; returns `false` for a stale handle.
+    /// Distinct materials on the GPU, each one bind group (equal materials of different
+    /// scenes counted once, [`Self::add_material`]).
+    pub fn material_count(&self) -> usize {
+        self.materials.len()
+    }
+
+    /// Frees a material; returns `false` for a stale handle. A material added more than
+    /// once (equal content, [`Self::add_material`]) is freed with its last handle.
     pub fn remove_material(&mut self, h: MaterialHandle) -> bool {
+        if self.material_shares.release(h) {
+            return true;
+        }
         self.animated.remove(h);
         self.materials.remove(h).is_some()
     }

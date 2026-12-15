@@ -298,7 +298,7 @@ unit round trips (`saves::tests` for the map; `tdc_panel::tests` for the notepad
 clock and the panel's selection, and an older notepad without them;
 `world::crew::cues::tests` for the crew's reaction clocks). Saves measure 40 KB to
 2 MB (a campaign patrol with about 50 ships; a mod pack's first career patrol with about
-120 units 1.7–2.1 MB), written in tens of milliseconds (`game/load-benchmark.md`). The
+120 units 1.7–2.1 MB), written in tens of milliseconds (`game/load-benchmark/README.md`). The
 three track tables (visual, hydrophone, sonar: one track per observer and target) write
 only the tracks that differ from a fresh one, bit for bit (`sensors::table`); the rest
 load as fresh tracks, and saves with the full tables load the same. Written in full they

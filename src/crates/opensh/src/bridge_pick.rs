@@ -128,6 +128,7 @@ mod tests {
             bearing: pose.heading,
             hidden: None,
             mode: ViewMode::Bridge,
+            optic: false,
         };
         (boxes, pose, frame)
     }

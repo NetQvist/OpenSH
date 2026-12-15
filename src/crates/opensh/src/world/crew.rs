@@ -6,7 +6,8 @@
 //! the camera (the player's own place on the bridge) are hidden; at a gun station (F10,
 //! F11) the whole crew of the mount looked from and any figure close in front of the
 //! camera are hidden too, so the sight and the view stay clear (the observed stations show
-//! no man in view).
+//! no man in view); at the bridge, the binoculars and the UZO the men standing in the eye's
+//! way ([`in_the_eyes_way`]).
 //!
 //! The figures are built once per boat model from the type's first roster (the
 //! simulation's men have no looks) with every socket filled, uploaded as their own scene,
@@ -50,6 +51,54 @@ const OWN_PLACE: f32 = 0.8;
 /// At a gun station, a figure whose centre is this close in front of the camera (m) is
 /// hidden (*our choice*: the next mount's crew a few metres ahead would fill the view).
 const GUN_VIEW_CLEAR: f32 = 6.0;
+
+/// At the bridge stations, a man whose post is this close to the eye (m, horizontally) is
+/// in the eye's near field ([`in_the_eyes_way`]): every post of the bridge watch is.
+pub const BRIDGE_NEAR: f32 = 4.0;
+/// At the bridge stations (F4 and its binoculars, the UZO), a man whose post lies within
+/// this angle (degrees) of the eye's rest line ahead stands in the player's way and is not
+/// drawn ([`in_the_eyes_way`]). *Our choice*: the original's bridge view has the UZO clear
+/// in the middle and the watch officer at its left edge, 32° off the line on the stock
+/// type VIIC (observed in the original stock game); the type II and some mod towers put a
+/// man's post almost straight ahead of the eye (stock type IID: the officer 7° off).
+pub const BRIDGE_FRONT_DEGREES: f32 = 20.0;
+/// At the bridge stations, a man whose post is this close to the eye (m, horizontally)
+/// and within 45° of the line ahead stands at the player's shoulder, in his way
+/// ([`in_the_eyes_way`]). *Our choice*: the stock type VIIC's watch officer, shown at the
+/// left edge in the original, stands 0.77 m off at 32°; the mod towers' bow lookouts 0.45–
+/// 0.73 m off at 33–42° would sweep their binoculars across the UZO.
+pub const BRIDGE_SHOULDER: f32 = 0.75;
+/// At the bridge stations, a man whose post is this close to the eye (m, horizontally, any
+/// side) stands where the player stands ([`in_the_eyes_way`]; GWX's type IID puts its
+/// port lookout 0.30 m beside the eye). *Our choice.*
+pub const BRIDGE_OWN_PLACE: f32 = 0.5;
+
+/// Whether a figure standing at `post` (boat space) is kept out of a bridge station's view
+/// from `eye` (boat space; the station looks ahead along −Z at rest). At the bridge and the
+/// UZO ([`ViewMode::Bridge`], [`ViewMode::Uzo`]): a man whose post is within
+/// [`BRIDGE_NEAR`] of the eye and [`BRIDGE_FRONT_DEGREES`] of the line ahead, at the
+/// player's shoulder ([`BRIDGE_SHOULDER`]) or on his own place ([`BRIDGE_OWN_PLACE`]).
+/// Through the UZO or the binoculars (`optic`): every man within [`BRIDGE_NEAR`] (*our
+/// choice*: a man a metre from an optic would fill it; the bridge's optics show the sea,
+/// not the cap of a man beside the player). Static per post and station, so nobody blinks
+/// out while the player looks round or the man turns; the camera still never feeds the
+/// crew's state.
+pub fn in_the_eyes_way(mode: ViewMode, optic: bool, eye: Vec3, post: Vec3) -> bool {
+    if !matches!(mode, ViewMode::Bridge | ViewMode::Uzo) {
+        return false;
+    }
+    let d = post - eye;
+    let flat = glam::Vec2::new(d.x, d.z);
+    if flat.length() > BRIDGE_NEAR {
+        return false;
+    }
+    if optic || flat.length() < BRIDGE_OWN_PLACE {
+        return true;
+    }
+    let off = d.x.abs().atan2(-d.z);
+    off < BRIDGE_FRONT_DEGREES.to_radians()
+        || (off < std::f32::consts::FRAC_PI_4 && flat.length() < BRIDGE_SHOULDER)
+}
 
 /// The crew sockets of a model and their rest transforms (model space).
 #[derive(Debug, Clone, Default)]
@@ -556,12 +605,19 @@ impl Crews {
             })
             .flatten();
         let forward = frame.camera.forward();
+        // The eye in boat space, for the men in its way at the bridge stations.
+        let boat_eye = transform.inverse().transform_point3(eye);
         let place = |f: &CrewFigure| {
             if !f.walk.shown() {
                 return None;
             }
             let world = socket(f)?;
             if world.w_axis.truncate().distance(eye) < OWN_PLACE {
+                return None;
+            }
+            if let Some(post) = rest.get(f.socket)
+                && in_the_eyes_way(frame.mode, frame.optic, boat_eye, post.w_axis.truncate())
+            {
                 return None;
             }
             if at_gun {

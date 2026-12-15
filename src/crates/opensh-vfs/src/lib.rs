@@ -366,7 +366,7 @@ pub fn extension_of(path: &str) -> String {
 }
 
 /// Counters of the process's data access, for the load benchmark (`opensh::bench`,
-/// `documentation/game/load-benchmark.md`): root indexes (each [`Vfs::new`] walks its roots'
+/// `documentation/game/load-benchmark/README.md`): root indexes (each [`Vfs::new`] walks its roots'
 /// folders) and whole-file reads through [`Vfs::read`]; with [`stats::enable_per_file`]
 /// also the reads per file, to find files read more than once. Off, a read costs two
 /// relaxed atomic adds.

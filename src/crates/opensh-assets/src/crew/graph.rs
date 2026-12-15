@@ -473,6 +473,10 @@ pub struct Watch {
     /// How far he turns from it either way (radians): a contact outside turns him to the
     /// sector's edge.
     pub half: f32,
+    /// Where his scanning sweep (`StartRotate`) is centred, as a turn from `centre`
+    /// (radians, clockwise): 0 for a lookout (his sweep is about his rest heading); the
+    /// watch officer looks out over his side of the bridge ([`Watch::outboard`]).
+    pub scan: f32,
 }
 
 impl Watch {
@@ -489,6 +493,20 @@ impl Watch {
     pub fn facing(socket: glam::Mat4) -> f32 {
         let d = socket.transform_vector3(glam::Vec3::NEG_Y);
         d.x.atan2(-d.z).rem_euclid(std::f32::consts::TAU)
+    }
+
+    /// The turn from a socket's rest heading (`facing`, a bearing from the bow) to the beam
+    /// on the side of the centre line the socket stands (`x`: its position to starboard;
+    /// radians, clockwise, in `-π..π`). The watch officer scans there: the lookouts all
+    /// face outboard from their posts, while the officer's socket faces inboard, toward
+    /// the UZO and the captain's place his clips turn to (stock type VIIC: socket to port
+    /// facing starboard); the original's bridge view shows him at the port rail looking out
+    /// to port with his binoculars (observed in the original stock game,
+    /// `notes/content/presentation/interior-and-crew.md`, "Bridge watch"; *our reading*).
+    pub fn outboard(facing: f32, x: f32) -> f32 {
+        use std::f32::consts::{FRAC_PI_2, PI, TAU};
+        let beam = if x < 0.0 { 3.0 * FRAC_PI_2 } else { FRAC_PI_2 };
+        (beam - facing + PI).rem_euclid(TAU) - PI
     }
 
     /// The turn that faces a relative bearing as far as the sector allows (radians,
