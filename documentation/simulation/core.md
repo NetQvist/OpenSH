@@ -171,6 +171,17 @@ lost unchanged (1289/96).
   change: 291 rows, heap 61.5 → 102.5 MB, sensors 0.106 ms a tick over the run (0.79 ms in
   its busiest hour), ×241 reached.
 
+- **Hull waves near the player** (Physics → "Sea"): the hulls within 3 km of the player's
+  boat took their samples from the detailed sea at the drawn points (2048 components, two
+  displacement steps and the height pass), and that was 55–60 % of the convoy tick
+  (`stress_sim_tick_41_units`: sampling 125–140 µs of 200–250). Now only the boat itself
+  rides the detailed sea (the other hulls the cheap one, `sea.md`), and its stations start
+  from the displacement the last sample found, one step instead of two, closer to the
+  drawn height than before. Before → after, two interleaved rounds under the bench lock
+  (µs per tick): stock 242–271 → 160–161, OAE 262–315 → 161–162, GWX 257–271 → 158–203;
+  physics 153–192 → 71–87. Contacts gained unchanged in every set; contacts lost unchanged
+  in OAE and GWX, stock 57 → 91 (the boat's own samples moved by millimetres). Not to the
+  bit the build before.
 - **Per-tick allocations:** the systems' per-unit lists (visual and acoustic terms, the
   tick's orders, the warning receivers' emitters, a torpedo's targets, the shells landing,
   a convoy's members on station, the AI's evasions and runners, the alarm's ships and

@@ -40,13 +40,14 @@ pub const SAMPLE_TICKS: u64 = 5;
 /// cosmetic and too far to see; ADR 0010 multi-rate). Every unit is sampled when there is
 /// no player.
 pub const DETAIL_RANGE: f64 = 15_000.0;
-/// Units within this distance of the player's boat (m), and the boat itself, ride the
-/// detailed sea (`sea::DETAIL_SAMPLER_BUDGET`, the stations at the drawn, displaced
-/// points): close enough to see their hulls against the water. *Guess.*
-pub const FINE_RANGE: f64 = 3_000.0;
 /// Fixed-point steps that find the reference points under the hull's stations on the
-/// displaced (drawn) surface. Two leave a few centimetres in a storm.
+/// displaced (drawn) surface from the stations themselves (a cold start). Two leave a few
+/// centimetres in a storm.
 pub const DRAWN_ITERATIONS: usize = 2;
+/// The steps from the displacement found at the same stations one sample before (a warm
+/// start, [`WaveRow::warm_start`]): one lands closer to the drawn height than two cold
+/// ones (`opensh-ocean`, `warm_one_step_beats_cold_two_steps_along_a_track`).
+pub const WARM_ITERATIONS: usize = 1;
 /// A hull is not sampled once the attenuated significant wave height at its depth falls
 /// below this (m).
 pub const MIN_MOTION: f64 = 0.01;
@@ -264,7 +265,8 @@ pub(crate) struct Ride {
     /// Sample the water over the hull even without motion (a shallow dived boat: its
     /// periscopes and tower).
     pub sense: bool,
-    /// Sample the detailed sea at the drawn points ([`FINE_RANGE`]).
+    /// Sample the detailed sea at the drawn points (the player's boat, or every hull when
+    /// there is no player).
     pub fine: bool,
     /// The field's height scale where the hull is (`weather::local_sea`; 1: the field as
     /// it is): heights and slopes are scaled by it, as the renderer draws them.
@@ -319,6 +321,9 @@ pub(crate) struct WaveRow {
     surface: f64,
     /// Bow-up slope of the surface along the hull (rad), as [`WaveView::slope`].
     slope: f64,
+    /// The displacement of the detailed sea found at the three stations by the last
+    /// sample, when it was one of the detailed sea: the next sample's warm start.
+    drawn: Option<[(f32, f32); 3]>,
 }
 
 /// How a unit is treated this tick.
@@ -361,6 +366,23 @@ impl WaveRow {
             Some(_) => (tick.0 + u64::from(id)).is_multiple_of(SAMPLE_TICKS),
         };
         due.then_some(ride.fine)
+    }
+
+    /// The warm start of the detailed sample due at `tick`: the displacement the last
+    /// sample found, if it was of the detailed sea and on schedule (one interval before);
+    /// `None` for a cold start ([`DRAWN_ITERATIONS`]).
+    pub(crate) fn warm_start(&self, tick: Tick) -> Option<[Vec2; 3]> {
+        let last = self.sampled?;
+        if last.0 + SAMPLE_TICKS != tick.0 {
+            return None;
+        }
+        self.drawn.map(|d| d.map(|(x, z)| Vec2::new(x, z)))
+    }
+
+    /// Keeps the displacement of the sample just taken (`None` after a sample of the cheap
+    /// sea) for the next warm start.
+    pub(crate) fn set_drawn(&mut self, drawn: Option<[Vec2; 3]>) {
+        self.drawn = drawn.map(|d| d.map(|v| (v.x, v.y)));
     }
 
     /// Where the hull `body` is sampled for [`WaveRow::step`] when
@@ -507,31 +529,70 @@ impl Stations {
     }
 }
 
+/// How a hull's stations are sampled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pass {
+    /// The cheap sea at the reference points.
+    Coarse,
+    /// The detailed sea at the drawn points, from the stations ([`DRAWN_ITERATIONS`]).
+    Cold,
+    /// The detailed sea at the drawn points, from the last sample's displacement
+    /// ([`WARM_ITERATIONS`], [`WaveRow::warm_start`]).
+    Warm,
+}
+
+impl Pass {
+    pub(crate) const ALL: [Self; 3] = [Self::Coarse, Self::Cold, Self::Warm];
+
+    pub(crate) fn fine(self) -> bool {
+        self != Self::Coarse
+    }
+
+    fn iterations(self) -> usize {
+        match self {
+            Self::Coarse => 0,
+            Self::Cold => DRAWN_ITERATIONS,
+            Self::Warm => WARM_ITERATIONS,
+        }
+    }
+}
+
 /// The surface's height and downward slope at every station of `hulls`, three per hull in
-/// order, into `out`: from `at`, the detailed surface at the drawn (displaced) points when
-/// `fine`, else the cheap one at the reference points. The stations of several hulls go
-/// through the components together, eight to a pass (`SurfaceAt::height_slope4xg_drawn`);
-/// each lane is to the bit what a sample of that hull alone gives.
+/// order, into `out`, and the displacement of the last step at each into `drawn` (zero
+/// for the cheap sea): from `at`, the detailed surface at the drawn (displaced) points
+/// for a fine `pass`, else the cheap one at the reference points. Each hull comes with its
+/// warm start (zero for a cold one). The stations of several hulls go through the
+/// components together, eight to a pass (`SurfaceAt::height_slope4xg_drawn_from`); each
+/// lane is to the bit what a sample of that hull alone gives.
 pub(crate) fn sample_stations(
     at: &SurfaceAt<'_>,
-    fine: bool,
-    hulls: impl Iterator<Item = Stations>,
-    points: &mut Vec<DVec2>,
+    pass: Pass,
+    hulls: impl Iterator<Item = (Stations, [Vec2; 3])>,
+    points: &mut Vec<(DVec2, Vec2)>,
     out: &mut Vec<(f32, Vec2)>,
+    drawn: &mut Vec<Vec2>,
 ) {
-    let iterations = if fine { DRAWN_ITERATIONS } else { 0 };
+    let iterations = pass.iterations();
     points.clear();
-    points.extend(hulls.flat_map(|h| h.points));
+    points.extend(hulls.flat_map(|(h, start)| [0, 1, 2].map(|k| (h.points[k], start[k]))));
     out.clear();
+    drawn.clear();
     for chunk in points.chunks(8) {
         let lane = |k: usize| chunk[k.min(chunk.len() - 1)];
-        let group = |g: usize| [0, 1, 2, 3].map(|k| lane(4 * g + k));
+        let group = |g: usize| [0, 1, 2, 3].map(|k| lane(4 * g + k).0);
+        let start = |g: usize| [0, 1, 2, 3].map(|k| lane(4 * g + k).1);
         if chunk.len() <= 4 {
-            let [a] = at.height_slope4xg_drawn([group(0)], iterations);
+            let ([a], [d]) = at.height_slope4xg_drawn_from([group(0)], [start(0)], iterations);
             out.extend(a.into_iter().take(chunk.len()));
+            drawn.extend(d.into_iter().take(chunk.len()));
         } else {
-            let [a, b] = at.height_slope4xg_drawn([group(0), group(1)], iterations);
+            let ([a, b], [da, db]) = at.height_slope4xg_drawn_from(
+                [group(0), group(1)],
+                [start(0), start(1)],
+                iterations,
+            );
             out.extend(a.into_iter().chain(b).take(chunk.len()));
+            drawn.extend(da.into_iter().chain(db).take(chunk.len()));
         }
     }
 }

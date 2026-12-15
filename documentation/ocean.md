@@ -141,8 +141,12 @@ wins (`instructions/provenance.md`).
   - `displacement4([x₀; 4])`: the horizontal displacement at four points in one pass.
   - `height_slope4_drawn([pos; 4], iterations)`: the height the drawn (displaced) surface
     has over four world points, the reference points found by `iterations` four-lane
-    fixed-point steps (the simulation's hull stations near the player and the water at a
-    periscope, 2 steps: `simulation/sea.md` "Sea").
+    fixed-point steps (the water at a periscope, 2 steps: `simulation/sea.md` "Sea").
+  - `height_slope4xg_drawn_from([[pos; 4]; G], start, iterations)`: the same for `G`
+    groups in one pass per step, the steps started from `pos − start` (a guess of the
+    displacement, such as the one found a moment before), and the displacement of the last
+    step (the next guess); a zero `start` is to the bit `height_slope4xg_drawn` (the
+    player's boat's hull stations: one step from the last sample's displacement).
   - `height_slope4_below([x₀; 4], depth, floor)`: the same for the wave motion `depth`
     metres down, each component × `exp(−max(k, floor)·depth)` (linear deep-water orbital
     decay; components decayed below `DEPTH_CUTOFF` = 1e-4 skipped); `depth` ≤ 0 is exactly

@@ -61,6 +61,9 @@ impl SurfaceSample {
     }
 }
 
+/// `G` groups of four SIMD lanes of `T`.
+pub type Lanes<T, const G: usize> = [[T; 4]; G];
+
 /// How many components the direct sampler keeps.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SamplerBudget {
@@ -391,13 +394,31 @@ impl SurfaceAt<'_> {
         points: [[DVec2; 4]; G],
         iterations: usize,
     ) -> [[(f32, Vec2); 4]; G] {
-        let mut reference = points;
+        self.height_slope4xg_drawn_from(points, [[Vec2::ZERO; 4]; G], iterations)
+            .0
+    }
+
+    /// [`SurfaceAt::height_slope4xg_drawn`] with the fixed-point steps started from the
+    /// reference points `x − start` instead of `x` (a warm start: `start` is a guess of the
+    /// displacement there, such as the one found at the same hull station a moment
+    /// before). Also gives the displacement of the last step (`start` with no steps), the
+    /// next warm start. A zero `start` gives to the bit what `height_slope4xg_drawn` gives.
+    pub fn height_slope4xg_drawn_from<const G: usize>(
+        &self,
+        points: [[DVec2; 4]; G],
+        start: [[Vec2; 4]; G],
+        iterations: usize,
+    ) -> (Lanes<(f32, Vec2), G>, Lanes<Vec2, G>) {
+        let offset = |p: &[[DVec2; 4]; G], d: &[[Vec2; 4]; G]| -> [[DVec2; 4]; G] {
+            std::array::from_fn(|g| [0, 1, 2, 3].map(|k| p[g][k] - d[g][k].as_dvec2()))
+        };
+        let mut d = start;
+        let mut reference = offset(&points, &d);
         for _ in 0..iterations {
-            let d = self.displacement4xg(reference);
-            reference =
-                std::array::from_fn(|g| [0, 1, 2, 3].map(|k| points[g][k] - d[g][k].as_dvec2()));
+            d = self.displacement4xg(reference);
+            reference = offset(&points, &d);
         }
-        self.height_slope4xg(reference)
+        (self.height_slope4xg(reference), d)
     }
 
     /// [`SurfaceAt::height_slope4`] of the wave motion `depth` metres below mean sea level:
@@ -587,5 +608,48 @@ mod tests {
         let (h300, g300) = rms(300.0);
         assert!(h10 < h0 && g10 / g0 < h10 / h0, "{h0} {h10} {g0} {g10}");
         assert!(h300 < 1e-3 * h0 && g300 < 1e-3 * g0, "{h300} {g300}");
+    }
+
+    /// A warm start from the displacement found a sample before (a hull's station moving
+    /// at 10 m/s, sampled every 0.25 s in a 15 m/s wind) with one step lands closer to
+    /// the drawn height than two steps from the world point.
+    #[test]
+    fn warm_one_step_beats_cold_two_steps_along_a_track() {
+        let field = WaveField::new(OceanParams::new(SeaState::wind(15.0, DVec2::X)), 5).unwrap();
+        let sampler = SurfaceSampler::new(&field, SamplerBudget::default());
+        let track = |i: usize| {
+            let x = 2.5 * i as f64;
+            [0, 1, 2, 3].map(|k| DVec2::new(x + 40.0 * k as f64, 0.3 * x - 25.0 * k as f64))
+        };
+        let mut warm = [[Vec2::ZERO; 4]; 1];
+        let (mut e_warm, mut e_cold, mut e_cold1) = (0.0f64, 0.0f64, 0.0f64);
+        let mut n = 0usize;
+        for i in 0..400 {
+            let at = sampler.at(100.0 + 0.25 * i as f64);
+            let points = [track(i)];
+            let truth = at.height_slope4xg_drawn(points, 12)[0];
+            let cold = at.height_slope4xg_drawn(points, 2)[0];
+            let cold1 = at.height_slope4xg_drawn(points, 1)[0];
+            let iterations = if i == 0 { 2 } else { 1 };
+            let (got, d) = at.height_slope4xg_drawn_from(points, warm, iterations);
+            warm = d;
+            if i == 0 {
+                continue;
+            }
+            for k in 0..4 {
+                e_warm += f64::from(got[0][k].0 - truth[k].0).powi(2);
+                e_cold += f64::from(cold[k].0 - truth[k].0).powi(2);
+                e_cold1 += f64::from(cold1[k].0 - truth[k].0).powi(2);
+                n += 1;
+            }
+        }
+        let rms = |e: f64| (e / n as f64).sqrt();
+        println!(
+            "rms height error: warm 1 step {:.4} m, cold 2 steps {:.4} m, cold 1 step {:.4} m",
+            rms(e_warm),
+            rms(e_cold),
+            rms(e_cold1)
+        );
+        assert!(e_warm < e_cold, "{} {}", rms(e_warm), rms(e_cold));
     }
 }

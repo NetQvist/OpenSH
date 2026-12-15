@@ -645,13 +645,16 @@ pub(crate) struct WaveScratch {
     /// (unit index, its ride, the detailed surface) of each hull due a sample, in unit
     /// order.
     due: Vec<(usize, waves::Mode, bool)>,
-    /// Their samples, in the same order.
-    samples: Vec<Option<waves::Excitation>>,
-    /// The hulls sampled from one surface: (place in `due`, stations).
-    hulls: Vec<(usize, waves::Stations)>,
-    /// Their stations' points and the surface there.
-    points: Vec<glam::DVec2>,
+    /// Their samples and, from the detailed sea, the displacement found (the next warm
+    /// start), in the same order.
+    samples: Vec<Option<(waves::Excitation, Option<[glam::Vec2; 3]>)>>,
+    /// The hulls sampled in one pass: (place in `due`, stations, warm start).
+    hulls: Vec<(usize, waves::Stations, [glam::Vec2; 3])>,
+    /// Their stations' points with the warm starts, the surface there and the
+    /// displacement found.
+    points: Vec<(glam::DVec2, glam::Vec2)>,
     heights: Vec<(f32, glam::Vec2)>,
+    drawn: Vec<glam::Vec2>,
 }
 
 /// The waves' tick of the hull of `row` (unit index `i`), or its place in `due` when it
@@ -671,8 +674,9 @@ fn ride_waves(
 
 /// Takes the samples of the sea the hulls in `scratch.due` are due (one evaluation of each
 /// surface for all; the stations of several hulls through the components together,
-/// [`waves::sample_stations`]) and steps their waves. Each sample is to the bit what a
-/// sample of its hull alone gives.
+/// [`waves::sample_stations`], the detailed sea's cold and warm starts in passes of their
+/// own) and steps their waves. Each sample is to the bit what a sample of its hull alone
+/// gives.
 fn sample_waves(state: &mut SimState, scratch: &mut WaveScratch) {
     let WaveScratch {
         due,
@@ -680,6 +684,7 @@ fn sample_waves(state: &mut SimState, scratch: &mut WaveScratch) {
         hulls,
         points,
         heights,
+        drawn,
     } = scratch;
     if due.is_empty() {
         return;
@@ -694,25 +699,45 @@ fn sample_waves(state: &mut SimState, scratch: &mut WaveScratch) {
     samples.clear();
     samples.resize(due.len(), None);
     let (rows, bodies) = (&state.physics.rows, &state.bodies);
-    for fine in [false, true] {
-        let Some(at) = clock.get(fine) else {
+    for pass in waves::Pass::ALL {
+        let Some(at) = clock.get(pass.fine()) else {
             continue;
         };
         hulls.clear();
-        hulls.extend(due.iter().enumerate().filter_map(|(j, &(i, mode, f))| {
-            (f == fine)
+        hulls.extend(due.iter().enumerate().filter_map(|(j, &(i, mode, fine))| {
+            let warm = fine.then(|| rows[i].waves.warm_start(tick)).flatten();
+            let this = match (fine, warm) {
+                (false, _) => waves::Pass::Coarse,
+                (true, None) => waves::Pass::Cold,
+                (true, Some(_)) => waves::Pass::Warm,
+            };
+            (this == pass)
                 .then(|| rows[i].waves.stations(&bodies[i], mode))
                 .flatten()
-                .map(|st| (j, st))
+                .map(|st| (j, st, warm.unwrap_or_default()))
         }));
-        waves::sample_stations(at, fine, hulls.iter().map(|h| h.1), points, heights);
-        for (k, (j, st)) in hulls.iter().enumerate() {
+        waves::sample_stations(
+            at,
+            pass,
+            hulls.iter().map(|h| (h.1, h.2)),
+            points,
+            heights,
+            drawn,
+        );
+        for (k, (j, st, _)) in hulls.iter().enumerate() {
             let h = &heights[3 * k..3 * k + 3];
-            samples[*j] = Some(st.excitation([h[0], h[1], h[2]]));
+            let d = pass
+                .fine()
+                .then(|| [drawn[3 * k], drawn[3 * k + 1], drawn[3 * k + 2]]);
+            samples[*j] = Some((st.excitation([h[0], h[1], h[2]]), d));
         }
     }
     for (&(i, mode, _), sample) in due.iter().zip(samples.iter()) {
-        state.physics.rows[i].waves.step(tick, mode, *sample);
+        let waves = &mut state.physics.rows[i].waves;
+        if let Some((_, d)) = sample {
+            waves.set_drawn(*d);
+        }
+        waves.step(tick, mode, sample.map(|s| s.0));
     }
 }
 
@@ -794,8 +819,11 @@ impl WaveSea {
             _ => 0.0,
         };
         let near = distance <= waves::DETAIL_RANGE;
+        // The player's boat rides the detailed sea (every hull when there is no player):
+        // its periscopes and the bridge meet the very waves drawn. Other hulls ride the
+        // cheap one (a quarter of the components; `documentation/simulation/sea.md`).
         let ride = waves::Ride {
-            fine: distance <= waves::FINE_RANGE,
+            fine: player || self.player.is_none(),
             ..ride
         };
         let ride = if !self.waves || !near {

@@ -19,11 +19,13 @@ modelled, nothing moves with waves and sensors keep the game's sea state.
 first use (about 20 ms release; `Sea::prepare` builds it up front) and shared read-only by
 clones (`Arc`). The simulation queries two pruned `SurfaceSampler`s of the same field: a
 cheap one of 512 components (`SIM_SAMPLER_BUDGET`; 84–89 % of the variance at 10–15 m/s)
-for hulls far from the player, and a detailed one of 2048 (`DETAIL_SAMPLER_BUDGET`, 97–99 %)
-for the player's boat and every hull within `FINE_RANGE` (3 km) of it. The cheap one's
-dropped variance is not only short waves: its heave excitation differs from the drawn sea's
-by a third of the signal (VIIC, 15 m/s: 0.28 m RMS against 0.79 m), so near the player the
-hulls would ride visibly different waves.
+for every hull but the player's boat, and a detailed one of 2048 (`DETAIL_SAMPLER_BUDGET`,
+97–99 %) for the boat itself (every hull when there is no player). The cheap one's dropped
+variance is not only short waves: its heave excitation differs from the drawn sea's by a
+third of the signal (VIIC, 15 m/s: 0.28 m RMS against 0.79 m), so a hull close to the
+player may ride waves a little unlike the ones drawn around it. That is the price of the
+tick: the other hulls on the detailed sea were 55–60 % of a convoy tick (`simulation/core.md`,
+"Performance").
 
 **The renderer must build the identical field:** `WaveField::new(OceanParams::new(sea_state),
 seed)` with `sea_state = state.sea.sea_state()` and `seed = state.sea.seed()` (=
@@ -66,10 +68,15 @@ which keeps a short-period hull off wild resonant rolls.
 **Motion.** Three centreline stations (stern, midship, bow at −0.4 L, 0, +0.4 L) give the
 surface height and slope. Near the player (the detailed sampler) they are the heights the
 renderer draws over those points: the drawn surface is displaced sideways (choppy waves), so
-the reference points under the stations are found by two fixed-point steps of
-`x₀ = x − D(x₀)` (`SurfaceAt::height_slope4_drawn`, `DRAWN_ITERATIONS`; without them the
-heave excitation is off by 0.10 m RMS at 15 m/s); far away the reference points themselves
-(the cheap query). Excitations: heave = `(h_a + 2h_m + h_f)/4`; pitch =
+the reference points under the stations are found by fixed-point steps of
+`x₀ = x − D(x₀)` (`SurfaceAt::height_slope4xg_drawn_from`; without them the heave
+excitation is off by 0.10 m RMS at 15 m/s): one step (`WARM_ITERATIONS`) from the
+displacement the last sample found at the same stations (`WaveRow::warm_start`, saved with
+the row), two (`DRAWN_ITERATIONS`) from the stations themselves when there is no such
+sample (the first, or after a pause). One warm step lands closer to the drawn height than
+two cold ones (a station at 10 m/s in a 15 m/s wind: 0.8 against 1.2 mm RMS,
+`warm_one_step_beats_cold_two_steps_along_a_track`). The other hulls sample the cheap
+query at the reference points themselves. Excitations: heave = `(h_a + 2h_m + h_f)/4`; pitch =
 `atan((h_f − h_a)/0.8L)`; roll = `atan` of the mean downward slope to starboard at the three
 stations. Each drives `ẍ + 2ζωẋ + ω²x = ω²·g·e(t)` with the gain
 `g = exp(−max(attenuation, k_p)·depth)` afloat, about 1: the hull follows the drawn sea in
@@ -222,12 +229,12 @@ keep station at their slowest ship ("Convoys", Guide). Tests `ships_ease_down_in
 player at 15 m/s (`stress_sea_50_units`, a busy machine, so rough): about 2 µs with the
 cheap sampler (four-lane query of 512 components every 5 ticks plus the shared rotation of
 the components each tick) and about 9 µs with the detailed one (2048 components, two
-four-lane displacement passes and the height pass); a unit not sampled costs nothing
+four-lane displacement passes and the height pass; one displacement pass from a warm start); a unit not sampled costs nothing
 measurable. The simulation never reads the time compression (ADR 0010), so the policy
 depends on the state only:
 - Sampled: the player's boat and every unit within 15 km of it (`DETAIL_RANGE`; all units
-  when there is no player); the detailed sea for the boat and the units within 3 km
-  (`FINE_RANGE`; all units when there is no player). Beyond 15 km the motion dies out with
+  when there is no player); the detailed sea for the boat only (all units when there is no
+  player). Beyond 15 km the motion dies out with
   the hull damping (cosmetic, out of sight).
 - Not sampled: ships out of play (`simulation/core.md`, "Detail levels": they run
   kinematically or ride a convoy's group, with no wave motion at all); dived boats below
