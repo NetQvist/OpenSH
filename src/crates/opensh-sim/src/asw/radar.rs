@@ -64,7 +64,9 @@ pub fn ship_radar_range(set: &RadarSet, aerial: f64, area: f64, height: f64) -> 
 /// Sweeps the escorts' radars (before they decide).
 pub(crate) fn sweep(state: &mut SimState) {
     let tick = state.tick;
-    for i in 0..state.asw.rows.len().min(state.units.len()) {
+    let rows = state.asw.rows.len();
+    // A removed unit (not alive) sweeps nothing.
+    for i in state.live_ids().map(|id| id.index()).filter(|&i| i < rows) {
         if !(tick.0 + i as u64).is_multiple_of(SWEEP_TICKS) {
             continue;
         }
@@ -83,7 +85,7 @@ pub(crate) fn sweep(state: &mut SimState) {
         let from = state.bodies[i].position;
         let mut seen = std::mem::take(&mut state.scratch.asw.seen);
         seen.clear();
-        for t in state.ids() {
+        for t in state.live_ids() {
             let ti = &state.units[t.index()];
             if !ti.alive || ti.kind != UnitKind::Submarine || !hostile(info.side, ti.side) {
                 continue;

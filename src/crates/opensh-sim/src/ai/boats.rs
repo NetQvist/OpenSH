@@ -170,7 +170,7 @@ fn threat(state: &SimState, id: UnitId, surfaced: bool) -> Option<(DVec3, bool)>
     let me = state.bodies[id.index()].position;
     let side = state.units[id.index()].side;
     let mut best: Option<(f64, DVec3, bool)> = None;
-    for t in state.ids() {
+    for t in state.live_ids() {
         let u = &state.units[t.index()];
         if !u.alive || u.removed || !hostile(side, u.side) || !state.sensors.holds(id, t) {
             continue;

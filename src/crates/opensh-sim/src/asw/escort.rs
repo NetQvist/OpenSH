@@ -288,7 +288,7 @@ fn best_fix(state: &SimState, id: UnitId) -> Option<(UnitId, Fix, u8)> {
     let me = &state.units[id.index()];
     let from = state.bodies[id.index()].position;
     let mut best: Option<(UnitId, Fix, u8)> = None;
-    for t in state.ids() {
+    for t in state.live_ids() {
         let info = &state.units[t.index()];
         if t == id
             || !info.alive
@@ -419,7 +419,7 @@ pub(crate) fn report_sighting(
     range: f64,
 ) -> usize {
     let mut told = 0;
-    for i in 0..state.units.len() {
+    for i in state.live_ids().map(|id| id.index()) {
         if state.units[i].side != side || !is_escort(state, i) {
             continue;
         }
@@ -464,7 +464,7 @@ pub(crate) fn alarms(
     for &(target, position) in hits.iter() {
         let side = state.units[target.index()].side;
         let convoy = state.convoy.convoy_of(target);
-        for i in 0..state.units.len() {
+        for i in state.live_ids().map(|id| id.index()) {
             if state.units[i].side != side || !is_escort(state, i) {
                 continue;
             }

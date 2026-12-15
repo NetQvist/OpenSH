@@ -70,6 +70,24 @@ impl std::fmt::Debug for Scratch {
     }
 }
 
+/// Fills `buf` with one item per unit row (`n` rows): `f(id)` for the rows `live` gives
+/// ([`crate::SimState::live_ids`]), `rest` for the others (units removed before the
+/// tick), keeping its capacity. A patrol keeps a row for every unit it ever streamed in:
+/// only the live ones cost their item.
+pub(crate) fn fill_live<T: Clone>(
+    buf: &mut Vec<T>,
+    n: usize,
+    rest: T,
+    live: crate::LiveIds,
+    mut f: impl FnMut(crate::UnitId) -> T,
+) {
+    buf.clear();
+    buf.resize(n, rest);
+    for id in live {
+        buf[id.index()] = f(id);
+    }
+}
+
 /// Clears `buf` and fills it from `items`, keeping its capacity.
 pub(crate) fn refill<T>(buf: &mut Vec<T>, items: impl IntoIterator<Item = T>) {
     buf.clear();

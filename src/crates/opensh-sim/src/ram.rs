@@ -283,7 +283,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
     }
     let tick = state.tick.0;
     let mut extra = Vec::new();
-    for me in state.ids() {
+    for me in state.live_ids() {
         let i = me.index();
         let info = &state.units[i];
         // A merchant with a deck gun fights with it instead (observed by an agent playing

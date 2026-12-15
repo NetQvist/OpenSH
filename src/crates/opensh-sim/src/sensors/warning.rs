@@ -338,7 +338,7 @@ pub fn emitters(state: &SimState) -> Vec<Emitter> {
 fn fill_emitters(state: &SimState, out: &mut Vec<Emitter>) {
     out.clear();
     let lib = state.sensors.electronics.as_deref();
-    for id in state.ids() {
+    for id in state.live_ids() {
         let info = &state.units[id.index()];
         if !info.alive {
             continue;

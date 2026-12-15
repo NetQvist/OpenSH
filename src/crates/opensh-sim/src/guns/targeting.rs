@@ -89,7 +89,7 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
         return nearest(
             state,
             me,
-            state.ids().filter(|&t| {
+            state.live_ids().filter(|&t| {
                 let u = &state.units[t.index()];
                 t != id
                     && u.alive
@@ -137,7 +137,7 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
     let ai = &state.guns.ai;
     // Hostile units this unit holds a contact on, in id order.
     let candidates = || {
-        state.ids().filter(move |&t| {
+        state.live_ids().filter(move |&t| {
             let u = &state.units[t.index()];
             t != id && u.alive && hostile(side, u.side) && state.sensors.holds(id, t)
         })

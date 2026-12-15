@@ -616,7 +616,7 @@ fn scan(
     let half_beam = 0.5 * set.beam.max(1e-3);
     let body = state.bodies[id.index()];
     let mut echoes: Vec<(UnitId, DVec3, DVec3)> = Vec::new();
-    for t in state.ids() {
+    for t in state.live_ids() {
         if t == id {
             continue;
         }

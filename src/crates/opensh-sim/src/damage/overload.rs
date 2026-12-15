@@ -20,7 +20,7 @@ pub(crate) fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let Some(overload) = state.tuning.diesel_overload else {
         return;
     };
-    for id in state.ids() {
+    for id in state.live_ids() {
         if !state.units[id.index()].alive || !state.physics.diesels_running(id) {
             continue;
         }

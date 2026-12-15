@@ -615,7 +615,7 @@ fn jolt_boats(
     let tick = state.tick;
     refill(
         boats,
-        state.ids().filter(|&t| {
+        state.live_ids().filter(|&t| {
             let u = &state.units[t.index()];
             u.alive && u.kind == UnitKind::Submarine
         }),

@@ -90,7 +90,7 @@ impl Near {
 
 /// The per-tick precompute of [`update`], filling the buffers of `buf`.
 pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hearing<'a> {
-    use crate::scratch::refill;
+    use crate::scratch::{fill_live, refill};
     let tick = state.tick;
     let n = state.units.len();
     let mut env = state.sensors.environment;
@@ -98,37 +98,41 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         env.sea_state = s;
     }
     let player = state.player();
+    // Units streamed out of the patrol (`removed`) neither listen nor make a target: their
+    // operators, noise, floor, sea, deafness and velocity are never read and get the
+    // values a removed unit gets (`fill_live`: a patrol keeps a row for every unit it ever
+    // streamed in). Their class is: a fading held track still describes its target.
+    let gone = |id: UnitId| state.units[id.index()].removed;
     refill(
         &mut buf.classes,
         state.ids().map(|id| contact_class(state.class_of(id))),
     );
     // The radio room's efficiency (1.0 without a crew) scales both sets' ranges.
-    refill(
-        &mut buf.operators,
-        state
-            .ids()
-            .map(|id| crate::crew::efficiency(state, id, crate::crew::System::Hydrophone)),
-    );
+    fill_live(&mut buf.operators, n, 1.0, state.live_ids(), |id| {
+        if gone(id) {
+            1.0
+        } else {
+            crate::crew::efficiency(state, id, crate::crew::System::Hydrophone)
+        }
+    });
     // Radiated noise of every unit (snorkel diesels, pumps).
-    refill(
-        &mut buf.noises,
-        state.ids().map(|id| {
-            let dims = state.damage.hull(id);
-            let keel = keel_depth(&state.bodies[id.index()], dims.as_ref());
-            unit_noise(state, id, keel)
-        }),
-    );
+    fill_live(&mut buf.noises, n, 0.0, state.live_ids(), |id| {
+        if gone(id) {
+            return 0.0;
+        }
+        let dims = state.damage.hull(id);
+        let keel = keel_depth(&state.bodies[id.index()], dims.as_ref());
+        unit_noise(state, id, keel)
+    });
     // The data set's sensor factors (`factors`: year, near the surface, shallow water,
     // thermal layers; stock none) and the sea floor under each boat they need.
     let factors = crate::sensors::factors::acoustic(state);
-    refill(
-        &mut buf.floors,
-        state.bodies.iter().zip(&state.units).map(|(b, u)| {
-            (factors.shallow_water.is_some() && u.kind == UnitKind::Submarine)
-                .then(|| state.seabed.depth_at(b.position.x, b.position.z))
-                .flatten()
-        }),
-    );
+    fill_live(&mut buf.floors, n, None, state.live_ids(), |id| {
+        let (b, u) = (&state.bodies[id.index()], &state.units[id.index()]);
+        (factors.shallow_water.is_some() && u.kind == UnitKind::Submarine && !u.removed)
+            .then(|| state.seabed.depth_at(b.position.x, b.position.z))
+            .flatten()
+    });
     refill(
         &mut buf.boats,
         state.units.iter().map(|u| u.kind == UnitKind::Submarine),
@@ -143,18 +147,15 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
     };
     // The data set's tuning (`tuning`): disturbance time, deaf hydrophone on the snorkel.
     let disturbance_time = state.tuning.disturbance_time;
-    refill(
-        &mut buf.deaf,
-        (0..n).map(|o| {
-            state.tuning.hydrophone_deaf_on_snorkel && state.physics.snorkelling(UnitId(o as u32))
-        }),
-    );
+    fill_live(&mut buf.deaf, n, false, state.live_ids(), |id| {
+        state.tuning.hydrophone_deaf_on_snorkel && !gone(id) && state.physics.snorkelling(id)
+    });
     let seed = state.seed;
     // Per-unit values needed as targets.
     let noises = &buf.noises;
-    refill(
-        &mut buf.targets,
-        (0..n).map(|t| {
+    fill_live(&mut buf.targets, n, None, state.live_ids(), |id| {
+        let t = id.index();
+        {
             let info = &state.units[t];
             if !info.alive
                 || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft)
@@ -162,23 +163,29 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
             {
                 return None;
             }
-            let id = UnitId(t as u32);
             let dims = state.damage.hull(id)?;
             let body = state.bodies[t];
             let keel = keel_depth(&body, Some(&dims));
             Some((body, dims, keel, noises[t]))
-        }),
-    );
-    refill(
+        }
+    });
+    fill_live(
         &mut buf.velocities,
-        state.bodies.iter().map(|b| b.forward() * b.speed),
+        n,
+        DVec3::ZERO,
+        state.live_ids(),
+        |id| {
+            let b = &state.bodies[id.index()];
+            b.forward() * b.speed
+        },
     );
-    refill(
-        &mut buf.seas,
-        state
-            .ids()
-            .map(|id| local_sea::unit_sea_state(state, id).unwrap_or(env.sea_state)),
-    );
+    fill_live(&mut buf.seas, n, env.sea_state, state.live_ids(), |id| {
+        if gone(id) {
+            env.sea_state
+        } else {
+            local_sea::unit_sea_state(state, id).unwrap_or(env.sea_state)
+        }
+    });
     Hearing {
         tick,
         n,

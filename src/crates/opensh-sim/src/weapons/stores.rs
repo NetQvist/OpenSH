@@ -300,7 +300,7 @@ fn faster_than_slow(state: &SimState, unit: UnitId) -> bool {
 fn enemy_near(state: &SimState, unit: UnitId) -> bool {
     let me = state.bodies[unit.index()].position;
     let side = state.units[unit.index()].side;
-    state.ids().any(|t| {
+    state.live_ids().any(|t| {
         let u = &state.units[t.index()];
         let kind_ok = match u.kind {
             UnitKind::Ship | UnitKind::Aircraft => true,

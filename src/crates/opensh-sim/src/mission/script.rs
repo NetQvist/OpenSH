@@ -806,6 +806,9 @@ fn wake(s: &mut MissionScript, state: &mut SimState, d: usize, events: &mut Vec<
             woken.push(id);
         }
     }
+    if !woken.is_empty() {
+        state.refresh_live();
+    }
     if let Some((ids, leader, date)) = entry.convoy.take() {
         crate::convoy::form(state, &ids, leader, date);
     }

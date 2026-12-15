@@ -355,7 +355,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let hulls = std::mem::take(&mut state.collisions.hulls);
     refill(
         shapes,
-        state.ids().filter_map(|id| shape(state, &hulls, id)),
+        state.live_ids().filter_map(|id| shape(state, &hulls, id)),
     );
     state.collisions.hulls = hulls;
     // Last tick's contacts, in id order (the pairs are found in that order).

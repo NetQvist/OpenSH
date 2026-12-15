@@ -285,8 +285,49 @@ pub struct SimState {
     /// `player`, kept by [`SimState::spawn`] and refreshed at the start of every tick. A
     /// cache, not saved.
     player_index: Option<UnitId>,
+    /// The units not removed when last refreshed ([`SimState::live_ids`]). A cache, not
+    /// saved.
+    live: LiveRows,
     /// Reusable per-tick buffers of the systems (`scratch`); not saved.
     pub(crate) scratch: crate::scratch::Scratch,
+}
+
+/// The rows of units not [`UnitInfo::removed`] at the last refresh, in id order, and how
+/// many rows there were then: every row added since counts as live too.
+#[derive(Debug, Clone, Default)]
+struct LiveRows {
+    ids: std::sync::Arc<[u32]>,
+    rows: u32,
+}
+
+/// The ids [`SimState::live_ids`] gives: owns a shared list, so the state may change while
+/// it is iterated.
+#[derive(Debug, Clone)]
+pub struct LiveIds {
+    ids: std::sync::Arc<[u32]>,
+    /// The listed ids still to give: `ids[next..end]`.
+    next: usize,
+    end: usize,
+    /// The rows added since the list was taken.
+    tail: std::ops::Range<u32>,
+}
+
+impl Iterator for LiveIds {
+    type Item = UnitId;
+
+    fn next(&mut self) -> Option<UnitId> {
+        if self.next < self.end {
+            let id = self.ids[self.next];
+            self.next += 1;
+            return Some(UnitId(id));
+        }
+        self.tail.next().map(UnitId)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let n = self.end - self.next + self.tail.len();
+        (n, Some(n))
+    }
 }
 
 impl SimState {
@@ -388,9 +429,33 @@ impl SimState {
     }
 
     /// Finds the player's boat again after the `player` flags were changed directly on
-    /// [`SimState::units`] ([`SimState::player`]; every tick does this first).
+    /// [`SimState::units`] ([`SimState::player`]; every tick does this first), and the
+    /// units not removed ([`SimState::live_ids`]).
     pub fn refresh_player(&mut self) {
         self.player_index = self.find_player();
+        self.refresh_live();
+    }
+
+    /// Takes the units not removed again ([`SimState::live_ids`]): after a removed unit
+    /// was brought back during a tick (every tick and [`SimState::refresh_player`] do
+    /// this first).
+    pub(crate) fn refresh_live(&mut self) {
+        let rows = self.units.len() as u32;
+        let live = self.units.iter().enumerate().filter(|(_, u)| !u.removed);
+        // Every tick asks: the list is made anew only when a unit was removed, brought back
+        // or spawned since.
+        if rows == self.live.rows
+            && live
+                .clone()
+                .map(|(i, _)| i as u32)
+                .eq(self.live.ids.iter().copied())
+        {
+            return;
+        }
+        self.live = LiveRows {
+            ids: live.map(|(i, _)| i as u32).collect(),
+            rows,
+        };
     }
 
     /// Makes every pairwise query (sensors, collisions, avoidance, hazards) test every pair
@@ -464,5 +529,82 @@ impl SimState {
     /// Ids of all units, in order.
     pub fn ids(&self) -> impl Iterator<Item = UnitId> + use<> {
         (0..self.units.len() as u32).map(UnitId)
+    }
+
+    /// Ids of the units not removed (streamed out of the patrol, landed, dormant), in
+    /// order: those not removed at the start of the tick and every unit spawned since. A
+    /// unit removed during the tick is still given (its flags tell). A patrol keeps a row
+    /// for every unit it ever streamed in, so a loop that skips the removed ones walks
+    /// these instead of [`SimState::ids`]. Iterating does not borrow the state.
+    pub fn live_ids(&self) -> LiveIds {
+        let n = self.units.len() as u32;
+        let rows = self.live.rows.min(n);
+        let ids = self.live.ids.clone();
+        let end = ids.partition_point(|&i| i < rows);
+        LiveIds {
+            ids,
+            next: 0,
+            end,
+            tail: rows..n,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::ShipParams;
+
+    fn ships(n: usize) -> SimState {
+        let mut state = SimState::new(1);
+        let class = state.add_class(UnitClass {
+            name: "ship".into(),
+            model: String::new(),
+            params: ClassParams::Ship(ShipParams::default()),
+        });
+        for k in 0..n {
+            state.spawn(
+                format!("ship {k}"),
+                UnitKind::Ship,
+                Side::Allies,
+                class,
+                false,
+                Body::default(),
+            );
+        }
+        state
+    }
+
+    fn ids(it: LiveIds) -> Vec<u32> {
+        it.map(|id| id.0).collect()
+    }
+
+    #[test]
+    fn live_ids_skip_the_removed_and_give_the_spawned() {
+        let mut state = ships(5);
+        // Before the first refresh every row counts.
+        assert_eq!(ids(state.live_ids()), [0, 1, 2, 3, 4]);
+        crate::mission::remove_units(&mut state, &[UnitId(1), UnitId(3)]);
+        state.refresh_live();
+        assert_eq!(ids(state.live_ids()), [0, 2, 4]);
+        // Removed during a tick: still given until the next refresh.
+        crate::mission::remove_units(&mut state, &[UnitId(4)]);
+        let class = state.units[0].class;
+        state.spawn(
+            String::from("late"),
+            UnitKind::Ship,
+            Side::Allies,
+            class,
+            false,
+            Body::default(),
+        );
+        let it = state.live_ids();
+        assert_eq!(it.size_hint(), (4, Some(4)));
+        assert_eq!(ids(it), [0, 2, 4, 5]);
+        state.refresh_player();
+        assert_eq!(ids(state.live_ids()), [0, 2, 5]);
+        // A state with fewer rows than the list (a restore) gives only its own.
+        state.units.truncate(2);
+        assert_eq!(ids(state.live_ids()), [0]);
     }
 }

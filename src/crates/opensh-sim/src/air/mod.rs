@@ -838,7 +838,7 @@ fn radar_sweep(state: &mut SimState, id: UnitId) {
     let mut scratch = std::mem::take(&mut state.scratch.air);
     let seen = &mut scratch.seen;
     seen.clear();
-    for t in state.ids() {
+    for t in state.live_ids() {
         let info = &state.units[t.index()];
         if !info.alive
             || !matches!(info.kind, UnitKind::Submarine | UnitKind::Ship)
@@ -1459,7 +1459,7 @@ fn drop_stores(state: &mut SimState, events: &mut Vec<SimEvent>) {
 
 /// The live ship or surfaced boat whose hull (waterline box) contains `point`.
 pub(crate) fn struck_hull(state: &SimState, point: DVec3) -> Option<UnitId> {
-    state.ids().find(|&id| {
+    state.live_ids().find(|&id| {
         let info = &state.units[id.index()];
         if !info.alive || !matches!(info.kind, UnitKind::Ship | UnitKind::Submarine) {
             return false;

@@ -557,7 +557,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     // The hulls due a sample of the sea are sampled after the loop, side by side.
     let mut scratch = std::mem::take(&mut state.scratch.waves);
     scratch.due.clear();
-    for i in 0..state.units.len() {
+    for i in state.live_ids().map(|id| id.index()) {
         let info = &state.units[i];
         if !info.alive || matches!(info.kind, UnitKind::Torpedo | UnitKind::Aircraft) {
             continue;

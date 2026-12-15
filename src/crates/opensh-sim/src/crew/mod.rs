@@ -922,7 +922,7 @@ pub fn apply_command(
 /// Automatic moves, fatigue, recovery and morale for every crew (after physics and
 /// weapons: reads the boat's depth and the tick's torpedo events from `first` on).
 pub fn update(state: &mut SimState, first: usize, events: &[SimEvent]) {
-    for unit in state.ids() {
+    for unit in state.live_ids() {
         if state.crew.get(unit).is_none() || !state.units[unit.index()].alive {
             continue;
         }

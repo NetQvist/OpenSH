@@ -613,7 +613,7 @@ fn oil_burns_boats(state: &mut SimState, events: &mut Vec<SimEvent>) {
         .tick
         .0
         .is_multiple_of(10 * u64::from(TICKS_PER_SECOND));
-    let ids: Vec<UnitId> = state.ids().collect();
+    let ids: Vec<UnitId> = state.live_ids().collect();
     for id in ids {
         let i = id.index();
         if state.units[i].kind != UnitKind::Submarine || !state.units[i].alive {

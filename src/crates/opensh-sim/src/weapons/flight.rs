@@ -9,7 +9,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     crate::tdc::fire_due(state, events);
     tick_launchers(state, events);
     let mut scratch = std::mem::take(&mut state.scratch.weapons);
-    for i in 0..state.units.len() {
+    for i in state.live_ids().map(|id| id.index()) {
         advance_torpedo(state, i, &mut scratch.targets, events);
     }
     state.scratch.weapons = scratch;
@@ -270,7 +270,7 @@ fn resolve(
 fn fill_targets(state: &SimState, torpedo: UnitId, out: &mut Vec<run::Target>) {
     crate::scratch::refill(
         out,
-        state.ids().filter(|&t| t != torpedo).filter_map(|t| {
+        state.live_ids().filter(|&t| t != torpedo).filter_map(|t| {
             let u = &state.units[t.index()];
             if !u.alive || u.kind == UnitKind::Torpedo {
                 return None;

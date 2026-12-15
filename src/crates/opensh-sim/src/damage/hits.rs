@@ -134,7 +134,7 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
         let charge_blast = detonations
             .iter()
             .any(|d| d.position.distance(*position) <= 0.5);
-        for id in state.ids() {
+        for id in state.live_ids() {
             if !state.units[id.index()].alive || spared.contains(&(i, id)) {
                 continue;
             }

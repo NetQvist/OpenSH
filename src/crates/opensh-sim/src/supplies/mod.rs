@@ -358,7 +358,7 @@ impl Plant {
 pub(crate) fn update(state: &mut SimState, first: usize, events: &[SimEvent]) {
     let tick_events = events.get(first..).unwrap_or(&[]);
     let mut scratch = std::mem::take(&mut state.scratch.supplies);
-    for id in state.ids() {
+    for id in state.live_ids() {
         let info = &state.units[id.index()];
         if !info.alive || info.kind != UnitKind::Submarine {
             continue;

@@ -98,7 +98,7 @@ pub(super) fn should_scatter(state: &SimState, ci: usize, cfg: &ConvoyConfig) ->
     // A hostile surface warship in sight.
     let side = state.units[c.leader.index()].side;
     on().any(|u| {
-        state.ids().any(|t| {
+        state.live_ids().any(|t| {
             let info = &state.units[t.index()];
             info.alive
                 && info.kind == UnitKind::Ship

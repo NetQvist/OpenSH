@@ -110,6 +110,14 @@ impl TrackTable {
         *w = (*w).max(n);
     }
 
+    /// Every target some row's track is not idle for, into `out` (ids below `n`).
+    pub(super) fn busy_targets(&self, n: usize, out: &mut IdSet) {
+        out.reset(n);
+        for busy in &self.busy {
+            out.union_with(busy);
+        }
+    }
+
     /// Grows `observer`'s row to hold `n` targets (new tracks are idle).
     pub(super) fn ensure(&mut self, observer: usize, n: usize) {
         self.widen(observer, n);

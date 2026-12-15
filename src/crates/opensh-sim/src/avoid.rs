@@ -410,7 +410,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>) {
         extra,
         near,
     } = &mut scratch;
-    refill(hulls, state.ids().filter_map(|id| hull(state, id)));
+    refill(hulls, state.live_ids().filter_map(|id| hull(state, id)));
     extra.clear();
     near.built = false;
     near.brute = state.scratch.brute_force;

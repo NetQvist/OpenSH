@@ -313,7 +313,7 @@ fn air_struck(
     } = *round;
     let dir = los * e.cos() + DVec3::Y * e.sin();
     let mut best: Option<Struck> = None;
-    for t in state.ids() {
+    for t in state.live_ids() {
         let u = &state.units[t.index()];
         if t == id || !u.alive || u.kind != UnitKind::Aircraft {
             continue;
@@ -430,7 +430,7 @@ fn surface_struck(
     };
     let flat = DVec3::new(origin.x, 0.0, origin.z);
     let mut best: Option<Struck> = None;
-    for t in state.ids() {
+    for t in state.live_ids() {
         let u = &state.units[t.index()];
         if t == id || !u.alive || !matches!(u.kind, UnitKind::Ship | UnitKind::Submarine) {
             continue;

@@ -174,6 +174,11 @@ impl IdSet {
         }
     }
 
+    /// True if the set holds no id.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.words.iter().all(|&w| w == 0)
+    }
+
     /// Adds every id of `other`.
     pub(crate) fn union_with(&mut self, other: &IdSet) {
         if other.words.len() > self.words.len() {

@@ -109,7 +109,7 @@ pub use event::{SimEvent, SimEventKind};
 pub use realism::Realism;
 pub use snapshot::Snapshot;
 pub use state::{
-    Body, ClassId, ShipCategory, Side, SimState, UnitClass, UnitId, UnitInfo, UnitKind,
+    Body, ClassId, LiveIds, ShipCategory, Side, SimState, UnitClass, UnitId, UnitInfo, UnitKind,
 };
 pub use step::{StepProbe, step, step_probed};
 pub use time::{DT, TICKS_PER_SECOND, Tick};

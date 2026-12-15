@@ -401,7 +401,7 @@ fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut 
     let env = state.sensors.environment;
     let health = state.damage.system_health(pinger, BoatSystem::Sonar)
         * crate::crew::efficiency(state, pinger, crate::crew::System::Hydrophone);
-    for t in 0..state.units.len() {
+    for t in state.live_ids().map(|id| id.index()) {
         if t == i
             || !state.units[t].alive
             || matches!(state.units[t].kind, UnitKind::Torpedo | UnitKind::Aircraft)
@@ -471,7 +471,7 @@ fn betray_ping(state: &mut SimState, pinger: UnitId, heard: f64) {
         return;
     }
     let body = state.bodies[i];
-    for o in 0..state.units.len() {
+    for o in state.live_ids().map(|id| id.index()) {
         if o == i || !state.units[o].alive {
             continue;
         }

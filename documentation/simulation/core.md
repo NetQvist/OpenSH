@@ -151,6 +151,20 @@ lost unchanged (1289/96).
     million legs, 5.4 s, about 20 ms an update). `Campaign::spawns_in` keeps the
     placements of the last two times asked (`campaign/layers.md`, "Streaming").
 
+  - *Removed units' rows* (OAE 1943 seed 1, a career patrol of several days): the heap
+    still grew about 5.5 MB a simulated day in the second half (`MEMORY` in the soak), 60–70
+    % of it in the simulation: a unit taken out of the scenario kept its three sensor
+    track rows (visual, hydrophone, sonar: a row as wide as the units there were when it
+    last looked, some 100 bytes a track), its entries in the sound-report and ping maps and,
+    for an aircraft, its stores, route and radar tracks. `SimState::release_unit` (called by
+    `mission::remove_units` and when an aircraft lands) frees them (`SensorState::release`,
+    `AirState::release`); the rows and ids stay, the saved width of a row too. What
+    remains grows linearly: the rows of the units in play are as wide as the units ever
+    streamed in (about 20 KB per unit ever streamed in, for a convoy's worth in play).
+    The trackers of the presentation (effects, ships, marks, combat) and the event log
+    were measured too and stay flat (they forget a unit that is no longer reported; the log
+    keeps a bounded number of lines).
+
   Before → after, the two builds run side by side under the bench lock on a machine
   shared with other agents' work (four soaks at once), two rounds; tick = the step and the
   streaming (µs); reached = the compression the game reaches asking for ×1024 (the drops
@@ -207,6 +221,33 @@ lost unchanged (1289/96).
   convoy attack (18 units) 27.2 → 13.5, the night attack multiplayer mission (33 units,
   escort-heavy) 106.6 → 80.2. What remains is in damage upkeep and flooding, crew,
   fire, physics and the convoy guide.
+- **Removed units' rows** (the quiet sea after a long patrol): ×1024 is 20 480 ticks a
+  second, 49 µs a tick with the streaming, and the game only asks for it on a quiet sea
+  (the data caps compression near land and on contact). There the player's boat is
+  often alone, but the state still holds a row for every unit the patrol ever streamed in,
+  and the systems walked them all: sensors filled their per-unit terms, every loop over
+  the units visited the removed ones to skip them. `SimState::live_ids` gives the rows not
+  removed (the list taken again at each tick's start when a unit was removed or brought
+  back; rows spawned since come too), and the per-unit loops whose body skips the dead
+  walk it instead; `scratch::fill_live` fills a per-unit buffer with the removed rows'
+  value and computes only the live ones. The sensors also skip a removed observer with no
+  track to fade, and the visual pass takes a removed target's velocity only when a track
+  of it is still not idle. Exact: the saved state after the benchmark is identical to the
+  build before in every set. `stress_sim_quiet_sea` (`stress_sim.rs`, release, ignored;
+  the convoy mission's boat alone, its ships streamed out, then the mission's groups
+  streamed in for a minute and out again until 281 rows; µs per tick over five minutes,
+  mean / best 30 s window, two rounds before and after alternately under the bench lock
+  and a third run of the change alone):
+
+  | Set | 41 rows | 281 rows before → after | Sensors (best window) |
+  |---|---|---|---|
+  | stock | 24–29 | 84–85 / 78–81 → 45–47 / 40–45 | 37–38 → 9–10 |
+  | OAE | 26–42 | 84–128 / 77–89 → 45–90 / 37–62 | 35–42 → 8–11 |
+  | GWX | 23–47 | 80–170 / 63–97 → 44–48 / 35–45 | 29–43 → 8–10 |
+
+  The test asserts the best window under 60 µs. What the removed rows still cost (some
+  20 µs at 281 rows) is spread over the systems' per-unit tables (fire, damage, crew,
+  ASW, guns), each a few nanoseconds a row.
 
 ## Detail levels (`detail`)
 

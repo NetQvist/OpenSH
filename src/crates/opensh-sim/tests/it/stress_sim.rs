@@ -157,3 +157,120 @@ fn stress_sim_detail_convoy() {
         }
     }
 }
+
+/// Wall-clock budget (µs, release) of a quiet-sea tick, the best 30 s window: the player's
+/// boat alone at sea after a long patrol. ×1024 is 20 480 ticks a second, 49 µs each with
+/// the streaming; the budget leaves room for a shared machine and catches the rows of
+/// removed units costing the tick again (80 µs before `SimState::live_ids`;
+/// `documentation/simulation/core.md`, "Performance").
+const QUIET_TICK_BUDGET_US: f64 = 60.0;
+
+/// Rows a long patrol leaves behind: units streamed in and out again (a GWX patrol has
+/// some 230 after four days).
+const QUIET_REMOVED_ROWS: usize = 230;
+
+/// The convoy mission's boat alone at sea, its own ships streamed out (`remove_units`),
+/// with no other rows and with [`QUIET_REMOVED_ROWS`] rows of units streamed in, run a
+/// minute and streamed out again (the mission's groups spawned over and over): µs per
+/// tick by system over five simulated minutes, and the saved state's fingerprint (to compare
+/// two builds). The quiet sea is where ×1024 is asked
+/// for; the removed rows must not cost the tick.
+#[test]
+#[ignore]
+fn stress_sim_quiet_sea() {
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        let Ok(file) = vfs
+            .read(CONVOY)
+            .map_err(|_| ())
+            .and_then(|b| opensh_sim::mission::mis::parse(&b).map_err(|_| ()))
+        else {
+            println!("{label}: no convoy mission");
+            continue;
+        };
+        let date = u32::try_from(file.header.date_code()).unwrap_or(0);
+        for removed in [0, QUIET_REMOVED_ROWS] {
+            let Ok(mut s) = opensh_sim::mission::load_mission_with(&vfs, &catalog, CONVOY, 1)
+            else {
+                println!("{label}: no convoy mission");
+                break;
+            };
+            let state = &mut s.state;
+            state.sea.prepare();
+            let mut events = Vec::new();
+            let others = |state: &opensh_sim::SimState| -> Vec<opensh_sim::UnitId> {
+                state
+                    .ids()
+                    .filter(|id| {
+                        let u = &state.units[id.index()];
+                        !u.player && !u.removed
+                    })
+                    .collect()
+            };
+            let ours = others(state);
+            opensh_sim::mission::remove_units(state, &ours);
+            while state.units.len() < 1 + ours.len() + removed {
+                for g in &file.groups {
+                    opensh_sim::mission::spawn_group(state, &vfs, &catalog, g, date);
+                }
+                for _ in 0..20 * 60 {
+                    opensh_sim::step(state, &[], &mut events);
+                    events.clear();
+                }
+                let gone = others(state);
+                opensh_sim::mission::remove_units(state, &gone);
+            }
+            let rows = state.units.len();
+            // Ten windows of 30 s: their mean and the best (a shared machine only ever
+            // makes a window slower).
+            let (windows, window) = (10u32, 20 * 30);
+            let ticks = windows * window;
+            let mut best = f64::INFINITY;
+            let mut systems: BTreeMap<&'static str, f64> = BTreeMap::new();
+            let start = Instant::now();
+            for _ in 0..windows {
+                let mut timer = Timer::new();
+                let w = Instant::now();
+                for _ in 0..window {
+                    timer.last = Instant::now();
+                    step_probed(state, &[], &mut events, &mut timer);
+                    events.clear();
+                }
+                best = best.min(w.elapsed().as_secs_f64() / f64::from(window) * 1e6);
+                for (k, t) in timer.totals {
+                    let us = t / f64::from(window) * 1e6;
+                    let e = systems.entry(k).or_insert(f64::INFINITY);
+                    *e = e.min(us);
+                }
+            }
+            let per_tick = start.elapsed().as_secs_f64() / f64::from(ticks) * 1e6;
+            // The whole simulation's saved state, to compare two builds' runs (the same
+            // run gives the same text).
+            let mut doc = opensh_save::SaveDoc::new();
+            opensh_sim::save::save(state, &mut doc);
+            let text = doc.to_text();
+            let fingerprint = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+            });
+            println!(
+                "{label}: quiet sea, {rows} rows: tick {}, state fingerprint {fingerprint:016x}",
+                state.tick.0
+            );
+            let mut top: Vec<(&str, f64)> =
+                systems.into_iter().filter(|(_, us)| *us >= 0.3).collect();
+            top.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let table: Vec<String> = top.iter().map(|(k, us)| format!("{k} {us:.1}")).collect();
+            println!(
+                "{label}: quiet sea, {rows} rows ({} removed): {per_tick:.1} µs per tick, best window {best:.1} ({:.0} × real time); by system, best window (µs): {}",
+                rows - 1,
+                1e6 / 20.0 / best,
+                table.join(", ")
+            );
+            assert!(
+                best <= QUIET_TICK_BUDGET_US,
+                "{label}: quiet sea with {rows} rows: best window {best:.1} µs per tick over \
+                 the budget of {QUIET_TICK_BUDGET_US} µs"
+            );
+        }
+    }
+}

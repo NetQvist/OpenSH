@@ -3,7 +3,7 @@
 //! all escorts (part of [`super`]).
 
 use super::*;
-use crate::scratch::refill;
+use crate::scratch::fill_live;
 
 /// What every escort's decision this tick shares: the tick, the configuration and
 /// doctrine, which units are escorts and each escort's own best fix, and the night.
@@ -59,18 +59,18 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
     crate::asw::radar::sweep(state);
     let n = state.units.len();
     let mut escorts = std::mem::take(&mut state.scratch.asw.escorts);
-    refill(&mut escorts, (0..n).map(|i| is_escort(state, i)));
+    // A removed unit (not alive) is no escort.
+    fill_live(&mut escorts, n, false, state.live_ids(), |id| {
+        is_escort(state, id.index())
+    });
     let mut own = std::mem::take(&mut state.scratch.asw.own);
-    refill(
-        &mut own,
-        (0..n).map(|i| {
-            if escorts[i] && state.detail.full(UnitId(i as u32)) {
-                best_fix(state, UnitId(i as u32))
-            } else {
-                None
-            }
-        }),
-    );
+    fill_live(&mut own, n, None, state.live_ids(), |id| {
+        if escorts[id.index()] && state.detail.full(id) {
+            best_fix(state, id)
+        } else {
+            None
+        }
+    });
     let night = state.sensors.environment.daylight < NIGHT;
     let listen = crate::asw::listening_speed(&state.sensors.acoustic.config, cfg.listening_reach);
     let ctx = ThinkCtx {
@@ -83,7 +83,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
         listen,
     };
     let mut pending = Pending::default();
-    for i in 0..n {
+    for i in state.live_ids().map(|id| id.index()) {
         // Out of play (`detail`) an escort keeps its route or station; an alarm brings
         // it into play at the next check.
         if !ctx.escorts[i] || !state.detail.full(UnitId(i as u32)) {

@@ -35,7 +35,7 @@ use opensh_vfs::Vfs;
 use crate::broad::{IdSet, SweepIndex};
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::WaveView;
-use crate::scratch::refill;
+use crate::scratch::fill_live;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 use crate::weather::local_sea;
@@ -871,16 +871,27 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         lanes,
     } = &mut scratch;
     let brute = state.scratch.brute_force;
+    // Units streamed out of the patrol (`removed`) neither look nor show: their terms are
+    // the ones a removed unit gets (`fill_live`), and a patrol keeps a row for every unit
+    // it ever streamed in.
+    let gone = |state: &SimState, id: UnitId| state.units[id.index()].removed;
     // The watch's efficiency (bridge surfaced, command room submerged; 1.0 without a crew)
     // scales the visual range.
-    refill(
-        lookouts,
-        state
-            .ids()
-            .map(|id| crate::crew::efficiency(state, id, crate::crew::System::Lookouts)),
-    );
+    fill_live(lookouts, n, 1.0, state.live_ids(), |id| {
+        if gone(state, id) {
+            1.0
+        } else {
+            crate::crew::efficiency(state, id, crate::crew::System::Lookouts)
+        }
+    });
     // A burning unit lights itself: less of the darkness loss (`fire::FIRE_NIGHT_LIGHT`).
-    refill(glow, state.ids().map(|id| state.fire.glow(id)));
+    fill_live(glow, n, 0.0, state.live_ids(), |id| {
+        if gone(state, id) {
+            0.0
+        } else {
+            state.fire.glow(id)
+        }
+    });
     // The periscopes move first; then what each boat sees through them and shows of them.
     periscope::update(state, events);
     let (env, cfg, visibility_scale) = light(state);
@@ -892,13 +903,20 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         .is_some_and(|w| w.field_amplitude() > 0.0)
     {
         // Units streamed out of the patrol (`removed`) are never looked at.
-        local_visibility.extend(state.bodies.iter().zip(&state.units).map(|(b, u)| {
-            if u.removed {
-                env.visibility
-            } else {
-                crate::weather::visibility_at(state, b.position) * visibility_scale
-            }
-        }));
+        fill_live(
+            local_visibility,
+            n,
+            env.visibility,
+            state.live_ids(),
+            |id| {
+                if gone(state, id) {
+                    env.visibility
+                } else {
+                    crate::weather::visibility_at(state, state.bodies[id.index()].position)
+                        * visibility_scale
+                }
+            },
+        );
     }
     // `RealisticSensors` off: the player's own lookouts and periscope are not limited by
     // the weather (fog, rain, spray, waves; `documentation/simulation/sensors.md`,
@@ -908,58 +926,58 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let u = &state.units[id.index()];
         u.kind == UnitKind::Submarine && !u.removed
     };
-    refill(
-        scope_eyes,
-        state
-            .ids()
-            .map(|id| scoped(id).then(|| periscope::eye(state, id)).flatten()),
-    );
+    fill_live(scope_eyes, n, None, state.live_ids(), |id| {
+        scoped(id).then(|| periscope::eye(state, id)).flatten()
+    });
     // A periscope's feather by the sea where the boat is.
-    refill(
-        scopes,
-        state.ids().map(|id| {
-            if !scoped(id) {
-                return None;
-            }
-            let sea = local_sea::unit_sea_state(state, id).unwrap_or(env.sea_state);
-            periscope::exposure(state, id, sea)
-        }),
-    );
+    fill_live(scopes, n, None, state.live_ids(), |id| {
+        if !scoped(id) {
+            return None;
+        }
+        let sea = local_sea::unit_sea_state(state, id).unwrap_or(env.sea_state);
+        periscope::exposure(state, id, sea)
+    });
     // Star shells light the targets under them (`asw::AswState::illumination`).
-    refill(
-        flare,
-        state.bodies.iter().zip(&state.units).map(|(b, u)| {
-            if u.removed {
-                0.0
-            } else {
-                state.asw.illumination(b.position, tick)
-            }
-        }),
-    );
+    fill_live(flare, n, 0.0, state.live_ids(), |id| {
+        if gone(state, id) {
+            0.0
+        } else {
+            state
+                .asw
+                .illumination(state.bodies[id.index()].position, tick)
+        }
+    });
     let night_visibility = state.tuning.night_visibility;
-    // What each target shows, whoever looks.
-    refill(
-        shown,
-        (0..n).map(|t| {
-            shown_target(
-                state,
-                &cfg,
-                env,
-                t,
-                Lit {
-                    scope: scopes[t],
-                    glow: glow.get(t).copied().unwrap_or(0.0),
-                    flare: flare.get(t).copied().unwrap_or(0.0),
-                    visibility: local_visibility.get(t).copied(),
-                },
-                night_visibility,
-            )
-        }),
-    );
-    refill(
-        velocities,
-        state.bodies.iter().map(|b| b.forward() * b.speed),
-    );
+    // What each target shows, whoever looks (nothing, removed).
+    fill_live(shown, n, None, state.live_ids(), |id| {
+        let t = id.index();
+        shown_target(
+            state,
+            &cfg,
+            env,
+            t,
+            Lit {
+                scope: scopes[t],
+                glow: glow.get(t).copied().unwrap_or(0.0),
+                flare: flare.get(t).copied().unwrap_or(0.0),
+                visibility: local_visibility.get(t).copied(),
+            },
+            night_visibility,
+        )
+    });
+    // The targets' velocities, read for the targets a pass visits: those shown (live) and
+    // those an observer's track is not idle for (a held contact in view whose unit was
+    // just removed keeps its last velocity until its re-check).
+    let velocity = |t: usize| state.bodies[t].forward() * state.bodies[t].speed;
+    fill_live(velocities, n, glam::DVec3::ZERO, state.live_ids(), |id| {
+        velocity(id.index())
+    });
+    state.sensors.tracks.busy_targets(n, visit);
+    for t in visit.iter().filter(|&t| t < n) {
+        if state.units[t].removed {
+            velocities[t] = velocity(t);
+        }
+    }
     // The broad phase: the targets shown by position, and the largest of their culling terms
     // (`range_bound`), which bound every target's.
     index.rebuild(shown.iter().enumerate().filter_map(|(t, s)| {
@@ -1027,6 +1045,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let (rows, busy) = tracks.rows_mut();
     if blocks <= 1 {
         for (o, (row, busy)) in rows.iter_mut().zip(busy.iter_mut()).enumerate().take(n) {
+            // A removed unit looks at nothing; with every track idle its pass visits no
+            // target and leaves the row as it is.
+            if !brute && state.units[o].removed && busy.is_empty() {
+                continue;
+            }
             observe(&look, o, row, busy, visit, events);
         }
     } else {

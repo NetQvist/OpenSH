@@ -540,7 +540,7 @@ fn alarm_with(state: &mut SimState, first: usize, events: &[SimEvent], scratch: 
             .iter()
             .map(|u| u.alive && !u.player && u.kind == UnitKind::Ship),
     );
-    refill(ships, state.ids().filter(|id| is_ship[id.index()]));
+    refill(ships, state.live_ids().filter(|id| is_ship[id.index()]));
     if ships.is_empty() {
         return;
     }
@@ -594,7 +594,7 @@ fn alarm_with(state: &mut SimState, first: usize, events: &[SimEvent], scratch: 
         let Some(reach) = crate::guns::surface_reach(state, s).filter(|_| armed_merchant) else {
             continue;
         };
-        let sighted = state.ids().any(|t| {
+        let sighted = state.live_ids().any(|t| {
             let u = &state.units[t.index()];
             u.alive
                 && hostile(side(s), u.side)
