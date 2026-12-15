@@ -15,7 +15,8 @@
 //! in the water are not the simulation's: in the packs' data the debris pieces put them out
 //! where they land, so the game draws them with the debris, drifting with it
 //! (`opensh_app::sinking::debris_swimmers`). [`SurvivorKind::Swimmer`] stays for saves that
-//! hold men from before.
+//! hold men from before. Each sunk ship's lifeboats are counted ([`SurvivorTally`]: put
+//! out, taken aboard, gone).
 
 use glam::DVec3;
 
@@ -73,6 +74,79 @@ pub struct Survivor {
     pub variant: u8,
     /// Its number among its ship's survivors (with `ship`, a stable key).
     pub index: u8,
+}
+
+/// What became of one sunk ship's lifeboats, counted as they go (saved). The boats still
+/// adrift are [`SurvivorTally::adrift`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurvivorTally {
+    /// The sunk ship.
+    pub ship: UnitId,
+    /// Lifeboats it put out.
+    pub launched: u32,
+    /// Lifeboats taken aboard by ships ([`rescue`]).
+    pub rescued: u32,
+    /// Lifeboats gone at the end of their drift (the raft's track) or past
+    /// [`MAX_SURVIVORS`].
+    pub gone: u32,
+}
+
+impl Default for SurvivorTally {
+    fn default() -> Self {
+        Self {
+            ship: UnitId(0),
+            launched: 0,
+            rescued: 0,
+            gone: 0,
+        }
+    }
+}
+
+impl SurvivorTally {
+    /// Lifeboats still adrift.
+    pub fn adrift(&self) -> u32 {
+        self.launched.saturating_sub(self.rescued + self.gone)
+    }
+}
+
+/// The tally of `ship` in `tally` (sorted by ship), added when missing.
+fn tally_entry(tally: &mut Vec<SurvivorTally>, ship: UnitId) -> &mut SurvivorTally {
+    let at = match tally.binary_search_by_key(&ship.0, |t| t.ship.0) {
+        Ok(at) => at,
+        Err(at) => {
+            tally.insert(
+                at,
+                SurvivorTally {
+                    ship,
+                    ..SurvivorTally::default()
+                },
+            );
+            at
+        }
+    };
+    &mut tally[at]
+}
+
+/// Counts lifeboats of `gone` as gone in `tally` (men in the water are not counted).
+fn count_gone(tally: &mut Vec<SurvivorTally>, gone: impl IntoIterator<Item = Survivor>) {
+    for s in gone {
+        if s.kind == SurvivorKind::Lifeboat {
+            tally_entry(tally, s.ship).gone += 1;
+        }
+    }
+}
+
+/// The tally rebuilt from the survivors afloat (a save from before the tally was kept: the
+/// boats already gone or taken aboard are unknown).
+pub(super) fn tally_from(survivors: &[Survivor]) -> Vec<SurvivorTally> {
+    let mut tally = Vec::new();
+    for s in survivors
+        .iter()
+        .filter(|s| s.kind == SurvivorKind::Lifeboat)
+    {
+        tally_entry(&mut tally, s.ship).launched += 1;
+    }
+    tally
 }
 
 impl Default for Survivor {
@@ -140,10 +214,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     });
     let h = &mut state.hazards;
     let config = &h.config;
-    h.survivors.retain(|s| {
-        let t = now.0.saturating_sub(s.since.0) as f64 / f64::from(TICKS_PER_SECOND);
-        t <= s.life(config)
-    });
+    let (keep, gone): (Vec<Survivor>, Vec<Survivor>) =
+        std::mem::take(&mut h.survivors).into_iter().partition(|s| {
+            let t = now.0.saturating_sub(s.since.0) as f64 / f64::from(TICKS_PER_SECOND);
+            t <= s.life(config)
+        });
+    h.survivors = keep;
+    count_gone(&mut h.tally, gone);
     for s in &mut h.survivors {
         let leeway = match s.kind {
             SurvivorKind::Lifeboat => wind * LEEWAY,
@@ -214,6 +291,9 @@ fn rescue(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
         false
     });
+    for &(_, ship, lifeboats) in &taken {
+        tally_entry(&mut state.hazards.tally, ship).rescued += lifeboats;
+    }
     for (rescuer, ship, lifeboats) in taken {
         let b = state.bodies[rescuer.index()];
         events.push(SimEvent {
@@ -267,8 +347,13 @@ fn launch(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
             index: i as u8,
         });
     }
-    let excess = state.hazards.survivors.len().saturating_sub(MAX_SURVIVORS);
-    state.hazards.survivors.drain(..excess);
+    if boats > 0 {
+        tally_entry(&mut state.hazards.tally, id).launched += boats;
+    }
+    let h = &mut state.hazards;
+    let excess = h.survivors.len().saturating_sub(MAX_SURVIVORS);
+    let dropped: Vec<Survivor> = h.survivors.drain(..excess).collect();
+    count_gone(&mut h.tally, dropped);
     let seen = state.player().is_some_and(|p| state.sensors.holds(p, id));
     events.push(SimEvent {
         tick,

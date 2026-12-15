@@ -149,15 +149,20 @@ fn real_ui_flow_front_end() {
         let (x, y) = r.stack.item_center(first_option, &r.ui).unwrap();
         r.stack.handle(&mut r.ui, Input::PointerMoved { x, y });
         r.shot("difficulty");
+        // A preset ticks its boxes at once; ACCEPT asks first (observed).
         r.click_text(strings::EASY + 3, "REALISTIC");
-        assert!(r.stack.dialog().is_some(), "[{label}] preset asks first");
+        assert!(
+            r.stack.dialog().is_none(),
+            "[{label}] preset applies at once"
+        );
+        r.shot("difficulty-realistic");
+        r.click_text(strings::ACCEPT, "ACCEPT");
+        assert!(r.stack.dialog().is_some(), "[{label}] accept asks first");
         r.shot("difficulty-confirm");
         r.draw();
         let yes = r.stack.dialog_button(&r.ui, 0).unwrap();
         r.click(yes, "Yes");
         assert!(r.stack.dialog().is_none());
-        r.shot("difficulty-realistic");
-        r.click_text(strings::ACCEPT, "ACCEPT");
         r.expect_screen("single missions");
         let accepted = r.actions.iter().rev().find_map(|a| match a {
             Action::SettingsChanged(s) => Some(s.realism),
@@ -185,13 +190,25 @@ fn real_ui_flow_front_end() {
         r.expect_screen("options");
         r.shot("options");
         let texts = r.named("Texts list");
+        // The selector lists the text languages the set has (OAE: English only).
+        let languages = r
+            .stack
+            .state()
+            .unwrap()
+            .list(texts)
+            .map_or(0, |l| l.rows.len());
+        assert!(languages > 0, "[{label}] text languages listed");
         let rect = r.stack.item_rect(texts, &r.ui).unwrap();
         r.actions.extend(
             r.stack
                 .click_at(&mut r.ui, rect.right() - 4.0, rect.y + rect.h * 0.5)
                 .unwrap(),
         );
-        assert_eq!(r.stack.state().unwrap().selected_row(texts), Some(1));
+        assert_eq!(
+            r.stack.state().unwrap().selected_row(texts),
+            Some(1.min(languages - 1)),
+            "[{label}] the next text language"
+        );
         r.shot("options-language");
         r.click_text(strings::VIDEO, "Video settings");
         r.expect_screen("video settings");

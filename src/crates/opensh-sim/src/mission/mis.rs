@@ -151,6 +151,11 @@ pub struct MisUnit {
     pub cargo_int: Option<i64>,
     /// `CargoExt`: index into `Sea/CargoDef.cfg` (deck cargo); `None` if absent or negative.
     pub cargo_ext: Option<i64>,
+    /// `CfgDate` (`YYYYMMDD`): the date of the class's fit the unit carries; `None` if
+    /// absent or not a date (one GWX file writes 7 digits).
+    pub cfg_date: Option<u32>,
+    /// `EvolveFromEntryDate`: the fit follows the date the unit is in play, not `CfgDate`.
+    pub evolve: bool,
     /// Waypoints in order.
     pub waypoints: Vec<MisWaypoint>,
 }
@@ -165,8 +170,22 @@ pub struct MisGroup {
     /// `RandStartRadius`: the whole group starts anywhere within this many kilometres of
     /// its placed position (*Likely* km).
     pub start_radius_km: f64,
+    /// `Category`: 0 sea, 1 air ([`AIR_CATEGORY`]), 2 land.
+    pub category: i64,
     /// Units in index order.
     pub units: Vec<MisUnit>,
+}
+
+/// A group's `Category` of aircraft: its members without waypoints fly the command
+/// unit's route at their start offset (`documentation/simulation/missions.md`, "Missions").
+pub const AIR_CATEGORY: i64 = 1;
+
+impl MisUnit {
+    /// The date (`YYYYMMDD`) of the fit the unit carries when it is not the mission's: its
+    /// `CfgDate`, unless `EvolveFromEntryDate` lets the fit follow the date in play.
+    pub fn fit_date(&self) -> Option<u32> {
+        if self.evolve { None } else { self.cfg_date }
+    }
 }
 
 impl MisGroup {
@@ -375,7 +394,7 @@ pub struct MisFile {
     /// Units dropped because they lack a class or position (section names).
     pub dropped_units: Vec<String>,
     /// Keys of the sections this parser reads that it did not take, as `Kind.Key`
-    /// (`Unit.CfgDate`, `Event.Foo`), counted. Known ones are in [`UNAPPLIED`].
+    /// (`Unit.NextWP`, `Event.Foo`), counted. Known ones are in [`UNAPPLIED`].
     pub unread_keys: BTreeMap<String, usize>,
 }
 
@@ -392,24 +411,13 @@ pub const UNAPPLIED: &[(&str, &str)] = &[
     ("EditorParams.InitLatOff", "editor view state"),
     ("EditorParams.ZoomIndex", "editor view state"),
     (
-        "Group.Category",
-        "group category 0/1/2: the units' classes decide sea, air or land",
-    ),
-    (
         "Group.DeleteOnLastWaypoint",
         "each unit carries its own DeleteOnLastWaypoint, which is applied",
     ),
     (
         "Group.EvolveFromEntryDate",
-        "class versions follow the mission date (CfgDate not applied)",
-    ),
-    (
-        "Unit.CfgDate",
-        "fits and versions of AI units follow the mission date; the player's from the boat list",
-    ),
-    (
-        "Unit.EvolveFromEntryDate",
-        "class versions follow the mission date (CfgDate not applied)",
+        "equal to each of its units' own EvolveFromEntryDate in every group of the three \
+         sets; the units' keys are applied",
     ),
     (
         "Unit.ReportPosMin",
@@ -471,7 +479,12 @@ const MISSION_KEYS: &[&str] = &[
     "WindRand",
     "WeatherRndInterval",
 ];
-const GROUP_KEYS: &[&str] = &["GroupName", "CommandUnitName", "RandStartRadius"];
+const GROUP_KEYS: &[&str] = &[
+    "GroupName",
+    "CommandUnitName",
+    "RandStartRadius",
+    "Category",
+];
 const UNIT_KEYS: &[&str] = &[
     "Name",
     "Class",
@@ -496,6 +509,8 @@ const UNIT_KEYS: &[&str] = &[
     "CargoInt",
     "CargoExt",
     "RandStartRadius",
+    "CfgDate",
+    "EvolveFromEntryDate",
 ];
 const WAYPOINT_KEYS: &[&str] = &[
     "Speed",
@@ -638,6 +653,7 @@ pub fn parse(bytes: &[u8]) -> Result<MisFile, MisError> {
                 group.name = section.text("GroupName");
                 group.command_unit_name = section.text("CommandUnitName");
                 group.start_radius_km = section.float_or("RandStartRadius", 0.0).max(0.0);
+                group.category = section.int_or("Category", 0);
             }
             [("Group", g), ("Unit", u)] => {
                 note_keys("Unit", section, UNIT_KEYS);
@@ -761,8 +777,18 @@ fn parse_unit(s: &Section) -> MisUnit {
             .map(str::to_string),
         cargo_int: Some(s.int_or("CargoInt", -1)).filter(|c| *c >= 0),
         cargo_ext: Some(s.int_or("CargoExt", -1)).filter(|c| *c >= 0),
+        cfg_date: config_date(s.int_or("CfgDate", 0)),
+        evolve: s.get_bool("EvolveFromEntryDate").unwrap_or(false),
         waypoints: Vec::new(),
     }
+}
+
+/// A `CfgDate` value as a date code, if it is one (year 1900..2099, month 1..12, day 1..31).
+fn config_date(code: i64) -> Option<u32> {
+    let (year, month, day) = (code / 10_000, code / 100 % 100, code % 100);
+    ((1900..2100).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day))
+        .then(|| u32::try_from(code).ok())
+        .flatten()
 }
 
 fn parse_waypoint(s: &Section) -> MisWaypoint {

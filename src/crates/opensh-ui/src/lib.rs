@@ -82,6 +82,9 @@ pub struct Ui {
     pub textures: TextureStore,
     /// Fonts loaded so far.
     pub fonts: FontStore,
+    /// The help page's text in the chosen language (`data/Menu/<lang>_help.txt`,
+    /// [`screens::help`]).
+    pub help: opensh_formats::help::HelpText,
 }
 
 impl Ui {
@@ -91,6 +94,7 @@ impl Ui {
         assets::mark_material_blends(&mut layout);
         let strings = assets::load_strings(&vfs, lang);
         let own = opensh_assets::language::load_own(&vfs, lang);
+        let help = opensh_assets::language::load_help(&vfs, lang);
         Ok(Ui {
             tree: UiTree::new(layout, policy),
             strings,
@@ -98,6 +102,7 @@ impl Ui {
             vfs,
             textures: TextureStore::default(),
             fonts: FontStore::default(),
+            help,
         })
     }
 

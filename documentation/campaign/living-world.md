@@ -152,7 +152,9 @@ hour. (Type VIIC/41#35, Type VIIC/41#43)", 4 min later "Pack has assembled ..."
 
 **Radio and the air sessions** (*data*: `AirStrike.cfg`). Every message the player sends
 raises the enemy's strike probability by `Enemy Air Strike Probability Increase on Radio
-Messages Sent` (a status, weather or grid request sent surfaced, a contact report); a
+Messages Sent` (a status, weather or grid request sent surfaced, a contact report), and
+while that raise lasts the enemy's aircraft search where the message was sent (direction
+finding, the stock readme §5.6; `campaign/air-patrols.md`, "Direction finding"); a
 contact report also raises the friendly side's by `Friendly ... on Contact Report Sent`, and
 while that increase lasts the friendly bases' sessions send their aircraft to the reported
 ships (the observer, 2026-12-14: a contact report brings friendly aircraft), with bombs, and

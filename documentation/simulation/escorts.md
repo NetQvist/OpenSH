@@ -171,6 +171,18 @@ data value was changed: all four already held except the give-up times.
 To measure in the original: escort reaction to a hydrophone contact, attack speed, pattern
 count and spacing, how depth settings follow the boat's depth, how long escorts search,
 whether and from which range escorts and merchants ram; whether escorts work in pairs,
-fire star shells or hedgehogs, and how crew ratings show. Not modelled: thermal layers (the
-stock data has none; OAE's extra tuning file describes them), HF/DF, escort carriers'
-aircraft working with the escorts.
+fire star shells or hedgehogs, and how crew ratings show.
+
+**Other ASW aids.** Thermal layers come from each set's data: OAE's global tuning file
+describes them and the sensor factors apply them to every listener; stock and GWX have none,
+so no layer hides the boat there (`sensor-factors.md`, "Thermal layers"). An escort
+carrier's aircraft fly to the datum of an escort hunting near her, and an aircraft holding
+the boat calls the escorts within 30 km (`aircraft.md`, "Escorts"). Radio direction
+finding is the campaign's: every message the player sends raises the enemy's air strike
+probability (*data*, `AirStrike.cfg`), and his sessions send their aircraft to where it was
+sent while that raise lasts (the stock readme, §5.6; `campaign/air-patrols.md`, "Direction
+finding"). Ships have no direction finder of their own: every unit's sensor file has a
+`RadioDF` slot (`[Sensor 5]`, node `D01`) and it is empty (`LinkName=NULL`) in every set
+(stock 36, OAE 64, GWX 79 files), and no sensor library holds a set of that kind (the
+`SensorType`s are 0-4, no direction finder); `Sensors.cfg`'s `Radio DF` factors have no
+set to act on. So an escort never runs down the bearing of the boat's transmission.

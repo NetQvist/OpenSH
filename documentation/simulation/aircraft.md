@@ -43,12 +43,47 @@ one later. Within `HIT_RANGE` *(guess 5 m)* of the hull it hits (`HomingTorpedoH
 rule's share of the hull's hit points (`damage::collision_hit`: no critical roll, a breach
 as for a charge). Saved with the air table. The watch officer says
 "Enemy aircraft dropped a homing torpedo, sir!" when it is the player's boat (`Report::
-HomingTorpedoDropped`; no data string, ours). Not yet: the aircraft's own torpedo loadouts (GWX's data has a homing torpedo loadout and store library
-on one torpedo bomber; it is not read as a homing weapon).
+HomingTorpedoDropped`; no data string, ours).
+
+### Aircraft torpedoes
+
+The aircraft's own torpedoes (`air::torpedo`; data notes
+`notes/content/units/air-torpedoes.md`). A loadout's torpedoes are the `.eqp`'s `T` pylon
+links that name a torpedo (`data::names_torpedo`: `torp` or a homing name; OAE hangs bombs
+and rockets on `T` pylons too, which are not carried), dated per pylon and chosen by the
+unit's fit date ("Fit date" in `missions.md`); a class without cfg loadouts carries its
+`.eqp`'s basic set. Only GWX has any: the `AirTorpedo` record (`Bombs.zon`: 100–200, AP 15,
+radius 0.5–20 m) and the racks of the torpedo-bomber library (`wpn_Cannon` nodes whose
+shells carry the damage, 120–180 AP 100 for the plain rack and 90–150 AP 80 for the homing
+`FIDO` rack, range 4389 m from the guns' `Range`); a link or loadout naming `FIDO` or
+`Acoustic` is a homing torpedo (`data::names_homing`; the data has no other mark). Five GWX
+classes carry torpedoes; the Avenger of the torpedo-bomber library changes from the plain
+to the homing rack on 1 March 1943. The Italian torpedo bomber's `Torpedo` loadout holds
+only a dummy store in the data and carries nothing.
+
+| Item | Rule |
+|------|------|
+| Targets | A straight-running torpedo goes for ships and surfaced boats like a bomb; a homing one for boats only (it stays aboard against a ship). |
+| Approach | Down to `DROP_HEIGHT` 30 m *(historical: aerial torpedoes were dropped from 15–50 m)*, one torpedo per run. |
+| Drop | Aimed at the target's track: the intercept course of an 18 m/s torpedo *(historical: 30–40 kn)* from where it enters the water (fall time from the drop height), dropped once the target lies between `MIN_DROP` 300 m and `AIR_TORPEDO_DROP` 1000 m off *(historical: about 1000 yards)* with the course within `AIM_LIMIT` 30° of the heading; the along error of the run spreads the course. Otherwise breakaway and come round. |
+| Run | 3 m deep *(guess)*, straight at 18 m/s for its range (the data's, else `AIR_TORPEDO_RANGE` 4000 m *(historical)*); the first hull it meets (`struck_hull`) takes the hit: `AirTorpedoHit` and an `Explosion` of the damage record's effect (a roll between `MinEF` and `MaxEF` on the torpedo scale), so the damage model's torpedo path applies. A run past its range sinks. |
+| Homing | A homing torpedo dropped on a boat runs as the homing torpedo above (`homing::launch`), searching for its range / `HOMING_SPEED`, its hit the damage record's effect instead of a share of the hull. |
+
+Events `AirTorpedoDropped` (the player's attention when aimed at her boat) and
+`AirTorpedoHit`; `air.torpedo_runs()` lists the torpedoes in the water. Saved with the air
+table (stores, runs, the homing torpedo's charge).
+
+Checked: `tests/air_combat.rs` (synthetic: a torpedo bomber from 6 km against a stopped
+130 m ship drops low between 300 and 1300 m and hits in 6 of 6 runs; deterministic and
+restored mid-run; a homing torpedo finds a boat at 5 kn and stays aboard against a ship),
+`real_combat_aircraft_torpedoes` (stock and OAE none; GWX 3 torpedoes, 5 torpedo bombers,
+9 straight-torpedo attacks on a stopped merchant: 9 drops, 9 hits; homing fits kept
+aboard), `real_combat_aircraft_torpedo_racks_follow_the_fit_date` (the Avenger's dated
+rack).
 
 Setup: `mission::finish_scenario` and `spawn_group` call `guns::equip`, `asw::equip`,
 `air::equip` (stores and radars for the date). Tests may set `air.set_route`, `set_base`,
-`set_stores`, `set_radar`.
+`set_stores`, `set_radar`; `air.stores(id)` and `air.route(id)` read them back.
 
 Numbers. Synthetic (`tests/air.rs`, stand-in patrol aircraft, 300 m, 7 km from a boat
 steaming at 10 kn): attack after 10 s, first release 65 s later, 4 charges in a stick, all

@@ -674,8 +674,8 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
         .library
         .get_or_insert_with(|| GunLibrary::shared(vfs))
         .clone();
-    // One fit per class and loadout (units of a class share their files).
-    type FitKey = (String, Option<String>);
+    // One fit per class, loadout and fit date (units of a class share their files).
+    type FitKey = (String, Option<String>, u32);
     let mut fits: std::collections::HashMap<FitKey, Vec<Arc<GunParams>>> =
         std::collections::HashMap::new();
     let mut storms: std::collections::HashMap<String, Option<StormLimit>> =
@@ -690,9 +690,11 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
         let model = state.class_of(id).model.clone();
         let model = &model;
         let loadout = state.units[id.index()].loadout.clone();
+        // The mission's `CfgDate` dates an AI unit's fit (`UnitInfo::fit_date`).
+        let fit_date = state.fit_date(id, date);
         let guns = fits
-            .entry((model.clone(), loadout.clone()))
-            .or_insert_with(|| lib.unit_guns(vfs, model, date, loadout.as_deref()))
+            .entry((model.clone(), loadout.clone(), fit_date))
+            .or_insert_with(|| lib.unit_guns(vfs, model, fit_date, loadout.as_deref()))
             .clone();
         state.guns.set_mounts(id, guns);
         if state.units[id.index()].kind == UnitKind::Submarine {
@@ -704,7 +706,7 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
             }
         }
         // Ships' searchlights come from the same `.eqp` (`L` mounts).
-        crate::searchlight::fit_unit(vfs, state, id, model, date, loadout.as_deref());
+        crate::searchlight::fit_unit(vfs, state, id, model, fit_date, loadout.as_deref());
         // The player's guns are stocked from `Basic.cfg` ([`stock`]).
         if state.units[id.index()].player && state.units[id.index()].kind == UnitKind::Submarine {
             stock::stock_player(vfs, state, id, date);

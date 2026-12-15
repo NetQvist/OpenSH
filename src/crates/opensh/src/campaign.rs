@@ -181,8 +181,13 @@ impl PatrolStreamer {
                         | career::PatrolRequest::NewGrid
                 );
                 run.request(r, state, self.start.time);
-                if transmits && player_surfaced(state) {
-                    self.world.radio_sent();
+                if transmits
+                    && player_surfaced(state)
+                    && let Some(player) = state.player()
+                {
+                    let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+                    let me = state.bodies[player.index()].position;
+                    self.world.radio_sent(origin.offset(me).wrapped().to_geo());
                 }
             }
         }
@@ -798,6 +803,8 @@ pub fn patrol_scenario_with(
         ..MisFile::default()
     };
     let catalog = UnitCatalog::build(vfs);
+    // Read before the ticks: the ships streaming in take their deck cargo from it.
+    catalog.cargo_def(vfs);
     let year = file.header.year;
     let mut scenario = mission::build_scenario(
         &file,

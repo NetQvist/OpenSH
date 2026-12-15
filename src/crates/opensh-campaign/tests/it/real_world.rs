@@ -270,6 +270,98 @@ fn real_world_land_defences() {
     });
 }
 
+/// Rounds bursting beside a land site (near misses): every set's batteries of 1941-06-01,
+/// each shelled by its own gun's round just beyond its footprint until destroyed, with no
+/// `LandSiteHit`; a round beyond the record's `MaxRadius` does nothing.
+#[test]
+#[ignore]
+fn real_world_land_site_near_misses() {
+    let t = CampaignTime::parse("1941-06-01T12:00").unwrap();
+    par_sets(|label, vfs| {
+        let campaign = load(vfs);
+        let catalog = LandCatalog::build(vfs);
+        let mut state = SimState::new(1);
+        for g in campaign
+            .spawns_in(t, &Area::World, 1)
+            .iter()
+            .filter(|g| g.category == GroupCategory::Land)
+        {
+            add_sites(
+                &mut state,
+                vfs,
+                &catalog,
+                t.date_code(),
+                &site_specs(g, WorldPos::ORIGIN),
+            );
+        }
+        let batteries: Vec<usize> = (0..state.land.sites.len())
+            .filter(|&i| {
+                let s = &state.land.sites[i];
+                s.kind == SiteKind::Battery && s.guns.iter().any(|g| g.damage[4] > 0.0)
+            })
+            .take(20)
+            .collect();
+        assert!(!batteries.is_empty(), "{label}: no battery with a round");
+        let (mut rounds, mut destroyed) = (Vec::new(), 0);
+        for &si in &batteries {
+            let site = &mut state.land.sites[si];
+            site.active = true;
+            let g = site.guns.iter().find(|g| g.damage[4] > 0.0).unwrap();
+            let [min_effect, max_effect, penetration, min_radius, max_radius] = g.damage;
+            let round = opensh_sim::guns::AmmoDamage {
+                min_effect,
+                max_effect,
+                penetration,
+                min_radius,
+                max_radius,
+            };
+            let centre = site.position;
+            // The first point east of the site outside its footprint.
+            let edge = (0..500)
+                .map(|m| centre + glam::DVec3::X * f64::from(m))
+                .find(|p| opensh_sim::land::site_at(&state, *p, 0.0) != Some(si))
+                .expect("a footprint edge");
+            let mut events = Vec::new();
+            let far = edge + glam::DVec3::X * (max_radius + 1.0);
+            opensh_sim::land::near_miss(&mut state, far, max_effect, &round, &mut events);
+            assert_eq!(
+                state.land.sites[si].damage, 0.0,
+                "{label}: beyond MaxRadius"
+            );
+            let mut n = 0;
+            while state.land.sites[si].in_action() && n < 2000 {
+                opensh_sim::land::near_miss(&mut state, edge, max_effect, &round, &mut events);
+                n += 1;
+            }
+            assert!(
+                !events
+                    .iter()
+                    .any(|e| matches!(e.kind, SimEventKind::LandSiteHit { .. })),
+                "{label}: a near miss strikes nothing"
+            );
+            if state.land.sites[si].destroyed {
+                destroyed += 1;
+                let hp = state.land.sites[si].strength.hit_points;
+                rounds.push((n, hp.round(), max_effect.round()));
+            } else {
+                // Armour turns the round: it wore nothing.
+                assert_eq!(
+                    state.land.sites[si].damage, 0.0,
+                    "{label}: worn but standing"
+                );
+            }
+        }
+        rounds.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        rounds.dedup();
+        println!(
+            "{label}: {} batteries, {destroyed} destroyed by their own rounds bursting beside \
+             them; (rounds, hit points, the round's MaxEF) {rounds:?}",
+            batteries.len()
+        );
+        assert!(destroyed > 0, "{label}: near misses destroy a battery");
+    });
+}
+
 /// Four days at each of four places and dates (west of Biscay in 1939, the western
 /// approaches in 1941, the North Atlantic convoy routes in 1942 and 1943): the contact
 /// reports the boat hears (by whom), the friendly boats near, the intercept orders and their

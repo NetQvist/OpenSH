@@ -40,7 +40,7 @@ use crate::guns::data::AmmoDamage;
 use crate::state::{ClassParams, Side, SimState, UnitId, UnitKind};
 
 pub use field::{Field, FieldKind, FieldOwner, FieldPoint, Mine, Ordnance};
-pub use survivors::{Survivor, SurvivorKind};
+pub use survivors::{Survivor, SurvivorKind, SurvivorTally};
 
 /// The mine model's file and node (`data/Library`; all three data sets).
 pub const MINE_MODEL: (&str, &str) = ("data/Library/NavalMine.dat", "NavalMine");
@@ -282,6 +282,8 @@ pub struct HazardState {
     survivors: Vec<Survivor>,
     /// Ships whose survivors were put out (unit ids, sorted).
     launched: Vec<u32>,
+    /// Each sunk ship's lifeboats counted (sorted by ship).
+    tally: Vec<SurvivorTally>,
 }
 
 /// A mine set off this tick: where, its rolled effect and its damage record.
@@ -361,6 +363,19 @@ impl HazardState {
     /// The lifeboats and men in the water.
     pub fn survivors(&self) -> &[Survivor] {
         &self.survivors
+    }
+
+    /// Each sunk ship's lifeboats: put out, taken aboard, gone (sorted by ship).
+    pub fn survivor_tally(&self) -> &[SurvivorTally] {
+        &self.tally
+    }
+
+    /// The tally of the lifeboats of sunk ship `ship`, if it put any out.
+    pub fn tally_of(&self, ship: UnitId) -> Option<SurvivorTally> {
+        self.tally
+            .binary_search_by_key(&ship.0, |t| t.ship.0)
+            .ok()
+            .map(|at| self.tally[at])
     }
 
     /// True if mine `key` of field `field` was set off.

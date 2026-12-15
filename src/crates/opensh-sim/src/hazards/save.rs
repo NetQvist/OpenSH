@@ -1,7 +1,8 @@
 //! Save of the hazards (`[sim hazards]`): the minefields and nets (the rebuild adds them
 //! again, but a campaign's set depends on the date and is saved to be sure), the mines set
 //! off, the boats held by nets, the lifeboats and men in the water and the ships that put
-//! theirs out.
+//! theirs out, and the tally of each sunk ship's lifeboats (older saves: rebuilt from the
+//! boats afloat).
 //!
 //! Left out: `config` (the data's sizes and records; the rebuild loads them) and the
 //! mines set off this tick (`blasts`: the damage model used them in the same tick).
@@ -9,7 +10,9 @@
 use opensh_save::persist::join;
 use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
 
-use super::{Field, FieldKind, FieldOwner, FieldPoint, HazardState, Survivor, SurvivorKind};
+use super::{
+    Field, FieldKind, FieldOwner, FieldPoint, HazardState, Survivor, SurvivorKind, SurvivorTally,
+};
 
 persist_enum!(FieldKind { Mines, Net });
 persist_enum!(FieldOwner {
@@ -35,6 +38,12 @@ persist_struct!(Field {
     from,
     until
 });
+persist_struct!(SurvivorTally {
+    ship,
+    launched,
+    rescued,
+    gone
+});
 persist_struct!(Survivor {
     kind,
     ship,
@@ -53,6 +62,7 @@ impl Persist for HazardState {
         self.net_contacts.save(s, &join(key, "net_contacts"));
         self.survivors.save(s, &join(key, "survivors"));
         self.launched.save(s, &join(key, "launched"));
+        self.tally.save(s, &join(key, "tally"));
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
@@ -61,6 +71,13 @@ impl Persist for HazardState {
         self.net_contacts.load(s, &join(key, "net_contacts"))?;
         self.survivors.load(s, &join(key, "survivors"))?;
         self.launched.load(s, &join(key, "launched"))?;
+        let tally = join(key, "tally");
+        if s.get(&join(&tally, "n")).is_some() {
+            self.tally.load(s, &tally)?;
+        } else {
+            // Saved before the tally was kept: count the boats still afloat.
+            self.tally = super::survivors::tally_from(&self.survivors);
+        }
         Ok(())
     }
 }

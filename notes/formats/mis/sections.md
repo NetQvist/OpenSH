@@ -38,6 +38,14 @@ a unit of the group; matches unit 1 of the group in 1837/1842 groups, and exists
 in 1842/1842), `Category` (0/1/2 = 1395/238/209 over the 1842 groups; `RndGroup` uses -1/0/1), `RandStartRadius` (float 0..20), `DeleteOnLastWaypoint` (bool),
 `EvolveFromEntryDate` (bool).
 
+Group key surveys (OpenSH's parser over every `.mis` of `assets/{stock,oae,gwx}`, campaign
+layers included, 2026-12-15): a group's `EvolveFromEntryDate` equals each of its units' own
+in every group of the three sets (false/true groups: stock 434/34, OAE 137/12, GWX
+3152/425). `Category` 1 groups hold the aircraft: of their aircraft, stock 20 of 30 have
+no waypoints of their own (the command unit has them), OAE 2 of 4, GWX 149 of 204; GWX puts
+3 aircraft in `Category` 0 groups. Reading (Likely): 0 sea, 1 air, 2 land; an air group
+flies as one formation behind its command unit.
+
 `[Group N.Unit M]` and `[Unit N]` share the same keys, in this order:
 
 | Key | Type / range | Meaning / evidence |
@@ -49,11 +57,11 @@ in 1842/1842), `Category` (0/1/2 = 1395/238/209 over the 1842 groups; `RndGroup`
 | `Side` | 0 / 1 / 2 | allegiance. 0 neutral, 1 Allied, 2 Axis, from the manual (green / red / blue colouring) and the stock data: over stock non-layer files, all 450 `Side=1` units are British/American/Canadian/Free French and all 127 `Side=2` units German/Italian; the 89 `Side=0` units are British/German/American mixes (neutral or unaligned). |
 | `Commander` | 0 / 1 | 1 = player-controlled. Only ever set on submarine units (Type 200/203): 720 units, all in playable missions; never in layer files. |
 | `CargoExt` `CargoInt` | -1..32 / -1..2 | `CargoExt`: 0-based index into `data/Sea/CargoDef.cfg`, the deck cargo (`notes/content/units/deck-cargo.md`); `CargoInt`: the holds' cargo kind (`notes/content/rules/overview.md`); -1 = none. Likely. |
-| `CfgDate` | `YYYYMMDD` | class/refit date: selects which dated version of the class applies (manual: version varies by date). Equals the roster `AppearanceDate` in only 29 % of units, so it is a chosen version date, not always the first one. One file has a typo (7 digits). |
+| `CfgDate` | `YYYYMMDD` | class/refit date: selects which dated version of the class applies (manual: version varies by date). Equals the roster `AppearanceDate` in only 29 % of units, so it is a chosen version date, not always the first one. One file has a typo (7 digits). Against the mission's own date (units of playable and layer files, 2026-12-15): mostly earlier (stock 666 earlier; OAE 190 earlier, 8 later; GWX 4805 earlier, 226 the same day; 2 GWX values not a date). |
 | `DeleteOnLastWaypoint` | bool | remove unit when it finishes its path |
 | `DockedShip` | bool | present in most units (absent in some groups); `true` for 10 420 units, mostly harbour objects. Meaning Likely: unit is moored/docked. Docked units by set (all `.mis`, 2026-12-14): stock 432 (422 with exactly one waypoint, 10 with five; 402 first waypoints at speed 0, 20 at 5 kn), OAE 9468 (1238 with waypoints, 1220 of them one, 1142 first waypoints at speed 0; 38 units with a `Speed` > 0), GWX 10 940 (1306 with one waypoint, 1300 at speed 0); the first waypoint lies a median 360–465 m off (a heading mark, Likely). OpenSH: `MisUnit::docked` (`simulation/ai.md`, "Docked ships"). |
 | `GameEntryDate`, `GameEntryTime`, `GameExitDate`, `GameExitTime` | date, `HHMM` | active window of the unit (manual: entry/exit dates). Dates 1936..1947; defaults `19451231` / `0` and `19380101`. |
-| `EvolveFromEntryDate` | bool | Likely: whether `CfgDate` follows the entry date over time (class "evolves") |
+| `EvolveFromEntryDate` | bool | Likely: whether `CfgDate` follows the entry date over time (class "evolves"). Over every `.mis` (2026-12-15) mostly false; see the group survey above. |
 | `Long`, `Lat`, `Height` | float | start position (see coordinates) |
 | `Heading` | float 0..360 | degrees |
 | `Speed` | float 0..370 | likely knots (merchants 8..10, destroyers ~15..20, aircraft 300+) |

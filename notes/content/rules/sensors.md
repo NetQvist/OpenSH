@@ -64,6 +64,17 @@ vision matters more). The two mods change the matching `Sim.cfg` values too (see
 OAE additionally ships an extra global tuning file (night light, moon, thermal layers, depth
 charge disturbance); see `misc.md`.
 
+**No direction-finding sets** (read 2026-12-15, text search of every `.sns`, `.cfg` and
+`.txt` and the sensor libraries in all three sets): every unit sensor file has the slot
+`;RadioDF` `[Sensor 5]` (node `D01`), and in every one `LinkName=NULL` (stock 36 files, OAE
+64, GWX 79); the sensor libraries' `SensorType`s are 0-4 (no type for a direction finder,
+`../../formats/controllers/dat-weapons-sensors.md`). So the `Radio DF` factors above have no
+set to act on: no unit of any set carries a direction finder. The stock readme
+(`readme EMEA EN.txt` at the root of the stock and OAE sets, §5.6 "Radio Communications")
+places the Allies' long-range direction finding in the dynamic campaign: radio messages
+sent on patrol make the AI send air patrols to the suspected area of the message source
+(the air sessions, `sim.md` "AirStrike.cfg").
+
 ## Periscope detection (what the data says)
 Searched 2026-12-12 in all three sets: every `.cfg`, `.sim`, `.sns`, `.eqp`, `.zon`, `.val`,
 text and menu file for periscope, mast, feather and visibility keys, and the visual sets of

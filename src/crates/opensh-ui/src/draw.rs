@@ -282,6 +282,9 @@ pub const TEXT_BOTTOM: u32 = 0x8;
 pub const TEXT_TICKER: u32 = 0x20;
 /// Ticker speed in canvas pixels per second (ours; the observed ticker moves slowly).
 pub const TICKER_SPEED: f32 = 60.0;
+/// Speed of an animated scroll's text (`1043`, the credits page's `Scroll`) in canvas
+/// pixels per second (ours: the data gives none and the scroll was not observed moving).
+pub const ANIM_SCROLL_SPEED: f32 = 24.0;
 /// The largest one-colour swatch texture (texels a side): every interface texture this
 /// small in the three data sets is a plain panel colour (`bkgr`, `bb00`, `bgr00`, GWX
 /// `bg-d`), drawn over the whole item (`draw_bitmap`).
@@ -381,6 +384,10 @@ pub struct TextStyle {
     pub shift_x: f32,
     /// Paragraphs from this index on use the second colour (a log's newest message).
     pub highlight: Option<(usize, [u8; 4])>,
+    /// Tab stops every this many font pixels: a run of TABs moves the pen to the next one
+    /// (the help page's key column, [`crate::state::UiState::set_text_tab`]); `None`: a TAB
+    /// is a code like any other.
+    pub tab: Option<f32>,
 }
 
 impl TextStyle {
@@ -394,6 +401,7 @@ impl TextStyle {
             first_line: 0,
             shift_x: 0.0,
             highlight: None,
+            tab: None,
         }
     }
 }
@@ -443,23 +451,76 @@ pub fn layout_text(
         {
             break;
         }
-        let width = font.line_width(codes) * scale;
-        let mut pen = rect.x + (rect.w - width) * ha + style.shift_x;
-        for &c in codes {
+        let (glyphs, width) = place_line(font, codes, style.tab);
+        let x0 = rect.x + (rect.w - width * scale) * ha + style.shift_x;
+        for (at, c, colour) in glyphs {
             if let Some(g) = font.glyph(c) {
                 out.push(DrawCmd::Image {
                     texture: font.texture,
                     src: Rect::new(g.x, g.y, g.w, g.h),
-                    dst: Rect::new(pen, y, g.w * scale, g.h * scale),
-                    tint,
+                    dst: Rect::new(x0 + at * scale, y, g.w * scale, g.h * scale),
+                    tint: colour.unwrap_or(tint),
                     clip: style.clip,
                 });
             }
-            pen += font.advance(c) * scale;
         }
         y += lh;
     }
     lines.len()
+}
+
+/// A colour tag at the start of `codes` (the help files' `` `C0xRRGGBBAA` ``, colours as the
+/// layout's `Color`; `` `C0x0` `` back to the item's colour, `None`): the colour and the
+/// tag's length in codes.
+fn colour_tag(codes: &[u8]) -> Option<(Option<[u8; 4]>, usize)> {
+    let rest = codes.strip_prefix(b"`")?;
+    let end = rest.iter().position(|&c| c == b'`')?;
+    let tag = &rest[..end];
+    let hex = tag
+        .strip_prefix(b"C0x")
+        .or_else(|| tag.strip_prefix(b"C0X"))?;
+    let v = u32::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?;
+    Some(((v != 0).then(|| v.to_be_bytes()), end + 2))
+}
+
+/// A glyph of a line: its pen position (font pixels from the line's start), code and colour
+/// (`None`: the text's own).
+type PlacedGlyph = (f32, u8, Option<[u8; 4]>);
+
+/// The glyphs of one line with their pen positions (font pixels from the line's start) and
+/// colours (`None`: the text's own), and the line's width. Colour tags ([`colour_tag`])
+/// draw nothing; a backtick that starts no tag is dropped (GWX's German help file misses
+/// one; ours). With `tab`, a run of TABs moves the pen to the next multiple of it (OAE's
+/// lines put up to four TABs before the same column, Likely: one stop per run).
+fn place_line(font: &BitmapFont, codes: &[u8], tab: Option<f32>) -> (Vec<PlacedGlyph>, f32) {
+    let mut out = Vec::with_capacity(codes.len());
+    let (mut pen, mut colour, mut i) = (0.0f32, None, 0);
+    while i < codes.len() {
+        let c = codes[i];
+        if c == b'`' {
+            match colour_tag(&codes[i..]) {
+                Some((tint, len)) => {
+                    colour = tint;
+                    i += len;
+                }
+                None => i += 1,
+            }
+            continue;
+        }
+        if c == b'\t'
+            && let Some(t) = tab.filter(|t| *t > 0.0)
+        {
+            while codes.get(i) == Some(&b'\t') {
+                i += 1;
+            }
+            pen = ((pen / t).floor() + 1.0) * t;
+            continue;
+        }
+        out.push((pen, c, colour));
+        pen += font.advance(c);
+        i += 1;
+    }
+    (out, pen)
 }
 
 /// A progress bar (`1039`) at `fraction`: `RGB=<fill>, <background>` (colours as
@@ -1076,12 +1137,30 @@ impl Ui {
                     // The strip: the page's width, the line's own height.
                     style.clip = Some(Rect::new(at.content.x, at.rect.y, at.content.w, at.rect.h));
                     style.flags &= !3;
+                } else if kind == ItemKind::AnimScroll {
+                    // Rolls up from below the box through its top, then again (ours).
+                    let lines = self
+                        .fonts
+                        .load(&self.vfs, &self.tree.layout, &mut self.textures, f)
+                        .map_or(0.0, |font| {
+                            wrap_lines(font, &text, rect.w / scale.max(1e-3), true).len() as f32
+                                * font.line_height
+                        });
+                    let period = (rect.h / scale.max(1e-3) + lines) / ANIM_SCROLL_SPEED;
+                    let t = state.ticker_time().rem_euclid(period.max(1e-3));
+                    let top = rect.bottom() - t * ANIM_SCROLL_SPEED * scale;
+                    style.flags |= TEXT_WRAP;
+                    style.clip = Some(rect);
+                    let rolled = Rect::new(rect.x, top, rect.w, lines * scale);
+                    self.draw_text(f, &text, rolled, &style, out);
+                    return;
                 } else if flags & TEXT_WRAP != 0 || kind == ItemKind::ScrollText {
                     style.flags |= TEXT_WRAP;
                     style.clip = Some(rect);
                     style.first_line = state.scroll(id);
                 }
                 style.highlight = state.text_highlight(id);
+                style.tab = state.text_tab(id);
                 self.draw_text(f, &text, rect, &style, out);
             }
         }

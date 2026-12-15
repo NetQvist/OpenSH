@@ -439,11 +439,14 @@ impl WorldRun {
         }
     }
 
-    /// The player sent a radio message (a status, weather or grid request on the surface):
-    /// the enemy's air strike probability rises (*data*: `AirStrike.cfg` `Enemy Air Strike
-    /// Probability Increase on Radio Messages Sent`).
-    pub fn radio_sent(&mut self) {
-        self.patrols.radio_message_sent(&self.cover, PLAYER_SIDE);
+    /// The player sent a radio message (a status, weather or grid request on the surface)
+    /// from `centre`: the enemy's air strike probability rises (*data*: `AirStrike.cfg`
+    /// `Enemy Air Strike Probability Increase on Radio Messages Sent`) and his direction
+    /// finding sends the aircraft to where it was sent (the stock readme, §5.6;
+    /// `AirPatrols::radio_fix`).
+    pub fn radio_sent(&mut self, centre: GeoPos) {
+        self.patrols
+            .radio_message_sent_at(&self.cover, PLAYER_SIDE, WorldPos::from_geo(centre));
     }
 
     /// A player's contact report of `report` (`None`: nothing in sight to report), sent
@@ -474,7 +477,8 @@ impl WorldRun {
             self.say(t, line);
             return;
         };
-        self.patrols.radio_message_sent(&self.cover, PLAYER_SIDE);
+        self.patrols
+            .radio_message_sent_at(&self.cover, PLAYER_SIDE, WorldPos::from_geo(centre));
         let message = report.player_text(&self.texts);
         self.say(t, message);
         let sent = self.texts.text(world::text_ids::REPORT_SENT);
@@ -731,6 +735,7 @@ impl WorldRun {
                 command_unit_name: p.name.clone(),
                 units: vec![unit],
                 start_radius_km: 0.0,
+                category: 0,
             };
             let (ids, _) = mission::spawn_group(state, vfs, catalog, &group, t.date_code());
             if !ids.is_empty() {

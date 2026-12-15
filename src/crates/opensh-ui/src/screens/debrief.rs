@@ -411,6 +411,7 @@ mod tests {
             own: StringTable::default(),
             textures: TextureStore::default(),
             fonts: FontStore::default(),
+            help: Default::default(),
         }
     }
 

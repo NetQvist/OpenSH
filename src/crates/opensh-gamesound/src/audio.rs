@@ -296,6 +296,8 @@ pub struct MissionSounds {
     pub sinking: usize,
     /// No voice line waits or plays.
     pub speech_idle: bool,
+    /// A voice line plays (a pause stops them and keeps the waiting ones).
+    pub speaking: bool,
     /// An alarm or damage sound was given (they repeat only after a while).
     pub alarm: bool,
     /// The music piece playing.
@@ -498,6 +500,7 @@ impl GameAudio {
             beds: self.ambience.beds.len(),
             sinking: self.loops.sinking.len(),
             speech_idle: self.crew.speaker.is_idle(),
+            speaking: !self.crew.speaker.queue().active().is_empty(),
             alarm: self.cues.last_alarm.is_some() || self.cues.last_damage.is_some(),
             music_track: self
                 .music

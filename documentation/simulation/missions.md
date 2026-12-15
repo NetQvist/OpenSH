@@ -73,9 +73,33 @@ ships, 106 submarines, 498 land), 57 values, 670 of 687 in their class. The miss
 loadout the class lacks (GWX `DBJU87Stuka` / `3x500Kg Bombs` 12, `TBAvenger` /
 `2x100Kg Bombs` 4; OAE `LBJU88` / `5x250Kg Bombs` 5 ...): they carry the fallback.
 
-Not applied yet: `CfgDate` (AI fits follow the mission date; the player's fit year comes
-from the boat list, "The player's boat"), report intervals and random groups (the
-campaign's; see "Keys").
+Not applied yet: report intervals and random groups (the campaign's; see "Keys").
+
+### Fit date
+
+An AI unit is fitted for its `CfgDate` (`MisUnit::fit_date`; `UnitInfo::fit_date`,
+`SimState::fit_date`): its guns and searchlights (`guns::equip_units`), depth charges and
+hedgehogs (`asw::equip_units`), an aircraft's radar and dated torpedo racks
+(`air::equip_units`). A unit with `EvolveFromEntryDate=true` keeps the scenario date (it
+"evolves" with the war); a malformed date (outside 1900–2099, a bad month or day, GWX's
+two 7-digit typos) is none. The player's boat keeps the mission's date (its fit year from
+the boat list, "The player's boat"). The group's `EvolveFromEntryDate` repeats its units'
+own in every group of the three sets, so the units' keys decide. Saved (`fit_date` per
+unit). Campaign traffic is fitted for the campaign date (its layers' `CfgDate` picks the
+class version only, `campaign/living-world.md`). Not per unit: a submarine's torpedo fit
+(the mission's year) and the drawn model, assembled for the mission date.
+
+In the data most AI units carry an earlier date (`real_missions_fit_dates_and_air_groups`,
+every mission): stock 576 of 618 spawned AI units fitted for their `CfgDate` (576 earlier
+than the mission), OAE 163 of 179 (155), GWX 4988 of 5436 (4776).
+
+### Air groups
+
+A group's `Category` (0 sea, 1 air, 2 land; `MisGroup::category`, `mis::AIR_CATEGORY`): the
+aircraft of an air group without waypoints of their own fly their command unit's route,
+each shifted by its start offset from the leader (`fly_unit`), so a flight stays together;
+in a sea or land group such an aircraft searches where it starts. Real data: every such
+wingman flies (stock 20, OAE 2, GWX 175).
 
 ### Deck cargo
 
@@ -88,6 +112,9 @@ packs the C3 freighter's bow and stern and the `LLS` freighter's stern). The mis
 not the seed: the same mission puts the same cargo on the same ships. The loading steps set
 `UnitInfo::deck_cargo` (`finish_scenario`, groups streamed in with `spawn_group`, units a
 save adds); saves keep `CargoExt` (`cargo_ext`), and the cargo is chosen again on restore.
+`spawn_group` takes the table from its catalogue (`UnitCatalog::cargo_def`, read once); a
+campaign patrol reads it at its start, so ships streamed in read nothing on the ticking
+thread (`game/threads.md`).
 The snapshot carries it (`UnitView::deck_cargo`).
 
 The model is assembled with the cargo (`UnitOptions::deck_cargo`, `opensh_assets::cargo`):
@@ -114,8 +141,8 @@ carries any).
 
 `mis::UNAPPLIED` lists every key and section the loader knows but leaves to other readers or
 does not apply, with the reason: the briefing (the front end's mission list), the editor's
-view, group `Category` / `DeleteOnLastWaypoint` (units carry their own) /
-`EvolveFromEntryDate`, unit `CfgDate`, `EvolveFromEntryDate`, the report keys
+view, group `DeleteOnLastWaypoint` / `EvolveFromEntryDate` (units carry their own), the
+report keys
 (`ReportPosMin`, `ReportPosProbability`, `SecondsUntilReport`: the campaign's contact
 reports, `documentation/campaign/living-world.md`; among playable missions only one GWX
 multiplayer unit has one), `NextWP` (always 0), random groups (the campaign's spawner with

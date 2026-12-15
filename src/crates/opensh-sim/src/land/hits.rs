@@ -10,6 +10,10 @@
 //!   effect units as the hit points) × the multiplier × the share that gets through the
 //!   armour (`Zones.cfg` `[Global Params]`, the rule of the boat's hull:
 //!   [`Penetration::share`] of the round's `AP`). Past the hit points the site is destroyed.
+//! - **A near miss** ([`near_miss`]): a round bursting on the ground beside a site, beyond
+//!   its footprint and full-damage radius but within the round's `MaxRadius` of the
+//!   footprint, does its effect × [`near_miss_share`] (linear from `MinRadius` to
+//!   `MaxRadius`, *data* radii, *our* taper) through the same armour rule.
 
 use glam::DVec3;
 use opensh_core::angle::horizontal;
@@ -135,10 +139,10 @@ pub fn shell_on_site(
     events: &mut Vec<SimEvent>,
 ) {
     let tick = state.tick;
-    let Some(site) = state.land.sites.get_mut(si).filter(|s| s.in_action()) else {
+    let Some(site) = state.land.sites.get(si).filter(|s| s.in_action()) else {
         return;
     };
-    site.damage += site.strength.damage(effect, damage.penetration);
+    let amount = site.strength.damage(effect, damage.penetration);
     events.push(SimEvent {
         tick,
         kind: SimEventKind::LandSiteHit {
@@ -147,6 +151,58 @@ pub fn shell_on_site(
             position: point,
         },
     });
+    wear(state, si, amount, events);
+}
+
+/// Share of a round's effect a site `gap` metres beyond its footprint takes: all within
+/// the record's `MinRadius`, falling linearly to nothing at its `MaxRadius`.
+pub fn near_miss_share(damage: &AmmoDamage, gap: f64) -> f64 {
+    let (r0, r1) = (damage.min_radius.max(0.0), damage.max_radius);
+    if gap <= r0 {
+        1.0
+    } else if r1 > r0 {
+        ((r1 - gap) / (r1 - r0)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// A round of `effect` with record `damage` bursts on the ground at `point` without
+/// striking a site: every site in action whose footprint lies within the round's
+/// `MaxRadius` takes its share ([`near_miss_share`]) through its armour, and past its hit
+/// points is destroyed (`LandSiteDestroyed`). No `LandSiteHit`: the round struck nothing.
+pub fn near_miss(
+    state: &mut SimState,
+    point: DVec3,
+    effect: f64,
+    damage: &AmmoDamage,
+    events: &mut Vec<SimEvent>,
+) {
+    let near: Vec<(usize, f64)> = state
+        .land
+        .sites
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.in_action())
+        .filter_map(|(i, s)| {
+            let gap = (horizontal(s.position - point) - footprint(s)).max(0.0);
+            let share = near_miss_share(damage, gap);
+            (share > 0.0).then(|| (i, s.strength.damage(effect * share, damage.penetration)))
+        })
+        .collect();
+    for (si, amount) in near {
+        wear(state, si, amount, events);
+    }
+}
+
+/// Adds `amount` of damage to site `si`; past its hit points it is destroyed
+/// (`LandSiteDestroyed`; guns and light out).
+fn wear(state: &mut SimState, si: usize, amount: f64, events: &mut Vec<SimEvent>) {
+    let tick = state.tick;
+    let Some(site) = state.land.sites.get_mut(si).filter(|s| s.in_action()) else {
+        return;
+    };
+    site.damage += amount;
     if site.damage >= site.strength.hit_points {
         site.destroyed = true;
         site.target = None;
@@ -210,6 +266,70 @@ mod tests {
             site_at(&state, at, 0.0),
             None,
             "a destroyed site is no target"
+        );
+    }
+
+    #[test]
+    fn near_misses_wear_a_site_by_the_rounds_radii() {
+        let record = AmmoDamage {
+            min_radius: 2.0,
+            max_radius: 12.0,
+            penetration: 40.0,
+            ..AmmoDamage::SMALL
+        };
+        assert_eq!(near_miss_share(&record, 1.0), 1.0);
+        assert!((near_miss_share(&record, 7.0) - 0.5).abs() < 1e-12);
+        assert_eq!(near_miss_share(&record, 12.0), 0.0);
+        let mut state = SimState::default();
+        state.land.sites.push(LandSite {
+            active: true,
+            size: [12.0, 14.0],
+            strength: SiteStrength {
+                hit_points: 50.0,
+                ..SiteStrength::default()
+            },
+            ..LandSite::default()
+        });
+        let mut events = Vec::new();
+        // 14 m from the centre: 7 m beyond the 7 m footprint, half the effect.
+        near_miss(
+            &mut state,
+            DVec3::new(14.0, 0.0, 0.0),
+            40.0,
+            &record,
+            &mut events,
+        );
+        assert!((state.land.sites[0].damage - 20.0).abs() < 1e-9);
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e.kind, SimEventKind::LandSiteHit { .. })),
+            "a near miss strikes nothing"
+        );
+        // Out of reach: nothing.
+        near_miss(
+            &mut state,
+            DVec3::new(40.0, 0.0, 0.0),
+            40.0,
+            &record,
+            &mut events,
+        );
+        assert!((state.land.sites[0].damage - 20.0).abs() < 1e-9);
+        // Close bursts wear it down to destruction.
+        for _ in 0..2 {
+            near_miss(
+                &mut state,
+                DVec3::new(8.0, 0.0, 0.0),
+                40.0,
+                &record,
+                &mut events,
+            );
+        }
+        assert!(state.land.sites[0].destroyed);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e.kind, SimEventKind::LandSiteDestroyed { site: 0, .. }))
         );
     }
 }

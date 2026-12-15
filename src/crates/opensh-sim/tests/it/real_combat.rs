@@ -497,3 +497,176 @@ fn real_combat_slice_man_the_deck_gun() {
         );
     }
 }
+
+/// The aircraft's own torpedoes: the `T` pylons of their loadouts (GWX's torpedo bombers;
+/// stock and OAE carry none), resolved to a data torpedo (the `AirTorpedo` record or a
+/// library rack's shell), dated racks chosen by the fit date; then each torpedo bomber of
+/// the data against a stopped merchant: it drops, the torpedo runs, and most runs strike.
+#[test]
+#[ignore]
+fn real_combat_aircraft_torpedoes() {
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        let planes = aircraft(&vfs, &catalog);
+        let guns = GunLibrary::load(&vfs);
+        let lib = AirLibrary::load(&vfs, &guns);
+        let bombers: Vec<_> = planes
+            .iter()
+            .filter(|(_, p)| p.loadouts.iter().any(|l| !l.torpedoes.is_empty()))
+            .collect();
+        println!(
+            "{label}: {} aircraft torpedoes {:?}; {} torpedo bombers {:?}",
+            lib.torpedoes.len(),
+            lib.torpedoes,
+            bombers.len(),
+            bombers.iter().map(|(n, _)| n).collect::<Vec<_>>()
+        );
+        if label != "gwx" {
+            assert!(bombers.is_empty(), "{label}: no torpedo pylons in this set");
+            continue;
+        }
+        assert!(bombers.len() >= 4, "{label}: the torpedo bombers");
+        for (name, p) in &bombers {
+            for l in p.loadouts.iter().filter(|l| !l.torpedoes.is_empty()) {
+                for t in &l.torpedoes {
+                    let store = lib.torpedo_store(t, &l.name);
+                    let torpedo = store.torpedo.expect("a torpedo store");
+                    assert!(
+                        lib.torpedoes.contains_key(
+                            &opensh_sim::air::data::clean_link(t).to_ascii_lowercase()
+                        ),
+                        "{label} {name}: {t} not in the data"
+                    );
+                    assert!(torpedo.damage.max_effect > 0.0 && torpedo.range > 1000.0);
+                }
+            }
+        }
+        let (mut dropped, mut hits, mut runs, mut homing) = (0, 0, 0, 0);
+        for (name, p) in &bombers {
+            // The mission's loadout: the class's torpedo loadout.
+            let torpedo_loadout = p
+                .loadouts
+                .iter()
+                .find(|l| !l.torpedoes.is_empty())
+                .map(|l| l.name.clone())
+                .filter(|n| !n.is_empty());
+            for seed in 0..3 {
+                let mut state = SimState::new(seed);
+                let m = state.add_class(catalog.load(&vfs, SLICE_MERCHANT_CLASS).unwrap());
+                let ship = state.spawn(
+                    "ship",
+                    UnitKind::Ship,
+                    Side::Axis,
+                    m,
+                    false,
+                    Body::default(),
+                );
+                let c = state.add_class(catalog.load(&vfs, name).unwrap());
+                let plane = state.spawn(
+                    "plane",
+                    UnitKind::Aircraft,
+                    Side::Allies,
+                    c,
+                    false,
+                    Body {
+                        position: DVec3::new(6000.0, 300.0, 0.0),
+                        heading: 270f64.to_radians(),
+                        speed: 60.0,
+                        ..Body::default()
+                    },
+                );
+                state.units[plane.index()].loadout = torpedo_loadout.clone();
+                air::equip(&vfs, &mut state, 19430601);
+                let fitted: Vec<_> = state
+                    .air
+                    .stores(plane)
+                    .iter()
+                    .filter_map(|s| s.torpedo)
+                    .collect();
+                assert!(!fitted.is_empty(), "{label} {name}: no torpedo fitted");
+                // A homing torpedo is kept for boats: none falls on the merchant.
+                let straight = fitted.iter().any(|t| !t.homing);
+                let mut s = Scenario {
+                    state,
+                    boat: ship,
+                    other: plane,
+                    events: Vec::new(),
+                };
+                s.run_until(600.0, |_| false);
+                if !straight {
+                    homing += 1;
+                    assert_eq!(
+                        s.count(|k| matches!(
+                            k,
+                            SimEventKind::AirTorpedoDropped { .. }
+                                | SimEventKind::HomingTorpedoDropped { .. }
+                        )),
+                        0,
+                        "{label} {name}: a homing torpedo dropped on a ship"
+                    );
+                    continue;
+                }
+                runs += 1;
+                dropped += usize::from(
+                    s.count(|k| matches!(k, SimEventKind::AirTorpedoDropped { .. })) > 0,
+                );
+                hits += usize::from(
+                    s.count(|k| matches!(k, SimEventKind::AirTorpedoHit { target, .. } if *target == ship))
+                        > 0,
+                );
+            }
+        }
+        println!(
+            "  {label}: {runs} attacks on a stopped merchant: {dropped} drops, {hits} hits; \
+             {homing} homing fits kept aboard"
+        );
+        assert!(runs > 0, "{label}: a straight-running torpedo fit");
+        assert_eq!(dropped, runs, "{label}: every torpedo bomber drops");
+        assert!(hits * 2 > runs, "{label}: most runs strike ({hits}/{runs})");
+    }
+}
+
+/// GWX's dated torpedo rack: a torpedo bomber's `T` pylons change rack on the date in its
+/// equipment file, the fit date choosing (`documentation/simulation/aircraft.md`).
+#[test]
+#[ignore]
+fn real_combat_aircraft_torpedo_racks_follow_the_fit_date() {
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        let mut dated = 0;
+        for e in catalog
+            .entries()
+            .iter()
+            .filter(|e| e.kind == UnitKind::Aircraft)
+        {
+            let Ok(c) = catalog.load(&vfs, &e.class_name) else {
+                continue;
+            };
+            let Some(eqp) = c
+                .model
+                .strip_suffix(".dat")
+                .and_then(|s| vfs.read(&format!("{s}.eqp")).ok())
+            else {
+                continue;
+            };
+            let ClassParams::Aircraft(p) = &c.params else {
+                continue;
+            };
+            for l in &p.loadouts {
+                let early = air::data::torpedo_links(&eqp, &l.name, Some(19400101));
+                let late = air::data::torpedo_links(&eqp, &l.name, Some(19450101));
+                if early != late {
+                    dated += 1;
+                    println!("  {label} {}: {early:?} -> {late:?}", e.class_name);
+                    assert_eq!(early.len(), late.len());
+                }
+            }
+        }
+        println!("{label}: {dated} loadouts with dated torpedo racks");
+        if label == "gwx" {
+            assert!(dated > 0, "{label}: a dated rack");
+        } else {
+            assert_eq!(dated, 0);
+        }
+    }
+}

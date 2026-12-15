@@ -320,6 +320,49 @@ fn real_campaign_air_biscay_1943() {
             loud >= launches.len(),
             "{label}: radio messages raise the sessions"
         );
+        // Direction finding (the stock readme, 5.6): a message sent at 46N 8W, the boat
+        // 60 km north afterwards; the enemy's sessions search where it was sent for the
+        // file's radio increase over its attenuation (stock 30 / 10 and GWX 25 / 10: three
+        // sessions, OAE 20 / 10: two), then at the boat. A sure chance shows every session.
+        let mut sure = cover.clone();
+        sure.settings.default_percent = 5000.0;
+        let boat = WorldPos::from_geo(GeoPos::new(-8.0, 46.54, 0.0));
+        let mut p = AirPatrols::new(1);
+        let start = CampaignTime::parse("1943-06-01T10:00").unwrap();
+        p.update(&sure, start, boat, 2);
+        p.radio_message_sent_at(&sure, 2, target);
+        let sessions = p.radio_fix_sessions;
+        let want = if label == "oae" { 2 } else { 3 };
+        assert_eq!(sessions, want, "{label}: sessions the fix stands");
+        let every = sure.settings.session_seconds / 60.0;
+        let mut df = Vec::new();
+        for q in 1..=(sessions + 4) {
+            df.extend(p.update(&sure, start.plus_minutes(every * f64::from(q)), boat, 2));
+        }
+        df.extend(p.update(
+            &sure,
+            start.plus_minutes(every * f64::from(sessions + 8)),
+            boat,
+            2,
+        ));
+        let first = df.iter().map(|l| l.key.0).min().expect("launches");
+        let at_fix = |l: &opensh_campaign::AirLaunch| {
+            l.search_at.horizontal_distance(target) <= opensh_campaign::air::DETECTION_RADIUS + 1.0
+        };
+        for l in &df {
+            assert_eq!(
+                at_fix(l),
+                l.key.0 - first < i64::from(sessions),
+                "{label}: session {} of {}",
+                l.key.0 - first,
+                l.class
+            );
+        }
+        println!(
+            "{label}: radio fix stands {sessions} sessions; {} launches, {} at the fix",
+            df.len(),
+            df.iter().filter(|l| at_fix(l)).count()
+        );
         let mods_air = (0..24)
             .flat_map(|h| {
                 campaign.spawns_in(

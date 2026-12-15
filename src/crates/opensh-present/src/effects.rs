@@ -18,6 +18,8 @@
 //! - Smoke: funnel smoke from every ship under way (density from its speed). Fires on
 //!   damaged ships are the renderer's sinking ships (`crate::sinking`, from the
 //!   simulation's fires); gunfire and aircraft are `crate::combat`.
+//! - Land sites under fire ([`site_fires`]): a damaged site smoulders, a destroyed one
+//!   burns for [`SITE_BURN`] and its column drifts off; its destruction bursts.
 //!
 //! Everything is a function of simulation time (`time`), so a headless frame is
 //! deterministic and a window frame shows the interpolated moment.
@@ -145,6 +147,17 @@ pub const OIL_FIRES: usize = 3;
 /// against the 280 kg warhead).
 pub const BOMB_STRENGTH: f32 = 0.25;
 
+/// Seconds a destroyed land site burns (*our choice*; the data gives land units no fire):
+/// then its column drifts off ([`FIRE_SMOKE_LIFE`]).
+pub const SITE_BURN: f64 = 600.0;
+/// Size of a destroyed site's fire (m; *our choice*: a bunker's or a battery's width).
+pub const SITE_FIRE_SIZE: f32 = 6.0;
+/// A damaged site smoulders this big at the end of its strength (m; scaled by the
+/// damage; *our choice*).
+pub const SITE_SMOKE_SIZE: f32 = 3.0;
+/// Height above a site's ground at which its fire burns (m; *our choice*: on its roof).
+pub const SITE_FIRE_HEIGHT: f64 = 2.0;
+
 /// A boat's deck above the sea level when surfaced, as a share of its beam (m per m; *our
 /// choice*: about 1.9 m for a 6.2 m beam, the models carry no deck node).
 pub const FREEBOARD_PER_BEAM: f64 = 0.3;
@@ -242,6 +255,60 @@ pub struct EffectsTracker {
     /// The depth charges' effects from the data ([`EffectsTracker::set_charge_effects`];
     /// `None`: OpenSH's own blast, dome and column).
     charges: Option<opensh_app::data_effects::ChargeEffects>,
+    /// Land sites hit, by site index: their smoke and fire ([`site_fires`]).
+    sites: std::collections::BTreeMap<u32, SiteDamage>,
+}
+
+/// What a land site under fire shows ([`site_fires`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SiteDamage {
+    /// Where it stands (mission frame; `y` its ground).
+    pub position: DVec3,
+    /// Health 0..1.
+    pub health: f64,
+    /// When it was destroyed (simulation seconds), if it is.
+    pub destroyed_at: Option<f64>,
+}
+
+/// The smoke of a land site under fire (`to_render` places a mission-frame point): a
+/// damaged site smoulders (a small [`SmokeKind::Fire`] as thick as it is damaged), a
+/// destroyed one burns ([`SITE_FIRE_SIZE`]) for [`SITE_BURN`], then its column drifts off;
+/// `None` once that is over or for an unhurt site. *Our choice*: the data gives land units
+/// no fire or damage look (no wreck model, no zones' fires).
+pub fn site_fires(
+    site: u32,
+    d: &SiteDamage,
+    now: f64,
+    to_render: impl Fn(DVec3) -> Vec3,
+) -> Option<SmokeEmitter> {
+    let position = to_render(d.position + DVec3::Y * SITE_FIRE_HEIGHT);
+    let seed = site.wrapping_mul(0x5173_1E5D) ^ 0x7369_7465;
+    match d.destroyed_at {
+        Some(at) => {
+            let out_for = (now - at - SITE_BURN).max(0.0) as f32;
+            (out_for <= FIRE_SMOKE_LIFE).then_some(SmokeEmitter {
+                position,
+                velocity: Vec3::ZERO,
+                size: SITE_FIRE_SIZE,
+                density: 1.0,
+                kind: SmokeKind::Fire,
+                seed,
+                out_for,
+            })
+        }
+        None => {
+            let hurt = (1.0 - d.health).clamp(0.0, 1.0) as f32;
+            (hurt > 0.0).then_some(SmokeEmitter {
+                position,
+                velocity: Vec3::ZERO,
+                size: SITE_SMOKE_SIZE * hurt.sqrt().max(0.3),
+                density: hurt,
+                kind: SmokeKind::Fire,
+                seed,
+                out_for: 0.0,
+            })
+        }
+    }
 }
 
 /// A boat's exposed part, smoothed in time: a trough passing over a boat at periscope
@@ -858,6 +925,22 @@ impl EffectsTracker {
     /// every [`TRAIL_INTERVAL`]); forgets units that are gone and old samples.
     pub fn observe(&mut self, snap: &Snapshot) {
         let now = snap.tick.seconds();
+        // Land sites under fire: kept while hurt (a site the snapshot no longer lists,
+        // streamed out with its group, is dropped).
+        self.sites
+            .retain(|k, _| snap.land.iter().any(|s| s.site == *k));
+        for s in snap.land.iter().filter(|s| s.destroyed || s.health < 1.0) {
+            let e = self.sites.entry(s.site).or_insert(SiteDamage {
+                position: s.position,
+                health: s.health,
+                destroyed_at: None,
+            });
+            e.position = s.position;
+            e.health = s.health;
+            if s.destroyed && e.destroyed_at.is_none() {
+                e.destroyed_at = Some(now);
+            }
+        }
         // Burning oil: remembered until its column has drifted off ([`oil_out_for`]).
         for u in &snap.units {
             for (k, o) in u.burning_oil.iter().enumerate() {
@@ -1098,6 +1181,12 @@ impl EffectsTracker {
                         t,
                         BOMB_STRENGTH,
                     );
+                }
+                // A land site destroyed: its magazine or structure goes up (*our choice*:
+                // a bomb's explosion, the data has no land unit's).
+                SimEventKind::LandSiteDestroyed { position, .. } => {
+                    let up = position + DVec3::Y * SITE_FIRE_HEIGHT;
+                    self.burst(PointEffectKind::Explosion, up, false, t, BOMB_STRENGTH);
                 }
                 SimEventKind::DepthChargeLaunched { position, .. } => {
                     match self.charges {
@@ -1500,6 +1589,10 @@ impl EffectsTracker {
                 },
                 out.trails.len() - 1,
             ));
+        }
+        // Land sites under fire: smouldering or burning.
+        for (k, d) in &self.sites {
+            out.smoke.extend(site_fires(*k, d, input.time, rel));
         }
         // Burning oil on the sea: fires at the surface over the patch, and the columns
         // of patches the simulation has put out, still drifting off.
@@ -2566,5 +2659,44 @@ mod tests {
         u.alive = false;
         let b = build(&EffectsTracker::default(), std::slice::from_ref(&u), 0.0);
         assert!(b.smoke.is_empty());
+    }
+
+    #[test]
+    fn land_sites_under_fire_smoulder_then_burn() {
+        let site = |health: f64, destroyed: bool| opensh_sim::land::LandSiteView {
+            site: 3,
+            position: DVec3::new(10.0, 20.0, 30.0),
+            health,
+            destroyed,
+            ..Default::default()
+        };
+        let mut t = EffectsTracker::default();
+        let mut s = snap(0, Vec::new());
+        s.land = vec![site(1.0, false)];
+        t.observe(&s);
+        assert!(
+            build(&t, &[], 0.0).smoke.is_empty(),
+            "an unhurt site: nothing"
+        );
+        s.land = vec![site(0.5, false)];
+        t.observe(&s);
+        let b = build(&t, &[], 1.0);
+        assert_eq!(b.smoke.len(), 1, "a damaged site smoulders");
+        assert!((b.smoke[0].density - 0.5).abs() < 1e-6);
+        assert_eq!(b.smoke[0].position, Vec3::new(10.0, 22.0, 30.0));
+        let mut s = snap(20, Vec::new());
+        s.land = vec![site(0.0, true)];
+        t.observe(&s);
+        let b = build(&t, &[], 30.0);
+        assert_eq!(b.smoke[0].size, SITE_FIRE_SIZE, "a destroyed site burns");
+        assert_eq!(b.smoke[0].out_for, 0.0);
+        let late = 20.0 + SITE_BURN + FIRE_SMOKE_LIFE as f64 + 1.0;
+        assert!(
+            build(&t, &[], late).smoke.is_empty(),
+            "burnt out and drifted off"
+        );
+        // A site no longer listed is forgotten.
+        t.observe(&snap(30, Vec::new()));
+        assert!(build(&t, &[], 31.0).smoke.is_empty());
     }
 }

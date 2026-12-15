@@ -97,9 +97,10 @@ impl MarkTracker {
                 SimEventKind::TorpedoHit {
                     target, position, ..
                 }
-                | SimEventKind::HomingTorpedoHit { target, position } => {
-                    (target, position, None, true)
-                }
+                | SimEventKind::HomingTorpedoHit { target, position }
+                | SimEventKind::AirTorpedoHit {
+                    target, position, ..
+                } => (target, position, None, true),
                 SimEventKind::LandShellHit {
                     target, position, ..
                 } => (target, position, None, false),

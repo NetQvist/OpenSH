@@ -203,6 +203,7 @@ pub struct UiState {
     crops: HashMap<ItemId, [f32; 4]>,
     highlight: HashMap<ItemId, (usize, [u8; 4])>,
     tints: HashMap<ItemId, [u8; 4]>,
+    tabs: HashMap<ItemId, f32>,
     ticker: f32,
     dragging: Option<ItemId>,
 }
@@ -530,6 +531,20 @@ impl UiState {
     /// The run-time tint of a bitmap item, if any.
     pub fn tint(&self, id: ItemId) -> Option<[u8; 4]> {
         self.tints.get(&id).copied()
+    }
+
+    /// Sets the tab stops of a text item (every `px` canvas pixels: the help page's key
+    /// column, [`crate::draw::TextStyle::tab`]); `None` clears them.
+    pub fn set_text_tab(&mut self, id: ItemId, px: Option<f32>) {
+        match px {
+            Some(p) => self.tabs.insert(id, p),
+            None => self.tabs.remove(&id),
+        };
+    }
+
+    /// The tab stops of a text item, if set.
+    pub fn text_tab(&self, id: ItemId) -> Option<f32> {
+        self.tabs.get(&id).copied()
     }
 
     /// Advances animations (the main-menu ticker) by `dt` seconds.

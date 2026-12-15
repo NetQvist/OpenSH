@@ -45,13 +45,14 @@ carry `ShellOutcome::Site { site, hit }` (saved).
 |------|------|
 | Strength | `land::site_strength`: the `ColisionableObject` of the class's `.zon` (`Hit_Points`, `ArmorLevel`; *data*, some pack sites) where there is one; else the `ZonesCtrl` boxes' zones in `Zones.cfg` (*data*): their `HitPoints` summed (boxes of one zone merged as for fires), the highest `Armor Level`, the `Multiplier` weighted by the hit points; else 100 hit points (`SITE_HIT_POINTS`, *guess*: the commonest `HitPoints` of `Zones.cfg`). |
 | A hit | `land::shell_on_site`: the round's effect (its `MinEF`..`MaxEF` draw; the same effect units as the hit points) × the multiplier × the share through the armour (`Zones.cfg` `[Global Params]`, the boat hull's rule `Penetration::share` of the round's `AP`). Event `LandSiteHit { site, shooter, position }`. |
+| Near miss | `land::near_miss` (a round bursting on the ground, `ShellBurst`): every site in action whose footprint lies within the round's `MaxRadius` takes the round's effect × its share — all within `MinRadius` of the footprint, falling linearly to nothing at `MaxRadius` (`near_miss_share`, *our taper*: the data gives the two radii only) — through its armour as a hit. No `LandSiteHit` (it struck nothing); past the hit points destroyed as below. Real data: `real_world_land_site_near_misses` (opensh-campaign; 20 batteries of each set, each destroyed by one of its own gun's rounds bursting at its footprint's edge: their 40 hit points against rounds of `MaxEF` 50–1100; none worn by a round beyond `MaxRadius`). |
 | Destroyed | Past its hit points: `destroyed`, `LandSiteDestroyed { site, position }`; its guns stop and its searchlight goes dark (`LandSite::in_action`); it stays drawn (no wreck model for land units in the data). Saved with the site (`damage`, `destroyed`, `strength`). |
 
-Not done: near misses (a round beside the footprint does nothing). The layers hold no
-vehicles or parked aircraft in any set, so none are drawn.
+The layers hold no vehicles or parked aircraft in any set, so none are drawn.
 
 Tests: unit (`land.rs`): kinds by guns and class, a lighthouse without guns a structure
 with its heading, a naval base none; (`land/hits.rs`): a site's footprint holds a point 5 m from it and not one 30 m
-off; a light round turns on armour 5 (AP 2 against 20: under the 0.2 threshold), two rounds
+off; a near miss wears a site by the round's radii (all within `MinRadius`, half halfway
+to `MaxRadius`, none beyond); a light round turns on armour 5 (AP 2 against 20: under the 0.2 threshold), two rounds
 of 30 through it destroy a 50-point site, which is then no target; save round trips of the
 site (`land/save.rs`) and of a shell falling on a site (`guns/save.rs`).

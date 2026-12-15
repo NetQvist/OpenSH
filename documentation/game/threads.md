@@ -80,6 +80,8 @@ in 60 updates (a game hour) are let go. A restored patrol asks at once
 (`saves.rs`). Deterministic: the bytes and parsed files are the data's, so a spawn gets
 the same unit whether its class was read ahead or (a miss, flagged) on the thread.
 Held in that run: 31 classes, 0.7 MB of files plus every `.cfg` and the parsed unit files.
+The deck cargo table (`Sea/CargoDef.cfg`) is read with the patrol's catalogue at the start
+(`UnitCatalog::cargo_def`).
 `real_campaign_ticks_read_no_files` runs that patrol and checks that nothing is read on
 the ticking thread.
 

@@ -52,7 +52,10 @@
 mod hits;
 mod save;
 
-pub use hits::{SITE_HIT_POINTS, SiteStrength, shell_on_site, site_at, site_strength};
+pub use hits::{
+    SITE_HIT_POINTS, SiteStrength, near_miss, near_miss_share, shell_on_site, site_at,
+    site_strength,
+};
 
 use std::collections::HashMap;
 use std::sync::Arc;

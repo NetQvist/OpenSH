@@ -496,3 +496,173 @@ fn deterministic() {
     };
     assert_eq!(run(), run());
 }
+
+/// An aircraft torpedo: the GWX `AirTorpedo` record's numbers (100–200, AP 15),
+/// running `range` m; `homing` an acoustic one.
+fn air_torpedo(homing: bool) -> StoreParams {
+    let damage = opensh_sim::guns::AmmoDamage {
+        min_effect: 100.0,
+        max_effect: 200.0,
+        penetration: 15.0,
+        min_radius: 0.5,
+        max_radius: 20.0,
+    };
+    StoreParams {
+        name: "AirTorpedo".into(),
+        contact_fuse: false,
+        damage: Some(damage),
+        torpedo: Some(opensh_sim::air::AirTorpedo {
+            damage,
+            homing,
+            range: 4000.0,
+        }),
+        ..StoreParams::stock_air_depth_charge()
+    }
+}
+
+/// A stopped ship heading north at the origin and a torpedo bomber 6 km east of her at
+/// 300 m, heading west, with one straight-running torpedo.
+fn torpedo_run(seed: u64) -> (World, UnitId, UnitId) {
+    let mut w = World::new(seed);
+    let ship = w.add(
+        ship_class(),
+        UnitKind::Ship,
+        Side::Axis,
+        false,
+        Body::default(),
+    );
+    let plane = w.plane(
+        303,
+        200.0,
+        Side::Allies,
+        DVec3::new(6000.0, 300.0, 0.0),
+        270.0,
+    );
+    w.state.air.set_stores(plane, vec![air_torpedo(false)]);
+    (w, ship, plane)
+}
+
+#[test]
+fn a_torpedo_bomber_drops_low_and_its_torpedo_runs_into_the_ship() {
+    let runs = 6;
+    let mut hits = 0;
+    for seed in 0..runs {
+        let (mut w, ship, plane) = torpedo_run(seed);
+        let mut lowest = f64::MAX;
+        let dropped = w.run_until(400.0, |w| {
+            w.count(|k| matches!(k, SimEventKind::AirTorpedoDropped { .. })) > 0
+        });
+        assert!(dropped.is_some(), "seed {seed}: the torpedo is dropped");
+        lowest = lowest.min(w.state.bodies[plane.index()].position.y);
+        assert!(lowest < 60.0, "seed {seed}: dropped low, at {lowest:.0} m");
+        // Dropped within reach of the ship, not on top of her.
+        let run = w.state.air.torpedo_runs()[0];
+        let range = run.position.x.hypot(run.position.z);
+        assert!(
+            (300.0..1300.0).contains(&range),
+            "seed {seed}: in at {range:.0} m"
+        );
+        assert_eq!(run.target, Some(ship));
+        w.run_until(120.0, |_| false);
+        let hit = w.count(
+            |k| matches!(k, SimEventKind::AirTorpedoHit { target, aircraft, .. } if *target == ship && *aircraft == plane),
+        );
+        hits += hit;
+        if hit > 0 {
+            assert!(
+                w.count(|k| matches!(k, SimEventKind::Damaged { unit, .. } if *unit == ship)) > 0,
+                "seed {seed}: the hit damages her"
+            );
+        }
+        assert!(
+            w.state.air.torpedo_runs().is_empty(),
+            "seed {seed}: run over"
+        );
+        // Nothing went into the water as a charge.
+        assert_eq!(
+            w.count(|k| matches!(k, SimEventKind::DepthChargeLaunched { .. })),
+            0
+        );
+    }
+    eprintln!("{hits} torpedo hits in {runs} runs");
+    assert!(
+        hits >= runs as usize - 1,
+        "a stopped ship beam-on is hit: {hits}/{runs}"
+    );
+}
+
+#[test]
+fn an_aircraft_torpedo_is_deterministic_and_saved_in_the_water() {
+    let events = |seed| {
+        let (mut w, ..) = torpedo_run(seed);
+        w.run_until(300.0, |_| false);
+        format!("{:?}", w.events)
+    };
+    assert_eq!(events(4), events(4));
+    // Saved with a torpedo running, restored into the same scenario: the same from there.
+    let (mut a, ..) = torpedo_run(2);
+    a.run_until(400.0, |w| !w.state.air.torpedo_runs().is_empty())
+        .expect("a torpedo in the water");
+    let mut doc = opensh_save::SaveDoc::new();
+    opensh_sim::save::save(&a.state, &mut doc);
+    let doc = opensh_save::SaveDoc::parse(&doc.to_text());
+    let (mut b, ..) = torpedo_run(2);
+    opensh_sim::save::restore(&mut b.state, &doc, None).expect("restores");
+    let diff = opensh_sim::save::differences(&a.state, &b.state);
+    assert!(diff.is_empty(), "restored: {diff:#?}");
+    a.events.clear();
+    a.run_until(60.0, |_| false);
+    b.run_until(60.0, |_| false);
+    assert_eq!(format!("{:?}", a.events), format!("{:?}", b.events));
+}
+
+#[test]
+fn a_homing_aircraft_torpedo_hunts_a_boat_and_is_kept_from_ships() {
+    let mut w = World::new(1);
+    let boat = w.boat(DVec3::ZERO);
+    let plane = w.plane(
+        304,
+        190.0,
+        Side::Allies,
+        DVec3::new(-7000.0, 300.0, 0.0),
+        90.0,
+    );
+    w.state.air.set_stores(plane, vec![air_torpedo(true)]);
+    let dropped = w.run_until(400.0, |w| {
+        w.count(
+            |k| matches!(k, SimEventKind::HomingTorpedoDropped { target, .. } if *target == boat),
+        ) > 0
+    });
+    assert!(
+        dropped.is_some(),
+        "the homing torpedo is dropped on the boat"
+    );
+    let hit = w.run_until(600.0, |w| {
+        w.count(|k| matches!(k, SimEventKind::HomingTorpedoHit { target, .. } if *target == boat))
+            > 0
+    });
+    assert!(hit.is_some(), "it finds the boat running at 5 kn");
+    // Against a ship alone, a homing torpedo stays aboard.
+    let mut w = World::new(1);
+    w.add(
+        ship_class(),
+        UnitKind::Ship,
+        Side::Axis,
+        false,
+        Body::default(),
+    );
+    let plane = w.plane(
+        303,
+        200.0,
+        Side::Allies,
+        DVec3::new(6000.0, 300.0, 0.0),
+        270.0,
+    );
+    w.state.air.set_stores(plane, vec![air_torpedo(true)]);
+    w.run_until(300.0, |_| false);
+    assert_eq!(
+        w.count(|k| matches!(k, SimEventKind::StoreReleased { .. })),
+        0
+    );
+    assert_eq!(w.state.air.view(plane).unwrap().stores, 1);
+}

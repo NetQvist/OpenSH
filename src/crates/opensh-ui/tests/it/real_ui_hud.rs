@@ -1072,6 +1072,8 @@ fn real_ui_hud_strip_dials_wide() {
                 };
                 let lum = |p: [u8; 4]| (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3;
                 let mut strip: Option<(f32, f32, f32, f32)> = None;
+                // The dials along the row (centre x, the needle's half length).
+                let mut faces: Vec<(f32, f32)> = Vec::new();
                 let mut kinds = Vec::new();
                 for kind in [
                     DialKind::Throttle,
@@ -1106,6 +1108,7 @@ fn real_ui_hud_strip_dials_wide() {
                             "[{label}] {w}x{h} {station:?} {kind:?} face dark ({share:.2})"
                         );
                         kinds.push(kind);
+                        faces.push((cx, r.w.max(r.h) * 0.5));
                         let s = strip.get_or_insert((cx, cx, cy, rad));
                         s.0 = s.0.min(cx);
                         s.1 = s.1.max(cx);
@@ -1114,18 +1117,29 @@ fn real_ui_hud_strip_dials_wide() {
                 let Some((x0, x1, y, _)) = strip else {
                     panic!("[{label}] {w}x{h} {station:?}: no strip dials");
                 };
-                // Opaque black: the row through the dial centres, dial to dial.
+                // Opaque black behind the dials: the box round the strip's faces, outside
+                // the faces (their hubs, needles and numerals are black of their own). The
+                // largest needle spans its whole face (the compass ring), so its half is
+                // the faces' radius.
+                let face = faces.iter().map(|f| f.1).fold(0.0f32, f32::max);
                 let (mut black, mut n) = (0, 0);
-                let mut x = x0;
-                while x <= x1 {
-                    n += 1;
-                    if lum(px(x, y)) < 6 {
-                        black += 1;
+                let mut yy = y - face;
+                while yy <= y + face {
+                    let mut x = x0 - face;
+                    while x <= x1 + face {
+                        let on_face = faces.iter().any(|&(c, _)| (x - c).hypot(yy - y) < face);
+                        if !on_face {
+                            n += 1;
+                            if lum(px(x, yy)) < 6 {
+                                black += 1;
+                            }
+                        }
+                        x += 1.0;
                     }
-                    x += 1.0;
+                    yy += 1.0;
                 }
                 let share = black as f32 / n.max(1) as f32;
-                println!("[{label}] {w}x{h} {station:?}: black between dials {share:.2}");
+                println!("[{label}] {w}x{h} {station:?}: black between dials {share:.2} of {n} px");
                 assert!(
                     share < 0.15,
                     "[{label}] {w}x{h} {station:?}: opaque black behind the dials ({share:.2})"

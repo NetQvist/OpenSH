@@ -88,6 +88,12 @@ more aircraft for a large target. Keys (all `[AirStrikeSettings]`):
 | `Atenuation Factor` | 10 | | step by which an increased probability falls back to default each session |
 | `Logic Steps Between Air Sessions` | 10 | steps; comment: 10 x logic interval (90 s) | so a session every 15 minutes of game time |
 
+Direction finding (the stock readme, `readme EMEA EN.txt` §5.6, read 2026-12-15): the
+Allies' long-range direction finding is simulated in the dynamic campaign; radio messages
+sent during a patrol make the AI send air patrols to the suspected area of the message
+source. Reading (ours): the radio increase above is that mechanism, and its aircraft search
+where the message was sent while the increase lasts.
+
 Link to missions (our note): the five rating names match the five values of `.mis` `CrewRating`
 0..4 (see `overview.md`, resolutions).
 

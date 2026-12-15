@@ -292,6 +292,7 @@ mod tests {
             own: StringTable::parse(b"90846=Replays are not recorded.\r\n"),
             textures: TextureStore::default(),
             fonts: FontStore::default(),
+            help: Default::default(),
         }
     }
 

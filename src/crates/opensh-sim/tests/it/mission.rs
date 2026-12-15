@@ -377,6 +377,7 @@ fn mission_loadout_chooses_the_aircraft_stores() {
                 p.loadouts.push(opensh_sim::air::Loadout {
                     name: "2xDepth Charge".into(),
                     stores: vec!["AirDepthCharge".into(); 2],
+                    torpedoes: Vec::new(),
                 });
             }
             c
@@ -400,6 +401,92 @@ fn mission_loadout_chooses_the_aircraft_stores() {
     s.state.units[plane.index()].loadout = Some("Nothing like it".into());
     opensh_sim::air::equip(&vfs, &mut s.state, 19410601);
     assert_eq!(s.state.air.view(plane).unwrap().stores, 6);
+}
+
+/// A mission with dated AI units and an air group: `CfgDate` and `EvolveFromEntryDate`,
+/// a group `Category` of aircraft.
+const DATED: &str = "\
+[Mission]\r\nTitle=Dated\r\nMissionType=0\r\nMissionDataType=0\r\nYear=1943\r\nMonth=5\r\n\
+Day=1\r\nHour=12\r\nMinute=0\r\n\
+[Group 1]\r\nGroupName=Wing\r\nCommandUnitName=Lead#1\r\nCategory=1\r\n\
+EvolveFromEntryDate=false\r\n\
+[Group 1.Unit 1]\r\nName=Lead#1\r\nClass=Bomber\r\nType=304\r\nSide=1\r\n\
+CfgDate=19410301\r\nEvolveFromEntryDate=false\r\nLong=0\r\nLat=6000000\r\nHeight=300\r\n\
+Heading=0\r\nSpeed=150\r\n\
+[Group 1.Unit 1.Waypoint 1]\r\nSpeed=0\r\nRadius=0\r\nLoop=-1\r\nLoopProbability=100\r\n\
+Long=0\r\nLat=6020000\r\nHeight=300\r\n\
+[Group 1.Unit 1.Waypoint 2]\r\nSpeed=0\r\nRadius=0\r\nLoop=-1\r\nLoopProbability=100\r\n\
+Long=20000\r\nLat=6020000\r\nHeight=300\r\n\
+[Group 1.Unit 2]\r\nName=Wing#2\r\nClass=Bomber\r\nType=304\r\nSide=1\r\n\
+CfgDate=19410301\r\nLong=500\r\nLat=5999800\r\nHeight=300\r\nHeading=0\r\nSpeed=150\r\n\
+[Group 2]\r\nGroupName=Pair\r\nCommandUnitName=Lead#2\r\nCategory=0\r\n\
+[Group 2.Unit 1]\r\nName=Lead#2\r\nClass=Bomber\r\nType=304\r\nSide=1\r\n\
+Long=0\r\nLat=6100000\r\nHeight=300\r\n\
+[Group 2.Unit 1.Waypoint 1]\r\nSpeed=0\r\nRadius=0\r\nLoop=-1\r\nLoopProbability=100\r\n\
+Long=0\r\nLat=6120000\r\nHeight=300\r\n\
+[Group 2.Unit 2]\r\nName=Other#2\r\nClass=Bomber\r\nType=304\r\nSide=1\r\n\
+Long=500\r\nLat=6100000\r\nHeight=300\r\n\
+[Unit 1]\r\nName=Boat\r\nClass=SubClass\r\nType=200\r\nSide=2\r\nCommander=1\r\n\
+CfgDate=19400101\r\nLong=0\r\nLat=5990000\r\n\
+[Unit 2]\r\nName=Old#1\r\nClass=Freighter\r\nType=102\r\nSide=1\r\nCfgDate=19390415\r\n\
+EvolveFromEntryDate=false\r\nLong=0\r\nLat=5995000\r\n\
+[Unit 3]\r\nName=Evolving#1\r\nClass=Freighter\r\nType=102\r\nSide=1\r\nCfgDate=19390415\r\n\
+EvolveFromEntryDate=true\r\nLong=1000\r\nLat=5995000\r\n\
+[Unit 4]\r\nName=Typo#1\r\nClass=Freighter\r\nType=102\r\nSide=1\r\nCfgDate=1941101\r\n\
+Long=2000\r\nLat=5995000\r\n";
+
+#[test]
+fn cfg_date_dates_the_ai_fits_and_air_groups_fly_together() {
+    let f = mis::parse(DATED.as_bytes()).unwrap();
+    // Only the group's copy of its units' `EvolveFromEntryDate` is left (explained).
+    assert_eq!(
+        f.unread_keys.keys().collect::<Vec<_>>(),
+        ["Group.EvolveFromEntryDate"]
+    );
+    assert!(mis::unapplied_reason("Group.EvolveFromEntryDate").is_some());
+    assert_eq!(f.groups[0].category, mis::AIR_CATEGORY);
+    assert_eq!(f.groups[1].category, 0);
+    let s = build_scenario(&f, 3, hand_class, |_| None);
+    let st = &s.state;
+    let by = |name: &str| {
+        st.ids()
+            .find(|id| st.units[id.index()].name == name)
+            .unwrap()
+    };
+    // The AI units carry their `CfgDate`'s fit; the player's boat and an evolving unit the
+    // mission's; a malformed date is none.
+    assert_eq!(st.units[by("Old#1").index()].fit_date, Some(19390415));
+    assert_eq!(st.fit_date(by("Old#1"), 19430501), 19390415);
+    assert_eq!(st.units[by("Evolving#1").index()].fit_date, None);
+    assert_eq!(st.fit_date(by("Evolving#1"), 19430501), 19430501);
+    assert_eq!(st.units[by("Typo#1").index()].fit_date, None);
+    assert_eq!(st.units[by("Boat").index()].fit_date, None);
+    assert_eq!(st.units[by("Wing#2").index()].fit_date, Some(19410301));
+    // The air group's wingman flies the leader's route at its start offset; a wingman of
+    // a sea group keeps none of its own (it searches where it starts).
+    let lead = st.air.route(by("Lead#1")).unwrap().clone();
+    let wing = st.air.route(by("Wing#2")).unwrap().clone();
+    assert_eq!(lead.waypoints.len(), 2);
+    assert_eq!(wing.waypoints.len(), 2);
+    let offset =
+        st.bodies[by("Wing#2").index()].position - st.bodies[by("Lead#1").index()].position;
+    for (l, w) in lead.waypoints.iter().zip(&wing.waypoints) {
+        assert!((w.position.x - l.position.x - offset.x).abs() < 1e-6);
+        assert!((w.position.z - l.position.z - offset.z).abs() < 1e-6);
+        assert_eq!(w.position.y, l.position.y);
+    }
+    assert!(st.air.route(by("Other#2")).unwrap().waypoints.is_empty());
+    // Saved and restored with the scenario rebuilt: the dates come back.
+    let mut doc = opensh_save::SaveDoc::new();
+    opensh_sim::save::save(st, &mut doc);
+    let doc = opensh_save::SaveDoc::parse(&doc.to_text());
+    let mut b = build_scenario(&f, 3, hand_class, |_| None).state;
+    for u in &mut b.units {
+        u.fit_date = None;
+    }
+    opensh_sim::save::restore(&mut b, &doc, None).unwrap();
+    assert_eq!(b.units[by("Old#1").index()].fit_date, Some(19390415));
+    assert!(opensh_sim::save::differences(st, &b).is_empty());
 }
 
 #[test]

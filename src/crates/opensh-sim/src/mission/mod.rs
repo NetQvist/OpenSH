@@ -701,15 +701,19 @@ fn spawn_units(
             _ => None,
         })
         .collect();
-    let groups = file
-        .groups
-        .iter()
-        .map(|g| (g.units.as_slice(), Some(g.command_index()), Some(&g.name)));
+    let groups = file.groups.iter().map(|g| {
+        (
+            g.units.as_slice(),
+            Some(g.command_index()),
+            Some(&g.name),
+            g.category,
+        )
+    });
     let singles = file
         .units
         .iter()
-        .map(|u| (std::slice::from_ref(u), None, None));
-    for (units, command, group) in groups.chain(singles) {
+        .map(|u| (std::slice::from_ref(u), None, None, 0));
+    for (units, command, group, category) in groups.chain(singles) {
         let event_spawned = group.is_some_and(|g| spawn_targets.contains(g.as_str()))
             || units
                 .iter()
@@ -719,6 +723,7 @@ fn spawn_units(
             SpawnGroup {
                 units,
                 command,
+                category,
                 event_spawned,
             },
             report,
@@ -784,6 +789,9 @@ struct Spawner {
 struct SpawnGroup<'a> {
     units: &'a [MisUnit],
     command: Option<usize>,
+    /// The group's `Category` (0 for a single unit): an air group's members fly with
+    /// its command unit ([`mis::AIR_CATEGORY`]).
+    category: i64,
     event_spawned: bool,
 }
 
@@ -809,6 +817,7 @@ impl Spawner {
         let SpawnGroup {
             units,
             command,
+            category,
             event_spawned,
         } = group;
         let origin = self.origin;
@@ -852,7 +861,13 @@ impl Spawner {
                 state.player_course = route.waypoints.iter().map(|w| w.position).collect();
                 continue;
             }
-            let end = route_unit(state, unit, id, kind, leader, origin, &mut formation);
+            let air_leader = leader.filter(|_| category == mis::AIR_CATEGORY);
+            let end = if kind == UnitKind::Aircraft {
+                fly_unit(state, unit, id, air_leader, origin);
+                None
+            } else {
+                route_unit(state, unit, id, kind, leader, origin, &mut formation)
+            };
             if self.hold_delayed
                 && unit.delete_on_last_waypoint
                 && let Some(last) = end
@@ -1054,13 +1069,45 @@ fn place_unit(
     state.units[id.index()].cargo = unit.cargo_int;
     state.units[id.index()].cargo_ext = unit.cargo_ext;
     state.units[id.index()].docked = docked;
+    // An AI unit carries the fit of its `CfgDate`; the player's boat the mission's (or the
+    // boat list's) year.
+    state.units[id.index()].fit_date = (!player).then(|| unit.fit_date()).flatten();
     crate::asw::set_crew_rating(state, id, unit.crew_rating);
     id
 }
 
-/// Gives a spawned non-player unit its route (aircraft: an air route) and notes it in the
-/// group's `formation` when it keeps station on the command unit. Returns the last
-/// waypoint of a ship's or boat's route (`None`: aircraft, docked, no waypoints).
+/// Gives a spawned aircraft its air route: its own waypoints, or, a member of an air group
+/// (`leader`: the command unit of a [`mis::AIR_CATEGORY`] group) without waypoints, the
+/// command unit's route shifted by its start offset, so the group flies together (the
+/// data gives waypoints to the command unit only: stock 20 of 30 air-group aircraft, GWX
+/// 149 of 204, have none).
+fn fly_unit(
+    state: &mut SimState,
+    unit: &MisUnit,
+    id: UnitId,
+    leader: Option<&MisUnit>,
+    origin: WorldPos,
+) {
+    let route = match leader {
+        Some(l) if unit.waypoints.is_empty() && !std::ptr::eq(l, unit) => {
+            let offset = mission_frame_position(origin, unit.long, unit.lat, 0.0)
+                - mission_frame_position(origin, l.long, l.lat, 0.0);
+            let mut route = air_route_from(l, origin, unit.height);
+            for w in &mut route.waypoints {
+                w.position.x += offset.x;
+                w.position.z += offset.z;
+            }
+            route.remove_at_end = unit.delete_on_last_waypoint;
+            route
+        }
+        _ => air_route_from(unit, origin, unit.height),
+    };
+    state.air.set_route(id, route);
+}
+
+/// Gives a spawned non-player ship or boat its route and notes it in the group's
+/// `formation` when it keeps station on the command unit. Returns the last waypoint of
+/// its route (`None`: docked, no waypoints).
 fn route_unit(
     state: &mut SimState,
     unit: &MisUnit,
@@ -1070,12 +1117,6 @@ fn route_unit(
     origin: WorldPos,
     formation: &mut (Option<UnitId>, Vec<UnitId>),
 ) -> Option<DVec3> {
-    if kind == UnitKind::Aircraft {
-        state
-            .air
-            .set_route(id, air_route_from(unit, origin, unit.height));
-        return None;
-    }
     // A docked ship or boat stays at its berth: no route (the data's single waypoint a
     // few hundred metres off at speed 0 marks its heading), stopped.
     if state.units[id.index()].docked {
@@ -1144,6 +1185,7 @@ pub fn spawn_group(
         SpawnGroup {
             units: &group.units,
             command: Some(group.command_index()),
+            category: group.category,
             event_spawned: true,
         },
         &mut report,
@@ -1161,7 +1203,7 @@ pub fn spawn_group(
     crate::fire::equip_units(vfs, state, &ids);
     crate::damage::keel::equip_units(vfs, state, &ids);
     crate::collision::hull::equip_units(vfs, state, &ids);
-    crate::deck_cargo::equip_units(vfs, state, date, &ids);
+    crate::deck_cargo::equip_units_with(vfs, Some(&catalog.cargo_def(vfs)), state, date, &ids);
     // Bases come with their groups (campaign air patrols carry their base); each once.
     for b in air_bases(spawner.origin, group.units.iter()) {
         if !state

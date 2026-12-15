@@ -22,6 +22,9 @@ impl Hud {
         if self.bury_question {
             return self.handle_bury_question(ui, input);
         }
+        if self.help.open {
+            return self.handle_help(ui, input);
+        }
         if self.spotting.open().is_some() {
             return self.handle_modal(ui, input);
         }
@@ -351,6 +354,7 @@ impl Hud {
             }
             Hot::Page(c) => self.page_commands.push(c),
             Hot::Spotting(h) => self.spotting.click(h, &mut self.state),
+            Hot::Help(h) => self.help_click(ui, h),
             // Held, not clicked (`Hud::lever_press`): a click does nothing.
             Hot::ScopeLever | Hot::GunRange(_) => {}
             Hot::Weapon(g, i) => {

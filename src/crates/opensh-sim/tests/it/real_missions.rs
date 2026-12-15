@@ -927,6 +927,70 @@ fn real_missions_keys_explained() {
     }
 }
 
+/// Every mission of the three sets: the AI units carry their `CfgDate` as their fit date
+/// (unless `EvolveFromEntryDate`), the player's boat never; the wingmen of air groups
+/// (`Category=1`) without waypoints of their own fly their leader's route
+/// (`documentation/simulation/missions.md`, "Fit date" and "Air groups").
+#[test]
+#[ignore]
+fn real_missions_fit_dates_and_air_groups() {
+    for (label, vfs) in data_sets() {
+        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+        let (mut dated, mut earlier, mut ai, mut wingmen, mut flying) = (0, 0, 0, 0, 0);
+        for path in every_mission(&vfs) {
+            let f = mis::parse(&vfs.read(&path).unwrap()).unwrap();
+            let s = mission::load_mission_with(&vfs, &catalog, &path, 1)
+                .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
+            let st = &s.state;
+            let date = f.header.year as u32 * 10_000 + f.header.month * 100 + f.header.day;
+            for id in st.ids() {
+                let u = &st.units[id.index()];
+                if u.player {
+                    assert_eq!(u.fit_date, None, "{label} {path}: the player's boat");
+                    continue;
+                }
+                ai += 1;
+                let Some(d) = u.fit_date else { continue };
+                dated += 1;
+                earlier += usize::from(d < date);
+                assert!(
+                    f.all_units()
+                        .any(|m| m.name == u.name && m.fit_date() == Some(d)),
+                    "{label} {path}: {} fitted for {d} without that CfgDate",
+                    u.name
+                );
+            }
+            for g in f.groups.iter().filter(|g| g.category == mis::AIR_CATEGORY) {
+                let lead = g.command_index();
+                if g.units[lead].waypoints.is_empty() {
+                    continue;
+                }
+                for (i, m) in g.units.iter().enumerate() {
+                    if i == lead || !m.waypoints.is_empty() {
+                        continue;
+                    }
+                    let Some(id) = st.ids().find(|id| st.units[id.index()].name == m.name) else {
+                        continue;
+                    };
+                    if st.units[id.index()].kind != opensh_sim::UnitKind::Aircraft {
+                        continue;
+                    }
+                    wingmen += 1;
+                    flying +=
+                        usize::from(st.air.route(id).is_some_and(|r| !r.waypoints.is_empty()));
+                }
+            }
+        }
+        println!(
+            "{label}: {dated}/{ai} AI units spawned with a CfgDate fit ({earlier} before the \
+             mission date); air-group wingmen without waypoints: {flying}/{wingmen} fly the \
+             leader's route"
+        );
+        assert!(dated * 2 > ai, "{label}: most AI units carry a CfgDate");
+        assert_eq!(flying, wingmen, "{label}: a wingman left without a route");
+    }
+}
+
 /// Real missions with random radii load the same for one seed and differently for
 /// another, inside the radii: the GWX missions with `RandStartRadius` and waypoint
 /// `Radius`, the stock and OAE ones with waypoint radii (aircraft search patterns).

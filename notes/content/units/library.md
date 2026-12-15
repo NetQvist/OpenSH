@@ -115,6 +115,14 @@ the sets that have them:
   7 s, 10 over 10 s and 11 over 8 s. No set has a rescue-ship class or any data for picking
   survivors up (searched for "rescue" in all cfg files: only GWX's RAF air-sea rescue launch
   roster entry and ship names).
+- Which boat the crews sit in (read 2026-12-15, our scene reader and a byte search of every
+  `.dat .val .sim .zon .dsd .anm .cam .eqp` of both packs): the crew files are not linked
+  from anywhere (their node and controller ids occur only in their own file), so the data
+  seats nobody. Their names follow the rafts' meshes: `Dmy_Raft01` holds the mesh
+  `LifeBoat1_01`, `Dmy_Raft02` holds `LifeBoat2_02` (beside `LifeBoat1_crew.dat`,
+  `LifeBoat2_crew.dat`); the rowing boat's mesh is `DD_Rowboat`, named like the debris
+  pieces (`DD_Crate1..3`, `DD_Barrel..4`, `DD_LifeBelt`). Reading (Likely): the crews belong
+  to the two rafts, the rowing boat is debris and empty. OAE has only the first crew file.
 - The lifeboat sound: `LifeBoat&Debris.dsd` links `Particles.P33_#LifeBoat1` (a looping 3D
   sound, `LifeBoatM.wav`, volume 95, radii 5 / 30 m; `CameraInterior` 0, under water 0.95).
 

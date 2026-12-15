@@ -43,16 +43,18 @@ Details live in the linked docs; this page is the overview.
   the tower, deck casing and flak as damage zones of their own; gun crews start below.
 - Sensors: visual, hydrophone, sonar; the boat's radar, radar warning receivers and sonar
   decoys (by data, date and fit); escorts with depth-charge patterns; aircraft
-  (patrols, radar, bombs, guns); crew (rosters, efficiency, fatigue, orders).
-- Every unit class and single mission of the three data sets loads; scripted attacks sink
-  the merchant on real data.
+  (patrols, radar, bombs, guns, torpedoes, air groups flying together); crew (rosters, efficiency, fatigue, orders).
+- Every unit class and single mission of the three data sets loads, AI units fitted for
+  their mission's `CfgDate`; scripted attacks sink the merchant on real data.
 - Hazards: the data's minefields (contact mines) and anti-submarine nets act on the boat in
   missions and campaign patrols, drawn from the data's models; sunk ships put out drifting
-  lifeboats and men in the water in OAE and GWX (no models in stock); crew reports.
+  lifeboats and men in the water in OAE and GWX (no models in stock), taken aboard by
+  passing ships of their side and counted per ship; crew reports.
 
 ### Campaign (`campaign/README.md`)
 - `opensh-campaign` places traffic in time and space; convoy patrols and air patrols;
-  mission loadouts; the living world in a patrol: air sessions flown, shore batteries, flak
+  mission loadouts; the living world in a patrol: air sessions flown (sent where the
+  player's radio messages came from: direction finding), shore batteries, flak
   firing (`opensh-sim` `land`), ships' and shore searchlights sweeping on a boat spotted at
   night (`searchlight`), contact reports by HQ and shadowing boats,
   intercept orders with wolfpacks, docking at U-tankers, supply ships and ports.

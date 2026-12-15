@@ -530,6 +530,7 @@ pub fn react_to_events(state: &mut SimState, first: usize, events: &[SimEvent]) 
             | SimEventKind::ShellHit { target: unit, .. }
             | SimEventKind::StoreHit { target: unit, .. }
             | SimEventKind::HomingTorpedoHit { target: unit, .. }
+            | SimEventKind::AirTorpedoHit { target: unit, .. }
             | SimEventKind::LandShellHit { target: unit, .. } => {
                 ([Some(unit), None], FittingCue::Hit)
             }

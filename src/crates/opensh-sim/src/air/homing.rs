@@ -35,6 +35,9 @@ pub struct HomingRun {
     pub position: DVec3,
     /// Its search ends at this tick.
     pub until: Tick,
+    /// Its charge on the damage model's scale when the data gives the torpedo a damage
+    /// record (`air::torpedo`); `None`: the rule's share of the hull.
+    pub charge: Option<f64>,
 }
 
 impl Default for HomingRun {
@@ -44,6 +47,7 @@ impl Default for HomingRun {
             target: UnitId(0),
             position: DVec3::ZERO,
             until: Tick(0),
+            charge: None,
         }
     }
 }
@@ -63,12 +67,27 @@ pub(super) fn drop(
     if state.air.date < rule.from {
         return;
     }
-    let until = Tick(state.tick.0 + (rule.search.max(0.0) / DT).round() as u64);
+    launch(state, aircraft, target, point, rule.search, None, events);
+}
+
+/// Puts a homing torpedo in the water at `point`, hunting `target` for `search` seconds,
+/// with its own `charge` (a data torpedo's, `air::torpedo`) or the rule's share.
+pub(super) fn launch(
+    state: &mut SimState,
+    aircraft: UnitId,
+    target: UnitId,
+    point: DVec3,
+    search: f64,
+    charge: Option<f64>,
+    events: &mut Vec<SimEvent>,
+) {
+    let until = Tick(state.tick.0 + (search.max(0.0) / DT).round() as u64);
     state.air.homing.push(HomingRun {
         aircraft,
         target,
         position: DVec3::new(point.x, -ENTRY_DEPTH, point.z),
         until,
+        charge,
     });
     events.push(SimEvent {
         tick: state.tick,
@@ -112,7 +131,9 @@ pub(super) fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     });
     state.air.homing = runs;
     for (k, run) in hits.into_iter().enumerate() {
-        let charge = share.max(0.0) * state.damage.hull_hit_points(run.target);
+        let charge = run
+            .charge
+            .unwrap_or_else(|| share.max(0.0) * state.damage.hull_hit_points(run.target));
         events.push(SimEvent {
             tick: state.tick,
             kind: SimEventKind::HomingTorpedoHit {

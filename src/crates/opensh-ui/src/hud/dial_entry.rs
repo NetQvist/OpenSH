@@ -317,6 +317,7 @@ mod tests {
             own: StringTable::default(),
             textures: TextureStore::default(),
             fonts: FontStore::default(),
+            help: Default::default(),
         };
         let mut hud = Hud::new(&ui);
         hud.dials
@@ -367,6 +368,7 @@ mod tests {
             own: StringTable::default(),
             textures: TextureStore::default(),
             fonts: FontStore::default(),
+            help: Default::default(),
         };
         let mut hud = Hud::new(&ui);
         let dial = |kind: i64, command: &str, values: (f32, f32)| crate::dials::DialDef {

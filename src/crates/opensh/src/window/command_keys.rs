@@ -135,6 +135,25 @@ impl Game {
         self.scene.want_interior = Some(Some(place));
     }
 
+    /// The data's help page shown or hidden (the key table's `Help`, F1;
+    /// `opensh_ui::hud::help`); without the page (no layout HUD, or a layout lacking it)
+    /// OpenSH's own list of controls instead.
+    pub(super) fn toggle_help(&mut self) {
+        match self.hud.ghud.as_mut() {
+            Some(g) if g.hud.has_help() => {
+                let open = !g.hud.help_open();
+                g.hud.set_help(&g.ui, open);
+            }
+            _ => self.hud.help = !self.hud.help,
+        }
+        self.hud.dirty = true;
+    }
+
+    /// The data's help page is open.
+    pub(super) fn help_page_open(&self) -> bool {
+        self.hud.ghud.as_ref().is_some_and(|g| g.hud.help_open())
+    }
+
     /// The console shown or hidden (the data's `Console`, Scroll Lock).
     pub(super) fn toggle_console(&mut self) {
         let help = self.log.messages().text(tx::CONSOLE_HELP).to_string();

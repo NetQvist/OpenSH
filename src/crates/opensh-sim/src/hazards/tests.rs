@@ -539,6 +539,45 @@ fn a_slow_ship_of_the_sunk_ships_side_takes_its_lifeboats_aboard() {
 }
 
 #[test]
+fn each_sunk_ships_lifeboats_are_counted_and_the_count_is_saved() {
+    let mut w = World::new();
+    let ship = sunk_cargo(&mut w);
+    let tally = |w: &World| w.state.hazards.tally_of(ship).unwrap();
+    assert_eq!((tally(&w).launched, tally(&w).adrift()), (4, 4));
+    stopped_ship(&mut w, Side::Allies, 30.0);
+    w.run(2.0);
+    let t = tally(&w);
+    assert_eq!((t.launched, t.rescued, t.gone, t.adrift()), (4, 2, 0, 2));
+    // The count comes back from a save, and a save from before it counts the boats afloat.
+    let mut fresh = HazardState {
+        config: w.state.hazards.config.clone(),
+        ..HazardState::default()
+    };
+    assert_eq!(
+        crate::save::round_trip(&w.state.hazards, &mut fresh).unwrap(),
+        None
+    );
+    let mut doc = opensh_save::SaveDoc::default();
+    opensh_save::Persist::save(&w.state.hazards, doc.section_mut("s"), "hazards");
+    let mut old = opensh_save::SaveDoc::default();
+    let sec = old.section_mut("s");
+    for (k, v) in doc.section("s").unwrap().entries() {
+        if !k.starts_with("hazards.tally") {
+            sec.set(k, v);
+        }
+    }
+    let mut older = HazardState::default();
+    opensh_save::Persist::load(&mut older, old.section("s").unwrap(), "hazards").unwrap();
+    let o = older.tally_of(ship).unwrap();
+    assert_eq!((o.launched, o.rescued, o.adrift()), (2, 0, 2));
+    // The other two drift out of their 2 h.
+    w.run(7300.0);
+    let t = tally(&w);
+    assert_eq!((t.rescued, t.gone, t.adrift()), (2, 2, 0));
+    assert_eq!(w.state.hazards.survivor_tally().len(), 1);
+}
+
+#[test]
 fn lifeboats_drift_to_leeward() {
     let mut w = World::new();
     sunk_cargo(&mut w);

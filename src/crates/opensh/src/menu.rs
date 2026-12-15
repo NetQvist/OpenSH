@@ -539,6 +539,7 @@ impl FrontEnd {
         if *lang != self.stack.data.settings.languages.text || self.stack.data.missions.is_empty() {
             self.ui.strings = opensh_ui::assets::load_strings(&self.ui.vfs, lang);
             self.ui.own = opensh_assets::language::load_own(&self.ui.vfs, lang);
+            self.ui.help = opensh_assets::language::load_help(&self.ui.vfs, lang);
             self.stack.data.missions = list_single_missions(&self.ui.vfs, lang);
         }
         self.stack.data.settings = settings.clone();

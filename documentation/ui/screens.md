@@ -52,7 +52,7 @@ rows for a mission without a player boat; Start sends the row as `MissionLaunch:
 Accept after "Are you sure?" (Yes keeps the switches and leaves); observed; ticked labels
 keep the normal colour, only the tick shows the check), `Options` (three language selectors listing the languages the set has, `game/languages.md`) → `Video` (check boxes, particle
 slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB) / `Controls` / `Graphics` / `Mod options`, `Credits`
-(blank), `Stub` page for multiplayer.
+(below), `Stub` page for multiplayer.
 
 `screens::controls` (OpenSH's own page, *ours*: the original's options have no key
 remapping, only the keyboard language): the options page gets a "Controls" button (a narrowed
@@ -300,3 +300,33 @@ Window demo: `cargo run --release -p opensh-ui --example frontend -- --data ../a
 `tools/local/ui-flow/<set>-NN-<step>.png`:
 `cargo test -p opensh-ui --release --test real_ui_flow -- --ignored --nocapture`
 (stock 10, OAE 7, GWX 57 missions; Normal realism 29/32/36 %).
+
+## Credits page
+
+`screens::frontend::Credits`: the porthole scene (`background`, `Page Credits`), the data's
+CREDITS title, and the page's animated scroll (`Scroll`, kind 1043, `0x1E000002` in every
+set: font 5, centred, cream) filled with OpenSH's own credits (own line 90480, English and
+German; `|` breaks lines). The scroll wraps its text to the box and rolls it up from below the
+box through its top, then again (`draw::ANIM_SCROLL_SPEED`, 24 canvas px/s, ours: the data
+gives no speed and the original's scroll was not seen moving). The data's credits file is not
+readable (`notes/formats/crd.md`), so its text is not shown. Real-data test
+`real_ui_help::real_ui_help_credits`, stills `tools/local/credits/<set>-<lang>-credits.png`.
+
+## Help page
+
+`hud::help` (in the HUD, over the game): the key table's `Help` (F1) opens the layout's
+`Page help` over the HUD and closes it again; Escape and the page's `Close` close it. The page's
+`Help list` shows one section of the data's help file (`data/Menu/<lang>_help.txt`,
+`opensh_formats::help`, `Ui::help`): the section buttons' item ids end in the section number
+(stock 4 buttons, the packs 8; each label is string 3950 + the number), the chosen button lit.
+It opens on section 1. While open only its buttons take the pointer; keys still reach the game.
+A layout without the page (or the text HUD) shows OpenSH's own controls list instead.
+
+Help text markup (`draw::layout_text`, any text item): `` `C0xRRGGBBAA` `` colours the text
+after it (as the layout's colours), `` `C0x0` `` back to the item's colour; a backtick that
+starts no tag is dropped (GWX's German file lacks one). With a tab length set on the item
+(`UiState::set_text_tab`: the help file's header number, 120 stock, 210 OAE, 250 GWX canvas
+px) a run of TABs moves to the next multiple of it (one stop per run, Likely: OAE writes up
+to four TABs before the same column). Real-data test `real_ui_help::real_ui_help_pages`
+(every set, English and German: sections, labels, clicks, Close), stills
+`tools/local/credits/<set>-<lang>-help-<n>.png`.

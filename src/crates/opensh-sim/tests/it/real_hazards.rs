@@ -373,8 +373,19 @@ fn real_hazards_a_sinking_puts_out_lifeboats() {
             let after = state.hazards.survivors().len();
             eprintln!("{label}: lifeboats {before} -> {after} after the rescue");
             assert!(rescued && after < before, "{label}: nobody was rescued");
+            // Counted: put out, taken aboard, still adrift.
+            let t = state.hazards.tally_of(ship).expect("counted");
+            assert_eq!(
+                (t.launched, t.rescued, t.gone, t.adrift()),
+                (boats as u32, (before - after) as u32, 0, after as u32),
+                "{label}: the tally"
+            );
         } else {
             assert_eq!(survivors, 0, "{label}: no lifeboat models, no survivors");
+            assert!(
+                state.hazards.survivor_tally().is_empty(),
+                "{label}: nothing counted"
+            );
         }
     });
 }

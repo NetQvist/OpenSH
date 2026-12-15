@@ -612,9 +612,11 @@ fn keys_not_read_are_counted_and_known_ones_explained() {
     )
     .unwrap();
     assert_eq!(f.unread_keys.get("Trigger.Repeat"), Some(&1));
-    assert_eq!(f.unread_keys.get("Unit.CfgDate"), Some(&1));
+    assert_eq!(f.unread_keys.get("Unit.NextWP"), Some(&1));
+    // `CfgDate` is read (the AI unit's fit date).
+    assert_eq!(f.unread_keys.get("Unit.CfgDate"), None);
     assert!(!f.unread_keys.keys().any(|k| k.starts_with("Event.")));
-    assert!(mis::unapplied_reason("Unit.CfgDate").is_some());
+    assert!(mis::unapplied_reason("Unit.NextWP").is_some());
     assert!(mis::unapplied_reason("Trigger.Repeat").is_none());
     let s = build_scenario(&f, 7, class, |_| None);
     assert_eq!(s.report.unread_keys, f.unread_keys);

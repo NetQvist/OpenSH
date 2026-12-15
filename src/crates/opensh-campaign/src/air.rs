@@ -594,6 +594,7 @@ impl AirLaunch {
             command_unit_name: aircraft_name,
             units,
             start_radius_km: 0.0,
+            category: opensh_sim::mission::mis::AIR_CATEGORY,
         }
     }
 }
@@ -621,6 +622,16 @@ pub struct AirPatrols {
     /// search there while the friendly side's increase lasts (saved; older saves load
     /// without it).
     pub friendly_target: Option<WorldPos>,
+    /// The enemy's direction-finding fix of the player's last radio message: where it was
+    /// sent. The enemy's sessions search there, not at the boat, for [`Self::radio_fix_sessions`]
+    /// more sessions (the stock readme, §5.6: the Allies' long-range direction finding sends
+    /// air patrols to "the suspected area of the message source"), until the enemy detects
+    /// the boat (saved; older saves load without it).
+    pub radio_fix: Option<WorldPos>,
+    /// Sessions the fix still stands: the radio message's increase over the attenuation
+    /// (*our reading*: the fix lasts as long as the raise it brought; stock 30 / 10, three
+    /// sessions).
+    pub radio_fix_sessions: u32,
     /// Launches decided, waiting for their take-off ([`TAKEOFF_DELAY_MIN`]; saved, so a
     /// loaded patrol launches them as the saved one would).
     pub pending: Vec<AirLaunch>,
@@ -632,6 +643,8 @@ opensh_save::persist_struct!(AirPatrols {
     increase,
     pending [if_saved "n"],
     friendly_target [if_saved],
+    radio_fix [if_saved],
+    radio_fix_sessions [if_saved],
 } [skip: fog_level, grounding_fog_level]);
 
 /// A launch waiting for its take-off as saved: what [`AirLaunch::to_mis_group`] and the
@@ -726,6 +739,8 @@ impl AirPatrols {
             fog_level: 0,
             grounding_fog_level: None,
             friendly_target: None,
+            radio_fix: None,
+            radio_fix_sessions: 0,
             pending: Vec::new(),
         }
     }
@@ -735,9 +750,26 @@ impl AirPatrols {
         self.raise_enemies(player_side, cover.settings.radio_increase);
     }
 
-    /// The enemy detected the player: its strike probability rises.
+    /// The player sent a radio message from `at` (map position): the enemy's strike
+    /// probability rises, and his direction finding fixes the message's source: his
+    /// sessions search there while the raise lasts ([`Self::radio_fix`]).
+    pub fn radio_message_sent_at(&mut self, cover: &AirCover, player_side: i64, at: WorldPos) {
+        self.radio_message_sent(cover, player_side);
+        let s = &cover.settings;
+        self.radio_fix = Some(at);
+        self.radio_fix_sessions = if s.attenuation > 0.0 {
+            (s.radio_increase / s.attenuation).ceil().clamp(1.0, 1000.0) as u32
+        } else {
+            1
+        };
+    }
+
+    /// The enemy detected the player: its strike probability rises, and its sessions search
+    /// at the boat again (a radio fix gives way to the detection).
     pub fn player_detected(&mut self, cover: &AirCover, player_side: i64) {
         self.raise_enemies(player_side, cover.settings.detection_increase);
+        self.radio_fix = None;
+        self.radio_fix_sessions = 0;
     }
 
     /// The player sent a contact report of ships at `at`: the friendly side's strike
@@ -770,8 +802,9 @@ impl AirPatrols {
         cover.settings.default_percent + self.increase[side.clamp(0, 2) as usize]
     }
 
-    /// Runs the sessions due up to `t` against the player at `target` (map position) of
-    /// `player_side` (1 Allies, 2 Axis); returns the launches in session and base order.
+    /// Runs the sessions due up to `t` against the player at `target` (map position; the
+    /// enemy's radio fix instead while it stands, [`Self::radio_fix`]) of `player_side`
+    /// (1 Allies, 2 Axis); returns the launches in session and base order.
     /// The first call only starts the clock.
     pub fn update(
         &mut self,
@@ -808,7 +841,16 @@ impl AirPatrols {
         let first = (last + 1).max(now - MAX_SESSIONS_PER_UPDATE + 1);
         for session in first..=now {
             let ts = CampaignTime((session as f64 * every).round() as i64);
-            let mut new = self.session(cover, session, ts, target, player_side, &at_sea);
+            // The enemy searches at his fix of the last radio message while it stands.
+            let search = match self.radio_fix {
+                Some(fix) if self.radio_fix_sessions > 0 => fix,
+                _ => target,
+            };
+            let mut new = self.session(cover, session, ts, search, player_side, &at_sea);
+            self.radio_fix_sessions = self.radio_fix_sessions.saturating_sub(1);
+            if self.radio_fix_sessions == 0 {
+                self.radio_fix = None;
+            }
             if self.increase[player_side.clamp(0, 2) as usize] > 0.0
                 && let Some(at) = self.friendly_target
             {
@@ -1190,6 +1232,62 @@ mod tests {
                 "{wait}"
             );
         }
+    }
+
+    #[test]
+    fn a_radio_message_sends_the_enemys_aircraft_to_where_it_was_sent() {
+        let mut c = cover();
+        // Every session launches (a sure chance), so each session's search point shows.
+        c.settings.default_percent = 2000.0;
+        let sent_from = WorldPos::from_geo(GeoPos::new(-7.0, 47.0, 0.0));
+        let boat = WorldPos::from_geo(GeoPos::new(-7.0, 48.0, 0.0));
+        let t0 = CampaignTime::from_ymd_hm(1943, 6, 1, 10, 0).unwrap();
+        let every = c.settings.session_seconds / 60.0;
+        let run = |detect_after: Option<u32>| {
+            let mut p = AirPatrols::new(11);
+            p.update(&c, t0, boat, 2);
+            p.radio_message_sent_at(&c, 2, sent_from);
+            // Stock's 30 over 10: three sessions.
+            assert_eq!(p.radio_fix_sessions, 3);
+            let mut all = Vec::new();
+            for q in 1..=12u32 {
+                if detect_after == Some(q) {
+                    p.player_detected(&c, 2);
+                }
+                all.extend(p.update(&c, t0.plus_minutes(every * f64::from(q)), boat, 2));
+            }
+            let first = all.iter().map(|l| l.key.0).min().unwrap();
+            assert_eq!(p.radio_fix, None, "the fix gives way");
+            all.into_iter()
+                .map(|l| {
+                    let at_fix =
+                        l.search_at.horizontal_distance(sent_from) <= DETECTION_RADIUS + 1.0;
+                    let at_boat = l.search_at.horizontal_distance(boat) <= DETECTION_RADIUS + 1.0;
+                    assert!(at_fix != at_boat);
+                    (l.key.0 - first, at_fix)
+                })
+                .collect::<Vec<_>>()
+        };
+        let a = run(None);
+        assert_eq!(a, run(None), "deterministic");
+        assert!(a.iter().any(|&(s, _)| s >= 3));
+        // The three sessions after the message search where it was sent, the rest at the boat.
+        for &(s, at_fix) in &a {
+            assert_eq!(at_fix, s < 3, "session {s}");
+        }
+        // Detected after the first session: the enemy searches at the boat again.
+        for (s, at_fix) in run(Some(2)) {
+            assert_eq!(at_fix, s < 1, "session {s}");
+        }
+        // The fix comes back from a save.
+        use opensh_save::Persist;
+        let mut p = AirPatrols::new(1);
+        p.radio_message_sent_at(&c, 2, sent_from);
+        let mut doc = opensh_save::SaveDoc::default();
+        p.save(doc.section_mut("w"), "air");
+        let mut q = AirPatrols::new(0);
+        q.load(doc.section("w").unwrap(), "air").unwrap();
+        assert_eq!((q.radio_fix, q.radio_fix_sessions), (Some(sent_from), 3));
     }
 
     #[test]

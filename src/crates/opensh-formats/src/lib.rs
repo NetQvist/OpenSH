@@ -13,6 +13,7 @@
 //! | [`scene`] | 3D scene records in the container (meshes, materials, nodes, …) | `notes/formats/dat/overview.md` |
 //! | [`controllers`] | typed controller property trees | `notes/formats/controllers/README.md` |
 //! | [`menu`] | 2D interface layout and menu string tables | `notes/formats/menu-ini/README.md` |
+//! | [`help`] | help text files (the help page's sections) | `txt.md` |
 //! | [`lines`] | message lines by id: the set's string table over OpenSH's own | `documentation/game/event-log.md` |
 //! | [`sdl`] | Sound definition table (sound records, loop, 3D, radii, volume) | `sdl.md` |
 //! | [`music`] | Music configuration (playlists per situation, fade timing) | `music-cfg.md` |
@@ -30,6 +31,7 @@ mod robust_tests;
 pub mod bfd;
 pub mod container;
 pub mod controllers;
+pub mod help;
 pub mod ini;
 pub mod language;
 pub mod lines;

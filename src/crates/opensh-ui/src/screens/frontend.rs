@@ -946,9 +946,15 @@ impl Screen for Realism {
     }
 }
 
-/// CREDITS: the porthole scene with the (not decoded) credits scroll.
+/// CREDITS: the porthole scene and the page's animated scroll (`Scroll`, kind `1043`),
+/// rolling OpenSH's own credits ([`super::own::CREDITS`]) up through its box
+/// ([`crate::draw::ANIM_SCROLL_SPEED`]). The data's credits file (`credits.crd`) is not
+/// readable (`notes/formats/crd.md`), so its text is not shown.
 #[derive(Debug, Default)]
 pub struct Credits;
+
+/// The credits page's scroll item (every set).
+pub const CREDITS_SCROLL: u32 = 0x1E00_0002;
 
 impl Screen for Credits {
     fn name(&self) -> &'static str {
@@ -959,7 +965,11 @@ impl Screen for Credits {
         vec!["background", "Credits"]
     }
 
-    fn enter(&mut self, _cx: &mut ScreenCtx<'_>, _again: bool) {}
+    fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
+        let scroll = cx.item_named("Scroll").or_else(|| cx.item(CREDITS_SCROLL));
+        let text = cx.string(super::own::CREDITS);
+        cx.set_text(scroll, text);
+    }
 
     fn event(&mut self, _cx: &mut ScreenCtx<'_>, _event: &UiEvent) -> Nav {
         Nav::Stay
@@ -1006,6 +1016,7 @@ mod tests {
             own: StringTable::default(),
             textures: TextureStore::default(),
             fonts: FontStore::default(),
+            help: Default::default(),
         }
     }
 

@@ -184,6 +184,7 @@ pub fn save(state: &SimState, doc: &mut SaveDoc) {
         u.cargo.save(units, &key("cargo"));
         u.cargo_ext.save(units, &key("cargo_ext"));
         u.docked.save(units, &key("docked"));
+        u.fit_date.save(units, &key("fit_date"));
         body.save(units, &key("body"));
     }
     state.realism.save(doc.section_mut(REALISM_SECTION), "");
@@ -392,6 +393,10 @@ fn restore_units(
             if s.get(&key("cargo_ext")).is_some() {
                 u.cargo_ext.load(s, &key("cargo_ext"))?;
             }
+            // Saves from before the mission's `CfgDate` have none (the scenario date).
+            if s.get(&key("fit_date")).is_some() {
+                u.fit_date.load(s, &key("fit_date"))?;
+            }
             if kind != UnitKind::Torpedo {
                 fitted.push(id);
             }
@@ -432,6 +437,9 @@ fn restore_units(
         // Saves from before the docked ships have none (nothing docked then).
         if s.get(&key("docked")).is_some() {
             u.docked.load(s, &key("docked"))?;
+        }
+        if s.get(&key("fit_date")).is_some() {
+            u.fit_date.load(s, &key("fit_date"))?;
         }
         state.bodies[i].load(s, &key("body"))?;
     }

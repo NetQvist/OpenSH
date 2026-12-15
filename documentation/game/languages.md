@@ -50,10 +50,12 @@ The menus reload their strings and own lines when the text language changes; the
 loaded per language (a HUD kept from the last mission is reused only in the same language).
 Mid-mission the text selector is greyed.
 
-Not shown by OpenSH yet, so nothing switches: the sets' help files (`data/Menu/<lang>_help.txt`;
-F1 shows OpenSH's own controls list) and the credits files (`credits.crd`, stock
-`credits_ge.crd`; the credits scroll is not decoded). The naval academy manual logs
-(`NavalAcademyManual_<suffix>.log`) are not read.
+The help page's text (`ui/screens.md`, "Help page") follows the text language too:
+`data/Menu/<lang>_help.txt`, else the English file (OAE has only English;
+`opensh_assets::language::load_help`). The credits files (`credits.crd`, stock
+`credits_ge.crd`, GWX `credits_fr.crd`) are byte for byte the same and not readable
+(`notes/formats/crd.md`); the credits page rolls OpenSH's own credits (line 90480, English
+and German). The naval academy manual logs (`NavalAcademyManual_<suffix>.log`) are not read.
 
 ## OpenSH's own German table
 

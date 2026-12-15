@@ -15,6 +15,7 @@ use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
 
 use super::data::{RadarSet, StoreParams};
 use super::homing::HomingRun;
+use super::torpedo::TorpedoRun;
 use super::{
     AirMode, AirRoute, AirState, AirWaypoint, AttackPhase, FallingStore, RadarTrack, Row, Run,
 };
@@ -107,6 +108,8 @@ impl Default for FallingStore {
             position: DVec3::ZERO,
             velocity: DVec3::ZERO,
             params: StoreParams::default(),
+            target: None,
+            aim: 0.0,
         }
     }
 }
@@ -127,6 +130,11 @@ impl Persist for StoreParams {
         self.contact_fuse.save(s, &k("contact_fuse"));
         let damage = self.damage.as_ref().map(damage_array);
         save_option(s, &k("damage"), &damage);
+        if let Some(t) = &self.torpedo {
+            save_damage_array(s, &k("torpedo.damage"), &t.damage);
+            t.homing.save(s, &k("torpedo.homing"));
+            t.range.save(s, &k("torpedo.range"));
+        }
     }
 
     fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
@@ -144,9 +152,25 @@ impl Persist for StoreParams {
         let mut damage: Option<[f64; 5]> = None;
         damage.load(s, &k("damage"))?;
         self.damage = damage.map(array_damage);
+        // Stores saved before the aircraft torpedoes are none.
+        self.torpedo = None;
+        if s.get(&k("torpedo.range")).is_some() {
+            let mut t = super::data::AirTorpedo {
+                damage: STOCK_DAMAGE,
+                homing: false,
+                range: 0.0,
+            };
+            load_damage_array(s, &k("torpedo.damage"), &mut t.damage)?;
+            t.homing.load(s, &k("torpedo.homing"))?;
+            t.range.load(s, &k("torpedo.range"))?;
+            self.torpedo = Some(t);
+        }
         Ok(())
     }
 }
+
+/// The record a loaded torpedo starts from (overwritten by the saved one).
+const STOCK_DAMAGE: AmmoDamage = super::data::STOCK_AIR_DEPTH_CHARGE_DAMAGE;
 
 fn damage_array(d: &AmmoDamage) -> [f64; 5] {
     [
@@ -186,8 +210,33 @@ persist_struct!(FallingStore {
     aircraft,
     position,
     velocity,
-    params
+    params,
+    // Saves before the aircraft torpedoes have none.
+    target [option UnitId(0)],
+    aim [if_saved],
 });
+
+persist_struct!(TorpedoRun {
+    aircraft,
+    target [option UnitId(0)],
+    position,
+    heading,
+    left,
+    damage,
+});
+
+impl Default for TorpedoRun {
+    fn default() -> Self {
+        Self {
+            aircraft: UnitId(0),
+            target: None,
+            position: DVec3::ZERO,
+            heading: 0.0,
+            left: 0.0,
+            damage: STOCK_DAMAGE,
+        }
+    }
+}
 
 persist_struct!(Row {
     aircraft,
@@ -223,6 +272,8 @@ persist_struct!(HomingRun {
     target,
     position,
     until,
+    // Saves before the data's homing torpedoes have none.
+    charge [if_saved],
 });
 
 impl Persist for AirState {
@@ -230,6 +281,7 @@ impl Persist for AirState {
         save_slice(s, &join(key, "rows"), &self.rows);
         self.stores.save(s, &join(key, "stores"));
         self.homing.save(s, &join(key, "homing"));
+        self.torpedoes.save(s, &join(key, "torpedoes"));
         save_slice(s, &join(key, "bases"), &self.bases);
         self.date.save(s, &join(key, "date"));
     }
@@ -241,6 +293,12 @@ impl Persist for AirState {
         let homing = join(key, "homing");
         if s.get(&join(&homing, "n")).is_some() {
             self.homing.load(s, &homing)?;
+        }
+        // Saves before the aircraft torpedoes have none.
+        let torpedoes = join(key, "torpedoes");
+        self.torpedoes.clear();
+        if s.get(&join(&torpedoes, "n")).is_some() {
+            self.torpedoes.load(s, &torpedoes)?;
         }
         // Saves before the bases were saved keep the rebuilt scenario's.
         let bases = join(key, "bases");
@@ -319,6 +377,30 @@ mod tests {
             position: DVec3::new(1.0, 90.0, 3.0),
             velocity: DVec3::new(50.0, -4.0, 0.1),
             params: StoreParams::stock_air_depth_charge(),
+            target: Some(UnitId(0)),
+            aim: 1.25,
+        });
+        let mut torpedo = StoreParams::stock_air_depth_charge();
+        torpedo.torpedo = Some(super::super::data::AirTorpedo {
+            damage: array_damage([100.0, 200.0, 15.0, 0.5, 20.0]),
+            homing: true,
+            range: 4389.0,
+        });
+        a.rows[1].stores.push(torpedo);
+        a.torpedoes.push(TorpedoRun {
+            aircraft: UnitId(1),
+            target: Some(UnitId(0)),
+            position: DVec3::new(10.0, -3.0, 20.0),
+            heading: 0.75,
+            left: 1234.5,
+            damage: array_damage([120.0, 180.0, 100.0, 3.0, 7.0]),
+        });
+        a.homing.push(HomingRun {
+            aircraft: UnitId(1),
+            target: UnitId(0),
+            position: DVec3::new(1.0, -10.0, 2.0),
+            until: Tick(99),
+            charge: Some(2100.5),
         });
         a.bases
             .push((crate::state::Side::Allies, DVec3::new(-5.0e5, 0.0, 2.0e5)));
@@ -329,6 +411,8 @@ mod tests {
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
         assert_eq!(b.rows[1].stores, a.rows[1].stores);
         assert_eq!(b.stores, a.stores);
+        assert_eq!(b.torpedoes, a.torpedoes);
+        assert_eq!(b.homing, a.homing);
         assert_eq!(b.bases, a.bases);
         assert_eq!(b.date, a.date);
     }

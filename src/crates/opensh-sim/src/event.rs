@@ -496,6 +496,23 @@ pub enum SimEventKind {
         /// The boat.
         target: UnitId,
     },
+    /// An aircraft dropped a straight-running torpedo (`air::torpedo`).
+    AirTorpedoDropped {
+        /// The aircraft.
+        aircraft: UnitId,
+        /// The unit it was aimed at.
+        target: Option<UnitId>,
+    },
+    /// An aircraft's straight-running torpedo hit a ship or a surfaced boat
+    /// (`air::torpedo`); its `Explosion` follows in the same tick.
+    AirTorpedoHit {
+        /// The aircraft that dropped it.
+        aircraft: UnitId,
+        /// The unit hit.
+        target: UnitId,
+        /// Where (mission frame).
+        position: glam::DVec3,
+    },
     /// An aircraft's homing torpedo hit a boat (`air::homing`); `Damaged` follows.
     HomingTorpedoHit {
         /// The boat.

@@ -413,7 +413,7 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     state.asw.config = AswConfig::load(vfs);
     state.asw.date = date;
     for id in state.ids() {
-        let fit = lib.fit(vfs, state.class_of(id), date);
+        let fit = lib.fit(vfs, state.class_of(id), state.fit_date(id, date));
         set_fit(state, id, fit);
     }
 }
@@ -430,7 +430,7 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
         .get_or_insert_with(|| AswLibrary::shared(vfs))
         .clone();
     for &id in ids {
-        let fit = lib.fit(vfs, state.class_of(id), date);
+        let fit = lib.fit(vfs, state.class_of(id), state.fit_date(id, date));
         set_fit(state, id, fit);
     }
 }

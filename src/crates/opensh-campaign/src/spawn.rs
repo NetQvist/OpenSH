@@ -180,6 +180,9 @@ impl SpawnGroup {
                     loadout: u.loadout.clone(),
                     cargo_int: (u.cargo_int >= 0).then_some(u.cargo_int),
                     cargo_ext: (u.cargo_ext >= 0).then_some(u.cargo_ext),
+                    // The campaign's traffic is fitted for the campaign date.
+                    cfg_date: None,
+                    evolve: false,
                     waypoints,
                 }
             })
@@ -189,6 +192,12 @@ impl SpawnGroup {
             command_unit_name: command.map(|c| c.name.clone()).unwrap_or_default(),
             units,
             start_radius_km: 0.0,
+            category: match self.category {
+                GroupCategory::Sea => 0,
+                GroupCategory::Air => 1,
+                GroupCategory::Land => 2,
+                GroupCategory::Other(code) => code,
+            },
         }
     }
 }

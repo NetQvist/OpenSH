@@ -326,10 +326,11 @@ pub(in crate::window) mod mission_reset_tests {
         let a = digest(&shell);
         assert_ne!(a, want, "mission A was changed");
         // Escape pauses the game under the menu (its units' loops are kept, silent, for
-        // GO TO GAME); the music is already the menu's.
+        // GO TO GAME; so are the reports waiting to be said, `game/sound.md`); the music is
+        // already the menu's.
         shell.open_menu().unwrap();
         let m = shell.sound.as_ref().unwrap().mission_sounds();
-        assert!(m.paused && m.beds == 0 && m.speech_idle, "{m:?}");
+        assert!(m.paused && m.beds == 0 && !m.speaking, "{m:?}");
         assert_eq!(m.music_situation, None, "no situation music over the menu");
         assert_eq!(m.music_track, shell.sound.as_ref().unwrap().menu_track());
         start(&mut shell, "escort");

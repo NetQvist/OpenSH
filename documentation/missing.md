@@ -26,30 +26,24 @@ Constants that observation could confirm, by priority: `open-values.md`.
    from the sun and its glitter into the sun weaker; the night sea's hue; the towers' lit
    sides darker than the original's by day; the overcast hulls darker. M (tuning);
    `opensh-render`.
-9. **Mission keys not applied** (`simulation/missions.md`): `CfgDate` (AI fits follow the
-   mission date), report intervals and random groups; land units other than sites and the
-   ordnance types are skipped. M; `opensh-sim`, `opensh-campaign`.
+9. **Mission keys not applied** (`simulation/missions.md`): report intervals and random
+   groups; land units other than sites and the ordnance types are skipped. An AI unit's
+   `CfgDate` fits its weapons and sensors, but its model is drawn as fitted on the mission
+   date, and a submarine's torpedoes follow the mission's year. M; `opensh-sim`,
+   `opensh-campaign`, `opensh`.
 10. **Campaign air rules** (`campaign/air-patrols.md`): more aircraft for a large target (the
     air strike file's step 3.4); air patrols ignore weather other than fog. S each;
     `opensh-campaign`, `opensh-sim`. (The lines 4609 and 4612–4614 stay unused for want of a
     rule or a button: `campaign/living-world.md`, "Resupply".)
-11. **Credits and help from the data** (`game/languages.md`, `ui/placement.md`): the credits
-    page is blank (`credits.crd` not decoded); F1 shows OpenSH's own controls list, not the
-    sets' help files (`data/Menu/<lang>_help.txt`); the academy manual logs are not read. S–M;
-    `opensh-formats`, `opensh-ui`.
-12. **Land sites** (`simulation/land-defences.md`, `rendering/land-sites.md`): near misses do
-    nothing; a hit site shows no damage or fire. S; `opensh-sim`, `opensh-render`.
-13. **Aircraft torpedoes** (`simulation/aircraft.md`): the aircraft's own torpedo loadouts
-    are not read (GWX's torpedo bomber with a homing torpedo). S; `opensh-sim`.
-16. **Survivors** (`simulation/hazards.md`): ships take lifeboats aboard only in passing (none
-    steers for them); men in the water are never picked up (the data gives them no
-    swimming); the lifeboat crew files' men are not seated, so the rowing boat is drawn empty.
-    No effect on the player (the packs' documents: the boat cannot help survivors). Stock has
-    no survivors, as in the original (`notes/observed/combat/hazards.md`). S–M; `opensh-sim`,
-    `opensh`, `opensh-render`.
-17. **ASW extras** (`simulation/escorts.md`): thermal layers (no stock data; OAE's extra
-    tuning file describes them), HF/DF, escort carriers' aircraft working with the escorts.
-    M–L; `opensh-sim`, `opensh-campaign`.
+11. **Academy manuals and the rest of the help** (`game/languages.md`, `ui/screens.md`): the
+    academy manual logs are not read; the help page is bound in the game only (the key
+    table's other `Help` contexts, the museum among them, open nothing); GWX's ninth help
+    section has no button in its layout and is not shown. S; `opensh-ui`. The credits page
+    rolls only OpenSH's own credits: the data's `credits.crd` is not readable
+    (`notes/formats/crd.md`), **Blocked** (see the questions).
+13. **Aircraft underwing stores** (`simulation/aircraft.md`, "Aircraft torpedoes"): OAE's
+    dated bombs and rockets on `T` pylons are not carried (aircraft have no rockets). S;
+    `opensh-sim`.
 18. **Radar, warning receivers, decoys, partial** (`simulation/sensors.md` "Radar, warning
     receivers and decoys"): the radar page is OpenSH's own scope (the data has no layout for
     it, only the radio room's view); the enemy's reaction to the boat's radar, the report that
@@ -145,8 +139,8 @@ screen), kept possible (`instructions/code-conventions.md`, `roadmap.md`).
   (`rendering/moving-parts.md`, "Pennants").
 - Interface and content: the optional mods are on the "Mod options" page like GWX's, with
   no folders in our data set; the launcher's (Commander tool) settings such as seasonal
-  waves are not offered; the global tuning file's damping for fast units and its thermal
-  layers are not read (`simulation/attention.md`, `simulation/escorts.md`).
+  waves are not offered; the global tuning file's damping for fast units is not read
+  (`simulation/attention.md`).
 
 ## GWX (on top of the shared gaps)
 - Partial: the push of near depth charges has a guessed size (no number in the pack's data
@@ -187,7 +181,10 @@ Gathered from the blocked items above; answers go to `notes/observed/` and then 
   the same hit on the boat with "Realistic vulnerability" on and off (OpenSH: × 1.5, a
   guess); whether one room's crew repairs two damaged items together or one after the other.
 - Handling and sensors: the `open-values.md` priority A list.
-- HUD: the unexplained strip, buttons and readouts; the other help pages.
+- HUD: the unexplained strip, buttons and readouts; the help page: which section it opens
+  on, how a run of TABs in a help line is spaced, whether keys work behind it.
+- Credits: whether the list scrolls and how fast; what it lists (the data's `credits.crd`
+  cannot be read).
 - Sound: music situation choice and order; the voice variants.
 - The moon at night: one observation of 15 January 1941, 22:00 shows a moon from the bridge,
   another at the same time shows none (OpenSH follows the no-moon reading,

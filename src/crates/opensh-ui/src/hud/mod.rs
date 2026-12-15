@@ -35,6 +35,7 @@ mod dial_entry;
 mod dials;
 mod drag;
 pub mod find;
+pub mod help;
 mod hydrophone;
 mod input;
 pub mod instruments;
@@ -170,6 +171,8 @@ pub(crate) enum Hot {
     ScopeLever,
     /// A gun page's range dial: a press or drag sets the range laid (`true`: flak page).
     GunRange(bool),
+    /// The help page ([`help`]).
+    Help(help::HelpHot),
 }
 
 /// The in-game HUD with its station pages.
@@ -211,6 +214,8 @@ pub struct Hud {
     hydrophone_view: hydrophone::HydrophonePage,
     /// The console (`Page Console`).
     console: console::ConsolePage,
+    /// The help page (`Page help`).
+    help: help::HelpView,
     /// A torpedo being dragged on it.
     weapon_drag: Option<WeaponDrag>,
     /// A chart sheet or map tool being dragged (moved, its disc turned, its index slid).
@@ -278,6 +283,7 @@ impl Hud {
         let weapons_view = weapons::WeaponsPage::bind(tree, &mut hot);
         let hydrophone_view = hydrophone::HydrophonePage::bind(tree, &mut hot);
         let console = console::ConsolePage::bind(tree);
+        let help = help::HelpView::bind(tree, &mut hot);
         layout::bind_supply_gauges(tree, &mut hot);
         let spotting = layout
             .map(|p| spotting::SpottingDialog::bind(tree, p))
@@ -341,6 +347,7 @@ impl Hud {
             weapons_view,
             hydrophone_view,
             console,
+            help,
             captains_first: None,
             captains_lines: (0, 0),
             spotting,
@@ -422,6 +429,11 @@ impl Hud {
             pages.push(h);
         }
         pages.extend(self.layout);
+        if self.help.open
+            && let Some(h) = self.help.page
+        {
+            pages.push(h);
+        }
         if self.console.open
             && let Some(c) = self.console.page
         {
@@ -444,6 +456,7 @@ impl Hud {
             .chain(self.manual)
             .chain(self.weapons_view.page)
             .chain(self.hydrophone_view.page)
+            .chain(self.help.page)
             .chain(self.console.page);
         for p in station_pages.chain(rest) {
             if !out.contains(&p) {

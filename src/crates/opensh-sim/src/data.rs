@@ -100,6 +100,9 @@ pub struct UnitCatalog {
     combat: std::sync::OnceLock<CombatLibraries>,
     /// The torpedo library's classes, read on first use ([`UnitCatalog::torpedo_class`]).
     torpedoes: std::sync::OnceLock<Vec<UnitClass>>,
+    /// The deck cargo table (`Sea/CargoDef.cfg`), read on first use
+    /// ([`UnitCatalog::cargo_def`]).
+    cargo: std::sync::OnceLock<std::sync::Arc<opensh_assets::cargo::CargoDef>>,
 }
 
 impl UnitCatalog {
@@ -149,7 +152,16 @@ impl UnitCatalog {
             entries,
             combat: std::sync::OnceLock::new(),
             torpedoes: std::sync::OnceLock::new(),
+            cargo: std::sync::OnceLock::new(),
         }
+    }
+
+    /// The data set's deck cargo table, read once per catalogue: a patrol reads it at
+    /// its start, so the ships streaming in later read nothing on the ticking thread.
+    pub fn cargo_def(&self, vfs: &Vfs) -> std::sync::Arc<opensh_assets::cargo::CargoDef> {
+        self.cargo
+            .get_or_init(|| std::sync::Arc::new(opensh_assets::cargo::CargoDef::load(vfs)))
+            .clone()
     }
 
     /// A torpedo class by name or type index (as [`load_torpedo_class`]), the torpedo

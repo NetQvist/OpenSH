@@ -7,6 +7,7 @@
 //! `Main.cfg [SETTINGS] TextsLanguage` / `VoicesLanguage`, indices into the data's order
 //! ([`opensh_formats::language::CODES`]).
 
+use opensh_formats::help::{HelpText, help_path};
 use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::language::{CODES, ENGLISH, code, menu_path};
 use opensh_formats::lines::{LineTable, OWN_TABLE_PATH, own_lines, own_table_path};
@@ -116,6 +117,16 @@ pub fn load_own(vfs: &Vfs, lang: &str) -> StringTable {
             .unwrap_or_default()
     };
     own_lines(lang, layer(&own_table_path(lang)), layer(OWN_TABLE_PATH))
+}
+
+/// The help page's text in `lang` (`data/Menu/<lang>_help.txt`), else the English file (OAE
+/// has only English), else none.
+pub fn load_help(vfs: &Vfs, lang: &str) -> HelpText {
+    let read = |l: &str| vfs.read(&help_path(l)).ok().map(|b| HelpText::parse(&b));
+    code(lang)
+        .and_then(read)
+        .or_else(|| read(ENGLISH))
+        .unwrap_or_default()
 }
 
 /// The set's lines in `lang` over OpenSH's own (`opensh_formats::lines`).

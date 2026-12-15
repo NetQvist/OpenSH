@@ -31,6 +31,9 @@ use opensh_sim::pose::pose_rotation;
 const SURFACE_CALIBRE: f32 = 0.1;
 /// Bore of an anti-aircraft gun whose name gives none (m). *Guess* (20 mm).
 const AA_CALIBRE: f32 = 0.02;
+/// A surface burst this high above the sea level is on land (a round beside a land site,
+/// whose ground is above the sea; m): earth thrown up, not a splash. *Our choice*.
+const GROUND_BURST_HEIGHT: f64 = 1.0;
 /// Every n-th light flak round burns a tracer (*historical*: belts mixed one tracer in
 /// two to five rounds).
 const TRACER_EVERY: u64 = 3;
@@ -664,20 +667,26 @@ impl CombatTracker {
                 SimEventKind::ShellBurst { position, air } => {
                     let size = self.size_at(position, AA_CALIBRE);
                     let seed = self.seed();
+                    // A round bursting on land (beside a site, `y` its ground) throws up
+                    // earth, not water: a hit's burst where it falls.
+                    let ground = !air && position.y > GROUND_BURST_HEIGHT;
                     self.bursts.push(Pending {
                         kind: if air {
                             BurstKind::Flak
+                        } else if ground {
+                            BurstKind::Hit
                         } else {
                             BurstKind::Splash
                         },
                         position,
-                        on_surface: !air,
+                        on_surface: !air && !ground,
                         time: t,
                         size,
                         seed,
                     });
                 }
-                SimEventKind::ShellHit { position, .. } => {
+                SimEventKind::ShellHit { position, .. }
+                | SimEventKind::LandSiteHit { position, .. } => {
                     let size = self.size_at(position, AA_CALIBRE);
                     let seed = self.seed();
                     self.bursts.push(Pending {

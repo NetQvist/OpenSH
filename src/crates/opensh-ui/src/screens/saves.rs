@@ -429,6 +429,7 @@ mod tests {
             own: StringTable::default(),
             textures: TextureStore::default(),
             fonts: FontStore::default(),
+            help: Default::default(),
         };
         let vp = Viewport::new(1024, 768);
         for (detected, warning, headline) in [

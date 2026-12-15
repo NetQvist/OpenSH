@@ -66,14 +66,18 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 &s.damage,
                 events,
             ),
-            // On the ground beside the site: a burst where it falls.
-            (ShellOutcome::Site { hit: false, .. }, _) => events.push(SimEvent {
-                tick,
-                kind: SimEventKind::ShellBurst {
-                    position: s.end,
-                    air: false,
-                },
-            }),
+            // On the ground beside the site: a burst where it falls, which wears the
+            // sites within the round's reach (`land::near_miss`).
+            (ShellOutcome::Site { hit: false, .. }, _) => {
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::ShellBurst {
+                        position: s.end,
+                        air: false,
+                    },
+                });
+                crate::land::near_miss(state, s.end, s.effect, &s.damage, events);
+            }
             (ShellOutcome::Air, _) => events.push(SimEvent {
                 tick,
                 kind: SimEventKind::ShellBurst {

@@ -13,12 +13,18 @@
 //!   aircraft 50) on the scale of the shells' `AmmoDamageInfo` effects
 //!   (`notes/formats/zon.md`).
 //! - `.eqp`: per loadout the `B` pylons' links (`Bomb250Kg`, `AirDepthCharge`...; node
-//!   names with `Dummy` are placeholders) (`notes/formats/eqp.md`).
+//!   names with `Dummy` are placeholders) and the `T` pylons' links: torpedoes when the
+//!   link names one ([`names_torpedo`]; GWX: `AirTorpedo`, the racks `AiR_torp_rack`...),
+//!   else other underwing stores (OAE: dated bombs and rockets; not carried); a class
+//!   without cfg loadouts carries the `.eqp`'s basic set (entries without `Loadout`)
+//!   (`notes/formats/eqp.md`).
 //! - `.sns`: dated `R` (radar) links (`ASVMarkI`...) (`notes/formats/sns.md`).
 //! - Library: stores are `amun_Bomb` (an embedded `amun_DepthCharge`: `fall_speed`,
 //!   `detonate_depth`, `depth_precision`, `explosion_range`, `explosion_impulse`) of the
 //!   library `.sim` files; radars are `obj_Sensor` `Type` 1 of `AI_Sensors.dat` (`MaxRange`,
-//!   `MinSurface`).
+//!   `MinSurface`); aircraft torpedoes ([`AirTorpedo`]) are the `T` pylons' links: a library
+//!   node with a damage record of its own, or a rack whose guns' shells carry it
+//!   (`notes/content/units/air-torpedoes.md`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -54,10 +60,87 @@ pub struct DatedLink {
 /// One loadout of an aircraft class.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Loadout {
-    /// Name as the cfg and `.mis` files give it (`6xDepth Charge`).
+    /// Name as the cfg and `.mis` files give it (`6xDepth Charge`); empty for the `.eqp`'s
+    /// basic set of a class without cfg loadouts.
     pub name: String,
     /// Store link per loaded pylon.
     pub stores: Vec<String>,
+    /// Torpedo link per loaded `T` pylon (any date; the fit picks the dated ones,
+    /// [`torpedo_links`]).
+    pub torpedoes: Vec<String>,
+}
+
+/// Running speed of an aircraft torpedo (m/s; *historical*: the aerial torpedoes of the
+/// war ran at about 33–40 kn; the data gives none).
+pub const AIR_TORPEDO_SPEED: f64 = 18.0;
+/// How far an aircraft torpedo runs when the data gives no range (m; *historical*: about
+/// 2–6 km for the aerial torpedoes of the war).
+pub const AIR_TORPEDO_RANGE: f64 = 4000.0;
+/// Depth an aircraft torpedo runs at (m; *historical*: set shallow, 2–4 m, against
+/// merchants and escorts).
+pub const AIR_TORPEDO_DEPTH: f64 = 3.0;
+/// Distance from the target at which a torpedo is dropped (m; *historical*: about
+/// 1000 yards).
+pub const AIR_TORPEDO_DROP: f64 = 1000.0;
+
+/// An aircraft torpedo (`T` pylon of the `.eqp`): what it does in the water.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AirTorpedo {
+    /// Damage record (`AmmoDamageInfo`, *data*): the node's own (GWX `AirTorpedo`
+    /// 100–200, AP 15), or a rack's strongest shell (GWX `AiR_torp_rack` 120–180, AP 100).
+    pub damage: AmmoDamage,
+    /// An acoustic homing torpedo (the data names it: `FIDO` in the link or the loadout,
+    /// `Acoustic` in the rack's nodes): it hunts a boat (`homing`), else it runs straight.
+    pub homing: bool,
+    /// How far it runs (m): a rack's guns' `Range.range` (*data*: 4389 m), else
+    /// [`AIR_TORPEDO_RANGE`].
+    pub range: f64,
+}
+
+/// Whether a link or loadout name names an acoustic homing torpedo (the data's `FIDO`,
+/// the historical Mk 24 "Fido", and `Acoustic`).
+pub fn names_homing(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.contains("fido") || n.contains("acoustic") || n.contains("acustic")
+}
+
+/// Whether a `T` pylon's link is a torpedo: its name says so (`torp`, or a homing name,
+/// [`names_homing`]). The data has no other mark: OAE hangs bombs and rockets on `T`
+/// pylons too (`notes/content/units/air-torpedoes.md`).
+pub fn names_torpedo(link: &str) -> bool {
+    link.to_ascii_lowercase().contains("torp") || names_homing(link)
+}
+
+/// A link name without the control characters the data sometimes carries (GWX: a `0x1F`
+/// inside one rack link).
+pub fn clean_link(link: &str) -> String {
+    link.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Whether an `.eqp` entry is a real store or torpedo (not `NULL`, empty or a `Dummy`).
+fn real_link(link: &str) -> bool {
+    let l = link.trim().to_ascii_lowercase();
+    !l.is_empty() && l != "null" && !l.contains("dummy")
+}
+
+/// The torpedo links (`T` pylons) of a class's `.eqp` for a loadout (`""`: the basic set)
+/// on `date` (`None`: any date, the last entry per pylon).
+pub fn torpedo_links(eqp: &[u8], loadout: &str, date: Option<u32>) -> Vec<String> {
+    let options = opensh_assets::unit::UnitOptions {
+        loadout: (!loadout.is_empty()).then(|| loadout.to_string()),
+        date,
+        ..Default::default()
+    };
+    opensh_assets::unit::select_equipment(eqp, &options)
+        .into_iter()
+        .filter(|e| e.node.to_ascii_uppercase().starts_with('T') && real_link(&e.link))
+        .map(|e| clean_link(&e.link))
+        .filter(|l| names_torpedo(l))
+        .collect()
 }
 
 /// Static parameters of an aircraft class (SI units).
@@ -192,6 +275,7 @@ impl AircraftParams {
             loadouts: vec![Loadout {
                 name: "6xDepth Charge".into(),
                 stores: vec!["AirDepthCharge".into(); 6],
+                torpedoes: Vec::new(),
             }],
             radars: vec![
                 DatedLink {
@@ -276,18 +360,30 @@ pub fn load(vfs: &Vfs, ini: &Ini, unit: &Section, stem: &str) -> AircraftParams 
         .filter_map(|s| s.get("Name").map(|n| n.trim().to_string()))
         .collect();
     if let Ok(bytes) = vfs.read(&format!("{stem}.eqp")) {
+        // A class without cfg loadouts carries the `.eqp`'s basic set (*data*: the GWX
+        // torpedo bombers' racks, an OAE fighter's two bombs), if it holds anything.
+        let basic = names.is_empty();
+        let names = if basic { vec![String::new()] } else { names };
         for name in names {
             let options = opensh_assets::unit::UnitOptions {
-                loadout: Some(name.clone()),
+                loadout: (!name.is_empty()).then(|| name.clone()),
                 ..Default::default()
             };
-            let stores = opensh_assets::unit::select_equipment(&bytes, &options)
+            let stores: Vec<String> = opensh_assets::unit::select_equipment(&bytes, &options)
                 .into_iter()
                 .filter(|e| e.node.to_ascii_uppercase().starts_with('B'))
                 .filter(|e| !e.link.to_ascii_lowercase().contains("dummy"))
                 .map(|e| e.link)
                 .collect();
-            p.loadouts.push(Loadout { name, stores });
+            let torpedoes = torpedo_links(&bytes, &name, None);
+            if basic && stores.is_empty() && torpedoes.is_empty() {
+                continue;
+            }
+            p.loadouts.push(Loadout {
+                name,
+                stores,
+                torpedoes,
+            });
         }
     }
     if let Ok(bytes) = vfs.read(&format!("{stem}.sns")) {
@@ -325,6 +421,8 @@ pub struct StoreParams {
     pub contact_fuse: bool,
     /// Damage record (`AmmoDamageInfo` of the library `.zon`), if any.
     pub damage: Option<AmmoDamage>,
+    /// A torpedo: it enters the water and runs (or hunts) instead of exploding there.
+    pub torpedo: Option<AirTorpedo>,
 }
 
 /// The stock air depth charge's damage record (*data*: effect 100–200, `MinRadius` 1 m,
@@ -353,6 +451,7 @@ impl StoreParams {
             },
             contact_fuse: false,
             damage: None,
+            torpedo: None,
         }
     }
 }
@@ -376,6 +475,8 @@ pub struct AirLibrary {
     pub stores: BTreeMap<String, StoreParams>,
     /// Radars by lower-case node name.
     pub radars: BTreeMap<String, RadarSet>,
+    /// Aircraft torpedoes by lower-case link (the `T` pylons of the sets' aircraft).
+    pub torpedoes: BTreeMap<String, AirTorpedo>,
 }
 
 impl AirLibrary {
@@ -439,6 +540,7 @@ impl AirLibrary {
                         contact_fuse: !name.to_ascii_lowercase().contains("depthcharge"),
                         damage: guns.damage.get(&c.target.0).map(|d| d.1),
                         charge,
+                        torpedo: None,
                     });
             }
         }
@@ -465,7 +567,35 @@ impl AirLibrary {
                 );
             }
         }
+        lib.torpedoes = load_torpedoes(vfs, guns, &scan);
         lib
+    }
+
+    /// The torpedo store of a `T` pylon's link (`loadout`: the loadout's name, which may
+    /// name a homing torpedo); an unknown link a straight-running torpedo with the stock
+    /// air depth charge's damage record (logged).
+    pub fn torpedo_store(&self, link: &str, loadout: &str) -> StoreParams {
+        let link = clean_link(link);
+        let mut torpedo = self
+            .torpedoes
+            .get(&link.to_ascii_lowercase())
+            .copied()
+            .unwrap_or_else(|| {
+                tracing::debug!(link, "aircraft torpedo not in the library; a stand-in used");
+                AirTorpedo {
+                    damage: STOCK_AIR_DEPTH_CHARGE_DAMAGE,
+                    homing: false,
+                    range: AIR_TORPEDO_RANGE,
+                }
+            });
+        torpedo.homing |= names_homing(&link) || names_homing(loadout);
+        StoreParams {
+            name: link,
+            contact_fuse: false,
+            damage: Some(torpedo.damage),
+            torpedo: Some(torpedo),
+            ..StoreParams::stock_air_depth_charge()
+        }
     }
 
     /// The store of a link; unknown bombs take the smallest known bomb (logged), unknown
@@ -499,6 +629,172 @@ impl AirLibrary {
     pub fn radar(&self, link: &str) -> Option<RadarSet> {
         self.radars.get(&link.to_ascii_lowercase()).cloned()
     }
+}
+
+/// The aircraft torpedoes of a data set: every `T` pylon link of the `data/Air` `.eqp`
+/// files, resolved in the library. A link that is a library root whose nodes hold guns
+/// (`wpn_Cannon`, in a library `.dat` the gun library does not read: GWX's torpedo racks)
+/// takes the strongest damage record of its guns' shells and their longest `Range.range`;
+/// one with a damage record of its own (GWX `AirTorpedo`) takes that and
+/// [`AIR_TORPEDO_RANGE`]. Links that resolve to neither are left out.
+fn load_torpedoes(
+    vfs: &Vfs,
+    guns: &GunLibrary,
+    scan: &LibraryScan,
+) -> BTreeMap<String, AirTorpedo> {
+    let mut links: Vec<String> = Vec::new();
+    for e in vfs.files_in("data/Air") {
+        if e.extension() != "eqp" {
+            continue;
+        }
+        let Ok(bytes) = vfs.read(&e.path) else {
+            continue;
+        };
+        let ini = Ini::parse(&bytes, Comments::Inline);
+        for s in &ini.sections {
+            let (Some(node), Some(link)) = (s.get("NodeName"), s.get("LinkName")) else {
+                continue;
+            };
+            let link = clean_link(link);
+            if node.trim().to_ascii_uppercase().starts_with('T')
+                && real_link(&link)
+                && names_torpedo(&link)
+                && !links.iter().any(|l| l.eq_ignore_ascii_case(&link))
+            {
+                links.push(link);
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    if links.is_empty() {
+        return out;
+    }
+    let racks = torpedo_racks(vfs, guns, scan);
+    for link in links {
+        let key = link.to_ascii_lowercase();
+        let torpedo = racks.get(&key).copied().or_else(|| {
+            guns.damage_by_name(&link)
+                .filter(|d| d.max_effect > 0.0)
+                .map(|damage| AirTorpedo {
+                    damage,
+                    homing: names_homing(&link),
+                    range: AIR_TORPEDO_RANGE,
+                })
+        });
+        match torpedo {
+            Some(t) => {
+                out.insert(key, t);
+            }
+            None => tracing::debug!(link, "aircraft torpedo link not found in the library"),
+        }
+    }
+    out
+}
+
+/// The library roots whose nodes hold guns in a `.dat` beside a `.sim` (the gun library
+/// reads such a `.dat` only without a `.sim`): per lower-case root name, the strongest
+/// damage record of the guns' shells, the longest gun range, and whether a node names an
+/// acoustic torpedo.
+fn torpedo_racks(vfs: &Vfs, guns: &GunLibrary, scan: &LibraryScan) -> BTreeMap<String, AirTorpedo> {
+    let mut out = BTreeMap::new();
+    let entries = vfs.files_in("data/Library");
+    for e in &entries {
+        if e.extension() != "dat" || !scan.may_hold(&e.path, &[Mark::Cannon]) {
+            continue;
+        }
+        let Some((stem, _)) = e.path.rsplit_once('.') else {
+            continue;
+        };
+        if !entries
+            .iter()
+            .any(|o| o.path.eq_ignore_ascii_case(&format!("{stem}.sim")))
+        {
+            continue;
+        }
+        let Ok(bytes) = vfs.read(&e.path) else {
+            continue;
+        };
+        let Ok(scene) = Scene::parse(&bytes) else {
+            continue;
+        };
+        let parent: std::collections::HashMap<_, _> =
+            scene.nodes.iter().map(|n| (n.id, n.parent)).collect();
+        let root_of = |mut id| {
+            while let Some(&p) = parent.get(&id) {
+                if p == opensh_formats::container::ObjectId::NONE {
+                    break;
+                }
+                id = p;
+            }
+            id
+        };
+        // Damage records the rack's `.dat` holds itself (GWX: the homing rack's shell).
+        let own: std::collections::HashMap<u64, AmmoDamage> = scene
+            .controllers
+            .iter()
+            .filter(|c| c.class == "AmmoDamageInfo")
+            .filter_map(|c| Some((c.target.0, crate::guns::data::ammo_damage(&tree(c)?, ""))))
+            .collect();
+        let mut acc: BTreeMap<String, AirTorpedo> = BTreeMap::new();
+        for c in scene.controllers.iter().filter(|c| c.class == "wpn_Cannon") {
+            let Some(t) = tree(c) else { continue };
+            let Some(root) = scene.name(root_of(c.target)) else {
+                continue;
+            };
+            // The shells' damage records by node id (the rack's `.dat`, or the library's
+            // `.sim` files).
+            let strongest = crate::guns::data::AmmoKind::ALL
+                .iter()
+                .filter_map(|k| {
+                    t.get(&format!("ammo_storage.{}.shell", k.slot()))
+                        .and_then(Value::as_id)
+                })
+                .filter_map(|id| {
+                    own.get(&id.0)
+                        .copied()
+                        .filter(|d| d.max_effect > 0.0)
+                        .or_else(|| guns.damage.get(&id.0).map(|d| d.1))
+                })
+                .filter(|d| d.max_effect > 0.0)
+                .max_by(|a, b| a.max_effect.total_cmp(&b.max_effect));
+            let range = t.number("Range.range").unwrap_or(0.0);
+            // The data's node names carry the links' control characters too (GWX).
+            let entry = acc.entry(root.to_string()).or_insert(AirTorpedo {
+                damage: AmmoDamage {
+                    min_effect: 0.0,
+                    max_effect: 0.0,
+                    penetration: 0.0,
+                    min_radius: 0.0,
+                    max_radius: 0.0,
+                },
+                homing: names_homing(root),
+                range: 0.0,
+            });
+            if let Some(d) = strongest
+                && d.max_effect > entry.damage.max_effect
+            {
+                entry.damage = d;
+            }
+            entry.range = entry.range.max(range);
+        }
+        for (root, mut t) in acc {
+            if t.damage.max_effect <= 0.0 {
+                continue;
+            }
+            // A node under the rack named for an acoustic torpedo makes it a homing one.
+            t.homing |= scene.nodes.iter().any(|n| {
+                scene
+                    .name(root_of(n.id))
+                    .is_some_and(|r| r.eq_ignore_ascii_case(&root))
+                    && scene.name(n.id).is_some_and(names_homing)
+            });
+            if t.range <= 0.0 {
+                t.range = AIR_TORPEDO_RANGE;
+            }
+            out.insert(clean_link(&root).to_ascii_lowercase(), t);
+        }
+    }
+    out
 }
 
 /// The stock radars by name (fallback without data: `AI_Sensors.dat` values).

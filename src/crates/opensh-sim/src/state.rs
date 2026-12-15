@@ -155,6 +155,9 @@ pub struct UnitInfo {
     /// Moored at its berth (the mission's `DockedShip`, a ship or a boat): it stays there,
     /// stopped, alerted or not (`documentation/simulation/ai.md`, "Docked ships").
     pub docked: bool,
+    /// The date (`YYYYMMDD`) of the fit the unit carries when it is not the scenario's: the
+    /// mission's `CfgDate` (`mission::mis::MisUnit::fit_date`); `None`: the scenario date.
+    pub fit_date: Option<u32>,
 }
 
 /// Kinematic state: what physics writes and everything else reads.
@@ -348,6 +351,15 @@ impl SimState {
         ClassId(self.classes.len() as u32 - 1)
     }
 
+    /// The date (`YYYYMMDD`) whose fit `unit` carries: its own ([`UnitInfo::fit_date`])
+    /// or the scenario's `date`.
+    pub fn fit_date(&self, unit: UnitId, date: u32) -> u32 {
+        self.units
+            .get(unit.index())
+            .and_then(|u| u.fit_date)
+            .unwrap_or(date)
+    }
+
     /// The class of a unit.
     pub fn class_of(&self, unit: UnitId) -> &UnitClass {
         &self.classes[self.units[unit.index()].class.0 as usize]
@@ -422,6 +434,7 @@ impl SimState {
             cargo_ext: None,
             deck_cargo: None,
             docked: false,
+            fit_date: None,
         });
         if player {
             self.refresh_player();

@@ -396,7 +396,7 @@ impl Game {
         sound: &mut Option<&mut GameAudio>,
     ) -> Option<GameSignal> {
         match code {
-            KeyCode::F1 => self.hud.help = !self.hud.help,
+            KeyCode::F1 => self.toggle_help(),
             // The data's `Toggle_hydrophone_view`: the sound station (`crate::hydrophone`).
             KeyCode::KeyH if !self.input.shift && !self.input.ctrl => self.toggle_hydrophone(),
             // Radar on/off: the data binds no key (`Radar_toggle_on_off`); ours.
@@ -407,7 +407,9 @@ impl Game {
                 self.hud.dirty = true;
             }
             KeyCode::Escape => {
-                if self.hud.help {
+                if self.help_page_open() {
+                    self.toggle_help();
+                } else if self.hud.help {
                     self.hud.help = false;
                 } else if self.hud.radar_page.take().is_some() {
                     self.hud.dirty = true;

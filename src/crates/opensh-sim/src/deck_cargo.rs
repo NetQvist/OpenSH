@@ -26,6 +26,18 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
 /// on `date` (`YYYYMMDD`): the cargo model when the entry has one in its dates and the
 /// ship's model has deck-cargo nodes, else none.
 pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
+    equip_units_with(vfs, None, state, date, ids);
+}
+
+/// [`equip_units`] with the cargo table `def` already read (a catalogue's,
+/// [`crate::data::UnitCatalog::cargo_def`]); `None` reads it when a ship needs it.
+pub fn equip_units_with(
+    vfs: &Vfs,
+    def: Option<&CargoDef>,
+    state: &mut SimState,
+    date: u32,
+    ids: &[UnitId],
+) {
     let wanted: Vec<(UnitId, i64)> = ids
         .iter()
         .filter_map(|&id| {
@@ -39,7 +51,14 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
     if wanted.is_empty() {
         return;
     }
-    let def = CargoDef::load(vfs);
+    let read;
+    let def = match def {
+        Some(d) => d,
+        None => {
+            read = CargoDef::load(vfs);
+            &read
+        }
+    };
     // Per model: does it carry deck cargo (read once; shared with the unit's other readers).
     let mut carries: HashMap<String, bool> = HashMap::new();
     for (id, cargo_ext) in wanted {

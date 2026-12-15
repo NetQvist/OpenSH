@@ -3,7 +3,7 @@
 ## Controls
 
 The original's default keys (`notes/manual/controls.md`, `notes/observed/ui/stations.md`) are
-kept where the function exists. F1 shows the list in the window.
+kept where the function exists. F1 shows the data's help page (`ui/screens.md`, "Help page").
 
 **The data's own keys** (`opensh_present::keymap`, re-exported as `opensh::keymap`; the files read as bindings by `opensh_app::keys`): the game reads the data set's keyboard command file
 (`Cfg/Commands_<language>.cfg`, `notes/content/rules/commands.md`) into one table, command to
@@ -286,7 +286,7 @@ hand OpenSH's own Fire, above) and `Cam_wheel_zoom` (the wheel: OpenSH's zoom ha
 | PgUp / PgDn (Ctrl: all the way) | raise / lower the periscope while the key is held: the scope moves at its own rate and stops where it is when the key is let go (the data's `Rise_periscope` / `Lower_periscope`, repeat flag `R`; `Input::periscope_hold`); Ctrl+PgUp / Ctrl+PgDn: all the way without holding (`Rise_whole_periscope` / `Lower_whole_periscope`); the observation periscope at its station (`O`), else the attack periscope (`Command::Periscope`, `simulation/sensors.md` Periscopes) | yes (the original's Insert/Delete for the observation periscope: Insert is the torpedo speed here, Delete stops the periscope) |
 | Delete | stop the station's periscope where it is (`Action::PeriscopeStop`; on the crew screen: to quarters) | new (the data's `Stop_periscope` and `Stop_obs_periscope` have no key in the stock, OAE or GWX command files; the original's Delete lowers the observation periscope) |
 | Shift+PgUp / Shift+PgDn | master volume ±10 % (unmutes) | new (PgUp/PgDn raise/lower the periscope there; Shift is unbound) |
-| F1 | controls list | yes |
+| F1 | the data's help page (OpenSH's own controls list without the page or with the text HUD) | yes |
 | Esc | cancel the stadimeter, close the manual or the list, quit | Esc opens the options there |
 
 **Guns** (`guns_ui.rs`, `gun_hand.rs`, `window/gun_hand.rs`; at the deck gun F10 or the

@@ -181,6 +181,8 @@
 ; Options page rows past the graphics block (90460-90479): labels 90460-90469, notes 90470-90479
 90460=Wiederholungen aufzeichnen
 90470=Zeichnet jedes Spiel im Ordner der Wiederholungen auf (die neuesten 20 bleiben), ab dem nächsten Spiel
+; Credits page (90480-90499)
+90480=OPENSH||Eine quelloffene Engine für die Daten des Originalspiels||Engine, Werkzeuge und Dokumentation|Die Mitwirkenden von OpenSH||Geschrieben in Rust|Gezeichnet mit wgpu, Fenster mit winit|und den im Quelltext genannten Crates||Das Originalspiel und seine Daten|gehören ihren Urhebern||Danke fürs Spielen
 ; Text HUD (90600-90649)
 90600=PAUSE
 90601=x%s (läuft x%s)

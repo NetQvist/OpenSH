@@ -5,7 +5,7 @@
 | **Status** | Unknown (content not decoded). Only statistics and negative results are recorded. |
 | **Provenance** | Bytes of all 6 `.crd` files; simple decoding hypotheses tested with inline scripts (see below). No documentation used. |
 | **Files** | `data/Menu/credits.crd` in all three sets; `credits_ge.crd` in stock and GWX; `credits_fr.crd` in GWX. Stock 2, OAE 1, GWX 3 (6 total). |
-| **OpenSH parser** | not yet |
+| **OpenSH parser** | none: the credits page rolls OpenSH's own credits instead (`documentation/ui/screens.md`, "Credits page") |
 
 ## Layout
 

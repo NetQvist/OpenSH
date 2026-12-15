@@ -9,12 +9,15 @@
 //! gravity; on the water a bomb that strikes a hull explodes there, everything else goes
 //! into the water as a charge of `asw` (sinks at its `fall_speed`, explodes at its depth
 //! ± precision: `DepthChargeLaunched`, `DepthChargeDetonated`, `Explosion`), so the
-//! damage model's shock path applies.
+//! damage model's shock path applies. A torpedo (`T` pylon, [`data::AirTorpedo`]) is
+//! dropped low on its own run and enters the water: a straight one runs at the ship or
+//! surfaced boat it was aimed at ([`torpedo`]), a homing one hunts its boat ([`homing`]).
 
 pub mod data;
 pub mod flight;
 pub mod homing;
 mod save;
+pub mod torpedo;
 
 use std::sync::Arc;
 
@@ -22,7 +25,7 @@ use glam::DVec3;
 use opensh_core::angle::{heading_vector, horizontal};
 use opensh_vfs::Vfs;
 
-pub use data::{AirLibrary, AirRole, AircraftParams, Loadout, RadarSet, StoreParams};
+pub use data::{AirLibrary, AirRole, AirTorpedo, AircraftParams, Loadout, RadarSet, StoreParams};
 use flight::{ATTACK_BANK, Goal, PATROL_BANK};
 
 use crate::ai::Jump;
@@ -220,6 +223,10 @@ pub struct FallingStore {
     pub velocity: DVec3,
     /// What it is.
     pub params: StoreParams,
+    /// The unit it was dropped on (a torpedo runs at it or hunts it).
+    pub target: Option<UnitId>,
+    /// A straight torpedo's running course (radians, compass), set at the drop.
+    pub aim: f64,
 }
 
 /// What the game sees of an aircraft (besides its `UnitView`).
@@ -257,6 +264,8 @@ pub struct AirState {
     pub bases: Vec<(Side, DVec3)>,
     /// Homing torpedoes in the water (`homing`).
     homing: Vec<homing::HomingRun>,
+    /// Straight-running aircraft torpedoes in the water (`torpedo`).
+    torpedoes: Vec<torpedo::TorpedoRun>,
 }
 
 impl AirState {
@@ -320,6 +329,11 @@ impl AirState {
         &self.homing
     }
 
+    /// The straight-running aircraft torpedoes in the water (`torpedo`).
+    pub fn torpedo_runs(&self) -> &[torpedo::TorpedoRun] {
+        &self.torpedoes
+    }
+
     /// The stores falling through the air.
     pub fn stores_in_air(&self) -> &[FallingStore] {
         &self.stores
@@ -331,6 +345,22 @@ impl AirState {
         let r = self.rows.get(id.index())?;
         (r.aircraft && r.mode == AirMode::Attack && r.phase != AttackPhase::Breakaway)
             .then_some(r.target?)
+    }
+
+    /// The stores an aircraft still carries (its fit, [`equip`]).
+    pub fn stores(&self, id: UnitId) -> &[StoreParams] {
+        self.rows
+            .get(id.index())
+            .filter(|r| r.aircraft)
+            .map_or(&[], |r| &r.stores)
+    }
+
+    /// The patrol route of an aircraft (the mission's, [`AirState::set_route`]).
+    pub fn route(&self, id: UnitId) -> Option<&AirRoute> {
+        self.rows
+            .get(id.index())
+            .filter(|r| r.aircraft)
+            .map(|r| &r.route)
     }
 
     /// Replaces the route of an aircraft (mission loader).
@@ -463,12 +493,25 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
         let ClassParams::Aircraft(p) = &state.class_of(id).params else {
             continue;
         };
-        let stores = stores_of(
-            p,
-            lib.as_deref(),
-            state.units[id.index()].loadout.as_deref(),
-        );
-        let radar = radar_of(p, lib.as_deref(), date);
+        let fit_date = state.fit_date(id, date);
+        let wanted = state.units[id.index()].loadout.as_deref();
+        let mut stores = stores_of(p, lib.as_deref(), wanted);
+        // The loadout's torpedoes on the fit's date (`T` pylons; GWX's racks are dated).
+        if let (Some(l), Some(lib)) = (p.loadout_for(wanted), lib.as_deref())
+            && !l.torpedoes.is_empty()
+        {
+            let eqp = state
+                .class_of(id)
+                .model
+                .strip_suffix(".dat")
+                .and_then(|stem| vfs.read(&format!("{stem}.eqp")).ok());
+            let links = eqp.map_or_else(
+                || l.torpedoes.clone(),
+                |b| data::torpedo_links(&b, &l.name, Some(fit_date)),
+            );
+            stores.extend(links.iter().map(|t| lib.torpedo_store(t, &l.name)));
+        }
+        let radar = radar_of(p, lib.as_deref(), fit_date);
         if let Some(r) = state.air.rows.get_mut(id.index()) {
             r.stores = stores;
             r.radar = radar;
@@ -575,18 +618,46 @@ fn has_guns(state: &SimState, id: UnitId) -> bool {
 fn can_attack(stores: &[StoreParams], role: AirRole, guns: bool, prey: Prey) -> bool {
     match prey {
         Prey::Boat => !stores.is_empty(),
-        Prey::Ship => stores.iter().any(|s| s.contact_fuse),
+        Prey::Ship => stores.iter().any(against_ships),
         Prey::Aircraft => role == AirRole::Fighter && guns,
     }
+}
+
+/// Whether a store can hurt a ship: a bomb (contact-fused) or a torpedo that runs
+/// straight (a homing one hunts boats: the data's acoustic torpedoes, *historical*: the
+/// aircraft's homing torpedoes were for submarines).
+fn against_ships(s: &StoreParams) -> bool {
+    s.contact_fuse || s.torpedo.is_some_and(|t| !t.homing)
 }
 
 /// Stores usable against prey of this kind.
 fn usable_stores(stores: &[StoreParams], prey: Prey) -> usize {
     match prey {
         Prey::Boat => stores.len(),
-        Prey::Ship => stores.iter().filter(|s| s.contact_fuse).count(),
+        Prey::Ship => stores.iter().filter(|s| against_ships(s)).count(),
         Prey::Aircraft => 0,
     }
+}
+
+/// The store an aircraft drops next on prey of this kind: on a ship the last bomb or
+/// straight torpedo, on a boat the last store.
+fn next_store(stores: &[StoreParams], prey: Prey) -> Option<usize> {
+    match prey {
+        Prey::Ship => stores.iter().rposition(against_ships),
+        Prey::Boat => stores.len().checked_sub(1),
+        Prey::Aircraft => None,
+    }
+}
+
+/// Whether the aircraft's next drop on its target is a straight-running torpedo (flown
+/// low and released at range, [`torpedo`]).
+fn torpedo_next(state: &SimState, id: UnitId) -> bool {
+    let r = &state.air.rows[id.index()];
+    r.target
+        .and_then(|t| prey_of(state, t))
+        .and_then(|prey| next_store(&r.stores, prey))
+        .and_then(|k| r.stores[k].torpedo)
+        .is_some_and(|t| !t.homing)
 }
 
 /// Order of preference of the prey by the aircraft's role (lower first; *our choice*
@@ -707,6 +778,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     }
     drop_stores(state, events);
     homing::update(state, events);
+    torpedo::update(state, events);
 }
 
 /// A carrier's aircraft: its base is where the carrier is now (kept where she was last
@@ -991,7 +1063,9 @@ fn goal(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) -> Goal {
     let i = id.index();
     let body = state.bodies[i];
     let p = state.air.rows[i].params.clone().expect("aircraft row");
-    let attack_height = if p.level_bomber {
+    let attack_height = if torpedo_next(state, id) {
+        torpedo::DROP_HEIGHT
+    } else if p.level_bomber {
         state.air.rows[i].height.max(p.min_height)
     } else {
         p.min_height.max(15.0)
@@ -1204,11 +1278,13 @@ fn start_run(state: &mut SimState, id: UnitId) {
     let u = |salt: u64| unit_random(seed, tick, id, Stream::BombRun.salt() + salt);
     let along = crate::guns::ballistics::normal(u(1), u(2)) * (ALONG_ERROR + ALONG_ERROR_PER_M * h);
     let cross = crate::guns::ballistics::normal(u(3), u(4)) * CROSS_ERROR;
+    // A torpedo goes alone.
+    let stick = if torpedo_next(state, id) { 1 } else { STICK };
     let r = &mut state.air.rows[i];
     r.phase = AttackPhase::Run;
     r.run = Run {
         released: 0,
-        stick: usable.min(STICK),
+        stick: usable.min(stick),
         along_error: along,
         cross_error: cross,
         next: 0.0,
@@ -1240,7 +1316,27 @@ fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let run = r.run;
     let half_stick = (run.stick.saturating_sub(1)) as f64 * STICK_SPACING / 2.0;
     let mut released_now = false;
-    if run.released == 0 {
+    let mut aim = body.heading;
+    if run.released == 0 && torpedo_next(state, id) {
+        // A torpedo: dropped when its point of entry is within its dropping range of the
+        // target, the aircraft headed within the limit of the torpedo's course to it.
+        match torpedo::drop_course(impact, tp + tv * fall, tv, run.along_error) {
+            torpedo::Drop::Wait => return,
+            torpedo::Drop::Missed => {
+                state.air.rows[i].phase = AttackPhase::Breakaway;
+                return;
+            }
+            torpedo::Drop::Release { course, range } => {
+                if flight::angle_to(body.heading, course).abs() > torpedo::AIM_LIMIT {
+                    state.air.rows[i].phase = AttackPhase::Breakaway;
+                    return;
+                }
+                // The across error of the run, as an angle at the dropping range.
+                aim = course + run.cross_error / range.max(1.0);
+                released_now = true;
+            }
+        }
+    } else if run.released == 0 {
         if ahead <= half_stick + run.along_error {
             if across.abs() > CROSS_LIMIT {
                 // Not lined up: fly on and come round again.
@@ -1260,14 +1356,10 @@ fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     if !released_now {
         return;
     }
-    // A ship takes bombs only (depth charges stay aboard for a boat).
-    let on_ship = state.units[t.index()].kind == UnitKind::Ship;
+    // A ship takes bombs and straight torpedoes only (depth charges stay aboard for a
+    // boat).
+    let pick = prey_of(state, t).and_then(|prey| next_store(&state.air.rows[i].stores, prey));
     let r = &mut state.air.rows[i];
-    let pick = if on_ship {
-        r.stores.iter().rposition(|s| s.contact_fuse)
-    } else {
-        r.stores.len().checked_sub(1)
-    };
     let Some(store) = pick.map(|k| r.stores.remove(k)) else {
         r.phase = AttackPhase::Breakaway;
         return;
@@ -1284,9 +1376,10 @@ fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let velocity = fwd * body.speed + DVec3::Y * body.vertical_speed;
     // The first stick of depth charges of an aircraft brings a homing torpedo along
     // where the data set has them (`homing`).
-    let homing = (r.run.released == 1 && r.attacks == 0 && !store.contact_fuse)
-        .then_some(r.target)
-        .flatten();
+    let homing =
+        (r.run.released == 1 && r.attacks == 0 && !store.contact_fuse && store.torpedo.is_none())
+            .then_some(r.target)
+            .flatten();
     if r.run.released >= r.run.stick || r.stores.is_empty() {
         r.phase = AttackPhase::Breakaway;
         r.attacks += 1;
@@ -1303,6 +1396,8 @@ fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
         position,
         velocity,
         params: store,
+        target: Some(t),
+        aim,
     });
     if let Some(t) = homing {
         homing::drop(state, id, t, impact, events);
@@ -1322,6 +1417,10 @@ fn drop_stores(state: &mut SimState, events: &mut Vec<SimEvent>) {
     state.air.stores.retain(|s| s.position.y > 0.0);
     for (k, s) in landed.into_iter().enumerate() {
         let point = DVec3::new(s.position.x, 0.0, s.position.z);
+        if let Some(t) = s.params.torpedo {
+            torpedo::enter(state, &s, t, point, events);
+            continue;
+        }
         let struck = if s.params.contact_fuse {
             struck_hull(state, point)
         } else {
@@ -1359,7 +1458,7 @@ fn drop_stores(state: &mut SimState, events: &mut Vec<SimEvent>) {
 }
 
 /// The live ship or surfaced boat whose hull (waterline box) contains `point`.
-fn struck_hull(state: &SimState, point: DVec3) -> Option<UnitId> {
+pub(crate) fn struck_hull(state: &SimState, point: DVec3) -> Option<UnitId> {
     state.ids().find(|&id| {
         let info = &state.units[id.index()];
         if !info.alive || !matches!(info.kind, UnitKind::Ship | UnitKind::Submarine) {
