@@ -154,7 +154,11 @@ after a quiet minute; each 10 s at the lower of that and what the tick cost allo
 `threads.md`); `OPENSH_SOAK_DUMP=<file>` writes the state's hash every simulated hour and
 the end state's save text (two builds' runs compared);
 a loss reported with the damage's loss mode and the events of the tick of the boat's last
-damage (its cause);
+damage (its cause): a loss within two hours of damage that came with enemy action (a torpedo,
+depth charge, bomb, shell or mine hit, or a ramming by a hostile hull) is a valid outcome
+(`ended` = `lost_in_combat`, the cause printed, not a problem); a loss without such damage
+(`ended` = `lost`) is a problem, like every engine fault (panic, save round-trip difference,
+a stuck boat, an impossible state);
 every `warn!`/`error!` grouped and classified (missing text, missing data, failed load,
 other); each ship sunk with the last events that named it (for the causes of kills the
 career credits). `tools/soak.py` builds it and runs the matrix in parallel with a summary table

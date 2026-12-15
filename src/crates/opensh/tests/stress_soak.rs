@@ -1728,6 +1728,8 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     let mut boat_events: Vec<String> = Vec::new();
     // The boat's last damage and what happened in its tick (the cause of a loss).
     let mut last_hit: Option<String> = None;
+    // The boat's last damage that came with enemy action: (time s, the enemy events of its tick).
+    let mut last_combat: Option<(f64, String)> = None;
     let mut tick_events: (u64, Vec<String>) = (u64::MAX, Vec::new());
     loop {
         let sim_before = session.state.tick.seconds();
@@ -1787,6 +1789,37 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
             if tick_events.0 != e.tick.0 {
                 tick_events = (e.tick.0, Vec::new());
             }
+            // Enemy action on the boat: a ramming by a hostile hull counts too.
+            let rammed = match e.kind {
+                K::Collision { a, b, .. } => {
+                    let boat = session.state.player();
+                    let other = if boat == Some(a) {
+                        Some(b)
+                    } else if boat == Some(b) {
+                        Some(a)
+                    } else {
+                        None
+                    };
+                    other.is_some_and(|o| {
+                        let (o, me) = (
+                            &session.state.units[o.index()],
+                            &session.state.units[boat.unwrap().index()],
+                        );
+                        o.side != Side::Neutral && o.side != me.side
+                    })
+                }
+                _ => false,
+            };
+            if rammed || COMBAT_EVENTS.contains(&name.as_str()) {
+                let tag = if rammed {
+                    "RammedByEnemy"
+                } else {
+                    name.as_str()
+                };
+                if !tick_events.1.iter().any(|n| n == tag) {
+                    tick_events.1.push(tag.to_string());
+                }
+            }
             if let K::Damaged { unit, integrity } = e.kind
                 && session.state.player() == Some(unit)
             {
@@ -1796,6 +1829,15 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                     integrity * 100.0,
                     tick_events.1.join(", ")
                 ));
+                let enemy: Vec<&str> = tick_events
+                    .1
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|n| COMBAT_EVENTS.contains(n) || *n == "RammedByEnemy")
+                    .collect();
+                if !enemy.is_empty() {
+                    last_combat = Some((e.tick.seconds(), enemy.join(", ")));
+                }
             } else if !tick_events.1.contains(&name) {
                 tick_events.1.push(name);
             }
@@ -2260,13 +2302,18 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                 "report: {}",
                 end.record.report().replace('\n', " / ")
             ));
-            let how = if end.career_over.is_some() || end.record.hull <= 0.0 {
-                "lost"
-            } else {
-                "home"
+            let lost = end.career_over.is_some() || end.record.hull <= 0.0;
+            // A loss within two hours of damage that came with enemy action is a combat loss.
+            let combat = last_combat
+                .as_ref()
+                .filter(|(t, _)| lost && sim_s - t <= 2.0 * 3600.0);
+            let how = match (lost, combat) {
+                (false, _) => "home",
+                (true, Some(_)) => "lost_in_combat",
+                (true, None) => "lost",
             };
             sum.key.insert("ended", how.into());
-            if how == "lost" {
+            if lost {
                 let p = session
                     .state
                     .player()
@@ -2276,8 +2323,12 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                     .state
                     .player()
                     .and_then(|p| session.state.damage.loss_mode(p));
-                sum.problems.push(format!(
-                    "LOST at {:.1} h at {at:?} ({mode:?}; last damage {}); last log lines: {}",
+                let cause = combat.map_or(
+                    "no enemy action in the last two hours".to_string(),
+                    |(t, c)| format!("enemy action at {t:.0}s: {c}"),
+                );
+                let text = format!(
+                    "LOST at {:.1} h at {at:?} ({mode:?}; {cause}; last damage {}); last log lines: {}",
                     sim_s / 3600.0,
                     last_hit.as_deref().unwrap_or("none"),
                     session
@@ -2286,7 +2337,12 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                         .map(|(t, l)| format!("{:.0}s {l}", t.seconds()))
                         .collect::<Vec<_>>()
                         .join(" | ")
-                ));
+                );
+                if combat.is_some() {
+                    sum.lines.push(text);
+                } else {
+                    sum.problems.push(text);
+                }
                 sum.lines
                     .push(format!("boat's last events: {}", boat_events.join(" / ")));
             }
@@ -2324,6 +2380,19 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     let _ = std::fs::remove_dir_all(&tmp);
     sum
 }
+
+/// Event kinds that are enemy action against a boat (a ramming is told apart by the sides).
+const COMBAT_EVENTS: [&str; 9] = [
+    "TorpedoHit",
+    "HomingTorpedoHit",
+    "AirTorpedoHit",
+    "DepthChargeDetonated",
+    "StoreHit",
+    "ShellHit",
+    "LandShellHit",
+    "LandSiteHit",
+    "MineDetonated",
+];
 
 /// The simulation's systems' wall time per tick (ms), slowest first: 200 ticks of a copy
 /// of `state` without orders.
